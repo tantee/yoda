@@ -109,13 +109,18 @@ describe('SegmentRing and runBuffer (the offscreen document)', () => {
     }
     const t0 = Date.now()
     const buf = runBuffer(fakeStream() as unknown as MediaStream, { onDisarmed: () => {}, Recorder: SlowStop as never, isSupported: () => true, fix: async (b) => b })
-    await vi.advanceTimersByTimeAsync(30_010)
+    // The second rotation (each restart is 50 ms late, so it starts at 60.05 s): 0–30 s is the previous segment, the
+    // 30–60 s one is stopping.
+    await vi.advanceTimersByTimeAsync(60_060)
     const saving = buf.save()
     await vi.advanceTimersByTimeAsync(200)
     const segs = await saving
     const all = (await Promise.all(segs.map((x) => times(x.blob)))).flat()
-    // The chunk the first recorder delivered at 30.05 s is in the save.
-    expect(all.some((t) => t - t0 === 30_050)).toBe(true)
+    // The chunk the stopping recorder delivered at 60.1 s is in the save.
+    expect(all.some((t) => t - t0 === 60_100)).toBe(true)
+    // And both parts are kept: the ring did not turn into an empty current segment.
+    expect(segs).toHaveLength(2)
+    expect(Math.min(...all) - t0).toBeLessThanOrEqual(1_000)
   })
 
   it('the duration is written into each saved segment', async () => {

@@ -93,13 +93,15 @@ export function runBuffer(
   // The old recorder's last chunk arrives before its onstop: only then the ring turns and the next one starts.
   /** A rotation in flight (old recorder stopping, next one not started): a save waits for it. */
   let rotating: Promise<void> | null = null
+  /** Set by save: a rotation in flight then keeps its segment as the current one instead of turning the ring. */
+  let saving = false
   const rotate = () => {
     const r = rec
     if (!r || over) return
     rotating = new Promise<void>((resolve) => {
       r.onstop = () => {
         rotating = null
-        if (!over) {
+        if (!over && !saving) {
           ring.rotate()
           start()
         }
@@ -137,7 +139,9 @@ export function runBuffer(
 
   const save = async (): Promise<Segment[]> => {
     if (over) return []
-    // A save during a rotation would take the ring before the old recorder's last chunk: wait for the turn.
+    // A save during a rotation would take the ring before the old recorder's last chunk: wait for it, and keep that
+    // just-finished segment as the current one (turning the ring would leave an empty current and lose a part).
+    saving = true
     if (rotating) await rotating
     if (over) return []
     if (segTimer) clearTimeout(segTimer)
