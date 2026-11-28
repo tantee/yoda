@@ -2794,7 +2794,13 @@
       "retention": "Screenshots and video are kept{media} and logs{logs} after the item closes.",
       "keepDays": " {n} days",
       "keepForever": " for good",
-      "production": "On production sites there is no video, and logs are off by default."
+      "production": "On production sites there is no video, and logs are off by default.",
+      "managed": "Managed install (IT)",
+      "managedText": "IT can install Yoda Reporter on managed Chrome and Edge and keep it updated from this Yoda with the ExtensionSettings policy. Testers then need no zip and no Developer mode.",
+      "extensionId": "Extension ID",
+      "updateUrl": "Update URL",
+      "policyJson": "ExtensionSettings (JSON)",
+      "itGuide": "IT guide: Chrome, Edge and Intune"
     }
   }
 }

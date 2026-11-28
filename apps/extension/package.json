@@ -10,6 +10,8 @@
     "build:e2e": "tsx scripts/build.ts e2e",
     "build:zip": "rm -rf dist && tsx scripts/build.ts release --zip",
     "check:dist": "tsx scripts/check-dist.ts",
+    "crx:pack": "tsx scripts/crx3.ts pack",
+    "crx:verify": "tsx scripts/crx3.ts verify",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
     "e2e": "playwright test",
     "demo": "DEMO=1 playwright test"

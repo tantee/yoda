@@ -3,6 +3,7 @@ import { detectBuild } from '../capture/build'
 import type { PageMetadata } from '../capture/metadata'
 import { isProduction, pickRule, projectFor, type Rule, type SessionView } from '../rules/match'
 import { yodaFetch } from './api'
+import { instanceProfile, readPolicy } from './policy'
 import { profiles } from './store'
 
 /**
@@ -51,13 +52,23 @@ export async function mineRules(): Promise<Rule[]> {
   return Array.isArray(v) ? (v as Rule[]).map((r) => ({ ...r, source: 'mine' as const })) : []
 }
 
+/**
+ * The policy's rules, each on the profile its `instance` names (empty when that Yoda is not stored: it maps
+ * nothing, but its production mark still counts in productionVerdict).
+ */
 export async function policyRules(): Promise<Rule[]> {
-  try {
-    const v = (await chrome.storage.managed.get('rules'))?.rules
-    return Array.isArray(v) ? (v as Rule[]).map((r, i) => ({ ...r, id: `policy:${i}`, source: 'policy' as const, order: i })) : []
-  } catch {
-    return []
-  }
+  const { policy } = await readPolicy()
+  const list = await profiles()
+  return policy.rules.map((r, i) => ({
+    id: `policy:${i}`,
+    pattern: normalizeMatchPattern(r.pattern),
+    profileId: instanceProfile(r.instance, list)?.id ?? '',
+    projectId: r.projectId ?? null,
+    environment: r.environment ?? null,
+    production: r.production,
+    source: 'policy' as const,
+    order: i,
+  }))
 }
 
 async function cachedRules(profileId: string): Promise<Rule[] | null> {
@@ -168,6 +179,8 @@ export type Resolved = {
   production: boolean
   /** Video only where the page is known not to be production (productionVerdict `ok`). */
   videoAllowed: boolean
+  /** The replay buffer (D1): video allowed, the policy permits it, and a mapping rule covers the page. */
+  bufferAllowed: boolean
   profileId: string | null
   projectId: string | null
   via: 'rule' | 'repo' | null
@@ -183,23 +196,25 @@ export async function resolveUrl(url: string, opts: { refresh?: boolean; readBui
   const rules = await allRules({ refresh: opts.refresh })
   const verdict = await productionVerdict(url).catch(() => 'unknown' as const)
   const production = verdict === 'production'
-  const videoAllowed = verdict === 'ok'
+  const { policy } = await readPolicy()
+  const videoAllowed = verdict === 'ok' && policy.allowVideo
   const picked = pickRule(url, rules)
+  const bufferAllowed = videoAllowed && policy.allowBuffer && !!picked && !picked.rule.production
   const list = await profiles()
   if (picked) {
     const p = list.find((x) => x.id === picked.rule.profileId)
     const view = p ? await sessionView(p.id, p.isDefault) : null
     const r = view ? projectFor(url, null, [picked.rule], [view]) : null
-    return { production, videoAllowed, profileId: picked.rule.profileId, projectId: r?.projectId ?? null, via: r ? 'rule' : null, ruleId: picked.rule.id, why: picked.why }
+    return { production, videoAllowed, bufferAllowed, profileId: picked.rule.profileId, projectId: r?.projectId ?? null, via: r ? 'rule' : null, ruleId: picked.rule.id, why: picked.why }
   }
   const def = list.find((p) => p.isDefault && !p.needsReconnect)
   const build = def && opts.readBuild ? await opts.readBuild().catch(() => null) : null
   if (def && build?.repo) {
     const view = await sessionView(def.id, true)
     const r = view ? projectFor(url, build, [], [view]) : null
-    if (r) return { production, videoAllowed, profileId: r.profileId, projectId: r.projectId, via: 'repo', ruleId: null, why: [] }
+    if (r) return { production, videoAllowed, bufferAllowed, profileId: r.profileId, projectId: r.projectId, via: 'repo', ruleId: null, why: [] }
   }
-  return { production, videoAllowed, profileId: null, projectId: null, via: null, ruleId: null, why: [] }
+  return { production, videoAllowed, bufferAllowed, profileId: null, projectId: null, via: null, ruleId: null, why: [] }
 }
 
 /** The repo of the page's build, from what the page itself says (meta, well-known, headers). */

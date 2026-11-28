@@ -2,7 +2,8 @@
 # End-to-end check of a built and signed release directory, the way a host installs it. It serves the directory
 # from a local HTTP server and runs the directory's own install.sh against it with --base-url
 # http://127.0.0.1:<port>/releases/{version}/, with a stub `docker` first on PATH (nothing is pulled or started).
-# It checks that install.sh verified the signature and the checksum, unpacked the bundle and pinned the release
+# It checks that install.sh verified the signature and the checksum, unpacked the bundle (with its signed extension
+# package, extension/yoda-reporter-<version>.crx, when the bundle has one) and pinned the release
 # in release.env: the version, the image prefix and, given a digests file, exactly those image digests (also when
 # installed with a mirror's prefix: digests name content, not a registry). With a
 # real `docker compose` on the machine it also resolves the prod compose files with that release.env and checks
@@ -151,6 +152,18 @@ for f in docker-compose.yml docker-compose.prod.yml ops/deploy/deploy.sh ops/pro
   [ -f "$work/srv/yoda/$f" ] || fail "the bundle has no $f"
 done
 grep -qx "YODA_IMAGE_PREFIX=$prefix" "$work/srv/yoda/bundle.env" || fail "bundle.env does not name $prefix"
+# The signed extension package, when the bundle has one (a release without EXTENSION_CRX_KEY has none): unpacked
+# where the prod compose mounts it into core (./extension), named for this release, a CRX3 file.
+list=$(tar -tzf "$rel/yoda-$version.tar.gz") || fail "cannot list yoda-$version.tar.gz"
+crxs=$(printf '%s\n' "$list" | sed -n 's#^\(\./\)\{0,1\}\(extension/.*\.crx\)$#\2#p')
+if [ -n "$crxs" ]; then
+  [ "$crxs" = "extension/yoda-reporter-$version.crx" ] || fail "the bundle's extension package is not extension/yoda-reporter-$version.crx alone: $crxs"
+  [ -f "$work/srv/yoda/$crxs" ] || fail "install.sh did not unpack $crxs"
+  [ "$(od -An -tx1 -N8 "$work/srv/yoda/$crxs" | tr -d ' \n')" = 4372323403000000 ] || fail "$crxs is not a CRX3 file"
+  echo "check-release: the signed extension package is unpacked ($crxs)"
+else
+  echo 'check-release: no signed extension package (CRX) in this bundle'
+fi
 grep -q '^compose .* run --rm migrate$' "$work/docker.log" || fail 'deploy.sh did not run'
 case "$prefix" in
   ghcr.io/*) ! grep -q '^login' "$work/docker.log" || fail 'install.sh logged in to ghcr.io (its images are public)' ;;

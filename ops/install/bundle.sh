@@ -3,19 +3,24 @@
 # (.github/workflows/release.yml) uploads these files as the GitHub Release's assets; the GitLab release-bundle job
 # uploads the same directory to an internal mirror:
 #
-#   sh ops/install/bundle.sh <version> <image prefix> <out dir> [<digests file>]
+#   sh ops/install/bundle.sh <version> <image prefix> <out dir> [<digests file> [<extension crx>]]
 #
 # writes <out dir>/releases/<version>/:
 #   yoda-<version>.tar.gz  the compose files, ops/deploy/deploy.sh, ops/install/install.sh, ops/proxy/Caddyfile
 #                          (the optional built-in HTTPS proxy; its Caddy image is pinned by digest in
 #                          docker-compose.prod.yml), .env.example, CHANGELOG.md, docs/operations.md and bundle.env (YODA_IMAGE_PREFIX, YODA_VERSION, and
-#                          with a digests file YODA_<NAME>_DIGEST for core, portal, runner and backup)
+#                          with a digests file YODA_<NAME>_DIGEST for core, portal, runner and backup), and with
+#                          an extension CRX, extension/yoda-reporter-<version>.crx (the signed Yoda Reporter package
+#                          core serves to managed browsers: deploy directory ./extension, mounted read-only)
 #   install.sh             the installer, also on its own (download it, check it, then run it), with
 #                          RELEASE_VERSION='<version>' set, so it installs this release by default
 #   SHA256SUMS             both of the above
 # The digests file has one line per image, "<name> sha256:<64 hex>", for all four: the manifest digests the release
 # workflow pushed. They are signed with the bundle, and deploy.sh pins them in release.env, so a host runs exactly
 # the images that were built for the release, whatever a registry tag later points to.
+# The CRX is optional (a release without EXTENSION_CRX_KEY ships none; pass '' as the digests file to give a CRX
+# without digests); it travels inside the tarball, so it is checksummed and signed with the rest. The release
+# workflow verifies its signature (apps/extension/scripts/crx3.ts) before; here only its CRX3 magic is checked.
 # The file names are the asset names install.sh downloads. Signing is a separate step (the release job):
 # minisign -S -s <key> -m SHA256SUMS -t "yoda release <version>" writes SHA256SUMS.minisig, which install.sh
 # verifies. No secret is read here.
@@ -23,11 +28,12 @@
 # the last commit's time), gzip -n. Other tars (macOS) give the same contents, not the same bytes.
 set -eu
 
-[ $# -eq 3 ] || [ $# -eq 4 ] || { echo 'usage: bundle.sh <version> <image prefix> <out dir> [<digests file>]' >&2; exit 2; }
+[ $# -ge 3 ] && [ $# -le 5 ] || { echo 'usage: bundle.sh <version> <image prefix> <out dir> [<digests file> [<extension crx>]]' >&2; exit 2; }
 version=$1
 prefix=$2
 out=$3
 digests=${4:-}
+crx=${5:-}
 printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' ||
   { echo "bundle: not a release version: $version" >&2; exit 2; }
 case "$prefix" in
@@ -47,6 +53,13 @@ if [ -n "$digests" ]; then
   done
 fi
 
+if [ -n "$crx" ]; then
+  [ -f "$crx" ] || { echo "bundle: $crx is missing" >&2; exit 1; }
+  # "Cr24" then version 3 (u32 little-endian).
+  [ "$(od -An -tx1 -N8 "$crx" | tr -d ' \n')" = 4372323403000000 ] ||
+    { echo "bundle: $crx is not a CRX3 file" >&2; exit 2; }
+fi
+
 files='docker-compose.yml docker-compose.prod.yml ops/deploy/deploy.sh ops/install/install.sh ops/proxy/Caddyfile .env.example CHANGELOG.md docs/operations.md'
 for f in $files; do
   [ -f "$f" ] || { echo "bundle: $f is missing (run from the repository root)" >&2; exit 1; }
@@ -61,6 +74,11 @@ for f in $files; do
   cp "$f" "$stage/$f"
 done
 printf 'YODA_IMAGE_PREFIX=%s\nYODA_VERSION=%s\n%s' "$prefix" "$version" "$pins" > "$stage/bundle.env"
+if [ -n "$crx" ]; then
+  mkdir -p "$stage/extension"
+  cp "$crx" "$stage/extension/yoda-reporter-$version.crx"
+  files="$files extension/yoda-reporter-$version.crx"
+fi
 # The published install.sh (in the bundle and on its own) names its release: it installs that one by default, so
 # the one-liner of release N never resolves N+1 (the version is checked above: safe in sed).
 sed "s/^RELEASE_VERSION=''\$/RELEASE_VERSION='$version'/" ops/install/install.sh > "$stage/ops/install/install.sh"

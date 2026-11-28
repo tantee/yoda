@@ -1,3 +1,4 @@
+import { readPolicy } from './policy'
 import { productionVerdict } from './rules'
 
 /**
@@ -21,13 +22,23 @@ export type ClipJob = {
   /** The tab navigated to a page not known to be safe: the video is discarded. */
   tainted: boolean
 }
-export type Jobs = { clip?: ClipJob; buffer?: { tabId: number; startedAt: number } }
+/** The replay buffer (D1, sw/buffer.ts): which tab, since when, and what the report starts from. Never any video. */
+export type BufferJob = {
+  tabId: number
+  profileId: string
+  projectId?: string
+  attach?: { console: boolean; network: boolean }
+  startedAt: number
+  /** The page it was armed on. */
+  url: string
+}
+export type Jobs = { clip?: ClipJob; buffer?: BufferJob }
 
 export async function jobs(): Promise<Jobs> {
   return ((await chrome.storage.session.get(JOBS))[JOBS] as Jobs | undefined) ?? {}
 }
 
-async function setJobs(j: Jobs): Promise<void> {
+export async function setJobs(j: Jobs): Promise<void> {
   await chrome.storage.session.set({ [JOBS]: j })
 }
 
@@ -56,7 +67,7 @@ export async function closeOffscreenIfIdle(): Promise<boolean> {
 }
 
 export type StartClip = { tabId: number; profileId: string; projectId?: string; attach?: { console: boolean; network: boolean }; maxSeconds: number }
-export type StartError = 'production' | 'unknown_page' | 'busy' | 'capture_failed'
+export type StartError = 'production' | 'unknown_page' | 'busy' | 'capture_failed' | 'policy'
 
 /** The clip's frame: the tab's size scaled to at most 1280 wide, even numbers (VP8/VP9 need them). */
 export function clipSize(tab: { width?: number; height?: number }): { width?: number; height?: number } {
@@ -66,9 +77,9 @@ export function clipSize(tab: { width?: number; height?: number }): { width?: nu
   return { width: even(tab.width), height: even(tab.height) }
 }
 
-/** Starts run one at a time: two clicks must not both pass the busy check. */
+/** Starts (of a clip or the buffer) run one at a time: two clicks must not both pass the busy check. */
 let lock: Promise<unknown> = Promise.resolve()
-function serial<T>(fn: () => Promise<T>): Promise<T> {
+export function serial<T>(fn: () => Promise<T>): Promise<T> {
   const next = lock.then(fn, fn)
   lock = next.catch(() => {})
   return next
@@ -92,6 +103,8 @@ export async function clearStaleClip(now = Date.now()): Promise<void> {
  */
 export function startClip(o: StartClip): Promise<{ ok: true } | { ok: false; error: StartError }> {
   return serial(async () => {
+    // IT can turn video off for everyone (managed policy allowVideo).
+    if (!(await readPolicy()).policy.allowVideo) return { ok: false, error: 'policy' }
     const tab = await chrome.tabs.get(o.tabId)
     const url = tab.url ?? ''
     const verdict = await productionVerdict(url).catch(() => 'unknown' as const)

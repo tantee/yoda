@@ -904,6 +904,52 @@ describe.skipIf(!ci && !canInstall)('ops/install/install.sh (fixture bundle, tes
     expect(r.out).toContain('signature check FAILED')
   }, 30_000)
 
+  it.skipIf(!has('python3'))('bundle.sh with a CRX lists extension/yoda-reporter-<v>.crx in the tarball, and check-release passes', async () => {
+    const dist = join(work, 'with-crx')
+    mkdirSync(dist)
+    // Only the magic matters to bundle.sh and check-release (the workflow verifies the signature with crx3.ts first).
+    const crx = join(dist, 'packed.crx')
+    writeFileSync(crx, Buffer.concat([Buffer.from('Cr24'), Buffer.from([3, 0, 0, 0]), Buffer.from('header and zip')]))
+    const b = spawnSync('sh', ['ops/install/bundle.sh', version, 'registry.example.org/group/yoda', dist, '', crx], { cwd: root, encoding: 'utf8' })
+    expect(b.status, b.stderr).toBe(0)
+    const rel = join(dist, 'releases', version)
+    const list = spawnSync('tar', ['-tzf', join(rel, `yoda-${version}.tar.gz`)], { encoding: 'utf8' }).stdout.split('\n')
+    expect(list).toContain(`extension/yoda-reporter-${version}.crx`)
+    expect(readdirSync(rel).sort()).toEqual(['SHA256SUMS', 'install.sh', `yoda-${version}.tar.gz`])
+    expect(spawnSync('tar', ['-xzOf', join(rel, `yoda-${version}.tar.gz`), `extension/yoda-reporter-${version}.crx`]).stdout.equals(readFileSync(crx))).toBe(true)
+    sign(join(work, 'key'), join(rel, 'SHA256SUMS'), `yoda release ${version}`)
+    const r = await run('sh', ['ops/install/check-release.sh', version, rel, 'registry.example.org/group/yoda'], {
+      cwd: root,
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: work, YODA_RELEASE_PUBKEY: pub },
+    })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain(`check-release: the signed extension package is unpacked (extension/yoda-reporter-${version}.crx)`)
+    expect(r.out).toContain(`check-release: ${version} verified end to end`)
+
+    // Not a CRX, or missing: refused before anything is written.
+    writeFileSync(join(dist, 'not.crx'), 'PK\x03\x04 a zip')
+    const bad = spawnSync('sh', ['ops/install/bundle.sh', version, 'registry.example.org/group/yoda', join(dist, 'bad'), '', join(dist, 'not.crx')], { cwd: root, encoding: 'utf8' })
+    expect(bad.status).toBe(2)
+    expect(bad.stderr).toContain('is not a CRX3 file')
+    expect(existsSync(join(dist, 'bad'))).toBe(false)
+    const missing = spawnSync('sh', ['ops/install/bundle.sh', version, 'registry.example.org/group/yoda', join(dist, 'bad'), '', join(dist, 'none.crx')], { cwd: root, encoding: 'utf8' })
+    expect(missing.status).toBe(1)
+    expect(missing.stderr).toContain('none.crx is missing')
+  }, 60_000)
+
+  it.skipIf(!has('python3'))('without one, the bundle is unchanged and check-release passes', async () => {
+    const rel = join(work, 'dist/releases', version)
+    const list = spawnSync('tar', ['-tzf', join(rel, `yoda-${version}.tar.gz`)], { encoding: 'utf8' }).stdout
+    expect(list).not.toMatch(/^extension\//m)
+    const r = await run('sh', ['ops/install/check-release.sh', version, rel, 'registry.example.org/group/yoda'], {
+      cwd: root,
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: work, YODA_RELEASE_PUBKEY: pub },
+    })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain('check-release: no signed extension package (CRX) in this bundle')
+    expect(r.out).not.toContain('extension package is unpacked')
+  }, 30_000)
+
   /** curl ... | sh -s -- ...: install.sh read from a pipe, in the release directory next to a signed SHA256SUMS it
    * cannot see (piped, $0 is the shell): it downloads SHA256SUMS and the signature for the version. */
   /** The published install.sh (it names its release), or with `repo` the repository's (no release named: latest). */
@@ -1767,6 +1813,19 @@ describe.skipIf(!posix)('ops/install/release-notes.sh', () => {
     expect(notes('1.0.1', log).stderr).toContain('no notes for 1.0.1')
     expect(notes('1.0.0', '## 1.0.0\n\n## 0.9.0\n- x\n').status).toBe(1)
     expect(notes('1.0', log).status).toBe(2)
+  })
+
+  it('release-notes.sh --no-crx appends the line', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yoda-notes-'))
+    writeFileSync(join(dir, 'CHANGELOG.md'), log)
+    const line = 'This release has no signed extension package (CRX); managed Chrome and Edge installs keep their current version.'
+    const r = spawnSync('sh', [join(root, 'ops/install/release-notes.sh'), '--no-crx', '1.0.0', join(dir, 'CHANGELOG.md')], { encoding: 'utf8' })
+    expect(r).toMatchObject({ status: 0, stdout: `First.\n\n### Part\n\n- one\n\n${line}\n` })
+    // Without the flag, the notes alone; the flag still needs notes.
+    expect(spawnSync('sh', [join(root, 'ops/install/release-notes.sh'), '1.0.0', join(dir, 'CHANGELOG.md')], { encoding: 'utf8' }).stdout).not.toContain('CRX')
+    expect(spawnSync('sh', [join(root, 'ops/install/release-notes.sh'), '--no-crx', '1.0.1', join(dir, 'CHANGELOG.md')]).status).toBe(1)
+    expect(spawnSync('sh', [join(root, 'ops/install/release-notes.sh'), '--no-crx']).status).toBe(2)
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it.each([['1.1.0'], ['1.2.0']])('finds the notes of the released %s in the real CHANGELOG.md', (v) => {

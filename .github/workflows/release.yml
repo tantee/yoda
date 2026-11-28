@@ -9,9 +9,14 @@
 #   `v`, the YODA_VERSION a host pins) and sha-<short sha>, and the GitHub Release is created with the
 #   CHANGELOG.md section of that version as its notes. The jobs that sign or publish run in the `release`
 #   environment, which only v* tags may use (docs/releasing.md, one-time setup).
+# - The bundle also carries the Yoda Reporter extension as a signed CRX (extension/yoda-reporter-<version>.crx,
+#   which core serves to managed browsers), packed from the clean release zip with the EXTENSION_CRX_KEY secret and
+#   verified against the committed keys/yoda-reporter.pub. Without that secret a release still publishes, with a
+#   warning, no CRX and a line in the notes; a key that does not match keys/yoda-reporter.pub fails the release.
 # - A pull request touching the release files, or a manual run (it has no inputs), is always a dry run: the same
 #   builds for linux/amd64 and linux/arm64 on native runners, merged in a registry local to the job, nothing
 #   pushed, no packages permission, the bundle signed with a throwaway key made in the job (never stored or uploaded), and install.sh verifying it end to end against a local HTTP server.
+#   The CRX is packed with a throwaway key too, and verified with that key's ID.
 #
 # A tag that cannot be signed publishes no tag and no release (the untagged image digests it pushed are unused).
 # A failed real run is recovered with "Re-run failed jobs", which reuses the signed bundle and the digests.
@@ -425,6 +430,8 @@ jobs:
     outputs:
       # A dry run's throwaway public key (empty on a real release), for one-line-install.
       pubkey: ${{ steps.ephemeral.outputs.pubkey }}
+      # A real release: true with the signed CRX in the bundle, false without EXTENSION_CRX_KEY (the notes say so).
+      crx: ${{ steps.crx.outputs.crx }}
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       IMAGE_PREFIX: ${{ needs.meta.outputs.prefix }}
@@ -435,6 +442,73 @@ jobs:
           persist-credentials: false
       - name: tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
+      # pnpm from package.json's packageManager, node from .nvmrc; no cache (a release never reads what pull
+      # requests wrote).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: build the extension zip
+        run: |
+          set -eu
+          # The clean release build (the core image builds the same zip), stamped with the commit's time.
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          pnpm install --frozen-lockfile --ignore-scripts --filter @yoda/extension...
+          pnpm --filter @yoda/extension build:zip && pnpm --filter @yoda/extension check:dist
+      - id: crx
+        name: sign the extension CRX with the release key
+        if: needs.meta.outputs.real == 'true'
+        env:
+          EXTENSION_CRX_KEY: ${{ secrets.EXTENSION_CRX_KEY }}
+        run: |
+          set -eu
+          crx3() { apps/extension/node_modules/.bin/tsx apps/extension/scripts/crx3.ts "$@"; }
+          # Not set yet: the release still publishes, without the CRX (docs/releasing.md, "A release without the CRX").
+          if [ -z "${EXTENSION_CRX_KEY:-}" ]; then
+            echo "::warning::EXTENSION_CRX_KEY is not set (neither in the release environment nor in the repository): this release ships the extension zip (in the core image) without a signed CRX, so managed installs cannot update from it (docs/releasing.md)."
+            echo "crx=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          key="$RUNNER_TEMP/yoda-reporter.pem"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$EXTENSION_CRX_KEY" > "$key")
+          pub=$(crx3 pubkey "$key") ||
+            { echo "::error::EXTENSION_CRX_KEY is not an unencrypted RSA private key in PEM (docs/releasing.md)."; exit 1; }
+          if [ "$pub" != "$(tr -d '[:space:]' < keys/yoda-reporter.pub)" ]; then
+            echo "::error::EXTENSION_CRX_KEY does not match keys/yoda-reporter.pub: the extension would get another ID (docs/releasing.md)."
+            exit 1
+          fi
+          set -- apps/extension/release/yoda-reporter-*.zip
+          { [ $# -eq 1 ] && [ -f "$1" ]; } || { echo "::error::No single extension zip in apps/extension/release: $*"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/crx"
+          out="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"
+          crx3 pack "$1" "$key" "$out"
+          crx3 verify "$out" --expect-id "$(crx3 official-id)"
+          echo "crx=true" >> "$GITHUB_OUTPUT"
+      - id: crx-dry
+        name: sign the extension CRX with a throwaway key (dry run)
+        if: needs.meta.outputs.real != 'true'
+        run: |
+          set -eu
+          crx3() { apps/extension/node_modules/.bin/tsx apps/extension/scripts/crx3.ts "$@"; }
+          # Made here, used once, deleted before the check, never stored or uploaded: a dry run never touches
+          # EXTENSION_CRX_KEY. The CRX is verified with the throwaway key's ID.
+          eph="$RUNNER_TEMP/crx-ephemeral"
+          mkdir -m 700 "$eph"
+          trap 'rm -rf "$eph"' EXIT
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$eph/crx.pem" 2> /dev/null
+          crx3 pubkey "$eph/crx.pem" > "$eph/crx.pub"
+          id=$(crx3 id "$eph/crx.pub")
+          set -- apps/extension/release/yoda-reporter-*.zip
+          { [ $# -eq 1 ] && [ -f "$1" ]; } || { echo "::error::No single extension zip in apps/extension/release: $*"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/crx"
+          out="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"
+          crx3 pack "$1" "$eph/crx.pem" "$out"
+          rm -f "$eph/crx.pem"
+          crx3 verify "$out" --expect-id "$id"
+          echo "throwaway CRX ID: $id"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digest-*
@@ -452,7 +526,11 @@ jobs:
           # Reproducible: every mtime is the commit's time (GNU tar, gzip -n).
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          sh ops/install/bundle.sh "$VERSION" "$IMAGE_PREFIX" dist "$RUNNER_TEMP/digests.txt"
+          # The signed CRX, when one was packed above (none on a release without EXTENSION_CRX_KEY).
+          crx="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"
+          set --
+          [ ! -f "$crx" ] || set -- "$crx"
+          sh ops/install/bundle.sh "$VERSION" "$IMAGE_PREFIX" dist "$RUNNER_TEMP/digests.txt" "$@"
       - name: sign SHA256SUMS with the release key
         if: needs.meta.outputs.real == 'true'
         env:
@@ -643,9 +721,13 @@ jobs:
       - name: create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          CRX: ${{ needs.bundle.outputs.crx }}
         run: |
           set -eu
-          sh ops/install/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          # A release made without EXTENSION_CRX_KEY says so in its notes.
+          set --
+          [ "$CRX" != false ] || set -- --no-crx
+          sh ops/install/release-notes.sh "$@" "$VERSION" > "$RUNNER_TEMP/notes.md"
           # The asset names install.sh downloads (bundle.sh writes them).
           set -- assets/install.sh "assets/yoda-$VERSION.tar.gz" assets/SHA256SUMS assets/SHA256SUMS.minisig
           for f in "$@"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done

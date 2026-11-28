@@ -336,6 +336,24 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
     expect(releasing).toContain('an `## Unreleased` section is never published')
     expect(read('docs/design/installer-proposal.md')).toMatch(/^\| D1 \|.*Decided 2026-11-27 \(owner\): \(b\) GitHub Releases \+ GHCR/m)
   })
+
+  it('documents the extension CRX key: the secret, the public-half check, rotation and a release without it', () => {
+    for (const s of [
+      'openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out yoda-reporter.pem',
+      // Where the minisign secrets live today (the repository), and the environment variant.
+      'gh secret set EXTENSION_CRX_KEY < yoda-reporter.pem',
+      'gh secret set --env release EXTENSION_CRX_KEY < yoda-reporter.pem',
+      `[ "$(openssl pkey -in yoda-reporter.pem -pubout -outform DER | openssl base64 -A)" = "$(tr -d '[:space:]' < keys/yoda-reporter.pub)" ] && echo match`,
+      '## Rotating the extension key',
+      '**re-push the policy**',
+      '## A release without the CRX',
+      'This release has no signed extension package (CRX); managed Chrome and Edge installs keep their current version.',
+      '`/api/extension/updates.xml` answers 404',
+    ]) expect(releasing, s).toContain(s)
+    for (const a of ['#rotating-the-extension-key', '#a-release-without-the-crx']) expect(releasing).toContain(`](${a})`)
+    // The notes line is the one release-notes.sh --no-crx prints.
+    expect(read('ops/install/release-notes.sh')).toContain('This release has no signed extension package (CRX); managed Chrome and Edge installs keep their current version.')
+  })
 })
 
 describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () => {

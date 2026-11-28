@@ -78,6 +78,9 @@ services:
     # Read-write: core writes the setup token into its own core/ directory.
     volumes:
       - yoda-bootstrap:/var/lib/yoda
+      # The signed Yoda Reporter CRX from the release bundle (extension/yoda-reporter-<version>.crx), served with
+      # updates.xml to managed browsers; empty for a release made without EXTENSION_CRX_KEY (deploy.sh creates it).
+      - ./extension:/srv/yoda-extension:ro
     environment:
       # Every setting the UI can edit is passed with an empty default: empty counts as unset, so it is editable in System
       # settings (and at /recovery) unless .env sets it. Only bootstrap-only values (§8) have a default or a fixed

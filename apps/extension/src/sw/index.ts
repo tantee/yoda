@@ -5,12 +5,14 @@ import { purgeOldDrafts } from '../drafts/db'
 import { TabChangedError } from '../capture/screenshot'
 import { deleteClip, getClip, purgeClips } from '../drafts/clips'
 import { clearStaleClip, endClip, jobs, onClipTabNavigated, startClip, stopClip } from './offscreen'
+import { armBuffer, bufferState, disarmBuffer, onBufferDisarmed, onBufferTabNavigated, onBufferTabRemoved, saveBuffer } from './buffer'
 import { injectCapture } from './inject'
 import { pageMetadata, startReport } from './report-start'
 import { allRules, deleteMineRule, repoOf, resolveUrl, saveMineRule } from './rules'
 import { pickRule } from '../rules/match'
 import { onMessage } from './messages'
 import { exchangeProfile, removeProfile, updateProfileSettings } from './profiles'
+import { applyPolicy, readPolicy } from './policy'
 import { initSecrets } from './secrets'
 import { getProfile } from './store'
 
@@ -24,6 +26,18 @@ const purge = () => {
   void purgeClips(Date.now(), 3600_000).catch(() => 0)
 }
 purge()
+// Managed policy: applied at start and whenever IT changes it.
+const policy = () =>
+  void readPolicy()
+    .then(async ({ policy: p }) => {
+      await applyPolicy(p)
+      // Video or the buffer turned off: stop what records now (its video would be dropped at save anyway).
+      if (!p.allowVideo || !p.allowBuffer) await disarmBuffer('user')
+      if (!p.allowVideo) await stopClip()
+    })
+    .catch(() => {})
+policy()
+chrome.storage.onChanged?.addListener((_changes, area) => area === 'managed' && policy())
 chrome.runtime.onStartup?.addListener(() => {
   void initSecrets()
   purge()
@@ -105,6 +119,19 @@ onMessage(async (m, { sender }) => {
       await deleteClip(m.clipId)
       return { ok: true, ...r }
     }
+    case 'buffer.arm':
+      // Shorter segments are for the e2e run only: a release build always records 30 s segments.
+      return armBuffer({ ...m, segmentMs: import.meta.env.VITE_TARGET === 'e2e' ? m.segmentMs : undefined })
+    case 'buffer.disarm':
+      await disarmBuffer('user')
+      return { ok: true }
+    case 'buffer.save':
+      return saveBuffer()
+    case 'buffer.state':
+      return { ok: true, buffer: await bufferState() }
+    case 'buffer.disarmed':
+      await onBufferDisarmed(m.reason)
+      return { ok: true }
     case 'mapping.resolve': {
       const tab = await chrome.tabs.get(m.tabId)
       const url = tab.url ?? ''
@@ -120,6 +147,8 @@ onMessage(async (m, { sender }) => {
     }
     case 'rules.deleteMine':
       return deleteMineRule(m.id)
+    case 'policy.get':
+      return { ok: true, ...(await readPolicy()) }
     case 'profile.update':
       return updateProfileSettings(m.profileId, m)
     case 'mapping.test': {
@@ -139,6 +168,13 @@ const countsOf = (e: Awaited<ReturnType<typeof entries>>) => ({ console: e.conso
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   void onTabUpdated(tabId, change, tab, injectCapture).catch(() => {})
   // A clip records across navigation: each new page is checked (onClipTabNavigated).
-  if (change.status === 'loading' || change.url) void onClipTabNavigated(tabId, change.url ?? tab.url).catch(() => {})
+  if (change.status === 'loading' || change.url) {
+    void onClipTabNavigated(tabId, change.url ?? tab.url).catch(() => {})
+    // The buffer too: it runs only on a mapped page known not to be production.
+    void onBufferTabNavigated(tabId, change.url ?? tab.url).catch(() => {})
+  }
 })
-chrome.tabs.onRemoved.addListener((tabId) => void onTabRemoved(tabId).catch(() => {}))
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void onTabRemoved(tabId).catch(() => {})
+  void onBufferTabRemoved(tabId).catch(() => {})
+})

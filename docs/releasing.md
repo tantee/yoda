@@ -13,6 +13,8 @@ there by default. An internal mirror is optional ([below](#internal-mirror)).
 - [Pinned build inputs](#pinned-build-inputs)
 - [Internal mirror](#internal-mirror)
 - [Rotating the signing key](#rotating-the-signing-key)
+- [Rotating the extension key](#rotating-the-extension-key)
+- [A release without the CRX](#a-release-without-the-crx)
 
 ## What a release is
 
@@ -28,8 +30,11 @@ because the Reporter extension's Chrome version is derived from it (`1.2.0-rc.3`
 no `eval` or remote code, no private key, the version) and copies it to `/app/extension/`, where the Help page's
 download serves it. Its manifest `key` is the public key [`keys/yoda-reporter.pub`](../keys/yoda-reporter.pub),
 which fixes the extension ID `hcnhkfonaflhcknbhcphbfgpdfmgmibm` (`OFFICIAL_EXTENSION_ID` in `packages/shared`; a
-test keeps the two equal). The owner holds the matching private key, which no build reads; it is needed only to
-sign a `.crx` for managed installs.
+test keeps the two equal). The owner holds the matching private key, which no build reads. Only the release
+workflow uses it, from the `EXTENSION_CRX_KEY` secret, to sign the `.crx` that managed Chrome and Edge installs
+download (one-time setup, step 6). The signed CRX travels in the release bundle as
+`extension/yoda-reporter-<version>.crx`. Core serves it, with `updates.xml`, from the deploy directory's
+`extension/`, which the prod compose mounts read-only at `/srv/yoda-extension`.
 
 Only a pushed `v*` tag publishes anything. A pull request or a manual run (**Actions → Release → Run workflow**,
 which has no options) is always a [dry run](#dry-runs).
@@ -58,11 +63,19 @@ The tag starts [`.github/workflows/release.yml`](../.github/workflows/release.ym
    host would, and checks that `release.env` and the compose files pin the pushed digests, that the optional
    built-in proxy runs a Caddy image pinned by version and digest, and that the bundle's Caddyfile passes
    `caddy validate` in it for each certificate mode (`ops/install/check-release.sh`).
+
+   Before `bundle.sh`, the job builds the clean extension zip (`build:zip`, `check:dist`) and signs it as a CRX3
+   with `EXTENSION_CRX_KEY` (`apps/extension/scripts/crx3.ts`: `node:crypto`, no dependency). The key is written
+   to the runner's temp directory under `umask 077` and removed when the step ends. The job checks that the key's
+   public half equals `keys/yoda-reporter.pub` and verifies the CRX against `OFFICIAL_EXTENSION_ID`. Then
+   `bundle.sh` adds the CRX to the tarball, so the minisign signature covers it, and `check-release.sh` checks that
+   `install.sh` unpacked it. If the secret is missing or empty, the release still publishes without a CRX
+   ([below](#a-release-without-the-crx)). If the key does not match `keys/yoda-reporter.pub`, the job fails.
 4. **tag** checks the signed bundle's signature again, reads the digests from its `bundle.env` and only then
    tags those digests `<version>` and `sha-<short commit>` (`docker buildx imagetools create`), checking that
    each tag resolves to the signed digest. No `latest` tag: hosts always pin a version.
 5. **release** creates the GitHub Release for the tag. Its notes are the `CHANGELOG.md` section
-   (`ops/install/release-notes.sh`). The assets are `install.sh`, `yoda-<version>.tar.gz`, `SHA256SUMS` and
+   (`ops/install/release-notes.sh`; with `--no-crx` on a release without the CRX). The assets are `install.sh`, `yoda-<version>.tar.gz`, `SHA256SUMS` and
    `SHA256SUMS.minisig`. A version with a suffix (`-rc.1`, `-beta.2`) is marked as a pre-release.
 
 A tag that cannot be signed therefore publishes no image tag and no release; the untagged digests it pushed are
@@ -81,7 +94,7 @@ for an installed host.
 
 Steps 1 to 2 are **done**: the release key pair exists (key id `C73EF0AF404BAE84`) and its public half is
 committed and embedded. The repository-level secrets are set too, but **step 3 is required before the first tag**:
-move them into the `release` environment. Steps 4 and 5 remain as well.
+move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, the extension key, is optional: without it releases ship no signed CRX).
 
 1. **Make the signing key pair** (done) on a trusted machine, with a password (the workflow refuses an empty
    `MINISIGN_PASSWORD`, so the key must have one):
@@ -132,6 +145,37 @@ move them into the `release` environment. Steps 4 and 5 remain as well.
 
    Check it from a machine that is not logged in: `docker logout ghcr.io && docker pull ghcr.io/tantee/yoda/core:<version>`.
    Until then `install.sh` offers `docker login ghcr.io` when its pull fails.
+6. **The extension signing key** (owner only; **not set yet**). Until it is set, every release publishes without
+   a signed CRX ([below](#a-release-without-the-crx)). The public half is already committed as
+   [`keys/yoda-reporter.pub`](../keys/yoda-reporter.pub), so use the private key that belongs to that file. Do not
+   generate a new one: a new key gives the extension another ID ([rotating the extension key](#rotating-the-extension-key)).
+   The key pair was made once, on a trusted machine, with:
+
+   ```bash
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out yoda-reporter.pem
+   ```
+
+   `yoda-reporter.pem` is unencrypted (the packer refuses a password-protected key), so keep it offline, like
+   `yoda.key`, with a backup copy. First check that its public half is the committed one. The command prints
+   `match` only then:
+
+   ```bash
+   [ "$(openssl pkey -in yoda-reporter.pem -pubout -outform DER | openssl base64 -A)" = "$(tr -d '[:space:]' < keys/yoda-reporter.pub)" ] && echo match
+   ```
+
+   Then store it as a secret next to the minisign secrets. The workflow reads `EXTENSION_CRX_KEY` the same way as
+   `MINISIGN_SECRET_KEY`: from the `release` environment when it is set there, else from the repository. Today the
+   minisign secrets are repository secrets, so set it at the repository level too:
+
+   ```bash
+   gh secret set EXTENSION_CRX_KEY < yoda-reporter.pem
+   gh secret list                                         # EXTENSION_CRX_KEY listed
+   ```
+
+   When step 3 moves the secrets into the `release` environment, move this one with them:
+   `gh secret set --env release EXTENSION_CRX_KEY < yoda-reporter.pem`, then `gh secret delete EXTENSION_CRX_KEY`.
+   The next release's **bundle** log then shows `crx3: … verified, ID hcnhkfonaflhcknbhcphbfgpdfmgmibm`, and its
+   notes have no "no signed extension package" line.
 
 ## Cut a release
 
@@ -216,6 +260,10 @@ Dockerfiles, the compose files or `CHANGELOG.md`) runs the same workflow as a dr
   minisign from apt and Docker from Docker's apt repository (Compose 2.24 or later), stops at the daemon (no
   systemd); then, with `dockerd` started by hand, that it verifies the release, creates `/srv/yoda` with sudo for
   that user and unpacks it, and stops at the image pull, because a dry run's images are never pushed;
+- builds the extension zip and packs it as a CRX with a throwaway key, made in a `0700` temp directory, used once
+  and deleted before the CRX is verified with that key's ID (the log shows `throwaway CRX ID: …`). It never reads
+  `EXTENSION_CRX_KEY`. The CRX goes into the dry-run bundle, and `check-release.sh` checks that `install.sh`
+  unpacked it;
 - checks that the newest `CHANGELOG.md` section extracts as notes;
 - creates no release and no image tag. Its only artifacts are the four one-line digest files, kept for a day;
   no build record is uploaded (`DOCKER_BUILD_RECORD_UPLOAD=false`).
@@ -333,3 +381,45 @@ YODA_RELEASE_SIGNING_PASSWORD if you run it, and cut the next release. Installs 
 are not affected: the script only runs once, at install time, and upgrades go through `deploy.sh`. Older
 releases stay signed with the old key, so keep publishing the old public key (for example as
 `keys/yoda-release-<old key id>.pub`) for anyone who checks them later.
+
+## Rotating the extension key
+
+Avoid it. The extension ID is derived from the key, so a new key makes a **new extension** for every browser:
+
+- managed installs keep the old ID until IT replaces it in the policy;
+- Yoda's allowlist (`extension.allowedIds`) and the connected browsers' grants belong to the old ID;
+- people who loaded the zip by hand must load the new one.
+
+Rotate only when the old private key is lost or exposed. Make a new pair as in the one-time setup (step 6), then,
+in one pull request:
+
+- `keys/yoda-reporter.pub`: the new public half (`openssl pkey -in yoda-reporter.pem -pubout -outform DER | openssl base64 -A`);
+- `OFFICIAL_EXTENSION_ID` in `packages/shared/src/extension-id.ts`: the new ID (the tests compute it from the key
+  and fail until the two agree), and the ID wherever the docs name it;
+- the `.gitleaks.toml` allowlist entry for the public key.
+
+Then set `EXTENSION_CRX_KEY` again (`gh secret set EXTENSION_CRX_KEY < yoda-reporter.pem`, or with
+`--env release` once the secrets live in the environment) and cut a release. After that release is deployed,
+**re-push the policy**: IT replaces the old ID with the new one in `ExtensionSettings` (the Help page's managed
+section shows the new JSON, and the IT guide explains the change), and admins add the new ID to
+`extension.allowedIds` if they keep a list. Testers then connect the new extension again. Keep the old public key
+(for example as `keys/yoda-reporter-<old ID>.pub`) so that anyone can still check old CRX files.
+
+## A release without the CRX
+
+While `EXTENSION_CRX_KEY` is not set (or is empty), a release still publishes:
+
+- the **bundle** job logs a warning: `EXTENSION_CRX_KEY is not set (neither in the release environment nor in the repository): this release ships
+  the extension zip (in the core image) without a signed CRX, so managed installs cannot update from it`;
+- the bundle has no `extension/` CRX, and the release notes end with this line:
+
+  > This release has no signed extension package (CRX); managed Chrome and Edge installs keep their current version.
+
+- core still serves the zip from the image (the Help page's download, for loading by hand), but
+  `/api/extension/updates.xml` answers 404 and the Help page hides the managed install section. Managed browsers
+  keep the version they have until a release with a CRX is deployed.
+
+A key that is set but does not match `keys/yoda-reporter.pub` is **not** treated this way: the release fails
+(`EXTENSION_CRX_KEY does not match keys/yoda-reporter.pub`), because its CRX would install as another extension.
+Fix the secret (one-time setup, step 6) and re-run the failed jobs. The GitLab mirror pipeline
+(`.gitlab-ci.yml`) builds no CRX either, so installs from it behave the same way.

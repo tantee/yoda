@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ExtensionLatest } from '@yoda/shared'
+import { isReleaseVersion, manifestVersion, OFFICIAL_EXTENSION_ID, type ExtensionLatest } from '@yoda/shared'
 
 /** The release files core may serve: `yoda-reporter-<version>.zip` / `.crx`, nothing else (no paths). */
 export const EXTENSION_FILE_RE = /^yoda-reporter-\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?\.(zip|crx)$/
@@ -26,11 +26,46 @@ export async function findExtensionFile(dirs: readonly string[], name: string): 
 
 export const openExtensionFile = (path: string) => createReadStream(path)
 
-/** The release built for this Yoda version, when core can serve its zip (and the signed CRX when present). */
-export async function latestExtension(dirs: readonly string[], version: string, publicUrl: string): Promise<ExtensionLatest> {
-  const base = `${publicUrl.replace(/\/+$/, '')}/api/extension/download`
+const downloadBase = (publicUrl: string) => `${publicUrl.replace(/\/+$/, '')}/api/extension/download`
+
+/**
+ * The signed CRX of this Yoda version, for managed installs: its download URL, or null when there is none (a release
+ * made without EXTENSION_CRX_KEY), when there is no official extension ID, or for a version Chrome cannot take.
+ */
+export async function managedCrxUrl(dirs: readonly string[], version: string, publicUrl: string, officialId: string | null = OFFICIAL_EXTENSION_ID): Promise<string | null> {
+  if (!officialId || !isReleaseVersion(version)) return null
+  const crx = `yoda-reporter-${version}.crx`
+  return (await findExtensionFile(dirs, crx)) ? `${downloadBase(publicUrl)}/${crx}` : null
+}
+
+/**
+ * The release built for this Yoda version, when core can serve its zip. `crxUrl` is set only when updates.xml
+ * answers too (the Help page shows its managed install section for it).
+ */
+export async function latestExtension(dirs: readonly string[], version: string, publicUrl: string, officialId: string | null = OFFICIAL_EXTENSION_ID): Promise<ExtensionLatest> {
   const zip = `yoda-reporter-${version}.zip`
   if (!(await findExtensionFile(dirs, zip))) return null
-  const crx = `yoda-reporter-${version}.crx`
-  return { version, zipUrl: `${base}/${zip}`, crxUrl: (await findExtensionFile(dirs, crx)) ? `${base}/${crx}` : null }
+  return { version, zipUrl: `${downloadBase(publicUrl)}/${zip}`, crxUrl: await managedCrxUrl(dirs, version, publicUrl, officialId) }
+}
+
+const xmlAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
+
+/** Chrome's update manifest (the `update_url` of a managed install): one app, its CRX and manifest version. */
+export function updatesXml(opts: { id: string; version: string; codebase: string }): string {
+  return [
+    "<?xml version='1.0' encoding='UTF-8'?>",
+    "<gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>",
+    `  <app appid='${xmlAttr(opts.id)}'>`,
+    `    <updatecheck codebase='${xmlAttr(opts.codebase)}' version='${xmlAttr(opts.version)}' />`,
+    '  </app>',
+    '</gupdate>',
+    '',
+  ].join('\n')
+}
+
+/** updates.xml for this Yoda version, or null when there is no managed install to offer (see managedCrxUrl). */
+export async function extensionUpdates(dirs: readonly string[], version: string, publicUrl: string, officialId: string | null = OFFICIAL_EXTENSION_ID): Promise<string | null> {
+  const codebase = await managedCrxUrl(dirs, version, publicUrl, officialId)
+  if (!codebase || !officialId) return null
+  return updatesXml({ id: officialId, version: manifestVersion(version).version, codebase })
 }
