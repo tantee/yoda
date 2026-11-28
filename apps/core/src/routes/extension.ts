@@ -2,6 +2,7 @@ import {
   DEFECT_LIMITS,
   DEFECT_TYPES,
   EXTENSION_API_VERSION,
+  OFFICIAL_EXTENSION_ID,
   ExtensionAuthorize,
   ExtensionMappings,
   ExtensionSession,
@@ -21,7 +22,7 @@ import { gitlabRules } from '../gitlab/environments.js'
 import { appUrlRules } from '../projects/app-urls.js'
 import type { RateLimiter } from '../settings/rate-limit.js'
 import { VERSION } from '../version.js'
-import { DEFAULT_EXTENSION_DIRS, findExtensionFile, latestExtension, openExtensionFile } from '../extension/files.js'
+import { DEFAULT_EXTENSION_DIRS, extensionUpdates, findExtensionFile, latestExtension, openExtensionFile } from '../extension/files.js'
 import { extensionDefectRoutes } from './extension-defects.js'
 
 /** Every kind a staff member may file; "bug-fix request" is optional for the tester (D1). */
@@ -58,11 +59,24 @@ export function extensionRoutes(app: FastifyInstance, limits: ExtensionLimits = 
   extensionDefectRoutes(app, limits)
 
   const dirs = () => app.deps.config.extensionDirs ?? DEFAULT_EXTENSION_DIRS
-  const latest = () => latestExtension(dirs(), VERSION, app.deps.config.portalUrl)
+  const officialId = () => (app.deps.config.extensionOfficialId === undefined ? OFFICIAL_EXTENSION_ID : app.deps.config.extensionOfficialId)
+  const latest = () => latestExtension(dirs(), VERSION, app.deps.config.portalUrl, officialId())
 
   // Downloads (plan A12): the zip for the Help page, the signed CRX for managed installs. Public: the files are
   // the same for everyone and carry no secrets.
   app.get('/extension/latest', { config: { public: true, extension: 'public' } }, async () => latest())
+
+  // Chrome's update manifest for managed installs (ExtensionSettings update_url): the signed CRX of this version.
+  // 404 without one (a release made without EXTENSION_CRX_KEY) or without an official ID.
+  app.get('/extension/updates.xml', { config: { public: true, extension: 'public' } }, async (_request, reply) => {
+    const xml = await extensionUpdates(dirs(), VERSION, app.deps.config.portalUrl, officialId())
+    if (!xml) throw notFound()
+    return reply
+      .header('Content-Type', 'application/xml; charset=utf-8')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Cache-Control', 'public, max-age=300')
+      .send(xml)
+  })
 
   app.get('/extension/download/:file', { config: { public: true, extension: 'public' } }, async (request, reply) => {
     const { file } = DownloadParams.parse(request.params)

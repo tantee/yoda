@@ -80,6 +80,8 @@ export type Config = {
   }
   /** Yoda Reporter file directories (YODA_EXTENSION_DIRS), searched in order. */
   extensionDirs?: string[]
+  /** Tests only (never from the environment): another official extension ID than OFFICIAL_EXTENSION_ID, or null. */
+  extensionOfficialId?: string | null
 }
 
 const modelId = z.string().regex(/^(anthropic|openai):.+$/, 'must be provider:model with provider anthropic or openai')

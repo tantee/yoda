@@ -2794,7 +2794,13 @@
       "retention": "เก็บภาพและวิดีโอ{media} และเก็บ log{logs} หลังปิดงาน",
       "keepDays": " {n} วัน",
       "keepForever": " ไว้ตลอด",
-      "production": "บนระบบจริง (production) จะไม่บันทึกวิดีโอ และปิดการเก็บ log เป็นค่าเริ่มต้น"
+      "production": "บนระบบจริง (production) จะไม่บันทึกวิดีโอ และปิดการเก็บ log เป็นค่าเริ่มต้น",
+      "managed": "ติดตั้งผ่านนโยบายองค์กร (IT)",
+      "managedText": "ฝ่าย IT ติดตั้ง Yoda Reporter บน Chrome และ Edge ที่องค์กรดูแลได้ และให้อัปเดตจาก Yoda นี้เอง ด้วยนโยบาย ExtensionSettings ผู้ทดสอบจึงไม่ต้องใช้ไฟล์ zip หรือเปิด Developer mode",
+      "extensionId": "รหัสส่วนขยาย (Extension ID)",
+      "updateUrl": "URL สำหรับอัปเดต",
+      "policyJson": "ExtensionSettings (JSON)",
+      "itGuide": "คู่มือ IT: Chrome, Edge และ Intune"
     }
   }
 }

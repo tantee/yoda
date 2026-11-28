@@ -29,6 +29,13 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   environments in Yoda or the tester's own rules, with a URL tester in the new settings page. Production sites get
   no video and logs off by default; a clip that reaches a production page, or one the extension cannot check, is
   discarded.
+- **Yoda Reporter: managed installs.** A release now carries the extension as a signed CRX in its bundle
+  (`extension/yoda-reporter-<version>.crx`, packed with the `EXTENSION_CRX_KEY` secret by a CRX3 packer in the
+  repository, with no new dependency), and core serves it with `/api/extension/updates.xml`, so IT can
+  force-install the extension on managed Chrome and Edge and keep it updated from Yoda. The Help page's new
+  **Managed install** section gives the extension ID, the update URL and the `ExtensionSettings` JSON. A release
+  without the secret still publishes, without the CRX, and its notes say so. The prod compose mounts the deploy
+  directory's `extension/` into core, read-only.
 
 ## 1.2.0 — 2026-11-28
 

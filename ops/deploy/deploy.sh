@@ -110,6 +110,9 @@ if [ ! -e .env ]; then
   (umask 077 && : > .env)
   echo "deploy: created an empty .env (nothing in it is required; see docs/operations.md, section 3)"
 fi
+# The prod compose mounts ./extension into core (the signed extension package, when the bundle has one): made here,
+# by this user, so Docker never creates it as root and a later bundle can still unpack into it.
+mkdir -p extension
 
 # The release under way; it replaces release.env only once its images are on the host.
 release=release.env.next

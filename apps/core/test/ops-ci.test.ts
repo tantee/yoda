@@ -574,6 +574,30 @@ describe('apps/core/Dockerfile', () => {
   })
 })
 
+describe('docker-compose.prod.yml extension files (plan decision 8)', () => {
+  it('ops-ci: prod compose mounts ./extension read-only into core', () => {
+    const volumes = (prod.services.core as Service & { volumes?: string[] }).volumes ?? []
+    expect(volumes).toContain('./extension:/srv/yoda-extension:ro')
+    // Where core looks first (apps/core/src/extension/files.ts), and where the bundle puts the CRX.
+    expect(read('apps/core/src/extension/files.ts')).toContain("DEFAULT_EXTENSION_DIRS = ['/srv/yoda-extension', '/app/extension']")
+    expect(read('ops/install/bundle.sh')).toContain('extension/yoda-reporter-$version.crx')
+    // No other service sees it.
+    for (const [name, s] of Object.entries(prod.services)) {
+      if (name !== 'core') expect(JSON.stringify((s as { volumes?: unknown }).volumes ?? []), name).not.toContain('./extension')
+    }
+  })
+
+  it('deploy.sh creates ./extension before compose starts, so Docker never makes it as root', () => {
+    const sh = read('ops/deploy/deploy.sh')
+      .split('\n')
+      .filter((l) => !l.trimStart().startsWith('#'))
+      .join('\n')
+    const mk = sh.indexOf('mkdir -p extension')
+    expect(mk).toBeGreaterThan(-1)
+    expect(mk).toBeLessThan(sh.indexOf(' pull'))
+  })
+})
+
 describe('.github/workflows/ci.yml', () => {
   const gh = parse(read('.github/workflows/ci.yml')) as { jobs: Record<string, { steps: { run?: string }[] }> }
 

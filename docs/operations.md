@@ -1044,6 +1044,22 @@ of a project report to it; the extension connects to Yoda through the approve pa
 `YODA_EXTENSION_DIRS` (section 3) lists where core finds the release files it serves: the zip built into the
 core image (`/app/extension`) and, for managed installs, the signed CRX mounted at `/srv/yoda-extension`.
 
+**Managed installs.** A release signed with the extension key carries `extension/yoda-reporter-<version>.crx` in
+its bundle. `install.sh` unpacks it into the deploy directory's `extension/`, which the prod compose mounts
+read-only into core at `/srv/yoda-extension` (`deploy.sh` creates the directory, so Docker never creates it as
+root). Core then serves:
+
+- `/api/extension/updates.xml`: Chrome's update manifest, which names the official ID, the extension version
+  (`1.2.0` is `1.2.0.1000`) and the CRX under the portal address (`PORTAL_URL`);
+- `/api/extension/download/yoda-reporter-<version>.crx`: the signed package.
+
+IT points the `ExtensionSettings` policy at the update URL. The Help page's **Managed install** section gives the
+ID, the update URL and the policy JSON (for example `https://yoda.example.org/api/extension/updates.xml`). A
+release made without the key has no CRX ([releasing](releasing.md#a-release-without-the-crx)). Then
+`updates.xml` answers 404, the Help page hides the section, and managed browsers keep the version they have. Both
+routes are public (no sign-in) and answer 404 while `extension.enabled` is off. The GitLab mirror pipeline builds
+no CRX.
+
 **Connected browsers.** Each person sees and revokes their own under their name → Connected browsers; admins see
 everyone's under System → Connected browsers, and **Revoke all** (typed confirmation) ends every connection. A
 refresh token used twice ends its connection at once (the browser shows "Reconnect").
