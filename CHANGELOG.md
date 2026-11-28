@@ -36,6 +36,11 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   **Managed install** section gives the extension ID, the update URL and the `ExtensionSettings` JSON. A release
   without the secret still publishes, without the CRX, and its notes say so. The prod compose mounts the deploy
   directory's `extension/` into core, read-only.
+- **Yoda Reporter: replay buffer and managed policy.** On a mapped, non-production site the tester can arm a
+  rolling buffer (kept in memory only) and save the last 30 to 60 seconds into a report, with mosaic per part; it
+  stops after 15 minutes, on leaving the mapped site, on production, or when the tab closes. IT can preset the
+  extension through Chrome or Edge policy: Yodas (still approved by each user), URL rules with production marks,
+  and switches for video, the buffer and signing out on close (`docs/guides/extension-admin.md`).
 
 ## 1.2.0 — 2026-11-28
 
