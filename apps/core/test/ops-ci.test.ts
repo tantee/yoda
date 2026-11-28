@@ -1,5 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { generateKeyPairSync } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { DEFECT_LIMITS, MAX_UPLOAD_BYTES } from '@yoda/shared'
@@ -825,7 +828,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
 
   it('keeps secrets out of the file and out of run scripts (they reach scripts as env only)', () => {
     const refs = [...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]!)
-    expect([...new Set(refs)].sort()).toEqual(['GITHUB_TOKEN', 'MINISIGN_PASSWORD', 'MINISIGN_SECRET_KEY'])
+    expect([...new Set(refs)].sort()).toEqual(['EXTENSION_CRX_KEY', 'GITHUB_TOKEN', 'MINISIGN_PASSWORD', 'MINISIGN_SECRET_KEY'])
     for (const job of Object.values(jobs)) for (const s of job.steps) expect(s.run ?? '', s.name).not.toMatch(/\$\{\{/)
     expect(text).not.toMatch(/BEGIN [A-Z ]*PRIVATE KEY|untrusted comment|RW[A-Za-z0-9+/]{50,}/)
     expect(text).not.toMatch(/\b\d{1,3}(\.\d{1,3}){3}\b/)
@@ -971,10 +974,124 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     const dry = step('bundle', (s) => s.name === 'keep the dry-run bundle for one-line-install')
     expect(dry.if).toBe(DRY)
     expect(dry.with).toMatchObject({ name: 'dry-run-bundle', 'retention-days': 1, 'if-no-files-found': 'error' })
-    expect(jobs.bundle!.outputs).toEqual({ pubkey: '${{ steps.ephemeral.outputs.pubkey }}' })
+    expect(jobs.bundle!.outputs).toEqual({ pubkey: '${{ steps.ephemeral.outputs.pubkey }}', crx: '${{ steps.crx.outputs.crx }}' })
     const order = jobs.bundle!.steps.map((s) => s.name ?? s.id)
     expect(order.indexOf('check the release key against install.sh')).toBeLessThan(order.indexOf('verify end to end with install.sh'))
     expect(order.indexOf('verify end to end with install.sh')).toBeLessThan(order.indexOf('keep the signed bundle for the release job'))
+  })
+
+  // The CRX steps (plan D4): the release key's run script, executed here with a throwaway key or none.
+  const crxStep = () => step('bundle', (s) => s.id === 'crx')
+  const runCrx = (key: string | undefined) => {
+    const tmp = mkdtempSync(join(tmpdir(), 'yoda-crx-step-'))
+    writeFileSync(join(tmp, 'GITHUB_OUTPUT'), '')
+    mkdirSync(join(tmp, 'runner'))
+    const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', RUNNER_TEMP: join(tmp, 'runner'), GITHUB_OUTPUT: join(tmp, 'GITHUB_OUTPUT'), VERSION: '1.2.0' }
+    if (key !== undefined) env.EXTENSION_CRX_KEY = key
+    const r = spawnSync('sh', ['-c', crxStep().run!], { cwd: root, env, encoding: 'utf8' })
+    const out = { status: r.status, log: r.stdout + r.stderr, output: readFileSync(join(tmp, 'GITHUB_OUTPUT'), 'utf8'), left: readdirSync(join(tmp, 'runner'), { recursive: true }) }
+    rmSync(tmp, { recursive: true, force: true })
+    return out
+  }
+  const NO_KEY_WARNING =
+    '::warning::EXTENSION_CRX_KEY is not set in the release environment: this release ships the extension zip (in the core image) without a signed CRX, so managed installs cannot update from it (docs/releasing.md).'
+  const NO_CRX_LINE = 'This release has no signed extension package (CRX); managed Chrome and Edge installs keep their current version.'
+
+  it('builds the clean extension zip in the bundle job, with node and pnpm pinned and no cache', () => {
+    const order = jobs.bundle!.steps.map((s) => s.name ?? s.id ?? s.uses ?? '')
+    const pnpm = step('bundle', (s) => !!s.uses?.startsWith('pnpm/action-setup@'))
+    const node = step('bundle', (s) => !!s.uses?.startsWith('actions/setup-node@'))
+    // A release never reads a cache pull requests could write.
+    expect(node.with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false })
+    expect(pnpm.with?.cache).toBeUndefined()
+    const build = step('bundle', (s) => s.name === 'build the extension zip')
+    expect(build.run).toContain('pnpm install --frozen-lockfile --ignore-scripts --filter @yoda/extension...')
+    expect(build.run).toContain('pnpm --filter @yoda/extension build:zip && pnpm --filter @yoda/extension check:dist')
+    expect(build.run).toContain('SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)')
+    expect(build.env).toBeUndefined()
+    expect(order.indexOf('build the extension zip')).toBeGreaterThan(order.indexOf(node.name ?? node.uses!))
+    expect(order.indexOf('build the extension zip')).toBeLessThan(order.indexOf('sign the extension CRX with the release key'))
+  })
+
+  it('a real release without EXTENSION_CRX_KEY warns, bundles without the CRX and adds the notes line, and does not fail', () => {
+    const crx = crxStep()
+    expect(crx.name).toBe('sign the extension CRX with the release key')
+    expect(crx.if).toBe(REAL)
+    // Read like the minisign secrets: from the `release` environment the job runs in, else the repository.
+    expect(crx.env).toEqual({ EXTENSION_CRX_KEY: '${{ secrets.EXTENSION_CRX_KEY }}' })
+    expect(crx.run).toContain(`echo "${NO_KEY_WARNING}"`)
+    expect(jobs.bundle!.outputs).toMatchObject({ crx: '${{ steps.crx.outputs.crx }}' })
+    for (const key of [undefined, '']) {
+      const r = runCrx(key)
+      expect(r.status, r.log).toBe(0)
+      expect(r.log).toContain(NO_KEY_WARNING)
+      expect(r.output).toBe('crx=false\n')
+      expect(r.left).toEqual([])
+    }
+    // The bundle step adds a CRX only when one was packed.
+    const bundle = step('bundle', (s) => s.name === 'build the bundle').run!
+    expect(bundle).toContain('crx="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"')
+    expect(bundle).toContain('[ ! -f "$crx" ] || set -- "$crx"')
+    expect(bundle).toContain('sh ops/install/bundle.sh "$VERSION" "$IMAGE_PREFIX" dist "$RUNNER_TEMP/digests.txt" "$@"')
+    // The release notes say so.
+    const create = step('release', (s) => s.name === 'create the GitHub Release')
+    expect(create.env).toEqual({ GH_TOKEN: '${{ github.token }}', CRX: '${{ needs.bundle.outputs.crx }}' })
+    expect(create.run).toContain('[ "$CRX" != false ] || set -- --no-crx')
+    expect(create.run).toContain('sh ops/install/release-notes.sh "$@" "$VERSION" > "$RUNNER_TEMP/notes.md"')
+    expect(read('ops/install/release-notes.sh')).toContain(NO_CRX_LINE)
+  })
+
+  it('a present but mismatched key fails the release', () => {
+    const run = crxStep().run!
+    expect(run).toContain('echo "::error::EXTENSION_CRX_KEY does not match keys/yoda-reporter.pub: the extension would get another ID (docs/releasing.md)."')
+    expect(run).toContain('(umask 077 && printf \'%s\\n\' "$EXTENSION_CRX_KEY" > "$key")')
+    expect(run).toContain(`trap 'rm -f "$key"' EXIT`)
+    // Verified against the official ID, not only the key it was packed with.
+    expect(run).toContain('crx3 verify "$out" --expect-id "$(crx3 official-id)"')
+    expect(run).toContain('echo "crx=true" >> "$GITHUB_OUTPUT"')
+    // A throwaway key, never the real one: the step refuses it and removes the file it wrote.
+    const throwaway = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    const r = runCrx(throwaway)
+    expect(r.status).toBe(1)
+    expect(r.log).toContain('::error::EXTENSION_CRX_KEY does not match keys/yoda-reporter.pub')
+    expect(r.log).not.toContain(throwaway.split('\n')[1]!)
+    expect(r.output).toBe('')
+    expect(r.left).toEqual([])
+    // Not a key at all: also a failure, never a silent release without the CRX.
+    expect(runCrx('not a key').status).toBe(1)
+  }, 30_000)
+
+  it('the dry run uses a throwaway key that is never uploaded', () => {
+    const dry = step('bundle', (s) => s.id === 'crx-dry')
+    expect(dry.if).toBe(DRY)
+    expect(dry.env).toBeUndefined()
+    const run = dry.run!
+    // It names the secret only in a comment: never reads it.
+    expect(run).not.toMatch(/\$\{?EXTENSION_CRX_KEY/)
+    expect(run).toContain('mkdir -m 700 "$eph"')
+    expect(run).toContain('openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$eph/crx.pem"')
+    const rm = run.indexOf('rm -f "$eph/crx.pem"')
+    expect(rm).toBeGreaterThan(run.indexOf('crx3 pack'))
+    expect(run.indexOf('crx3 verify "$out" --expect-id "$id"')).toBeGreaterThan(rm)
+    expect(run).toContain('echo "throwaway CRX ID: $id"')
+    // The temp key directory is never in an uploaded path.
+    for (const s of jobs.bundle!.steps.filter((x) => x.uses?.startsWith('actions/upload-artifact@'))) expect(String(s.with!.path)).not.toMatch(/ephemeral|crx/)
+  })
+
+  it('packs before minisign signs SHA256SUMS', () => {
+    const order = jobs.bundle!.steps.map((s) => s.name ?? s.id)
+    const real = order.indexOf('sign the extension CRX with the release key')
+    const dry = jobs.bundle!.steps.findIndex((s) => s.id === 'crx-dry')
+    for (const i of [real, dry]) {
+      expect(i).toBeGreaterThan(-1)
+      expect(i).toBeLessThan(order.indexOf('build the bundle'))
+    }
+    expect(order.indexOf('build the bundle')).toBeLessThan(order.indexOf('sign SHA256SUMS with the release key'))
+    expect(order.indexOf('build the bundle')).toBeLessThan(jobs.bundle!.steps.findIndex((s) => s.id === 'ephemeral'))
+  })
+
+  it('apps/extension/** triggers the dry run', () => {
+    expect(wf.on.pull_request.paths).toEqual(expect.arrayContaining(['apps/extension/**', 'keys/**']))
   })
 
   it('runs the README one-liner with --yes on a fresh, pinned ubuntu:24.04 on dry runs only, with a timeout', () => {
@@ -1031,9 +1148,9 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
 
   it('creates the GitHub Release with the CHANGELOG notes, the four assets, prerelease for x.y.z-<suffix>', () => {
     const create = step('release', (s) => s.name === 'create the GitHub Release')
-    expect(create.env).toEqual({ GH_TOKEN: '${{ github.token }}' })
+    expect(create.env).toMatchObject({ GH_TOKEN: '${{ github.token }}' })
     const run = create.run!
-    expect(run).toContain('sh ops/install/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"')
+    expect(run).toContain('sh ops/install/release-notes.sh "$@" "$VERSION" > "$RUNNER_TEMP/notes.md"')
     expect(run).toContain('gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag')
     expect(run).toContain('[ "$PRERELEASE" != true ] || pre=--prerelease')
     expect(meta()).toMatch(/\*-\*\) prerelease=true ;;/)

@@ -2,13 +2,20 @@
 # Prints one release's notes from CHANGELOG.md (the body under its "## <version>" heading, up to the next "## "),
 # for the GitHub Release (.github/workflows/release.yml):
 #
-#   sh ops/install/release-notes.sh <version> [CHANGELOG.md]
+#   sh ops/install/release-notes.sh [--no-crx] <version> [CHANGELOG.md]
 #
+# --no-crx appends the line saying the release has no signed extension package (a release made without
+# EXTENSION_CRX_KEY: docs/releasing.md, "A release without the CRX").
 # Exits 1 when the changelog has no such heading or the section is empty: a release is never published without
 # its notes.
 set -eu
 
-[ $# -ge 1 ] && [ $# -le 2 ] || { echo 'usage: release-notes.sh <version> [changelog]' >&2; exit 2; }
+no_crx=no
+if [ "${1:-}" = --no-crx ]; then
+  no_crx=yes
+  shift
+fi
+[ $# -ge 1 ] && [ $# -le 2 ] || { echo 'usage: release-notes.sh [--no-crx] <version> [changelog]' >&2; exit 2; }
 version=$1
 changelog=${2:-CHANGELOG.md}
 printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' ||
@@ -29,3 +36,6 @@ if [ -z "$notes" ]; then
   exit 1
 fi
 printf '%s\n' "$notes"
+if [ "$no_crx" = yes ]; then
+  printf '\n%s\n' 'This release has no signed extension package (CRX); managed Chrome and Edge installs keep their current version.'
+fi
