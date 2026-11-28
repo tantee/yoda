@@ -54,3 +54,25 @@ stripes. One 10 s region covered the stripes. The table shows three runs.
 - **Default: path 2 (WebCodecs), with path 1 as the fallback.** This reverses decision 1's order on these numbers:
   path 2 is frame-exact, about 7 times faster, and does not need the tab to stay visible, while path 1 sits at the
   0.9 bar. Path 1 runs when WebCodecs is unsupported, throws, or keeps under 0.9 of the frames.
+
+## CRX3 packer check
+
+Plan task D3. `apps/extension/scripts/crx3.ts` packs and verifies CRX3 files with `node:crypto` only.
+
+- **Against Chrome's own packer** (2026-11-28, Google Chrome on macOS): Chrome's `--pack-extension` with a throwaway
+  2048-bit key (made in a 0700 temp directory and deleted afterwards) produced a CRX. `verifyCrx3` accepted it and
+  read the same ID. Packing Chrome's zip with the same key through `packCrx3` gave a file **byte-identical** to
+  Chrome's. RSA PKCS#1 v1.5 signatures are deterministic, so the header layout, the signed data and the signature
+  all match Chrome's exactly.
+- **CI** runs `apps/extension/test/crx3.test.ts`: the round trip, a flipped zip byte, a bad magic, version or ID, and
+  the refusal of an encrypted or non-RSA key. Each release dry run packs the release zip with a throwaway key and
+  verifies it with that key's ID.
+- **Not done here: force-install on managed Chrome and Edge** (plan D3 step 5, finding 5 above). This needs a Windows
+  VM with managed Chrome and Edge, which this machine does not have. **Owner/IT check before the managed rollout**:
+  1. Push `ExtensionSettings` for the extension ID with `installation_mode: force_installed` and
+     `update_url: https://yoda.example.org/api/extension/updates.xml`. The Help page's managed section gives the
+     JSON.
+  2. Check that `chrome://policy` and `edge://policy` show the policy without errors, and that the extension installs
+     from Yoda.
+  3. Release a bumped version, then force an update check from `chrome://extensions`. Check that the browser moves
+     to the new version.
