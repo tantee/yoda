@@ -125,6 +125,10 @@ test('segments rotate in a real browser: two standalone WebM parts, each playabl
   expect(r).toEqual({ ok: true })
   await popup.close()
   await page.bringToFront()
+  // Tab capture sends frames only when the page changes (on Linux headless a click on this static page changes
+  // nothing): a moving element keeps frames flowing, so every 2 s segment has video in it.
+  await page.addStyleTag({ content: '@keyframes yoda-e2e-move { from { transform: translateX(0) } to { transform: translateX(200px) } } #yoda-e2e-move { width: 20px; height: 20px; background: #b3261e; animation: yoda-e2e-move 1s linear infinite alternate }' })
+  await page.evaluate(() => document.body.append(Object.assign(document.createElement('div'), { id: 'yoda-e2e-move' })))
   for (let i = 0; i < 11; i++) {
     await page.click('#fail')
     await page.waitForTimeout(500)
