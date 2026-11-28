@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { createPublicKey, generateKeyPairSync } from 'node:crypto'
+import { createHash, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -118,3 +118,41 @@ function idBytes(crx: Uint8Array): Uint8Array {
   const id = verifyCrx3(crx).id
   return Uint8Array.from({ length: 16 }, (_, i) => ((id.charCodeAt(2 * i) - 97) << 4) | (id.charCodeAt(2 * i + 1) - 97))
 }
+
+describe('CRX3 verifier against other producers', () => {
+  it('verifies a CRX that Chrome itself packed (--pack-extension), so the format is not only our own round trip', () => {
+    // test/fixtures/chrome-packed.crx: a two-file test extension packed by Chrome with a throwaway key (deleted).
+    const crx = new Uint8Array(readFileSync(new URL('./fixtures/chrome-packed.crx', import.meta.url)))
+    const r = verifyCrx3(crx)
+    expect(r.id).toBe(idOfPublicKey(r.publicKey))
+    expect(r.id).toMatch(/^[a-p]{32}$/)
+    expect(new TextDecoder().decode(r.zip.subarray(0, 2))).toBe('PK')
+  })
+
+  it('refuses another key type in the RSA proof slot, even with a valid signature', () => {
+    // Encoded independently of the packer (protobuf length-delimited fields), so a shared encoder bug cannot hide.
+    const varint = (n: number) => {
+      const out: number[] = []
+      while (n > 127) {
+        out.push((n & 127) | 128)
+        n = Math.floor(n / 128)
+      }
+      out.push(n)
+      return Buffer.from(out)
+    }
+    const field = (num: number, b: Uint8Array) => Buffer.concat([varint(num * 8 + 2), varint(b.length), b])
+    const ec = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+    const ecSpki = new Uint8Array(createPublicKey(ec.privateKey).export({ type: 'spki', format: 'der' }))
+    const signedData = field(1, createHash('sha256').update(ecSpki).digest().subarray(0, 16))
+    const len = Buffer.alloc(4)
+    len.writeUInt32LE(signedData.length)
+    const payload = Buffer.concat([Buffer.from('CRX3 SignedData\x00', 'latin1'), len, signedData, zip])
+    const proof = Buffer.concat([field(1, ecSpki), field(2, sign('sha256', payload, ec.privateKey))])
+    const header = Buffer.concat([field(2, proof), field(10000, signedData)])
+    const head = Buffer.alloc(12)
+    head.write('Cr24', 0, 'latin1')
+    head.writeUInt32LE(3, 4)
+    head.writeUInt32LE(header.length, 8)
+    expect(() => verifyCrx3(new Uint8Array(Buffer.concat([head, header, zip])))).toThrow(/not RSA of at least 2048 bits/)
+  })
+})

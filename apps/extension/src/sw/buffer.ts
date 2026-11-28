@@ -65,9 +65,12 @@ export async function clearStaleBuffer(now = Date.now()): Promise<void> {
   else if (now > j.buffer.startedAt + BUFFER_MAX_MS + 60_000) await disarmBuffer('timeout')
 }
 
-export async function bufferState(): Promise<BufferJob | null> {
-  await clearStaleBuffer()
-  return (await jobs()).buffer ?? null
+/** Through the same lock as arming: a stale-job check between arming's job write and its document would drop the job. */
+export function bufferState(): Promise<BufferJob | null> {
+  return serial(async () => {
+    await clearStaleBuffer()
+    return (await jobs()).buffer ?? null
+  })
 }
 
 /** Arms the buffer on a tab. The popup has asked for tabCapture already, in its click. */
@@ -137,7 +140,11 @@ export async function onBufferTabRemoved(tabId: number): Promise<void> {
  * Saves the last 30–60 s into a new draft and opens the editor. The document stops recording and hands over its
  * segments as clips (IndexedDB, only now); the buffer is disarmed; the clips go once the draft holds them.
  */
-export async function saveBuffer(): Promise<{ ok: true; draftId: string } | { ok: false; error: 'not_armed' | 'save_failed' }> {
+export function saveBuffer(): Promise<{ ok: true; draftId: string } | { ok: false; error: 'not_armed' | 'save_failed' }> {
+  return serial(() => saveBufferNow())
+}
+
+async function saveBufferNow(): Promise<{ ok: true; draftId: string } | { ok: false; error: 'not_armed' | 'save_failed' }> {
   await clearStaleBuffer()
   const job = (await jobs()).buffer
   if (!job) return { ok: false, error: 'not_armed' }

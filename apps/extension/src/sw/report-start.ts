@@ -2,6 +2,7 @@ import { captureFullPage, captureVisible } from '../capture/screenshot'
 import type { PageMetadata } from '../capture/metadata'
 import { newDraft, purgeOldDrafts, putDraft } from '../drafts/db'
 import { entries } from './capture-session'
+import { readPolicy } from './policy'
 import { productionVerdict } from './rules'
 
 /** Reads the page's metadata in its ISOLATED world (the reader is injected first when capture is not armed). */
@@ -56,14 +57,16 @@ export async function startReport(o: {
     draft.images.push({ role: r.fallback ? 'screenshot' : 'screenshot_full', blob: r.blob })
     extra = { truncated: r.truncated, fallback: r.fallback }
   }
-  // Video only from a page known not to be production, for the whole clip: otherwise it is discarded here.
+  // Video only from a page known not to be production, for the whole clip, and while policy still allows it
+  // (IT may have turned it off during the recording): otherwise it is discarded here.
+  const { policy } = await readPolicy()
   if (o.kind === 'video' && o.video) {
-    if (verdict === 'ok' && !o.tainted) draft.video = o.video
+    if (verdict === 'ok' && !o.tainted && policy.allowVideo) draft.video = o.video
     else draft.notice = 'video_dropped'
   }
   // The buffer likewise: kept only when the page is known not to be production now.
   if (o.kind === 'buffer' && o.buffer?.length) {
-    if (verdict === 'ok') draft.buffer = o.buffer
+    if (verdict === 'ok' && policy.allowVideo && policy.allowBuffer) draft.buffer = o.buffer
     else draft.notice = 'video_dropped'
   }
   if (tab) draft.metadata = (await pageMetadata(o.tabId)) ?? undefined

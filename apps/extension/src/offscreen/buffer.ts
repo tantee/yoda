@@ -91,14 +91,21 @@ export function runBuffer(
     segTimer = setTimeout(rotate, segmentMs)
   }
   // The old recorder's last chunk arrives before its onstop: only then the ring turns and the next one starts.
+  /** A rotation in flight (old recorder stopping, next one not started): a save waits for it. */
+  let rotating: Promise<void> | null = null
   const rotate = () => {
     const r = rec
     if (!r || over) return
-    r.onstop = () => {
-      if (over) return
-      ring.rotate()
-      start()
-    }
+    rotating = new Promise<void>((resolve) => {
+      r.onstop = () => {
+        rotating = null
+        if (!over) {
+          ring.rotate()
+          start()
+        }
+        resolve()
+      }
+    })
     r.stop()
   }
   const release = () => {
@@ -129,6 +136,9 @@ export function runBuffer(
   for (const t of stream.getTracks()) (t as MediaStreamTrack).onended = () => selfDisarm('tab_closed')
 
   const save = async (): Promise<Segment[]> => {
+    if (over) return []
+    // A save during a rotation would take the ring before the old recorder's last chunk: wait for the turn.
+    if (rotating) await rotating
     if (over) return []
     if (segTimer) clearTimeout(segTimer)
     clearTimeout(max)

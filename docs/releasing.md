@@ -409,7 +409,7 @@ section shows the new JSON, and the IT guide explains the change), and admins ad
 
 While `EXTENSION_CRX_KEY` is not set (or is empty), a release still publishes:
 
-- the **bundle** job logs a warning: `EXTENSION_CRX_KEY is not set in the release environment: this release ships
+- the **bundle** job logs a warning: `EXTENSION_CRX_KEY is not set (neither in the release environment nor in the repository): this release ships
   the extension zip (in the core image) without a signed CRX, so managed installs cannot update from it`;
 - the bundle has no `extension/` CRX, and the release notes end with this line:
 

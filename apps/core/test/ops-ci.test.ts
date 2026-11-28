@@ -1018,7 +1018,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     return out
   }
   const NO_KEY_WARNING =
-    '::warning::EXTENSION_CRX_KEY is not set in the release environment: this release ships the extension zip (in the core image) without a signed CRX, so managed installs cannot update from it (docs/releasing.md).'
+    '::warning::EXTENSION_CRX_KEY is not set (neither in the release environment nor in the repository): this release ships the extension zip (in the core image) without a signed CRX, so managed installs cannot update from it (docs/releasing.md).'
   const NO_CRX_LINE = 'This release has no signed extension package (CRX); managed Chrome and Edge installs keep their current version.'
 
   it('builds the clean extension zip in the bundle job, with node and pnpm pinned and no cache', () => {

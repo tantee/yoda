@@ -94,6 +94,30 @@ describe('SegmentRing and runBuffer (the offscreen document)', () => {
     expect(s.tracks[0]!.stop).toHaveBeenCalled()
   })
 
+  it('a save during a rotation waits for the old recorder\'s last chunk', async () => {
+    // A real MediaRecorder delivers its last chunk and onstop a little after stop().
+    class SlowStop extends FakeRecorder {
+      override stop() {
+        if (this.state === 'inactive') return
+        this.state = 'inactive'
+        clearInterval((this as unknown as { timer: ReturnType<typeof setInterval> }).timer)
+        setTimeout(() => {
+          this.ondataavailable?.({ data: new Blob([String(Date.now())], { type: 'video/webm' }) })
+          this.onstop?.()
+        }, 50)
+      }
+    }
+    const t0 = Date.now()
+    const buf = runBuffer(fakeStream() as unknown as MediaStream, { onDisarmed: () => {}, Recorder: SlowStop as never, isSupported: () => true, fix: async (b) => b })
+    await vi.advanceTimersByTimeAsync(30_010)
+    const saving = buf.save()
+    await vi.advanceTimersByTimeAsync(200)
+    const segs = await saving
+    const all = (await Promise.all(segs.map((x) => times(x.blob)))).flat()
+    // The chunk the first recorder delivered at 30.05 s is in the save.
+    expect(all.some((t) => t - t0 === 30_050)).toBe(true)
+  })
+
   it('the duration is written into each saved segment', async () => {
     const fix = vi.fn(async (b: Blob, _ms: number) => b)
     const buf = runBuffer(fakeStream() as unknown as MediaStream, { onDisarmed: () => {}, Recorder: FakeRecorder as never, isSupported: () => true, fix })

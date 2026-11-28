@@ -53,6 +53,36 @@ describe('managed policy', () => {
     expect(r.notice).toBe('invalid_policy')
   })
 
+  it('an invalid policy still keeps what restricts: production marks and switched-off video', async () => {
+    setManaged({
+      instances: [{ name: 'Yoda', url: 'http://yoda.example.org' }],
+      rules: [
+        { pattern: 'https://his.example.org/*', instance: 'Yoda', production: true },
+        { pattern: 'https://lis.example.org/*', instance: 'Yoda', projectId: 'not-a-uuid' },
+        { pattern: 'not a pattern', instance: 'Yoda', production: true },
+      ],
+      allowVideo: false,
+      sessionOnly: true,
+    })
+    const r = await readPolicy()
+    expect(r.notice).toBe('invalid_policy')
+    expect(r.policy).toEqual({
+      instances: [],
+      rules: [{ pattern: 'https://his.example.org/*', instance: 'Yoda', production: true }],
+      allowVideo: false,
+      allowBuffer: true,
+      sessionOnly: true,
+    })
+    expect((await policyRules()).map((x) => [x.pattern, x.production])).toEqual([['https://his.example.org/*', true]])
+  })
+
+  it('two applies at once (worker start and a policy change) add one profile', async () => {
+    setManaged({ instances: [{ name: 'Yoda', url: 'https://yoda.example.org' }] })
+    const { policy } = await readPolicy()
+    await Promise.all([applyPolicy(policy), applyPolicy(policy), applyPolicy(policy)])
+    expect(await profiles()).toHaveLength(1)
+  })
+
   it('policy instances are locked and pre-seeded but still need Approve (no token from policy)', async () => {
     setManaged({ instances: [{ name: 'Yoda โรงพยาบาล', url: 'https://yoda.example.org/', default: true }] })
     await applyPolicy((await readPolicy()).policy)

@@ -27,7 +27,15 @@ const purge = () => {
 }
 purge()
 // Managed policy: applied at start and whenever IT changes it.
-const policy = () => void readPolicy().then(({ policy: p }) => applyPolicy(p)).catch(() => {})
+const policy = () =>
+  void readPolicy()
+    .then(async ({ policy: p }) => {
+      await applyPolicy(p)
+      // Video or the buffer turned off: stop what records now (its video would be dropped at save anyway).
+      if (!p.allowVideo || !p.allowBuffer) await disarmBuffer('user')
+      if (!p.allowVideo) await stopClip()
+    })
+    .catch(() => {})
 policy()
 chrome.storage.onChanged?.addListener((_changes, area) => area === 'managed' && policy())
 chrome.runtime.onStartup?.addListener(() => {

@@ -152,8 +152,12 @@ export function verifyCrx3(crx: Uint8Array): { id: string; publicKey: Uint8Array
     if (!spki || !signature) throw new Error('crx3: an RSA proof without a key or a signature')
     let ok = false
     try {
-      ok = verify('sha256', payload, createPublicKey({ key: Buffer.from(spki), format: 'der', type: 'spki' }), signature)
-    } catch {
+      const key = createPublicKey({ key: Buffer.from(spki), format: 'der', type: 'spki' })
+      // The sha256_with_rsa slot holds RSA keys only, and no weak ones (another key type here is a forgery attempt).
+      if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) throw new Error('crx3: the proof key is not RSA of at least 2048 bits')
+      ok = verify('sha256', payload, key, signature)
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith('crx3:')) throw e
       ok = false
     }
     if (!ok) throw new Error('crx3: a signature does not verify (the file was changed, or signed with another key)')

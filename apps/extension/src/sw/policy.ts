@@ -49,7 +49,20 @@ export async function readPolicy(): Promise<{ policy: Policy; notice: 'invalid_p
   const parsed = Policy.safeParse(raw)
   if (parsed.success) return { policy: parsed.data, notice: null }
   console.warn('Yoda Reporter: the managed policy is invalid and was ignored', parsed.error.issues)
-  return { policy: DEFAULTS, notice: 'invalid_policy' }
+  return { policy: restrictiveParts(raw), notice: 'invalid_policy' }
+}
+
+/**
+ * From an invalid policy, only what restricts (it can never lock anyone out): every production mark whose pattern
+ * parses, and video, buffer and sign-out-on-close switches set to their strict value. A broken entry elsewhere
+ * must not silently re-enable video on IT's production sites.
+ */
+function restrictiveParts(raw: Record<string, unknown>): Policy {
+  const rules = (Array.isArray(raw.rules) ? raw.rules : [])
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
+    .filter((r) => r.production === true && typeof r.pattern === 'string' && parseMatchPattern(r.pattern) !== null)
+    .map((r) => ({ pattern: r.pattern as string, instance: typeof r.instance === 'string' ? r.instance.slice(0, 500) : '', production: true }))
+  return { ...DEFAULTS, rules, allowVideo: raw.allowVideo !== false, allowBuffer: raw.allowBuffer !== false, sessionOnly: raw.sessionOnly === true }
 }
 
 const originOf = (url: string) => {
@@ -67,7 +80,15 @@ export function instanceProfile(instance: string, list: Profile[]): Profile | nu
  * Applies the policy to the stored profiles: policy Yodas are added (or an existing one taken over) as managed,
  * locked profiles; one dropped from policy is unlocked; `sessionOnly` moves every refresh token to storage.session.
  */
-export async function applyPolicy(policy: Policy): Promise<void> {
+/** One apply at a time: the worker's start and a policy change can both run it, and both would add the profile. */
+let applying: Promise<unknown> = Promise.resolve()
+export function applyPolicy(policy: Policy): Promise<void> {
+  const next = applying.then(() => applyNow(policy), () => applyNow(policy))
+  applying = next.catch(() => {})
+  return next
+}
+
+async function applyNow(policy: Policy): Promise<void> {
   const wanted = new Map<string, Policy['instances'][number]>()
   for (const i of policy.instances) {
     const o = originOf(i.url)

@@ -32,9 +32,16 @@ the browser at Yoda for updates:
 }
 ```
 
-`override_update_url` keeps updates coming from Yoda. `ExtensionInstallForcelist` with the entry
-`hcnhkfonaflhcknbhcphbfgpdfmgmibm;https://yoda.example.org/api/extension/updates.xml` does the same for the install
-alone; use one or the other, not both.
+`override_update_url` keeps updates coming from Yoda: the extension's own manifest names no update URL, so without
+it Chrome and Edge would look for updates in their web stores, where the extension is not listed. That is why
+`ExtensionSettings` is the policy to use. `ExtensionInstallForcelist` (the entry
+`hcnhkfonaflhcknbhcphbfgpdfmgmibm;https://yoda.example.org/api/extension/updates.xml`) installs it too, but it has no
+`override_update_url`, so updates are not guaranteed to come from Yoda: prefer `ExtensionSettings`.
+
+**Which machines.** Chrome and Edge on Windows force-install an extension from outside their web stores only on
+managed machines: joined to an Active Directory domain, or enrolled in Chrome Browser Cloud Management (Chrome) or
+Intune / Microsoft Entra (Edge). On macOS the machine must be managed through MDM. On an unmanaged machine the policy
+is shown but the extension is not installed.
 
 **Where to set it:**
 
