@@ -4,43 +4,67 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## Unreleased
+## 1.3.0 — 2026-11-29
 
-- **Yoda Reporter, server side** (the extension itself follows): staff connect the browser extension through
-  an approve page (PKCE, rotating refresh tokens; a reused one ends the connection) and see or revoke their
-  connected browsers; admins see everyone's and can revoke all. `POST /extension/defects` files a defect report
-  (screenshot, video, logs; idempotent, up to 50 MiB) as a work item on the new human-only `defect` template,
-  or on `bug-fix`. Defect media and logs are always "do not send to AI", and a report marked as possibly
-  holding patient data keeps its text and title from every AI path. Projects get **App URLs**; GitLab
-  environments (deployment webhook events and a nightly sync) map pages to projects and mark production sites,
-  where video is refused. Defect files can be removed with a reason and are purged 180 days (media) or 90 days
-  (logs) after the item closes. The work item page shows a defect card; a new **Help** page offers the
-  extension. The built-in proxy allows 56 MiB on `/api/extension/defects` only (section 7a of the runbook has
-  the setting for your own proxy).
-- **Yoda Reporter extension** (Chrome and Edge): connect once from its options page, arm capture on the page
-  under test, then take a screenshot (visible area or full page) or report without one. The editor draws arrows,
-  boxes, highlights, text and step numbers, and hides data with blur, a mosaic (rectangle or brush) or a black
-  box, all burned into the uploaded image. Reports carry the page, browser and build details, the console and
-  failed requests, and pass a check-before-sending step. The zip ships in the core image and the Help page
-  offers it; a release tag is now `v<x.y.z>` or `v<x.y.z>-rc.<N>` only.
-- **Yoda Reporter: video and URL mapping.** Record the tab for up to 30 seconds (no sound); mosaic regions on
-  the clip with a time range are burned in before sending, and a clip with unapplied regions is never sent. The
-  extension picks the project from the page address, using each project's application URLs and GitLab
-  environments in Yoda or the tester's own rules, with a URL tester in the new settings page. Production sites get
-  no video and logs off by default; a clip that reaches a production page, or one the extension cannot check, is
-  discarded.
-- **Yoda Reporter: managed installs.** A release now carries the extension as a signed CRX in its bundle
+Yoda Reporter: a Chrome and Edge extension for reporting a defect from the page under test, with a marked-up
+screenshot or a short video and the browser's logs, filed straight into the right project as a work item.
+
+### Yoda Reporter extension (Chrome and Edge)
+
+- **Connect once** from the extension's options page: paste the Yoda address shown on the Help page, press
+  **Connect** and approve. One extension can connect to **several Yoda instances** (one profile each); the popup
+  shows which one a report goes to.
+- **Screenshots**: arm capture on the page under test, then take the visible area or the full page, or report
+  without one.
+- **Annotation editor**: arrows, boxes, highlights, text and step numbers, and data hiding with **blur**, a
+  **mosaic** (rectangle or brush) or a black box. Nothing is hidden automatically; every mark is placed by hand
+  and burned into the uploaded image.
+- **Video clips**: record the tab for up to 30 seconds (no sound). Mosaic regions with a time range are burned
+  in by re-encoding (WebCodecs first) before sending, and a clip with unapplied regions is never sent.
+- **30-second replay buffer**: on a mapped, non-production site the tester can arm a rolling buffer (kept in
+  memory only) and save the last 30 to 60 seconds into a report, with mosaic per part. It stops after 15 minutes,
+  on leaving the mapped site, on production, or when the tab closes.
+- **Reports** carry the page, browser and build details, the console and failed requests (captured without the
+  debugger), and pass a check-before-sending step. Drafts are kept in the browser until sent.
+- **URL-to-project mapping**: the extension picks the project from the page address, using each project's
+  application URLs and GitLab environments in Yoda or the tester's own rules (most specific rule wins), with a
+  URL tester in the settings page. Production sites get no video and logs off by default; a clip that reaches a
+  production page, or one the extension cannot check, is discarded.
+- **Managed install for Chrome and Edge**: IT can force-install the extension and preset it through policy:
+  Yodas (still approved by each user), URL rules with production marks, and switches for video, the buffer and
+  signing out on close ([extension admin guide](docs/guides/extension-admin.md)).
+- **Signed CRX in releases**: a release carries the extension as a signed CRX in its bundle
   (`extension/yoda-reporter-<version>.crx`, packed with the `EXTENSION_CRX_KEY` secret by a CRX3 packer in the
-  repository, with no new dependency), and core serves it with `/api/extension/updates.xml`, so IT can
-  force-install the extension on managed Chrome and Edge and keep it updated from Yoda. The Help page's new
-  **Managed install** section gives the extension ID, the update URL and the `ExtensionSettings` JSON. A release
-  without the secret still publishes, without the CRX, and its notes say so. The prod compose mounts the deploy
-  directory's `extension/` into core, read-only.
-- **Yoda Reporter: replay buffer and managed policy.** On a mapped, non-production site the tester can arm a
-  rolling buffer (kept in memory only) and save the last 30 to 60 seconds into a report, with mosaic per part; it
-  stops after 15 minutes, on leaving the mapped site, on production, or when the tab closes. IT can preset the
-  extension through Chrome or Edge policy: Yodas (still approved by each user), URL rules with production marks,
-  and switches for video, the buffer and signing out on close (`docs/guides/extension-admin.md`).
+  repository, with no new dependency), next to the zip. A release without the secret still publishes, without
+  the CRX, and its notes say so. The extension's version follows Yoda's (`1.3.0` is `1.3.0.1000`).
+
+### Server side: extension API, defect template and Help page
+
+- **Connect and tokens**: staff connect the extension through an approve page (PKCE, rotating refresh tokens;
+  a reused one ends the connection) and see or revoke their connected browsers under their name; admins see
+  everyone's and can revoke all.
+- **Defect reports**: `POST /extension/defects` files a report (screenshot, video, logs; idempotent, up to
+  50 MiB) as a work item on the new human-only `defect` template, or on `bug-fix`, in the project's Triage step
+  with the tester as requester. The work item page shows a defect card, with videos loaded on demand.
+- **Privacy**: defect media and logs are always "do not send to AI", and a report marked as possibly holding
+  patient data keeps its text and title from every AI path. Defect files can be removed with a reason and are
+  purged 180 days (media) or 90 days (logs) after the item closes; a nightly sweep removes leftovers.
+- **App URLs and GitLab environments**: projects get application URLs; GitLab environments (deployment webhook
+  events and a nightly sync that reads every page and prunes stopped ones) map pages to projects and mark
+  production sites, where video is refused.
+- **Help page**: a new **Help** page offers the extension download and install steps, and a **Managed install**
+  section with the extension ID, the update URL and the `ExtensionSettings` JSON. Core serves the signed CRX and
+  `/api/extension/updates.xml`, so managed browsers keep the extension updated from Yoda.
+- **System settings → Yoda Reporter** turns the extension on or off and sets token lifetimes, the longest video
+  and retention.
+
+### Upgrade notes
+
+- The built-in proxy allows 56 MiB on `/api/extension/defects` only. With your own reverse proxy, raise its body
+  limit for that path (runbook section 7a has the setting).
+- The prod compose mounts the deploy directory's `extension/` into core, read-only; unpacking the release bundle puts
+  the CRX there.
+- A release tag is now `v<x.y.z>` or `v<x.y.z>-rc.<N>` only (the extension's Chrome version is derived from it).
 
 ## 1.2.0 — 2026-11-28
 
