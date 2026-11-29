@@ -55,7 +55,7 @@ directory, the built-in HTTPS proxy (below), `--yes` to answer every question wi
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.2.0 --dir /srv/yoda --with-proxy --domain portal.example.org
+  sh -s -- --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -102,22 +102,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.2.0` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.3.0` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.2.0/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.2.0/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.2.0/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.2.0' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.3.0' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.2.0 --dir /srv/yoda
+  sh install.sh --version 1.3.0 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.2.0`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.3.0`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -144,7 +144,7 @@ on an older release upgrades first, then turns the proxy on
 ([runbook 4b, "Turn it on later"](../operations.md#4b-built-in-https-proxy-optional)).
 
 ```bash
-sh install.sh --version 1.2.0 --dir /srv/yoda --with-proxy --domain portal.example.org
+sh install.sh --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org
 ```
 
 The certificate comes from one of three places, `--cert-mode`:
@@ -169,7 +169,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.2.0`: a mirror has no "latest")
+`--version 1.3.0`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -294,23 +294,23 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
 1. Read `CHANGELOG.md` for the release. The deploy never changes `.env`; add any new variable yourself (most new
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
-3. Get the new release's files and deploy it. On the host, in the install directory (`1.2.0` stands for the new
+3. Get the new release's files and deploy it. On the host, in the install directory (`1.3.0` stands for the new
    version):
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.2.0/yoda-1.2.0.tar.gz
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.2.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.2.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/yoda-1.3.0.tar.gz
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.2.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.3.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     tar -xzf yoda-1.2.0.tar.gz --no-same-owner &&
-     rm yoda-1.2.0.tar.gz SHA256SUMS SHA256SUMS.minisig &&
-     YODA_VERSION=1.2.0 sh ops/deploy/deploy.sh
+     tar -xzf yoda-1.3.0.tar.gz --no-same-owner &&
+     rm yoda-1.3.0.tar.gz SHA256SUMS SHA256SUMS.minisig &&
+     YODA_VERSION=1.3.0 sh ops/deploy/deploy.sh
    ```
 
    As at install, each command runs only when the one before it passed, and the `grep` checks that the
-   signature is for `1.2.0`. The bundle never holds `.env` or `release.env`, so unpacking it only replaces the compose files, `deploy.sh`
+   signature is for `1.3.0`. The bundle never holds `.env` or `release.env`, so unpacking it only replaces the compose files, `deploy.sh`
    and the runbook files. An internal GitLab mirror's **deploy** job does the same in one step. The deploy pulls
    the images, pins the version and the bundle's image digests in `release.env`, updates the bootstrap volume, runs the migrations (a failed
    migration stops before anything is replaced), starts the new containers and waits until the portal answers.

@@ -2,7 +2,7 @@
 # Installs one Yoda release on a fresh host (docs/operations.md, section 4; installer proposal §3.4). One line:
 #
 #   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-#   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.2.0 \
+#   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.3.0 \
 #     --dir /srv/yoda --with-proxy --domain portal.example.org
 #
 # or, after checking install.sh itself: sh install.sh [options] (usage() below lists them).
