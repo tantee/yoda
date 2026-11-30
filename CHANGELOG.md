@@ -4,7 +4,11 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## Unreleased
+## 1.5.0 — 2026-11-30
+
+System settings → AI uses provider presets instead of a raw form: several providers at once, each job (drafting,
+fast jobs, embeddings) on its own provider and model, and a connection test per provider. An upgrade keeps every
+AI setting as it was.
 
 ### AI provider presets
 
