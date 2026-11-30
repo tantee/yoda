@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { AiPresetId } from '@yoda/shared'
 import { z } from 'zod'
 
 export type Config = {
@@ -16,6 +17,12 @@ export type Config = {
   anthropicApiKey?: string
   openaiApiKey?: string
   openaiBaseUrl?: string
+  /** The `openai` slot's provider preset (ai-presets); unset = inferred from `openaiBaseUrl`. */
+  openaiPreset?: AiPresetId
+  /** The second OpenAI-compatible provider (`custom:` model IDs). */
+  customPreset?: AiPresetId
+  customBaseUrl?: string
+  customApiKey?: string
   aiModelDraft: string
   aiModelFast: string
   aiEmbeddingModel?: string
@@ -91,7 +98,7 @@ export type Config = {
   extensionOfficialId?: string | null
 }
 
-const modelId = z.string().regex(/^(anthropic|openai):.+$/, 'must be provider:model with provider anthropic or openai')
+const modelId = z.string().regex(/^(anthropic|openai|custom):.+$/, 'must be provider:model with provider anthropic, openai or custom')
 const optional = <T extends z.ZodTypeAny>(s: T) =>
   z.preprocess((v) => (v === '' ? undefined : v), s.optional())
 /**
@@ -114,6 +121,10 @@ export const envSchema = z.object({
   ANTHROPIC_API_KEY: optional(z.string()),
   OPENAI_API_KEY: optional(z.string()),
   OPENAI_BASE_URL: optional(z.string().url()),
+  AI_OPENAI_PRESET: optional(AiPresetId),
+  AI_CUSTOM_PRESET: optional(AiPresetId),
+  AI_CUSTOM_BASE_URL: optional(z.string().url()),
+  AI_CUSTOM_API_KEY: optional(z.string()),
   AI_MODEL_DRAFT: emptyUnset(modelId.default('anthropic:claude-opus-5-5')),
   AI_MODEL_FAST: emptyUnset(modelId.default('anthropic:claude-haiku-5-5')),
   AI_EMBEDDING_MODEL: optional(modelId),
@@ -198,6 +209,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     anthropicApiKey: e.ANTHROPIC_API_KEY,
     openaiApiKey: e.OPENAI_API_KEY,
     openaiBaseUrl: e.OPENAI_BASE_URL?.replace(/\/+$/, ''),
+    openaiPreset: e.AI_OPENAI_PRESET,
+    customPreset: e.AI_CUSTOM_PRESET,
+    customBaseUrl: e.AI_CUSTOM_BASE_URL?.replace(/\/+$/, ''),
+    customApiKey: e.AI_CUSTOM_API_KEY,
     aiModelDraft: e.AI_MODEL_DRAFT,
     aiModelFast: e.AI_MODEL_FAST,
     aiEmbeddingModel: e.AI_EMBEDDING_MODEL,

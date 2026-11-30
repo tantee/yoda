@@ -274,6 +274,8 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     // Storage is bootstrap-only (D9); and there is no person yet, so no "send to me" email.
     const draft = action === 'storage' ? new Map<SettingKey, unknown>() : parseValues(category, body.values)
     const ctx = settingsTestContext(app.deps, s, draft, { source: 'setup', ip: request.ip, requestId: String(request.id) })
+    // AI: one provider in depth, as in System settings.
+    if (body.provider && action === 'ai') ctx.provider = body.provider
     const raw = await runSettingsTest(action, ctx)
     const result = [...draft.keys()].some((k) => DRAFT_ENDPOINTS.has(k)) ? booleansOnly(raw) : raw
     await s.recordTest(category, action, result.ok ? 'ok' : (result.checks.find((c) => !c.ok)?.code ?? 'failed'), actorOf(request))

@@ -86,16 +86,56 @@ setting.
 
 ## AI providers and the AI budget
 
-**System settings → AI** sets the providers and models:
+**System settings → AI** sets the providers and which model each job uses.
 
-- **Anthropic API key** and/or an **OpenAI-compatible API key** with its **base URL** (for example an internal
-  gateway). Jobs whose provider has no key are unavailable; the portal says "AI is not configured" on such tasks.
-- **Drafting model** and **Fast model**, as `provider:model` (defaults `anthropic:claude-opus-5-5`
-  and `anthropic:claude-haiku-5-5`), the optional **embedding model** (empty: keyword search only) and the number
-  of **AI workers**, the AI jobs run at once (needs a restart).
-- **Monthly budget (USD)** for the whole department; empty means no limit.
+**Providers.** Three provider cards, each ready on its own, so more than one can be set up at once:
 
-![AI providers, models, the monthly budget and the fun switch](../images/admin-settings-ai.webp)
+- **Anthropic API**: the key only. Anthropic has no embeddings API, so embeddings come from another provider or
+  stay off.
+- **Main provider (OpenAI or compatible)** and **Extra provider (OpenAI-compatible)**: pick a provider type and the
+  card fills in the rest:
+
+  | Type | Base URL | Key | Notes |
+  | --- | --- | --- | --- |
+  | OpenAI API | none needed (`https://api.openai.com/v1`) | required | embeddings: `text-embedding-3-small` |
+  | Ollama | `http://<host>:11434/v1` | none | **self-hosted, data stays in the hospital**; on the Ollama machine set `OLLAMA_HOST=0.0.0.0:11434` so the LAN reaches it; embeddings: `bge-m3`, `qwen3-embedding:0.6b` |
+  | vLLM | `http://<host>:8000/v1` | only if it runs with `--api-key` | **self-hosted, data stays in the hospital**; embeddings: `BAAI/bge-m3` |
+  | Typhoon (SCB 10X) | `https://api.opentyphoon.ai/v1` | required | Thai LLM; 5 requests/s, 200/min |
+  | OpenRouter | `https://openrouter.ai/api/v1` | required | model IDs are `vendor/model` |
+  | DeepSeek | `https://api.deepseek.com` | required | no embeddings |
+  | Groq | `https://api.groq.com/openai/v1` | required | no embeddings |
+  | Together AI | `https://api.together.ai/v1` | required | no serverless embeddings |
+  | Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | required | through Gemini's OpenAI-compatible endpoint |
+  | Other | type it | if the server needs one | any OpenAI-compatible gateway |
+
+  Each card says whether prompts leave the hospital (cloud) or stay in it (self-hosted). Calls to a self-hosted
+  provider cost nothing: they count as 0 against budgets, so a project with a budget can use them. Choosing
+  another cloud type writes that provider's address, and the saved key is cleared, so a key is never sent to
+  another provider: enter the new provider's key in the same save.
+- **Test connection** on each card lists the provider's models (they then show in the model lists), asks one tiny
+  question with the model it serves (or the type's suggestion), and makes one embedding when it serves the
+  embedding role, which must come back 1024 wide. It costs a few tokens. It goes through the same address checks as
+  the other tests: hospital addresses (10/8, 172.16/12, 192.168/16) are allowed, the server itself and cloud
+  metadata addresses are not. The **Test** button under the cards checks every provider in use without spending
+  tokens.
+
+**Models per role.** For **Drafting** (defaults to Anthropic `claude-opus-5-5`), **Fast jobs** (Anthropic
+`claude-haiku-5-5`) and **Embeddings**, pick the provider and the model: from the list (the type's suggestions and
+what the test listed) or type a model ID. Embeddings can be **Off**: knowledge search is then by keyword (trigram)
+only. Changing the embedding model means the knowledge already embedded no longer matches: the save warns, and
+**Re-embed all knowledge now** queues it again in the background (billed as usual). A job whose provider is not set
+up is unavailable; the portal says "AI is not configured" on such tasks.
+
+**AI jobs at once** needs a restart; every other AI setting applies at once. **Monthly budget (USD)** is for the
+whole department; empty means no limit.
+
+Under the hood the settings keep their names (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
+`AI_MODEL_DRAFT`, `AI_MODEL_FAST`, `AI_EMBEDDING_MODEL`); the extra provider adds `AI_CUSTOM_PRESET`,
+`AI_CUSTOM_BASE_URL` and `AI_CUSTOM_API_KEY`, and models on it are written `custom:<model>`. An install from before
+provider presets keeps its values: its provider type is worked out from `OPENAI_BASE_URL` (an Ollama address shows as Ollama).
+A value set in the host's `.env` stays locked in the app, as for every setting.
+
+![AI provider cards, models per role, the monthly budget and the fun switch](../images/admin-settings-ai.webp)
 
 **System → AI budget** shows this month's spend against the department budget and per project.
 

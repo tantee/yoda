@@ -1779,7 +1779,10 @@
         "not_admin": "ผู้ที่เข้าสู่ระบบไม่ใช่ผู้ดูแลระบบพอร์ทัล",
         "no_pgvector": "ฐานข้อมูลไม่มีส่วนขยาย pgvector ใช้ image ของ Postgres ที่มากับ Yoda",
         "not_staff": "คุณไม่ได้อยู่ในกลุ่มเจ้าหน้าที่ IT (Staff group) ตรวจกลุ่มใน Keycloak หรือค่า Staff group ในขั้นตอนที่ 4",
-        "not_staff_no_groups": "โทเคนไม่มี groups: คุณไม่ได้อยู่ในกลุ่มใดใน Keycloak (เข้าสู่ระบบด้วยบัญชีที่อยู่ในกลุ่มเจ้าหน้าที่ IT) หรือ client ไม่มี groups mapper (หัวข้อ 2 ในคู่มือ)"
+        "not_staff_no_groups": "โทเคนไม่มี groups: คุณไม่ได้อยู่ในกลุ่มใดใน Keycloak (เข้าสู่ระบบด้วยบัญชีที่อยู่ในกลุ่มเจ้าหน้าที่ IT) หรือ client ไม่มี groups mapper (หัวข้อ 2 ในคู่มือ)",
+        "bad_dimensions": "เวกเตอร์ไม่ใช่ 1024 มิติ ใช้กับคลังความรู้ไม่ได้",
+        "empty_output": "โมเดลไม่ตอบอะไรกลับมา",
+        "no_model": "ยังไม่ได้เลือกโมเดลให้ผู้ให้บริการนี้"
       },
       "check": {
         "discovery": "ค้นหา issuer",
@@ -1807,7 +1810,11 @@
         "staff": "อยู่ในกลุ่มเจ้าหน้าที่ IT",
         "db": "ฐานข้อมูล",
         "pgvector": "ส่วนขยาย pgvector",
-        "queue": "คิวงาน"
+        "queue": "คิวงาน",
+        "custom": "ผู้ให้บริการเพิ่มเติม",
+        "models": "รายชื่อโมเดล",
+        "completion": "ลองถามโมเดล",
+        "embedding": "ลองทำ embedding"
       }
     },
     "reauth": {
@@ -1976,11 +1983,11 @@
           "label": "Anthropic API key"
         },
         "openaiApiKey": {
-          "label": "OpenAI-compatible API key"
+          "label": "API key (ช่อง 1)"
         },
         "openaiBaseUrl": {
-          "label": "OpenAI-compatible base URL",
-          "help": "เช่น gateway ภายในโรงพยาบาล เปลี่ยนแล้วต้องใส่ API key ใหม่"
+          "label": "Base URL (ช่อง 1)",
+          "help": "เปลี่ยนแล้วต้องใส่ API key ใหม่"
         },
         "modelDraft": {
           "label": "โมเดลสำหรับร่างงาน",
@@ -1996,6 +2003,18 @@
         },
         "workers": {
           "label": "จำนวนงาน AI พร้อมกัน"
+        },
+        "openaiPreset": {
+          "label": "ชนิดผู้ให้บริการ (ช่อง 1)"
+        },
+        "customPreset": {
+          "label": "ชนิดผู้ให้บริการ (ช่อง 2)"
+        },
+        "customBaseUrl": {
+          "label": "Base URL ผู้ให้บริการเพิ่มเติม"
+        },
+        "customApiKey": {
+          "label": "API key ผู้ให้บริการเพิ่มเติม"
         }
       },
       "work": {
@@ -2262,6 +2281,93 @@
           "help": "ที่ที่ core หาไฟล์ zip และ CRX สำหรับดาวน์โหลด กำหนดได้จาก environment เท่านั้น"
         }
       }
+    },
+    "aiProviders": {
+      "intro": "ตั้งค่าผู้ให้บริการได้หลายเจ้าพร้อมกัน แล้วเลือกว่างานแต่ละแบบใช้เจ้าไหนและโมเดลใด เช่น ใช้ Anthropic ร่างงาน และใช้ Ollama ในโรงพยาบาลทำ embedding",
+      "providersTitle": "ผู้ให้บริการ",
+      "providersTitleEn": "Providers",
+      "rolesTitle": "โมเดลตามหน้าที่",
+      "rolesTitleEn": "Models per role",
+      "slot": {
+        "anthropic": "Anthropic API",
+        "openai": "ผู้ให้บริการหลัก (OpenAI หรือที่เข้ากันได้)",
+        "custom": "ผู้ให้บริการเพิ่มเติม (เข้ากันได้กับ OpenAI)"
+      },
+      "slotShort": {
+        "anthropic": "Anthropic",
+        "openai": "ช่อง 1",
+        "custom": "ช่อง 2"
+      },
+      "preset": {
+        "openai": "OpenAI API",
+        "ollama": "Ollama",
+        "vllm": "vLLM",
+        "typhoon": "Typhoon (SCB 10X)",
+        "openrouter": "OpenRouter",
+        "deepseek": "DeepSeek",
+        "groq": "Groq",
+        "together": "Together AI",
+        "gemini": "Google Gemini (OpenAI-compatible)",
+        "other": "อื่น ๆ (กรอก base URL เอง)"
+      },
+      "presetHint": {
+        "openai": "คลาวด์ของ OpenAI ไม่ต้องกรอก base URL",
+        "ollama": "รันโมเดลเองในโรงพยาบาล เช่น Llama, Qwen ไม่ต้องใช้ key (ตั้ง OLLAMA_HOST=0.0.0.0:11434 บนเครื่อง Ollama เพื่อให้เข้าจาก LAN ได้)",
+        "vllm": "เซิร์ฟเวอร์ GPU ของโรงพยาบาลเอง ใส่ key เฉพาะเมื่อเปิด --api-key ไว้",
+        "typhoon": "LLM ภาษาไทยของ SCB 10X ขอ key ได้ที่ playground.opentyphoon.ai (จำกัด 5 ครั้ง/วินาที, 200 ครั้ง/นาที)",
+        "openrouter": "รวมโมเดลหลายเจ้าในคีย์เดียว ชื่อโมเดลเป็นแบบ vendor/model",
+        "deepseek": "คลาวด์ DeepSeek ไม่มี embedding",
+        "groq": "คลาวด์ Groq ตอบเร็ว ไม่มี embedding",
+        "together": "คลาวด์ Together AI ไม่มี embedding แบบ serverless",
+        "gemini": "Gemini ผ่าน endpoint ที่เข้ากันได้กับ OpenAI ใช้ key จาก Google AI Studio",
+        "other": "gateway หรือเซิร์ฟเวอร์อื่นที่เข้ากันได้กับ OpenAI"
+      },
+      "presetLabel": "ชนิดผู้ให้บริการ",
+      "baseUrl": "Base URL",
+      "baseUrlHelp": "ที่อยู่ API เช่น {example} เปลี่ยนแล้วต้องใส่ API key ใหม่",
+      "apiKey": "API key",
+      "keyOptional": "ไม่บังคับ",
+      "keyNone": "ผู้ให้บริการนี้ไม่ใช้ API key",
+      "getKey": "ขอ API key",
+      "docs": "เอกสารของผู้ให้บริการ",
+      "selfHosted": "ติดตั้งในโรงพยาบาล · ข้อมูลไม่ออกนอกโรงพยาบาล",
+      "selfHostedEn": "Self-hosted · data stays in the hospital",
+      "cloud": "คลาวด์ภายนอก · ข้อมูลส่งออกนอกโรงพยาบาล",
+      "cloudEn": "External cloud",
+      "free": "ไม่มีค่าใช้จ่ายต่อครั้ง (นับเป็น 0 ในงบ)",
+      "ready": "พร้อมใช้",
+      "notReady": "ยังไม่ได้ตั้งค่า",
+      "inUse": "ใช้กับ: {roles}",
+      "unused": "ยังไม่มีหน้าที่ใดใช้",
+      "noEmbeddings": "Anthropic ไม่มี API สำหรับ embedding ให้ใช้ผู้ให้บริการอื่น หรือปิดไว้ (ค้นหาแบบ trigram)",
+      "test": "ทดสอบการเชื่อมต่อ",
+      "testHint": "ดึงรายชื่อโมเดล ลองถามสั้น ๆ หนึ่งครั้ง และลองทำ embedding หนึ่งครั้งถ้าใช้กับหน้าที่ embedding (เสียโทเคนเล็กน้อย)",
+      "listed": "ผู้ให้บริการมีโมเดล {n} ตัว เลือกได้จากรายการด้านล่าง",
+      "role": {
+        "draft": "ร่างงาน",
+        "fast": "งานเร็ว",
+        "embed": "Embedding (ค้นหาความรู้)"
+      },
+      "roleHelp": {
+        "draft": "ร่างงาน สรุปการประชุม และผู้ช่วยเลขา ควรใช้โมเดลที่เก่งที่สุด",
+        "fast": "งานสั้น ๆ และสรุปรายสัปดาห์ ใช้โมเดลที่เร็วและถูก",
+        "embed": "แปลงความรู้เป็นเวกเตอร์ {dims} มิติสำหรับค้นหาตามความหมาย"
+      },
+      "provider": "ผู้ให้บริการ",
+      "model": "โมเดล",
+      "modelHint": "เลือกจากรายการหรือพิมพ์ชื่อโมเดลเอง",
+      "embedOff": "ปิด (ค้นหาแบบ trigram)",
+      "notConfiguredOption": "{name} · ยังไม่ได้ตั้งค่า",
+      "roleProviderNotReady": "ผู้ให้บริการนี้ยังไม่ได้ตั้งค่า งานนี้จะใช้ไม่ได้จนกว่าจะใส่ key หรือ base URL",
+      "embedNote": "เปลี่ยนโมเดล embedding แล้ว ความรู้ที่ทำ embedding ไว้ต้องทำใหม่ (ใช้โมเดลที่ให้เวกเตอร์ 1024 มิติ เช่น text-embedding-3-small, bge-m3)",
+      "noEmbedSuggest": "ผู้ให้บริการนี้ไม่มีโมเดล embedding 1024 มิติที่ยืนยันแล้ว ลองทดสอบการเชื่อมต่อก่อนใช้",
+      "reembed": "ทำ embedding ใหม่ทั้งหมดตอนนี้",
+      "reembedDone": "ส่งงานทำ embedding ใหม่ {n} รายการแล้ว ทำงานเบื้องหลัง",
+      "reembedHelp": "ใช้โมเดล embedding ที่บันทึกไว้ คิดค่าใช้จ่ายตามปกติ",
+      "workers": "จำนวนงาน AI พร้อมกัน",
+      "addProvider": "เลือกชนิดเพื่อเพิ่มผู้ให้บริการ",
+      "addProviderHint": "ไม่บังคับ: ผู้ให้บริการที่สองสำหรับบางหน้าที่ เช่น Ollama ในโรงพยาบาลสำหรับ embedding",
+      "selfHostedShort": "ในโรงพยาบาล"
     }
   },
   "boot": {

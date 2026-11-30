@@ -1,4 +1,20 @@
-import { settingDef, type SettingKey, type SettingValue, type SettingsTestAction, type SettingsTestCheck, type SettingsTestResult } from '@yoda/shared'
+import {
+  AI_EMBEDDING_DIMENSIONS,
+  AI_PRESETS,
+  AI_PROVIDER_SLOTS,
+  ANTHROPIC_PRESET,
+  effectivePreset,
+  isAiProviderSlot,
+  presetBaseUrl,
+  settingDef,
+  type AiPresetId,
+  type AiProviderSlot,
+  type SettingKey,
+  type SettingValue,
+  type SettingsTestAction,
+  type SettingsTestCheck,
+  type SettingsTestResult,
+} from '@yoda/shared'
 import { createTransport } from 'nodemailer'
 import { isIP } from 'node:net'
 import { isPriced } from '../ai/gateway.js'
@@ -22,6 +38,8 @@ export type TestContext = {
   sendTo?: string | null
   /** The Anthropic API base (tests point it at a fake). */
   anthropicUrl?: string
+  /** AI: test this one provider slot in depth (models, a tiny completion, an embedding). */
+  provider?: AiProviderSlot
   /** Telegram: the bot username from `getMe`, when the tested token is the saved one. */
   onTelegramUsername?: (username: string) => Promise<void>
 }
@@ -294,59 +312,163 @@ async function gitlab(ctx: TestContext): Promise<SettingsTestCheck[]> {
   return checks
 }
 
+/** An AI provider slot as a test sees it: where it is, the key to send, and its preset's rules. */
+type SlotTarget = { slot: AiProviderSlot; base: string | null; key: string | undefined; preset: AiPresetId | null; keyNeeded: boolean }
+
+function slotTarget(ctx: TestContext, slot: AiProviderSlot): SlotTarget {
+  if (slot === 'anthropic') {
+    return { slot, base: ctx.anthropicUrl ?? 'https://api.anthropic.com', key: ctx.get('ai.anthropicApiKey'), preset: null, keyNeeded: true }
+  }
+  const url = slot === 'openai' ? ctx.get('ai.openaiBaseUrl') : ctx.get('ai.customBaseUrl')
+  const preset = effectivePreset(slot === 'openai' ? ctx.get('ai.openaiPreset') : ctx.get('ai.customPreset'), url)
+  const key = slot === 'openai' ? ctx.get('ai.openaiApiKey') : ctx.get('ai.customApiKey')
+  return { slot, base: presetBaseUrl(preset, url), key, preset, keyNeeded: AI_PRESETS[preset].key === 'required' }
+}
+
+function slotHeaders(t: SlotTarget): Record<string, string> {
+  if (t.slot === 'anthropic') return { 'x-api-key': t.key ?? '', 'anthropic-version': '2023-06-01' }
+  return t.key ? { authorization: `Bearer ${t.key}` } : {}
+}
+
+/** The slot is set up enough to call: a base URL, and a key unless its preset needs none. */
+function slotProblem(t: SlotTarget, id: string): SettingsTestCheck | null {
+  if (!t.base) return notConfigured(id)
+  if (!t.key && t.keyNeeded) return secretMissing(id)
+  return null
+}
+
+/** Lists the slot's models (free: no tokens). Null when the server has no models endpoint (404). */
+async function listModels(ctx: TestContext, t: SlotTarget): Promise<Set<string> | null> {
+  const url = t.slot === 'anthropic' ? `${t.base}/v1/models?limit=1000` : `${t.base}/models`
+  const res = await safeFetch(url, { headers: slotHeaders(t), policy: ctx.policy, maxBytes: 256 * 1024 })
+  if (res.status === 404 && t.slot !== 'anthropic') return null
+  expectOk(res)
+  return modelIds(json(res))
+}
+
+/** Model IDs shown back to the admin (saved endpoints only; a draft endpoint gets booleans): short and few. */
+const MAX_LISTED = 50
+const shownIds = (ids: Set<string>) => [...ids].filter((id) => id.length <= 120).sort().slice(0, MAX_LISTED)
+
+const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', embed: 'ai.embeddingModel' } as const
+
+/**
+ * The AI test. Without a provider: the free checks of every provider in use (its models list) and of each role's
+ * model. With one (`ctx.provider`): that provider in depth: its models, one tiny completion with the role model
+ * it serves (fast first) or its preset's suggestion, and one embedding when it serves the embedding role, which
+ * must come back 1024 wide. The completion and embedding cost a few tokens.
+ */
 async function ai(ctx: TestContext): Promise<SettingsTestCheck[]> {
+  if (ctx.provider) return aiProvider(ctx, ctx.provider)
   const jobs = { draft: ctx.get('ai.modelDraft'), fast: ctx.get('ai.modelFast'), embed: ctx.get('ai.embeddingModel') }
   const used = new Set(Object.values(jobs).filter((m): m is string => !!m).map((m) => parseModelId(m).provider))
-  const anthropicKey = ctx.get('ai.anthropicApiKey')
-  const openaiKey = ctx.get('ai.openaiApiKey')
-  if (anthropicKey) used.add('anthropic')
-  if (openaiKey) used.add('openai')
+  if (ctx.get('ai.anthropicApiKey')) used.add('anthropic')
+  if (ctx.get('ai.openaiApiKey') || ctx.get('ai.openaiBaseUrl')) used.add('openai')
+  if (ctx.get('ai.customApiKey') || ctx.get('ai.customBaseUrl')) used.add('custom')
   const listed: Record<string, Set<string> | null> = {}
   const checks: SettingsTestCheck[] = []
-  // The models endpoints cost nothing: no tokens are spent.
-  if (used.has('anthropic')) {
-    if (!anthropicKey) checks.push(secretMissing('anthropic'))
-    else
-      checks.push(
-        await check('anthropic', async () => {
-          const res = await safeFetch(`${ctx.anthropicUrl ?? 'https://api.anthropic.com'}/v1/models?limit=1000`, {
-            headers: { 'x-api-key': anthropicKey, 'anthropic-version': '2023-06-01' },
-            policy: ctx.policy,
-            maxBytes: 256 * 1024,
-          })
-          expectOk(res)
-          listed.anthropic = modelIds(json(res))
-          return { ok: true, detail: { models: listed.anthropic.size } }
-        }),
-      )
-  }
-  if (used.has('openai')) {
-    if (!openaiKey) checks.push(secretMissing('openai'))
-    else
-      checks.push(
-        await check('openai', async () => {
-          const base = ctx.get('ai.openaiBaseUrl') ?? 'https://api.openai.com/v1'
-          const res = await safeFetch(`${base}/models`, { headers: { authorization: `Bearer ${openaiKey}` }, policy: ctx.policy, maxBytes: 256 * 1024 })
-          expectOk(res)
-          listed.openai = modelIds(json(res))
-          return { ok: true, detail: { models: listed.openai.size } }
-        }),
-      )
+  for (const slot of AI_PROVIDER_SLOTS) {
+    if (!used.has(slot)) continue
+    const t = slotTarget(ctx, slot)
+    const problem = slotProblem(t, slot)
+    if (problem) {
+      checks.push(problem)
+      continue
+    }
+    checks.push(
+      await check(slot, async () => {
+        listed[slot] = await listModels(ctx, t)
+        return { ok: true, detail: { models: listed[slot]?.size ?? null } }
+      }),
+    )
   }
   for (const [job, spec] of Object.entries(jobs)) {
     if (!spec) continue
     const { provider, model } = parseModelId(spec)
+    const free = provider !== 'anthropic' && isAiProviderSlot(provider) && AI_PRESETS[slotTarget(ctx, provider).preset!].selfHosted
     checks.push(
       await check(`model.${job}`, async () => {
         if (job === 'embed' && provider === 'anthropic') fail('no_embeddings')
         const ids = listed[provider]
         if (ids === undefined) fail('provider_unavailable')
-        if (ids && ids.size && !ids.has(model)) fail('model_not_found', { priced: isPriced(model) })
-        return { ok: true, detail: { priced: isPriced(model) } }
+        const priced = free || isPriced(model)
+        if (ids && ids.size && !ids.has(model)) fail('model_not_found', { priced })
+        return { ok: true, detail: { priced } }
       }),
     )
   }
   if (!checks.length) return [notConfigured('models')]
+  return checks
+}
+
+async function aiProvider(ctx: TestContext, slot: AiProviderSlot): Promise<SettingsTestCheck[]> {
+  const t = slotTarget(ctx, slot)
+  const problem = slotProblem(t, 'models')
+  if (problem) return [problem]
+  const roleModel = (role: keyof typeof ROLE_KEYS) => {
+    const spec = ctx.get(ROLE_KEYS[role])
+    if (!spec) return null
+    const { provider, model } = parseModelId(spec)
+    return provider === slot ? model : null
+  }
+  const suggestions = slot === 'anthropic' ? ANTHROPIC_PRESET.models : AI_PRESETS[t.preset!].models
+  const chatModel = roleModel('fast') ?? roleModel('draft') ?? suggestions.fast[0] ?? suggestions.draft[0] ?? null
+  const embedModel = roleModel('embed')
+
+  let listed: Set<string> | null = null
+  const checks: SettingsTestCheck[] = [
+    await check('models', async () => {
+      listed = await listModels(ctx, t)
+      const detail: SettingsTestCheck['detail'] = listed ? { models: listed.size, ids: shownIds(listed) } : { models: null }
+      return { ok: true, detail }
+    }),
+  ]
+  if (!checks[0]!.ok) return checks
+  checks.push(
+    await check('completion', async () => {
+      if (!chatModel) fail('no_model')
+      const body =
+        slot === 'anthropic'
+          ? { model: chatModel, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
+          : { model: chatModel, [AI_PRESETS[t.preset!].tokenParam]: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
+      const res = await safeFetch(slot === 'anthropic' ? `${t.base}/v1/messages` : `${t.base}/chat/completions`, {
+        method: 'POST',
+        headers: { ...slotHeaders(t), 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        policy: ctx.policy,
+        // A self-hosted server may load the model into memory first.
+        timeoutMs: 60_000,
+      })
+      if (res.status === 404) fail('model_not_found')
+      expectOk(res)
+      const r = json(res) as { content?: unknown; choices?: unknown } | null
+      if (!Array.isArray(slot === 'anthropic' ? r?.content : r?.choices)) fail('invalid_response')
+      return { ok: true, detail: { model: chatModel!.slice(0, 120) } }
+    }),
+  )
+  if (embedModel) {
+    checks.push(
+      await check('embedding', async () => {
+        if (slot === 'anthropic') fail('no_embeddings')
+        const body = { model: embedModel, input: 'ping', ...(AI_PRESETS[t.preset!].sendsDimensions ? { dimensions: AI_EMBEDDING_DIMENSIONS } : {}) }
+        const res = await safeFetch(`${t.base}/embeddings`, {
+          method: 'POST',
+          headers: { ...slotHeaders(t), 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          policy: ctx.policy,
+          timeoutMs: 60_000,
+          maxBytes: 256 * 1024,
+        })
+        if (res.status === 404) fail('model_not_found')
+        expectOk(res)
+        const v = ((json(res) as { data?: { embedding?: unknown }[] } | null)?.data ?? [])[0]?.embedding
+        if (!Array.isArray(v)) fail('invalid_response')
+        const dims = (v as unknown[]).length
+        if (dims !== AI_EMBEDDING_DIMENSIONS) fail('bad_dimensions', { dimensions: dims })
+        return { ok: true, detail: { model: embedModel.slice(0, 120), dimensions: dims } }
+      }),
+    )
+  }
   return checks
 }
 

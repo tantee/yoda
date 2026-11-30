@@ -1,0 +1,309 @@
+import { randomUUID } from 'node:crypto'
+import { createServer, type IncomingMessage } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { eq } from 'drizzle-orm'
+import type { FastifyInstance } from 'fastify'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AiGateway } from '../src/ai/gateway.js'
+import { buildModels, compatSlot } from '../src/ai/models.js'
+import { buildApp } from '../src/app.js'
+import { loadConfig } from '../src/config.js'
+import { aiCalls, knowledgeEntries, projects } from '../src/db/schema.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
+import { masterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
+import { resolveConfig } from '../src/settings/live.js'
+import { SettingsStore, type SettingActor } from '../src/settings/store.js'
+import { embeddingModel } from './ai-mocks.js'
+import { signToken } from './jwt.js'
+import { mockModels, resetDb, testDb, testDeps } from './helpers.js'
+
+const seedProject = async (db: Awaited<ReturnType<typeof testDb>>) => (await db.insert(projects).values({ name: 'P' }).returning())[0]!.id
+const entry = (title: string) => ({ lineageId: randomUUID(), version: 1, scope: 'department', type: 'fact', title, status: 'confirmed', sourceKind: 'person' })
+
+// Obviously fake key and placeholder credentials; no real secret anywhere.
+const KEY: MasterKeyLoad = { status: 'ok', key: masterKey(Buffer.alloc(32, 0x45)) }
+const system: SettingActor = { personId: null, label: 'seed', source: 'ui' }
+const VLLM_KEY = 'v'.repeat(24)
+const TYPHOON_KEY = 't'.repeat(24)
+const quiet = () => ({ warn: vi.fn(), info: vi.fn() })
+
+type Seen = { method: string; path: string; auth: string | undefined; body: Record<string, unknown> | null }
+
+/**
+ * A fake provider that speaks both the Anthropic and the OpenAI-compatible API: models lists, a chat completion,
+ * and embeddings of `dims` dimensions. `noKey` answers without checking a key (Ollama).
+ */
+async function fakeProvider(opts: { dims?: number; key?: string; models?: string[] } = {}) {
+  const seen: Seen[] = []
+  const read = (req: IncomingMessage) =>
+    new Promise<string>((r) => {
+      let b = ''
+      req.on('data', (c) => (b += c))
+      req.on('end', () => r(b))
+    })
+  const server = createServer(async (req, res) => {
+    const raw = await read(req)
+    const auth = (req.headers.authorization ?? req.headers['x-api-key']) as string | undefined
+    seen.push({ method: req.method ?? '', path: req.url ?? '', auth, body: raw ? JSON.parse(raw) : null })
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    if (opts.key && auth !== `Bearer ${opts.key}` && auth !== opts.key) return send(401, { error: 'no' })
+    const url = req.url ?? ''
+    if (url.endsWith('/models') || url.startsWith('/v1/models')) return send(200, { data: (opts.models ?? ['qwen3:8b', 'bge-m3']).map((id) => ({ id })) })
+    if (url.endsWith('/chat/completions')) return send(200, { choices: [{ message: { role: 'assistant', content: 'ok' } }] })
+    if (url.endsWith('/v1/messages')) return send(200, { content: [{ type: 'text', text: 'ok' }] })
+    if (url.endsWith('/embeddings')) return send(200, { data: [{ embedding: Array.from({ length: opts.dims ?? 1024 }, () => 0.01) }] })
+    send(404, {})
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return { url, seen, close: () => new Promise<void>((r) => server.close(() => r())) }
+}
+
+let app: FastifyInstance | undefined
+let store: SettingsStore
+let token: string
+const jobs = new InlineJobQueue()
+
+async function boot(env: NodeJS.ProcessEnv = {}, over: { anthropicUrl?: string; outbound?: object } = {}) {
+  store = await SettingsStore.open({ db: await testDb(), env, masterKey: KEY, log: quiet(), channel: `settings_test_${randomUUID().slice(0, 8)}` })
+  const deps = await testDeps()
+  app = await buildApp({ ...deps, jobs, config: { ...deps.config, bootstrapAdmins: ['boss'] }, settings: store, outbound: { allowLoopback: true }, ...over })
+  token = await signToken({ sub: 'sub-boss', preferred_username: 'boss', name: 'boss', email: 'boss@example.org', groups: [], auth_time: Math.floor(Date.now() / 1000) - 30 })
+  await app.inject({ url: '/me', headers: { authorization: `Bearer ${token}` } })
+}
+const testAi = (payload: object) => app!.inject({ method: 'POST', url: '/admin/settings/ai/test', headers: { authorization: `Bearer ${token}` }, payload })
+
+beforeEach(async () => {
+  await resetDb(await testDb())
+})
+afterEach(async () => {
+  await app?.close()
+  app = undefined
+})
+
+describe('AI provider test (one provider in depth)', () => {
+  it('Ollama in the custom slot: lists models, one tiny completion, one 1024-dim embedding, no key sent', async () => {
+    const ollama = await fakeProvider()
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'ollama', system)
+      await store.set('ai.customBaseUrl', `${ollama.url}/v1`, system)
+      await store.set('ai.embeddingModel', 'custom:bge-m3', system)
+      const res = await testAi({ provider: 'custom' })
+      expect(res.statusCode).toBe(200)
+      expect(res.json()).toMatchObject({
+        ok: true,
+        checks: [
+          { id: 'models', ok: true, detail: { models: 2, ids: ['bge-m3', 'qwen3:8b'] } },
+          // No fast/draft role on this slot: the preset's first fast suggestion.
+          { id: 'completion', ok: true, detail: { model: 'qwen3.5:9b' } },
+          { id: 'embedding', ok: true, detail: { model: 'bge-m3', dimensions: 1024 } },
+        ],
+      })
+      const chat = ollama.seen.find((s) => s.path === '/v1/chat/completions')!
+      expect(chat.body).toMatchObject({ model: 'qwen3.5:9b', max_tokens: 16 })
+      expect(ollama.seen.every((s) => s.auth === undefined)).toBe(true)
+      // Ollama documents `dimensions` on /v1/embeddings.
+      expect(ollama.seen.find((s) => s.path === '/v1/embeddings')!.body).toMatchObject({ model: 'bge-m3', input: 'ping', dimensions: 1024 })
+    } finally {
+      await ollama.close()
+    }
+  })
+
+  it('vLLM: no `dimensions`, and a 768-dim model fails with bad_dimensions', async () => {
+    const vllm = await fakeProvider({ dims: 768, key: VLLM_KEY })
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'vllm', system)
+      await store.set('ai.customBaseUrl', `${vllm.url}/v1`, system)
+      await store.set('ai.customApiKey', VLLM_KEY, system)
+      await store.set('ai.modelFast', 'custom:Qwen/Qwen3-32B', system)
+      await store.set('ai.embeddingModel', 'custom:nomic-embed-text', system)
+      const res = await testAi({ provider: 'custom' })
+      expect(res.json()).toMatchObject({
+        ok: false,
+        checks: [
+          { id: 'models', ok: true },
+          { id: 'completion', ok: true, detail: { model: 'Qwen/Qwen3-32B' } },
+          { id: 'embedding', ok: false, code: 'bad_dimensions', detail: { dimensions: 768 } },
+        ],
+      })
+      expect(vllm.seen.find((s) => s.path === '/v1/embeddings')!.body).not.toHaveProperty('dimensions')
+      expect(vllm.seen.every((s) => s.auth === `Bearer ${VLLM_KEY}`)).toBe(true)
+    } finally {
+      await vllm.close()
+    }
+  })
+
+  it('OpenAI preset: max_completion_tokens; Anthropic: messages API with the saved key', async () => {
+    const fake = await fakeProvider({ models: ['gpt-6-luna', 'claude-haiku-5-5'] })
+    try {
+      await boot({}, { anthropicUrl: fake.url })
+      await store.set('ai.anthropicApiKey', 'sk-ant-placeholder-0000', system)
+      await store.set('ai.modelFast', 'anthropic:claude-haiku-5-5', system)
+      expect((await testAi({ provider: 'anthropic' })).json()).toMatchObject({
+        ok: true,
+        checks: [{ id: 'models', ok: true }, { id: 'completion', ok: true, detail: { model: 'claude-haiku-5-5' } }],
+      })
+      expect(fake.seen.find((s) => s.path === '/v1/messages')).toMatchObject({ auth: 'sk-ant-placeholder-0000', body: { max_tokens: 16 } })
+
+      // A draft endpoint (the base URL typed in the form): booleans only come back, never the listed IDs.
+      const res = await testAi({ provider: 'openai', values: { 'ai.openaiPreset': 'openai', 'ai.openaiBaseUrl': `${fake.url}/v1`, 'ai.openaiApiKey': 'sk-placeholder-openai-1' } })
+      expect(res.json()).toMatchObject({ ok: true, checks: [{ id: 'models', ok: true }, { id: 'completion', ok: true }] })
+      expect(res.json().checks[0].detail).toBeUndefined()
+      expect(fake.seen.find((s) => s.path === '/v1/chat/completions')!.body).toMatchObject({ model: 'gpt-6-luna', max_completion_tokens: 16 })
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('a key the preset needs must be there; a draft URL never gets the saved key (8.6)', async () => {
+    const fake = await fakeProvider()
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'typhoon', system)
+      await store.set('ai.customBaseUrl', `${fake.url}/v1`, system)
+      expect((await testAi({ provider: 'custom' })).json()).toMatchObject({ ok: false, checks: [{ id: 'models', code: 'secret_required' }] })
+      await store.set('ai.customApiKey', TYPHOON_KEY, system)
+      const moved = await testAi({ provider: 'custom', values: { 'ai.customBaseUrl': 'http://10.9.9.9:1/v1' } })
+      expect(moved.json()).toMatchObject({ ok: false, checks: [{ id: 'models', code: 'secret_required' }] })
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('goes through the SSRF guard: metadata and loopback (outside dev) are refused, LAN hosts are not', async () => {
+    await boot({}, { outbound: {} })
+    await store.set('ai.customPreset', 'ollama', system)
+    const code = async (url: string) => (await testAi({ provider: 'custom', values: { 'ai.customBaseUrl': url } })).json().checks[0].code
+    expect(await code('http://169.254.169.254/v1')).toBe('blocked_address')
+    expect(await code('http://127.0.0.1:11434/v1')).toBe('blocked_address')
+    expect(await code('http://postgres:11434/v1')).toBe('blocked_host')
+    // A private address is allowed (a hospital LAN host); nothing listens on this one, so it fails to connect.
+    expect(await code('http://10.255.255.1:11434/v1')).toMatch(/connect_failed|timeout/)
+  }, 30_000)
+
+  it('the whole-card test checks the custom slot too, and self-hosted models count as priced', async () => {
+    const ollama = await fakeProvider({ models: ['qwen3:8b'] })
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'ollama', system)
+      await store.set('ai.customBaseUrl', `${ollama.url}/v1`, system)
+      await store.set('ai.modelFast', 'custom:qwen3:8b', system)
+      const res = await testAi({})
+      expect(res.json().checks).toContainEqual(expect.objectContaining({ id: 'custom', ok: true }))
+      expect(res.json().checks).toContainEqual(expect.objectContaining({ id: 'model.fast', ok: true, detail: { priced: true } }))
+      // Nothing spent: the whole-card test only lists models.
+      expect(ollama.seen.every((s) => s.path.endsWith('/models'))).toBe(true)
+    } finally {
+      await ollama.close()
+    }
+  })
+
+  it('refuses `provider` outside AI', async () => {
+    await boot()
+    const res = await app!.inject({ method: 'POST', url: '/admin/settings/backups/test', headers: { authorization: `Bearer ${token}` }, payload: { provider: 'openai' } })
+    expect(res.statusCode).toBe(422)
+  })
+})
+
+describe('re-embed now', () => {
+  it('queues one embed-entry job per current knowledge entry; refused without an embedding model', async () => {
+    await boot()
+    const post = () => app!.inject({ method: 'POST', url: '/admin/settings/ai/reembed', headers: { authorization: `Bearer ${token}` } })
+    expect((await post()).json()).toMatchObject({ error: 'invalid_state', reason: 'no_embedding_model' })
+    await app!.close()
+
+    const deps = await testDeps()
+    const ai = new AiGateway({ db: deps.db, bus: deps.bus, config: deps.config, models: mockModels({ embed: embeddingModel('bge-m3'), ids: { draft: null, fast: null, embed: 'custom:bge-m3' } }) })
+    store = await SettingsStore.open({ db: await testDb(), env: {}, masterKey: KEY, log: quiet(), channel: `settings_test_${randomUUID().slice(0, 8)}` })
+    const sent: string[] = []
+    const q = { ...jobs, send: async (name: string, data: { id: string }) => void sent.push(`${name}:${data.id}`) }
+    app = await buildApp({ ...deps, ai, jobs: q as never, config: { ...deps.config, bootstrapAdmins: ['boss'] }, settings: store })
+    await app.inject({ url: '/me', headers: { authorization: `Bearer ${token}` } })
+    const [a] = await deps.db.insert(knowledgeEntries).values(entry('a')).returning()
+    const [b] = await deps.db.insert(knowledgeEntries).values(entry('b')).returning()
+    await deps.db.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, b!.id))
+    const res = await post()
+    expect(res.json()).toEqual({ queued: 1 })
+    expect(sent).toEqual([`embed-entry:${a!.id}`])
+  })
+})
+
+describe('presets, migration and per-role selection in buildModels', () => {
+  const base = () => loadConfig({ DATABASE_URL: 'postgres://x', S3_ACCESS_KEY: 'k', S3_SECRET_KEY: 's' } as NodeJS.ProcessEnv)
+
+  it('an install before presets keeps working: OPENAI_BASE_URL at Ollama infers the preset, with no key needed', () => {
+    const cfg = { ...base(), openaiBaseUrl: 'http://10.0.0.5:11434/v1', aiModelDraft: 'openai:qwen3:8b', aiEmbeddingModel: 'openai:bge-m3' }
+    expect(compatSlot(cfg, 'openai')).toEqual({ preset: 'ollama', baseUrl: 'http://10.0.0.5:11434/v1', apiKey: undefined })
+    const m = buildModels(cfg, () => {})
+    expect(m.ids).toEqual({ draft: 'openai:qwen3:8b', fast: null, embed: 'openai:bge-m3' })
+    expect(m.free).toEqual({ draft: true, fast: false, embed: true })
+  })
+
+  it('an OpenAI install before presets: no base URL is OpenAI, key required, paid, dimensions sent', () => {
+    const cfg = { ...base(), openaiApiKey: 'sk-placeholder', aiModelDraft: 'openai:gpt-6.2-sol', aiEmbeddingModel: 'openai:text-embedding-3-small' }
+    expect(compatSlot(cfg, 'openai').preset).toBe('openai')
+    const m = buildModels(cfg, () => {})
+    expect(m.ids.draft).toBe('openai:gpt-6.2-sol')
+    expect(m.free?.draft).toBe(false)
+    expect(m.embedDimensions).toBe(true)
+    const noKey = buildModels({ ...cfg, openaiApiKey: undefined }, () => {})
+    expect(noKey.ids).toEqual({ draft: null, fast: null, embed: null })
+  })
+
+  it('per role: Anthropic drafts, the custom vLLM embeds (no dimensions)', () => {
+    const warns: string[] = []
+    const cfg = {
+      ...base(),
+      anthropicApiKey: 'sk-ant-placeholder',
+      customPreset: 'vllm' as const,
+      customBaseUrl: 'http://10.0.0.9:8000/v1',
+      aiModelDraft: 'anthropic:claude-opus-5-5',
+      aiModelFast: 'custom:Qwen/Qwen3-32B',
+      aiEmbeddingModel: 'custom:BAAI/bge-m3',
+    }
+    const m = buildModels(cfg, (w) => warns.push(w))
+    expect(m.ids).toEqual({ draft: 'anthropic:claude-opus-5-5', fast: 'custom:Qwen/Qwen3-32B', embed: 'custom:BAAI/bge-m3' })
+    expect(m.free).toEqual({ draft: false, fast: true, embed: true })
+    expect(m.embedDimensions).toBe(false)
+    expect(warns).toEqual([])
+    // Without its base URL the custom slot is unusable, and says which variable is missing.
+    const off = buildModels({ ...cfg, customBaseUrl: undefined }, (w) => warns.push(w))
+    expect(off.ids.embed).toBeNull()
+    expect(warns.some((w) => w.includes('AI_CUSTOM_BASE_URL'))).toBe(true)
+  })
+
+  it('env values resolve into the new shape and stay env-locked; stored values migrate unchanged', async () => {
+    await boot({ OPENAI_BASE_URL: 'https://api.opentyphoon.ai/v1/', OPENAI_API_KEY: 'typhoon-placeholder', AI_MODEL_DRAFT: 'openai:typhoon-v2.5-30b-a3b-instruct' })
+    expect(store.info('ai.openaiBaseUrl')).toMatchObject({ source: 'env', lock: 'env' })
+    const cfg = resolveConfig(base(), store)
+    // resolveConfig takes env-set values from the env Config: here the base has none, so read the store directly.
+    expect(compatSlot({ ...cfg, openaiBaseUrl: store.get('ai.openaiBaseUrl') }, 'openai').preset).toBe('typhoon')
+    const put = await app!.inject({ method: 'PUT', url: '/admin/settings/ai', headers: { authorization: `Bearer ${token}` }, payload: { changes: { 'ai.openaiBaseUrl': 'http://10.0.0.1/v1' }, versions: { 'ai.openaiBaseUrl': 0 } } })
+    expect(put.statusCode).toBe(409)
+    expect(put.json()).toMatchObject({ error: 'setting_locked', key: 'ai.openaiBaseUrl', reason: 'env' })
+  })
+})
+
+describe('self-hosted calls cost 0 and pass a budget', () => {
+  it('logs cost 0 for a free embedding model under a project budget (an unpriced cloud model would be refused)', async () => {
+    const deps = await testDeps()
+    const projectId = await seedProject(deps.db)
+    await deps.db.update(projects).set({ aiBudgetUsd: '5.00' }).where(eq(projects.id, projectId))
+    const free = new AiGateway({
+      db: deps.db,
+      bus: deps.bus,
+      config: deps.config,
+      models: mockModels({ embed: embeddingModel('bge-m3'), ids: { draft: null, fast: null, embed: 'custom:bge-m3' }, free: { embed: true }, embedDimensions: false }),
+    })
+    expect(await free.embed({ projectId, texts: ['a'] })).toHaveLength(1)
+    const [row] = await deps.db.select().from(aiCalls)
+    expect(row).toMatchObject({ provider: 'custom', model: 'bge-m3', ok: true, costUsd: '0.000000' })
+    const paid = new AiGateway({ db: deps.db, bus: deps.bus, config: deps.config, models: mockModels({ embed: embeddingModel('bge-m3'), ids: { draft: null, fast: null, embed: 'openai:bge-m3' } }) })
+    await expect(paid.embed({ projectId, texts: ['a'] })).rejects.toMatchObject({ reason: 'unpriced_model' })
+  })
+})

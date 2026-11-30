@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import {
+  AI_PRESETS,
   SCOPE_CONTAINER,
+  effectivePreset,
   SETTING_KEYS,
   SettingCategory,
   SettingsAuditQuery,
@@ -25,14 +27,14 @@ import {
   type SettingsTestAction,
   type SettingsTestResult,
 } from '@yoda/shared'
-import { isNotNull, sql } from 'drizzle-orm'
+import { and, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { ZodError } from 'zod'
 import { isPriced } from '../ai/gateway.js'
 import { parseModelId } from '../ai/models.js'
 import type { AppDeps } from '../app.js'
 import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
-import { knowledgeChunks } from '../db/schema.js'
+import { knowledgeChunks, knowledgeEntries } from '../db/schema.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { proxyApply, proxyTest, statusOf } from './proxy.js'
 import {
@@ -69,7 +71,7 @@ const RECOVERY_ONLY = new Set<SettingKey>(['oidc.issuer', 'oidc.clientId', 'oidc
 /** Secrets an admin may have generated (shown once). */
 export const GENERATED = new Set<SettingKey>(['gitlab.webhookSecret', 'telegram.webhookSecret'])
 /** Keys that choose which server a test talks to. */
-export const DRAFT_ENDPOINTS = new Set<SettingKey>(['oidc.issuer', 'oidc.jwksUrl', 'gitlab.url', 'smtp.host', 'smtp.port', 'smtp.secure', 'ai.openaiBaseUrl'])
+export const DRAFT_ENDPOINTS = new Set<SettingKey>(['oidc.issuer', 'oidc.jwksUrl', 'gitlab.url', 'smtp.host', 'smtp.port', 'smtp.secure', 'ai.openaiBaseUrl', 'ai.customBaseUrl'])
 
 export function booleansOnly(r: SettingsTestResult): SettingsTestResult {
   return {
@@ -197,12 +199,27 @@ export function refuseNetworkSave(category: SettingCategory): void {
   if (category === 'network') throw new HttpError(409, { error: 'invalid_state', reason: 'use_proxy_apply' })
 }
 
+/** The provider slot is a self-hosted preset (Ollama, vLLM): its calls cost nothing. */
+export function selfHostedSlot(store: SettingsStore, provider: string): boolean {
+  if (provider !== 'openai' && provider !== 'custom') return false
+  const preset = effectivePreset(store.get(`ai.${provider}Preset`), store.get(`ai.${provider}BaseUrl`))
+  return AI_PRESETS[preset].selfHosted
+}
+
 /** Models in effect that have no price: their calls cost null and are refused for budgeted projects. */
 export function modelWarnings(store: SettingsStore): SettingWarning[] {
   return MODEL_KEYS.flatMap((key) => {
     const spec = store.get(key)
-    return spec && !isPriced(parseModelId(spec).model) ? [{ key, code: 'unpriced_model' }] : []
+    if (!spec) return []
+    const { provider, model } = parseModelId(spec)
+    return !selfHostedSlot(store, provider) && !isPriced(model) ? [{ key, code: 'unpriced_model' }] : []
   })
+}
+
+/** Current knowledge entries: what a re-embed queues, and how many chunks carry a vector. */
+async function embeddedChunks(app: FastifyInstance): Promise<number> {
+  const [r] = await app.deps.db.select({ n: sql<number>`count(*)::int` }).from(knowledgeChunks).where(isNotNull(knowledgeChunks.embedding))
+  return r?.n ?? 0
 }
 
 function actorOf(request: FastifyRequest): SettingActor {
@@ -369,8 +386,8 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     const newEmbedding = safeGet(s, 'ai.embeddingModel')
     if (values.has('ai.embeddingModel') && oldEmbedding && !same(oldEmbedding, newEmbedding)) {
       // Embeddings made with the old model do not compare with new ones (same 1024 dimensions, other space).
-      const [r] = await app.deps.db.select({ n: sql<number>`count(*)::int` }).from(knowledgeChunks).where(isNotNull(knowledgeChunks.embedding))
-      if (r && r.n > 0) warnings.push({ key: 'ai.embeddingModel', code: 'embedding_model_changed', count: r.n })
+      const n = await embeddedChunks(app)
+      if (n > 0) warnings.push({ key: 'ai.embeddingModel', code: 'embedding_model_changed', count: n })
     }
     return {
       applied: result.changed,
@@ -393,11 +410,31 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     const draft = action === 'storage' ? new Map<SettingKey, unknown>() : parseValues(category, body.values)
     const ctx = testContext(s, draft, request)
     if (body.sendTo === 'self' && action === 'smtp') ctx.sendTo = request.me.email ?? null
+    if (body.provider && action !== 'ai') throw invalidSettings([{ key: 'provider', message: 'ai_only' }])
+    if (body.provider) ctx.provider = body.provider
     const raw = await runSettingsTest(action, ctx)
     // A draft endpoint is a server the admin chose: only booleans come back from it, never its own fields.
     const result = [...draft.keys()].some((k) => DRAFT_ENDPOINTS.has(k)) ? booleansOnly(raw) : raw
     await s.recordTest(category, action, result.ok ? 'ok' : (result.checks.find((c) => !c.ok)?.code ?? 'failed'), actorOf(request))
     return result
+  })
+
+  /**
+   * Re-embeds the knowledge base with the embedding model in effect: one `embed-entry` job per current entry (the
+   * job re-chunks and embeds; a refusal or a final failure keeps the chunks for trigram search). Cheap to start;
+   * the embedding calls are billed as usual, to each entry's project.
+   */
+  app.post('/admin/settings/ai/reembed', async (request, reply): Promise<{ queued: number }> => {
+    requireAdmin(request)
+    limit(putLimit, request, reply)
+    if (!app.deps.ai.available('embed')) throw new HttpError(409, { error: 'invalid_state', reason: 'no_embedding_model' })
+    const rows = await app.deps.db
+      .select({ id: knowledgeEntries.id })
+      .from(knowledgeEntries)
+      .where(and(isNull(knowledgeEntries.supersededAt)))
+    for (const r of rows) await app.deps.jobs.send('embed-entry', { id: r.id })
+    await store().recordTest('ai', 'ai.reembed', `queued_${rows.length}`, actorOf(request))
+    return { queued: rows.length }
   })
 
   /**

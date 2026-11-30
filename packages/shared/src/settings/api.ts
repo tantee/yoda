@@ -110,6 +110,11 @@ export type SettingsTestAction = z.infer<typeof SettingsTestAction>
 export const SettingsTestBody = z.object({
   values: z.record(z.string(), z.unknown()).default({}),
   sendTo: z.literal('self').optional(),
+  /**
+   * AI only: test this one provider slot in depth (list its models, one tiny completion, one embedding when it
+   * serves the embedding role) instead of the free checks of every provider in use.
+   */
+  provider: z.enum(['anthropic', 'openai', 'custom']).optional(),
 })
 export type SettingsTestBody = z.infer<typeof SettingsTestBody>
 
@@ -183,7 +188,7 @@ export const SETTINGS_TEST_CODES = [
   'connect_failed', 'timeout', 'tls_failed', 'too_large',
   // per action
   'issuer_mismatch', 'no_keys', 'client_rejected', 'smtp_error', 'no_address', 'no_sender', 'webhook_not_registered',
-  'missing_scope', 'model_not_found', 'provider_unavailable', 'no_embeddings',
+  'missing_scope', 'model_not_found', 'provider_unavailable', 'no_embeddings', 'bad_dimensions', 'empty_output', 'no_model',
   // the /recovery test sign-in of a pending OIDC change (core local/oidc-change.ts)
   'state_mismatch', 'expired', 'pending_changed', 'code_rejected', 'token_invalid', 'nonce_mismatch', 'azp_mismatch',
   'typ_mismatch', 'claims_missing', 'groups_missing', 'not_admin',

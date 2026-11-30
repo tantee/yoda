@@ -79,3 +79,17 @@ Admin `somchai`, requester `nurse1`, Playwright (Chromium), 2026-11-27.
 - After a re-auth round trip that did not happen (the Keycloak redirect was blocked on purpose), the retype notice
   still says "เข้าสู่ระบบแล้ว"; in the real round trip it is right.
 - A test result run on the draft stays on the card after the save, with its "unsaved form" note.
+
+## AI provider presets (System settings → AI)
+
+Shot on branch `feat/ai-provider-presets` against a local stack (dev Keycloak, a throwaway master key, a fake
+Ollama-compatible server on 127.0.0.1 standing in for a LAN host; placeholder Anthropic key). Desktop 1440×900 and
+mobile 390×844, full page (the fixed rail artefact as above). No horizontal scroll at 390 px.
+
+| Before (raw form) | After (provider cards, models per role) |
+| --- | --- |
+| ![](screenshots/after/settings-ai-desktop.png) | ![](screenshots/after/settings-ai-providers-desktop.png) |
+| ![](screenshots/after/settings-ai-mobile.png) | ![](screenshots/after/settings-ai-providers-mobile.png) |
+
+Preset picker (original two-letter marks, no vendor logos; self-hosted presets carry "ในโรงพยาบาล"):
+![](screenshots/after/settings-ai-providers-preset-menu.png)

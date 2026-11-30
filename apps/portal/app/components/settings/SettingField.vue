@@ -10,14 +10,22 @@ import EnvLockChip from './EnvLockChip.vue'
  * (env, bootstrap, read-only, recovery-only) is disabled and carries the lock chip; otherwise the line under the
  * field says where the value came from ("บันทึกโดย <name> · <time>", or the default).
  */
-const props = defineProps<{ view: SettingView; modelValue: FormValue; error?: string | null; note?: string | null }>()
+const props = defineProps<{
+  view: SettingView
+  modelValue: FormValue
+  error?: string | null
+  note?: string | null
+  /** Overrides the registry help line (the AI card's per-preset base URL example). */
+  hint?: string | null
+  placeholder?: string | null
+}>()
 const emit = defineEmits<{ 'update:modelValue': [value: FormValue] }>()
 const { t, te, locale } = useI18n()
 const id = `setting-${useId()}`
 const kind = computed(() => fieldKind(props.view.key))
 const rules = computed(() => fieldRules(props.view))
 const label = computed(() => t(fieldLabelKey(props.view.key)))
-const help = computed(() => (te(fieldHelpKey(props.view.key)) ? t(fieldHelpKey(props.view.key)) : ''))
+const help = computed(() => props.hint ?? (te(fieldHelpKey(props.view.key)) ? t(fieldHelpKey(props.view.key)) : ''))
 const options = computed(() => enumOptions(props.view.key).map(v => ({ value: v, title: t(`settings.option.${v}`) })))
 const errors = computed(() => (props.error ? [props.error] : []))
 const source = computed(() => {
@@ -73,6 +81,7 @@ const textValue = computed(() => (typeof props.modelValue === 'string' ? props.m
         :append-inner-icon="rules.editable ? undefined : 'mdi-lock-outline'"
         :error-messages="errors"
         :class="{ 'setting-mono': kind === 'url' || kind === 'list' }"
+        :placeholder="placeholder ?? undefined"
         spellcheck="false"
         hide-details="auto"
         :data-testid="`setting-input-${view.key}`"
