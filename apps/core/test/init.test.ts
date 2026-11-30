@@ -1,9 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { applyBootstrapFile, parseBootstrapEnv } from '../src/config.js'
-import { BOOTSTRAP_GID, CORE_UID, InitRefusedError, randomAlnum, runInit, validMasterKey } from '../src/init.js'
+import { BOOTSTRAP_GID, CORE_UID, InitRefusedError, KEYCLOAK_UID, keycloakRealmImport, randomAlnum, runInit, validMasterKey } from '../src/init.js'
 
 // The `init` service against a temp directory: never overwrites, env wins, refuses an unknown database password,
 // prints no value. Ownership is recorded (the test does not run as root).
@@ -15,8 +15,8 @@ let logs: string[]
 
 const mode = (p: string) => statSync(join(dir, p)).mode & 0o777
 const read = (p: string) => readFileSync(join(dir, p), 'utf8')
-const run = (env: NodeJS.ProcessEnv = {}) =>
-  runInit({ dir, pgdata, env, chown: (p, uid, gid) => owners.set(p.replace(`${dir}/`, '').replace(/\.tmp$/, ''), `${uid}:${gid}`), log: (l) => logs.push(l) })
+const run = (env: NodeJS.ProcessEnv = {}, extra: { keycloakDir?: string } = {}) =>
+  runInit({ dir, pgdata, env, ...extra, chown: (p, uid, gid) => owners.set(p.replace(`${dir}/`, '').replace(/\.tmp$/, ''), `${uid}:${gid}`), log: (l) => logs.push(l) })
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'yoda-init-'))
@@ -194,6 +194,68 @@ describe('init (bootstrap volume)', () => {
 
   it('refuses a multi-line env value (it would corrupt bootstrap.env)', () => {
     expect(() => run({ S3_ACCESS_KEY: 'a\nDATABASE_URL=postgres://evil' })).toThrow(/S3_ACCESS_KEY must be a single line/)
+  })
+
+  it('generates nothing for Keycloak unless YODA_KEYCLOAK_ENABLED=true', () => {
+    const kc = join(root, 'kc')
+    const r = run({ YODA_KEYCLOAK_ENABLED: 'false' }, { keycloakDir: kc })
+    expect(r.generated).not.toContain('keycloak/db-password')
+    expect(existsSync(join(dir, 'keycloak'))).toBe(false)
+    expect(existsSync(kc)).toBe(false)
+  })
+
+  it('with the built-in Keycloak: its passwords and core\'s client secret, and its own volume', () => {
+    const kc = join(root, 'kc')
+    const r = run({ YODA_KEYCLOAK_ENABLED: 'true' }, { keycloakDir: kc })
+    expect(r.generated).toEqual(['postgres-password', 's3-access-key', 's3-secret-key', 'core/master-key', 'keycloak/db-password', 'keycloak/admin-password', 'core/keycloak-client-secret'])
+    expect(read('keycloak/db-password')).toMatch(/^[A-Za-z0-9]{32}$/)
+    expect(read('keycloak/admin-password')).toMatch(/^[A-Za-z0-9]{24}$/)
+    expect(read('core/keycloak-client-secret')).toMatch(/^[A-Za-z0-9]{40}$/)
+    expect(mode('keycloak')).toBe(0o750)
+    expect(mode('keycloak/db-password')).toBe(0o640)
+    expect(owners.get('keycloak/db-password')).toBe(`0:${BOOTSTRAP_GID}`)
+    // Only init reads the admin password (to copy it); migrate reads the database one.
+    expect(mode('keycloak/admin-password')).toBe(0o600)
+    expect(owners.get('keycloak/admin-password')).toBe('0:0')
+    expect(mode('core/keycloak-client-secret')).toBe(0o600)
+    expect(owners.get('core/keycloak-client-secret')).toBe(`${CORE_UID}:${CORE_UID}`)
+    // Keycloak's volume: what it needs and nothing else (no master key, no Postgres superuser password).
+    expect(statSync(kc).mode & 0o777).toBe(0o700)
+    expect(readFileSync(join(kc, 'db-password'), 'utf8')).toBe(read('keycloak/db-password'))
+    expect(readFileSync(join(kc, 'admin-password'), 'utf8')).toBe(read('keycloak/admin-password'))
+    const realm = JSON.parse(readFileSync(join(kc, 'yoda-realm.json'), 'utf8'))
+    expect(realm.realm).toBe('yoda')
+    expect(realm.clients[0]).toMatchObject({ clientId: 'yoda-core', publicClient: false, serviceAccountsEnabled: true, secret: read('core/keycloak-client-secret') })
+    for (const f of ['db-password', 'admin-password', 'yoda-realm.json']) {
+      expect(statSync(join(kc, f)).mode & 0o777, f).toBe(0o400)
+      expect(owners.get(join(kc, f)), f).toBe(`${KEYCLOAK_UID}:0`)
+    }
+    const all = readdirSync(kc).map((f) => readFileSync(join(kc, f), 'utf8')).join('\n')
+    expect(all).not.toContain(read('core/master-key'))
+    expect(all).not.toContain(read('postgres-password'))
+    expect(logs.join('\n')).not.toContain(read('keycloak/admin-password'))
+  })
+
+  it('keeps the Keycloak values on later runs, and rewrites its volume from them', () => {
+    const kc = join(root, 'kc')
+    run({ YODA_KEYCLOAK_ENABLED: 'true' }, { keycloakDir: kc })
+    const before = ['keycloak/db-password', 'keycloak/admin-password', 'core/keycloak-client-secret'].map(read)
+    rmSync(join(kc, 'yoda-realm.json'), { force: true })
+    const r = run({ YODA_KEYCLOAK_ENABLED: 'true' }, { keycloakDir: kc })
+    expect(r.generated).toEqual([])
+    expect(['keycloak/db-password', 'keycloak/admin-password', 'core/keycloak-client-secret'].map(read)).toEqual(before)
+    expect(JSON.parse(readFileSync(join(kc, 'yoda-realm.json'), 'utf8')).clients[0].secret).toBe(before[2])
+  })
+
+  it('imports only the realm and core\'s service account (the rest is applied over the admin API)', () => {
+    const realm = JSON.parse(keycloakRealmImport('s3cr3t'))
+    expect(realm.clients.map((c: { clientId: string }) => c.clientId)).toEqual(['yoda-core'])
+    expect(realm.users).toHaveLength(1)
+    expect(realm.users[0].serviceAccountClientId).toBe('yoda-core')
+    expect(realm.users[0].clientRoles['realm-management']).toContain('manage-users')
+    // No realm-wide admin, no other realm: the master realm's admin stays separate.
+    expect(realm.users[0].clientRoles['realm-management']).not.toContain('realm-admin')
+    expect(realm.registrationAllowed).toBe(false)
   })
 
   it('draws passwords from A-Z a-z 0-9 only, without bias toward the first characters', () => {

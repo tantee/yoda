@@ -1782,7 +1782,13 @@
         "not_staff_no_groups": "โทเคนไม่มี groups: คุณไม่ได้อยู่ในกลุ่มใดใน Keycloak (เข้าสู่ระบบด้วยบัญชีที่อยู่ในกลุ่มเจ้าหน้าที่ IT) หรือ client ไม่มี groups mapper (หัวข้อ 2 ในคู่มือ)",
         "bad_dimensions": "เวกเตอร์ไม่ใช่ 1024 มิติ ใช้กับคลังความรู้ไม่ได้",
         "empty_output": "โมเดลไม่ตอบอะไรกลับมา",
-        "no_model": "ยังไม่ได้เลือกโมเดลให้ผู้ให้บริการนี้"
+        "no_model": "ยังไม่ได้เลือกโมเดลให้ผู้ให้บริการนี้",
+        "auth_failed": "บัญชีบริการของ Yoda ถูกปฏิเสธ",
+        "forbidden": "ไม่มีสิทธิ์",
+        "not_found": "ไม่พบ",
+        "bad_group": "ไม่ใช่เส้นทางกลุ่ม",
+        "user_exists": "มีผู้ใช้นี้อยู่แล้ว",
+        "password_policy": "รหัสผ่านไม่ตรงตามนโยบาย"
       },
       "check": {
         "discovery": "ค้นหา issuer",
@@ -1814,7 +1820,8 @@
         "custom": "ผู้ให้บริการเพิ่มเติม",
         "models": "รายชื่อโมเดล",
         "completion": "ลองถามโมเดล",
-        "embedding": "ลองทำ embedding"
+        "embedding": "ลองทำ embedding",
+        "realm": "Realm ของ Keycloak"
       }
     },
     "reauth": {
@@ -1876,7 +1883,15 @@
     },
     "signin": {
       "recoveryNote": "Issuer, client และ JWKS URL เปลี่ยนจากหน้านี้ไม่ได้ เพื่อไม่ให้ทุกคนเข้าระบบไม่ได้ ใช้หน้ากู้คืน (/recovery) ด้วยบัญชีฉุกเฉิน ถ้าลืมรหัสผ่านของบัญชีนั้น ให้ผู้ดูแลเครื่องรันคำสั่ง yoda-admin reset-break-glass",
-      "loginFunNote": "โหมดสนุกของหน้าเข้าสู่ระบบตั้งที่เครื่อง Keycloak (YODA_LOGIN_FUN_MODE)"
+      "loginFunNote": "โหมดสนุกของหน้าเข้าสู่ระบบตั้งที่เครื่อง Keycloak (YODA_LOGIN_FUN_MODE)",
+      "builtin": {
+        "active": "การเข้าสู่ระบบใช้ Keycloak ที่มากับ Yoda",
+        "available": "มี Keycloak ที่มากับ Yoda บนเซิร์ฟเวอร์นี้ แต่การเข้าสู่ระบบใช้ Keycloak อื่น",
+        "issuer": "Issuer: {issuer} (ปรับตามที่อยู่สาธารณะเอง)",
+        "console": "หน้าผู้ดูแลของ Keycloak (ผู้ใช้, AD/LDAP):",
+        "synced": "ปรับ realm ตามที่อยู่สาธารณะแล้ว {at}",
+        "syncFailed": "ปรับ realm ไม่สำเร็จ {at} ({code}) ระบบจะลองใหม่"
+      }
     },
     "runners": {
       "link": "หยุดรับงานและงานแบบไม่มีคนเฝ้า ตั้งที่หน้ารันเนอร์"
@@ -2280,6 +2295,20 @@
           "label": "โฟลเดอร์ไฟล์ส่วนขยาย",
           "help": "ที่ที่ core หาไฟล์ zip และ CRX สำหรับดาวน์โหลด กำหนดได้จาก environment เท่านั้น"
         }
+      },
+      "keycloak": {
+        "enabled": {
+          "label": "เปิด Keycloak ที่มากับ Yoda"
+        },
+        "url": {
+          "label": "ที่อยู่ Keycloak ที่มากับ Yoda (ภายในเซิร์ฟเวอร์)"
+        },
+        "clientSecretFile": {
+          "label": "ไฟล์ client secret ของ Keycloak ที่มากับ Yoda"
+        },
+        "adminAllow": {
+          "label": "ที่อยู่ที่เข้าหน้าผู้ดูแลของ Keycloak ได้"
+        }
       }
     },
     "aiProviders": {
@@ -2661,16 +2690,50 @@
       "hint": "บันทึกแล้วกด “ทดสอบ” ไปต่อได้เมื่อค่าที่บันทึกทดสอบผ่าน",
       "passed": "ทดสอบค่าที่บันทึกผ่านแล้ว",
       "mode": "แหล่ง Keycloak",
-      "existing": "ใช้ Keycloak ที่องค์กรมีอยู่",
+      "existing": "Keycloak ที่องค์กรมีอยู่",
       "existingHelp": "แนะนำ ผู้ใช้ใช้บัญชีเดียวกับระบบอื่นของโรงพยาบาล",
       "bundled": "Keycloak ที่มากับ Yoda",
-      "bundledHelp": "ยังไม่มีในรุ่นนี้",
+      "bundledHelp": "สำหรับองค์กรที่ยังไม่มี Keycloak: Yoda เก็บบัญชีผู้ใช้เอง ที่ /auth ของชื่อสาธารณะ",
       "formTitle": "ค่าการเชื่อมต่อ",
       "keycloakValues": "ค่าที่ต้องใส่ใน Keycloak (Clients › yoda-portal)",
       "redirectUris": "Valid redirect URIs",
       "postLogoutUris": "Post logout redirect URIs",
       "webOrigins": "Web origins",
-      "saveThenTest": "การทดสอบนี้ตรวจ discovery, JWKS และ client การเข้าสู่ระบบจริงผ่าน Keycloak อยู่ในขั้นตอนสุดท้าย"
+      "saveThenTest": "การทดสอบนี้ตรวจ discovery, JWKS และ client การเข้าสู่ระบบจริงผ่าน Keycloak อยู่ในขั้นตอนสุดท้าย",
+      "bundledOff": "ไม่ได้ติดตั้งบนเซิร์ฟเวอร์นี้ (เพิ่มได้ด้วย install.sh --with-keycloak)",
+      "builtin": {
+        "lead": "Yoda ใช้ Keycloak ของตัวเองบนเซิร์ฟเวอร์นี้ ผู้ใช้เข้าสู่ระบบที่ชื่อสาธารณะ /auth สร้างผู้ดูแลคนแรกที่นี่ และสร้างบัญชีอื่นในหน้าผู้ดูแลของ Keycloak",
+        "hint": "กด “ใช้ Keycloak ที่มากับ Yoda” แล้วสร้างผู้ดูแลคนแรก",
+        "hintAdmin": "สร้างผู้ดูแลคนแรกต่อได้เลย",
+        "ready": "ตั้งค่า Keycloak ที่มากับ Yoda และสร้างผู้ดูแลคนแรกแล้ว",
+        "realmTitle": "Realm ของ Yoda",
+        "realmHow": "Yoda ตั้งค่า realm “yoda” ที่ {url} ให้เอง: client ของพอร์ทัล (PKCE), claim groups และ auth_time, นโยบายรหัสผ่าน, การป้องกันการเดารหัสผ่าน และกำหนดกลุ่มเจ้าหน้าที่เป็นกลุ่มเริ่มต้นของทุกบัญชีใหม่ ทุกคนจึงใช้ Yoda ได้ ถ้าเปลี่ยนชื่อสาธารณะภายหลัง ระบบจะปรับให้เอง",
+        "staffGroup": "กลุ่มเจ้าหน้าที่",
+        "staffGroupHelp": "ทุกบัญชีใหม่จะอยู่ในกลุ่มนี้ และเป็นเจ้าหน้าที่ใน Yoda เปลี่ยนสมาชิกภายหลังได้ในหน้าผู้ดูแลของ Keycloak",
+        "staffGroupInvalid": "ระบุเป็นเส้นทางกลุ่ม เช่น /yoda-staff",
+        "use": "ใช้ Keycloak ที่มากับ Yoda",
+        "active": "การเข้าสู่ระบบใช้ Keycloak ที่มากับ Yoda ({issuer})",
+        "adminTitle": "ผู้ดูแลคนแรก",
+        "adminHow": "บัญชีนี้จะสร้างใน Keycloak ที่มากับ Yoda และเป็นผู้ดูแลคนแรกของ Yoda ใช้ชื่อของคุณเอง เพราะเป็นบัญชีส่วนตัว",
+        "adminDone": "สร้าง {username} ใน Keycloak แล้ว และเป็นผู้ดูแลคนแรกของ Yoda",
+        "username": "ชื่อผู้ใช้",
+        "usernameHelp": "ตัวพิมพ์เล็ก: ตัวอักษร ตัวเลข . _ -",
+        "usernameInvalid": "a–z, 0–9, . _ - จำนวน 2–63 ตัว (ขึ้นต้นด้วยตัวอักษรหรือตัวเลข)",
+        "email": "อีเมล (ไม่บังคับ)",
+        "firstName": "ชื่อ (ไม่บังคับ)",
+        "lastName": "นามสกุล (ไม่บังคับ)",
+        "password": "รหัสผ่าน",
+        "passwordHelp": "อย่างน้อย 12 ตัว ไม่ซ้ำกับชื่อผู้ใช้หรืออีเมล",
+        "adminCreate": "สร้างผู้ดูแล",
+        "console": "บัญชีอื่น AD/LDAP และการตั้งค่าของ Keycloak เอง: หน้าผู้ดูแลของ Keycloak {url} (ผู้ดูแลของ master realm ดูคู่มือการดูแลระบบ)",
+        "error": {
+          "policy": "Keycloak ไม่รับรหัสผ่านนี้: {message}",
+          "keycloak": "Keycloak ที่มากับ Yoda ตอบไม่ถูกต้อง ({code}) อาจยังเริ่มทำงานไม่เสร็จ รอสักครู่แล้วลองอีกครั้ง",
+          "unavailable": "เซิร์ฟเวอร์นี้ไม่มี Keycloak ที่มากับ Yoda (install.sh --with-keycloak)",
+          "notInUse": "กด “ใช้ Keycloak ที่มากับ Yoda” ก่อน",
+          "noPublicUrl": "บันทึกที่อยู่เว็บในขั้นตอนข้อมูลองค์กรก่อน"
+        }
+      }
     },
     "optional": {
       "later": "ข้ามได้ ตั้งค่าภายหลังได้ที่ การตั้งค่าระบบ",
@@ -2729,7 +2792,8 @@
       "finish": "เสร็จสิ้นการติดตั้ง",
       "missing": "ยังต้องทำ: {steps}",
       "providerError": "Keycloak ไม่ได้ให้เข้าสู่ระบบ (ยกเลิกหรือถูกปฏิเสธ) ตรวจ Valid redirect URIs ของ client แล้วลองอีกครั้ง",
-      "adminNeedsTotp": "บัญชีผู้ดูแลฉุกเฉินยังไม่มีแอปยืนยันตัวตน แต่ที่อยู่เว็บตอนนี้ต้องใช้ กลับไปขั้นตอนที่ 2 เพื่อตั้งค่า ต้องทำก่อนจึงจะติดตั้งเสร็จได้"
+      "adminNeedsTotp": "บัญชีผู้ดูแลฉุกเฉินยังไม่มีแอปยืนยันตัวตน แต่ที่อยู่เว็บตอนนี้ต้องใช้ กลับไปขั้นตอนที่ 2 เพื่อตั้งค่า ต้องทำก่อนจึงจะติดตั้งเสร็จได้",
+      "builtinHow": "เมื่อใช้ Keycloak ที่มากับ Yoda ผู้ดูแลคนแรกจะสร้างในขั้นตอนการเข้าสู่ระบบ กลับไปขั้นตอนที่ 4 เพื่อสร้าง"
     },
     "error": {
       "invalidToken": "รหัสติดตั้งไม่ถูกต้อง หมดอายุ หรือใช้ไปแล้ว ขอรหัสใหม่ด้วย yoda-admin setup-token --new",

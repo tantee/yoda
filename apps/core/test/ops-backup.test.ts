@@ -52,6 +52,11 @@ describe.skipIf(noBash)('ops/backup retention', () => {
     expect(r.stdout.trim().split('\n')).toEqual(want)
   })
 
+  it('expires the built-in Keycloak\'s dumps with the rest', () => {
+    const r = expired('14', '20261125', ['keycloak-20261101-0200.dump', 'pg-20261101-0200.dump', 'keycloak-20261120-0200.dump', 'keycloak-x.dump'])
+    expect(r.stdout.trim().split('\n')).toEqual(['keycloak-20261101-0200.dump', 'pg-20261101-0200.dump'])
+  })
+
   it('selects nothing when every backup is recent', () => {
     const r = expired('14', '20261125', backupsOver('2026-11-25', 15).flatMap((b) => b.names))
     expect(r).toMatchObject({ code: 0, stdout: '' })

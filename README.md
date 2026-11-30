@@ -53,6 +53,14 @@ curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
   sh -s -- --version 1.5.0 --dir /srv/yoda
 ```
 
+No Keycloak yet? `--with-keycloak` adds a built-in one, so Yoda signs people in on its own at
+`https://<public name>/auth`; the wizard then creates the first administrator in it
+([runbook, section 4c](docs/operations.md#4c-built-in-keycloak)):
+
+```bash
+curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --with-keycloak
+```
+
 Ports 80 and 443 must be free on the host (the installer checks), and reachable from the staff PCs: with ufw,
 `sudo ufw allow 80,443/tcp`.
 

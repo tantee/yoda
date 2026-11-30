@@ -45,6 +45,10 @@
 #    --no-proxy (YODA_PROXY_ENABLED=false in .env) leaves HTTPS to your own reverse proxy (section 1), as before
 #    1.4.0. --with-proxy is accepted and does nothing (the proxy is on anyway); --domain, --cert-mode, --cert, --key,
 #    --acme-email and --acme-staging are refused, naming the wizard;
+# 5b. --with-keycloak: the built-in Keycloak (docs/operations.md, section 4c), so a host with no Keycloak signs in on
+#    its own: YODA_KEYCLOAK_ENABLED=true goes into .env (deploy.sh then pins the `keycloak` profile on every deploy,
+#    upgrades included), and the setup wizard's sign-in step offers it. It needs the built-in proxy (refused with
+#    --no-proxy). On an upgrade it is accepted when .env says so already, else refused (put the line in .env);
 # 6. pins the image prefix in release.env (never Docker Hub), then runs ops/deploy/deploy.sh (pull, pin release.env
 #    with the bundle's image digests, init, migrate, up, wait for /api/ready), which prints the setup wizard's
 #    address and the setup-token command while setup is not finished. When pulling from ghcr.io fails (packages
@@ -151,6 +155,7 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
   --no-login          never run docker login
   --no-proxy          no built-in HTTPS proxy: your own reverse proxy gives Yoda its HTTPS (docs/operations.md, section 1)
   --http-port N --https-port N   the built-in proxy's ports (default 80 and 443)
+  --with-keycloak     the built-in Keycloak: Yoda's own sign-in at https://<public name>/auth (docs/operations.md, section 4c)
   --upgrade           upgrade the install in --dir (the default when --dir holds one; refused when it holds none)
   --force             with an upgrade: allow an older release (a downgrade), or an install whose release is unknown
   The public name and its certificate are set in the setup wizard (https://<this server>/setup), not here.
@@ -888,6 +893,7 @@ parse_args() {
       # Before 1.4.0 the proxy was opt-in; it is on by default now.
       --with-proxy) with_proxy=yes; shift ;;
       --no-proxy) proxy=no; write_off=yes; shift ;;
+      --with-keycloak) with_keycloak=yes; shift ;;
       # The public name and certificate are set in the app now: refused below, naming the wizard.
       --domain | --cert-mode | --cert | --key | --acme-email) [ $# -ge 2 ] || usage 2; moved="$moved $1"; shift 2 ;;
       --domain=* | --cert-mode=* | --cert=* | --key=* | --acme-email=*) moved="$moved ${1%%=*}"; shift ;;
@@ -929,6 +935,11 @@ check_args() {
     say "$dir holds Yoda ${installed:-(unknown release)}${files_version:+ (its files: release $files_version)}: upgrading it"
     [ "$write_off" = no ] && [ -z "$http_port$https_port" ] ||
       die "--no-proxy, --http-port and --https-port set up a new install: on an upgrade the built-in HTTPS proxy follows .env (YODA_PROXY_ENABLED=false, YODA_PROXY_HTTP_PORT, YODA_PROXY_HTTPS_PORT; docs/operations.md, section 4b). Put them in $dir/.env, then run again without them"
+    # The upgrade keeps the built-in Keycloak from .env; adding it to an install is a line there (section 4c).
+    if [ "$with_keycloak" = yes ] && ! grep -Eq '^[[:space:]]*YODA_KEYCLOAK_ENABLED[[:space:]]*=[[:space:]]*["'"'"']?true' "$dir/.env" 2>/dev/null; then
+      die "--with-keycloak sets up a new install: on an upgrade the built-in Keycloak follows .env. To add it to this install, put YODA_KEYCLOAK_ENABLED=true in $dir/.env and run again without --with-keycloak; then choose it at /recovery (docs/operations.md, section 4c)"
+    fi
+    with_keycloak=no
   else
     [ "$want_upgrade" = no ] || die "--upgrade: $dir holds no install (no docker-compose.yml, release.env or ops/): give the install's --dir, or leave --upgrade out to install there"
     [ "$force" = no ] || die '--force applies to an upgrade only'
@@ -952,6 +963,7 @@ check_args() {
     die "${moved# } $( [ "$(printf '%s' "$moved" | wc -w)" -gt 1 ] && echo are || echo is ) no longer set at install time: the public name and its certificate (internal CA, your organisation's certificate, or Let's Encrypt) are set in the setup wizard at https://<this server>/setup, and later in Admin > System settings > Network/HTTPS. Run install.sh again without them"
   if [ "$proxy" = no ]; then
     [ "$with_proxy" = no ] || die '--with-proxy and --no-proxy contradict each other'
+    [ "$with_keycloak" = no ] || die '--with-keycloak needs the built-in HTTPS proxy (Keycloak is served at https://<public name>/auth): leave out --no-proxy, or sign in with your own Keycloak'
     [ -z "$http_port$https_port" ] || die '--http-port and --https-port are the built-in proxy'"'"'s: not with --no-proxy'
   fi
   [ "$with_proxy" = no ] || say 'note: --with-proxy is no longer needed: the built-in HTTPS proxy is on by default'
@@ -1083,6 +1095,7 @@ main() {
   login=yes
   assume_yes=no
   with_proxy=no
+  with_keycloak=no
   proxy=yes
   write_off=no
   moved=''
@@ -1182,6 +1195,14 @@ main() {
       [ -z "$http_port" ] || printf 'YODA_PROXY_HTTP_PORT=%s\n' "$http_port"
       [ -z "$https_port" ] || printf 'YODA_PROXY_HTTPS_PORT=%s\n' "$https_port"
     } >> "$dir/.env"
+  fi
+  # The built-in Keycloak: a line in .env (deploy.sh reads it on every deploy); never on an upgrade (check_args).
+  if [ "$with_keycloak" = yes ]; then
+    if ! grep -q '^  keycloak-bootstrap:' "$dir/docker-compose.prod.yml"; then
+      die "release $version has no built-in Keycloak (it came with a later release): install a newer --version, or leave out --with-keycloak"
+    fi
+    printf '# The built-in Keycloak (docs/operations.md, section 4c), written by install.sh --with-keycloak.\nYODA_KEYCLOAK_ENABLED=true\n' >> "$dir/.env"
+    say 'the built-in Keycloak is on (YODA_KEYCLOAK_ENABLED=true in .env): choose "Built-in Keycloak" at the setup wizard'"'"'s sign-in step'
   fi
 
   # The image prefix: the option or env, else (an upgrade) the one release.env pins, else the bundle's (the registry
@@ -1293,6 +1314,13 @@ EOF
     docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml exec core yoda-admin setup-token
 EOF
     firewall_hint
+  fi
+  if grep -Eq '^YODA_KEYCLOAK_ENABLED=true$' "$dir/.env" 2>/dev/null; then
+    cat <<EOF
+  The built-in Keycloak is on: at the wizard's sign-in step choose "Built-in Keycloak" and create the first
+    administrator there. Its admin console (users, AD/LDAP): https://<public name>/auth/admin/, the master realm's
+    admin yoda-admin, password: dc exec -T keycloak cat /var/lib/yoda-keycloak/admin-password (section 4c).
+EOF
   fi
   if [ "$group_added" = yes ] || [ "$via_group" = yes ]; then
     echo "  $(id -un) is in the docker group now: log out and back in before running docker or dc yourself (until then: sg docker -c '<command>')."

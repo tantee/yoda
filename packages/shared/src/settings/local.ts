@@ -415,3 +415,49 @@ export type RecoveryKit = z.infer<typeof RecoveryKit>
 /** The claim sign-in's checks; `username` became the first portal admin when `ok`. */
 export const SetupClaimResult = OidcCheckResult.extend({ username: z.string().nullable() })
 export type SetupClaimResult = z.infer<typeof SetupClaimResult>
+
+// ── The built-in Keycloak (docs/operations.md, section 4c; installer proposal §7.3) ───────────────────────────────
+
+/** The built-in Keycloak as core sees it (GET /setup/keycloak, GET /admin/keycloak). */
+export const BuiltinKeycloakStatus = z.object({
+  /** The `keycloak` profile is on (install.sh --with-keycloak) and core can configure it. */
+  available: z.boolean(),
+  /** Sign-in uses it (oidc.jwksUrl is its internal certs URL; the issuer follows the public URL). */
+  active: z.boolean(),
+  /** The last time core applied the realm settings, and its error code (null: it worked). */
+  lastSync: z.object({ at: z.string(), ok: z.boolean(), code: z.string().nullable() }).nullable(),
+  issuer: z.string().nullable(),
+  /** `<public URL>/auth/admin/`, the admin console (the master realm's admin signs in there). */
+  adminConsole: z.string().nullable(),
+  /** The staff group in effect, and the one the wizard proposes for the built-in Keycloak. */
+  staffGroup: z.string(),
+  defaultStaffGroup: z.string(),
+})
+export type BuiltinKeycloakStatus = z.infer<typeof BuiltinKeycloakStatus>
+
+/** A Keycloak group path: /name or /parent/child, no empty part. */
+export const GroupPath = z
+  .string()
+  .max(255)
+  .regex(/^(\/[^/]{1,64})+$/, 'must be a group path such as /yoda-staff')
+
+/** POST /setup/keycloak/use: sign in with the built-in Keycloak (its realm is configured from the public URL). */
+export const BuiltinKeycloakUseBody = z.object({ staffGroup: GroupPath.optional() })
+
+/** Keycloak usernames are lower case; the first admin's is also the portal username. */
+export const KeycloakUsername = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9][a-z0-9._-]{1,62}$/, 'username: 2-63 of a-z 0-9 . _ - (starting with a letter or digit)')
+
+/** POST /setup/keycloak/admin: the first administrator, created in the built-in Keycloak. */
+export const BuiltinKeycloakAdminBody = z.object({
+  username: KeycloakUsername,
+  /** Keycloak's own policy checks it too (12+ characters, not the username or email). */
+  password: z.string().min(12).max(128),
+  email: z.string().trim().email().max(254).optional().or(z.literal('').transform(() => undefined)),
+  firstName: z.string().trim().max(100).optional(),
+  lastName: z.string().trim().max(100).optional(),
+})
+export type BuiltinKeycloakAdminBody = z.input<typeof BuiltinKeycloakAdminBody>

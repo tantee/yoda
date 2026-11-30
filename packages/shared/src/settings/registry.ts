@@ -266,6 +266,15 @@ const DEFS = [
   def('proxy.bind', text, { category: 'network', envName: 'YODA_PROXY_BIND' }, { ...boot, scope: 'compose', default: '0.0.0.0' }),
   def('proxy.caLabel', text, { category: 'network', envName: 'YODA_PROXY_CA_LABEL' }, { ...boot, scope: 'compose' }),
   def('proxy.acmeCa', text, { category: 'network', envName: 'YODA_PROXY_ACME_CA' }, { ...boot, scope: 'compose' }),
+  // The built-in Keycloak (docs/operations.md, section 4c; `install.sh --with-keycloak`). deploy.sh pins
+  // YODA_KEYCLOAK_ENABLED from .env and adds the `keycloak` profile; core reaches it inside compose and keeps its
+  // realm in step with the public URL. Sign-in uses it when the wizard (or /recovery) chose it: then oidc.jwksUrl is
+  // its internal certs URL and oidc.issuer follows org.publicUrl.
+  def('keycloak.enabled', bool, { category: 'signin', envName: 'YODA_KEYCLOAK_ENABLED' }, { ...boot, default: false }),
+  def('keycloak.url', url, { category: 'signin', envName: 'YODA_KEYCLOAK_URL' }, { ...boot, default: 'http://keycloak:8080/auth' }),
+  def('keycloak.clientSecretFile', text, { category: 'signin', envName: 'YODA_KEYCLOAK_CLIENT_SECRET_FILE' }, { ...boot, default: '/var/lib/yoda/core/keycloak-client-secret' }),
+  // The addresses that may open Keycloak's admin console and master realm through the proxy (Caddy client_ip ranges).
+  def('keycloak.adminAllow', text, { category: 'signin', envName: 'YODA_KEYCLOAK_ADMIN_ALLOW' }, { ...boot, scope: 'compose', default: 'private_ranges' }),
   def('backup.at', time, { category: 'backups', envName: 'BACKUP_AT', test: 'backup' }, { scope: 'backup', default: '02:00' }),
   def('backup.keepDays', int(1, 3650), { category: 'backups', envName: 'BACKUP_KEEP_DAYS' }, { scope: 'backup', default: 14 }),
   // Yoda Reporter (docs/design/extension-proposal.md; plan 2026-11-28-yoda-reporter). The effective allowlist adds

@@ -4,6 +4,42 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## Unreleased
+
+### Built-in Keycloak (optional)
+
+Yoda can now install on a clean server with its own sign-in: `install.sh --with-keycloak` (or the one-liner with
+`sh -s -- --with-keycloak`) adds a built-in Keycloak, and the setup wizard's sign-in step offers **Built-in
+Keycloak** next to **Existing Keycloak**. Off by default; installs without it are unchanged
+([runbook, section 4c](docs/operations.md#4c-built-in-keycloak)).
+
+- **Keycloak 26.8.2 in production mode**, pinned by version and digest, as the compose service `keycloak` behind
+  the profile `keycloak` (`YODA_KEYCLOAK_ENABLED=true` in `.env`, which `deploy.sh` pins on every deploy, so
+  upgrades keep it). Its own database and role in the bundled Postgres (created by `migrate`), served by the
+  built-in proxy at `https://<public name>/auth` on the same certificate. It publishes no port.
+- **Nothing to type, nothing default.** `init` generates its database password, the master realm's first admin
+  password and core's client secret into the bootstrap volume; Keycloak gets only its own copy (a separate
+  volume). Read the admin password with `dc exec -T keycloak cat /var/lib/yoda-keycloak/admin-password`.
+- **Configured by Yoda.** Core manages the realm `yoda` as its service account `yoda-core` (roles on that realm
+  only; never the master realm): the public client `yoda-portal` with PKCE, redirect URIs and web origin from the
+  public URL, the `groups` claim (full path) and `auth_time` in the access token, and the staff group (`/yoda-staff`)
+  as every new account's default group, so everyone can use Yoda. Once, on the first configuration: a password
+  policy (12+ characters, not the username or email), brute-force protection, no self-registration, the Yoda login
+  theme, Thai by default. Changes made later in the admin console are kept.
+- **Setup wizard.** Sign-in → **Built-in Keycloak** configures and checks the realm; the first administrator is
+  created in Keycloak right there and becomes Yoda's first admin (instead of the claim's sign-in).
+- **The public name follows.** Changing it in Network / HTTPS (or General) updates Keycloak's frontend URL and the
+  client's URIs first, then the issuer Yoda checks; retried every 10 minutes and on every start, shown in System
+  settings → Sign-in.
+- **Admin console** at `https://<public name>/auth/admin/`, reachable only from private addresses by default
+  (`YODA_KEYCLOAK_ADMIN_ALLOW` sets the ranges; everything else gets 403 there and for the master realm).
+- **Backups** dump its database too (`keycloak-<stamp>.dump`); `restore.sh` restores it.
+- **Docs:** reaching the admin console, replacing the first admin, adding users, connecting AD/LDAP (user
+  federation), restricting the console (runbook section 4c; install and admin guides).
+- **CI:** a release dry run installs with `--with-keycloak` on a fresh Ubuntu, finishes setup through the API,
+  signs a Keycloak user in with a scripted OIDC flow (PKCE), checks the `groups` and `auth_time` claims and that the
+  Yoda API accepts the token, then changes the public name and upgrades.
+
 ## 1.5.0 — 2026-11-30
 
 System settings → AI uses provider presets instead of a raw form: several providers at once, each job (drafting,

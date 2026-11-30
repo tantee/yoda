@@ -44,6 +44,12 @@
 # the mounted ops/proxy directory, so the unpacked bundle's new Caddyfile or a changed proxy/sites file applies even
 # when compose kept the container); and copies the public root certificate of Caddy's internal CA to proxy/root.crt
 # (never a private key). While setup is not finished it prints https://<server address>/setup.
+# The built-in Keycloak (docs/operations.md, section 4c; install.sh --with-keycloak) is on with
+# YODA_KEYCLOAK_ENABLED=true in .env (or `keycloak` in COMPOSE_PROFILES): it pins the `keycloak` profile and
+# YODA_KEYCLOAK_ENABLED=true in release.env, so init, migrate, core, the proxy and the backups follow,
+# and refuses it without the built-in proxy (it is served at https://<public name>/auth) or with an external
+# DATABASE_URL (its database lives in the bundled Postgres). After the start it waits for Keycloak to be ready and
+# prints where its admin console is and how to read the generated admin password (never the password itself).
 # It never removes or recreates a volume (the bootstrap volume holds the master key).
 set -eu
 
@@ -182,6 +188,20 @@ legacy_profile=no
 case ",$profiles," in
   *,proxy,*) legacy_profile=yes ;;
 esac
+# The built-in Keycloak is on with YODA_KEYCLOAK_ENABLED=true in .env (install.sh --with-keycloak) or its profile.
+keycloak=no
+kc_want=$(setting YODA_KEYCLOAK_ENABLED)
+case "$kc_want" in
+  true) keycloak=yes ;;
+  '' | false) ;;
+  *) refuse "YODA_KEYCLOAK_ENABLED must be true or false (or not set: off), not: $kc_want" ;;
+esac
+case ",$profiles," in
+  *,keycloak,*)
+    [ "$kc_want" != false ] || refuse 'YODA_KEYCLOAK_ENABLED=false, but COMPOSE_PROFILES in .env names the built-in Keycloak (keycloak): remove one of the two'
+    keycloak=yes
+    ;;
+esac
 want=$(setting YODA_PROXY_ENABLED)
 previous=''
 existing=no
@@ -258,9 +278,17 @@ services=$(COMPOSE_PROFILES=proxy dc config --services 2>&1) || {
 if [ "$proxy" = yes ] && ! printf '%s\n' "$services" | grep -qx proxy; then
   refuse "the built-in HTTPS proxy is on, but the compose files of $YODA_VERSION have no proxy service: it came with release 1.1.0. Deploy 1.1.0 or later (unpack its bundle first), or set YODA_PROXY_ENABLED=false in .env (docs/operations.md, section 4b)"
 fi
-# The profiles in effect, pinned (release.env is read after .env): those of .env, with `proxy` added or removed.
-pinned=$(printf '%s' "$profiles" | tr ',' '\n' | sed -e '/^proxy$/d' -e '/^$/d' | tr '\n' ',' | sed 's/,$//')
+if [ "$keycloak" = yes ]; then
+  [ "$proxy" = yes ] ||
+    refuse "the built-in Keycloak (YODA_KEYCLOAK_ENABLED=true) is served by the built-in HTTPS proxy at https://<public name>/auth, which is off on this install${kept_off:+ ($kept_off)}: turn the proxy on (docs/operations.md, section 4b), or sign in with your organisation's Keycloak instead (remove YODA_KEYCLOAK_ENABLED from .env)"
+  [ -z "$(setting DATABASE_URL)" ] ||
+    refuse 'the built-in Keycloak keeps its database in the bundled Postgres, but DATABASE_URL in .env points Yoda at another database server: remove YODA_KEYCLOAK_ENABLED, or DATABASE_URL (docs/operations.md, section 4c)'
+fi
+# The profiles in effect, pinned (release.env is read after .env): those of .env, with `proxy` and `keycloak` added
+# or removed.
+pinned=$(printf '%s' "$profiles" | tr ',' '\n' | sed -e '/^proxy$/d' -e '/^keycloak$/d' -e '/^$/d' | tr '\n' ',' | sed 's/,$//')
 [ "$proxy" = no ] || pinned=${pinned:+$pinned,}proxy
+[ "$keycloak" = no ] || pinned=${pinned:+$pinned,}keycloak
 COMPOSE_PROFILES=$pinned
 export COMPOSE_PROFILES
 printf 'COMPOSE_PROFILES=%s\n' "$pinned" >> "$release"
@@ -268,6 +296,8 @@ printf 'COMPOSE_PROFILES=%s\n' "$pinned" >> "$release"
 enabled=''
 [ "$proxy" = no ] || enabled=true
 printf 'YODA_PROXY_ENABLED=%s\n' "$enabled" >> "$release"
+# Only when on (anything but `true` is off everywhere): a profile in .env without the variable still turns it on.
+[ "$keycloak" = no ] || printf 'YODA_KEYCLOAK_ENABLED=true\n' >> "$release"
 if [ -n "$kept_off" ]; then
   echo "deploy: the built-in HTTPS proxy (the default since 1.4.0) stays off on this install: $kept_off. To use it: free ports $http_port and $https_port (or move the proxy: YODA_PROXY_HTTP_PORT / YODA_PROXY_HTTPS_PORT) and remove PORTAL_BIND / CORE_BIND, then deploy again; it turns on by itself. To keep your own reverse proxy and silence this note: YODA_PROXY_ENABLED=false in .env (docs/operations.md, section 4b)"
 fi
@@ -458,6 +488,22 @@ if [ "$proxy" = yes ]; then
     mv proxy/root.crt.next proxy/root.crt
     echo "deploy: the internal CA's root certificate (public, no key) is $(pwd)/proxy/root.crt, also at $public/api/proxy/root.crt: install it on the staff PCs (docs/operations.md, section 4b)"
   fi
+fi
+
+# The built-in Keycloak: its first start in a new container applies the build options (about a minute).
+if [ "$keycloak" = yes ]; then
+  kc_timeout="${KEYCLOAK_READY_TIMEOUT:-300}"
+  waited=0
+  until [ "$(docker inspect -f '{{.State.Health.Status}}' "$(dc ps -q keycloak 2> /dev/null | head -n 1)" 2> /dev/null)" = healthy ]; do
+    if [ "$waited" -ge "$kc_timeout" ]; then
+      echo "deploy: the built-in Keycloak is not ready after ${kc_timeout}s: dc ps keycloak, dc logs --tail 80 keycloak (docs/operations.md, section 4c)" >&2
+      exit 1
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  kc_host=${public:-https://<public name>}
+  echo "deploy: built-in Keycloak ready: sign-in at <public URL>/auth (realm yoda); admin console $kc_host/auth/admin/ (from the addresses in YODA_KEYCLOAK_ADMIN_ALLOW, the local network unless set). The master realm's first admin is yoda-admin; read its generated password (this output never shows it) with: dc exec -T keycloak cat /var/lib/yoda-keycloak/admin-password"
 fi
 
 # Setup state only (public, no secrets); an older core without /public-config prints nothing.

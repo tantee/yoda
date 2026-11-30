@@ -232,6 +232,27 @@ skills, staff status and the admin right.
 - Project membership and roles are set on each project's **Members & settings** tab (a project keeps at least
   one PM).
 
+## The built-in Keycloak
+
+On an install made with `install.sh --with-keycloak`, people sign in to Yoda's own Keycloak at
+`https://<public name>/auth`. Yoda keeps its realm (`yoda`) in step with the public URL by itself; you manage the
+accounts in Keycloak's **admin console**, `https://<public name>/auth/admin/`, which opens only from the local
+network by default. The operations guide, [section 4c](../operations.md#4c-built-in-keycloak), has the details; in
+short:
+
+- **Sign in to the admin console** with a master-realm administrator. The first one, `yoda-admin`, has a generated
+  password the host administrator reads on the server; replace it with personal admin accounts (with an
+  authenticator app) and delete it. Keep master-realm accounts for Keycloak administrators only.
+- **Add a user:** realm **yoda** → **Users → Add user**, then **Credentials → Set password** (temporary, so they
+  choose their own). New users join the staff group by themselves; take someone out of it if they should only file
+  requests. Make people Yoda admins here in **People**, as usual.
+- **Connect AD or LDAP later:** realm **yoda** → **User federation → Add LDAP provider** (read-only), then
+  synchronise. Passwords then stay in AD.
+- **Password policy, lockouts, email:** **Realm settings** (Yoda sets a 12-character minimum and brute-force
+  protection once; your changes are kept).
+- **System settings → Sign-in** shows that sign-in uses the built-in Keycloak. Changing the public name in
+  **Network / HTTPS** updates Keycloak by itself; everyone signs in again once.
+
 ## Recovery overview
 
 Yoda keeps a way in when Keycloak sign-in fails (a wrong issuer, Keycloak down, no admin left):

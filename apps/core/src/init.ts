@@ -13,6 +13,19 @@ import { fileURLToPath } from 'node:url'
  *     bootstrap.env                0640 root:10500  core, migrate, backup: DATABASE_URL and S3_* (no master key)
  *     core/                        0700 1000:1000   core only
  *       master-key                 0600 1000:1000
+ *       keycloak-client-secret     0600 1000:1000   the built-in Keycloak only: core's `yoda-core` client
+ *     keycloak/                    0750 root:10500  the built-in Keycloak only (YODA_KEYCLOAK_ENABLED=true)
+ *       db-password                0640 root:10500  migrate sets the `keycloak` database role's password from it
+ *       admin-password             0600 root:root   the master realm's first admin (init copies it, below)
+ *
+ * With the built-in Keycloak, init also fills its own volume (`keycloak-bootstrap`, docs/operations.md section 4c),
+ * which only the keycloak container mounts (read-only): its database password, the master realm's first admin and
+ * the realm import that creates the `yoda` realm with core's service account. Keycloak runs as uid 1000 like core,
+ * so it never mounts this volume (core/ holds the master key).
+ *
+ *   <keycloak dir>                 0700 1000:0
+ *     db-password, admin-password  0400 1000:0
+ *     yoda-realm.json              0400 1000:0      the realm and the `yoda-core` client with its secret
  *
  * Per value: env set → written to the file (env wins; existing `.env` installs flow through unchanged); file
  * exists → kept; neither → generated. An env value that replaces a different stored one keeps the old value in
@@ -53,6 +66,69 @@ export type InitOptions = {
   random?: { alnum(n: number): string; key(): string }
   /** The built-in proxy's state directory (the proxy-state volume), given to core's user; absent = skipped. */
   proxyStateDir?: string
+  /** The built-in Keycloak's volume (keycloak-bootstrap); filled only with YODA_KEYCLOAK_ENABLED=true. */
+  keycloakDir?: string
+}
+
+/** The keycloak image's user (uid 1000, group root, as its files are). */
+export const KEYCLOAK_UID = 1000
+
+/** The service-account client core configures the `yoda` realm with (keycloak/admin.ts). */
+export const KEYCLOAK_CORE_CLIENT = 'yoda-core'
+export const KEYCLOAK_REALM = 'yoda'
+/** The master realm's first admin (temporary in Keycloak's terms: the docs say to replace it). */
+export const KEYCLOAK_ADMIN_USER = 'yoda-admin'
+/** What core may do in the `yoda` realm: its users, groups, clients and settings; never another realm. */
+export const KEYCLOAK_CORE_ROLES = ['manage-realm', 'manage-users', 'manage-clients', 'view-realm', 'view-users', 'view-clients', 'query-users', 'query-groups', 'query-clients']
+
+/**
+ * The realm import Keycloak reads on its first start (`--import-realm`; an existing realm is never imported again):
+ * only the realm and core's service-account client, with the roles it needs to manage this one realm. Everything
+ * else (the portal's client, groups, mappers, policies, URLs) core applies through the admin API, idempotently, on
+ * every start and whenever the public URL changes (keycloak/sync.ts), so an upgrade can change it.
+ */
+export function keycloakRealmImport(clientSecret: string): string {
+  return `${JSON.stringify(
+    {
+      realm: KEYCLOAK_REALM,
+      enabled: true,
+      sslRequired: 'external',
+      registrationAllowed: false,
+      bruteForceProtected: true,
+      clients: [
+        {
+          clientId: KEYCLOAK_CORE_CLIENT,
+          name: 'Yoda core (configures this realm; do not delete)',
+          enabled: true,
+          protocol: 'openid-connect',
+          publicClient: false,
+          clientAuthenticatorType: 'client-secret',
+          secret: clientSecret,
+          serviceAccountsEnabled: true,
+          standardFlowEnabled: false,
+          implicitFlowEnabled: false,
+          directAccessGrantsEnabled: false,
+          frontchannelLogout: false,
+          // Only the roles below reach its tokens (no full scope), and the admin API's audience (Keycloak 26.8 checks
+          // it: `kc-admin-api`).
+          fullScopeAllowed: false,
+          defaultClientScopes: ['kc-admin-api', 'roles', 'basic', 'service_account'],
+          optionalClientScopes: [],
+        },
+      ],
+      clientScopeMappings: { 'realm-management': [{ client: KEYCLOAK_CORE_CLIENT, roles: KEYCLOAK_CORE_ROLES }] },
+      users: [
+        {
+          username: `service-account-${KEYCLOAK_CORE_CLIENT}`,
+          enabled: true,
+          serviceAccountClientId: KEYCLOAK_CORE_CLIENT,
+          clientRoles: { 'realm-management': KEYCLOAK_CORE_ROLES },
+        },
+      ],
+    },
+    null,
+    2,
+  )}\n`
 }
 
 export class InitRefusedError extends Error {}
@@ -179,13 +255,26 @@ export function runInit(opts: InitOptions): { generated: string[]; fromEnv: stri
     { file: 's3-secret-key', envName: 'S3_SECRET_KEY', generate: () => random.alnum(40), ...shared },
     { file: 'core/master-key', envName: 'YODA_MASTER_KEY', generate: () => random.key(), uid: CORE_UID, gid: CORE_UID, mode: 0o600 },
   ]
+  // The built-in Keycloak's values: generated only when it is on (never from env), and kept when it is turned off.
+  const keycloak = env.YODA_KEYCLOAK_ENABLED?.trim() === 'true'
+  if (keycloak) {
+    checkDir(join(dir, 'keycloak'), 'keycloak/')
+    mkdirSync(join(dir, 'keycloak'), { recursive: true })
+    chmodSync(join(dir, 'keycloak'), 0o750)
+    chown(join(dir, 'keycloak'), 0, BOOTSTRAP_GID)
+    secrets.push(
+      { file: 'keycloak/db-password', envName: '', generate: () => random.alnum(32), ...shared },
+      { file: 'keycloak/admin-password', envName: '', generate: () => random.alnum(24), uid: 0, gid: 0, mode: 0o600 },
+      { file: 'core/keycloak-client-secret', envName: '', generate: () => random.alnum(40), uid: CORE_UID, gid: CORE_UID, mode: 0o600 },
+    )
+  }
   // Before anything is written: a .prev that holds a third value is never overwritten (that would destroy it);
   // going back to the .prev value swaps the two, so both stay.
   for (const s of secrets) {
     const path = join(dir, s.file)
     checkFile(`${path}.prev`, `${s.file}.prev`)
     const current = readValue(path, s.file)
-    const fromEnv = env[s.envName]?.trim()
+    const fromEnv = s.envName ? env[s.envName]?.trim() : undefined
     const prev = readValue(`${path}.prev`, `${s.file}.prev`)
     if (fromEnv && current && current !== fromEnv && prev && prev !== current && prev !== fromEnv) {
       throw new InitRefusedError(
@@ -200,7 +289,7 @@ export function runInit(opts: InitOptions): { generated: string[]; fromEnv: stri
     const own = (p: string) => chown(p, s.uid, s.gid)
     checkFile(`${path}.prev`, `${s.file}.prev`)
     const current = readValue(path, s.file)
-    const fromEnv = env[s.envName]?.trim()
+    const fromEnv = s.envName ? env[s.envName]?.trim() : undefined
     if (fromEnv) {
       if (current && current !== fromEnv) {
         // Keep what is being replaced: a wrong .env value must not destroy the only copy (checked above).
@@ -208,15 +297,15 @@ export function runInit(opts: InitOptions): { generated: string[]; fromEnv: stri
         log(`init: ${s.file} replaced by ${s.envName}; the previous value is kept in ${s.file}.prev`)
       }
       if (current !== fromEnv) writeValue(path, fromEnv, s.mode, own)
-      values[s.envName] = fromEnv
+      values[s.envName || s.file] = fromEnv
       result.fromEnv.push(s.file)
       log(`init: ${s.file} from ${s.envName}`)
     } else if (current) {
-      values[s.envName] = current
+      values[s.envName || s.file] = current
       result.kept.push(s.file)
     } else {
-      values[s.envName] = s.generate()
-      writeValue(path, values[s.envName]!, s.mode, own)
+      values[s.envName || s.file] = s.generate()
+      writeValue(path, values[s.envName || s.file]!, s.mode, own)
       result.generated.push(s.file)
       log(`init: generated ${s.file}`)
     }
@@ -240,7 +329,42 @@ export function runInit(opts: InitOptions): { generated: string[]; fromEnv: stri
   writeValue(join(dir, 'bootstrap.env'), lines.join('\n'), 0o640, (p) => chown(p, 0, BOOTSTRAP_GID))
   log('init: bootstrap volume ready')
   if (opts.proxyStateDir) prepareProxyState(opts.proxyStateDir, chown)
+  if (keycloak && opts.keycloakDir) {
+    writeKeycloakDir(opts.keycloakDir, {
+      dbPassword: values['keycloak/db-password']!,
+      adminPassword: values['keycloak/admin-password']!,
+      clientSecret: values['core/keycloak-client-secret']!,
+    }, chown)
+    log('init: keycloak volume ready')
+  }
   return result
+}
+
+/**
+ * The built-in Keycloak's own volume, written again on every run from the bootstrap volume's values (the source of
+ * truth, backed up with the recovery kit's volume): only what the keycloak container needs, owned by its user.
+ */
+export function writeKeycloakDir(
+  path: string,
+  v: { dbPassword: string; adminPassword: string; clientSecret: string },
+  chown: (path: string, uid: number, gid: number) => void = defaultChown,
+): void {
+  checkDir(path, path)
+  mkdirSync(path, { recursive: true })
+  chmodSync(path, 0o700)
+  chown(path, KEYCLOAK_UID, 0)
+  const own = (p: string) => chown(p, KEYCLOAK_UID, 0)
+  for (const [name, value] of [
+    ['db-password', v.dbPassword],
+    ['admin-password', v.adminPassword],
+    ['yoda-realm.json', keycloakRealmImport(v.clientSecret)],
+  ] as const) {
+    const file = join(path, name)
+    checkFile(file, name)
+    writeValue(file, value, 0o400, own)
+    chmodSync(file, 0o400)
+    own(file)
+  }
 }
 
 /**
@@ -265,6 +389,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       pgdata: process.env.YODA_PGDATA_PROBE || '/probe/pgdata',
       env: process.env,
       ...(process.env.YODA_PROXY_STATE_DIR ? { proxyStateDir: process.env.YODA_PROXY_STATE_DIR } : {}),
+      ...(process.env.YODA_KEYCLOAK_STATE_DIR ? { keycloakDir: process.env.YODA_KEYCLOAK_STATE_DIR } : {}),
     })
   } catch (err) {
     console.error(err instanceof InitRefusedError ? err.message : `init: failed (${(err as { code?: string }).code ?? (err as Error).name})`)

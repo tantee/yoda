@@ -3,6 +3,7 @@ import type { AdminSettingsResponse, ProxyHttpsBody, ProxyHttpsResult, ProxyStat
 import AiDepartment from '~/components/settings/AiDepartment.vue'
 import AuditLog from '~/components/settings/AuditLog.vue'
 import AuditPanel from '~/components/settings/AuditPanel.vue'
+import BuiltinKeycloak from '~/components/settings/BuiltinKeycloak.vue'
 import CategorySection from '~/components/settings/CategorySection.vue'
 import CopyField from '~/components/settings/CopyField.vue'
 import ProxyHttps from '~/components/settings/ProxyHttps.vue'
@@ -325,6 +326,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
                 <TelegramWebhook :url="hook('/api/webhooks/telegram')" @done="auditRefresh++" />
               </template>
               <template v-else-if="c === 'signin'" #after>
+                <BuiltinKeycloak class="mt-4" />
                 <p class="setting-meta mt-4">{{ t('settings.signin.recoveryNote') }}</p>
                 <p class="setting-meta">{{ t('settings.signin.loginFunNote') }}</p>
               </template>

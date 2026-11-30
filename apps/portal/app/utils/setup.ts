@@ -311,6 +311,26 @@ export function setupError(e: unknown): { key: string; named?: Record<string, un
   return { key: 'setup.error.generic' }
 }
 
+/**
+ * A failed built-in Keycloak call (/setup/keycloak/use, /setup/keycloak/admin): Keycloak's own password-policy reason,
+ * an unreachable Keycloak, or the generic setup errors.
+ */
+export function builtinKeycloakError(e: unknown): { key: string; named?: Record<string, unknown> } {
+  const data = (e as { data?: { error?: string; reason?: string; issues?: { key?: string; message?: string }[] } })?.data
+  if (data?.error === 'weak_password' && data.reason === 'keycloak_policy') {
+    return { key: 'setup.signin.builtin.error.policy', named: { message: data.issues?.find(i => i?.key === 'password')?.message ?? '' } }
+  }
+  if (data?.error === 'bad_request' && data.reason?.startsWith('keycloak_')) return { key: 'setup.signin.builtin.error.keycloak', named: { code: data.reason.slice('keycloak_'.length) } }
+  if (data?.error === 'invalid_state' && data.reason && KEYCLOAK_STATES[data.reason]) return { key: KEYCLOAK_STATES[data.reason]! }
+  return setupError(e)
+}
+
+const KEYCLOAK_STATES: Record<string, string> = {
+  keycloak_unavailable: 'setup.signin.builtin.error.unavailable',
+  keycloak_not_in_use: 'setup.signin.builtin.error.notInUse',
+  no_public_url: 'setup.signin.builtin.error.noPublicUrl',
+}
+
 /** The setup session is gone (expired, or setup was finished elsewhere): back to the token step. */
 export function setupSessionLost(e: unknown): boolean {
   const err = e as { statusCode?: number; status?: number; data?: { error?: string } }

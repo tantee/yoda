@@ -9,9 +9,10 @@ import StepFrame from './StepFrame.vue'
  * Step 10 (proposal §4.2, §7.2, §8.1): sign in through Keycloak to become the first portal administrator. The
  * sign-in is a real one (PKCE, the portal's client) and checks what core will check of every token; the person
  * who signs in is made an admin. Finishing locks setup: every /setup route is gone, the setup session ends, and
- * the portal opens normally (signed in already, through the same Keycloak session).
+ * the portal opens normally (signed in already, through the same Keycloak session). With the built-in Keycloak the
+ * first administrator was created at the sign-in step (that is the claim): here it only says so, and Finish.
  */
-const props = defineProps<{ api: SetupFetcher; progress: SetupProgress; result: SetupClaimResult | null; callbackBusy: boolean }>()
+const props = defineProps<{ api: SetupFetcher; progress: SetupProgress; result: SetupClaimResult | null; callbackBusy: boolean; builtin?: boolean }>()
 const emit = defineEmits<{ back: []; finished: [] }>()
 const { t } = useI18n()
 const busy = ref('')
@@ -63,12 +64,13 @@ async function finish() {
   >
     <v-progress-linear v-if="callbackBusy" indeterminate color="primary" class="mb-4" />
     <v-alert v-if="claimed" type="success" variant="tonal" density="compact" class="mb-4" data-testid="setup-claimed">{{ t('setup.claim.claimed', { username: claimed.username }) }}</v-alert>
+    <v-alert v-else-if="builtin" type="info" variant="tonal" density="compact" class="mb-4" data-testid="setup-claim-builtin">{{ t('setup.claim.builtinHow') }}</v-alert>
     <template v-else>
       <p class="text-body-2 mb-4">{{ t('setup.claim.how') }}</p>
       <v-btn color="primary" variant="flat" prepend-icon="mdi-login" :loading="busy === 'signin'" :disabled="callbackBusy" data-testid="setup-claim-signin" @click="signIn">{{ t('setup.claim.signIn') }}</v-btn>
     </template>
     <TestResult v-if="result" :result="{ action: 'oidc', ok: result.ok, checks: result.checks }" class="mt-4" />
-    <v-btn v-if="claimed" variant="text" size="small" class="px-0 mt-2" :loading="busy === 'signin'" data-testid="setup-claim-again" @click="signIn">{{ t('setup.claim.again') }}</v-btn>
+    <v-btn v-if="claimed && !builtin" variant="text" size="small" class="px-0 mt-2" :loading="busy === 'signin'" data-testid="setup-claim-again" @click="signIn">{{ t('setup.claim.again') }}</v-btn>
 
     <v-alert v-if="progress.adminNeedsTotp" type="warning" variant="tonal" density="compact" class="mt-4" data-testid="setup-claim-totp">{{ t('setup.claim.adminNeedsTotp') }}</v-alert>
     <v-alert v-if="missing.length" type="info" variant="tonal" density="compact" class="mt-4" data-testid="setup-claim-missing">

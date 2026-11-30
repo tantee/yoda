@@ -11,7 +11,8 @@
 # Env: DATABASE_URL (or PG*), S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION (DATABASE_URL and
 #      the S3 keys default to YODA_BOOTSTRAP_FILE's, the bootstrap volume),
 #      BACKUP_DIR (/backups), BACKUP_KEEP_DAYS, BACKUP_AT, TZ (Asia/Bangkok).
-# Writes pg-<YYYYMMDD-HHMM>.dump, storage-<YYYYMMDD-HHMM>/ and a `latest` marker holding the stamp.
+# Writes pg-<YYYYMMDD-HHMM>.dump, storage-<YYYYMMDD-HHMM>/ and a `latest` marker holding the stamp; with the built-in
+# Keycloak (YODA_KEYCLOAK_ENABLED=true), also keycloak-<YYYYMMDD-HHMM>.dump, its database (same server and login).
 # Only one backup or restore runs at a time (flock on BACKUP_DIR/.lock); a second one exits non-zero.
 # healthcheck.sh turns unhealthy when `latest` is older than BACKUP_MAX_AGE_HOURS (26).
 set -euo pipefail
@@ -36,17 +37,23 @@ remove_partials() {
 }
 
 backup_once() {
-  local stamp dump storage objects n name
+  local stamp dump storage objects n name kcdump=''
   stamp=$(date +%Y%m%d-%H%M)
   dump=$dir/pg-$stamp.dump
   storage=$dir/storage-$stamp
-  [[ ! -e $dump && ! -e $storage ]] || die "backup $stamp already exists"
+  [[ ${YODA_KEYCLOAK_ENABLED:-} != true ]] || kcdump=$dir/keycloak-$stamp.dump
+  [[ ! -e $dump && ! -e $storage && ( -z $kcdump || ! -e $kcdump ) ]] || die "backup $stamp already exists"
   remove_partials
 
   # Both parts are written as *.partial and renamed only once both succeeded: a failed run leaves nothing.
   log "dumping database $PGDATABASE to pg-$stamp.dump"
   pg_dump --format=custom --no-password --file "$dump.partial" "$PGDATABASE"
   log "database dumped ($(du -h "$dump.partial" | cut -f1))"
+  if [[ -n $kcdump ]]; then
+    log "dumping database $KEYCLOAK_DB (the built-in Keycloak) to keycloak-$stamp.dump"
+    pg_dump --format=custom --no-password --file "$kcdump.partial" "$KEYCLOAK_DB"
+    log "keycloak database dumped ($(du -h "$kcdump.partial" | cut -f1))"
+  fi
 
   log "mirroring bucket $S3_BUCKET to storage-$stamp/"
   mkdir -p "$storage.partial"
@@ -55,6 +62,7 @@ backup_once() {
   log "storage mirrored ($objects objects)"
 
   mv "$dump.partial" "$dump"
+  [[ -z $kcdump ]] || mv "$kcdump.partial" "$kcdump"
   mv "$storage.partial" "$storage"
   printf '%s\n' "$stamp" >"$dir/latest.partial"
   mv "$dir/latest.partial" "$dir/latest"
