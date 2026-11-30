@@ -162,7 +162,7 @@ say 'Keycloak: production mode behind the proxy, no port of its own'
 in_box "$dc ps keycloak" | tail -n 1
 in_box "$dc logs keycloak" > "$work/keycloak.log" 2>&1 || true
 grep -q 'start-dev\|development mode' "$work/keycloak.log" && fail 'Keycloak runs in development mode'
-in_box "$dc port keycloak 8080" > /dev/null 2>&1 && fail 'Keycloak publishes a port'
+[ -z "$(in_box "docker port \$(cd /srv/yoda && docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml ps -q keycloak)")" ] || fail 'Keycloak publishes a port'
 in_box 'cat /proc/net/tcp /proc/net/tcp6' > "$work/tcp.txt"
 for port in 1F90 2328; do
   ! awk -v p=":$port" '$4 == "0A" && substr($2, length($2) - 4) == p { found = 1 } END { exit found ? 0 : 1 }' "$work/tcp.txt" ||
