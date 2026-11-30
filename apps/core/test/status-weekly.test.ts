@@ -442,6 +442,11 @@ describe('weekly summary jobs', () => {
 
   it('the project job writes the summary for its week', async () => {
     const s = await setup()
+    // A fixed clock in the middle of 2026-W48 (a Saturday), and activity dated inside that week: the result never
+    // depends on today's date.
+    const clock = new Date('2026-11-28T05:00:00Z')
+    deps.now = () => clock
+    await db.insert(events).values({ projectId: s.projectId, workItemId: s.workItemId, type: 'task.accepted', actorId: s.requester.id, createdAt: new Date('2026-11-26T05:00:00Z') })
     jobs.runWeekly = true
     await jobs.send('weekly-summary-project', { id: `${s.projectId}:2026-W48` })
     await jobs.drain()
