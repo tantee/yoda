@@ -140,8 +140,15 @@ export async function createPgBossQueue(databaseUrl: string, concurrency: number
  * retry semantics as pg-boss but no delays. A final-attempt failure is reported to `onError` and swallowed.
  */
 export class InlineJobQueue implements JobQueue {
+  /** Every queue with a job in flight: a test's leftover jobs must finish before the next test resets the db. */
+  private static busy = new Set<InlineJobQueue>()
   private handlers = new Map<JobName, JobHandler>()
   private pending = new Set<Promise<void>>()
+
+  /** Resolves once no inline queue in this process has a job in flight (tests, before resetting the db). */
+  static async drainAll(): Promise<void> {
+    while (InlineJobQueue.busy.size > 0) await Promise.allSettled([...InlineJobQueue.busy].map((q) => q.drain()))
+  }
 
   constructor(
     private opts: {
@@ -155,7 +162,11 @@ export class InlineJobQueue implements JobQueue {
     if (this.opts.ignore?.includes(name)) return
     const p = new Promise<void>((resolve) => setImmediate(resolve)).then(() => this.run(name, data.id))
     this.pending.add(p)
-    void p.finally(() => this.pending.delete(p))
+    InlineJobQueue.busy.add(this)
+    void p.finally(() => {
+      this.pending.delete(p)
+      if (this.pending.size === 0) InlineJobQueue.busy.delete(this)
+    })
   }
 
   async work(name: JobName, handler: JobHandler): Promise<void> {

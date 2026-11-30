@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -80,7 +81,10 @@ describe.runIf(openssl)('checkCertificate', () => {
     const r = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', ...args, '-keyout', join(dir, `${name}.key`), '-out', join(dir, `${name}.crt`)], { encoding: 'utf8' })
     expect(r.status, r.stderr).toBe(0)
   }
-  const now = new Date()
+  // "Now" for the checks is taken from the certificate made here, never from the clock: openssl stamps notBefore
+  // with the second it runs (fractions dropped), after this file was collected, so a wall-clock `now` taken before
+  // the certificates exist was earlier than notBefore whenever key generation crossed a second (CI: not_yet_valid).
+  let now: Date
 
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'yoda-certs-'))
@@ -89,6 +93,9 @@ describe.runIf(openssl)('checkCertificate', () => {
     make('cnonly', ['-subj', '/CN=portal.example.org'])
     const r = spawnSync('openssl', ['pkey', '-in', join(dir, 'good.key'), '-aes256', '-passout', 'pass:secret-for-test', '-out', join(dir, 'enc.key')], { encoding: 'utf8' })
     expect(r.status, r.stderr).toBe(0)
+    // An hour into the 30-day validity of every certificate above (made a moment apart): valid, and expiring soon.
+    const latest = Math.max(...['good', 'wild', 'cnonly'].map((n) => new Date(new X509Certificate(pem(`${n}.crt`)).validFrom).getTime()))
+    now = new Date(latest + 3600_000)
   })
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -123,7 +130,7 @@ describe.runIf(openssl)('checkCertificate', () => {
   it('refuses an expired certificate and one not valid yet', () => {
     const later = new Date(now.getTime() + 60 * 86_400_000)
     expect(checkCertificate({ certPem: pem('good.crt'), keyPem: pem('good.key'), domain: 'portal.example.org', now: later }).checks.at(-1)).toMatchObject({ id: 'expiry', code: 'expired' })
-    const earlier = new Date(now.getTime() - 86_400_000)
+    const earlier = new Date(now.getTime() - 2 * 86_400_000)
     expect(checkCertificate({ certPem: pem('good.crt'), keyPem: pem('good.key'), domain: 'portal.example.org', now: earlier }).checks.at(-1)).toMatchObject({ id: 'expiry', code: 'not_yet_valid' })
   })
 })

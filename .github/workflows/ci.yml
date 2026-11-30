@@ -5,6 +5,12 @@ on:
     tags: ['*']
   pull_request:
 
+# A newer push to the same pull request supersedes the run in progress: it is cancelled (no failure email for a
+# stale commit). Runs on main and on tags are never cancelled: each commit and release keeps its own result.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   secrets:
     runs-on: ubuntu-latest
@@ -18,6 +24,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -48,12 +55,19 @@ jobs:
   # (apps/extension/e2e/stub-yoda.ts). Its unit tests run in the test job with the rest.
   extension:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      # Playwright's Chromium, cached per lockfile (the Playwright version); the install below then only adds the
+      # system packages, the browser download is skipped.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm --filter @yoda/extension exec playwright install --with-deps chromium
       - run: pnpm --filter @yoda/extension build:e2e && pnpm --filter @yoda/extension e2e
       # The release zip: a clean build, the dist checks (no e2e code, no eval, the §5 manifest), then a secrets scan.
@@ -62,13 +76,15 @@ jobs:
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 detect --no-git \
             --source /repo/apps/extension/dist --config /repo/.gitleaks.toml --redact --verbose
-      - if: failure()
+      # Also when a test passed only on its retry (flaky): the report lists it, with the retry's trace.
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: extension-e2e
           path: |
             apps/extension/playwright-report/
             apps/extension/test-results/
+          if-no-files-found: ignore
           retention-days: 7
 
   build:

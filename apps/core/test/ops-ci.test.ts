@@ -648,13 +648,31 @@ describe('.github/workflows/ci.yml', () => {
     expect(install).toBeLessThan(steps.indexOf('pnpm test'))
   })
 
+  it('cancels a superseded pull request run, never a run on main or a tag', () => {
+    const c = (parse(read('.github/workflows/ci.yml')) as { concurrency: { group: string; 'cancel-in-progress': string } }).concurrency
+    expect(c.group).toContain('github.head_ref')
+    expect(c.group).toContain('github.ref')
+    expect(c['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}")
+  })
+
+  it('caches Playwright\'s browsers before installing them, and bounds every job', () => {
+    const job = gh.jobs.extension as unknown as { steps: { run?: string; uses?: string; with?: { path?: string; key?: string } }[] }
+    const cache = job.steps.findIndex((s) => s.uses?.startsWith('actions/cache@'))
+    const install = job.steps.findIndex((s) => s.run?.includes('playwright install'))
+    expect(cache).toBeGreaterThan(-1)
+    expect(cache).toBeLessThan(install)
+    expect(job.steps[cache]!.with).toMatchObject({ path: '~/.cache/ms-playwright' })
+    expect(job.steps[cache]!.with!.key).toContain("hashFiles('pnpm-lock.yaml')")
+    for (const name of ['test', 'extension']) expect((gh.jobs[name] as unknown as { 'timeout-minutes'?: number })['timeout-minutes']).toBeGreaterThan(0)
+  })
+
   it('builds every image and pushes none', () => {
     const runs = gh.jobs.build!.steps.map((s) => s.run ?? '').join('\n')
     for (const name of images) expect(runs).toMatch(new RegExp(`docker build( .*)? -t yoda/${name}( |$)`, 'm'))
     expect(runs).not.toMatch(/docker (push|login)/)
   })
 
-  it('has the extension job running the e2e in Playwright Chromium, keeping the report only on failure', () => {
+  it('has the extension job running the e2e in Playwright Chromium, keeping the report unless cancelled', () => {
     const job = gh.jobs.extension as unknown as { steps: { run?: string; if?: string; uses?: string; with?: { path?: string } }[] }
     const runs = job.steps.map((s) => s.run ?? '')
     const install = runs.findIndex((r) => r.includes('playwright install --with-deps chromium'))
@@ -662,7 +680,7 @@ describe('.github/workflows/ci.yml', () => {
     expect(install).toBeGreaterThan(-1)
     expect(e2e).toBeGreaterThan(install)
     const upload = job.steps.find((s) => s.uses?.startsWith('actions/upload-artifact'))
-    expect(upload?.if).toBe('failure()')
+    expect(upload?.if).toBe('${{ !cancelled() }}')
     expect(upload?.with?.path).toContain('apps/extension/test-results/')
     expect((gh.jobs.build as unknown as { needs: string[] }).needs).toContain('extension')
   })

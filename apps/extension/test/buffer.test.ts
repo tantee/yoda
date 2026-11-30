@@ -131,6 +131,25 @@ describe('SegmentRing and runBuffer (the offscreen document)', () => {
     expect(fix.mock.calls.map((c) => c[1])).toEqual([30_000, 10_000])
   })
 
+  it('status says how many parts a save would give, without saving', async () => {
+    const s = fakeStream()
+    const put = vi.fn()
+    const job = bufferJob({ stream: async () => s as unknown as MediaStream, send: () => {}, putClip: put, Recorder: FakeRecorder as never, isSupported: () => true, fix: async (b) => b })
+    const status = { target: 'offscreen', job: 'buffer', type: 'status' } as const
+    expect(await job(status)).toEqual({ ok: true, armed: false, parts: 0 })
+    await job({ target: 'offscreen', job: 'buffer', type: 'start', streamId: 'x', tabId: 1, segmentMs: 2000 })
+    expect(await job(status)).toEqual({ ok: true, armed: true, parts: 0 })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await job(status)).toEqual({ ok: true, armed: true, parts: 1 })
+    // The 2 s rotation, then a chunk in the new segment.
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await job(status)).toEqual({ ok: true, armed: true, parts: 2 })
+    expect(recording()).toHaveLength(1)
+    expect(put).not.toHaveBeenCalled()
+    await job({ target: 'offscreen', job: 'buffer', type: 'stop' })
+    expect(await job(status)).toEqual({ ok: true, armed: false, parts: 0 })
+  })
+
   it('the offscreen document disarms itself after 15 minutes without a save, with the service worker stopped', async () => {
     // No worker module runs here: only the document's job, its timer and the message it sends.
     const sent: unknown[] = []
