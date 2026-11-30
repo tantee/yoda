@@ -55,7 +55,7 @@ directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.4.0 --dir /srv/yoda
+  sh -s -- --version 1.4.1 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -103,22 +103,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.4.0` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.4.1` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.1/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.1/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.1/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.4.0' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.4.1' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.4.0 --dir /srv/yoda
+  sh install.sh --version 1.4.1 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.4.0`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.4.1`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -129,8 +129,8 @@ The key after `-P` is the Yoda release key, minisign key id `C73EF0AF404BAE84`. 
 [`keys/yoda-release.pub`](../../keys/yoda-release.pub) and built into `install.sh`
 ([verifying releases](../releasing.md#verifying-releases)).
 
-After its checks, `install.sh` downloads the **signed release bundle** and verifies it as above. It refuses an
-existing install. It then unpacks the bundle (compose files, `deploy.sh`, `.env.example`, the runbook), creates an empty
+After its checks, `install.sh` downloads the **signed release bundle** and verifies it as above. An existing
+install in `--dir` is upgraded instead ([upgrading](#upgrading)). It then unpacks the bundle (compose files, `deploy.sh`, `.env.example`, the runbook), creates an empty
 `.env` (mode `600`) and runs the first deploy. The images come from `ghcr.io/tantee/yoda`, which is public: no
 `docker login` is needed (if a pull fails because the packages are not public yet, `install.sh` offers
 `docker login ghcr.io`). The deploy runs exactly the images the release was built with: their digests are in the
@@ -172,7 +172,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.4.0`: a mirror has no "latest")
+`--version 1.4.1`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -305,31 +305,51 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
 
 ## Upgrading
 
-1. Read `CHANGELOG.md` for the release. The deploy never changes `.env`; add any new variable yourself (most new
+1. Read `CHANGELOG.md` for the release. The upgrade never changes `.env`. Add any new variable yourself (most new
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
-3. Get the new release's files and deploy it. On the host, in the install directory (`1.4.0` stands for the new
-   version):
+3. On the host, as the deploy user, run the install one-liner with the install's directory. It finds the install
+   there and upgrades it to the latest release (add `--version 1.4.1` to pin one):
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/yoda-1.4.0.tar.gz
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS.minisig
-   out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.4.0' &&
-     sha256sum --check --ignore-missing SHA256SUMS &&
-     tar -xzf yoda-1.4.0.tar.gz --no-same-owner &&
-     rm yoda-1.4.0.tar.gz SHA256SUMS SHA256SUMS.minisig &&
-     YODA_VERSION=1.4.0 sh ops/deploy/deploy.sh
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
+     sh -s -- --dir /srv/yoda
    ```
 
-   As at install, each command runs only when the one before it passed, and the `grep` checks that the
-   signature is for `1.4.0`. The bundle never holds `.env` or `release.env`, so unpacking it only replaces the compose files, `deploy.sh`
-   and the runbook files. An internal GitLab mirror's **deploy** job does the same in one step. The deploy pulls
-   the images, pins the version and the bundle's image digests in `release.env`, updates the bootstrap volume, runs the migrations (a failed
-   migration stops before anything is replaced), starts the new containers and waits until the portal answers.
-4. Check the portal. To roll back, deploy the previous version the same way: download, check and unpack its
-   bundle, then deploy it ([runbook, rollback](../operations.md#5-upgrade-and-rollback)).
+   It works like an install. It downloads `SHA256SUMS` and checks it against the release key built into the
+   script, checks that the trusted comment names that exact release, and checks the bundle against `SHA256SUMS`.
+   Nothing changes if any check fails. It then:
+
+   - refuses an older release than the one installed (a downgrade) unless you pass `--force`. The same release
+     again unpacks its files again, which repairs an install whose files were changed;
+   - copies every file the new bundle replaces, plus `release.env` and `bundle.env`, to
+     `/srv/yoda/.upgrade-backup/<old version>-<UTC time>/` (readable only by you);
+   - unpacks the new compose files, `ops/deploy/deploy.sh`, `ops/install/install.sh`, the Caddyfile and the
+     runbook files over the install. `.env`, `proxy/` (certificates and `root.crt`) and the Docker volumes are
+     kept as they are;
+   - runs the **new** release's `deploy.sh`. It pulls the images and pins them by the digests in the signed
+     bundle, updates the bootstrap volume, and runs the migrations (a failed migration stops before anything is
+     replaced). Then it starts the new containers and waits until the portal answers.
+
+   An install that ran without the built-in HTTPS proxy gets it when ports 80 and 443 are free, and the output
+   says so with `https://<server address>`. To keep your own reverse proxy, put `YODA_PROXY_ENABLED=false` in
+   `.env` **before** upgrading. `--no-proxy` and the port options are for a new install only.
+4. Check the portal, and the output's `deploy: <version> ready`.
+
+This is the way to upgrade from every release, including 1.2.0 and 1.3.0. Before 1.4.1, the upgrade command
+`cd /srv/yoda && YODA_VERSION=<version> sh ops/deploy/deploy.sh` ran the **old** `deploy.sh` and compose files
+and replaced only the images, so the new release's files never arrived. From 1.4.1 on, that command hands over to
+the upgrade above by itself when the version differs from the installed files. An internal mirror passes
+`--base-url` (or `YODA_RELEASE_BASE_URL`) as at install.
+
+**Rolling back.** The output names the backup and the command that puts it back, for example:
+
+```bash
+cd /srv/yoda && cp -Rp .upgrade-backup/1.3.0-20261130T101500Z/. . && YODA_VERSION=1.3.0 sh ops/deploy/deploy.sh
+```
+
+Migrations only move forward. If the older release does not start on the migrated database, restore the backup
+from step 2 ([runbook, section 6](../operations.md#6-backups-and-restore)).
 
 **From an env-based install** (one with a full `.env`, from before the setup wizard): upgrade the same way.
 The `init` step copies the database password, storage keys and master key from `.env` into the bootstrap volume; core

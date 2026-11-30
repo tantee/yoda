@@ -142,7 +142,8 @@ release-bundle:
 
 # Manual, tags only. CI/CD variables (protected, for protected tags): DEPLOY_HOST, DEPLOY_USER, DEPLOY_PATH,
 # DEPLOY_SSH_KEY (type File) and DEPLOY_KNOWN_HOSTS (the host's `ssh-keyscan` lines, checked by hand once).
-# Copies the tag's compose files and deploy script to $DEPLOY_PATH, then runs ops/deploy/deploy.sh there:
+# Copies the tag's compose files and deploy script to $DEPLOY_PATH, then runs ops/deploy/deploy.sh there (with
+# YODA_DEPLOY_FILES_AS_IS=1: the files are the tag's, whatever release an unpacked bundle.env names):
 # pull, pin the tag in release.env, migrate once, up -d, wait for /ready. Roll back by running this job on the previous tag's pipeline.
 deploy:
   stage: deploy
@@ -172,4 +173,4 @@ deploy:
       | ssh -i "$DEPLOY_SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST"
       "mkdir -p '$DEPLOY_PATH' && tar -xf - -C '$DEPLOY_PATH'"
     - ssh -i "$DEPLOY_SSH_KEY" -o StrictHostKeyChecking=yes -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST"
-      "cd '$DEPLOY_PATH' && YODA_VERSION='${CI_COMMIT_TAG#v}' sh ops/deploy/deploy.sh"
+      "cd '$DEPLOY_PATH' && YODA_DEPLOY_FILES_AS_IS=1 YODA_VERSION='${CI_COMMIT_TAG#v}' sh ops/deploy/deploy.sh"

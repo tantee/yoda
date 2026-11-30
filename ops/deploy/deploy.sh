@@ -1,7 +1,10 @@
 #!/bin/sh
 # Deploys one release on the deploy host, from the directory holding docker-compose.yml, docker-compose.prod.yml
-# and the host's .env. The GitLab `deploy` job copies this file there and runs it; install.sh runs it for the
-# first install; by hand (also to roll back): cd <deploy path> && YODA_VERSION=<tag> sh ops/deploy/deploy.sh
+# and the host's .env. The GitLab `deploy` job copies this file there and runs it (YODA_DEPLOY_FILES_AS_IS=1);
+# install.sh runs it for the first install and for an upgrade (YODA_UPGRADING=1); by hand, to deploy again:
+# cd <deploy path> && YODA_VERSION=<tag> sh ops/deploy/deploy.sh. A YODA_VERSION other than the release of the
+# unpacked bundle (bundle.env) is an upgrade: it hands over to the bundle's ops/install/install.sh --upgrade, which
+# fetches that release's signed bundle first (the documented upgrade is install.sh's one-liner; operations.md, 5).
 #
 # 0. create an empty .env (0600) when there is none: nothing in it is required (the `init` service generates the
 #    bootstrap values, the setup wizard sets the rest); an existing .env is never changed;
@@ -51,6 +54,22 @@ case "$YODA_VERSION" in
     exit 2
     ;;
 esac
+# The files here are the release a signed bundle unpacked (bundle.env names it). Another release needs its own
+# compose files, Caddyfile and deploy.sh, not only its images: the bundle's install.sh fetches and checks that
+# release's signed bundle, backs up these files and unpacks it over them (.env and the volumes kept), then runs
+# the new deploy.sh (with YODA_UPGRADING=1, so it does not come back here). YODA_DEPLOY_FILES_AS_IS=1 deploys the
+# release with the files as they are (the GitLab deploy job, which copies the tag's files itself).
+if [ -f bundle.env ] && [ -z "${YODA_UPGRADING:-}" ] && [ "${YODA_DEPLOY_FILES_AS_IS:-}" != 1 ]; then
+  files_version=$(sed -n 's/^YODA_VERSION=\([A-Za-z0-9._-]*\)$/\1/p' bundle.env | tail -n 1)
+  if [ -n "$files_version" ] && [ "$files_version" != "$YODA_VERSION" ]; then
+    [ -f ops/install/install.sh ] || {
+      echo "deploy: the files here are release $files_version's (bundle.env), not $YODA_VERSION's, and ops/install/install.sh is missing: upgrade with curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --dir $(pwd) --version $YODA_VERSION (or YODA_DEPLOY_FILES_AS_IS=1 to deploy these files)" >&2
+      exit 2
+    }
+    echo "deploy: the files here are release $files_version's: fetching the signed bundle of $YODA_VERSION first (ops/install/install.sh --upgrade; docs/operations.md, section 5)"
+    exec sh ops/install/install.sh --upgrade --dir "$(pwd)" --version "$YODA_VERSION"
+  fi
+fi
 # Optional: the registry path of the images; pinned in release.env with the version.
 prefix="${YODA_IMAGE_PREFIX:-}"
 case "$prefix" in
