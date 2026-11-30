@@ -766,7 +766,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
   })
 
   it('orders the jobs: images by digest, then the bundle pinning them is signed and verified, then tags, then the release', () => {
-    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'release', 'tag'])
+    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'release', 'tag', 'upgrade'])
     expect(jobs['images-dry']!.needs).toBe('meta')
     expect(jobs['images-dry']!.if).toBe(DRY)
     expect(jobs.images!.needs).toBe('meta')
@@ -783,6 +783,9 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     // And the real install with the built-in proxy: the dry run's images (both architectures) and its bundle.
     expect(jobs['proxy-install']!.needs).toEqual(['meta', 'images-dry', 'bundle'])
     expect(jobs['proxy-install']!.if).toBe("${{ !cancelled() && !failure() && needs.meta.outputs.real != 'true' && needs.bundle.result == 'success' }}")
+    // And the upgrade of an older install (1.2.0's files and images) with the one-liner: the same images and bundle.
+    expect(jobs.upgrade!.needs).toEqual(['meta', 'images-dry', 'bundle'])
+    expect(jobs.upgrade!.if).toBe("${{ !cancelled() && !failure() && needs.meta.outputs.real != 'true' && needs.bundle.result == 'success' }}")
     expect(jobs.tag!.needs).toEqual(['meta', 'bundle'])
     expect(jobs.tag!.if).toBe("${{ !cancelled() && !failure() && needs.meta.outputs.real == 'true' && needs.bundle.result == 'success' }}")
     expect(jobs.release!.needs).toEqual(['meta', 'bundle', 'tag'])
@@ -833,7 +836,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
 
   it('runs every job of a release and of a dry run, by GitHub\'s rules (simulated: neither path publishes in CI)', () => {
     expect(simulate(true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'release', 'tag'])
-    expect(simulate(false)).toEqual(['bundle', 'images-dry', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install'])
+    expect(simulate(false)).toEqual(['bundle', 'images-dry', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'upgrade'])
     // A failure anywhere stops what follows: nothing is tagged or released past a failed job.
     expect(simulate(true, ['manifest'])).toEqual(['images', 'manifest', 'meta'])
     expect(simulate(true, ['bundle'])).toEqual(['bundle', 'images', 'manifest', 'meta'])
@@ -843,6 +846,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     // one-line-install never runs on a release, also when everything before it succeeded or it lost its dry-run term.
     expect(simulate(true)).not.toContain('one-line-install')
     expect(simulate(true)).not.toContain('proxy-install')
+    expect(simulate(true)).not.toContain('upgrade')
     expect(simulate(true, [], { 'one-line-install': "${{ !cancelled() && !failure() && needs.bundle.result == 'success' }}" })).toContain('one-line-install')
     // The conditions v1.1.0's first run had: tag and release skipped behind the skipped manifest-dry.
     const before = { tag: REAL, release: REAL }
@@ -1198,6 +1202,38 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
       '/srv/yoda is not owned by deploy',
     ]) expect(sh, line).toContain(line)
     // Never a real release: no secret, no environment, no write permission.
+    expect(JSON.stringify(job)).not.toMatch(/secrets\./)
+  })
+
+  it('upgrades a 1.2.0 install without the proxy with the one-liner on dry runs only: new files, the proxy, .env and the data kept', () => {
+    const job = jobs.upgrade!
+    expect(job['timeout-minutes']).toBe(30)
+    expect(job['runs-on']).toBe('ubuntu-24.04')
+    expect(job.env).toMatchObject({ OLD_RELEASE: '1.2.0', OLD_PREFIX: 'ghcr.io/tantee/yoda', OLD_LABEL: '0.0.0-dryrun.0', LOCAL_PREFIX: 'localhost:5000/yoda' })
+    // The old release's tag: a full clone.
+    expect(step('upgrade', (s) => !!s.uses?.startsWith('actions/checkout@')).with).toMatchObject({ 'fetch-depth': 0, 'persist-credentials': false })
+    const prep = step('upgrade', (s) => !!s.name?.startsWith("the old release's files")).run!
+    expect(prep).toContain('git archive "v$OLD_RELEASE" docker-compose.yml docker-compose.prod.yml ops/deploy/deploy.sh')
+    expect(prep).toContain('skopeo copy --all --dest-tls-verify=false "docker://$OLD_PREFIX/$name:$OLD_RELEASE" "docker://$repo:$OLD_LABEL"')
+    expect(prep).toContain('[ "$digest" = "$want" ] ||')
+    const run = step('upgrade', (s) => !!s.name?.startsWith('upgrade a 1.2.0 install')).run!
+    expect(run).toBe('sh .github/scripts/upgrade-e2e.sh "$VERSION" "$RUNNER_TEMP/release" "$LOCAL_PREFIX" "$RUNNER_TEMP/old" "$OLD_LABEL"')
+    const sh = read('.github/scripts/upgrade-e2e.sh')
+    // The old install runs its own deploy.sh; the upgrade is the README's one-liner with --dir, nothing else.
+    expect(sh).toContain('as_deploy "cd /srv/yoda && YODA_VERSION=$label sh ops/deploy/deploy.sh"')
+    expect(sh).toContain(`oneliner="curl -fsSL $origin/releases/latest/download/install.sh | sh -s -- --yes --no-login --base-url '$origin/releases/{version}/' --dir /srv/yoda"`)
+    for (const line of [
+      'install: upgrade: $label -> $version',
+      'backed up in /srv/yoda/.upgrade-backup/',
+      'deploy: the built-in HTTPS proxy is now ENABLED on this install',
+      "is not the new bundle's",
+      'is not the old file',
+      'https://127.0.0.1/setup answered',
+      "fail '.env changed'",
+      'the marker row is gone',
+      'the bootstrap volume changed',
+      'refusing to downgrade',
+    ]) expect(sh, line).toContain(line)
     expect(JSON.stringify(job)).not.toMatch(/secrets\./)
   })
 

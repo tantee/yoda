@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -211,9 +211,9 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
     rmSync(s.dir, { recursive: true, force: true })
   })
 
-  it('runs the tags for another release, or with YODA_IGNORE_BUNDLE_DIGESTS=1 (with a warning)', async () => {
+  it('runs the tags for another release with YODA_DEPLOY_FILES_AS_IS=1 (the GitLab job), or with YODA_IGNORE_BUNDLE_DIGESTS=1 (with a warning)', async () => {
     for (const [version, env] of [
-      ['1.1.0', {}],
+      ['1.1.0', { YODA_DEPLOY_FILES_AS_IS: '1' }],
       ['1.2.0', { YODA_IGNORE_BUNDLE_DIGESTS: '1' }],
     ] as const) {
       const s = sandbox()
@@ -224,6 +224,32 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`YODA_VERSION=1.2.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n${NO_PINS}${OFF}`)
       rmSync(s.dir, { recursive: true, force: true })
     }
+  })
+
+  it('another release than the unpacked bundle: hands over to the bundle\'s install.sh --upgrade, which fetches that release first', async () => {
+    const s = sandbox()
+    bundleEnv(s.dir, '1.1.0', 'registry.example.org/group/yoda')
+    mkdirSync(join(s.dir, 'ops/install'), { recursive: true })
+    // The bundle's install.sh, recording how it was called (the real one is tested below, with a signed fixture).
+    writeFileSync(join(s.dir, 'ops/install/install.sh'), 'echo "install.sh $* (YODA_VERSION=$YODA_VERSION)" >> "$FAKE/install-calls"\n')
+    let r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, YODA_VERSION: '1.2.0' } })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain("deploy: the files here are release 1.1.0's: fetching the signed bundle of 1.2.0 first")
+    expect(readFileSync(join(s.dir, 'install-calls'), 'utf8')).toBe(`install.sh --upgrade --dir ${realpathSync(s.dir)} --version 1.2.0 (YODA_VERSION=1.2.0)\n`)
+    expect(s.calls()).toBe('')
+    expect(existsSync(join(s.dir, 'release.env'))).toBe(false)
+    // Run by install.sh after the unpack (YODA_UPGRADING): no second hand-over.
+    r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, YODA_VERSION: '1.2.0', YODA_UPGRADING: '1', FAKE_SETUP: 'done' } })
+    expect(r.code, r.out).toBe(0)
+    expect(readFileSync(join(s.dir, 'install-calls'), 'utf8').split('\n')).toHaveLength(2)
+    // Without the bundle's install.sh: refused, naming the one-liner.
+    rmSync(join(s.dir, 'ops'), { recursive: true })
+    rmSync(join(s.dir, 'release.env'))
+    r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, YODA_VERSION: '1.2.0' } })
+    expect(r.code).toBe(2)
+    expect(r.out).toContain(`install.sh | sh -s -- --dir ${realpathSync(s.dir)} --version 1.2.0`)
+    expect(existsSync(join(s.dir, 'release.env'))).toBe(false)
+    rmSync(s.dir, { recursive: true, force: true })
   })
 
   it('refuses a bundle.env of the release with a malformed digest, before touching anything', async () => {
@@ -1879,13 +1905,13 @@ install:   sudo usermod -aG docker tester   (the docker group is root-equivalent
       done(h)
     })
 
-    it('refuses an existing install before installing any dependency', async () => {
+    it('refuses an existing install of unknown release before installing any dependency', async () => {
       const h = host({ os: UBUNTU })
       mkdirSync(join(h.s.dir, 'srv/yoda'), { recursive: true })
-      writeFileSync(join(h.s.dir, 'srv/yoda/release.env'), 'YODA_VERSION=1.1.0\n')
+      writeFileSync(join(h.s.dir, 'srv/yoda/release.env'), 'YODA_IMAGE_PREFIX=ghcr.io/tantee/yoda\n')
       const r = await h.go(['--yes'])
       expect(r.code).toBe(1)
-      expect(r.out).toContain(`${join(h.s.dir, 'srv/yoda')} already holds an install (release.env); upgrade it with: cd ${join(h.s.dir, 'srv/yoda')} && YODA_VERSION=1.2.0 sh ops/deploy/deploy.sh`)
+      expect(r.out).toContain(`${join(h.s.dir, 'srv/yoda')} holds an install whose release is unknown (no YODA_VERSION in release.env or bundle.env)`)
       expect(r.out).not.toContain('missing or too old')
       expect(h.log('sudo-calls') + h.log('sys-calls')).toBe('')
       done(h)
@@ -1901,18 +1927,193 @@ install:   sudo usermod -aG docker tester   (the docker group is root-equivalent
     })
   })
 
-  it('refuses to install over an existing install', async () => {
-    const s = sandbox()
-    const target = join(s.dir, 'srv')
-    mkdirSync(target)
-    writeFileSync(join(target, 'release.env'), 'YODA_VERSION=1.1.0\n')
-    const r = await run('sh', [join(work, 'dist/releases', version, 'install.sh'), '--version', version, '--dir', target, '--base-url', base], {
-      env: { ...s.env, YODA_RELEASE_PUBKEY: pub },
+  describe('upgrading an existing install in --dir (the same one-liner)', () => {
+    const PROXY = { FAKE_SERVICES: 'init migrate core portal proxy', YODA_PROXY_ENABLED: null }
+    const OLD_RELEASE = 'YODA_VERSION=1.1.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\nCOMPOSE_PROFILES=\nYODA_PROXY_ENABLED=\n'
+    const DOTENV = 'PORTAL_URL=https://portal.example.org\nOIDC_CLIENT_SECRET=kept-as-it-is\n'
+    /** An install of an older release (1.1.0 by default) in <sandbox>/srv/yoda: its own files, .env, proxy/ files. */
+    const installed = (release = OLD_RELEASE, files = '1.1.0') => {
+      const s = sandbox()
+      const target = join(s.dir, 'srv', 'yoda')
+      mkdirSync(join(target, 'ops/deploy'), { recursive: true })
+      mkdirSync(join(target, 'ops/proxy'), { recursive: true })
+      mkdirSync(join(target, 'proxy/sites'), { recursive: true })
+      writeFileSync(join(target, 'docker-compose.yml'), '# the old compose file\n')
+      writeFileSync(join(target, 'docker-compose.prod.yml'), '# the old prod compose file\n')
+      writeFileSync(join(target, 'ops/deploy/deploy.sh'), 'echo "the OLD deploy.sh ran" >&2; exit 9\n')
+      writeFileSync(join(target, 'ops/proxy/Caddyfile'), '# the old Caddyfile\n')
+      writeFileSync(join(target, 'proxy/sites/site.caddy'), '# written by core\n')
+      writeFileSync(join(target, '.env'), DOTENV, { mode: 0o640 })
+      writeFileSync(join(target, 'release.env'), release)
+      if (files) writeFileSync(join(target, 'bundle.env'), `YODA_IMAGE_PREFIX=registry.example.org/group/yoda\nYODA_VERSION=${files}\n`)
+      const script = join(s.dir, 'install.sh')
+      writeFileSync(script, good['install.sh']!)
+      const go = async (args: string[] = [], env: Record<string, string | null> = {}) => {
+        requests = []
+        const merged: Record<string, string | null> = { ...s.env, YODA_RELEASE_PUBKEY: pub, ...env }
+        const runEnv = Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== null)) as Record<string, string>
+        const r = await run('sh', [script, '--dir', target, '--base-url', base, ...args], { env: runEnv })
+        served = { ...good }
+        return r
+      }
+      const backups = () => (existsSync(join(target, '.upgrade-backup')) ? readdirSync(join(target, '.upgrade-backup')) : [])
+      const untouched = () => {
+        expect(readFileSync(join(target, 'docker-compose.yml'), 'utf8')).toBe('# the old compose file\n')
+        expect(readFileSync(join(target, 'release.env'), 'utf8')).toBe(release)
+        expect(readFileSync(join(target, '.env'), 'utf8')).toBe(DOTENV)
+        expect(s.calls()).not.toContain('compose --env-file')
+      }
+      return { s, target, go, backups, untouched }
+    }
+
+    it('fetches and checks the new bundle, backs up the old files, keeps .env and runs the NEW deploy.sh', async () => {
+      const h = installed()
+      const r = await h.go(['--version', version])
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain(`holds Yoda 1.1.0 (its files: release 1.1.0): upgrading it`)
+      expect(r.out).toContain(`upgrade: 1.1.0 -> ${version}`)
+      expect(r.out).toContain('signature and checksum verified')
+      expect(r.out).not.toContain('the OLD deploy.sh ran')
+      expect(r.out).toContain(`deploy: ${version} ready`)
+      expect(r.out).toContain(`install: Yoda ${version} is running in ${h.target} (upgraded from 1.1.0`)
+      // The new release's files, from the signed bundle.
+      for (const f of ['docker-compose.yml', 'docker-compose.prod.yml', 'ops/deploy/deploy.sh', 'ops/proxy/Caddyfile']) {
+        expect(readFileSync(join(h.target, f), 'utf8'), f).toBe(readFileSync(join(root, f), 'utf8'))
+      }
+      expect(readFileSync(join(h.target, 'bundle.env'), 'utf8')).toContain(`YODA_VERSION=${version}\n`)
+      // .env as it was (content and mode), core's proxy files kept, release.env pinned by the new deploy.sh.
+      expect(readFileSync(join(h.target, '.env'), 'utf8')).toBe(DOTENV)
+      expect(mode(join(h.target, '.env'))).toBe('640')
+      expect(readFileSync(join(h.target, 'proxy/sites/site.caddy'), 'utf8')).toBe('# written by core\n')
+      expect(readFileSync(join(h.target, 'release.env'), 'utf8')).toBe(`YODA_VERSION=${version}\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n${NO_PINS}${OFF}`)
+      // The backup: the replaced files, release.env and bundle.env of 1.1.0, private.
+      const [b] = h.backups()
+      expect(b).toMatch(/^1\.1\.0-\d{8}T\d{6}Z$/)
+      const dir = join(h.target, '.upgrade-backup', b!)
+      expect(mode(dir)).toBe('700')
+      expect(readFileSync(join(dir, 'docker-compose.yml'), 'utf8')).toBe('# the old compose file\n')
+      expect(readFileSync(join(dir, 'ops/deploy/deploy.sh'), 'utf8')).toContain('the OLD deploy.sh ran')
+      expect(readFileSync(join(dir, 'ops/proxy/Caddyfile'), 'utf8')).toBe('# the old Caddyfile\n')
+      expect(readFileSync(join(dir, 'release.env'), 'utf8')).toBe(OLD_RELEASE)
+      expect(readFileSync(join(dir, 'bundle.env'), 'utf8')).toContain('YODA_VERSION=1.1.0\n')
+      expect(existsSync(join(dir, '.env'))).toBe(false)
+      expect(r.out).toContain(`cp -Rp ${dir}/. . && YODA_VERSION=1.1.0 sh ops/deploy/deploy.sh`)
+      // Never a volume.
+      expect(h.s.calls()).not.toMatch(/\bvolume\b|\bdown\b|\s-v(\s|$)/)
+      rmSync(h.s.dir, { recursive: true, force: true })
     })
-    expect(r.code).not.toBe(0)
-    expect(r.out).toContain('already holds an install')
-    expect(readFileSync(join(target, 'release.env'), 'utf8')).toBe('YODA_VERSION=1.1.0\n')
-    rmSync(s.dir, { recursive: true, force: true })
+
+    it('an install deployed without the built-in proxy gets it when 80 and 443 are free (the 1.4.0 rule), .env unchanged', async () => {
+      const h = installed()
+      const r = await h.go(['--version', version], PROXY)
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('deploy: the built-in HTTPS proxy is now ENABLED on this install')
+      expect(readFileSync(join(h.target, 'release.env'), 'utf8')).toContain('COMPOSE_PROFILES=proxy\nYODA_PROXY_ENABLED=true\n')
+      expect(readFileSync(join(h.target, '.env'), 'utf8')).toBe(DOTENV)
+      expect(r.out).not.toContain('ssh -L')
+      rmSync(h.s.dir, { recursive: true, force: true })
+    })
+
+    it('the owner\'s case: release.env says 1.4.0 but the files are 1.2.0\'s, upgraded with the files', async () => {
+      const h = installed('YODA_VERSION=1.0.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n', '0.9.0')
+      const r = await h.go([])
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('holds Yoda 1.0.0 (its files: release 0.9.0): upgrading it')
+      expect(readFileSync(join(h.target, 'docker-compose.prod.yml'), 'utf8')).toBe(readFileSync(join(root, 'docker-compose.prod.yml'), 'utf8'))
+      expect(h.backups()[0]).toMatch(/^1\.0\.0-/)
+      rmSync(h.s.dir, { recursive: true, force: true })
+    })
+
+    it('refuses a downgrade before downloading anything, unless --force', async () => {
+      const release = 'YODA_VERSION=1.3.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n'
+      const h = installed(release, '1.3.0')
+      let r = await h.go(['--version', version])
+      expect(r.code).toBe(1)
+      expect(r.out).toContain(`release ${version} is older than the installed 1.3.0: refusing to downgrade`)
+      expect(requests.filter((u) => u.includes('.tar.gz'))).toEqual([])
+      expect(h.backups()).toEqual([])
+      h.untouched()
+      r = await h.go(['--version', version, '--force'])
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain(`warning: downgrading 1.3.0 -> ${version} (--force)`)
+      expect(h.backups()[0]).toMatch(/^1\.3\.0-/)
+      rmSync(h.s.dir, { recursive: true, force: true })
+    })
+
+    it('the same release again: a repair (files unpacked again, a second backup)', async () => {
+      const h = installed(`YODA_VERSION=${version}\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n`, version)
+      const r = await h.go(['--upgrade'])
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain(`release ${version} is installed already: its files are unpacked again (a repair)`)
+      expect(readFileSync(join(h.target, 'docker-compose.yml'), 'utf8')).toBe(readFileSync(join(root, 'docker-compose.yml'), 'utf8'))
+      rmSync(h.s.dir, { recursive: true, force: true })
+    })
+
+    it('a bundle that fails its checks changes nothing (no backup, no unpack, no deploy)', async () => {
+      const h = installed()
+      served[`yoda-${version}.tar.gz`] = Buffer.from('not the bundle')
+      const r = await h.go(['--version', version])
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('checksum MISMATCH')
+      expect(h.backups()).toEqual([])
+      h.untouched()
+      rmSync(h.s.dir, { recursive: true, force: true })
+    })
+
+    it('a failed deploy keeps the backup and says how to put it back', async () => {
+      const h = installed()
+      const r = await h.go(['--version', version], { FAKE_READY: '1', READY_TIMEOUT: '0' })
+      expect(r.code).toBe(1)
+      expect(r.out).toContain(`the upgrade to ${version} failed`)
+      expect(r.out).toMatch(/To go back to them: cd .* && cp -Rp .*\.upgrade-backup\/1\.1\.0-\d{8}T\d{6}Z\/\. \. && YODA_VERSION=1\.1\.0 sh ops\/deploy\/deploy\.sh/)
+      expect(readFileSync(join(h.target, '.env'), 'utf8')).toBe(DOTENV)
+      rmSync(h.s.dir, { recursive: true, force: true })
+    })
+
+    it('refuses an install of unknown release unless --force, and the proxy options of a new install', async () => {
+      const h = installed('YODA_IMAGE_PREFIX=registry.example.org/group/yoda\n', '')
+      let r = await h.go(['--version', version])
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('holds an install whose release is unknown')
+      expect(requests).toEqual([])
+      r = await h.go(['--version', version, '--no-proxy', '--force'])
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('--no-proxy, --http-port and --https-port set up a new install: on an upgrade the built-in HTTPS proxy follows .env')
+      h.untouched()
+      r = await h.go(['--version', version, '--force'])
+      expect(r.code, r.out).toBe(0)
+      expect(h.backups()[0]).toMatch(/^unknown-/)
+      rmSync(h.s.dir, { recursive: true, force: true })
+    })
+
+    it('--upgrade with no install in --dir is refused; --force without an upgrade too', async () => {
+      for (const [flag, message] of [['--upgrade', '--upgrade: '], ['--force', '--force applies to an upgrade only']]) {
+        const r = await install(['--version', version, flag!])
+        expect(r.code).toBe(1)
+        expect(r.out).toContain(message)
+        expect(existsSync(r.target)).toBe(false)
+        rmSync(r.dir, { recursive: true, force: true })
+      }
+    })
+
+    it('deploy.sh of the new release hands an upgrade over to its install.sh (the bundle, end to end)', async () => {
+      // Installed fresh from the fixture bundle, then labelled as an older release: deploy.sh of the target fetches it.
+      const r0 = await install(['--version', version])
+      expect(r0.code, r0.out).toBe(0)
+      writeFileSync(join(r0.target, 'bundle.env'), 'YODA_IMAGE_PREFIX=registry.example.org/group/yoda\nYODA_VERSION=1.1.0\n')
+      writeFileSync(join(r0.target, 'release.env'), OLD_RELEASE)
+      writeFileSync(join(r0.target, 'docker-compose.yml'), '# the old compose file\n')
+      const r = await run('sh', ['ops/deploy/deploy.sh'], {
+        cwd: r0.target,
+        env: { ...r0.env, YODA_VERSION: version, YODA_RELEASE_PUBKEY: pub, YODA_RELEASE_BASE_URL: base },
+      })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain(`fetching the signed bundle of ${version} first`)
+      expect(r.out).toContain(`upgrade: 1.1.0 -> ${version}`)
+      expect(readFileSync(join(r0.target, 'docker-compose.yml'), 'utf8')).toBe(readFileSync(join(root, 'docker-compose.yml'), 'utf8'))
+      expect(readdirSync(join(r0.target, '.upgrade-backup'))[0]).toMatch(/^1\.1\.0-/)
+      rmSync(r0.dir, { recursive: true, force: true })
+    })
   })
 })
 
@@ -2189,8 +2390,9 @@ describe('ops/install/install.sh text', () => {
     expect(sh).toContain("DEFAULT_BASE_URL='https://github.com/tantee/yoda/releases/download/v{version}/'")
     expect(sh).toContain("DEFAULT_IMAGE_PREFIX='ghcr.io/tantee/yoda'")
     expect(sh).toMatch(/^set -eu$/m)
-    // The code (not its comments or usage text) never pipes anything into a shell.
-    const code = sh.replace(/^usage\(\) \{[\s\S]*?^\}$/m, '').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+    // The code (not its comments, usage text or the upgrade command it prints) never pipes anything into a shell.
+    expect(sh).toMatch(/^upgrade_command\(\) \{\n  cat <<EOF\ncurl -fsSL https:\/\/github\.com\/tantee\/yoda\/releases\/latest\/download\/install\.sh \| sh -s -- --dir \$1\nEOF\n\}$/m)
+    const code = sh.replace(/^usage\(\) \{[\s\S]*?^\}$/m, '').replace(/^upgrade_command\(\) \{[\s\S]*?^\}$/m, '').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
     // (case patterns such as `sh | -sh | */sh)`, naming the shells that read a piped script, are not pipes)
     expect(code.split('\n').filter((l) => !/^\s*[\w*/ |.-]+\) /.test(l)).join('\n')).not.toMatch(/\|\s*(ba)?sh\b/)
     // sudo only through as_root (after asking) and need_root's check that it exists; never `sudo docker`.

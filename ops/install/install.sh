@@ -2,8 +2,10 @@
 # Installs one Yoda release on a fresh host (docs/operations.md, section 4; installer proposal §3.4). One line:
 #
 #   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-#   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.4.0 \
+#   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.4.1 \
 #     --dir /srv/yoda
+#
+# The same line upgrades an existing install in --dir (U below): it never needs the install's own, older, scripts.
 #
 # or, after checking install.sh itself: sh install.sh [options] (usage() below lists them).
 #
@@ -30,8 +32,8 @@
 #    checks its SHA-256 against the signed list. Any failure stops it: nothing it downloaded runs before that, and
 #    nothing is unpacked. Next to SHA256SUMS, install.sh must match its own signed checksum too;
 # 4. unpacks the bundle into --dir (default /srv/yoda; when it cannot be created, it offers to create it with sudo
-#    and give it to this user, asked as above), refusing an existing install (upgrade with deploy.sh), and creates
-#    an empty .env (0600): nothing has to go in it. It warns below 10 GB free, naming the free space and the path;
+#    and give it to this user, asked as above), and creates an empty .env (0600): nothing has to go in it. It warns
+#    below 10 GB free, naming the free space and the path. An existing install there is upgraded (U);
 # 5. `docker login <registry>` when the images' registry is not ghcr.io (public images) and has no saved login
 #    (on the terminal: the token is typed, never an argument);
 # 5a. the built-in HTTPS proxy (Caddy; docs/operations.md, section 4b) is on by default (release 1.4.0 and later):
@@ -47,6 +49,18 @@
 #    with the bundle's image digests, init, migrate, up, wait for /api/ready), which prints the setup wizard's
 #    address and the setup-token command while setup is not finished. When pulling from ghcr.io fails (packages
 #    not public yet), it offers `docker login ghcr.io` on a terminal and deploys once more.
+# U. an upgrade: --dir already holds an install (docker-compose.yml, docker-compose.prod.yml, release.env or ops/; or
+#    --upgrade, which then requires one). The installed release is the YODA_VERSION in its release.env (what runs),
+#    else in its bundle.env (the files); an older target is refused before anything is downloaded unless --force,
+#    the same one re-applies its files (a repair), and an install whose release is unknown needs --force. The
+#    target's signed bundle is checked exactly as in 3; then every file it is about to replace, and release.env and
+#    bundle.env, are copied to <dir>/.upgrade-backup/<installed version>-<UTC time>/ (0700) before it is unpacked
+#    over the install. .env, proxy/ (certificates, site files, root.crt), the extension directory's other files and
+#    every Docker volume are never touched; release.env is left to deploy.sh (it keeps the pinned image prefix
+#    unless --image-prefix gives one). Then the NEW release's ops/deploy/deploy.sh runs, with its rules: since 1.4.0
+#    an install deployed without the built-in proxy gets it when ports 80 and 443 are free (and YODA_PROXY_ENABLED
+#    is not false in .env). --no-proxy, --http-port and --https-port are refused here (they would change .env: set
+#    YODA_PROXY_ENABLED=false or the ports there). A failed deploy prints how to put the backup back.
 #
 # Env (the options win): YODA_VERSION, YODA_DIR, YODA_RELEASE_BASE_URL, YODA_IMAGE_PREFIX, YODA_PROXY_ENABLED=false
 # (no built-in proxy for this run, as --no-proxy, but nothing written to .env; deploy.sh pins it off),
@@ -95,6 +109,35 @@ die() {
 }
 have() { command -v "$1" >/dev/null 2>&1; }
 is_version() { printf '%s\n' "$1" | grep -Eq "$VERSION_RE"; }
+# The YODA_VERSION a release.env or bundle.env pins (empty: none, or not a release version).
+pinned_version() {
+  v=$(sed -n 's/^YODA_VERSION=\([0-9A-Za-z.-]*\)$/\1/p' "$1" 2>/dev/null | tail -n 1) || v=''
+  if is_version "$v"; then printf '%s\n' "$v"; fi
+}
+# ver_cmp A B: -1, 0 or 1 as release A is older than, the same as or newer than B (x.y.z numerically; a -suffix,
+# a candidate, comes before its release; suffixes part by part, numbers as numbers, as semver orders them).
+ver_cmp() {
+  awk -v a="$1" -v b="$2" '
+    function id(x, y) {
+      if (x ~ /^[0-9]+$/ && y ~ /^[0-9]+$/) return (x + 0 < y + 0) ? -1 : (x + 0 > y + 0)
+      if (x ~ /^[0-9]+$/) return -1
+      if (y ~ /^[0-9]+$/) return 1
+      return (x < y) ? -1 : (x > y)
+    }
+    BEGIN {
+      ia = index(a, "-"); ib = index(b, "-")
+      ca = ia ? substr(a, 1, ia - 1) : a; sa = ia ? substr(a, ia + 1) : ""
+      cb = ib ? substr(b, 1, ib - 1) : b; sb = ib ? substr(b, ib + 1) : ""
+      split(ca, A, "."); split(cb, B, ".")
+      for (i = 1; i <= 3; i++) if (A[i] + 0 != B[i] + 0) { print (A[i] + 0 < B[i] + 0) ? -1 : 1; exit }
+      if (sa == sb) { print 0; exit }
+      if (sa == "") { print 1; exit }
+      if (sb == "") { print -1; exit }
+      na = split(sa, P, "."); nb = split(sb, Q, ".")
+      for (i = 1; i <= na && i <= nb; i++) { c = id(P[i], Q[i]); if (c != 0) { print c; exit } }
+      print (na < nb) ? -1 : (na > nb)
+    }'
+}
 
 usage() {
   cat <<'EOF'
@@ -108,6 +151,8 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
   --no-login          never run docker login
   --no-proxy          no built-in HTTPS proxy: your own reverse proxy gives Yoda its HTTPS (docs/operations.md, section 1)
   --http-port N --https-port N   the built-in proxy's ports (default 80 and 443)
+  --upgrade           upgrade the install in --dir (the default when --dir holds one; refused when it holds none)
+  --force             with an upgrade: allow an older release (a downgrade), or an install whose release is unknown
   The public name and its certificate are set in the setup wizard (https://<this server>/setup), not here.
 EOF
   exit "${1:-0}"
@@ -838,6 +883,8 @@ parse_args() {
       --image-prefix=*) prefix=${1#*=}; shift ;;
       --no-login) login=no; shift ;;
       -y | --yes) assume_yes=yes; shift ;;
+      --upgrade) want_upgrade=yes; shift ;;
+      --force) force=yes; shift ;;
       # Before 1.4.0 the proxy was opt-in; it is on by default now.
       --with-proxy) with_proxy=yes; shift ;;
       --no-proxy) proxy=no; write_off=yes; shift ;;
@@ -869,10 +916,23 @@ check_args() {
   case "$dir" in
     *[!A-Za-z0-9._/-]*) die "--dir may hold only A-Z a-z 0-9 . _ - /: $dir" ;;
   esac
-  # Only files are looked at: before any dependency is installed.
+  # Only files are looked at: before any dependency is installed. An install there is upgraded.
   for f in docker-compose.yml docker-compose.prod.yml release.env ops; do
-    [ ! -e "$dir/$f" ] || die "$dir already holds an install ($f); upgrade it with: cd $dir && YODA_VERSION=${version:-<version>} sh ops/deploy/deploy.sh"
+    [ ! -e "$dir/$f" ] || { upgrade=yes; break; }
   done
+  if [ "$upgrade" = yes ]; then
+    installed=$(pinned_version "$dir/release.env")
+    files_version=$(pinned_version "$dir/bundle.env")
+    [ -n "$installed" ] || installed=$files_version
+    [ -n "$installed" ] || [ "$force" = yes ] ||
+      die "$dir holds an install whose release is unknown (no YODA_VERSION in release.env or bundle.env): check it is a Yoda install, then run again with --force to upgrade it"
+    say "$dir holds Yoda ${installed:-(unknown release)}${files_version:+ (its files: release $files_version)}: upgrading it"
+    [ "$write_off" = no ] && [ -z "$http_port$https_port" ] ||
+      die "--no-proxy, --http-port and --https-port set up a new install: on an upgrade the built-in HTTPS proxy follows .env (YODA_PROXY_ENABLED=false, YODA_PROXY_HTTP_PORT, YODA_PROXY_HTTPS_PORT; docs/operations.md, section 4b). Put them in $dir/.env, then run again without them"
+  else
+    [ "$want_upgrade" = no ] || die "--upgrade: $dir holds no install (no docker-compose.yml, release.env or ops/): give the install's --dir, or leave --upgrade out to install there"
+    [ "$force" = no ] || die '--force applies to an upgrade only'
+  fi
   case "$base" in
     https://*) ;;
     http://*) say "warning: $base is not https; the signature check still protects the bundle" ;;
@@ -902,7 +962,9 @@ check_args() {
       *) [ "$p" -le 65535 ] || die "not a port number: $p" ;;
     esac
   done
-  check_ports
+  # An upgrade leaves the ports to deploy.sh: the proxy may hold them already, and an install without it gets it only
+  # when they are free.
+  [ "$upgrade" = yes ] || check_ports
   case "$pubkey" in
     *REPLACE-WITH*) die 'this install.sh has no release public key yet (placeholder); get the published install.sh, or set YODA_RELEASE_PUBKEY to the key the release owner gave you' ;;
     *[!A-Za-z0-9+/=]*) die 'the release public key is not a minisign key' ;;
@@ -946,6 +1008,55 @@ prepare_dir() {
   say "created $dir for $user"
 }
 
+# --- upgrading the install in --dir ---------------------------------------------------------------------------
+# The target against the installed release, before anything is downloaded: never older unless --force.
+check_upgrade() {
+  if [ -z "$installed" ]; then
+    say "upgrading an install of unknown release to $version (--force)"
+    return 0
+  fi
+  case "$(ver_cmp "$version" "$installed")" in
+    1) say "upgrade: $installed -> $version" ;;
+    0) say "release $version is installed already: its files are unpacked again (a repair), then it is deployed" ;;
+    *)
+      [ "$force" = yes ] ||
+        die "release $version is older than the installed $installed: refusing to downgrade (its database may be migrated past $version already). To go back to the files of before an upgrade, use the copy in $dir/.upgrade-backup (docs/operations.md, section 5); or run again with --force"
+      say "warning: downgrading $installed -> $version (--force): a database migrated by $installed may not run on $version (then restore its backup from before the upgrade: docs/operations.md, section 6)"
+      ;;
+  esac
+}
+# Every file the bundle is about to replace, and release.env and bundle.env, into .upgrade-backup/<release>-<time>/.
+backup_install() {
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  backup="$dir/.upgrade-backup/${installed:-unknown}-$stamp"
+  n=0
+  while [ -e "$backup" ]; do
+    n=$((n + 1))
+    backup="$dir/.upgrade-backup/${installed:-unknown}-$stamp.$n"
+  done
+  (umask 077 && mkdir -p "$dir/.upgrade-backup" && mkdir "$backup") || die "cannot create $backup: nothing was changed"
+  chmod 700 "$dir/.upgrade-backup" "$backup"
+  { sed 's|^\./||' "$tmp/list"; echo release.env; echo bundle.env; } | sort -u | while IFS= read -r f; do
+    case "$f" in '' | */) continue ;; esac
+    [ -f "$dir/$f" ] || continue
+    { mkdir -p "$backup/$(dirname "$f")" && cp -p "$dir/$f" "$backup/$f"; } || exit 1
+  done || die "cannot back up the files of $dir into $backup: nothing was changed"
+  say "the files it replaces, release.env and bundle.env backed up in $backup"
+}
+# The one line that upgrades the install in $1 (the README's one-liner with --dir): text to print, never run.
+upgrade_command() {
+  cat <<EOF
+curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --dir $1
+EOF
+}
+rollback_hint() {
+  cat <<EOF
+  To go back to them: cd $dir && cp -Rp $backup/. . && YODA_VERSION=${installed:-<the previous version>} sh ops/deploy/deploy.sh
+    (the database stays migrated by $version: if ${installed:-the previous release} does not start on it, restore the backup
+    from before the upgrade, docs/operations.md, section 6)
+EOF
+}
+
 # --- main -------------------------------------------------------------------------------------------------------
 main() {
   constants
@@ -981,6 +1092,11 @@ main() {
   proc_net=${YODA_PROC_NET:-/proc/net}
   group_added=no
   via_group=no
+  want_upgrade=no
+  force=no
+  upgrade=no
+  installed=''
+  files_version=''
   parse_args "$@"
   # YODA_PROXY_ENABLED=false in the environment: off for this run (deploy.sh reads it and pins the proxy off in
   # release.env, which later deploys keep), without a line in .env; --no-proxy writes the line.
@@ -1000,6 +1116,7 @@ main() {
   # 2. the release.
   resolve_version
   check_space
+  [ "$upgrade" = no ] || check_upgrade
 
   # 3. download and verify.
   # The version is checked (A-Z a-z 0-9 . -): safe in a sed replacement.
@@ -1036,22 +1153,28 @@ main() {
     grep -qx "\(\./\)\{0,1\}$f" "$tmp/list" || die "$bundle has no $f"
   done
 
-  # 4. unpack.
+  # 4. unpack (an upgrade: the replaced files backed up first).
   prepare_dir
+  backup=''
+  [ "$upgrade" = no ] || backup_install
   # The files belong to this user, with its umask: never the build machine's owners or modes.
-  tar -xzf "$tmp/$bundle" -C "$dir" --no-same-owner --no-same-permissions || die "cannot unpack into $dir"
+  tar -xzf "$tmp/$bundle" -C "$dir" --no-same-owner --no-same-permissions || die "cannot unpack into $dir${backup:+ (the previous files: $backup)}"
   if [ ! -e "$dir/.env" ]; then
     (umask 077 && : > "$dir/.env")
+    chmod 600 "$dir/.env"
+  elif [ "$upgrade" = no ]; then
+    chmod 600 "$dir/.env"
   fi
-  chmod 600 "$dir/.env"
+  [ "$upgrade" = no ] || say "unpacked release $version over the install in $dir (.env, proxy/ and the volumes untouched)"
 
   # A release before 1.4.0 has the proxy behind a profile nobody writes any more: it runs without it.
   if ! grep -q '^  proxy-admin:' "$dir/docker-compose.prod.yml"; then
-    [ "$proxy" = no ] || say "warning: release $version predates the built-in HTTPS proxy by default (1.4.0): it runs without it, behind your own reverse proxy (docs/operations.md, section 1)"
+    [ "$proxy" = no ] || [ "$upgrade" = yes ] || say "warning: release $version predates the built-in HTTPS proxy by default (1.4.0): it runs without it, behind your own reverse proxy (docs/operations.md, section 1)"
     proxy=legacy
     write_off=no
   fi
-  # The built-in HTTPS proxy: off, or on other ports, in .env (deploy.sh reads it on every deploy).
+  # The built-in HTTPS proxy: off, or on other ports, in .env (deploy.sh reads it on every deploy). Never on an
+  # upgrade (refused in check_args): .env stays as it is.
   if [ "$write_off" = yes ] || { [ "$proxy" = yes ] && [ -n "$http_port$https_port" ]; }; then
     {
       printf '# The built-in HTTPS proxy (docs/operations.md, section 4b), written by install.sh.\n'
@@ -1061,14 +1184,23 @@ main() {
     } >> "$dir/.env"
   fi
 
-  # The image prefix: the option or env, else the bundle's (the registry the release was pushed to), else GHCR.
+  # The image prefix: the option or env, else (an upgrade) the one release.env pins, else the bundle's (the registry
+  # the release was pushed to), else GHCR.
+  pass_prefix=$prefix
+  if [ -z "$prefix" ] && [ "$upgrade" = yes ]; then
+    prefix=$(sed -n 's/^YODA_IMAGE_PREFIX=\([A-Za-z0-9._:/-]*\)$/\1/p' "$dir/release.env" 2>/dev/null | tail -n 1) || prefix=''
+  fi
   if [ -z "$prefix" ] && [ -f "$dir/bundle.env" ]; then
     prefix=$(sed -n 's/^YODA_IMAGE_PREFIX=\([A-Za-z0-9._:/-]*\)$/\1/p' "$dir/bundle.env" | tail -n 1)
   fi
   [ -n "$prefix" ] || prefix=$DEFAULT_IMAGE_PREFIX
   # Pinned before the first deploy, so no compose command on this host can fall back to Docker Hub. release.env wins
-  # over .env; deploy.sh keeps the prefix there on every later deploy.
-  printf 'YODA_IMAGE_PREFIX=%s\n' "$prefix" > "$dir/release.env"
+  # over .env; deploy.sh keeps the prefix there on every later deploy. An upgrade leaves release.env to deploy.sh,
+  # which replaces it only once the new images are on the host (the running install keeps its pins until then).
+  if [ "$upgrade" = no ]; then
+    printf 'YODA_IMAGE_PREFIX=%s\n' "$prefix" > "$dir/release.env"
+    pass_prefix=$prefix
+  fi
   pinned=''
   if grep -q '^YODA_[A-Z]*_DIGEST=' "$dir/bundle.env" 2>/dev/null; then
     if [ "${YODA_IGNORE_BUNDLE_DIGESTS:-}" = 1 ]; then
@@ -1098,11 +1230,15 @@ main() {
     fi
   fi
 
-  # 6. deploy.
+  # 6. deploy, with the release's own deploy.sh (YODA_UPGRADING: its files are this release's, so deploy.sh does not
+  # fetch them again; an empty YODA_IMAGE_PREFIX keeps the one release.env pins).
+  run_deploy() {
+    YODA_VERSION="$version" YODA_IMAGE_PREFIX="$pass_prefix" YODA_UPGRADING=1 sh ops/deploy/deploy.sh
+  }
   say "deploying $version in $dir"
   cd "$dir"
   rc=0
-  YODA_VERSION="$version" YODA_IMAGE_PREFIX="$prefix" sh ops/deploy/deploy.sh || rc=$?
+  run_deploy || rc=$?
   # deploy.sh exits 3 when it cannot pull. The ghcr.io images are public once the release owner made them so; until
   # then (or for a private fork) a GitHub token that may read packages logs in, asked for only now.
   if [ "$rc" -eq 3 ] && [ "${prefix%%/*}" = ghcr.io ] && [ "$login" = yes ] && tty_ok; then
@@ -1110,16 +1246,34 @@ main() {
     say 'packages (read:packages; typed, not shown), or press Ctrl-C:'
     docker login ghcr.io <"$tty" || die 'docker login ghcr.io failed'
     rc=0
-    YODA_VERSION="$version" YODA_IMAGE_PREFIX="$prefix" sh ops/deploy/deploy.sh || rc=$?
+    run_deploy || rc=$?
+  fi
+  if [ "$rc" -ne 0 ] && [ "$upgrade" = yes ]; then
+    say "the upgrade to $version failed (deploy.sh exit $rc). The files of the previous release are in $backup."
+    rollback_hint
+    die "the upgrade to $version failed (images $prefix/<name>:$version; see docs/operations.md, Troubleshooting). Fix it, then deploy again: cd $dir && YODA_VERSION=$version sh ops/deploy/deploy.sh"
   fi
   [ "$rc" -eq 0 ] ||
     die "deploy of $version failed (images $prefix/<name>:$version; registry login: docker login ${prefix%%/*}? see docs/operations.md, Troubleshooting). Fix it, then: cd $dir && YODA_VERSION=$version sh ops/deploy/deploy.sh"
+  if [ "$upgrade" = yes ]; then
+    cat <<EOF
+install: Yoda $version is running in $dir (upgraded from ${installed:-an unknown release}; .env, proxy/ and the data volumes kept).
+  The previous files and release.env: $backup
+EOF
+    rollback_hint
+    echo "  Upgrade later with the same line: $(upgrade_command "$dir")"
+    if [ "$group_added" = yes ] || [ "$via_group" = yes ]; then
+      echo "  $(id -un) is in the docker group now: log out and back in before running docker or dc yourself (until then: sg docker -c '<command>')."
+    fi
+    return 0
+  fi
 
   cat <<EOF
 install: Yoda $version is running in $dir.
   Commands there (docs/operations.md, section 4):
     alias dc='docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml'
-  Upgrade later: cd $dir && YODA_VERSION=<version> sh ops/deploy/deploy.sh (or an internal mirror's deploy job)
+  Upgrade later (fetches and checks the new release's files, keeps .env and the data):
+    $(upgrade_command "$dir")
   Finish the setup wizard, and store the recovery kit it gives you off this host.
 EOF
   if [ "$proxy" = yes ]; then
