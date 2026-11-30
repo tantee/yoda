@@ -27,6 +27,8 @@ describe.runIf(ci)('CI has the installer test tools', () => {
 
 const DOCKER_STUB = `#!/bin/sh
 echo "$*" >> "$FAKE/docker-calls"
+# How compose would see the image prefix in the environment (set but empty wins over the --env-file values).
+echo "\${YODA_IMAGE_PREFIX-(unset)}" >> "$FAKE/docker-prefix"
 # FAKE_DENIED: this user may not use the daemon, unless it runs with the docker group (FAKE_IN_GROUP, set by the sg stub).
 if [ -n "\${FAKE_DENIED:-}" ] && [ -z "\${FAKE_IN_GROUP:-}" ] && [ "$*" != 'compose version --short' ] && [ "$1" != --version ]; then
   echo 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock' >&2
@@ -1998,6 +2000,9 @@ install:   sudo usermod -aG docker tester   (the docker group is root-equivalent
       expect(readFileSync(join(dir, 'bundle.env'), 'utf8')).toContain('YODA_VERSION=1.1.0\n')
       expect(existsSync(join(dir, '.env'))).toBe(false)
       expect(r.out).toContain(`cp -Rp ${dir}/. . && YODA_VERSION=1.1.0 sh ops/deploy/deploy.sh`)
+      // The prefix release.env pins: never an empty YODA_IMAGE_PREFIX in compose's environment (it would win).
+      expect(readFileSync(join(h.s.dir, 'docker-prefix'), 'utf8').split('\n').filter((l) => l === '')).toEqual([''])
+      expect(readFileSync(join(h.s.dir, 'docker-prefix'), 'utf8')).toContain('(unset)\n')
       // Never a volume.
       expect(h.s.calls()).not.toMatch(/\bvolume\b|\bdown\b|\s-v(\s|$)/)
       rmSync(h.s.dir, { recursive: true, force: true })

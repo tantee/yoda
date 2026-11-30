@@ -1231,9 +1231,14 @@ main() {
   fi
 
   # 6. deploy, with the release's own deploy.sh (YODA_UPGRADING: its files are this release's, so deploy.sh does not
-  # fetch them again; an empty YODA_IMAGE_PREFIX keeps the one release.env pins).
+  # fetch them again). Without a prefix to pass (an upgrade keeps the one release.env pins) YODA_IMAGE_PREFIX is
+  # not in its environment at all: compose takes a variable set but empty over release.env.
   run_deploy() {
-    YODA_VERSION="$version" YODA_IMAGE_PREFIX="$pass_prefix" YODA_UPGRADING=1 sh ops/deploy/deploy.sh
+    if [ -n "$pass_prefix" ]; then
+      YODA_VERSION="$version" YODA_IMAGE_PREFIX="$pass_prefix" YODA_UPGRADING=1 sh ops/deploy/deploy.sh
+    else
+      (unset YODA_IMAGE_PREFIX && YODA_VERSION="$version" YODA_UPGRADING=1 sh ops/deploy/deploy.sh)
+    fi
   }
   say "deploying $version in $dir"
   cd "$dir"
