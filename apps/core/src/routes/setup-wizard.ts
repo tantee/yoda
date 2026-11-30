@@ -20,6 +20,7 @@ import {
   type SettingsTestCheck,
   type SettingsTestResult,
   type SetupClaimResult,
+  type ProxyHttpsResult,
   type ProxyStatus,
   type SetupProgress,
 } from '@yoda/shared'
@@ -31,17 +32,17 @@ import { HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { localAdmins, people, setupState } from '../db/schema.js'
 import { MasterKeyUnavailable, replaceRecoveryCodes, totpRequired } from '../local/break-glass.js'
-import { nowOf, secretsUnavailable, storeOf, takeLimit, whereFrom } from '../local/http.js'
+import { localHost, nowOf, secretsUnavailable, storeOf, takeLimit, whereFrom } from '../local/http.js'
 import { currentOidc, finishTestSignIn, OidcChangeFailed, startTestSignIn } from '../local/oidc-change.js'
 import { clearSessionCookie, isHttps, requireSession, revokeSessions, updateSessionData, type ActiveSession, type SessionData } from '../local/session.js'
 import { claimHash, KIT_REISSUE_MS, kitBootstrapValues, missingSteps, oidcHash, parseProgress, recoveryKitFilename, recoveryKitText, stepStates, type ProgressRecord } from '../local/setup-progress.js'
 import { clearSetupToken } from '../local/setup-token.js'
-import { proxyStatus } from '../proxy-status.js'
 import { readiness } from '../readiness.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import type { SettingActor, SettingsStore } from '../settings/store.js'
 import { registerTelegramWebhook, runSettingsTest } from '../settings/tests.js'
 import { setupState as setupMode } from '../setup-state.js'
+import { proxyApply, proxyTest, statusOf } from './proxy.js'
 import { issuerIssue } from './public-config.js'
 import {
   BOUND_SECRETS,
@@ -56,6 +57,7 @@ import {
   locked,
   modelWarnings,
   parseValues,
+  refuseNetworkSave,
   refusePlainHttpUrl,
   safeGet,
   settingsTestContext,
@@ -171,8 +173,8 @@ export function setupWizardRoutes(app: FastifyInstance): void {
   }
 
   async function progress(request: FastifyRequest, s: SettingsStore, sess: ActiveSession): Promise<SetupProgress> {
-    const f = await facts(app.deps.db, s, request.hostname)
-    const totp = totpRequired(s, request.hostname)
+    const f = await facts(app.deps.db, s, localHost(app, request))
+    const totp = totpRequired(s, localHost(app, request))
     return {
       installId: f.installId,
       steps: f.states,
@@ -228,6 +230,7 @@ export function setupWizardRoutes(app: FastifyInstance): void {
   app.put('/setup/settings/:category', SETUP, async (request, reply): Promise<SettingsPutResponse> => {
     const { s } = await signed(request)
     const category = setupCategory(request.params)
+    refuseNetworkSave(category)
     takeLimit(putLimit, request.ip, reply)
     const body = SettingsPutBody.parse(request.body)
     const values = parseValues(category, body.changes)
@@ -351,14 +354,33 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     return { action: 'storage', ok, checks }
   })
 
+  // ── The built-in HTTPS proxy (Network/HTTPS, on the organisation step; section 4b) ───────────────────────
+
   /**
-   * The built-in HTTPS proxy, for the system check's read-only card: on or off, the certificate mode and name from
-   * the env, and the certificate the proxy presents (a TLS handshake to the `proxy` service; never its files).
+   * The proxy as core sees it: on or off, the server address it answers from the first start, the public name and
+   * certificate mode in effect, and the certificates it presents (a TLS handshake to the `proxy` service).
    */
   app.get('/setup/proxy', SETUP, async (request, reply): Promise<ProxyStatus> => {
-    await signed(request)
+    const { s } = await signed(request)
     reply.header('cache-control', 'no-store')
-    return proxyStatus(app.deps.config, app.deps.proxyProbe)
+    return statusOf(app, s)
+  })
+
+  /** The form's values checked (rate limited like the other tests); nothing changes. */
+  app.post('/setup/proxy/test', SETUP, async (request, reply): Promise<ProxyHttpsResult> => {
+    const { s } = await signed(request)
+    takeLimit(testLimit, request.ip, reply)
+    return proxyTest(app, s, request.body, actorOf(request))
+  })
+
+  /**
+   * Applied through Caddy and verified, then saved (the public URL follows the name); rolled back on any failure,
+   * so the wizard on the server address keeps working whatever the certificate does.
+   */
+  app.post('/setup/proxy/apply', SETUP, async (request, reply): Promise<ProxyHttpsResult> => {
+    const { s } = await signed(request)
+    takeLimit(testLimit, request.ip, reply)
+    return proxyApply(app, s, request.body, actorOf(request))
   })
 
   // ── Recovery kit (§4.2 step 9, D7) ───────────────────────────────────────────────────────────────────────────
@@ -509,7 +531,7 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     const urlIssue = publicUrlIssue(publicUrlOf(s))
     if (urlIssue) throw invalidSettings([{ key: 'org.publicUrl', message: urlIssue }])
     const done = await app.deps.db.transaction(async (tx) => {
-      const f = await facts(tx, s, request.hostname, true)
+      const f = await facts(tx, s, localHost(app, request), true)
       const missing = missingSteps(f.states)
       if (missing.length) throw new HttpError(409, { error: 'invalid_state', reason: 'incomplete', missing })
       const rows = await tx

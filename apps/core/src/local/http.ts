@@ -29,3 +29,12 @@ export const invalidCredentials = () => new HttpError(401, { error: 'invalid_cre
 
 /** The request's audit fields. */
 export const whereFrom = (request: FastifyRequest) => ({ ip: request.ip, requestId: String(request.id) })
+
+/**
+ * The request's host name for the localhost exemptions (D3: no TOTP for a break-glass admin on this machine), or
+ * null while the built-in proxy is on: then every request reaches the portal through the proxy, whatever Host it
+ * names, so none of them is from this machine.
+ */
+export function localHost(app: FastifyInstance, request: FastifyRequest): string | null {
+  return app.deps.config.proxy ? null : request.hostname
+}

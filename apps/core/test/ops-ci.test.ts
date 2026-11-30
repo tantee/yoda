@@ -236,12 +236,18 @@ describe('ops/deploy/deploy.sh', () => {
     expect(code).not.toMatch(/\bvolume\b|\bdown\b|\s-v\b|--volumes/)
   })
 
-  it('turns the built-in proxy on from the profiles in effect, pins it, validates it before release.env and init, and reloads it after the start', () => {
+  it('decides the built-in proxy (on by default), pins the profiles and it, validates it before release.env and init, and reloads it after the start', () => {
     const detect = order(`printf '%s\\n' "$services" | grep -qx proxy`)
     // A compose error stops the deploy with compose's message: it is never read as "no proxy service".
-    expect(order('services=$(dc config --services 2>&1) || {')).toBeLessThan(detect)
+    expect(order('services=$(COMPOSE_PROFILES=proxy dc config --services 2>&1) || {')).toBeLessThan(detect)
     expect(code).not.toContain('config --services 2>/dev/null')
+    // The decision: .env (or the environment), then the last deploy's pin, then on for a new install.
+    expect(order('want=$(setting YODA_PROXY_ENABLED)')).toBeLessThan(detect)
+    expect(order(`previous=$(sed -n 's/^YODA_PROXY_ENABLED=//p' release.env | tail -n 1)`)).toBeLessThan(detect)
+    expect(order(`printf 'COMPOSE_PROFILES=%s\\n' "$pinned" >> "$release"`)).toBeGreaterThan(detect)
     const enabled = order(`printf 'YODA_PROXY_ENABLED=%s\\n' "$enabled" >> "$release"`)
+    // The ports are checked before anything is pulled.
+    expect(order('port_busy "$port"')).toBeLessThan(order(' pull'))
     const pull = order(' pull')
     const validate = order('run --rm --no-deps -T proxy caddy validate --config /etc/caddy/yoda/Caddyfile --adapter caddyfile')
     const pin = order('mv "$release" release.env')
@@ -300,7 +306,7 @@ describe('docker-compose.prod.yml images', () => {
 describe('docker-compose.prod.yml built-in HTTPS proxy (docs/operations.md, section 4b)', () => {
   const p = prod.services.proxy as Service & { profiles?: string[]; healthcheck?: { test: string[] } }
 
-  it('is off unless the proxy profile is on, and runs Caddy pinned by version and digest', () => {
+  it('runs under the proxy profile (deploy.sh pins it on by default), Caddy pinned by version and digest', () => {
     expect(p.profiles).toEqual(['proxy'])
     expect(p.image).toMatch(/^caddy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/)
     expect(p.build).toBeUndefined()
@@ -320,6 +326,8 @@ describe('docker-compose.prod.yml built-in HTTPS proxy (docs/operations.md, sect
   it('mounts the bundle Caddyfile and the certificate directory read-only, and keeps its data in its own volume', () => {
     expect(p.volumes).toEqual([
       './ops/proxy:/etc/caddy/yoda:ro',
+      'proxy-state:/etc/caddy/state:ro',
+      'proxy-admin:/run/yoda-proxy',
       './proxy/certs:/etc/caddy/certs:ro',
       './proxy/sites:/etc/caddy/sites:ro',
       'proxy-data:/data',
@@ -330,15 +338,32 @@ describe('docker-compose.prod.yml built-in HTTPS proxy (docs/operations.md, sect
       if (name === 'proxy') continue
       expect((svc.volumes ?? []).some((v) => v.startsWith('proxy-data') || v.startsWith('proxy-config')), name).toBe(false)
     }
-    expect(read('docker-compose.prod.yml')).toMatch(/^ {2}proxy-data:$/m)
-    expect(p.environment).toMatchObject({ YODA_PROXY_DOMAIN: '${YODA_PROXY_DOMAIN:-}', YODA_PROXY_CERT_MODE: '${YODA_PROXY_CERT_MODE:-internal}' })
+    // The site file and the admin socket: core (and init, which hands proxy-state to core's user) only.
+    const mounts = (vol: string) => Object.entries(prod.services).filter(([, svc]) => (svc.volumes ?? []).some((v) => v.startsWith(`${vol}:`))).map(([n]) => n).sort()
+    expect(mounts('proxy-state')).toEqual(['core', 'init', 'proxy'])
+    expect(mounts('proxy-admin')).toEqual(['core', 'proxy'])
+    expect(prod.services.core!.volumes).toEqual(expect.arrayContaining(['proxy-state:/var/lib/yoda-proxy', 'proxy-admin:/run/yoda-proxy']))
+    for (const v of ['proxy-data', 'proxy-state', 'proxy-admin']) expect(read('docker-compose.prod.yml')).toMatch(new RegExp(`^ {2}${v}:$`, 'm'))
+    // The public name and mode come from core's site file: the proxy's environment has only the host's facts.
+    expect(p.environment).toMatchObject({ YODA_PROXY_ADDRESS: '${YODA_PROXY_ADDRESS:-127.0.0.1}', YODA_PROXY_CA_LABEL: '${YODA_PROXY_CA_LABEL:-server}' })
+    expect(p.environment).not.toHaveProperty('YODA_PROXY_DOMAIN')
+    expect(p.environment).not.toHaveProperty('YODA_PROXY_CERT_MODE')
   })
 
   it('makes core and the portal trust two hops when deploy.sh pins YODA_PROXY_ENABLED, unless .env sets it', () => {
     for (const name of ['core', 'portal']) {
       expect(prod.services[name]!.environment?.YODA_TRUSTED_PROXY_HOPS, name).toBe('${YODA_TRUSTED_PROXY_HOPS:-${YODA_PROXY_ENABLED:+2}}')
     }
-    expect(prod.services.core!.environment).toMatchObject({ YODA_PROXY_ENABLED: '${YODA_PROXY_ENABLED:-}', YODA_PROXY_DOMAIN: '${YODA_PROXY_DOMAIN:-}' })
+    expect(prod.services.core!.environment).toMatchObject({
+      YODA_PROXY_ENABLED: '${YODA_PROXY_ENABLED:-}',
+      YODA_PROXY_DOMAIN: '${YODA_PROXY_DOMAIN:-}',
+      YODA_PROXY_CERT_MODE: '${YODA_PROXY_CERT_MODE:-}',
+      YODA_PROXY_ACME_EMAIL: '${YODA_PROXY_ACME_EMAIL:-}',
+      YODA_PROXY_ADDRESS: '${YODA_PROXY_ADDRESS:-}',
+      YODA_HOST_NAMES: '${YODA_HOST_NAMES:-}',
+      YODA_PROXY_STATE_DIR: '/var/lib/yoda-proxy',
+      YODA_PROXY_ADMIN_SOCKET: '/run/yoda-proxy/admin.sock',
+    })
   })
 
   it('runs hardened: no capabilities but binding low ports and reading the 0600 key, no privilege gain, read-only root', () => {
@@ -380,29 +405,41 @@ describe('docker-compose.prod.yml built-in HTTPS proxy (docs/operations.md, sect
     expect(caddyfile).toMatch(/^\t\t\tdir \{\$YODA_PROXY_ACME_CA\}$/m)
   })
 
-  it('has a healthcheck on Caddy\'s admin endpoint inside the container', () => {
-    expect(p.healthcheck?.test).toEqual(['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:2019/config/'])
+  it('has a healthcheck on a listener inside the container (the admin API is a unix socket)', () => {
+    expect(p.healthcheck?.test).toEqual(['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:2020/'])
+    expect(read('ops/proxy/Caddyfile')).toMatch(/^http:\/\/127\.0\.0\.1:2020 \{\n\tbind 127\.0\.0\.1\n\trespond "ok" 200\n\}$/m)
   })
 })
 
 describe('ops/proxy/Caddyfile', () => {
   const caddy = read('ops/proxy/Caddyfile')
 
-  it('has one TLS snippet per certificate mode, chosen by YODA_PROXY_CERT_MODE', () => {
+  it('has one TLS snippet per certificate mode, for the site file core writes', () => {
     expect(caddy).toMatch(/^\(tls-internal\) \{\n\ttls internal\n\}$/m)
-    expect(caddy).toMatch(/^\(tls-files\) \{\n\ttls \/etc\/caddy\/certs\/cert\.pem \/etc\/caddy\/certs\/key\.pem\n\}$/m)
+    expect(caddy).toMatch(/^\(tls-files\) \{\n\ttls \{args\[0\]\} \{args\[1\]\}\n\}$/m)
     // Let's Encrypt only (a named issuer: no fallback to another CA), production unless YODA_PROXY_ACME_CA says.
-    expect(caddy).toMatch(/^\(tls-acme\) \{\n\ttls \{\n\t\tissuer acme \{\n\t\t\tdir \{\$YODA_PROXY_ACME_CA\}\n\t\t\temail \{\$YODA_PROXY_ACME_EMAIL\}\n\t\t\}\n\t\}\n\}$/m)
-    // No port in the address: an empty YODA_PROXY_DOMAIN must fail validation, not become a catch-all site.
-    expect(caddy).toMatch(/^\{\$YODA_PROXY_DOMAIN\} \{\n\timport tls-\{\$YODA_PROXY_CERT_MODE\}$/m)
+    expect(caddy).toMatch(/^\(tls-acme\) \{\n\ttls \{\n\t\tissuer acme \{\n\t\t\tdir \{\$YODA_PROXY_ACME_CA\}\n\t\t\temail \{args\[0\]\}\n\t\t\}\n\t\}\n\}$/m)
+    // core's site file, before the bundle's own blocks (a public name set in the app wins over the catch-all).
+    expect(caddy.indexOf('import /etc/caddy/state/*.caddy')).toBeGreaterThan(-1)
+    expect(caddy.indexOf('import /etc/caddy/state/*.caddy')).toBeLessThan(caddy.indexOf('https://{$YODA_PROXY_ADDRESS}'))
   })
 
-  it('redirects http to https keeping a port other than 443 (Caddy\'s own redirect drops it: same port inside)', () => {
-    expect(caddy).toMatch(/^http:\/\/\{\$YODA_PROXY_DOMAIN\}:\{\$YODA_PROXY_HTTP_PORT:80\} \{\n\tredir https:\/\/\{host\}:\{\$YODA_PROXY_HTTPS_PORT:443\}\{uri\} 308\n\}$/m)
+  it('serves the server address and every other name with the internal CA from the first start', () => {
+    expect(caddy).toMatch(/^\tdefault_sni \{\$YODA_PROXY_ADDRESS\}\n\tfallback_sni \{\$YODA_PROXY_ADDRESS\}$/m)
+    expect(caddy).toMatch(/^https:\/\/\{\$YODA_PROXY_ADDRESS\}:\{\$YODA_PROXY_HTTPS_PORT:443\} \{\n\timport tls-internal\n\timport yoda-app\n\}$/m)
+    expect(caddy).toMatch(/^https:\/\/:\{\$YODA_PROXY_HTTPS_PORT:443\} \{\n\timport tls-internal\n\timport yoda-app\n\}$/m)
   })
 
-  it('names the admin endpoint (container-local), caps request bodies above the largest upload and times out slow clients only', () => {
-    expect(caddy).toMatch(/^\tadmin localhost:2019$/m)
+  it('redirects http to https keeping a port other than 443 (Caddy\'s own redirects, which drop it, are off)', () => {
+    expect(caddy).toMatch(/^\tauto_https disable_redirects$/m)
+    expect(caddy).toMatch(/^http:\/\/:\{\$YODA_PROXY_HTTP_PORT:80\} \{\n/m)
+    expect(caddy).toMatch(/^\t\tredir https:\/\/\{host\}:\{\$YODA_PROXY_HTTPS_PORT:443\}\{uri\} 308$/m)
+    expect(caddy).toMatch(/^\t\tredir https:\/\/\[\{host\}\]:\{\$YODA_PROXY_HTTPS_PORT:443\}\{uri\} 308$/m)
+  })
+
+  it('has its admin API on a unix socket only, caps request bodies above the largest upload and times out slow clients only', () => {
+    expect(caddy).toMatch(/^\tadmin unix\/\/run\/yoda-proxy\/admin\.sock\|0666$/m)
+    expect(caddy).not.toMatch(/localhost:2019/)
     const max = /^\trequest_body @other \{\n\t\tmax_size (\d+)MiB\n\t\}$/m.exec(caddy)
     expect(max, 'request_body @other max_size').not.toBeNull()
     const bytes = Number(max![1]) * 1024 * 1024
@@ -426,8 +463,8 @@ describe('ops/proxy/Caddyfile', () => {
     expect([...caddy.matchAll(/^\s*request_body\b(.*)$/gm)].map((m) => m[1]!.trim())).toEqual(['@defects {', '@other {'])
   })
 
-  it('names the internal CA after the domain, so staff recognise it in their trust store', () => {
-    expect(caddy).toMatch(/^\tpki \{\n\t\tca local \{\n\t\t\tname "Yoda \{\$YODA_PROXY_DOMAIN\} internal CA"\n\t\t\troot_cn "Yoda \{\$YODA_PROXY_DOMAIN\} internal CA root"\n/m)
+  it('names the internal CA after the host (deploy.sh pins the label), so staff recognise it in their trust store', () => {
+    expect(caddy).toMatch(/^\tpki \{\n\t\tca local \{\n\t\t\tname "Yoda \{\$YODA_PROXY_CA_LABEL\} internal CA"\n\t\t\troot_cn "Yoda \{\$YODA_PROXY_CA_LABEL\} internal CA root"\n/m)
   })
 
   it('keeps readiness inside the host and leaves the forwarded headers to Caddy (it replaces a client\'s X-Forwarded-For)', () => {
@@ -493,7 +530,8 @@ describe('docker-compose.prod.yml bootstrap volume (installer proposal §3.2, sp
     const init = s.init!
     expect(init.command).toEqual(['node', 'dist/init.js'])
     expect(init.user).toBe('0:0')
-    expect(init.volumes).toEqual([mount, 'pgdata:/probe/pgdata:ro'])
+    expect(init.volumes).toEqual([mount, 'pgdata:/probe/pgdata:ro', 'proxy-state:/var/lib/yoda-proxy'])
+    expect(init.environment?.YODA_PROXY_STATE_DIR).toBe('/var/lib/yoda-proxy')
     expect((init as { restart?: string }).restart).toBe('no')
     // Every value is optional: env overrides generation, never required.
     for (const k of ['POSTGRES_PASSWORD', 'S3_ACCESS_KEY', 'S3_SECRET_KEY', 'YODA_MASTER_KEY']) expect(init.environment?.[k], k).toBe(`\${${k}:-}`)
@@ -728,7 +766,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
   })
 
   it('orders the jobs: images by digest, then the bundle pinning them is signed and verified, then tags, then the release', () => {
-    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'release', 'tag'])
+    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'release', 'tag'])
     expect(jobs['images-dry']!.needs).toBe('meta')
     expect(jobs['images-dry']!.if).toBe(DRY)
     expect(jobs.images!.needs).toBe('meta')
@@ -742,6 +780,9 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     // Dry runs only, after the bundle: the one-line install of the dry run's bundle on a fresh Ubuntu.
     expect(jobs['one-line-install']!.needs).toEqual(['meta', 'bundle'])
     expect(jobs['one-line-install']!.if).toBe("${{ !cancelled() && !failure() && needs.meta.outputs.real != 'true' && needs.bundle.result == 'success' }}")
+    // And the real install with the built-in proxy: the dry run's images (both architectures) and its bundle.
+    expect(jobs['proxy-install']!.needs).toEqual(['meta', 'images-dry', 'bundle'])
+    expect(jobs['proxy-install']!.if).toBe("${{ !cancelled() && !failure() && needs.meta.outputs.real != 'true' && needs.bundle.result == 'success' }}")
     expect(jobs.tag!.needs).toEqual(['meta', 'bundle'])
     expect(jobs.tag!.if).toBe("${{ !cancelled() && !failure() && needs.meta.outputs.real == 'true' && needs.bundle.result == 'success' }}")
     expect(jobs.release!.needs).toEqual(['meta', 'bundle', 'tag'])
@@ -792,7 +833,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
 
   it('runs every job of a release and of a dry run, by GitHub\'s rules (simulated: neither path publishes in CI)', () => {
     expect(simulate(true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'release', 'tag'])
-    expect(simulate(false)).toEqual(['bundle', 'images-dry', 'manifest-dry', 'meta', 'one-line-install'])
+    expect(simulate(false)).toEqual(['bundle', 'images-dry', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install'])
     // A failure anywhere stops what follows: nothing is tagged or released past a failed job.
     expect(simulate(true, ['manifest'])).toEqual(['images', 'manifest', 'meta'])
     expect(simulate(true, ['bundle'])).toEqual(['bundle', 'images', 'manifest', 'meta'])
@@ -801,6 +842,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(simulate(false, ['bundle'])).toEqual(['bundle', 'images-dry', 'manifest-dry', 'meta'])
     // one-line-install never runs on a release, also when everything before it succeeded or it lost its dry-run term.
     expect(simulate(true)).not.toContain('one-line-install')
+    expect(simulate(true)).not.toContain('proxy-install')
     expect(simulate(true, [], { 'one-line-install': "${{ !cancelled() && !failure() && needs.bundle.result == 'success' }}" })).toContain('one-line-install')
     // The conditions v1.1.0's first run had: tag and release skipped behind the skipped manifest-dry.
     const before = { tag: REAL, release: REAL }
@@ -826,6 +868,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(jobs['manifest-dry']!.permissions).toEqual({ contents: 'read' })
     expect(jobs.bundle!.permissions).toEqual({ contents: 'read' })
     expect(jobs['one-line-install']!.permissions).toEqual({ contents: 'read' })
+    expect(jobs['proxy-install']!.permissions).toEqual({ contents: 'read' })
     expect(jobs.images!.permissions).toEqual({ contents: 'read', packages: 'write' })
     expect(jobs.manifest!.permissions).toEqual({ contents: 'read', packages: 'write' })
     expect(jobs.tag!.permissions).toEqual({ contents: 'read', packages: 'write' })

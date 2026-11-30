@@ -40,6 +40,7 @@ case "$1" in
   compose)
     shift
     case " $* " in
+      *" ps -q --status running proxy "*) [ -z "\${FAKE_PROXY_RUNNING:-}" ] || echo 0123456789ab ;;
       *" caddy validate "*) [ -z "\${FAKE_VALIDATE_FAIL:-}" ] || { echo 'Error: adapting config using caddyfile' >&2; exit 1; } ;;
       *" config --services "*) [ -z "\${FAKE_CONFIG_FAIL:-}" ] || { echo 'yaml: line 3: mapping values are not allowed in this context' >&2; exit 15; }; for svc in \${FAKE_SERVICES:-}; do echo "$svc"; done ;;
       *" exec -T proxy caddy reload "*) [ -z "\${FAKE_RELOAD_FAIL:-}" ] || { echo 'Error: loading new config' >&2; exit 1; } ;;
@@ -66,14 +67,32 @@ function run(cmd: string, args: string[], opts: { cwd?: string; env?: Record<str
 
 /** A temp dir with the stub docker on PATH, and the env to run scripts with. */
 function sandbox() {
+  return baseSandbox()
+}
+function baseSandbox() {
   const dir = mkdtempSync(join(tmpdir(), 'yoda-install-'))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
   writeFileSync(join(bin, 'docker'), DOCKER_STUB)
   chmodSync(join(bin, 'docker'), 0o755)
+  // This "server": its names and address as deploy.sh finds them for the built-in proxy (never the test machine's).
+  writeFileSync(join(bin, 'hostname'), `#!/bin/sh\ncase "\${1:-}" in -f) echo yoda-01.example.org ;; -I) echo '192.0.2.10 10.9.0.1' ;; *) echo yoda-01 ;; esac\n`)
+  writeFileSync(join(bin, 'ip'), `#!/bin/sh\necho '1.1.1.1 via 192.0.2.1 dev eth0 src 192.0.2.10 uid 1000'\n`)
+  chmodSync(join(bin, 'hostname'), 0o755)
+  chmodSync(join(bin, 'ip'), 0o755)
   // No terminal to ask on (YODA_TTY empty) and no known distribution, unless a test says otherwise: a developer's
   // terminal is never read, and nothing is ever installed on the machine running the tests.
-  const env: Record<string, string> = { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, HOME: dir, FAKE: dir, YODA_TTY: '', YODA_OS_RELEASE: join(dir, 'no-os-release') }
+  // The built-in proxy off unless a test turns it on (YODA_PROXY_ENABLED unset or true), and the ports of this
+  // "server" free: its listening sockets are read from an empty YODA_PROC_NET, never the test machine's.
+  const env: Record<string, string> = {
+    PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+    HOME: dir,
+    FAKE: dir,
+    YODA_TTY: '',
+    YODA_OS_RELEASE: join(dir, 'no-os-release'),
+    YODA_PROC_NET: join(dir, 'proc-net'),
+    YODA_PROXY_ENABLED: 'false',
+  }
   const calls = () => (existsSync(join(dir, 'docker-calls')) ? readFileSync(join(dir, 'docker-calls'), 'utf8') : '')
   return { dir, env, calls }
 }
@@ -113,8 +132,10 @@ const digestsFile = (dir: string, d: Record<string, string> = DIGESTS) => {
   writeFileSync(f, Object.entries(d).map(([n, v]) => `${n} ${v}\n`).join(''))
   return f
 }
-/** What deploy.sh pins with the built-in proxy off: YODA_PROXY_ENABLED empty (compose then trusts no extra hop). */
-const OFF = 'YODA_PROXY_ENABLED=\n'
+/** What deploy.sh pins with the built-in proxy off: no `proxy` profile, YODA_PROXY_ENABLED empty (no extra hop). */
+const OFF = 'COMPOSE_PROFILES=\nYODA_PROXY_ENABLED=\n'
+/** With it on: the profile, `true`, and this "server"'s address, host names and CA name (the sandbox's stubs). */
+const ON_PINS = 'COMPOSE_PROFILES=proxy\nYODA_PROXY_ENABLED=true\nYODA_PROXY_ADDRESS=192.0.2.10\nYODA_HOST_NAMES=yoda-01,yoda-01.example.org\nYODA_PROXY_CA_LABEL=yoda-01\n'
 const PINS = Object.entries(DIGESTS).map(([n, v]) => `YODA_${n.toUpperCase()}_DIGEST=${v}\n`).join('')
 
 describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
@@ -264,24 +285,38 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
     rmSync(s.dir, { recursive: true, force: true })
   })
 
-  describe('with the built-in HTTPS proxy (profile `proxy`)', () => {
-    const ON = { FAKE_SERVICES: 'init migrate core portal proxy', YODA_PROXY_DOMAIN: 'portal.example.org' }
+  describe('with the built-in HTTPS proxy (on by default since 1.4.0)', () => {
+    // YODA_PROXY_ENABLED: unset in the environment (the sandbox's `false` taken away, so .env decides, as on a host)
+    // for AUTO; `true` for ON.
+    const AUTO = { FAKE_SERVICES: 'init migrate core portal proxy' }
+    const ON = { ...AUTO, YODA_PROXY_ENABLED: 'true' }
+    const sandbox = () => {
+      const s = baseSandbox()
+      delete s.env.YODA_PROXY_ENABLED
+      return s
+    }
     const OFF_SERVICES = { FAKE_SERVICES: 'init migrate core portal' }
     const OLD = 'YODA_VERSION=1.1.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n'
+    const NEW = `YODA_VERSION=1.2.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n${NO_PINS}`
     /** deploy.sh stopped before pulling (or before pinning): release.env is the old one, no .next is left. */
-    const unchanged = (dir: string, calls: string) => {
-      expect(readFileSync(join(dir, 'release.env'), 'utf8')).toBe(OLD)
+    const unchanged = (dir: string, calls: string, old = OLD) => {
+      expect(readFileSync(join(dir, 'release.env'), 'utf8')).toBe(old)
       expect(existsSync(join(dir, 'release.env.next'))).toBe(false)
       expect(calls).not.toContain('run --rm init')
       expect(calls).not.toContain('up -d')
     }
+    /** A listening socket on this "server" (the /proc/net/tcp line of 0.0.0.0:<port>). */
+    const listening = (dir: string, port: number) => {
+      mkdirSync(join(dir, 'proc-net'), { recursive: true })
+      const hex = port.toString(16).toUpperCase().padStart(4, '0')
+      writeFileSync(join(dir, 'proc-net/tcp'), `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000:${hex} 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1 0 100 0 0 10 0\n`)
+    }
 
-    it('pins YODA_PROXY_ENABLED, validates the Caddyfile before anything is replaced, and copies the public root', async () => {
+    it('a new install: on, pinned with the server address and host names, validated first, the root copied, https://<address>/setup', async () => {
       const s = sandbox()
-      writeFileSync(join(s.dir, '.env'), 'COMPOSE_PROFILES=proxy\nYODA_PROXY_DOMAIN=portal.example.org\n')
-      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...ON, YODA_VERSION: '1.2.0' } })
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...AUTO, YODA_VERSION: '1.2.0' } })
       expect(r.code, r.out).toBe(0)
-      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`YODA_VERSION=1.2.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n${NO_PINS}YODA_PROXY_ENABLED=true\n`)
+      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`${NEW}${ON_PINS}`)
       const calls = s.calls()
       const at = (x: string) => calls.indexOf(x)
       expect(at('run --rm --no-deps -T proxy caddy validate --config /etc/caddy/yoda/Caddyfile --adapter caddyfile')).toBeGreaterThan(at('pull --quiet'))
@@ -289,40 +324,131 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       const reload = at('exec -T proxy caddy reload --config /etc/caddy/yoda/Caddyfile --adapter caddyfile --force')
       expect(reload).toBeGreaterThan(at('up -d --no-build'))
       expect(at('cp proxy:/data/caddy/pki/authorities/local/root.crt proxy/root.crt.next')).toBeGreaterThan(reload)
-      expect(r.out).toContain('built-in HTTPS proxy configuration reloaded')
       expect(readFileSync(join(s.dir, 'proxy/root.crt'), 'utf8')).toBe('PUBLIC ROOT\n')
       expect(mode(join(s.dir, 'proxy/root.crt'))).toBe('644')
       expect(existsSync(join(s.dir, 'proxy/root.crt.next'))).toBe(false)
       for (const d of ['proxy/certs', 'proxy/sites']) expect(statSync(join(s.dir, d)).isDirectory(), d).toBe(true)
       expect(r.out).toContain('built-in HTTPS proxy settings checked')
-      expect(r.out).toContain('built-in HTTPS proxy on: https://portal.example.org (certificates: internal)')
-      expect(r.out).toContain('through the built-in proxy: https://portal.example.org/setup')
-      expect(r.out).toContain('/proxy/root.crt: install it on the staff PCs')
-      // .env is never changed, also with the proxy.
-      expect(readFileSync(join(s.dir, '.env'), 'utf8')).toBe('COMPOSE_PROFILES=proxy\nYODA_PROXY_DOMAIN=portal.example.org\n')
+      expect(r.out).toContain('built-in HTTPS proxy on: https://192.0.2.10 (and every other address and name of this host, on ports 80 and 443)')
+      expect(r.out).toContain('deploy: setup is not finished. Open the setup wizard: https://192.0.2.10/setup')
+      expect(r.out).toContain('The browser warns about the certificate')
+      expect(r.out).toContain('https://192.0.2.10/api/proxy/root.crt')
+      expect(r.out).toContain('sudo ufw allow 80,443/tcp')
+      expect(r.out).toContain('exec core yoda-admin setup-token')
+      expect(r.out).not.toContain('ssh -L')
+      expect(r.out).not.toContain('stays off')
+      // .env is never changed.
+      expect(readFileSync(join(s.dir, '.env'), 'utf8')).toBe('')
       rmSync(s.dir, { recursive: true, force: true })
     })
 
-    it('names a port other than 443 in the address, and copies no root for the files and acme modes', async () => {
+    it('an install deployed before without it stays off, says how to turn it on, and turns on with YODA_PROXY_ENABLED=true', async () => {
       const s = sandbox()
-      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...ON, YODA_VERSION: '1.2.0', FAKE_PROXY_INFO: 'files portal.example.org 8443' } })
+      writeFileSync(join(s.dir, 'release.env'), `${OLD}YODA_PROXY_ENABLED=\n`)
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...AUTO, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
       expect(r.code, r.out).toBe(0)
-      expect(r.out).toContain('built-in HTTPS proxy on: https://portal.example.org:8443 (certificates: files)')
-      expect(r.out).toContain('https://portal.example.org:8443/setup')
-      expect(s.calls()).not.toContain('cp proxy:')
-      expect(existsSync(join(s.dir, 'proxy/root.crt'))).toBe(false)
+      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`${NEW}${OFF}`)
+      expect(r.out).toContain('but this install was deployed without it, so it stays off')
+      expect(r.out).toContain('YODA_PROXY_ENABLED=true in .env')
+      expect(s.calls()).not.toContain('caddy')
+      // A release.env from before 1.1.0 (no line at all) is an install without it too.
+      writeFileSync(join(s.dir, 'release.env'), OLD)
+      const old = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...AUTO, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+      expect(old.out).toContain('stays off')
+      writeFileSync(join(s.dir, '.env'), 'YODA_PROXY_ENABLED=true\n')
+      const on = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...AUTO, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+      expect(on.code, on.out).toBe(0)
+      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`${NEW}${ON_PINS}`)
+      // And it stays on at the next deploy without the line.
+      writeFileSync(join(s.dir, '.env'), '')
+      const again = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...AUTO, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+      expect(again.code, again.out).toBe(0)
+      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toContain('YODA_PROXY_ENABLED=true\n')
       rmSync(s.dir, { recursive: true, force: true })
     })
 
-    it('stops before release.env or anything running is replaced when caddy validate refuses the settings (exit 2)', async () => {
+    it('an install made with --with-proxy (COMPOSE_PROFILES=proxy in .env) stays on; its .env settings are noted as imported', async () => {
+      const s = sandbox()
+      writeFileSync(join(s.dir, '.env'), 'COMPOSE_PROFILES="runner, proxy"\nYODA_PROXY_DOMAIN=portal.example.org\nYODA_PROXY_CERT_MODE=internal\n')
+      writeFileSync(join(s.dir, 'release.env'), `${OLD}YODA_PROXY_ENABLED=true\n`)
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...AUTO, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+      expect(r.code, r.out).toBe(0)
+      // The CA keeps the name it was made with: the old domain.
+      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`${NEW}${ON_PINS.replace('COMPOSE_PROFILES=proxy', 'COMPOSE_PROFILES=runner,proxy').replace('CA_LABEL=yoda-01', 'CA_LABEL=portal.example.org')}`)
+      expect(r.out).toContain('note: YODA_PROXY_DOMAIN is set in .env: it is imported into Network/HTTPS (System settings) and locked there')
+      expect(r.out).toContain('note: YODA_PROXY_CERT_MODE is set in .env')
+      expect(readFileSync(join(s.dir, '.env'), 'utf8')).toContain('YODA_PROXY_DOMAIN=portal.example.org\n')
+      rmSync(s.dir, { recursive: true, force: true })
+    })
+
+    it('YODA_PROXY_ENABLED=false keeps it off, the other profiles pinned as they are', async () => {
+      const s = sandbox()
+      writeFileSync(join(s.dir, '.env'), 'YODA_PROXY_ENABLED=false\nCOMPOSE_PROFILES=runner\n')
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...AUTO, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+      expect(r.code, r.out).toBe(0)
+      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`${NEW}COMPOSE_PROFILES=runner\nYODA_PROXY_ENABLED=\n`)
+      expect(s.calls()).not.toContain('caddy')
+      expect(s.calls()).not.toContain('cp proxy:')
+      expect(existsSync(join(s.dir, 'proxy'))).toBe(false)
+      expect(r.out).not.toContain('stays off')
+      rmSync(s.dir, { recursive: true, force: true })
+    })
+
+    it('names a port other than 443 in the address', async () => {
+      const s = sandbox()
+      writeFileSync(join(s.dir, '.env'), 'YODA_PROXY_HTTP_PORT=8080\nYODA_PROXY_HTTPS_PORT=8443\n')
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...ON, YODA_VERSION: '1.2.0' } })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('built-in HTTPS proxy on: https://192.0.2.10:8443 (and every other address and name of this host, on ports 8080 and 8443)')
+      expect(r.out).toContain('Open the setup wizard: https://192.0.2.10:8443/setup')
+      rmSync(s.dir, { recursive: true, force: true })
+    })
+
+    it('takes YODA_PROXY_ADDRESS and YODA_HOST_NAMES from .env, and refuses an address it cannot use', async () => {
+      const s = sandbox()
+      writeFileSync(join(s.dir, '.env'), 'YODA_PROXY_ADDRESS=203.0.113.7\nYODA_HOST_NAMES=Yoda.Example.org\n')
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...ON, YODA_VERSION: '1.2.0' } })
+      expect(r.code, r.out).toBe(0)
+      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toContain('YODA_PROXY_ADDRESS=203.0.113.7\nYODA_HOST_NAMES=yoda.example.org\nYODA_PROXY_CA_LABEL=yoda.example.org\n')
+      expect(r.out).toContain('Open the setup wizard: https://203.0.113.7/setup')
+      const bad = sandbox()
+      writeFileSync(join(bad.dir, 'release.env'), OLD)
+      const b = await run('sh', [deploy], { cwd: bad.dir, env: { ...bad.env, ...ON, YODA_PROXY_ADDRESS: 'https://x/', YODA_VERSION: '1.2.0' } })
+      expect(b.code).toBe(2)
+      expect(b.out).toContain("YODA_PROXY_ADDRESS must be this server's IPv4 address or host name")
+      unchanged(bad.dir, bad.calls())
+      rmSync(s.dir, { recursive: true, force: true })
+      rmSync(bad.dir, { recursive: true, force: true })
+    })
+
+    it('refuses ports 80 or 443 taken by something else, before pulling; never when the proxy itself holds them', async () => {
+      for (const port of [80, 443]) {
+        const s = sandbox()
+        writeFileSync(join(s.dir, 'release.env'), OLD)
+        listening(s.dir, port)
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...ON, YODA_VERSION: '1.2.0' } })
+        expect(r.code).toBe(2)
+        expect(r.out).toContain(`port ${port} is already in use on this host`)
+        expect(r.out).toContain('YODA_PROXY_ENABLED=false in .env')
+        expect(s.calls()).not.toContain('pull')
+        unchanged(s.dir, s.calls())
+        rmSync(s.dir, { recursive: true, force: true })
+      }
+      const s = sandbox()
+      listening(s.dir, 443)
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...ON, YODA_VERSION: '1.2.0', FAKE_PROXY_RUNNING: '1', FAKE_SETUP: 'done' } })
+      expect(r.code, r.out).toBe(0)
+      rmSync(s.dir, { recursive: true, force: true })
+    })
+
+    it('stops before release.env or anything running is replaced when caddy validate refuses the configuration (exit 2)', async () => {
       const s = sandbox()
       writeFileSync(join(s.dir, 'release.env'), OLD)
       const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...ON, YODA_VERSION: '1.2.0', FAKE_VALIDATE_FAIL: '1' } })
       expect(r.code).toBe(2)
-      expect(r.out).toContain("the built-in HTTPS proxy's settings are invalid")
+      expect(r.out).toContain("the built-in HTTPS proxy's configuration is invalid")
       expect(r.out).toContain('Error: adapting config using caddyfile')
       expect(r.out).toContain('release.env and the running containers are unchanged')
-      // Validated after the pull, with the new release's files and images (release.env.next), never pinned.
       expect(s.calls().indexOf('caddy validate')).toBeGreaterThan(s.calls().indexOf('pull --quiet'))
       unchanged(s.dir, s.calls())
       rmSync(s.dir, { recursive: true, force: true })
@@ -334,7 +460,6 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       expect(r.code).toBe(1)
       expect(r.out).toContain('Error: loading new config')
       expect(r.out).toContain('the built-in HTTPS proxy did not reload its configuration')
-      // It may be stopped or restart-looping, not only on a stale configuration.
       expect(r.out).toContain('dc ps proxy, dc logs --tail 50 proxy')
       expect(s.calls().match(/caddy reload/g)?.length).toBe(6)
       rmSync(s.dir, { recursive: true, force: true })
@@ -344,7 +469,8 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       ['.env', 'COMPOSE_PROFILES=proxy\n', {}],
       ['.env', 'COMPOSE_PROFILES="runner, proxy"\n', {}],
       ['env', '', { COMPOSE_PROFILES: 'proxy' }],
-    ])('refuses the proxy profile with compose files that have no proxy service (%s %j %j), before pulling', async (_where, dotenv, env) => {
+      ['env', '', { YODA_PROXY_ENABLED: 'true' }],
+    ])('refuses the proxy with compose files that have no proxy service (%s %j %j), before pulling', async (_where, dotenv, env) => {
       const s = sandbox()
       writeFileSync(join(s.dir, '.env'), dotenv)
       writeFileSync(join(s.dir, 'release.env'), OLD)
@@ -357,15 +483,14 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
     })
 
     it.each([
-      ['.env off', 'YODA_PROXY_ENABLED=false\n', {}, OFF_SERVICES, /YODA_PROXY_ENABLED=false in the \.env, but the built-in HTTPS proxy is off/],
-      ['env off', '', { YODA_PROXY_ENABLED: 'true' }, OFF_SERVICES, /YODA_PROXY_ENABLED=true in the environment, but the built-in HTTPS proxy is off/],
-      ['env on', '', { YODA_PROXY_ENABLED: '' }, ON, /YODA_PROXY_ENABLED= in the environment, but the built-in HTTPS proxy is on/],
-      ['.env on', 'YODA_PROXY_ENABLED=yes\n', {}, ON, /YODA_PROXY_ENABLED=yes in the \.env, but the built-in HTTPS proxy is on/],
-    ])('refuses a YODA_PROXY_ENABLED it does not pin itself (%s), before pulling', async (_name, dotenv, env, services, message) => {
+      ['a word other than true or false (.env)', 'YODA_PROXY_ENABLED=yes\n', {}, /YODA_PROXY_ENABLED must be true or false \(or not set: on\), not: yes/],
+      ['a word other than true or false (env)', '', { YODA_PROXY_ENABLED: '1' }, /YODA_PROXY_ENABLED must be true or false/],
+      ['false with the proxy profile', 'COMPOSE_PROFILES=proxy\n', { YODA_PROXY_ENABLED: 'false' }, /YODA_PROXY_ENABLED=false, but COMPOSE_PROFILES in \.env names the built-in HTTPS proxy/],
+    ])('refuses %s, before pulling', async (_name, dotenv, env, message) => {
       const s = sandbox()
       writeFileSync(join(s.dir, '.env'), dotenv)
       writeFileSync(join(s.dir, 'release.env'), OLD)
-      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...services, ...env, YODA_VERSION: '1.2.0' } })
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...AUTO, ...env, YODA_VERSION: '1.2.0' } })
       expect(r.code).toBe(2)
       expect(r.out).toMatch(message)
       expect(s.calls()).not.toContain('pull')
@@ -373,10 +498,10 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       rmSync(s.dir, { recursive: true, force: true })
     })
 
-    it('accepts YODA_PROXY_ENABLED=true in .env with the proxy on (the same value), and warns about hops other than 2', async () => {
+    it('accepts YODA_PROXY_ENABLED=true in .env, and warns about hops other than 2', async () => {
       const s = sandbox()
       writeFileSync(join(s.dir, '.env'), 'YODA_PROXY_ENABLED=true\nYODA_TRUSTED_PROXY_HOPS=1\n')
-      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...ON, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...AUTO, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
       expect(r.code, r.out).toBe(0)
       expect(r.out).toContain('warning: YODA_TRUSTED_PROXY_HOPS=1 while the built-in HTTPS proxy is on (it needs 2')
       const two = sandbox()
@@ -389,7 +514,6 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
     })
 
     it.each([
-      ['no domain', { YODA_PROXY_DOMAIN: '' }, /YODA_PROXY_DOMAIN is not set/],
       ['a wildcard', { YODA_PROXY_DOMAIN: '*.example.org' }, /YODA_PROXY_DOMAIN must be one host name .*: \*\.example\.org/],
       ['a URL', { YODA_PROXY_DOMAIN: 'https://portal.example.org' }, /YODA_PROXY_DOMAIN must be one host name/],
       ['an unknown mode', { YODA_PROXY_CERT_MODE: 'self' }, /YODA_PROXY_CERT_MODE must be internal, files or acme: self/],
@@ -398,9 +522,9 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       ['acme without an email', { YODA_PROXY_CERT_MODE: 'acme' }, /acme needs YODA_PROXY_ACME_EMAIL/],
       ['an ACME email with a brace', { YODA_PROXY_CERT_MODE: 'acme', YODA_PROXY_ACME_EMAIL: 'it@example.org}' }, /YODA_PROXY_ACME_EMAIL is not an email address/],
       ['an ACME email with a space', { YODA_PROXY_CERT_MODE: 'acme', YODA_PROXY_ACME_EMAIL: 'it @example.org' }, /YODA_PROXY_ACME_EMAIL is not an email address/],
-      ['an http ACME directory', { YODA_PROXY_CERT_MODE: 'acme', YODA_PROXY_ACME_EMAIL: 'it@example.org', YODA_PROXY_ACME_CA: 'http://acme.example.org/directory' }, /YODA_PROXY_ACME_CA must be an https:\/\/ ACME directory URL/],
-      ['an ACME directory with a placeholder', { YODA_PROXY_CERT_MODE: 'acme', YODA_PROXY_ACME_EMAIL: 'it@example.org', YODA_PROXY_ACME_CA: 'https://acme.example.org/{x}' }, /YODA_PROXY_ACME_CA must be an https:\/\/ ACME directory URL/],
-    ])('refuses settings the proxy cannot run with (%s), before pulling', async (_name, env, message) => {
+      ['an http ACME directory', { YODA_PROXY_ACME_CA: 'http://acme.example.org/directory' }, /YODA_PROXY_ACME_CA must be an https:\/\/ ACME directory URL/],
+      ['an ACME directory with a placeholder', { YODA_PROXY_ACME_CA: 'https://acme.example.org/{x}' }, /YODA_PROXY_ACME_CA must be an https:\/\/ ACME directory URL/],
+    ])('refuses .env proxy settings it cannot run with (%s), before pulling', async (_name, env, message) => {
       const s = sandbox()
       writeFileSync(join(s.dir, 'release.env'), OLD)
       const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...ON, ...env, YODA_VERSION: '1.2.0' } })
@@ -423,7 +547,7 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       rmSync(s.dir, { recursive: true, force: true })
     })
 
-    it('takes the settings from .env too, and acme on 80 and 443 with Let\'s Encrypt staging', async () => {
+    it('takes acme on 80 and 443 with Let\'s Encrypt staging from .env', async () => {
       const s = sandbox()
       writeFileSync(join(s.dir, '.env'), 'YODA_PROXY_CERT_MODE=acme\nYODA_PROXY_ACME_EMAIL=it@example.org\nYODA_PROXY_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory\nYODA_PROXY_HTTP_PORT=80\nYODA_PROXY_HTTPS_PORT=443\n')
       const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...ON, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
@@ -431,14 +555,14 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       rmSync(s.dir, { recursive: true, force: true })
     })
 
-    it.runIf(has('openssl'))('warns about an organisation certificate that expires soon, has expired or does not name the domain (files mode)', async () => {
+    it.runIf(has('openssl'))('files mode from .env: refuses a missing or mismatched pair in proxy/certs; warns about the time left and the names', async () => {
       const s = sandbox()
       mkdirSync(join(s.dir, 'proxy/certs'), { recursive: true })
-      const make = (days: string, san: string) => {
-        const g = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', days, '-subj', '/CN=portal.example.org', '-addext', `subjectAltName=${san}`, '-keyout', join(s.dir, 'proxy/certs/key.pem'), '-out', join(s.dir, 'proxy/certs/cert.pem')], { encoding: 'utf8' })
+      const make = (days: string, san: string, prefix = '') => {
+        const g = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', days, '-subj', '/CN=portal.example.org', '-addext', `subjectAltName=${san}`, '-keyout', join(s.dir, `proxy/certs/${prefix}key.pem`), '-out', join(s.dir, `proxy/certs/${prefix}cert.pem`)], { encoding: 'utf8' })
         expect(g.status, g.stderr).toBe(0)
       }
-      const env = { ...s.env, ...PREFIX, ...ON, YODA_PROXY_CERT_MODE: 'files', YODA_VERSION: '1.2.0', FAKE_SETUP: 'done', FAKE_PROXY_INFO: 'files portal.example.org 443' }
+      const env = { ...s.env, ...PREFIX, ...ON, YODA_PROXY_CERT_MODE: 'files', YODA_PROXY_DOMAIN: 'portal.example.org', YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' }
       make('10', 'DNS:portal.example.org')
       let r = await run('sh', [deploy], { cwd: s.dir, env })
       expect(r.code, r.out).toBe(0)
@@ -452,6 +576,16 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       make('400', 'DNS:*.example.org')
       r = await run('sh', [deploy], { cwd: s.dir, env })
       expect(r.out).not.toContain('does not name')
+      // Another certificate's key: the proxy would not start.
+      make('400', 'DNS:portal.example.org', 'other-')
+      writeFileSync(join(s.dir, 'proxy/certs/key.pem'), readFileSync(join(s.dir, 'proxy/certs/other-key.pem')))
+      r = await run('sh', [deploy], { cwd: s.dir, env })
+      expect(r.code).toBe(2)
+      expect(r.out).toContain('proxy/certs/key.pem is not the key of proxy/certs/cert.pem')
+      rmSync(join(s.dir, 'proxy/certs/key.pem'))
+      r = await run('sh', [deploy], { cwd: s.dir, env })
+      expect(r.code).toBe(2)
+      expect(r.out).toContain('proxy/certs needs both cert.pem and key.pem')
       rmSync(s.dir, { recursive: true, force: true })
     }, 60_000)
 
@@ -462,13 +596,12 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
     ])('refuses a portal or core published beyond the host (%s %j %j), before pulling', async (_where, dotenv, env) => {
       const s = sandbox()
       writeFileSync(join(s.dir, '.env'), dotenv)
-      writeFileSync(join(s.dir, 'release.env'), 'YODA_VERSION=1.1.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n')
+      writeFileSync(join(s.dir, 'release.env'), OLD)
       const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...ON, ...env, YODA_VERSION: '1.2.0' } })
       expect(r.code).toBe(2)
       expect(r.out).toMatch(/(PORTAL|CORE)_BIND=.* publishes it beyond this host while the built-in HTTPS proxy is on/)
       expect(s.calls()).not.toContain('pull')
-      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe('YODA_VERSION=1.1.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n')
-      expect(existsSync(join(s.dir, 'release.env.next'))).toBe(false)
+      unchanged(s.dir, s.calls())
       rmSync(s.dir, { recursive: true, force: true })
     })
 
@@ -481,15 +614,16 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       rmSync(s.dir, { recursive: true, force: true })
     }, 60_000)
 
-    it('leaves everything as before with the profile off: pinned empty, no validate, no proxy directory', async () => {
+    it('off: pinned empty, no validate, no proxy directory, the SSH-tunnel hint', async () => {
       const s = sandbox()
-      // An empty line in .env (as .env.example has it) is not a value: accepted.
+      // An empty line in .env (as .env.example has it) is not a value; false in the environment wins over it.
       writeFileSync(join(s.dir, '.env'), 'YODA_PROXY_ENABLED=\nCOMPOSE_PROFILES=runner\n')
-      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, YODA_VERSION: '1.2.0', ...OFF_SERVICES } })
+      const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, YODA_PROXY_ENABLED: 'false', YODA_VERSION: '1.2.0', ...OFF_SERVICES } })
       expect(r.code, r.out).toBe(0)
-      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`YODA_VERSION=1.2.0\nYODA_IMAGE_PREFIX=registry.example.org/group/yoda\n${NO_PINS}${OFF}`)
-      expect(s.calls()).not.toContain('proxy')
+      expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`${NEW}COMPOSE_PROFILES=runner\nYODA_PROXY_ENABLED=\n`)
+      expect(s.calls()).not.toContain('caddy')
       expect(existsSync(join(s.dir, 'proxy'))).toBe(false)
+      expect(r.out).toContain('ssh -L 3000:127.0.0.1:3000')
       rmSync(s.dir, { recursive: true, force: true })
     })
   })
@@ -561,14 +695,15 @@ describe.skipIf(!ci && !canInstall)('ops/install/install.sh (fixture bundle, tes
   })
 
   /** install.sh on its own (no SHA256SUMS next to it): it downloads everything from the fixture server. */
-  const install = async (args: string[] = [], env: Record<string, string> = {}, key: string | null = pub) => {
+  /** `env` values of null take the variable away (e.g. the sandbox's YODA_PROXY_ENABLED=false). */
+  const install = async (args: string[] = [], env: Record<string, string | null> = {}, key: string | null = pub) => {
     const s = sandbox()
     const target = join(s.dir, 'srv', 'yoda')
     const script = join(s.dir, 'install.sh')
     writeFileSync(script, good['install.sh']!)
-    const r = await run('sh', [script, '--dir', target, '--base-url', base, ...args], {
-      env: { ...s.env, ...(key ? { YODA_RELEASE_PUBKEY: key } : {}), ...env },
-    })
+    const merged: Record<string, string | null> = { ...s.env, ...(key ? { YODA_RELEASE_PUBKEY: key } : {}), ...env }
+    const runEnv = Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== null)) as Record<string, string>
+    const r = await run('sh', [script, '--dir', target, '--base-url', base, ...args], { env: runEnv })
     served = { ...good }
     return { ...r, ...s, target }
   }
@@ -603,118 +738,102 @@ describe.skipIf(!ci && !canInstall)('ops/install/install.sh (fixture bundle, tes
     rmSync(r.dir, { recursive: true, force: true })
   }
 
-  describe('--with-proxy (the built-in HTTPS proxy)', () => {
-    // A throwaway self-signed pair, made here and never committed.
-    const certs = (dir: string, { days = '90', san = 'DNS:portal.example.org', name = '' } = {}) => {
-      const r = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', days, '-subj', '/CN=portal.example.org', '-addext', `subjectAltName=${san}`, '-keyout', join(dir, `k${name}.pem`), '-out', join(dir, `c${name}.pem`)], { encoding: 'utf8' })
-      expect(r.status, r.stderr).toBe(0)
-      return { cert: join(dir, `c${name}.pem`), key: join(dir, `k${name}.pem`) }
+  describe('the built-in HTTPS proxy (on by default)', () => {
+    // As on a host: YODA_PROXY_ENABLED not in the environment, and the stub compose files have the proxy service.
+    const PROXY = { FAKE_SERVICES: 'init migrate core portal proxy', YODA_PROXY_ENABLED: null }
+    const listening = (dir: string, port: number) => {
+      mkdirSync(join(dir, 'proc-net'), { recursive: true })
+      writeFileSync(join(dir, 'proc-net/tcp6'), `  sl  local_address                         remote_address                        st\n   0: 00000000000000000000000000000000:${port.toString(16).toUpperCase().padStart(4, '0')} 00000000000000000000000000000000:0000 0A 00000000:00000000\n`)
     }
-    const PROXY = { FAKE_SERVICES: 'init migrate core portal proxy' }
 
-    it('writes the profile, the name and the mode (internal by default) into the new .env, and deploys', async () => {
-      const r = await install(['--version', version, '--with-proxy', '--domain', 'portal.example.org'], PROXY)
+    it('installs with it on: an empty .env, the proxy pinned on, and https://<server address>/setup with the token command', async () => {
+      const r = await install(['--version', version], PROXY)
       expect(r.code, r.out).toBe(0)
-      expect(readFileSync(join(r.target, 'release.env'), 'utf8')).toContain('YODA_PROXY_ENABLED=true\n')
-      expect(readFileSync(join(r.target, '.env'), 'utf8')).toBe(
-        '# The built-in HTTPS proxy (install.sh --with-proxy; docs/operations.md, section 4b).\nCOMPOSE_PROFILES=proxy\nYODA_PROXY_DOMAIN=portal.example.org\nYODA_PROXY_CERT_MODE=internal\n',
-      )
-      expect(mode(join(r.target, '.env'))).toBe('600')
-      expect(existsSync(join(r.target, 'ops/proxy/Caddyfile'))).toBe(true)
-      expect(statSync(join(r.target, 'proxy/certs')).isDirectory()).toBe(true)
-      expect(r.out).toContain('built-in HTTPS proxy: https://portal.example.org (certificates: internal), written to')
-      expect(r.out).toContain('/proxy/root.crt (the internal CA')
-      expect(r.calls()).toContain('up -d --no-build')
+      expect(readFileSync(join(r.target, '.env'), 'utf8')).toBe('')
+      expect(readFileSync(join(r.target, 'release.env'), 'utf8')).toContain('COMPOSE_PROFILES=proxy\nYODA_PROXY_ENABLED=true\nYODA_PROXY_ADDRESS=192.0.2.10\n')
+      expect(r.out).toContain('  Open the setup wizard from a PC on this network: https://192.0.2.10/setup')
+      expect(r.out).toContain('https://192.0.2.10/api/proxy/root.crt')
+      expect(r.out).toContain('exec core yoda-admin setup-token')
+      expect(r.out).not.toContain('ssh -L')
+      expect(r.calls()).toContain('caddy validate')
       rmSync(r.dir, { recursive: true, force: true })
     })
 
-    it.runIf(has('openssl'))('copies the organisation certificate and key for --cert-mode files (key 0600), with other ports', async () => {
-      const s = mkdtempSync(join(tmpdir(), 'yoda-certs-'))
-      const c = certs(s)
-      const r = await install(['--version', version, '--with-proxy', '--domain=portal.example.org', '--cert-mode', 'files', '--cert', c.cert, '--key', c.key, '--http-port', '8080', '--https-port', '8443'], PROXY)
+    it('--no-proxy writes YODA_PROXY_ENABLED=false into .env and deploys without it', async () => {
+      const r = await install(['--version', version, '--no-proxy'], PROXY)
       expect(r.code, r.out).toBe(0)
-      expect(readFileSync(join(r.target, 'proxy/certs/cert.pem'))).toEqual(readFileSync(c.cert))
-      expect(readFileSync(join(r.target, 'proxy/certs/key.pem'))).toEqual(readFileSync(c.key))
-      expect(mode(join(r.target, 'proxy/certs/key.pem'))).toBe('600')
-      expect(mode(join(r.target, 'proxy/certs/cert.pem'))).toBe('644')
-      const env = readFileSync(join(r.target, '.env'), 'utf8')
-      expect(env).toContain('YODA_PROXY_CERT_MODE=files\nYODA_PROXY_HTTP_PORT=8080\nYODA_PROXY_HTTPS_PORT=8443\n')
-      expect(env).not.toContain('PRIVATE KEY')
-      expect(r.out).toContain('https://portal.example.org:8443 (certificates: files)')
-      expect(r.out).not.toContain('expires within 30 days')
-      rmSync(r.dir, { recursive: true, force: true })
-      rmSync(s, { recursive: true, force: true })
-    })
-
-    it.runIf(has('openssl'))('checks the organisation certificate before writing anything: the name, the key, the time left', async () => {
-      const s = mkdtempSync(join(tmpdir(), 'yoda-certs-'))
-      const other = certs(s, { san: 'DNS:other.example.org', name: '-other' })
-      const good = certs(s)
-      const files = (c: string, k: string) => ['--version', version, '--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'files', '--cert', c, '--key', k]
-      // Only the subject alternative names count, as in browsers (the CN is portal.example.org in both).
-      await refuses(await install(files(other.cert, other.key), PROXY), /does not name portal\.example\.org in its subject alternative names/)
-      await refuses(await install(files(good.cert, other.key), PROXY), /is not the private key of/)
-      const wild = certs(s, { san: 'DNS:*.example.org', name: '-wild' })
-      const w = await install(files(wild.cert, wild.key), PROXY)
-      expect(w.code, w.out).toBe(0)
-      rmSync(w.dir, { recursive: true, force: true })
-      const soon = certs(s, { days: '10', name: '-soon' })
-      const r = await install(files(soon.cert, soon.key), PROXY)
-      expect(r.code, r.out).toBe(0)
-      expect(r.out).toMatch(/warning: .*c-soon\.pem expires within 30 days/)
-      rmSync(r.dir, { recursive: true, force: true })
-      rmSync(s, { recursive: true, force: true })
-    })
-
-    it('writes the ACME email for --cert-mode acme and warns that the host must be reachable', async () => {
-      const r = await install(['--version', version, '--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'acme', '--acme-email', 'it@example.org'], PROXY)
-      expect(r.code, r.out).toBe(0)
-      const env = readFileSync(join(r.target, '.env'), 'utf8')
-      expect(env).toContain('YODA_PROXY_CERT_MODE=acme\nYODA_PROXY_ACME_EMAIL=it@example.org\n')
-      expect(env).not.toContain('YODA_PROXY_ACME_CA')
-      expect(r.out).toContain('reachable from the internet on ports 80 and 443')
+      expect(readFileSync(join(r.target, '.env'), 'utf8')).toContain('\nYODA_PROXY_ENABLED=false\n')
+      expect(readFileSync(join(r.target, 'release.env'), 'utf8')).toContain('COMPOSE_PROFILES=\nYODA_PROXY_ENABLED=\n')
+      expect(r.out).not.toContain('Open the setup wizard from a PC')
+      expect(r.calls()).not.toContain('caddy')
       rmSync(r.dir, { recursive: true, force: true })
     })
 
-    it('writes Let\'s Encrypt\'s staging directory for --acme-staging', async () => {
-      const r = await install(['--version', version, '--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'acme', '--acme-email', 'it@example.org', '--acme-staging', '--https-port', '443'], PROXY)
+    it('--http-port and --https-port go into .env, and the address carries the HTTPS port', async () => {
+      const r = await install(['--version', version, '--http-port', '8080', '--https-port', '8443'], PROXY)
       expect(r.code, r.out).toBe(0)
-      expect(readFileSync(join(r.target, '.env'), 'utf8')).toContain('YODA_PROXY_ACME_EMAIL=it@example.org\n# Let\'s Encrypt staging (a trial: browsers do not trust it); remove for a real certificate.\nYODA_PROXY_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory\n')
+      expect(readFileSync(join(r.target, '.env'), 'utf8')).toBe('# The built-in HTTPS proxy (docs/operations.md, section 4b), written by install.sh.\nYODA_PROXY_HTTP_PORT=8080\nYODA_PROXY_HTTPS_PORT=8443\n')
+      expect(r.out).toContain('https://192.0.2.10:8443/setup')
       rmSync(r.dir, { recursive: true, force: true })
+    })
+
+    it('--with-proxy is accepted and changes nothing (it is on anyway)', async () => {
+      const r = await install(['--version', version, '--with-proxy'], PROXY)
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('note: --with-proxy is no longer needed: the built-in HTTPS proxy is on by default')
+      expect(readFileSync(join(r.target, '.env'), 'utf8')).toBe('')
+      rmSync(r.dir, { recursive: true, force: true })
+    })
+
+    it('says how to open the ports when ufw is on (never changing the firewall)', async () => {
+      const r0 = sandbox()
+      mkdirSync(join(r0.dir, 'root/etc/ufw'), { recursive: true })
+      writeFileSync(join(r0.dir, 'root/etc/ufw/ufw.conf'), 'ENABLED=yes\nLOGLEVEL=low\n')
+      const r = await install(['--version', version], { ...PROXY, YODA_SYSROOT: join(r0.dir, 'root') })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('The firewall (ufw) is on: open the proxy\'s ports for the staff PCs with: sudo ufw allow 80,443/tcp')
+      expect(r.calls()).not.toContain('ufw')
+      rmSync(r.dir, { recursive: true, force: true })
+      rmSync(r0.dir, { recursive: true, force: true })
+    })
+
+    it.each([[80], [443]])('stops before downloading anything when port %i is taken, naming --no-proxy', async (port) => {
+      const s = sandbox()
+      listening(s.dir, port)
+      const target = join(s.dir, 'srv', 'yoda')
+      const script = join(s.dir, 'install.sh')
+      writeFileSync(script, good['install.sh']!)
+      requests = []
+      const env = Object.fromEntries(Object.entries({ ...s.env, YODA_RELEASE_PUBKEY: pub, FAKE_SERVICES: 'init migrate core portal proxy' }).filter(([k]) => k !== 'YODA_PROXY_ENABLED'))
+      const r = await run('sh', [script, '--dir', target, '--base-url', base, '--version', version], { env })
+      expect(r.code).toBe(1)
+      expect(r.out).toContain(`port ${port} is already in use on this host`)
+      expect(r.out).toContain('--no-proxy')
+      expect(requests).toEqual([])
+      expect(existsSync(target)).toBe(false)
+      // --no-proxy needs no port.
+      const ok = await run('sh', [script, '--dir', target, '--base-url', base, '--version', version, '--no-proxy'], { env })
+      expect(ok.code, ok.out).toBe(0)
+      rmSync(s.dir, { recursive: true, force: true })
     })
 
     it.each([
-      [['--with-proxy'], /--with-proxy needs --domain/],
-      [['--with-proxy', '--domain', 'https://portal.example.org'], /--domain must be a host name/],
-      [['--with-proxy', '--domain', 'portal.example.org/x'], /--domain must be a host name/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'self'], /--cert-mode must be internal, files or acme/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'files'], /needs --cert .* and --key/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'files', '--cert', '/nonexistent/c.pem', '--key', '/nonexistent/k.pem'], /cannot read the certificate/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--cert', '/etc/hosts'], /--cert and --key are for --cert-mode files only/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'acme'], /--cert-mode acme needs --acme-email/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'acme', '--acme-email', 'it@example.org;x'], /not an email address/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--acme-email', 'it@example.org'], /--acme-email is for --cert-mode acme only/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--https-port', '70000'], /not a port number/],
-      [['--domain', 'portal.example.org'], /go with --with-proxy/],
-      [['--cert-mode', 'internal'], /go with --with-proxy/],
-      [['--acme-staging'], /go with --with-proxy/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--acme-staging'], /--acme-staging is for --cert-mode acme only/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'acme', '--acme-email', 'it@example.org', '--https-port', '8443'], /--cert-mode acme needs ports 80 and 443/],
-      [['--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'acme', '--acme-email', 'it@example.org', '--http-port', '8080'], /--cert-mode acme needs ports 80 and 443/],
+      [['--domain', 'portal.example.org'], '--domain is no longer set at install time'],
+      [['--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'acme', '--acme-email', 'it@example.org'], '--domain --cert-mode --acme-email are no longer set at install time'],
+      [['--cert=/etc/hosts', '--key=/etc/hosts'], '--cert --key are no longer set at install time'],
+      [['--acme-staging'], '--acme-staging is no longer set at install time'],
+      [['--no-proxy', '--with-proxy'], '--with-proxy and --no-proxy contradict each other'],
+      [['--no-proxy', '--https-port', '8443'], '--http-port and --https-port are the built-in proxy'],
+      [['--https-port', '70000'], 'not a port number: 70000'],
     ])('refuses %j before downloading anything', async (args, message) => {
-      await refuses(await install(['--version', version, ...args]), message)
-    })
-
-    it.each([['1.0.0'], ['1.0.3'], ['0.9.0']])('refuses --with-proxy for release %s, which has no proxy, before downloading anything', async (v) => {
-      await refuses(await install(['--version', v, '--with-proxy', '--domain', 'portal.example.org']), /the built-in HTTPS proxy \(--with-proxy\) needs release 1\.1\.0 or later; this is /)
-    })
-
-    it('refuses a non-PEM key for --cert-mode files', async () => {
-      const s = mkdtempSync(join(tmpdir(), 'yoda-certs-'))
-      writeFileSync(join(s, 'c.pem'), '-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n')
-      writeFileSync(join(s, 'k.pem'), 'not a key\n')
-      await refuses(await install(['--version', version, '--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'files', '--cert', join(s, 'c.pem'), '--key', join(s, 'k.pem')]), /is not a PEM private key/)
-      rmSync(s, { recursive: true, force: true })
+      requests = []
+      const r = await install(['--version', version, ...args], PROXY)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain(message)
+      if (message.includes('no longer')) expect(r.out).toContain('https://<this server>/setup')
+      expect(requests).toEqual([])
+      expect(existsSync(r.target)).toBe(false)
+      rmSync(r.dir, { recursive: true, force: true })
     })
   })
 
@@ -1303,19 +1422,13 @@ esac`)
       done(h)
     })
 
-    it('reports curl, tar and sha256sum missing too, and openssl only for --cert-mode files', async () => {
+    it('reports curl, tar and sha256sum missing too, and never openssl (the certificate is checked in the app)', async () => {
       const h = host({ have: ['minisign', 'docker'], os: 'ID=alpine\n', hide: ['tar', 'sha256sum', 'shasum', 'openssl'] })
       const r = await h.go()
       expect(r.code).toBe(1)
       expect(r.out).toContain('missing or too old:\n  - curl: not found (downloads the release)\n  - tar: not found (unpacks the release)\n  - sha256sum or shasum: not found (checks the release checksum)\n')
       expect(r.out).toContain('this system is alpine')
       expect(r.out).not.toContain('openssl')
-      const dir = mkdtempSync(join(tmpdir(), 'yoda-certs-'))
-      writeFileSync(join(dir, 'c.pem'), '-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n')
-      writeFileSync(join(dir, 'k.pem'), '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n')
-      const f = await h.go(['--with-proxy', '--domain', 'portal.example.org', '--cert-mode', 'files', '--cert', join(dir, 'c.pem'), '--key', join(dir, 'k.pem')])
-      expect(f.out).toContain('  - openssl: not found (checks the --cert-mode files certificate)')
-      rmSync(dir, { recursive: true, force: true })
       done(h)
     })
 

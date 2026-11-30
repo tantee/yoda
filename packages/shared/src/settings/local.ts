@@ -275,7 +275,7 @@ export const OPTIONAL_SETUP_STEPS: readonly SetupStepId[] = ['email', 'line', 't
 /** What completing setup checks in one transaction (8.1); the sign-in test is the claim's sign-in. */
 export const REQUIRED_FOR_COMPLETION: readonly SetupStepId[] = ['organisation', 'admin', 'kit', 'claim']
 /** The settings categories the wizard reads, saves and tests through the setup session. */
-export const SETUP_CATEGORIES = ['general', 'signin', 'email', 'line', 'telegram', 'gitlab', 'ai', 'backups', 'storage'] as const
+export const SETUP_CATEGORIES = ['general', 'network', 'signin', 'email', 'line', 'telegram', 'gitlab', 'ai', 'backups', 'storage'] as const
 
 export const SetupStepState = z.enum(['todo', 'done', 'skipped'])
 export type SetupStepState = z.infer<typeof SetupStepState>
@@ -300,43 +300,102 @@ export const SetupProgress = z.object({
 })
 export type SetupProgress = z.infer<typeof SetupProgress>
 
-/** How the built-in HTTPS proxy gets its certificate (YODA_PROXY_CERT_MODE; docs/operations.md, section 4b). */
+/**
+ * How the built-in HTTPS proxy gets the public name's certificate (docs/operations.md, section 4b): `internal`
+ * (Caddy's own CA, whose root the staff PCs trust), `files` (the organisation's certificate and key, uploaded in the
+ * app) or `acme` (Let's Encrypt: only for a name reachable from the internet on ports 80 and 443). The server's own
+ * address always has an internal-CA certificate, whatever the mode.
+ */
 export const PROXY_CERT_MODES = ['internal', 'files', 'acme'] as const
 export const ProxyCertMode = z.enum(PROXY_CERT_MODES)
 export type ProxyCertMode = z.infer<typeof ProxyCertMode>
 
+/** The public facts of a certificate (what any browser sees): never a key. */
+export const ProxyCertInfo = z.object({
+  subject: z.string(),
+  issuer: z.string(),
+  names: z.array(z.string()),
+  validFrom: z.string(),
+  validTo: z.string(),
+  /** SHA-256 of the certificate (public), to compare with what a staff PC shows. */
+  fingerprint256: z.string(),
+})
+export type ProxyCertInfo = z.infer<typeof ProxyCertInfo>
+
 /**
- * The setup wizard's read-only card on the built-in HTTPS proxy (`GET /setup/proxy`). Core reads only what the proxy
- * presents to any client (the certificate of its TLS handshake), never its files or keys. Off: an external reverse
- * proxy (or none yet) gives the portal its HTTPS.
+ * The built-in HTTPS proxy as core sees it (`GET /setup/proxy`, `GET /admin/proxy`): on or off, the server address
+ * it answers from the first start, the public name and certificate mode in effect, and the certificate the proxy
+ * presents for that name (a TLS handshake to the `proxy` service: what any client sees, never its files or keys).
+ * Off: the organisation's own reverse proxy gives the portal its HTTPS.
  */
 export const ProxyStatus = z.object({
   enabled: z.boolean(),
+  /** The public name (YODA_PROXY_DOMAIN or the Network/HTTPS setting), or null: the server address only. */
   domain: z.string().nullable(),
   certMode: ProxyCertMode.nullable(),
   /** https://<domain>, with the port when it is not 443. */
   publicUrl: z.string().nullable(),
+  /** The server's address (deploy.sh found it), with the internal CA's certificate; null while the proxy is off. */
+  address: z.string().nullable(),
+  /** https://<address>, with the port when it is not 443: where the setup wizard and /recovery always answer. */
+  serverUrl: z.string().nullable(),
+  /** The server's host names, which get internal-CA certificates too. */
+  hostNames: z.array(z.string()),
+  acmeEmail: z.string().nullable(),
+  /** The proxy settings set in .env (locked in the app until the line is removed), by env name. */
+  locked: z.array(z.string()),
+  /** The organisation's certificate stored in the app (files mode), or null. */
+  uploaded: ProxyCertInfo.nullable(),
+  /** Files mode without an uploaded certificate: proxy/certs/cert.pem on the host (an install from before 1.4.0). */
+  hostFiles: z.boolean(),
   /** The X-Forwarded-For hops core believes (2 with the proxy). */
   trustedProxyHops: z.number().int(),
-  /** The proxy answered a TLS handshake for the domain; null while it is off. */
+  /** The proxy answered a TLS handshake for the public name (or the server address); null while it is off. */
   reachable: z.boolean().nullable(),
   /** Why it did not: `timeout`, `refused`, `not_found` (no proxy container), `tls_failed` or `no_domain`. */
   error: z.string().nullable(),
   /** YODA_PROXY_* names whose value core could not use and ignored (e.g. a wildcard domain); empty normally. */
   invalid: z.array(z.string()),
-  certificate: z
-    .object({
-      subject: z.string(),
-      issuer: z.string(),
-      names: z.array(z.string()),
-      validFrom: z.string(),
-      validTo: z.string(),
-      /** SHA-256 of the certificate (public), to compare with what a staff PC shows. */
-      fingerprint256: z.string(),
-    })
-    .nullable(),
+  certificate: ProxyCertInfo.nullable(),
+  /** The certificate the server address presents (internal CA). */
+  serverCertificate: ProxyCertInfo.nullable(),
+  /** The last apply through the app (or core's start), or null. */
+  lastApply: z.object({ at: z.string(), ok: z.boolean(), code: z.string().nullable() }).nullable(),
 })
 export type ProxyStatus = z.infer<typeof ProxyStatus>
+
+/**
+ * The Network/HTTPS form, for its test and its apply: the public name (empty: the server address only), the
+ * certificate mode, the ACME email (acme), and for `files` a new certificate (PEM, the chain after it) and its key.
+ * Files mode without them keeps the certificate already stored.
+ */
+export const ProxyHttpsBody = z.object({
+  domain: z.string().trim().max(253).nullable(),
+  certMode: ProxyCertMode,
+  acmeEmail: z.string().trim().max(254).nullable().optional(),
+  certPem: z.string().max(65_536).optional(),
+  keyPem: z.string().max(65_536).optional(),
+})
+export type ProxyHttpsBody = z.infer<typeof ProxyHttpsBody>
+
+/**
+ * A test or an apply. Check ids: `domain`, `dns` (the name resolves), `ports` (acme: 80 and 443), `email`,
+ * `certificate` (it parses), `key` (the key is the certificate's), `names` (it names the domain), `expiry`
+ * (valid now; `expires_soon` under 30 days is a warning that passes), `public_url` (the public URL can follow the
+ * name), `proxy` (Caddy took the configuration) and `handshake` (the proxy presents the new certificate). An apply
+ * whose `proxy` or `handshake` check fails is rolled back: the proxy runs the previous configuration again.
+ */
+export const ProxyHttpsResult = z.object({
+  ok: z.boolean(),
+  /** Apply only: the new configuration is running (false for a test, a refusal or a rollback). */
+  applied: z.boolean(),
+  rolledBack: z.boolean(),
+  checks: z.array(SettingsTestCheck),
+  /** The certificate tested (files mode), or the one the proxy presents after the apply. */
+  certificate: ProxyCertInfo.nullable(),
+  status: ProxyStatus.nullable(),
+})
+export type ProxyHttpsResult = z.infer<typeof ProxyHttpsResult>
 
 /** Marks a step the server cannot see for itself: the system check viewed, an optional step done or skipped. */
 export const SetupStepBody = z.object({ step: z.enum(['check', 'email', 'line', 'telegram', 'more']), state: z.enum(['done', 'skipped']) })

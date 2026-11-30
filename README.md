@@ -37,13 +37,24 @@ Requesters outside IT get a simpler portal: their own requests, questions to ans
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
 ```
 
-It installs the latest release into `/srv/yoda`. Options go after `sh -s --`, for example a pinned release with
-the built-in HTTPS proxy:
+It installs the latest release into `/srv/yoda` and starts it behind the built-in HTTPS proxy (Caddy), which
+listens on ports 80 and 443. At the end it prints the setup wizard's address, `https://<server IP>/setup`, and the
+command that shows the setup token. Open it from any PC on the network: no SSH tunnel. The browser warns about the
+certificate at first, because it comes from the server's own certificate authority; the wizard explains the
+warning and how to download and trust the root certificate. In the wizard you then set the public name staff will
+use (such as `portal.example.org`) and its certificate: the internal CA, your organisation's certificate, or
+Let's Encrypt. You can change them later in Admin > System settings > Network/HTTPS.
+
+Options go after `sh -s --`, for example a pinned release, or `--no-proxy` when your own reverse proxy gives Yoda
+its HTTPS:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org
+  sh -s -- --version 1.4.0 --dir /srv/yoda
 ```
+
+Ports 80 and 443 must be free on the host (the installer checks), and reachable from the staff PCs: with ufw,
+`sudo ufw allow 80,443/tcp`.
 
 **Requirements.** The installer checks them first, names whatever is missing or too old, and on Debian, Ubuntu
 and the RHEL family offers to install it (with sudo; it prints every command first, then asks once on the
@@ -51,7 +62,7 @@ terminal, or `--yes` answers yes):
 
 - Docker Engine 24+ with the Compose plugin v2.24+ (from Docker's own repository), and a user who may run
   `docker` (the installer offers to add you to the `docker` group);
-- `curl`, `tar`, `sha256sum` (or `shasum`) and `minisign`, plus `openssl` for `--cert-mode files`;
+- `curl`, `tar`, `sha256sum` (or `shasum`) and `minisign`;
 - about 10 GB free for the database, files and backups.
 
 **What you trust.** Piping trusts GitHub's TLS for `install.sh` itself. Everything it downloads after that is
@@ -89,7 +100,8 @@ in the signed bundle.
 To install from an internal mirror, pass `--base-url` and `--image-prefix` with a pinned `--version`
 ([releasing, internal mirror](docs/releasing.md#internal-mirror)).
 
-Then open `https://<your portal>/setup` and follow the setup wizard. Details: [install guide](docs/guides/install.md).
+Then open the address the installer printed (`https://<server IP>/setup`) and follow the setup wizard. Details:
+[install guide](docs/guides/install.md).
 
 **Development** (Node 22, pnpm 10, Docker):
 

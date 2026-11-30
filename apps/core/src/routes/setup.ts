@@ -15,7 +15,7 @@ import { invalidState, notFound } from '../auth/plugin.js'
 import { setupState as setupStateTable } from '../db/schema.js'
 import { createAdmin, firstAdmin, MasterKeyUnavailable, PENDING_TOTP_AAD, setTotp, totpRequired } from '../local/break-glass.js'
 import { verifyPassword } from '../local/password.js'
-import { invalidCredentials, nowOf, secondFactorRequired, secretsUnavailable, storeOf, takeLimit, weakPassword, whereFrom, invalidCode } from '../local/http.js'
+import { invalidCredentials, localHost, nowOf, secondFactorRequired, secretsUnavailable, storeOf, takeLimit, weakPassword, whereFrom, invalidCode } from '../local/http.js'
 import {
   createSession,
   deleteSession,
@@ -82,7 +82,7 @@ export function setupRoutes(app: FastifyInstance): void {
       detectedUrl: `${request.protocol}://${request.host}`,
       https: isHttps(request),
       session: !!mine,
-      totpRequired: totpRequired(s, request.hostname),
+      totpRequired: totpRequired(s, localHost(app, request)),
       steps: { admin: (await firstAdmin(app.deps.db)) ? 'done' : 'todo' },
     }
   })
@@ -193,7 +193,7 @@ export function setupRoutes(app: FastifyInstance): void {
       const step = verifyTotp(seed, body.totpCode, { now: now.getTime() })
       if (step === null) throw invalidCode()
       totp = { seed, step }
-    } else if (totpRequired(s, request.hostname)) {
+    } else if (totpRequired(s, localHost(app, request))) {
       throw secondFactorRequired()
     }
     let created

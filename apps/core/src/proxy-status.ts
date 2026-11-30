@@ -1,11 +1,14 @@
-import type { ProxyStatus } from '@yoda/shared'
+import type { ProxyCertInfo, ProxyStatus } from '@yoda/shared'
 import { isIP } from 'node:net'
 import { connect, type PeerCertificate } from 'node:tls'
 import type { Config } from './config.js'
+import { namesOfAltNames } from './proxy/certs.js'
+import type { ProxyManager } from './proxy/manager.js'
+import type { SettingsStore } from './settings/store.js'
 
 /**
- * The built-in HTTPS proxy as core sees it, for the setup wizard's read-only status card (docs/operations.md,
- * section 4b). Core opens a TLS handshake to the `proxy` service on the compose network for the configured name and
+ * The built-in HTTPS proxy as core sees it, for the setup wizard and System settings → Network/HTTPS
+ * (docs/operations.md, section 4b). Core opens a TLS handshake to the `proxy` service on the compose network for the configured name and
  * reads the certificate it presents: the same public facts any browser sees (subject, issuer, names, validity,
  * fingerprint). It never reads the proxy's files: its volume holds the internal CA's private key and is mounted in
  * the proxy only. The handshake does not check the chain (an internal CA is not in core's trust store); nothing is
@@ -41,6 +44,74 @@ export const tlsProbe: ProxyProbe = ({ host, port, servername, timeoutMs }) =>
     })
   })
 
+/** The proxy settings that .env can set (then imported and locked in the app). */
+const PROXY_ENV_KEYS = ['proxy.domain', 'proxy.certMode', 'proxy.acmeEmail'] as const
+
+export async function proxyStatus(
+  config: Config,
+  opts: { store?: SettingsStore; manager?: ProxyManager | null; probe?: ProxyProbe; timeoutMs?: number } = {},
+): Promise<ProxyStatus> {
+  const hops = config.trustedProxyHops ?? 1
+  const p = config.proxy
+  const off: ProxyStatus = {
+    enabled: false,
+    domain: null,
+    certMode: null,
+    publicUrl: null,
+    address: null,
+    serverUrl: null,
+    hostNames: [],
+    acmeEmail: null,
+    locked: [],
+    uploaded: null,
+    hostFiles: false,
+    trustedProxyHops: hops,
+    reachable: null,
+    error: null,
+    invalid: [],
+    certificate: null,
+    serverCertificate: null,
+    lastApply: null,
+  }
+  if (!p) return off
+  const probe = opts.probe ?? tlsProbe
+  const timeoutMs = opts.timeoutMs ?? 3000
+  const store = opts.store
+  const get = (k: (typeof PROXY_ENV_KEYS)[number]) => (store ? (store.info(k).value as string | undefined) : undefined) ?? null
+  const domain = get('proxy.domain')
+  const certMode = (get('proxy.certMode') as ProxyStatus['certMode']) ?? 'internal'
+  const port = p.httpsPort === 443 ? '' : `:${p.httpsPort}`
+  const host = (h: string) => (isIP(h) === 6 ? `[${h}]` : h)
+  const uploaded = store && opts.manager ? opts.manager.uploaded(store) : null
+  const base: ProxyStatus = {
+    ...off,
+    enabled: true,
+    domain,
+    certMode,
+    publicUrl: domain ? `https://${host(domain)}${port}` : null,
+    address: p.address,
+    serverUrl: `https://${host(p.address)}${port}`,
+    hostNames: p.hostNames,
+    acmeEmail: get('proxy.acmeEmail'),
+    locked: store ? PROXY_ENV_KEYS.filter((k) => store.info(k).source === 'env').map((k) => store.info(k).envName ?? k) : [],
+    uploaded,
+    hostFiles: certMode === 'files' && !uploaded,
+    invalid: p.invalid,
+    lastApply: opts.manager?.lastApply ?? null,
+  }
+  const look = async (servername: string | undefined) => {
+    const r = await probe({ host: PROXY_HOST, port: p.httpsPort, ...(servername ? { servername } : {}), timeoutMs })
+    return r.ok ? { ok: true as const, info: infoOf(r.cert) } : r
+  }
+  // SNI carries host names only (RFC 6066): for an address the proxy picks the server address's certificate.
+  const server = await look(isIP(p.address) ? undefined : p.address)
+  const serverCertificate = server.ok ? server.info : null
+  if (!domain) return { ...base, reachable: server.ok, error: server.ok ? null : server.error, serverCertificate }
+  const r = await look(domain)
+  if (!r.ok) return { ...base, reachable: false, error: r.error, serverCertificate }
+  return { ...base, reachable: true, error: null, certificate: r.info, serverCertificate }
+}
+
 const nameOf = (dn: PeerCertificate['subject'] | undefined): string => {
   if (!dn) return ''
   const pick = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join(', ') : (v ?? ''))
@@ -49,42 +120,18 @@ const nameOf = (dn: PeerCertificate['subject'] | undefined): string => {
   return [cn, o && o !== cn ? o : ''].filter(Boolean).join(' · ')
 }
 
-const namesOf = (cert: PeerCertificate): string[] =>
-  (cert.subjectaltname ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s.startsWith('DNS:') || s.startsWith('IP Address:'))
-    .map((s) => s.replace(/^DNS:|^IP Address:/, ''))
-
 const iso = (s: string | undefined): string => {
   const d = s ? new Date(s) : null
   return d && !Number.isNaN(d.getTime()) ? d.toISOString() : ''
 }
 
-export async function proxyStatus(config: Config, probe: ProxyProbe = tlsProbe, timeoutMs = 3000): Promise<ProxyStatus> {
-  const hops = config.trustedProxyHops ?? 1
-  const p = config.proxy
-  if (!p) return { enabled: false, domain: null, certMode: null, publicUrl: null, trustedProxyHops: hops, reachable: null, error: null, invalid: [], certificate: null }
-  const host = isIP(p.domain ?? '') === 6 ? `[${p.domain}]` : p.domain
-  const publicUrl = host ? `https://${host}${p.httpsPort === 443 ? '' : `:${p.httpsPort}`}` : null
-  const base = { enabled: true, domain: p.domain, certMode: p.certMode, publicUrl, trustedProxyHops: hops, invalid: p.invalid }
-  if (!p.domain) return { ...base, reachable: false, error: 'no_domain', certificate: null }
-  // SNI carries host names only (RFC 6066): for an address the proxy picks its certificate without it.
-  const servername = isIP(p.domain) ? undefined : p.domain
-  const r = await probe({ host: PROXY_HOST, port: p.httpsPort, ...(servername ? { servername } : {}), timeoutMs })
-  if (!r.ok) return { ...base, reachable: false, error: r.error, certificate: null }
-  const c = r.cert
+export function infoOf(c: PeerCertificate): ProxyCertInfo {
   return {
-    ...base,
-    reachable: true,
-    error: null,
-    certificate: {
-      subject: nameOf(c.subject),
-      issuer: nameOf(c.issuer),
-      names: namesOf(c),
-      validFrom: iso(c.valid_from),
-      validTo: iso(c.valid_to),
-      fingerprint256: c.fingerprint256 ?? '',
-    },
+    subject: nameOf(c.subject),
+    issuer: nameOf(c.issuer),
+    names: namesOfAltNames(c.subjectaltname),
+    validFrom: iso(c.valid_from),
+    validTo: iso(c.valid_to),
+    fingerprint256: c.fingerprint256 ?? '',
   }
 }

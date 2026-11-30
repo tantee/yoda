@@ -68,13 +68,20 @@ export type Config = {
    */
   trustedProxyHops?: number
   /**
-   * The optional built-in HTTPS proxy (YODA_PROXY_*; docs/operations.md, section 4b), when deploy.sh found its
-   * profile on. Read only for the setup wizard's status card.
+   * The built-in HTTPS proxy (YODA_PROXY_*; docs/operations.md, section 4b), when deploy.sh pinned it on. The public
+   * name, certificate mode and ACME email are settings (the store, env first); these are the host's facts.
    */
   proxy?: {
-    domain: string | null
-    certMode: 'internal' | 'files' | 'acme'
     httpsPort: number
+    httpPort: number
+    /** The server's address (an IPv4 address or a host name), deploy.sh's pin. */
+    address: string
+    /** The server's host names (internal-CA certificates too). */
+    hostNames: string[]
+    /** Where core writes the proxy's site file (the proxy-state volume); unset: core cannot apply (status only). */
+    stateDir?: string
+    /** The proxy's admin API socket (the proxy-admin volume); unset: core cannot apply. */
+    adminSocket?: string
     /** The YODA_PROXY_* names whose value core could not use (ignored, reported on the card; never a boot failure). */
     invalid: string[]
   }
@@ -147,13 +154,19 @@ export const envSchema = z.object({
   YODA_DEV_SKIP_SETUP: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).default('false')),
   // Proxies in front of core whose X-Forwarded-For entry counts: 1 = the portal only, 2 = portal behind a reverse proxy.
   YODA_TRUSTED_PROXY_HOPS: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).max(5).default(1)),
-  // The built-in HTTPS proxy (deploy.sh pins YODA_PROXY_ENABLED=true when its profile is on): the wizard's status card.
-  // Read leniently (proxyConfig below): a status card never stops core from starting; anything but `true` is off.
-  // The defaults are the settings registry's (proxy.*); an empty value counts as unset there too.
+  // The built-in HTTPS proxy (deploy.sh pins YODA_PROXY_ENABLED=true when it runs). Read leniently (proxyConfig
+  // below): a bad value never stops core from starting; anything but `true` is off. The public name, mode and ACME
+  // email are settings (the store reads them; envSchema only lists them, the registry's envName).
   YODA_PROXY_ENABLED: z.string().default('false'),
   YODA_PROXY_DOMAIN: z.string().optional(),
   YODA_PROXY_CERT_MODE: z.string().default('internal'),
+  YODA_PROXY_ACME_EMAIL: z.string().optional(),
   YODA_PROXY_HTTPS_PORT: z.string().default('443'),
+  YODA_PROXY_HTTP_PORT: z.string().default('80'),
+  YODA_PROXY_ADDRESS: z.string().default('127.0.0.1'),
+  YODA_HOST_NAMES: z.string().default(''),
+  YODA_PROXY_STATE_DIR: z.string().optional(),
+  YODA_PROXY_ADMIN_SOCKET: z.string().optional(),
   // Yoda Reporter: where core finds the release zip and CRX it serves; the first directory holding the file wins.
   YODA_EXTENSION_DIRS: emptyUnset(z.string().default('/srv/yoda-extension,/app/extension')),
   YODA_SETTINGS_IMPORT: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).default('true')),
@@ -221,25 +234,41 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   }
 }
 
-/** One host name (no scheme, port, path or wildcard), as install.sh and deploy.sh accept it. */
-const PROXY_DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+/** One host name (no scheme, port, path or wildcard), as deploy.sh accepts it. */
+const HOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
 
 /**
- * The built-in proxy's values as compose gives them (deploy.sh checked them before the start). A value core cannot
- * use is ignored and named in `invalid`, for the card: the domain then is null, the mode `internal` (compose's
- * default, as for an empty one) and the port 443.
+ * The built-in proxy's host facts as compose gives them (deploy.sh pinned them). A value core cannot use is ignored
+ * and named in `invalid`, for the card: the address then is 127.0.0.1 and the ports 443 and 80.
  */
-function proxyConfig(e: { YODA_PROXY_DOMAIN?: string; YODA_PROXY_CERT_MODE?: string; YODA_PROXY_HTTPS_PORT?: string }): NonNullable<Config['proxy']> {
+function proxyConfig(e: {
+  YODA_PROXY_HTTPS_PORT?: string
+  YODA_PROXY_HTTP_PORT?: string
+  YODA_PROXY_ADDRESS?: string
+  YODA_HOST_NAMES?: string
+  YODA_PROXY_STATE_DIR?: string
+  YODA_PROXY_ADMIN_SOCKET?: string
+}): NonNullable<Config['proxy']> {
   const invalid: string[] = []
-  const rawDomain = e.YODA_PROXY_DOMAIN?.trim().toLowerCase() ?? ''
-  const domain = rawDomain === '' ? null : PROXY_DOMAIN.test(rawDomain) ? rawDomain : (invalid.push('YODA_PROXY_DOMAIN'), null)
-  const rawMode = e.YODA_PROXY_CERT_MODE?.trim() ?? ''
-  const modes = ['internal', 'files', 'acme'] as const
-  const certMode = rawMode === '' ? 'internal' : (modes as readonly string[]).includes(rawMode) ? (rawMode as (typeof modes)[number]) : (invalid.push('YODA_PROXY_CERT_MODE'), 'internal')
-  const rawPort = e.YODA_PROXY_HTTPS_PORT?.trim() ?? ''
-  const port = /^[1-9][0-9]{0,4}$/.test(rawPort) ? Number(rawPort) : Number.NaN
-  const httpsPort = rawPort === '' ? 443 : port <= 65535 ? port : (invalid.push('YODA_PROXY_HTTPS_PORT'), 443)
-  return { domain, certMode, httpsPort, invalid }
+  const port = (name: 'YODA_PROXY_HTTPS_PORT' | 'YODA_PROXY_HTTP_PORT', fallback: number) => {
+    const raw = e[name]?.trim() ?? ''
+    if (raw === '') return fallback
+    const n = /^[1-9][0-9]{0,4}$/.test(raw) ? Number(raw) : Number.NaN
+    if (n <= 65535) return n
+    invalid.push(name)
+    return fallback
+  }
+  const httpsPort = port('YODA_PROXY_HTTPS_PORT', 443)
+  const httpPort = port('YODA_PROXY_HTTP_PORT', 80)
+  const rawAddress = e.YODA_PROXY_ADDRESS?.trim().toLowerCase() ?? ''
+  const address = rawAddress === '' ? '127.0.0.1' : IPV4.test(rawAddress) || HOST_NAME.test(rawAddress) ? rawAddress : (invalid.push('YODA_PROXY_ADDRESS'), '127.0.0.1')
+  const names = (e.YODA_HOST_NAMES ?? '').split(',').map((n) => n.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean)
+  if (names.some((n) => !HOST_NAME.test(n) || IPV4.test(n))) invalid.push('YODA_HOST_NAMES')
+  const hostNames = [...new Set(names.filter((n) => HOST_NAME.test(n) && !IPV4.test(n) && n !== 'localhost' && n !== address))]
+  const stateDir = e.YODA_PROXY_STATE_DIR?.trim() || undefined
+  const adminSocket = e.YODA_PROXY_ADMIN_SOCKET?.trim() || undefined
+  return { httpsPort, httpPort, address, hostNames, ...(stateDir ? { stateDir } : {}), ...(adminSocket ? { adminSocket } : {}), invalid }
 }
 
 /** The values the bootstrap file may supply; env always wins (installer proposal §3.2). */

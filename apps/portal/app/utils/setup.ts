@@ -1,4 +1,4 @@
-import { CSRF_HEADER, OPTIONAL_SETUP_STEPS, SETUP_STEPS, normaliseCode, passwordIssue, publicUrlIssue, type ProxyStatus, type SetupProgress, type SetupStepId } from '@yoda/shared'
+import { CSRF_HEADER, OPTIONAL_SETUP_STEPS, SETUP_STEPS, normaliseCode, passwordIssue, publicUrlIssue, type ProxyCertMode, type ProxyHttpsBody, type ProxyStatus, type SettingsTestCheck, type SetupProgress, type SetupStepId } from '@yoda/shared'
 
 /**
  * The /setup wizard's plain logic (installer proposal §4.2, §4.3, §8): the cookie-session client, the step order
@@ -285,6 +285,7 @@ const ERRORS: Record<string, string> = {
   setting_locked: 'setup.error.settingLocked',
   invalid_settings: 'setup.error.invalidSettings',
   not_found: 'setup.error.done',
+  reauth_required: 'proxyHttps.reauth',
 }
 
 const STATES: Record<string, string> = {
@@ -293,6 +294,8 @@ const STATES: Record<string, string> = {
   no_issuer: 'setup.error.noIssuer',
   no_admin: 'setup.error.noAdmin',
   totp_enabled: 'setup.error.totpEnabled',
+  proxy_off: 'proxyHttps.code.proxy_off',
+  use_proxy_apply: 'proxyHttps.code.use_proxy_apply',
 }
 
 /** The i18n key and values for a failed setup call. */
@@ -337,3 +340,63 @@ export function proxyCertState(s: ProxyStatus, now: Date): 'ok' | 'soon' | 'expi
   if (s.certMode === 'files' && to - now.getTime() < 30 * DAY_MS) return 'soon'
   return 'ok'
 }
+
+// ── Network/HTTPS: the built-in proxy's public name and certificate (wizard and System settings) ───────────────
+
+/** The form, as the person edits it. */
+export type ProxyForm = { domain: string; certMode: ProxyCertMode; acmeEmail: string; certPem: string; keyPem: string }
+
+export function proxyFormFrom(s: ProxyStatus | null): ProxyForm {
+  return { domain: s?.domain ?? '', certMode: s?.certMode ?? 'internal', acmeEmail: s?.acmeEmail ?? '', certPem: '', keyPem: '' }
+}
+
+/** The name as core will take it (trimmed, lower case, no trailing dot). */
+export const normaliseDomain = (d: string) => d.trim().toLowerCase().replace(/\.$/, '')
+
+/** The form differs from what the proxy runs (a new certificate always counts). */
+export function proxyFormDirty(f: ProxyForm, s: ProxyStatus | null): boolean {
+  if (!s) return false
+  if (normaliseDomain(f.domain) !== (s.domain ?? '')) return true
+  if (f.certMode !== (s.certMode ?? 'internal')) return true
+  if (f.certMode === 'acme' && f.acmeEmail.trim() !== (s.acmeEmail ?? '')) return true
+  return f.certMode === 'files' && !!(f.certPem.trim() || f.keyPem.trim())
+}
+
+/** The test and apply body. The certificate and key go only with files mode, and only when both are given. */
+export function proxyBody(f: ProxyForm): ProxyHttpsBody {
+  const domain = normaliseDomain(f.domain)
+  return {
+    domain: domain || null,
+    certMode: f.certMode,
+    ...(f.certMode === 'acme' ? { acmeEmail: f.acmeEmail.trim() || null } : {}),
+    ...(f.certMode === 'files' && f.certPem.trim() && f.keyPem.trim() ? { certPem: f.certPem, keyPem: f.keyPem } : {}),
+  }
+}
+
+/** What the form still needs before a test makes sense (null: nothing). */
+export function proxyFormIssue(f: ProxyForm, s: ProxyStatus | null): 'domain_required' | 'email_required' | 'certificate_required' | null {
+  const domain = normaliseDomain(f.domain)
+  if (f.certMode !== 'internal' && !domain) return 'domain_required'
+  if (f.certMode === 'acme' && !f.acmeEmail.trim()) return 'email_required'
+  if (f.certMode === 'files' && !(f.certPem.trim() && f.keyPem.trim()) && !s?.uploaded && !s?.hostFiles) return 'certificate_required'
+  return null
+}
+
+const PROXY_CHECKS = new Set(['domain', 'dns', 'ports', 'email', 'certificate', 'key', 'names', 'expiry', 'public_url', 'proxy', 'handshake', 'locked'])
+const PROXY_CODES = new Set([
+  'bad_domain', 'domain_is_address', 'domain_required', 'locked', 'bad_email', 'email_required', 'acme_ports', 'not_resolved',
+  'certificate_and_key', 'not_pem', 'chain_order', 'key_encrypted', 'key_invalid', 'key_mismatch', 'name_mismatch', 'not_yet_valid',
+  'expired', 'key_unavailable', 'no_certificate', 'public_url_locked', 'not_mounted', 'unreachable', 'refused', 'wrong_certificate',
+  'no_answer', 'timeout', 'tls_failed', 'not_found',
+])
+export const proxyCheckKey = (id: string) => `proxyHttps.check.${PROXY_CHECKS.has(id) ? id : 'other'}`
+export const proxyCodeKey = (code: string | undefined) => `proxyHttps.code.${code && PROXY_CODES.has(code) ? code : 'failed'}`
+
+/** A check's warning that passed (`expires_soon`, `not_resolved`), as an i18n key, or null. */
+export function proxyWarningKey(c: SettingsTestCheck): string | null {
+  const w = c.detail?.warning
+  return c.ok && (w === 'expires_soon' || w === 'not_resolved') ? `proxyHttps.warning.${w}` : null
+}
+
+/** The address staff download the internal CA's root from (through the portal's /api). */
+export const PROXY_ROOT_URL = '/api/proxy/root.crt'

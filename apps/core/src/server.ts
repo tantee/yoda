@@ -16,6 +16,9 @@ import { SettingsStore } from './settings/store.js'
 import { internalAddresses } from './settings/outbound.js'
 import { keycloakMismatch } from './routes/public-config.js'
 import { issueSetupToken, setupTokenFile } from './local/setup-token.js'
+import { caddyAdmin } from './proxy/caddy.js'
+import { ProxyManager } from './proxy/manager.js'
+import { tlsProbe } from './proxy-status.js'
 import { setupState } from './setup-state.js'
 
 // The bundled stack's DATABASE_URL and S3 keys come from the bootstrap volume (the `init` service) when env leaves
@@ -75,7 +78,13 @@ const outbound = { allowLoopback: settings.get('security.outboundAllowLoopback')
 // Setup mode (§4.1, §8.2): a new setup token on every start until setup is done, in the log and the 0600 file.
 const tokenFile = setupTokenFile(process.env)
 if (setupState(live.config, settings) === 'required') await issueSetupToken(db, { file: tokenFile, now: new Date() })
-const deps = live.attach({ db, bus, storage, ai, jobs, settings, outbound, setupTokenFile: tokenFile })
+// The built-in proxy (section 4b): core writes its site file from the Network/HTTPS settings and applies it once the
+// proxy answers (it starts after core), in the background.
+const proxy = live.config.proxy
+const proxyManager = proxy ? new ProxyManager({ proxy, admin: caddyAdmin(proxy.adminSocket ?? ''), probe: tlsProbe }) : null
+if (proxyManager?.canApply) void proxyManager.sync(settings)
+else if (proxy) console.warn('proxy: the proxy-state or proxy-admin volume is not mounted (YODA_PROXY_STATE_DIR, YODA_PROXY_ADMIN_SOCKET): Network/HTTPS changes cannot be applied')
+const deps = live.attach({ db, bus, storage, ai, jobs, settings, outbound, setupTokenFile: tokenFile, proxyManager })
 const app = await buildApp(deps)
 await registerJobHandlers(app.deps)
 

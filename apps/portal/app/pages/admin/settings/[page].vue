@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import type { AdminSettingsResponse, ChannelName, ChannelSettingsPatch, ChannelStatus, SettingCategory, SettingsCategoryView, SettingsPutResponse } from '@yoda/shared'
+import type { AdminSettingsResponse, ProxyHttpsBody, ProxyHttpsResult, ProxyStatus, ChannelName, ChannelSettingsPatch, ChannelStatus, SettingCategory, SettingsCategoryView, SettingsPutResponse } from '@yoda/shared'
 import AiDepartment from '~/components/settings/AiDepartment.vue'
 import AuditLog from '~/components/settings/AuditLog.vue'
 import AuditPanel from '~/components/settings/AuditPanel.vue'
 import CategorySection from '~/components/settings/CategorySection.vue'
 import CopyField from '~/components/settings/CopyField.vue'
+import ProxyHttps from '~/components/settings/ProxyHttps.vue'
+import ReauthDialog from '~/components/settings/ReauthDialog.vue'
 import GitlabStatus from '~/components/settings/GitlabStatus.vue'
 import RestartBanner from '~/components/settings/RestartBanner.vue'
 import TelegramWebhook from '~/components/settings/TelegramWebhook.vue'
@@ -100,6 +102,26 @@ const origin = typeof window === 'undefined' ? '' : window.location.origin
 const publicUrl = computed(() => catView('general')?.settings.find(s => s.key === 'org.publicUrl')?.value)
 const hook = (path: string) => webhookUrl(publicUrl.value, origin, path)
 const modelWarnings = computed(() => (data.value?.warnings ?? []).filter(w => w.code === 'unpriced_model'))
+
+// Network/HTTPS (the built-in proxy): its own form and routes, not the generic category save. The apply changes the
+// public URL and may store a private key, so it needs a recent sign-in like those settings.
+const reauthOpen = ref(false)
+const proxyCalls = {
+  load: () => api<ProxyStatus>('/admin/proxy'),
+  test: (body: ProxyHttpsBody) => api<ProxyHttpsResult>('/admin/proxy/test', { method: 'POST', body }),
+  apply: async (body: ProxyHttpsBody) => {
+    try {
+      return await api<ProxyHttpsResult>('/admin/proxy/apply', { method: 'POST', body })
+    } catch (e) {
+      if ((e as { data?: { error?: string } })?.data?.error === 'reauth_required') reauthOpen.value = true
+      throw e
+    }
+  },
+}
+function onProxyApplied() {
+  auditRefresh.value++
+  void load()
+}
 
 // Notification channels: the enable switches (`notification_channel_settings`, §5.5) sit on each card's head.
 const channels = ref<ChannelStatus[] | null>(null)
@@ -224,9 +246,11 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
           <!-- GitLab: today's status page content, then the connection settings and the webhook. -->
           <GitlabStatus v-if="page.id === 'gitlab'" :refresh="auditRefresh" />
 
+          <ProxyHttps v-if="page.id === 'network'" class="mb-4" v-bind="proxyCalls" @applied="onProxyApplied" />
+
           <template v-for="c in page.categories" :key="c">
             <CategorySection
-              v-if="catView(c)"
+              v-if="catView(c) && c !== 'network'"
               :category="c"
               :view="catView(c)!"
               :title="t(`settings.category.${c}`)"
@@ -320,6 +344,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       </aside>
     </div>
 
+    <ReauthDialog v-model="reauthOpen" :stash="null" />
     <ConfirmDialog
       v-model="leaveOpen"
       :title="t('settings.leave.title')"

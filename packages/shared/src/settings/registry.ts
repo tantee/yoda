@@ -20,6 +20,7 @@ export const SettingCategory = z.enum([
   'storage',
   'security',
   'extension',
+  'network',
 ])
 export type SettingCategory = z.infer<typeof SettingCategory>
 
@@ -71,6 +72,16 @@ const extensionIds = z.preprocess(
   (v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v),
   z.array(z.string().refine(isExtensionId, 'must be a 32-letter extension ID (a-p)')),
 )
+/** One DNS host name, lower case (no scheme, port, path, wildcard or IP address), as the proxy serves it. */
+export const PROXY_HOST_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+const hostName = z.preprocess(
+  (v) => (typeof v === 'string' ? v.trim().toLowerCase().replace(/\.$/, '') : v),
+  z.string().regex(PROXY_HOST_NAME, 'must be one host name such as portal.example.org').refine((h) => !/^[0-9.]+$/.test(h), 'must be a host name, not an IP address'),
+)
+// No spaces, braces or quotes: the address goes into the proxy's configuration.
+const email = z.string().regex(/^[^\s{}"@]+@[^\s{}"@]+\.[^\s{}"@]+$/, 'must be an email address')
+/** The largest certificate chain or key the proxy settings take (PEM text). */
+export const PROXY_PEM_MAX = 65_536
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM')
 
 type Base = Omit<SettingDef, 'schema' | 'default' | 'uiEditable' | 'bootstrapOnly' | 'secret' | 'scope' | 'apply'>
@@ -222,16 +233,27 @@ const DEFS = [
   def('compose.postgresPassword', text, { category: 'storage', envName: 'POSTGRES_PASSWORD' }, { ...boot, scope: 'compose', secret: true }),
   def('compose.postgresDb', text, { category: 'storage', envName: 'POSTGRES_DB' }, { ...boot, scope: 'compose', default: 'yoda' }),
   def('compose.profiles', z.string(), { category: 'general', envName: 'COMPOSE_PROFILES' }, { ...boot, scope: 'compose' }),
-  // The optional built-in HTTPS proxy (docs/operations.md, section 4b). Core reads these for the wizard's status card;
-  // YODA_PROXY_ENABLED is pinned in release.env by deploy.sh when the `proxy` profile is on.
-  def('proxy.enabled', bool, { category: 'general', envName: 'YODA_PROXY_ENABLED' }, { ...boot, default: false }),
-  def('proxy.domain', text, { category: 'general', envName: 'YODA_PROXY_DOMAIN' }, boot),
-  def('proxy.certMode', z.enum(['internal', 'files', 'acme']), { category: 'general', envName: 'YODA_PROXY_CERT_MODE' }, { ...boot, default: 'internal' }),
-  def('proxy.httpsPort', int(1, 65535), { category: 'general', envName: 'YODA_PROXY_HTTPS_PORT' }, { ...boot, default: 443 }),
-  def('proxy.httpPort', int(1, 65535), { category: 'general', envName: 'YODA_PROXY_HTTP_PORT' }, { ...boot, scope: 'compose', default: 80 }),
-  def('proxy.bind', text, { category: 'general', envName: 'YODA_PROXY_BIND' }, { ...boot, scope: 'compose', default: '0.0.0.0' }),
-  def('proxy.acmeEmail', text, { category: 'general', envName: 'YODA_PROXY_ACME_EMAIL' }, { ...boot, scope: 'compose' }),
-  def('proxy.acmeCa', text, { category: 'general', envName: 'YODA_PROXY_ACME_CA' }, { ...boot, scope: 'compose' }),
+  // The built-in HTTPS proxy (docs/operations.md, section 4b), on by default since 1.4.0. The public name, the
+  // certificate mode and the ACME email are set in the app (Network/HTTPS: the setup wizard's organisation step and
+  // System settings), through the proxy apply route only (it validates, applies through Caddy's admin API and rolls
+  // back), never the generic settings save. Set in .env (an install made with `install.sh --with-proxy` before
+  // 1.4.0), they are imported on boot and locked until the line is removed. The organisation's certificate and key
+  // are written by the apply route only. deploy.sh pins YODA_PROXY_ENABLED, the server's address and host names.
+  def('proxy.enabled', bool, { category: 'network', envName: 'YODA_PROXY_ENABLED' }, { ...boot, default: false }),
+  def('proxy.domain', hostName, { category: 'network', envName: 'YODA_PROXY_DOMAIN' }),
+  def('proxy.certMode', z.enum(['internal', 'files', 'acme']), { category: 'network', envName: 'YODA_PROXY_CERT_MODE' }, { default: 'internal' }),
+  def('proxy.acmeEmail', email, { category: 'network', envName: 'YODA_PROXY_ACME_EMAIL' }),
+  def('proxy.certPem', z.string().min(1).max(PROXY_PEM_MAX), { category: 'network' }, { uiEditable: false }),
+  def('proxy.keyPem', z.string().min(1).max(PROXY_PEM_MAX), { category: 'network' }, { uiEditable: false, secret: true }),
+  def('proxy.httpsPort', int(1, 65535), { category: 'network', envName: 'YODA_PROXY_HTTPS_PORT' }, { ...boot, default: 443 }),
+  def('proxy.httpPort', int(1, 65535), { category: 'network', envName: 'YODA_PROXY_HTTP_PORT' }, { ...boot, default: 80 }),
+  def('proxy.address', text, { category: 'network', envName: 'YODA_PROXY_ADDRESS' }, { ...boot, default: '127.0.0.1' }),
+  def('proxy.hostNames', list, { category: 'network', envName: 'YODA_HOST_NAMES' }, { ...boot, default: [] }),
+  def('proxy.stateDir', text, { category: 'network', envName: 'YODA_PROXY_STATE_DIR' }, boot),
+  def('proxy.adminSocket', text, { category: 'network', envName: 'YODA_PROXY_ADMIN_SOCKET' }, boot),
+  def('proxy.bind', text, { category: 'network', envName: 'YODA_PROXY_BIND' }, { ...boot, scope: 'compose', default: '0.0.0.0' }),
+  def('proxy.caLabel', text, { category: 'network', envName: 'YODA_PROXY_CA_LABEL' }, { ...boot, scope: 'compose' }),
+  def('proxy.acmeCa', text, { category: 'network', envName: 'YODA_PROXY_ACME_CA' }, { ...boot, scope: 'compose' }),
   def('backup.at', time, { category: 'backups', envName: 'BACKUP_AT', test: 'backup' }, { scope: 'backup', default: '02:00' }),
   def('backup.keepDays', int(1, 3650), { category: 'backups', envName: 'BACKUP_KEEP_DAYS' }, { scope: 'backup', default: 14 }),
   // Yoda Reporter (docs/design/extension-proposal.md; plan 2026-11-28-yoda-reporter). The effective allowlist adds

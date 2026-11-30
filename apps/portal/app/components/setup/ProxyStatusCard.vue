@@ -5,10 +5,10 @@ import { formatDateTime } from '~/utils/dates'
 import { proxyCertState, type SetupFetcher } from '~/utils/setup'
 
 /**
- * The built-in HTTPS proxy (docs/operations.md, section 4b), read-only: whether it is on, its certificate mode and
- * name, and the certificate it presents (core reads it with a TLS handshake to the proxy, never its files). Off is
- * the default: an external reverse proxy gives the portal HTTPS. Nothing here can be changed in the browser; the
- * proxy is set on the install host (.env, install.sh --with-proxy).
+ * The built-in HTTPS proxy (docs/operations.md, section 4b), read-only on the system check: whether it is on, its
+ * certificate mode and name, and the certificate it presents (core reads it with a TLS handshake to the proxy,
+ * never its files). On by default; the name and certificate are set on the organisation step (Network/HTTPS).
+ * Off (YODA_PROXY_ENABLED=false): the organisation's own reverse proxy gives the portal HTTPS.
  */
 const props = defineProps<{ api: SetupFetcher }>()
 const { t, locale } = useI18n()
@@ -26,7 +26,7 @@ async function load() {
 onMounted(load)
 defineExpose({ load })
 
-const cert = computed(() => status.value?.certificate ?? null)
+const cert = computed(() => status.value?.certificate ?? status.value?.serverCertificate ?? null)
 const state = computed(() => (status.value ? proxyCertState(status.value, new Date()) : null))
 const when = (iso: string) => (iso ? formatDateTime(iso, locale.value) : '—')
 </script>
@@ -51,14 +51,14 @@ const when = (iso: string) => (iso ? formatDateTime(iso, locale.value) : '—')
 
       <template v-if="status && !status.enabled">
         <p class="mb-0">{{ t('setup.proxy.offLead') }}</p>
-        <p class="setup-help">{{ t('setup.proxy.offHow') }} <code>install.sh --with-proxy --domain portal.example.org</code></p>
+        <p class="setup-help">{{ t('setup.proxy.offHow') }} <code>YODA_PROXY_ENABLED=false</code></p>
       </template>
 
       <template v-if="status && status.enabled">
         <dl class="proxy-facts">
           <div>
             <dt>{{ t('setup.proxy.address') }}</dt>
-            <dd><code data-testid="setup-proxy-url">{{ status.publicUrl ?? '—' }}</code></dd>
+            <dd><code data-testid="setup-proxy-url">{{ status.publicUrl ?? status.serverUrl ?? '—' }}</code></dd>
           </div>
           <div>
             <dt>{{ t('setup.proxy.mode') }}</dt>
@@ -90,9 +90,9 @@ const when = (iso: string) => (iso ? formatDateTime(iso, locale.value) : '—')
         <v-alert v-if="!status.reachable" type="error" variant="tonal" density="compact" class="mt-3" role="alert" data-testid="setup-proxy-unreachable">{{ t('setup.proxy.unreachableHint', { code: status.error ?? 'failed' }) }}</v-alert>
         <v-alert v-else-if="state === 'expired'" type="error" variant="tonal" density="compact" class="mt-3" role="alert">{{ t('setup.proxy.expired') }}</v-alert>
         <v-alert v-else-if="state === 'soon'" type="warning" variant="tonal" density="compact" class="mt-3">{{ t('setup.proxy.expiresSoon') }}</v-alert>
-        <p v-if="status.certMode === 'internal'" class="setup-help" data-testid="setup-proxy-trust">{{ t('setup.proxy.internalTrust') }} <code>proxy/root.crt</code></p>
+        <p v-if="status.certMode === 'internal' || !status.domain" class="setup-help" data-testid="setup-proxy-trust">{{ t('setup.proxy.internalTrust') }} <code>proxy/root.crt</code></p>
         <p v-else-if="status.certMode === 'acme'" class="setup-help">{{ t('setup.proxy.acmeRenew') }}</p>
-        <p v-else-if="status.certMode === 'files'" class="setup-help">{{ t('setup.proxy.filesRenew') }} <code>proxy/certs/</code></p>
+        <p v-else-if="status.certMode === 'files'" class="setup-help">{{ t('setup.proxy.filesRenew') }}</p>
       </template>
     </div>
   </v-card>

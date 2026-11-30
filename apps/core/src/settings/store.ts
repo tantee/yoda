@@ -140,6 +140,8 @@ for (const k of SETTING_KEYS) for (const b of settingDef(k).boundTo ?? []) BOUND
 const DERIVED_KEYS = new Set<SettingKey>(['telegram.botUsername'])
 /** Read-only in the UI, written by the break-glass admin at /recovery (`setFromRecovery`): admin pre-grants. */
 const RECOVERY_KEYS = new Set<SettingKey>(['oidc.bootstrapAdmins'])
+/** The organisation's certificate and key: written by the proxy apply route only (it validates them first). */
+const PROXY_KEYS = new Set<SettingKey>(['proxy.certPem', 'proxy.keyPem'])
 
 type Stored = {
   value?: unknown
@@ -455,9 +457,13 @@ export class SettingsStore {
    * secrets bound to it are cleared in the same transaction, unless the same call sets them. A bound secret set
    * in env cannot be cleared, so moving its endpoint is refused (`BoundSecretInEnvError`).
    */
-  async apply(changes: SettingChange[], actor: SettingActor, opts: { derived?: boolean; recovery?: boolean } = {}): Promise<{ changed: SettingKey[]; cleared: SettingKey[] }> {
+  async apply(
+    changes: SettingChange[],
+    actor: SettingActor,
+    opts: { derived?: boolean; recovery?: boolean; proxy?: boolean } = {},
+  ): Promise<{ changed: SettingKey[]; cleared: SettingKey[] }> {
     const plan = changes.map((c) => {
-      const d = this.writable(c.key, opts.derived ? DERIVED_KEYS : opts.recovery ? RECOVERY_KEYS : null)
+      const d = this.writable(c.key, opts.derived ? DERIVED_KEYS : opts.recovery ? RECOVERY_KEYS : opts.proxy ? PROXY_KEYS : null)
       if (c.value === null) return { d, c, value: null }
       // Every secret schema is a string schema, so a non-string secret is a ZodError (400) here.
       const value: unknown = d.schema.parse(c.value)

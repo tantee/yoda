@@ -41,7 +41,7 @@ import {
   UnknownUserGuard,
   type AdminRow,
 } from '../local/break-glass.js'
-import { invalidCode, invalidCredentials, nowOf, secondFactorRequired, secretsUnavailable, storeOf, takeLimit, weakPassword, whereFrom } from '../local/http.js'
+import { invalidCode, invalidCredentials, localHost, nowOf, secondFactorRequired, secretsUnavailable, storeOf, takeLimit, weakPassword, whereFrom } from '../local/http.js'
 import {
   applyPending,
   currentOidc,
@@ -135,17 +135,17 @@ export function recoveryRoutes(app: FastifyInstance): void {
       throw new HttpError(401, { error: 'unauthorized', reason: 'session' })
     }
     const statusOnly = keyless || store.secretsUnavailable
-    const restricted = statusOnly || restrictedOf(store, admin, request.hostname)
+    const restricted = statusOnly || restrictedOf(store, admin, (localHost(app, request) ?? ''))
     if (restricted && !opts.allowRestricted && !(opts.statusOnly && statusOnly)) {
       throw new HttpError(403, { error: 'forbidden', reason: statusOnly ? 'secrets_unavailable' : 'enrolment_required' })
     }
-    return { session, admin, store, restricted, host: request.hostname, statusOnly }
+    return { session, admin, store, restricted, host: (localHost(app, request) ?? ''), statusOnly }
   }
 
   async function sessionBody(request: FastifyRequest, s: Signed, recoveryCodes?: string[]): Promise<RecoverySession> {
     return {
       ...sessionView(s.session.row, s.session.value, 'recovery', !isHttps(request)),
-      admin: await adminView(app.deps.db, s.store, s.admin, request.hostname),
+      admin: await adminView(app.deps.db, s.store, s.admin, (localHost(app, request) ?? '')),
       restricted: s.restricted,
       statusOnly: s.statusOnly,
       ...(recoveryCodes ? { recoveryCodes } : {}),
@@ -220,8 +220,8 @@ export function recoveryRoutes(app: FastifyInstance): void {
       session: { row, value },
       admin: r.admin,
       store,
-      restricted: keyless || store.secretsUnavailable || restrictedOf(store, r.admin, request.hostname),
-      host: request.hostname,
+      restricted: keyless || store.secretsUnavailable || restrictedOf(store, r.admin, (localHost(app, request) ?? '')),
+      host: (localHost(app, request) ?? ''),
       statusOnly: keyless || store.secretsUnavailable,
     })
   })
@@ -604,7 +604,7 @@ export function recoveryRoutes(app: FastifyInstance): void {
     setSessionCookie(reply, 'recovery', value, isHttps(request))
     await used(request, s.admin, s.store, 'break_glass.totp', 'ตั้งค่า TOTP ของบัญชีฉุกเฉินใหม่')
     const admin = (await adminById(app.deps.db, s.admin.id))!
-    const after: Signed = { session: { row, value }, admin, store: s.store, restricted: restrictedOf(s.store, admin, request.hostname), host: request.hostname, statusOnly: false }
+    const after: Signed = { session: { row, value }, admin, store: s.store, restricted: restrictedOf(s.store, admin, (localHost(app, request) ?? '')), host: (localHost(app, request) ?? ''), statusOnly: false }
     return sessionBody(request, after, await codesIfResetFinished(s, after))
   })
 }

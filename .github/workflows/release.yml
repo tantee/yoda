@@ -16,6 +16,8 @@
 # - A pull request touching the release files, or a manual run (it has no inputs), is always a dry run: the same
 #   builds for linux/amd64 and linux/arm64 on native runners, merged in a registry local to the job, nothing
 #   pushed, no packages permission, the bundle signed with a throwaway key made in the job (never stored or uploaded), and install.sh verifying it end to end against a local HTTP server.
+#   proxy-install then installs it for real on a fresh Ubuntu (its images from a registry on the runner) and checks
+#   the built-in HTTPS proxy.
 #   The CRX is packed with a throwaway key too, and verified with that key's ID.
 #
 # A tag that cannot be signed publishes no tag and no release (the untagged image digests it pushed are unused).
@@ -641,6 +643,69 @@ jobs:
           path: ${{ runner.temp }}/release
       - name: the one-line install on a fresh Ubuntu
         run: sh .github/scripts/one-line-install-e2e.sh "$VERSION" "$RUNNER_TEMP/release" "$IMAGE_PREFIX"
+
+  # Dry runs only: the built-in HTTPS proxy end to end on a fresh ubuntu:24.04 (.github/scripts/proxy-install-e2e.sh).
+  # The dry run's images (both architectures, as images-dry built them) go into a registry on this runner and are
+  # merged again by digest, so they are exactly the digests the signed bundle pins; the one-liner then installs and
+  # deploys all the way, and /setup on the loopback address must answer through Caddy with its internal CA, http must
+  # redirect, the portal and core must stay on loopback, and a public name must apply live.
+  proxy-install:
+    if: ${{ !cancelled() && !failure() && needs.meta.outputs.real != 'true' && needs.bundle.result == 'success' }}
+    needs: [meta, images-dry, bundle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      registry:
+        image: registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+        ports: ['5000:5000']
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      LOCAL_PREFIX: localhost:5000/yoda
+      YODA_RELEASE_PUBKEY: ${{ needs.bundle.outputs.pubkey }}
+      # ubuntu:24.04, the multi-platform index (bump deliberately: docs/releasing.md, "Pinned build inputs").
+      UBUNTU_IMAGE: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dry-run-bundle
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: oci-*
+          path: ${{ runner.temp }}/oci
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: arch-digest-*
+          path: ${{ runner.temp }}/arch-digests
+          merge-multiple: true
+      - name: the signed bundle's images in a registry on this runner, by the digests it pins
+        run: |
+          set -eu
+          command -v skopeo > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo; }
+          tar -xzOf "$RUNNER_TEMP/release/yoda-$VERSION.tar.gz" bundle.env > "$RUNNER_TEMP/bundle.env"
+          for name in core portal runner backup; do
+            repo="$LOCAL_PREFIX/$name"
+            for arch in amd64 arm64; do
+              skopeo copy --all --preserve-digests --dest-tls-verify=false \
+                "oci-archive:$RUNNER_TEMP/oci/$name-$arch.tar" "docker://$repo:$arch"
+            done
+            digest=$(sh .github/scripts/merge-image.sh "$repo" "$(cat "$RUNNER_TEMP/arch-digests/$name-amd64")" "$(cat "$RUNNER_TEMP/arch-digests/$name-arm64")")
+            upper=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
+            want=$(sed -n "s/^YODA_${upper}_DIGEST=//p" "$RUNNER_TEMP/bundle.env")
+            [ "$digest" = "$want" ] || { echo "::error::$name: merged $digest, the signed bundle pins $want"; exit 1; }
+            docker buildx imagetools create -t "$repo:$VERSION" "$repo@$digest"
+          done
+      - name: install with the built-in proxy on a fresh Ubuntu, then check HTTPS, the redirect and a live apply
+        run: sh .github/scripts/proxy-install-e2e.sh "$VERSION" "$RUNNER_TEMP/release" "$LOCAL_PREFIX"
 
   # The version and sha tags, on exactly the digests the signed bundle pins: read back from the signed bundle,
   # after checking its signature again.

@@ -1629,7 +1629,8 @@
       "backups": "Backups",
       "storage": "Storage and database",
       "security": "Security",
-      "audit": "Change log"
+      "audit": "Change log",
+      "network": "Network / HTTPS"
     },
     "category": {
       "general": "General",
@@ -1643,7 +1644,8 @@
       "backups": "Backups",
       "storage": "Storage and database",
       "security": "Security",
-      "extension": "Yoda Reporter (browser extension)"
+      "extension": "Yoda Reporter (browser extension)",
+      "network": "Network / HTTPS (built-in proxy)"
     },
     "apply": {
       "live": "Applies at once",
@@ -2176,10 +2178,10 @@
           "label": "Built-in HTTPS proxy on"
         },
         "domain": {
-          "label": "Built-in proxy name"
+          "label": "Public name"
         },
         "certMode": {
-          "label": "Built-in proxy certificate mode"
+          "label": "Certificate mode"
         },
         "httpsPort": {
           "label": "Built-in proxy HTTPS port"
@@ -2191,10 +2193,31 @@
           "label": "Built-in proxy bind address"
         },
         "acmeEmail": {
-          "label": "Built-in proxy ACME email"
+          "label": "Let's Encrypt email"
         },
         "acmeCa": {
           "label": "Built-in proxy ACME directory"
+        },
+        "certPem": {
+          "label": "Organisation certificate (Network/HTTPS)"
+        },
+        "keyPem": {
+          "label": "Organisation private key (Network/HTTPS)"
+        },
+        "address": {
+          "label": "Server address"
+        },
+        "hostNames": {
+          "label": "Server host names"
+        },
+        "stateDir": {
+          "label": "Proxy state directory"
+        },
+        "adminSocket": {
+          "label": "Proxy admin socket"
+        },
+        "caLabel": {
+          "label": "Internal CA name"
         }
       },
       "extension": {
@@ -2470,7 +2493,9 @@
       "defaultLocale": "Default language",
       "defaultLocaleHelp": "Each person can change their own language.",
       "lockedEnv": "Set by environment on the install host ({name})",
-      "proxyHint": "Reaching Yoda through a reverse proxy (such as nginx doing https)? Set this in .env and restart, so Yoda sees the proxy's address and https:"
+      "proxyHint": "Reaching Yoda through a reverse proxy (such as nginx doing https)? Set this in .env and restart, so Yoda sees the proxy's address and https:",
+      "publicUrlProxy": "Follows the public name in Network/HTTPS below (the server address while there is none).",
+      "urlLater": "You are on {origin} now: after setup, staff open the public URL above."
     },
     "admin": {
       "kicker": "Step 2 · Break-glass admin",
@@ -2627,8 +2652,8 @@
       "off": "Off",
       "unreachable": "Not answering",
       "loadFailed": "Could not read the proxy status. Check again, or see core's log.",
-      "offLead": "Off (the default): HTTPS comes from your organisation's own reverse proxy, which forwards to the portal.",
-      "offHow": "To use the built-in proxy instead, install with",
+      "offLead": "Off on this server (YODA_PROXY_ENABLED=false): HTTPS comes from your organisation's own reverse proxy, which forwards to the portal.",
+      "offHow": "Turned off on the install host with",
       "address": "Address",
       "mode": "Certificates",
       "modes": {
@@ -2646,9 +2671,9 @@
       "unreachableHint": "The proxy does not answer for this name ({code}). On the host: dc ps proxy and dc logs proxy (docs/operations.md, section 4b).",
       "expired": "The certificate has expired: browsers refuse the portal. Replace it, then restart the proxy.",
       "expiresSoon": "The certificate expires in less than 30 days: put the renewed files in place before then.",
-      "internalTrust": "Caddy renews this certificate itself. Staff PCs must trust the internal CA's root certificate, which the deploy copied to the host as",
+      "internalTrust": "The server address (and an internal-CA public name) use this server's own CA; Caddy renews the certificates itself. Staff PCs trust its root certificate, also on the host as",
       "acmeRenew": "Caddy renews this certificate from Let's Encrypt itself; the host must stay reachable on ports 80 and 443.",
-      "filesRenew": "The organisation's own certificate: replace the files in time, then reload the proxy. They live on the host in"
+      "filesRenew": "The organisation's own certificate: upload the renewed one in Network/HTTPS before it expires."
     }
   },
   "appUrls": {
@@ -2801,6 +2826,127 @@
       "updateUrl": "Update URL",
       "policyJson": "ExtensionSettings (JSON)",
       "itGuide": "IT guide: Chrome, Edge and Intune"
+    }
+  },
+  "proxyHttps": {
+    "title": "Network / HTTPS",
+    "on": "On",
+    "off": "Off",
+    "unreachable": "Not answering",
+    "loadFailed": "Could not read the built-in proxy's status.",
+    "retry": "Try again",
+    "offLead": "The built-in HTTPS proxy is off on this server: your organisation's own reverse proxy gives Yoda its HTTPS and certificate.",
+    "offHow": "It was turned off on the install host with",
+    "serverTitle": "This server's address",
+    "serverLead": "Yoda always answers here with a certificate from this server's own certificate authority (internal CA), whatever you set below, so /setup and /recovery keep working there.",
+    "hostNames": "Also: {names}.",
+    "rootDownload": "Download the root certificate",
+    "trustHow": "How to trust it on staff PCs",
+    "trustWindows": "Windows: open the file, Install Certificate, Local Machine, \"Trusted Root Certification Authorities\".",
+    "trustMac": "macOS: open the file in Keychain Access (System keychain), then set it to Always Trust.",
+    "trustFleet": "Many PCs: push it with your device management (Group Policy, Intune or similar). It holds no private key.",
+    "warningNote": "Until the root certificate is trusted, the browser shows a certificate warning on this address: that is expected for a new server. Continue past it to finish setup.",
+    "domain": "Public name (optional)",
+    "domainHelp": "The name staff will open, such as portal.example.org; your DNS must point it at this server. Empty: staff use the server address above.",
+    "lockedEnv": "Set by environment on the install host ({name}); remove the line from .env to change it here",
+    "mode": "Certificate for the public name",
+    "default": "default",
+    "modes": {
+      "internal": {
+        "title": "This server's internal CA",
+        "help": "Works anywhere, nothing to buy. Staff PCs trust the root certificate above once."
+      },
+      "files": {
+        "title": "Your organisation's certificate",
+        "help": "Upload the certificate (with its chain) and its private key, issued for the public name. Yoda checks the names, the key and the expiry date."
+      },
+      "acme": {
+        "title": "Let's Encrypt",
+        "help": "Free and trusted by every browser, renewed automatically. Only for a name reachable from the internet on ports 80 and 443."
+      }
+    },
+    "uploaded": "Stored certificate:",
+    "hostFiles": "Using the certificate files on the install host, in",
+    "certFile": "Certificate (PEM, with its chain)",
+    "certHelp": "The server certificate first, then the intermediate certificates",
+    "keyFile": "Private key (PEM, unencrypted)",
+    "keyHelp": "Stored encrypted in Yoda; never shown again",
+    "acmeNote": "Let's Encrypt checks the name from the internet on ports 80 and 443. On a network the internet cannot reach, use the internal CA or your organisation's certificate.",
+    "acmeEmail": "Email for Let's Encrypt",
+    "acmeEmailHelp": "Let's Encrypt writes here about the certificate (for example before it expires)",
+    "issue": {
+      "domain_required": "Enter the public name first: this certificate is for a name.",
+      "email_required": "Enter the email address for Let's Encrypt.",
+      "certificate_required": "Choose the certificate file and its private key."
+    },
+    "test": "Test",
+    "apply": "Apply",
+    "appliedOnNext": "Applied when you press Next.",
+    "acmeWait": "Waiting for Let's Encrypt to issue the certificate (up to 90 seconds)…",
+    "testPassed": "Test passed: this can be applied.",
+    "testFailed": "Test failed: nothing was changed.",
+    "applied": "Applied: the proxy now uses this certificate for the public name.",
+    "rolledBack": "Not applied: the proxy went back to its previous settings, which keep working.",
+    "notApplied": "Not applied: nothing was changed.",
+    "publicUrl": "Public URL",
+    "presented": "Certificate presented now",
+    "invalid": "Core ignored these values from the install host because it cannot use them: {names}.",
+    "issuedBy": "issued by {issuer}",
+    "until": "valid until {at}",
+    "fileTooLarge": "That file is too large to be a certificate or a key (64 KiB at most).",
+    "reauth": "Applying needs a recent sign-in: sign in again, then apply.",
+    "check": {
+      "domain": "Public name",
+      "dns": "Name lookup (DNS)",
+      "ports": "Ports 80 and 443",
+      "email": "Email address",
+      "certificate": "Certificate",
+      "key": "Private key",
+      "names": "Names in the certificate",
+      "expiry": "Validity",
+      "public_url": "Public URL",
+      "proxy": "Proxy configuration",
+      "handshake": "Certificate answering",
+      "locked": "Install host settings",
+      "other": "Check"
+    },
+    "code": {
+      "failed": "failed",
+      "bad_domain": "not a host name such as portal.example.org (no https://, port, path or IP address)",
+      "domain_is_address": "this is the server address itself, which always uses the internal CA",
+      "domain_required": "this certificate mode needs a public name",
+      "locked": "{name} is set in .env on the install host: remove the line to change it here",
+      "bad_email": "not an email address",
+      "email_required": "Let's Encrypt needs an email address",
+      "acme_ports": "Let's Encrypt needs the proxy on ports 80 and 443 (it runs on other ports here)",
+      "not_resolved": "the name does not resolve: add it to DNS first",
+      "certificate_and_key": "choose both the certificate and its key",
+      "not_pem": "not a PEM certificate (-----BEGIN CERTIFICATE-----)",
+      "chain_order": "the certificates are not in order: the server certificate first, then each issuer",
+      "key_encrypted": "the key is protected by a passphrase: export it unencrypted",
+      "key_invalid": "not a PEM private key",
+      "key_mismatch": "this key is not the certificate's key",
+      "name_mismatch": "the certificate does not name the public name (in its subject alternative names)",
+      "not_yet_valid": "the certificate is not valid yet",
+      "expired": "the certificate has expired",
+      "key_unavailable": "the stored key cannot be read (master key): upload the certificate and key again",
+      "no_certificate": "no certificate yet: upload one",
+      "public_url_locked": "the public URL is set in .env ({name}) to another address: change it there to {url}",
+      "not_mounted": "core cannot reach the proxy's settings (an older compose file?): deploy again",
+      "unreachable": "the proxy does not answer",
+      "refused": "the proxy refused this configuration",
+      "wrong_certificate": "the proxy kept presenting another certificate",
+      "no_answer": "the proxy did not answer for the name",
+      "timeout": "timed out",
+      "tls_failed": "the TLS handshake failed",
+      "not_found": "no proxy container",
+      "refused_conn": "the proxy refused the connection",
+      "proxy_off": "The built-in HTTPS proxy is off on this server.",
+      "use_proxy_apply": "These settings are applied with the Network/HTTPS form."
+    },
+    "warning": {
+      "expires_soon": "expires within 30 days: renew it soon",
+      "not_resolved": "the name does not resolve from this server yet; staff PCs need it in DNS"
     }
   }
 }
