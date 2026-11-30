@@ -4,6 +4,53 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.4.1 — 2026-11-30
+
+Upgrading an install now upgrades its files too: the install one-liner, run on a server that already has Yoda,
+fetches the new release's signed bundle, keeps a copy of the old files and runs the new release's `deploy.sh`.
+
+### Fixes
+
+- **An upgrade with `deploy.sh` changed only the images.** `cd /srv/yoda && YODA_VERSION=1.4.0 sh
+  ops/deploy/deploy.sh` ran the `deploy.sh`, compose files and Caddyfile the earlier release had left in
+  `/srv/yoda`. The new compose and proxy files never arrived, so on an install from 1.2.0 or 1.3.0 the built-in
+  HTTPS proxy never started and the output still pointed at an SSH tunnel. `install.sh` refused the existing
+  directory, so there was no working way to upgrade.
+
+### Upgrade with the one-liner
+
+- **The same line upgrades.** `curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
+  -s -- --dir /srv/yoda` detects the install in `--dir` and upgrades it (`--upgrade` says so outright and fails
+  when there is no install). Like a fresh install, it checks `SHA256SUMS` against the release key built into the
+  script, checks that the trusted comment names the exact release, and checks the bundle against `SHA256SUMS`.
+  It then unpacks the bundle over the install and runs the new release's `ops/deploy/deploy.sh`. The old
+  `deploy.sh` plays no part, so this works from 1.2.0 and 1.3.0 installs as they are.
+- **Kept:** `.env` (byte for byte, mode included), `proxy/` (certificates, site files, `root.crt`), every Docker
+  volume, and the image prefix pinned in `release.env` (unless `--image-prefix` gives another).
+- **A copy of the old files.** Before anything is replaced, every file the bundle will overwrite, plus
+  `release.env` and `bundle.env`, is copied to `/srv/yoda/.upgrade-backup/<old version>-<UTC time>/` (0700). The
+  output prints the command that puts them back. A bundle that fails its checks changes nothing.
+- **No downgrade by accident.** An older release than the one installed is refused before anything is
+  downloaded. `--force` allows it, and also allows an install whose version is unknown. The same release again
+  unpacks its files again (a repair).
+- **The 1.4.0 proxy rule still applies.** An install deployed without the built-in proxy gets it at the upgrade
+  when ports 80 and 443 are free, and `YODA_PROXY_ENABLED=false` in `.env` keeps it off. `--no-proxy`,
+  `--http-port` and `--https-port` are refused on an upgrade, because they would change `.env`: put the settings in
+  `.env` instead.
+- **`deploy.sh` with another version** than the unpacked bundle (`bundle.env`) now hands over to that bundle's
+  `install.sh --upgrade`, which fetches the release first. It no longer deploys new images with old files. The
+  GitLab deploy job copies the tag's files itself and passes `YODA_DEPLOY_FILES_AS_IS=1`.
+- CI: a new `upgrade` job in the release dry run upgrades a real 1.2.0 install without the proxy (that release's
+  files and images) with the one-liner. It checks that the new files arrived, the old ones were copied, the proxy
+  answers `https://127.0.0.1/setup`, `.env` is unchanged and the data survived.
+
+### Upgrade notes
+
+- **From 1.2.0, 1.3.0 or 1.4.0** (also an install that ran `deploy.sh` for 1.4.0 and still has the older files):
+  take a backup (`dc run --rm backup --now`), then run the one-liner with `--dir /srv/yoda`. Do not use
+  `YODA_VERSION=… sh ops/deploy/deploy.sh` to upgrade an install from before 1.4.1: its old `deploy.sh` does not
+  fetch the new files.
+
 ## 1.4.0 — 2026-11-30
 
 The built-in HTTPS proxy is on by default: a new install answers on `https://<server address>/setup` from its

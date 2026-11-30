@@ -177,7 +177,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.4.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.4.1` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -380,26 +380,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.4.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.4.1 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.4.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.4.1` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.1/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.1/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.1/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.4.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.4.1' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.4.0 --dir /srv/yoda
+     sh install.sh --version 1.4.1 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.4.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.4.1`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -431,20 +431,20 @@ in your shell overrides `release.env`, so leave it unset.
    `PATH`, for `deploy.sh` too), and new logins get it after logging out and back in. When `--dir` cannot be
    created it offers `sudo mkdir` and `chown` to the user. Every question is asked on the terminal (`/dev/tty`,
    also when piped); `--yes` answers yes, and with no terminal and no `--yes` it stops and names the flag.
-   It refuses an existing install before anything else is done, warns below 10 GB free (naming the free space
+   An existing install in `--dir` is upgraded instead (section 5), checked before anything else is done. It warns below 10 GB free (naming the free space
    and the path), resolves the release (`--version`; else the one the published `install.sh` names, its
    `RELEASE_VERSION`, so the one-liner of release N never installs N+1; else the release a signed `SHA256SUMS`
    next to it names; else, for the repository's copy or `--version latest`, the latest from the
    `releases/latest` redirect, then the GitHub API), downloads (https only, also after redirects, unless you
    pass an `http://` `--base-url`) `SHA256SUMS` and `SHA256SUMS.minisig`, verifies the signature (the release key is built
    into the script) and that its trusted comment is exactly `yoda release <version>`, then the bundle's checksum,
-   and refuses on any mismatch or an existing install. It unpacks the bundle (compose files,
+   and refuses on any mismatch. It unpacks the bundle (compose files,
    `ops/deploy/deploy.sh`, `.env.example`, this runbook), creates an empty `.env` (`0600`), logs in to a mirror's
    registry if needed (to ghcr.io only when a pull failed, because the packages are not public), and runs
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.4.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.4.1 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -817,7 +817,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.4.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.4.1`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -878,38 +878,57 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
 **Upgrade.**
 
 1. Read `CHANGELOG.md` for the release, especially new required variables; add them to the host's `.env`
-   yourself (most new options are System settings now). **The deploy never changes `.env`** (it only creates an
-   empty one when there is none): it replaces the compose files, `ops/deploy/deploy.sh` and the runbook files
-   (`docs/operations.md`, `.env.example`, `CHANGELOG.md`), and rewrites
-   `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
+   yourself (most new options are System settings now). **The upgrade never changes `.env`** (it only creates an
+   empty one when there is none): it replaces the compose files, `ops/deploy/deploy.sh`, `ops/install/install.sh`,
+   `ops/proxy/Caddyfile` and the runbook files (`docs/operations.md`, `.env.example`, `CHANGELOG.md`), and
+   `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.4.0`, [releasing](releasing.md#cut-a-release)).
-   **From GitHub:** on the host, in `/srv/yoda`, download the new bundle, check it and unpack it over the deploy
-   directory (it holds no `.env` or `release.env`), then deploy:
+3. The release is published (a maintainer pushed the tag `v1.4.1`, [releasing](releasing.md#cut-a-release)).
+   **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
+   (`--version 1.4.1` pins the release; without it, the latest):
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/yoda-1.4.0.tar.gz
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS.minisig
-   out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.4.0' &&
-     sha256sum --check --ignore-missing SHA256SUMS &&
-     tar -xzf yoda-1.4.0.tar.gz --no-same-owner &&
-     rm yoda-1.4.0.tar.gz SHA256SUMS SHA256SUMS.minisig &&
-     YODA_VERSION=1.4.0 sh ops/deploy/deploy.sh
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
+     sh -s -- --dir /srv/yoda
    ```
 
-   Each command runs only when the one before it passed (the `grep` checks the signature is for `1.4.0`).
-   `deploy.sh` does what step 4 describes, and pins the image digests of the unpacked `bundle.env` (signed with
-   the bundle) in `release.env`, so the host runs exactly the images built for the release. **From the internal GitLab mirror:** wait for the tag pipeline's build
-   jobs, then step 4.
-4. Run the manual **deploy** job in that tag pipeline (mirror only). It copies the tag's compose files and
-   `ops/deploy/deploy.sh` to `DEPLOY_PATH` and runs it there with `YODA_VERSION=<version>`:
-   `docker compose pull`, then it pins the tag in `release.env` (only once every image is on the host), then
-   `docker compose run --rm init` (the bootstrap volume) and `docker compose run --rm migrate` (a failed
-   migration stops the deploy before any running container is replaced), then `docker compose up -d --no-build`, then it polls the portal's `/api/ready`
-   for up to 2 minutes and fails the job if it never answers 200. Only one deploy runs at a time.
+   `install.sh` finds the install in `--dir` (`docker-compose.yml`, `docker-compose.prod.yml`, `release.env` or
+   `ops/`; `--upgrade` says so outright and fails without one) and reads the installed release from
+   `release.env` (else `bundle.env`). It then:
+
+   - **refuses a downgrade** (a release older than the installed one) before downloading anything, unless
+     `--force`; `--force` is needed too when the installed release is unknown. The same release again is a repair:
+     its files are unpacked again;
+   - downloads `SHA256SUMS` and `SHA256SUMS.minisig`, checks the signature against the key built into the script
+     and that the trusted comment is exactly `yoda release <version>`, then the bundle's checksum, exactly as an
+     install does; any failure stops it with nothing changed;
+   - copies every file the bundle is about to replace, and `release.env` and `bundle.env`, to
+     `.upgrade-backup/<installed version>-<UTC time>/` (`0700`), then unpacks the bundle over the install.
+     `.env`, `proxy/` (certificates, site files, `root.crt`), the `extension` directory's other files and every
+     Docker volume are never touched;
+   - runs the **new** release's `ops/deploy/deploy.sh` (step 4), with the image prefix `release.env` pins (or
+     `--image-prefix`). `--no-proxy`, `--http-port` and `--https-port` are refused on an upgrade: they would change
+     `.env`, so set `YODA_PROXY_ENABLED=false` or the ports there.
+
+   It never depends on the install's own scripts, so it upgrades 1.2.0 and 1.3.0 installs as they are. **Before
+   1.4.1, `cd /srv/yoda && YODA_VERSION=<version> sh ops/deploy/deploy.sh` replaced only the images:** it ran the
+   old `deploy.sh` with the old compose files and Caddyfile (so after an "upgrade" to 1.4.0 the built-in proxy
+   never started). Do not use it to upgrade an install from before 1.4.1. From 1.4.1 on, `deploy.sh` given another
+   `YODA_VERSION` than the unpacked `bundle.env` hands over to the bundle's `ops/install/install.sh --upgrade`
+   itself (`YODA_RELEASE_BASE_URL` for a mirror); `YODA_DEPLOY_FILES_AS_IS=1` deploys the files as they are.
+   **From an internal mirror:** the same one-liner, with `--base-url '<base>/releases/{version}/'` and a
+   `--version` (a mirror has no "latest"), or the GitLab deploy job: wait for the tag pipeline's build jobs, then
+   step 4.
+4. What `deploy.sh` does (the one-liner runs it, and the manual **deploy** job of a mirror's tag pipeline copies
+   the tag's compose files and `ops/deploy/deploy.sh` to `DEPLOY_PATH` and runs it there with
+   `YODA_DEPLOY_FILES_AS_IS=1 YODA_VERSION=<version>`): `docker compose pull`, then it pins the tag in
+   `release.env` (only once every image is on the host; with the image digests of the unpacked `bundle.env`, signed
+   with the bundle, when it is the same release), then `docker compose run --rm init` (the bootstrap volume) and
+   `docker compose run --rm migrate` (a failed migration stops the deploy before any running container is
+   replaced), then `docker compose up -d --no-build`, then it polls the portal's `/api/ready` for up to 2 minutes
+   and fails if it never answers 200. Only one deploy job runs at a time. When the upgrade's deploy fails,
+   `install.sh` prints the backup and how to put it back (**Rollback**, below).
 5. Check the portal, and the last line of the output (or the job log), `deploy: <version> ready`.
 
 **Upgrade notes.**
@@ -944,10 +963,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
   3. Make the recovery kit and store it off the host (section 4 step 5):
      `(umask 077; dc exec -T core yoda-admin recovery-kit > yoda-recovery-kit.txt)`.
   `yoda-admin rotate-master-key` works on such an install too.
-- **The runbook and `.env.example` on the host.** The deploy job copies `docs/operations.md`, `.env.example` and
-  `CHANGELOG.md` with the compose files (never `.env`). After an upgrade by hand with `deploy.sh`, copy them from
-  the new release bundle (or the release tag) into the deploy directory yourself, so the runbook on the host
-  matches the release it runs.
+- **The runbook and `.env.example` on the host.** The upgrade unpacks `docs/operations.md`, `.env.example` and
+  `CHANGELOG.md` with the compose files, and the deploy job copies them too (never `.env`), so the runbook on the
+  host matches the release it runs.
 - **Backups:** the prod compose no longer passes `BACKUP_AT=02:00` / `BACKUP_KEEP_DAYS=14` by default; the
   `backup` container reads System settings → Backups (same defaults). A value in `.env` still wins.
 - **The built-in proxy** (section 4b) upgrades with the release: the bundle brings `ops/proxy/Caddyfile` and the
@@ -972,8 +990,18 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
   alerts, and the setup wizard detects the portal's own `Host` as the public URL. Core logs a warning once when it
   sees a proxy in front of the portal while the value is `1`.
 
-**Rollback.** On the host, in `/srv/yoda`: always unpack the bundle of the release you go back to, so the compose
-files, `deploy.sh` and the image digests in `bundle.env` are that release's (`1.1.0` stands for it):
+**Rollback.** On the host, in `/srv/yoda`. **Right after an upgrade**, put back the copy the upgrade made (its
+output names the directory and the command; `1.3.0` stands for the release you go back to):
+
+```bash
+cd /srv/yoda && cp -Rp .upgrade-backup/1.3.0-20261130T101500Z/. . && YODA_VERSION=1.3.0 sh ops/deploy/deploy.sh
+```
+
+That restores the previous compose files, `deploy.sh`, Caddyfile, `bundle.env` (its image digests) and
+`release.env`, then deploys that release with its own `deploy.sh`. **Any other release:** the one-liner with
+`--version <older> --force` checks and unpacks that release's bundle (backing up the current files first) and
+deploys it. Or unpack its bundle by hand (`1.1.0` stands for it), so the compose files, `deploy.sh` and the image
+digests in `bundle.env` are that release's:
 
 ```bash
 curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.1.0/yoda-1.1.0.tar.gz
@@ -987,8 +1015,8 @@ out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvw
   YODA_VERSION=1.1.0 sh ops/deploy/deploy.sh
 ```
 
-Each command runs only when the one before it passed, as in step 3; `deploy.sh` then pins that release's
-digests in `release.env`.
+Each command runs only when the one before it passed (the `grep` checks the signature is for `1.1.0`);
+`deploy.sh` then pins that release's digests in `release.env`.
 
 **Rolling back below 1.1.0 with the built-in proxy on** (section 4b) takes the portal off HTTPS: the older compose
 files have no `proxy` service, so that release's `deploy.sh` removes the proxy container (`up --remove-orphans`)
