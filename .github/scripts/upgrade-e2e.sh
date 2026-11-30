@@ -200,9 +200,11 @@ echo 'ok: .env byte for byte the same, 0600'
 row=$(as_deploy "$dc exec -T postgres psql -U yoda -d yoda -At -c 'SELECT note FROM upgrade_e2e_marker'")
 [ "$row" = 'kept across the upgrade' ] || fail "the marker row is gone: $row"
 # Every value the old install generated (the master key, the database password, the storage keys) is kept; a newer
-# release's init may add values of its own.
+# release's init may add values of its own. The setup token is not data: while setup is not finished, core issues a
+# new one when the old one expires or core starts again (yoda-admin setup-token prints the current one).
 in_box "$boot_files" > "$work/boot-after.txt"
-changed=$(grep -vxF -f "$work/boot-after.txt" "$work/boot-before.txt" | awk '{ print $2 }' | tr '\n' ' ') || changed=''
+changed=$(grep -vxF -f "$work/boot-after.txt" "$work/boot-before.txt" | awk '$2 != "./core/setup-token" { print $2 }' | tr '\n' ' ') || changed=''
+grep -q ' \./core/master-key$' "$work/boot-after.txt" || fail 'the bootstrap volume has no master key after the upgrade'
 added=$(grep -vxF -f "$work/boot-before.txt" "$work/boot-after.txt" | awk '{ print $2 }' | tr '\n' ' ') || added=''
 [ -z "$added" ] || echo "note: the new init added or rewrote: $added"
 [ -z "$changed" ] || fail "the bootstrap volume lost or changed: $changed (the master key?)"
