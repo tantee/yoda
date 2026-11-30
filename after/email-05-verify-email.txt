@@ -1,0 +1,16 @@
+To: verify@example.org
+Subject: Yoda: ยืนยันอีเมล
+
+Yoda · พอร์ทัลงานฝ่าย IT
+----------------------------------------
+
+ยืนยันอีเมลของคุณ
+
+อีเมลนี้ถูกใช้กับบัญชี Yoda กดปุ่มด้านล่างเพื่อยืนยันว่าเป็นอีเมลของคุณ
+
+http://127.0.0.1:18381/auth/realms/yoda/login-actions/action-token?key=<redacted>&client_id=yoda-portal&tab_id=fU0O9ggRXR4&client_data=eyJydSI6Imh0dHA6Ly8xMjcuMC4wLjE6MTgzODMvIiwicnQiOiJjb2RlIn0
+
+ลิงก์นี้ใช้ได้ภายใน 5 นาที ถ้าคุณไม่ได้ใช้อีเมลนี้กับ Yoda ไม่ต้องทำอะไร
+
+----------------------------------------
+อีเมลนี้ส่งโดยอัตโนมัติจากระบบเข้าสู่ระบบของ Yoda โปรดอย่าตอบกลับ หากมีคำถาม ติดต่อฝ่าย IT
