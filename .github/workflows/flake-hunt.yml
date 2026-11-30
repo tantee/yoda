@@ -49,6 +49,8 @@ jobs:
       - name: installer test tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign shellcheck
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      # The portal's tests read the generated .nuxt (the CI job gets it from pnpm typecheck).
+      - run: pnpm --filter @yoda/portal exec nuxt prepare
       # Files still run one at a time (they share the database), in a different order each run.
       - run: pnpm test --sequence.shuffle.files --sequence.seed=${{ github.run_id }}${{ matrix.run }}
 
