@@ -4,10 +4,10 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## Unreleased
+## 1.4.0 — 2026-11-30
 
 The built-in HTTPS proxy is on by default: a new install answers on `https://<server address>/setup` from its
-first start, with no SSH tunnel, and the public name and its certificate are set in the app.
+first start, with no SSH tunnel, and the public name and its certificate are set in the app (Network / HTTPS).
 
 ### Built-in HTTPS proxy by default
 
@@ -53,6 +53,11 @@ first start, with no SSH tunnel, and the public name and its certificate are set
 - Two new compose volumes, `proxy-state` (the site file and uploaded certificate core writes) and `proxy-admin`
   (Caddy's admin socket, shared with core only). The proxy's admin API moved from `localhost:2019` inside its
   container to that socket; its healthcheck uses a listener on `127.0.0.1:2020` inside the container.
+
+### Fixes
+
+- A weekly-summary test depended on the real date (it hard-coded a week and failed once that week was over); it
+  now runs on a fixed clock.
 
 ## 1.3.0 — 2026-11-29
 

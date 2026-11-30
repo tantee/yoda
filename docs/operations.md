@@ -177,7 +177,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.3.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.4.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -380,26 +380,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.3.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.4.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.3.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.4.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.3.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.4.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.3.0 --dir /srv/yoda
+     sh install.sh --version 1.4.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.3.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.4.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -444,7 +444,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.3.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.4.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -817,8 +817,8 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.3.0`
-is `1.3.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.4.0`
+is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
 
@@ -884,23 +884,23 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.3.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.4.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, in `/srv/yoda`, download the new bundle, check it and unpack it over the deploy
    directory (it holds no `.env` or `release.env`), then deploy:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/yoda-1.3.0.tar.gz
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.3.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/yoda-1.4.0.tar.gz
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.4.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.3.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.4.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     tar -xzf yoda-1.3.0.tar.gz --no-same-owner &&
-     rm yoda-1.3.0.tar.gz SHA256SUMS SHA256SUMS.minisig &&
-     YODA_VERSION=1.3.0 sh ops/deploy/deploy.sh
+     tar -xzf yoda-1.4.0.tar.gz --no-same-owner &&
+     rm yoda-1.4.0.tar.gz SHA256SUMS SHA256SUMS.minisig &&
+     YODA_VERSION=1.4.0 sh ops/deploy/deploy.sh
    ```
 
-   Each command runs only when the one before it passed (the `grep` checks the signature is for `1.3.0`).
+   Each command runs only when the one before it passed (the `grep` checks the signature is for `1.4.0`).
    `deploy.sh` does what step 4 describes, and pins the image digests of the unpacked `bundle.env` (signed with
    the bundle) in `release.env`, so the host runs exactly the images built for the release. **From the internal GitLab mirror:** wait for the tag pipeline's build
    jobs, then step 4.
