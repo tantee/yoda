@@ -4,6 +4,56 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## Unreleased
+
+The built-in HTTPS proxy is on by default: a new install answers on `https://<server address>/setup` from its
+first start, with no SSH tunnel, and the public name and its certificate are set in the app.
+
+### Built-in HTTPS proxy by default
+
+- **On from the first start.** `install.sh` installs with the built-in Caddy proxy listening on ports 80 and 443 of
+  every address (http redirects to https). It serves `https://<server address>` (and any other address or name of
+  the host) with a certificate from its own internal CA, so the setup wizard opens at
+  `https://<server address>/setup`. The browser warns until the PC trusts the CA's root: the wizard explains the
+  warning, and the root (public, no key) can be downloaded from `https://<server address>/api/proxy/root.crt`.
+  The portal and core stay on `127.0.0.1`, and the setup token still protects `/setup`.
+- **Network / HTTPS in the app.** The setup wizard's organisation step and the new **System settings → Network /
+  HTTPS** page set the public name (such as `portal.example.org`) and its certificate: the internal CA (the
+  default), the organisation's certificate and key (uploaded; checked for the name, the key and the expiry date;
+  the key stored encrypted), or Let's Encrypt (with an email; only for a name reachable from the internet on 80
+  and 443). **Test** checks without changing anything. **Apply** goes live through Caddy's admin API and rolls back
+  by itself when Caddy refuses the configuration or the new certificate does not answer. The server address keeps
+  its internal certificate whatever happens, so `/setup` and `/recovery` stay reachable there. The public URL
+  follows the name. No HSTS, as before.
+- **`install.sh`.** It checks that ports 80 and 443 are free before downloading anything, prints
+  `https://<server address>/setup` with the setup-token command at the end, and the command that opens the ports
+  when ufw or firewalld is on. `--no-proxy` keeps your own reverse proxy (`YODA_PROXY_ENABLED=false` in `.env`).
+  `--with-proxy` is accepted and does nothing; `--domain`, `--cert-mode`, `--cert`, `--key`, `--acme-email` and
+  `--acme-staging` are refused with a pointer to the wizard. `--http-port` / `--https-port` stay.
+- **`deploy.sh`** decides and pins the proxy (`COMPOSE_PROFILES` and `YODA_PROXY_ENABLED` in `release.env`), refuses
+  ports 80 or 443 taken by something else, finds the server address and host names (`YODA_PROXY_ADDRESS`,
+  `YODA_HOST_NAMES`; set them in `.env` when it guesses wrong), always copies the internal CA's root to
+  `proxy/root.crt`, and prints `https://<server address>/setup` while setup is not finished.
+- With the proxy on, no request counts as coming from the host itself (every one passes the proxy), so the
+  break-glass admin always needs TOTP.
+
+### Upgrade notes
+
+- **An install without the built-in proxy** turns it on at the upgrade **when ports 80 and 443 are free** on the
+  host: `deploy.sh` prints that it did, with `https://<server address>` and the public URL. When a port is taken
+  (your own reverse proxy on this host), or `PORTAL_BIND` / `CORE_BIND` publishes the portal beyond the host, it
+  stays off and says why and how to turn it on; it asks again at the next deploy. `YODA_PROXY_ENABLED=false` in
+  `.env` (or `install.sh --no-proxy`) always keeps it off: set it before upgrading to keep your own reverse proxy
+  on other ports or another machine.
+- **An install made with `install.sh --with-proxy`** keeps its proxy, internal CA and certificates.
+  `YODA_PROXY_DOMAIN`, `YODA_PROXY_CERT_MODE` and `YODA_PROXY_ACME_EMAIL` in `.env` are imported into Network /
+  HTTPS and shown locked while the lines stay; a files-mode certificate keeps coming from `proxy/certs/` until one
+  is uploaded in the app. Remove the lines from `.env` to manage them in the app
+  ([runbook 4b](docs/operations.md#4b-built-in-https-proxy)).
+- Two new compose volumes, `proxy-state` (the site file and uploaded certificate core writes) and `proxy-admin`
+  (Caddy's admin socket, shared with core only). The proxy's admin API moved from `localhost:2019` inside its
+  container to that socket; its healthcheck uses a listener on `127.0.0.1:2020` inside the container.
+
 ## 1.3.0 — 2026-11-29
 
 Yoda Reporter: a Chrome and Edge extension for reporting a defect from the page under test, with a marked-up
@@ -140,7 +190,7 @@ are part of this release.
 - An optional `proxy` service (Caddy 2.11.4, pinned by version and digest) under the compose profile `proxy`,
   for hosts without a reverse proxy of their own. Off by default: the external reverse proxy stays the default.
   It publishes 80 and 443, redirects http to https, forwards to the portal with the browser's `Host` and the
-  `X-Forwarded-*` headers, and keeps `/api/ready` inside the host ([runbook 4b](docs/operations.md#4b-built-in-https-proxy-optional)).
+  `X-Forwarded-*` headers, and keeps `/api/ready` inside the host ([runbook 4b](docs/operations.md#4b-built-in-https-proxy)).
 - Three certificate modes: `internal` (Caddy's own CA; `deploy.sh` copies its public root to `proxy/root.crt`
   for the staff PCs, with instructions for Windows, macOS, Linux and Firefox), `files` (the organisation's
   certificate and key; preferred where the organisation has a CA) and `acme` (Let's Encrypt only, for a host

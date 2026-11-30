@@ -2,8 +2,8 @@
 # Installs one Yoda release on a fresh host (docs/operations.md, section 4; installer proposal §3.4). One line:
 #
 #   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-#   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.3.0 \
-#     --dir /srv/yoda --with-proxy --domain portal.example.org
+#   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.4.0 \
+#     --dir /srv/yoda
 #
 # or, after checking install.sh itself: sh install.sh [options] (usage() below lists them).
 #
@@ -34,25 +34,27 @@
 #    an empty .env (0600): nothing has to go in it. It warns below 10 GB free, naming the free space and the path;
 # 5. `docker login <registry>` when the images' registry is not ghcr.io (public images) and has no saved login
 #    (on the terminal: the token is typed, never an argument);
-# 5a. with --with-proxy, turns on the optional built-in HTTPS proxy (Caddy; docs/operations.md, section 4b): it
-#    writes COMPOSE_PROFILES=proxy, YODA_PROXY_DOMAIN and YODA_PROXY_CERT_MODE (plus YODA_PROXY_ACME_EMAIL, and
-#    --http-port / --https-port when not 80 and 443) into the new .env, and for --cert-mode files copies --cert and
-#    --key into proxy/certs/ (the key 0600). Modes: internal (default; Caddy's own CA, whose public root deploy.sh
-#    copies to proxy/root.crt for the staff PCs), files (the organisation's certificate: it must name --domain,
-#    match --key and not have expired, checked with openssl; a warning under 30 days left) or acme (Let's Encrypt,
-#    only when the host is reachable from the internet on 80 and 443, never other ports; needs --acme-email;
-#    --acme-staging uses Let's Encrypt's staging CA for a trial). The releases before 1.1.0 have no proxy: refused.
-#    Without it, HTTPS comes from your own reverse proxy (section 1), as before;
+# 5a. the built-in HTTPS proxy (Caddy; docs/operations.md, section 4b) is on by default (release 1.4.0 and later):
+#    it listens on ports 80 and 443 of every address, serves https://<this server's address>/setup with its own
+#    internal CA from the first start (no SSH tunnel), and the public name and its certificate (the internal CA,
+#    the organisation's certificate, or Let's Encrypt) are set later in the app: the setup wizard, then Admin >
+#    System settings > Network/HTTPS. Before anything is downloaded it checks that 80 and 443 (or --http-port /
+#    --https-port, written into .env) are free on this host, and says how to open them when ufw or firewalld is on.
+#    --no-proxy (YODA_PROXY_ENABLED=false in .env) leaves HTTPS to your own reverse proxy (section 1), as before
+#    1.4.0. --with-proxy is accepted and does nothing (the proxy is on anyway); --domain, --cert-mode, --cert, --key,
+#    --acme-email and --acme-staging are refused, naming the wizard;
 # 6. pins the image prefix in release.env (never Docker Hub), then runs ops/deploy/deploy.sh (pull, pin release.env
 #    with the bundle's image digests, init, migrate, up, wait for /api/ready), which prints the setup wizard's
 #    address and the setup-token command while setup is not finished. When pulling from ghcr.io fails (packages
 #    not public yet), it offers `docker login ghcr.io` on a terminal and deploys once more.
 #
-# Env (the options win): YODA_VERSION, YODA_DIR, YODA_RELEASE_BASE_URL, YODA_IMAGE_PREFIX,
+# Env (the options win): YODA_VERSION, YODA_DIR, YODA_RELEASE_BASE_URL, YODA_IMAGE_PREFIX, YODA_PROXY_ENABLED=false
+# (no built-in proxy for this run, as --no-proxy, but nothing written to .env; deploy.sh pins it off),
 # YODA_IGNORE_BUNDLE_DIGESTS=1 (passed to deploy.sh: run the tags of a mirror that rebuilt the images), and
 # YODA_RELEASE_PUBKEY (a minisign public key replacing the embedded one; tests and key rotation only).
 # For tests (each has a safe default): YODA_TTY (the terminal questions are read from, /dev/tty; empty: none),
-# YODA_OS_RELEASE (/etc/os-release), YODA_LATEST_URL and YODA_RELEASES_API (where "latest" is looked up).
+# YODA_OS_RELEASE (/etc/os-release), YODA_LATEST_URL and YODA_RELEASES_API (where "latest" is looked up),
+# YODA_PROC_NET (/proc/net, where the listening ports are read) and YODA_SYSROOT (/, for /etc/ufw and apt).
 # POSIX sh. Run it as the deploy user: it uses sudo only for what it asked about (packages, the docker group,
 # creating --dir), and as root it needs none.
 set -eu
@@ -104,8 +106,9 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
   --base-url URL      an internal mirror's release directory ("{version}" becomes the version; needs --version)
   --image-prefix P    the images' registry path (default: the bundle's, ghcr.io/tantee/yoda)
   --no-login          never run docker login
-  --with-proxy --domain NAME [--cert-mode internal|files|acme] [--cert FILE --key FILE]
-    [--acme-email ADDRESS [--acme-staging]] [--http-port N] [--https-port N]   (release 1.1.0 or later)
+  --no-proxy          no built-in HTTPS proxy: your own reverse proxy gives Yoda its HTTPS (docs/operations.md, section 1)
+  --http-port N --https-port N   the built-in proxy's ports (default 80 and 443)
+  The public name and its certificate are set in the setup wizard (https://<this server>/setup), not here.
 EOF
   exit "${1:-0}"
 }
@@ -211,7 +214,6 @@ check_deps() {
   have tar || lack tar 'tar: not found (unpacks the release)'
   have sha256sum || have shasum || lack sha256sum 'sha256sum or shasum: not found (checks the release checksum)'
   have minisign || lack minisign 'minisign: not found (checks the release signature)'
-  [ "$need_openssl" = no ] || have openssl || lack openssl 'openssl: not found (checks the --cert-mode files certificate)'
   if ! have docker; then
     docker_state=missing
     lack docker "Docker Engine: not found, needs $MIN_ENGINE or later"
@@ -787,12 +789,39 @@ resolve_version() {
   is_version "$version" || die "not a release version: $version (expected x.y.z)"
 }
 
-check_proxy_version() {
-  [ "$with_proxy" = yes ] || return 0
-  # The proxy came with 1.1.0: an older bundle has no proxy service, so the flag would do nothing.
-  case "$version" in
-    0.* | 1.0.*) die "the built-in HTTPS proxy (--with-proxy) needs release 1.1.0 or later; this is $version: install a newer release, or put your own reverse proxy in front (docs/operations.md, section 1)" ;;
-  esac
+# Whether a TCP port is taken on this host (a listening socket in /proc/net; elsewhere: not known, so free).
+port_busy() {
+  hex=$(printf ':%04X' "$1")
+  for f in "$proc_net/tcp" "$proc_net/tcp6"; do
+    [ -r "$f" ] || continue
+    PORT_HEX=$hex awk 'NR > 1 && $4 == "0A" && substr($2, length($2) - 4) == ENVIRON["PORT_HEX"] { found = 1 } END { exit found ? 0 : 1 }' "$f" && return 0
+  done
+  return 1
+}
+# The built-in proxy's ports must be free (it publishes them on every address).
+check_ports() {
+  [ "$proxy" = yes ] || return 0
+  for p in "${http_port:-80}" "${https_port:-443}"; do
+    ! port_busy "$p" ||
+      die "port $p is already in use on this host (another web server or reverse proxy?), and the built-in HTTPS proxy needs it. Free it, or install with --no-proxy and keep your own reverse proxy (docs/operations.md, section 1), or move the proxy with --http-port / --https-port"
+  done
+}
+# A host firewall that may close the ports: how to open them (never changed by this script).
+firewall_hint() {
+  [ "$proxy" = yes ] || return 0
+  ports="${http_port:-80},${https_port:-443}"
+  if [ -r "$sysroot/etc/ufw/ufw.conf" ] && grep -qi '^[[:space:]]*ENABLED[[:space:]]*=[[:space:]]*yes' "$sysroot/etc/ufw/ufw.conf"; then
+    echo "  The firewall (ufw) is on: open the proxy's ports for the staff PCs with: sudo ufw allow $ports/tcp"
+  elif have systemctl && systemctl is-active --quiet firewalld 2>/dev/null; then
+    echo "  The firewall (firewalld) is on: open the proxy's ports with: sudo firewall-cmd --permanent --add-port=${http_port:-80}/tcp --add-port=${https_port:-443}/tcp && sudo firewall-cmd --reload"
+  fi
+}
+# This server's address, as deploy.sh pins it for the proxy (the default route's, else the first non-loopback one).
+server_address() {
+  a=$(sed -n 's/^YODA_PROXY_ADDRESS=//p' "$dir/release.env" 2>/dev/null | tail -n 1)
+  if [ -z "$a" ] && have ip; then a=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1); fi
+  [ -n "$a" ] || a=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | sed '/^127\./d' | head -n 1) || :
+  printf '%s\n' "${a:-<this server>}"
 }
 
 # --- arguments --------------------------------------------------------------------------------------------------
@@ -809,18 +838,13 @@ parse_args() {
       --image-prefix=*) prefix=${1#*=}; shift ;;
       --no-login) login=no; shift ;;
       -y | --yes) assume_yes=yes; shift ;;
+      # Before 1.4.0 the proxy was opt-in; it is on by default now.
       --with-proxy) with_proxy=yes; shift ;;
-      --domain) [ $# -ge 2 ] || usage 2; domain=$2; shift 2 ;;
-      --domain=*) domain=${1#*=}; shift ;;
-      --cert-mode) [ $# -ge 2 ] || usage 2; cert_mode=$2; shift 2 ;;
-      --cert-mode=*) cert_mode=${1#*=}; shift ;;
-      --cert) [ $# -ge 2 ] || usage 2; cert=$2; shift 2 ;;
-      --cert=*) cert=${1#*=}; shift ;;
-      --key) [ $# -ge 2 ] || usage 2; key=$2; shift 2 ;;
-      --key=*) key=${1#*=}; shift ;;
-      --acme-email) [ $# -ge 2 ] || usage 2; acme_email=$2; shift 2 ;;
-      --acme-email=*) acme_email=${1#*=}; shift ;;
-      --acme-staging) acme_staging=yes; shift ;;
+      --no-proxy) proxy=no; write_off=yes; shift ;;
+      # The public name and certificate are set in the app now: refused below, naming the wizard.
+      --domain | --cert-mode | --cert | --key | --acme-email) [ $# -ge 2 ] || usage 2; moved="$moved $1"; shift 2 ;;
+      --domain=* | --cert-mode=* | --cert=* | --key=* | --acme-email=*) moved="$moved ${1%%=*}"; shift ;;
+      --acme-staging) moved="$moved $1"; shift ;;
       --http-port) [ $# -ge 2 ] || usage 2; http_port=$2; shift 2 ;;
       --http-port=*) http_port=${1#*=}; shift ;;
       --https-port) [ $# -ge 2 ] || usage 2; https_port=$2; shift 2 ;;
@@ -863,74 +887,26 @@ check_args() {
     say 'warning: YODA_RELEASE_PUBKEY replaces the release key built into this script (key id C73EF0AF404BAE84):'
     say "  releases are checked with $pubkey instead. Use it only for tests or a key the release owner announced."
   fi
-  # The built-in HTTPS proxy (optional; docs/operations.md, section 4b). Every value goes into .env: plain words only.
-  if [ "$with_proxy" = yes ]; then
-    [ -z "$version" ] || check_proxy_version
-    [ -n "$domain" ] || die '--with-proxy needs --domain <the name staff open, e.g. portal.example.org>'
-    printf '%s\n' "$domain" | grep -Eqx '([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?' ||
-      die "--domain must be a host name such as portal.example.org (no scheme, port or path): $domain"
-    cert_mode=${cert_mode:-internal}
-    case "$cert_mode" in
-      internal | files | acme) ;;
-      *) die "--cert-mode must be internal, files or acme: $cert_mode" ;;
-    esac
-    if [ "$cert_mode" = files ]; then
-      { [ -n "$cert" ] && [ -n "$key" ]; } || die '--cert-mode files needs --cert <certificate chain, PEM> and --key <private key, PEM>'
-      { [ -f "$cert" ] && [ -r "$cert" ]; } || die "cannot read the certificate $cert"
-      { [ -f "$key" ] && [ -r "$key" ]; } || die "cannot read the private key $key"
-      grep -q -- '-----BEGIN CERTIFICATE-----' "$cert" || die "$cert is not a PEM certificate (-----BEGIN CERTIFICATE-----)"
-      grep -Eq -- '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' "$key" || die "$key is not a PEM private key"
-      need_openssl=yes
-    elif [ -n "$cert$key" ]; then
-      die "--cert and --key are for --cert-mode files only (this is $cert_mode)"
-    fi
-    if [ "$cert_mode" = acme ]; then
-      [ -n "$acme_email" ] || die '--cert-mode acme needs --acme-email <the address Let'"'"'s Encrypt writes to>'
-      printf '%s\n' "$acme_email" | grep -Eqx '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+' || die "not an email address: $acme_email"
-    elif [ -n "$acme_email" ]; then
-      die "--acme-email is for --cert-mode acme only (this is $cert_mode)"
-    fi
-    [ "$acme_staging" = no ] || [ "$cert_mode" = acme ] || die "--acme-staging is for --cert-mode acme only (this is $cert_mode)"
-    for p in "$http_port" "$https_port"; do
-      case "$p" in
-        '') ;;
-        *[!0-9]* | 0*) die "not a port number: $p" ;;
-        *) [ "$p" -le 65535 ] || die "not a port number: $p" ;;
-      esac
-    done
-    if [ "$cert_mode" = acme ]; then
-      case "$http_port:$https_port" in
-        :443 | 80:443 | : | 80:) ;;
-        *) die '--cert-mode acme needs ports 80 and 443 (Let'"'"'s Encrypt checks the name there): drop --http-port and --https-port, or use internal or files' ;;
-      esac
-    fi
-    if [ -f "$dir/.env" ] && grep -Eq '^[[:space:]]*(COMPOSE_PROFILES|YODA_PROXY_[A-Z_]*|YODA_TRUSTED_PROXY_HOPS)[[:space:]]*=' "$dir/.env"; then
-      die "$dir/.env already sets COMPOSE_PROFILES, YODA_TRUSTED_PROXY_HOPS or a YODA_PROXY_ value: set the built-in proxy there by hand (docs/operations.md, section 4b), or remove those lines"
-    fi
-    [ "$cert_mode" != acme ] ||
-      say "warning: --cert-mode acme works only when $domain points at this host and it is reachable from the internet on ports 80 and 443"
-  elif [ -n "$domain$cert_mode$cert$key$acme_email$http_port$https_port" ] || [ "$acme_staging" = yes ]; then
-    die '--domain, --cert-mode, --cert, --key, --acme-email, --acme-staging, --http-port and --https-port go with --with-proxy'
+  # The built-in HTTPS proxy (docs/operations.md, section 4b): on unless --no-proxy. Ports go into .env.
+  [ -z "$moved" ] ||
+    die "${moved# } $( [ "$(printf '%s' "$moved" | wc -w)" -gt 1 ] && echo are || echo is ) no longer set at install time: the public name and its certificate (internal CA, your organisation's certificate, or Let's Encrypt) are set in the setup wizard at https://<this server>/setup, and later in Admin > System settings > Network/HTTPS. Run install.sh again without them"
+  if [ "$proxy" = no ]; then
+    [ "$with_proxy" = no ] || die '--with-proxy and --no-proxy contradict each other'
+    [ -z "$http_port$https_port" ] || die '--http-port and --https-port are the built-in proxy'"'"'s: not with --no-proxy'
   fi
+  [ "$with_proxy" = no ] || say 'note: --with-proxy is no longer needed: the built-in HTTPS proxy is on by default'
+  for p in "$http_port" "$https_port"; do
+    case "$p" in
+      '') ;;
+      *[!0-9]* | 0*) die "not a port number: $p" ;;
+      *) [ "$p" -le 65535 ] || die "not a port number: $p" ;;
+    esac
+  done
+  check_ports
   case "$pubkey" in
     *REPLACE-WITH*) die 'this install.sh has no release public key yet (placeholder); get the published install.sh, or set YODA_RELEASE_PUBKEY to the key the release owner gave you' ;;
     *[!A-Za-z0-9+/=]*) die 'the release public key is not a minisign key' ;;
   esac
-}
-
-# The organisation certificate (files mode), with openssl: what Caddy would refuse or browsers reject, before
-# anything is written (caddy validate checks the pair again on every deploy).
-check_cert() {
-  [ "$with_proxy" = yes ] && [ "$cert_mode" = files ] || return 0
-  openssl x509 -in "$cert" -noout >/dev/null 2>&1 || die "openssl cannot read the certificate $cert"
-  cert_names_host "$cert" "$domain" ||
-    die "$cert does not name $domain in its subject alternative names (browsers ignore the subject's CN): get a certificate for that name"
-  cpub=$(openssl x509 -in "$cert" -noout -pubkey 2>/dev/null) || cpub=''
-  kpub=$(openssl pkey -in "$key" -pubout 2>/dev/null) || die "openssl cannot read the private key $key (an encrypted key? Caddy needs it unencrypted)"
-  [ -n "$cpub" ] && [ "$cpub" = "$kpub" ] || die "$key is not the private key of $cert"
-  openssl x509 -in "$cert" -noout -checkend 0 >/dev/null 2>&1 || die "$cert has expired"
-  openssl x509 -in "$cert" -noout -checkend 2592000 >/dev/null 2>&1 ||
-    say "warning: $cert expires within 30 days ($(openssl x509 -in "$cert" -noout -enddate | sed 's/^notAfter=//')): renew it soon (docs/operations.md, section 4b)"
 }
 
 # --- the install directory ------------------------------------------------------------------------------------
@@ -996,18 +972,19 @@ main() {
   login=yes
   assume_yes=no
   with_proxy=no
-  domain=''
-  cert_mode=''
-  cert=''
-  key=''
-  acme_email=''
-  acme_staging=no
+  proxy=yes
+  write_off=no
+  moved=''
   http_port=''
   https_port=''
-  need_openssl=no
+  # Tests only: where the listening sockets are read (/proc/net).
+  proc_net=${YODA_PROC_NET:-/proc/net}
   group_added=no
   via_group=no
   parse_args "$@"
+  # YODA_PROXY_ENABLED=false in the environment: off for this run (deploy.sh reads it and pins the proxy off in
+  # release.env, which later deploys keep), without a line in .env; --no-proxy writes the line.
+  [ "${YODA_PROXY_ENABLED:-}" != false ] || proxy=no
   check_args
 
   tmp=$(mktemp -d)
@@ -1022,8 +999,6 @@ main() {
 
   # 2. the release.
   resolve_version
-  check_proxy_version
-  check_cert
   check_space
 
   # 3. download and verify.
@@ -1057,13 +1032,8 @@ main() {
   tar -tzf "$tmp/$bundle" > "$tmp/list" || die "cannot read $bundle"
   if grep -Eq '(^/|(^|/)\.\.(/|$))' "$tmp/list"; then die "$bundle holds an unsafe path"; fi
   if tar -tvzf "$tmp/$bundle" | grep -Eqv '^[-d]'; then die "$bundle holds a link or a special file"; fi
-  need_files='docker-compose.yml docker-compose.prod.yml ops/deploy/deploy.sh'
-  [ "$with_proxy" = no ] || need_files="$need_files ops/proxy/Caddyfile"
-  for f in $need_files; do
-    grep -qx "\(\./\)\{0,1\}$f" "$tmp/list" || {
-      [ "$f" != ops/proxy/Caddyfile ] || die "$bundle has no built-in HTTPS proxy (ops/proxy/Caddyfile): --with-proxy needs release 1.1.0 or later"
-      die "$bundle has no $f"
-    }
+  for f in docker-compose.yml docker-compose.prod.yml ops/deploy/deploy.sh ops/proxy/Caddyfile; do
+    grep -qx "\(\./\)\{0,1\}$f" "$tmp/list" || die "$bundle has no $f"
   done
 
   # 4. unpack.
@@ -1075,26 +1045,20 @@ main() {
   fi
   chmod 600 "$dir/.env"
 
-  if [ "$with_proxy" = yes ]; then
-    mkdir -p "$dir/proxy/certs" "$dir/proxy/sites" || die "cannot create $dir/proxy"
-    if [ "$cert_mode" = files ]; then
-      # Caddy reads them as root inside the container; on the host only this user may read the key.
-      (umask 077 && cp "$key" "$dir/proxy/certs/key.pem") || die "cannot copy $key"
-      cp "$cert" "$dir/proxy/certs/cert.pem" || die "cannot copy $cert"
-      chmod 600 "$dir/proxy/certs/key.pem"
-      chmod 644 "$dir/proxy/certs/cert.pem"
-    fi
+  # A release before 1.4.0 has the proxy behind a profile nobody writes any more: it runs without it.
+  if ! grep -q '^  proxy-admin:' "$dir/docker-compose.prod.yml"; then
+    [ "$proxy" = no ] || say "warning: release $version predates the built-in HTTPS proxy by default (1.4.0): it runs without it, behind your own reverse proxy (docs/operations.md, section 1)"
+    proxy=legacy
+    write_off=no
+  fi
+  # The built-in HTTPS proxy: off, or on other ports, in .env (deploy.sh reads it on every deploy).
+  if [ "$write_off" = yes ] || { [ "$proxy" = yes ] && [ -n "$http_port$https_port" ]; }; then
     {
-      printf '# The built-in HTTPS proxy (install.sh --with-proxy; docs/operations.md, section 4b).\n'
-      printf 'COMPOSE_PROFILES=proxy\nYODA_PROXY_DOMAIN=%s\nYODA_PROXY_CERT_MODE=%s\n' "$domain" "$cert_mode"
-      [ -z "$acme_email" ] || printf 'YODA_PROXY_ACME_EMAIL=%s\n' "$acme_email"
-      [ "$acme_staging" = no ] || printf '# Let'"'"'s Encrypt staging (a trial: browsers do not trust it); remove for a real certificate.\nYODA_PROXY_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory\n'
+      printf '# The built-in HTTPS proxy (docs/operations.md, section 4b), written by install.sh.\n'
+      [ "$proxy" = yes ] || printf '# Off: your own reverse proxy gives Yoda its HTTPS (section 1).\nYODA_PROXY_ENABLED=false\n'
       [ -z "$http_port" ] || printf 'YODA_PROXY_HTTP_PORT=%s\n' "$http_port"
       [ -z "$https_port" ] || printf 'YODA_PROXY_HTTPS_PORT=%s\n' "$https_port"
     } >> "$dir/.env"
-    url="https://$domain"
-    [ -z "$https_port" ] || [ "$https_port" = 443 ] || url="$url:$https_port"
-    say "built-in HTTPS proxy: $url (certificates: $cert_mode), written to $dir/.env"
   fi
 
   # The image prefix: the option or env, else the bundle's (the registry the release was pushed to), else GHCR.
@@ -1158,10 +1122,18 @@ install: Yoda $version is running in $dir.
   Upgrade later: cd $dir && YODA_VERSION=<version> sh ops/deploy/deploy.sh (or an internal mirror's deploy job)
   Finish the setup wizard, and store the recovery kit it gives you off this host.
 EOF
-  if [ "$with_proxy" = yes ]; then
-    echo "  Built-in HTTPS proxy: $url (docs/operations.md, section 4b; the name must lead to this host on the staff PCs)."
-    [ "$cert_mode" != internal ] ||
-      echo "  Install $dir/proxy/root.crt (the internal CA's public root, no key) on the staff PCs before they open it."
+  if [ "$proxy" = yes ]; then
+    url="https://$(server_address)"
+    [ -z "$https_port" ] || [ "$https_port" = 443 ] || url="$url:$https_port"
+    cat <<EOF
+  Open the setup wizard from a PC on this network: $url/setup
+    The browser warns about the certificate (this server's own CA, which no PC trusts yet): continue past it, or
+    first install $dir/proxy/root.crt ($url/api/proxy/root.crt) on that PC; the wizard explains both. The public
+    name and its certificate are set in the wizard (organisation step).
+  The setup token it asks for (never printed by this script), in $dir:
+    docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml exec core yoda-admin setup-token
+EOF
+    firewall_hint
   fi
   if [ "$group_added" = yes ] || [ "$via_group" = yes ]; then
     echo "  $(id -un) is in the docker group now: log out and back in before running docker or dc yourself (until then: sg docker -c '<command>')."

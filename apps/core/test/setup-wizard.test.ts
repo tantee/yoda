@@ -1,4 +1,6 @@
-import { existsSync, mkdtempSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { PeerCertificate } from 'node:tls'
 import { join } from 'node:path'
@@ -12,6 +14,7 @@ import { localAdmins, localRecoveryCodes, localSessions, people, settings, setti
 import { recoveryCodeHash } from '../src/local/codes.js'
 import { issueSetupToken } from '../src/local/setup-token.js'
 import { totpCodeAt } from '../src/local/totp.js'
+import { ProxyManager } from '../src/proxy/manager.js'
 import { masterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
 import { SettingsStore } from '../src/settings/store.js'
 import { startFakeOidc, type FakeOidc } from './fake-oidc.js'
@@ -502,81 +505,206 @@ describe('claim and complete (8.1)', () => {
   })
 })
 
-describe('built-in HTTPS proxy card (GET /setup/proxy)', () => {
-  const cert = {
-    subject: { CN: 'portal.example.org' },
-    issuer: { CN: 'Caddy Local Authority - ECC Intermediate' },
-    subjectaltname: 'DNS:portal.example.org',
-    valid_from: 'Nov 27 03:00:00 2026 GMT',
-    valid_to: 'Nov 27 15:00:00 2026 GMT',
-    fingerprint256: 'AB:CD',
-  } as unknown as PeerCertificate
+describe('built-in HTTPS proxy: Network/HTTPS in the wizard (/setup/proxy*)', () => {
+  const peer = (name: string, issuer = 'Yoda yoda-01 internal CA intermediate', fp = 'AB:CD') =>
+    ({
+      subject: { CN: name },
+      issuer: { CN: issuer },
+      subjectaltname: /^[0-9.]+$/.test(name) ? `IP Address:${name}` : `DNS:${name}`,
+      valid_from: 'Nov 27 03:00:00 2026 GMT',
+      valid_to: 'Nov 27 15:00:00 2026 GMT',
+      fingerprint256: fp,
+    }) as unknown as PeerCertificate
+  const PROXY = { httpsPort: 443, httpPort: 80, address: '192.0.2.10', hostNames: ['yoda-01'], stateDir: '/state', adminSocket: '/run/yoda-proxy/admin.sock', invalid: [] }
+
+  /** The proxy as a fake: the site file in memory, `load` answering as told, and the handshake by SNI name. */
+  function fakeProxy(opts: { load?: () => { ok: true } | { ok: false; code: 'refused' | 'unreachable'; message: string }; presents?: (name: string | undefined) => PeerCertificate | null } = {}) {
+    const files = new Map<string, string>()
+    const fs = {
+      read: (p: string) => files.get(p) ?? null,
+      write: (p: string, t: string) => void files.set(p, t),
+      remove: (p: string) => void files.delete(p),
+      list: (d: string) => [...files.keys()].filter((k) => k.startsWith(`${d}/`)).map((k) => k.slice(d.length + 1)).filter((k) => !k.includes('/')),
+    }
+    const load = vi.fn(async () => (opts.load ?? (() => ({ ok: true }) as const))())
+    const admin = { load, rootCertificate: vi.fn(async () => '-----BEGIN CERTIFICATE-----\nROOT\n-----END CERTIFICATE-----\n') }
+    const probe = vi.fn(async ({ servername }: { servername?: string }) => {
+      const c = (opts.presents ?? ((n) => peer(n ?? '192.0.2.10')))(servername)
+      return c ? { ok: true as const, cert: c } : { ok: false as const, error: 'tls_failed' }
+    })
+    const manager = new ProxyManager({ proxy: PROXY, admin, probe, fs, log: quiet(), now: () => clock, sleep: async () => {}, resolve: async () => ['192.0.2.10'], waits: { acme: 0, handshake: 0, step: 0 } })
+    return { files, load, probe, manager, site: () => files.get('/state/site.caddy') ?? null }
+  }
+  const bootProxy = (fake: ReturnType<typeof fakeProxy>, env: NodeJS.ProcessEnv = {}) =>
+    boot(env, { proxyProbe: fake.probe, proxyManager: fake.manager, configPatch: { trustedProxyHops: 2, proxy: PROXY } })
+  const post = (h: Record<string, string>, path: string, payload: unknown) => app.inject({ method: 'POST', url: `/setup/proxy/${path}`, headers: h, payload: payload as object })
 
   it('needs the setup session', async () => {
     await boot()
     expect((await app.inject({ url: '/setup/proxy', headers: UA })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'POST', url: '/setup/proxy/apply', headers: UA, payload: { domain: null, certMode: 'internal' } })).statusCode).toBe(401)
   })
 
-  it('says off (the default: an external reverse proxy), without probing anything', async () => {
+  it('says off (YODA_PROXY_ENABLED=false), without probing anything; test and apply refuse', async () => {
     const probe = vi.fn()
     await boot({}, { proxyProbe: probe })
     const h = await setupSession()
     const res = await app.inject({ url: '/setup/proxy', headers: h })
-    expect(res.statusCode).toBe(200)
     expect(res.headers['cache-control']).toBe('no-store')
-    expect(res.json()).toEqual({ enabled: false, domain: null, certMode: null, publicUrl: null, trustedProxyHops: 1, reachable: null, error: null, invalid: [], certificate: null })
+    expect(res.json()).toMatchObject({ enabled: false, domain: null, serverUrl: null, trustedProxyHops: 1, reachable: null, certificate: null })
     expect(probe).not.toHaveBeenCalled()
+    const t = await post(h, 'test', { domain: null, certMode: 'internal' })
+    expect(t.statusCode).toBe(409)
+    expect(t.json()).toMatchObject({ reason: 'proxy_off' })
   })
 
-  it('reports the mode, the address and the certificate the proxy presents for its name', async () => {
-    const probe = vi.fn(async () => ({ ok: true as const, cert }))
-    await boot({}, { proxyProbe: probe, configPatch: { trustedProxyHops: 2, proxy: { domain: 'portal.example.org', certMode: 'internal', httpsPort: 443, invalid: [] } } })
+  it('reports the server address and its internal certificate from the first start (no SNI for an address)', async () => {
+    const fake = fakeProxy()
+    await bootProxy(fake)
     const h = await setupSession()
     const body = (await app.inject({ url: '/setup/proxy', headers: h })).json()
-    expect(probe).toHaveBeenCalledWith({ host: 'proxy', port: 443, servername: 'portal.example.org', timeoutMs: 3000 })
-    expect(body).toEqual({
-      enabled: true,
-      domain: 'portal.example.org',
-      certMode: 'internal',
-      publicUrl: 'https://portal.example.org',
-      trustedProxyHops: 2,
-      reachable: true,
-      error: null,
-      invalid: [],
-      certificate: {
-        subject: 'portal.example.org',
-        issuer: 'Caddy Local Authority - ECC Intermediate',
-        names: ['portal.example.org'],
-        validFrom: '2026-11-27T03:00:00.000Z',
-        validTo: '2026-11-27T15:00:00.000Z',
-        fingerprint256: 'AB:CD',
-      },
-    })
+    expect(fake.probe).toHaveBeenCalledWith({ host: 'proxy', port: 443, timeoutMs: 3000 })
+    expect(body).toMatchObject({ enabled: true, domain: null, certMode: 'internal', publicUrl: null, address: '192.0.2.10', serverUrl: 'https://192.0.2.10', hostNames: ['yoda-01'], trustedProxyHops: 2, reachable: true, locked: [] })
+    expect(body.serverCertificate).toMatchObject({ names: ['192.0.2.10'], issuer: 'Yoda yoda-01 internal CA intermediate' })
     expect(JSON.stringify(body)).not.toMatch(/PRIVATE|BEGIN/)
   })
 
-  it('says why when the proxy does not answer', async () => {
-    await boot({}, { proxyProbe: async () => ({ ok: false, error: 'refused' }), configPatch: { proxy: { domain: 'portal.example.org', certMode: 'files', httpsPort: 8443, invalid: [] } } })
+  it('applies a public name with the internal CA: site file, live load, handshake, then the settings and the public URL', async () => {
+    const fake = fakeProxy()
+    await bootProxy(fake)
     const h = await setupSession()
-    const body = (await app.inject({ url: '/setup/proxy', headers: h })).json()
-    expect(body).toMatchObject({ enabled: true, publicUrl: 'https://portal.example.org:8443', reachable: false, error: 'refused', certificate: null })
+    const res = await post(h, 'apply', { domain: 'Portal.Example.org.', certMode: 'internal' })
+    expect(res.statusCode).toBe(200)
+    const r = res.json()
+    expect(r).toMatchObject({ ok: true, applied: true, rolledBack: false })
+    expect(r.checks.map((c: { id: string }) => c.id)).toEqual(['domain', 'dns', 'public_url', 'proxy', 'handshake'])
+    expect(fake.site()).toContain('https://portal.example.org:443 {\n\timport tls-internal\n\timport yoda-app\n}')
+    expect(fake.site()).toContain('https://yoda-01:443 {')
+    expect(fake.load).toHaveBeenCalledTimes(1)
+    expect(fake.probe).toHaveBeenCalledWith({ host: 'proxy', port: 443, servername: 'portal.example.org', timeoutMs: 3000 })
+    expect(store.get('proxy.domain')).toBe('portal.example.org')
+    expect(store.get('proxy.certMode')).toBe('internal')
+    expect(r.status).toMatchObject({ domain: 'portal.example.org', publicUrl: 'https://portal.example.org', lastApply: { ok: true } })
+    const audit = await (await db()).select().from(settingsAudit).where(eq(settingsAudit.key, 'proxy.domain'))
+    expect(audit[0]).toMatchObject({ source: 'setup', action: 'set' })
   })
 
-  it('sends no SNI name for an IP address (RFC 6066 allows host names only)', async () => {
-    const probe = vi.fn(async () => ({ ok: false as const, error: 'tls_failed' }))
-    await boot({}, { proxyProbe: probe, configPatch: { proxy: { domain: '10.0.0.5', certMode: 'internal', httpsPort: 443, invalid: [] } } })
+  it('a refused configuration changes nothing: the previous site file stays, the settings too', async () => {
+    const fake = fakeProxy({ load: () => ({ ok: false, code: 'refused', message: 'loading certificates: open /etc/caddy/state/certs/x' }) })
+    await bootProxy(fake)
     const h = await setupSession()
-    const body = (await app.inject({ url: '/setup/proxy', headers: h })).json()
-    expect(probe).toHaveBeenCalledWith({ host: 'proxy', port: 443, timeoutMs: 3000 })
-    expect(body).toMatchObject({ publicUrl: 'https://10.0.0.5' })
+    const r = (await post(h, 'apply', { domain: 'portal.example.org', certMode: 'internal' })).json()
+    expect(r).toMatchObject({ ok: false, applied: false, rolledBack: true })
+    expect(r.checks.at(-1)).toMatchObject({ id: 'proxy', ok: false, code: 'refused' })
+    // Caddy's own text (paths) never reaches the browser.
+    expect(JSON.stringify(r)).not.toContain('/etc/caddy')
+    expect(fake.site()).toBeNull()
+    expect(store.get('proxy.domain')).toBeUndefined()
   })
 
-  it('names the values core ignored, and probes nothing without a usable domain', async () => {
-    const probe = vi.fn()
-    await boot({}, { proxyProbe: probe, configPatch: { proxy: { domain: null, certMode: 'internal', httpsPort: 443, invalid: ['YODA_PROXY_DOMAIN'] } } })
+  it('rolls back when the new certificate never answers, loading the previous configuration again', async () => {
+    const fake = fakeProxy({ presents: (n) => (n === 'portal.example.org' ? peer('192.0.2.10') : peer('192.0.2.10')) })
+    await bootProxy(fake)
     const h = await setupSession()
-    const body = (await app.inject({ url: '/setup/proxy', headers: h })).json()
-    expect(body).toMatchObject({ enabled: true, domain: null, publicUrl: null, reachable: false, error: 'no_domain', invalid: ['YODA_PROXY_DOMAIN'] })
-    expect(probe).not.toHaveBeenCalled()
+    const r = (await post(h, 'apply', { domain: 'portal.example.org', certMode: 'internal' })).json()
+    expect(r).toMatchObject({ ok: false, rolledBack: true })
+    expect(r.checks.at(-1)).toMatchObject({ id: 'handshake', ok: false, code: 'wrong_certificate' })
+    expect(fake.load).toHaveBeenCalledTimes(2)
+    expect(fake.site()).toBeNull()
+    expect(store.get('proxy.domain')).toBeUndefined()
+    expect(r.status.lastApply).toMatchObject({ ok: false, code: 'wrong_certificate' })
+  })
+
+  it('Let\'s Encrypt needs an email and waits for a certificate that is not the internal CA\'s', async () => {
+    const fake = fakeProxy({ presents: (n) => (n === 'portal.example.org' ? peer('portal.example.org', 'R11 · Let\'s Encrypt') : peer('192.0.2.10')) })
+    await bootProxy(fake)
+    const h = await setupSession()
+    const noEmail = (await post(h, 'test', { domain: 'portal.example.org', certMode: 'acme' })).json()
+    expect(noEmail.checks.at(-1)).toMatchObject({ id: 'email', ok: false, code: 'email_required' })
+    expect(fake.load).not.toHaveBeenCalled()
+    const r = (await post(h, 'apply', { domain: 'portal.example.org', certMode: 'acme', acmeEmail: 'it@example.org' })).json()
+    expect(r).toMatchObject({ ok: true, applied: true })
+    expect(fake.site()).toContain('\timport tls-acme it@example.org\n')
+    expect(store.get('proxy.acmeEmail')).toBe('it@example.org')
+  })
+
+  it.runIf(spawnSync('openssl', ['version']).status === 0)('uploads the organisation\'s certificate: checked, written 0600 beside the site file, stored encrypted', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yoda-org-cert-'))
+    const r0 = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '400', '-subj', '/CN=portal.example.org', '-addext', 'subjectAltName=DNS:portal.example.org', '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem')], { encoding: 'utf8' })
+    expect(r0.status, r0.stderr).toBe(0)
+    const certPem = readFileSync(join(dir, 'c.pem'), 'utf8')
+    const keyPem = readFileSync(join(dir, 'k.pem'), 'utf8')
+    const fp = new X509Certificate(certPem).fingerprint256
+    // The certificate is made now: the wizard's clock with it.
+    clock = new Date()
+    const fake = fakeProxy({ presents: (n) => (n === 'portal.example.org' ? peer('portal.example.org', 'portal.example.org', fp) : peer('192.0.2.10')) })
+    await bootProxy(fake)
+    const h = await setupSession()
+    const t = (await post(h, 'test', { domain: 'portal.example.org', certMode: 'files', certPem, keyPem: certPem })).json()
+    expect(t.checks.at(-1)).toMatchObject({ id: 'key', ok: false, code: 'key_invalid' })
+    const r = (await post(h, 'apply', { domain: 'portal.example.org', certMode: 'files', certPem, keyPem })).json()
+    expect(r).toMatchObject({ ok: true, applied: true })
+    const line = /import tls-files (\/etc\/caddy\/state\/certs\/[0-9a-f]{16}\.crt) (\/etc\/caddy\/state\/certs\/[0-9a-f]{16}\.key)/.exec(fake.site() ?? '')
+    expect(line).not.toBeNull()
+    const keyFile = line![2]!.replace('/etc/caddy/state', '/state')
+    expect(fake.files.get(keyFile)).toContain('BEGIN PRIVATE KEY')
+    // Encrypted at rest; the status shows the certificate's public facts only.
+    const [row] = await (await db()).select().from(settings).where(eq(settings.key, 'proxy.keyPem'))
+    expect(row?.ciphertext).toBeTruthy()
+    expect(JSON.stringify(row?.value ?? null)).not.toContain('PRIVATE')
+    expect(r.status.uploaded).toMatchObject({ names: ['portal.example.org'], fingerprint256: fp })
+    expect(JSON.stringify(r)).not.toMatch(/PRIVATE KEY/)
+    // A later apply of the same name keeps the stored certificate without sending it again.
+    expect((await post(h, 'apply', { domain: 'portal.example.org', certMode: 'files' })).json()).toMatchObject({ ok: true })
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('test checks without touching the proxy; the generic settings save refuses the network category', async () => {
+    const fake = fakeProxy()
+    await bootProxy(fake)
+    const h = await setupSession()
+    const r = (await post(h, 'test', { domain: 'https://portal.example.org', certMode: 'internal' })).json()
+    expect(r.checks).toEqual([expect.objectContaining({ id: 'domain', ok: false, code: 'bad_domain' })])
+    expect((await post(h, 'test', { domain: null, certMode: 'files' })).json().checks.at(-1)).toMatchObject({ code: 'domain_required' })
+    expect((await post(h, 'test', { domain: 'portal.example.org', certMode: 'files' })).json().checks.at(-1)).toMatchObject({ id: 'certificate', code: 'no_certificate' })
+    expect(fake.load).not.toHaveBeenCalled()
+    expect(fake.site()).toBeNull()
+    const put = await app.inject({ method: 'PUT', url: '/setup/settings/network', headers: h, payload: { changes: { 'proxy.domain': 'portal.example.org' } } })
+    expect(put.statusCode).toBe(409)
+    expect(put.json()).toMatchObject({ reason: 'use_proxy_apply' })
+  })
+
+  it('an install made with --with-proxy: the .env values are imported and locked, and a different form is refused', async () => {
+    const fake = fakeProxy()
+    await bootProxy(fake, { YODA_PROXY_DOMAIN: 'portal.example.org', YODA_PROXY_CERT_MODE: 'internal' })
+    expect(store.info('proxy.domain')).toMatchObject({ source: 'env', value: 'portal.example.org' })
+    const h = await setupSession()
+    const s = (await app.inject({ url: '/setup/proxy', headers: h })).json()
+    expect(s).toMatchObject({ domain: 'portal.example.org', locked: ['YODA_PROXY_DOMAIN', 'YODA_PROXY_CERT_MODE'], publicUrl: 'https://portal.example.org' })
+    const r = (await post(h, 'apply', { domain: 'other.example.org', certMode: 'internal' })).json()
+    expect(r.checks.at(-1)).toMatchObject({ id: 'locked', code: 'locked', detail: { name: 'YODA_PROXY_DOMAIN' } })
+    // The same values pass (nothing to save: env wins).
+    expect((await post(h, 'apply', { domain: 'portal.example.org', certMode: 'internal' })).json()).toMatchObject({ ok: true })
+  })
+
+  it('serves the internal CA\'s public root to anyone (no key)', async () => {
+    const fake = fakeProxy()
+    await bootProxy(fake)
+    const res = await app.inject({ url: '/proxy/root.crt' })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toContain('application/x-x509-ca-cert')
+    expect(res.headers['content-disposition']).toContain('yoda-root-ca.crt')
+    expect(res.body).toContain('BEGIN CERTIFICATE')
+    await app.close()
+    await boot()
+    expect((await app.inject({ url: '/proxy/root.crt' })).statusCode).toBe(404)
+  })
+
+  it('no TOTP exemption for a localhost Host through the proxy (D3): every request came through it', async () => {
+    const fake = fakeProxy()
+    await bootProxy(fake, { PORTAL_URL: 'http://localhost:3000' })
+    const h = await setupSession()
+    const p = (await app.inject({ url: '/setup/progress', headers: { ...h, host: 'localhost:3000' } })).json()
+    expect(p.totpRequired).toBe(true)
   })
 })

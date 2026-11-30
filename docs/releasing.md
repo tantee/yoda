@@ -301,7 +301,7 @@ Everything a release build pulls is pinned, so a moved upstream tag cannot chang
 | Registry (dry run only, the throwaway registry of **manifest-dry**) | `release.yml`, `services.registry.image` | `registry:<exact tag>@sha256:…` |
 | Base images | `apps/core/Dockerfile`, `apps/portal/Dockerfile`, `apps/runner/Dockerfile`, `ops/backup/Dockerfile` | `FROM <image>:<exact tag>@sha256:…` |
 | Ubuntu (dry run only, the fresh host of **one-line-install**) | `release.yml`, job `one-line-install`, `UBUNTU_IMAGE` | `ubuntu:24.04@sha256:…` (the multi-platform index; look it up with `curl -fsSL https://hub.docker.com/v2/repositories/library/ubuntu/tags/24.04` and read `.digest`) |
-| Caddy (the optional built-in HTTPS proxy, [runbook 4b](operations.md#4b-built-in-https-proxy-optional)) | `docker-compose.prod.yml`, service `proxy`, `image` | `caddy:<exact tag>@sha256:…` (the multi-platform index) |
+| Caddy (the optional built-in HTTPS proxy, [runbook 4b](operations.md#4b-built-in-https-proxy)) | `docker-compose.prod.yml`, service `proxy`, `image` | `caddy:<exact tag>@sha256:…` (the multi-platform index) |
 
 The tag stays next to each digest for reading; the digest is what is pulled. To bump one, pick the new exact tag,
 look up its digest and replace both together, in a pull request (its dry run builds with the new inputs):

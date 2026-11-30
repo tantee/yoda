@@ -7,10 +7,13 @@
 # in release.env: the version, the image prefix and, given a digests file, exactly those image digests (also when
 # installed with a mirror's prefix: digests name content, not a registry). With a
 # real `docker compose` on the machine it also resolves the prod compose files with that release.env and checks
-# every image is <prefix>/<name>:<version>@<digest>, that the optional built-in HTTPS proxy runs a Caddy image
-# pinned by version and digest, and that the bundle's ops/proxy/Caddyfile passes `caddy validate` in that image for
-# each certificate mode (internal, acme, and files with a throwaway certificate made here; docs/operations.md,
-# section 4b), run with the environment compose gives the proxy service, empty values included. It also runs the
+# every image is <prefix>/<name>:<version>@<digest>, that the built-in HTTPS proxy (on by default) runs a Caddy image
+# pinned by version and digest, and that the bundle's ops/proxy/Caddyfile passes `caddy validate` in that image on
+# its own (a first start: no site file from core yet) and with a site file for each certificate mode of a public
+# name (internal, acme, and files with a throwaway certificate made here; docs/operations.md, section 4b), run with
+# the environment compose gives the proxy service, empty values included. The install runs as on a host with the
+# server address 192.0.2.10 and the host name yoda-01 (YODA_PROXY_ADDRESS, YODA_HOST_NAMES) and its ports free
+# (an empty YODA_PROC_NET), so release.env is the same on every machine. It also runs the
 # one-line install the way the README gives it, piped (`cat install.sh | sh -s -- ...`: no SHA256SUMS next to the
 # script, so it downloads SHA256SUMS and its signature): without --version (the release install.sh names,
 # RELEASE_VERSION, which bundle.sh set), and with --version latest (from a releases/latest redirect the local
@@ -61,6 +64,8 @@ case "$1" in
   compose)
     case " $* " in
       *" version --short "*) echo 2.29.1 ;;
+      *" config --services "*) printf '%s\n' init migrate postgres rustfs core portal backup proxy ;;
+      *" cp proxy:"*) for a; do last=$a; done; echo 'PUBLIC ROOT' > "$last" ;;
       *" exec -T core "*) echo done ;;
     esac
     ;;
@@ -103,16 +108,19 @@ base="$origin/releases/{version}/"
 
 # install.sh in a clean environment: the stub docker first on PATH, a fresh HOME (no saved registry logins).
 # No terminal (YODA_TTY empty): a question would stop it, never be answered yes.
+host_env="YODA_PROXY_ADDRESS=192.0.2.10 YODA_HOST_NAMES=yoda-01 YODA_PROC_NET=$work/no-proc-net"
 install() {
-  env -i PATH="$work/bin:$PATH" HOME="$work/home" STUB_DOCKER_LOG="$work/docker.log" YODA_TTY= \
+  # shellcheck disable=SC2086 # three plain words
+  env -i PATH="$work/bin:$PATH" HOME="$work/home" STUB_DOCKER_LOG="$work/docker.log" YODA_TTY= $host_env \
     ${YODA_RELEASE_PUBKEY:+YODA_RELEASE_PUBKEY="$YODA_RELEASE_PUBKEY"} \
     sh "$work/www/releases/$version/install.sh" --version "$version" --base-url "$base" "$@"
 }
 # The one-liner: the script on stdin, the latest release looked up, everything downloaded.
 install_piped() {
   # shellcheck disable=SC2002 # the pipe is the point: install.sh as curl ... | sh gets it
+  # shellcheck disable=SC2086 # three plain words
   cat "$work/www/releases/$version/install.sh" |
-    env -i PATH="$work/bin:$PATH" HOME="$work/home" STUB_DOCKER_LOG="$work/docker.log" YODA_TTY= \
+    env -i PATH="$work/bin:$PATH" HOME="$work/home" STUB_DOCKER_LOG="$work/docker.log" YODA_TTY= $host_env \
       YODA_LATEST_URL="$origin/releases/latest" \
       ${YODA_RELEASE_PUBKEY:+YODA_RELEASE_PUBKEY="$YODA_RELEASE_PUBKEY"} \
       sh -s -- --base-url "$base" "$@"
@@ -145,8 +153,8 @@ elif grep -q '_DIGEST=' "$work/srv/yoda/bundle.env"; then
 else
   want=$(printf '%s\nYODA_CORE_DIGEST=\nYODA_PORTAL_DIGEST=\nYODA_RUNNER_DIGEST=\nYODA_BACKUP_DIGEST=' "$want")
 fi
-# deploy.sh pins the built-in proxy off (an empty YODA_PROXY_ENABLED) on an install without --with-proxy.
-want=$(printf '%s\nYODA_PROXY_ENABLED=' "$want")
+# deploy.sh pins the built-in proxy on (a new install), with this "host"'s address and name.
+want=$(printf '%s\nCOMPOSE_PROFILES=proxy\nYODA_PROXY_ENABLED=true\nYODA_PROXY_ADDRESS=192.0.2.10\nYODA_HOST_NAMES=yoda-01\nYODA_PROXY_CA_LABEL=yoda-01' "$want")
 [ "$(cat "$work/srv/yoda/release.env")" = "$want" ] || fail "release.env is not: $want"
 for f in docker-compose.yml docker-compose.prod.yml ops/deploy/deploy.sh ops/proxy/Caddyfile .env.example bundle.env; do
   [ -f "$work/srv/yoda/$f" ] || fail "the bundle has no $f"
@@ -165,6 +173,8 @@ else
   echo 'check-release: no signed extension package (CRX) in this bundle'
 fi
 grep -q '^compose .* run --rm migrate$' "$work/docker.log" || fail 'deploy.sh did not run'
+grep -q '^compose .* run --rm --no-deps -T proxy caddy validate' "$work/docker.log" || fail 'deploy.sh did not validate the proxy configuration'
+grep -qF 'Open the setup wizard from a PC on this network: https://192.0.2.10/setup' "$work/install.log" || fail 'install.sh did not print https://<server address>/setup'
 case "$prefix" in
   ghcr.io/*) ! grep -q '^login' "$work/docker.log" || fail 'install.sh logged in to ghcr.io (its images are public)' ;;
 esac
@@ -187,37 +197,36 @@ if [ -n "$real_docker" ] && "$real_docker" compose version > /dev/null 2>&1; the
     fail 'the compose files have no Caddy image for the proxy profile'
   printf '%s\n' "$proxy_image" | grep -Eqx 'caddy:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}' ||
     fail "the proxy image is not pinned by version and digest: $proxy_image"
-  mkdir -p "$work/proxy/certs" "$work/proxy/sites"
-  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=portal.example.org' \
-    -keyout "$work/proxy/certs/key.pem" -out "$work/proxy/certs/cert.pem" > /dev/null 2>&1 ||
+  mkdir -p "$work/proxy/certs" "$work/proxy/sites" "$work/proxy/state/certs"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=portal.example.org' -addext 'subjectAltName=DNS:portal.example.org' \
+    -keyout "$work/proxy/state/certs/test.key" -out "$work/proxy/state/certs/test.crt" > /dev/null 2>&1 ||
     fail 'openssl could not make the throwaway certificate for the proxy check'
-  # Each mode with exactly the environment compose gives the proxy (its defaults, and the empty values it passes:
-  # Caddy's {$NAME:default} ignores the default of a set but empty variable), the mounted ops/proxy directory and
-  # the command's Caddyfile path.
-  proxy_validate() {
-    penv=$(cd "$work/srv/yoda" && env -u YODA_VERSION -u YODA_IMAGE_PREFIX YODA_PROXY_DOMAIN=portal.example.org \
-      "YODA_PROXY_CERT_MODE=$1" "YODA_PROXY_ACME_EMAIL=$2" "$real_docker" compose --env-file .env --env-file release.env \
-      -f docker-compose.yml -f docker-compose.prod.yml --profile proxy config --format json proxy 2>"$work/compose-proxy.err" |
-      python3 -c 'import json, sys
+  # With exactly the environment compose gives the proxy (its defaults, and the empty values it passes: Caddy's
+  # {$NAME:default} ignores the default of a set but empty variable), the mounted ops/proxy directory, the command's
+  # Caddyfile path, and the site file core writes (none: a first start; else one per certificate mode).
+  penv=$(cd "$work/srv/yoda" && env -u YODA_VERSION -u YODA_IMAGE_PREFIX "$real_docker" compose --env-file .env --env-file release.env \
+    -f docker-compose.yml -f docker-compose.prod.yml --profile proxy config --format json proxy 2>"$work/compose-proxy.err" |
+    python3 -c 'import json, sys
 for k, v in sorted((json.load(sys.stdin)["services"]["proxy"].get("environment") or {}).items()):
-    print("%s=%s" % (k, "" if v is None else v))') || { cat "$work/compose-proxy.err" >&2; fail "docker compose config gives no proxy environment ($1)"; }
+    print("%s=%s" % (k, "" if v is None else v))') || { cat "$work/compose-proxy.err" >&2; fail 'docker compose config gives no proxy environment'; }
+  proxy_validate() {
+    rm -f "$work/proxy/state/site.caddy"
+    [ -z "$1" ] || printf 'https://yoda-01:443 {\n\timport tls-internal\n\timport yoda-app\n}\n\nhttps://portal.example.org:443 {\n\t%s\n\timport yoda-app\n}\n' "$1" > "$work/proxy/state/site.caddy"
     set --
     while IFS= read -r kv; do
       [ -z "$kv" ] || set -- "$@" -e "$kv"
     done <<ENV
 $penv
 ENV
-    "$real_docker" run --rm --network none -v "$work/srv/yoda/ops/proxy:/etc/caddy/yoda:ro" \
+    "$real_docker" run --rm --network none -v "$work/srv/yoda/ops/proxy:/etc/caddy/yoda:ro" -v "$work/proxy/state:/etc/caddy/state:ro" \
       -v "$work/proxy/certs:/etc/caddy/certs:ro" -v "$work/proxy/sites:/etc/caddy/sites:ro" "$@" \
       "$proxy_image" caddy validate --config /etc/caddy/yoda/Caddyfile --adapter caddyfile 2>&1
   }
-  for mode in internal acme files; do
-    email=''
-    [ "$mode" != acme ] || email=it@example.org
-    out=$(proxy_validate "$mode" "$email") ||
-      { printf '%s\n' "$out" | tail -n 3 >&2; fail "the bundle's Caddyfile does not validate in $proxy_image ($mode, with compose's environment)"; }
+  for tls in '' 'import tls-internal' 'import tls-acme it@example.org' 'import tls-files /etc/caddy/state/certs/test.crt /etc/caddy/state/certs/test.key'; do
+    out=$(proxy_validate "$tls") ||
+      { printf '%s\n' "$out" | tail -n 3 >&2; fail "the bundle's Caddyfile does not validate in $proxy_image (${tls:-no site file}, with compose's environment)"; }
   done
-  echo "check-release: the built-in proxy runs $proxy_image and its Caddyfile validates (internal, acme, files)"
+  echo "check-release: the built-in proxy runs $proxy_image and its Caddyfile validates (first start; internal, acme, files)"
 else
   echo 'check-release: no docker compose here: skipped the compose image check'
 fi

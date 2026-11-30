@@ -27,6 +27,8 @@ COPY --from=extension /repo/apps/extension/release/ /app/extension/
 # reset-break-glass, status, rotate-master-key, recovery-kit, reset-master-key, recovery on|off; `yoda-admin` alone
 # lists them).
 RUN printf '#!/bin/sh\nexec node /app/dist/yoda-admin.js "$@"\n' > /usr/local/bin/yoda-admin && chmod 0755 /usr/local/bin/yoda-admin
+# The built-in proxy's state directory (the proxy-state volume): core's user writes the proxy's site file there.
+RUN mkdir -p /var/lib/yoda-proxy && chown node:node /var/lib/yoda-proxy && chmod 0755 /var/lib/yoda-proxy
 USER node
 EXPOSE 4000
 # Configuration (DATABASE_URL, OIDC_*, ...) comes from the environment at runtime.

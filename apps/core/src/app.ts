@@ -44,6 +44,8 @@ import { setupWizardRoutes } from './routes/setup-wizard.js'
 import { recoveryRoutes } from './routes/recovery.js'
 import { extensionRoutes } from './routes/extension.js'
 import type { ProxyProbe } from './proxy-status.js'
+import type { ProxyManager } from './proxy/manager.js'
+import { proxyRoutes } from './routes/proxy.js'
 import { readiness } from './readiness.js'
 import { VERSION } from './version.js'
 
@@ -72,8 +74,10 @@ export type AppDeps = {
   outbound?: OutboundPolicy
   /** The Anthropic API base for the AI settings test; tests point it at a fake. */
   anthropicUrl?: string
-  /** The TLS handshake behind the wizard's built-in proxy card (proxy-status.ts); tests inject a fake. */
+  /** The TLS handshake behind the built-in proxy's status and apply checks (proxy-status.ts); tests inject a fake. */
   proxyProbe?: ProxyProbe
+  /** Applies the Network/HTTPS settings to the built-in proxy (proxy/manager.ts); null or unset while it is off. */
+  proxyManager?: ProxyManager | null
   /** The clock (tests move it); defaults to the system time. */
   now?: () => Date
   /** Where the setup token is written (0600, the core-only bootstrap directory); null or unset: log only. */
@@ -110,6 +114,8 @@ export const LOGGER_OPTIONS = {
       'body.refreshToken',
       'body.code',
       'body.codeVerifier',
+      // The organisation's private key (Network/HTTPS).
+      'body.keyPem',
       'req.headers["idempotency-key"]',
       'headers["idempotency-key"]',
     ],
@@ -211,6 +217,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   shellRoutes(app)
   if (deps.config.mcpEnabled) mcpRoutes(app)
   extensionRoutes(app)
+  proxyRoutes(app)
   streamRoutes(app)
   // Text-bearing uploads become `document` entries. The attachment is already committed, so a failure here
   // is logged rather than failing the upload (a retried upload would duplicate the file).

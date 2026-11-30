@@ -19,7 +19,7 @@ Contents:
 3. [Settings](#3-settings)
 4. [First install](#4-first-install)
    - [4a. Bootstrap volume and master key](#4a-bootstrap-volume-and-master-key)
-   - [4b. Built-in HTTPS proxy (optional)](#4b-built-in-https-proxy-optional)
+   - [4b. Built-in HTTPS proxy](#4b-built-in-https-proxy)
 5. [Upgrade and rollback](#5-upgrade-and-rollback)
 6. [Backups and restore](#6-backups-and-restore)
 7. [GitLab integration](#7-gitlab-integration)
@@ -42,15 +42,18 @@ Contents:
   interactively, so they stay out of shell history; `install.sh` runs this for you for a registry other than
   ghcr.io when there is no saved login).
 - **Tools for `install.sh`:** `curl`, `sha256sum` (or `shasum`), `tar` and `minisign` (to check the release
-  signature), plus `openssl` for `--cert-mode files`. `install.sh` checks them and Docker first, names what is
+  signature). `install.sh` checks them and Docker first, names what is
   missing or too old (found vs needed), and on Debian, Ubuntu and the RHEL family offers to install it with sudo
   (section 4).
-- **DNS and TLS.** A reverse proxy (nginx, Traefik, the organisation's load balancer) terminates HTTPS for
-  `https://portal.example.org` and forwards to the portal on `PORTAL_PORT` (3000). That is the default. Without
-  one, turn on the **built-in HTTPS proxy** (Caddy, `install.sh --with-proxy`, section 4b): it publishes 80 and
-  443 itself, with the organisation's certificate, its own internal CA or Let's Encrypt. Only the portal is public:
+- **DNS and TLS.** By default (1.4.0 and later) the **built-in HTTPS proxy** (Caddy, section 4b) terminates HTTPS
+  on ports 80 and 443 of the host: ports 80 and 443 must be free there and open to the staff PCs (with ufw:
+  `sudo ufw allow 80,443/tcp`). It serves the server's address with its own internal CA from the first start, and
+  the public name (`https://portal.example.org`, its DNS pointing at the host) with the internal CA, the
+  organisation's certificate or Let's Encrypt, as set in the app. An organisation with its own reverse proxy
+  (nginx, Traefik, a load balancer) installs with `--no-proxy` (`YODA_PROXY_ENABLED=false`) and has it forward
+  `https://portal.example.org` to the portal on `PORTAL_PORT` (3000). Only the portal is public:
   - The prod overlay publishes the portal (`PORTAL_PORT`, 3000) and core (`CORE_PORT`, 4000) on `127.0.0.1`
-    only, for a reverse proxy on the same host. Core is not exposed to users. When the proxy runs on another
+    only, for the built-in proxy or a reverse proxy on the same host. Core is not exposed to users. When your own proxy runs on another
     machine, set `PORTAL_BIND` (and `CORE_BIND` only if that proxy also serves core's `/mcp`, section 8) to the
     host's internal address and firewall the ports to the proxy.
   - Postgres and RustFS publish no ports in production. Reach them through compose (`dc`, section 4): the
@@ -62,9 +65,11 @@ Contents:
     `/api/ready` at the reverse proxy for outside clients.
   - Webhooks from GitLab, LINE and Telegram reach core through the portal's `/api` proxy, so the portal must be
     reachable from them (LINE and Telegram need a public HTTPS URL with a valid certificate).
-- **Reaching the setup wizard.** The first open of `/setup` goes through the reverse proxy
-  (`https://portal.example.org/setup`) or, before the proxy exists, an SSH tunnel to the loopback-only portal:
-  `ssh -L 3000:127.0.0.1:3000 <deploy host>`, then `http://127.0.0.1:3000/setup`.
+- **Reaching the setup wizard.** With the built-in proxy, the first open of `/setup` is
+  `https://<server address>/setup` (`install.sh` and `deploy.sh` print it), from any PC that reaches the host: the
+  browser warns about the internal CA's certificate until the PC trusts its root (section 4b). With `--no-proxy`,
+  it goes through your reverse proxy (`https://portal.example.org/setup`) or, before that exists, an SSH tunnel to
+  the loopback-only portal: `ssh -L 3000:127.0.0.1:3000 <deploy host>`, then `http://127.0.0.1:3000/setup`.
   **Setup over plain HTTP (D8).** The public URL must be `https://`, unless its host is this machine:
   `localhost`, a `*.localhost` name, 127.0.0.0/8 (`127.0.0.1`) or `::1`. The wizard and System settings → General
   refuse anything else on `http://` (a LAN address such as `http://10.0.0.5:3000`, a host name, `0.0.0.0`) with
@@ -73,7 +78,7 @@ Contents:
   page itself may be plain HTTP (the tunnel is), and says so. To put HTTPS in front: a reverse proxy with a
   certificate for the portal's name, forwarding to `PORTAL_PORT` (3000) and passing `Host` and the
   `X-Forwarded-*` headers (section 5), plus `YODA_TRUSTED_PROXY_HOPS=2` in `.env` and a restart; or the built-in
-  proxy (section 4b), which sets all of that itself.
+  proxy (section 4b, the default), which sets all of that itself.
 - **Outbound network.** Core needs HTTPS to the AI providers, to GitLab, to `api.line.me` and
   `api.telegram.org` when those channels are used, and SMTP to the mail relay.
 
@@ -183,19 +188,25 @@ Bootstrap only: release and host (compose reads them before any container exists
 | `PORTAL_BIND` | Host address the portal is published on; another address only for a proxy on another machine | optional (`127.0.0.1`) | `10.0.0.5` |
 | `PORT` | Port core listens on inside its container | fixed (`4000`) | `4000` |
 
-Bootstrap only: the optional built-in HTTPS proxy (section 4b; `install.sh --with-proxy` writes them into `.env`,
-with `COMPOSE_PROFILES=proxy`):
+The built-in HTTPS proxy (section 4b). The public name, the certificate mode and the ACME email are settings of
+**Network / HTTPS** (the setup wizard and System settings): in `.env` they win and show locked there (an install
+made with `install.sh --with-proxy` before 1.4.0 has them). The rest is bootstrap only:
 
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
-| `YODA_PROXY_ENABLED` | The `proxy` profile is on: `deploy.sh` pins it in `release.env` on every deploy, `true` when the profiles in effect run the `proxy` service and empty otherwise, and compose gives core and the portal `YODA_TRUSTED_PROXY_HOPS=2` only for `true` (unless `.env` sets the hops). Never set it by hand: `deploy.sh` refuses (exit 2) a value in `.env` or its environment that is not the one it pins | no (`deploy.sh`) | `true` |
-| `YODA_PROXY_DOMAIN` | The name staff open; the public URL is `https://<domain>` (with `:<port>` when `YODA_PROXY_HTTPS_PORT` is not 443). It must lead to this host on the staff PCs (DNS) | with the proxy | `portal.example.org` |
-| `YODA_PROXY_CERT_MODE` | Where the certificate comes from: `internal` (Caddy's own CA; its public root is copied to `proxy/root.crt` for the staff PCs), `files` (the organisation's certificate in `proxy/certs/cert.pem` and `key.pem`) or `acme` (Let's Encrypt; only for a host reachable from the internet on 80 and 443) | optional (`internal`) | `files` |
-| `YODA_PROXY_ACME_EMAIL` | `acme` only: the address Let's Encrypt writes to about the certificate | with `acme` | `it@example.org` |
-| `YODA_PROXY_ACME_CA` | `acme` only: the ACME directory. Unset or empty, compose passes Let's Encrypt's production directory (the only issuer: no fallback to another CA); `deploy.sh` refuses a value that is not an `https://` URL; `install.sh --acme-staging` writes Let's Encrypt's staging directory for a trial (browsers do not trust its certificates; remove the line for a real one) | optional | `https://acme-staging-v02.api.letsencrypt.org/directory` |
+| `YODA_PROXY_ENABLED` | In `.env`: `false` turns the proxy off (your own reverse proxy; `install.sh --no-proxy` writes it), `true` turns it on for an install deployed without it; not set: on, except for an install whose last deploy had it off. `deploy.sh` then pins it in `release.env` on every deploy, `true` with the proxy and empty without, and compose gives core and the portal `YODA_TRUSTED_PROXY_HOPS=2` only for `true` (unless `.env` sets the hops). Any other value stops the deploy (exit 2) | optional | `false` |
+| `YODA_PROXY_DOMAIN` | The public name staff open (setting `proxy.domain`; set it in Network / HTTPS). The public URL follows it: `https://<name>`, with `:<port>` when `YODA_PROXY_HTTPS_PORT` is not 443. Its DNS must point at this host | optional (in the app) | `portal.example.org` |
+| `YODA_PROXY_CERT_MODE` | The public name's certificate (setting `proxy.certMode`): `internal` (Caddy's own CA), `files` (the organisation's certificate, uploaded in the app; from `.env`, without an upload, `proxy/certs/cert.pem` and `key.pem`) or `acme` (Let's Encrypt; only for a host reachable from the internet on 80 and 443) | optional (`internal`) | `files` |
+| `YODA_PROXY_ACME_EMAIL` | `acme` only: the address Let's Encrypt writes to about the certificate (setting `proxy.acmeEmail`) | with `acme` | `it@example.org` |
+| `YODA_PROXY_ACME_CA` | `acme` only: the ACME directory. Unset or empty, compose passes Let's Encrypt's production directory (the only issuer: no fallback to another CA); `deploy.sh` refuses a value that is not an `https://` URL. Let's Encrypt's staging directory makes trial certificates (browsers do not trust them; remove the line for a real one) | optional | `https://acme-staging-v02.api.letsencrypt.org/directory` |
+| `YODA_PROXY_ADDRESS` | The server's address: the certificate a browser gets for an address it typed, and the address `deploy.sh` prints for `/setup`. `deploy.sh` finds it (the default route's source address) and pins it in `release.env`; set it in `.env` (an IPv4 address or a host name) when it guesses wrong, such as behind NAT | optional (found) | `192.0.2.10` |
+| `YODA_HOST_NAMES` | The server's host names (comma-separated), with their own internal-CA certificates; `deploy.sh` pins `hostname` and `hostname -f` unless `.env` sets them | optional (found) | `yoda-01,yoda-01.example.org` |
+| `YODA_PROXY_CA_LABEL` | The name in the internal CA's root (`Yoda <label> internal CA root`), applied when the CA is made on the first start; `deploy.sh` pins the `YODA_PROXY_DOMAIN` of an older install, else the host name | optional (pinned) | `yoda-01` |
 | `YODA_PROXY_HTTPS_PORT` | HTTPS port of the proxy, on the host and inside its container | optional (`443`) | `443` |
 | `YODA_PROXY_HTTP_PORT` | HTTP port of the proxy (redirects to HTTPS; ACME's challenge) | optional (`80`) | `80` |
 | `YODA_PROXY_BIND` | Host address the proxy's ports are published on | optional (`0.0.0.0`, all) | `10.0.0.5` |
+| `YODA_PROXY_STATE_DIR` | Where core writes the proxy's site file (the `proxy-state` volume) | fixed (`/var/lib/yoda-proxy`) | `/var/lib/yoda-proxy` |
+| `YODA_PROXY_ADMIN_SOCKET` | The proxy's admin API socket core applies changes through (the `proxy-admin` volume) | fixed (`/run/yoda-proxy/admin.sock`) | `/run/yoda-proxy/admin.sock` |
 
 Bootstrap only: database and storage (generated into the bootstrap volume when empty, section 4a; shown
 read-only in System settings → Storage):
@@ -438,12 +449,16 @@ in your shell overrides `release.env`, so leave it unset.
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
    ends by printing the setup address and the token command.
-3. **Open `/setup`** through the reverse proxy (`https://portal.example.org/setup`) or the SSH tunnel
+3. **Open `/setup`**: with the built-in proxy (the default) at `https://<server address>/setup`, as `deploy.sh`
+   printed it (continue past the browser's certificate warning, or trust the internal CA's root first, section
+   4b); with `--no-proxy` through your reverse proxy (`https://portal.example.org/setup`) or the SSH tunnel
    (section 1). The wizard asks for the setup token: `dc exec core yoda-admin setup-token` prints it (it is also
    in the "Yoda setup" banner of `dc logs core`; it is valid 24 hours, single use, and changes when core
    restarts). Behind a reverse proxy, set `YODA_TRUSTED_PROXY_HOPS=2` first (section 5, upgrade notes), so the
    wizard detects the public URL and the client addresses correctly (the built-in proxy, section 4b, sets it
-   itself; open `https://<its domain>/setup`). **Tunnel or public URL:** through the SSH
+   itself). With the built-in proxy the organisation step sets the public name and its certificate (Network /
+   HTTPS) and the public URL follows; the claim then runs on the public URL, so its name must already resolve to
+   this host on your PC (or leave the name empty and use the server address). **Tunnel or public URL:** through the SSH
    tunnel the wizard detects `http://127.0.0.1:3000` as the public URL; replace it with the real one
    (`https://portal.example.org`) in the organisation step, or the portal links, the TOTP rule (D3: TOTP is
    skipped only for a localhost URL) and the Keycloak redirect will be wrong. The claim (the last step) signs in
@@ -451,7 +466,7 @@ in your shell overrides `release.env`, so leave it unset.
    tunnel address does not exist. So do the claim on the public URL: once the reverse proxy works, open
    `https://portal.example.org/setup`, enter a new token (`dc exec core yoda-admin setup-token --new`; the steps
    done so far are kept) and finish there.
-4. **The wizard** (Thai by default, switchable): organisation and public URL, the break-glass admin (password
+4. **The wizard** (Thai by default, switchable): organisation, public URL and Network / HTTPS, the break-glass admin (password
    and, unless the URL is localhost, TOTP), sign-in (Keycloak, section 2, with a test), a system check, then the
    optional email, LINE, Telegram, GitLab, AI and backup settings (each can be skipped and set later in System
    settings), and the claim: you sign in through Keycloak and become the first admin.
@@ -464,7 +479,7 @@ in your shell overrides `release.env`, so leave it unset.
    every secret. Setup finishes only once you confirm you stored it; a new kit can be made later on the host
    with `(umask 077; dc exec -T core yoda-admin recovery-kit > yoda-recovery-kit.txt)` (it replaces the
    recovery codes; section 10). The `umask` keeps the file readable by you only. With the built-in proxy
-   (section 4b), its `proxy-data` volume goes with the kit: one encrypted copy, offline, never in the daily backups.
+   (section 4b, on by default), its `proxy-data` volume goes with the kit: one encrypted copy, offline, never in the daily backups.
 6. Finish the services around it:
    - [ ] **Built-in proxy data** (only with the built-in proxy, section 4b): one encrypted, offline copy of
          `proxy-data` (**Keep the proxy's data**), stored with the recovery kit; in internal mode it holds the key
@@ -550,115 +565,150 @@ found but its password is unknown". Never let it generate a new one:
   `core/master-key.prev` (decrypt-only) until `yoda-admin rotate-master-key --finish` deletes it. Backups taken
   before the rotation need the old key: keep the old kit until they have all aged out (section 6).
 
-## 4b. Built-in HTTPS proxy (optional)
+## 4b. Built-in HTTPS proxy
 
-By default HTTPS comes from a reverse proxy you run yourself (section 1), and that stays the default. When the
-host has none, Yoda can run its own: the `proxy` service of `docker-compose.prod.yml`, [Caddy](https://caddyserver.com)
-pinned by version and digest, under the compose profile `proxy`. It is off unless that profile is on.
+From release 1.4.0 Yoda runs its own HTTPS proxy by default: the `proxy` service of `docker-compose.prod.yml`,
+[Caddy](https://caddyserver.com) pinned by version and digest, under the compose profile `proxy`, which `deploy.sh`
+turns on. An organisation with its own reverse proxy turns it off (**Turn it off**, below) and keeps section 1's
+setup.
 
-**What it does.** It publishes ports 80 and 443 on the host (`YODA_PROXY_BIND`, `YODA_PROXY_HTTP_PORT`,
-`YODA_PROXY_HTTPS_PORT`), redirects `http://` to `https://`, and forwards everything for `YODA_PROXY_DOMAIN` to the
-portal over the compose network, the same way section 5 asks of an external proxy: it keeps the browser's `Host`
-and sets `X-Forwarded-For` (the address it saw, replacing any a client sent), `X-Forwarded-Proto` and
-`X-Forwarded-Host`. It answers `/api/ready` with 404 (readiness stays inside the host; `deploy.sh` checks it in
-the portal container). The public URL is `https://<domain>` (`https://<domain>:<port>` on another port), which
-the setup wizard detects; the D8 rule (section 1) is met. The configuration is `ops/proxy/Caddyfile` from the
-release bundle; nothing on the host edits it.
+**What it does.** It publishes ports 80 and 443 on every address of the host (`YODA_PROXY_BIND`,
+`YODA_PROXY_HTTP_PORT`, `YODA_PROXY_HTTPS_PORT`), redirects `http://` to `https://` (keeping a port other than
+443), and forwards everything to the portal over the compose network, the same way section 5 asks of an external
+proxy: it keeps the browser's `Host` and sets `X-Forwarded-For` (the address it saw, replacing any a client sent),
+`X-Forwarded-Proto` and `X-Forwarded-Host`. The portal and core stay on `127.0.0.1`. It answers `/api/ready` with
+404 (readiness stays inside the host; `deploy.sh` checks it in the portal container). The D8 rule (section 1) is met
+from the first start:
 
-It needs **release 1.1.0 or later** (the first with the `proxy` service): `install.sh --with-proxy` refuses an
-older `--version`, and `deploy.sh` refuses (exit 2) `COMPOSE_PROFILES=proxy` with compose files that have no
-`proxy` service, instead of running without it.
+- **The server address.** `https://<server address>` (for example `https://192.0.2.10`) answers at once with a
+  certificate from Caddy's **internal CA**, and so does any other address or name that reaches the host (they all
+  get the server address's certificate, except the host names, which get their own). So the setup wizard opens at
+  `https://<server address>/setup` with no SSH tunnel. The browser warns until the PC trusts the CA's root
+  (**Certificate modes**, below); the wizard explains that and links the root, which anyone can download from
+  `https://<server address>/api/proxy/root.crt` (public, no key). This part is the bundle's `ops/proxy/Caddyfile`
+  and never changes with the settings, so `/setup` and `/recovery` stay reachable on the server address whatever
+  happens to the public name's certificate.
+- **The public name** (`portal.example.org`), set in the app: the setup wizard's organisation step, then
+  **System settings → Network / HTTPS**. Its certificate comes from the internal CA (the default), the
+  organisation's certificate and key (uploaded there), or Let's Encrypt (**Certificate modes**). The public URL
+  follows it: `https://<name>` (`https://<name>:<port>` on another port), or the server address while there is no
+  name.
 
-On every deploy `deploy.sh` pins `YODA_PROXY_ENABLED` in `release.env`: `true` with the profile on, empty with it
-off. Compose gives core and the portal `YODA_TRUSTED_PROXY_HOPS=2` only for `true` (unless `.env` sets the hops),
-so there is no hop count to set by hand, and a stray `YODA_PROXY_ENABLED=false` in `.env` cannot turn two hops on
-without the proxy: `deploy.sh` refuses (exit 2, before pulling) any value in `.env` or its environment other than
-the one it pins. With the profile on, it also:
+`deploy.sh` finds the server address (the source address of the default route, else the first non-loopback IPv4
+address, else `127.0.0.1`) and the host names (`hostname`, `hostname -f`) on every deploy and pins them in
+`release.env` (`YODA_PROXY_ADDRESS`, `YODA_HOST_NAMES`), with the internal CA's name (`YODA_PROXY_CA_LABEL`).
+Set `YODA_PROXY_ADDRESS` (an IPv4 address or a host name) or `YODA_HOST_NAMES` (comma-separated) in `.env` when it
+guesses wrong, such as a host behind NAT, and deploy again.
+
+**How a change applies.** Core holds the Network/HTTPS settings (env, then the database: `proxy.domain`,
+`proxy.certMode`, `proxy.acmeEmail`, and the uploaded certificate and key, the key encrypted with the master key
+like every secret). It writes the proxy's site file (`site.caddy`, and the uploaded certificate files, the key
+`0600`) into the `proxy-state` volume, which the proxy mounts read-only and imports, and tells Caddy to load it
+through the admin API: a unix socket in the `proxy-admin` volume, mounted only in the proxy and in core (no TCP
+port; nothing else on the compose network can reach it). **Test** checks the form without changing anything: the
+name, the email (acme), the ports (acme needs 80 and 443), the name's DNS as this host sees it, and for an
+uploaded certificate that it parses (the leaf first, then its chain in order), that the key is the leaf's and not
+encrypted, that the leaf names the domain in its subject alternative names, and that it is valid now (fewer than
+30 days left is a warning). **Apply** runs the same checks, then writes the new file, loads it, and opens a TLS
+handshake to the proxy for the name until it presents the expected certificate (the uploaded one, or for Let's
+Encrypt one not from the internal CA, up to 90 seconds). Caddy refusing the configuration, or the certificate never
+answering, puts the previous file back and loads it again: the proxy runs what it ran before, and nothing is
+saved. Only after the handshake are the settings saved (audited) and the public URL set to `https://<name>`. When
+core starts it writes the file from the settings in effect and loads it once the proxy answers (the proxy starts
+after core). Set in `.env` (an install made with `install.sh --with-proxy` before 1.4.0), `YODA_PROXY_DOMAIN`,
+`YODA_PROXY_CERT_MODE` and `YODA_PROXY_ACME_EMAIL` win: they are imported into the settings and shown locked
+until the line is removed (`deploy.sh` says so), and a form that changes one is refused.
+
+On every deploy `deploy.sh` pins in `release.env`, which every compose command reads after `.env`:
+`COMPOSE_PROFILES` (the profiles of `.env`, with `proxy` added or removed) and `YODA_PROXY_ENABLED` (`true` with the
+proxy, empty without). Compose gives core and the portal `YODA_TRUSTED_PROXY_HOPS=2` only for `true` (unless
+`.env` sets the hops), so there is no hop count to set by hand. Whether the proxy is on:
+
+- `YODA_PROXY_ENABLED=false` in `.env` (or the environment): off. `install.sh --no-proxy` writes it.
+- `YODA_PROXY_ENABLED=true`: on. Any other value stops the deploy (exit 2).
+- Not set: on for a new install, and for one whose last deploy had it on (or `COMPOSE_PROFILES=proxy` in `.env`,
+  as `install.sh --with-proxy` wrote before 1.4.0). **An install deployed before without it turns it on when
+  ports 80 and 443 are free on the host** (and no `PORTAL_BIND` / `CORE_BIND` publishes the portal or core
+  beyond it), and the deploy says so in a line of its own, with `https://<server address>` (and the public URL).
+  When a port is taken (your own web server or reverse proxy) it **stays off** and says why and how to turn it on:
+  an upgrade never takes the ports from a reverse proxy. It asks again at every deploy, so freeing the ports is
+  enough. `YODA_PROXY_ENABLED=false` (or `install.sh --no-proxy`) always wins and keeps it off without the note.
+
+With the proxy on, `deploy.sh` also:
 
 - refuses (exit 2, before pulling) a `PORTAL_BIND` or `CORE_BIND` other than loopback: the proxy reaches the portal
   inside compose, so neither port is needed beyond the host, and a portal reachable directly with two trusted hops
   would let a client choose its own address. Staff runners reach core's `/mcp` through the proxy too (**More
   sites**, below), never through a published `CORE_BIND`;
-- refuses (exit 2, before pulling) settings the proxy cannot run with: no `YODA_PROXY_DOMAIN`, or one that is not a
-  single host name (a scheme, port, path or wildcard), an unknown `YODA_PROXY_CERT_MODE`, a port that is not a
-  number, and for acme a missing `YODA_PROXY_ACME_EMAIL` or ports other than 80 and 443;
+- refuses (exit 2, before pulling) ports 80 and 443 (or the ports set) already taken on the host by something else
+  (another web server or reverse proxy), unless the proxy itself holds them: free them, move the proxy
+  (`YODA_PROXY_HTTP_PORT` / `YODA_PROXY_HTTPS_PORT`), or turn it off;
+- refuses (exit 2, before pulling) values from `.env` the proxy cannot run with: a `YODA_PROXY_DOMAIN` that is not
+  a single host name, an unknown `YODA_PROXY_CERT_MODE`, a port that is not a number, for acme a missing
+  `YODA_PROXY_ACME_EMAIL` or ports other than 80 and 443, and for files mode from `.env` a `proxy/certs` without
+  both files or whose key is not the certificate's;
 - warns when `.env` sets `YODA_TRUSTED_PROXY_HOPS` to anything but `2` (right only with yet another proxy in
-  front), and in files mode, with `openssl` on the host, when `proxy/certs/cert.pem` does not name the domain in
-  its subject alternative names, has expired, or expires within 30 days;
-- checks the Caddyfile, the `proxy/sites` files and the certificates with `caddy validate` (the new release's
-  files and image) before `release.env` or any running container is replaced (exit 2, with Caddy's error: a missing
-  domain, an unknown mode, a missing or mismatched certificate file, ACME without an email);
+  front), and for `proxy/certs/cert.pem` (files mode from `.env`, with `openssl` on the host) when it does not name
+  the domain, has expired, or expires within 30 days;
+- checks the Caddyfile, the site file core last wrote and the `proxy/sites` files with `caddy validate` (the new
+  release's files and image) before `release.env` or any running container is replaced (exit 2, with Caddy's
+  error);
 - after the start reloads the proxy's configuration (`caddy reload --force`): compose recreates the container only
-  when its own settings change, so this is what applies a new Caddyfile, a changed `proxy/sites` file or a
-  replaced certificate file (exit 1 when the proxy does not take it; Caddy then keeps its previous configuration).
-  The proxy reads the Caddyfile from the mounted `ops/proxy` directory (`/etc/caddy/yoda/Caddyfile`), not a mount
-  of the file itself: unpacking a bundle writes a new file, which a single-file mount would keep hidden from the
-  running container (the reload would then succeed on the old one). Unpack bundles over the deploy directory as
-  section 5 shows; never delete and recreate `ops/proxy` while the proxy runs (then `dc up -d --no-build --force-recreate
-  --no-deps proxy`);
-- in internal mode copies the public root certificate of Caddy's CA to `proxy/root.crt` in the deploy directory
-  (never a key), and prints the address and, while setup is not finished, `https://<domain>/setup`.
+  when its own settings change, so this is what applies a new Caddyfile or a changed `proxy/sites` file (exit 1 when
+  the proxy does not take it; Caddy then keeps its previous configuration). The proxy reads the Caddyfile from the
+  mounted `ops/proxy` directory (`/etc/caddy/yoda/Caddyfile`), not a mount of the file itself: unpacking a bundle
+  writes a new file, which a single-file mount would keep hidden from the running container. Unpack bundles over
+  the deploy directory as section 5 shows; never delete and recreate `ops/proxy` while the proxy runs (then
+  `dc up -d --no-build --force-recreate --no-deps proxy`);
+- copies the public root certificate of Caddy's internal CA to `proxy/root.crt` in the deploy directory (never a
+  key), and prints the server address and, while setup is not finished, `https://<server address>/setup` with a
+  word on the certificate warning and the firewall.
 
 The proxy container runs with no Linux capabilities but binding ports 80 and 443 (`NET_BIND_SERVICE`) and reading
-the `0600` key of files mode, which the deploy user owns and Caddy reads as root (`DAC_OVERRIDE`, part of Docker's
-default set and limited to the container's own mounts; never `DAC_READ_SEARCH`, which re-enables
-`open_by_handle_at`, the "shocker" escape to host files), with `no-new-privileges` and a read-only root file
-system (it writes only its two volumes and `/tmp`). Slow clients get 30 seconds for their request headers and a
-request body is capped at 32 MiB, except Yoda Reporter's defect reports (`/api/extension/defects`, 56 MiB; section
-7a); there is no body or write timeout, which would cut the portal's server-sent
-events (on HTTP/1.1 Go's read timeout covers the whole request). Its admin endpoint (`localhost:2019`) exists only inside the container, for the healthcheck and the
-reload. It sends no `Strict-Transport-Security` (HSTS) header: in internal mode a lost root would otherwise lock
-browsers out until the new one is trusted. HSTS may come later as an option for files and acme mode only.
+the `0600` keys (the uploaded one, owned by core's user, and `proxy/certs/key.pem`, owned by the deploy user), which
+Caddy reads as root (`DAC_OVERRIDE`, part of Docker's default set and limited to the container's own mounts; never
+`DAC_READ_SEARCH`, which re-enables `open_by_handle_at`, the "shocker" escape to host files), with
+`no-new-privileges` and a read-only root file system (it writes only its volumes and `/tmp`). Slow clients get 30
+seconds for their request headers and a request body is capped at 32 MiB, except Yoda Reporter's defect reports
+(`/api/extension/defects`, 56 MiB; section 7a); there is no body or write timeout, which would cut the portal's
+server-sent events (on HTTP/1.1 Go's read timeout covers the whole request). Its healthcheck asks a listener on
+`127.0.0.1:2020` inside the container. It sends no `Strict-Transport-Security` (HSTS) header: in internal mode a
+lost root would otherwise lock browsers out until the new one is trusted. HSTS may come later as an option for
+files and acme mode only. While the proxy is on, no request counts as coming from this machine (every one reaches
+the portal through the proxy, whatever `Host` it names), so the break-glass admin always needs TOTP (D3).
 
-The setup wizard's system check shows a read-only **Built-in HTTPS proxy** card: on or off, the address, the
-certificate mode, the trusted hops and the certificate the proxy presents (issuer, names, valid until, SHA-256
-fingerprint). Core reads that with a TLS handshake to the proxy, as any browser would; it never mounts the
-proxy's files.
+The setup wizard's organisation step and **System settings → Network / HTTPS** show the server address (with the
+root certificate and how to trust it), the public name and its certificate mode, and the certificate the proxy
+presents (issuer, names, valid until). The system check keeps a read-only **Built-in HTTPS proxy** card. Core reads
+the presented certificates with a TLS handshake to the proxy, as any browser would; it never mounts the proxy's
+own volumes (`proxy-data` holds the internal CA's private key).
 
-![The built-in proxy card in the system check](images/setup-proxy.webp)
+![Network / HTTPS in the setup wizard](images/setup-organisation-https.webp)
 
-**Turn it on at install** (release 1.1.0 or later; `install.sh` writes the lines below into the new `.env`, then
-deploys):
+**At install.** `install.sh` installs with the proxy on and checks first that ports 80 and 443 are free (it names
+the one that is taken). `--http-port` and `--https-port` choose other ports (written into `.env`; the public URL
+then carries the HTTPS port; Let's Encrypt needs 80 and 443). `--no-proxy` leaves it off. At the end it prints
+`https://<server address>/setup`, the setup-token command and, when ufw or firewalld is on, the command that opens
+the ports (it never changes the firewall). It no longer takes `--domain`, `--cert-mode`, `--cert`, `--key`,
+`--acme-email` or `--acme-staging` (the wizard sets those), and `--with-proxy` does nothing.
 
-```bash
-# Internal CA (default): Caddy issues the certificate; trust proxy/root.crt on the staff PCs (below).
-sh install.sh --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org
-# The organisation's own certificate (PEM: the certificate chain, leaf first, and its unencrypted key).
-sh install.sh --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org \
-  --cert-mode files --cert /root/portal.example.org.fullchain.pem --key /root/portal.example.org.key.pem
-# Let's Encrypt: only for a host reachable from the internet on ports 80 and 443 under that name.
-sh install.sh --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org \
-  --cert-mode acme --acme-email it@example.org
-```
+**Turn it on later** (an install where it stayed off, or turned off). Stop the external proxy on 80 and 443 (or
+choose other ports), remove any `PORTAL_BIND` / `CORE_BIND` and `YODA_TRUSTED_PROXY_HOPS` line from `.env`, and
+remove `YODA_PROXY_ENABLED=false` if it is there (or set it to `true`), and deploy the running release again (`cd /srv/yoda && YODA_VERSION=<current> sh ops/deploy/deploy.sh`). Then set
+the public name and its certificate in **System settings → Network / HTTPS**, and the Keycloak client's redirect
+URIs and web origins for the new public URL (section 2).
 
-`--http-port` and `--https-port` choose other ports (the public URL then carries the HTTPS port); acme refuses
-them, since Let's Encrypt checks the name on 80 and 443. `--acme-staging` (acme only) uses Let's Encrypt's staging
-CA for a trial run: its certificates are not trusted by browsers, so remove `YODA_PROXY_ACME_CA` from `.env` and
-deploy again for the real one. In files mode `install.sh` copies the certificate to `proxy/certs/cert.pem` and the
-key to `proxy/certs/key.pem` (mode `0600`, readable only by the deploy user; Caddy reads it as root in its
-container). With `openssl` on the host it first refuses a certificate that does not name `--domain` in its subject
-alternative names (browsers ignore the subject's CN), a key that is not the certificate's, and an expired
-certificate, and warns when fewer than 30 days are left.
+**Turn it off** (your own reverse proxy). Set `YODA_PROXY_ENABLED=false` in `.env` (and remove `proxy` from
+`COMPOSE_PROFILES` if it is there), `dc stop proxy && dc rm -f proxy`, deploy again (`YODA_PROXY_ENABLED` is pinned
+empty, so the hops go back to `1` unless `.env` sets `2` for your proxy), and put your proxy in front (section 1,
+section 5 upgrade notes).
 
-**Turn it on later, or by hand.** The host must run release 1.1.0 or later: on an older one, upgrade first
-(section 5), then turn it on. Add to the host's `.env` (with the runner too: `COMPOSE_PROFILES=runner,proxy`), put
-the files in place for files mode, remove any `PORTAL_BIND` / `CORE_BIND` and `YODA_TRUSTED_PROXY_HOPS` line, and
-deploy the running release again (`cd /srv/yoda && YODA_VERSION=<current> sh ops/deploy/deploy.sh`). Stop the
-external proxy on 80 and 443 first. With compose files from before 1.1.0, `deploy.sh` stops with "the compose files
-of <version> have no proxy service" rather than deploying without it.
-
-```bash
-COMPOSE_PROFILES=proxy
-YODA_PROXY_DOMAIN=portal.example.org
-YODA_PROXY_CERT_MODE=internal
-```
-
-Then change the public URL in System settings → General to `https://portal.example.org` if it was another, and
-the Keycloak client's redirect URIs and web origins with it (section 2).
-
-**Turn it off.** Remove those lines (and the profile from `COMPOSE_PROFILES`), `dc stop proxy && dc rm -f proxy`,
-deploy again (`YODA_PROXY_ENABLED` is pinned empty, so the hops go back to `1` unless `.env` sets `2` for an
-external proxy), and put the external proxy in front (section 5, upgrade notes).
+**Upgrading an install made with `install.sh --with-proxy` (1.1.0 to 1.3.x).** Nothing to do: `COMPOSE_PROFILES=proxy`
+keeps it on, and the domain, mode and ACME email in `.env` are imported into Network/HTTPS (locked while the lines
+stay). A files-mode certificate keeps coming from `proxy/certs/` until you upload one in the app. To manage
+everything in the app, upload the certificate there (files mode), then remove `YODA_PROXY_DOMAIN`,
+`YODA_PROXY_CERT_MODE` and `YODA_PROXY_ACME_EMAIL` from `.env` and deploy again: the imported values stay. The
+internal CA keeps its root (the `proxy-data` volume), so the staff PCs need nothing new.
 
 ### Certificate modes
 
@@ -667,14 +717,16 @@ trust nothing new. Internal mode adds a root to every staff PC, and that root ha
 holds its key (the `proxy-data` volume, any copy of it, or root on this host) can make certificates those PCs trust
 for **any** site, not only the portal (a bank, a mail service, an update server). Treat `proxy-data` like the
 master key: keep exactly one encrypted copy offline (below), no other copies, and keep root on this host to the
-few people who hold the recovery kit. The CA is named after the domain (`Yoda <domain> internal CA root`, its
-intermediate `... intermediate`), so staff and IT recognise it in the trust store and can remove it when the proxy
-is retired; a root made by an earlier proxy keeps Caddy's default name (`Caddy Local Authority`) until
-`proxy-data` is replaced. A root limited by name constraints to the portal's domain would remove most of this risk;
+few people who hold the recovery kit. The CA is named after the host (`Yoda <name> internal CA root`, its
+intermediate `... intermediate`; the name is the `--with-proxy` domain of an older install, else the host name), so
+staff and IT recognise it in the trust store and can remove it when the proxy is retired; a root made by an earlier
+proxy keeps the name it was made with until `proxy-data` is replaced. A root limited by name constraints to the portal's domain would remove most of this risk;
 Caddy cannot make one today (a follow-up: a constrained root made outside Caddy and given to it).
 
-- **internal** (default). Caddy runs its own certificate authority in the `proxy-data` volume: a root (valid 10
-  years) and an intermediate sign a short-lived certificate for the domain, which Caddy renews by itself. Browsers
+- **internal** (default, and always the server address's). Caddy runs its own certificate authority in the
+  `proxy-data` volume: a root (valid 10 years) and an intermediate sign short-lived certificates for the server
+  address, the host names and the public name, which Caddy renews by itself. Staff can download the root from
+  `https://<server address>/api/proxy/root.crt` (the Network/HTTPS card links it). Browsers
   trust it only once the **root** is installed on each staff PC (once; it stays the same as long as `proxy-data`
   lives). `deploy.sh` copies it to `proxy/root.crt` (public, no key); copy it off with
   `scp <deploy user>@<host>:/srv/yoda/proxy/root.crt .`, or by hand: `dc cp
@@ -696,15 +748,17 @@ Caddy cannot make one today (a follow-up: a constrained root made outside Caddy 
   - Phones and tablets: install the root as a profile (iOS: then Settings → General → About → Certificate Trust
     Settings), or use files or acme mode instead. LINE and Telegram webhooks need a publicly trusted certificate:
     internal mode cannot serve them (section 1).
-- **files.** The organisation's certificate for the domain: `proxy/certs/cert.pem` (the chain, leaf first) and
-  `proxy/certs/key.pem` (unencrypted). It is renewed by you: put the new files in place before the old ones
-  expire (the wizard card and `deploy.sh` warn 30 days before), then
-  `dc exec proxy caddy reload --config /etc/caddy/yoda/Caddyfile --force` (or deploy again, which reloads; or
-  `dc restart proxy`). Check them first with `dc run --rm --no-deps proxy caddy validate --config /etc/caddy/yoda/Caddyfile`.
+- **files.** The organisation's certificate for the public name, uploaded in **Network / HTTPS**: the certificate
+  (PEM, the chain after the leaf) and its unencrypted private key. Core checks it (above) and stores the key
+  encrypted. It is renewed by you: upload the new one before the old one expires (the card warns 30 days before);
+  the apply swaps it live. An install from before 1.4.0 with `YODA_PROXY_CERT_MODE=files` in `.env` and no uploaded
+  certificate keeps using `proxy/certs/cert.pem` and `proxy/certs/key.pem` on the host: replace them, then
+  `dc exec proxy caddy reload --config /etc/caddy/yoda/Caddyfile --force` (or deploy again, which reloads).
 - **acme.** Let's Encrypt (and only Let's Encrypt: the issuer is named, so Caddy never falls back to another CA such
   as ZeroSSL) issues and renews the certificate (every 60 to 90 days, by itself) when the domain's
   public DNS points at this host and ports 80 and 443 are reachable from the internet. Not for a host inside the
-  hospital network only. `YODA_PROXY_ACME_EMAIL` receives Let's Encrypt's notices. Keep `proxy-data`: it holds the
+  hospital network only. The email set with it receives Let's Encrypt's notices. `YODA_PROXY_ACME_CA` in `.env`
+  points it at another ACME directory, such as Let's Encrypt's staging one for a trial. Keep `proxy-data`: it holds the
   ACME account and the certificates (issuing again and again hits Let's Encrypt's rate limits).
 
 **Keep the proxy's data.** The `proxy-data` volume holds the certificates, and in internal mode the CA's private
@@ -899,6 +953,15 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
 - **The built-in proxy** (section 4b) upgrades with the release: the bundle brings `ops/proxy/Caddyfile` and the
   compose file the Caddy image pinned by digest, and `deploy.sh` validates them before anything is replaced. The
   `proxy-data` volume (certificates, internal CA) is kept. The GitLab deploy job copies the Caddyfile too.
+- **1.4.0: the built-in proxy is on by default.** An install deployed before without it turns it on at the
+  upgrade when ports 80 and 443 are free on the host, and `deploy.sh` prints that it did, with
+  `https://<server address>` and the public URL; set the public name and certificate in Network / HTTPS (and the
+  Keycloak redirect URIs if the public URL changes). With a port taken (your reverse proxy) it stays off and says
+  why; `YODA_PROXY_ENABLED=false` in `.env` keeps it off for good (and silences the note). With your own reverse
+  proxy on another machine or on other ports of this host, set that line **before** upgrading if you do not want
+  the built-in one. An install made with `--with-proxy` keeps it on, and its
+  `YODA_PROXY_DOMAIN`, `YODA_PROXY_CERT_MODE` and `YODA_PROXY_ACME_EMAIL` are imported into Network / HTTPS
+  (locked while they stay in `.env`; section 4b, **Upgrading an install made with `install.sh --with-proxy`**).
 
 - **A reverse proxy in front of the portal** (nginx, Caddy, a load balancer, usually where TLS ends): set
   `YODA_TRUSTED_PROXY_HOPS=2` in the host's `.env`, and have the proxy send `X-Forwarded-For`,
@@ -1363,15 +1426,33 @@ after it). For a value still in `.env`, the same holds with `dc up -d --no-build
   database" right after the first install is harmless (the migrations had not run yet); later it means the
   database is down.
 - **Built-in HTTPS proxy** (section 4b). `dc ps proxy`, `dc logs --tail 100 proxy`.
-  - *deploy: the built-in HTTPS proxy's settings are invalid:* the lines above it are Caddy's: `server block without
-    any key` (no `YODA_PROXY_DOMAIN`), `File to import not found: tls-<x>` (`YODA_PROXY_CERT_MODE` is not internal,
-    files or acme), `wrong argument count ... 'tls'` (acme without `YODA_PROXY_ACME_EMAIL`), `no such file` or
-    `private key does not match` (files mode: `proxy/certs/cert.pem` and `key.pem`), or an error in a
-    `proxy/sites/*.caddy` file. Fix `.env` or the files and deploy again; `release.env` and the running containers
-    were not changed.
-  - *deploy: YODA_PROXY_ENABLED=… in the .env:* delete the line; `deploy.sh` pins it itself.
-  - *deploy: COMPOSE_PROFILES names the built-in HTTPS proxy (proxy), but the compose files of … have no proxy
-    service:* the release is older than 1.1.0. Upgrade (section 5), or remove `proxy` from `COMPOSE_PROFILES`.
+  - *deploy: the built-in HTTPS proxy's configuration is invalid:* the lines above it are Caddy's: `no such file`
+    or `private key does not match` (files mode from `.env`: `proxy/certs/cert.pem` and `key.pem`), a
+    `YODA_PROXY_ADDRESS` Caddy cannot use, or an error in a `proxy/sites/*.caddy` file. Fix `.env` or the files and
+    deploy again; `release.env` and the running containers were not changed.
+  - *deploy: port 80 (or 443) is already in use on this host:* another web server or reverse proxy holds it
+    (`sudo ss -ltnp 'sport = :80'` names it). Stop it, move the proxy (`YODA_PROXY_HTTP_PORT` /
+    `YODA_PROXY_HTTPS_PORT`), or keep it and set `YODA_PROXY_ENABLED=false` (section 4b, **Turn it off**).
+  - *deploy: YODA_PROXY_ENABLED must be true or false:* fix or delete the line in `.env`.
+  - *deploy: YODA_PROXY_ENABLED=false, but COMPOSE_PROFILES in .env names the built-in HTTPS proxy:* remove one of
+    the two lines.
+  - *deploy: the built-in HTTPS proxy (the default since 1.4.0) stays off on this install: port … is already in
+    use:* a note, not an error: your web server or reverse proxy keeps the port. Free 80 and 443 (and remove
+    `PORTAL_BIND` / `CORE_BIND`) and deploy again to switch, or set `YODA_PROXY_ENABLED=false` to keep it off.
+  - *deploy: the built-in HTTPS proxy is now ENABLED on this install:* an upgrade found 80 and 443 free and turned
+    it on. Open the address it printed, set the public name and certificate in Network / HTTPS, and update the
+    Keycloak redirect URIs if the public URL changes; `YODA_PROXY_ENABLED=false` and a deploy turn it off again.
+  - *deploy: the built-in HTTPS proxy is on, but the compose files of … have no proxy service:* the release is
+    older than 1.1.0. Upgrade (section 5), or set `YODA_PROXY_ENABLED=false`.
+  - *`https://<server address>/setup` does not answer from a PC:* the host firewall (ufw: `sudo ufw allow
+    80,443/tcp`; firewalld: `sudo firewall-cmd --permanent --add-port=80/tcp --add-port=443/tcp && sudo firewall-cmd
+    --reload`) or a network firewall between them. From the host itself: `curl -kI https://127.0.0.1/setup`.
+  - *Network / HTTPS: Apply says "Not applied: the proxy went back to its previous settings":* the check that
+    failed is named (the proxy refused the configuration, or the new certificate did not answer in time; for
+    Let's Encrypt `dc logs --tail 100 proxy` names its reason). Nothing changed: the previous name and certificate
+    still work. `dc logs core` has Caddy's own error text.
+  - *Network / HTTPS: "core cannot reach the proxy's settings":* the compose file predates 1.4.0 (no `proxy-state` /
+    `proxy-admin` volumes): unpack the release bundle again and deploy.
   - *deploy: the built-in HTTPS proxy did not reload its configuration:* `dc logs --tail 50 proxy` names why; the
     proxy keeps running its previous configuration. `dc restart proxy` starts it on the new one.
   - *A changed `proxy/sites` file or certificate has no effect:* reload the proxy (section 4b, **More sites**), or
@@ -1380,11 +1461,14 @@ after it). For a value still in `.env`, the same holds with `dc up -d --no-build
     `PORTAL_BIND` / `CORE_BIND` from `.env` (the proxy reaches the portal inside compose).
   - *Port 80 or 443 is already allocated:* another web server (or the external proxy) holds it; stop it, or set
     `YODA_PROXY_HTTP_PORT` / `YODA_PROXY_HTTPS_PORT`.
-  - *The browser says the certificate is not trusted* (internal mode): the PC does not trust `proxy/root.crt` yet
+  - *The browser says the certificate is not trusted* (the server address, or internal mode): the PC does not trust `proxy/root.crt` yet
     (section 4b, per system), or `proxy-data` was recreated and the root changed (compare the fingerprints). Firefox
     on Linux needs its own import.
-  - *Wrong certificate or a TLS error for the name:* `YODA_PROXY_DOMAIN` must be exactly the name in the browser's
-    address bar (Caddy picks the certificate by that name); the wizard card shows the one presented.
+  - *Wrong certificate or a TLS error for the name:* the public name in Network / HTTPS must be exactly the name in
+    the browser's address bar (Caddy picks the certificate by that name; any other name gets the server address's
+    certificate); the card shows the one presented. On the server address the certificate names
+    `YODA_PROXY_ADDRESS`: another address of the host gets the same one (a name mismatch on top of the trust
+    warning) until a public name is set.
   - *acme: no certificate:* `dc logs proxy` names Let's Encrypt's reason (DNS not pointing here, port 80 or 443 not
     reachable from the internet, a rate limit). Internal-only hosts use internal or files mode.
   - *Every client shows as one address:* `.env` sets `YODA_TRUSTED_PROXY_HOPS=1`; remove the line and deploy

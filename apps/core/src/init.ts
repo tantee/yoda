@@ -51,6 +51,8 @@ export type InitOptions = {
   chown?: (path: string, uid: number, gid: number) => void
   log?: (line: string) => void
   random?: { alnum(n: number): string; key(): string }
+  /** The built-in proxy's state directory (the proxy-state volume), given to core's user; absent = skipped. */
+  proxyStateDir?: string
 }
 
 export class InitRefusedError extends Error {}
@@ -237,13 +239,33 @@ export function runInit(opts: InitOptions): { generated: string[]; fromEnv: stri
   checkFile(join(dir, 'bootstrap.env'), 'bootstrap.env')
   writeValue(join(dir, 'bootstrap.env'), lines.join('\n'), 0o640, (p) => chown(p, 0, BOOTSTRAP_GID))
   log('init: bootstrap volume ready')
+  if (opts.proxyStateDir) prepareProxyState(opts.proxyStateDir, chown)
   return result
+}
+
+/**
+ * The built-in proxy's state directory (the proxy-state volume, docs/operations.md section 4b): core's user writes
+ * the proxy's site file and the organisation's certificate there, and the proxy reads it. Docker creates the volume
+ * as root when the proxy mounts it first (deploy.sh's `caddy validate` run), so it is handed to core's user here,
+ * on every run. 0755: the proxy reads as root; the key files core writes are 0600.
+ */
+export function prepareProxyState(path: string, chown: (path: string, uid: number, gid: number) => void = defaultChown): void {
+  const k = kind(path)
+  if (k !== null && k !== 'dir') throw new InitRefusedError(`init: ${path} is not a directory`)
+  mkdirSync(path, { recursive: true })
+  chmodSync(path, 0o755)
+  chown(path, CORE_UID, CORE_UID)
 }
 
 // Entry: `node dist/init.js` (the compose `init` service, as root).
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
-    runInit({ dir: process.env.YODA_BOOTSTRAP_DIR || '/var/lib/yoda', pgdata: process.env.YODA_PGDATA_PROBE || '/probe/pgdata', env: process.env })
+    runInit({
+      dir: process.env.YODA_BOOTSTRAP_DIR || '/var/lib/yoda',
+      pgdata: process.env.YODA_PGDATA_PROBE || '/probe/pgdata',
+      env: process.env,
+      ...(process.env.YODA_PROXY_STATE_DIR ? { proxyStateDir: process.env.YODA_PROXY_STATE_DIR } : {}),
+    })
   } catch (err) {
     console.error(err instanceof InitRefusedError ? err.message : `init: failed (${(err as { code?: string }).code ?? (err as Error).name})`)
     process.exit(1)

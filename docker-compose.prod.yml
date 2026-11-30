@@ -7,8 +7,9 @@
 # digest, whatever the tag points to. Locally, build and run a prod-like stack
 # under yoda/<name>:latest with:
 #   YODA_IMAGE_PREFIX=yoda YODA_VERSION=latest docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d
-# Core and the portal publish on 127.0.0.1 by default (a reverse proxy goes in front); Postgres and RustFS
-# publish nothing (reach them with `docker compose exec`).
+# Core and the portal publish on 127.0.0.1 only by default; the built-in HTTPS proxy (on by default, the `proxy`
+# profile that deploy.sh pins) is what listens on the network, on 80 and 443. Postgres and RustFS publish nothing
+# (reach them with `docker compose exec`).
 # Nothing but YODA_IMAGE_PREFIX and YODA_VERSION is required: the one-shot `init` service generates the Postgres password, the RustFS
 # keys and the master key into the `yoda-bootstrap` volume (docs/design/installer-proposal.md §3.2). A value set
 # in .env wins and is copied into the volume, so an existing .env install upgrades unchanged.
@@ -31,10 +32,14 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-}
       YODA_MASTER_KEY: ${YODA_MASTER_KEY:-}
+      # The built-in proxy's state directory (the proxy-state volume): init gives it to core's user, who writes the
+      # proxy's site file and the organisation's certificate there.
+      YODA_PROXY_STATE_DIR: /var/lib/yoda-proxy
     volumes:
       - yoda-bootstrap:/var/lib/yoda
       # Read-only, only to refuse when a database exists but its password is unknown (§3.3).
       - pgdata:/probe/pgdata:ro
+      - proxy-state:/var/lib/yoda-proxy
     restart: 'no'
 
   # Runs the database migrations once, before core starts; the only container that migrates in production.
@@ -81,6 +86,11 @@ services:
       # The signed Yoda Reporter CRX from the release bundle (extension/yoda-reporter-<version>.crx), served with
       # updates.xml to managed browsers; empty for a release made without EXTENSION_CRX_KEY (deploy.sh creates it).
       - ./extension:/srv/yoda-extension:ro
+      # The built-in proxy (section 4b): core writes its site file (the public name and certificate set in the app)
+      # into proxy-state, which the proxy reads, and applies it through the proxy's admin socket in proxy-admin.
+      # Never the proxy's own volumes (proxy-data holds the internal CA's private key).
+      - proxy-state:/var/lib/yoda-proxy
+      - proxy-admin:/run/yoda-proxy
     environment:
       # Every setting the UI can edit is passed with an empty default: empty counts as unset, so it is editable in System
       # settings (and at /recovery) unless .env sets it. Only bootstrap-only values (§8) have a default or a fixed
@@ -94,12 +104,20 @@ services:
       # 2 when the built-in proxy is on, unless .env sets it: deploy.sh pins YODA_PROXY_ENABLED in release.env, `true`
       # with the proxy profile and empty without, and refuses any other value in .env or its environment.
       YODA_TRUSTED_PROXY_HOPS: ${YODA_TRUSTED_PROXY_HOPS:-${YODA_PROXY_ENABLED:+2}}
-      # The built-in proxy, for the setup wizard's read-only status card (core reads only the certificate the proxy
-      # presents to anyone, never its files).
+      # The built-in proxy (section 4b). The public name, certificate mode and ACME email are settings
+      # (Network/HTTPS in the setup wizard and System settings); set here from .env they are imported and locked
+      # (an install made with `install.sh --with-proxy` before 1.4.0). deploy.sh pins the server's address and host
+      # names in release.env.
       YODA_PROXY_ENABLED: ${YODA_PROXY_ENABLED:-}
       YODA_PROXY_DOMAIN: ${YODA_PROXY_DOMAIN:-}
       YODA_PROXY_CERT_MODE: ${YODA_PROXY_CERT_MODE:-}
+      YODA_PROXY_ACME_EMAIL: ${YODA_PROXY_ACME_EMAIL:-}
       YODA_PROXY_HTTPS_PORT: ${YODA_PROXY_HTTPS_PORT:-}
+      YODA_PROXY_HTTP_PORT: ${YODA_PROXY_HTTP_PORT:-}
+      YODA_PROXY_ADDRESS: ${YODA_PROXY_ADDRESS:-}
+      YODA_HOST_NAMES: ${YODA_HOST_NAMES:-}
+      YODA_PROXY_STATE_DIR: /var/lib/yoda-proxy
+      YODA_PROXY_ADMIN_SOCKET: /run/yoda-proxy/admin.sock
       # Optional: unset until sign-in is set up (setup mode refuses every token with `not_configured`).
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
@@ -240,12 +258,14 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  # Optional built-in HTTPS proxy (docs/operations.md, section 4b): off unless the `proxy` profile is on
-  # (COMPOSE_PROFILES=proxy in .env; `install.sh --with-proxy` writes it). Caddy, pinned by version and digest (a
-  # bump: docs/releasing.md, "Pinned build inputs"), with ops/proxy/Caddyfile from the release bundle. It publishes
-  # 80 and 443 (http is redirected) and forwards everything to the portal over the compose network, so the portal
-  # and core stay on 127.0.0.1. Certificates: YODA_PROXY_CERT_MODE internal (Caddy's CA; deploy.sh copies its
-  # public root to proxy/root.crt), files (proxy/certs/cert.pem and key.pem) or acme (Let's Encrypt).
+  # The built-in HTTPS proxy (docs/operations.md, section 4b), on by default: deploy.sh pins COMPOSE_PROFILES with
+  # `proxy` in release.env, unless .env says YODA_PROXY_ENABLED=false (an organisation's own reverse proxy) or the
+  # install predates 1.4.0 without it. Caddy, pinned by version and digest (a bump: docs/releasing.md, "Pinned build
+  # inputs"), with ops/proxy/Caddyfile from the release bundle. It publishes 80 and 443 on every address (http is
+  # redirected) and forwards everything to the portal over the compose network, so the portal and core stay on
+  # 127.0.0.1. From the first start it answers https://<server address> with its internal CA (deploy.sh copies the
+  # public root to proxy/root.crt); the public name and its certificate (internal CA, the organisation's, or Let's
+  # Encrypt) are set in the app, and core writes them into proxy-state and applies them through proxy-admin.
   proxy:
     profiles: [proxy]
     image: caddy:2.11.4@sha256:0c994536bddb66445885237f1a5dcc1916bccea922661c76b4e9fc24061f9b52
@@ -255,11 +275,13 @@ services:
       - '${YODA_PROXY_BIND:-0.0.0.0}:${YODA_PROXY_HTTP_PORT:-80}:${YODA_PROXY_HTTP_PORT:-80}'
       - '${YODA_PROXY_BIND:-0.0.0.0}:${YODA_PROXY_HTTPS_PORT:-443}:${YODA_PROXY_HTTPS_PORT:-443}'
     environment:
-      YODA_PROXY_DOMAIN: ${YODA_PROXY_DOMAIN:-}
-      YODA_PROXY_CERT_MODE: ${YODA_PROXY_CERT_MODE:-internal}
-      YODA_PROXY_ACME_EMAIL: ${YODA_PROXY_ACME_EMAIL:-}
-      # acme only: the ACME directory, Let's Encrypt's production one unless .env sets another (install.sh
-      # --acme-staging: staging). The default is here, not in the Caddyfile: Caddy's {$VAR:default} ignores its
+      # The server's address, pinned by deploy.sh (found on the host, or YODA_PROXY_ADDRESS in .env).
+      YODA_PROXY_ADDRESS: ${YODA_PROXY_ADDRESS:-127.0.0.1}
+      # The internal CA's name (pinned by deploy.sh: the public name of an install made with --with-proxy, else
+      # this host's name). It applies when the CA is made, on the first start.
+      YODA_PROXY_CA_LABEL: ${YODA_PROXY_CA_LABEL:-server}
+      # Let's Encrypt only: the ACME directory, the production one unless .env sets another (Let's Encrypt's
+      # staging one, for a trial). The default is here, not in the Caddyfile: Caddy's {$VAR:default} ignores its
       # default for a variable that is set but empty, as compose passes it.
       YODA_PROXY_ACME_CA: ${YODA_PROXY_ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
       YODA_PROXY_HTTP_PORT: ${YODA_PROXY_HTTP_PORT:-80}
@@ -269,7 +291,11 @@ services:
     command: ['caddy', 'run', '--config', '/etc/caddy/yoda/Caddyfile', '--adapter', 'caddyfile']
     volumes:
       - ./ops/proxy:/etc/caddy/yoda:ro
-      # files mode: the organisation's certificate and key (install.sh --cert/--key copies them here).
+      # The site file and the uploaded certificate core writes (read-only here).
+      - proxy-state:/etc/caddy/state:ro
+      # The admin API's unix socket (no TCP port), shared with core only.
+      - proxy-admin:/run/yoda-proxy
+      # An install made with --with-proxy --cert-mode files before 1.4.0: the organisation's certificate and key.
       - ./proxy/certs:/etc/caddy/certs:ro
       # Optional further sites (*.caddy), e.g. core's /mcp for the staff runners (section 8).
       - ./proxy/sites:/etc/caddy/sites:ro
@@ -278,15 +304,15 @@ services:
       - proxy-data:/data
       - proxy-config:/config
     healthcheck:
-      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:2019/config/']
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:2020/']
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
-    # It faces the network: no capabilities but binding 80 and 443 and reading proxy/certs/key.pem (0600, owned by
-    # the deploy user, read as root here: DAC_OVERRIDE, in Docker's default set, confined to the container's own
-    # mounts; never DAC_READ_SEARCH, which reopens open_by_handle_at, the "shocker" escape to host files), no
-    # privilege gain, and a read-only root file system (it writes only its two volumes and /tmp).
+    # It faces the network: no capabilities but binding 80 and 443 and reading the private keys (0600, owned by
+    # core's user or the deploy user, read as root here: DAC_OVERRIDE, in Docker's default set, confined to the
+    # container's own mounts; never DAC_READ_SEARCH, which reopens open_by_handle_at, the "shocker" escape to host
+    # files), no privilege gain, and a read-only root file system (it writes only its volumes and /tmp).
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE, DAC_OVERRIDE]
     security_opt: ['no-new-privileges:true']
@@ -358,8 +384,10 @@ services:
 volumes:
   runner-work:
   backups:
-  # The built-in proxy's certificates and internal CA (section 4b); created only when the profile is on.
+  # The built-in proxy's certificates and internal CA (section 4b), its site file from core and its admin socket.
   proxy-data:
   proxy-config:
+  proxy-state:
+  proxy-admin:
   # The bootstrap values (init): never delete it; restoring on a new host needs the master key (recovery kit).
   yoda-bootstrap:

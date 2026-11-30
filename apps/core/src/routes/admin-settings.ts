@@ -11,6 +11,8 @@ import {
   publicUrlIssue,
   settingDef,
   type AdminSettingsResponse,
+  type ProxyHttpsResult,
+  type ProxyStatus,
   type GeneratedSecret,
   type SettingKey,
   type SettingLockReason,
@@ -32,6 +34,7 @@ import type { AppDeps } from '../app.js'
 import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
 import { knowledgeChunks } from '../db/schema.js'
 import { RateLimiter } from '../settings/rate-limit.js'
+import { proxyApply, proxyTest, statusOf } from './proxy.js'
 import {
   BoundSecretInEnvError,
   SecretsUnavailableError,
@@ -181,7 +184,17 @@ function view(store: SettingsStore, info: SettingInfo, restart: Set<SettingKey>,
 
 export function categoryView(store: SettingsStore, category: SettingCategory, opts: ViewOpts = {}): SettingsCategoryView {
   const restart = new Set(store.restartRequiredKeys)
-  return { category, settings: store.list(category).map((i) => view(store, i, restart, opts)), test: CATEGORY_TEST[category] ?? null }
+  // The organisation's certificate (public, but long) is summarised by the proxy status instead.
+  const settings = store.list(category).map((i) => view(store, i, restart, opts)).map((v) => (v.key === 'proxy.certPem' ? { ...v, value: v.value === undefined ? undefined : null } : v))
+  return { category, settings, test: CATEGORY_TEST[category] ?? null }
+}
+
+/**
+ * The built-in proxy's settings change through the proxy apply route only (it checks them, applies them through
+ * Caddy and rolls back): never the generic save.
+ */
+export function refuseNetworkSave(category: SettingCategory): void {
+  if (category === 'network') throw new HttpError(409, { error: 'invalid_state', reason: 'use_proxy_apply' })
 }
 
 /** Models in effect that have no price: their calls cost null and are refused for budgeted projects. */
@@ -322,6 +335,7 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     requireAdmin(request)
     const s = store()
     const category = parseCategory(request.params)
+    refuseNetworkSave(category)
     limit(putLimit, request, reply)
     const body = SettingsPutBody.parse(request.body)
     const values = parseValues(category, body.changes)
@@ -460,5 +474,27 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
       }
     })
     return { entries, nextCursor: page.nextCursor }
+  })
+
+  // ── Network/HTTPS: the built-in proxy's public name and certificate (section 4b) ─────────────────────────────
+
+  app.get('/admin/proxy', async (request, reply): Promise<ProxyStatus> => {
+    requireAdmin(request)
+    reply.header('cache-control', 'no-store')
+    return statusOf(app, store())
+  })
+
+  app.post('/admin/proxy/test', async (request, reply): Promise<ProxyHttpsResult> => {
+    requireAdmin(request)
+    limit(testLimit, request, reply)
+    return proxyTest(app, store(), request.body, actorOf(request))
+  })
+
+  /** It changes the public URL and may store a private key: a recent sign-in, as for the public URL and secrets. */
+  app.post('/admin/proxy/apply', async (request, reply): Promise<ProxyHttpsResult> => {
+    requireAdmin(request)
+    limit(testLimit, request, reply)
+    if (!recentlyAuthenticated(request)) throw reauthRequired()
+    return proxyApply(app, store(), request.body, actorOf(request))
   })
 }

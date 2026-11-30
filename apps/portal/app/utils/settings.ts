@@ -6,12 +6,13 @@ import type { ZodTypeAny } from 'zod'
  * category list, and per category a form built from the registry. Everything here is pure so it can be tested.
  */
 
-export type SettingsPageId = 'general' | 'signin' | 'ai' | 'gitlab' | 'channels' | 'runners' | 'extension' | 'backups' | 'storage' | 'security' | 'audit'
+export type SettingsPageId = 'general' | 'network' | 'signin' | 'ai' | 'gitlab' | 'channels' | 'runners' | 'extension' | 'backups' | 'storage' | 'security' | 'audit'
 export type SettingsPage = { id: SettingsPageId; icon: string; categories: SettingCategory[] }
 
 /** The category list, in the mockup's order. Email, LINE and Telegram share one page (notification channels). */
 export const SETTINGS_PAGES: SettingsPage[] = [
   { id: 'general', icon: 'mdi-domain', categories: ['general'] },
+  { id: 'network', icon: 'mdi-shield-lock-outline', categories: ['network'] },
   { id: 'signin', icon: 'mdi-login', categories: ['signin'] },
   { id: 'ai', icon: 'mdi-robot-outline', categories: ['ai'] },
   { id: 'gitlab', icon: 'mdi-source-branch', categories: ['gitlab'] },
@@ -555,6 +556,7 @@ export const CATEGORY_ICONS: Record<SettingCategory, string> = {
   storage: 'mdi-database-outline',
   security: 'mdi-shield-key-outline',
   extension: 'mdi-puzzle-outline',
+  network: 'mdi-shield-lock-outline',
 }
 
 /** Where a service posts to the portal: under the public URL when set, else the address the admin is using. */

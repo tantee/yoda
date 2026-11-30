@@ -117,23 +117,26 @@ describe('settings registry (installer proposal §5.1, §9)', () => {
     expect(prodComposeCoreEnv({ YODA_PROXY_ENABLED: 'true', YODA_TRUSTED_PROXY_HOPS: '3' }).YODA_TRUSTED_PROXY_HOPS).toBe('3')
     // deploy.sh pins it empty without the proxy (release.env, read after .env): no hops from a stray value.
     expect(prodComposeCoreEnv({ YODA_PROXY_ENABLED: '' }).YODA_TRUSTED_PROXY_HOPS).toBe('')
-    const env = { ...prodComposeCoreEnv({ YODA_PROXY_ENABLED: 'true', YODA_PROXY_DOMAIN: 'portal.example.org', YODA_PROXY_CERT_MODE: 'internal' }), DATABASE_URL: 'postgres://yoda:x@postgres:5432/yoda', S3_ACCESS_KEY: 'a', S3_SECRET_KEY: 'b' }
-    expect(loadConfig(env)).toMatchObject({ trustedProxyHops: 2, proxy: { domain: 'portal.example.org', certMode: 'internal', httpsPort: 443, invalid: [] } })
+    const env = { ...prodComposeCoreEnv({ YODA_PROXY_ENABLED: 'true', YODA_PROXY_ADDRESS: '192.0.2.10', YODA_HOST_NAMES: 'yoda-01' }), DATABASE_URL: 'postgres://yoda:x@postgres:5432/yoda', S3_ACCESS_KEY: 'a', S3_SECRET_KEY: 'b' }
+    expect(loadConfig(env)).toMatchObject({
+      trustedProxyHops: 2,
+      proxy: { address: '192.0.2.10', hostNames: ['yoda-01'], httpsPort: 443, httpPort: 80, stateDir: '/var/lib/yoda-proxy', adminSocket: '/run/yoda-proxy/admin.sock', invalid: [] },
+    })
   })
 
   it('never fails to start on odd proxy values: it ignores them and names them for the card', () => {
     const base = { DATABASE_URL: 'postgres://yoda:x@postgres:5432/yoda', S3_ACCESS_KEY: 'a', S3_SECRET_KEY: 'b' }
     const c = (env: Record<string, string>) => loadConfig({ ...prodComposeCoreEnv({ YODA_PROXY_ENABLED: 'true', ...env }), ...base }).proxy
-    // The mode defaults to internal, as compose's proxy service does.
-    expect(c({ YODA_PROXY_DOMAIN: 'Portal.Example.org' })).toEqual({ domain: 'portal.example.org', certMode: 'internal', httpsPort: 443, invalid: [] })
-    expect(c({ YODA_PROXY_DOMAIN: '*.example.org', YODA_PROXY_CERT_MODE: 'self', YODA_PROXY_HTTPS_PORT: '99999' })).toEqual({
-      domain: null,
-      certMode: 'internal',
+    // Nothing pinned yet: the address is 127.0.0.1, as compose's proxy service has it.
+    expect(c({})).toMatchObject({ address: '127.0.0.1', hostNames: [], httpsPort: 443, httpPort: 80, invalid: [] })
+    expect(c({ YODA_PROXY_ADDRESS: 'https://x/', YODA_HOST_NAMES: '*.example.org', YODA_PROXY_HTTPS_PORT: '99999' })).toMatchObject({
+      address: '127.0.0.1',
+      hostNames: [],
       httpsPort: 443,
-      invalid: ['YODA_PROXY_DOMAIN', 'YODA_PROXY_CERT_MODE', 'YODA_PROXY_HTTPS_PORT'],
+      invalid: ['YODA_PROXY_HTTPS_PORT', 'YODA_PROXY_ADDRESS', 'YODA_HOST_NAMES'],
     })
-    expect(c({ YODA_PROXY_DOMAIN: 'portal.example.org', YODA_PROXY_HTTPS_PORT: 'https' })?.invalid).toEqual(['YODA_PROXY_HTTPS_PORT'])
-    expect(c({ YODA_PROXY_DOMAIN: '10.0.0.5', YODA_PROXY_HTTPS_PORT: '8443' })).toMatchObject({ domain: '10.0.0.5', httpsPort: 8443, invalid: [] })
+    expect(c({ YODA_PROXY_HTTPS_PORT: 'https' })?.invalid).toEqual(['YODA_PROXY_HTTPS_PORT'])
+    expect(c({ YODA_PROXY_ADDRESS: '10.0.0.5', YODA_PROXY_HTTPS_PORT: '8443' })).toMatchObject({ address: '10.0.0.5', httpsPort: 8443, invalid: [] })
     // Anything but `true` is off (a stray value never stops core).
     for (const v of ['false', 'yes', '1']) expect(loadConfig({ ...prodComposeCoreEnv({ YODA_PROXY_ENABLED: v }), ...base }).proxy, v).toBeUndefined()
   })
@@ -228,7 +231,9 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
       // The one-liner (the latest release), then options after `sh -s --` with a pinned version.
       const one = text.indexOf(`\n${ONE_LINER}\n`)
       expect(one, name).toBeGreaterThan(-1)
-      expect(text, name).toContain(`${ONE_LINER.replace(/ sh$/, '')}\n  sh -s -- --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org\n`)
+      expect(text, name).toContain(`${ONE_LINER.replace(/ sh$/, '')}\n  sh -s -- --version 1.4.0 --dir /srv/yoda\n`)
+      // The proxy is on by default: no install-time domain or certificate (they are set in the wizard).
+      expect(text, name).not.toMatch(/(sh -s --|sh install\.sh)[^\n]*--(with-proxy|domain|cert-mode)/)
       // The long form, collapsed, after it.
       const details = text.indexOf('<details>\n<summary>Prefer to verify install.sh itself?</summary>')
       expect(details, name).toBeGreaterThan(one)
@@ -241,7 +246,7 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
       expect(text, name).toContain('--image-prefix')
       // The requirements, which install.sh checks and offers to install.
       expect(text, name).toContain('**Requirements.**')
-      for (const r of ['Docker Engine 24+', 'v2.24+', '`curl`', '`tar`', '`sha256sum`', '`minisign`', '`openssl`', '10 GB']) expect(text, `${name}: ${r}`).toContain(r)
+      for (const r of ['Docker Engine 24+', 'v2.24+', '`curl`', '`tar`', '`sha256sum`', '`minisign`', '80 and 443', '10 GB']) expect(text, `${name}: ${r}`).toContain(r)
       expect(text, name).toMatch(/checks them[^.]*offers to install/)
       // What piping trusts.
       expect(text, name).toContain("Piping trusts GitHub's TLS for `install.sh` itself")
@@ -363,12 +368,19 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
   const guide = read('docs/guides/install.md')
   const releasing = read('docs/releasing.md')
 
-  it('documents turning it on, the three certificate modes, trusting the internal root and keeping its data', () => {
+  it('documents it on by default, Network/HTTPS in the app, the three certificate modes, trusting the internal root and keeping its data', () => {
     for (const s of [
-      '## 4b. Built-in HTTPS proxy (optional)',
-      '--with-proxy --domain portal.example.org',
-      '--cert-mode files --cert',
-      '--cert-mode acme --acme-email it@example.org',
+      '## 4b. Built-in HTTPS proxy',
+      'From release 1.4.0 Yoda runs its own HTTPS proxy by default',
+      '`https://<server address>/setup` with no SSH tunnel',
+      '**System settings → Network / HTTPS**',
+      '**How a change applies.**',
+      'puts the previous file back and loads it again',
+      '**An install deployed before without it turns it on when\n  ports 80 and 443 are free on the host**',
+      'it **stays off** and says why',
+      '**Turn it off** (your own reverse proxy). Set `YODA_PROXY_ENABLED=false`',
+      '**Upgrading an install made with `install.sh --with-proxy` (1.1.0 to 1.3.x).**',
+      'refuses (exit 2, before pulling) ports 80 and 443',
       '### Certificate modes',
       'certutil -addstore -f Root root.crt',
       'sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain root.crt',
@@ -378,28 +390,32 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
       'caddy reload --config /etc/caddy/yoda/Caddyfile',
       'yoda-proxy-data.tgz',
       'proxy/root.crt',
+      '/api/proxy/root.crt',
       'YODA_TRUSTED_PROXY_HOPS=2',
-      'stays the default',
+      'sudo ufw allow 80,443/tcp',
     ]) expect(runbook, s).toContain(s)
+    expect(runbook).not.toContain('## 4b. Built-in HTTPS proxy (optional)')
     expect(runbook).toContain('- **Built-in HTTPS proxy** (section 4b).')
-    expect(guide).toContain('--with-proxy --domain portal.example.org')
+    expect(guide).toContain('--no-proxy')
+    expect(guide).toContain('../images/setup-organisation-https.webp')
     expect(guide).toContain('../images/setup-proxy.webp')
     expect(releasing).toMatch(/\| Caddy .*\| `docker-compose\.prod\.yml`, service `proxy`/)
-    // The entry itself, in the 1.1.0 notes (the release that brings it).
+    // The entry itself: 1.1.0 brought it, behind --with-proxy; the next release turns it on by default.
     const changelog = read('CHANGELOG.md')
     const entry = changelog.indexOf('### Built-in HTTPS proxy (optional)')
     expect(entry).toBeGreaterThan(changelog.indexOf('\n## 1.1.0 — '))
     expect(changelog.slice(entry, changelog.indexOf('\n### ', entry + 1))).toContain('install.sh --with-proxy')
+    const now = changelog.indexOf('### Built-in HTTPS proxy by default')
+    expect(now).toBeGreaterThan(changelog.indexOf('## Unreleased'))
+    expect(now).toBeLessThan(changelog.indexOf('\n## 1.3.0 — '))
   })
 
-  it('says which release brings it, and how to turn it on for an older install (upgrade first)', () => {
-    // 1.0.0 has no proxy service: never an example that installs it with the proxy.
-    expect(guide).not.toMatch(/--version 1\.0\.\d+[^\n]*--with-proxy/)
-    expect(runbook).not.toMatch(/--version 1\.0\.\d+[^\n]*--with-proxy/)
-    expect(guide).toContain('sh install.sh --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org')
-    expect(guide).toContain('release 1.1.0 or later')
-    expect(runbook).toContain('It needs **release 1.1.0 or later**')
-    expect(runbook).toContain('The host must run release 1.1.0 or later: on an older one, upgrade first')
+  it('says how an install from before 1.4.0 upgrades: kept off without it, its --with-proxy settings imported', () => {
+    // Never an install example with the options install.sh refuses now.
+    expect(guide).not.toMatch(/sh install\.sh[^\n]*--(domain|cert-mode|acme-email)/)
+    expect(runbook).not.toMatch(/sh install\.sh[^\n]*--(domain|cert-mode|acme-email)/)
+    expect(runbook).toContain('turns it on at the\n  upgrade when ports 80 and 443 are free on the host')
+    expect(runbook).toContain('imported into Network / HTTPS')
     // Firefox on Linux needs its own import, in the guide as in the runbook.
     expect(guide).not.toContain('Firefox on Linux imports it itself')
     expect(guide).toContain('Firefox on Linux does not read the system store and needs its')
@@ -410,7 +426,7 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
       'that root has **no name constraints**',
       'Prefer files mode where the organisation has its own CA',
       'keep exactly one encrypted copy offline',
-      '`Yoda <domain> internal CA root`',
+      '`Yoda <name> internal CA root`',
       'name constraints to the portal\'s domain',
       'gpg --symmetric --cipher-algo AES256 yoda-proxy-data.tgz',
       '- [ ] **Built-in proxy data**',
@@ -423,9 +439,9 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
       '(`up --remove-orphans`)',
       'It sends no `Strict-Transport-Security` (HSTS) header',
       'refuses a `CORE_BIND`\n  beyond loopback while the proxy is on',
-      'a stray `YODA_PROXY_ENABLED=false`',
       'never falls back to another CA',
-      '`--acme-staging`',
+      '`YODA_PROXY_ACME_CA`',
+      'no request counts as coming from this machine',
     ]) expect(runbook, s).toContain(s)
   })
 

@@ -22,15 +22,15 @@ placeholders (`portal.example.org`, `sso.example.org`); use your own. Releases a
   The **requirements** below are checked by `install.sh`, which offers to install what is missing.
 - A Keycloak realm with a client for the portal and a staff group
   ([runbook, section 2](../operations.md#2-keycloak)).
-- HTTPS in front of the portal: a reverse proxy with a certificate (set `YODA_TRUSTED_PROXY_HOPS=2` in `.env`),
-  or the optional **built-in HTTPS proxy** that `install.sh --with-proxy` turns on (release 1.1.0 or later; below, and
-  [runbook, section 4b](../operations.md#4b-built-in-https-proxy-optional)).
+- Ports **80 and 443** free on the host and open to the staff PCs (with ufw: `sudo ufw allow 80,443/tcp`). From
+  release 1.4.0 Yoda runs its own **built-in HTTPS proxy** (Caddy) on them by default, and serves HTTPS on the
+  server's address from the first start ([runbook, section 4b](../operations.md#4b-built-in-https-proxy)). If your
+  organisation already has a reverse proxy for Yoda, install with `--no-proxy` instead and set
+  `YODA_TRUSTED_PROXY_HOPS=2` in `.env`.
   The public URL must use `https://`. Plain `http://` is accepted only when the host is this machine: `localhost`
-  or a `*.localhost` name, an address in `127.0.0.0/8`, or `::1`. Any other `http://` address (a LAN address or
-  host name) is refused, because browsers allow the portal's Keycloak sign-in only over HTTPS or on localhost.
-  When it refuses, the organisation step shows both ways forward: the SSH-tunnel command and how to put HTTPS in
-  front. Until HTTPS is ready, run the wizard through an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 <host>`, then open
-  `http://127.0.0.1:3000/setup`).
+  or a `*.localhost` name, an address in `127.0.0.0/8`, or `::1`. Any other `http://` address is refused, because
+  browsers allow the portal's Keycloak sign-in only over HTTPS or on localhost. The built-in proxy covers that from
+  the start.
 - Optional: SMTP, a LINE Official Account, a Telegram bot, a GitLab bot account, AI provider keys. Each can be
   added later in System settings.
 
@@ -51,19 +51,20 @@ curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | 
 
 That installs the latest release into `/srv/yoda` (the published `install.sh` names its own release, so the
 one-liner never installs a newer one than the script it downloaded). Options go after `sh -s --`: a pinned release, another
-directory, the built-in HTTPS proxy (below), `--yes` to answer every question with yes:
+directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org
+  sh -s -- --version 1.4.0 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
 old with the version it found and the version it needs, and offers to install them:
 
 - Docker Engine 24+ and the Docker Compose plugin v2.24+, and a user who may run `docker`;
-- `curl`, `tar`, `sha256sum` (or `shasum`) and `minisign` (it checks the release signature), plus `openssl` for
-  `--cert-mode files`;
+- `curl`, `tar`, `sha256sum` (or `shasum`) and `minisign` (it checks the release signature);
+- ports 80 and 443 (or `--http-port` / `--https-port`) free on this host, unless `--no-proxy`. It checks before
+  downloading anything and names the port that is taken;
 - about 10 GB free at the install directory (the warning names the free space and the path it checked).
 
 On Debian and Ubuntu it offers to install what is missing: the tools with `apt` (minisign from `universe` on
@@ -137,33 +138,35 @@ signed bundle (`bundle.env`), and `deploy.sh` pins them in `release.env`. The de
 **bootstrap volume** (generated database password, storage keys, master key and setup token), runs the database
 migrations, starts everything and prints the setup address.
 
-**Built-in HTTPS proxy (optional).** With no reverse proxy on the network, let Yoda run one (Caddy, ports 80 and
-443) and give it the name staff will open (its DNS name must lead to this host). It needs **release 1.1.0 or
-later**, the first that ships it: `install.sh` refuses `--with-proxy` with an older `--version`. A host already
-on an older release upgrades first, then turns the proxy on
-([runbook 4b, "Turn it on later"](../operations.md#4b-built-in-https-proxy-optional)).
+**Built-in HTTPS proxy.** On by default from release 1.4.0: Caddy listens on ports 80 and 443 of every address
+(http redirects to https) and forwards to the portal, which, like core, stays on `127.0.0.1`. From the first start it
+answers `https://<server address>` with a certificate from its own **internal CA**, so the setup wizard needs no
+SSH tunnel. The browser warns about that certificate until the PC trusts the CA's root certificate: the deploy
+copies it (public, no key) to `/srv/yoda/proxy/root.crt`, and anyone can download it from
+`https://<server address>/api/proxy/root.crt`. The **public name** staff will open and its certificate are set in
+the setup wizard (step 1), not at install time:
 
-```bash
-sh install.sh --version 1.3.0 --dir /srv/yoda --with-proxy --domain portal.example.org
-```
+- the **internal CA** (the default): staff PCs trust its root once (a Windows Group Policy, a macOS profile,
+  `update-ca-certificates` on Linux; Firefox on Linux does not read the system store and needs its own import, or
+  the `Certificates` enterprise policy; the steps per system are in [runbook 4b](../operations.md#certificate-modes)).
+  Its root is trusted for every site, not only the portal: where the organisation has its own CA, prefer the next one;
+- **your organisation's certificate**: upload the certificate (with its chain) and its unencrypted private key.
+  Yoda checks that it names the public name, that the key is the certificate's, and that it is valid; the key is
+  stored encrypted;
+- **Let's Encrypt**: only when the name is reachable from the internet on ports 80 and 443; it needs an email
+  address.
 
-The certificate comes from one of three places, `--cert-mode`:
+Each has a **Test** button, and **Apply** puts it live at once (no restart). When the proxy refuses the new
+settings, or the new certificate does not answer, Yoda goes back to the previous ones by itself; the server
+address keeps its internal certificate whatever happens, so the wizard and `/recovery` stay reachable there.
+The trusted proxy hops (2) are set by the deploy. Keep one encrypted, offline copy of the proxy's certificate
+volume with the recovery kit, as the runbook says.
 
-- `internal` (the default): Caddy's own certificate authority. The deploy copies its root certificate (public, no
-  key) to `/srv/yoda/proxy/root.crt`; install it as a trusted root on every staff PC (a Windows Group Policy, a
-  macOS profile, `update-ca-certificates` on Linux; Firefox on Linux does not read the system store and needs its
-  own import, or the `Certificates` enterprise policy). The steps per system are in
-  [runbook 4b](../operations.md#certificate-modes). Its root is trusted for every site, not only the portal: where
-  the organisation has its own CA, prefer `files`.
-- `files`: the organisation's certificate, `--cert <chain.pem> --key <key.pem>` (copied to `proxy/certs/`). With
-  `openssl` on the host, `install.sh` checks that it names the domain, matches the key and has not expired.
-- `acme`: Let's Encrypt, `--acme-email <address>`, only when the host is reachable from the internet on ports 80
-  and 443 under that name (other ports are refused). `--acme-staging` makes a trial certificate from Let's
-  Encrypt's staging CA first.
-
-The deploy then prints `https://portal.example.org/setup`, and sets the trusted proxy hops (2) by itself. Keep one
-encrypted, offline copy of the proxy's certificate volume with the recovery kit, as the runbook says. Without `--with-proxy`, nothing about the proxy is installed
-or started.
+**Your own reverse proxy instead.** `--no-proxy` writes `YODA_PROXY_ENABLED=false` into `.env`: nothing listens on
+80 or 443, and the portal stays on `127.0.0.1:3000` for your reverse proxy (set `YODA_TRUSTED_PROXY_HOPS=2`). The
+wizard then runs through it, or through an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 <host>`, then open
+`http://127.0.0.1:3000/setup`). `install.sh` no longer takes `--domain`, `--cert-mode`, `--cert`, `--key` or
+`--acme-email` (it says to use the wizard), and `--with-proxy` is accepted but changes nothing.
 
 Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--image-prefix` (another registry
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
@@ -176,7 +179,11 @@ UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
 
 ## 2. The setup wizard
 
-Open `https://portal.example.org/setup`. The wizard is in Thai by default; switch to English at the top right.
+Open the address `install.sh` printed, `https://<server address>/setup` (for example `https://192.0.2.10/setup`),
+from a PC on the network. The browser warns that the certificate is not trusted: that is the server's own internal
+CA, expected on a new install. Continue past the warning, or first download and trust the root certificate
+(`https://<server address>/api/proxy/root.crt`). The wizard is in Thai by default; switch to English at the top
+right.
 
 **Setup token.** Paste the token printed on the host:
 
@@ -190,10 +197,13 @@ minutes.
 ![Enter the setup token](../images/setup-token.webp)
 
 **Step 1 · Organisation.** The organisation name (Thai, optional English), a line under the menu, the default
-language and the **public URL** of the portal. Check the detected URL: it is used in links, emails and the Keycloak
-redirect.
+language, and **Network / HTTPS**: the server address (with the root certificate to download and how to trust it),
+the **public name** staff will open (optional; empty means the server address), and its certificate (internal CA,
+your organisation's certificate, or Let's Encrypt), with a **Test** button. **Next** applies a changed name or
+certificate first. The **public URL** follows the name (`https://portal.example.org`, or the server address while
+there is none): it is used in links, emails and the Keycloak redirect.
 
-![Organisation and web address](../images/setup-organisation.webp)
+![Organisation and Network/HTTPS](../images/setup-organisation-https.webp)
 
 **Step 2 · Break-glass admin.** A local account for `/recovery`, used only when Keycloak sign-in fails. Choose a
 username and a strong password (14+ characters), scan the QR code with an authenticator app and enter its code
@@ -207,8 +217,9 @@ The storage and database values are set on the host and shown read-only.
 ![System check](../images/setup-check.webp)
 
 Below the results, the **Built-in HTTPS proxy** card says whether Yoda's own proxy is on, and if so its address,
-certificate mode and the certificate it presents (issuer, names, valid until). Off is normal when your own reverse
-proxy provides HTTPS. Nothing on it can be changed here: the proxy is set on the host.
+certificate mode and the certificate it presents (issuer, names, valid until). Off means `YODA_PROXY_ENABLED=false`:
+your own reverse proxy provides HTTPS. The name and certificate are changed on step 1, and after setup in
+**System settings → Network / HTTPS**.
 
 ![The built-in proxy card](../images/setup-proxy.webp)
 
@@ -235,7 +246,7 @@ wizard for good.
 
 ![Sign in to become the first administrator](../images/setup-claim.webp)
 
-Through an SSH tunnel the wizard sees `http://127.0.0.1:3000` as the public URL: enter the real one in step 1, and
+With `--no-proxy`, through an SSH tunnel the wizard sees `http://127.0.0.1:3000` as the public URL: enter the real one in step 1, and
 do the claim on the public URL (`dc exec core yoda-admin setup-token --new` gives a new token there; finished steps
 are kept). See the [runbook, section 4](../operations.md#4-first-install).
 
@@ -247,11 +258,14 @@ are kept). See the [runbook, section 4](../operations.md#4-first-install).
 - [ ] Copy the `backups` volume off the host on a schedule, and try a restore
       ([runbook, section 6](../operations.md#6-backups-and-restore)).
 - [ ] Alert on the `core`, `portal` and `backup` containers turning unhealthy.
+- [ ] Built-in proxy: put the internal CA's root certificate on the staff PCs (or switch the public name to your
+      organisation's certificate in **System settings → Network / HTTPS**).
 
 ## Recovery
 
 **Locked out of Keycloak** (wrong issuer or client, Keycloak down, no admin left): open
-`https://portal.example.org/recovery` and sign in with the break-glass account (password plus an authenticator code,
+`https://portal.example.org/recovery` (with the built-in proxy, `https://<server address>/recovery` always answers
+too, whatever the public name's certificate does) and sign in with the break-glass account (password plus an authenticator code,
 or **Use a recovery code instead**, from the kit). Every sign-in notifies all admins.
 
 ![Break-glass sign-in](../images/recovery-signin.webp)
