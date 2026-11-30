@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { isExtensionId } from '../extension-id.js'
+import { AiPresetId } from './ai-presets.js'
 
 /**
  * The settings registry (installer proposal §5.1, inventory §9): one declaration per setting, shared by core and
@@ -63,7 +64,7 @@ const trimSlash = (s: string) => s.replace(/\/+$/, '')
 const url = z.string().url().transform(trimSlash)
 const bool = z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean())
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max)
-const modelId = z.string().regex(/^(anthropic|openai):.+$/, 'must be provider:model with provider anthropic or openai')
+const modelId = z.string().regex(/^(anthropic|openai|custom):.+$/, 'must be provider:model with provider anthropic, openai or custom')
 const list = z.preprocess(
   (v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v),
   z.array(z.string().min(1)),
@@ -149,6 +150,17 @@ const DEFS = [
     { secret: true, apply: 'reconnect' },
   ),
   def('ai.openaiBaseUrl', url, { category: 'ai', envName: 'OPENAI_BASE_URL', test: 'ai' }, { apply: 'reconnect' }),
+  // The preset of the `openai` slot (ai-presets.ts); unset, it is inferred from the base URL (installs before presets).
+  def('ai.openaiPreset', AiPresetId, { category: 'ai', envName: 'AI_OPENAI_PRESET', test: 'ai' }, { apply: 'reconnect' }),
+  // A second OpenAI-compatible provider (`custom:` models), e.g. a local Ollama for embeddings.
+  def('ai.customPreset', AiPresetId, { category: 'ai', envName: 'AI_CUSTOM_PRESET', test: 'ai' }, { apply: 'reconnect' }),
+  def('ai.customBaseUrl', url, { category: 'ai', envName: 'AI_CUSTOM_BASE_URL', test: 'ai' }, { apply: 'reconnect' }),
+  def(
+    'ai.customApiKey',
+    text,
+    { category: 'ai', envName: 'AI_CUSTOM_API_KEY', test: 'ai', boundTo: ['ai.customBaseUrl'] },
+    { secret: true, apply: 'reconnect' },
+  ),
   def('ai.modelDraft', modelId, { category: 'ai', envName: 'AI_MODEL_DRAFT', test: 'ai' }, { apply: 'reconnect', default: 'anthropic:claude-opus-5-5' }),
   def('ai.modelFast', modelId, { category: 'ai', envName: 'AI_MODEL_FAST', test: 'ai' }, { apply: 'reconnect', default: 'anthropic:claude-haiku-5-5' }),
   def('ai.embeddingModel', modelId, { category: 'ai', envName: 'AI_EMBEDDING_MODEL', test: 'ai' }, { apply: 'reconnect' }),

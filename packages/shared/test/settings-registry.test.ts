@@ -29,11 +29,12 @@ describe('settings registry', () => {
   it('marks the inventory secrets secret', () => {
     const secrets = SETTING_KEYS.map(settingDef).filter((d) => d.secret && !d.bootstrapOnly).map((d) => d.key)
     expect(secrets.sort()).toEqual(
-      ['ai.anthropicApiKey', 'ai.openaiApiKey', 'gitlab.token', 'gitlab.webhookSecret', 'smtp.password', 'line.accessToken', 'line.channelSecret', 'telegram.botToken', 'telegram.webhookSecret', 'proxy.keyPem'].sort(),
+      ['ai.anthropicApiKey', 'ai.openaiApiKey', 'ai.customApiKey', 'gitlab.token', 'gitlab.webhookSecret', 'smtp.password', 'line.accessToken', 'line.channelSecret', 'telegram.botToken', 'telegram.webhookSecret', 'proxy.keyPem'].sort(),
     )
     expect(settingDef('smtp.password').boundTo).toEqual(['smtp.host', 'smtp.port', 'smtp.secure'])
     expect(settingDef('gitlab.token').boundTo).toEqual(['gitlab.url'])
     expect(settingDef('ai.openaiApiKey').boundTo).toEqual(['ai.openaiBaseUrl'])
+    expect(settingDef('ai.customApiKey').boundTo).toEqual(['ai.customBaseUrl'])
   })
 
   it('uses the apply modes of the inventory and R5', () => {

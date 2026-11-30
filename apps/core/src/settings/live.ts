@@ -35,6 +35,10 @@ const FIELD_KEYS = {
   anthropicApiKey: 'ai.anthropicApiKey',
   openaiApiKey: 'ai.openaiApiKey',
   openaiBaseUrl: 'ai.openaiBaseUrl',
+  openaiPreset: 'ai.openaiPreset',
+  customPreset: 'ai.customPreset',
+  customBaseUrl: 'ai.customBaseUrl',
+  customApiKey: 'ai.customApiKey',
   aiModelDraft: 'ai.modelDraft',
   aiModelFast: 'ai.modelFast',
   aiEmbeddingModel: 'ai.embeddingModel',
@@ -110,7 +114,18 @@ type HolderName = keyof Held
 /** The Config fields each holder is built from; any other change leaves the holder alone. */
 const HOLDER_FIELDS: { [K in HolderName]: readonly (keyof Config)[] } = {
   jwks: ['oidcIssuer', 'oidcJwksUrl'],
-  models: ['anthropicApiKey', 'openaiApiKey', 'openaiBaseUrl', 'aiModelDraft', 'aiModelFast', 'aiEmbeddingModel'],
+  models: [
+    'anthropicApiKey',
+    'openaiApiKey',
+    'openaiBaseUrl',
+    'openaiPreset',
+    'customPreset',
+    'customBaseUrl',
+    'customApiKey',
+    'aiModelDraft',
+    'aiModelFast',
+    'aiEmbeddingModel',
+  ],
   gitlab: ['gitlabUrl', 'gitlabToken'],
   mailTransport: ['smtpHost', 'smtpPort', 'smtpSecure', 'smtpUser', 'smtpPassword', 'mailFrom'],
 }

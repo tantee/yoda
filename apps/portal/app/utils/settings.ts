@@ -474,7 +474,7 @@ export function testCodeMessage(code: string | undefined): { key: string; named?
   return { key: KNOWN_CODES.has(code) ? `settings.test.code.${code}` : 'settings.test.code.failed' }
 }
 
-const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'anthropic', 'openai', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue'])
+const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'anthropic', 'openai', 'custom', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue'])
 
 /** A check id (`model.draft`) as the i18n key of its label. */
 export function checkLabelKey(id: string): string {
@@ -489,7 +489,8 @@ export const DETAIL_MAX = 200
 export function checkDetails(c: SettingsTestCheck): string[] {
   if (!c.detail) return []
   return Object.entries(c.detail)
-    .filter(([, v]) => v !== null && v !== '')
+    // `ids` (the AI models list) fills the model pickers instead.
+    .filter(([k, v]) => v !== null && v !== '' && k !== 'ids')
     .map(([k, v]) => {
       const text = `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`
       return text.length > DETAIL_MAX ? `${text.slice(0, DETAIL_MAX - 1)}…` : text

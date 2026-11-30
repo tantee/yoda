@@ -4,6 +4,27 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## Unreleased
+
+### AI provider presets
+
+- **Provider cards instead of a raw form.** System settings → AI (and the setup wizard's optional AI step) shows a
+  card per provider: Anthropic API, a main OpenAI-or-compatible provider and an extra OpenAI-compatible one. Picking
+  a type fills in the base URL, the key hint and suggested models: OpenAI API, Ollama, vLLM, Typhoon (SCB 10X),
+  OpenRouter, DeepSeek, Groq, Together AI, Google Gemini (OpenAI-compatible) or Other. Ollama and vLLM are marked
+  self-hosted (data stays in the hospital); their calls cost 0 against budgets.
+- **More than one provider at once, chosen per role.** Drafting, fast jobs and embeddings each pick a provider and
+  a model, for example Anthropic for drafting and a local Ollama for embeddings. Embeddings can be off (trigram
+  search); Anthropic is not offered for them (no embeddings API).
+- **Test connection per provider.** Lists the models (then offered in the model lists), sends one tiny completion
+  and one embedding (when it serves the embedding role, checked to be 1024 wide), through the same outbound address
+  checks as every settings test. The category's own test still checks every provider in use for free.
+- **Re-embed now.** After the embedding model changes, one button queues the knowledge base for re-embedding.
+- **Upgrades keep their values.** The setting keys and env variables are unchanged (`ANTHROPIC_API_KEY`,
+  `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `AI_MODEL_*`); the provider type of an existing install is worked out from
+  `OPENAI_BASE_URL`. New: `AI_OPENAI_PRESET`, and `AI_CUSTOM_PRESET` / `AI_CUSTOM_BASE_URL` / `AI_CUSTOM_API_KEY`
+  for the extra provider, whose models are `custom:<model>`. An Ollama-type provider needs no key. vLLM embeddings
+  are sent without `dimensions` (vLLM refuses it for most models).
 ## 1.4.1 — 2026-11-30
 
 Upgrading an install now upgrades its files too: the install one-liner, run on a server that already has Yoda,

@@ -1779,7 +1779,10 @@
         "not_admin": "The person who signed in is not a portal admin",
         "no_pgvector": "The database has no pgvector extension. Use the Postgres image that comes with Yoda.",
         "not_staff": "You are not in the IT staff group. Check your groups in Keycloak, or the staff group in step 4.",
-        "not_staff_no_groups": "Your token has no groups: you are in no Keycloak group (sign in as a member of the IT staff group), or the client has no groups mapper (section 2 of the runbook)."
+        "not_staff_no_groups": "Your token has no groups: you are in no Keycloak group (sign in as a member of the IT staff group), or the client has no groups mapper (section 2 of the runbook).",
+        "bad_dimensions": "The vectors are not 1024 wide; the knowledge base cannot use them",
+        "empty_output": "The model returned nothing",
+        "no_model": "No model is chosen for this provider yet"
       },
       "check": {
         "discovery": "Issuer discovery",
@@ -1807,7 +1810,11 @@
         "staff": "In the IT staff group",
         "db": "Database",
         "pgvector": "pgvector extension",
-        "queue": "Job queue"
+        "queue": "Job queue",
+        "custom": "Extra provider",
+        "models": "Model list",
+        "completion": "Tiny completion",
+        "embedding": "Test embedding"
       }
     },
     "reauth": {
@@ -1976,11 +1983,11 @@
           "label": "Anthropic API key"
         },
         "openaiApiKey": {
-          "label": "OpenAI-compatible API key"
+          "label": "API key (slot 1)"
         },
         "openaiBaseUrl": {
-          "label": "OpenAI-compatible base URL",
-          "help": "For example an in-house gateway. Changing it needs the API key again."
+          "label": "Base URL (slot 1)",
+          "help": "Changing it needs the API key again."
         },
         "modelDraft": {
           "label": "Drafting model",
@@ -1996,6 +2003,18 @@
         },
         "workers": {
           "label": "AI workers"
+        },
+        "openaiPreset": {
+          "label": "Provider type (slot 1)"
+        },
+        "customPreset": {
+          "label": "Provider type (slot 2)"
+        },
+        "customBaseUrl": {
+          "label": "Extra provider base URL"
+        },
+        "customApiKey": {
+          "label": "Extra provider API key"
         }
       },
       "work": {
@@ -2262,6 +2281,93 @@
           "help": "Where core finds the zip and CRX it serves for download. Set in the environment only."
         }
       }
+    },
+    "aiProviders": {
+      "intro": "Set up several providers at once, then pick which provider and model each job uses: for example Anthropic for drafting and a local Ollama for embeddings.",
+      "providersTitle": "Providers",
+      "providersTitleEn": "",
+      "rolesTitle": "Models per role",
+      "rolesTitleEn": "",
+      "slot": {
+        "anthropic": "Anthropic API",
+        "openai": "Main provider (OpenAI or compatible)",
+        "custom": "Extra provider (OpenAI-compatible)"
+      },
+      "slotShort": {
+        "anthropic": "Anthropic",
+        "openai": "slot 1",
+        "custom": "slot 2"
+      },
+      "preset": {
+        "openai": "OpenAI API",
+        "ollama": "Ollama",
+        "vllm": "vLLM",
+        "typhoon": "Typhoon (SCB 10X)",
+        "openrouter": "OpenRouter",
+        "deepseek": "DeepSeek",
+        "groq": "Groq",
+        "together": "Together AI",
+        "gemini": "Google Gemini (OpenAI-compatible)",
+        "other": "Other (type the base URL)"
+      },
+      "presetHint": {
+        "openai": "OpenAI's cloud; no base URL needed",
+        "ollama": "Models you run in the hospital, such as Llama or Qwen; no key (set OLLAMA_HOST=0.0.0.0:11434 on the Ollama machine so the LAN can reach it)",
+        "vllm": "The hospital's own GPU server; a key only if it runs with --api-key",
+        "typhoon": "SCB 10X's Thai LLM; get a key at playground.opentyphoon.ai (5 requests/s, 200/min)",
+        "openrouter": "Many vendors' models behind one key; model IDs are vendor/model",
+        "deepseek": "DeepSeek's cloud; no embeddings",
+        "groq": "Groq's cloud, fast answers; no embeddings",
+        "together": "Together AI's cloud; no serverless embeddings",
+        "gemini": "Gemini through its OpenAI-compatible endpoint; key from Google AI Studio",
+        "other": "Another OpenAI-compatible gateway or server"
+      },
+      "presetLabel": "Provider type",
+      "baseUrl": "Base URL",
+      "baseUrlHelp": "The API address, for example {example}. Changing it needs the API key again.",
+      "apiKey": "API key",
+      "keyOptional": "optional",
+      "keyNone": "This provider takes no API key",
+      "getKey": "Get an API key",
+      "docs": "Provider docs",
+      "selfHosted": "Self-hosted · data stays in the hospital",
+      "selfHostedEn": "",
+      "cloud": "External cloud · data leaves the hospital",
+      "cloudEn": "",
+      "free": "No per-call cost (counted as 0 against budgets)",
+      "ready": "Ready",
+      "notReady": "Not set up",
+      "inUse": "Used for: {roles}",
+      "unused": "No job uses it yet",
+      "noEmbeddings": "Anthropic has no embeddings API: use another provider for embeddings, or leave them off (trigram search).",
+      "test": "Test connection",
+      "testHint": "Lists the models, asks one tiny question, and makes one embedding if it serves the embedding role (a few tokens).",
+      "listed": "The provider serves {n} models; pick them from the lists below.",
+      "role": {
+        "draft": "Drafting",
+        "fast": "Fast jobs",
+        "embed": "Embeddings (knowledge search)"
+      },
+      "roleHelp": {
+        "draft": "Drafts, meeting briefs and the secretary: use the strongest model",
+        "fast": "Short jobs and weekly summaries: a fast, cheap model",
+        "embed": "Turns knowledge into {dims}-dimension vectors for search by meaning"
+      },
+      "provider": "Provider",
+      "model": "Model",
+      "modelHint": "Pick from the list or type a model ID",
+      "embedOff": "Off (trigram search)",
+      "notConfiguredOption": "{name} · not set up",
+      "roleProviderNotReady": "This provider is not set up yet: the job stays unavailable until its key or base URL is set.",
+      "embedNote": "Changing the embedding model means existing knowledge must be re-embedded (use a model with 1024-dimension vectors, such as text-embedding-3-small or bge-m3).",
+      "noEmbedSuggest": "No verified 1024-dimension embedding model at this provider; test the connection before using one.",
+      "reembed": "Re-embed all knowledge now",
+      "reembedDone": "Queued {n} entries for re-embedding; it runs in the background.",
+      "reembedHelp": "Uses the saved embedding model; billed as usual.",
+      "workers": "AI jobs at once",
+      "addProvider": "Pick a type to add a provider",
+      "addProviderHint": "Optional: a second provider for some roles, such as a local Ollama for embeddings",
+      "selfHostedShort": "Self-hosted"
     }
   },
   "boot": {

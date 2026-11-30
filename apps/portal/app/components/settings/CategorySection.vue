@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { GeneratedSecret, MasterKeyView, SettingCategory, SettingsCategoryView, SettingsPutResponse, SettingsTestResult, SettingWarning } from '@yoda/shared'
+import type { AiProviderSlot, GeneratedSecret, MasterKeyView, SettingCategory, SettingsCategoryView, SettingsPutResponse, SettingsTestResult, SettingWarning } from '@yoda/shared'
 import {
   REAUTH_STASH_KEY,
   categoryApplyModes,
@@ -19,10 +19,13 @@ import {
   saveError,
   testValues,
   visibleSettings,
+  type FormValue,
   type ReauthStash,
+  type SecretDraft,
   type SectionDraft,
 } from '~/utils/settings'
 import type { SetupFetcher } from '~/utils/setup'
+import AiProviders from './AiProviders.vue'
 import ApplyHint from './ApplyHint.vue'
 import CopyField from './CopyField.vue'
 import ReauthDialog from './ReauthDialog.vue'
@@ -101,6 +104,7 @@ const errorOf = (key: string) => serverErrors.value[key] ?? clientErrors.value[k
 type Notice = { type: 'success' | 'error' | 'info' | 'warning'; text: string; conflict?: boolean }
 const notice = ref<Notice | null>(null)
 const warnings = ref<string[]>([])
+const embeddingChanged = ref(false)
 const saving = ref(false)
 const reauthOpen = ref(false)
 const stash = ref<ReauthStash | null>(null)
@@ -156,6 +160,8 @@ async function save() {
       ...(res.cleared.length ? [t('settings.save.cleared', { secrets: res.cleared.map(label).join(', ') })] : []),
       ...res.warnings.map(warningText),
     ]
+    embeddingChanged.value = res.warnings.some(w => w.code === 'embedding_model_changed')
+    reembedNotice.value = ''
     emit('saved', res)
   } catch (e) {
     handleError(e, 'save')
@@ -196,6 +202,41 @@ async function runTest(sendTo?: 'self') {
     else testError.value = t(errorKey(e))
   } finally {
     testing.value = ''
+  }
+}
+
+// AI: one provider tested in depth from its own card (models, a tiny completion, an embedding).
+async function testProvider(provider: AiProviderSlot): Promise<{ result?: SettingsTestResult; error?: string; draft: boolean }> {
+  const drafted = dirty.value > 0
+  try {
+    const r = await api<SettingsTestResult>(`${base}/${props.category}/test`, {
+      method: 'POST',
+      body: { values: testValues(views.value, draft.value), provider },
+    })
+    emit('tested', r)
+    return { result: r, draft: drafted }
+  } catch (e) {
+    const err = saveError(e)
+    if (err.kind === 'invalid') {
+      serverErrors.value = Object.fromEntries(err.issues.map(i => [i.key, fieldError(i.message)]))
+      return { error: t('settings.save.invalid'), draft: drafted }
+    }
+    if (err.kind === 'rateLimited') return { error: t('settings.save.rateLimited', { s: err.retryAfter ?? 60 }), draft: drafted }
+    return { error: t(errorKey(e)), draft: drafted }
+  }
+}
+// The setup wizard has no knowledge yet: re-embedding is offered on the admin page only.
+const reembed = props.client
+  ? undefined
+  : async () => (await api<{ queued: number }>(`${base}/ai/reembed`, { method: 'POST' })).queued
+const reembedWarning = computed(() => warnings.value.length > 0 && !!reembed && props.category === 'ai')
+const reembedNotice = ref('')
+async function reembedNow() {
+  if (!reembed) return
+  try {
+    reembedNotice.value = t('settings.aiProviders.reembedDone', { n: await reembed() })
+  } catch (e) {
+    reembedNotice.value = t(errorKey(e))
   }
 }
 
@@ -264,7 +305,19 @@ onMounted(async () => {
     </div>
     <slot name="before" />
     <div class="card-body">
-      <div v-if="views.length" class="settings-grid">
+      <AiProviders
+        v-if="category === 'ai'"
+        :views="views"
+        :draft="draft"
+        :error-of="errorOf"
+        :notes="notes"
+        :key-status="keyStatus"
+        :test-provider="view.test ? testProvider : undefined"
+        :reembed="reembed"
+        @value="(k: string, v: FormValue) => (draft.values[k] = v)"
+        @secret="(k: string, v: SecretDraft) => (draft.secrets[k] = v)"
+      />
+      <div v-else-if="views.length" class="settings-grid">
         <template v-for="v in views" :key="v.key">
           <SecretField
             v-if="v.secret"
@@ -298,6 +351,10 @@ onMounted(async () => {
         </template>
       </v-alert>
       <v-alert v-for="w in warnings" :key="w" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="settings-warning">{{ w }}</v-alert>
+      <div v-if="reembedWarning && embeddingChanged" class="d-flex flex-wrap align-center ga-2 mt-2">
+        <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-database-sync-outline" data-testid="settings-reembed" @click="reembedNow">{{ t('settings.aiProviders.reembed') }}</v-btn>
+        <span v-if="reembedNotice" class="text-caption" role="status" data-testid="settings-reembed-done">{{ reembedNotice }}</span>
+      </div>
 
       <div v-if="editable" class="settings-save">
         <span class="text-caption text-medium-emphasis" data-testid="settings-dirty">{{ dirty ? t('settings.save.dirty', { n: dirty }) : '' }}</span>

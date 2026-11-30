@@ -307,7 +307,11 @@ AI:
 | `ANTHROPIC_API_KEY` | Anthropic API key; jobs on a provider without a key are unavailable | AI | live (reconnects) | optional | `<from the provider console>` |
 | `OPENAI_API_KEY` | OpenAI (or compatible) API key | AI | live (reconnects) | optional | `<from the provider console>` |
 | `OPENAI_BASE_URL` | Base URL of an OpenAI-compatible provider | AI | live (reconnects) | optional | `https://llm.example.org/v1` |
-| `AI_MODEL_DRAFT` | Model for drafting, briefs and the secretary, `provider:model` | AI | live (reconnects) | optional (`anthropic:claude-opus-5-5`) | `anthropic:claude-opus-5-5` |
+| `AI_OPENAI_PRESET` | Provider preset of the `openai` slot (`openai`, `ollama`, `vllm`, `typhoon`, `openrouter`, `deepseek`, `groq`, `together`, `gemini`, `other`) | AI | live (reconnects) | optional (inferred from `OPENAI_BASE_URL`) | `openai` |
+| `AI_CUSTOM_PRESET` | Provider preset of the second OpenAI-compatible slot (`custom:` models), same values | AI | live (reconnects) | optional (inferred from `AI_CUSTOM_BASE_URL`) | `ollama` |
+| `AI_CUSTOM_BASE_URL` | Base URL of the second OpenAI-compatible provider | AI | live (reconnects) | optional | `http://10.0.0.20:11434/v1` |
+| `AI_CUSTOM_API_KEY` | API key of the second provider (not needed for Ollama) | AI | live (reconnects) | optional | `<from the provider console>` |
+| `AI_MODEL_DRAFT` | Model for drafting, briefs and the secretary, `provider:model` (provider `anthropic`, `openai` or `custom`) | AI | live (reconnects) | optional (`anthropic:claude-opus-5-5`) | `anthropic:claude-opus-5-5` |
 | `AI_MODEL_FAST` | Model for quick jobs and weekly summaries | AI | live (reconnects) | optional (`anthropic:claude-haiku-5-5`) | `anthropic:claude-haiku-5-5` |
 | `AI_EMBEDDING_MODEL` | Embedding model; empty = trigram search only | AI | live (reconnects) | optional | `openai:text-embedding-3-small` |
 | `AI_WORKERS` | AI jobs run at once | AI | restart | optional (`2`) | `2` |

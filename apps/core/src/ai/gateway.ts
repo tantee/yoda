@@ -128,6 +128,7 @@ export class AiGateway {
     warn: (msg: string) => void = (m) => console.warn(m),
   ) {
     const unpriced = (['draft', 'fast', 'embed'] as const)
+      .filter((job) => !deps.models.free?.[job])
       .map((job) => deps.models.ids[job])
       .filter((id): id is string => id !== null && !isPriced(parseModelId(id).model))
     if (unpriced.length) {
@@ -157,7 +158,7 @@ export class AiGateway {
     const lm = models[input.job]
     if (!spec || !lm) throw new AiFailed('not_configured')
     const { provider, model } = parseModelId(spec)
-    await this.guard(input.projectId, input.taskId ?? null, model)
+    await this.guard(input.projectId, input.taskId ?? null, model, input.job)
 
     let text: string
     let inTok: number
@@ -222,7 +223,7 @@ export class AiGateway {
     if (!spec || !lm) throw new AiFailed('not_configured')
     const { provider, model } = parseModelId(spec)
     const projectId = billedProject(input.billing)
-    await this.guard(projectId, null, model)
+    await this.guard(projectId, null, model, input.job)
     const logInput = { job: input.job, projectId, taskId: null }
 
     let result
@@ -296,7 +297,7 @@ export class AiGateway {
     if (!spec || !lm) throw new AiFailed('not_configured')
     const { provider, model } = parseModelId(spec)
     const projectId = billedProject(input.billing)
-    await this.guard(projectId, null, model)
+    await this.guard(projectId, null, model, input.job)
     const logInput = { job: input.job, projectId, taskId: null }
 
     // Usage of every finished provider call (per call, not per step: a step whose tools are still running when
@@ -373,14 +374,15 @@ export class AiGateway {
     const out: number[][] = []
     // Batches keep each provider request bounded; the guard runs per batch so a budget hit mid-way stops.
     for (let i = 0; i < input.texts.length; i += EMBED_BATCH_SIZE) {
-      await this.guard(input.projectId, null, model)
+      await this.guard(input.projectId, null, model, 'embed')
       let res: Awaited<ReturnType<typeof embedMany>>
       try {
         res = await embedMany({
           model: models.embed,
           values: input.texts.slice(i, i + EMBED_BATCH_SIZE),
           maxRetries: 1,
-          providerOptions: { openai: { dimensions: EMBEDDING_DIMENSIONS } },
+          // vLLM refuses `dimensions` for models without Matryoshka support: those must be 1024 wide already.
+          ...(models.embedDimensions === false ? {} : { providerOptions: { openai: { dimensions: EMBEDDING_DIMENSIONS } } }),
         })
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -428,7 +430,12 @@ export class AiGateway {
       model,
       inputTokens,
       outputTokens,
-      costUsd: inputTokens === null ? null : costOf(model, inputTokens, outputTokens ?? 0),
+      costUsd:
+        inputTokens === null
+          ? null
+          : input.job !== 'runner' && this.deps.models.free?.[input.job]
+            ? (0).toFixed(6)
+            : costOf(model, inputTokens, outputTokens ?? 0),
       ok,
       error,
     })
@@ -439,8 +446,10 @@ export class AiGateway {
    * unpriced models: their calls cost null, which would silently disable the hard stop. Project-less calls are
    * billed to the department budget under the same rules.
    */
-  private async guard(projectId: string | null, taskId: string | null, model: string): Promise<void> {
-    if (!projectId) return this.guardDepartment(model)
+  private async guard(projectId: string | null, taskId: string | null, model: string, job: ModelJob): Promise<void> {
+    // A self-hosted model (Ollama, vLLM) costs nothing: it counts as priced at 0.
+    const priced = !!this.deps.models.free?.[job] || isPriced(model)
+    if (!projectId) return this.guardDepartment(priced)
     const [p] = await this.deps.db
       .select({ noAi: projects.noAi, budget: projects.aiBudgetUsd })
       .from(projects)
@@ -448,7 +457,7 @@ export class AiGateway {
     if (!p) return
     if (p.noAi) throw new AiRefused('no_ai')
     if (p.budget === null) return
-    if (!isPriced(model)) throw new AiRefused('unpriced_model')
+    if (!priced) throw new AiRefused('unpriced_model')
     const usage = await monthUsage(this.deps.db, projectId)
     if (usage.costUsd >= Number(p.budget)) {
       await this.eventOncePerMonth('ai.budget_exceeded', projectId, taskId, usage.costUsd, Number(p.budget))
@@ -456,10 +465,10 @@ export class AiGateway {
     }
   }
 
-  private async guardDepartment(model: string): Promise<void> {
+  private async guardDepartment(priced: boolean): Promise<void> {
     const usage = await departmentMonthUsage(this.deps.db)
     if (usage.budgetUsd === null) return
-    if (!isPriced(model)) throw new AiRefused('unpriced_model')
+    if (!priced) throw new AiRefused('unpriced_model')
     if (usage.costUsd >= usage.budgetUsd) {
       await this.notifyDepartmentBudget('exceeded', usage)
       throw new AiRefused('budget_exceeded')
