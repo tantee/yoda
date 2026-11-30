@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import {
+  type BuiltinKeycloakStatus,
   AI_PRESETS,
   SCOPE_CONTAINER,
   effectivePreset,
@@ -36,6 +37,7 @@ import type { AppDeps } from '../app.js'
 import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
 import { knowledgeChunks, knowledgeEntries } from '../db/schema.js'
 import { RateLimiter } from '../settings/rate-limit.js'
+import { DEFAULT_STAFF_GROUP } from '../keycloak/admin.js'
 import { proxyApply, proxyTest, statusOf } from './proxy.js'
 import {
   BoundSecretInEnvError,
@@ -329,6 +331,21 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
 
   const testContext = (s: SettingsStore, draft: Map<SettingKey, unknown>, request: FastifyRequest) =>
     settingsTestContext(app.deps, s, draft, { source: 'ui', ip: request.ip, requestId: String(request.id) })
+
+  /** The built-in Keycloak, for System settings → Sign-in (docs/operations.md, section 4c). */
+  app.get('/admin/keycloak', async (request): Promise<BuiltinKeycloakStatus> => {
+    requireAdmin(request)
+    const st = app.deps.keycloak?.status()
+    return {
+      available: !!st,
+      active: !!st?.active,
+      lastSync: st?.lastSync ?? null,
+      issuer: st?.issuer ?? null,
+      adminConsole: st?.adminConsole ?? null,
+      staffGroup: app.deps.config.staffGroup,
+      defaultStaffGroup: DEFAULT_STAFF_GROUP,
+    }
+  })
 
   app.get('/admin/settings', async (request): Promise<AdminSettingsResponse> => {
     requireAdmin(request)

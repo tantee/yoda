@@ -22,6 +22,9 @@
 #   YODA_PROXY_CA_LABEL     the name in the internal CA's root, e.g. "Yoda portal.example.org internal CA"
 #   YODA_PROXY_ACME_CA      Let's Encrypt only: the ACME directory (production unless .env sets staging)
 #   YODA_PROXY_HTTP_PORT / YODA_PROXY_HTTPS_PORT   the ports, 80 and 443 unless set (the same inside the container)
+#   YODA_KEYCLOAK_ENABLED   `true`: the built-in Keycloak at /auth on every site (section 4c)
+#   YODA_KEYCLOAK_ADMIN_ALLOW   the client addresses its admin console and master realm answer (Caddy client_ip
+#                           ranges, e.g. `192.168.10.0/24 127.0.0.1/8`; private_ranges unless set)
 # Like an external proxy (section 5, upgrade notes) it keeps the browser's Host and sets X-Forwarded-For (the
 # client address it saw, replacing any a client sent), X-Forwarded-Proto and X-Forwarded-Host: Caddy's defaults.
 # With it on, deploy.sh pins YODA_PROXY_ENABLED=true in release.env, and compose then gives core and the portal
@@ -97,9 +100,6 @@
 
 # Everything a site of the portal does.
 (yoda-app) {
-	# Readiness names the failing dependency: never outside the host (section 1). deploy.sh checks it inside.
-	@ready path /api/ready /api/ready/*
-	respond @ready 404
 	# Body caps. request_body is middleware and every matching block applies, so the two matchers never overlap.
 	# Yoda Reporter's defect report (up to 8 files, 50 MiB in all, DEFECT_LIMITS) gets 56 MiB; everything else a
 	# little above the portal's largest upload (MAX_UPLOAD_BYTES, 25 MiB). A larger body gets 413 here.
@@ -111,7 +111,27 @@
 	request_body @other {
 		max_size 32MiB
 	}
-	reverse_proxy portal:3000
+	# In this order (a route keeps it): the first that matches answers.
+	route {
+		# Readiness names the failing dependency: never outside the host (section 1). deploy.sh checks it inside.
+		@ready path /api/ready /api/ready/*
+		respond @ready 404
+		# The built-in Keycloak (section 4c), when deploy.sh pinned YODA_KEYCLOAK_ENABLED=true: its admin console and
+		# the master realm only from YODA_KEYCLOAK_ADMIN_ALLOW (private_ranges unless .env says otherwise), then all
+		# of /auth to Keycloak on the compose network. Off, /auth is the portal's like any other path.
+		@keycloak-admin {
+			path /auth/admin /auth/admin/* /auth/realms/master /auth/realms/master/*
+			expression `"{$YODA_KEYCLOAK_ENABLED}" == "true"`
+			not client_ip {$YODA_KEYCLOAK_ADMIN_ALLOW:private_ranges}
+		}
+		respond @keycloak-admin "Keycloak's admin console is not reachable from this address (docs/operations.md, section 4c)" 403
+		@keycloak {
+			path /auth /auth/*
+			expression `"{$YODA_KEYCLOAK_ENABLED}" == "true"`
+		}
+		reverse_proxy @keycloak keycloak:8080
+		reverse_proxy portal:3000
+	}
 }
 
 # The public name and the server's host names, as core last applied them (none before the first apply).

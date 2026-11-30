@@ -8,7 +8,8 @@
 # writes <out dir>/releases/<version>/:
 #   yoda-<version>.tar.gz  the compose files, ops/deploy/deploy.sh, ops/install/install.sh, ops/proxy/Caddyfile
 #                          (the optional built-in HTTPS proxy; its Caddy image is pinned by digest in
-#                          docker-compose.prod.yml), .env.example, CHANGELOG.md, docs/operations.md and bundle.env (YODA_IMAGE_PREFIX, YODA_VERSION, and
+#                          docker-compose.prod.yml), ops/keycloak/ and infra/keycloak/themes/ (the optional built-in
+#                          Keycloak's start script and login theme; its image is pinned there too), .env.example, CHANGELOG.md, docs/operations.md and bundle.env (YODA_IMAGE_PREFIX, YODA_VERSION, and
 #                          with a digests file YODA_<NAME>_DIGEST for core, portal, runner and backup), and with
 #                          an extension CRX, extension/yoda-reporter-<version>.crx (the signed Yoda Reporter package
 #                          core serves to managed browsers: deploy directory ./extension, mounted read-only)
@@ -60,7 +61,11 @@ if [ -n "$crx" ]; then
     { echo "bundle: $crx is not a CRX3 file" >&2; exit 2; }
 fi
 
-files='docker-compose.yml docker-compose.prod.yml ops/deploy/deploy.sh ops/install/install.sh ops/proxy/Caddyfile .env.example CHANGELOG.md docs/operations.md'
+files='docker-compose.yml docker-compose.prod.yml ops/deploy/deploy.sh ops/install/install.sh ops/proxy/Caddyfile ops/keycloak/start.sh ops/keycloak/healthcheck.sh .env.example CHANGELOG.md docs/operations.md'
+# The Yoda login theme the built-in Keycloak mounts (infra/keycloak/themes, plain files; sorted for a stable tar).
+themes=$(find infra/keycloak/themes -type f ! -name '.*' | LC_ALL=C sort | tr '\n' ' ')
+[ -n "$themes" ] || { echo 'bundle: infra/keycloak/themes is missing (run from the repository root)' >&2; exit 1; }
+files="$files $themes"
 for f in $files; do
   [ -f "$f" ] || { echo "bundle: $f is missing (run from the repository root)" >&2; exit 1; }
 done
@@ -86,7 +91,7 @@ grep -qx "RELEASE_VERSION='$version'" "$stage/ops/install/install.sh" ||
   { echo "bundle: ops/install/install.sh has no RELEASE_VERSION='' line to set" >&2; exit 1; }
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage" -type f -exec chmod 0644 {} +
-chmod 0755 "$stage/ops/deploy/deploy.sh" "$stage/ops/install/install.sh"
+chmod 0755 "$stage/ops/deploy/deploy.sh" "$stage/ops/install/install.sh" "$stage/ops/keycloak/start.sh" "$stage/ops/keycloak/healthcheck.sh"
 
 epoch=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}
 case "$epoch" in

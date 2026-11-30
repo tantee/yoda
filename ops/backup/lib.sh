@@ -5,6 +5,9 @@
 
 # shellcheck disable=SC2034 # used by restore.sh
 STAMP_RE='^[0-9]{8}-[0-9]{4}$'
+# The built-in Keycloak's database (docs/operations.md, section 4c), on the same server as Yoda's.
+# shellcheck disable=SC2034 # used by backup.sh and restore.sh
+KEYCLOAK_DB=${KEYCLOAK_DB:-keycloak}
 
 # Written by the backup daemon when it starts: the healthcheck's grace period before the first backup.
 # shellcheck disable=SC2034 # used by backup.sh and healthcheck.sh
@@ -32,17 +35,17 @@ days_from_civil() {
 }
 
 # Reads backup names (one per line) on stdin and prints those older than <keep_days> days relative to
-# <today> (YYYYMMDD), in input order. Only `pg-<stamp>.dump` and `storage-<stamp>` are ever selected; the
-# backup from exactly <keep_days> days ago is kept.
+# <today> (YYYYMMDD), in input order. Only `pg-<stamp>.dump`, `keycloak-<stamp>.dump` and `storage-<stamp>` are
+# ever selected; the backup from exactly <keep_days> days ago is kept.
 select_expired() {
   local keep=${1:-} today=${2:-} name day cutoff
-  local re='^(pg-([0-9]{8})-[0-9]{4}\.dump|storage-([0-9]{8})-[0-9]{4})$'
+  local re='^((pg|keycloak)-([0-9]{8})-[0-9]{4}\.dump|storage-([0-9]{8})-[0-9]{4})$'
   [[ $keep =~ ^[1-9][0-9]*$ ]] || { echo 'select_expired: keep days must be a positive integer' >&2; return 1; }
   [[ $today =~ ^[0-9]{8}$ ]] || { echo 'select_expired: today must be YYYYMMDD' >&2; return 1; }
   cutoff=$(($(days_from_civil "${today:0:4}" "${today:4:2}" "${today:6:2}") - keep))
   while IFS= read -r name || [[ -n $name ]]; do
     [[ $name =~ $re ]] || continue
-    day=${BASH_REMATCH[2]}${BASH_REMATCH[3]}
+    day=${BASH_REMATCH[3]}${BASH_REMATCH[4]}
     if (($(days_from_civil "${day:0:4}" "${day:4:2}" "${day:6:2}") < cutoff)); then
       printf '%s\n' "$name"
     fi

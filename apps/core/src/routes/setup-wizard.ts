@@ -1,4 +1,6 @@
 import {
+  BuiltinKeycloakAdminBody,
+  BuiltinKeycloakUseBody,
   OidcCallbackBody,
   SETUP_CATEGORIES,
   SettingCategory,
@@ -10,6 +12,7 @@ import {
   publicUrlIssue,
   settingDef,
   type AdminSettingsResponse,
+  type BuiltinKeycloakStatus,
   type GeneratedSecret,
   type OidcPending,
   type OidcSignInStart,
@@ -37,6 +40,8 @@ import { currentOidc, finishTestSignIn, OidcChangeFailed, startTestSignIn } from
 import { clearSessionCookie, isHttps, requireSession, revokeSessions, updateSessionData, type ActiveSession, type SessionData } from '../local/session.js'
 import { claimHash, KIT_REISSUE_MS, kitBootstrapValues, missingSteps, oidcHash, parseProgress, recoveryKitFilename, recoveryKitText, stepStates, type ProgressRecord } from '../local/setup-progress.js'
 import { clearSetupToken } from '../local/setup-token.js'
+import { builtinIssuer, builtinJwksUrl, DEFAULT_STAFF_GROUP, KeycloakError, PORTAL_CLIENT_ID } from '../keycloak/admin.js'
+import { builtinActive } from '../keycloak/sync.js'
 import { readiness } from '../readiness.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import type { SettingActor, SettingsStore } from '../settings/store.js'
@@ -516,6 +521,144 @@ export function setupWizardRoutes(app: FastifyInstance): void {
       return p
     })
     return { ok: true, checks: r.checks, username: person.username }
+  })
+
+  // ── The built-in Keycloak (§7.3, phase 5; docs/operations.md section 4c) ────────────────────────────────────
+
+  /** The built-in Keycloak's status for the sign-in step (unavailable without `install.sh --with-keycloak`). */
+  function builtinStatus(s: SettingsStore): BuiltinKeycloakStatus {
+    const sync = app.deps.keycloak ?? null
+    const st = sync?.status()
+    return {
+      available: !!sync,
+      active: !!st?.active,
+      lastSync: st?.lastSync ?? null,
+      issuer: st?.issuer ?? null,
+      adminConsole: st?.adminConsole ?? null,
+      staffGroup: staffGroupOf(s),
+      defaultStaffGroup: DEFAULT_STAFF_GROUP,
+    }
+  }
+
+  const keycloakFailed = (err: unknown): never => {
+    if (err instanceof KeycloakError) {
+      if (err.code === 'password_policy') throw new HttpError(422, { error: 'weak_password', reason: 'keycloak_policy', issues: [{ key: 'password', message: (err.detail ?? 'policy').slice(0, 200) }] })
+      throw new HttpError(502, { error: 'bad_request', reason: `keycloak_${err.code}` })
+    }
+    throw err
+  }
+
+  app.get('/setup/keycloak', SETUP, async (request, reply): Promise<BuiltinKeycloakStatus> => {
+    const { s } = await signed(request)
+    reply.header('cache-control', 'no-store')
+    return builtinStatus(s)
+  })
+
+  /**
+   * Sign-in with the built-in Keycloak: the sign-in settings point at it (client `yoda-portal`, the staff group,
+   * its internal certs URL), the realm is configured from the public URL (client redirect URIs and web origin,
+   * mappers, the staff group as the default group, policies), the issuer follows, and the realm's discovery document
+   * is checked from inside compose. The sign-in step is done when that passed; the claim is the first admin below.
+   */
+  app.post('/setup/keycloak/use', SETUP, async (request, reply): Promise<SettingsTestResult> => {
+    const { s } = await signed(request)
+    takeLimit(testLimit, request.ip, reply)
+    const sync = app.deps.keycloak
+    if (!sync) throw invalidState('keycloak_unavailable')
+    const body = BuiltinKeycloakUseBody.parse(request.body ?? {})
+    const publicUrl = publicUrlOf(s)
+    const urlIssue = publicUrlIssue(publicUrl)
+    if (!publicUrl || urlIssue || s.info('org.publicUrl').source === 'default') throw invalidState('no_public_url')
+    const kcUrl = app.deps.config.keycloak!.url
+    const staffGroup = body.staffGroup ?? DEFAULT_STAFF_GROUP
+    const want = new Map<SettingKey, unknown>([
+      ['oidc.clientId', PORTAL_CLIENT_ID],
+      ['oidc.jwksUrl', builtinJwksUrl(kcUrl)],
+      ['oidc.staffGroup', staffGroup],
+    ])
+    for (const key of [...want.keys(), 'oidc.issuer' as SettingKey]) {
+      const l = lockOf(s, s.info(key), { setup: true })
+      if (l) throw locked(key, l.reason, l.envName)
+    }
+    // The JWKS URL last, on its own: it is what makes the built-in Keycloak "in use" (keycloak/sync.ts), and the store
+    // reloads key by key, so the background sync must never see it before the staff group it configures.
+    try {
+      const marker = 'oidc.jwksUrl' as SettingKey
+      await s.apply([...want].filter(([key]) => key !== marker).map(([key, value]) => ({ key, value })), actorOf(request))
+      await s.apply([{ key: marker, value: want.get(marker) }], actorOf(request))
+    } catch (err) {
+      applyError(err)
+    }
+    const checks: SettingsTestCheck[] = []
+    const t0 = performance.now()
+    try {
+      await sync.reconcileNow(publicUrl, staffGroup)
+      checks.push({ id: 'realm', ok: true, ms: Math.round(performance.now() - t0) })
+    } catch (err) {
+      checks.push({ id: 'realm', ok: false, ms: Math.round(performance.now() - t0), code: err instanceof KeycloakError ? err.code : 'failed' })
+    }
+    if (checks[0]!.ok) {
+      const t1 = performance.now()
+      try {
+        const doc = await sync.admin.discovery()
+        const ok = doc.issuer === builtinIssuer(new URL(publicUrl).origin)
+        checks.push({ id: 'discovery', ok, ms: Math.round(performance.now() - t1), ...(ok ? {} : { code: 'issuer_mismatch' }) })
+      } catch (err) {
+        checks.push({ id: 'discovery', ok: false, ms: Math.round(performance.now() - t1), code: err instanceof KeycloakError ? err.code : 'failed' })
+      }
+    }
+    const ok = checks.every((c) => c.ok)
+    await s.recordTest('signin', 'setup.keycloak', ok ? 'ok' : (checks.find((c) => !c.ok)?.code ?? 'failed'), actorOf(request))
+    if (ok) {
+      const tested = oidcHash(oidcNow(s))
+      if (tested) await patchProgress(app.deps.db, { oidcTested: { hash: tested, at: nowOf(app).toISOString() } })
+    }
+    return { action: 'oidc', ok, checks }
+  })
+
+  /**
+   * The first administrator, created in the built-in Keycloak instead of the claim's sign-in (§7.3): a user with this
+   * password in the staff group, made the first portal admin in Yoda (the person row keyed by the Keycloak user id,
+   * as a sign-in would make it). The claim step is then done; the person signs in after Finish.
+   */
+  app.post('/setup/keycloak/admin', SETUP, async (request, reply): Promise<SetupClaimResult> => {
+    const { s } = await signed(request)
+    takeLimit(testLimit, request.ip, reply)
+    const sync = app.deps.keycloak
+    if (!sync) throw invalidState('keycloak_unavailable')
+    if (!builtinActive({ keycloak: app.deps.config.keycloak, oidcJwksUrl: s.get('oidc.jwksUrl') })) throw invalidState('keycloak_not_in_use')
+    const body = BuiltinKeycloakAdminBody.parse(request.body)
+    const { hash, tested, staffGroup } = claimValues(s)
+    let user: { id: string }
+    try {
+      user = await sync.admin.createUser({ username: body.username, password: body.password, email: body.email ?? null, firstName: body.firstName ?? null, lastName: body.lastName ?? null }, staffGroup)
+    } catch (err) {
+      await s.recordTest('signin', 'setup.keycloak_admin', err instanceof KeycloakError ? err.code : 'failed', actorOf(request))
+      return keycloakFailed(err)
+    }
+    const name = [body.firstName, body.lastName].filter(Boolean).join(' ')
+    const claims = { sub: user.id, preferred_username: body.username, ...(name ? { name } : {}), ...(body.email ? { email: body.email } : {}), groups: [staffGroup], exp: 0 }
+    const now = nowOf(app)
+    const person = await app.deps.db.transaction(async (tx) => {
+      const { record } = await readRecord(tx, true)
+      const p = await upsertPersonFromClaims(tx, claims, app.deps.config)
+      const prior = record.claimed
+      const samePerson = prior?.personId === p.id
+      const granted = samePerson ? prior!.grantedAdmin || !p.isAdmin : !p.isAdmin
+      if (prior && !samePerson && prior.grantedAdmin) {
+        await tx.update(people).set({ isAdmin: false }).where(eq(people.id, prior.personId))
+        await s.audit({ action: 'setup.unclaimed', actor: actorOf(request), newValue: { username: prior.username } }, tx)
+      }
+      await tx.update(people).set({ isAdmin: true }).where(eq(people.id, p.id))
+      await patchProgress(tx, {
+        claimed: { personId: p.id, username: p.username, hash, at: now.toISOString(), grantedAdmin: granted },
+        oidcTested: { hash: tested, at: now.toISOString() },
+      })
+      await s.audit({ action: 'setup.claimed', actor: actorOf(request), newValue: { username: p.username, via: 'keycloak' } }, tx)
+      return p
+    })
+    await s.recordTest('signin', 'setup.keycloak_admin', 'ok', actorOf(request))
+    return { ok: true, checks: [{ id: 'user', ok: true, ms: 0 }], username: person.username }
   })
 
   // ── Complete (8.1) ───────────────────────────────────────────────────────────────────────────────────────────

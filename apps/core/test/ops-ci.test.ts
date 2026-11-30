@@ -318,7 +318,7 @@ describe('docker-compose.prod.yml built-in HTTPS proxy (docs/operations.md, sect
       '${YODA_PROXY_BIND:-0.0.0.0}:${YODA_PROXY_HTTPS_PORT:-443}:${YODA_PROXY_HTTPS_PORT:-443}',
     ])
     expect(p.depends_on).toEqual(['portal'])
-    expect(read('ops/proxy/Caddyfile')).toMatch(/^\treverse_proxy portal:3000$/m)
+    expect(read('ops/proxy/Caddyfile')).toMatch(/^\t\treverse_proxy portal:3000$/m)
     // The portal and core stay on loopback: the proxy needs neither port.
     expect(prod.services.portal!.ports).toEqual(['${PORTAL_BIND:-127.0.0.1}:${PORTAL_PORT:-3000}:3000'])
   })
@@ -468,7 +468,7 @@ describe('ops/proxy/Caddyfile', () => {
   })
 
   it('keeps readiness inside the host and leaves the forwarded headers to Caddy (it replaces a client\'s X-Forwarded-For)', () => {
-    expect(caddy).toMatch(/@ready path \/api\/ready \/api\/ready\/\*\n\trespond @ready 404/)
+    expect(caddy).toMatch(/@ready path \/api\/ready \/api\/ready\/\*\n\t\trespond @ready 404/)
     expect(caddy).not.toMatch(/trusted_proxies/)
     expect(caddy).not.toMatch(/header_up/)
   })
@@ -530,7 +530,7 @@ describe('docker-compose.prod.yml bootstrap volume (installer proposal §3.2, sp
     const init = s.init!
     expect(init.command).toEqual(['node', 'dist/init.js'])
     expect(init.user).toBe('0:0')
-    expect(init.volumes).toEqual([mount, 'pgdata:/probe/pgdata:ro', 'proxy-state:/var/lib/yoda-proxy'])
+    expect(init.volumes).toEqual([mount, 'pgdata:/probe/pgdata:ro', 'proxy-state:/var/lib/yoda-proxy', 'keycloak-bootstrap:/var/lib/yoda-keycloak'])
     expect(init.environment?.YODA_PROXY_STATE_DIR).toBe('/var/lib/yoda-proxy')
     expect((init as { restart?: string }).restart).toBe('no')
     // Every value is optional: env overrides generation, never required.
@@ -766,7 +766,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
   })
 
   it('orders the jobs: images by digest, then the bundle pinning them is signed and verified, then tags, then the release', () => {
-    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'release', 'tag', 'upgrade'])
+    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'keycloak-install', 'release', 'tag', 'upgrade'].sort())
     expect(jobs['images-dry']!.needs).toBe('meta')
     expect(jobs['images-dry']!.if).toBe(DRY)
     expect(jobs.images!.needs).toBe('meta')
@@ -783,6 +783,10 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     // And the real install with the built-in proxy: the dry run's images (both architectures) and its bundle.
     expect(jobs['proxy-install']!.needs).toEqual(['meta', 'images-dry', 'bundle'])
     expect(jobs['proxy-install']!.if).toBe("${{ !cancelled() && !failure() && needs.meta.outputs.real != 'true' && needs.bundle.result == 'success' }}")
+    // The built-in Keycloak's install runs exactly as the proxy's: dry runs only, after the bundle.
+    expect(jobs['keycloak-install']!.needs).toEqual(['meta', 'images-dry', 'bundle'])
+    expect(jobs['keycloak-install']!.if).toBe(jobs['proxy-install']!.if)
+    expect(jobs['keycloak-install']!.permissions).toEqual({ contents: 'read' })
     // And the upgrade of an older install (1.2.0's files and images) with the one-liner: the same images and bundle.
     expect(jobs.upgrade!.needs).toEqual(['meta', 'images-dry', 'bundle'])
     expect(jobs.upgrade!.if).toBe("${{ !cancelled() && !failure() && needs.meta.outputs.real != 'true' && needs.bundle.result == 'success' }}")
@@ -836,7 +840,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
 
   it('runs every job of a release and of a dry run, by GitHub\'s rules (simulated: neither path publishes in CI)', () => {
     expect(simulate(true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'release', 'tag'])
-    expect(simulate(false)).toEqual(['bundle', 'images-dry', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'upgrade'])
+    expect(simulate(false)).toEqual(['bundle', 'images-dry', 'keycloak-install', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'upgrade'])
     // A failure anywhere stops what follows: nothing is tagged or released past a failed job.
     expect(simulate(true, ['manifest'])).toEqual(['images', 'manifest', 'meta'])
     expect(simulate(true, ['bundle'])).toEqual(['bundle', 'images', 'manifest', 'meta'])
@@ -846,6 +850,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     // one-line-install never runs on a release, also when everything before it succeeded or it lost its dry-run term.
     expect(simulate(true)).not.toContain('one-line-install')
     expect(simulate(true)).not.toContain('proxy-install')
+    expect(simulate(true)).not.toContain('keycloak-install')
     expect(simulate(true)).not.toContain('upgrade')
     expect(simulate(true, [], { 'one-line-install': "${{ !cancelled() && !failure() && needs.bundle.result == 'success' }}" })).toContain('one-line-install')
     // The conditions v1.1.0's first run had: tag and release skipped behind the skipped manifest-dry.

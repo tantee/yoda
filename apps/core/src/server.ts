@@ -20,6 +20,7 @@ import { caddyAdmin } from './proxy/caddy.js'
 import { ProxyManager } from './proxy/manager.js'
 import { tlsProbe } from './proxy-status.js'
 import { setupState } from './setup-state.js'
+import { KeycloakSync } from './keycloak/sync.js'
 
 // The bundled stack's DATABASE_URL and S3 keys come from the bootstrap volume (the `init` service) when env leaves
 // them empty; env always wins.
@@ -84,7 +85,10 @@ const proxy = live.config.proxy
 const proxyManager = proxy ? new ProxyManager({ proxy, admin: caddyAdmin(proxy.adminSocket ?? ''), probe: tlsProbe }) : null
 if (proxyManager?.canApply) void proxyManager.sync(settings)
 else if (proxy) console.warn('proxy: the proxy-state or proxy-admin volume is not mounted (YODA_PROXY_STATE_DIR, YODA_PROXY_ADMIN_SOCKET): Network/HTTPS changes cannot be applied')
-const deps = live.attach({ db, bus, storage, ai, jobs, settings, outbound, setupTokenFile: tokenFile, proxyManager })
+// The built-in Keycloak (docs/operations.md, section 4c): its realm follows the public URL while sign-in uses it.
+const keycloak = KeycloakSync.create(config, settings, { config: () => live.config })
+keycloak?.start()
+const deps = live.attach({ db, bus, storage, ai, jobs, settings, outbound, setupTokenFile: tokenFile, proxyManager, keycloak })
 const app = await buildApp(deps)
 await registerJobHandlers(app.deps)
 
@@ -95,6 +99,7 @@ async function shutdown(signal: string) {
   app.log.info({ signal }, 'shutting down')
   try {
     await app.close()
+    keycloak?.stop()
     await live.close()
     await jobs.stop()
     await pgClient(db).end()

@@ -39,6 +39,8 @@ case "$1" in
   version) [ -z "\${FAKE_NO_DAEMON:-}" ] || exit 1; echo "\${FAKE_ENGINE:-27.5.1}" ;;
   login) ;;
   image) [ -z "\${FAKE_NO_IMAGE:-}" ] || exit 1 ;;
+  # The built-in Keycloak's health (deploy.sh waits for it).
+  inspect) echo "\${FAKE_KC_HEALTH:-healthy}" ;;
   compose)
     shift
     case " $* " in
@@ -579,6 +581,62 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       rmSync(s.dir, { recursive: true, force: true })
     })
 
+    describe('the built-in Keycloak (section 4c)', () => {
+      const KC = { FAKE_SERVICES: 'init migrate core portal proxy keycloak' }
+      it('YODA_KEYCLOAK_ENABLED=true pins its profile and the variable, waits for it and says where its console is (never the password)', async () => {
+        const s = sandbox()
+        writeFileSync(join(s.dir, '.env'), 'YODA_KEYCLOAK_ENABLED=true\n')
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...KC, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+        expect(r.code, r.out).toBe(0)
+        expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`${NEW}COMPOSE_PROFILES=proxy,keycloak\nYODA_PROXY_ENABLED=true\nYODA_KEYCLOAK_ENABLED=true\nYODA_PROXY_ADDRESS=192.0.2.10\nYODA_HOST_NAMES=yoda-01,yoda-01.example.org\nYODA_PROXY_CA_LABEL=yoda-01\n`)
+        expect(r.out).toContain('deploy: built-in Keycloak ready')
+        expect(r.out).toContain('admin console https://192.0.2.10/auth/admin/')
+        expect(r.out).toContain('dc exec -T keycloak cat /var/lib/yoda-keycloak/admin-password')
+        rmSync(s.dir, { recursive: true, force: true })
+      })
+
+      it('the profile in COMPOSE_PROFILES turns it on too; off, nothing about it is pinned', async () => {
+        const s = sandbox()
+        writeFileSync(join(s.dir, '.env'), 'COMPOSE_PROFILES=keycloak,runner\n')
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...KC, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+        expect(r.code, r.out).toBe(0)
+        expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toContain('COMPOSE_PROFILES=runner,proxy,keycloak\nYODA_PROXY_ENABLED=true\nYODA_KEYCLOAK_ENABLED=true\n')
+        const off = sandbox()
+        writeFileSync(join(off.dir, '.env'), 'YODA_KEYCLOAK_ENABLED=false\n')
+        const r2 = await run('sh', [deploy], { cwd: off.dir, env: { ...off.env, ...PREFIX, ...KC, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+        expect(r2.code, r2.out).toBe(0)
+        expect(readFileSync(join(off.dir, 'release.env'), 'utf8')).not.toContain('KEYCLOAK')
+        expect(r2.out).not.toContain('Keycloak')
+        rmSync(s.dir, { recursive: true, force: true })
+        rmSync(off.dir, { recursive: true, force: true })
+      })
+
+      it.each([
+        ['without the built-in proxy', 'YODA_KEYCLOAK_ENABLED=true\nYODA_PROXY_ENABLED=false\n', /the built-in Keycloak \(YODA_KEYCLOAK_ENABLED=true\) is served by the built-in HTTPS proxy/],
+        ['with an external database', 'YODA_KEYCLOAK_ENABLED=true\nDATABASE_URL=postgres://yoda:x@db.example.org:5432/yoda\n', /keeps its database in the bundled Postgres/],
+        ['a word other than true or false', 'YODA_KEYCLOAK_ENABLED=yes\n', /YODA_KEYCLOAK_ENABLED must be true or false/],
+        ['false with its profile', 'YODA_KEYCLOAK_ENABLED=false\nCOMPOSE_PROFILES=keycloak\n', /COMPOSE_PROFILES in \.env names the built-in Keycloak/],
+      ])('refuses it %s, before pulling', async (_name, dotenv, message) => {
+        const s = sandbox()
+        writeFileSync(join(s.dir, '.env'), dotenv)
+        writeFileSync(join(s.dir, 'release.env'), OLD)
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...KC, YODA_VERSION: '1.2.0' } })
+        expect(r.code, r.out).toBe(2)
+        expect(r.out).toMatch(message)
+        unchanged(s.dir, s.calls())
+        rmSync(s.dir, { recursive: true, force: true })
+      })
+
+      it('fails the deploy when Keycloak does not get healthy', async () => {
+        const s = sandbox()
+        writeFileSync(join(s.dir, '.env'), 'YODA_KEYCLOAK_ENABLED=true\n')
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...KC, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done', FAKE_KC_HEALTH: 'starting', KEYCLOAK_READY_TIMEOUT: '0' } })
+        expect(r.code).toBe(1)
+        expect(r.out).toContain('the built-in Keycloak is not ready after 0s')
+        rmSync(s.dir, { recursive: true, force: true })
+      })
+    })
+
     it('accepts YODA_PROXY_ENABLED=true in .env, and warns about hops other than 2', async () => {
       const s = sandbox()
       writeFileSync(join(s.dir, '.env'), 'YODA_PROXY_ENABLED=true\nYODA_TRUSTED_PROXY_HOPS=1\n')
@@ -837,6 +895,25 @@ describe.skipIf(!ci && !canInstall)('ops/install/install.sh (fixture bundle, tes
       expect(r.out).toContain('exec core yoda-admin setup-token')
       expect(r.out).not.toContain('ssh -L')
       expect(r.calls()).toContain('caddy validate')
+      rmSync(r.dir, { recursive: true, force: true })
+    })
+
+    it('--with-keycloak writes YODA_KEYCLOAK_ENABLED=true into .env and deploys with its profile', async () => {
+      const r = await install(['--version', version, '--with-keycloak'], { ...PROXY, FAKE_SERVICES: 'init migrate core portal proxy keycloak' })
+      expect(r.code, r.out).toBe(0)
+      expect(readFileSync(join(r.target, '.env'), 'utf8')).toBe('# The built-in Keycloak (docs/operations.md, section 4c), written by install.sh --with-keycloak.\nYODA_KEYCLOAK_ENABLED=true\n')
+      expect(readFileSync(join(r.target, 'release.env'), 'utf8')).toContain('COMPOSE_PROFILES=proxy,keycloak\nYODA_PROXY_ENABLED=true\nYODA_KEYCLOAK_ENABLED=true\n')
+      expect(r.out).toContain('The built-in Keycloak is on: at the wizard')
+      // Its files are in the bundle: the start script and the login theme.
+      expect(existsSync(join(r.target, 'ops/keycloak/start.sh'))).toBe(true)
+      expect(existsSync(join(r.target, 'infra/keycloak/themes/yoda/login/theme.properties'))).toBe(true)
+      rmSync(r.dir, { recursive: true, force: true })
+    })
+
+    it('--with-keycloak needs the built-in proxy', async () => {
+      const r = await install(['--version', version, '--with-keycloak', '--no-proxy'], PROXY)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('--with-keycloak needs the built-in HTTPS proxy')
       rmSync(r.dir, { recursive: true, force: true })
     })
 

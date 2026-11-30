@@ -21,7 +21,9 @@ placeholders (`portal.example.org`, `sso.example.org`); use your own. Releases a
 - A Linux host with about 10 GB free, and a deploy user (with sudo, if the tools below still need installing).
   The **requirements** below are checked by `install.sh`, which offers to install what is missing.
 - A Keycloak realm with a client for the portal and a staff group
-  ([runbook, section 2](../operations.md#2-keycloak)).
+  ([runbook, section 2](../operations.md#2-keycloak)), **or** no Keycloak at all: install with `--with-keycloak`
+  and Yoda runs its own (below, and [runbook, section 4c](../operations.md#4c-built-in-keycloak)). Plan about 1 GB
+  more memory for it.
 - Ports **80 and 443** free on the host and open to the staff PCs (with ufw: `sudo ufw allow 80,443/tcp`). From
   release 1.4.0 Yoda runs its own **built-in HTTPS proxy** (Caddy) on them by default, and serves HTTPS on the
   server's address from the first start ([runbook, section 4b](../operations.md#4b-built-in-https-proxy)). If your
@@ -223,11 +225,24 @@ your own reverse proxy provides HTTPS. The name and certificate are changed on s
 
 ![The built-in proxy card](../images/setup-proxy.webp)
 
-**Step 4 · Sign-in (Keycloak).** The issuer URL, client ID, optional internal JWKS URL and the staff group. Copy
-the redirect URIs and web origin shown into the Keycloak client, then **Test connection**: the wizard checks
-discovery, the keys and the client before it lets you on.
+**Step 4 · Sign-in (Keycloak).** Two choices, side by side:
 
-![Connect Keycloak](../images/setup-signin.webp)
+- **Existing Keycloak** (your organisation's): the issuer URL, client ID, optional internal JWKS URL and the staff
+  group. Copy the redirect URIs and web origin shown into the Keycloak client, then **Test connection**: the wizard
+  checks discovery, the keys and the client before it lets you on.
+
+  ![Connect Keycloak](../images/setup-signin.webp)
+
+- **Built-in Keycloak** (only on an install made with `--with-keycloak`; greyed out otherwise): keep the staff
+  group (`/yoda-staff`; every new account joins it, so everyone can use Yoda) and press **Use the built-in
+  Keycloak**. Yoda configures its realm from the public URL and checks it. Then create the **first administrator**
+  right there: username, optional name and email, and a password (12 characters or more, not the username or
+  email). That account is created in Keycloak and becomes Yoda's first administrator, so step 10 only asks you to
+  finish.
+
+  ![Built-in or existing Keycloak](../design/screenshots/keycloak-setup-choice-desktop.png)
+
+  ![The first administrator in the built-in Keycloak](../design/screenshots/keycloak-setup-admin-desktop.png)
 
 **Steps 5–8 (optional).** Email (SMTP), LINE, Telegram, then GitLab, AI and backups. Each has a test button and can
 be skipped and set later in **System settings**.
@@ -241,8 +256,8 @@ you confirm you stored it.
 ![Download the recovery kit](../images/setup-kit.webp)
 
 **Step 10 · Claim admin.** Sign in through Keycloak with your own account; you become the first administrator.
-The wizard checks the whole sign-in round trip and that you are in the staff group. **Finish setup** closes the
-wizard for good.
+The wizard checks the whole sign-in round trip and that you are in the staff group. With the built-in Keycloak the
+first administrator already exists (step 4). **Finish setup** closes the wizard for good.
 
 ![Sign in to become the first administrator](../images/setup-claim.webp)
 

@@ -45,6 +45,7 @@ import { recoveryRoutes } from './routes/recovery.js'
 import { extensionRoutes } from './routes/extension.js'
 import type { ProxyProbe } from './proxy-status.js'
 import type { ProxyManager } from './proxy/manager.js'
+import type { KeycloakSync } from './keycloak/sync.js'
 import { proxyRoutes } from './routes/proxy.js'
 import { readiness } from './readiness.js'
 import { VERSION } from './version.js'
@@ -78,6 +79,8 @@ export type AppDeps = {
   proxyProbe?: ProxyProbe
   /** Applies the Network/HTTPS settings to the built-in proxy (proxy/manager.ts); null or unset while it is off. */
   proxyManager?: ProxyManager | null
+  /** The built-in Keycloak (keycloak/sync.ts): null or unset when it is off or core cannot reach its secret. */
+  keycloak?: KeycloakSync | null
   /** The clock (tests move it); defaults to the system time. */
   now?: () => Date
   /** Where the setup token is written (0600, the core-only bootstrap directory); null or unset: log only. */

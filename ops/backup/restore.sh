@@ -5,6 +5,8 @@
 # Stop core and portal first so nothing writes while the restore runs. pg_restore --clean drops and recreates
 # the objects in the backup; tables that are not in it stay, so restoring into an empty database is the
 # clean path (drop and recreate it first when the schema has moved on since the backup).
+# A backup with keycloak-<stamp>.dump (the built-in Keycloak) restores that database too, the same way, keeping its
+# owner (the `keycloak` role, which `dc run --rm migrate` creates on a new host): stop keycloak first as well.
 set -euo pipefail
 LOG_NAME=restore
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -36,6 +38,13 @@ log "restoring database $PGDATABASE from pg-$stamp.dump"
 pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error --no-password \
   --dbname "$PGDATABASE" "$dump" || die 'database restore failed (nothing was changed: it runs in one transaction)'
 log 'database restored'
+kcdump=$dir/keycloak-$stamp.dump
+if [[ -f $kcdump ]]; then
+  log "restoring database $KEYCLOAK_DB (the built-in Keycloak) from keycloak-$stamp.dump"
+  pg_restore --clean --if-exists --single-transaction --exit-on-error --no-password \
+    --dbname "$KEYCLOAK_DB" "$kcdump" || die "keycloak database restore failed (nothing of it was changed; Yoda's database is restored already). Does the keycloak role exist (dc run --rm migrate)?"
+  log 'keycloak database restored'
+fi
 # §13.3: the master key is not in the backup. Name the key the restored secrets need (its id only), so a
 # mismatch after the start is understood at once.
 kid=$(psql -X -A -t -v ON_ERROR_STOP=1 --no-password -c 'select key_canary_key_id from setup_state where id = 1' 2>/dev/null || true)
@@ -46,7 +55,7 @@ log "storage restored ($(find "$storage" -type f | wc -l | tr -d ' ') objects)"
 
 log "restore of $stamp done. Next steps:"
 log '  1. docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm migrate  (applies migrations newer than the backup)'
-log '  2. docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d core portal'
+log '  2. docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d core portal (and keycloak, with the built-in Keycloak)'
 log '  3. check that GET /ready on core answers 200, then sign in and spot-check recent work'
 if [[ $kid =~ ^[0-9a-f]{16}$ ]]; then
   log "  4. the restored secrets need master key $kid: docker compose ... exec core yoda-admin status must show"

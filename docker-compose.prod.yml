@@ -35,11 +35,16 @@ services:
       # The built-in proxy's state directory (the proxy-state volume): init gives it to core's user, who writes the
       # proxy's site file and the organisation's certificate there.
       YODA_PROXY_STATE_DIR: /var/lib/yoda-proxy
+      # The built-in Keycloak (section 4c), pinned by deploy.sh: `true` generates its database password, the master
+      # realm's first admin and core's client secret, and fills its own volume (keycloak-bootstrap).
+      YODA_KEYCLOAK_ENABLED: ${YODA_KEYCLOAK_ENABLED:-}
+      YODA_KEYCLOAK_STATE_DIR: /var/lib/yoda-keycloak
     volumes:
       - yoda-bootstrap:/var/lib/yoda
       # Read-only, only to refuse when a database exists but its password is unknown (§3.3).
       - pgdata:/probe/pgdata:ro
       - proxy-state:/var/lib/yoda-proxy
+      - keycloak-bootstrap:/var/lib/yoda-keycloak
     restart: 'no'
 
   # Runs the database migrations once, before core starts; the only container that migrates in production.
@@ -59,6 +64,8 @@ services:
       # Empty: derived from the bootstrap volume (an external Postgres sets it).
       DATABASE_URL: ${DATABASE_URL:-}
       YODA_BOOTSTRAP_FILE: /var/lib/yoda/bootstrap.env
+      # The built-in Keycloak: its database and role in this Postgres (password from keycloak/db-password).
+      YODA_KEYCLOAK_ENABLED: ${YODA_KEYCLOAK_ENABLED:-}
     volumes:
       - yoda-bootstrap:/var/lib/yoda:ro
     restart: 'no'
@@ -118,6 +125,11 @@ services:
       YODA_HOST_NAMES: ${YODA_HOST_NAMES:-}
       YODA_PROXY_STATE_DIR: /var/lib/yoda-proxy
       YODA_PROXY_ADMIN_SOCKET: /run/yoda-proxy/admin.sock
+      # The built-in Keycloak (section 4c), pinned by deploy.sh: core reaches it inside compose with its own client
+      # (secret in core/keycloak-client-secret) and keeps the realm in step with the public URL.
+      YODA_KEYCLOAK_ENABLED: ${YODA_KEYCLOAK_ENABLED:-}
+      YODA_KEYCLOAK_URL: http://keycloak:8080/auth
+      YODA_KEYCLOAK_CLIENT_SECRET_FILE: /var/lib/yoda/core/keycloak-client-secret
       # Optional: unset until sign-in is set up (setup mode refuses every token with `not_configured`).
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
@@ -219,10 +231,63 @@ services:
       test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
     restart: unless-stopped
 
-  # The dev Keycloak and mail catcher never run in production (a profile nobody enables); production signs in
-  # against the organisation's Keycloak at OIDC_ISSUER.
+  # The built-in Keycloak (docs/operations.md, section 4c; install.sh --with-keycloak): off unless deploy.sh pins the
+  # `keycloak` profile (YODA_KEYCLOAK_ENABLED=true in .env). It replaces the base file's dev Keycloak entirely (no dev
+  # admin, no start-dev, no published port): production mode (`start`; the build options below apply on the first
+  # start of a new container), its own database and role in this Postgres (made by `migrate`), served by the built-in
+  # proxy at https://<public name>/auth (KC_HTTP_RELATIVE_PATH; the proxy's X-Forwarded-* headers give it the scheme
+  # and host, and core pins the `yoda` realm's frontend URL to the public URL, so tokens carry the issuer Yoda checks).
+  # Pinned by version and digest (a bump: docs/releasing.md, "Pinned build inputs"). Its secrets come from the
+  # keycloak-bootstrap volume (init), read by ops/keycloak/start.sh; it never mounts yoda-bootstrap (the master key).
+  # Without the profile, an organisation's own Keycloak signs in at OIDC_ISSUER.
   keycloak:
-    profiles: [dev-only]
+    profiles: [keycloak]
+    image: quay.io/keycloak/keycloak:26.8.2-2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0
+    entrypoint: ['/bin/bash', '/opt/yoda/start.sh']
+    command: !reset []
+    ports: !reset []
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment: !override
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_HTTP_ENABLED: 'true'
+      KC_HTTP_PORT: '8080'
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HEALTH_ENABLED: 'true'
+      # Behind the built-in proxy only (no published port): it sets X-Forwarded-For/Proto/Host, replacing a client's.
+      KC_PROXY_HEADERS: xforwarded
+      # The host comes from the request (the admin console on any name that reaches the proxy); the `yoda` realm's
+      # tokens use the frontend URL core sets from the public URL.
+      KC_HOSTNAME_STRICT: 'false'
+      # The master realm's first admin (Keycloak marks it temporary: replace it, docs/operations.md section 4c). The
+      # password is the generated keycloak/admin-password.
+      KC_BOOTSTRAP_ADMIN_USERNAME: yoda-admin
+      YODA_KEYCLOAK_STATE_DIR: /var/lib/yoda-keycloak
+      # The Yoda login theme's playful touches (infra/keycloak/themes): off with false.
+      YODA_LOGIN_FUN_MODE: ${YODA_LOGIN_FUN_MODE:-true}
+    volumes: !override
+      - keycloak-bootstrap:/var/lib/yoda-keycloak:ro
+      - ./ops/keycloak:/opt/yoda:ro
+      - ./infra/keycloak/themes:/opt/keycloak/themes:ro
+    healthcheck:
+      test: ['CMD', '/bin/bash', '/opt/yoda/healthcheck.sh']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # The first start of a new container applies the build options (about a minute).
+      start_period: 180s
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+
+  # The dev mail catcher never runs in production (a profile nobody enables).
 
   mailpit:
     profiles: [dev-only]
@@ -286,6 +351,10 @@ services:
       YODA_PROXY_ACME_CA: ${YODA_PROXY_ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
       YODA_PROXY_HTTP_PORT: ${YODA_PROXY_HTTP_PORT:-80}
       YODA_PROXY_HTTPS_PORT: ${YODA_PROXY_HTTPS_PORT:-443}
+      # The built-in Keycloak (section 4c): `true` serves it at /auth; its admin console and master realm answer only
+      # to these client addresses (Caddy client_ip ranges; private_ranges: the LAN and this host).
+      YODA_KEYCLOAK_ENABLED: ${YODA_KEYCLOAK_ENABLED:-}
+      YODA_KEYCLOAK_ADMIN_ALLOW: ${YODA_KEYCLOAK_ADMIN_ALLOW:-private_ranges}
     # The Caddyfile from the mounted directory: unpacking a bundle replaces the file (a new inode), which a
     # single-file mount would hide from the running container; the directory shows it, and deploy.sh reloads it.
     command: ['caddy', 'run', '--config', '/etc/caddy/yoda/Caddyfile', '--adapter', 'caddyfile']
@@ -349,6 +418,8 @@ services:
       # they win and show locked there.
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-}
       BACKUP_AT: ${BACKUP_AT:-}
+      # The built-in Keycloak's database is dumped too (keycloak-<stamp>.dump).
+      YODA_KEYCLOAK_ENABLED: ${YODA_KEYCLOAK_ENABLED:-}
       TZ: Asia/Bangkok
     volumes:
       - backups:/backups
@@ -391,3 +462,5 @@ volumes:
   proxy-admin:
   # The bootstrap values (init): never delete it; restoring on a new host needs the master key (recovery kit).
   yoda-bootstrap:
+  # The built-in Keycloak's copy of its values (init writes it again from yoda-bootstrap on every deploy).
+  keycloak-bootstrap:

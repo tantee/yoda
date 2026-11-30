@@ -17,7 +17,8 @@
 #   builds for linux/amd64 and linux/arm64 on native runners, merged in a registry local to the job, nothing
 #   pushed, no packages permission, the bundle signed with a throwaway key made in the job (never stored or uploaded), and install.sh verifying it end to end against a local HTTP server.
 #   proxy-install then installs it for real on a fresh Ubuntu (its images from a registry on the runner) and checks
-#   the built-in HTTPS proxy; upgrade upgrades an install of 1.2.0 (its own files and images) with the one-liner.
+#   the built-in HTTPS proxy; keycloak-install does the same with --with-keycloak and signs in through the built-in
+#   Keycloak; upgrade upgrades an install of 1.2.0 (its own files and images) with the one-liner.
 #   The CRX is packed with a throwaway key too, and verified with that key's ID.
 #
 # A tag that cannot be signed publishes no tag and no release (the untagged image digests it pushed are unused).
@@ -38,6 +39,8 @@ on:
       - ops/deploy/**
       - ops/backup/**
       - ops/proxy/**
+      - ops/keycloak/**
+      - infra/keycloak/themes/**
       - apps/*/Dockerfile
       - apps/extension/**
       - keys/**
@@ -706,6 +709,69 @@ jobs:
           done
       - name: install with the built-in proxy on a fresh Ubuntu, then check HTTPS, the redirect and a live apply
         run: sh .github/scripts/proxy-install-e2e.sh "$VERSION" "$RUNNER_TEMP/release" "$LOCAL_PREFIX"
+
+  # Dry runs only: the built-in Keycloak end to end on a fresh ubuntu:24.04 (.github/scripts/keycloak-install-e2e.sh),
+  # with the images in a registry on this runner as proxy-install has them: the one-liner with --with-keycloak, setup
+  # finished through the wizard's API (Built-in Keycloak, the first administrator created in it), a Keycloak user
+  # signed in by a scripted OIDC flow (PKCE), its groups and auth_time claims checked and its token accepted by the
+  # Yoda API, Keycloak's database in the backup, a new public name followed, and an upgrade that keeps it.
+  keycloak-install:
+    if: ${{ !cancelled() && !failure() && needs.meta.outputs.real != 'true' && needs.bundle.result == 'success' }}
+    needs: [meta, images-dry, bundle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    services:
+      registry:
+        image: registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+        ports: ['5000:5000']
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      LOCAL_PREFIX: localhost:5000/yoda
+      YODA_RELEASE_PUBKEY: ${{ needs.bundle.outputs.pubkey }}
+      # ubuntu:24.04, the multi-platform index (bump deliberately: docs/releasing.md, "Pinned build inputs").
+      UBUNTU_IMAGE: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dry-run-bundle
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: oci-*
+          path: ${{ runner.temp }}/oci
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: arch-digest-*
+          path: ${{ runner.temp }}/arch-digests
+          merge-multiple: true
+      - name: the signed bundle's images in a registry on this runner, by the digests it pins
+        run: |
+          set -eu
+          command -v skopeo > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo; }
+          tar -xzOf "$RUNNER_TEMP/release/yoda-$VERSION.tar.gz" bundle.env > "$RUNNER_TEMP/bundle.env"
+          for name in core portal runner backup; do
+            repo="$LOCAL_PREFIX/$name"
+            for arch in amd64 arm64; do
+              skopeo copy --all --preserve-digests --dest-tls-verify=false \
+                "oci-archive:$RUNNER_TEMP/oci/$name-$arch.tar" "docker://$repo:$arch"
+            done
+            digest=$(sh .github/scripts/merge-image.sh "$repo" "$(cat "$RUNNER_TEMP/arch-digests/$name-amd64")" "$(cat "$RUNNER_TEMP/arch-digests/$name-arm64")")
+            upper=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
+            want=$(sed -n "s/^YODA_${upper}_DIGEST=//p" "$RUNNER_TEMP/bundle.env")
+            [ "$digest" = "$want" ] || { echo "::error::$name: merged $digest, the signed bundle pins $want"; exit 1; }
+            docker buildx imagetools create -t "$repo:$VERSION" "$repo@$digest"
+          done
+      - name: install with --with-keycloak on a fresh Ubuntu, finish setup, sign in through Keycloak
+        run: sh .github/scripts/keycloak-install-e2e.sh "$VERSION" "$RUNNER_TEMP/release" "$LOCAL_PREFIX"
 
   # Dry runs only: upgrading an older install with the one-liner (.github/scripts/upgrade-e2e.sh). The old install is
   # 1.2.0's own files (from its tag) and images (ghcr.io, copied to this runner's registry under an older dry-run

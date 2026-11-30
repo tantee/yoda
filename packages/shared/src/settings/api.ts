@@ -194,5 +194,7 @@ export const SETTINGS_TEST_CODES = [
   'typ_mismatch', 'claims_missing', 'groups_missing', 'not_admin',
   // the setup wizard's system check and claim sign-in (core routes/setup-wizard.ts)
   'no_pgvector', 'not_staff', 'not_staff_no_groups',
+  // the built-in Keycloak's realm check (core keycloak/admin.ts)
+  'auth_failed', 'forbidden', 'not_found', 'bad_group', 'user_exists', 'password_policy',
 ] as const
 export type SettingsTestCode = (typeof SETTINGS_TEST_CODES)[number]

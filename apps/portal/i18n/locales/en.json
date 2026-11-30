@@ -1782,7 +1782,13 @@
         "not_staff_no_groups": "Your token has no groups: you are in no Keycloak group (sign in as a member of the IT staff group), or the client has no groups mapper (section 2 of the runbook).",
         "bad_dimensions": "The vectors are not 1024 wide; the knowledge base cannot use them",
         "empty_output": "The model returned nothing",
-        "no_model": "No model is chosen for this provider yet"
+        "no_model": "No model is chosen for this provider yet",
+        "auth_failed": "Yoda’s service account was refused",
+        "forbidden": "Not permitted",
+        "not_found": "Not found",
+        "bad_group": "Not a group path",
+        "user_exists": "The user exists already",
+        "password_policy": "The password does not meet the policy"
       },
       "check": {
         "discovery": "Issuer discovery",
@@ -1814,7 +1820,8 @@
         "custom": "Extra provider",
         "models": "Model list",
         "completion": "Tiny completion",
-        "embedding": "Test embedding"
+        "embedding": "Test embedding",
+        "realm": "Keycloak realm"
       }
     },
     "reauth": {
@@ -1876,7 +1883,15 @@
     },
     "signin": {
       "recoveryNote": "The issuer, client and JWKS URL are not changed here, so nobody is locked out; use the recovery page (/recovery) with the break-glass account. If its password is lost, the host administrator runs yoda-admin reset-break-glass.",
-      "loginFunNote": "The login page fun mode is set on the Keycloak host (YODA_LOGIN_FUN_MODE)"
+      "loginFunNote": "The login page fun mode is set on the Keycloak host (YODA_LOGIN_FUN_MODE)",
+      "builtin": {
+        "active": "Sign-in uses the built-in Keycloak",
+        "available": "The built-in Keycloak runs on this server, but sign-in uses another Keycloak",
+        "issuer": "Issuer: {issuer} (follows the public URL by itself)",
+        "console": "Its admin console (users, AD/LDAP):",
+        "synced": "Realm updated from the public URL {at}",
+        "syncFailed": "Could not update the realm {at} ({code}); Yoda tries again"
+      }
     },
     "runners": {
       "link": "Pause and unattended runs are on the Runners page"
@@ -2280,6 +2295,20 @@
           "label": "Extension file folders",
           "help": "Where core finds the zip and CRX it serves for download. Set in the environment only."
         }
+      },
+      "keycloak": {
+        "enabled": {
+          "label": "Built-in Keycloak on"
+        },
+        "url": {
+          "label": "Built-in Keycloak address (inside the server)"
+        },
+        "clientSecretFile": {
+          "label": "Built-in Keycloak client secret file"
+        },
+        "adminAllow": {
+          "label": "Addresses allowed to the Keycloak admin console"
+        }
       }
     },
     "aiProviders": {
@@ -2661,16 +2690,50 @@
       "hint": "Save, then press Test. Next opens once the saved values pass.",
       "passed": "The saved values passed the test",
       "mode": "Keycloak source",
-      "existing": "Use your organisation's Keycloak",
+      "existing": "Existing Keycloak",
       "existingHelp": "Recommended: people use the same account as for the hospital's other systems",
-      "bundled": "Keycloak bundled with Yoda",
-      "bundledHelp": "Not in this release yet",
+      "bundled": "Built-in Keycloak",
+      "bundledHelp": "For an organisation with no Keycloak: Yoda keeps the accounts itself, at the public name’s /auth",
       "formTitle": "Connection",
       "keycloakValues": "Values to put in Keycloak (Clients › yoda-portal)",
       "redirectUris": "Valid redirect URIs",
       "postLogoutUris": "Post logout redirect URIs",
       "webOrigins": "Web origins",
-      "saveThenTest": "This test checks discovery, the JWKS and the client. The real sign-in through Keycloak is the last step."
+      "saveThenTest": "This test checks discovery, the JWKS and the client. The real sign-in through Keycloak is the last step.",
+      "bundledOff": "Not installed on this server (install.sh --with-keycloak adds it)",
+      "builtin": {
+        "lead": "Yoda runs its own Keycloak on this server. People sign in at the public name, /auth; you create the first administrator here and the other accounts in its admin console.",
+        "hint": "Press “Use the built-in Keycloak”, then create the first administrator.",
+        "hintAdmin": "Now create the first administrator.",
+        "ready": "The built-in Keycloak is set up and the first administrator exists",
+        "realmTitle": "The Yoda realm",
+        "realmHow": "Yoda configures the realm “yoda” at {url}: the portal client (PKCE), the groups and auth_time claims, a password policy, brute-force protection, and the staff group as every new account’s default group, so everyone can use Yoda. A new public name later updates it by itself.",
+        "staffGroup": "Staff group",
+        "staffGroupHelp": "Every new account joins it; members are staff in Yoda. You can change who is in it later in the admin console.",
+        "staffGroupInvalid": "A group path such as /yoda-staff",
+        "use": "Use the built-in Keycloak",
+        "active": "Sign-in uses the built-in Keycloak ({issuer})",
+        "adminTitle": "First administrator",
+        "adminHow": "This account is created in the built-in Keycloak and becomes Yoda’s first administrator. Use your own name: it is a personal account.",
+        "adminDone": "{username} is created in Keycloak and is Yoda’s first administrator",
+        "username": "Username",
+        "usernameHelp": "Lower case: letters, digits, . _ -",
+        "usernameInvalid": "2–63 of a–z, 0–9, . _ - (starting with a letter or digit)",
+        "email": "Email (optional)",
+        "firstName": "First name (optional)",
+        "lastName": "Last name (optional)",
+        "password": "Password",
+        "passwordHelp": "At least 12 characters, not the username or the email",
+        "adminCreate": "Create the administrator",
+        "console": "Other accounts, AD/LDAP and Keycloak’s own settings: its admin console, {url} (the master realm’s administrator; see the operations guide).",
+        "error": {
+          "policy": "Keycloak refused the password: {message}",
+          "keycloak": "The built-in Keycloak did not answer as expected ({code}). It may still be starting: wait a minute and try again.",
+          "unavailable": "There is no built-in Keycloak on this server (install.sh --with-keycloak).",
+          "notInUse": "Press “Use the built-in Keycloak” first.",
+          "noPublicUrl": "Save the organisation step’s web address first."
+        }
+      }
     },
     "optional": {
       "later": "You can skip this and set it later in System settings.",
@@ -2729,7 +2792,8 @@
       "finish": "Finish setup",
       "missing": "Still to do: {steps}",
       "providerError": "Keycloak did not sign you in (cancelled or refused). Check the client's Valid redirect URIs and try again.",
-      "adminNeedsTotp": "The break-glass admin has no authenticator app, but the web address now needs one. Go back to step 2 and set it up; setup cannot finish before that."
+      "adminNeedsTotp": "The break-glass admin has no authenticator app, but the web address now needs one. Go back to step 2 and set it up; setup cannot finish before that.",
+      "builtinHow": "With the built-in Keycloak the first administrator is created at the sign-in step. Go back to step 4 to create it."
     },
     "error": {
       "invalidToken": "The setup token is wrong, expired or already used. Get a new one with yoda-admin setup-token --new.",

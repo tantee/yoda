@@ -516,7 +516,7 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
     for (const f of ['ops/proxy/Caddyfile', 'docs/operations.md', 'ops/install/install.sh', 'ops/deploy/deploy.sh']) {
       const hosts = [...read(f).matchAll(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:org|com|net|io|local|internal|lan))\b/gi)].map((m) => m[1]!.toLowerCase())
       // containerd.io and docker.io are package names (Docker's and the distribution's), not hosts.
-      const odd = hosts.filter((h) => !/(^|\.)example\.(org|com)$|^(github\.com|ghcr\.io|caddyserver\.com|jedisct1\.github\.io|acme-v02\.api\.letsencrypt\.org|acme-staging-v02\.api\.letsencrypt\.org|api\.line\.me|api\.telegram\.org|semver\.org|t\.me|api\.github\.com|download\.docker\.com|docs\.docker\.com)$/.test(h) && !/^(containerd|docker)\.io$/.test(h))
+      const odd = hosts.filter((h) => !/(^|\.)example\.(org|com)$|^(github\.com|ghcr\.io|caddyserver\.com|www\.keycloak\.org|jedisct1\.github\.io|acme-v02\.api\.letsencrypt\.org|acme-staging-v02\.api\.letsencrypt\.org|api\.line\.me|api\.telegram\.org|semver\.org|t\.me|api\.github\.com|download\.docker\.com|docs\.docker\.com)$/.test(h) && !/^(containerd|docker)\.io$/.test(h))
       expect(odd, f).toEqual([])
     }
   })

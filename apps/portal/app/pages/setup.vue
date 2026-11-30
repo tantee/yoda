@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AdminSettingsResponse, LocalSession, RecoveryKit, SettingCategory, SettingsCategoryView, SetupClaimResult, SetupProgress, SetupStatus, SetupStepId } from '@yoda/shared'
+import type { AdminSettingsResponse, BuiltinKeycloakStatus, LocalSession, RecoveryKit, SettingCategory, SettingsCategoryView, SetupClaimResult, SetupProgress, SetupStatus, SetupStepId } from '@yoda/shared'
 import { isLocalhostHost } from '@yoda/shared'
 import StepAdmin from '~/components/setup/StepAdmin.vue'
 import StepCheck from '~/components/setup/StepCheck.vue'
@@ -44,6 +44,8 @@ const loading = ref(true)
 const error = ref('')
 const welcome = ref(false)
 const claimResult = ref<SetupClaimResult | null>(null)
+/** The built-in Keycloak (install.sh --with-keycloak): whether it is there and in use. */
+const builtin = ref<BuiltinKeycloakStatus | null>(null)
 const callbackBusy = ref(false)
 /** The recovery kit, once downloaded: kept in memory only (never browser storage), so Back and Next keep it. */
 const kit = ref<RecoveryKit | null>(null)
@@ -86,9 +88,13 @@ async function loadSettings() {
   settings.value = await api<AdminSettingsResponse>('/settings')
 }
 
+async function loadBuiltin() {
+  builtin.value = await api<BuiltinKeycloakStatus>('/keycloak')
+}
+
 async function load() {
   try {
-    await Promise.all([loadProgress(), loadSettings()])
+    await Promise.all([loadProgress(), loadSettings(), loadBuiltin()])
   } catch (e) {
     fail(e)
   }
@@ -273,6 +279,9 @@ function switchLocale(l: 'th' | 'en') {
             :view="viewOf('signin')"
             :public-url="publicUrl"
             :done="progress.steps.signin === 'done'"
+            :progress="progress"
+            :builtin="builtin"
+            @builtin="loadBuiltin().catch(fail)"
             @changed="afterChange"
             @back="go(prevStep(step))"
             @next="go(nextStep(step))"
@@ -293,7 +302,7 @@ function switchLocale(l: 'th' | 'en') {
             @next="mark(step, 'done')"
           />
           <StepKit v-else-if="step === 'kit'" :api="api" :progress="progress" :kit="kit" @kit="(k) => (kit = k)" @downloaded="loadProgress" @back="go(prevStep(step))" @next="go(nextStep(step))" />
-          <StepClaim v-else-if="step === 'claim'" :api="api" :progress="progress" :result="claimResult" :callback-busy="callbackBusy" @back="go(prevStep(step))" @finished="finished" />
+          <StepClaim v-else-if="step === 'claim'" :api="api" :progress="progress" :builtin="!!builtin?.active" :result="claimResult" :callback-busy="callbackBusy" @back="go(prevStep(step))" @finished="finished" />
         </template>
       </div>
     </div>
