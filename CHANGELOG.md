@@ -4,7 +4,11 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## Unreleased
+## 1.7.0 — 2026-12-01
+
+Yoda's own look on the built-in Keycloak: every sign-in page, the account console and the emails, set up by Yoda on
+new installs and once on 1.6.0 installs at the upgrade. Installs with an organisation's own Keycloak are unchanged
+unless they install the theme (docs/operations.md, section 2).
 
 ### Yoda's own look on the built-in Keycloak
 
