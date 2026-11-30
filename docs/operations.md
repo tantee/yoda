@@ -627,9 +627,12 @@ proxy, empty without). Compose gives core and the portal `YODA_TRUSTED_PROXY_HOP
 - `YODA_PROXY_ENABLED=false` in `.env` (or the environment): off. `install.sh --no-proxy` writes it.
 - `YODA_PROXY_ENABLED=true`: on. Any other value stops the deploy (exit 2).
 - Not set: on for a new install, and for one whose last deploy had it on (or `COMPOSE_PROFILES=proxy` in `.env`,
-  as `install.sh --with-proxy` wrote before 1.4.0). **An install deployed before without it stays off**:
-  an upgrade never takes ports 80 and 443 from a reverse proxy that already has them. `deploy.sh` says so, and
-  `YODA_PROXY_ENABLED=true` turns it on (**Turn it on later**, below).
+  as `install.sh --with-proxy` wrote before 1.4.0). **An install deployed before without it turns it on when
+  ports 80 and 443 are free on the host** (and no `PORTAL_BIND` / `CORE_BIND` publishes the portal or core
+  beyond it), and the deploy says so in a line of its own, with `https://<server address>` (and the public URL).
+  When a port is taken (your own web server or reverse proxy) it **stays off** and says why and how to turn it on:
+  an upgrade never takes the ports from a reverse proxy. It asks again at every deploy, so freeing the ports is
+  enough. `YODA_PROXY_ENABLED=false` (or `install.sh --no-proxy`) always wins and keeps it off without the note.
 
 With the proxy on, `deploy.sh` also:
 
@@ -689,14 +692,9 @@ then carries the HTTPS port; Let's Encrypt needs 80 and 443). `--no-proxy` leave
 the ports (it never changes the firewall). It no longer takes `--domain`, `--cert-mode`, `--cert`, `--key`,
 `--acme-email` or `--acme-staging` (the wizard sets those), and `--with-proxy` does nothing.
 
-**Turn it on later** (an install deployed without it, or turned off). Stop the external proxy on 80 and 443 (or
-choose other ports), remove any `PORTAL_BIND` / `CORE_BIND` and `YODA_TRUSTED_PROXY_HOPS` line from `.env`, add
-
-```bash
-YODA_PROXY_ENABLED=true
-```
-
-and deploy the running release again (`cd /srv/yoda && YODA_VERSION=<current> sh ops/deploy/deploy.sh`). Then set
+**Turn it on later** (an install where it stayed off, or turned off). Stop the external proxy on 80 and 443 (or
+choose other ports), remove any `PORTAL_BIND` / `CORE_BIND` and `YODA_TRUSTED_PROXY_HOPS` line from `.env`, and
+remove `YODA_PROXY_ENABLED=false` if it is there (or set it to `true`), and deploy the running release again (`cd /srv/yoda && YODA_VERSION=<current> sh ops/deploy/deploy.sh`). Then set
 the public name and its certificate in **System settings → Network / HTTPS**, and the Keycloak client's redirect
 URIs and web origins for the new public URL (section 2).
 
@@ -955,9 +953,13 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
 - **The built-in proxy** (section 4b) upgrades with the release: the bundle brings `ops/proxy/Caddyfile` and the
   compose file the Caddy image pinned by digest, and `deploy.sh` validates them before anything is replaced. The
   `proxy-data` volume (certificates, internal CA) is kept. The GitLab deploy job copies the Caddyfile too.
-- **1.4.0: the built-in proxy is on by default** for new installs. An install deployed before without it stays
-  off (your reverse proxy keeps 80 and 443; `deploy.sh` says so once per deploy); `YODA_PROXY_ENABLED=true` in
-  `.env` turns it on, `false` silences the note. An install made with `--with-proxy` keeps it on, and its
+- **1.4.0: the built-in proxy is on by default.** An install deployed before without it turns it on at the
+  upgrade when ports 80 and 443 are free on the host, and `deploy.sh` prints that it did, with
+  `https://<server address>` and the public URL; set the public name and certificate in Network / HTTPS (and the
+  Keycloak redirect URIs if the public URL changes). With a port taken (your reverse proxy) it stays off and says
+  why; `YODA_PROXY_ENABLED=false` in `.env` keeps it off for good (and silences the note). With your own reverse
+  proxy on another machine or on other ports of this host, set that line **before** upgrading if you do not want
+  the built-in one. An install made with `--with-proxy` keeps it on, and its
   `YODA_PROXY_DOMAIN`, `YODA_PROXY_CERT_MODE` and `YODA_PROXY_ACME_EMAIL` are imported into Network / HTTPS
   (locked while they stay in `.env`; section 4b, **Upgrading an install made with `install.sh --with-proxy`**).
 
@@ -1434,8 +1436,12 @@ after it). For a value still in `.env`, the same holds with `dc up -d --no-build
   - *deploy: YODA_PROXY_ENABLED must be true or false:* fix or delete the line in `.env`.
   - *deploy: YODA_PROXY_ENABLED=false, but COMPOSE_PROFILES in .env names the built-in HTTPS proxy:* remove one of
     the two lines.
-  - *deploy: the built-in HTTPS proxy is the default since 1.4.0, but this install was deployed without it:* a
-    note, not an error: your reverse proxy keeps 80 and 443. Set `YODA_PROXY_ENABLED=true` to switch, or `false`.
+  - *deploy: the built-in HTTPS proxy (the default since 1.4.0) stays off on this install: port … is already in
+    use:* a note, not an error: your web server or reverse proxy keeps the port. Free 80 and 443 (and remove
+    `PORTAL_BIND` / `CORE_BIND`) and deploy again to switch, or set `YODA_PROXY_ENABLED=false` to keep it off.
+  - *deploy: the built-in HTTPS proxy is now ENABLED on this install:* an upgrade found 80 and 443 free and turned
+    it on. Open the address it printed, set the public name and certificate in Network / HTTPS, and update the
+    Keycloak redirect URIs if the public URL changes; `YODA_PROXY_ENABLED=false` and a deploy turn it off again.
   - *deploy: the built-in HTTPS proxy is on, but the compose files of … have no proxy service:* the release is
     older than 1.1.0. Upgrade (section 5), or set `YODA_PROXY_ENABLED=false`.
   - *`https://<server address>/setup` does not answer from a PC:* the host firewall (ufw: `sudo ufw allow

@@ -376,7 +376,8 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
       '**System settings → Network / HTTPS**',
       '**How a change applies.**',
       'puts the previous file back and loads it again',
-      '**An install deployed before without it stays off**',
+      '**An install deployed before without it turns it on when\n  ports 80 and 443 are free on the host**',
+      'it **stays off** and says why',
       '**Turn it off** (your own reverse proxy). Set `YODA_PROXY_ENABLED=false`',
       '**Upgrading an install made with `install.sh --with-proxy` (1.1.0 to 1.3.x).**',
       'refuses (exit 2, before pulling) ports 80 and 443',
@@ -413,7 +414,7 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
     // Never an install example with the options install.sh refuses now.
     expect(guide).not.toMatch(/sh install\.sh[^\n]*--(domain|cert-mode|acme-email)/)
     expect(runbook).not.toMatch(/sh install\.sh[^\n]*--(domain|cert-mode|acme-email)/)
-    expect(runbook).toContain('An install deployed before without it stays off')
+    expect(runbook).toContain('turns it on at the\n  upgrade when ports 80 and 443 are free on the host')
     expect(runbook).toContain('imported into Network / HTTPS')
     // Firefox on Linux needs its own import, in the guide as in the runbook.
     expect(guide).not.toContain('Firefox on Linux imports it itself')

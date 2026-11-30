@@ -222,5 +222,22 @@ code=$(in_box "curl -sS -o /dev/null -w '%{http_code}' --cacert /srv/yoda/proxy/
 [ "$code" = 200 ] || fail "https://portal.example.org/setup answered $code after a refused apply"
 echo 'ok: the refused apply left the running configuration as it was'
 
+say 'an install without the built-in proxy, upgraded: it turns on by itself when 80 and 443 are free'
+# Off as an install from before 1.4.0 (or with --no-proxy) has it: the line in .env, the container removed.
+as_deploy "cd /srv/yoda && echo YODA_PROXY_ENABLED=false >> .env && YODA_VERSION=$version sh ops/deploy/deploy.sh" > "$work/off.log" 2>&1 || { cat "$work/off.log"; fail 'the deploy with YODA_PROXY_ENABLED=false failed'; }
+as_deploy "$dc stop proxy && $dc rm -f proxy" > /dev/null 2>&1 || fail 'cannot remove the proxy container'
+in_box 'grep -qx "YODA_PROXY_ENABLED=" /srv/yoda/release.env' || fail 'release.env does not pin the proxy off'
+! in_box 'curl -sk -o /dev/null https://127.0.0.1/setup' || fail 'https://127.0.0.1 still answers with the proxy off'
+! grep -qE 'stays off|now ENABLED' "$work/off.log" || fail 'YODA_PROXY_ENABLED=false did not keep it off silently'
+echo 'ok: YODA_PROXY_ENABLED=false keeps it off, silently'
+# The upgrade: the line gone (as on an install that never had it), the ports free.
+as_deploy "cd /srv/yoda && sed -i '/^YODA_PROXY_ENABLED=false$/d' .env && YODA_VERSION=$version sh ops/deploy/deploy.sh" > "$work/upgrade.log" 2>&1 || { cat "$work/upgrade.log"; fail 'the upgrade deploy failed'; }
+grep -E '^deploy: (the built-in|built-in)' "$work/upgrade.log" || true
+expect "$work/upgrade.log" "deploy: the built-in HTTPS proxy is now ENABLED on this install (the default since 1.4.0; ports 80 and 443 were free): https://$addr"
+in_box 'grep -qx "YODA_PROXY_ENABLED=true" /srv/yoda/release.env' || fail 'release.env does not pin the proxy on after the upgrade'
+code=$(in_box "curl -sS -o /dev/null -w '%{http_code}' --cacert /srv/yoda/proxy/root.crt https://$addr/setup")
+[ "$code" = 200 ] || fail "https://$addr/setup answered $code after the upgrade turned the proxy on"
+echo 'ok: the upgrade turned the proxy on and said so; the internal CA (same root) answers again'
+
 echo
 echo "proxy-install: release $version installed with the built-in proxy on a fresh Ubuntu: https://127.0.0.1/setup and https://$addr/setup through Caddy's internal CA, http redirected, the portal and core on loopback, a public name applied live"

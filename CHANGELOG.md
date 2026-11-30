@@ -39,9 +39,12 @@ first start, with no SSH tunnel, and the public name and its certificate are set
 
 ### Upgrade notes
 
-- **An install without the built-in proxy** (your own reverse proxy) **stays as it is**: `deploy.sh` keeps the
-  proxy off for an install it deployed before without it, and says how to turn it on (`YODA_PROXY_ENABLED=true`).
-  Set `YODA_PROXY_ENABLED=false` in `.env` to keep it off for good.
+- **An install without the built-in proxy** turns it on at the upgrade **when ports 80 and 443 are free** on the
+  host: `deploy.sh` prints that it did, with `https://<server address>` and the public URL. When a port is taken
+  (your own reverse proxy on this host), or `PORTAL_BIND` / `CORE_BIND` publishes the portal beyond the host, it
+  stays off and says why and how to turn it on; it asks again at the next deploy. `YODA_PROXY_ENABLED=false` in
+  `.env` (or `install.sh --no-proxy`) always keeps it off: set it before upgrading to keep your own reverse proxy
+  on other ports or another machine.
 - **An install made with `install.sh --with-proxy`** keeps its proxy, internal CA and certificates.
   `YODA_PROXY_DOMAIN`, `YODA_PROXY_CERT_MODE` and `YODA_PROXY_ACME_EMAIL` in `.env` are imported into Network /
   HTTPS and shown locked while the lines stay; a files-mode certificate keeps coming from `proxy/certs/` until one

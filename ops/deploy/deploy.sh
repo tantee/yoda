@@ -22,10 +22,11 @@
 # 5. when core's /public-config says setup is still required, print where the setup wizard is and how to get
 #    the setup token.
 # The built-in HTTPS proxy (docs/operations.md, section 4b) is on by default since 1.4.0: off with
-# YODA_PROXY_ENABLED=false in .env (an organisation's own reverse proxy), and kept off for an install deployed
-# before without it (release.env said so: an upgrade never takes ports 80 and 443 from a reverse proxy already on
-# them; YODA_PROXY_ENABLED=true turns it on). COMPOSE_PROFILES=proxy in .env (install.sh --with-proxy before 1.4.0)
-# means on. It pins the profiles in effect (COMPOSE_PROFILES, with `proxy` added or removed) and
+# YODA_PROXY_ENABLED=false in .env (an organisation's own reverse proxy; that always wins). An install deployed
+# before without it (release.env said so) turns it on when this host's ports 80 and 443 are free and nothing
+# publishes the portal or core beyond it, and says so; else it stays off and says why (an upgrade never takes the
+# ports from a reverse proxy already on them), and asks again at the next deploy. COMPOSE_PROFILES=proxy in .env
+# (install.sh --with-proxy before 1.4.0) means on. It pins the profiles in effect (COMPOSE_PROFILES, with `proxy` added or removed) and
 # YODA_PROXY_ENABLED (`true` or empty: compose gives core and the portal YODA_TRUSTED_PROXY_HOPS=2 only for `true`,
 # unless .env sets the hops) in release.env, which every later compose command reads after .env; any other value
 # of YODA_PROXY_ENABLED stops it (exit 2). With the proxy it also, before pulling: refuses a portal or core
@@ -152,11 +153,11 @@ refuse() {
   exit 2
 }
 
-# The built-in HTTPS proxy (docs/operations.md, section 4b): on by default since 1.4.0. Off only when .env (or the
-# environment) says YODA_PROXY_ENABLED=false (the organisation's own reverse proxy), or for an install deployed
-# before without it (release.env pinned it off): an upgrade never takes ports 80 and 443 from a reverse proxy that
-# already has them; YODA_PROXY_ENABLED=true turns it on there. COMPOSE_PROFILES=proxy in .env (written by
-# `install.sh --with-proxy` before 1.4.0) still means on.
+# The built-in HTTPS proxy (docs/operations.md, section 4b): on by default since 1.4.0. Off when .env (or the
+# environment) says YODA_PROXY_ENABLED=false (the organisation's own reverse proxy; that always wins). An install
+# deployed before without it (release.env pinned it off) turns it on when ports 80 and 443 are free on this host and
+# no PORTAL_BIND / CORE_BIND publishes beyond it; else it stays off, saying why (an upgrade never takes the ports
+# from a reverse proxy). COMPOSE_PROFILES=proxy in .env (`install.sh --with-proxy` before 1.4.0) still means on.
 profiles=$(setting COMPOSE_PROFILES | tr -d '[:space:]')
 legacy_profile=no
 case ",$profiles," in
@@ -169,7 +170,31 @@ if [ -f release.env ] && grep -q '^YODA_VERSION=' release.env; then
   existing=yes
   previous=$(sed -n 's/^YODA_PROXY_ENABLED=//p' release.env | tail -n 1)
 fi
-kept_off=no
+# Whether a TCP port is taken on this host (a listening socket in /proc/net; elsewhere: not known, so free).
+proc_net=${YODA_PROC_NET:-/proc/net}
+port_busy() {
+  hex=$(printf ':%04X' "$1")
+  for f in "$proc_net/tcp" "$proc_net/tcp6"; do
+    [ -r "$f" ] || continue
+    PORT_HEX=$hex awk 'NR > 1 && $4 == "0A" && substr($2, length($2) - 4) == ENVIRON["PORT_HEX"] { found = 1 } END { exit found ? 0 : 1 }' "$f" && return 0
+  done
+  return 1
+}
+# The proxy's ports as configured (checked as numbers below, once it is on).
+http_port=$(setting YODA_PROXY_HTTP_PORT)
+http_port=${http_port:-80}
+https_port=$(setting YODA_PROXY_HTTPS_PORT)
+https_port=${https_port:-443}
+loopback_binds() {
+  for name in PORTAL_BIND CORE_BIND; do
+    case "$(setting "$name")" in
+      '' | 127.* | localhost | ::1 | '[::1]') ;;
+      *) return 1 ;;
+    esac
+  done
+}
+kept_off=''
+auto_on=no
 case "$want" in
   true) proxy=yes ;;
   false)
@@ -181,8 +206,26 @@ case "$want" in
     if [ "$legacy_profile" = yes ] || [ "$existing" = no ] || [ "$previous" = true ]; then
       proxy=yes
     else
-      proxy=no
-      kept_off=yes
+      # An install deployed without it (an upgrade from before 1.4.0, or ports taken at the last deploy): on when
+      # this host's ports are free and nothing publishes the portal or core beyond it; else it stays off, saying
+      # why. Asked again on every deploy until it is on or .env says false.
+      busy=''
+      # Held by this install's own proxy container (turned off, not removed): not taken by anything else.
+      if [ -z "$(dc ps -q --status running proxy 2> /dev/null)" ]; then
+        for port in "$http_port" "$https_port"; do
+          ! port_busy "$port" || busy="${busy:+$busy and }$port"
+        done
+      fi
+      if [ -n "$busy" ]; then
+        proxy=no
+        kept_off="port $busy is already in use on this host (your own web server or reverse proxy?)"
+      elif ! loopback_binds; then
+        proxy=no
+        kept_off="PORTAL_BIND or CORE_BIND in .env publishes the portal or core beyond this host (a reverse proxy on another machine)"
+      else
+        proxy=yes
+        auto_on=yes
+      fi
     fi
     ;;
   *) refuse "YODA_PROXY_ENABLED must be true or false (or not set: on), not: $want" ;;
@@ -206,20 +249,10 @@ printf 'COMPOSE_PROFILES=%s\n' "$pinned" >> "$release"
 enabled=''
 [ "$proxy" = no ] || enabled=true
 printf 'YODA_PROXY_ENABLED=%s\n' "$enabled" >> "$release"
-if [ "$kept_off" = yes ]; then
-  echo "deploy: the built-in HTTPS proxy is the default since 1.4.0, but this install was deployed without it, so it stays off (your own reverse proxy keeps ports 80 and 443). To use it: YODA_PROXY_ENABLED=true in .env, then deploy again (docs/operations.md, section 4b)"
+if [ -n "$kept_off" ]; then
+  echo "deploy: the built-in HTTPS proxy (the default since 1.4.0) stays off on this install: $kept_off. To use it: free ports $http_port and $https_port (or move the proxy: YODA_PROXY_HTTP_PORT / YODA_PROXY_HTTPS_PORT) and remove PORTAL_BIND / CORE_BIND, then deploy again; it turns on by itself. To keep your own reverse proxy and silence this note: YODA_PROXY_ENABLED=false in .env (docs/operations.md, section 4b)"
 fi
 
-# Whether a TCP port is taken on this host (a listening socket in /proc/net; elsewhere: not known, so free).
-proc_net=${YODA_PROC_NET:-/proc/net}
-port_busy() {
-  hex=$(printf ':%04X' "$1")
-  for f in "$proc_net/tcp" "$proc_net/tcp6"; do
-    [ -r "$f" ] || continue
-    PORT_HEX=$hex awk 'NR > 1 && $4 == "0A" && substr($2, length($2) - 4) == ENVIRON["PORT_HEX"] { found = 1 } END { exit found ? 0 : 1 }' "$f" && return 0
-  done
-  return 1
-}
 # This server's address for the proxy's certificate: YODA_PROXY_ADDRESS in .env, else the address of the default
 # route, else the first non-loopback one, else 127.0.0.1.
 detect_address() {
@@ -251,10 +284,6 @@ if [ "$proxy" = yes ]; then
       *) [ "$port" -le 65535 ] || refuse "$name is not a port number: $port" ;;
     esac
   done
-  http_port=$(setting YODA_PROXY_HTTP_PORT)
-  http_port=${http_port:-80}
-  https_port=$(setting YODA_PROXY_HTTPS_PORT)
-  https_port=${https_port:-443}
   # The ports, unless the proxy already holds them: another web server or reverse proxy on them would make the
   # proxy fail to start, after the other containers were replaced.
   if [ -z "$(dc ps -q --status running proxy 2> /dev/null)" ]; then
@@ -389,6 +418,12 @@ if [ "$proxy" = yes ]; then
   public="https://$host"
   [ "$https_port" = 443 ] || public="$public:$https_port"
   echo "deploy: built-in HTTPS proxy on: $public (and every other address and name of this host, on ports $http_port and $https_port); the public name and its certificate: the setup wizard, then Admin > System settings > Network/HTTPS"
+  if [ "$auto_on" = yes ]; then
+    purl=$(setting PORTAL_URL)
+    pdom=$(setting YODA_PROXY_DOMAIN)
+    [ -n "$purl" ] || [ -z "$pdom" ] || purl="https://$pdom"
+    echo "deploy: the built-in HTTPS proxy is now ENABLED on this install (the default since 1.4.0; ports $http_port and $https_port were free): $public${purl:+, public URL $purl}. Set the public name and certificate in Admin > System settings > Network/HTTPS (or $public/setup while setup is not finished). To turn it off again: YODA_PROXY_ENABLED=false in .env, then deploy again (docs/operations.md, section 4b)"
+  fi
   # The internal CA's public root (never a key): the server address always has its certificate.
   tries=0
   until dc cp proxy:/data/caddy/pki/authorities/local/root.crt proxy/root.crt.next >/dev/null 2>&1; do
