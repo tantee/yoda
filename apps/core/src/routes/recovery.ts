@@ -255,6 +255,7 @@ export function recoveryRoutes(app: FastifyInstance): void {
       .values({ id: 1, funMode: false, updatedAt: sql`now()` })
       .onConflictDoUpdate({ target: departmentSettings.id, set: { funMode: false, updatedAt: sql`now()` } })
     await used(request, s.admin, s.store, 'recovery.fun_mode_off', 'ปิดโหมดสนุก')
+    app.deps.keycloak?.kick()
     return status(s)
   })
 

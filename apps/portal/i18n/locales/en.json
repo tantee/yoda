@@ -2308,6 +2308,9 @@
         },
         "adminAllow": {
           "label": "Addresses allowed to the Keycloak admin console"
+        },
+        "themeRev": {
+          "label": "Built-in Keycloak theme revision"
         }
       }
     },

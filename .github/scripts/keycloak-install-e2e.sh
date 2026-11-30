@@ -11,6 +11,8 @@
 #   - a user added with the documented kcadm command signs in through Keycloak (a scripted browser: authorization
 #     code + PKCE, .github/scripts/oidc-login.py); the token carries groups with full paths (the staff group, its
 #     default group) and auth_time, and the Yoda API accepts it (staff); the first administrator is a Yoda admin;
+#   - the Yoda theme: the sign-in page through the proxy is Yoda's (Thai first), its CSS is served with the theme
+#     revision deploy.sh pinned, and the account console links Yoda's CSS (docs/design/keycloak-theme.md);
 #   - the daily backup dumps Keycloak's database too;
 #   - a new public name applied by that administrator updates Keycloak (issuer, redirect URIs) by itself: sign-in
 #     works on the new name, a token of the old one is refused;
@@ -185,6 +187,33 @@ openssl rand -base64 24 | tr -d '/+=' > "$work/nurse-pw"
 py "$here/keycloak-setup-e2e.py" setup --base "https://$addr" --cacert "$work/root.crt" --token "$token" --domain portal.example.org --admin somchai --admin-password-file "$work/admin-pw" ||
   fail 'the setup through the wizard API failed'
 
+say 'the Yoda theme through the proxy: sign-in page, its CSS, the account console'
+# check_theme <host>: the realm core configured shows Yoda's pages, and the CSS they link is served (not a 404).
+check_theme() {
+  h=$1
+  rev=$(in_box 'sed -n "s/^YODA_KEYCLOAK_THEME_REV=//p" /srv/yoda/release.env | tail -n 1')
+  [ -n "$rev" ] || fail 'release.env pins no YODA_KEYCLOAK_THEME_REV'
+  q='client_id=yoda-portal&response_type=code&scope=openid&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'
+  code=$(curl -sS -o "$work/login.html" -w '%{http_code}' --cacert "$work/root.crt" --resolve "$h:443:127.0.0.1" "https://$h/auth/realms/yoda/protocol/openid-connect/auth?$q&redirect_uri=https%3A%2F%2F$h%2F")
+  [ "$code" = 200 ] || fail "the sign-in page answered $code"
+  grep -q 'class="yoda-html" lang="th"' "$work/login.html" || fail 'the sign-in page is not the Yoda theme in Thai'
+  grep -q 'id="yoda-tagline"' "$work/login.html" || fail 'the sign-in page has no Yoda brand panel'
+  css=$(grep -o 'href="/auth/resources/[^"]*/login/yoda/css/yoda\.css?v=[^"]*"' "$work/login.html" | head -n 1 | sed 's/^href="//; s/"$//')
+  [ -n "$css" ] || fail 'the sign-in page links no Yoda CSS'
+  case "$css" in *"?v=$rev") ;; *) fail "the Yoda CSS link does not carry the pinned theme revision $rev: $css" ;; esac
+  code=$(curl -sS -o "$work/yoda.css" -w '%{http_code} %{content_type}' --cacert "$work/root.crt" --resolve "$h:443:127.0.0.1" "https://$h$css")
+  case "$code" in '200 text/css'*) ;; *) fail "the Yoda CSS answered $code" ;; esac
+  grep -q 'Yoda login theme' "$work/yoda.css" && grep -q -- '--yoda-nav: #0B2545' "$work/yoda.css" || fail 'the CSS served is not the Yoda theme'
+  code=$(curl -sS -o "$work/account.html" -w '%{http_code}' --cacert "$work/root.crt" --resolve "$h:443:127.0.0.1" "https://$h/auth/realms/yoda/account/")
+  [ "$code" = 200 ] || fail "the account console answered $code"
+  acss=$(grep -o 'href="[^"]*/account/yoda/css/account\.css?v=[^"]*"' "$work/account.html" | head -n 1 | sed 's/^href="//; s/"$//')
+  [ -n "$acss" ] || fail 'the account console does not link the Yoda CSS'
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$work/root.crt" --resolve "$h:443:127.0.0.1" "https://$h${acss#https://$h}")
+  [ "$code" = 200 ] || fail "the account console's Yoda CSS answered $code"
+  echo "ok: https://$h/auth serves the Yoda sign-in page (th), its CSS ($css) and the account console's"
+}
+check_theme portal.example.org
+
 say 'a user added with kcadm (operations.md, section 4c) signs in through Keycloak'
 nurse_pw=$(cat "$work/nurse-pw")
 in_box "$dc exec -T keycloak sh -c '/opt/keycloak/bin/kcadm.sh config credentials --server http://127.0.0.1:8080/auth --realm master --user yoda-admin --password \"\$(cat /var/lib/yoda-keycloak/admin-password)\" > /dev/null && /opt/keycloak/bin/kcadm.sh create users -r yoda -s username=nurse1 -s enabled=true && /opt/keycloak/bin/kcadm.sh set-password -r yoda --username nurse1 --new-password $nurse_pw'" ||
@@ -237,6 +266,7 @@ expect "$work/run3.log" 'deploy: built-in Keycloak ready'
 in_box 'grep -qx "COMPOSE_PROFILES=proxy,keycloak" /srv/yoda/release.env' || fail 'the upgrade dropped the keycloak profile'
 login nurse1 "$work/nurse-pw" portal2.example.org > /dev/null || fail 'no sign-in after the upgrade'
 echo 'ok: after the upgrade the built-in Keycloak runs and nurse1 still signs in'
+check_theme portal2.example.org
 
 echo
 echo "keycloak-install: release $version installed with --with-keycloak on a fresh Ubuntu: Keycloak in production mode at /auth behind the proxy, setup finished through the API, a Keycloak user signed in (groups /yoda-staff, auth_time) and accepted by the API, its database backed up, a new public name followed, and an upgrade kept it"

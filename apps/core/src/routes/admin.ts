@@ -36,6 +36,8 @@ export function adminRoutes(app: FastifyInstance): void {
       .insert(departmentSettings)
       .values({ id: 1, ...values })
       .onConflictDoUpdate({ target: departmentSettings.id, set: values })
+    // The built-in Keycloak's sign-in page follows the switch (realm attribute yoda.funMode, keycloak/sync.ts).
+    if (body.funMode !== undefined) app.deps.keycloak?.kick()
     return aiSettings(app.deps.db)
   })
 

@@ -1,0 +1,97 @@
+/*
+ * Yoda account console (keycloak.v3 + PatternFly 5) in the portal's look: navy masthead and side menu, primary blue,
+ * gray page, white cards, IBM Plex Sans Thai / IBM Plex Sans. The fonts are the login theme's files (same resource
+ * version, so ../../../login/yoda/ is always next to this theme). Every text pair is AA.
+ */
+@font-face { font-family: 'IBM Plex Sans Thai'; font-style: normal; font-display: swap; font-weight: 400; src: url('../../../login/yoda/fonts/ibm-plex-sans-thai-thai-400-normal.woff2') format('woff2'); unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC; }
+@font-face { font-family: 'IBM Plex Sans Thai'; font-style: normal; font-display: swap; font-weight: 500; src: url('../../../login/yoda/fonts/ibm-plex-sans-thai-thai-500-normal.woff2') format('woff2'); unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC; }
+@font-face { font-family: 'IBM Plex Sans Thai'; font-style: normal; font-display: swap; font-weight: 600; src: url('../../../login/yoda/fonts/ibm-plex-sans-thai-thai-600-normal.woff2') format('woff2'); unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC; }
+@font-face { font-family: 'IBM Plex Sans'; font-style: normal; font-display: swap; font-weight: 400; src: url('../../../login/yoda/fonts/ibm-plex-sans-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Sans'; font-style: normal; font-display: swap; font-weight: 500; src: url('../../../login/yoda/fonts/ibm-plex-sans-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Sans'; font-style: normal; font-display: swap; font-weight: 600; src: url('../../../login/yoda/fonts/ibm-plex-sans-latin-600-normal.woff2') format('woff2'); }
+
+:root {
+  --yoda-nav: #0B2545;
+  --yoda-on-nav: #C3D0E2;
+  --yoda-nav-hover: #163A66;
+  --yoda-primary: #1F5FBF;
+  --yoda-primary-darken: #184C99;
+  --yoda-background: #F4F6F9;
+  --yoda-on-surface: #1A2433;
+  --yoda-text-secondary: #556275;
+  --yoda-border: #D8DEE7;
+  --yoda-font: 'IBM Plex Sans Thai', 'IBM Plex Sans', 'Leelawadee UI', 'Thonburi', system-ui, sans-serif;
+
+  --pf-v5-global--FontFamily--text: var(--yoda-font);
+  --pf-v5-global--FontFamily--heading: var(--yoda-font);
+  --pf-v5-global--FontFamily--sans-serif: var(--yoda-font);
+  --pf-v5-global--FontFamily--redhat-updated--sans-serif: var(--yoda-font);
+  --pf-v5-global--FontFamily--redhat-updated--heading--sans-serif: var(--yoda-font);
+  --pf-v5-global--primary-color--100: var(--yoda-primary);
+  --pf-v5-global--primary-color--200: var(--yoda-primary-darken);
+  --pf-v5-global--link--Color: var(--yoda-primary);
+  --pf-v5-global--link--Color--hover: var(--yoda-primary-darken);
+  --pf-v5-global--active-color--100: var(--yoda-primary);
+  --pf-v5-global--Color--100: var(--yoda-on-surface);
+  --pf-v5-global--Color--200: var(--yoda-text-secondary);
+  --pf-v5-global--BackgroundColor--dark-100: var(--yoda-nav);
+  --pf-v5-global--BorderColor--100: var(--yoda-border);
+}
+body, .pf-v5-c-page, .pf-v5-c-page__main, .pf-v5-c-page__main-section { font-family: var(--yoda-font); }
+h1, h2, h3, h4, .pf-v5-c-title { font-family: var(--yoda-font); letter-spacing: 0; }
+
+/* Masthead and side menu: the portal's navy. */
+.pf-v5-c-masthead {
+  --pf-v5-c-masthead--BackgroundColor: var(--yoda-nav);
+  --pf-v5-c-masthead--m-display-inline__content--BorderTopColor: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+.pf-v5-c-masthead .pf-v5-c-brand, .pf-v5-c-masthead__brand img { height: 32px; width: auto; }
+.pf-v5-c-page__sidebar {
+  --pf-v5-c-page__sidebar--BackgroundColor: var(--yoda-nav);
+  /* The dark nav takes its hover and current backgrounds from these. */
+  --pf-v5-global--BackgroundColor--dark-100: var(--yoda-nav);
+  --pf-v5-global--BackgroundColor--dark-200: var(--yoda-nav-hover);
+  --pf-v5-global--BackgroundColor--dark-300: var(--yoda-nav);
+  --pf-v5-global--BackgroundColor--dark-400: var(--yoda-nav-hover);
+  background-color: var(--yoda-nav);
+}
+/* PatternFly sets the nav colours on the nav element itself: override them there. */
+.pf-v5-c-page__sidebar .pf-v5-c-nav {
+  --pf-v5-c-nav--BackgroundColor: var(--yoda-nav);
+  --pf-v5-c-nav__link--Color: var(--yoda-on-nav);
+  --pf-v5-c-nav__link--hover--Color: #fff;
+  --pf-v5-c-nav__link--focus--Color: #fff;
+  --pf-v5-c-nav__link--active--Color: #fff;
+  --pf-v5-c-nav__link--m-current--Color: #fff;
+  --pf-v5-c-nav__link--BackgroundColor: transparent;
+  --pf-v5-c-nav__link--hover--BackgroundColor: var(--yoda-nav-hover);
+  --pf-v5-c-nav__link--focus--BackgroundColor: var(--yoda-nav-hover);
+  --pf-v5-c-nav__link--active--BackgroundColor: var(--yoda-nav-hover);
+  --pf-v5-c-nav__link--m-current--BackgroundColor: var(--yoda-nav-hover);
+  --pf-v5-c-nav__link--after--BorderColor: transparent;
+  --pf-v5-c-nav__link--m-current--after--BorderColor: #6FA8FF;
+  --pf-v5-c-nav__link--hover--after--BorderColor: transparent;
+  --pf-v5-c-nav__item--before--BorderColor: rgba(255, 255, 255, .08);
+  --pf-v5-c-nav__toggle--Color: var(--yoda-on-nav);
+  background-color: var(--yoda-nav);
+}
+
+/* Page: gray background, white cards. */
+.pf-v5-c-page {
+  --pf-v5-c-page--BackgroundColor: var(--yoda-background);
+  --pf-v5-c-page__main-section--BackgroundColor: var(--yoda-background);
+  --pf-v5-c-page__main-section--m-light--BackgroundColor: #fff;
+}
+.pf-v5-c-card { border: 1px solid var(--yoda-border); border-radius: 12px; box-shadow: 0 1px 2px rgba(11, 37, 69, .06); }
+
+/* Buttons and fields: 6 px corners like the portal. */
+.pf-v5-c-button { border-radius: 6px; font-weight: 600; }
+.pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--yoda-primary);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--yoda-primary-darken);
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--yoda-primary-darken);
+  --pf-v5-c-button--m-primary--active--BackgroundColor: var(--yoda-primary-darken);
+}
+.pf-v5-c-form-control { border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--yoda-primary); outline-offset: 2px; }

@@ -12,6 +12,9 @@ import { builtinIssuer, builtinJwksUrl, CORE_CLIENT_ID, KeycloakAdmin, KeycloakE
  *    the one below), the portal client's redirect URIs and web origin, the mappers, the staff group;
  * 2. then `oidc.issuer` follows the public URL (`<public URL>/auth/realms/yoda`), unless env sets it.
  *
+ * Each reconcile also copies the portal's fun switch (department_settings.fun_mode) into the realm, for the login
+ * theme (docs/design/jedi-touch.md); the admin switch kicks a reconcile at once.
+ *
  * In that order: Keycloak answers for the new name first, so Yoda never expects an issuer Keycloak does not issue.
  * Changing the domain in Network/HTTPS therefore needs nothing else; people sign in again (their tokens name the
  * old issuer). A failure is retried after 30 s and shown on the sign-in step and System settings → Sign-in.
@@ -69,13 +72,19 @@ export class KeycloakSync {
       log?: SyncLog
       intervalMs?: number
       retryMs?: number
+      /** The portal's fun switch, copied into the realm for the login theme; a failed read leaves the realm as is. */
+      funMode?: () => Promise<boolean>
       /** How long setting changes are gathered before one reconcile (default 250 ms). */
       debounceMs?: number
       now?: () => Date
     },
   ) {}
 
-  static create(config: Config, store: SettingsStore, opts: { fetch?: FetchLike; read?: (p: string) => string; log?: SyncLog; config?: () => Config } = {}): KeycloakSync | null {
+  static create(
+    config: Config,
+    store: SettingsStore,
+    opts: { fetch?: FetchLike; read?: (p: string) => string; log?: SyncLog; config?: () => Config; funMode?: () => Promise<boolean> } = {},
+  ): KeycloakSync | null {
     if (!config.keycloak) return null
     const secret = readClientSecret(config.keycloak.clientSecretFile, opts.read)
     if (!secret) {
@@ -86,6 +95,7 @@ export class KeycloakSync {
       store,
       config: opts.config ?? (() => config),
       ...(opts.log ? { log: opts.log } : {}),
+      ...(opts.funMode ? { funMode: opts.funMode } : {}),
     })
   }
 
@@ -189,7 +199,8 @@ export class KeycloakSync {
 
   private async reconcileOnce(publicUrl: string, staffGroup: string): Promise<{ changed: string[] }> {
     try {
-      const r = await this.admin.reconcile({ publicUrl, staffGroup })
+      const funMode = this.opts.funMode ? await this.opts.funMode().catch(() => undefined) : undefined
+      const r = await this.admin.reconcile({ publicUrl, staffGroup, ...(funMode !== undefined ? { funMode } : {}) })
       const issuer = builtinIssuer(new URL(publicUrl).origin)
       const store = this.opts.store
       if (!store.fromEnv('oidc.issuer') && store.get('oidc.issuer') !== issuer) {

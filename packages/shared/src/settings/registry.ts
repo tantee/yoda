@@ -275,6 +275,8 @@ const DEFS = [
   def('keycloak.clientSecretFile', text, { category: 'signin', envName: 'YODA_KEYCLOAK_CLIENT_SECRET_FILE' }, { ...boot, default: '/var/lib/yoda/core/keycloak-client-secret' }),
   // The addresses that may open Keycloak's admin console and master realm through the proxy (Caddy client_ip ranges).
   def('keycloak.adminAllow', text, { category: 'signin', envName: 'YODA_KEYCLOAK_ADMIN_ALLOW' }, { ...boot, scope: 'compose', default: 'private_ranges' }),
+  // A checksum of the Yoda themes deploy.sh pins in release.env: a change recreates Keycloak and cache-busts the CSS.
+  def('keycloak.themeRev', text, { category: 'signin', envName: 'YODA_KEYCLOAK_THEME_REV' }, { ...boot, scope: 'compose' }),
   def('backup.at', time, { category: 'backups', envName: 'BACKUP_AT', test: 'backup' }, { scope: 'backup', default: '02:00' }),
   def('backup.keepDays', int(1, 3650), { category: 'backups', envName: 'BACKUP_KEEP_DAYS' }, { scope: 'backup', default: 14 }),
   // Yoda Reporter (docs/design/extension-proposal.md; plan 2026-11-28-yoda-reporter). The effective allowlist adds

@@ -272,6 +272,9 @@ services:
       YODA_KEYCLOAK_STATE_DIR: /var/lib/yoda-keycloak
       # The Yoda login theme's playful touches (infra/keycloak/themes): off with false.
       YODA_LOGIN_FUN_MODE: ${YODA_LOGIN_FUN_MODE:-true}
+      # The Yoda themes' revision (deploy.sh pins a checksum of infra/keycloak/themes in release.env): a new value
+      # recreates this container, so Keycloak drops its cached themes, and cache-busts the theme's CSS links.
+      YODA_THEME_REV: ${YODA_KEYCLOAK_THEME_REV:-dev}
     volumes: !override
       - keycloak-bootstrap:/var/lib/yoda-keycloak:ro
       - ./ops/keycloak:/opt/yoda:ro

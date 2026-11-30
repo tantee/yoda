@@ -50,6 +50,10 @@
 # and refuses it without the built-in proxy (it is served at https://<public name>/auth) or with an external
 # DATABASE_URL (its database lives in the bundled Postgres). After the start it waits for Keycloak to be ready and
 # prints where its admin console is and how to read the generated admin password (never the password itself).
+# It also pins YODA_KEYCLOAK_THEME_REV, a checksum of the Yoda themes (infra/keycloak/themes): a release whose themes
+# changed gives Keycloak a new value, so compose recreates the container (production Keycloak keeps themes and
+# templates in memory until it restarts) and the pages link their CSS with the new value (browsers keep the old
+# files for 30 days otherwise).
 # It never removes or recreates a volume (the bootstrap volume holds the master key).
 set -eu
 
@@ -298,6 +302,11 @@ enabled=''
 printf 'YODA_PROXY_ENABLED=%s\n' "$enabled" >> "$release"
 # Only when on (anything but `true` is off everywhere): a profile in .env without the variable still turns it on.
 [ "$keycloak" = no ] || printf 'YODA_KEYCLOAK_ENABLED=true\n' >> "$release"
+if [ "$keycloak" = yes ] && [ -d infra/keycloak/themes ]; then
+  # Names and contents, in a stable order (cksum: POSIX, on every host).
+  theme_rev=$(cd infra/keycloak/themes && find . -type f ! -name '.*' | LC_ALL=C sort | while IFS= read -r f; do printf '%s\n' "$f"; cat "$f"; done | cksum | awk '{ print $1 }')
+  printf 'YODA_KEYCLOAK_THEME_REV=%s\n' "$theme_rev" >> "$release"
+fi
 if [ -n "$kept_off" ]; then
   echo "deploy: the built-in HTTPS proxy (the default since 1.4.0) stays off on this install: $kept_off. To use it: free ports $http_port and $https_port (or move the proxy: YODA_PROXY_HTTP_PORT / YODA_PROXY_HTTPS_PORT) and remove PORTAL_BIND / CORE_BIND, then deploy again; it turns on by itself. To keep your own reverse proxy and silence this note: YODA_PROXY_ENABLED=false in .env (docs/operations.md, section 4b)"
 fi

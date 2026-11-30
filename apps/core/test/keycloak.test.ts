@@ -7,8 +7,9 @@ import type { FastifyInstance, LightMyRequestResponse } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
-import { people, settingsAudit } from '../src/db/schema.js'
-import { builtinIssuer, builtinJwksUrl, groupSegments, KeycloakAdmin, KeycloakError, PASSWORD_POLICY } from '../src/keycloak/admin.js'
+import { departmentSettings, people, settingsAudit } from '../src/db/schema.js'
+import { funMode } from '../src/routes/admin.js'
+import { builtinIssuer, builtinJwksUrl, DEFAULTS_MARK, DISPLAY_NAME_HTML, FUN_MODE_ATTR, groupSegments, KeycloakAdmin, KeycloakError, PASSWORD_POLICY, themeUpgrade } from '../src/keycloak/admin.js'
 import { builtinActive, KeycloakSync, readClientSecret } from '../src/keycloak/sync.js'
 import { issueSetupToken } from '../src/local/setup-token.js'
 import { totpCodeAt } from '../src/local/totp.js'
@@ -67,6 +68,97 @@ describe('KeycloakAdmin.reconcile', () => {
     expect(again.changed).toEqual([])
     expect(kc.state.realm.passwordPolicy).toBe('length(16)')
     expect(kc.state.defaults.size).toBe(0)
+  })
+
+  describe('the Yoda themes and languages (docs/design/keycloak-theme.md)', () => {
+    const YODA = { loginTheme: 'yoda', accountTheme: 'yoda', emailTheme: 'yoda' }
+
+    it('a new realm gets the login, account and email themes, Thai by default with English, and the display names', async () => {
+      await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })
+      expect(kc.state.realm).toMatchObject({
+        ...YODA,
+        internationalizationEnabled: true,
+        supportedLocales: ['th', 'en'],
+        defaultLocale: 'th',
+        displayName: 'Yoda',
+        displayNameHtml: DISPLAY_NAME_HTML,
+      })
+      expect(kc.state.realm.attributes[DEFAULTS_MARK]).toBe('2')
+      // The HTML display name is Yoda's own (the login theme skips it): the mark from the portal on the same host.
+      expect(DISPLAY_NAME_HTML).toContain('class="yoda-dn"')
+      expect(DISPLAY_NAME_HTML).toContain('src="/favicon.svg"')
+    })
+
+    it('upgrades a 1.6.0 realm (defaults version 1, login theme only) once: account and email themes, names', async () => {
+      Object.assign(kc.state.realm, { loginTheme: 'yoda', internationalizationEnabled: true, supportedLocales: ['th', 'en'], defaultLocale: 'th', passwordPolicy: 'length(16)' })
+      kc.state.realm.attributes[DEFAULTS_MARK] = '1'
+      const r = await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })
+      expect(r.changed).toContain('themes')
+      expect(r.changed).not.toContain('defaults')
+      expect(kc.state.realm).toMatchObject({ ...YODA, displayName: 'Yoda', displayNameHtml: DISPLAY_NAME_HTML, defaultLocale: 'th' })
+      expect(kc.state.realm.attributes[DEFAULTS_MARK]).toBe('2')
+      // The other one-time defaults are not applied again (the owner's policy stays).
+      expect(kc.state.realm.passwordPolicy).toBe('length(16)')
+      // Once: an owner who then picks Keycloak's account console keeps it.
+      kc.state.realm.accountTheme = 'keycloak.v3'
+      const again = await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })
+      expect(again.changed).toEqual([])
+      expect(kc.state.realm.accountTheme).toBe('keycloak.v3')
+    })
+
+    it('the upgrade keeps an owner\'s own theme, names and languages, and only adds Thai and English', async () => {
+      Object.assign(kc.state.realm, {
+        loginTheme: 'yoda-plain',
+        accountTheme: 'hospital',
+        emailTheme: 'keycloak',
+        displayName: 'Yoda · Example hospital',
+        displayNameHtml: '<img src="https://www.example.org/logo.png" alt="Example hospital">',
+        internationalizationEnabled: true,
+        supportedLocales: ['en', 'de'],
+        defaultLocale: 'en',
+      })
+      kc.state.realm.attributes[DEFAULTS_MARK] = '1'
+      await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })
+      expect(kc.state.realm).toMatchObject({
+        loginTheme: 'yoda-plain',
+        accountTheme: 'hospital',
+        emailTheme: 'yoda',
+        displayName: 'Yoda · Example hospital',
+        displayNameHtml: '<img src="https://www.example.org/logo.png" alt="Example hospital">',
+        defaultLocale: 'en',
+      })
+      expect(kc.state.realm.supportedLocales).toEqual(['th', 'en', 'de'])
+    })
+
+    it('themeUpgrade: nothing to change on a realm that has it all', () => {
+      expect(themeUpgrade({ ...YODA, displayName: 'Yoda', displayNameHtml: 'x', internationalizationEnabled: true, supportedLocales: ['en', 'th'], defaultLocale: 'th' })).toEqual({})
+      expect(themeUpgrade({ internationalizationEnabled: false, supportedLocales: [] })).toMatchObject({ ...YODA, internationalizationEnabled: true, supportedLocales: ['th', 'en'], defaultLocale: 'th' })
+      // A default language the realm no longer offers falls back to Thai.
+      expect(themeUpgrade({ ...YODA, displayName: 'Y', displayNameHtml: 'Y', internationalizationEnabled: true, supportedLocales: ['th', 'en'], defaultLocale: 'de' })).toEqual({ defaultLocale: 'th' })
+    })
+
+    it('a realm marked by a later Yoda (a downgrade) is left alone', async () => {
+      kc.state.realm.attributes[DEFAULTS_MARK] = '3'
+      const r = await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })
+      expect(r.changed).not.toContain('defaults')
+      expect(r.changed).not.toContain('themes')
+      expect(kc.state.realm.loginTheme).toBeUndefined()
+    })
+
+    it('copies the portal\'s fun switch into the realm attribute the login theme reads, every time it differs', async () => {
+      await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff', funMode: true })
+      expect(kc.state.realm.attributes[FUN_MODE_ATTR]).toBe('true')
+      const off = await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff', funMode: false })
+      expect(off.changed).toEqual(['funMode'])
+      expect(kc.state.realm.attributes[FUN_MODE_ATTR]).toBe('false')
+      // Other attributes stay (the frontend URL, the defaults mark).
+      expect(kc.state.realm.attributes.frontendUrl).toBe('https://portal.example.org/auth')
+      expect(kc.state.realm.attributes[DEFAULTS_MARK]).toBe('2')
+      expect((await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff', funMode: false })).changed).toEqual([])
+      // Not passed: left as it is.
+      expect((await admin.reconcile({ publicUrl: 'https://portal.example.org', staffGroup: '/yoda-staff' })).changed).toEqual([])
+      expect(kc.state.realm.attributes[FUN_MODE_ATTR]).toBe('false')
+    })
   })
 
   it('follows a new public URL: frontend URL, redirect URIs, web origin; a token from before is renewed once', async () => {
@@ -162,7 +254,7 @@ async function boot(opts: { keycloak?: boolean; env?: NodeJS.ProcessEnv; live?: 
   kc = fakeKeycloak()
   const keycloak = opts.keycloak === false ? undefined : { url: KC_URL, clientSecretFile: '/unused' }
   const config = () => ({ ...deps.config, keycloak, oidcJwksUrl: store.get('oidc.jwksUrl'), oidcIssuer: store.get('oidc.issuer'), portalUrl: store.get('org.publicUrl')!, staffGroup: store.get('oidc.staffGroup')! })
-  sync = new KeycloakSync(new KeycloakAdmin(KC_URL, kc.secret, { fetch: kc.fetch }), { store, config, log: quiet(), retryMs: 60_000 })
+  sync = new KeycloakSync(new KeycloakAdmin(KC_URL, kc.secret, { fetch: kc.fetch }), { store, config, log: quiet(), retryMs: 60_000, funMode: () => funMode(db) })
   const all = {
     ...deps,
     config: { ...deps.config, devSkipSetup: false, ...(keycloak ? { keycloak } : {}) },
@@ -350,6 +442,21 @@ describe('KeycloakSync: the domain changes later', () => {
     expect(kc.portalClient()).toMatchObject({ redirectUris: ['https://yoda.example.org/*'], webOrigins: ['https://yoda.example.org'] })
     const audit = await (await testDb()).select().from(settingsAudit).where(eq(settingsAudit.key, 'oidc.issuer'))
     expect(audit.at(-1)).toMatchObject({ actorLabel: 'system:keycloak' })
+  })
+
+  it('copies the portal\'s fun switch into the realm on each reconcile (the login theme reads it)', async () => {
+    await boot({ env: { PORTAL_URL: '' } })
+    let h = await setupSession()
+    await app.inject({ method: 'PUT', url: '/setup/settings/general', headers: h, payload: { changes: { 'org.name': 'Example Hospital', 'org.publicUrl': 'https://portal.example.org' } } })
+    h = await createBreakGlass(h)
+    await post(h, '/setup/keycloak/use')
+    await sync.run()
+    expect(kc.state.realm.attributes['yoda.funMode']).toBe('true')
+    const db = await testDb()
+    await db.insert(departmentSettings).values({ id: 1, funMode: false }).onConflictDoUpdate({ target: departmentSettings.id, set: { funMode: false } })
+    await sync.run()
+    expect(kc.state.realm.attributes['yoda.funMode']).toBe('false')
+    expect(kc.state.realm).toMatchObject({ loginTheme: 'yoda', accountTheme: 'yoda', emailTheme: 'yoda' })
   })
 
   it('does nothing while sign-in uses another Keycloak', async () => {

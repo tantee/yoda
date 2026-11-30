@@ -13,9 +13,16 @@
  *   public client `yoda-portal` (PKCE S256, redirect URIs, post-logout URIs and web origin from the public URL, no
  *   implicit or password grant), its `groups` mapper (full path, access token) and `auth_time` mapper, and the
  *   staff group;
- * - once (a realm attribute marks it): the defaults an owner may change later in the admin console, which are never
- *   applied again: the staff group as the default group of new users, the password policy, brute-force
- *   protection, no self-registration, the Yoda login theme and Thai as the default language.
+ * - always: the realm attribute `yoda.funMode` ("true"/"false"), a copy of the portal's fun switch that the Yoda
+ *   login theme reads (docs/design/jedi-touch.md), when the caller passes it;
+ * - once (a realm attribute marks it, with the version of the defaults): the defaults an owner may change later in
+ *   the admin console, which are never applied again: the staff group as the default group of new users, the
+ *   password policy, brute-force protection, no self-registration, the Yoda themes (login, account console and
+ *   email), Thai as the default language with English, and the display name "Yoda" with its HTML (the mark);
+ * - once on a realm that got version 1 of the defaults (Yoda 1.6.0, the login theme only): the rest of the theme
+ *   defaults of version 2 (`themeUpgrade`), without undoing what an owner chose since: a theme is set only where
+ *   the realm has none or one of Keycloak's own, the display names only where empty, and Thai and English are added
+ *   to the languages the realm already offers.
  */
 
 export const REALM = 'yoda'
@@ -27,7 +34,55 @@ export const DEFAULT_STAFF_GROUP = '/yoda-staff'
 export const PASSWORD_POLICY = 'length(12) and maxLength(128) and notUsername and notEmail'
 /** The realm attribute that says the one-time defaults were applied (their version). */
 export const DEFAULTS_MARK = 'yoda.defaults'
-const DEFAULTS_VERSION = '1'
+const DEFAULTS_VERSION = '2'
+/** The realm attribute the login theme reads for the portal's fun switch (template.ftl). */
+export const FUN_MODE_ATTR = 'yoda.funMode'
+/** The Yoda themes (infra/keycloak/themes/yoda), one per kind. */
+export const YODA_THEMES = { loginTheme: 'yoda', accountTheme: 'yoda', emailTheme: 'yoda' } as const
+/** Keycloak's own themes: an upgrade may replace these with Yoda's, never an owner's own. */
+export const STOCK_THEMES: readonly string[] = ['base', 'keycloak', 'keycloak.v2', 'keycloak.v3']
+export const DISPLAY_NAME = 'Yoda'
+/**
+ * The realm's HTML display name: Yoda's mark (the portal's favicon, served on the same host as Keycloak's /auth) and
+ * name. The class `yoda-dn` tells the login theme it is Yoda's own, not a hospital's co-brand (template.ftl).
+ */
+export const DISPLAY_NAME_HTML = '<span class="yoda-dn"><img src="/favicon.svg" alt="" width="24" height="24" class="yoda-dn__mark"> <strong class="yoda-dn__name">Yoda</strong></span>'
+const LOCALES = ['th', 'en']
+
+type RealmRep = {
+  attributes?: Record<string, string>
+  loginTheme?: string | null
+  accountTheme?: string | null
+  emailTheme?: string | null
+  displayName?: string | null
+  displayNameHtml?: string | null
+  internationalizationEnabled?: boolean
+  supportedLocales?: string[]
+  defaultLocale?: string | null
+}
+
+/**
+ * The theme defaults of version 2 for a realm that has `realm` now: what to change (empty when nothing). New
+ * installs get them with the rest of the defaults; a realm marked with version 1 gets them once at the upgrade.
+ * Never replaces an owner's choice: a theme only over none or Keycloak's own, the names only where empty.
+ */
+export function themeUpgrade(realm: RealmRep): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, theme] of Object.entries(YODA_THEMES) as [keyof typeof YODA_THEMES, string][]) {
+    const cur = realm[key] ?? ''
+    if (cur !== theme && (cur === '' || STOCK_THEMES.includes(cur))) out[key] = theme
+  }
+  if (!realm.displayName) out.displayName = DISPLAY_NAME
+  if (!realm.displayNameHtml) out.displayNameHtml = DISPLAY_NAME_HTML
+  const locales = realm.supportedLocales ?? []
+  const merged = [...new Set([...LOCALES, ...locales])]
+  if (!realm.internationalizationEnabled || merged.length !== locales.length) {
+    out.internationalizationEnabled = true
+    out.supportedLocales = merged
+  }
+  if (!realm.defaultLocale || !merged.includes(realm.defaultLocale)) out.defaultLocale = 'th'
+  return out
+}
 
 export type KeycloakErrorCode =
   | 'unreachable'
@@ -205,25 +260,34 @@ export class KeycloakAdmin {
    * Applies the realm settings Yoda depends on (see the file comment); returns what it changed (names only).
    * `publicUrl` is the portal's origin (https://portal.example.org).
    */
-  async reconcile(input: { publicUrl: string; staffGroup: string }): Promise<{ changed: string[] }> {
+  async reconcile(input: { publicUrl: string; staffGroup: string; funMode?: boolean }): Promise<{ changed: string[] }> {
     const publicUrl = new URL(input.publicUrl).origin
     const changed: string[] = []
-    const realm = await this.json<{ attributes?: Record<string, string> }>('GET', '')
+    const realm = await this.json<RealmRep>('GET', '')
     const attrs = realm.attributes ?? {}
     const frontendUrl = `${publicUrl}/auth`
-    const firstTime = attrs[DEFAULTS_MARK] !== DEFAULTS_VERSION
+    const mark = attrs[DEFAULTS_MARK]
+    // No mark: a new realm. A mark of a later version (a downgrade) is left alone.
+    const firstTime = !mark
+    // Yoda 1.6.0 applied version 1 (the login theme only): the rest of the theme defaults, once.
+    const themesOnly = mark === '1'
 
     // The staff group first: the one-time defaults make it the default group.
     const group = await this.ensureGroup(input.staffGroup)
 
     const update: Record<string, unknown> = {}
+    const nextAttrs: Record<string, string> = { ...attrs }
     if (attrs.frontendUrl !== frontendUrl) {
-      update.attributes = { ...attrs, frontendUrl }
+      nextAttrs.frontendUrl = frontendUrl
       changed.push('frontendUrl')
     }
+    if (input.funMode !== undefined && attrs[FUN_MODE_ATTR] !== String(input.funMode)) {
+      nextAttrs[FUN_MODE_ATTR] = String(input.funMode)
+      changed.push('funMode')
+    }
     if (firstTime) {
+      nextAttrs[DEFAULTS_MARK] = DEFAULTS_VERSION
       Object.assign(update, {
-        attributes: { ...attrs, frontendUrl, [DEFAULTS_MARK]: DEFAULTS_VERSION },
         registrationAllowed: false,
         // No email is set up in this realm (SMTP is the owner's to add): no self-service reset.
         resetPasswordAllowed: false,
@@ -239,17 +303,20 @@ export class KeycloakAdmin {
         maxDeltaTimeSeconds: 43200,
         quickLoginCheckMilliSeconds: 1000,
         minimumQuickLoginWaitSeconds: 60,
-        internationalizationEnabled: true,
-        supportedLocales: ['th', 'en'],
-        defaultLocale: 'th',
-        loginTheme: 'yoda',
+        ...themeUpgrade(realm),
       })
       changed.push('defaults')
+    } else if (themesOnly) {
+      nextAttrs[DEFAULTS_MARK] = DEFAULTS_VERSION
+      Object.assign(update, themeUpgrade(realm))
+      changed.push('themes')
     }
+    const attrsChanged = Object.keys(nextAttrs).length !== Object.keys(attrs).length || Object.entries(nextAttrs).some(([k, v]) => attrs[k] !== v)
+    if (attrsChanged) update.attributes = nextAttrs
     if (Object.keys(update).length) {
       await this.call('PUT', '', update)
       // Tokens from before carry the previous issuer.
-      if (update.attributes) this.token = null
+      if (nextAttrs.frontendUrl !== attrs.frontendUrl) this.token = null
     }
     if (firstTime) {
       await this.call('PUT', `/default-groups/${group.id}`)

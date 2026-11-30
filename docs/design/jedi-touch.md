@@ -14,7 +14,7 @@ where it appears, why it is original and how to switch it off.
 | Loading (skeletons) | A caption under the placeholder, hidden from screen readers. Small placeholders inside a page that has already loaded pass `quiet`. | No caption | `SkeletonList.vue`, `SkeletonDetail.vue` |
 | 404, "not found" and error pages | A not-found line or an error line | No extra line | `app/error.vue` and the not-found states of the detail pages |
 | Easter egg | ↑ ↑ ↓ ↓ ← → ← → B A shows a toast: "May the source be with you" / "ขอให้ซอร์สโค้ดจงสถิตอยู่กับท่าน". Keys typed in fields or with a modifier are ignored. Nothing is sent to the server. | No key listener | `composables/useKonami.ts`, `layouts/default.vue` |
-| Sign-in page (Keycloak) | Faint CSS-only starfield in the navy panel. The two layers fade slowly and stay still when reduced motion is set. The page also shows the fun mark and one line: "Sign in, you shall. Then begin, the work can." / "เข้าสู่ระบบ ท่านพึงทำ แล้วงานทั้งหลาย จึงเริ่มได้" | Static mark, no starfield and no line | `infra/keycloak/themes/yoda/login` (`template.ftl`, `yoda.css`, `messages_*.properties`) |
+| Sign-in page (Keycloak) | Faint CSS-only starfield in the navy panel. The two layers fade slowly and stay still when reduced motion is set. The page also shows the fun mark and one line: "Sign in, you shall. Then begin, the work can." / "เข้าสู่ระบบ ท่านพึงทำ แล้วงานทั้งหลาย จึงเริ่มได้". Only the sign-in form itself: the other Keycloak pages (OTP, new password, errors, page expired, sign-out) are always plain. | Static mark, no starfield and no line | `infra/keycloak/themes/yoda/login` (`template.ftl` with `fun=true` from `login.ftl` only, `yoda.css`, `messages_*.properties`) |
 
 All copy lives in i18n under `fun.*` in `apps/portal/i18n/locales/{th,en}.json`, and in `yodaWisdom` in the theme
 bundles. There are 10 empty lines, 6 loading lines, 3 not-found lines and 3 error lines, plus the toast, each in Thai
@@ -37,10 +37,12 @@ tabs and agenda items all keep their empty states plain. Tests (`apps/portal/tes
   (`PATCH /admin/ai-settings { funMode }`).
   Every signed-in user, requesters included, can read it at `GET /ui-config`. The setting is cosmetic. Until it
   loads, or if loading fails, the portal treats it as off.
-- **Sign-in page:** the portal setting cannot reach Keycloak, so the page has its own switch. Either set
-  `YODA_LOGIN_FUN_MODE=false` on the Keycloak server (the theme property `funMode` reads it), or choose the
-  `yoda-plain` login theme. `docs/operations.md` §2, "Login theme", says to install both theme folders, `yoda` and
-  `yoda-plain`.
+- **Sign-in page:** on the built-in Keycloak the portal switch reaches it: core copies `fun_mode` into the realm
+  attribute `yoda.funMode` on every reconcile and right after the switch changes, and the theme reads it. An
+  organisation's own Keycloak cannot be reached, so the page also has its own switch: set
+  `YODA_LOGIN_FUN_MODE=false` on the Keycloak server (the theme property `funMode` reads it; off wins over the
+  realm attribute), or choose the `yoda-plain` login theme. `docs/operations.md` §2, "Yoda themes", says to install
+  both theme folders, `yoda` and `yoda-plain`.
 
 ## Legal guard-rail checklist
 
