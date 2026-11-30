@@ -595,6 +595,24 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
         rmSync(s.dir, { recursive: true, force: true })
       })
 
+      it('pins a checksum of the Yoda themes, which changes with them (Keycloak recreated, CSS links cache-busted)', async () => {
+        const s = sandbox()
+        writeFileSync(join(s.dir, '.env'), 'YODA_KEYCLOAK_ENABLED=true\n')
+        mkdirSync(join(s.dir, 'infra/keycloak/themes/yoda/login'), { recursive: true })
+        writeFileSync(join(s.dir, 'infra/keycloak/themes/yoda/login/theme.properties'), 'parent=base\n')
+        const env = { ...s.env, ...PREFIX, ...KC, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' }
+        const rev = () => /^YODA_KEYCLOAK_THEME_REV=(\d+)$/m.exec(readFileSync(join(s.dir, 'release.env'), 'utf8'))?.[1]
+        expect((await run('sh', [deploy], { cwd: s.dir, env })).code).toBe(0)
+        const first = rev()
+        expect(first).toMatch(/^\d+$/)
+        expect((await run('sh', [deploy], { cwd: s.dir, env })).code).toBe(0)
+        expect(rev()).toBe(first)
+        writeFileSync(join(s.dir, 'infra/keycloak/themes/yoda/login/theme.properties'), 'parent=base\nlocales=th,en\n')
+        expect((await run('sh', [deploy], { cwd: s.dir, env })).code).toBe(0)
+        expect(rev()).not.toBe(first)
+        rmSync(s.dir, { recursive: true, force: true })
+      })
+
       it('the profile in COMPOSE_PROFILES turns it on too; off, nothing about it is pinned', async () => {
         const s = sandbox()
         writeFileSync(join(s.dir, '.env'), 'COMPOSE_PROFILES=keycloak,runner\n')

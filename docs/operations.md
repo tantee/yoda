@@ -109,15 +109,22 @@ Owner checklist (realm `yoda` here; an existing organisation realm works the sam
       to sign in from core's `/public-config`. After setup, the sign-in values change only through `/recovery`
       (section 11), so a mistake there can never lock every admin out.
 
-### Login theme (optional)
+### Yoda themes (optional)
 
-`infra/keycloak/themes/yoda` is Yoda's own sign-in page: the portal's navy and blue, IBM Plex Sans Thai and IBM
-Plex Sans (bundled in the theme with their OFL licence, no CDN), Thai and English. It is a `login` theme on top of
-Keycloak's `base` theme and is built for Keycloak 26 (the dev version). Install it on the hospital Keycloak in one
-of two ways:
+`infra/keycloak/themes/yoda` is Yoda's look for Keycloak (design: `docs/design/keycloak-theme.md`): the portal's
+navy and blue, IBM Plex Sans Thai and IBM Plex Sans (bundled with their OFL licence, no CDN), Thai first with
+English. It has three parts, each optional:
+
+- **login**: every sign-in page (sign-in, forgot and new password, authenticator setup and code, verify email, page
+  expired, errors, sign-out, terms), on top of Keycloak's `base` login theme;
+- **account**: Keycloak's account console (`keycloak.v3`) in Yoda's colours, fonts and logo;
+- **email**: Keycloak's emails with a Yoda header, in HTML and plain text.
+
+Built for Keycloak 26 (the built-in Keycloak, section 4c, uses all three and needs none of this). Install it on
+the organisation's Keycloak in one of two ways:
 
 - **Copy the folders.** Copy both theme folders, `infra/keycloak/themes/yoda` and `infra/keycloak/themes/yoda-plain`
-  (the same theme without the fun touches, see below), to `/opt/keycloak/themes/` on every Keycloak node (or mount
+  (the login theme without the fun touches, see below), to `/opt/keycloak/themes/` on every Keycloak node (or mount
   `infra/keycloak/themes` there read-only in a container). A theme folder needs no build step.
 - **Theme JAR** (when the server is built or images are baked). From `infra/keycloak/themes`, add a
   `META-INF/keycloak-themes.json` listing both themes and zip it with both theme folders under `theme/`:
@@ -125,35 +132,39 @@ of two ways:
   ```bash
   mkdir -p /tmp/yoda-theme/META-INF /tmp/yoda-theme/theme
   cp -r infra/keycloak/themes/yoda infra/keycloak/themes/yoda-plain /tmp/yoda-theme/theme/
-  echo '{"themes": [{"name": "yoda", "types": ["login"]}, {"name": "yoda-plain", "types": ["login"]}]}' > /tmp/yoda-theme/META-INF/keycloak-themes.json
-  (cd /tmp/yoda-theme && zip -r ../yoda-login-theme.jar META-INF theme)
+  echo '{"themes": [{"name": "yoda", "types": ["login", "account", "email"]}, {"name": "yoda-plain", "types": ["login"]}]}' > /tmp/yoda-theme/META-INF/keycloak-themes.json
+  (cd /tmp/yoda-theme && zip -r ../yoda-keycloak-theme.jar META-INF theme)
   ```
 
-  Put `yoda-login-theme.jar` in `/opt/keycloak/providers/`, then run `kc.sh build` (or rebuild the image) and
+  Put `yoda-keycloak-theme.jar` in `/opt/keycloak/providers/`, then run `kc.sh build` (or rebuild the image) and
   restart.
 
 Then, in the admin console for the realm Yoda uses:
 
-- [ ] **Realm settings → Themes → Login theme:** `yoda`. If the realm is shared with other systems, set it on the
-      client instead (**Clients → yoda-portal → Settings → Login settings → Login theme**) so only Yoda's sign-in
-      changes.
+- [ ] **Realm settings → Themes:** login theme `yoda`, and if you like account theme `yoda` and email theme
+      `yoda`. If the realm is shared with other systems, set the login theme on the client instead
+      (**Clients → yoda-portal → Settings → Login settings → Login theme**) so only Yoda's sign-in changes (account
+      and email themes are per realm).
 - [ ] **Realm settings → Localization:** internationalisation on, supported locales `th` and `en`, default `th`.
       The portal sends its language as `ui_locales`, so the page follows the language chosen in the portal.
+- [ ] Optional: **Realm settings → General → Display name** `Yoda` (emails name the account by it).
 
 Fun touches on the sign-in page (docs/design/jedi-touch.md): the theme shows a faint starfield, the fun mark and
-one playful line by default. The portal's admin switch (side menu ระบบ → งบประมาณ AI / System → AI budget, card
-"Fun touches", switch "Playful touches in the portal") cannot reach Keycloak at runtime, so the sign-in page has
-its own switch. Pick one:
+one playful line by default, on the sign-in page only. On an organisation's Keycloak the portal's admin switch
+(side menu ระบบ → งบประมาณ AI / System → AI budget, card "Fun touches", switch "Playful touches in the portal")
+cannot reach it, so the sign-in page has its own switch. Pick one:
 
 - [ ] **Environment variable:** set `YODA_LOGIN_FUN_MODE=false` on the Keycloak server (read through the theme
       property `funMode=${env.YODA_LOGIN_FUN_MODE:true}`), then restart Keycloak.
 - [ ] **Plain theme:** choose `yoda-plain` instead of `yoda` as the login theme (both folders are installed
       above; `yoda-plain` is a two-line child of `yoda` with `funMode=false`).
 
-Caching: production Keycloak caches themes and templates (`--spi-theme-cache-themes`, `--spi-theme-cache-templates`
-and `--spi-theme-static-max-age` are on by default), so after updating the files restart Keycloak (every node) and,
-if a browser still shows the old look, clear its cache: static files are cached for 30 days by default. Never turn
-the caches off in production; `start-dev` turns them off for development.
+Caching: production Keycloak caches themes and templates in memory (`--spi-theme-cache-themes`,
+`--spi-theme-cache-templates`), keeps a gzip copy of each theme file under its `data/tmp`, and tells browsers to
+keep the files for 30 days (`--spi-theme-static-max-age`) under a path that changes only with Keycloak's version.
+So after updating the files: set `YODA_THEME_REV` on the Keycloak server to a new value (the pages add it to their
+CSS links, so browsers fetch the new files), and recreate the container or clear `data/tmp/kc-gzip-cache`, then
+restart every node. Never turn the caches off in production; `start-dev` turns them off for development.
 
 ## 3. Settings
 
@@ -217,7 +228,8 @@ chosen in the setup wizard, and its realm follows the public URL by itself:
 | `YODA_KEYCLOAK_ADMIN_ALLOW` | The client addresses Keycloak's admin console and master realm answer through the proxy (Caddy `client_ip` ranges, space-separated); everyone else gets 403 there. Sign-in itself (realm `yoda`) is open to all | optional (`private_ranges`: the LAN and this host) | `192.168.10.0/24 127.0.0.1/8` |
 | `YODA_KEYCLOAK_URL` | Where core reaches Keycloak inside compose | fixed (`http://keycloak:8080/auth`) | `http://keycloak:8080/auth` |
 | `YODA_KEYCLOAK_CLIENT_SECRET_FILE` | Core's `yoda-core` client secret (generated by `init`) | fixed (`/var/lib/yoda/core/keycloak-client-secret`) | `/var/lib/yoda/core/keycloak-client-secret` |
-| `YODA_LOGIN_FUN_MODE` | The Yoda login theme's playful touches on the built-in Keycloak's sign-in page (section 2, "Login theme"): `false` turns them off | optional (`true`) | `false` |
+| `YODA_LOGIN_FUN_MODE` | The Yoda login theme's playful touches on the built-in Keycloak's sign-in page (section 2, "Yoda themes"; the portal's own switch reaches it too): `false` turns them off for good | optional (`true`) | `false` |
+| `YODA_KEYCLOAK_THEME_REV` | The Yoda themes' revision on the built-in Keycloak: `deploy.sh` pins a checksum of `infra/keycloak/themes` in `release.env`, so a release that changes the themes recreates Keycloak and cache-busts the CSS links (section 4c, "Look and branding"). Never set it yourself | set by deploy | |
 
 Bootstrap only: database and storage (generated into the bootstrap volume when empty, section 4a; shown
 read-only in System settings → Storage):
@@ -856,7 +868,8 @@ external `DATABASE_URL`. Plan about 1 GB more memory.
   (re-authentication checks it); the staff group (`/yoda-staff` unless the wizard says otherwise) created and made
   the **default group of every new account**, so everyone can use Yoda; and once, on the first configuration, a
   password policy (12 to 128 characters, not the username or email), brute-force protection (10 failures, then
-  growing waits up to 15 minutes), no self-registration, the Yoda login theme and Thai as the default language.
+  growing waits up to 15 minutes), no self-registration, the Yoda themes (login, account console, email), Thai as
+  the default language with English, and the display name `Yoda`.
   Those one-time defaults are yours to change in the admin console afterwards; core never applies them again.
 - Sign-in points at it from the setup wizard: the issuer is `https://<public name>/auth/realms/yoda`, the client
   `yoda-portal`, and core fetches the signing keys inside compose
@@ -920,6 +933,31 @@ CA that is not public needs its root in Keycloak's truststore (`KC_TRUSTSTORE_PA
 mounted into Keycloak: ask before changing the compose files, or use `ldap://` with StartTLS only on a trusted
 network). Email (password reset, verification) is in **Realm settings → Email**; until it is set, reset passwords
 in the admin console.
+
+**Look and branding.** The built-in Keycloak uses Yoda's themes (section 2, "Yoda themes"): the sign-in pages,
+the account console (`https://<public name>/auth/realms/yoda/account`, where people change their password or
+authenticator app) and the emails, in Thai with English. Core sets them once on a new realm, and on a 1.6.0 realm
+once at the upgrade (where the owner had not picked another theme). The admin console stays Keycloak's. Theme
+updates arrive with Yoda's releases: `deploy.sh` recreates the Keycloak container when the theme files change
+(`YODA_KEYCLOAK_THEME_REV` in `release.env`), so nobody sees an old cached page. To make it yours, in the admin
+console → realm **yoda**:
+
+- **Your organisation's logo and name on the sign-in page:** **Realm settings → General → HTML display name**,
+  for example `<img src="https://www.example.org/logo.png" alt="" height="32"> <span>Example Hospital</span>`
+  (an image on a server every browser reaches; HTTPS). It shows in a white tile above Yoda's name; Yoda's own value
+  (class `yoda-dn`) is not shown there. Keep it short: one logo, one line.
+- **The name in emails:** **Realm settings → General → Display name** (default `Yoda`), for example
+  `Yoda · Example Hospital`: emails say "your Yoda · Example Hospital account".
+- **Terms of use:** **Authentication → Required actions → Terms and Conditions** on (and "Set as default action"
+  for everyone's next sign-in). Yoda's default text is short and generic; put your own in **Realm settings →
+  Localization → Realm overrides**, key `termsText`, in Thai and English (simple HTML: `<p>`, `<b>`, `<a>`).
+- **Other wording:** any message key of the theme (`infra/keycloak/themes/yoda/*/messages`) the same way, as a
+  realm override.
+- **Fun touches:** the portal's switch (System → AI budget → Fun touches) turns them off on the sign-in page too
+  (core copies it into the realm attribute `yoda.funMode` within seconds); `YODA_LOGIN_FUN_MODE=false` in `.env`
+  turns them off for good.
+- **Back to Keycloak's look:** **Realm settings → Themes**, pick `keycloak.v2` / `keycloak.v3` / `keycloak`. Core
+  never sets them back.
 
 **Backups and upgrades.** The daily backup dumps its database too (`keycloak-<stamp>.dump`, section 6), and a
 restore puts it back. Upgrades keep it (the line in `.env`); a Yoda release pins the Keycloak version, so Keycloak's

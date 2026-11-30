@@ -4,6 +4,39 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## Unreleased
+
+### Yoda's own look on the built-in Keycloak
+
+The built-in Keycloak now looks like Yoda everywhere a person meets it, not only on the sign-in form
+([design note](docs/design/keycloak-theme.md)).
+
+- **Why it still looked like stock Keycloak on 1.6.0.** The login theme was bundled, mounted and set on the realm,
+  so the sign-in form itself was Yoda's. Everything around it was not: the account console (changing a password or
+  the authenticator app), every email, and the admin console's sign-in were Keycloak's own; the other login pages
+  (OTP, new password, errors, page expired) used Keycloak's markup with a few Yoda colours. And an upgrade that
+  changes only the theme files would not have shown: production Keycloak keeps themes and templates in memory and
+  a gzip copy of every theme file on its container's disk until the container is recreated, and browsers keep the
+  files for 30 days under the same URL.
+- **Login theme, every page:** sign-in, forgot password, new password (first sign-in), authenticator setup and
+  one-time code, verify email, page expired, errors, information (signed out, account updated), sign-out
+  confirmation and terms of use, each with Yoda's own page in Thai and English. The starfield, fun mark and playful
+  line stay on the sign-in page only (never on error or status pages), and on the built-in Keycloak they now
+  follow the portal's own switch (System → AI budget → Fun touches) as well as `YODA_LOGIN_FUN_MODE`.
+- **Account console:** Keycloak's console in the portal's navy and blue, IBM Plex Sans Thai, the Yoda logo (back to
+  the portal), light mode, and the Thai labels Keycloak's translation leaves in English.
+- **Email theme:** password reset, verify email, account actions an admin asks for, password and authenticator
+  changes, failed sign-ins and lockouts, in HTML (Yoda header, button, footer; no images needed) and plain text,
+  Thai and English.
+- **Realm settings, new installs and upgrades:** core sets the login, account and email themes `yoda`, Thai by
+  default with English, and the display name "Yoda" (its HTML with the mark). On a 1.6.0 install this happens once
+  at the upgrade, without undoing an owner's own choice (a theme only over none or Keycloak's own, names only where
+  empty). The admin console stays Keycloak's.
+- **Caching:** `deploy.sh` pins `YODA_KEYCLOAK_THEME_REV`, a checksum of the themes: when a release changes them,
+  the Keycloak container is recreated (fresh caches) and the pages link their CSS with the new value.
+- **Your organisation's logo and name** on the sign-in page: set the realm's HTML display name
+  ([operations.md, section 4c](docs/operations.md#4c-built-in-keycloak)).
+
 ## 1.6.0 — 2026-11-30
 
 An optional built-in Keycloak: a host with no Keycloak of its own installs with `--with-keycloak`, and Yoda signs

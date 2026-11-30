@@ -62,7 +62,7 @@ if [ -n "$crx" ]; then
 fi
 
 files='docker-compose.yml docker-compose.prod.yml ops/deploy/deploy.sh ops/install/install.sh ops/proxy/Caddyfile ops/keycloak/start.sh ops/keycloak/healthcheck.sh .env.example CHANGELOG.md docs/operations.md'
-# The Yoda login theme the built-in Keycloak mounts (infra/keycloak/themes, plain files; sorted for a stable tar).
+# The Yoda themes the built-in Keycloak mounts (infra/keycloak/themes, plain files; sorted for a stable tar).
 themes=$(find infra/keycloak/themes -type f ! -name '.*' | LC_ALL=C sort | tr '\n' ' ')
 [ -n "$themes" ] || { echo 'bundle: infra/keycloak/themes is missing (run from the repository root)' >&2; exit 1; }
 files="$files $themes"

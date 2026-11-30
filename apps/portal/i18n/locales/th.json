@@ -2308,6 +2308,9 @@
         },
         "adminAllow": {
           "label": "ที่อยู่ที่เข้าหน้าผู้ดูแลของ Keycloak ได้"
+        },
+        "themeRev": {
+          "label": "รุ่นธีมของ Keycloak ที่มากับ Yoda"
         }
       }
     },
