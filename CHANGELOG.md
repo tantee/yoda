@@ -25,6 +25,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   `OPENAI_BASE_URL`. New: `AI_OPENAI_PRESET`, and `AI_CUSTOM_PRESET` / `AI_CUSTOM_BASE_URL` / `AI_CUSTOM_API_KEY`
   for the extra provider, whose models are `custom:<model>`. An Ollama-type provider needs no key. vLLM embeddings
   are sent without `dimensions` (vLLM refuses it for most models).
+
 ## 1.4.1 — 2026-11-30
 
 Upgrading an install now upgrades its files too: the install one-liner, run on a server that already has Yoda,
