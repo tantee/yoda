@@ -1231,7 +1231,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
       'https://127.0.0.1/setup answered',
       "fail '.env changed'",
       'the marker row is gone',
-      'the bootstrap volume changed',
+      'the bootstrap volume lost or changed',
       'refusing to downgrade',
     ]) expect(sh, line).toContain(line)
     expect(JSON.stringify(job)).not.toMatch(/secrets\./)

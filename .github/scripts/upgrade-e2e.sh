@@ -142,8 +142,10 @@ say 'data to keep: a row in the database, the bootstrap volume, .env'
 as_deploy "$dc exec -T postgres psql -v ON_ERROR_STOP=1 -U yoda -d yoda -c \"CREATE TABLE upgrade_e2e_marker (note text); INSERT INTO upgrade_e2e_marker VALUES ('kept across the upgrade');\"" ||
   fail 'cannot write the marker row'
 env_before=$(in_box 'sha256sum < /srv/yoda/.env')
-boot_before=$(in_box 'cd /var/lib/docker/volumes/yoda_yoda-bootstrap/_data && find . -type f | sort | xargs sha256sum | sha256sum')
-[ -n "$boot_before" ] || fail 'no bootstrap volume'
+boot_files='cd /var/lib/docker/volumes/yoda_yoda-bootstrap/_data && find . -type f | sort | xargs sha256sum'
+in_box "$boot_files" > "$work/boot-before.txt"
+[ -s "$work/boot-before.txt" ] || fail 'no bootstrap volume'
+awk '{ print $2 }' "$work/boot-before.txt" | tr '\n' ' '; echo
 
 # --- the upgrade: the README's one-liner ---------------------------------------------------------------------------
 say "the upgrade: $oneliner"
@@ -197,9 +199,14 @@ in_box 'test "$(stat -c %a /srv/yoda/.env)" = 600' || fail '.env is not 0600 any
 echo 'ok: .env byte for byte the same, 0600'
 row=$(as_deploy "$dc exec -T postgres psql -U yoda -d yoda -At -c 'SELECT note FROM upgrade_e2e_marker'")
 [ "$row" = 'kept across the upgrade' ] || fail "the marker row is gone: $row"
-[ "$(in_box 'cd /var/lib/docker/volumes/yoda_yoda-bootstrap/_data && find . -type f | sort | xargs sha256sum | sha256sum')" = "$boot_before" ] ||
-  fail 'the bootstrap volume changed (the master key?)'
-echo 'ok: the database row and the bootstrap volume survived'
+# Every value the old install generated (the master key, the database password, the storage keys) is kept; a newer
+# release's init may add values of its own.
+in_box "$boot_files" > "$work/boot-after.txt"
+changed=$(grep -vxF -f "$work/boot-after.txt" "$work/boot-before.txt" | awk '{ print $2 }' | tr '\n' ' ') || changed=''
+added=$(grep -vxF -f "$work/boot-before.txt" "$work/boot-after.txt" | awk '{ print $2 }' | tr '\n' ' ') || added=''
+[ -z "$added" ] || echo "note: the new init added or rewrote: $added"
+[ -z "$changed" ] || fail "the bootstrap volume lost or changed: $changed (the master key?)"
+echo 'ok: the database row and every bootstrap value of the old install survived'
 
 say "deploy.sh of the new release refuses a downgrade to $label without --force"
 rc=0
