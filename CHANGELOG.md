@@ -4,6 +4,36 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.7.1 — 2026-12-01
+
+A fix for the built-in Keycloak on virtual machines whose CPU model lacks x86-64-v2, and clearer failure messages
+from the installer and deploys. Nothing changes on a host where 1.7.0 runs.
+
+### The built-in Keycloak on a CPU without x86-64-v2
+
+- **The bug.** On a fresh Ubuntu 24.04 VM, `install.sh --with-keycloak` brought everything up except Keycloak,
+  which restarted forever with exit code 127; the deploy then gave up after 300 s. Keycloak's image is built on Red
+  Hat UBI 9, whose glibc needs an x86-64-v2 CPU and stops before anything runs (`Fatal glibc error: CPU does not
+  support x86-64-v2`). The VM showed a generic CPU model without it (Proxmox/QEMU's `kvm64`). The release tests did
+  not see it: GitHub's runners have modern CPUs. Yoda's other images (Alpine, Debian, Caddy) run on any x86-64 CPU.
+- **Now** `install.sh --with-keycloak` (and an upgrade of an install that has it) and `deploy.sh` read the CPU
+  flags (`cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3`) on amd64 and stop before anything is installed or deployed when
+  one is missing, naming them and the fix: the VM's CPU type `host` or `x86-64-v2-AES` in Proxmox/KVM, a higher
+  EVC mode in VMware, or an organisation's own Keycloak instead (docs/operations.md, section 4c).
+- **Fixing an install that hit it:** change the VM's CPU type, restart the VM, then run the usual upgrade line,
+  `curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --dir /srv/yoda`. The
+  generated secrets (`keycloak/db-password`, `admin-password`) and the `keycloak` database are kept.
+
+### Failure messages you can act on
+
+- A deploy that fails waiting for the portal, the proxy or Keycloak prints the last 30 lines of the log of every
+  service that is restarting or stopped, instead of only pointing at it.
+- Every command in the installer's, `deploy.sh`'s, `yoda-admin`'s and the restore script's messages is the full
+  `docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml …`, run in
+  the install directory, never `dc …`: that is an alias of the runbook, not a command in your shell.
+- They also say that `docker` needs `sudo`, or a new login, right after the installer added you to the `docker`
+  group (the group applies to new logins only).
+
 ## 1.7.0 — 2026-12-01
 
 Yoda's own look on the built-in Keycloak: every sign-in page, the account console and the emails, set up by Yoda on

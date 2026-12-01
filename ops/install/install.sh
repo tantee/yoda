@@ -984,6 +984,36 @@ check_args() {
 }
 
 # --- the install directory ------------------------------------------------------------------------------------
+# x86-64-v2 on this CPU, as deploy.sh checks it (the same function): the built-in Keycloak's image (Red Hat UBI 9,
+# whose glibc is built for x86-64-v2) stops at once on an older CPU model ("Fatal glibc error: CPU does not support
+# x86-64-v2", a restart loop), which virtual machines often show (Proxmox/KVM's kvm64 or qemu64, an old VMware EVC
+# mode). The other images (Alpine, Debian, Caddy) run on any x86-64. Sets cpu_missing to the absent flags; true when
+# some are absent; unknown (another architecture, no /proc/cpuinfo): false. YODA_CPUINFO and YODA_CPU_ARCH replace /proc/cpuinfo and `uname -m` (tests).
+cpu_lacks_v2() {
+  cpu_missing=''
+  case "${YODA_CPU_ARCH:-$(uname -m 2> /dev/null)}" in x86_64 | amd64) ;; *) return 1 ;; esac
+  cpuinfo=${YODA_CPUINFO:-/proc/cpuinfo}
+  [ -r "$cpuinfo" ] || return 1
+  cpu_flags=$(sed -n 's/^flags[[:space:]]*:[[:space:]]*//p' "$cpuinfo" | head -n 1)
+  [ -n "$cpu_flags" ] || return 1
+  for flag in cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3; do
+    case " $cpu_flags " in *" $flag "*) ;; *) cpu_missing="${cpu_missing:+$cpu_missing }$flag" ;; esac
+  done
+  [ -n "$cpu_missing" ]
+}
+# Before anything is installed or downloaded: a new install with --with-keycloak, or an upgrade of one that has it.
+check_keycloak_cpu() {
+  if [ "$with_keycloak" = yes ]; then
+    instead="install without --with-keycloak and sign in with your organisation's Keycloak"
+  elif [ "$upgrade" = yes ] && grep -Eq '^[[:space:]]*(YODA_KEYCLOAK_ENABLED[[:space:]]*=[[:space:]]*["'"'"']?true|COMPOSE_PROFILES[[:space:]]*=.*keycloak)' "$dir/.env" 2>/dev/null; then
+    instead="sign in with your organisation's Keycloak: remove YODA_KEYCLOAK_ENABLED from $dir/.env"
+  else
+    return 0
+  fi
+  ! cpu_lacks_v2 ||
+    die "the built-in Keycloak needs an x86-64-v2 CPU, and this server's CPU model lacks $cpu_missing (/proc/cpuinfo): Keycloak's image would stop at once (\"Fatal glibc error: CPU does not support x86-64-v2\") and restart forever. A virtual machine usually shows an old generic CPU model: in Proxmox/KVM set the VM's CPU type to 'host' or 'x86-64-v2-AES' (libvirt: host-passthrough), in VMware raise the EVC mode, then restart the VM and run this again. Or $instead (docs/operations.md, section 4c). Nothing was installed or changed"
+}
+
 nearest_dir() {
   p=$1
   while [ ! -d "$p" ]; do p=$(dirname "$p"); done
@@ -1070,6 +1100,9 @@ EOF
 }
 
 # --- main -------------------------------------------------------------------------------------------------------
+# The compose command on the host, as messages print it (`dc` is an alias of docs/operations.md, not of the shell).
+COMPOSE_CMD='docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml'
+
 main() {
   constants
   version="${YODA_VERSION:-}"
@@ -1115,6 +1148,7 @@ main() {
   # release.env, which later deploys keep), without a line in .env; --no-proxy writes the line.
   [ "${YODA_PROXY_ENABLED:-}" != false ] || proxy=no
   check_args
+  check_keycloak_cpu
 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
@@ -1251,6 +1285,15 @@ main() {
     fi
   fi
 
+  # The docker group applies to new logins only: until then docker needs sudo (or sg docker) in this shell.
+  docker_group_note() {
+    if [ "$group_added" = yes ] || [ "$via_group" = yes ]; then
+      echo "  $(id -un) is in the docker group now, but only for new logins: log out and back in before running docker yourself (until then: sudo docker ..., or sg docker -c '<command>')."
+    elif [ "$(id -u)" -ne 0 ] && ! docker version > /dev/null 2>&1; then
+      echo "  docker needs sudo for $(id -un) in this shell: prefix the commands with sudo (or log out and back in first, if you were just added to the docker group)."
+    fi
+  }
+
   # 6. deploy, with the release's own deploy.sh (YODA_UPGRADING: its files are this release's, so deploy.sh does not
   # fetch them again). Without a prefix to pass (an upgrade keeps the one release.env pins) YODA_IMAGE_PREFIX is
   # not in its environment at all: compose takes a variable set but empty over release.env.
@@ -1274,6 +1317,11 @@ main() {
     rc=0
     run_deploy || rc=$?
   fi
+  if [ "$rc" -ne 0 ]; then
+    # deploy.sh printed what failed (a failing service's last log lines); how to look further, as this user can.
+    say "deploy.sh's messages above say what failed. More, in $dir: $COMPOSE_CMD ps -a, and: $COMPOSE_CMD logs --tail 200 <service>"
+    docker_group_note
+  fi
   if [ "$rc" -ne 0 ] && [ "$upgrade" = yes ]; then
     say "the upgrade to $version failed (deploy.sh exit $rc). The files of the previous release are in $backup."
     rollback_hint
@@ -1288,9 +1336,7 @@ install: Yoda $version is running in $dir (upgraded from ${installed:-an unknown
 EOF
     rollback_hint
     echo "  Upgrade later with the same line: $(upgrade_command "$dir")"
-    if [ "$group_added" = yes ] || [ "$via_group" = yes ]; then
-      echo "  $(id -un) is in the docker group now: log out and back in before running docker or dc yourself (until then: sg docker -c '<command>')."
-    fi
+    docker_group_note
     return 0
   fi
 
@@ -1319,12 +1365,11 @@ EOF
     cat <<EOF
   The built-in Keycloak is on: at the wizard's sign-in step choose "Built-in Keycloak" and create the first
     administrator there. Its admin console (users, AD/LDAP): https://<public name>/auth/admin/, the master realm's
-    admin yoda-admin, password: dc exec -T keycloak cat /var/lib/yoda-keycloak/admin-password (section 4c).
+    admin yoda-admin; its password (never printed by this script), in $dir (section 4c):
+    $COMPOSE_CMD exec -T keycloak cat /var/lib/yoda-keycloak/admin-password
 EOF
   fi
-  if [ "$group_added" = yes ] || [ "$via_group" = yes ]; then
-    echo "  $(id -un) is in the docker group now: log out and back in before running docker or dc yourself (until then: sg docker -c '<command>')."
-  fi
+  docker_group_note
 }
 
 # The only command at the top level, on the last line, in braces: a download cut short anywhere is incomplete

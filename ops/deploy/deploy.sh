@@ -182,6 +182,28 @@ refuse() {
   exit 2
 }
 
+# The compose command as written in messages: `dc` is an alias only in docs/operations.md, never in the user's shell.
+compose_cmd='docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml'
+docker_note="(docker says permission denied? Prefix sudo, or log out and back in first: the docker group install.sh adds you to applies to new logins only)"
+
+# x86-64-v2 on this CPU: the built-in Keycloak's image (Red Hat UBI 9, whose glibc is built for x86-64-v2) stops at
+# once on an older CPU model ("Fatal glibc error: CPU does not support x86-64-v2", exit 127, a restart loop). Virtual
+# machines often show one (Proxmox/KVM's kvm64 or qemu64, an old VMware EVC mode). The other images (Alpine, Debian,
+# Caddy) run on any x86-64. Sets cpu_missing to the absent flags; true when some are absent. Unknown (another
+# architecture, no /proc/cpuinfo, no flags line): false. YODA_CPUINFO and YODA_CPU_ARCH replace /proc/cpuinfo and `uname -m` (tests).
+cpu_lacks_v2() {
+  cpu_missing=''
+  case "${YODA_CPU_ARCH:-$(uname -m 2> /dev/null)}" in x86_64 | amd64) ;; *) return 1 ;; esac
+  cpuinfo=${YODA_CPUINFO:-/proc/cpuinfo}
+  [ -r "$cpuinfo" ] || return 1
+  cpu_flags=$(sed -n 's/^flags[[:space:]]*:[[:space:]]*//p' "$cpuinfo" | head -n 1)
+  [ -n "$cpu_flags" ] || return 1
+  for flag in cx16 lahf_lm popcnt sse4_1 sse4_2 ssse3; do
+    case " $cpu_flags " in *" $flag "*) ;; *) cpu_missing="${cpu_missing:+$cpu_missing }$flag" ;; esac
+  done
+  [ -n "$cpu_missing" ]
+}
+
 # The built-in HTTPS proxy (docs/operations.md, section 4b): on by default since 1.4.0. Off when .env (or the
 # environment) says YODA_PROXY_ENABLED=false (the organisation's own reverse proxy; that always wins). An install
 # deployed before without it (release.env pinned it off) turns it on when ports 80 and 443 are free on this host and
@@ -287,6 +309,8 @@ if [ "$keycloak" = yes ]; then
     refuse "the built-in Keycloak (YODA_KEYCLOAK_ENABLED=true) is served by the built-in HTTPS proxy at https://<public name>/auth, which is off on this install${kept_off:+ ($kept_off)}: turn the proxy on (docs/operations.md, section 4b), or sign in with your organisation's Keycloak instead (remove YODA_KEYCLOAK_ENABLED from .env)"
   [ -z "$(setting DATABASE_URL)" ] ||
     refuse 'the built-in Keycloak keeps its database in the bundled Postgres, but DATABASE_URL in .env points Yoda at another database server: remove YODA_KEYCLOAK_ENABLED, or DATABASE_URL (docs/operations.md, section 4c)'
+  ! cpu_lacks_v2 ||
+    refuse "the built-in Keycloak needs an x86-64-v2 CPU, and this server's CPU model lacks $cpu_missing (/proc/cpuinfo): Keycloak's image would stop at once (\"Fatal glibc error: CPU does not support x86-64-v2\") and restart forever. A virtual machine usually shows an old generic CPU model: in Proxmox/KVM set the VM's CPU type to 'host' or 'x86-64-v2-AES' (libvirt: host-passthrough), in VMware raise the EVC mode, then restart the VM and deploy again. Or sign in with your organisation's Keycloak instead: remove YODA_KEYCLOAK_ENABLED from .env (docs/operations.md, section 4c). Nothing was changed"
 fi
 # The profiles in effect, pinned (release.env is read after .env): those of .env, with `proxy` and `keycloak` added
 # or removed.
@@ -443,11 +467,25 @@ dc run --rm init
 dc run --rm migrate
 dc up -d --no-build --remove-orphans
 
+# The services that are restarting or stopped (a crash at start, a restart loop): the last 30 lines of each one's
+# log, and the full command for more (`dc` is no alias in the user's shell). $1: a service to show anyway.
+show_failing() {
+  failing=$( { dc ps -a --status restarting --services; dc ps -a --status exited --services; dc ps -a --status dead --services; } 2> /dev/null | sed '/^$/d' | sort -u)
+  for svc in $(printf '%s\n%s\n' "$failing" "${1:-}" | sed '/^$/d' | sort -u); do
+    state=$(dc ps -a --format '{{.State}}' "$svc" 2> /dev/null | head -n 1)
+    echo "deploy: $svc is ${state:-not running}; the last 30 lines of its log:" >&2
+    dc logs --no-color --tail 30 "$svc" 2>&1 | sed 's/^/  | /' >&2 || true
+    echo "deploy: more of $svc's log, in $(pwd): $compose_cmd logs --tail 200 $svc" >&2
+  done
+  echo "deploy: the state of every service: $compose_cmd ps -a $docker_note" >&2
+}
+
 waited=0
 until dc exec -T portal node -e "fetch('http://127.0.0.1:3000/api/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" 2>/dev/null; do
   if [ "$waited" -ge "$READY_TIMEOUT" ]; then
     echo "deploy: not ready after ${READY_TIMEOUT}s; see docs/operations.md, Troubleshooting" >&2
-    dc ps >&2
+    dc ps -a >&2
+    show_failing
     exit 1
   fi
   sleep 5
@@ -465,7 +503,8 @@ if [ "$proxy" = yes ]; then
     tries=$((tries + 1))
     if [ "$tries" -ge 6 ]; then
       printf '%s\n' "$out" | tail -n 3 >&2
-      echo "deploy: the built-in HTTPS proxy did not reload its configuration: it may be stopped or restarting (dc ps proxy, dc logs --tail 50 proxy), or still run the previous configuration (then dc restart proxy; docs/operations.md, section 4b)" >&2
+      echo "deploy: the built-in HTTPS proxy did not reload its configuration: it may be stopped or restarting, or still run the previous configuration (then, in $(pwd): $compose_cmd restart proxy; docs/operations.md, section 4b)" >&2
+      show_failing proxy
       exit 1
     fi
     sleep 5
@@ -487,7 +526,7 @@ if [ "$proxy" = yes ]; then
   until dc cp proxy:/data/caddy/pki/authorities/local/root.crt proxy/root.crt.next >/dev/null 2>&1; do
     tries=$((tries + 1))
     if [ "$tries" -ge 6 ]; then
-      echo "deploy: warning: the proxy's internal CA root is not there yet; copy it later with: dc cp proxy:/data/caddy/pki/authorities/local/root.crt proxy/root.crt" >&2
+      echo "deploy: warning: the proxy's internal CA root is not there yet; copy it later, in $(pwd), with: $compose_cmd cp proxy:/data/caddy/pki/authorities/local/root.crt proxy/root.crt" >&2
       break
     fi
     sleep 5
@@ -505,14 +544,15 @@ if [ "$keycloak" = yes ]; then
   waited=0
   until [ "$(docker inspect -f '{{.State.Health.Status}}' "$(dc ps -q keycloak 2> /dev/null | head -n 1)" 2> /dev/null)" = healthy ]; do
     if [ "$waited" -ge "$kc_timeout" ]; then
-      echo "deploy: the built-in Keycloak is not ready after ${kc_timeout}s: dc ps keycloak, dc logs --tail 80 keycloak (docs/operations.md, section 4c)" >&2
+      echo "deploy: the built-in Keycloak is not ready after ${kc_timeout}s (docs/operations.md, section 4c)" >&2
+      show_failing keycloak
       exit 1
     fi
     sleep 5
     waited=$((waited + 5))
   done
   kc_host=${public:-https://<public name>}
-  echo "deploy: built-in Keycloak ready: sign-in at <public URL>/auth (realm yoda); admin console $kc_host/auth/admin/ (from the addresses in YODA_KEYCLOAK_ADMIN_ALLOW, the local network unless set). The master realm's first admin is yoda-admin; read its generated password (this output never shows it) with: dc exec -T keycloak cat /var/lib/yoda-keycloak/admin-password"
+  echo "deploy: built-in Keycloak ready: sign-in at <public URL>/auth (realm yoda); admin console $kc_host/auth/admin/ (from the addresses in YODA_KEYCLOAK_ADMIN_ALLOW, the local network unless set). The master realm's first admin is yoda-admin; read its generated password (this output never shows it), in $(pwd), with: $compose_cmd exec -T keycloak cat /var/lib/yoda-keycloak/admin-password $docker_note"
 fi
 
 # Setup state only (public, no secrets); an older core without /public-config prints nothing.
