@@ -47,6 +47,6 @@ export function linkInput(raw: string): { url: string } | { path: string } | nul
   const v = raw.trim()
   if (!v) return null
   if (/^https?:\/\//i.test(v)) return { url: v }
-  const path = v.replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '')
+  const path = v.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '')
   return path.includes('/') ? { path } : null
 }
