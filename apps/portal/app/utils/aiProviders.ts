@@ -157,7 +157,18 @@ export function roleParts(value: FormValue | undefined): { provider: string | nu
   return { provider: provider || null, model }
 }
 
-export const roleValue = (provider: string | null, model: string): string => (provider && model.trim() ? `${provider}:${model.trim()}` : '')
+/**
+ * A role's form value. A provider with no model yet stays chosen as `<id>:` (1.8.1: before, the choice was dropped
+ * when the type has no suggestion for the role, e.g. OpenRouter for fast jobs or embeddings); it does not validate,
+ * so the form asks for a model before it saves.
+ */
+export const roleValue = (provider: string | null, model: string): string => (provider ? `${provider}:${model.trim()}` : '')
+
+/** The role has a provider but no model yet. */
+export const roleNeedsModel = (value: FormValue | undefined): boolean => {
+  const p = roleParts(value)
+  return !!p.provider && !p.model.trim()
+}
 
 /** Suggested model ids of a type for a role (Anthropic has no embeddings). */
 export function suggestedModels(type: AiProviderType, role: AiRole): string[] {

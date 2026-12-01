@@ -227,6 +227,9 @@ importers:
       axe-core:
         specifier: 4.10.3
         version: 4.10.3
+      happy-dom:
+        specifier: 20.0.11
+        version: 20.0.11
       sass-embedded:
         specifier: 1.108.2
         version: 1.108.2

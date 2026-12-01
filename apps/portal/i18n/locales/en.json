@@ -2498,7 +2498,8 @@
       "useTypedHint": "For IDs not in the list, such as aliases like ~vendor/model-latest",
       "modelListed": "In the provider's list",
       "modelNotListed": "Not in the provider's list: fine for an alias or an ID the provider accepts (test the connection to check).",
-      "context": "{n} context"
+      "context": "{n} context",
+      "modelRequired": "Pick a model for this job (use the list button, or type a model ID)"
     }
   },
   "boot": {
