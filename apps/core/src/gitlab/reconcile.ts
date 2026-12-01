@@ -49,6 +49,7 @@ export async function reconcileMergeRequests(deps: SyncDeps, run: Pick<JobRun, '
         state: mr.state,
         sourceBranch: mr.source_branch,
         description: mr.description,
+        sourceProjectId: mr.source_project_id ?? null,
       })
     }
     // An MR opened before the code-change attempt existed: nothing changed, so nothing queued its effect. Only

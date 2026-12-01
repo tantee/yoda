@@ -47,7 +47,7 @@ async function setup(connected = true) {
     },
     ignore: ['draft-task', 'secretary-chat', 'secretary-event', 'discussion-brief'],
   })
-  app = await makeApp({ jobs, gitlab: connected ? new GitLabClient({ baseUrl: fake.url, token: 'fake-test-token', retryBaseMs: 1 }) : null })
+  app = await makeApp({ jobs, gitlab: connected ? new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'fake-test-token', retryBaseMs: 1 }) : null })
   app.deps.config.gitlabWebhookSecret = SECRET
   admin = await login(app, 'boss', { staff: true })
   pm = await login(app, 'pm', { staff: true })
@@ -96,6 +96,7 @@ const mrHook = (workItemId: string, state: string) =>
       state,
       source_branch: `yoda/${workItemId.slice(0, 8)}-fix`,
       description: '',
+      source_project_id: 11,
     },
   })
 

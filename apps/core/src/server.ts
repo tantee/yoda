@@ -48,7 +48,10 @@ if (settings.previousKeyId && !settings.runsOnPreviousKey) console.warn(`setting
 if (settings.recovery) console.warn(`settings: recovery state (master key ${settings.keyStatus}); stored secrets unavailable`)
 // Live apply (§5.3): `deps.config` and the clients built from settings (JWKS, AI models, GitLab, SMTP) follow
 // every change, here or on another instance (NOTIFY), without a restart. Bootstrap-only values stay from env.
-const live = new LiveSettings({ store: settings, base: config, client: pgClient(db) })
+// Settings tests and the live GitLab client reach loopback only with YODA_OUTBOUND_ALLOW_LOOPBACK=true (dev: the
+// fakes on 127.0.0.1), and never core's own addresses or the compose services' (looked up once, best effort).
+const outbound = { allowLoopback: settings.get('security.outboundAllowLoopback') === true, blockedAddresses: await internalAddresses() }
+const live = new LiveSettings({ store: settings, base: config, client: pgClient(db), outbound })
 await live.listen()
 // §6.4: the portal still prefers NUXT_PUBLIC_KEYCLOAK_* when set; if they disagree with the issuer core checks
 // tokens against, every sign-in loops. Say so loudly (URLs and names only; nothing here is secret).
@@ -74,9 +77,6 @@ const ai = new AiGateway({
     return live.config
   },
 })
-// Settings tests reach loopback only with YODA_OUTBOUND_ALLOW_LOOPBACK=true (dev: the fakes on 127.0.0.1), and
-// never core's own addresses or the compose services' (looked up once, best effort).
-const outbound = { allowLoopback: settings.get('security.outboundAllowLoopback') === true, blockedAddresses: await internalAddresses() }
 // Setup mode (§4.1, §8.2): a new setup token on every start until setup is done, in the log and the 0600 file.
 const tokenFile = setupTokenFile(process.env)
 if (setupState(live.config, settings) === 'required') await issueSetupToken(db, { file: tokenFile, now: new Date() })

@@ -334,6 +334,40 @@ export async function safeFetch(rawUrl: string | URL, opts: SafeFetchOptions = {
   }
 }
 
+/**
+ * A `fetch` for API clients whose host an admin typed (the live GitLab client): every request goes through
+ * `safeFetch` with `policy`, so it gets the same address rules, DNS pinning and no-redirect behaviour as the
+ * settings test. GET, POST, PUT and HEAD with a string body only. Refusals and network failures reject with an
+ * `OutboundError` (a short code, never the URL).
+ */
+export function outboundFetch(policy: OutboundPolicy, opts: { timeoutMs?: number; maxBytes?: number; userAgent?: string } = {}): typeof fetch {
+  return (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = input instanceof Request ? input.url : input
+    const method = (init.method ?? 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'POST' && method !== 'PUT' && method !== 'HEAD') throw new OutboundError('invalid_url')
+    if (init.body !== undefined && init.body !== null && typeof init.body !== 'string') throw new OutboundError('invalid_url')
+    const headers: Record<string, string> = { 'user-agent': opts.userAgent ?? 'yoda-core' }
+    new Headers(init.headers).forEach((v, k) => (headers[k] = v))
+    const res = await safeFetch(url, {
+      method,
+      headers,
+      ...(typeof init.body === 'string' ? { body: init.body } : {}),
+      policy,
+      timeoutMs: opts.timeoutMs,
+      maxBytes: opts.maxBytes,
+    })
+    const out = new Headers()
+    for (const [k, v] of Object.entries(res.headers)) {
+      if (v === undefined) continue
+      for (const one of Array.isArray(v) ? v : [v]) out.append(k, one)
+    }
+    // Statuses outside 200–599 cannot be a Response; they are treated as a bad gateway.
+    const status = res.status >= 200 && res.status <= 599 ? res.status : 502
+    const empty = status === 204 || status === 205 || status === 304 || method === 'HEAD'
+    return new Response(empty ? null : res.body, { status, headers: out })
+  }) as typeof fetch
+}
+
 /** Connection-level failures after which safeFetch tries the next checked address. */
 const RETRY_NEXT = new Set(['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL'])
 

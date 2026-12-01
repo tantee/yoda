@@ -489,6 +489,7 @@
       "mr_opened": "Merge request opened",
       "mr_merged": "Merge request merged",
       "mr_closed": "Merge request closed without merging",
+      "mr_fork_ignored": "Merge request from a fork ignored",
       "pipeline": "Pipeline status changed",
       "note": "New comment in GitLab"
     },

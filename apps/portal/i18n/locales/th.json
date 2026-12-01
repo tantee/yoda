@@ -489,6 +489,7 @@
       "mr_opened": "เปิด merge request แล้ว",
       "mr_merged": "merge แล้ว",
       "mr_closed": "ปิด merge request โดยไม่ merge",
+      "mr_fork_ignored": "ไม่รับ merge request ที่มาจาก fork",
       "pipeline": "สถานะไปป์ไลน์เปลี่ยน",
       "note": "มีความเห็นใหม่ใน GitLab"
     },

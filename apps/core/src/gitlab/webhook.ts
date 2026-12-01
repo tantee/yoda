@@ -85,6 +85,8 @@ const MrHook = z.object({
     state: z.string(),
     source_branch: z.string(),
     description: z.string().nullish(),
+    /** The project the MR's branch lives in; a fork's id differs from `project.id` (the target). */
+    source_project_id: z.number().int().nullish(),
   }),
 })
 
@@ -232,6 +234,7 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>): Promi
     state: a.state,
     sourceBranch: a.source_branch,
     description: a.description ?? '',
+    sourceProjectId: a.source_project_id ?? null,
   })
   return linked === null ? IGNORED : OK
 }
@@ -245,6 +248,12 @@ export type MergeRequestInput = {
   state: string
   sourceBranch: string
   description: string
+  /**
+   * The project the MR's source branch lives in (GitLab's `source_project_id`); null when GitLab did not say. Only
+   * an MR from the target project itself is recorded: a fork's (or an unknown source's) title and branch are
+   * chosen by whoever forked, so it must never link to a work item or accept its code-change task.
+   */
+  sourceProjectId: number | null
   /** The work item the MR belongs to in this repo, when the caller knows it (core opened the MR for a run). */
   linkTo?: { repoId: string; workItemId: string }
 }
@@ -259,6 +268,10 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
   if (!state) return null
   const repos = await reposOf(ctx.tx, a.gitlabProjectId)
   if (!repos.length) return null
+  if (a.sourceProjectId !== a.gitlabProjectId) {
+    await forkIgnored(ctx, repos, a)
+    return null
+  }
   const title = clip(a.title, 500)
   const sourceBranch = clip(a.sourceBranch, 255)
   const rows: string[] = []
@@ -309,6 +322,37 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
     if (!ctx.jobs.some((j) => j.name === 'gitlab-mr-effect' && j.id === mr.id)) ctx.jobs.push({ name: 'gitlab-mr-effect', id: mr.id })
   }
   return rows
+}
+
+/**
+ * An MR from another project (a fork) or from an unknown source: logged (ids only) and audited once per repo and
+ * MR as `gitlab.mr_fork_ignored`, never recorded as a merge request.
+ */
+async function forkIgnored(ctx: WorkCtx, repos: RepoRow[], a: MergeRequestInput): Promise<void> {
+  console.warn(`gitlab: ignored MR !${a.iid} of project ${a.gitlabProjectId} from source project ${a.sourceProjectId ?? 'unknown'} (not the target project)`)
+  for (const repo of repos) {
+    await lockKey(ctx, `gitlab-mr-fork:${repo.id}:${a.iid}`)
+    const [seen] = await ctx.tx
+      .select({ id: events.id })
+      .from(events)
+      .where(
+        and(
+          eq(events.projectId, repo.projectId),
+          eq(events.type, 'gitlab.mr_fork_ignored'),
+          sql`${events.payload}->>'repoId' = ${repo.id}`,
+          sql`${events.payload}->>'mrIid' = ${String(a.iid)}`,
+        ),
+      )
+      .limit(1)
+    if (seen) continue
+    await recordEvent(ctx, {
+      type: 'gitlab.mr_fork_ignored',
+      projectId: repo.projectId,
+      workItemId: null,
+      taskId: null,
+      payload: { repoId: repo.id, path: repo.pathWithNamespace, mrIid: a.iid, sourceProjectId: a.sourceProjectId },
+    })
+  }
 }
 
 /** The work item's current code-change (`implement`) task, latest attempt first. */

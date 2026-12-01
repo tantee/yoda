@@ -276,7 +276,9 @@ export const EventType = z.enum([
   'proposal.created', 'proposal.accepted', 'proposal.rejected', 'proposal.superseded', 'work_item.priority_changed',
   /** The PM or owner set or cleared the target date (payload `{ from, to }`, `YYYY-MM-DD` or null). */
   'work_item.target_date_changed',
-  'gitlab.issue_synced', 'gitlab.issue_sync_failed', 'gitlab.mr_opened', 'gitlab.mr_merged', 'gitlab.mr_closed', 'gitlab.pipeline', 'gitlab.note',
+  'gitlab.issue_synced', 'gitlab.issue_sync_failed', 'gitlab.mr_opened', 'gitlab.mr_merged', 'gitlab.mr_closed',
+  /** An MR whose source project is not its target (a fork): not recorded or linked (payload `{ repoId, mrIid, sourceProjectId }`). */
+  'gitlab.mr_fork_ignored', 'gitlab.pipeline', 'gitlab.note',
   'run.claimed', 'run.progress', 'run.succeeded', 'run.failed', 'run.expired', 'run.parked', 'run.released', 'gitlab.mr_requested',
   /** The weekly AI summary was written (payload `{ week, entryId, version }`) or skipped (`reason`, payload `{ week }`). */
   'status.weekly_summary', 'status.weekly_summary_skipped',

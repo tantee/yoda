@@ -122,6 +122,8 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       state: created.state,
       sourceBranch: input.sourceBranch,
       description: '',
+      // Core opened it from a branch the runner pushed to this repo.
+      sourceProjectId: repo.gitlabProjectId,
       linkTo: { repoId: repo.id, workItemId: read.workItemId },
     })
     const [mr] = await tx

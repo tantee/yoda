@@ -5,6 +5,7 @@ import { buildModels, type ModelSet } from '../ai/models.js'
 import { remoteJwks } from '../auth/jwks.js'
 import type { Config } from '../config.js'
 import { GitLabClient } from '../gitlab/client.js'
+import type { OutboundPolicy } from './outbound.js'
 import { createMailTransport, emailConfigured, type MailTransport } from '../notifications/channels/email.js'
 import { SecretsUnavailableError, type SettingsLog, type SettingsStore } from './store.js'
 
@@ -105,18 +106,20 @@ export type LiveBuilders = {
   mailTransport(config: Config): MailTransport | undefined
 }
 
-export const DEFAULT_BUILDERS: LiveBuilders = {
+/** The default builders; `outbound` is the rules the GitLab client's requests go through (server.ts: as the settings tests'). */
+export const defaultBuilders = (outbound: OutboundPolicy): LiveBuilders => ({
   jwks: remoteJwks,
   models: (c) => buildModels(c),
   gitlab: (c) => {
     if (!c.gitlabUrl || !c.gitlabToken) return null
-    const client = new GitLabClient({ baseUrl: c.gitlabUrl, token: c.gitlabToken })
+    // Through the same outbound rules as the settings test (`safeFetch`): the URL is one an admin typed.
+    const client = new GitLabClient({ baseUrl: c.gitlabUrl, token: c.gitlabToken, policy: outbound })
     // Caches the bot user for the webhook (which never calls GitLab); best effort, the admin status page retries it.
     void client.currentUser().catch(() => console.warn('gitlab: bot user not resolved (GitLab unreachable?)'))
     return client
   },
   mailTransport: (c) => (emailConfigured(c) ? createMailTransport(c) : undefined),
-}
+})
 
 type Held = { [K in keyof LiveBuilders]: ReturnType<LiveBuilders[K]> }
 type HolderName = keyof Held
@@ -193,10 +196,12 @@ export class LiveSettings {
     debounceMs?: number
     /** The postgres.js client to LISTEN on (`pgClient(db)`); without it, `listen()` refuses. */
     client?: Pick<postgres.Sql, 'listen'>
+    /** The outbound rules for clients that call admin-typed URLs (GitLab); default: no loopback, nothing extra blocked. */
+    outbound?: OutboundPolicy
   }) {
     this.store = opts.store
     this.base = opts.base
-    this.build = { ...DEFAULT_BUILDERS, ...opts.build }
+    this.build = { ...defaultBuilders(opts.outbound ?? {}), ...opts.build }
     this.log = opts.log ?? consoleLog
     this.debounceMs = opts.debounceMs ?? 250
     this.client = opts.client ?? null

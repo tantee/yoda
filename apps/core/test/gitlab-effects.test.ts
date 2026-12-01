@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { Task, WorkItemDetail } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { events, knowledgeEntries, mergeRequests, notifications, projectRepos, proposals, tasks, workItemRepos } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -47,6 +47,7 @@ async function mrHook(o: { workItemId: string; project?: number; iid?: number; s
         state: o.state ?? 'opened',
         source_branch: `yoda/${o.workItemId.slice(0, 8)}-fix-${iid}`,
         description: '',
+        source_project_id: project,
       },
     }),
   })
@@ -72,7 +73,7 @@ async function setup(opts: { repos: number[]; autonomy?: 'propose' | 'auto-assig
     sent.push({ name, id: data.id })
     return send(name, data)
   }
-  app = await makeApp({ jobs, gitlab: new GitLabClient({ baseUrl: fake.url, token: 'fake-test-token', retryBaseMs: 1 }) })
+  app = await makeApp({ jobs, gitlab: new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'fake-test-token', retryBaseMs: 1 }) })
   app.deps.config.gitlabWebhookSecret = SECRET
   admin = await login(app, 'boss', { staff: true })
   pm = await login(app, 'pm', { staff: true })
@@ -384,6 +385,23 @@ describe('merge request effects', () => {
       await jobs.drain()
       expect((await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'gitlab.mr_merged'))))).toHaveLength(merged)
       expect(await accepted(id, 'merged_in_gitlab')).toHaveLength(1)
+    })
+
+    it('ignores a related MR from a fork: not recorded, implement stays open', async () => {
+      const id = await itemInDev()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const issue = await issueIid(id)
+        fake.relateMergeRequest(11, issue, { iid: 9, title: 'Fix 9', state: 'opened', source_branch: `yoda/${id.slice(0, 8)}-fix-9`, description: `Closes #${issue}`, source_project_id: 77 })
+        await jobs.send('gitlab-mr-reconcile', { id })
+        await jobs.drain()
+        expect(fake.requests.some((r) => r.method === 'GET' && r.path.endsWith('/related_merge_requests'))).toBe(true)
+        expect(await app.deps.db.select().from(mergeRequests)).toHaveLength(0)
+        expect((await latest(id, 'implement'))!.state).not.toBe('accepted')
+        expect(await app.deps.db.select().from(events).where(eq(events.type, 'gitlab.mr_fork_ignored'))).toHaveLength(1)
+      } finally {
+        warn.mockRestore()
+      }
     })
 
     it('an MR opened before the Dev step accepts the implement task once Dev starts', async () => {

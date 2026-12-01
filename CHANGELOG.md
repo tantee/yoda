@@ -20,6 +20,32 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   (a private IP or no public DNS), the certificate is not publicly trusted (the internal CA: use the Let's Encrypt
   mode in *Network / HTTPS*, or a tunnel), and a secret mismatch (401/403).
 
+## 1.8.2 — 2026-12-01
+
+Two security fixes in the GitLab integration. Nothing to do before or after upgrading from 1.8.1.
+
+### GitLab calls go through the outbound rules
+
+- **The gap.** The settings test checked the GitLab URL with the outbound rules (no cloud metadata, link-local,
+  loopback or compose service addresses; DNS resolved once and pinned; no redirects followed), but the live
+  GitLab client (issue sync, opening merge requests, reconciling, environments) used a plain `fetch`. A GitLab URL
+  that the test refused, or a name that later resolved somewhere else, was still called.
+- **The fix.** Every request of the live client goes through the same rules as the settings test, with the same
+  policy (loopback only with `YODA_OUTBOUND_ALLOW_LOOPBACK=true`, never core's own or the compose services'
+  addresses). A refused request fails with its short code (`blocked_address`, `blocked_host`, ...) in the error,
+  never the URL, and is not retried. Hospital GitLab servers on private addresses (10/8, 172.16/12, 192.168/16,
+  fc00::/7) work as before.
+
+### Merge requests from forks are ignored
+
+- **The gap.** A merge request was linked to a work item by a closing reference to its issue or by the
+  `yoda/<id>-` branch name, whatever project its branch came from. Someone who could open a merge request from a
+  fork could link it to a work item and have its code-change task accepted (and, once merged, the review approved).
+- **The fix.** A merge request whose source project is not the target project (or whose source GitLab did not
+  give) is not recorded, linked or acted on, from the webhook or from the nightly reconcile. Core logs it (ids
+  only) and records `gitlab.mr_fork_ignored` once per repository and merge request on the project's timeline
+  ("Merge request from a fork ignored"). Merge requests from branches of the project itself are unchanged.
+
 ## 1.8.1 — 2026-12-01
 
 Two fixes: in *Admin › System settings › AI › Models per role*, one provider can serve several roles again; and

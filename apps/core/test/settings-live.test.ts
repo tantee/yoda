@@ -69,7 +69,7 @@ function builders(opts: { gitlabFetch?: typeof fetch } = {}) {
   const build: Partial<LiveBuilders> = {
     jwks: (c) => (jwksFor.push(c.oidcIssuer ?? ''), localJwks),
     models: (c) => buildModels(c, () => {}),
-    gitlab: (c) => (c.gitlabUrl && c.gitlabToken ? new GitLabClient({ baseUrl: c.gitlabUrl, token: c.gitlabToken, fetch: opts.gitlabFetch, retryBaseMs: 1 }) : null),
+    gitlab: (c) => (c.gitlabUrl && c.gitlabToken ? new GitLabClient({ baseUrl: c.gitlabUrl, token: c.gitlabToken, policy: {}, fetch: opts.gitlabFetch, retryBaseMs: 1 }) : null),
     mailTransport: (c) => {
       if (!c.smtpHost || !c.mailFrom) return undefined
       const t = fakeTransport(c.smtpHost)
@@ -160,6 +160,26 @@ describe('live settings', () => {
     await store.clear('smtp.host', admin)
     expect(deps.mailTransport).toBeUndefined()
     await expect(email().send({ personId: 'p', email: 'c@example.org' }, msg)).rejects.toMatchObject({ code: 'not_configured' })
+  })
+
+  it('builds the live GitLab client behind the outbound rules it is given (as the settings test)', async () => {
+    const store = await open()
+    await store.set('gitlab.url', 'http://127.0.0.1:9', admin)
+    await store.set('gitlab.token', 'token-a-placeholder', admin)
+    const { build } = builders()
+    delete build.gitlab
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const strict = new LiveSettings({ store, base: testConfig(), build, log: quiet(), outbound: {} })
+      opened.push(strict)
+      await expect(strict.gitlab!.getProject(1)).rejects.toThrow(/blocked_address/)
+      const dev = new LiveSettings({ store, base: testConfig(), build, log: quiet(), outbound: { allowLoopback: true } })
+      opened.push(dev)
+      // Allowed through: the request is made (nothing listens on port 9, so it fails as a network error).
+      await expect(dev.gitlab!.getProject(1)).rejects.toThrow(/network or timeout/)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('uses a new GitLab token on the next call; a call in flight completes with the old client', async () => {

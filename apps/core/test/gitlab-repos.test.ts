@@ -21,7 +21,7 @@ async function setup(connected = true) {
   fake = await startFakeGitLab()
   fake.addProject('dept/lab-report')
   fake.addProject('dept/lab-web')
-  app = await makeApp({ gitlab: connected ? new GitLabClient({ baseUrl: fake.url, token: 'secret-token', retryBaseMs: 1 }) : null })
+  app = await makeApp({ gitlab: connected ? new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'secret-token', retryBaseMs: 1 }) : null })
   admin = await login(app, 'boss', { staff: true })
   pm = await login(app, 'pm', { staff: true })
   dev = await login(app, 'dev', { staff: true })

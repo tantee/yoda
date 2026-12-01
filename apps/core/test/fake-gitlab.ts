@@ -13,7 +13,7 @@ export type FakeEnvironment = {
   tier: string | null
   last_deployment: { ref: string; sha: string; status: string; created_at: string; updated_at: string; deployable: { finished_at: string | null } | null } | null
 }
-export type FakeMergeRequest = { project_id: number; iid: number; title: string; web_url: string; state: string; source_branch: string; description: string }
+export type FakeMergeRequest = { project_id: number; iid: number; title: string; web_url: string; state: string; source_branch: string; description: string; source_project_id?: number | null }
 
 /** GitLab's basic search splits on non-alphanumerics and needs every term (here: as a whole word). */
 const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
@@ -69,7 +69,7 @@ export class FakeGitLab {
     const project = this.projects.find((p) => p.id === pid)!
     const k = `${projectId}/${issueIid}`
     const list = (this.related.get(k) ?? []).filter((m) => !(m.project_id === pid && m.iid === mr.iid))
-    const full = { ...mr, project_id: pid, web_url: `${project.web_url}/-/merge_requests/${mr.iid}` }
+    const full = { source_project_id: pid, ...mr, project_id: pid, web_url: `${project.web_url}/-/merge_requests/${mr.iid}` }
     this.related.set(k, [...list, full])
     return full
   }
