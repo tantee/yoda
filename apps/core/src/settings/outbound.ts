@@ -17,7 +17,8 @@ import { networkInterfaces } from 'node:os'
  * - Blocked: cloud metadata, link-local, unspecified, multicast, reserved, loopback (unless the policy allows it:
  *   dev only), and the compose service names. Service names are blocked by name only: the compose network's
  *   addresses are private and so cannot be told apart from a hospital host.
- * - No redirects are followed (the 3xx is returned), 5 s to connect, 10 s in all, 64 KB of response at most.
+ * - No redirects are followed (the 3xx is returned), 5 s to connect, 10 s in all, 64 KB of response at most
+ *   (a caller may set its own size and time limits for one call: the AI models list reads up to 16 MB).
  * - Errors are short codes and never carry an address, a URL or a server's text.
  */
 

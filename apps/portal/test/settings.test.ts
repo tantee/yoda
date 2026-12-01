@@ -22,6 +22,7 @@ import {
   changedFieldErrors,
   checkDetails,
   checkLabelKey,
+  checkMessage,
   draftChanges,
   enumOptions,
   fieldKind,
@@ -386,6 +387,21 @@ describe('test result codes', () => {
     expect(d!.endsWith('…')).toBe(true)
     expect(checkDetails({ id: 'bot', ok: true, ms: 1, detail: { username: 'yoda_bot', scopes: ['api', 'read_user'] } })).toEqual(['username: yoda_bot', 'scopes: api, read_user'])
   })
+  it('words a model-list warning with its reason when core sent one (a draft endpoint gets none)', () => {
+    const t = (key: string, named?: Record<string, string>) => `${key}${named && Object.keys(named).length ? JSON.stringify(named) : ''}`
+    expect(checkMessage({ code: 'models_unlisted', detail: { reason: 'too_large', models: null } }, t)).toBe(
+      'settings.test.modelsUnlistedReason{"reason":"settings.test.code.too_large"}',
+    )
+    expect(JSON.parse(checkMessage({ code: 'models_unlisted', detail: { reason: 'http_502', models: null } }, t).replace('settings.test.modelsUnlistedReason', ''))).toEqual({
+      reason: 'settings.test.code.http{"status":"502"}',
+    })
+    expect(checkMessage({ code: 'models_unlisted' }, t)).toBe('settings.test.code.models_unlisted')
+    expect(checkMessage({ code: 'timeout' }, t)).toBe('settings.test.code.timeout')
+    // The reason is worded in the message, not repeated as a raw detail; the missing model IDs are shown.
+    expect(checkDetails({ id: 'models', ok: true, ms: 1, warning: true, code: 'models_unlisted', detail: { reason: 'too_large', models: null } })).toEqual([])
+    expect(checkDetails({ id: 'models', ok: true, ms: 1, warning: true, code: 'model_not_listed', detail: { models: 2, ids: ['a', 'b'], missing: ['c'] } })).toEqual(['models: 2', 'missing: c'])
+    for (const key of ['settings.test.modelsUnlistedReason', 'settings.test.passedWarnings']) expect(hasText(key), key).toBe(true)
+  })
   it('every code core can return is known and has th and en text', () => {
     const core = ['settings/tests.ts', 'settings/outbound.ts', 'local/oidc-change.ts', 'routes/setup-wizard.ts'].map(f => readFileSync(new URL(`../../core/src/${f}`, import.meta.url), 'utf8')).join('\n')
     const found = new Set<string>()
@@ -575,6 +591,24 @@ describe('TestResult, ApplyHint, RestartBanner', () => {
     expect(html).toContain('settings.test.code.auth_rejected')
     expect(html).toContain('settings.test.seconds(s=1.2)')
     expect(html).toContain('settings.test.draftNote')
+  })
+  it('a check that passed with a warning shows its message, and the result reads as passed with warnings', async () => {
+    const result = {
+      action: 'ai' as const,
+      ok: true,
+      checks: [
+        { id: 'models', ok: true, ms: 600, warning: true, code: 'models_unlisted', detail: { reason: 'too_large', models: null } },
+        { id: 'completion', ok: true, ms: 900, detail: { model: 'openai/gpt-6-luna' } },
+      ],
+    }
+    const html = await render(TestResult, { result })
+    expect(html).toContain('settings.test.passedWarnings')
+    expect(html).toContain('settings.test.modelsUnlistedReason(reason=settings.test.code.too_large)')
+    expect(html).toContain('data-warning="true"')
+    expect(html).not.toContain('reason: too_large')
+    const clean = await render(TestResult, { result: { ...result, checks: [result.checks[1]!] } })
+    expect(clean).toContain('settings.test.passed')
+    expect(clean).not.toContain('passedWarnings')
   })
   it('apply hints and the restart banner', async () => {
     expect(await render(ApplyHint, { mode: 'reconnect' })).toContain('settings.apply.reconnect')

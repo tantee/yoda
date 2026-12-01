@@ -4,6 +4,33 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.7.2 — 2026-12-01
+
+A fix for the AI provider test with OpenRouter and other providers with large model catalogs. Nothing else
+changes; a host where 1.7.1 runs upgrades as usual.
+
+### The AI provider test and large model catalogs
+
+- **The bug.** In *Admin › System settings › AI*, **Test connection** on the extra provider with the OpenRouter
+  preset and a valid key failed at its first step, *Model list*, in under a second with "The answer was too large"
+  (`too_large` in the change log). The test read at most 256 KB of the provider's `GET /models`, and OpenRouter's
+  catalog is several MB of JSON (hundreds of models, each with a description and pricing). Together's, OpenAI's
+  and Gemini's lists grow the same way.
+- **Now** the model list, and only it, may be up to 16 MB and take 30 s; every other settings request keeps the
+  SSRF guard's 64 KB and 10 s limits. Only the model IDs are kept.
+- **A model list that still cannot be read is a warning, not a failure.** Too large, a 5xx, or an answer that is
+  not a models list shows ⚠ *Could not list the models (reason); the other steps still ran*, and the tiny
+  completion and embedding run as before; the result reads *Passed, with warnings*. A rejected key, or a server
+  that cannot be reached or may not be called (DNS, TLS, connection, time-out, SSRF guard), still fails the test
+  and stops it. The whole-card test (no provider chosen) treats a provider's list the same way.
+- **The configured models are checked against the list** when it was fetched: a role model the provider serves
+  that the list does not show is a warning (*model_not_listed*, with the missing IDs), since some servers answer to
+  names they do not list; the tiny completion then checks it directly. An Ollama model configured without a tag
+  (`bge-m3`) counts as listed when Ollama lists it as `bge-m3:latest`.
+- Tests: every preset (OpenAI, Ollama, vLLM, Typhoon, OpenRouter, DeepSeek, Groq, Together, Gemini) against a
+  fake provider answering a catalog of realistic size (OpenRouter's at 4 to 6 MB), an over-cap, 5xx and non-JSON
+  list, a rejected key, and the portal's wording of the warnings.
+
 ## 1.7.1 — 2026-12-01
 
 A fix for the built-in Keycloak on virtual machines whose CPU model lacks x86-64-v2, and clearer failure messages

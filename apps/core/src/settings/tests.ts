@@ -44,7 +44,7 @@ export type TestContext = {
   onTelegramUsername?: (username: string) => Promise<void>
 }
 
-type Outcome = { ok: boolean; code?: string; detail?: SettingsTestCheck['detail'] }
+type Outcome = { ok: boolean; code?: string; warning?: boolean; detail?: SettingsTestCheck['detail'] }
 
 class CheckFailed extends Error {
   constructor(
@@ -64,7 +64,7 @@ async function check(id: string, fn: () => Promise<Outcome | void>): Promise<Set
   const ms = () => Math.round(performance.now() - started)
   try {
     const r = (await fn()) ?? { ok: true }
-    return { id, ok: r.ok, ms: ms(), ...(r.code ? { code: r.code } : {}), ...(r.detail ? { detail: r.detail } : {}) }
+    return { id, ok: r.ok, ms: ms(), ...(r.code ? { code: r.code } : {}), ...(r.warning ? { warning: true } : {}), ...(r.detail ? { detail: r.detail } : {}) }
   } catch (err) {
     if (err instanceof CheckFailed) return { id, ok: false, ms: ms(), code: err.code, ...(err.detail ? { detail: err.detail } : {}) }
     if (err instanceof OutboundError) return { id, ok: false, ms: ms(), code: err.code }
@@ -337,14 +337,63 @@ function slotProblem(t: SlotTarget, id: string): SettingsTestCheck | null {
   return null
 }
 
+/**
+ * The models list may be large: OpenRouter's catalog is several MB of JSON (hundreds of models, each with its
+ * description and pricing), and Together's, Groq's and OpenAI's grow too. This one call may read up to 16 MB and
+ * take 30 s; every other request keeps safeOutbound's defaults. Only the IDs are kept.
+ */
+export const MODELS_MAX_BYTES = 16 * 1024 * 1024
+const MODELS_TIMEOUT_MS = 30_000
+
 /** Lists the slot's models (free: no tokens). Null when the server has no models endpoint (404). */
 async function listModels(ctx: TestContext, t: SlotTarget): Promise<Set<string> | null> {
   const url = t.slot === 'anthropic' ? `${t.base}/v1/models?limit=1000` : `${t.base}/models`
-  const res = await safeFetch(url, { headers: slotHeaders(t), policy: ctx.policy, maxBytes: 256 * 1024 })
+  const res = await safeFetch(url, { headers: slotHeaders(t), policy: ctx.policy, maxBytes: MODELS_MAX_BYTES, timeoutMs: MODELS_TIMEOUT_MS })
   if (res.status === 404 && t.slot !== 'anthropic') return null
   expectOk(res)
   return modelIds(json(res))
 }
+
+/**
+ * Failures of the models list that end the test: the key is wrong, or the server cannot be reached or may not be
+ * called. Anything else (too large, an odd answer, a 5xx) only means the list is unknown: a warning, and the
+ * completion and embedding steps still run.
+ */
+const MODELS_HARD_FAILURES = new Set([
+  'auth_rejected',
+  'invalid_url',
+  'scheme_not_allowed',
+  'https_required',
+  'blocked_host',
+  'blocked_address',
+  'blocked_port',
+  'dns_failed',
+  'connect_failed',
+  'tls_failed',
+  // A connection that hangs (the 5 s connect limit, or nothing within 30 s): the next steps would hang too.
+  'timeout',
+])
+
+type Listing = { ok: true; ids: Set<string> | null } | { ok: false; code: string }
+
+/** `listModels`, with a failure turned into its code. */
+async function tryListModels(ctx: TestContext, t: SlotTarget): Promise<Listing> {
+  try {
+    return { ok: true, ids: await listModels(ctx, t) }
+  } catch (err) {
+    if (err instanceof CheckFailed || err instanceof OutboundError) return { ok: false, code: err.code }
+    return { ok: false, code: 'failed' }
+  }
+}
+
+/** The models check's outcome for a failed listing: a hard failure, or the `models_unlisted` warning. */
+function unlisted(code: string): Outcome {
+  if (MODELS_HARD_FAILURES.has(code)) return fail(code)
+  return { ok: true, warning: true, code: 'models_unlisted', detail: { reason: code, models: null } }
+}
+
+/** In the list, also as Ollama names it: a model pulled without a tag is listed as `name:latest`. */
+const isListed = (ids: Set<string>, model: string) => ids.has(model) || (!model.includes(':') && ids.has(`${model}:latest`))
 
 /** Model IDs shown back to the admin (saved endpoints only; a draft endpoint gets booleans): short and few. */
 const MAX_LISTED = 50
@@ -377,8 +426,15 @@ async function ai(ctx: TestContext): Promise<SettingsTestCheck[]> {
     }
     checks.push(
       await check(slot, async () => {
-        listed[slot] = await listModels(ctx, t)
-        return { ok: true, detail: { models: listed[slot]?.size ?? null } }
+        const r = await tryListModels(ctx, t)
+        // An unknown list (null) skips the model checks below; a hard failure leaves them `provider_unavailable`.
+        if (!r.ok) {
+          const outcome = unlisted(r.code)
+          listed[slot] = null
+          return outcome
+        }
+        listed[slot] = r.ids
+        return { ok: true, detail: { models: r.ids?.size ?? null } }
       }),
     )
   }
@@ -392,7 +448,7 @@ async function ai(ctx: TestContext): Promise<SettingsTestCheck[]> {
         const ids = listed[provider]
         if (ids === undefined) fail('provider_unavailable')
         const priced = free || isPriced(model)
-        if (ids && ids.size && !ids.has(model)) fail('model_not_found', { priced })
+        if (ids && ids.size && !isListed(ids, model)) fail('model_not_found', { priced })
         return { ok: true, detail: { priced } }
       }),
     )
@@ -415,11 +471,18 @@ async function aiProvider(ctx: TestContext, slot: AiProviderSlot): Promise<Setti
   const chatModel = roleModel('fast') ?? roleModel('draft') ?? suggestions.fast[0] ?? suggestions.draft[0] ?? null
   const embedModel = roleModel('embed')
 
-  let listed: Set<string> | null = null
   const checks: SettingsTestCheck[] = [
     await check('models', async () => {
-      listed = await listModels(ctx, t)
-      const detail: SettingsTestCheck['detail'] = listed ? { models: listed.size, ids: shownIds(listed) } : { models: null }
+      const r = await tryListModels(ctx, t)
+      if (!r.ok) return unlisted(r.code)
+      const listed = r.ids
+      if (!listed) return { ok: true, detail: { models: null } }
+      const detail: SettingsTestCheck['detail'] = { models: listed.size, ids: shownIds(listed) }
+      // The role models this provider serves, checked against the list when it has one. A name the list does not
+      // show is a warning, not a failure: some servers answer to aliases they do not list (Ollama's `:latest`).
+      const configured = [...new Set((['draft', 'fast', 'embed'] as const).map(roleModel).filter((m): m is string => !!m))]
+      const missing = listed.size ? configured.filter((m) => !isListed(listed, m)) : []
+      if (missing.length) return { ok: true, warning: true, code: 'model_not_listed', detail: { ...detail, missing: missing.map((m) => m.slice(0, 120)) } }
       return { ok: true, detail }
     }),
   ]

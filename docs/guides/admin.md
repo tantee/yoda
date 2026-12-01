@@ -114,7 +114,9 @@ setting.
   another provider: enter the new provider's key in the same save.
 - **Test connection** on each card lists the provider's models (they then show in the model lists), asks one tiny
   question with the model it serves (or the type's suggestion), and makes one embedding when it serves the
-  embedding role, which must come back 1024 wide. It costs a few tokens. It goes through the same address checks as
+  embedding role, which must come back 1024 wide. It costs a few tokens. A model list that cannot be read (a
+  catalog over 16 MB, an error from the provider) is a warning, not a failure: the other steps still run, and the
+  result reads *Passed, with warnings*. A configured model the list does not show is a warning too. It goes through the same address checks as
   the other tests: hospital addresses (10/8, 172.16/12, 192.168/16) are allowed, the server itself and cloud
   metadata addresses are not. The **Test** button under the cards checks every provider in use without spending
   tokens.

@@ -1731,6 +1731,8 @@
       "draftHint": "Tests use the unsaved form values",
       "draftNote": "Used the unsaved form values; you can test before saving",
       "passed": "Passed",
+      "passedWarnings": "Passed, with warnings",
+      "modelsUnlistedReason": "Could not list the models ({reason}); the other steps still ran",
       "failed": "Failed",
       "seconds": "{s} s",
       "code": {
@@ -1758,6 +1760,8 @@
         "webhook_not_registered": "The webhook is not registered at the portal address",
         "missing_scope": "The token lacks the api scope",
         "model_not_found": "The provider does not have this model",
+        "models_unlisted": "Could not list the models; the other steps still ran",
+        "model_not_listed": "The model list does not show a configured model; the tiny completion checks it directly",
         "provider_unavailable": "This model's provider is not configured",
         "no_embeddings": "This provider has no embedding models",
         "http": "The server answered HTTP {status}",

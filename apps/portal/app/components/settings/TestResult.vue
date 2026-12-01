@@ -1,24 +1,25 @@
 <script setup lang="ts">
 import type { SettingsTestResult } from '@yoda/shared'
 import { useI18n } from '#imports'
-import { checkDetails, checkLabelKey, testCodeMessage } from '~/utils/settings'
+import { computed } from 'vue'
+import { checkDetails, checkLabelKey, checkMessage } from '~/utils/settings'
 
 /**
  * The result of a test button (proposal §5.2, 8.5): pass or fail, then each check with its time and, on failure,
- * what the short code means. Core returns codes only, never a server's own text.
+ * what the short code means. A check that passed with a warning (the AI model list could not be fetched) shows
+ * its code too. Core returns codes only, never a server's own text.
  */
-defineProps<{ result: SettingsTestResult; draft?: boolean }>()
+const props = defineProps<{ result: SettingsTestResult; draft?: boolean }>()
 const { t } = useI18n()
-const message = (code: string | undefined) => {
-  const m = testCodeMessage(code)
-  return t(m.key, m.named ?? {})
-}
+const message = (c: SettingsTestResult['checks'][number]) => checkMessage(c, (k, named) => t(k, named ?? {}))
+const warned = computed(() => props.result.ok && props.result.checks.some((c) => c.warning))
+const icon = (c: SettingsTestResult['checks'][number]) => (!c.ok ? 'mdi-close' : c.warning ? 'mdi-alert-outline' : 'mdi-check')
 const secs = (ms: number) => (ms / 1000).toFixed(1)
 </script>
 
 <template>
   <v-alert
-    :type="result.ok ? 'success' : 'error'"
+    :type="!result.ok ? 'error' : warned ? 'warning' : 'success'"
     variant="tonal"
     density="compact"
     class="test-result"
@@ -26,14 +27,14 @@ const secs = (ms: number) => (ms / 1000).toFixed(1)
     :data-ok="result.ok"
     data-testid="test-result"
   >
-    <div class="font-weight-medium">{{ result.ok ? t('settings.test.passed') : t('settings.test.failed') }}</div>
+    <div class="font-weight-medium">{{ !result.ok ? t('settings.test.failed') : warned ? t('settings.test.passedWarnings') : t('settings.test.passed') }}</div>
     <ul class="test-result__checks text-body-2">
-      <li v-for="c in result.checks" :key="c.id" :data-check="c.id" :data-ok="c.ok" data-testid="test-check">
-        <v-icon :icon="c.ok ? 'mdi-check' : 'mdi-close'" size="16" aria-hidden="true" />
+      <li v-for="c in result.checks" :key="c.id" :data-check="c.id" :data-ok="c.ok" :data-warning="c.warning ? true : undefined" data-testid="test-check">
+        <v-icon :icon="icon(c)" size="16" aria-hidden="true" />
         <span>
           <span class="font-weight-medium">{{ t(checkLabelKey(c.id)) }}</span>
           <span class="text-medium-emphasis"> · {{ t('settings.test.seconds', { s: secs(c.ms) }) }}</span>
-          <span v-if="!c.ok"> · <span data-testid="test-code">{{ message(c.code) }}</span></span>
+          <span v-if="!c.ok || c.warning"> · <span data-testid="test-code">{{ message(c) }}</span></span>
           <span v-for="d in checkDetails(c)" :key="d" class="setting-code ml-1">{{ d }}</span>
         </span>
       </li>
