@@ -53,6 +53,8 @@ export class HttpError extends Error {
         | 'invalid_code'
         | 'weak_password'
         | 'recovery_mode'
+        | 'no_connection_for_host'
+        | 'connection_in_use'
       /** Machine-readable detail for some errors (runner claims: why `invalid_state`; a setting's lock reason). */
       reason?: string
       /** The setting an error is about (settings API). */

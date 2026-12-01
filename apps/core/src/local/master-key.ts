@@ -2,7 +2,8 @@ import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from 'n
 import { dirname } from 'node:path'
 import { and, eq, isNotNull, ne } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { localAdmins, localRecoveryCodes, localSessions, settings, setupState } from '../db/schema.js'
+import { codeHostConnections, localAdmins, localRecoveryCodes, localSessions, settings, setupState } from '../db/schema.js'
+import { codeHostAad } from '../code-hosts/connections.js'
 import { checkCanary, encodeMasterKey, makeCanary, rewrapBlob, rewrapEnvelope, SecretDecryptError, type MasterKey } from '../settings/crypto.js'
 import type { SettingsStore } from '../settings/store.js'
 import { MasterKeyUnavailable, RECOVERY_CODE_COUNT, totpAad, type AdminRow } from './break-glass.js'
@@ -72,6 +73,54 @@ export function rotationPreflight(store: SettingsStore, setupDone: boolean = sto
   if (store.runsOnPreviousKey) throw new RotationRefused('stale_key_file')
 }
 
+
+type HostBlobs = { id: string; slug: string; tokenBlob: Buffer | null; tokenKeyId: string | null; webhookSecretBlob: Buffer | null; webhookSecretKeyId: string | null }
+type HostSet = { id: string; tokenBlob?: Buffer; tokenKeyId?: string; webhookSecretBlob?: Buffer; webhookSecretKeyId?: string }
+
+/**
+ * Re-wraps the code host connections' sealed token and webhook secret (code-hosts/connections.ts) under `to`; with
+ * `onlyNot`, only blobs not already under that key id (`--finish`). Unreadable ones are named in `unreadable`.
+ */
+function rewrapHosts(rows: HostBlobs[], all: MasterKey[], to: MasterKey, unreadable: string[], onlyNot?: string): HostSet[] {
+  const out: HostSet[] = []
+  for (const h of rows) {
+    const set: HostSet = { id: h.id }
+    for (const [field, blob, keyId] of [
+      ['token', h.tokenBlob, h.tokenKeyId],
+      ['webhook_secret', h.webhookSecretBlob, h.webhookSecretKeyId],
+    ] as const) {
+      if (!blob || !keyId || (onlyNot && keyId === onlyNot)) continue
+      try {
+        const r = rewrapBlob(all, to, codeHostAad(h.id, field), blob, keyId)
+        if (field === 'token') Object.assign(set, { tokenBlob: r.blob, tokenKeyId: r.keyId })
+        else Object.assign(set, { webhookSecretBlob: r.blob, webhookSecretKeyId: r.keyId })
+      } catch (err) {
+        if (!(err instanceof SecretDecryptError)) throw err
+        unreadable.push(`code_host:${h.slug}:${field}`)
+      }
+    }
+    if (Object.keys(set).length > 1) out.push(set)
+  }
+  return out
+}
+
+const hostBlobs = (tx: Tx) =>
+  tx
+    .select({
+      id: codeHostConnections.id,
+      slug: codeHostConnections.slug,
+      tokenBlob: codeHostConnections.tokenBlob,
+      tokenKeyId: codeHostConnections.tokenKeyId,
+      webhookSecretBlob: codeHostConnections.webhookSecretBlob,
+      webhookSecretKeyId: codeHostConnections.webhookSecretKeyId,
+    })
+    .from(codeHostConnections)
+    .for('update')
+
+async function writeHosts(tx: Tx, sets: HostSet[]): Promise<void> {
+  for (const { id, ...set } of sets) await tx.update(codeHostConnections).set(set).where(eq(codeHostConnections.id, id))
+}
+
 /** Re-wraps everything under `to` (see the module comment). `dryRun` does every step, then rolls back. */
 export async function rotateMasterKey(
   deps: { db: Db; settings: SettingsStore },
@@ -111,8 +160,10 @@ export async function rotateMasterKey(
           unreadable.push(`local_admin:${a.username}`)
         }
       }
+      const hosts = rewrapHosts(await hostBlobs(tx), all, to, unreadable)
       if (unreadable.length) throw new RotationRefused('unreadable', unreadable)
 
+      await writeHosts(tx, hosts)
       for (const r of rewrapped) {
         await tx.update(settings).set({ keyId: r.keyId, wrappedDek: r.wrappedDek, dekNonce: r.dekNonce }).where(eq(settings.key, r.key))
       }
@@ -189,7 +240,10 @@ export async function finishRotation(deps: { db: Db; settings: SettingsStore }, 
         unreadable.push(`local_admin:${a.username}`)
       }
     }
+    const hosts = rewrapHosts(await hostBlobs(tx), keys.all, keys.current, unreadable, keys.current.id)
     if (unreadable.length) throw new RotationRefused('unreadable', unreadable)
+    await writeHosts(tx, hosts)
+    moved += hosts.length
     await deps.settings.audit({ action: 'master_key.rotation_finished', actor, newValue: { previousKeyId: prev.id, moved }, result: 'ok' }, tx)
     return { previousKeyId: prev.id, moved }
   })
@@ -213,6 +267,16 @@ export async function resetLostMasterKey(
     const rows = await tx.select({ key: settings.key, keyId: settings.keyId }).from(settings).where(isNotNull(settings.ciphertext)).for('update')
     const dropped = rows.filter((r) => r.keyId !== mk.id).map((r) => r.key).sort()
     for (const key of dropped) await tx.delete(settings).where(eq(settings.key, key))
+    // Code host secrets sealed with the lost key: cleared (the connection shows "token not set" until re-entered).
+    for (const h of await hostBlobs(tx)) {
+      const clear: Partial<HostSet> = {}
+      if (h.tokenKeyId && h.tokenKeyId !== mk.id) Object.assign(clear, { tokenBlob: null, tokenKeyId: null })
+      if (h.webhookSecretKeyId && h.webhookSecretKeyId !== mk.id) Object.assign(clear, { webhookSecretBlob: null, webhookSecretKeyId: null })
+      if (!Object.keys(clear).length) continue
+      await tx.update(codeHostConnections).set(clear as never).where(eq(codeHostConnections.id, h.id))
+      if ('tokenBlob' in clear) dropped.push(`code_host:${h.slug}:token`)
+      if ('webhookSecretBlob' in clear) dropped.push(`code_host:${h.slug}:webhook_secret`)
+    }
     const totp = await tx
       .update(localAdmins)
       .set({ totpSecret: null, totpKeyId: null, totpEnabled: false, totpLastStep: null })

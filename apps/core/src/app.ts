@@ -1,3 +1,4 @@
+import { ensureLegacyConnection } from './code-hosts/connections.js'
 import multipart from '@fastify/multipart'
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import type { JWTVerifyGetKey } from 'jose'
@@ -153,6 +154,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const hops = deps.config.trustedProxyHops ?? 1
   const app = Fastify({ logger: process.env.VITEST ? false : LOGGER_OPTIONS, trustProxy: trustProxy(hops) })
   app.decorate('deps', deps)
+  // 1.9.0: the single GitLab of 1.8.x becomes the legacy code host connection, and repos linked before get it.
+  await ensureLegacyConnection(deps)
   let proxyWarned = false
   app.addHook('onRequest', async (request) => {
     if (proxyWarned || !outerProxyHint(request.socket.remoteAddress ?? '', request.headers['x-forwarded-for'], hops)) return

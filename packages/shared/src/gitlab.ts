@@ -10,12 +10,23 @@ export const Repo = z.object({
   webUrl: z.string().url(),
   /** Null for an empty GitLab project (no commits yet). */
   defaultBranch: z.string().nullable(),
+  /** The code host connection the repo was linked through (null only before the 1.9.0 backfill ran). */
+  connection: z.object({ id: uuid, slug: z.string(), name: z.string(), type: z.enum(['gitlab', 'github']) }).nullable(),
   createdAt: z.string(),
 })
 export type Repo = z.infer<typeof Repo>
 
-/** Links a GitLab project to a portal project by its path, e.g. `group/sub/app`. */
-export const RepoLink = z.object({ path: z.string().trim().min(1).max(300) })
+/**
+ * Links a GitLab project to a portal project: by `path` (`group/sub/app`) through `connectionId` (default: the
+ * default connection), or by its web `url`, whose host picks the connection.
+ */
+export const RepoLink = z
+  .object({
+    connectionId: uuid.optional(),
+    path: z.string().trim().min(1).max(300).optional(),
+    url: z.string().trim().url().max(500).optional(),
+  })
+  .refine((v) => !!v.path !== !!v.url, { message: 'give a path or a url' })
 export type RepoLink = z.infer<typeof RepoLink>
 
 export const IssueSyncStatus = z.enum(['pending', 'synced', 'failed'])

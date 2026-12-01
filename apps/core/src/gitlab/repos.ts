@@ -1,12 +1,22 @@
 import type { Repo, WorkItemCode } from '@yoda/shared'
 import { and, asc, eq, isNotNull } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
+import { codeHostConnections, mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { templateById } from '../workflow/seed.js'
 
 type Conn = Db | Tx
 
-export function toRepo(r: typeof projectRepos.$inferSelect): Repo {
+type ConnRef = Pick<typeof codeHostConnections.$inferSelect, 'id' | 'slug' | 'name' | 'type'> | null
+
+/** The connection columns a `Repo` shows (left-joined: null only before the 1.9.0 backfill). */
+export const connRef = {
+  id: codeHostConnections.id,
+  slug: codeHostConnections.slug,
+  name: codeHostConnections.name,
+  type: codeHostConnections.type,
+}
+
+export function toRepo(r: typeof projectRepos.$inferSelect, conn: ConnRef): Repo {
   return {
     id: r.id,
     projectId: r.projectId,
@@ -14,13 +24,19 @@ export function toRepo(r: typeof projectRepos.$inferSelect): Repo {
     pathWithNamespace: r.pathWithNamespace,
     webUrl: r.webUrl,
     defaultBranch: r.defaultBranch,
+    connection: conn?.id ? { id: conn.id, slug: conn.slug, name: conn.name, type: conn.type as 'gitlab' | 'github' } : null,
     createdAt: r.createdAt.toISOString(),
   }
 }
 
 export async function listProjectRepos(db: Conn, projectId: string): Promise<Repo[]> {
-  const rows = await db.select().from(projectRepos).where(eq(projectRepos.projectId, projectId)).orderBy(asc(projectRepos.pathWithNamespace), asc(projectRepos.id))
-  return rows.map(toRepo)
+  const rows = await db
+    .select({ repo: projectRepos, conn: connRef })
+    .from(projectRepos)
+    .leftJoin(codeHostConnections, eq(codeHostConnections.id, projectRepos.connectionId))
+    .where(eq(projectRepos.projectId, projectId))
+    .orderBy(asc(projectRepos.pathWithNamespace), asc(projectRepos.id))
+  return rows.map((r) => toRepo(r.repo, r.conn))
 }
 
 /** True once any work item has a GitLab issue in the repo. */
@@ -45,14 +61,15 @@ export async function devStarted(db: Conn, item: { id: string; templateId: strin
 
 export async function workItemCode(db: Conn, item: typeof workItems.$inferSelect, connected: boolean): Promise<WorkItemCode> {
   const links = await db
-    .select({ repo: projectRepos, link: workItemRepos })
+    .select({ repo: projectRepos, link: workItemRepos, conn: connRef })
     .from(workItemRepos)
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
+    .leftJoin(codeHostConnections, eq(codeHostConnections.id, projectRepos.connectionId))
     .where(eq(workItemRepos.workItemId, item.id))
     .orderBy(asc(projectRepos.pathWithNamespace), asc(projectRepos.id))
   const mrs = await db.select().from(mergeRequests).where(eq(mergeRequests.workItemId, item.id)).orderBy(asc(mergeRequests.createdAt), asc(mergeRequests.id))
   return {
-    repos: links.map((l) => toRepo(l.repo)),
+    repos: links.map((l) => toRepo(l.repo, l.conn)),
     issues: links.map(({ repo, link }) => ({
       repoId: repo.id,
       pathWithNamespace: repo.pathWithNamespace,

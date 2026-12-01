@@ -29,7 +29,7 @@ import {
   workItemRepos,
   workItems,
 } from '../db/schema.js'
-import { toRepo } from '../gitlab/repos.js'
+import { listProjectRepos } from '../gitlab/repos.js'
 import { DAY_START } from '../work/assign.js'
 import { canSeeProject } from '../work/queries.js'
 import { bangkokDate, computeHealth, HEALTH_RULES, type HealthItem } from './health.js'
@@ -396,7 +396,7 @@ export async function getProjectStatus(
     board(db, items),
     peopleLoad(db, projectId),
     recentEvents(db, projectId),
-    db.select().from(projectRepos).where(eq(projectRepos.projectId, projectId)).orderBy(asc(projectRepos.pathWithNamespace)),
+    listProjectRepos(db, projectId),
     weeklySummaries(db, projectId, currentWeek),
   ])
   const open = [...ds]
@@ -419,7 +419,7 @@ export async function getProjectStatus(
     people: load,
     recentEvents: timeline,
     discussions: open,
-    repos: repos.map(toRepo),
+    repos,
     weeklySummary: weekly.latest,
     weeklyInProgress: weekly.inProgress,
     currentWeek,

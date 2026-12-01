@@ -1,3 +1,5 @@
+import type { SettingsStore } from '../settings/store.js'
+import type { OutboundPolicy } from '../settings/outbound.js'
 import type { TaskResult } from '@yoda/shared'
 import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
@@ -6,10 +8,17 @@ import type { JobRun } from '../jobs/queue.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { templateById } from '../workflow/seed.js'
 import { aiTitle } from '../defects/ai-view.js'
+import { clientForRepo } from '../code-hosts/connections.js'
 import { GitLabError, type GitLabClient } from './client.js'
 import { changedSections, markerQuery, mergeSection, PORTAL_NOTE_MARKER, renderIssueSection, sectionHash, type IssueSectionInput } from './issue-section.js'
 
-export type SyncDeps = WorkDeps & { config: WorkDeps['config'] & { portalUrl: string }; gitlab: GitLabClient | null }
+export type SyncDeps = WorkDeps & {
+  config: WorkDeps['config'] & { portalUrl: string }
+  /** The legacy connection's client; other repos use their connection's (code-hosts/connections.ts). */
+  gitlab: GitLabClient | null
+  settings?: SettingsStore
+  outbound?: OutboundPolicy
+}
 
 /**
  * Queues `gitlab-issue-sync` for the work item after commit (once per transaction). `withIssues` only queues
@@ -123,8 +132,6 @@ export async function syncIssues(deps: SyncDeps, run: JobRun): Promise<void> {
 }
 
 async function syncOnce(deps: SyncDeps, run: JobRun): Promise<void> {
-  const gitlab = deps.gitlab
-  if (!gitlab) return
   const { db } = deps
   const [item] = await db.select().from(workItems).where(eq(workItems.id, run.id))
   if (!item) return
@@ -136,6 +143,13 @@ async function syncOnce(deps: SyncDeps, run: JobRun): Promise<void> {
     .where(eq(workItemRepos.workItemId, item.id))
     .orderBy(asc(projectRepos.pathWithNamespace), asc(projectRepos.id))
   if (!links.length) return
+  // Each repo through its own connection; a repo whose connection is disabled or not set up is left as it is.
+  const clients = new Map<string, GitLabClient>()
+  for (const l of links) {
+    const c = await clientForRepo(deps, l.repo)
+    if (c) clients.set(l.repo.id, c)
+  }
+  if (!clients.size) return
   // Imported items start their description with the issue URL (see importedText); nothing else links an issue up front.
   const imported = links.some((l) => !!l.link.issueUrl && item.description.startsWith(l.link.issueUrl))
   const content = await readContent(db, item, project?.name ?? '', deps.config.portalUrl, imported)
@@ -156,7 +170,8 @@ async function syncOnce(deps: SyncDeps, run: JobRun): Promise<void> {
 
   // 1. Create (or adopt, after a lost response) the missing issues.
   for (const l of links) {
-    if (l.link.issueIid !== null) continue
+    const gitlab = clients.get(l.repo.id)
+    if (l.link.issueIid !== null || !gitlab) continue
     try {
       const section = render(l)
       const issue =
@@ -178,7 +193,8 @@ async function syncOnce(deps: SyncDeps, run: JobRun): Promise<void> {
   const missing: Link[] = []
   for (const l of links) {
     const own = known.get(l.repo.id)
-    if (!own || failed.has(l.repo.id)) continue
+    const gitlab = clients.get(l.repo.id)
+    if (!own || !gitlab || failed.has(l.repo.id)) continue
     const section = render(l)
     const hash = sectionHash(section)
     try {

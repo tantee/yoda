@@ -7,6 +7,7 @@ import { deployEnvironments, projects } from '../src/db/schema.js'
 import { productionRulesForPerson } from '../src/extension/mappings.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { externalUrlPattern, syncEnvironments } from '../src/gitlab/environments.js'
+import { legacyVia } from '../src/code-hosts/connections.js'
 import { handleWebhook, hookTime } from '../src/gitlab/webhook.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { connectExtension, defectBody, makeProject, sampleReport, webm } from './defect-fixtures.js'
@@ -100,24 +101,24 @@ describe('environments', () => {
   it('a deployment webhook upserts the environment and ignores an older event', async () => {
     await jobs.drain()
     await (await testDb()).delete(deployEnvironments)
-    expect(await handleWebhook(app.deps, randomUUID(), deployment(), null)).toEqual({ ok: true })
+    expect(await handleWebhook(app.deps, randomUUID(), deployment(), null, await legacyVia(app.deps))).toEqual({ ok: true })
     let [row] = (await envRows()).filter((r) => r.name === 'review/opd-12')
     expect(row).toMatchObject({ repoId: repo.id, externalUrl: 'https://review-12.example.org/opd', tier: 'development', ref: 'feature/opd', sha: SHA, status: 'success' })
     expect(row!.deployedAt?.toISOString()).toBe('2026-11-28T03:00:00.000Z')
 
     // An older delivery arriving late changes nothing.
-    await handleWebhook(app.deps, randomUUID(), deployment({ status_changed_at: '2026-11-27 10:00:00 +0700', ref: 'old', commit_url: null, short_sha: 'deadbeef' }), null)
+    await handleWebhook(app.deps, randomUUID(), deployment({ status_changed_at: '2026-11-27 10:00:00 +0700', ref: 'old', commit_url: null, short_sha: 'deadbeef' }), null, await legacyVia(app.deps))
     ;[row] = (await envRows()).filter((r) => r.name === 'review/opd-12')
     expect(row).toMatchObject({ ref: 'feature/opd', sha: SHA })
 
     // A newer one wins.
-    await handleWebhook(app.deps, randomUUID(), deployment({ status_changed_at: '2026-11-29 10:00:00 +0700', ref: 'feature/opd-2', commit_url: null, short_sha: 'cafebabe' }), null)
+    await handleWebhook(app.deps, randomUUID(), deployment({ status_changed_at: '2026-11-29 10:00:00 +0700', ref: 'feature/opd-2', commit_url: null, short_sha: 'cafebabe' }), null, await legacyVia(app.deps))
     ;[row] = (await envRows()).filter((r) => r.name === 'review/opd-12')
     expect(row).toMatchObject({ ref: 'feature/opd-2', sha: 'cafebabe' })
 
     // Failed or running deployments, and unknown projects, are ignored.
-    expect(await handleWebhook(app.deps, randomUUID(), deployment({ status: 'failed', environment: 'x' }), null)).toEqual({ ok: true, ignored: true })
-    expect(await handleWebhook(app.deps, randomUUID(), deployment({ project: { id: 999 }, environment: 'y' }), null)).toEqual({ ok: true, ignored: true })
+    expect(await handleWebhook(app.deps, randomUUID(), deployment({ status: 'failed', environment: 'x' }), null, await legacyVia(app.deps))).toEqual({ ok: true, ignored: true })
+    expect(await handleWebhook(app.deps, randomUUID(), deployment({ project: { id: 999 }, environment: 'y' }), null, await legacyVia(app.deps))).toEqual({ ok: true, ignored: true })
     expect((await envRows()).map((r) => r.name)).toEqual(['review/opd-12'])
   })
 
@@ -139,7 +140,7 @@ describe('environments', () => {
   it('a sync never moves a deployment back, but takes the current URL; stopped environments are pruned', async () => {
     await jobs.drain()
     // A newer webhook than the API's last deployment for production.
-    await handleWebhook(app.deps, randomUUID(), deployment({ environment: 'production', environment_tier: 'production', environment_external_url: 'https://opd.example.org', status_changed_at: '2026-11-28 10:00:00 +0700' }), null)
+    await handleWebhook(app.deps, randomUUID(), deployment({ environment: 'production', environment_tier: 'production', environment_external_url: 'https://opd.example.org', status_changed_at: '2026-11-28 10:00:00 +0700' }), null, await legacyVia(app.deps))
     // GitLab: the production URL changed (no new deployment), and review/opd-12 was stopped.
     fake.environments.set(11, [{ ...fake.environments.get(11)![0]!, external_url: 'https://opd2.example.org' }, fake.environments.get(11)![2]!])
     await syncEnvironments(app.deps, repo.id)

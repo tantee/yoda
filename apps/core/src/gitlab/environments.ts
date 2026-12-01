@@ -1,3 +1,4 @@
+import { clientForRepo, type CodeHostDeps } from '../code-hosts/connections.js'
 import { parseMatchPattern, type MappingRule } from '@yoda/shared'
 import { and, asc, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
@@ -65,15 +66,20 @@ export async function upsertDeployment(db: Conn, repoId: string, d: Deployment, 
   return rows.length > 0
 }
 
+/** What the environment sync needs: the legacy client and what other connections' clients are built from. */
+export type EnvDeps = CodeHostDeps
+
 /**
  * Reads a linked repo's environments and their last deployments from GitLab; environments no longer listed
  * (stopped or deleted) are removed, but only after a complete listing. Returns how many are stored.
  */
-export async function syncEnvironments(deps: { db: Db; gitlab: GitLabClient | null }, repoId: string, signal?: AbortSignal): Promise<number> {
-  const { db, gitlab } = deps
-  if (!gitlab) return 0
+export async function syncEnvironments(deps: EnvDeps, repoId: string, signal?: AbortSignal): Promise<number> {
+  const { db } = deps
   const [repo] = await db.select().from(projectRepos).where(eq(projectRepos.id, repoId))
   if (!repo) return 0
+  // The repo's own connection.
+  const gitlab = await clientForRepo(deps, repo)
+  if (!gitlab) return 0
   const envs = await gitlab.listEnvironments(repo.gitlabProjectId)
   for (const env of envs ?? []) {
     if (signal?.aborted) throw new Error('aborted')
@@ -108,19 +114,26 @@ export async function syncEnvironments(deps: { db: Db; gitlab: GitLabClient | nu
  * Job `gitlab-env-sync`: one repo (`id` = repo id, on link), or every linked repo (the nightly run). The sweep
  * stops at the first unreachable-GitLab error and when the job is aborted; it fails when no repo synced.
  */
-export async function syncEnvironmentsJob(deps: { db: Db; gitlab: GitLabClient | null }, id: string, signal?: AbortSignal): Promise<void> {
-  if (!deps.gitlab) return
-  const ids = id === 'scheduled' ? (await deps.db.select({ id: projectRepos.id }).from(projectRepos).orderBy(asc(projectRepos.id))).map((r) => r.id) : [id]
+export async function syncEnvironmentsJob(deps: EnvDeps, id: string, signal?: AbortSignal): Promise<void> {
+  const repos =
+    id === 'scheduled'
+      ? await deps.db.select({ id: projectRepos.id, connectionId: projectRepos.connectionId }).from(projectRepos).orderBy(asc(projectRepos.id))
+      : await deps.db.select({ id: projectRepos.id, connectionId: projectRepos.connectionId }).from(projectRepos).where(eq(projectRepos.id, id))
+  const ids = repos.map((r) => r.id)
   let failed = 0
   let done = 0
-  for (const repoId of ids) {
+  // A GitLab that answers "unavailable" is not asked again in this run; the other connections' repos still are.
+  const down = new Set<string>()
+  for (const r of repos) {
     if (signal?.aborted) break
+    const conn = r.connectionId ?? 'legacy'
+    if (down.has(conn)) continue
     try {
-      await syncEnvironments(deps, repoId, signal)
+      await syncEnvironments(deps, r.id, signal)
       done++
     } catch (err) {
       failed++
-      if (err instanceof GitLabError && err.code === 'unavailable') break
+      if (err instanceof GitLabError && err.code === 'unavailable') down.add(conn)
     }
   }
   if (failed) console.warn(`gitlab-env-sync: ${failed} of ${ids.length} repo(s) failed, ${done} synced`)

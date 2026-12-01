@@ -3,13 +3,14 @@ import { timingSafeEqual } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Tx } from '../db/client.js'
-import { events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
+import { codeHostConnections, events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { createEntry } from '../knowledge/service.js'
 import { PORTAL_NOTE_MARKER, stripCommentMarkers } from './issue-section.js'
 import { notify } from '../notifications/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { templateById } from '../workflow/seed.js'
 import { upsertDeployment } from './environments.js'
+import { inScope, type RepoScope } from '../code-hosts/connections.js'
 
 export type WebhookResult = { ok: true; duplicate?: true; ignored?: true }
 
@@ -149,7 +150,17 @@ const lockKey = (ctx: WorkCtx, key: string) => ctx.tx.execute(sql`select pg_advi
  * not retry failed deliveries by itself). `botUserId`: the bot's id when known (cached, never fetched here);
  * notes by it, and notes carrying the portal's note marker, are ignored.
  */
-export async function handleWebhook(deps: WorkDeps, eventUuid: string, body: unknown, botUserId: number | null): Promise<WebhookResult> {
+export async function handleWebhook(
+  deps: WorkDeps,
+  eventUuid: string,
+  body: unknown,
+  botUserId: number | null,
+  /**
+   * The connection the delivery came through and the repos it speaks for (its host group, code-hosts/connections.ts):
+   * a delivery never touches a repo linked through another GitLab.
+   */
+  via: { connectionId: string | null; scope: RepoScope; legacy: boolean },
+): Promise<WebhookResult> {
   return runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     const fresh = await ctx.tx.insert(gitlabDeliveries).values({ eventUuid }).onConflictDoNothing().returning({ u: gitlabDeliveries.eventUuid })
     if (!fresh.length) return DUPLICATE
@@ -157,18 +168,20 @@ export async function handleWebhook(deps: WorkDeps, eventUuid: string, body: unk
     let result = IGNORED
     if (kind === 'merge_request') {
       const p = MrHook.safeParse(body)
-      if (p.success) result = await onMergeRequest(ctx, p.data)
+      if (p.success) result = await onMergeRequest(ctx, p.data, via.scope)
     } else if (kind === 'pipeline') {
       const p = PipelineHook.safeParse(body)
-      if (p.success) result = await onPipeline(ctx, p.data)
+      if (p.success) result = await onPipeline(ctx, p.data, via.scope)
     } else if (kind === 'note') {
       const p = NoteHook.safeParse(body)
-      if (p.success) result = await onNote(ctx, p.data, botUserId)
+      if (p.success) result = await onNote(ctx, p.data, botUserId, via.scope)
     } else if (kind === 'deployment') {
       const p = DeploymentHook.safeParse(body)
-      if (p.success) result = await onDeployment(ctx, p.data)
+      if (p.success) result = await onDeployment(ctx, p.data, via.scope)
     }
-    await ctx.tx.update(gitlabSettings).set({ lastWebhookAt: sql`now()` }).where(eq(gitlabSettings.id, 1))
+    if (via.connectionId) await ctx.tx.update(codeHostConnections).set({ lastWebhookAt: sql`now()` }).where(eq(codeHostConnections.id, via.connectionId))
+    // The 1.8.x status (kept for a rollback): the legacy connection's deliveries.
+    if (via.legacy) await ctx.tx.update(gitlabSettings).set({ lastWebhookAt: sql`now()` }).where(eq(gitlabSettings.id, 1))
     return result
   })
 }
@@ -176,9 +189,9 @@ export async function handleWebhook(deps: WorkDeps, eventUuid: string, body: unk
 type RepoRow = typeof projectRepos.$inferSelect
 
 /** A successful deployment updates the environment of every portal repo of its GitLab project (URL mapping). */
-async function onDeployment(ctx: WorkCtx, hook: z.infer<typeof DeploymentHook>): Promise<WebhookResult> {
+async function onDeployment(ctx: WorkCtx, hook: z.infer<typeof DeploymentHook>, scope: RepoScope): Promise<WebhookResult> {
   if (hook.status !== 'success') return IGNORED
-  const repos = await reposOf(ctx.tx, hook.project.id)
+  const repos = await reposOf(ctx.tx, hook.project.id, scope)
   if (!repos.length) return IGNORED
   const full = hook.commit_url?.match(/\/commit\/([0-9a-f]{40})(?:[/?#]|$)/i)?.[1]
   const deployment = {
@@ -194,7 +207,9 @@ async function onDeployment(ctx: WorkCtx, hook: z.infer<typeof DeploymentHook>):
   return OK
 }
 
-const reposOf = (tx: Tx, gitlabProjectId: number) => tx.select().from(projectRepos).where(eq(projectRepos.gitlabProjectId, gitlabProjectId))
+/** The portal repos of a GitLab project id on the scope's host (the same id on another GitLab is another project). */
+const reposOf = (tx: Tx, gitlabProjectId: number, scope: RepoScope) =>
+  tx.select().from(projectRepos).where(and(eq(projectRepos.gitlabProjectId, gitlabProjectId), inScope(scope)))
 
 /** The work item an MR belongs to: a closing reference to one of its issues, else the `yoda/<shortId>-` branch. */
 async function matchWorkItem(tx: Tx, repo: RepoRow, description: string, branch: string): Promise<string | null> {
@@ -224,7 +239,7 @@ async function matchWorkItem(tx: Tx, repo: RepoRow, description: string, branch:
 
 const MR_EVENT = { opened: 'gitlab.mr_opened', merged: 'gitlab.mr_merged', closed: 'gitlab.mr_closed' } as const
 
-async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>): Promise<WebhookResult> {
+async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope: RepoScope): Promise<WebhookResult> {
   const a = hook.object_attributes
   const linked = await upsertMergeRequest(ctx, {
     gitlabProjectId: hook.project.id,
@@ -235,6 +250,7 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>): Promi
     sourceBranch: a.source_branch,
     description: a.description ?? '',
     sourceProjectId: a.source_project_id ?? null,
+    scope,
   })
   return linked === null ? IGNORED : OK
 }
@@ -254,6 +270,8 @@ export type MergeRequestInput = {
    * chosen by whoever forked, so it must never link to a work item or accept its code-change task.
    */
   sourceProjectId: number | null
+  /** The GitLab the MR is on: its id is matched only against repos linked through that host's connections. */
+  scope: RepoScope
   /** The work item the MR belongs to in this repo, when the caller knows it (core opened the MR for a run). */
   linkTo?: { repoId: string; workItemId: string }
 }
@@ -266,7 +284,7 @@ export type MergeRequestInput = {
 export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Promise<string[] | null> {
   const state = MR_STATES[a.state]
   if (!state) return null
-  const repos = await reposOf(ctx.tx, a.gitlabProjectId)
+  const repos = await reposOf(ctx.tx, a.gitlabProjectId, a.scope)
   if (!repos.length) return null
   if (a.sourceProjectId !== a.gitlabProjectId) {
     await forkIgnored(ctx, repos, a)
@@ -371,10 +389,10 @@ export async function implementTask(tx: Tx, workItemId: string): Promise<{ id: s
   return t ? { ...t, itemTitle: item.title } : null
 }
 
-async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>): Promise<WebhookResult> {
+async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scope: RepoScope): Promise<WebhookResult> {
   const status = PIPELINE_STATES[hook.object_attributes.status]
   if (!status) return IGNORED
-  const repos = await reposOf(ctx.tx, hook.project.id)
+  const repos = await reposOf(ctx.tx, hook.project.id, scope)
   if (!repos.length) return IGNORED
   const pipelineId = hook.object_attributes.id
   const ref = hook.object_attributes.ref ?? null
@@ -432,7 +450,7 @@ async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>): Pro
   return matched ? OK : IGNORED
 }
 
-async function onNote(ctx: WorkCtx, hook: z.infer<typeof NoteHook>, botUserId: number | null): Promise<WebhookResult> {
+async function onNote(ctx: WorkCtx, hook: z.infer<typeof NoteHook>, botUserId: number | null, scope: RepoScope): Promise<WebhookResult> {
   const a = hook.object_attributes
   if (a.noteable_type !== 'Issue' || !hook.issue || a.system) return IGNORED
   // The portal's own notes: by marker always, by author once the bot's id is cached.
@@ -443,7 +461,7 @@ async function onNote(ctx: WorkCtx, hook: z.infer<typeof NoteHook>, botUserId: n
     .select({ workItemId: workItemRepos.workItemId, repo: projectRepos })
     .from(workItemRepos)
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
-    .where(and(eq(projectRepos.gitlabProjectId, hook.project.id), eq(workItemRepos.issueIid, hook.issue.iid)))
+    .where(and(eq(projectRepos.gitlabProjectId, hook.project.id), eq(workItemRepos.issueIid, hook.issue.iid), inScope(scope)))
   if (!links.length) return IGNORED
   const author = clip(hook.user.username.replace(/[^\w.-]/g, ''), 100)
   const sourceRef = `gitlab-note:${hook.project.id}:${a.id}`
