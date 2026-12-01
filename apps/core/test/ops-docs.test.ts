@@ -196,10 +196,10 @@ describe('docs/operations.md commands', () => {
 describe('docs/operations.md installer (installer proposal §3.4, §13.2)', () => {
   it('gives the one-line install, and the pinned download that checks install.sh before running it', () => {
     expect(runbook).toContain(`   ${ONE_LINER}\n`)
-    expect(runbook).toContain(`${ONE_LINER} -s -- --version 1.14.0 --dir /srv/yoda`)
+    expect(runbook).toContain(`${ONE_LINER} -s -- --version 1.15.0 --dir /srv/yoda`)
     expect(runbook).toContain("Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked")
-    expect(runbook).toContain('curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/install.sh')
-    expect(runbook).toContain('sh install.sh --version 1.14.0 --dir /srv/yoda')
+    expect(runbook).toContain('curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/install.sh')
+    expect(runbook).toContain('sh install.sh --version 1.15.0 --dir /srv/yoda')
     expect(runbook).toMatch(/minisign -Vm SHA256SUMS/)
     // No other download is ever piped into a shell.
     expect(otherPipes(runbook)).toEqual([])
@@ -233,7 +233,7 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
       // The one-liner (the latest release), then options after `sh -s --` with a pinned version.
       const one = text.indexOf(`\n${ONE_LINER}\n`)
       expect(one, name).toBeGreaterThan(-1)
-      expect(text, name).toContain(`${ONE_LINER.replace(/ sh$/, '')}\n  sh -s -- --version 1.14.0 --dir /srv/yoda\n`)
+      expect(text, name).toContain(`${ONE_LINER.replace(/ sh$/, '')}\n  sh -s -- --version 1.15.0 --dir /srv/yoda\n`)
       // The proxy is on by default: no install-time domain or certificate (they are set in the wizard).
       expect(text, name).not.toMatch(/(sh -s --|sh install\.sh)[^\n]*--(with-proxy|domain|cert-mode)/)
       // The long form, collapsed, after it.
@@ -241,9 +241,9 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
       expect(details, name).toBeGreaterThan(one)
       const block = text.slice(details, text.indexOf('</details>', details))
       for (const f of ['install.sh', 'SHA256SUMS', 'SHA256SUMS.minisig']) {
-        expect(block, `${name} ${f}`).toContain(`curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/${f}\n`)
+        expect(block, `${name} ${f}`).toContain(`curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/${f}\n`)
       }
-      expect(block, name).toContain('sh install.sh --version 1.14.0 --dir /srv/yoda')
+      expect(block, name).toContain('sh install.sh --version 1.15.0 --dir /srv/yoda')
       expect(text, name).toMatch(/latest release/)
       expect(text, name).toContain('--image-prefix')
       // The requirements, which install.sh checks and offers to install.
@@ -319,8 +319,8 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
       'docker buildx imagetools inspect',
       '## <version> — unreleased',
       'Change visibility → Public',
-      'git tag -s v1.14.0',
-      'git push origin v1.14.0',
+      'git tag -s v1.15.0',
+      'git push origin v1.15.0',
       '## Verifying releases',
       'C73EF0AF404BAE84',
       'keys/yoda-release.pub',
@@ -336,8 +336,8 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
     // AI model list of large catalogs, and 1.8.0, chat with the secretary from LINE and Telegram and the AI provider
     // list, 1.8.1, one AI provider for several roles, 1.8.2, the GitLab outbound rules and fork MRs, 1.9.0, several
     // GitLab instances (code hosts), 1.10.0, the easy runner install, 1.11.0, request intake by the AI secretary, and
-    // 1.12.0, the chat composer, and 1.13.0, Yoda Reporter in the stores; 1.14.0, GitHub (code hosts phase 2), is
-    // the newest section (not "Unreleased").
+    // 1.12.0, the chat composer, 1.13.0, Yoda Reporter in the stores, and 1.14.0, GitHub (code hosts phase 2); 1.15.0,
+    // the rename to Yoda Tester with its own menu, is the newest section (not "Unreleased").
     expect(read('CHANGELOG.md')).toMatch(/^## 1\.2\.0 — 2026-11-28$/m)
     expect(read('CHANGELOG.md')).toMatch(/^## 1\.3\.0 — 2026-11-29$/m)
     expect(read('CHANGELOG.md')).toMatch(/^## 1\.4\.0 — 2026-11-30$/m)
@@ -357,10 +357,10 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
     expect(read('CHANGELOG.md')).not.toMatch(/^## 1\.0\.0\b/m)
     expect(read('CHANGELOG.md')).toContain('Version 1.0.0\nwas tagged but never published')
     for (const f of ['package.json', 'apps/core/package.json', 'apps/portal/package.json', 'apps/runner/package.json', 'packages/shared/package.json', 'apps/extension/package.json'])
-      expect(JSON.parse(read(f)).version, f).toBe('1.14.0')
-    expect(read('apps/core/src/mcp/server.ts')).toContain("{ name: 'yoda-core', version: '1.14.0' }")
+      expect(JSON.parse(read(f)).version, f).toBe('1.15.0')
+    expect(read('apps/core/src/mcp/server.ts')).toContain("{ name: 'yoda-core', version: '1.15.0' }")
     // The extension's manifest version follows Yoda's: the final release is <x.y.z>.1000.
-    expect(manifestVersion(JSON.parse(read('apps/extension/package.json')).version)).toEqual({ version: '1.14.0.1000', versionName: '1.14.0' })
+    expect(manifestVersion(JSON.parse(read('apps/extension/package.json')).version)).toEqual({ version: '1.15.0.1000', versionName: '1.15.0' })
     // Work in progress sits under "## Unreleased", above the released sections; it is never a release's notes.
     const changelog = read('CHANGELOG.md')
     const headings = [...changelog.matchAll(/^## (.+)$/gm)].map((m) => m[1]!)
@@ -482,7 +482,7 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
     expect(spawnSync('sh', ['ops/install/release-notes.sh', 'Unreleased'], { cwd: root }).status).not.toBe(0)
     // The dry run's "newest released section" skips it too (the same sed as release.yml).
     const latest = spawnSync('sh', ['-c', "sed -n 's/^## \\([0-9][0-9A-Za-z.-]*\\).*$/\\1/p' CHANGELOG.md | head -n 1"], { cwd: root, encoding: 'utf8' })
-    expect(latest.stdout.trim()).toBe('1.14.0')
+    expect(latest.stdout.trim()).toBe('1.15.0')
     expect(read('.github/workflows/release.yml')).toContain("latest=$(sed -n 's/^## \\([0-9][0-9A-Za-z.-]*\\).*$/\\1/p' CHANGELOG.md | head -n 1)")
   })
 
@@ -527,7 +527,7 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
     expect(readme).toContain('## Yoda Reporter')
     for (const link of ['docs/guides/extension-admin.md', 'docs/guides/staff.md#reporting-a-defect-with-yoda-reporter', 'docs/guides/admin.md#yoda-reporter-browser-extension', 'docs/operations.md#7a-yoda-reporter-browser-extension'])
       expect(readme, link).toContain(`(${link})`)
-    expect(readme).toContain('version-1.14.0-1F5FBF')
+    expect(readme).toContain('version-1.15.0-1F5FBF')
   })
 
   it('names only example.org hosts in the proxy files', () => {

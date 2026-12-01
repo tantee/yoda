@@ -2,7 +2,7 @@
 import type { ExtensionGrant } from '@yoda/shared'
 import { grantStatus, sortGrants } from '~/utils/grants'
 
-/** Connected browsers (Yoda Reporter grants): label, created, last use and IP, with Revoke behind a confirm. */
+/** Connected browsers (Yoda Tester grants): label, created, last use and IP, with Revoke behind a confirm. */
 const props = defineProps<{ grants: ExtensionGrant[]; showPerson?: boolean; revokePath: (g: ExtensionGrant) => string }>()
 const emit = defineEmits<{ changed: [] }>()
 const { t, locale } = useI18n()

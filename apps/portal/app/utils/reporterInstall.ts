@@ -1,6 +1,6 @@
 import { storeListingId } from '@yoda/shared'
 
-/** Where "Install Yoda Reporter" goes: a store listing an admin set, or the zip steps (no listing for this browser). */
+/** Where "Install Yoda Tester" goes: a store listing an admin set, or the zip steps (no listing for this browser). */
 export type ReporterInstall = { kind: 'store'; store: 'chrome' | 'edge'; url: string; other: { store: 'chrome' | 'edge'; url: string } | null } | { kind: 'zip' }
 
 /** Edge says `Edg/` (desktop), `EdgA/` or `EdgiOS/` in its user agent; Chrome never does. */

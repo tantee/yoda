@@ -234,7 +234,8 @@ onMounted(load)
             <template #append><v-btn size="small" color="primary" variant="flat" data-testid="reconnect" @click="reconnect">{{ t('connect.reconnect') }}</v-btn></template>
           </v-alert>
           <v-alert v-else-if="!reachable" type="warning" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-unreachable">{{ t('popup.unreachable') }}</v-alert>
-          <v-alert v-if="version === 'update_available'" type="info" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-update">{{ t('popup.update', { v: session?.latestExtension?.version ?? '' }) }}</v-alert>
+          <v-alert v-if="version === 'update_available'" type="info" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-update">{{ t('popup.update', { v: session?.latestExtension?.version ?? '' }) }}
+            <a v-if="profile" :href="`${profile.url.replace(/\/+$/, '')}/reporter`" target="_blank" rel="noopener" data-testid="popup-update-open">{{ t('popup.updateOpen') }}</a></v-alert>
           <v-alert v-if="version === 'api_too_new'" type="error" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-too-old">{{ t('popup.tooOld') }}</v-alert>
 
           <v-alert v-if="production" type="error" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-production">{{ t('review.production') }}</v-alert>

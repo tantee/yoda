@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "Yoda Reporter",
+    "name": "Yoda Tester",
     "language": "Language",
     "loading": "Loading…"
   },
@@ -13,7 +13,7 @@
   },
   "connect": {
     "title": "Connect to Yoda",
-    "intro": "Paste the Yoda address shown on Yoda's Help page and press Connect, then approve on the page that opens.",
+    "intro": "Paste the Yoda address shown on Yoda's @:{'app.name'} page (in Yoda's side menu) and press Connect, then approve on the page that opens.",
     "address": "Yoda address",
     "willOpen": "You will connect to",
     "submit": "Connect",
@@ -183,7 +183,8 @@
     "yoda": "Yoda",
     "reconnectText": "Reconnect needed",
     "unreachable": "Cannot reach Yoda; check the network",
-    "update": "A newer extension ({v}) is on Yoda's Help page",
+    "update": "A newer extension ({v}) is on Yoda's @:{'app.name'} page",
+    "updateOpen": "Open",
     "tooOld": "This extension is too old for this Yoda; please update",
     "notWebPage": "This page cannot be reported",
     "armed": "Capturing logs",

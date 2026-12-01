@@ -103,7 +103,7 @@ const guardedWith =
     }
   }
 
-const EXTENSION_ONLY = 'Defect reports are filed with Yoda Reporter only; choose another workflow template.'
+const EXTENSION_ONLY = 'Defect reports are filed with Yoda Tester only; choose another workflow template.'
 
 export type ToolDeps = { db: Db; ai: Pick<AiGateway, 'embed'> }
 

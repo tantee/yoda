@@ -7,7 +7,7 @@
 **The AI work portal for an IT department: AI drafts every step, people review, decide and approve.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/tantee/yoda/ci.yml?branch=main&label=CI)](https://github.com/tantee/yoda/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.14.0-1F5FBF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.15.0-1F5FBF)](CHANGELOG.md)
 [![UI: ไทย | English](https://img.shields.io/badge/UI-%E0%B9%84%E0%B8%97%E0%B8%A2%20%7C%20English-1F5FBF)](docs/README.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1F5FBF)](LICENSE)
 
@@ -50,7 +50,7 @@ its HTTPS:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.14.0 --dir /srv/yoda
+  sh -s -- --version 1.15.0 --dir /srv/yoda
 ```
 
 No Keycloak yet? `--with-keycloak` adds a built-in one, so Yoda signs people in on its own at
@@ -84,17 +84,17 @@ mismatch stops it before anything is unpacked.
 Download `install.sh` with the release's checksums, check the signature, then run it:
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.14.0' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.15.0' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.14.0 --dir /srv/yoda
+  sh install.sh --version 1.15.0 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
-exit status), `grep` that the signed trusted comment names this release (`Trusted comment: yoda release 1.14.0`;
+exit status), `grep` that the signed trusted comment names this release (`Trusted comment: yoda release 1.15.0`;
 a different version means you downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing
 runs if any of them fails. Use the latest release from [GitHub Releases](https://github.com/tantee/yoda/releases);
 for another release, change the version in the URLs, the `grep` and `--version`.
@@ -122,7 +122,7 @@ curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
 It checks the new release's signed bundle the same way as an install. It copies the files it will replace to
 `/srv/yoda/.upgrade-backup/<old version>-<time>/`, unpacks the new compose files, Caddyfile and `deploy.sh`, and
 runs the new `deploy.sh`. It never changes `.env` or the data volumes. It refuses to go to an older release unless
-you pass `--force`. Add `--version 1.14.0` to pin the release. This works from any install, 1.2.0 and 1.3.0
+you pass `--force`. Add `--version 1.15.0` to pin the release. This works from any install, 1.2.0 and 1.3.0
 included. Before 1.4.1, `YODA_VERSION=<version> sh ops/deploy/deploy.sh` replaced only the images, so do not use
 it to upgrade an older install ([install guide, upgrading](docs/guides/install.md#upgrading)).
 
@@ -145,27 +145,27 @@ Details: [development guide](docs/development.md).
 | [Staff guide](docs/guides/staff.md) · [ภาษาไทย](docs/guides/staff.th.md) | IT staff: to-do, work items, chat, discussions, status |
 | [Requester guide](docs/guides/requester.md) · [ภาษาไทย](docs/guides/requester.th.md) | People who ask IT for work |
 | [Admin guide](docs/guides/admin.md) | System settings, AI budget, channels, GitLab, runners, people |
-| [Extension admin guide](docs/guides/extension-admin.md) | IT: managed install and policy for Yoda Reporter in Chrome and Edge |
-| [Store listing kit](docs/store/README.md) · [privacy policy](docs/store/privacy-policy.md) | Yoda Reporter in the Chrome Web Store and Edge Add-ons |
+| [Extension admin guide](docs/guides/extension-admin.md) | IT: managed install and policy for Yoda Tester in Chrome and Edge |
+| [Store listing kit](docs/store/README.md) · [privacy policy](docs/store/privacy-policy.md) | Yoda Tester in the Chrome Web Store and Edge Add-ons |
 | [Install and upgrade](docs/guides/install.md) | Installer, setup wizard, recovery kit, `yoda-admin` |
 | [Architecture](docs/architecture.md) | How the parts fit together |
 | [Operations runbook](docs/operations.md) | Every setting, backups, rotation, troubleshooting |
 | [Development](docs/development.md) | Running from source, tests, CI, runner reference |
 | [Releasing](docs/releasing.md) | Maintainers: signing key, cutting a release, dry runs, internal mirror |
 
-## Yoda Reporter
+## Yoda Tester
 
-Yoda Reporter is a browser extension for Chrome and Edge that files a defect from the page under test: a
+Yoda Tester is a browser extension for Chrome and Edge that files a defect from the page under test: a
 screenshot or a short video (with a 30-second replay buffer), marked up and with data hidden by mosaic or blur,
 plus the page's console and failed requests. It picks the project from the page address and sends the report to
-Yoda as a work item. Staff get it from the **Help** page in the portal: one click from the Chrome Web Store or
+Yoda as a work item. Staff get it from its own page in the portal, **Yoda Tester** in the side menu: one click from the Chrome Web Store or
 Edge Add-ons once it is listed ([listing kit](docs/store/README.md)), or the zip until then; IT can force-install
 it by policy.
 
-- Using it: [staff guide, Reporting a defect](docs/guides/staff.md#reporting-a-defect-with-yoda-reporter)
-- Turning it on and its settings: [admin guide, Yoda Reporter](docs/guides/admin.md#yoda-reporter-browser-extension)
+- Using it: [staff guide, Reporting a defect](docs/guides/staff.md#reporting-a-defect-with-yoda-tester)
+- Turning it on and its settings: [admin guide, Yoda Tester](docs/guides/admin.md#yoda-tester-browser-extension)
 - Managed install and policy for Chrome and Edge: [extension admin guide](docs/guides/extension-admin.md)
-- Server side, proxy limits and retention: [operations runbook, section 7a](docs/operations.md#7a-yoda-reporter-browser-extension)
+- Server side, proxy limits and retention: [operations runbook, section 7a](docs/operations.md#7a-yoda-tester-browser-extension)
 
 ## Runners
 

@@ -133,7 +133,7 @@ When you (or a requester) ask for something new in **My assistant**, the secreta
 request it is (a bug, a change, a new feature, data or a report, access) and which project it concerns, then asks
 for what that kind of request needs, **one question per reply**. Most questions come with suggested answers as
 buttons, plus **Skip / I don't know**; you can always type instead. It never asks again for what you already
-said, what your files show or what your Yoda Reporter report contains, and it asks at most six questions.
+said, what your files show or what your Yoda Tester report contains, and it asks at most six questions.
 
 ![The secretary asks one question with answer buttons](../images/chat-intake-question.webp)
 
@@ -217,14 +217,16 @@ menu → **Notification settings**.
   confirmation, request updates, work item stuck, AI secretary messages, AI budget alerts, discussions).
 - A channel shows only once an admin has turned it on.
 
-## Reporting a defect with Yoda Reporter
+## Reporting a defect with Yoda Tester
 
-Yoda Reporter is a browser extension (Chrome or Edge) for reporting a problem in a system you test. **Help** in
-the side menu has **Install Yoda Reporter**: it opens the extension in the Chrome Web Store (or Edge Add-ons), where
-you press **Add**. If your Yoda has no store link yet, Help shows the zip and the install steps instead, and IT may
+Yoda Tester is a browser extension (Chrome or Edge) for reporting a problem in a system you test. **Yoda Tester** in
+the side menu has **Install Yoda Tester**: it opens the extension in the Chrome Web Store (or Edge Add-ons), where
+you press **Add**. If your Yoda has no store link yet, the page shows the zip and the install steps instead, and IT may
 also install it for you.
 
-1. Open the extension, paste the Yoda address shown on the Help page and press **Connect**. Approve on the page
+![The Yoda Tester page: install, connect, privacy](../images/staff-tester.webp)
+
+1. Open the extension, paste the Yoda address shown on that page and press **Connect**. Approve on the page
    that opens, only if you just pressed Connect yourself.
 2. On the page with the problem, open the extension, take a screenshot (or a short video), and mark it up:
    arrows and boxes, and **mosaic, blur or redact** anything that must not be seen. Nothing is hidden

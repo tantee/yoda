@@ -2,7 +2,7 @@ import { createVuetify } from 'vuetify'
 import { en, th } from 'vuetify/locale'
 import { vuetifyDefaults, vuetifyTheme } from '@yoda/shared/ui/vuetify-theme'
 
-// The tokens and defaults live in @yoda/shared, shared with the Yoda Reporter extension.
+// The tokens and defaults live in @yoda/shared, shared with the Yoda Tester extension.
 export { vuetifyDefaults, vuetifyTheme }
 
 export default defineNuxtPlugin((nuxtApp) => {

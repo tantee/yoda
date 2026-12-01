@@ -62,7 +62,7 @@ export function extensionRoutes(app: FastifyInstance, limits: ExtensionLimits = 
   const officialId = () => (app.deps.config.extensionOfficialId === undefined ? OFFICIAL_EXTENSION_ID : app.deps.config.extensionOfficialId)
   const latest = () => latestExtension(dirs(), VERSION, app.deps.config.portalUrl, officialId())
 
-  // Downloads (plan A12): the zip for the Help page, the signed CRX for managed installs. Public: the files are
+  // Downloads (plan A12): the zip for the Yoda Tester page, the signed CRX for managed installs. Public: the files are
   // the same for everyone and carry no secrets.
   app.get('/extension/latest', { config: { public: true, extension: 'public' } }, async () => latest())
 

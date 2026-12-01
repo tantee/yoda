@@ -618,7 +618,7 @@ describe('docker-compose.prod.yml extension files (plan decision 8)', () => {
     expect(volumes).toContain('./extension:/srv/yoda-extension:ro')
     // Where core looks first (apps/core/src/extension/files.ts), and where the bundle puts the CRX.
     expect(read('apps/core/src/extension/files.ts')).toContain("DEFAULT_EXTENSION_DIRS = ['/srv/yoda-extension', '/app/extension']")
-    expect(read('ops/install/bundle.sh')).toContain('extension/yoda-reporter-$version.crx')
+    expect(read('ops/install/bundle.sh')).toContain('extension/yoda-tester-$version.crx')
     // No other service sees it.
     for (const [name, s] of Object.entries(prod.services)) {
       if (name !== 'core') expect(JSON.stringify((s as { volumes?: unknown }).volumes ?? []), name).not.toContain('./extension')
@@ -915,20 +915,23 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
 
   it('publishes the extension assets with the release, then the store zip to each store whose secrets exist', () => {
     const collect = step('bundle', (s) => s.name === 'collect the extension release assets').run!
-    expect(collect).toContain('cp "apps/extension/release-store/yoda-reporter-$pkg-store.zip" "$ext/yoda-reporter-$VERSION-store.zip"')
+    expect(collect).toContain('cp "apps/extension/release-store/yoda-tester-$pkg-store.zip" "$ext/yoda-tester-$VERSION-store.zip"')
     expect(collect).toContain('jq -e \'(has("key") or has("update_url")) | not\'')
     expect(collect).toContain('scripts/store.ts updates-xml "$pkg"')
-    expect(collect).toContain('"https://github.com/$REPO/releases/download/v$VERSION/yoda-reporter-$VERSION.crx" > "$ext/yoda-reporter-updates.xml"')
+    expect(collect).toContain('"https://github.com/$REPO/releases/download/v$VERSION/yoda-tester-$VERSION.crx" > "$ext/yoda-tester-updates.xml"')
     const keep = step('bundle', (s) => s.name === 'keep the extension assets for the release job')
     expect(keep.if).toBe(REAL)
     expect(keep.with!.name).toBe('extension-assets')
     const create = step('release', (s) => s.name === 'create the GitHub Release').run!
-    expect(create).toContain('"extension-assets/yoda-reporter-$VERSION.zip" "extension-assets/yoda-reporter-$VERSION-store.zip"')
-    expect(create).toContain('"extension-assets/yoda-reporter-$VERSION.crx" extension-assets/yoda-reporter-updates.xml')
+    expect(create).toContain('"extension-assets/yoda-tester-$VERSION.zip" "extension-assets/yoda-tester-$VERSION-store.zip"')
+    expect(create).toContain('"extension-assets/yoda-tester-$VERSION.crx" extension-assets/yoda-tester-updates.xml')
+    expect(create).toContain('extension-assets/yoda-reporter-updates.xml')
+    // The update manifest under its name before the rename, for policies already pointing at it.
+    expect(collect).toContain('cp "$ext/yoda-tester-updates.xml" "$ext/yoda-reporter-updates.xml"')
     expect(jobs.stores!.permissions).toEqual({ contents: 'read' })
     const chrome = step('stores', (s) => s.name === 'Chrome Web Store')
     expect(chrome.env).toEqual({ CWS_EXTENSION_ID: '${{ secrets.CWS_EXTENSION_ID }}', CWS_PUBLISHER_ID: '${{ secrets.CWS_PUBLISHER_ID }}', CWS_SERVICE_ACCOUNT_KEY: '${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}' })
-    expect(chrome.run).toBe('apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "extension-assets/yoda-reporter-$VERSION-store.zip"')
+    expect(chrome.run).toBe('apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "extension-assets/yoda-tester-$VERSION-store.zip"')
     const edge = step('stores', (s) => s.name === 'Edge Add-ons')
     expect(edge.if).toBe('${{ !cancelled() }}')
     expect(edge.env).toEqual({ EDGE_PRODUCT_ID: '${{ secrets.EDGE_PRODUCT_ID }}', EDGE_CLIENT_ID: '${{ secrets.EDGE_CLIENT_ID }}', EDGE_API_KEY: '${{ secrets.EDGE_API_KEY }}' })
@@ -1161,7 +1164,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     }
     // The bundle step adds a CRX only when one was packed.
     const bundle = step('bundle', (s) => s.name === 'build the bundle').run!
-    expect(bundle).toContain('crx="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"')
+    expect(bundle).toContain('crx="$RUNNER_TEMP/crx/yoda-tester-$VERSION.crx"')
     expect(bundle).toContain('[ ! -f "$crx" ] || set -- "$crx"')
     expect(bundle).toContain('sh ops/install/bundle.sh "$VERSION" "$IMAGE_PREFIX" dist "$RUNNER_TEMP/digests.txt" "$@"')
     // The release notes say so.

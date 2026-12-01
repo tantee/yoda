@@ -69,7 +69,7 @@ describe('buildManifest', () => {
     expect(withKey.key).toBe(SPKI)
   })
 
-  it('names Yoda Reporter in both languages through _locales', () => {
+  it('names Yoda Tester in both languages through _locales', () => {
     expect(release.name).toBe('__MSG_extName__')
     expect(release.default_locale).toBe('th')
   })

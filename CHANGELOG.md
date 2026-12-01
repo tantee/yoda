@@ -4,6 +4,36 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.15.0 — 2026-12-02
+
+Yoda Reporter is now **Yoda Tester** (Thai: **Yoda เทสเตอร์**), the name of what it is: a tester's tool that files
+defects of the system under test into a Yoda project. It has its own item in the side menu, which replaces Help.
+Nothing to do before upgrading: the extension keeps its ID, connected browsers stay connected, and IT policies keep
+working.
+
+### Its own menu
+
+- **Yoda Tester** in the side menu (with the extension's icon) opens `/tester`: install (the store link when an
+  admin set one, else the zip steps), connect, the managed install section for IT, and privacy. Help held nothing
+  else, so it is gone; `/help` redirects to `/tester`.
+- The extension's popup links to that page when a newer version is out.
+
+### The new name
+
+- The extension's name and summary (`_locales`, shown in the browser and in the stores: "File defects of the system
+  you test into a Yoda project…"), its popup and settings pages, the portal, the AI secretary's wording, the docs
+  and the store listing kit (texts, screenshots, promo tile) say Yoda Tester. The stores show the new name with the
+  next upload.
+- The name lives in one place per language: `tester.name` in the portal's messages (every other message links to
+  it) and `app.name` in the extension's, equal to `_locales` `extName` (a test keeps the three equal).
+- Release files are named `yoda-tester-<version>.zip`, `-store.zip` and `.crx`, and `yoda-tester-updates.xml`.
+  `yoda-reporter-updates.xml` is still published, so `ExtensionSettings` policies pointing at
+  `releases/latest/download/yoda-reporter-updates.xml` keep updating. Core serves either name
+  (`/api/extension/download/yoda-reporter-<version>.zip` finds the renamed file, and an older release's CRX is still
+  found), and its update URL `/api/extension/updates.xml` is unchanged.
+- Unchanged: the extension ID `hcnhkfonaflhcknbhcphbfgpdfmgmibm`, `keys/yoda-reporter.pub`, the settings keys
+  (`extension.*`) and the API.
+
 ## 1.14.0 — 2026-12-01
 
 GitHub, next to GitLab (the second phase of [code hosts](docs/design/code-hosts-proposal.md)): a **GitHub App** for

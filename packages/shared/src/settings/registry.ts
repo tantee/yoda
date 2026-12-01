@@ -326,7 +326,7 @@ const DEFS = [
   def('extension.maxVideoSeconds', int(5, 60), { category: 'extension' }, { default: 30 }),
   def('extension.mediaRetentionDays', int(0, 3650), { category: 'extension' }, { default: 180 }),
   def('extension.logRetentionDays', int(0, 3650), { category: 'extension' }, { default: 90 }),
-  // The extension's store listings (docs/store/README.md). When set, the Help page's "Install Yoda Reporter" opens the
+  // The extension's store listings (docs/store/README.md). When set, the Yoda Tester page's "Install Yoda Tester" opens the
   // store instead of the zip steps, and the listing's item ID (the stores assign their own) may connect like the official one.
   def('extension.chromeStoreUrl', storeUrl('chrome'), { category: 'extension' }),
   def('extension.edgeStoreUrl', storeUrl('edge'), { category: 'extension' }),

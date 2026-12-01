@@ -1,8 +1,8 @@
-# Yoda Reporter in the Chrome Web Store and Edge Add-ons
+# Yoda Tester in the Chrome Web Store and Edge Add-ons
 
-Everything for listing Yoda Reporter in the stores, so staff install it with one click instead of developer mode.
+Everything for listing Yoda Tester in the stores, so staff install it with one click instead of developer mode.
 The first upload to each store is made by hand (neither store's API can create an item); every release after that
-is uploaded and submitted by the release workflow ([docs/releasing.md](../releasing.md#yoda-reporter-in-the-stores)).
+is uploaded and submitted by the release workflow ([docs/releasing.md](../releasing.md#yoda-tester-in-the-stores)).
 
 | File | What it is |
 |---|---|
@@ -14,10 +14,10 @@ is uploaded and submitted by the release workflow ([docs/releasing.md](../releas
 | [images/screenshot-1-popup.png](images/screenshot-1-popup.png), [-2-editor](images/screenshot-2-editor.png), [-3-settings](images/screenshot-3-settings.png) | Screenshots, 1280x800, 24-bit PNG |
 | [images/promo-small-440x280.png](images/promo-small-440x280.png) | Small promo tile, 440x280, 24-bit PNG (original art, [source](source/promo-tile.html)) |
 
-**The package.** Each GitHub Release has `yoda-reporter-<version>-store.zip`: the same files as the self-hosted
-`yoda-reporter-<version>.zip`, with the store manifest (no `key`, no `update_url`; `check:dist` refuses either). A
+**The package.** Each GitHub Release has `yoda-tester-<version>-store.zip`: the same files as the self-hosted
+`yoda-tester-<version>.zip`, with the store manifest (no `key`, no `update_url`; `check:dist` refuses either). A
 store assigns the item **its own ID**, which is not the self-hosted ID `hcnhkfonaflhcknbhcphbfgpdfmgmibm`; Yoda
-allows the store's ID to connect once its listing URL is set in **System settings → Yoda Reporter** (step 6 below).
+allows the store's ID to connect once its listing URL is set in **System settings → Yoda Tester** (step 6 below).
 Locally: `pnpm --filter @yoda/extension build:zip` writes it to `apps/extension/release-store/`.
 
 **Permissions** (unchanged, already minimal): `activeTab`, `scripting`, `storage`, `identity`, `offscreen`; optional
@@ -26,11 +26,11 @@ Locally: `pnpm --filter @yoda/extension build:zip` writes it to `apps/extension/
 ## First upload to the Chrome Web Store (owner, by hand)
 
 Before you start: the developer account is registered (done), the account has 2-step verification on, and the
-release you upload exists on GitHub (1.13.0 or later). Download its `yoda-reporter-<version>-store.zip` from
+release you upload exists on GitHub (1.13.0 or later). Download its `yoda-tester-<version>-store.zip` from
 <https://github.com/tantee/yoda/releases/latest>.
 
 1. **Create the item.** Open the [Developer Dashboard](https://chrome.google.com/webstore/devconsole) →
-   **Items** → **New item** → upload `yoda-reporter-<version>-store.zip`. The dashboard opens the new item.
+   **Items** → **New item** → upload `yoda-tester-<version>-store.zip`. The dashboard opens the new item.
 2. **Write down the item ID.** It is the 32-letter ID under the item name at the top of the item's pages (also
    in the address bar, `…/devconsole/<publisher id>/<item id>/edit`, and on the **Package** tab). This is
    `CWS_EXTENSION_ID` (step 7) and the end of the store URL (step 6).
@@ -58,7 +58,7 @@ release you upload exists on GitHub (1.13.0 or later). Download its `yoda-report
    ones; the optional broad host permission can make the first review take a few days.
 6. **When it is published,** open the item's store page (**View in Chrome Web Store** in the dashboard) and copy
    its address, `https://chromewebstore.google.com/detail/<name>/<item id>`. In each Yoda: **System settings →
-   Yoda Reporter → Chrome Web Store page**, paste it, save. Help then shows **Install Yoda Reporter** (the store)
+   Yoda Tester → Chrome Web Store page**, paste it, save. The **Yoda Tester** page in Yoda's side menu then shows **Install Yoda Tester** (the store)
    instead of the zip steps, and the store copy may connect.
 7. **Automatic updates from now on:** create the API credentials and the three repository secrets
    `CWS_EXTENSION_ID`, `CWS_PUBLISHER_ID`, `CWS_SERVICE_ACCOUNT_KEY`
@@ -73,7 +73,7 @@ change made in the dashboard the API cannot publish until one manual publish wit
 1. Register at [Partner Center, Microsoft Edge](https://partner.microsoft.com/dashboard/microsoftedge/public/login?ref=dd)
    (free, individual or company account).
 2. **Microsoft Edge** → **Overview** → **Create new extension** → upload the same
-   `yoda-reporter-<version>-store.zip`.
+   `yoda-tester-<version>-store.zip`.
 3. **Availability:** visibility **Hidden** (Edge's "unlisted": only people with the link), markets: all or
    Thailand.
 4. **Properties:** category *Developer tools*; **Privacy policy:** yes, the URL above; **Website:**
@@ -83,7 +83,7 @@ change made in the dashboard the API cannot publish until one manual publish wit
 6. **Submission options → Notes for certification:** "Works with a self-hosted Yoda server; reviewers can see the
    flow in the screenshots. Host access is optional and requested per site at runtime." Then **Publish**.
 7. When it is live, copy its page address, `https://microsoftedge.microsoft.com/addons/detail/<name>/<id>`, into
-   **System settings → Yoda Reporter → Edge Add-ons page**. Edge users then get Edge Add-ons first.
+   **System settings → Yoda Tester → Edge Add-ons page**. Edge users then get Edge Add-ons first.
 8. For automatic updates, the secrets `EDGE_PRODUCT_ID`, `EDGE_CLIENT_ID`, `EDGE_API_KEY`
    ([docs/releasing.md](../releasing.md#edge-add-ons-api-credentials)).
 

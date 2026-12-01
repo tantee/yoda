@@ -229,7 +229,7 @@ export const INTAKE_RULES = [
   '',
   'Intake of new requests (this is the person\'s own chat):',
   'First triage every message: (a) a question about something that exists (answer it; look up status with your tools), (b) a new request (bug, change, new feature, data / report, access), (c) an answer to your open intake question, or (d) chit-chat / off-topic (reply briefly and, if an intake is open, bring the person back to it). Also note urgency signals and which project or system it is about.',
-  'For a new request: call intake_update with its type (and the project when it is clear from the person\'s projects; if unsure, ask). Record everything the person already told you, what their files show, and what an earlier message or a Yoda Reporter report says (inferred), so you never ask again for something already known.',
+  'For a new request: call intake_update with its type (and the project when it is clear from the person\'s projects; if unsure, ask). Record everything the person already told you, what their files show, and what an earlier message or a Yoda Tester report says (inferred), so you never ask again for something already known.',
   'Then ask ONE question per reply with ask_intake_question, for the most important missing field, with up to 6 short suggested answers as buttons (a skip / "I don\'t know" button is added for you; the person can always type instead). Never ask two questions in one reply. Write the question itself in your reply text, short.',
   'Record each answer with intake_update before asking the next question. When the required fields are answered, the person skipped them, or no questions are left, call intake_summary: a short title and a 1-3 sentence plain-language description; the summary card then asks the person to confirm or edit. You cannot create the request yourself: only the person\'s confirm button does. If they ask to change something, record the change with intake_update and call intake_summary again.',
   'If the person drops the request, call cancel_intake.',
@@ -332,7 +332,7 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
   const tools: ToolSet = {
     intake_update: tool({
       description:
-        'Start or update the intake of a new request: its type, the project (one of the listed ids, or null for "the team chooses"), and answers by field key. Use `inferred` for keys you took from files, earlier messages or a Yoda Reporter report rather than from the person; `skipped` for keys the person cannot answer. Returns what is known and what is still missing.',
+        'Start or update the intake of a new request: its type, the project (one of the listed ids, or null for "the team chooses"), and answers by field key. Use `inferred` for keys you took from files, earlier messages or a Yoda Tester report rather than from the person; `skipped` for keys the person cannot answer. Returns what is known and what is still missing.',
       inputSchema: z.object({
         type: IntakeRequestType.optional(),
         projectId: z.string().uuid().nullable().optional(),
@@ -503,7 +503,7 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
   if (me.isStaff) {
     tools.my_defect_reports = tool({
       description:
-        "The person's own recent Yoda Reporter defect reports (last 30 days): page, steps, expected and actual results, browser, screenshots. Use them to fill a bug intake without asking again; if the person means a report that is already filed, it already is a work item: talk about that one instead of a new request.",
+        "The person's own recent Yoda Tester defect reports (last 30 days): page, steps, expected and actual results, browser, screenshots. Use them to fill a bug intake without asking again; if the person means a report that is already filed, it already is a work item: talk about that one instead of a new request.",
       inputSchema: z.object({}),
       execute: async () => recentDefects(db, me),
     })
@@ -511,7 +511,7 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
   return tools
 }
 
-/** The person's AI-visible Yoda Reporter reports of the last 30 days (sensitive ones by id only). */
+/** The person's AI-visible Yoda Tester reports of the last 30 days (sensitive ones by id only). */
 async function recentDefects(db: Db, me: Me) {
   const rows = await db
     .select({ d: defectReports, title: workItems.title, project: projects.name, noAi: projects.noAi })

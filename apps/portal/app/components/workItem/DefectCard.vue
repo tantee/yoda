@@ -3,7 +3,7 @@ import type { Attachment, ConsoleEntry, DefectReportView, NetworkEntry, Repo } f
 import { bufferPlaylist, buildLine, commitUrl, orderAttachments, parseLog, safeHttpUrl } from '~/utils/defectView'
 
 /**
- * A Yoda Reporter report on its work item (plan A12): the tester's text (the real text, also for a sensitive
+ * A Yoda Tester report on its work item (plan A12): the tester's text (the real text, also for a sensitive
  * report), page, build, browser, and the files: images, video and logs, fetched with the bearer token into blob
  * URLs. Everything from the page is untrusted and rendered as text only.
  */
@@ -189,7 +189,7 @@ onBeforeUnmount(() => {
         <dt>{{ t('defect.browser') }}</dt>
         <dd data-testid="defect-client">{{ client }}</dd>
         <dt>{{ t('defect.reported') }}</dt>
-        <dd>{{ defect.reportedBy.displayName }} · {{ formatDateTime(defect.capturedAt, locale) }} · Yoda Reporter {{ defect.client.extensionVersion }}</dd>
+        <dd>{{ defect.reportedBy.displayName }} · {{ formatDateTime(defect.capturedAt, locale) }} · {{ t('tester.name') }} {{ defect.client.extensionVersion }}</dd>
       </dl>
 
       <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="my-3" data-testid="defect-error">{{ error }}</v-alert>

@@ -1,4 +1,4 @@
-# Yoda Reporter: privacy policy / นโยบายความเป็นส่วนตัว
+# Yoda Tester: privacy policy / นโยบายความเป็นส่วนตัว
 
 Public address of this page (the one the Chrome Web Store and Edge Add-ons listings link to):
 <https://github.com/tantee/yoda/blob/main/docs/store/privacy-policy.md>
@@ -7,7 +7,7 @@ Effective 1 December 2026. [English below](#english).
 
 ## ภาษาไทย
 
-**Yoda แจ้งปัญหา** (Yoda Reporter) เป็นส่วนขยายของเบราว์เซอร์ที่ใช้คู่กับ **Yoda** ระบบจัดการงานแบบโอเพนซอร์สที่แต่ละ
+**Yoda เทสเตอร์** (Yoda Tester ชื่อเดิม Yoda แจ้งปัญหา / Yoda Reporter) เป็นส่วนขยายของเบราว์เซอร์ที่ใช้คู่กับ **Yoda** ระบบจัดการงานแบบโอเพนซอร์สที่แต่ละ
 หน่วยงานติดตั้งและดูแลบนเซิร์ฟเวอร์ของตัวเอง (self-hosted) ผู้พัฒนาส่วนขยายไม่ได้ให้บริการเซิร์ฟเวอร์ใด ๆ และ
 ไม่ได้รับข้อมูลของคุณ
 
@@ -52,7 +52,7 @@ Effective 1 December 2026. [English below](#english).
 
 ## English
 
-**Yoda Reporter** is a browser extension for **Yoda**, an open-source work portal that each organisation installs
+**Yoda Tester** (formerly Yoda Reporter) is a browser extension for **Yoda**, an open-source work portal that each organisation installs
 and runs on its own server (self-hosted). The extension's developer runs no server for it and receives none of your
 data.
 

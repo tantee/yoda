@@ -97,7 +97,7 @@ export class StubYoda {
       this.codes.set(code, { challenge: parsed.data.codeChallenge, ext: parsed.data.extensionId })
       const to = `${parsed.data.redirectUri}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(parsed.data.state)}`
       r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      return void r.end(`<!doctype html><title>Approve</title><h1>Connect Yoda Reporter</h1><button data-testid="connect-approve" onclick="fetch('/approve').then(() => location.replace(${JSON.stringify(to).replace(/"/g, '&quot;')}))">Approve</button>`)
+      return void r.end(`<!doctype html><title>Approve</title><h1>Connect Yoda Tester</h1><button data-testid="connect-approve" onclick="fetch('/approve').then(() => location.replace(${JSON.stringify(to).replace(/"/g, '&quot;')}))">Approve</button>`)
     }
     if (path === '/api/extension/token' && q.method === 'POST') {
       const parsed = ExtensionTokenRequest.safeParse(JSON.parse((await this.body(q)).toString() || '{}'))

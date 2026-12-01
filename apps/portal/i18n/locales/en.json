@@ -40,7 +40,7 @@
       "status": "Status",
       "assistant": "Assistant"
     },
-    "help": "Help"
+    "tester": "@:{'tester.name'}"
   },
   "projects": {
     "title": "Projects",
@@ -1712,7 +1712,7 @@
       "backups": "Backups",
       "storage": "Storage and database",
       "security": "Security",
-      "extension": "Yoda Reporter (browser extension)",
+      "extension": "@:{'tester.name'} (browser extension)",
       "network": "Network / HTTPS (built-in proxy)"
     },
     "apply": {
@@ -2396,7 +2396,7 @@
       },
       "extension": {
         "enabled": {
-          "label": "Yoda Reporter enabled",
+          "label": "@:{'tester.name'} enabled",
           "help": "When off, the extension cannot connect or send reports; connected browsers are kept"
         },
         "allowedIds": {
@@ -2433,7 +2433,7 @@
         },
         "chromeStoreUrl": {
           "label": "Chrome Web Store page",
-          "help": "The extension's page in the Chrome Web Store, https://chromewebstore.google.com/detail/…. When set, Help shows \"Install Yoda Reporter\" instead of the zip steps, and the store's copy may connect."
+          "help": "The extension's page in the Chrome Web Store, https://chromewebstore.google.com/detail/…. When set, the @:{'tester.name'} page shows \"Install @:{'tester.name'}\" instead of the zip steps, and the store's copy may connect."
         },
         "edgeStoreUrl": {
           "label": "Edge Add-ons page",
@@ -3036,7 +3036,7 @@
   },
   "appUrls": {
     "title": "Application URLs",
-    "intro": "Where this project's application runs. Yoda Reporter uses these to pick the project when a tester reports a defect; production sites get stricter rules (no video, logs off by default).",
+    "intro": "Where this project's application runs. @:{'tester.name'} uses these to pick the project when a tester reports a defect; production sites get stricter rules (no video, logs off by default).",
     "empty": "No application URLs yet",
     "pattern": "URL pattern",
     "patternHint": "A Chrome match pattern, e.g. https://opd.example.org/* or https://*.review.example.org/*",
@@ -3050,13 +3050,13 @@
     "tooBroad": "This pattern matches every site; name the host",
     "duplicate": "This pattern is already in the list",
     "removeTitle": "Remove this URL?",
-    "removeText": "Yoda Reporter will no longer use it to pick the project.",
+    "removeText": "@:{'tester.name'} will no longer use it to pick the project.",
     "removeProductionText": "This is a production site. Once removed, Yoda no longer knows it is production and stops refusing video from it."
   },
   "extension": {
     "connect": {
-      "title": "Connect Yoda Reporter",
-      "intro": "The Yoda Reporter extension in this browser asks to connect to your account.",
+      "title": "Connect @:{'tester.name'}",
+      "intro": "The @:{'tester.name'} extension in this browser asks to connect to your account.",
       "origin": "You are connecting it to",
       "extensionId": "Extension ID",
       "browser": "Browser",
@@ -3082,8 +3082,8 @@
   "grants": {
     "title": "Connected browsers",
     "adminTitle": "Connected browsers (everyone)",
-    "intro": "Browsers with Yoda Reporter connected to your account. Revoke one if the computer is lost or no longer used.",
-    "adminIntro": "Every browser connected to Yoda Reporter. Revoke one, or revoke all if you suspect a leak.",
+    "intro": "Browsers with @:{'tester.name'} connected to your account. Revoke one if the computer is lost or no longer used.",
+    "adminIntro": "Every browser connected to @:{'tester.name'}. Revoke one, or revoke all if you suspect a leak.",
     "empty": "No connected browsers",
     "created": "Connected",
     "lastUsed": "last used",
@@ -3154,44 +3154,43 @@
     "retry": "Retry",
     "loadVideo": "Load video ({mb} MB)"
   },
-  "help": {
-    "title": "Help",
-    "reporter": {
-      "title": "Yoda Reporter (browser extension)",
-      "what": "A Chrome and Edge extension for reporting defects in the system you test: it captures a screenshot or a short video, the console log and failed requests, lets you highlight, blur or mosaic, and files a work item in the right project.",
-      "disabled": "The extension is turned off in this Yoda.",
-      "installButton": "Install Yoda Reporter",
-      "chromeStore": "Chrome Web Store",
-      "edgeStore": "Edge Add-ons",
-      "fromStore": "Or from {store}",
-      "storeText": "Opens Yoda Reporter in {store}: press Add (\"Add to Chrome\" or \"Get\"), then pin its icon to the toolbar. The store keeps it up to date.",
-      "installZip": "Install Yoda Reporter {v} (zip)",
-      "zipIntro": "Yoda Reporter is not in a store for this browser yet, so it is installed from the zip:",
-      "notAvailable": "Not available in this install; build it with",
-      "install": "Install",
-      "step1": "Unzip it into a folder you will keep.",
-      "step2": "Open",
-      "step3": "Turn on Developer mode, choose \"Load unpacked\" and pick that folder.",
-      "step4": "Pin the Yoda Reporter icon to the toolbar.",
-      "connect": "Connect",
-      "connectText": "Open the extension, paste this Yoda address and press Connect, then approve on the page that opens.",
-      "address": "Yoda address",
-      "privacy": "Privacy",
-      "noMasking": "Nothing is masked automatically. If a screenshot shows patient data, use mosaic, blur or redact before sending.",
-      "noAi": "Screenshots, video and logs are never sent to AI. If you tick that the text may contain patient data, the title and text are kept from AI too.",
-      "retention": "Screenshots and video are kept{media} and logs{logs} after the item closes.",
-      "keepDays": " {n} days",
-      "keepForever": " for good",
-      "production": "On production sites there is no video, and logs are off by default.",
-      "managed": "Managed install (IT)",
-      "managedText": "IT can install Yoda Reporter on managed Chrome and Edge and keep it updated from this Yoda with the ExtensionSettings policy. Testers then need no zip and no Developer mode.",
-      "extensionId": "Extension ID",
-      "updateUrl": "Update URL",
-      "forcelistChrome": "ExtensionInstallForcelist, from the Chrome Web Store",
-      "forcelistEdge": "ExtensionInstallForcelist, from Edge Add-ons",
-      "policyJson": "ExtensionSettings (JSON)",
-      "itGuide": "IT guide: Chrome, Edge and Intune"
-    }
+  "tester": {
+    "name": "Yoda Tester",
+    "title": "@:{'tester.name'}",
+    "what": "A Chrome and Edge extension for reporting defects in the system you test: it captures a screenshot or a short video, the console log and failed requests, lets you highlight, blur or mosaic, and files a work item in the right project.",
+    "disabled": "The extension is turned off in this Yoda.",
+    "installButton": "Install @:{'tester.name'}",
+    "chromeStore": "Chrome Web Store",
+    "edgeStore": "Edge Add-ons",
+    "fromStore": "Or from {store}",
+    "storeText": "Opens @:{'tester.name'} in {store}: press Add (\"Add to Chrome\" or \"Get\"), then pin its icon to the toolbar. The store keeps it up to date.",
+    "installZip": "Install @:{'tester.name'} {v} (zip)",
+    "zipIntro": "@:{'tester.name'} is not in a store for this browser yet, so it is installed from the zip:",
+    "notAvailable": "Not available in this install; build it with",
+    "install": "Install",
+    "step1": "Unzip it into a folder you will keep.",
+    "step2": "Open",
+    "step3": "Turn on Developer mode, choose \"Load unpacked\" and pick that folder.",
+    "step4": "Pin the @:{'tester.name'} icon to the toolbar.",
+    "connect": "Connect",
+    "connectText": "Open the extension, paste this Yoda address and press Connect, then approve on the page that opens.",
+    "address": "Yoda address",
+    "privacy": "Privacy",
+    "noMasking": "Nothing is masked automatically. If a screenshot shows patient data, use mosaic, blur or redact before sending.",
+    "noAi": "Screenshots, video and logs are never sent to AI. If you tick that the text may contain patient data, the title and text are kept from AI too.",
+    "retention": "Screenshots and video are kept{media} and logs{logs} after the item closes.",
+    "keepDays": " {n} days",
+    "keepForever": " for good",
+    "production": "On production sites there is no video, and logs are off by default.",
+    "managed": "Managed install (IT)",
+    "managedText": "IT can install @:{'tester.name'} on managed Chrome and Edge and keep it updated from this Yoda with the ExtensionSettings policy. Testers then need no zip and no Developer mode.",
+    "extensionId": "Extension ID",
+    "updateUrl": "Update URL",
+    "forcelistChrome": "ExtensionInstallForcelist, from the Chrome Web Store",
+    "forcelistEdge": "ExtensionInstallForcelist, from Edge Add-ons",
+    "policyJson": "ExtensionSettings (JSON)",
+    "itGuide": "IT guide: Chrome, Edge and Intune",
+    "cardTitle": "Browser extension for reporting defects"
   },
   "proxyHttps": {
     "title": "Network / HTTPS",

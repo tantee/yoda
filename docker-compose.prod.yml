@@ -90,7 +90,7 @@ services:
     # Read-write: core writes the setup token into its own core/ directory.
     volumes:
       - yoda-bootstrap:/var/lib/yoda
-      # The signed Yoda Reporter CRX from the release bundle (extension/yoda-reporter-<version>.crx), served with
+      # The signed Yoda Reporter CRX from the release bundle (extension/yoda-tester-<version>.crx), served with
       # updates.xml to managed browsers; empty for a release made without EXTENSION_CRX_KEY (deploy.sh creates it).
       - ./extension:/srv/yoda-extension:ro
       # The built-in proxy (section 4b): core writes its site file (the public name and certificate set in the app)

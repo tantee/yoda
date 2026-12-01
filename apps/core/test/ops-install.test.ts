@@ -1286,7 +1286,7 @@ describe.skipIf(!ci && !canInstall)('ops/install/install.sh (fixture bundle, tes
     expect(r.out).toContain('signature check FAILED')
   }, 30_000)
 
-  it.skipIf(!has('python3'))('bundle.sh with a CRX lists extension/yoda-reporter-<v>.crx in the tarball, and check-release passes', async () => {
+  it.skipIf(!has('python3'))('bundle.sh with a CRX lists extension/yoda-tester-<v>.crx in the tarball, and check-release passes', async () => {
     const dist = join(work, 'with-crx')
     mkdirSync(dist)
     // Only the magic matters to bundle.sh and check-release (the workflow verifies the signature with crx3.ts first).
@@ -1296,16 +1296,16 @@ describe.skipIf(!ci && !canInstall)('ops/install/install.sh (fixture bundle, tes
     expect(b.status, b.stderr).toBe(0)
     const rel = join(dist, 'releases', version)
     const list = spawnSync('tar', ['-tzf', join(rel, `yoda-${version}.tar.gz`)], { encoding: 'utf8' }).stdout.split('\n')
-    expect(list).toContain(`extension/yoda-reporter-${version}.crx`)
+    expect(list).toContain(`extension/yoda-tester-${version}.crx`)
     expect(readdirSync(rel).sort()).toEqual(['SHA256SUMS', 'install-runner.sh', 'install.sh', `yoda-${version}.tar.gz`])
-    expect(spawnSync('tar', ['-xzOf', join(rel, `yoda-${version}.tar.gz`), `extension/yoda-reporter-${version}.crx`]).stdout.equals(readFileSync(crx))).toBe(true)
+    expect(spawnSync('tar', ['-xzOf', join(rel, `yoda-${version}.tar.gz`), `extension/yoda-tester-${version}.crx`]).stdout.equals(readFileSync(crx))).toBe(true)
     sign(join(work, 'key'), join(rel, 'SHA256SUMS'), `yoda release ${version}`)
     const r = await run('sh', ['ops/install/check-release.sh', version, rel, 'registry.example.org/group/yoda'], {
       cwd: root,
       env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: work, YODA_RELEASE_PUBKEY: pub },
     })
     expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain(`check-release: the signed extension package is unpacked (extension/yoda-reporter-${version}.crx)`)
+    expect(r.out).toContain(`check-release: the signed extension package is unpacked (extension/yoda-tester-${version}.crx)`)
     expect(r.out).toContain(`check-release: ${version} verified end to end`)
 
     // Not a CRX, or missing: refused before anything is written.

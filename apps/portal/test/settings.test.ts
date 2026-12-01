@@ -469,7 +469,8 @@ describe('labels', () => {
   it('no message uses the vue-i18n special characters by accident', () => {
     for (const [k, v] of Object.entries(TH).concat(Object.entries(EN))) {
       if (!k.startsWith('settings.')) continue
-      expect(String(v), k).not.toMatch(/[@|]/)
+      // The one deliberate link: the extension's name (tester.name, kept in one place for a rename).
+      expect(String(v).replaceAll("@:{'tester.name'}", ''), k).not.toMatch(/[@|]/)
     }
   })
 })
