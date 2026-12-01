@@ -682,6 +682,12 @@
       "status": "Try: how are my projects doing?",
       "newRequest": "Try: I need a new report…",
       "myRequests": "Try: where are my requests?"
+    },
+    "source": {
+      "line": "LINE",
+      "telegram": "Telegram",
+      "lineHint": "Sent from LINE, or the reply also went to LINE",
+      "telegramHint": "Sent from Telegram, or the reply also went to Telegram"
     }
   },
   "notifications": {
@@ -745,7 +751,14 @@
         "telegram": "Messages from the bot on Telegram once your account is linked."
       },
       "gridTitle": "Where to get each kind of notification",
-      "saving": "Saving…"
+      "saving": "Saving…",
+      "chat": {
+        "title": "Chat with the assistant",
+        "hint": "You can also talk to the assistant from {channels}: send a message to the Yoda account. The conversation is the same as your assistant chat here, and files you send are saved in it.",
+        "linkFirst": "Link {channel} above first to chat from there.",
+        "filesNoAi": "Files I send from LINE or Telegram: do not send to AI",
+        "filesNoAiHint": "They are kept in the chat, but the assistant never sees them, not even their names."
+      }
     },
     "admin": {
       "title": "Notification channels",
@@ -1696,7 +1709,10 @@
     },
     "option": {
       "th": "Thai",
-      "en": "English"
+      "en": "English",
+      "staff": "Staff only",
+      "requesters": "Requesters only",
+      "both": "Staff and requesters"
     },
     "listHint": "Separate values with commas",
     "boundNote": "Saving clears the stored {secrets}. Enter it again in the same save.",
@@ -1859,7 +1875,9 @@
         "derived": "filled in",
         "test": "tested",
         "setup_completed": "completed setup",
-        "other": "acted on"
+        "other": "acted on",
+        "channel_chat_rate_limited": "was rate-limited in the chat",
+        "channel_chat_push_quota": "LINE push quota reached"
       }
     },
     "channels": {
@@ -2121,6 +2139,22 @@
         "addFriendUrl": {
           "label": "LINE add-friend link",
           "help": "Shown to people when they link LINE"
+        },
+        "chatEnabled": {
+          "label": "Chat with the assistant",
+          "help": "Linked people can talk to the assistant here, on top of notifications. Needs the channel enabled."
+        },
+        "chatAudience": {
+          "label": "Who may chat",
+          "help": "Each person gets the assistant of their role, with the same permissions as on the web."
+        },
+        "chatDebounceSeconds": {
+          "label": "Wait after the last message (seconds)",
+          "help": "Messages sent in a row are answered together once the person pauses this long. 1 to 30, default 4."
+        },
+        "chatMaxWaitSeconds": {
+          "label": "Longest wait (seconds)",
+          "help": "Answer at the latest this long after the first message, even if the person keeps writing. 5 to 120, default 20."
         }
       },
       "telegram": {
@@ -2137,6 +2171,22 @@
         },
         "apiUrl": {
           "label": "Telegram API URL"
+        },
+        "chatEnabled": {
+          "label": "Chat with the assistant",
+          "help": "Linked people can talk to the assistant here, on top of notifications. Needs the channel enabled."
+        },
+        "chatAudience": {
+          "label": "Who may chat",
+          "help": "Each person gets the assistant of their role, with the same permissions as on the web."
+        },
+        "chatDebounceSeconds": {
+          "label": "Wait after the last message (seconds)",
+          "help": "Messages sent in a row are answered together once the person pauses this long. 1 to 30, default 4."
+        },
+        "chatMaxWaitSeconds": {
+          "label": "Longest wait (seconds)",
+          "help": "Answer at the latest this long after the first message, even if the person keeps writing. 5 to 120, default 20."
         }
       },
       "portal": {

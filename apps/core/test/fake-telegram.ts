@@ -25,6 +25,25 @@ export class FakeTelegram {
       })
   }
 
+  /** Files `getFile` knows: file id → its path, type and bytes (downloaded from `/file/bot<token>/<path>`). */
+  readonly files = new Map<string, { path: string; type: string; body: Buffer }>()
+  /** `sendChatAction` calls: `{ chatId, action }`. */
+  get actions(): { chatId: string; action: string }[] {
+    return this.requests.filter((r) => r.path.endsWith('/sendChatAction')).map((r) => {
+      const b = r.body as { chat_id: string | number; action: string }
+      return { chatId: String(b.chat_id), action: b.action }
+    })
+  }
+  /** Inline buttons under sent messages: `callback_data` per message that had any. */
+  get buttons(): { text: string; data: string }[][] {
+    return this.requests
+      .filter((r) => r.path.endsWith('/sendMessage'))
+      .flatMap((r) => {
+        const k = (r.body as { reply_markup?: { inline_keyboard?: { text: string; callback_data: string }[][] } }).reply_markup?.inline_keyboard
+        return k ? [k.flat().map((b) => ({ text: b.text, data: b.callback_data }))] : []
+      })
+  }
+
   /** The next `count` calls answer `status` with Telegram's error shape and this description. */
   failNext(status: number, count = 1, description = 'injected failure') { this.fails = { status, count, description } }
   requireToken(token: string | null) { this.token = token }
@@ -43,6 +62,14 @@ export class FakeTelegram {
           res.writeHead(status, { 'content-type': 'application/json' })
           res.end(JSON.stringify(data))
         }
+        const dl = path.match(/^\/file\/bot([^/]+)\/(.+)$/)
+        if (dl && req.method === 'GET') {
+          if (this.token !== null && dl[1] !== this.token) return send(401, { ok: false, error_code: 401, description: 'Unauthorized' })
+          const f = [...this.files.values()].find((x) => x.path === dl[2])
+          if (!f) return send(404, { ok: false, error_code: 404, description: 'Not Found' })
+          res.writeHead(200, { 'content-type': f.type, 'content-length': String(f.body.length) })
+          return res.end(f.body)
+        }
         const m = path.match(/^\/bot([^/]+)\/(\w+)$/)
         if (!m || (this.token !== null && m[1] !== this.token)) return send(401, { ok: false, error_code: 401, description: 'Unauthorized' })
         if (this.fails && this.fails.count > 0) {
@@ -55,6 +82,13 @@ export class FakeTelegram {
         if (m[2] === 'setWebhook' && req.method === 'POST') {
           this.webhook = body as NonNullable<FakeTelegram['webhook']>
           return send(200, { ok: true, result: true, description: 'Webhook was set' })
+        }
+        if (m[2] === 'sendChatAction' || m[2] === 'answerCallbackQuery') return send(200, { ok: true, result: true })
+        if (m[2] === 'getFile') {
+          const id = (body as { file_id?: string } | undefined)?.file_id ?? ''
+          const f = this.files.get(id)
+          if (!f) return send(400, { ok: false, error_code: 400, description: 'Bad Request: invalid file_id' })
+          return send(200, { ok: true, result: { file_id: id, file_path: f.path, file_size: f.body.length } })
         }
         if (req.method !== 'POST' || m[2] !== 'sendMessage') return send(404, { ok: false, error_code: 404, description: 'Not Found' })
         const b = (body ?? {}) as { chat_id?: unknown; text?: string }

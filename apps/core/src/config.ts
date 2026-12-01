@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { AiPresetId } from '@yoda/shared'
+import { AiPresetId, SETTINGS, type ChatAudience } from '@yoda/shared'
 import { z } from 'zod'
 
 export type Config = {
@@ -67,6 +67,17 @@ export type Config = {
   telegramWebhookSecret?: string
   /** Telegram Bot API base URL (no trailing slash); a fake in dev and tests. */
   telegramApiUrl: string
+  /** Chat with the secretary from LINE / Telegram (settings `line.chat*` / `telegram.chat*`; no env variables). */
+  lineChatEnabled: boolean
+  lineChatAudience: ChatAudience
+  /** Seconds after a person's last message before their messages go to the secretary as one turn. */
+  lineChatDebounceSeconds: number
+  /** Seconds after the first message of a turn at most, however often the person keeps writing. */
+  lineChatMaxWaitSeconds: number
+  telegramChatEnabled: boolean
+  telegramChatAudience: ChatAudience
+  telegramChatDebounceSeconds: number
+  telegramChatMaxWaitSeconds: number
   /** Dev only: report setup as done without the wizard (YODA_DEV_SKIP_SETUP). */
   devSkipSetup?: boolean
   /**
@@ -251,6 +262,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     telegramBotUsername: e.TELEGRAM_BOT_USERNAME?.replace(/^@/, ''),
     telegramWebhookSecret: e.TELEGRAM_WEBHOOK_SECRET,
     telegramApiUrl: e.TELEGRAM_API_URL.replace(/\/+$/, ''),
+    ...CHAT_DEFAULTS,
     devSkipSetup: e.YODA_DEV_SKIP_SETUP === 'true',
     trustedProxyHops: e.YODA_TRUSTED_PROXY_HOPS,
     extensionDirs: e.YODA_EXTENSION_DIRS.split(',').map((s) => s.trim()).filter(Boolean),
@@ -260,6 +272,18 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       : {}),
   }
 }
+
+/** The chat settings' registry defaults: they have no env variable, so an env-only Config starts from these. */
+export const CHAT_DEFAULTS = {
+  lineChatEnabled: SETTINGS['line.chatEnabled'].default!,
+  lineChatAudience: SETTINGS['line.chatAudience'].default!,
+  lineChatDebounceSeconds: SETTINGS['line.chatDebounceSeconds'].default!,
+  lineChatMaxWaitSeconds: SETTINGS['line.chatMaxWaitSeconds'].default!,
+  telegramChatEnabled: SETTINGS['telegram.chatEnabled'].default!,
+  telegramChatAudience: SETTINGS['telegram.chatAudience'].default!,
+  telegramChatDebounceSeconds: SETTINGS['telegram.chatDebounceSeconds'].default!,
+  telegramChatMaxWaitSeconds: SETTINGS['telegram.chatMaxWaitSeconds'].default!,
+} satisfies Partial<Config>
 
 /** One host name (no scheme, port, path or wildcard), as deploy.sh accepts it. */
 const HOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/

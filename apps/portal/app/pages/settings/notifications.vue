@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChannelLinkCode, ChannelName, LinkableChannel, MyNotificationPrefs, NotificationKind, NotificationPrefs } from '@yoda/shared'
+import type { ChannelLinkCode, ChannelName, LinkableChannel, MyChannelChat, MyNotificationPrefs, NotificationKind, NotificationPrefs } from '@yoda/shared'
 import { cellKey, channelColumns, channelKey, codeLeftPercent, columnNoteKey, countdown, isChecked, kindKey, msLeft, serialQueue, toggleChannel, withPendingPrefs } from '~/utils/notificationSettings'
 
 const POLL_MS = 3000
@@ -146,7 +146,30 @@ async function unlink(channel: LinkableChannel) {
   }
 }
 
-onMounted(load)
+// Chatting with the assistant from LINE / Telegram: where it is on for me, and my file option.
+const chat = ref<MyChannelChat | null>(null)
+const chatChannels = computed(() => (chat.value ? (['line', 'telegram'] as const).filter(c => chat.value!.available[c]) : []))
+const chatSaving = ref(false)
+async function loadChat() {
+  chat.value = await api<MyChannelChat>('/me/channel-chat').catch(() => null)
+}
+async function setFilesNoAi(on: boolean | null) {
+  chatSaving.value = true
+  error.value = ''
+  try {
+    chat.value = await api<MyChannelChat>('/me/channel-chat', { method: 'PUT', body: { filesNoAi: on === true } })
+  } catch (e) {
+    error.value = t(errorKey(e))
+    await loadChat()
+  } finally {
+    chatSaving.value = false
+  }
+}
+
+onMounted(() => {
+  void load()
+  void loadChat()
+})
 onBeforeUnmount(stopTimer)
 </script>
 
@@ -251,6 +274,29 @@ onBeforeUnmount(stopTimer)
               </tr>
             </tbody>
           </v-table>
+        </div>
+      </v-card>
+
+      <v-card v-if="chatChannels.length" class="mt-6" data-testid="prefs-chat">
+        <div class="card-head"><h2>{{ t('notifications.settings.chat.title') }}</h2></div>
+        <div class="card-body">
+          <p class="text-body-2 mb-2">
+            {{ t('notifications.settings.chat.hint', { channels: chatChannels.map(c => t(channelKey(c))).join(', ') }) }}
+          </p>
+          <p v-for="c in chatChannels.filter(c => !my!.channels.linked[c])" :key="c" class="text-body-2 text-medium-emphasis mb-2" :data-testid="`prefs-chat-unlinked-${c}`">
+            {{ t('notifications.settings.chat.linkFirst', { channel: t(channelKey(c)) }) }}
+          </p>
+          <v-switch
+            :model-value="chat!.filesNoAi"
+            :disabled="chatSaving"
+            :label="t('notifications.settings.chat.filesNoAi')"
+            :hint="t('notifications.settings.chat.filesNoAiHint')"
+            persistent-hint
+            color="primary"
+            inset
+            data-testid="prefs-chat-files-no-ai"
+            @update:model-value="setFilesNoAi"
+          />
         </div>
       </v-card>
     </template>

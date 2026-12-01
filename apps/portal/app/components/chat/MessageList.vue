@@ -122,6 +122,9 @@ function onScroll() {
               <div class="bubble__meta">
                 <span v-if="m.authorKind === 'ai'" class="bubble__ai"><v-icon icon="mdi-robot-outline" size="14" aria-hidden="true" />{{ author(m) }}</span>
                 <span v-else-if="!mine(m)" class="bubble__author">{{ author(m) }}</span>
+                <span v-if="m.source && m.source !== 'web'" class="bubble__source" :title="t(`chat.source.${m.source}Hint`)" :data-testid="`message-source-${m.source}`">
+                  <v-icon :icon="m.source === 'line' ? 'mdi-chat-processing-outline' : 'mdi-send-outline'" size="12" aria-hidden="true" />{{ t(`chat.source.${m.source}`) }}
+                </span>
                 <time :datetime="m.createdAt" :title="dateTime(m.createdAt)" class="tabular-nums">{{ time(m.createdAt) }}</time>
               </div>
               <MarkdownView v-if="m.authorKind === 'ai'" :source="m.text" />
@@ -182,6 +185,10 @@ function onScroll() {
 .message--mine .bubble__meta { justify-content: flex-end; color: rgb(var(--v-theme-on-primary-soft)); }
 .bubble__ai { display: inline-flex; align-items: center; gap: 4px; color: rgb(var(--v-theme-ai)); font-weight: 600; }
 .bubble__author { font-weight: 600; color: rgb(var(--v-theme-on-surface)); }
+.bubble__source {
+  display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; border-radius: 8px; font-size: .6875rem; font-weight: 500;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
 .message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .typing { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .new-pill { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2; }

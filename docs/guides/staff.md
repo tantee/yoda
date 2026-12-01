@@ -113,6 +113,19 @@ have their own threads too.
   line.
 - A thread that a requester can see says so at the top. Do not post internal notes there.
 
+### From LINE or Telegram
+
+When your IT team has turned it on, you can also talk to the secretary from LINE or Telegram: link the account in
+**Notification settings**, then just send it a message. A few messages in a row get one answer once you pause.
+It is the same conversation as **My assistant** here, with the same permissions; messages from there are marked
+LINE or Telegram, and photos, files and voice messages you send are saved in the chat. When the secretary
+prepares something to confirm, buttons under its reply (**ยืนยัน** / **ยกเลิก**) confirm or dismiss it, as on the
+web. In **Notification settings** you can mark files you send from LINE or Telegram as "do not send to AI".
+
+![Chat with the assistant in notification settings](../images/staff-channel-chat-settings.webp)
+
+![A LINE and Telegram conversation in the web chat](../images/chat-line-telegram.webp)
+
 ## Discussions and meeting agendas
 
 A **discussion** is a decision the AI cannot or should not make: a scope change, a design choice, conflicting

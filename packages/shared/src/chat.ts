@@ -31,6 +31,10 @@ export const ActionCard = z.discriminatedUnion('type', [
 ])
 export type ActionCard = z.infer<typeof ActionCard>
 
+/** Where a message was written (person messages) or delivered to as well (secretary replies): the web chat, LINE or Telegram. */
+export const MessageSource = z.enum(['web', 'line', 'telegram'])
+export type MessageSource = z.infer<typeof MessageSource>
+
 export const Message = z.object({
   id: uuid,
   conversationId: uuid,
@@ -41,6 +45,7 @@ export const Message = z.object({
   text: z.string(),
   attachments: z.array(Attachment),
   actions: z.array(ActionCard),
+  source: MessageSource.default('web'),
   createdAt: z.string(),
 })
 export type Message = z.infer<typeof Message>

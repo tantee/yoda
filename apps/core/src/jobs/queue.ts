@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -18,6 +18,7 @@ export const JOB_NAMES: readonly JobName[] = [
   'gitlab-env-sync',
   'defect-retention',
   'defect-orphan-sweep',
+  'channel-chat-flush',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -37,8 +38,11 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
 export type JobRun = { id: string; attempt: number; isFinalAttempt: boolean; signal?: AbortSignal }
 export type JobHandler = (run: JobRun) => Promise<void>
 
+/** `startAfterSeconds`: run no earlier than this many seconds from now (the LINE / Telegram chat debounce). */
+export type SendOptions = { startAfterSeconds?: number }
+
 export interface JobQueue {
-  send(name: JobName, data: { id: string }): Promise<void>
+  send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void>
   work(name: JobName, handler: JobHandler): Promise<void>
   stop(): Promise<void>
   /** True while the queue is running (readiness). */
@@ -112,8 +116,10 @@ export async function createPgBossQueue(databaseUrl: string, concurrency: number
     await boss.schedule(name, cron, { id: 'scheduled' }, { tz: 'Asia/Bangkok' })
   }
   return {
-    async send(name, data) {
-      await boss.send(name, data, SINGLETON.includes(name) ? { ...queueOptions(name), singletonKey: data.id } : queueOptions(name))
+    async send(name, data, opts) {
+      const base = SINGLETON.includes(name) ? { ...queueOptions(name), singletonKey: data.id } : queueOptions(name)
+      const delay = opts?.startAfterSeconds
+      await boss.send(name, data, delay && delay > 0 ? { ...base, startAfter: Math.ceil(delay) } : base)
     },
     async work(name, handler) {
       await boss.work<{ id: string }>(name, { localConcurrency: concurrency, batchSize: 1 }, async (jobs) => {
@@ -158,9 +164,11 @@ export class InlineJobQueue implements JobQueue {
     } = {},
   ) {}
 
-  async send(name: JobName, data: { id: string }): Promise<void> {
+  async send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void> {
     if (this.opts.ignore?.includes(name)) return
-    const p = new Promise<void>((resolve) => setImmediate(resolve)).then(() => this.run(name, data.id))
+    const delayMs = Math.max(0, (opts?.startAfterSeconds ?? 0) * 1000)
+    const wait = delayMs > 0 ? new Promise<void>((resolve) => setTimeout(resolve, delayMs)) : new Promise<void>((resolve) => setImmediate(resolve))
+    const p = wait.then(() => this.run(name, data.id))
     this.pending.add(p)
     InlineJobQueue.busy.add(this)
     void p.finally(() => {

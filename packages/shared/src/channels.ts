@@ -58,3 +58,23 @@ export const ChannelLinkCode = z.object({
   instructions: z.object({ deepLink: z.string().optional(), botUsername: z.string().optional() }),
 })
 export type ChannelLinkCode = z.infer<typeof ChannelLinkCode>
+
+/**
+ * `GET/PUT /me/channel-chat`: chatting with the secretary from LINE / Telegram. `available`: the channel is
+ * configured, notifications and chat are on, and the person's role may chat there. `filesNoAi`: files the person
+ * sends from LINE / Telegram are stored as "do not send to AI".
+ */
+export const MyChannelChat = z.object({
+  available: z.object({ line: z.boolean(), telegram: z.boolean() }),
+  filesNoAi: z.boolean(),
+})
+export type MyChannelChat = z.infer<typeof MyChannelChat>
+
+export const ChannelChatPrefsPut = z.object({ filesNoAi: z.boolean() }).strict()
+export type ChannelChatPrefsPut = z.infer<typeof ChannelChatPrefsPut>
+
+/**
+ * Audio a person may send from LINE (m4a) or Telegram (voice notes in Ogg Opus, audio files): stored as chat
+ * attachments beside the usual upload types; never transcribed or sent to the AI.
+ */
+export const CHANNEL_AUDIO_TYPES: readonly string[] = ['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/m4a', 'audio/aac', 'audio/wav', 'audio/webm']

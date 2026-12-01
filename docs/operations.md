@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.7.2` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.8.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -407,26 +407,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.7.2 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.8.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.7.2` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.8.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.7.2/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.7.2/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.7.2/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.8.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.8.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.8.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.7.2' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.8.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.7.2 --dir /srv/yoda
+     sh install.sh --version 1.8.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.7.2`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.8.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -471,7 +471,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.7.2 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.8.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -987,7 +987,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.7.2`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.8.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1054,9 +1054,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.7.2`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.8.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.7.2` pins the release; without it, the latest):
+   (`--version 1.8.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1440,13 +1440,52 @@ stored encrypted with the master key, never logged, and never returned by the AP
           "$(env_get TELEGRAM_BOT_TOKEN)" "$(env_get TELEGRAM_WEBHOOK_SECRET)" |
         curl -fsS -K - \
           --data-urlencode "url=https://portal.example.org/api/webhooks/telegram" \
-          --data-urlencode 'allowed_updates=["message","my_chat_member"]' \
+          --data-urlencode 'allowed_updates=["message","my_chat_member","callback_query"]' \
           --data-urlencode "drop_pending_updates=true"
       ```
 
       Expect `{"ok":true,...}`. Check later with `.../getWebhookInfo` (look at `last_error_message`).
 - [ ] Enable Telegram in System settings → Notification channels. A person links from Settings with the
       `t.me/<bot>?start=<code>` link; blocking the bot unlinks them.
+
+### 9.4 Chatting with the assistant from LINE and Telegram
+
+On top of notifications, linked people can talk to the AI secretary from LINE or Telegram. It is off by default.
+
+- [ ] The channel works for notifications first (9.2, 9.3) and is enabled in System settings → Notification
+      channels.
+- [ ] In System settings → LINE (or Telegram) turn **Chat with the assistant** on, and choose **Who may chat**
+      (staff, requesters, or both). There are no environment variables for these settings; changes apply at once.
+- [ ] **Wait after the last message** (default 4 seconds) and **Longest wait** (default 20 seconds): messages a
+      person sends in a row are answered together as one turn once they pause, or at the latest after the
+      longest wait.
+- [ ] Telegram, installs set up before 1.8.0: press **Register webhook** again, so Telegram also sends button
+      presses (`callback_query`) and the confirm / dismiss buttons under the assistant's proposals work.
+
+How it behaves:
+
+- Only linked accounts can chat; anyone else gets a short reply with how to link (once per 10 minutes). Each
+  person gets the assistant of their role, with exactly the web chat's permissions: requesters their own requests
+  only, staff the staff assistant. Messages go into the person's own assistant conversation (**My assistant** in
+  Chat), marked LINE or Telegram, and the replies are saved there too.
+- AI use is billed like the web chat, against the department AI budget; an exhausted budget is reported to the
+  person in the chat.
+- Images, files and voice messages are downloaded through the platform (LINE content API, Telegram `getFile`)
+  into Yoda's storage as chat attachments, with the usual 25 MB limit and file types plus audio (m4a, ogg, mp3,
+  aac, wav). Video and other types are refused with a note to the person. A person can mark files they send from
+  LINE / Telegram as "do not send to AI" in their notification settings. The assistant never reads file content
+  in chat (it sees names only, and not even those for "do not send to AI" files); noAi projects stay hidden as on
+  the web.
+- LINE: replies use the event's free reply token when it is still fresh (under about 50 seconds), otherwise a push
+  message, which counts against the official account's monthly message quota. When the quota is used up, replies
+  stay in the web chat only; the settings change log records it (`channel_chat.push_quota`, once per 10 minutes)
+  and core logs `channel-chat: LINE monthly push quota reached`. Raise the plan in LINE Official Account Manager or
+  keep the debounce short so replies fit the reply token's lifetime.
+- Long replies are split at line breaks (LINE 5,000, Telegram 4,096 characters per message). Thai text is kept
+  whole.
+- Each person may send 20 messages a minute and 300 a day across both channels; past that, messages are dropped
+  with one notice, and the change log records `channel_chat.rate_limited`. Message text is never written to logs
+  or the audit log.
 
 ## 10. Rotating secrets
 

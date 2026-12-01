@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-export type LineRequest = { method: string; path: string; authorization: string | undefined; body: unknown }
+export type LineRequest = { method: string; path: string; authorization: string | undefined; body: unknown; status?: number }
 type LineText = { type: string; text: string }
 
 /** `X-Line-Signature` for a webhook body: base64 HMAC-SHA256 keyed by the channel secret. */
@@ -35,6 +35,31 @@ export class FakeLine {
       })
   }
 
+  /** Message content served by `GET /v2/bot/message/:id/content` (the data API; the fake serves both hosts). */
+  readonly contents = new Map<string, { type: string; body: Buffer }>()
+  /** Reply tokens already used: a second use is a 400, as on LINE. */
+  private usedTokens = new Set<string>()
+  /** The monthly push quota is used up: pushes answer 429. */
+  pushQuotaExceeded = false
+
+  /** Loading animations started: `{ chatId, loadingSeconds }`. */
+  get loadings(): { chatId: string; loadingSeconds: number }[] {
+    return this.requests.filter((r) => r.path === '/v2/bot/chat/loading/start').map((r) => r.body as { chatId: string; loadingSeconds: number })
+  }
+  /** Every message sent (replies and pushes), in order, with quick-reply data. */
+  get sent(): { kind: 'reply' | 'push'; text: string; quickReplies: { label: string; data: string }[] }[] {
+    return this.requests
+      .filter((r) => (r.path === '/v2/bot/message/push' || r.path === '/v2/bot/message/reply') && r.status === 200)
+      .flatMap((r) => {
+        const b = r.body as { messages: (LineText & { quickReply?: { items: { action: { label: string; data: string } }[] } })[] }
+        return b.messages.map((m) => ({
+          kind: r.path.endsWith('reply') ? ('reply' as const) : ('push' as const),
+          text: m.text,
+          quickReplies: (m.quickReply?.items ?? []).map((i) => ({ label: i.action.label, data: i.action.data })),
+        }))
+      })
+  }
+
   failNext(status: number, count = 1) { this.fails = { status, count } }
   requireToken(token: string | null) { this.token = token }
 
@@ -48,7 +73,9 @@ export class FakeLine {
         try { body = raw ? JSON.parse(raw) : undefined } catch { body = raw }
         const path = (req.url ?? '/').split('?')[0]!
         this.requests.push({ method: req.method ?? 'GET', path, authorization: req.headers.authorization, body })
+        const request = this.requests.at(-1)!
         const send = (status: number, data: unknown) => {
+          request.status = status
           res.writeHead(status, { 'content-type': 'application/json' })
           res.end(JSON.stringify(data))
         }
@@ -57,10 +84,24 @@ export class FakeLine {
           this.fails.count--
           return send(this.fails.status, { message: 'injected failure' })
         }
+        const content = path.match(/^\/v2\/bot\/message\/([^/]+)\/content$/)
+        if (req.method === 'GET' && content) {
+          const c = this.contents.get(content[1]!)
+          if (!c) return send(404, { message: 'Not found' })
+          res.writeHead(200, { 'content-type': c.type, 'content-length': String(c.body.length) })
+          return res.end(c.body)
+        }
+        if (req.method === 'POST' && path === '/v2/bot/chat/loading/start') return send(202, {})
+        if (req.method === 'POST' && path === '/v2/bot/message/push' && this.pushQuotaExceeded) return send(429, { message: 'You have reached your monthly limit.' })
+        if (req.method === 'POST' && path === '/v2/bot/message/reply') {
+          const token = (body as { replyToken?: string } | undefined)?.replyToken ?? ''
+          if (this.usedTokens.has(token) || token.startsWith('expired')) return send(400, { message: 'Invalid reply token' })
+          this.usedTokens.add(token)
+        }
         if (req.method === 'GET' && path === '/v2/bot/info') return send(200, { userId: 'U0000', basicId: '@yoda-test', displayName: 'Yoda' })
         if (req.method !== 'POST' || (path !== '/v2/bot/message/push' && path !== '/v2/bot/message/reply')) return send(404, { message: 'Not found' })
         const b = (body ?? {}) as { messages?: LineText[] }
-        if (!Array.isArray(b.messages) || b.messages.some((m) => m.type !== 'text' || m.text.length > 5000)) {
+        if (!Array.isArray(b.messages) || b.messages.length > 5 || b.messages.some((m) => m.type !== 'text' || m.text.length > 5000)) {
           return send(400, { message: 'The request body has 1 error(s)' })
         }
         return send(200, {})

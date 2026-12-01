@@ -534,7 +534,7 @@ export type AuditLine = {
   secret: boolean
 }
 
-const ACTIONS = new Set(['set', 'clear', 'import', 'derived', 'test', 'setup.completed'])
+const ACTIONS = new Set(['set', 'clear', 'import', 'derived', 'test', 'setup.completed', 'channel_chat.rate_limited', 'channel_chat.push_quota'])
 
 /** One audit row as display parts; secrets show fingerprints only. */
 export function auditLine(e: SettingsAuditEntry): AuditLine {
