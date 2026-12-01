@@ -39,6 +39,10 @@ export class FakeLine {
   readonly contents = new Map<string, { type: string; body: Buffer }>()
   /** Reply tokens already used: a second use is a 400, as on LINE. */
   private usedTokens = new Set<string>()
+  /** The channel's webhook endpoint and its "Use webhook" switch (`PUT`/`GET /v2/bot/channel/webhook/endpoint`). */
+  webhook: { endpoint: string; active: boolean } | null = null
+  /** What `POST /v2/bot/channel/webhook/test` answers (LINE's delivery test to the endpoint). */
+  webhookTest: { success: boolean; statusCode?: number; reason?: string; detail?: string } = { success: true, statusCode: 200, reason: 'OK', detail: '200' }
   /** The monthly push quota is used up: pushes answer 429. */
   pushQuotaExceeded = false
 
@@ -98,6 +102,16 @@ export class FakeLine {
           if (this.usedTokens.has(token) || token.startsWith('expired')) return send(400, { message: 'Invalid reply token' })
           this.usedTokens.add(token)
         }
+        if (path === '/v2/bot/channel/webhook/endpoint') {
+          if (req.method === 'PUT') {
+            const endpoint = (body as { endpoint?: unknown } | undefined)?.endpoint
+            if (typeof endpoint !== 'string' || !endpoint.startsWith('https://')) return send(400, { message: 'Invalid webhook endpoint URL' })
+            this.webhook = { endpoint, active: this.webhook?.active ?? true }
+            return send(200, {})
+          }
+          return send(200, this.webhook ?? { endpoint: '', active: false })
+        }
+        if (req.method === 'POST' && path === '/v2/bot/channel/webhook/test') return send(200, { timestamp: '2026-12-01T00:00:00Z', ...this.webhookTest })
         if (req.method === 'GET' && path === '/v2/bot/info') return send(200, { userId: 'U0000', basicId: '@yoda-test', displayName: 'Yoda' })
         if (req.method !== 'POST' || (path !== '/v2/bot/message/push' && path !== '/v2/bot/message/reply')) return send(404, { message: 'Not found' })
         const b = (body ?? {}) as { messages?: LineText[] }

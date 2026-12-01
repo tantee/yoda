@@ -227,7 +227,7 @@ export async function resolveOutbound(rawHost: string, policy: OutboundPolicy = 
 export type SafeResponse = { status: number; headers: http.IncomingHttpHeaders; body: string }
 
 export type SafeFetchOptions = {
-  method?: 'GET' | 'POST' | 'HEAD'
+  method?: 'GET' | 'POST' | 'PUT' | 'HEAD'
   headers?: Record<string, string>
   body?: string
   /** Whole request (default 10 s). */

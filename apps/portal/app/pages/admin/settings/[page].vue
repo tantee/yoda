@@ -10,7 +10,7 @@ import ProxyHttps from '~/components/settings/ProxyHttps.vue'
 import ReauthDialog from '~/components/settings/ReauthDialog.vue'
 import GitlabStatus from '~/components/settings/GitlabStatus.vue'
 import RestartBanner from '~/components/settings/RestartBanner.vue'
-import TelegramWebhook from '~/components/settings/TelegramWebhook.vue'
+import ChannelWebhook from '~/components/settings/ChannelWebhook.vue'
 import {
   CATEGORY_ICONS,
   REAUTH_STASH_KEY,
@@ -317,13 +317,11 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
                   </ol>
                 </div>
               </template>
-              <template v-else-if="c === 'line'" #after>
-                <div class="settings-extra">
-                  <CopyField :label="t('settings.channels.lineWebhookUrl')" :value="hook('/api/webhooks/line')" testid="line-webhook-url" />
-                </div>
+              <template v-else-if="c === 'line'" #after="{ webhook }">
+                <ChannelWebhook channel="line" :url="hook('/api/webhooks/line')" :webhook="webhook" @done="auditRefresh++" />
               </template>
-              <template v-else-if="c === 'telegram'" #after>
-                <TelegramWebhook :url="hook('/api/webhooks/telegram')" @done="auditRefresh++" />
+              <template v-else-if="c === 'telegram'" #after="{ webhook }">
+                <ChannelWebhook channel="telegram" :url="hook('/api/webhooks/telegram')" :webhook="webhook" @done="auditRefresh++" />
               </template>
               <template v-else-if="c === 'signin'" #after>
                 <BuiltinKeycloak class="mt-4" />

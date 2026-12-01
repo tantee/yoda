@@ -3,7 +3,7 @@ import type { MasterKeyView, SettingCategory, SettingsCategoryView, SettingsPutR
 import { computed, useI18n } from '#imports'
 import CategorySection from '~/components/settings/CategorySection.vue'
 import CopyField from '~/components/settings/CopyField.vue'
-import TelegramWebhook from '~/components/settings/TelegramWebhook.vue'
+import ChannelWebhook from '~/components/settings/ChannelWebhook.vue'
 import { CATEGORY_ICONS, webhookUrl } from '~/utils/settings'
 import { nextStep, type SetupFetcher } from '~/utils/setup'
 import StepFrame from './StepFrame.vue'
@@ -63,12 +63,12 @@ const onSaved = (res: SettingsPutResponse | null) => emit('changed', res?.catego
           <template v-if="c === 'gitlab'" #after>
             <div class="mt-4"><CopyField :label="t('gitlab.admin.webhookUrl')" :value="hook('/api/gitlab/webhook')" testid="setup-gitlab-webhook-url" /></div>
           </template>
-          <template v-else-if="c === 'line'" #after>
-            <div class="mt-4"><CopyField :label="t('settings.channels.lineWebhookUrl')" :value="hook('/api/webhooks/line')" testid="setup-line-webhook-url" /></div>
+          <template v-else-if="c === 'line'" #after="{ webhook }">
+            <ChannelWebhook channel="line" :url="hook('/api/webhooks/line')" :webhook="webhook" :client="api" base-path="/settings" />
             <p class="setup-help">{{ t('setup.optional.lineVerify') }}</p>
           </template>
-          <template v-else-if="c === 'telegram'" #after>
-            <TelegramWebhook :url="hook('/api/webhooks/telegram')" :client="api" base-path="/settings" />
+          <template v-else-if="c === 'telegram'" #after="{ webhook }">
+            <ChannelWebhook channel="telegram" :url="hook('/api/webhooks/telegram')" :webhook="webhook" :client="api" base-path="/settings" />
           </template>
           <template v-else-if="c === 'backups'" #after>
             <p class="setup-help mt-3">{{ t('setup.optional.backupsHost') }}</p>

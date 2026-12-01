@@ -14,6 +14,10 @@ export class FakeTelegram {
   username = 'yoda_test_bot'
   /** The last `setWebhook` body. */
   webhook: { url: string; secret_token?: string; drop_pending_updates?: boolean } | null = null
+  /** Extra `getWebhookInfo` fields (`last_error_date`, `last_error_message`, `ip_address`, `pending_update_count`). */
+  webhookInfo: Record<string, unknown> = {}
+  /** `setWebhook` answers 400 with this description (as Telegram refuses a reserved address). */
+  rejectWebhook: string | null = null
 
   /** Messages sent through `sendMessage`: `{ chatId, text }`. */
   get messages(): { chatId: string; text: string; parseMode?: string }[] {
@@ -78,8 +82,9 @@ export class FakeTelegram {
         }
         // The settings test (getMe, getWebhookInfo) and webhook registration (setWebhook).
         if (m[2] === 'getMe') return send(200, { ok: true, result: { id: 1001, is_bot: true, first_name: 'Yoda', username: this.username } })
-        if (m[2] === 'getWebhookInfo') return send(200, { ok: true, result: { url: this.webhook?.url ?? '', pending_update_count: 0 } })
+        if (m[2] === 'getWebhookInfo') return send(200, { ok: true, result: { url: this.webhook?.url ?? '', pending_update_count: 0, ...this.webhookInfo } })
         if (m[2] === 'setWebhook' && req.method === 'POST') {
+          if (this.rejectWebhook) return send(400, { ok: false, error_code: 400, description: this.rejectWebhook })
           this.webhook = body as NonNullable<FakeTelegram['webhook']>
           return send(200, { ok: true, result: true, description: 'Webhook was set' })
         }
