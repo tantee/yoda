@@ -1808,7 +1808,10 @@
         "not_found": "Not found",
         "bad_group": "Not a group path",
         "user_exists": "The user exists already",
-        "password_policy": "The password does not meet the policy"
+        "password_policy": "The password does not meet the policy",
+        "provider_in_use": "A job uses this provider",
+        "unknown_provider": "Unknown provider",
+        "provider_disabled": "The provider is off"
       },
       "check": {
         "discovery": "Issuer discovery",
@@ -2052,6 +2055,12 @@
         },
         "customApiKey": {
           "label": "Extra provider API key"
+        },
+        "providers": {
+          "label": "AI providers"
+        },
+        "providerKeys": {
+          "label": "Provider API keys"
         }
       },
       "work": {
@@ -2369,21 +2378,11 @@
       }
     },
     "aiProviders": {
-      "intro": "Set up several providers at once, then pick which provider and model each job uses: for example Anthropic for drafting and a local Ollama for embeddings.",
+      "intro": "Add as many providers as you need (several of one type too, such as two OpenAI-compatible servers), then pick which provider and model each job uses: for example Anthropic for drafting and a local Ollama for embeddings.",
       "providersTitle": "Providers",
       "providersTitleEn": "",
       "rolesTitle": "Models per role",
       "rolesTitleEn": "",
-      "slot": {
-        "anthropic": "Anthropic API",
-        "openai": "Main provider (OpenAI or compatible)",
-        "custom": "Extra provider (OpenAI-compatible)"
-      },
-      "slotShort": {
-        "anthropic": "Anthropic",
-        "openai": "slot 1",
-        "custom": "slot 2"
-      },
       "preset": {
         "openai": "OpenAI API",
         "ollama": "Ollama",
@@ -2394,7 +2393,8 @@
         "groq": "Groq",
         "together": "Together AI",
         "gemini": "Google Gemini (OpenAI-compatible)",
-        "other": "Other (type the base URL)"
+        "other": "Other OpenAI-compatible (type the base URL)",
+        "anthropic": "Anthropic API"
       },
       "presetHint": {
         "openai": "OpenAI's cloud; no base URL needed",
@@ -2406,7 +2406,8 @@
         "groq": "Groq's cloud, fast answers; no embeddings",
         "together": "Together AI's cloud; no serverless embeddings",
         "gemini": "Gemini through its OpenAI-compatible endpoint; key from Google AI Studio",
-        "other": "Another OpenAI-compatible gateway or server"
+        "other": "Another OpenAI-compatible gateway or server",
+        "anthropic": "Anthropic's cloud (Claude); no embeddings; key from console.anthropic.com"
       },
       "presetLabel": "Provider type",
       "baseUrl": "Base URL",
@@ -2428,7 +2429,6 @@
       "noEmbeddings": "Anthropic has no embeddings API: use another provider for embeddings, or leave them off (trigram search).",
       "test": "Test connection",
       "testHint": "Lists the models, asks one tiny question, and makes one embedding if it serves the embedding role (a few tokens).",
-      "listed": "The provider serves {n} models; pick them from the lists below.",
       "role": {
         "draft": "Drafting",
         "fast": "Fast jobs",
@@ -2441,7 +2441,7 @@
       },
       "provider": "Provider",
       "model": "Model",
-      "modelHint": "Pick from the list or type a model ID",
+      "modelHint": "Type a model ID, or use the list button to search",
       "embedOff": "Off (trigram search)",
       "notConfiguredOption": "{name} · not set up",
       "roleProviderNotReady": "This provider is not set up yet: the job stays unavailable until its key or base URL is set.",
@@ -2451,9 +2451,54 @@
       "reembedDone": "Queued {n} entries for re-embedding; it runs in the background.",
       "reembedHelp": "Uses the saved embedding model; billed as usual.",
       "workers": "AI jobs at once",
-      "addProvider": "Pick a type to add a provider",
-      "addProviderHint": "Optional: a second provider for some roles, such as a local Ollama for embeddings",
-      "selfHostedShort": "Self-hosted"
+      "selfHostedShort": "Self-hosted",
+      "add": "Add provider",
+      "addPick": "Pick the provider type",
+      "new": "New · not saved",
+      "noUrl": "No base URL yet",
+      "status": {
+        "ready": "Ready",
+        "notReady": "Not set up",
+        "off": "Off"
+      },
+      "enabled": "Use this provider",
+      "testShort": "Test",
+      "edit": "Edit",
+      "close": "Close details",
+      "remove": "Remove",
+      "removeInUse": "Cannot remove: a job uses it. Pick another provider for that job first.",
+      "removeLocked": "Cannot remove: set in the server's environment",
+      "removeConfirm": "Remove {name}? Its saved API key is deleted too when you save.",
+      "removeBlocked": "{name} cannot be removed: it is used for {roles}. Pick another provider for those jobs first.",
+      "offInUse": "Off, but jobs use it: they stay unavailable until it is switched on or they move to another provider.",
+      "name": "Display name",
+      "nameRequired": "Enter a name",
+      "idNote": "ID {id} (used in the AI cost log; cannot change)",
+      "keyMoved": "The type or base URL changed: the saved key is removed when you save. Enter the key for the new address.",
+      "keyOf": "API key of {name}",
+      "billed": "Billed at the model's price (counts against AI budgets)",
+      "empty": "No providers yet. Use \"Add provider\" to start.",
+      "offOption": "{name} · off",
+      "roleProviderOff": "This provider is off: the job stays unavailable until it is switched on.",
+      "roleUnknownProvider": "Provider {id} is not in the list: pick another.",
+      "browse": "Browse models",
+      "browseTitle": "Models of {name}",
+      "searchModels": "Search models, e.g. claude, sonnet, ~anthropic/",
+      "modelsTotal": "{n} models",
+      "modelsFound": "{n} of {total} models",
+      "fetchedAt": "fetched {at}",
+      "truncated": "partial list; type any ID",
+      "refreshModels": "Refresh list",
+      "listFailed": "The model list could not be fetched",
+      "saveToList": "Save this provider first to load its model list (you can type a model ID meanwhile).",
+      "suggested": "Suggested:",
+      "noMatch": "No model matches.",
+      "noList": "This provider has no model list; type a model ID.",
+      "useTyped": "Use \"{id}\" as typed",
+      "useTypedHint": "For IDs not in the list, such as aliases like ~vendor/model-latest",
+      "modelListed": "In the provider's list",
+      "modelNotListed": "Not in the provider's list: fine for an alias or an ID the provider accepts (test the connection to check).",
+      "context": "{n} context"
     }
   },
   "boot": {

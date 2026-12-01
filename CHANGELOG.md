@@ -6,9 +6,11 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 ## 1.8.0 — 2026-12-01
 
-Chat with the AI secretary from LINE and Telegram, not only receive notifications there. Off until an admin turns
-it on; the upgrade adds a database migration (`0028_channel_chat`) and nothing else to do. Telegram installs:
-press **Register webhook** again after upgrading so the confirm / dismiss buttons work.
+Chat with the AI secretary from LINE and Telegram, not only receive notifications there; AI providers become a
+list, and the model picker shows each provider's whole model list. Chat is off until an admin turns it on; the
+upgrade adds a database migration (`0028_channel_chat`) and nothing else to do, and the AI settings carry over
+unchanged. Telegram installs: press **Register webhook** again after upgrading so the confirm / dismiss buttons
+work.
 
 ### LINE and Telegram as a chat surface
 
@@ -46,6 +48,52 @@ press **Register webhook** again after upgrading so the confirm / dismiss button
   storage, type and size refusals), the web history, requester vs staff scope and audience, "do not send to AI"
   files and noAi projects, the budget, the reply-token / push fallback and push quota, rate limits and the decide
   buttons.
+
+### The model picker shows every model (the 1.7.2 bug)
+
+- **The bug.** In *Admin › System settings › AI › Models per role*, with OpenRouter as the provider, the model
+  list did not show the models it serves: typing `~anthropic/claude-sonnet-latest` listed cohere and deepseek
+  models. Two causes: the connection test returned only the first 50 model IDs (sorted, so `ai21/…` to
+  `deepseek/…`), and the list lived only in the page after a test; and the picker showed its whole (50-item) list
+  unfiltered when the typed text equalled the saved value.
+- **Now** core fetches a saved provider's **whole** model list (up to 5,000; OpenRouter's ~500 included) with
+  each model's display name and context length when the provider gives them, keeps it per provider (fetched
+  again when its type, URL or key changes) and serves it from `GET /admin/settings/ai/models?provider=<id>`
+  (`&refresh=1` fetches again). A provider test of a saved provider refreshes it too.
+- The model field is free text: any ID the provider takes, aliases such as `~anthropic/claude-sonnet-latest`
+  included. Under it: "in the provider's list" with the name and context, or "not in the list" (still saved).
+  **Browse models** opens the list: substring search over every ID and name (`~`, `/`, `:` are plain characters;
+  every word must match; exact and prefix matches first), a virtual list (fast with 500+ models), the time it was
+  fetched and **Refresh list**, the type's suggestions, and "use what I typed".
+
+### Providers as a list
+
+- **Add provider** picks a type (OpenAI, Anthropic, OpenRouter, Ollama, vLLM, Typhoon, DeepSeek, Groq, Together,
+  Gemini, other OpenAI-compatible); each provider has a name, a type, a base URL when the type needs one, an API
+  key, an on/off switch, **Test** and **Remove**. Several of one type are fine (two OpenAI-compatible servers).
+  Each provider gets a stable id from its name (`local-llama`); a role's model is `<id>:<model>`.
+- **Remove** is refused while a role uses the provider (pick another provider for the role first); a provider set
+  in env cannot be removed. Switching off a provider a role uses warns; its jobs stay unavailable until it is on.
+- Keys stay write-only and encrypted: all providers' keys are one secret (`ai.providerKeys`, a JSON map), never
+  shown, not even a hint of the map (each provider shows its own key's last 4 as before). A new type or URL drops
+  the provider's saved key unless a new one is entered in the same save (as for every endpoint, 8.6); setting,
+  replacing or removing a key needs a recent sign-in.
+- Roles pick a provider and a model from that list; embeddings never offer Anthropic.
+- **Migration, no loss.** An install from 1.7.2 or earlier shows its slots as providers (`anthropic`, `openai`,
+  `custom`, named after their type) without writing anything; saved role values (`custom:bge-m3`) keep working.
+  The first save from the page writes the list, moves the slots' stored values and keys into it (in the same
+  transaction) and clears the old rows. Env values (`ANTHROPIC_API_KEY`, `OPENAI_BASE_URL`, `AI_CUSTOM_*`, ...)
+  still set those three providers and stay locked, with the variable named; a key in env also locks its
+  provider's type and URL.
+- Billing: unchanged per provider. A self-hosted type (Ollama, vLLM) costs 0 and passes budgets; the AI cost log
+  (`ai_calls.provider`) records the provider's id. The SSRF guard, the 16 MB / 30 s model list limit of 1.7.2 and
+  live apply (no restart) all hold for every provider.
+- The page is redesigned: a provider list (one row each: mark, name, type, address, state, the roles using it,
+  on/off, Test, Edit, Remove; Edit opens the form) and the roles below, Thai first.
+- Tests: migration from the 1.7.2 shape, list add/remove/rename through the API, roles naming listed providers,
+  env locks, keys bound to their endpoint, re-auth, an OpenRouter-sized model list (cache, refresh, SSRF guard),
+  the cost log's provider; in the portal, the list draft and key patch, re-auth replay, and search over a 600+
+  model catalog.
 
 ## 1.7.2 — 2026-12-01
 

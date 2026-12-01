@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AiProviderType } from './ai-providers.js'
 import { SettingCategory, SettingWriteSource } from './registry.js'
 
 /**
@@ -67,7 +68,40 @@ export const MasterKeyView = z.object({
 })
 export type MasterKeyView = z.infer<typeof MasterKeyView>
 
-export const SettingsCategoryView = z.object({ category: SettingCategory, settings: z.array(SettingView), test: z.string().nullable() })
+/**
+ * One AI provider as the settings page shows it (1.8.0): the list entry in effect, whether a key is saved (and its
+ * hint), which fields an env variable sets (locked), and whether it may be removed. Never the key.
+ */
+export const AiProviderView = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: AiProviderType,
+  baseUrl: z.string().nullable(),
+  enabled: z.boolean(),
+  /** The URL it talks to (the base URL, else the type's fixed one). */
+  url: z.string().nullable(),
+  key: z.object({ set: z.boolean(), hint: z.string().nullable(), unavailable: z.boolean() }),
+  ready: z.boolean(),
+  /** A pre-1.8.0 slot (`anthropic`, `openai`, `custom`): env variables may set its fields. */
+  legacy: z.boolean(),
+  /** Fields set in env (the variable), locked here; `endpoint`: the key is in env, so the type and URL stay. */
+  locks: z.object({
+    type: z.string().optional(),
+    baseUrl: z.string().optional(),
+    key: z.string().optional(),
+  }),
+  /** The roles whose model is on this provider. */
+  roles: z.array(z.enum(['draft', 'fast', 'embed'])),
+})
+export type AiProviderView = z.infer<typeof AiProviderView>
+
+export const SettingsCategoryView = z.object({
+  category: SettingCategory,
+  settings: z.array(SettingView),
+  test: z.string().nullable(),
+  /** AI only: the providers in effect (the `ai.providers` view's value is their list entries). */
+  aiProviders: z.array(AiProviderView).optional(),
+})
 export type SettingsCategoryView = z.infer<typeof SettingsCategoryView>
 
 export const AdminSettingsResponse = z.object({
@@ -83,6 +117,7 @@ export type AdminSettingsResponse = z.infer<typeof AdminSettingsResponse>
  * for a secret, remove it). `versions[key]` is the version the form loaded (0 = nothing stored); a stale one is
  * 409 `version_conflict`.
  */
+/** `changes['ai.providerKeys']` is a patch of the key map, not the secret's value: `{ id: key | null }`. */
 export const SettingsPutBody = z.object({
   changes: z.record(z.string(), z.unknown()).refine((c) => Object.keys(c).length > 0, { message: 'empty_patch' }),
   versions: z.record(z.string(), z.number().int().min(0)).optional(),
@@ -93,6 +128,8 @@ export const SettingsPutResponse = z.object({
   applied: z.array(z.string()),
   /** Secrets cleared because their endpoint changed (8.6). */
   cleared: z.array(z.string()),
+  /** AI: providers whose saved key was removed (the provider was deleted, or its type or URL changed). */
+  clearedProviderKeys: z.array(z.string()).optional(),
   restartRequired: z.array(z.string()),
   warnings: z.array(SettingWarning),
   category: SettingsCategoryView,
@@ -114,7 +151,7 @@ export const SettingsTestBody = z.object({
    * AI only: test this one provider slot in depth (list its models, one tiny completion, one embedding when it
    * serves the embedding role) instead of the free checks of every provider in use.
    */
-  provider: z.enum(['anthropic', 'openai', 'custom']).optional(),
+  provider: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
 })
 export type SettingsTestBody = z.infer<typeof SettingsTestBody>
 
@@ -193,7 +230,7 @@ export const SETTINGS_TEST_CODES = [
   'connect_failed', 'timeout', 'tls_failed', 'too_large',
   // per action
   'issuer_mismatch', 'no_keys', 'client_rejected', 'smtp_error', 'no_address', 'no_sender', 'webhook_not_registered',
-  'missing_scope', 'model_not_found', 'models_unlisted', 'model_not_listed', 'provider_unavailable', 'no_embeddings', 'bad_dimensions', 'empty_output', 'no_model',
+  'missing_scope', 'provider_in_use', 'unknown_provider', 'provider_disabled', 'model_not_found', 'models_unlisted', 'model_not_listed', 'provider_unavailable', 'no_embeddings', 'bad_dimensions', 'empty_output', 'no_model',
   // the /recovery test sign-in of a pending OIDC change (core local/oidc-change.ts)
   'state_mismatch', 'expired', 'pending_changed', 'code_rejected', 'token_invalid', 'nonce_mismatch', 'azp_mismatch',
   'typ_mismatch', 'claims_missing', 'groups_missing', 'not_admin',

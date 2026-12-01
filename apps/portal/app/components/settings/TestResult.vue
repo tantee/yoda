@@ -9,12 +9,18 @@ import { checkDetails, checkLabelKey, checkMessage } from '~/utils/settings'
  * what the short code means. A check that passed with a warning (the AI model list could not be fetched) shows
  * its code too. Core returns codes only, never a server's own text.
  */
-const props = defineProps<{ result: SettingsTestResult; draft?: boolean }>()
+const props = defineProps<{
+  result: SettingsTestResult
+  draft?: boolean
+  /** Names for check ids that are not fixed (the AI test's provider ids). */
+  names?: Record<string, string>
+}>()
 const { t } = useI18n()
 const message = (c: SettingsTestResult['checks'][number]) => checkMessage(c, (k, named) => t(k, named ?? {}))
 const warned = computed(() => props.result.ok && props.result.checks.some((c) => c.warning))
 const icon = (c: SettingsTestResult['checks'][number]) => (!c.ok ? 'mdi-close' : c.warning ? 'mdi-alert-outline' : 'mdi-check')
 const secs = (ms: number) => (ms / 1000).toFixed(1)
+const label = (id: string) => props.names?.[id] ?? t(checkLabelKey(id))
 </script>
 
 <template>
@@ -32,7 +38,7 @@ const secs = (ms: number) => (ms / 1000).toFixed(1)
       <li v-for="c in result.checks" :key="c.id" :data-check="c.id" :data-ok="c.ok" :data-warning="c.warning ? true : undefined" data-testid="test-check">
         <v-icon :icon="icon(c)" size="16" aria-hidden="true" />
         <span>
-          <span class="font-weight-medium">{{ t(checkLabelKey(c.id)) }}</span>
+          <span class="font-weight-medium">{{ label(c.id) }}</span>
           <span class="text-medium-emphasis"> · {{ t('settings.test.seconds', { s: secs(c.ms) }) }}</span>
           <span v-if="!c.ok || c.warning"> · <span data-testid="test-code">{{ message(c) }}</span></span>
           <span v-for="d in checkDetails(c)" :key="d" class="setting-code ml-1">{{ d }}</span>

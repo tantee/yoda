@@ -1,6 +1,14 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
-import { AI_EMBEDDING_DIMENSIONS, AI_PRESETS, effectivePreset, presetBaseUrl, splitModelId, type AiPresetId, type AiProviderSlot } from '@yoda/shared'
+import {
+  AI_EMBEDDING_DIMENSIONS,
+  mergeProviders,
+  parseProviderKeys,
+  providerReady,
+  providerSpec,
+  splitModelId,
+  type ResolvedAiProvider,
+} from '@yoda/shared'
 import type { EmbeddingModel, LanguageModel } from 'ai'
 import type { Config } from '../config.js'
 
@@ -14,7 +22,7 @@ export type ModelSet = {
   draft: LanguageModel | null
   fast: LanguageModel | null
   embed: EmbeddingModel | null
-  /** `provider:model` per job; null when the job has no usable model. */
+  /** `provider:model` per job (the provider's id); null when the job has no usable model. */
   ids: Record<ModelJob, string | null>
   /** Jobs on a self-hosted provider (Ollama, vLLM): calls cost 0 and are allowed under a budget. */
   free?: Partial<Record<ModelJob, boolean>>
@@ -26,77 +34,86 @@ type Warn = (msg: string) => void
 
 export const parseModelId = splitModelId
 
-/** One OpenAI-compatible provider slot as Config holds it: its preset in effect, base URL and key. */
-export type CompatSlot = { preset: AiPresetId; baseUrl: string | null; apiKey: string | undefined }
-
-/** The `openai` or `custom` slot of a Config. Installs before presets infer the preset from the base URL. */
-export function compatSlot(config: Config, slot: Exclude<AiProviderSlot, 'anthropic'>): CompatSlot {
-  const [chosen, url, key] =
-    slot === 'openai' ? [config.openaiPreset, config.openaiBaseUrl, config.openaiApiKey] : [config.customPreset, config.customBaseUrl, config.customApiKey]
-  const preset = effectivePreset(chosen, url)
-  return { preset, baseUrl: presetBaseUrl(preset, url), apiKey: key }
+/** The roles' provider ids, as Config names them. */
+export function roleProviderIds(config: Pick<Config, 'aiModelDraft' | 'aiModelFast' | 'aiEmbeddingModel'>): string[] {
+  return [config.aiModelDraft, config.aiModelFast, config.aiEmbeddingModel].filter((s): s is string => !!s && s.includes(':')).map((s) => splitModelId(s).provider)
 }
 
-/** Why a slot cannot be used (the env variable to set), or null when it can. */
-export function slotMissing(config: Config, slot: AiProviderSlot): string | null {
-  if (slot === 'anthropic') return config.anthropicApiKey ? null : 'ANTHROPIC_API_KEY'
-  const c = compatSlot(config, slot)
-  if (slot === 'custom' && !c.baseUrl) return 'AI_CUSTOM_BASE_URL'
-  if (!c.apiKey && AI_PRESETS[c.preset].key === 'required') return slot === 'openai' ? 'OPENAI_API_KEY' : 'AI_CUSTOM_API_KEY'
+/** The providers in effect for a Config: the list (or the pre-1.8.0 slots), keys resolved. */
+export function configProviders(config: Config, opts: { anthropicUrl?: string } = {}): ResolvedAiProvider[] {
+  return mergeProviders({
+    list: config.aiProviders,
+    keys: parseProviderKeys(config.aiProviderKeys),
+    legacy: config,
+    roleProviders: roleProviderIds(config),
+    ...(opts.anthropicUrl ? { anthropicUrl: opts.anthropicUrl } : {}),
+  })
+}
+
+/** Why a provider cannot be used (`unknown`, `disabled`, `no_url`, `no_key`), or null when it can. */
+export function providerProblem(p: ResolvedAiProvider | undefined): 'unknown' | 'disabled' | 'no_url' | 'no_key' | null {
+  if (!p) return 'unknown'
+  if (!p.enabled) return 'disabled'
+  if (!p.url) return 'no_url'
+  if (!providerReady(p)) return 'no_key'
   return null
 }
 
 /**
- * Builds the models of the three roles from the provider slots. A slot is usable when its key is set (or its
- * preset needs none, e.g. Ollama) and, for `custom`, its base URL is; a role on an unusable slot has no model.
+ * Builds the models of the three roles from the providers. A provider is usable when it is switched on, has a URL
+ * and, unless its type needs none (Ollama), a key; a role on an unusable or unknown provider has no model.
  */
 export function buildModels(config: Config, warn: Warn = (m) => console.warn(m)): ModelSet {
+  const providers = new Map(configProviders(config).map((p) => [p.id, p]))
   const warned = new Set<string>()
-  const warnOnce = (envVar: string) => {
-    if (warned.has(envVar)) return
-    warned.add(envVar)
-    warn(`${envVar} is not set: AI jobs configured for that provider are unavailable`)
+  const warnOnce = (id: string, problem: string) => {
+    if (warned.has(id)) return
+    warned.add(id)
+    warn(`AI provider "${id}" is not usable (${problem}): AI jobs configured for it are unavailable`)
   }
-  const anthropic = slotMissing(config, 'anthropic') ? null : createAnthropic({ apiKey: config.anthropicApiKey })
-  const compat = (slot: 'openai' | 'custom') => {
-    if (slotMissing(config, slot)) return null
-    const c = compatSlot(config, slot)
-    // A keyless server (Ollama) ignores the header, but the SDK needs a value (else it reads OPENAI_API_KEY).
-    return { provider: createOpenAI({ apiKey: c.apiKey || 'none', baseURL: c.baseUrl ?? undefined }), preset: c.preset }
+  type Client = { chat(model: string): LanguageModel; embedding?(model: string): EmbeddingModel }
+  const clients = new Map<string, Client>()
+  const clientOf = (p: ResolvedAiProvider): Client => {
+    const known = clients.get(p.id)
+    if (known) return known
+    let c: Client
+    if (providerSpec(p.type).api === 'anthropic') {
+      const a = createAnthropic({ apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: `${p.baseUrl}/v1` } : {}) })
+      c = { chat: (m) => a(m) }
+    } else {
+      // A keyless server (Ollama) ignores the header, but the SDK needs a value (else it reads OPENAI_API_KEY).
+      const o = createOpenAI({ apiKey: p.apiKey || 'none', baseURL: p.url ?? undefined })
+      c = { chat: (m) => o.chat(m), embedding: (m) => o.embedding(m) }
+    }
+    clients.set(p.id, c)
+    return c
   }
-  const openai = { openai: compat('openai'), custom: compat('custom') }
 
-  function resolve<T>(spec: string | undefined, pick: (provider: string, model: string) => T | null): { model: T | null; id: string | null; provider: string | null } {
+  function resolve<T>(spec: string | undefined, pick: (p: ResolvedAiProvider, model: string) => T | null): { model: T | null; id: string | null; provider: ResolvedAiProvider | null } {
     if (!spec) return { model: null, id: null, provider: null }
     const { provider, model } = parseModelId(spec)
-    const missing = provider === 'anthropic' || provider === 'openai' || provider === 'custom' ? slotMissing(config, provider) : 'AI_MODEL_*'
-    if (missing) return (warnOnce(missing), { model: null, id: null, provider: null })
-    const m = pick(provider, model)
-    return m ? { model: m, id: spec, provider } : { model: null, id: null, provider: null }
+    const p = providers.get(provider)
+    const problem = providerProblem(p)
+    if (problem) return (warnOnce(provider, problem), { model: null, id: null, provider: null })
+    const m = pick(p!, model)
+    return m ? { model: m, id: spec, provider: p! } : { model: null, id: null, provider: null }
   }
 
-  const chat = (provider: string, model: string): LanguageModel | null =>
-    provider === 'anthropic' ? (anthropic?.(model) ?? null) : (openai[provider as 'openai' | 'custom']?.provider.chat(model) ?? null)
-
-  const draft = resolve<LanguageModel>(config.aiModelDraft, chat)
-  const fast = resolve<LanguageModel>(config.aiModelFast, chat)
-  const embed = resolve<EmbeddingModel>(config.aiEmbeddingModel, (provider, model) => {
-    if (provider !== 'anthropic') return openai[provider as 'openai' | 'custom']?.provider.embedding(model) ?? null
+  const draft = resolve<LanguageModel>(config.aiModelDraft, (p, m) => clientOf(p).chat(m))
+  const fast = resolve<LanguageModel>(config.aiModelFast, (p, m) => clientOf(p).chat(m))
+  const embed = resolve<EmbeddingModel>(config.aiEmbeddingModel, (p, m) => {
+    const c = clientOf(p)
+    if (c.embedding) return c.embedding(m)
     warn('AI_EMBEDDING_MODEL: Anthropic has no embedding models; embeddings are disabled')
     return null
   })
-  const presetOf = (provider: string | null) => (provider === 'openai' || provider === 'custom' ? openai[provider]?.preset : undefined)
-  const isFree = (provider: string | null) => {
-    const p = presetOf(provider)
-    return p ? AI_PRESETS[p].selfHosted : false
-  }
-  const embedPreset = presetOf(embed.provider)
+  const isFree = (p: ResolvedAiProvider | null) => (p ? providerSpec(p.type).selfHosted : false)
   return {
     draft: draft.model,
     fast: fast.model,
     embed: embed.model,
     ids: { draft: draft.id, fast: fast.id, embed: embed.id },
     free: { draft: isFree(draft.provider), fast: isFree(fast.provider), embed: isFree(embed.provider) },
-    embedDimensions: embedPreset ? AI_PRESETS[embedPreset].sendsDimensions : true,
+    embedDimensions: embed.provider ? providerSpec(embed.provider.type).sendsDimensions : true,
   }
 }

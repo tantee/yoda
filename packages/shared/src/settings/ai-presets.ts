@@ -5,8 +5,9 @@ import { z } from 'zod'
  * provider cards and the model suggestions from them, core decides how to talk to each provider (the token
  * parameter of a test completion, whether embeddings take `dimensions`, whether calls are free).
  *
- * Three provider slots exist, each with its own settings keys; a model setting names its slot as the prefix of
- * `provider:model`:
+ * Since 1.8.0 providers are a list (`ai-providers.ts`); a preset is a provider's type. Before 1.8.0 three provider
+ * slots existed, each with its own settings keys; they live on as the providers `anthropic`, `openai` and `custom`
+ * (env variables still set them):
  * - `anthropic`: the Anthropic API (`ai.anthropicApiKey`).
  * - `openai`: OpenAI, or any OpenAI-compatible server (`ai.openaiApiKey`, `ai.openaiBaseUrl`, `ai.openaiPreset`).
  *   This is the slot installs before presets used for both, so a stored or env `OPENAI_BASE_URL` keeps working: the
@@ -18,6 +19,7 @@ import { z } from 'zod'
  * are only suggestions: any model ID the server serves can be typed in, and the connection test lists them.
  */
 
+/** @deprecated The pre-1.8.0 slots; see `LEGACY_PROVIDER_IDS`. */
 export const AI_PROVIDER_SLOTS = ['anthropic', 'openai', 'custom'] as const
 export type AiProviderSlot = (typeof AI_PROVIDER_SLOTS)[number]
 
