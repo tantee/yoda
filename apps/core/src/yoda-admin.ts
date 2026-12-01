@@ -144,7 +144,7 @@ export async function runAdmin(argv: string[], deps: AdminCliDeps): Promise<numb
       deps.out(`master key: ${s.keyStatus}${s.keyId ? ` (id ${s.keyId})` : ''}${s.recovery ? ', recovery state' : ''}`)
       if (s.runsOnPreviousKey) {
         // The key file holds a stale key (usually an old YODA_MASTER_KEY in .env): `--finish` refuses here.
-        deps.out(`key file: holds ${s.previousKeyId ?? 'another key'}, which does not open the canary; fix .env (or the key file), then dc up -d --no-build`)
+        deps.out(`key file: holds ${s.previousKeyId ?? 'another key'}, which does not open the canary; fix .env (or the key file), then, in the install directory: docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build`)
       } else if (s.previousKeyId) deps.out(`previous master key: ${s.previousKeyId} (finish with: yoda-admin rotate-master-key --finish)`)
       if (s.recoveryForced) deps.out('recovery mode: forced on (yoda-admin recovery off ends it)')
       if (state === 'required') {
@@ -193,7 +193,7 @@ const refusal: Record<RotationRefused['code'], string> = {
   setup_required: 'Setup is not finished; the wizard\'s recovery kit carries the key. Finish setup first.',
   key_changed: 'The database names another master key than this process loaded (a rotation meanwhile?). Restart core and try again.',
   stale_key_file:
-    'Core runs on the previous key (master-key.prev): the key file holds an older key, usually because .env still sets the old YODA_MASTER_KEY. Put the current key in .env (or remove the line), run dc up -d --no-build, then try again.',
+    'Core runs on the previous key (master-key.prev): the key file holds an older key, usually because .env still sets the old YODA_MASTER_KEY. Put the current key in .env (or remove the line), run docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build in the install directory, then try again.',
   next_exists:
     'master-key.next already exists: an earlier rotation did not finish moving the key files. Check yoda-admin status; if the database names the key in master-key.next, finish by hand: mv master-key master-key.prev && mv master-key.next master-key (in /var/lib/yoda/core). If it does not, remove master-key.next. Then try again.',
   unreadable: 'Some stored values cannot be opened with the current or previous key; clear or re-enter them in System settings first:',
@@ -283,7 +283,7 @@ async function rotateCommand(deps: AdminCliDeps, opts: { dryRun: boolean; allowE
   deps.err(`Master key rotated: ${r.oldKeyId} -> ${r.newKeyId}. ${r.secrets} secret(s) and ${r.totpSeeds} TOTP seed(s) re-wrapped; ${r.sessionsEnded} setup/recovery session(s) ended.`)
   deps.err('The recovery kit above (stdout) has the new key and new recovery codes: store it now; the old kit and codes no longer work.')
   if (deps.keySource === 'env') {
-    deps.err('YODA_MASTER_KEY comes from the environment: put the new key in .env now (YODA_MASTER_KEY=<new key>), then dc up -d --no-build. Core uses the old key until then.')
+    deps.err('YODA_MASTER_KEY comes from the environment: put the new key in .env now (YODA_MASTER_KEY=<new key>), then, in the install directory: docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build. Core uses the old key until then.')
   } else {
     deps.err(`Running core instances switch to the new key on their own (the old one stays as ${file}.prev, decrypt-only).`)
     deps.err('If .env sets YODA_MASTER_KEY, replace it with the new key now or remove the line: init copies .env over the key file on every start.')
@@ -364,7 +364,8 @@ async function createBreakGlassCommand(deps: AdminCliDeps, args: string[], state
   deps.out(`  ${made.password}`)
   deps.out('Next: sign in at /recovery (through the SSH tunnel or the public URL), choose a new password and enrol')
   deps.out('TOTP (the recovery codes are shown then). Then make the recovery kit on this host and store it offline:')
-  deps.out('  (umask 077; dc exec -T core yoda-admin recovery-kit > yoda-recovery-kit.txt)   (dc: docs/operations.md, section 4)')
+  deps.out('  (umask 077; docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml exec -T core yoda-admin recovery-kit > yoda-recovery-kit.txt)')
+  deps.out('  (in the install directory, e.g. /srv/yoda; docker needs sudo until your login is in the docker group)')
   return 0
 }
 

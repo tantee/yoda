@@ -130,6 +130,22 @@ until in_box 'docker info > /dev/null 2>&1'; do
   sleep 1
 done
 
+# 1.7.0 restarted Keycloak forever on a VM whose CPU model lacks x86-64-v2 (Proxmox's kvm64): its UBI 9 glibc stops
+# at once. This runner's CPU has it, so the run below could never show that; the same one-liner on that CPU's flags
+# (YODA_CPUINFO, read in place of /proc/cpuinfo) must stop before anything is unpacked or deployed.
+say 'run 1b, as deploy, on a kvm64 CPU (no x86-64-v2): the one-liner refuses the built-in Keycloak before installing'
+in_box 'printf "processor\t: 0\nmodel name\t: Common KVM processor\nflags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 syscall nx lm rep_good nopl cpuid pni cx16 hypervisor\n" > /tmp/kvm64-cpuinfo'
+kvm64="curl -fsSL $origin/releases/latest/download/install.sh | YODA_CPUINFO=/tmp/kvm64-cpuinfo sh -s -- --yes --no-login --with-keycloak --base-url '$origin/releases/{version}/' --image-prefix $prefix"
+rc=0
+as_deploy "$kvm64" > "$work/run1b.log" 2>&1 || rc=$?
+grep -E '^(install:|deploy:)' "$work/run1b.log" || true
+[ "$rc" -ne 0 ] || fail 'the one-liner installed the built-in Keycloak on a CPU without x86-64-v2'
+expect "$work/run1b.log" \
+  "install: the built-in Keycloak needs an x86-64-v2 CPU, and this server's CPU model lacks lahf_lm popcnt sse4_1 sse4_2 ssse3" \
+  "set the VM's CPU type to 'host' or 'x86-64-v2-AES'"
+! in_box 'test -e /srv/yoda/docker-compose.yml' || fail 'run 1b unpacked the release on a CPU without x86-64-v2'
+echo 'ok: nothing installed on that CPU'
+
 say "run 2, as deploy (install and deploy with the built-in Keycloak): $oneliner"
 rc=0
 as_deploy "$oneliner" > "$work/run2.log" 2>&1 || rc=$?
@@ -142,9 +158,12 @@ expect "$work/run2.log" \
   "deploy: images pinned by digest (bundle.env of $version)" \
   "deploy: $version ready" \
   'deploy: built-in Keycloak ready' \
-  'dc exec -T keycloak cat /var/lib/yoda-keycloak/admin-password' \
+  'docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml exec -T keycloak cat /var/lib/yoda-keycloak/admin-password' \
   "install: Yoda $version is running in /srv/yoda." \
   '  The built-in Keycloak is on: at the wizard'
+# `dc` is the runbook's alias, not a command in the user's shell: no message tells anyone to run it (1.7.1).
+if grep -En "(^|[^[:alnum:]_=-])dc [a-z]" "$work/run2.log"; then fail "the install output tells the user to run dc (the runbook's alias, no command in their shell)"; fi
+echo 'ok: every command in the output is the full docker compose command'
 in_box 'grep -qx "YODA_KEYCLOAK_ENABLED=true" /srv/yoda/.env' || fail '.env does not say YODA_KEYCLOAK_ENABLED=true'
 in_box 'grep -qx "COMPOSE_PROFILES=proxy,keycloak" /srv/yoda/release.env && grep -qx "YODA_KEYCLOAK_ENABLED=true" /srv/yoda/release.env' ||
   { in_box 'cat /srv/yoda/release.env'; fail 'release.env does not pin the keycloak profile'; }

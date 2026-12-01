@@ -42,7 +42,7 @@ kcdump=$dir/keycloak-$stamp.dump
 if [[ -f $kcdump ]]; then
   log "restoring database $KEYCLOAK_DB (the built-in Keycloak) from keycloak-$stamp.dump"
   pg_restore --clean --if-exists --single-transaction --exit-on-error --no-password \
-    --dbname "$KEYCLOAK_DB" "$kcdump" || die "keycloak database restore failed (nothing of it was changed; Yoda's database is restored already). Does the keycloak role exist (dc run --rm migrate)?"
+    --dbname "$KEYCLOAK_DB" "$kcdump" || die "keycloak database restore failed (nothing of it was changed; Yoda's database is restored already). Does the keycloak role exist? In the install directory: docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml run --rm migrate"
   log 'keycloak database restored'
 fi
 # §13.3: the master key is not in the backup. Name the key the restored secrets need (its id only), so a

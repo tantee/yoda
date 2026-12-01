@@ -45,6 +45,10 @@ case "$1" in
     shift
     case " $* " in
       *" ps -q --status running proxy "*) [ -z "\${FAKE_PROXY_RUNNING:-}" ] || echo 0123456789ab ;;
+      # A service in a restart loop (FAKE_RESTARTING), its state and its log.
+      *" ps -a --status restarting --services "*) [ -z "\${FAKE_RESTARTING:-}" ] || echo "$FAKE_RESTARTING" ;;
+      *" ps -a --format "*) echo restarting ;;
+      *" logs --no-color --tail 30 "*) echo 'Fatal glibc error: CPU does not support x86-64-v2' ;;
       *" caddy validate "*) [ -z "\${FAKE_VALIDATE_FAIL:-}" ] || { echo 'Error: adapting config using caddyfile' >&2; exit 1; } ;;
       *" config --services "*) [ -z "\${FAKE_CONFIG_FAIL:-}" ] || { echo 'yaml: line 3: mapping values are not allowed in this context' >&2; exit 15; }; for svc in \${FAKE_SERVICES:-}; do echo "$svc"; done ;;
       *" exec -T proxy caddy reload "*) [ -z "\${FAKE_RELOAD_FAIL:-}" ] || { echo 'Error: loading new config' >&2; exit 1; } ;;
@@ -96,6 +100,8 @@ function baseSandbox() {
     YODA_OS_RELEASE: join(dir, 'no-os-release'),
     YODA_PROC_NET: join(dir, 'proc-net'),
     YODA_PROXY_ENABLED: 'false',
+    // No /proc/cpuinfo of the test machine: the x86-64-v2 check is unknown (passes) unless a test gives a CPU.
+    YODA_CPUINFO: join(dir, 'no-cpuinfo'),
   }
   const calls = () => (existsSync(join(dir, 'docker-calls')) ? readFileSync(join(dir, 'docker-calls'), 'utf8') : '')
   return { dir, env, calls }
@@ -123,6 +129,16 @@ case "$1" in
   install | rm) case "$last" in "$FAKE"/*) exec "$@" ;; esac ;;
 esac
 exit 0`)
+}
+
+/** This "server"'s CPU: its architecture (YODA_CPU_ARCH, for `uname -m`) and a /proc/cpuinfo flags line (YODA_CPUINFO). */
+const V2_FLAGS = 'fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx lm rep_good nopl cpuid pni ssse3 cx16 sse4_1 sse4_2 popcnt hypervisor lahf_lm'
+/** Proxmox/QEMU's default kvm64: x86-64 without SSSE3, SSE4.1/4.2, POPCNT or LAHF in long mode (CX16 is there). */
+const KVM64_FLAGS = 'fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 syscall nx lm rep_good nopl cpuid pni cx16 hypervisor'
+function cpu(flags: string, arch = 'x86_64') {
+  const dir = mkdtempSync(join(tmpdir(), 'yoda-cpu-'))
+  writeFileSync(join(dir, 'cpuinfo'), `processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: Common KVM processor\nflags\t\t: ${flags}\n\nprocessor\t: 1\nflags\t\t: ${flags}\n`)
+  return { YODA_CPUINFO: join(dir, 'cpuinfo'), YODA_CPU_ARCH: arch }
 }
 
 const mode = (path: string) => (statSync(path).mode & 0o777).toString(8)
@@ -543,7 +559,9 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
       expect(r.code).toBe(1)
       expect(r.out).toContain('Error: loading new config')
       expect(r.out).toContain('the built-in HTTPS proxy did not reload its configuration')
-      expect(r.out).toContain('dc ps proxy, dc logs --tail 50 proxy')
+      expect(r.out).toContain(`in ${realpathSync(s.dir)}: docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml restart proxy`)
+      expect(r.out).toContain('deploy: proxy is restarting; the last 30 lines of its log:')
+      expect(r.out).toContain('logs --tail 200 proxy')
       expect(s.calls().match(/caddy reload/g)?.length).toBe(6)
       rmSync(s.dir, { recursive: true, force: true })
     }, 60_000)
@@ -591,7 +609,8 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
         expect(readFileSync(join(s.dir, 'release.env'), 'utf8')).toBe(`${NEW}COMPOSE_PROFILES=proxy,keycloak\nYODA_PROXY_ENABLED=true\nYODA_KEYCLOAK_ENABLED=true\nYODA_PROXY_ADDRESS=192.0.2.10\nYODA_HOST_NAMES=yoda-01,yoda-01.example.org\nYODA_PROXY_CA_LABEL=yoda-01\n`)
         expect(r.out).toContain('deploy: built-in Keycloak ready')
         expect(r.out).toContain('admin console https://192.0.2.10/auth/admin/')
-        expect(r.out).toContain('dc exec -T keycloak cat /var/lib/yoda-keycloak/admin-password')
+        expect(r.out).toContain(`in ${realpathSync(s.dir)}, with: docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml exec -T keycloak cat /var/lib/yoda-keycloak/admin-password`)
+        expect(r.out).not.toMatch(/(^|[\s(:'])dc [a-z]/m)
         rmSync(s.dir, { recursive: true, force: true })
       })
 
@@ -645,12 +664,60 @@ describe.skipIf(!posix)('ops/deploy/deploy.sh (stub docker)', () => {
         rmSync(s.dir, { recursive: true, force: true })
       })
 
-      it('fails the deploy when Keycloak does not get healthy', async () => {
+      it('fails the deploy when Keycloak does not get healthy, with the last lines of its log and the full compose command', async () => {
         const s = sandbox()
         writeFileSync(join(s.dir, '.env'), 'YODA_KEYCLOAK_ENABLED=true\n')
-        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...KC, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done', FAKE_KC_HEALTH: 'starting', KEYCLOAK_READY_TIMEOUT: '0' } })
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...KC, YODA_VERSION: '1.2.0', FAKE_SETUP: 'done', FAKE_KC_HEALTH: 'starting', FAKE_RESTARTING: 'keycloak', KEYCLOAK_READY_TIMEOUT: '0' } })
         expect(r.code).toBe(1)
         expect(r.out).toContain('the built-in Keycloak is not ready after 0s')
+        expect(r.out).toContain("deploy: keycloak is restarting; the last 30 lines of its log:\n  | Fatal glibc error: CPU does not support x86-64-v2")
+        expect(s.calls()).toContain('logs --no-color --tail 30 keycloak')
+        expect(r.out).toContain(`in ${realpathSync(s.dir)}: docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml logs --tail 200 keycloak`)
+        expect(r.out).toContain('Prefix sudo, or log out and back in first')
+        expect(r.out).not.toMatch(/(^|[\s(:'])dc [a-z]/m)
+        rmSync(s.dir, { recursive: true, force: true })
+      })
+
+      it('shows any restarting service\'s log when the portal is not ready', async () => {
+        const s = sandbox()
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...KC, YODA_VERSION: '1.2.0', FAKE_READY: '1', FAKE_RESTARTING: 'core', READY_TIMEOUT: '0' } })
+        expect(r.code).toBe(1)
+        expect(r.out).toContain('deploy: core is restarting; the last 30 lines of its log:')
+        expect(r.out).toContain('logs --tail 200 core')
+        rmSync(s.dir, { recursive: true, force: true })
+      })
+
+      it('refuses it on an x86-64 CPU without x86-64-v2 (a VM\'s kvm64), before pulling, naming the missing flags and the fix', async () => {
+        const s = sandbox()
+        writeFileSync(join(s.dir, '.env'), 'YODA_KEYCLOAK_ENABLED=true\n')
+        writeFileSync(join(s.dir, 'release.env'), OLD)
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...KC, ...cpu(KVM64_FLAGS), YODA_VERSION: '1.2.0' } })
+        expect(r.code, r.out).toBe(2)
+        expect(r.out).toContain("the built-in Keycloak needs an x86-64-v2 CPU, and this server's CPU model lacks lahf_lm popcnt sse4_1 sse4_2 ssse3")
+        expect(r.out).toContain("set the VM's CPU type to 'host' or 'x86-64-v2-AES'")
+        expect(r.out).toContain('in VMware raise the EVC mode')
+        expect(s.calls()).not.toContain('pull')
+        unchanged(s.dir, s.calls())
+        rmSync(s.dir, { recursive: true, force: true })
+      })
+
+      it.each([
+        ['an x86-64-v2 CPU', V2_FLAGS, 'x86_64'],
+        ['arm64 (no x86 flags)', 'fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics', 'aarch64'],
+      ])('deploys it on %s', async (_name, flags, arch) => {
+        const s = sandbox()
+        writeFileSync(join(s.dir, '.env'), 'YODA_KEYCLOAK_ENABLED=true\n')
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...KC, ...cpu(flags, arch), YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+        expect(r.code, r.out).toBe(0)
+        expect(r.out).toContain('deploy: built-in Keycloak ready')
+        rmSync(s.dir, { recursive: true, force: true })
+      })
+
+      it('never checks the CPU without the built-in Keycloak (the other images run on any x86-64)', async () => {
+        const s = sandbox()
+        const r = await run('sh', [deploy], { cwd: s.dir, env: { ...s.env, ...PREFIX, ...KC, ...cpu(KVM64_FLAGS), YODA_VERSION: '1.2.0', FAKE_SETUP: 'done' } })
+        expect(r.code, r.out).toBe(0)
+        expect(r.out).not.toContain('x86-64-v2')
         rmSync(s.dir, { recursive: true, force: true })
       })
     })
@@ -925,6 +992,26 @@ describe.skipIf(!ci && !canInstall)('ops/install/install.sh (fixture bundle, tes
       // Its files are in the bundle: the start script and the login theme.
       expect(existsSync(join(r.target, 'ops/keycloak/start.sh'))).toBe(true)
       expect(existsSync(join(r.target, 'infra/keycloak/themes/yoda/login/theme.properties'))).toBe(true)
+      rmSync(r.dir, { recursive: true, force: true })
+    })
+
+    it('--with-keycloak on a CPU without x86-64-v2 stops before anything is installed or downloaded', async () => {
+      const r = await install(['--version', version, '--with-keycloak'], { ...PROXY, ...cpu(KVM64_FLAGS) })
+      expect(r.code).toBe(1)
+      expect(r.out).toContain("the built-in Keycloak needs an x86-64-v2 CPU, and this server's CPU model lacks lahf_lm popcnt sse4_1 sse4_2 ssse3")
+      expect(r.out).toContain("install without --with-keycloak and sign in with your organisation's Keycloak")
+      expect(r.out).not.toContain('downloading')
+      expect(existsSync(join(r.target, 'docker-compose.yml'))).toBe(false)
+      expect(r.calls()).toBe('')
+      rmSync(r.dir, { recursive: true, force: true })
+    })
+
+    it('a failed deploy: the full compose command for more, never `dc`', async () => {
+      const r = await install(['--version', version, '--with-keycloak'], { ...PROXY, FAKE_SERVICES: 'init migrate core portal proxy keycloak', FAKE_KC_HEALTH: 'starting', FAKE_RESTARTING: 'keycloak', KEYCLOAK_READY_TIMEOUT: '0' })
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('  | Fatal glibc error: CPU does not support x86-64-v2')
+      expect(r.out).toContain(`More, in ${r.target}: docker compose --env-file .env --env-file release.env -f docker-compose.yml -f docker-compose.prod.yml ps -a`)
+      expect(r.out).not.toMatch(/(^|[\s(:'])dc [a-z]/m)
       rmSync(r.dir, { recursive: true, force: true })
     })
 
@@ -1461,7 +1548,7 @@ FAKE_IN_GROUP=1 exec /bin/sh -c "$3"`)
       expect(readFileSync(join(s.dir, 'sg-calls'), 'utf8')).toContain("sg docker -c exec '")
       expect(s.calls()).toContain('version --format {{.Server.Version}}')
       expect(s.calls()).toContain('run --rm migrate')
-      expect(r.out).toContain('tester is in the docker group now: log out and back in')
+      expect(r.out).toContain('tester is in the docker group now, but only for new logins: log out and back in')
       rmSync(s.dir, { recursive: true, force: true })
     })
 
@@ -1656,7 +1743,7 @@ install:   sudo usermod -aG docker tester   (the docker group is root-equivalent
       // Then the release, verified, unpacked and deployed in the same run.
       expect(r.out).toContain('signature and checksum verified')
       expect(existsSync(join(r.target, 'docker-compose.yml'))).toBe(true)
-      expect(r.out).toContain('tester is in the docker group now: log out and back in')
+      expect(r.out).toContain('tester is in the docker group now, but only for new logins: log out and back in')
       done(h)
     })
 
@@ -2063,6 +2150,31 @@ install:   sudo usermod -aG docker tester   (the docker group is root-equivalent
       return { s, target, go, backups, untouched }
     }
 
+    it('an install with the built-in Keycloak on a CPU without x86-64-v2: stops before downloading, nothing changed', async () => {
+      const h = installed()
+      const dotenv = `${DOTENV}YODA_KEYCLOAK_ENABLED=true\n`
+      writeFileSync(join(h.target, '.env'), dotenv)
+      const r = await h.go(['--version', version], { ...PROXY, ...cpu(KVM64_FLAGS) })
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('needs an x86-64-v2 CPU')
+      expect(r.out).toContain(`remove YODA_KEYCLOAK_ENABLED from ${h.target}/.env`)
+      expect(requests).toEqual([])
+      expect(h.backups()).toEqual([])
+      expect(readFileSync(join(h.target, '.env'), 'utf8')).toBe(dotenv)
+      rmSync(h.s.dir, { recursive: true, force: true })
+    })
+
+    it('upgrades an install with the built-in Keycloak once the CPU has x86-64-v2 (.env kept)', async () => {
+      const h = installed()
+      const dotenv = `${DOTENV}YODA_KEYCLOAK_ENABLED=true\n`
+      writeFileSync(join(h.target, '.env'), dotenv, { mode: 0o640 })
+      const r = await h.go(['--version', version], { ...PROXY, FAKE_SERVICES: 'init migrate core portal proxy keycloak', ...cpu(V2_FLAGS) })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('deploy: built-in Keycloak ready')
+      expect(readFileSync(join(h.target, '.env'), 'utf8')).toBe(dotenv)
+      rmSync(h.s.dir, { recursive: true, force: true })
+    })
+
     it('fetches and checks the new bundle, backs up the old files, keeps .env and runs the NEW deploy.sh', async () => {
       const h = installed()
       const r = await h.go(['--version', version])
@@ -2340,6 +2452,43 @@ describe.skipIf(!posix || (!ci && !has('shellcheck')))('shellcheck', () => {
     expect(r.stdout + r.stderr).toBe('')
     expect(r.status).toBe(0)
   }, 30_000) // shellcheck -x on install.sh can take >5 s on a busy CI runner
+})
+
+// `dc` is the runbook's alias (docs/operations.md, section 4, defined there first), never a command in the user's
+// shell: a message that tells someone to run `dc …` fails with "command not found". Every command the scripts and
+// yoda-admin print is the full `docker compose --env-file .env --env-file release.env -f … -f …`.
+describe('no bare `dc` in what the scripts and yoda-admin print', () => {
+  /** The `dc <word>` inside a double-quoted string or a heredoc's text (comments and the scripts' own calls are fine). */
+  const printedDc = (text: string) => {
+    const found: string[] = []
+    let heredoc: string | null = null
+    for (const [i, line] of text.split('\n').entries()) {
+      if (heredoc !== null) {
+        if (line.trim() === heredoc) heredoc = null
+        else if (/(^|[^\w-])dc [a-z]/.test(line)) found.push(`${i + 1}: ${line.trim()}`)
+        continue
+      }
+      const open = /<<-?\s*'?(\w+)'?\s*$/.exec(line)
+      if (/^\s*#/.test(line)) continue
+      for (const m of line.matchAll(/(^|[^\w-])dc [a-z]/g)) {
+        const before = line.slice(0, m.index)
+        // The script's own call in a command substitution: "$(dc ps -q proxy)".
+        if (line.slice(0, m.index + m[1]!.length).endsWith('$(')) continue
+        if ((before.match(/"/g)?.length ?? 0) % 2 === 1 || (before.match(/'/g)?.length ?? 0) % 2 === 1 || /\/\/|`/.test(before)) found.push(`${i + 1}: ${line.trim()}`)
+      }
+      if (open) heredoc = open[1]!
+    }
+    return found
+  }
+  it.each([['ops/deploy/deploy.sh'], ['ops/install/install.sh'], ['ops/backup/restore.sh'], ['ops/backup/backup.sh'], ['apps/core/src/yoda-admin.ts'], ['apps/core/src/local/setup-progress.ts']])('%s', (file) => {
+    expect(printedDc(readFileSync(join(root, file), 'utf8'))).toEqual([])
+  })
+  it('catches one', () => {
+    expect(printedDc('echo "deploy: see dc logs keycloak"\n')).toHaveLength(1)
+    expect(printedDc("cat <<EOF\n  admin password: dc exec -T keycloak cat x\nEOF\n")).toHaveLength(1)
+    expect(printedDc("deps.out('  (umask 077; dc exec -T core yoda-admin recovery-kit)')\n")).toHaveLength(1)
+    expect(printedDc('dc up -d --no-build\nuntil dc exec -T portal true; do :; done\n# dc logs core\nif [ -z "$(dc ps -q proxy)" ]; then :; fi\n')).toEqual([])
+  })
 })
 
 describe.skipIf(!posix)('install.sh defaults (GitHub Releases + GHCR, stub curl)', () => {
