@@ -22,7 +22,7 @@ Contents:
    - [4b. Built-in HTTPS proxy](#4b-built-in-https-proxy)
 5. [Upgrade and rollback](#5-upgrade-and-rollback)
 6. [Backups and restore](#6-backups-and-restore)
-7. [GitLab integration](#7-gitlab-integration)
+7. [GitLab integration (code hosts)](#7-gitlab-integration-code-hosts)
    - [7a. Yoda Reporter (browser extension)](#7a-yoda-reporter-browser-extension)
 8. [Runners](#8-runners)
 9. [Email, LINE and Telegram](#9-email-line-and-telegram)
@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.8.2` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.9.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -410,26 +410,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.8.2 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.9.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.8.2` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.9.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.8.2/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.8.2/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.8.2/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.9.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.9.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.9.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.8.2' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.9.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.8.2 --dir /srv/yoda
+     sh install.sh --version 1.9.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.8.2`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.9.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -474,7 +474,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.8.2 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.9.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -990,7 +990,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.8.2`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.9.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1057,9 +1057,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.8.2`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.9.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.8.2` pins the release; without it, the latest):
+   (`--version 1.9.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1271,26 +1271,52 @@ tables created by a newer release in place.
 `ops/backup/restore-check.sh` (dev only) runs the whole round trip against the dev stack and prints
 `restore ok`.
 
-## 7. GitLab integration
+## 7. GitLab integration (code hosts)
 
-Owner checklist (details in [docs/development.md, "GitLab integration"](development.md#gitlab-integration)):
+Since 1.9, Yoda talks to **several GitLab instances** (the hospital's own and a cloud-hosted one, say), and to several
+credentials on one instance (one group access token per group). Each is a **code host connection** in System
+settings → **Code hosts**. Every linked repository belongs to the connection it was linked through, and every call
+for it (issues, merge requests, environments, opening a runner's merge request) uses that connection's URL and
+token. GitHub follows in a later release ([proposal](design/code-hosts-proposal.md)).
+
+**Upgrading from 1.8.** The GitLab you had (`GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_WEBHOOK_SECRET`, or the same
+values saved in System settings) becomes the first connection, `gitlab`, marked *From 1.8* and set as the default.
+Every repository already linked moves onto it at the first start. Nothing to do: its URL, token and webhook secret
+stay where they were (the GitLab settings card under the list, or `.env`), and the old webhook URL keeps working.
+
+Owner checklist, per connection (details in [docs/development.md, "GitLab integration"](development.md#gitlab-integration)):
 
 - [ ] A dedicated **bot user** on `gitlab.example.org` (e.g. `yoda-bot`) with **Developer** access to every
-      repository linked in the portal (Maintainer only where protected branches require it).
-- [ ] A **personal access token** of the bot with the `api` scope and an expiry date you will track (section
-      10). Enter it in System settings → GitLab with the URL `https://gitlab.example.org` (or the wizard's
-      GitLab step; `GITLAB_TOKEN` / `GITLAB_URL` in `.env` still work), and press **Test**.
-- [ ] A **webhook** on each linked project, or once on the group: URL
-      `https://portal.example.org/api/gitlab/webhook`, secret token = the webhook secret (System settings →
-      GitLab can generate it, shown once; or `GITLAB_WEBHOOK_SECRET`), triggers
+      repository linked through this connection (Maintainer only where protected branches require it), or a
+      **group access token** (role Developer) per group: two groups can be two connections on one GitLab.
+- [ ] A token with the `api` scope and an expiry date you will track (section 10); the connection's **Test**
+      warns when it expires within 30 days. For the first connection, enter it in the GitLab settings card (or
+      `GITLAB_TOKEN` / `GITLAB_URL` in `.env`); for others, **Add GitLab** in the list (name, short name, URL, token,
+      webhook secret) and press **Test**. Tokens and secrets are stored encrypted and never shown again.
+- [ ] A **webhook**, preferably once on each group: the connection's **Webhook URL** from the list
+      (`https://portal.example.org/api/webhooks/gitlab/<connection id>`; the first connection also keeps
+      `https://portal.example.org/api/gitlab/webhook`), secret token = that connection's webhook secret, triggers
       **Merge request events**, **Pipeline events**, **Comments** and **Deployment events**, SSL verification on.
-      Deployment events keep the environments current for Yoda Reporter's URL mapping (an environment with tier
-      `production` counts as a production site); a nightly sync at 03:30 also reads them.
-- [ ] System settings → GitLab shows core configured, GitLab reachable, the bot user, and the time of the last webhook.
+      Connections on the same GitLab share webhooks: a delivery through any of them updates repositories linked
+      through all of them. Deployment events keep the environments current for Yoda Reporter's URL mapping (an
+      environment with tier `production` counts as a production site); a nightly sync at 03:30 also reads them.
+- [ ] Code hosts shows each connection connected, its bot user, and the time of its last webhook.
+
+Projects link repositories in the project's **Repository** tab: pick the connection (the default is preselected),
+then search, type a path (`group/sub/app`), or paste the repository's URL (its host picks the connection). A
+connection with linked repositories cannot be deleted, only disabled (no calls, webhooks refused, links kept).
+Merge requests from forks are never linked to work items.
+
+Every call to a GitLab goes through the outbound rules (no cloud metadata, link-local or loopback addresses, DNS
+pinned, no redirects): a GitLab on a private address (10/8, 172.16/12, 192.168/16) is fine.
 
 GitLab does not retry failed deliveries and disables a webhook that keeps failing. After an outage, open the
 webhook's **Recent events**, re-enable it if needed and **Resend** the failed deliveries; resending is harmless.
 Core also re-reads the merge requests of active work items every 15 minutes.
+
+**Runners** find a repository's clone by `<host>/<path>` in their `repos` config
+(`"gitlab.example.org/team/app"`), then by the bare path (`"team/app"`) as before; qualify the key when two GitLabs
+have the same path.
 
 ## 7a. Yoda Reporter (browser extension)
 

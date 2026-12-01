@@ -187,18 +187,22 @@ secretary there, not only receive notifications. It needs the channel switched o
 
 Details and limits: [runbook, section 9.4](../operations.md#94-chatting-with-the-assistant-from-line-and-telegram).
 
-## GitLab
+## Code hosts (GitLab)
 
-**System settings → GitLab** connects a GitLab bot account: the GitLab URL, the bot's personal access token (scope
-`api`, at least Developer on every linked repository) and the webhook secret.
+**System settings → Code hosts** lists every GitLab Yoda is connected to: the hospital's own, gitlab.com, or two
+tokens on one GitLab (one group access token per group). Each connection shows whether it works, its bot user,
+how many repositories are linked through it and the last webhook received, with **Test**, **Webhook**, **Edit**,
+**Make default**, **Disable** and **Delete** (only once no repository uses it).
 
-![GitLab connection, token, webhook secret and webhook URL](../images/admin-settings-gitlab.webp)
+**Add GitLab** asks for a name, a short name, the GitLab URL, an access token (scope `api`, role Developer on the
+repositories it should reach) and a webhook secret (**Generate** makes one; copy it into GitLab). Tokens and
+secrets are stored encrypted and never shown again. The first GitLab, from before 1.9, keeps its URL, token and
+webhook secret in the GitLab settings card under the list.
 
-The **Connection** card shows whether GitLab is configured and reachable, the bot user and the last webhook
-received. In GitLab, add a webhook on each linked project (or once on the group) with the **Webhook URL to configure in
-GitLab** shown here, the webhook secret as *Secret token*, and the **Merge request**, **Pipeline** and
-**Comments** events. Projects link their repositories on their **Repository** tab. Details:
-[runbook, section 7](../operations.md#7-gitlab-integration).
+In GitLab, add a webhook on each group (or project) with the connection's **Webhook URL**, its webhook secret as
+*Secret token*, and the **Merge request**, **Pipeline**, **Comments** and **Deployment** events. Projects link
+their repositories on their **Repository** tab: pick the connection, then search, type a path or paste the
+repository's URL. Details: [runbook, section 7](../operations.md#7-gitlab-integration-code-hosts).
 
 ## Yoda Reporter (browser extension)
 

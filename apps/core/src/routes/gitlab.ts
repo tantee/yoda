@@ -3,13 +3,30 @@ import { and, eq, inArray, isNotNull, notInArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, gitlabNotConnected, HttpError, invalidState, issueNotFound, notFound, repoNotFound, requireAdmin, requireStaff } from '../auth/plugin.js'
-import { gitlabSettings, projectRepos, workItemRepos, workItems } from '../db/schema.js'
+import { codeHostConnections, gitlabSettings, projectRepos, workItemRepos, workItems } from '../db/schema.js'
 import { GitLabError } from '../gitlab/client.js'
 import { latestMergedMrs } from '../gitlab/effects.js'
 import { importedText } from '../gitlab/import.js'
 import { devStarted, listProjectRepos, repoHasIssues, toRepo, workItemCode } from '../gitlab/repos.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import { handleWebhook, tokenMatches } from '../gitlab/webhook.js'
+import {
+  anyConnected,
+  clientFor,
+  clientForRepo,
+  connectionById,
+  defaultConnection,
+  ensureLegacyConnection,
+  hostScope,
+  inScope,
+  legacyConnection,
+  legacyVia,
+  listConnections,
+  normaliseBaseUrl,
+  hostKey,
+  rememberBotUser,
+  type ResolvedConnection,
+} from '../code-hosts/connections.js'
 import { runWork } from '../work/context.js'
 import { canSeeProject, getWorkItemDetail } from '../work/queries.js'
 import { createWorkItem, isPmOrAdmin, lockItem } from '../work/engine.js'
@@ -33,15 +50,84 @@ export function gitlabRoutes(app: FastifyInstance): void {
       // Checked before the body is read; neither the secret nor the request headers are ever logged or echoed.
       onRequest: async (request) => {
         if (!tokenMatches(app.deps.config.gitlabWebhookSecret, request.headers['x-gitlab-token'])) throw new HttpError(401, { error: 'unauthorized' })
+        // A disabled first connection refuses its webhooks on this URL too.
+        const legacy = await legacyConnection(app.deps)
+        if (legacy && !legacy.row.enabled) throw new HttpError(401, { error: 'unauthorized' })
       },
     },
     async (request) => {
       const eventUuid = EventUuid.parse(request.headers['x-gitlab-event-uuid'])
       // GitLab does not retry failed deliveries (and disables a hook that keeps failing), so this path never
       // calls GitLab: the bot's id comes from the client's cache (filled at boot or by the admin status page).
-      return handleWebhook(app.deps, eventUuid, request.body, app.deps.gitlab?.botUser?.id ?? null)
+      // The 1.8.x URL reaches the legacy connection only (and repos linked before 1.9.0's backfill ran).
+      return handleWebhook(app.deps, eventUuid, request.body, app.deps.gitlab?.botUser?.id ?? null, await legacyVia(app.deps))
     },
   )
+
+  /**
+   * One connection's webhook (`/api/webhooks/gitlab/<id>`): its own secret token. An unknown, disabled or GitHub
+   * connection answers the same 401 as a wrong token, so ids cannot be probed. The legacy connection takes both
+   * this URL and the 1.8.x one.
+   */
+  app.post(
+    '/webhooks/gitlab/:connectionId',
+    {
+      config: { public: true },
+      bodyLimit: WEBHOOK_BODY_LIMIT,
+      onRequest: async (request) => {
+        const id = (request.params as { connectionId?: string }).connectionId ?? ''
+        const c = z.string().uuid().safeParse(id).success ? await connectionById(app.deps, id) : null
+        const ok = !!c && c.row.enabled && c.row.type === 'gitlab' && tokenMatches(c.webhookSecret ?? undefined, request.headers['x-gitlab-token'])
+        if (!ok) throw new HttpError(401, { error: 'unauthorized' })
+        ;(request as { codeHost?: ResolvedConnection }).codeHost = c
+      },
+    },
+    async (request) => {
+      const c = (request as { codeHost?: ResolvedConnection }).codeHost!
+      const eventUuid = EventUuid.parse(request.headers['x-gitlab-event-uuid'])
+      const scope = await hostScope(app.deps, c.row.id)
+      const client = clientFor(app.deps, c)
+      const botUserId = client?.botUser?.id ?? (c.row.botUserId && /^\d+$/.test(c.row.botUserId) ? Number(c.row.botUserId) : null)
+      return handleWebhook(app.deps, eventUuid, request.body, botUserId, { connectionId: c.row.id, scope, legacy: c.row.legacy })
+    },
+  )
+
+  /**
+   * The connection and path a link names: `url` → the enabled connection on its host (the default one when several
+   * share it, else the first); `path` → `connectionId`, else the default connection.
+   */
+  async function linkTarget(link: RepoLink): Promise<{ conn: ResolvedConnection; path: string }> {
+    if (link.url) {
+      // A pasted browser URL may carry a query or fragment (`?ref=main`): only its origin and path count.
+      let base: string | null = null
+      try {
+        const u = new URL(link.url)
+        base = normaliseBaseUrl(`${u.protocol}//${u.host}${u.pathname}`)
+      } catch {
+        base = null
+      }
+      const host = hostKey(base)
+      const all = (await listConnections(app.deps)).filter((c) => c.row.enabled && c.row.type === 'gitlab' && c.host === host && c.baseUrl)
+      // The longest base URL that prefixes the link (GitLab under a relative URL root), default first among equals.
+      const match = all
+        .filter((c) => base!.startsWith(`${c.baseUrl!}/`))
+        .sort((a, b) => b.baseUrl!.length - a.baseUrl!.length || Number(b.row.isDefault) - Number(a.row.isDefault))[0]
+      if (!match) throw new HttpError(422, { error: 'no_connection_for_host' })
+      let path = ''
+      try {
+        path = decodeURIComponent(base!.slice(match.baseUrl!.length + 1)).replace(/\.git$/, '').split('/-/')[0]!.replace(/\/+$/, '')
+      } catch {
+        // A malformed escape: no path.
+      }
+      if (!path) throw repoNotFound()
+      return { conn: match, path }
+    }
+    let conn = link.connectionId ? await connectionById(app.deps, link.connectionId) : await defaultConnection(app.deps)
+    // A fresh install whose GitLab was set after boot: the legacy connection is made on first use.
+    if (!conn && !link.connectionId && (await ensureLegacyConnection(app.deps))) conn = await defaultConnection(app.deps)
+    if (!conn) throw link.connectionId ? notFound() : gitlabNotConnected()
+    return { conn, path: link.path! }
+  }
 
   app.get('/projects/:id/repos', async (request) => {
     requireStaff(request)
@@ -53,11 +139,12 @@ export function gitlabRoutes(app: FastifyInstance): void {
   app.post('/projects/:id/repos', async (request, reply) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
-    const { path } = RepoLink.parse(request.body)
+    const link = RepoLink.parse(request.body)
     const me = request.me
     if (!(await canSeeProject(db(), me, id))) throw notFound()
     if (!(await canManageProject(db(), me, id))) throw forbidden()
-    const gitlab = app.deps.gitlab
+    const { conn, path } = await linkTarget(link)
+    const gitlab = clientFor(app.deps, conn)
     if (!gitlab) throw gitlabNotConnected()
     let found
     try {
@@ -67,7 +154,14 @@ export function gitlabRoutes(app: FastifyInstance): void {
       throw new HttpError(502, { error: 'gitlab_unavailable' })
     }
     const row = await db().transaction(async (tx) => {
-      await lockProject(tx, id, 'share')
+      // Exclusive: two links of the same project on one host (through two connections) serialise here.
+      await lockProject(tx, id)
+      const scope = await hostScope(app.deps, conn.row.id, tx)
+      const [dup] = await tx
+        .select({ id: projectRepos.id })
+        .from(projectRepos)
+        .where(and(eq(projectRepos.projectId, id), eq(projectRepos.gitlabProjectId, found.id), inScope(scope)))
+      if (dup) return null
       const [r] = await tx
         .insert(projectRepos)
         .values({
@@ -78,6 +172,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
           // An empty project has no default branch yet.
           defaultBranch: found.default_branch ?? null,
           addedBy: me.id,
+          connectionId: conn.row.id,
         })
         .onConflictDoNothing()
         .returning()
@@ -90,7 +185,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
     } catch (err) {
       console.error(`jobs: failed to send gitlab-env-sync ${row.id}`, err)
     }
-    return reply.status(201).send(toRepo(row))
+    return reply.status(201).send(toRepo(row, { id: conn.row.id, slug: conn.row.slug, name: conn.row.name, type: conn.row.type }))
   })
 
   /** Changed repo links can complete "every repo merged": the item's latest merged MR re-runs its effect (after commit). */
@@ -134,10 +229,10 @@ export function gitlabRoutes(app: FastifyInstance): void {
     const { repoId, issueIid, templateKey } = IssueImport.parse(request.body)
     const me = request.me
     if (!(await canSeeProject(db(), me, id))) throw notFound()
-    const gitlab = app.deps.gitlab
-    if (!gitlab) throw gitlabNotConnected()
     const [repo] = await db().select().from(projectRepos).where(and(eq(projectRepos.id, repoId), eq(projectRepos.projectId, id)))
-    if (!repo) throw repoNotFound()
+    if (!repo) throw (await anyConnected(app.deps)) ? repoNotFound() : gitlabNotConnected()
+    const gitlab = await clientForRepo(app.deps, repo)
+    if (!gitlab) throw gitlabNotConnected()
     let found
     try {
       found = await gitlab.importIssue(repo.gitlabProjectId, issueIid)
@@ -171,7 +266,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const [item] = await db().select().from(workItems).where(eq(workItems.id, id))
     if (!item || !(await canSeeProject(db(), request.me, item.projectId))) throw notFound()
-    return workItemCode(db(), item, app.deps.gitlab !== null)
+    return workItemCode(db(), item, await anyConnected(app.deps))
   })
 
   /**
@@ -180,6 +275,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
    */
   app.put('/work-items/:id/repos', async (request) => {
     requireStaff(request)
+    const connected = await anyConnected(app.deps)
     const { id } = IdParams.parse(request.params)
     const { repoIds } = WorkItemReposPut.parse(request.body)
     const me = request.me
@@ -205,7 +301,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
         : []
       // A repo added after the Dev step started gets its issue now (before Dev, the step's start creates them).
       const sync = added.length > 0 && (await devStarted(tx, item))
-      return { code: await workItemCode(tx, item, app.deps.gitlab !== null), effects: await latestMergedMrs(tx, [id]), sync }
+      return { code: await workItemCode(tx, item, connected), effects: await latestMergedMrs(tx, [id]), sync }
     })
     await queueMrEffects(effects)
     if (sync) {
@@ -229,6 +325,8 @@ export function gitlabRoutes(app: FastifyInstance): void {
         gitlab.currentUser(),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), STATUS_TIMEOUT_MS).unref()),
       ])
+      const legacy = await legacyConnection(app.deps)
+      if (legacy) await rememberBotUser(db(), legacy.row.id, user)
       return { configured: true, reachable: true, botUsername: user.username, lastWebhookAt }
     } catch {
       return { configured: true, reachable: false, botUsername: null, lastWebhookAt }

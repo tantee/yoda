@@ -494,9 +494,19 @@ export const projectRepos = pgTable(
     /** Null for an empty GitLab project (no commits yet). */
     defaultBranch: text('default_branch'),
     addedBy: uuid('added_by').references(() => people.id, { onDelete: 'set null' }),
+    /**
+     * The code host connection calls for this repo use (1.9.0). Nullable until the boot step has backfilled the
+     * repos linked before 1.9.0 onto the legacy connection.
+     */
+    connectionId: uuid('connection_id').references((): AnyPgColumn => codeHostConnections.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique('project_repos_project_gitlab_unique').on(t.projectId, t.gitlabProjectId)],
+  (t) => [
+    // Per connection: the same GitLab project id on two GitLabs is two projects (one host's connections are kept
+    // apart by the link route, under the project lock).
+    unique('project_repos_project_connection_gitlab_unique').on(t.projectId, t.connectionId, t.gitlabProjectId).nullsNotDistinct(),
+    index('project_repos_connection_idx').on(t.connectionId),
+  ],
 )
 
 export const workItemRepos = pgTable(
@@ -854,6 +864,51 @@ export const notificationDeliveries = pgTable(
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
 const inet = customType<{ data: string }>({ dataType: () => 'inet' })
+
+/**
+ * Code host connections (docs/design/code-hosts-proposal.md §3.1). Secrets are sealed with the settings master key
+ * (`SettingsStore.seal`, AAD `code_host:<id>:<field>`) and never leave core. The legacy row (the single GitLab of
+ * 1.8.x) has no URL or secrets of its own: they are the `gitlab.*` settings.
+ */
+export const codeHostConnections = pgTable(
+  'code_host_connections',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    slug: text('slug').notNull().unique(),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    baseUrl: text('base_url'),
+    credentialType: text('credential_type').notNull().default('access_token'),
+    tokenBlob: bytea('token_blob'),
+    tokenKeyId: text('token_key_id'),
+    webhookSecretBlob: bytea('webhook_secret_blob'),
+    webhookSecretKeyId: text('webhook_secret_key_id'),
+    scopeLabel: text('scope_label'),
+    isDefault: boolean('is_default').notNull().default(false),
+    enabled: boolean('enabled').notNull().default(true),
+    legacy: boolean('legacy').notNull().default(false),
+    runnerCredentials: text('runner_credentials').notNull().default('runner'),
+    botUserId: text('bot_user_id'),
+    botLogin: text('bot_login'),
+    lastWebhookAt: timestamp('last_webhook_at', { withTimezone: true }),
+    lastTestAt: timestamp('last_test_at', { withTimezone: true }),
+    lastTestOk: boolean('last_test_ok'),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    version: integer('version').notNull().default(1),
+  },
+  (t) => [
+    check('code_host_connections_type_check', sql`${t.type} in ('gitlab', 'github')`),
+    check('code_host_connections_credential_check', sql`${t.credentialType} in ('access_token')`),
+    check('code_host_connections_runner_credentials_check', sql`${t.runnerCredentials} in ('runner')`),
+    check('code_host_connections_token_complete', sql`(${t.tokenBlob} is null) = (${t.tokenKeyId} is null)`),
+    check('code_host_connections_secret_complete', sql`(${t.webhookSecretBlob} is null) = (${t.webhookSecretKeyId} is null)`),
+    check('code_host_connections_url_unless_legacy', sql`${t.legacy} or ${t.baseUrl} is not null`),
+    uniqueIndex('code_host_connections_one_default').on(t.isDefault).where(sql`${t.isDefault}`),
+    uniqueIndex('code_host_connections_one_legacy').on(t.legacy).where(sql`${t.legacy}`),
+  ],
+)
 
 /**
  * One row per stored setting (installer proposal §10.1); env-only and default values have no row. A row holds a

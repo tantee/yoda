@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { Repo, WorkItemDetail } from '@yoda/shared'
+import type { ProjectCodeHost, Repo, RepoSearchItem, RepoSearchResult, WorkItemDetail } from '@yoda/shared'
+import { linkInput } from '~/utils/codeHosts'
 
 const props = defineProps<{ projectId: string; canManage: boolean; canImport: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -13,6 +14,13 @@ const busy = ref(false)
 const importRepo = ref<string | null>(null)
 const importIid = ref('')
 const importError = ref('')
+// Code hosts (1.9): the connection a path is linked through, and the repos it can see for the picker.
+const hosts = ref<ProjectCodeHost[]>([])
+const hostId = ref<string | null>(null)
+const found = ref<RepoSearchItem[]>([])
+const searching = ref(false)
+const several = computed(() => hosts.value.length > 1)
+const hostName = (r: Repo) => r.connection?.name ?? ''
 
 const code = (e: unknown) => (e as { data?: { error?: string } })?.data?.error
 
@@ -29,17 +37,54 @@ async function load() {
   }
 }
 
+async function loadHosts() {
+  if (!props.canManage) return
+  try {
+    hosts.value = await api<ProjectCodeHost[]>(`/projects/${props.projectId}/code-hosts`)
+    hostId.value = hosts.value.find((h) => h.isDefault)?.id ?? hosts.value[0]?.id ?? null
+  } catch {
+    // Linking by path still works against the default connection.
+  }
+}
+
+let searchSeq = 0
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+function search(q: string | null) {
+  clearTimeout(searchTimer)
+  const term = (q ?? '').trim()
+  if (!hostId.value || /^https?:\/\//i.test(term)) {
+    found.value = []
+    return
+  }
+  searchTimer = setTimeout(async () => {
+    const mine = ++searchSeq
+    searching.value = true
+    try {
+      const r = await api<RepoSearchResult>(`/projects/${props.projectId}/repo-search`, { query: { connectionId: hostId.value, search: term } })
+      if (mine === searchSeq) found.value = r.items
+    } catch {
+      if (mine === searchSeq) found.value = []
+    } finally {
+      if (mine === searchSeq) searching.value = false
+    }
+  }, 300)
+}
+watch(hostId, () => search(path.value))
+
 async function link() {
-  const p = path.value.trim()
-  if (!p) return
+  const input = linkInput(typeof path.value === 'string' ? path.value : '')
+  if (!input) return
   error.value = ''
   busy.value = true
   try {
-    await api(`/projects/${props.projectId}/repos`, { method: 'POST', body: { path: p } })
+    const body = 'url' in input ? input : { ...input, ...(hostId.value ? { connectionId: hostId.value } : {}) }
+    await api(`/projects/${props.projectId}/repos`, { method: 'POST', body })
     path.value = ''
+    found.value = []
     emit('changed')
   } catch (e) {
-    error.value = code(e) === 'invalid_state' ? t('gitlab.repos.duplicate') : t(errorKey(e))
+    const c = code(e)
+    error.value = c === 'invalid_state' ? t('gitlab.repos.duplicate') : c === 'no_connection_for_host' ? t('gitlab.repos.noConnection') : t(errorKey(e))
   } finally {
     busy.value = false
   }
@@ -76,7 +121,10 @@ async function importIssue() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void loadHosts()
+})
 </script>
 
 <template>
@@ -89,30 +137,58 @@ onMounted(load)
       <p v-if="!repos.length" class="card-body text-medium-emphasis mb-0" data-testid="repos-empty">{{ t('gitlab.repos.empty') }}</p>
       <ul v-else class="repo-list" data-testid="repos">
         <li v-for="r in repos" :key="r.id" class="repo-row" data-testid="repo-row">
-          <v-icon icon="mdi-gitlab" size="20" class="text-medium-emphasis" aria-hidden="true" />
+          <v-icon :icon="r.connection?.type === 'github' ? 'mdi-github' : 'mdi-gitlab'" size="20" class="text-medium-emphasis" aria-hidden="true" />
           <div class="repo-row__main">
             <a :href="r.webUrl" target="_blank" rel="noopener noreferrer" class="row-link" :title="t('gitlab.repos.open')">
               {{ r.pathWithNamespace }} <v-icon icon="mdi-open-in-new" size="14" aria-hidden="true" />
             </a>
             <div class="text-caption text-medium-emphasis">
               <v-icon icon="mdi-source-branch" size="14" aria-hidden="true" /> {{ t('gitlab.repos.defaultBranch') }}: {{ r.defaultBranch ?? '—' }}
+              <span v-if="several && hostName(r)" class="ml-3" data-testid="repo-host"><v-icon icon="mdi-server-network-outline" size="14" aria-hidden="true" /> {{ hostName(r) }}</span>
             </div>
           </div>
           <v-btn v-if="canManage" variant="text" color="error" size="small" prepend-icon="mdi-link-off" data-testid="repo-unlink" @click="unlink(r)">{{ t('gitlab.repos.unlink') }}</v-btn>
         </li>
       </ul>
       <div v-if="canManage" class="repo-form">
-        <v-text-field
+        <v-select
+          v-if="several"
+          v-model="hostId"
+          :items="hosts"
+          item-title="name"
+          item-value="id"
+          :label="t('gitlab.repos.connection')"
+          hide-details
+          prepend-inner-icon="mdi-server-network-outline"
+          class="repo-form__host"
+          data-testid="repo-host-select"
+        >
+          <template #item="{ props: p, item }">
+            <v-list-item v-bind="p" :subtitle="item.raw.baseUrl ?? ''" />
+          </template>
+        </v-select>
+        <v-combobox
           v-model="path"
+          :items="found"
+          item-title="path"
+          item-value="path"
+          :return-object="false"
+          :loading="searching"
           :label="t('gitlab.repos.path')"
           :hint="t('gitlab.repos.pathHint')"
           persistent-hint
-          prepend-inner-icon="mdi-gitlab"
+          no-filter
+          prepend-inner-icon="mdi-magnify"
           class="repo-form__field"
           data-testid="repo-path"
+          @update:search="search"
           @keyup.enter="link"
-        />
-        <v-btn color="primary" variant="tonal" :disabled="!path.trim()" :loading="busy" data-testid="repo-link" @click="link">{{ t('gitlab.repos.link') }}</v-btn>
+        >
+          <template #item="{ props: p, item }">
+            <v-list-item v-bind="p" :subtitle="item.raw.linked ? t('gitlab.repos.alreadyLinked') : (item.raw.defaultBranch ?? '')" :disabled="item.raw.linked" />
+          </template>
+        </v-combobox>
+        <v-btn color="primary" variant="tonal" :disabled="!linkInput(typeof path === 'string' ? path : '')" :loading="busy" data-testid="repo-link" @click="link">{{ t('gitlab.repos.link') }}</v-btn>
       </div>
     </v-card>
 
@@ -148,5 +224,6 @@ onMounted(load)
 .repo-form--plain { padding: 0; border-top: 0; align-items: center; }
 .repo-form__field { flex: 1 1 260px; max-width: 480px; }
 .repo-form__iid { flex: 0 1 160px; min-width: 120px; }
+.repo-form__host { flex: 0 1 240px; min-width: 200px; }
 .repo-form .v-btn { margin-top: 2px; }
 </style>

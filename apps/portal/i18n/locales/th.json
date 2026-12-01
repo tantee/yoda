@@ -1100,13 +1100,16 @@
       "title": "Repositories ที่เชื่อมไว้",
       "empty": "ยังไม่มี repository ที่เชื่อมไว้",
       "path": "Path ของโครงการใน GitLab",
-      "pathHint": "เช่น group/sub/app",
+      "pathHint": "ค้นหา พิมพ์ path เช่น group/sub/app หรือวาง URL ของ repository",
       "link": "เชื่อม",
       "unlink": "ยกเลิกการเชื่อม",
       "defaultBranch": "Branch หลัก",
       "open": "เปิดใน GitLab",
       "duplicate": "repository นี้เชื่อมกับโครงการแล้ว",
-      "hasIssues": "ยกเลิกการเชื่อมไม่ได้ เพราะมี issue ที่ผูกกับรายการงานอยู่"
+      "hasIssues": "ยกเลิกการเชื่อมไม่ได้ เพราะมี issue ที่ผูกกับรายการงานอยู่",
+      "noConnection": "ไม่มีการเชื่อมต่อโฮสต์โค้ดที่ตรงกับโฮสต์ของ URL นี้",
+      "connection": "โฮสต์โค้ด",
+      "alreadyLinked": "ผูกแล้ว"
     },
     "import": {
       "title": "นำเข้า issue จาก GitLab",
@@ -1636,7 +1639,7 @@
       "general": "ทั่วไป",
       "signin": "การเข้าสู่ระบบ",
       "ai": "AI",
-      "gitlab": "GitLab",
+      "gitlab": "โฮสต์โค้ด",
       "channels": "ช่องทางแจ้งเตือน",
       "runners": "รันเนอร์",
       "extension": "ส่วนขยายเบราว์เซอร์",
@@ -1650,7 +1653,7 @@
       "general": "ทั่วไป",
       "signin": "การเข้าสู่ระบบ (OIDC)",
       "ai": "ผู้ให้บริการและโมเดล AI",
-      "gitlab": "การเชื่อม GitLab",
+      "gitlab": "การเชื่อมต่อ GitLab แรก (จาก 1.8)",
       "email": "อีเมล (SMTP)",
       "line": "LINE Official Account",
       "telegram": "Telegram",
@@ -1815,7 +1818,8 @@
         "provider_disabled": "ผู้ให้บริการนี้ปิดอยู่",
         "webhook_last_error": "ลงทะเบียนแล้ว แต่การส่งครั้งล่าสุดไม่สำเร็จ",
         "webhook_failed": "การทดสอบส่งไปที่ webhook ไม่สำเร็จ",
-        "webhook_inactive": "ส่งถึงแล้ว แต่ “Use webhook” ยังปิดอยู่"
+        "webhook_inactive": "ส่งถึงแล้ว แต่ “Use webhook” ยังปิดอยู่",
+        "expires_soon": "token จะหมดอายุภายใน 30 วัน: สร้างใหม่ใน GitLab แล้วบันทึกที่นี่"
       },
       "check": {
         "discovery": "ค้นหา issuer",
@@ -3238,6 +3242,72 @@
     "warning": {
       "expires_soon": "จะหมดอายุภายใน 30 วัน ต่ออายุเร็ว ๆ นี้",
       "not_resolved": "เครื่องนี้ยังค้นหาชื่อนี้ไม่พบ เครื่องของเจ้าหน้าที่ต้องมีชื่อนี้ใน DNS"
+    }
+  },
+  "codeHosts": {
+    "title": "โฮสต์โค้ด",
+    "add": "เพิ่ม GitLab",
+    "empty": "ยังไม่มีโฮสต์โค้ดที่เชื่อมต่อ เพิ่ม GitLab เพื่อผูก repository กับโครงการ",
+    "default": "การเชื่อมต่อเริ่มต้น",
+    "legacy": "จาก 1.8",
+    "legacyHint": "GitLab แรก: URL, token และ webhook secret อยู่ในการตั้งค่า GitLab ด้านล่าง",
+    "state": {
+      "disabled": "ปิดใช้งาน",
+      "secret_unreadable": "อ่าน secret ไม่ได้",
+      "not_set_up": "ยังไม่ได้ตั้งค่า",
+      "failing": "ทดสอบไม่ผ่าน",
+      "connected": "เชื่อมต่อแล้ว",
+      "untested": "ยังไม่ได้ทดสอบ"
+    },
+    "repos": "{n} repository",
+    "lastWebhook": "webhook ล่าสุด {when}",
+    "noWebhook": "ยังไม่เคยได้รับ webhook",
+    "test": "ทดสอบ",
+    "webhook": "Webhook",
+    "edit": "แก้ไข",
+    "makeDefault": "ตั้งเป็นค่าเริ่มต้น",
+    "enable": "เปิดใช้งาน",
+    "disable": "ปิดใช้งาน",
+    "remove": "ลบ",
+    "inUse": "มี repository ผูกผ่านการเชื่อมต่อนี้: ยกเลิกการผูกก่อน หรือปิดใช้งานแทน",
+    "inUseLegacy": "ลบการเชื่อมต่อ GitLab แรกไม่ได้ ให้ปิดใช้งานแทน",
+    "removeTitle": "ลบ “{name}”?",
+    "removeText": "token และ webhook secret จะถูกลบ webhook ที่ส่งมาที่ URL นี้จะถูกปฏิเสธ",
+    "webhookUrl": "Webhook URL ที่ต้องตั้งใน GitLab",
+    "legacyWebhook": "Webhook URL เดิมจาก 1.8 ยังใช้ได้: {url}",
+    "secretState": "Secret token",
+    "secretSet": "ตั้งค่าแล้ว",
+    "secretMissing": "ยังไม่ได้ตั้ง",
+    "secretHint": "แสดงครั้งเดียวตอนกรอกหรือสร้าง",
+    "steps": {
+      "1": "ใน GitLab เปิด Settings → Webhooks ของ group (hook เดียวครอบทุกโครงการใน group) หรือของโครงการ",
+      "2": "วาง URL ด้านบนในช่อง URL",
+      "3": "ตั้ง Secret token เป็น webhook secret ของการเชื่อมต่อนี้",
+      "4": "เลือก event Merge request, Pipeline, Comments และ Deployment แล้วบันทึก"
+    },
+    "dialog": {
+      "addTitle": "เพิ่มการเชื่อมต่อ GitLab",
+      "editTitle": "แก้ไขการเชื่อมต่อ GitLab",
+      "stale": "มีผู้แก้ไขการเชื่อมต่อนี้ไปแล้ว: โหลดใหม่แล้วลองอีกครั้ง",
+      "invalid": "ตรวจสอบข้อมูล: ชื่อย่ออาจซ้ำ หรือ URL ไม่ถูกต้อง"
+    },
+    "field": {
+      "name": "ชื่อ",
+      "nameHint": "ชื่อที่ผู้ใช้เห็น เช่น GitLab โรงพยาบาล หรือ gitlab.com",
+      "slug": "ชื่อย่อ",
+      "slugHint": "ตัวพิมพ์เล็ก ตัวเลข และขีด ใช้ใน log และการตั้งค่ารันเนอร์",
+      "baseUrl": "URL ของ GitLab",
+      "baseUrlHint": "ที่อยู่ที่ใช้เปิด GitLab รวม path ถ้า GitLab อยู่ใต้ path",
+      "scope": "ครอบคลุมอะไร (ไม่บังคับ)",
+      "scopeHint": "เช่น group clinical ช่วยแยก token หลายตัวบน GitLab เดียวกัน",
+      "token": "Access token",
+      "tokenHint": "group, project หรือ personal access token ที่มี scope api (บทบาท Developer)",
+      "tokenAgain": "URL เปลี่ยน: กรอก token อีกครั้ง (token เดิมจะไม่ถูกส่งไปเซิร์ฟเวอร์อื่น)",
+      "secretSet": "ตั้งค่าแล้ว: พิมพ์เพื่อเปลี่ยน",
+      "webhookSecret": "Webhook secret",
+      "webhookSecretHint": "อย่างน้อย 16 ตัวอักษร กดสร้างแล้วคัดลอกไปใส่ใน webhook ของ GitLab",
+      "generate": "สร้าง",
+      "default": "ใช้เป็นค่าเริ่มต้นสำหรับการผูกใหม่"
     }
   }
 }

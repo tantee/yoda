@@ -71,7 +71,7 @@ export const RunnerConfig = z.object({
   executor: z.enum(['claude', 'codex', 'fake']).default('claude'),
   /** Worktrees go to `<workRoot>/<runId>/<repo-slug>`; cloneUrl repos to `<workRoot>/clones/<path>`. */
   workRoot: localPath.default(join(homedir(), '.local', 'share', 'yoda-runner')),
-  /** Keyed by GitLab path with namespace (`group/repo`). */
+  /** Keyed by `<host>/<path>` (`gitlab.example.org/group/repo`), or the bare path with namespace (`group/repo`). */
   repos: z.record(z.string(), RepoSource).default({}),
   pollSeconds: z.number().int().min(5).max(3600).default(30),
   /**

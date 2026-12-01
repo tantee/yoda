@@ -7,11 +7,14 @@ import { GitLabError, type GitLabClient } from '../gitlab/client.js'
 import { stripCommentMarkers } from '../gitlab/issue-section.js'
 import { upsertMergeRequest, workItemShortId } from '../gitlab/webhook.js'
 import { recordEvent, runWork } from '../work/context.js'
+import { clientForRepo, repoScope } from '../code-hosts/connections.js'
+import type { SettingsStore } from '../settings/store.js'
+import type { OutboundPolicy } from '../settings/outbound.js'
 import { definitionOf } from '../work/engine.js'
 import { asOwner, lockRunTask, nowOf, type RunnerCtx, type RunnerDeps } from './claims.js'
 import { lockLiveRun, workable } from './work.js'
 
-export type MrDeps = RunnerDeps & { gitlab: GitLabClient | null }
+export type MrDeps = RunnerDeps & { gitlab: GitLabClient | null; settings?: SettingsStore; outbound?: OutboundPolicy }
 
 /**
  * A closing keyword (any form of close / fix / resolve / implement, any case), an optional `:` and `issue(s)`,
@@ -75,7 +78,6 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     const def = await definitionOf(ctx.tx, item)
     const tt = def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)
     if (tt?.capability !== 'code-change') throw invalidState('not_code_change')
-    if (!deps.gitlab) throw gitlabNotConnected()
     const [link] = await ctx.tx
       .select({ repo: projectRepos, issueIid: workItemRepos.issueIid })
       .from(workItemRepos)
@@ -85,8 +87,11 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     return { runId: run.id, taskId: task.id, workItemId: item.id, repo: link.repo, issueIid: link.issueIid }
   })
   if ('mrIid' in read) return read
-  const gitlab = deps.gitlab!
   const { repo } = read
+  // The repo's own connection (its GitLab and token).
+  const gitlab = await clientForRepo(deps, repo)
+  if (!gitlab) throw gitlabNotConnected()
+  const scope = await repoScope(deps, repo.connectionId)
   if (!runnerBranchPattern(read.workItemId).test(input.sourceBranch)) throw invalidBranch()
 
   const title = runnerMrText(input.title) || input.sourceBranch
@@ -115,6 +120,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     const { tx } = ctx
     const task = await lockRunTask(tx, read.taskId)
     await upsertMergeRequest(ctx, {
+      scope,
       gitlabProjectId: repo.gitlabProjectId,
       iid: created.iid,
       title,

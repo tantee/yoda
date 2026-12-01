@@ -212,7 +212,18 @@ function section(heading: string, entries: PackEntry[]): string[] {
 
 /** Repositories and the branch a runner works on (see runners/work.ts). */
 export type RunCode = {
-  repos: { repoId: string; path: string; webUrl: string; defaultBranch: string | null; issueIid: number | null; issueUrl: string | null }[]
+  repos: {
+    repoId: string
+    path: string
+    webUrl: string
+    defaultBranch: string | null
+    issueIid: number | null
+    issueUrl: string | null
+    /** The repo's GitLab host (`gitlab.example.org`, a non-default port kept): runner configs key clones by `<host>/<path>`. */
+    host: string | null
+    /** The code host connection's slug. */
+    connection: string | null
+  }[]
   branch: string
 }
 

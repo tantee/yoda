@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
 import type { RunCode } from '../src/core.js'
-import { commitLeftovers, hasNewCommits, prepareWorkspace, pushBranch, PushRefused } from '../src/git.js'
+import { commitLeftovers, hasNewCommits, prepareWorkspace, pushBranch, PushRefused, repoSource } from '../src/git.js'
 import { git, isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
 const BRANCH = 'yoda/abcd1234-x'
@@ -166,5 +166,20 @@ describe('continuing a pushed branch', () => {
     } finally {
       await second.cleanup()
     }
+  })
+})
+
+describe('repoSource', () => {
+  const at = (repos: Record<string, { clonePath: string }>) => ({ repos }) as unknown as RunnerConfig
+  it('finds a repo by <host>/<path> first, then by its bare path', () => {
+    const both = at({ 'gitlab.example.org/team/app': { clonePath: '/a' }, 'team/app': { clonePath: '/b' } })
+    expect(repoSource(both, { path: 'team/app', host: 'gitlab.example.org' })).toEqual({ key: 'gitlab.example.org/team/app', source: { clonePath: '/a' } })
+    // Another GitLab with the same path falls back to the bare key (configs before 1.9).
+    expect(repoSource(both, { path: 'team/app', host: 'gitlab.com' })?.key).toBe('team/app')
+    // An older core sends no host.
+    expect(repoSource(both, { path: 'team/app' })?.key).toBe('team/app')
+    expect(repoSource(at({ 'gitlab.example.org/team/app': { clonePath: '/a' } }), { path: 'team/app', host: 'gitlab.com' })).toBeUndefined()
+    // Never an inherited property.
+    expect(repoSource(at({}), { path: 'constructor' })).toBeUndefined()
   })
 })

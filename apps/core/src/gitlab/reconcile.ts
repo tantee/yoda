@@ -5,6 +5,7 @@ import { runWork, type WorkCtx } from '../work/context.js'
 import { GitLabError, type GitLabMergeRequest } from './client.js'
 import type { SyncDeps } from './sync.js'
 import { upsertMergeRequest } from './webhook.js'
+import { anyConnected, clientForRepo, repoScope, type RepoScope } from '../code-hosts/connections.js'
 
 /** Queues `gitlab-mr-reconcile` for the work item after commit (once per transaction). */
 export function queueMrReconcile(ctx: WorkCtx, workItemId: string): void {
@@ -20,28 +21,34 @@ export function queueMrReconcile(ctx: WorkCtx, workItemId: string): void {
  * and by the secretary sweep. No-op without GitLab.
  */
 export async function reconcileMergeRequests(deps: SyncDeps, run: Pick<JobRun, 'id'>): Promise<void> {
-  const gitlab = deps.gitlab
-  if (!gitlab) return
+  // No connection can make calls (none set up, or all disabled): nothing to reconcile, as before 1.9.0.
+  if (!(await anyConnected(deps))) return
   const links = await deps.db
-    .select({ gitlabProjectId: projectRepos.gitlabProjectId, iid: workItemRepos.issueIid })
+    .select({ gitlabProjectId: projectRepos.gitlabProjectId, iid: workItemRepos.issueIid, connectionId: projectRepos.connectionId })
     .from(workItemRepos)
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
     .where(and(eq(workItemRepos.workItemId, run.id), isNotNull(workItemRepos.issueIid)))
-  const found = new Map<string, GitLabMergeRequest>()
+  // Each link is asked through its own repo's connection, and its MRs are matched on that GitLab only.
+  const found = new Map<string, { mr: GitLabMergeRequest; scope: RepoScope }>()
   const failed: string[] = []
   for (const l of links) {
+    const gitlab = await clientForRepo(deps, l)
+    if (!gitlab) continue
     try {
+      const scope = await repoScope(deps, l.connectionId)
+      const group = [...scope.ids].sort().join(',') || 'legacy'
       for (const mr of await gitlab.relatedMergeRequests(l.gitlabProjectId, l.iid!)) {
         // Shown as links in the portal, like the webhook's (which validates them the same way).
-        if (/^https?:\/\//i.test(mr.web_url)) found.set(`${mr.project_id}!${mr.iid}`, mr)
+        if (/^https?:\/\//i.test(mr.web_url)) found.set(`${group}:${mr.project_id}!${mr.iid}`, { mr, scope })
       }
     } catch (err) {
       failed.push(err instanceof GitLabError ? err.code : 'internal')
     }
   }
   await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
-    for (const mr of found.values()) {
+    for (const { mr, scope } of found.values()) {
       await upsertMergeRequest(ctx, {
+        scope,
         gitlabProjectId: mr.project_id,
         iid: mr.iid,
         title: mr.title,

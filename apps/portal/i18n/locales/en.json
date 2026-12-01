@@ -1100,13 +1100,16 @@
       "title": "Linked repositories",
       "empty": "No repositories linked yet",
       "path": "GitLab project path",
-      "pathHint": "e.g. group/sub/app",
+      "pathHint": "Search, type a path such as group/sub/app, or paste the repository URL",
       "link": "Link",
       "unlink": "Unlink",
       "defaultBranch": "Default branch",
       "open": "Open in GitLab",
       "duplicate": "This repository is already linked to the project",
-      "hasIssues": "Cannot unlink: work items have issues in this repository"
+      "hasIssues": "Cannot unlink: work items have issues in this repository",
+      "noConnection": "No code host connection matches this URL’s host",
+      "connection": "Code host",
+      "alreadyLinked": "Already linked"
     },
     "import": {
       "title": "Import GitLab issue",
@@ -1636,7 +1639,7 @@
       "general": "General",
       "signin": "Sign-in",
       "ai": "AI",
-      "gitlab": "GitLab",
+      "gitlab": "Code hosts",
       "channels": "Notification channels",
       "runners": "Runners",
       "extension": "Browser extension",
@@ -1650,7 +1653,7 @@
       "general": "General",
       "signin": "Sign-in (OIDC)",
       "ai": "AI providers and models",
-      "gitlab": "GitLab connection",
+      "gitlab": "First GitLab connection (from 1.8)",
       "email": "Email (SMTP)",
       "line": "LINE Official Account",
       "telegram": "Telegram",
@@ -1815,7 +1818,8 @@
         "provider_disabled": "The provider is off",
         "webhook_last_error": "Registered, but the last delivery failed",
         "webhook_failed": "The test delivery to the webhook failed",
-        "webhook_inactive": "Delivered, but “Use webhook” is off"
+        "webhook_inactive": "Delivered, but “Use webhook” is off",
+        "expires_soon": "The token expires within 30 days: make a new one in GitLab and save it here"
       },
       "check": {
         "discovery": "Issuer discovery",
@@ -3238,6 +3242,72 @@
     "warning": {
       "expires_soon": "expires within 30 days: renew it soon",
       "not_resolved": "the name does not resolve from this server yet; staff PCs need it in DNS"
+    }
+  },
+  "codeHosts": {
+    "title": "Code hosts",
+    "add": "Add GitLab",
+    "empty": "No code host is connected yet. Add a GitLab to link repositories to projects.",
+    "default": "Default connection",
+    "legacy": "From 1.8",
+    "legacyHint": "The first GitLab: its URL, token and webhook secret are the GitLab settings below.",
+    "state": {
+      "disabled": "Disabled",
+      "secret_unreadable": "Secret unreadable",
+      "not_set_up": "Not set up",
+      "failing": "Test failed",
+      "connected": "Connected",
+      "untested": "Not tested"
+    },
+    "repos": "{n} repositories",
+    "lastWebhook": "last webhook {when}",
+    "noWebhook": "no webhook received yet",
+    "test": "Test",
+    "webhook": "Webhook",
+    "edit": "Edit",
+    "makeDefault": "Make default",
+    "enable": "Enable",
+    "disable": "Disable",
+    "remove": "Delete",
+    "inUse": "Repositories are linked through this connection: unlink them first, or disable it",
+    "inUseLegacy": "The first GitLab connection cannot be deleted; disable it instead",
+    "removeTitle": "Delete “{name}”?",
+    "removeText": "Its token and webhook secret are deleted. Webhooks sent to its URL will be refused.",
+    "webhookUrl": "Webhook URL to configure in GitLab",
+    "legacyWebhook": "The webhook URL from 1.8 keeps working too: {url}",
+    "secretState": "Secret token",
+    "secretSet": "set",
+    "secretMissing": "not set",
+    "secretHint": "shown only once, when it was entered or generated",
+    "steps": {
+      "1": "In GitLab, open Settings → Webhooks of the group (one hook covers every project in it) or the project",
+      "2": "Paste the URL above into the URL field",
+      "3": "Set the Secret token to this connection’s webhook secret",
+      "4": "Select Merge request, Pipeline, Comments and Deployment events, then save"
+    },
+    "dialog": {
+      "addTitle": "Add a GitLab connection",
+      "editTitle": "Edit the GitLab connection",
+      "stale": "Someone changed this connection meanwhile: reload and try again",
+      "invalid": "Check the fields: the short name may be taken, or the URL is not valid"
+    },
+    "field": {
+      "name": "Name",
+      "nameHint": "What people see, e.g. Hospital GitLab or gitlab.com",
+      "slug": "Short name",
+      "slugHint": "Lowercase letters, digits and dashes; used in logs and runner configs",
+      "baseUrl": "GitLab URL",
+      "baseUrlHint": "The address you open GitLab at, with its path if GitLab runs under one",
+      "scope": "What it covers (optional)",
+      "scopeHint": "e.g. group clinical: helps tell several tokens on one GitLab apart",
+      "token": "Access token",
+      "tokenHint": "A group, project or personal access token with the api scope (role Developer)",
+      "tokenAgain": "The URL changed: enter the token again (the saved one is not sent to another server)",
+      "secretSet": "Set: type to replace",
+      "webhookSecret": "Webhook secret",
+      "webhookSecretHint": "At least 16 characters; generate one and copy it into GitLab’s webhook",
+      "generate": "Generate",
+      "default": "Use for new links by default"
     }
   }
 }

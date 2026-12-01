@@ -1,3 +1,4 @@
+import { anyConnected } from '../code-hosts/connections.js'
 import { ACTIVE_TASK_STATES } from '@yoda/shared'
 import { and, eq, inArray, isNull, like, lt, sql } from 'drizzle-orm'
 import { errorSummary } from '../ai/gateway.js'
@@ -9,7 +10,7 @@ import { runWork } from '../work/context.js'
 import { definitionOf } from '../work/engine.js'
 import { templateById } from '../workflow/seed.js'
 
-export type SweepDeps = Pick<AppDeps, 'db' | 'bus' | 'jobs' | 'config'> & Partial<Pick<AppDeps, 'gitlab'>>
+export type SweepDeps = Pick<AppDeps, 'db' | 'bus' | 'jobs' | 'config'> & Partial<Pick<AppDeps, 'gitlab' | 'settings' | 'outbound'>>
 
 /** An active work item with no event for this long is flagged as stuck. */
 export const STUCK_AFTER_DAYS = 3
@@ -85,7 +86,7 @@ async function requeueOrphans(deps: SweepDeps): Promise<void> {
  * current step has an active code-change task or an active review of one: a lost webhook delivery is caught up.
  */
 async function reconcileCode(deps: SweepDeps): Promise<void> {
-  if (!deps.gitlab) return
+  if (!(await anyConnected({ ...deps, gitlab: deps.gitlab ?? null }))) return
   const rows = await deps.db
     .selectDistinct({ workItemId: tasks.workItemId, templateId: workItems.templateId, stepKey: tasks.stepKey, key: tasks.templateTaskKey })
     .from(tasks)

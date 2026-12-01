@@ -286,7 +286,7 @@ describe('openMergeRequest', () => {
       object_kind: 'merge_request',
       project: { id: GL_PROJECT },
       object_attributes: { iid: mrIid, title: mr.title, url, state: 'opened', source_branch: branch, description: mr.description, source_project_id: GL_PROJECT },
-    }, null)
+    }, null, await (await import('../src/code-hosts/connections.js')).legacyVia(deps))
     await jobs.drain()
     expect(await mrRows()).toHaveLength(1)
     const after = await db.select().from(events).where(eq(events.workItemId, itemId))

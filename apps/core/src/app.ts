@@ -1,3 +1,4 @@
+import { codeHostRoutes } from './routes/code-hosts.js'
 import multipart from '@fastify/multipart'
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import type { JWTVerifyGetKey } from 'jose'
@@ -215,6 +216,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   adminRoutes(app)
   adminSettingsRoutes(app)
   gitlabRoutes(app)
+  codeHostRoutes(app)
   runnerRoutes(app)
   statusRoutes(app)
   shellRoutes(app)

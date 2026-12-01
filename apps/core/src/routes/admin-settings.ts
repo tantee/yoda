@@ -303,12 +303,12 @@ async function embeddedChunks(app: FastifyInstance): Promise<number> {
   return r?.n ?? 0
 }
 
-function actorOf(request: FastifyRequest): SettingActor {
+export function actorOf(request: FastifyRequest): SettingActor {
   return { personId: request.me.id, label: request.me.displayName, source: 'ui', ip: request.ip, requestId: String(request.id) }
 }
 
 /** The access token's `auth_time` is within the window (and not in the future beyond a minute of skew). */
-function recentlyAuthenticated(request: FastifyRequest): boolean {
+export function recentlyAuthenticated(request: FastifyRequest): boolean {
   const at = request.authTime
   if (at === null) return false
   const now = Date.now() / 1000

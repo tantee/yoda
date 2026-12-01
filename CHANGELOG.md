@@ -4,7 +4,35 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## Unreleased
+## 1.9.0 — 2026-12-01
+
+Several GitLab instances: the hospital's GitLab and gitlab.com side by side, or one access token per group on the
+same GitLab (the first phase of [code hosts](docs/design/code-hosts-proposal.md); GitHub follows). Also,
+**Register webhook** for Telegram and LINE saves the card first and shows the platform's real error. Nothing to
+do before or after upgrading from 1.8.2: the GitLab you have becomes the first connection.
+
+### Code hosts
+
+- **System settings → Code hosts** (the GitLab page, renamed) lists every connection: its URL, what it covers,
+  whether it works, its bot user, how many repositories are linked through it and its last webhook. **Add GitLab**
+  takes a name, a short name, the URL, an access token (scope `api`) and a webhook secret (**Generate** makes one).
+  Tokens and secrets are stored encrypted with the master key, never shown again, and changing or clearing one
+  needs a recent sign-in, as in the other settings. Every change is in the change log, with fingerprints only.
+- **Test** checks the connection through the outbound rules (reachable, the bot user, the token's scopes) and now
+  warns when the token expires within 30 days. A changed URL never takes the saved token with it: enter it again.
+- **Each connection has its own webhook URL** (`/api/webhooks/gitlab/<connection id>`) and secret. Connections
+  on the same GitLab share webhooks: a delivery through any of them updates repositories linked through all of
+  them, and never a repository on another GitLab (the same project id on two GitLabs is two projects). Unknown,
+  disabled or mismatched webhooks get the same 401.
+- **The project's Repository tab** links a repository through a connection: pick it (the default is preselected),
+  then search the repositories it can see, type a path, or paste the repository's URL (its host picks the
+  connection). Each repository shows its connection.
+- Every call for a repository (issue sync, merge requests, environments for Yoda Reporter, opening a runner's
+  merge request, importing an issue) uses that repository's connection. One GitLab being down no longer stops the
+  nightly environment sync of the others.
+- A connection with linked repositories can be disabled (no calls, webhooks refused, links kept) but not deleted.
+- **Master key rotation** (`yoda-admin rotate-master-key`, `--finish`) re-wraps the connections' secrets too; a
+  lost-key reset clears them and names them, like the other secrets.
 
 ### Register webhook saves first, and shows the platform's real error
 
@@ -19,6 +47,19 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   (before: only `lastError: true`). A hint names the common causes: the host is not reachable from the internet
   (a private IP or no public DNS), the certificate is not publicly trusted (the internal CA: use the Let's Encrypt
   mode in *Network / HTTPS*, or a tunnel), and a secret mismatch (401/403).
+
+### Upgrading from 1.8.2
+
+- The GitLab you had (`GITLAB_URL` / `GITLAB_TOKEN` / `GITLAB_WEBHOOK_SECRET`, or the same saved in System settings)
+  becomes the connection `gitlab`, marked *From 1.8* and the default; every linked repository moves onto it at the
+  first start. Its URL, token and webhook secret stay where they were (the GitLab card under the list, or `.env`),
+  and `https://<portal>/api/gitlab/webhook` keeps working, as does the connection's new URL.
+- Runners: `get_context_pack` repositories carry their `host` and `connection`; a runner looks a clone up by
+  `"<host>/<path>"` in its `repos` config first, then by the bare path as before. Existing configs keep working;
+  qualify a key only when two GitLabs have the same path.
+- Migration `0029_code_hosts` adds the `code_host_connections` table and `project_repos.connection_id`. A rollback
+  to 1.8.2 keeps working (it ignores both); repositories linked through other connections would then be called
+  with the first GitLab's token, so disable those projects' runners before rolling back.
 
 ## 1.8.2 — 2026-12-01
 

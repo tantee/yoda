@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { localAdmins, localRecoveryCodes, localSessions, settings, settingsAudit, setupState } from '../src/db/schema.js'
+import { codeHostConnections, localAdmins, localRecoveryCodes, localSessions, settings, settingsAudit, setupState } from '../src/db/schema.js'
+import { codeHostAad } from '../src/code-hosts/connections.js'
 import { createAdmin, findAdmin, signIn, UnknownUserGuard } from '../src/local/break-glass.js'
 import { newTotpSecret, totpCodeAt } from '../src/local/totp.js'
 import { encodeMasterKey, encryptSecret, loadMasterKey, masterKey, type MasterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
@@ -79,6 +80,26 @@ async function install(): Promise<SettingsStore> {
   return store
 }
 
+
+/** A code host connection whose token and webhook secret are sealed under the store's key (code-hosts/connections.ts). */
+async function addConnection(store: SettingsStore, slug = 'gitlab-com'): Promise<string> {
+  const id = randomUUID()
+  const t = store.seal(codeHostAad(id, 'token'), 'placeholder-host-token')!
+  const w = store.seal(codeHostAad(id, 'webhook_secret'), 'placeholder-host-webhook-secret')!
+  await (await testDb()).insert(codeHostConnections).values({
+    id,
+    slug,
+    name: slug,
+    type: 'gitlab',
+    baseUrl: 'https://gitlab.example.org',
+    tokenBlob: t.blob,
+    tokenKeyId: t.keyId,
+    webhookSecretBlob: w.blob,
+    webhookSecretKeyId: w.keyId,
+  })
+  return id
+}
+
 const signInWith = async (store: SettingsStore, input: { totpCode?: string; recoveryCode?: string }) =>
   signIn({ db: await testDb(), settings: store }, new UnknownUserGuard(), { username: 'admin', password: BG_LOGIN, ...input, now: clock })
 
@@ -91,6 +112,18 @@ beforeEach(async () => {
 })
 
 describe('yoda-admin rotate-master-key', () => {
+  it('re-wraps the code host connections\' sealed token and webhook secret too', async () => {
+    const store = await install()
+    const id = await addConnection(store)
+    const r = await cli(store, ['rotate-master-key'])
+    expect(r.code, r.err).toBe(0)
+    const [row] = await (await testDb()).select().from(codeHostConnections).where(eq(codeHostConnections.id, id))
+    expect(row).toMatchObject({ tokenKeyId: NEW.id, webhookSecretKeyId: NEW.id })
+    const next = await open(NEW)
+    expect(next.open(codeHostAad(id, 'token'), row!.tokenBlob!, row!.tokenKeyId!)).toBe('placeholder-host-token')
+    expect(next.open(codeHostAad(id, 'webhook_secret'), row!.webhookSecretBlob!, row!.webhookSecretKeyId!)).toBe('placeholder-host-webhook-secret')
+  })
+
   it('re-wraps every secret and the TOTP seed under a new key in one go, replaces the codes, and prints the new kit', async () => {
     const store = await install()
     const db = await testDb()
@@ -379,6 +412,17 @@ describe('yoda-admin reset-master-key (the key is lost)', () => {
     expect((await open(STRANGER)).get('smtp.password')).toBe('placeholder-entered-again')
     // Not again: the key is not the wrong one any more.
     expect((await cli(running, ['reset-master-key', '--yes'], { masterKey: ok(STRANGER) })).code).toBe(1)
+  })
+
+  it('clears code host secrets the lost key sealed and names them', async () => {
+    const store = await install()
+    const id = await addConnection(store, 'hospital')
+    const running = await open(STRANGER)
+    const r = await cli(running, ['reset-master-key', '--yes'], { masterKey: ok(STRANGER) })
+    expect(r.code, r.err).toBe(0)
+    expect(r.out).toContain('code_host:hospital:token')
+    const [row] = await (await testDb()).select().from(codeHostConnections).where(eq(codeHostConnections.id, id))
+    expect(row).toMatchObject({ tokenBlob: null, tokenKeyId: null, webhookSecretBlob: null, webhookSecretKeyId: null })
   })
 
   it('refuses with the right key', async () => {

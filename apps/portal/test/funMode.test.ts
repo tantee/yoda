@@ -274,7 +274,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/components/settings/AiDepartment.vue SkeletonList': 'quiet',
       'app/components/settings/AuditLog.vue SkeletonList': 'quiet',
       'app/components/settings/AuditPanel.vue SkeletonList': 'quiet',
-      'app/components/settings/GitlabStatus.vue SkeletonList': 'quiet',
+      'app/components/settings/CodeHosts.vue SkeletonList': 'quiet',
     })
   })
   it('no fun line appears in core or shared code (notifications, emails, task data)', () => {

@@ -151,6 +151,15 @@ export class FakeGitLab {
     const parts = m[1]!.split('/')
     if (method === 'GET' && parts[0] === 'user') return send(200, { id: 1, username: 'yoda-bot' })
     if (method === 'GET' && parts[0] === 'personal_access_tokens' && parts[1] === 'self') return send(200, { id: 7, scopes: this.tokenScopes, expires_at: '2027-06-30' })
+    if (method === 'GET' && parts[0] === 'projects' && !parts[1]) {
+      // The member projects list (repository picker): `search` matches the path, `per_page` / `page` page it.
+      const q = new URLSearchParams(rawUrl.split('?')[1] ?? '')
+      const search = (q.get('search') ?? '').toLowerCase()
+      const per = Number(q.get('per_page') ?? 20)
+      const page = Number(q.get('page') ?? 1)
+      const hits = this.projects.filter((p) => p.path_with_namespace.toLowerCase().includes(search))
+      return send(200, hits.slice((page - 1) * per, page * per).map((p) => ({ ...p, last_activity_at: '2026-11-30T10:00:00Z' })))
+    }
     if (parts[0] !== 'projects' || !parts[1]) return send(404, { message: '404 Not Found' })
     const key = decodeURIComponent(parts[1])
     const project = this.projects.find((p) => String(p.id) === key || p.path_with_namespace === key)

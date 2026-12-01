@@ -66,10 +66,22 @@ function checkRunnerBranch(branch: string, defaultBranch: string | null): void {
   if (!RUNNER_BRANCH.test(branch)) throw new PushRefused('not_runner_branch', branch)
 }
 
-/** The local clone for `path`: the configured clonePath, or `<workRoot>/clones/<path>`, cloned on first use. */
-async function ensureClone(cfg: RunnerConfig, path: string): Promise<string> {
-  const source = Object.hasOwn(cfg.repos, path) ? cfg.repos[path] : undefined
-  if (!source) throw new EnvironmentError(`no local clone configured for ${path} (add it to "repos" in the runner config)`)
+/**
+ * The config key a repo is found under: `<host>/<path>` (`gitlab.example.org/team/app`) first, so two GitLabs with
+ * the same path stay apart, then the bare `<path>` that configs before 1.9 use.
+ */
+export function repoSource(cfg: RunnerConfig, repo: Pick<Repo, 'path' | 'host'>): { key: string; source: RunnerConfig['repos'][string] } | undefined {
+  const keys = repo.host ? [`${repo.host}/${repo.path}`, repo.path] : [repo.path]
+  for (const key of keys) if (Object.hasOwn(cfg.repos, key)) return { key, source: cfg.repos[key]! }
+  return undefined
+}
+
+/** The local clone for a repo: the configured clonePath, or `<workRoot>/clones/<path>`, cloned on first use. */
+async function ensureClone(cfg: RunnerConfig, repo: Pick<Repo, 'path' | 'host'>): Promise<string> {
+  const path = repo.path
+  const found = repoSource(cfg, repo)
+  const source = found?.source
+  if (!source) throw new EnvironmentError(`no local clone configured for ${repo.host ? `${repo.host}/${path}` : path} (add it to "repos" in the runner config)`)
   if ('clonePath' in source) {
     if (!existsSync(source.clonePath)) throw new EnvironmentError(`clonePath for ${path} does not exist: ${source.clonePath}`)
     return source.clonePath
@@ -163,7 +175,7 @@ export async function prepareWorkspace(
     p.catch((err: unknown) => {
       throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
     })
-  const clone = await env(ensureClone(cfg, repo.path))
+  const clone = await env(ensureClone(cfg, repo))
   await env(git(clone, ['fetch', '--quiet', '--prune', 'origin']))
   await env(git(clone, ['worktree', 'prune']))
   const defaultBase = `refs/remotes/origin/${repo.defaultBranch}`

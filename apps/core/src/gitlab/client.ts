@@ -147,6 +147,27 @@ export class GitLabClient {
   }
 
   /**
+   * Projects the token's user is a member of, most recently active first (the repository picker). `more` is a
+   * guess from a full page; GitLab's total headers are not relied on (they are dropped on large instances).
+   */
+  async searchProjects(q: { search: string; page: number; perPage?: number }): Promise<{
+    items: { id: number; path_with_namespace: string; web_url: string; default_branch: string | null; last_activity_at: string | null }[]
+    more: boolean
+  }> {
+    const per = q.perPage ?? 20
+    const params = new URLSearchParams({ membership: 'true', simple: 'true', order_by: 'last_activity_at', per_page: String(per), page: String(q.page) })
+    if (q.search) params.set('search', q.search)
+    const items = await this.request<{ id: number; path_with_namespace: string; web_url: string; default_branch?: string | null; last_activity_at?: string | null }[]>(
+      'GET',
+      `/projects?${params.toString()}`,
+    )
+    return {
+      items: items.map((p) => ({ id: p.id, path_with_namespace: p.path_with_namespace, web_url: p.web_url, default_branch: p.default_branch ?? null, last_activity_at: p.last_activity_at ?? null })),
+      more: items.length === per,
+    }
+  }
+
+  /**
    * Every available environment (Yoda Reporter URL mapping), page by page. Null when the list is cut off at
    * `maxPages` (the caller then must not treat it as complete).
    */
