@@ -14,7 +14,7 @@ export function buildPrompt(pack: { text: string; code: RunCode }, runId: string
     `1. Work only in the current directory. It is a git worktree on branch \`${branch}\`. Commit your changes on the current branch.`,
     '2. Never push, and never create, switch, rename or reset branches. The runner pushes the branch and Yoda opens the merge request.',
     `3. Use the \`yoda\` MCP tools with runId "${runId}". Call post_progress with what you changed (a short note) before you finish.`,
-    `4. If a missing decision blocks you, call ask_human with runId "${runId}", a short question and the details, then stop working. Your final message must then start with a line that says exactly ${ASKED_HUMAN_MARKER}.`,
+    `4. Look things up before asking: the context's "What Yoda knows about this project" section (repositories, team, approvals, how knowledge is stored), the repository itself and the yoda knowledge tools. Where a sensible default exists, take it and state it as an assumption in your summary. Never ask about access, tokens, permissions or tooling. Only if a decision that Yoda cannot know blocks you, call ask_human with runId "${runId}", a short question and the details, then stop working. Your final message must then start with a line that says exactly ${ASKED_HUMAN_MARKER}.`,
     '5. Do not call claim_task, heartbeat, open_merge_request, submit_result or release_task: the runner does that.',
     '6. End with a short summary of the change: what you changed and why, in a few sentences. It is posted as the task result.',
     '',

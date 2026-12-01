@@ -4,6 +4,33 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.16.0 — 2026-12-02
+
+The AI stops asking what Yoda already knows. Asked to "write knowledge from the repos, one topic at a time" in a
+project with two linked repositories, 1.14.0's plan listed ten questions: which repositories and their addresses,
+who verifies, where and in what format the notes go, which tool reads the code and its token, the detail level,
+the deadline. Now the plan states those as assumptions and asks only what people know. Nothing to do before or
+after upgrading from 1.15.1.
+
+### Project context for the AI
+
+- Every AI prompt that works on a project now carries a short **project context**: the linked repositories (path,
+  web address, host, default branch, connection), the members and their roles, who approves, reviews and verifies
+  in each workflow, how knowledge is stored and verified in Yoda (types, where entries appear, unverified until a
+  member verifies), the project mode and AI intake setting, the runners that can read the code, and the titles of
+  existing project knowledge. It goes to the plan and other AI drafts, the runner's task, the secretary's chat
+  (the thread's project, the open intake's, or the person's only project) and the intake tool's result.
+- New secretary tool **project_context** looks up any of the person's projects.
+- The instructions change: look up before asking; ask only what Yoda cannot know; state sensible defaults (level of
+  detail, no deadline unless urgent, knowledge entries posted unverified, all linked repositories) as assumptions
+  the person can change; never ask about access, tokens, permissions or tooling. AI drafts end with
+  **Assumptions** and, only when needed, **Open questions** (was "Assumptions / questions for the team").
+- **Setup warnings** for an administrator instead of questions: no runner for the project's repositories (or all
+  paused), a code host connection off or failing its last test, a repository without a connection, a workflow
+  approval role no member holds.
+- "Do not send to AI" holds: no context for such a project, no entry or file flagged so, and nothing of the team's
+  (names, repositories, runners) for requesters or in threads a requester reads.
+
 ## 1.15.1 — 2026-12-02
 
 A release no longer fails when a store is still reviewing an earlier submission, and a release's store package can

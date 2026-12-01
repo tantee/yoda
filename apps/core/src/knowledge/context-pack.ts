@@ -2,11 +2,12 @@ import { ContextPack, type Me, type PackEntry } from '@yoda/shared'
 import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
-import { attachments, knowledgeEntries, projects, tasks, workItems } from '../db/schema.js'
+import { attachments, knowledgeEntries, projects, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { tasksWithContext } from '../work/queries.js'
 import { searchKnowledge } from './search.js'
 import { notGitLabDraft } from './service.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
+import { projectContextBlock } from '../ai/project-context.js'
 
 export const PACK_MAX_CHARS = 60_000
 const PROGRESS_LIMIT = 10
@@ -108,6 +109,9 @@ export async function buildContextPack(
   })
 
   const scope = { workItemId: t.workItemId, projectId: t.projectId }
+  // What Yoda knows about the project (repos, team, approvals, knowledge model), so the AI does not ask for it.
+  const template = await db.select({ key: workflowTemplates.key }).from(workflowTemplates).where(eq(workflowTemplates.id, item.templateId))
+  const projectContext = (await projectContextBlock(db, project.id, { templateKeys: template.map((x) => x.key), withPeople: true })) ?? ''
   const [documents, decisions, progress, memory] = await Promise.all([
     currentEntries(db, scope, 'document', { confirmedOnly: true, limit: ENTRY_LIMIT }),
     currentEntries(db, scope, 'decision', { confirmedOnly: true, department: true, limit: ENTRY_LIMIT }),
@@ -129,7 +133,7 @@ export async function buildContextPack(
   const pack = ContextPack.parse({
     task: { id: t.id, title: t.title, instructions: t.instructions, feedback: t.feedback, stepKey: t.stepKey, attempt: t.attempt },
     workItem: { id: item.id, title, description: item.description, priority: item.priority },
-    project: { id: project.id, name: project.name, description: project.description },
+    project: { id: project.id, name: project.name, description: project.description, context: projectContext },
     inputs,
     documents,
     decisions,
@@ -161,7 +165,8 @@ const entryCost = (e: PackEntry) => blockOf(e).length + 1
 const headingCost = (h: string) => `## ${h}`.length + 3
 
 /**
- * Drops `related`, then `progress`, then truncates documents, then the remaining optional lists, and inputs last.
+ * Drops `related`, then `progress`, then truncates documents, then the remaining optional lists, then the project
+ * context, and inputs last.
  * The overage is tracked arithmetically (each removal subtracts its rendered length) so cost is near-linear;
  * a real render confirms after each pass. `overBudget` is true when nothing more can go and it still exceeds.
  */
@@ -190,6 +195,12 @@ function fit(pack: ContextPack, maxChars: number): { pack: ContextPack; overBudg
     dropLast(pack.memory, 'Working memory')
     dropLast(pack.decisions, 'Decisions')
     dropLast(pack.documents, 'Confirmed documents')
+    // The project context (repos, team, approvals) before the inputs: the tools can still look it up.
+    if (o > 0 && pack.project.context.length > MARKER.length) {
+      const cut = Math.min(o, pack.project.context.length)
+      pack.project.context = shorten(pack.project.context, cut)
+      o -= cut
+    }
     // Inputs last, from the final one backwards, cutting exactly the overage.
     for (const i of [...pack.inputs].reverse()) {
       if (o <= 0) break
@@ -258,6 +269,7 @@ export function renderContextPack(pack: ContextPack, code?: RunCode): string {
   if (task.feedback) lines.push('## Changes requested', '', fence(task.feedback), '')
   lines.push('# Work item', '', `**${oneLine(workItem.title)}** (priority: ${workItem.priority})`, '', workItem.description ? fence(workItem.description) : '', '')
   lines.push('# Project', '', `**${oneLine(project.name)}**`, '', project.description, '')
+  if (project.context) lines.push('## What Yoda knows about this project (look here before asking)', '', project.context, '')
   if (pack.inputs.length) {
     lines.push('## Inputs from previous steps', '')
     for (const i of pack.inputs) lines.push(`### ${oneLine(i.title)}`, '', fence(i.text.trimEnd()), '')

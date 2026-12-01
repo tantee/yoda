@@ -1,3 +1,4 @@
+import { LOOKUP_FIRST_RULES } from '../ai/project-context.js'
 import { INTAKE_RULES } from './intake.js'
 
 /** Who the secretary is talking to, and (for team threads) what the thread is about. All AI-safe content. */
@@ -13,6 +14,11 @@ export type PromptInput = {
   thread: string | null
   /** work_item threads: the requester may read the reply (no staff names, not even the asker's). */
   visibleToRequester?: boolean
+  /**
+   * Staff, not requester-visible: what Yoda knows about the project in focus (the thread's, the open intake's, or
+   * the person's only project), from `projectContextBlock`. Other projects: the project_context tool.
+   */
+  projectContext?: string | null
   /** Today in Asia/Bangkok, `YYYY-MM-DD`. */
   today: string
   /** The person's own conversation: the intake state (request types, projects, the open intake). */
@@ -36,6 +42,7 @@ const REQUESTER_RULES = [
   'This person is a requester (outside the IT team). Only discuss their own requests.',
   'Never reveal staff names, internal discussion, other requests, other projects or internal knowledge.',
   'Use plain, friendly language without IT jargon.',
+  'Never ask the requester about repositories, servers, the team\'s tools, access or who reviews the work: the team already knows. Ask only about their need.',
 ]
 
 export function secretarySystemPrompt(input: PromptInput): string {
@@ -55,6 +62,9 @@ export function secretarySystemPrompt(input: PromptInput): string {
     if (input.hiddenProjects > 0) {
       lines.push(`${input.hiddenProjects} more of their projects are marked "do not send to AI" and are not available to you.`)
     }
+    lines.push(...LOOKUP_FIRST_RULES)
+    lines.push('For a project\'s repositories, team, approvers, knowledge and runners, call project_context (unless it is shown below).')
+    if (input.projectContext) lines.push('', 'What Yoda knows about the project in focus:', input.projectContext, '')
     if (input.templates.length && !input.intake) {
       lines.push(`Workflow templates for propose_work_item: ${input.templates.map((t) => `${t.key} (${t.name})`).join(', ')}.`)
     }

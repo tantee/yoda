@@ -59,7 +59,10 @@ the right, the work item, owner, requester and due date.
 ![A task with an AI draft of the requirements](../images/staff-task-ai-draft.webp)
 
 - **AI draft**: the AI's first version, marked "Drafted by AI". When the AI lacks information it says so in a
-  yellow box (with a confidence note). Check those points before you accept.
+  yellow box (with a confidence note). Check those points before you accept. The AI already knows the project's
+  linked repositories, members and roles, who approves each step and how knowledge is kept, so it does not ask for
+  them: it lists the defaults it chose under **Assumptions** (change any you disagree with) and keeps **Open
+  questions** for what only people know.
 - **Your work**: press **Copy into my result** to start from the draft, edit it, attach files if needed and
   **Submit**.
 - **Approval** and **review** tasks show the previous step's result. **Approve** it, or **Request changes…** with
