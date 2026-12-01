@@ -50,6 +50,9 @@ export function gitlabRoutes(app: FastifyInstance): void {
       // Checked before the body is read; neither the secret nor the request headers are ever logged or echoed.
       onRequest: async (request) => {
         if (!tokenMatches(app.deps.config.gitlabWebhookSecret, request.headers['x-gitlab-token'])) throw new HttpError(401, { error: 'unauthorized' })
+        // A disabled first connection refuses its webhooks on this URL too.
+        const legacy = await legacyConnection(app.deps)
+        if (legacy && !legacy.row.enabled) throw new HttpError(401, { error: 'unauthorized' })
       },
     },
     async (request) => {
@@ -95,7 +98,14 @@ export function gitlabRoutes(app: FastifyInstance): void {
    */
   async function linkTarget(link: RepoLink): Promise<{ conn: ResolvedConnection; path: string }> {
     if (link.url) {
-      const base = normaliseBaseUrl(link.url)
+      // A pasted browser URL may carry a query or fragment (`?ref=main`): only its origin and path count.
+      let base: string | null = null
+      try {
+        const u = new URL(link.url)
+        base = normaliseBaseUrl(`${u.protocol}//${u.host}${u.pathname}`)
+      } catch {
+        base = null
+      }
       const host = hostKey(base)
       const all = (await listConnections(app.deps)).filter((c) => c.row.enabled && c.row.type === 'gitlab' && c.host === host && c.baseUrl)
       // The longest base URL that prefixes the link (GitLab under a relative URL root), default first among equals.
@@ -103,7 +113,12 @@ export function gitlabRoutes(app: FastifyInstance): void {
         .filter((c) => base!.startsWith(`${c.baseUrl!}/`))
         .sort((a, b) => b.baseUrl!.length - a.baseUrl!.length || Number(b.row.isDefault) - Number(a.row.isDefault))[0]
       if (!match) throw new HttpError(422, { error: 'no_connection_for_host' })
-      const path = decodeURIComponent(base!.slice(match.baseUrl!.length + 1)).replace(/\.git$/, '').split('/-/')[0]!.replace(/\/+$/, '')
+      let path = ''
+      try {
+        path = decodeURIComponent(base!.slice(match.baseUrl!.length + 1)).replace(/\.git$/, '').split('/-/')[0]!.replace(/\/+$/, '')
+      } catch {
+        // A malformed escape: no path.
+      }
       if (!path) throw repoNotFound()
       return { conn: match, path }
     }

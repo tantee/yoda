@@ -16,6 +16,7 @@ import {
   clientFor,
   connectionById,
   connectionView,
+  ensureLegacyConnection,
   hostScope,
   inScope,
   listConnections,
@@ -101,6 +102,8 @@ export function codeHostRoutes(app: FastifyInstance): void {
 
   app.get('/admin/code-hosts', async (request): Promise<CodeHostConnection[]> => {
     requireAdmin(request)
+    // Normally made at boot; also here for a GitLab set up since (idempotent).
+    await ensureLegacyConnection(app.deps)
     return views()
   })
 
@@ -111,6 +114,8 @@ export function codeHostRoutes(app: FastifyInstance): void {
     const input = CodeHostCreate.parse(request.body)
     if (!recentlyAuthenticated(request)) throw reauthRequired()
     const baseUrl = baseUrlOf(input.baseUrl)
+    // The first GitLab (1.8.x settings) exists before a second one, so it stays the default.
+    await ensureLegacyConnection(app.deps)
     const id = randomUUID()
     const token = seal(s, id, 'token', input.token)
     const secret = seal(s, id, 'webhook_secret', input.webhookSecret)
@@ -292,6 +297,7 @@ export function codeHostRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     if (!(await canSeeProject(db(), request.me, id))) throw notFound()
     if (!(await canManageProject(db(), request.me, id))) throw forbidden()
+    await ensureLegacyConnection(app.deps)
     return (await listConnections(app.deps))
       .filter((c) => c.row.enabled)
       .map((c) => ({ id: c.row.id, slug: c.row.slug, name: c.row.name, type: c.row.type as 'gitlab', host: c.host, baseUrl: c.baseUrl, isDefault: c.row.isDefault, connected: clientFor(app.deps, c) !== null }))

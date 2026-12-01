@@ -1273,7 +1273,7 @@ tables created by a newer release in place.
 
 ## 7. GitLab integration (code hosts)
 
-Since 1.9, Yoda talks to **several GitLab instances** (the hospital's own and gitlab.com, say), and to several
+Since 1.9, Yoda talks to **several GitLab instances** (the hospital's own and a cloud-hosted one, say), and to several
 credentials on one instance (one group access token per group). Each is a **code host connection** in System
 settings → **Code hosts**. Every linked repository belongs to the connection it was linked through, and every call
 for it (issues, merge requests, environments, opening a runner's merge request) uses that connection's URL and

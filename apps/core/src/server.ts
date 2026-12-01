@@ -1,4 +1,5 @@
 // First: drops empty AI base URLs before the AI SDK is imported (env-preload.ts).
+import { ensureLegacyConnection } from './code-hosts/connections.js'
 import './env-preload.js'
 import { buildApp } from './app.js'
 import { applyBootstrapFile, loadConfig } from './config.js'
@@ -90,6 +91,8 @@ else if (proxy) console.warn('proxy: the proxy-state or proxy-admin volume is no
 const keycloak = KeycloakSync.create(config, settings, { config: () => live.config, funMode: () => funMode(db) })
 keycloak?.start()
 const deps = live.attach({ db, bus, storage, ai, jobs, settings, outbound, setupTokenFile: tokenFile, proxyManager, keycloak })
+// 1.9.0: the single GitLab of 1.8.x becomes the legacy code host connection, and repos linked before get it.
+await ensureLegacyConnection(deps)
 const app = await buildApp(deps)
 await registerJobHandlers(app.deps)
 

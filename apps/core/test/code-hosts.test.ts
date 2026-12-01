@@ -68,6 +68,8 @@ async function boot() {
     settings: store,
     outbound: { allowLoopback: true },
   })
+  // As server.ts does at boot.
+  await ensureLegacyConnection(app.deps)
   admin = await adminToken()
   pm = await login(app, 'pm', { staff: true })
   projectId = ((await call(admin, 'POST', '/projects', { name: 'lab' })).json() as { id: string }).id
@@ -154,7 +156,7 @@ describe('code host connections', () => {
     expect(viaB.statusCode).toBe(201)
     expect((viaB.json() as Repo).connection).toMatchObject({ id: b.id, slug: 'gitlab-com' })
     // By URL: the host picks the connection.
-    const byUrl = await call(pm, 'POST', `/projects/${projectId}/repos`, { url: `${fakeB.url}/team/api/-/tree/main` })
+    const byUrl = await call(pm, 'POST', `/projects/${projectId}/repos`, { url: `${fakeB.url}/team/api/-/tree/main?ref_type=heads#readme` })
     expect(byUrl.statusCode).toBe(201)
     expect(byUrl.json()).toMatchObject({ pathWithNamespace: 'team/api', connection: { id: b.id } })
     expect((await call(pm, 'POST', `/projects/${projectId}/repos`, { url: 'https://unknown.example.org/a/b' })).json()).toEqual({ error: 'no_connection_for_host' })
@@ -216,6 +218,10 @@ describe('code host connections', () => {
     const v = (await list()).find((x) => x.id === b.id)!
     expect((await call(admin, 'PATCH', `/admin/code-hosts/${b.id}`, { version: v.version, enabled: false })).statusCode).toBe(200)
     expect((await hook(`/webhooks/gitlab/${b.id}`, SECRET_B, mrHook(42, 10))).statusCode).toBe(401)
+    // The first connection disabled: its 1.8.x URL refuses too.
+    const legacy = (await list()).find((x) => x.legacy)!
+    await call(admin, 'PATCH', `/admin/code-hosts/${legacy.id}`, { version: legacy.version, enabled: false })
+    expect((await hook('/gitlab/webhook', SECRET_A, mrHook(42, 11))).statusCode).toBe(401)
   })
 
   it('searches a connection\'s repos for the link dialog', async () => {

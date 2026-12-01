@@ -160,8 +160,10 @@ export async function clientForRepo(deps: CodeHostDeps, repo: { connectionId: st
 
 /** True when any connection (or the legacy settings) can make calls: what "GitLab connected" means now. */
 export async function anyConnected(deps: CodeHostDeps, q: Conn = deps.db): Promise<boolean> {
-  if (deps.gitlab) return true
-  return (await listConnections(deps, q)).some((c) => clientFor(deps, c) !== null)
+  const all = await listConnections(deps, q)
+  if (all.some((c) => clientFor(deps, c) !== null)) return true
+  // Before the legacy row exists (repos not backfilled yet), the settings-built client still counts.
+  return deps.gitlab !== null && !all.some((c) => c.row.legacy)
 }
 
 /** The connections a webhook through `connectionId` speaks for: its host group (and repos not yet backfilled, for legacy). */
