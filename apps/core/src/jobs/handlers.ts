@@ -14,6 +14,7 @@ import { fanOutWeeklySummaries, weeklySummaryJob } from '../status/weekly.js'
 import { syncEnvironmentsJob } from '../gitlab/environments.js'
 import { purgeExpired, sweepOrphans } from '../defects/retention.js'
 import { pruneTokens } from '../extension/grants.js'
+import { flushBatch } from '../channel-chat/service.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'>): Promise<void> {
@@ -31,6 +32,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('weekly-summary-project', (run) => weeklySummaryJob(deps, run))
   await deps.jobs.work('notify-deliver', (run) => deliver(deps, run.id, run))
   await deps.jobs.work('gitlab-env-sync', (run) => syncEnvironmentsJob(deps, run.id, run.signal))
+  await deps.jobs.work('channel-chat-flush', (run) => flushBatch(deps, run))
   await deps.jobs.work('defect-retention', async () => {
     const r = await purgeExpired(deps, new Date())
     if (r.media || r.logs) console.info(`defect-retention: purged ${r.media} media and ${r.logs} log files`)

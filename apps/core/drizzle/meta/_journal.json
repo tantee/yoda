@@ -197,6 +197,13 @@
       "when": 1795847975671,
       "tag": "0027_deploy_environments",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796097891954,
+      "tag": "0028_channel_chat",
+      "breakpoints": true
     }
   ]
 }

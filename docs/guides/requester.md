@@ -89,3 +89,10 @@ The bell at the top shows updates on your requests and new questions. To also ge
 Telegram, open the bell menu → **Notification settings**, link the channel (for LINE: add Yoda's LINE Official
 Account as a friend and send it the code shown) and tick the kinds you want. Channels appear only once your IT
 team has turned them on.
+
+### Chat with the assistant from LINE or Telegram
+
+If your IT team has turned it on, you can also ask the assistant from LINE or Telegram once your account is linked:
+just send a message, a photo, a file or a voice message. A few messages in a row get one answer. It is the same
+conversation as **My assistant** in the portal, where you can read the whole history and download the files you
+sent. The assistant there only knows your own requests, as in the portal.

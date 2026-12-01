@@ -1,4 +1,5 @@
-import { ChannelSettingsPatch, LinkableChannel } from '@yoda/shared'
+import { ChannelChatPrefsPut, ChannelSettingsPatch, LinkableChannel } from '@yoda/shared'
+import { getMyChannelChat, setMyChannelChat } from '../channel-chat/service.js'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { channelNotConfigured, channelUnavailable, invalidPrefs, notFound, requireAdmin, requireSignedIn } from '../auth/plugin.js'
@@ -43,6 +44,19 @@ export function notificationChannelRoutes(app: FastifyInstance): void {
     requireSignedIn(request)
     await unlinkPerson(db, request.me.id, linkable(request.params))
     return reply.status(204).send()
+  })
+
+  /** Chatting with the secretary from LINE / Telegram: where it is available to me, and my file option. */
+  app.get('/me/channel-chat', async (request) => {
+    requireSignedIn(request)
+    return getMyChannelChat(db, app.deps.config, request.me)
+  })
+
+  app.put('/me/channel-chat', async (request) => {
+    requireSignedIn(request)
+    const body = ChannelChatPrefsPut.parse(request.body)
+    await setMyChannelChat(db, request.me, body.filesNoAi)
+    return getMyChannelChat(db, app.deps.config, request.me)
   })
 
   app.get('/admin/notification-channels', async (request) => {

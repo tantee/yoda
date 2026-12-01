@@ -1,0 +1,492 @@
+import type { Conversation, Message } from '@yoda/shared'
+import { MockLanguageModelV4 } from 'ai/test'
+import { eq } from 'drizzle-orm'
+import type { FastifyInstance } from 'fastify'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The tests wait for real debounce timers.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
+import { AiGateway } from '../src/ai/gateway.js'
+import { buildApp, type AppDeps } from '../src/app.js'
+import { channelChatIdle } from '../src/channel-chat/service.js'
+import { splitText } from '../src/channel-chat/platform.js'
+import { markerText, plainText } from '../src/channel-chat/render.js'
+import { aiCalls, attachments, channelChatBatches, channelLinks, departmentSettings, messages, notificationChannelSettings, proposals, settingsAudit } from '../src/db/schema.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
+import { LiveBus } from '../src/live/bus.js'
+import { turnStream } from './ai-mocks.js'
+import { FakeLine, lineSignature, startFakeLine } from './fake-line.js'
+import { FakeTelegram, startFakeTelegram } from './fake-telegram.js'
+import { mockModels, resetDb, testDb, testDeps } from './helpers.js'
+import { auth, login, type Who } from './support.js'
+
+// Fakes: obviously not real credentials.
+const CREDS = {
+  lineChannelAccessToken: 'test-line-access-token',
+  lineChannelSecret: 'test-line-channel-secret',
+  telegramBotToken: 'test-telegram-bot-token',
+  telegramBotUsername: 'yoda_test_bot',
+  telegramWebhookSecret: 'test-telegram-webhook-secret',
+}
+const LINE_USER = 'U0000000000000000000000000000chat'
+const TG_CHAT = 777100
+
+let line: FakeLine
+let tg: FakeTelegram
+let deps: AppDeps
+let app: FastifyInstance
+let jobs: InlineJobQueue
+let model: MockLanguageModelV4
+type Turn = Parameters<typeof turnStream>[0]
+let script: Turn[] = []
+let step = 0
+let admin: Who
+let dev: Who
+let nurse: Who
+let warn: ReturnType<typeof vi.spyOn>
+
+const play = (...turns: Turn[]) => {
+  script = turns
+  step = 0
+}
+/** Everything the model was sent. */
+const sent = () => JSON.stringify(model.doStreamCalls.map((c) => c.prompt))
+
+async function start(chat: Partial<AppDeps['config']> = {}) {
+  const db = await testDb()
+  await resetDb(db)
+  line = await startFakeLine()
+  tg = await startFakeTelegram()
+  line.requireToken(CREDS.lineChannelAccessToken)
+  tg.requireToken(CREDS.telegramBotToken)
+  play({ text: 'ok' })
+  model = new MockLanguageModelV4({
+    modelId: 'claude-haiku-5-5',
+    doStream: async () => ({ stream: turnStream(script[Math.min(step++, script.length - 1)]!) }),
+  })
+  jobs = new InlineJobQueue({ onError: (err, name, id) => console.error(`job ${name} ${id} failed`, err) })
+  const base = await testDeps()
+  const config = {
+    ...base.config,
+    ...CREDS,
+    lineApiUrl: line.url,
+    telegramApiUrl: tg.url,
+    bootstrapAdmins: ['boss'],
+    lineChatEnabled: true,
+    telegramChatEnabled: true,
+    // Short windows: the tests wait for the real timers.
+    lineChatDebounceSeconds: 0.3,
+    lineChatMaxWaitSeconds: 3,
+    telegramChatDebounceSeconds: 0.3,
+    telegramChatMaxWaitSeconds: 3,
+    ...chat,
+  }
+  const ai = new AiGateway({ db, bus: new LiveBus(), models: mockModels({ fast: model }), config })
+  deps = await testDeps({ config, jobs, ai })
+  app = await buildApp(deps)
+  admin = await login(app, 'boss')
+  dev = await login(app, 'dev', { staff: true, name: 'คุณเดฟ' })
+  nurse = await login(app, 'nurse1', { name: 'พยาบาลหนึ่ง' })
+  await db.update(notificationChannelSettings).set({ lineEnabled: true, telegramEnabled: true }).where(eq(notificationChannelSettings.id, 1))
+}
+
+beforeEach(async () => {
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'info').mockImplementation(() => {})
+})
+afterEach(async () => {
+  if (app) {
+    await settle()
+    await app.close()
+    await line.stop()
+    await tg.stop()
+  }
+  vi.restoreAllMocks()
+})
+
+const db = () => deps.db
+/** Every incoming message handled and every flush (with its debounce) run. */
+async function settle() {
+  for (let i = 0; i < 3; i++) {
+    await channelChatIdle()
+    await jobs.drain()
+  }
+}
+const link = (who: Who, channel: 'line' | 'telegram', externalId: string) =>
+  db().insert(channelLinks).values({ personId: who.id, channel, externalId })
+
+function lineWebhook(events: unknown[]) {
+  const body = JSON.stringify({ destination: 'Utest', events })
+  return app.inject({
+    method: 'POST',
+    url: '/webhooks/line',
+    headers: { 'content-type': 'application/json; charset=utf-8', 'x-line-signature': lineSignature(CREDS.lineChannelSecret, body) },
+    payload: body,
+  })
+}
+let seq = 0
+const lineMsg = (message: Record<string, unknown>, opts: { userId?: string; replyToken?: string } = {}) => ({
+  type: 'message',
+  timestamp: Date.now(),
+  replyToken: opts.replyToken ?? `reply-${++seq}`,
+  source: { type: 'user', userId: opts.userId ?? LINE_USER },
+  message: { id: String(1000 + ++seq), ...message },
+})
+const lineText = (text: string, opts: { userId?: string; replyToken?: string; id?: string } = {}) =>
+  lineMsg({ type: 'text', text, ...(opts.id ? { id: opts.id } : {}) }, opts)
+
+function tgWebhook(update: unknown) {
+  return app.inject({ method: 'POST', url: '/webhooks/telegram', headers: { 'x-telegram-bot-api-secret-token': CREDS.telegramWebhookSecret }, payload: update as object })
+}
+const tgMsg = (fields: Record<string, unknown>, chatId = TG_CHAT) => ({
+  update_id: ++seq,
+  message: { message_id: ++seq, chat: { id: chatId, type: 'private' }, from: { id: chatId }, date: 1, ...fields },
+})
+
+const personal = async (who: Who): Promise<Conversation> => (await app.inject({ url: '/conversations/personal', headers: auth(who) })).json()
+const history = async (who: Who): Promise<Message[]> => {
+  const c = await personal(who)
+  return (await app.inject({ url: `/conversations/${c.id}/messages`, headers: auth(who) })).json()
+}
+
+describe('chat from LINE / Telegram: the link gate', () => {
+  beforeEach(() => start())
+
+  it('an unlinked LINE sender gets a friendly link-your-account reply, once; nothing is stored or sent to the AI', async () => {
+    await lineWebhook([lineText('สวัสดีครับ', { userId: 'Ustranger' })])
+    await lineWebhook([lineText('ช่วยด้วย', { userId: 'Ustranger' })])
+    await settle()
+    expect(line.replies).toHaveLength(1)
+    expect(line.replies[0]!.text).toContain('ยังไม่ได้เชื่อมกับ Yoda')
+    expect(line.replies[0]!.text).toContain('http://localhost:3000/settings/notifications')
+    expect(model.doStreamCalls).toHaveLength(0)
+    expect(await db().select().from(messages)).toHaveLength(0)
+  })
+
+  it('an unlinked Telegram sender gets the link reply; a link code still links', async () => {
+    await tgWebhook(tgMsg({ text: 'hello' }, 555))
+    await settle()
+    expect(tg.messages.at(-1)!.text).toContain('not linked to Yoda')
+    expect(await db().select().from(messages)).toHaveLength(0)
+  })
+
+  it('with chat off, messages get no answer, as before chat existed', async () => {
+    await app.close()
+    await line.stop()
+    await tg.stop()
+    await start({ lineChatEnabled: false, telegramChatEnabled: false })
+    await link(dev, 'line', LINE_USER)
+    await lineWebhook([lineText('สวัสดี')])
+    await tgWebhook(tgMsg({ text: 'hi' }, 999))
+    await settle()
+    expect(line.requests.filter((r) => r.path.includes('/message/'))).toHaveLength(0)
+    expect(tg.messages).toHaveLength(0)
+    expect(await db().select().from(messages)).toHaveLength(0)
+    // Chat on, but the channel's notifications off: chat is off too.
+    expect((await app.inject({ url: '/me/channel-chat', headers: auth(dev) })).json()).toEqual({ available: { line: false, telegram: false }, filesNoAi: false })
+  })
+
+  it('unlinking (LINE unfollow) stops the chat: the next message gets the link reply', async () => {
+    await link(dev, 'line', LINE_USER)
+    await lineWebhook([{ type: 'unfollow', timestamp: Date.now(), source: { type: 'user', userId: LINE_USER } }])
+    await lineWebhook([lineText('ยังอยู่ไหม')])
+    await settle()
+    expect(line.replies.at(-1)!.text).toContain('ยังไม่ได้เชื่อมกับ Yoda')
+    expect(model.doStreamCalls).toHaveLength(0)
+  })
+})
+
+describe('chat from LINE / Telegram: debounce and replies', () => {
+  beforeEach(() => start())
+
+  it('collects a burst of LINE messages into one AI turn and one reply, in the person’s secretary conversation', async () => {
+    await link(dev, 'line', LINE_USER)
+    play({ text: 'รับทราบครับ ช่วยดูให้แล้ว' })
+    await lineWebhook([lineText('สวัสดีครับ')])
+    await lineWebhook([lineText('ระบบแล็บช้ามาก')])
+    await lineWebhook([lineText('ช่วยดูหน่อย', { replyToken: 'reply-last' })])
+    await settle()
+    expect(model.doStreamCalls).toHaveLength(1)
+    const prompt = sent()
+    for (const t of ['สวัสดีครับ', 'ระบบแล็บช้ามาก', 'ช่วยดูหน่อย']) expect(prompt).toContain(t)
+    // One reply, with the newest (still fresh) reply token: no push quota used.
+    expect(line.sent).toEqual([{ kind: 'reply', text: 'รับทราบครับ ช่วยดูให้แล้ว', quickReplies: [] }])
+    expect(line.replies[0]!.replyToken).toBe('reply-last')
+    expect(line.loadings.length).toBeGreaterThan(0)
+    expect(line.loadings[0]!.chatId).toBe(LINE_USER)
+
+    // The web chat shows the whole turn, marked with its source.
+    const msgs = await history(dev)
+    expect(msgs.map((m) => [m.authorKind, m.source, m.text])).toEqual([
+      ['person', 'line', 'สวัสดีครับ'],
+      ['person', 'line', 'ระบบแล็บช้ามาก'],
+      ['person', 'line', 'ช่วยดูหน่อย'],
+      ['ai', 'line', 'รับทราบครับ ช่วยดูให้แล้ว'],
+    ])
+    expect((await personal(dev)).kind).toBe('personal')
+    expect(await db().select().from(channelChatBatches)).toHaveLength(0)
+  })
+
+  it('the longest wait flushes a person who keeps writing', async () => {
+    await app.close()
+    await line.stop()
+    await tg.stop()
+    await start({ telegramChatDebounceSeconds: 0.5, telegramChatMaxWaitSeconds: 0.8 })
+    await link(dev, 'telegram', String(TG_CHAT))
+    for (let i = 0; i < 8; i++) {
+      await tgWebhook(tgMsg({ text: `ข้อความ ${i}` }))
+      await channelChatIdle()
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    await settle()
+    // Never quiet for 0.5 s while writing, so only the 0.8 s cap (and the final pause) answers.
+    expect(model.doStreamCalls.length).toBeGreaterThanOrEqual(2)
+    expect(model.doStreamCalls.length).toBeLessThan(8)
+    const msgs = await history(dev)
+    expect(msgs.filter((m) => m.authorKind === 'person')).toHaveLength(8)
+    expect(msgs.filter((m) => m.authorKind === 'ai').length).toBe(model.doStreamCalls.length)
+  })
+
+  it('Telegram: typing while waiting, a long Thai reply split under 4096 characters, a redelivered update stored once', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    const long = 'ระบบทำงานปกติครับ '.repeat(500)
+    play({ text: long })
+    const update = tgMsg({ text: 'สถานะระบบเป็นอย่างไร' })
+    await tgWebhook(update)
+    await tgWebhook(update)
+    await settle()
+    expect(tg.actions.some((a) => a.action === 'typing' && a.chatId === String(TG_CHAT))).toBe(true)
+    expect(tg.messages.length).toBeGreaterThan(2)
+    for (const m of tg.messages) expect(m.text.length).toBeLessThanOrEqual(4096)
+    expect(tg.messages.map((m) => m.text).join(' ').replace(/\s+/g, ' ')).toBe(long.trim().replace(/\s+/g, ' '))
+    expect((await history(dev)).filter((m) => m.authorKind === 'person')).toHaveLength(1)
+  })
+
+  it('an expired LINE reply token falls back to push; an exhausted push quota keeps the reply on the web and is audited', async () => {
+    await link(dev, 'line', LINE_USER)
+    play({ text: 'คำตอบแรก' })
+    await lineWebhook([lineText('ถามหนึ่ง', { replyToken: 'expired-1' })])
+    await settle()
+    expect(line.sent).toEqual([{ kind: 'push', text: 'คำตอบแรก', quickReplies: [] }])
+
+    line.pushQuotaExceeded = true
+    play({ text: 'คำตอบสอง' })
+    await lineWebhook([lineText('ถามสอง', { replyToken: 'expired-2' })])
+    await settle()
+    const last = (await history(dev)).at(-1)!
+    expect(last).toMatchObject({ authorKind: 'ai', text: 'คำตอบสอง', source: 'web' })
+    const rows = await db().select().from(settingsAudit).where(eq(settingsAudit.action, 'channel_chat.push_quota'))
+    expect(rows).toHaveLength(1)
+    expect(JSON.stringify(rows)).not.toContain(CREDS.lineChannelAccessToken)
+  })
+
+  it('a web turn and a LINE turn share one conversation; the web reply is not pushed to LINE', async () => {
+    await link(dev, 'line', LINE_USER)
+    const c = await personal(dev)
+    play({ text: 'ตอบจากเว็บ' })
+    const res = await app.inject({ method: 'POST', url: `/conversations/${c.id}/messages`, headers: auth(dev), payload: { text: 'ถามจากเว็บ' } })
+    expect(res.statusCode).toBe(201)
+    await settle()
+    expect(line.sent).toHaveLength(0)
+    play({ text: 'ตอบทาง LINE' })
+    await lineWebhook([lineText('ถามจาก LINE')])
+    await settle()
+    expect((await history(dev)).map((m) => [m.source, m.text])).toEqual([
+      ['web', 'ถามจากเว็บ'],
+      ['web', 'ตอบจากเว็บ'],
+      ['line', 'ถามจาก LINE'],
+      ['line', 'ตอบทาง LINE'],
+    ])
+    // The model saw the web turn too: one conversation everywhere.
+    expect(JSON.stringify(model.doStreamCalls.at(-1)!.prompt)).toContain('ถามจากเว็บ')
+  })
+
+  it('the department AI budget applies as on the web: the person is told on LINE', async () => {
+    await link(dev, 'line', LINE_USER)
+    await db().update(departmentSettings).set({ aiBudgetUsd: '0.01' }).where(eq(departmentSettings.id, 1))
+    await db().insert(aiCalls).values({ projectId: null, job: 'fast', ok: true, costUsd: '0.010000' })
+    await lineWebhook([lineText('สวัสดี')])
+    await settle()
+    expect(model.doStreamCalls).toHaveLength(0)
+    expect(line.sent[0]!.text).toContain('งบประมาณ AI ของเดือนนี้หมดแล้ว')
+    expect((await history(dev)).at(-1)).toMatchObject({ authorKind: 'system', text: '[[secretary.failed:budget_exceeded]]', source: 'line' })
+  })
+
+  it('rate-limits a flood per person, with one notice and one audit row', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    for (let i = 0; i < 24; i++) await tgWebhook(tgMsg({ text: `spam ${i}` }))
+    await settle()
+    expect((await history(dev)).filter((m) => m.authorKind === 'person')).toHaveLength(20)
+    expect(tg.messages.filter((m) => m.text.includes('Too many messages'))).toHaveLength(1)
+    const rows = await db().select().from(settingsAudit).where(eq(settingsAudit.action, 'channel_chat.rate_limited'))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ actorPerson: dev.id, source: 'telegram' })
+    expect(JSON.stringify(rows)).not.toContain('spam')
+  })
+})
+
+describe('chat from LINE / Telegram: attachments', () => {
+  // Text extraction (the PDF reader's first load) takes a while: a longer quiet window keeps one turn.
+  beforeEach(() => start({ lineChatDebounceSeconds: 2, lineChatMaxWaitSeconds: 10, telegramChatDebounceSeconds: 2, telegramChatMaxWaitSeconds: 10 }))
+
+  it('LINE image and file messages are downloaded into storage as chat attachments, listed and downloadable on the web', async () => {
+    await link(dev, 'line', LINE_USER)
+    const png = Buffer.from('89504e470d0a1a0a-fake-png', 'utf8')
+    line.contents.set('9001', { type: 'image/png', body: png })
+    line.contents.set('9002', { type: 'application/pdf', body: Buffer.from('%PDF-1.4 fake') })
+    await lineWebhook([lineMsg({ type: 'image', id: '9001', contentProvider: { type: 'line' } })])
+    await lineWebhook([lineMsg({ type: 'file', id: '9002', fileName: 'ใบเสนอราคา.pdf', fileSize: 13 })])
+    await lineWebhook([lineText('ดูไฟล์ให้หน่อย')])
+    await settle()
+    const msgs = await history(dev)
+    const files = msgs.flatMap((m) => m.attachments)
+    expect(files.map((f) => [f.fileName, f.contentType, f.noAi])).toEqual([
+      ['line-image-9001.jpg', 'image/png', false],
+      ['ใบเสนอราคา.pdf', 'application/pdf', false],
+    ])
+    const c = await personal(dev)
+    const dl = await app.inject({ url: `/conversations/${c.id}/attachments/${files[0]!.id}/download`, headers: auth(dev) })
+    expect(dl.statusCode).toBe(200)
+    expect(dl.rawPayload.equals(png)).toBe(true)
+    // The AI sees the files by name (no content), in the same single turn.
+    expect(model.doStreamCalls).toHaveLength(1)
+    expect(sent()).toContain('ใบเสนอราคา.pdf')
+  })
+
+  it('Telegram photos, documents and voice notes are stored (audio too); videos and oversized files are refused with a notice', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    tg.files.set('photo-big', { path: 'photos/p1.jpg', type: 'image/jpeg', body: Buffer.from('jpeg-bytes') })
+    tg.files.set('doc-1', { path: 'documents/d1.csv', type: 'text/csv', body: Buffer.from('a,b\n1,2') })
+    tg.files.set('voice-1', { path: 'voice/v1.oga', type: 'audio/ogg', body: Buffer.from('OggS-voice') })
+    await tgWebhook(tgMsg({ photo: [{ file_id: 'photo-small', width: 90 }, { file_id: 'photo-big', width: 800 }], caption: 'หน้าจอค้าง' }))
+    await tgWebhook(tgMsg({ document: { file_id: 'doc-1', file_name: 'ผล.csv', mime_type: 'text/csv', file_size: 7 } }))
+    await tgWebhook(tgMsg({ voice: { file_id: 'voice-1', mime_type: 'audio/ogg', file_size: 10, duration: 2 } }))
+    await tgWebhook(tgMsg({ video: { file_id: 'video-1', mime_type: 'video/mp4', file_size: 100 } }))
+    await tgWebhook(tgMsg({ document: { file_id: 'huge', file_name: 'big.pdf', mime_type: 'application/pdf', file_size: 30 * 1024 * 1024 } }))
+    await settle()
+    const msgs = await history(dev)
+    const files = msgs.flatMap((m) => m.attachments.map((a) => [a.contentType, a.sizeBytes]))
+    expect(files).toEqual([
+      ['image/jpeg', 10],
+      ['text/csv', 7],
+      ['audio/ogg', 10],
+    ])
+    expect(msgs.find((m) => m.attachments.length && m.text === 'หน้าจอค้าง')).toBeTruthy()
+    const notices = tg.messages.map((m) => m.text).filter((t) => t.includes('was not saved'))
+    expect(notices).toHaveLength(2)
+    expect(notices.some((t) => t.includes('not supported'))).toBe(true)
+    expect(notices.some((t) => t.includes('too large'))).toBe(true)
+    // The big file was never downloaded.
+    expect(tg.requests.some((r) => r.path.includes('getFile') && JSON.stringify(r.body).includes('huge'))).toBe(false)
+  })
+
+  it('a person who marks LINE / Telegram files "do not send to AI" gets noAi files: the AI never sees their names', async () => {
+    await link(dev, 'line', LINE_USER)
+    const put = await app.inject({ method: 'PUT', url: '/me/channel-chat', headers: auth(dev), payload: { filesNoAi: true } })
+    expect(put.json()).toEqual({ available: { line: true, telegram: true }, filesNoAi: true })
+    line.contents.set('9100', { type: 'application/pdf', body: Buffer.from('%PDF secret') })
+    await lineWebhook([lineMsg({ type: 'file', id: '9100', fileName: 'ข้อมูลผู้ป่วยลับ.pdf', fileSize: 11 })])
+    await lineWebhook([lineText('เก็บไฟล์นี้ไว้')])
+    await settle()
+    const [row] = await db().select().from(attachments)
+    expect(row!.noAi).toBe(true)
+    expect(sent()).not.toContain('ข้อมูลผู้ป่วยลับ')
+    expect(sent()).toContain('not available to the assistant')
+  })
+})
+
+describe('chat from LINE / Telegram: role and scope', () => {
+  beforeEach(() => start())
+
+  it('a requester gets the requester secretary in their intake conversation: their own requests only, no staff data', async () => {
+    await link(nurse, 'telegram', String(TG_CHAT))
+    const p = (await app.inject({ method: 'POST', url: '/projects', headers: auth(admin), payload: { name: 'โครงการลับของทีม' } })).json() as { id: string }
+    expect(p.id).toBeTruthy()
+    play({ toolCalls: [{ name: 'my_requests', input: {} }] }, { text: 'คุณยังไม่มีคำขอค่ะ' })
+    await tgWebhook(tgMsg({ text: 'คำขอของฉันถึงไหนแล้ว' }))
+    await settle()
+    expect((await personal(nurse)).kind).toBe('intake')
+    const system = model.doStreamCalls[0]!.prompt.find((m) => m.role === 'system')!
+    expect(JSON.stringify(system)).not.toContain('โครงการลับของทีม')
+    // The requester tool set: no knowledge search over staff projects.
+    expect(JSON.stringify(model.doStreamCalls[0]!.tools)).not.toContain('search_knowledge')
+    expect(tg.messages.at(-1)!.text).toBe('คุณยังไม่มีคำขอค่ะ')
+  })
+
+  it('with chat for staff only, a requester is told to use the web; staff chat as usual', async () => {
+    await app.close()
+    await line.stop()
+    await tg.stop()
+    await start({ telegramChatAudience: 'staff' })
+    await link(nurse, 'telegram', '1001')
+    await link(dev, 'telegram', '1002')
+    await tgWebhook(tgMsg({ text: 'สวัสดี' }, 1001))
+    await tgWebhook(tgMsg({ text: 'สวัสดี' }, 1002))
+    await settle()
+    expect(tg.messages.find((m) => m.chatId === '1001')!.text).toContain('cannot chat with the assistant here')
+    expect(tg.messages.find((m) => m.chatId === '1002')!.text).toBe('ok')
+    expect(await history(nurse)).toHaveLength(0)
+    expect((await app.inject({ url: '/me/channel-chat', headers: auth(nurse) })).json()).toMatchObject({ available: { line: true, telegram: false } })
+  })
+
+  it('staff get confirm / dismiss buttons for a proposal; pressing one decides it as on the web', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    const p = (await app.inject({ method: 'POST', url: '/projects', headers: auth(admin), payload: { name: 'ระบบแล็บ' } })).json() as { id: string }
+    await app.inject({ method: 'PUT', url: `/projects/${p.id}/members/${dev.id}`, headers: auth(admin), payload: { roles: ['PM'] } })
+    play(
+      { toolCalls: [{ name: 'propose_work_item', input: { projectId: p.id, title: 'แก้ระบบแล็บช้า', description: 'ช้ามาก', templateKey: 'bug-fix', priority: 'normal' } }] },
+      { text: 'เตรียมงานให้แล้ว กดยืนยันได้เลย' },
+    )
+    await tgWebhook(tgMsg({ text: 'สร้างงานแก้ระบบแล็บช้า' }))
+    await settle()
+    const [proposal] = await db().select().from(proposals)
+    expect(tg.messages.at(-1)!.text).toContain('แก้ระบบแล็บช้า')
+    expect(tg.buttons.at(-1)).toEqual([
+      { text: 'ยืนยัน', data: `yoda:p:${proposal!.id}:a` },
+      { text: 'ยกเลิก', data: `yoda:p:${proposal!.id}:r` },
+    ])
+    await tgWebhook({ update_id: ++seq, callback_query: { id: 'cb-1', from: { id: TG_CHAT }, data: `yoda:p:${proposal!.id}:a`, message: { message_id: 1, chat: { id: TG_CHAT, type: 'private' } } } })
+    await settle()
+    const [after] = await db().select().from(proposals).where(eq(proposals.id, proposal!.id))
+    expect(after!.state).toBe('accepted')
+    expect(after!.decidedBy).toBe(dev.id)
+    expect(tg.messages.at(-1)!.text).toContain('Confirmed')
+    expect(tg.requests.some((r) => r.path.endsWith('/answerCallbackQuery'))).toBe(true)
+    // A stranger's button press decides nothing.
+    await tgWebhook({ update_id: ++seq, callback_query: { id: 'cb-2', from: { id: 1 }, data: `yoda:p:${proposal!.id}:r`, message: { message_id: 1, chat: { id: 4242, type: 'private' } } } })
+    await settle()
+    expect((await db().select().from(proposals).where(eq(proposals.id, proposal!.id)))[0]!.state).toBe('accepted')
+  })
+
+  it('a noAi project stays out of the AI from LINE as on the web', async () => {
+    await link(dev, 'line', LINE_USER)
+    const p = (await app.inject({ method: 'POST', url: '/projects', headers: auth(admin), payload: { name: 'โครงการปิด' } })).json() as { id: string }
+    await app.inject({ method: 'PUT', url: `/projects/${p.id}/members/${dev.id}`, headers: auth(admin), payload: { roles: ['DEV'] } })
+    await app.inject({ method: 'POST', url: '/knowledge', headers: auth(dev), payload: { scope: 'project', projectId: p.id, type: 'document', title: 'บันทึกปิด', body: 'รหัส VIP-9931 ห้ามส่ง' } })
+    expect((await app.inject({ method: 'PATCH', url: `/projects/${p.id}`, headers: auth(admin), payload: { noAi: true } })).statusCode).toBe(200)
+    play({ toolCalls: [{ name: 'search_knowledge', input: { query: 'VIP-9931', projectId: p.id } }] }, { text: 'เข้าถึงไม่ได้ครับ' })
+    await lineWebhook([lineText('VIP-9931 คืออะไร')])
+    await settle()
+    expect(sent()).not.toContain('ห้ามส่ง')
+    expect(sent()).not.toContain('โครงการปิด')
+    expect(line.sent.at(-1)!.text).toBe('เข้าถึงไม่ได้ครับ')
+  })
+})
+
+describe('rendering', () => {
+  it('markdown becomes plain text with absolute links; markers are Thai then English', () => {
+    expect(plainText('## สรุป\n**สำคัญ** ดู [งาน](/work-items/1)\n- ข้อหนึ่ง\n```\ncode\n```', 'https://yoda.example')).toBe(
+      'สรุป\nสำคัญ ดู งาน (https://yoda.example/work-items/1)\n• ข้อหนึ่ง\ncode',
+    )
+    expect(markerText('[[secretary.failed:no_ai]]')).toContain('do not send to AI')
+    expect(markerText('ข้อความธรรมดา')).toBeNull()
+  })
+
+  it('splits at line breaks, never inside a surrogate pair, within the limit', () => {
+    const parts = splitText(`${'ก'.repeat(30)}\n${'ข'.repeat(30)}`, 40)
+    expect(parts).toEqual(['ก'.repeat(30), 'ข'.repeat(30)])
+    const emoji = splitText('😀'.repeat(10), 5)
+    for (const p of emoji) expect(p.length).toBeLessThanOrEqual(5)
+    expect(emoji.join('')).toBe('😀'.repeat(10))
+  })
+})

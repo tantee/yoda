@@ -15,6 +15,7 @@ backups, rotating secrets, troubleshooting) see the [install guide](install.md) 
   - [Change log](#change-log)
 - [AI providers and the AI budget](#ai-providers-and-the-ai-budget)
 - [Notification channels: email, LINE, Telegram](#notification-channels-email-line-telegram)
+  - [Chatting with the assistant from LINE and Telegram](#chatting-with-the-assistant-from-line-and-telegram)
 - [GitLab](#gitlab)
 - [Runners](#runners)
 - [Fun touches (the "Jedi" switch)](#fun-touches-the-jedi-switch)
@@ -164,6 +165,27 @@ test passes; people then link their own accounts in their notification settings.
   queued while it was off.
 
 Step-by-step provider setup is in the [runbook, section 9](../operations.md#9-email-line-and-telegram).
+
+### Chatting with the assistant from LINE and Telegram
+
+The LINE and Telegram cards also have **Chat with the assistant**: linked people can then talk to the AI
+secretary there, not only receive notifications. It needs the channel switched on first.
+
+![Chat settings on the LINE card](../images/admin-settings-channel-chat.webp)
+
+- **Who may chat**: staff, requesters, or both. Everyone gets the assistant of their own role, with the same
+  permissions as in the web chat; someone outside the chosen group is told to use the web chat.
+- **Wait after the last message** and **Longest wait** (seconds): messages sent in a row are answered together,
+  once the person pauses or at the latest after the longest wait. LINE shows a loading animation and Telegram
+  "typing…" meanwhile.
+- Conversations appear in the person's **My assistant** chat on the web, each message marked LINE or Telegram,
+  with any images, files or voice messages listed and downloadable.
+- AI use counts against the department AI budget, as in the web chat. Rate limits and a used-up LINE push quota
+  are recorded in the change log.
+- Telegram installs set up before this release: press **Register webhook** again so the confirm / dismiss buttons
+  work.
+
+Details and limits: [runbook, section 9.4](../operations.md#94-chatting-with-the-assistant-from-line-and-telegram).
 
 ## GitLab
 

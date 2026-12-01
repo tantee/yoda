@@ -1,4 +1,4 @@
-import { mentionsSecretary, type ActionCard, type Attachment, type AuthorKind, type Conversation, type ConversationCreate, type Me, type Message } from '@yoda/shared'
+import { mentionsSecretary, type ActionCard, type Attachment, type AuthorKind, type Conversation, type ConversationCreate, type Me, type Message, type MessageSource } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, lt, or, sql, type SQL } from 'drizzle-orm'
 import { notFound } from '../auth/plugin.js'
 import { attachmentsByIds } from '../attachments/service.js'
@@ -251,6 +251,15 @@ export async function postMessage(
     actions?: ActionCard[]
     /** Secretary replies: the person message answered. */
     replyToId?: string | null
+    /** Where the message was written (`web` unless it came from LINE / Telegram). */
+    source?: MessageSource
+    /** The channel's own message id, for LINE / Telegram redeliveries. */
+    externalId?: string | null
+    /**
+     * False: no secretary reply is queued for this person message now. LINE / Telegram messages are collected
+     * and answered as one turn once the person stops writing (channel-chat/flush.ts).
+     */
+    answer?: boolean
   },
 ): Promise<string> {
   const { tx } = ctx
@@ -269,6 +278,8 @@ export async function postMessage(
       attachmentIds: [...new Set(input.attachmentIds ?? [])],
       actions: input.actions ?? [],
       replyToId: input.replyToId ?? null,
+      source: input.source ?? 'web',
+      externalId: input.externalId ?? null,
     })
     .returning({ id: messages.id })
   // greatest() ignores the null of a first message; concurrent posts never move it backwards.
@@ -286,7 +297,7 @@ export async function postMessage(
     taskId: null,
     personId: null,
   })
-  if (input.authorKind === 'person' && secretaryAnswers(c.kind, input.text)) ctx.jobs.push({ name: 'secretary-chat', id: m!.id })
+  if (input.authorKind === 'person' && input.answer !== false && secretaryAnswers(c.kind, input.text)) ctx.jobs.push({ name: 'secretary-chat', id: m!.id })
   return m!.id
 }
 
@@ -329,6 +340,7 @@ async function queryMessages(
       return a ? [file(a)] : []
     }),
     actions: m.actions as ActionCard[],
+    source: m.source as MessageSource,
     createdAt: m.createdAt.toISOString(),
   }))
 }

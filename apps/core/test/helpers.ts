@@ -4,6 +4,7 @@ import { createDb, type Db } from '../src/db/client.js'
 import { seedTemplates } from '../src/workflow/seed.js'
 import { runMigrations } from '../src/db/migrate.js'
 import type { AppDeps } from '../src/app.js'
+import { CHAT_DEFAULTS } from '../src/config.js'
 import { createS3Storage, type Storage } from '../src/storage/s3.js'
 import { createMemoryStorage } from '../src/storage/memory.js'
 import { AiGateway } from '../src/ai/gateway.js'
@@ -53,7 +54,7 @@ export async function resetDb(db: Db): Promise<void> {
 }
 
 async function truncateAll(db: Db): Promise<void> {
-  await db.execute(sql`TRUNCATE deploy_environments, project_app_urls, defect_reports, extension_refresh_tokens, extension_auth_codes, extension_grants, local_sessions, local_recovery_codes, local_admins, settings_audit, settings, setup_state, channel_link_attempts, notification_deliveries, notification_prefs, channel_links, channel_link_codes, notification_channel_settings, runner_settings, agent_runs, runners, gitlab_settings, gitlab_deliveries, merge_requests, work_item_repos, project_repos, department_settings, discussion_responses, discussions, agendas, notifications, proposals, conversation_reads, messages, conversations, ai_calls, knowledge_chunks, knowledge_entries, attachments, people, projects, project_members, events, tasks, work_items, workflow_templates CASCADE`)
+  await db.execute(sql`TRUNCATE channel_chat_batches, channel_chat_prefs, deploy_environments, project_app_urls, defect_reports, extension_refresh_tokens, extension_auth_codes, extension_grants, local_sessions, local_recovery_codes, local_admins, settings_audit, settings, setup_state, channel_link_attempts, notification_deliveries, notification_prefs, channel_links, channel_link_codes, notification_channel_settings, runner_settings, agent_runs, runners, gitlab_settings, gitlab_deliveries, merge_requests, work_item_repos, project_repos, department_settings, discussion_responses, discussions, agendas, notifications, proposals, conversation_reads, messages, conversations, ai_calls, knowledge_chunks, knowledge_entries, attachments, people, projects, project_members, events, tasks, work_items, workflow_templates CASCADE`)
 }
 
 // The migration seeds the single-row settings tables; TRUNCATE (cascading from people) removes them.
@@ -119,6 +120,8 @@ export function testConfig(): AppDeps['config'] {
       smtpSecure: false,
       lineApiUrl: 'http://127.0.0.1:9',
       telegramApiUrl: 'http://127.0.0.1:9',
+      // Chat from LINE / Telegram is off, as on a new install.
+      ...CHAT_DEFAULTS,
       // Most suites test a set-up install; setup-mode tests turn this off (with a store that has no setup done).
       devSkipSetup: true,
   }

@@ -270,7 +270,7 @@ export async function registerTelegramWebhook(ctx: TestContext, opts: { dropPend
       body: JSON.stringify({
         url: telegramWebhookUrl(ctx.get('org.publicUrl') ?? ''),
         secret_token: secret,
-        allowed_updates: ['message', 'my_chat_member'],
+        allowed_updates: ['message', 'my_chat_member', 'callback_query'],
         drop_pending_updates: opts.dropPending,
       }),
       policy: ctx.policy,

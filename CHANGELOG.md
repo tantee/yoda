@@ -4,6 +4,49 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.8.0 — 2026-12-01
+
+Chat with the AI secretary from LINE and Telegram, not only receive notifications there. Off until an admin turns
+it on; the upgrade adds a database migration (`0028_channel_chat`) and nothing else to do. Telegram installs:
+press **Register webhook** again after upgrading so the confirm / dismiss buttons work.
+
+### LINE and Telegram as a chat surface
+
+- **Turn it on** in *Admin › System settings › Notification channels*: the LINE and Telegram cards get **Chat with
+  the assistant**, **Who may chat** (staff, requesters, or both), **Wait after the last message** (default 4 s) and
+  **Longest wait** (default 20 s). Chat needs the channel's notifications on too. Changes are recorded in the change
+  log and apply at once (no environment variables).
+- **Linked accounts only.** The existing account linking (one-time `LINK-` code, LINE follow, Telegram `/start`) is
+  the gate: anyone else gets a short reply with how to link. Unlinking, LINE unfollow and a blocked Telegram bot work
+  as before. Each person gets the assistant of their role with exactly the web chat's permissions: requesters their
+  own requests only, staff the staff assistant.
+- **One answer per burst.** A person's messages are collected until they pause (or the longest wait passes) and
+  answered as one turn. LINE shows its loading animation and Telegram "typing…" meanwhile.
+- **One conversation everywhere.** Messages from LINE / Telegram go into the person's **My assistant** chat, marked
+  LINE or Telegram, and the replies are saved there too; the web chat shows the whole history with attachments
+  listed and downloadable. A web turn is not pushed to LINE / Telegram.
+- **Files.** Images, files and voice / audio are downloaded through the platform (LINE content API, Telegram
+  `getFile`) into Yoda's storage as chat attachments, with the usual 25 MB limit and file types plus audio (m4a,
+  ogg, mp3, aac, wav); video and other types are refused with a note. In *Notification settings* a person can mark
+  files they send from LINE / Telegram as "do not send to AI" (the assistant then does not even see their names).
+  noAi projects stay hidden from the assistant as on the web.
+- **Replies.** Markdown is sent as plain text with full links (a created work item, a request, the to-do page); long
+  replies are split under each platform's limit (LINE 5,000, Telegram 4,096 characters), Thai kept whole. Staff get
+  **ยืนยัน / ยกเลิก** buttons under a proposal the secretary prepared (LINE quick reply, Telegram inline buttons),
+  which decide it exactly as on the web.
+- **LINE push quota.** A reply uses the event's free reply token while it is fresh, otherwise a push message
+  (counted against the official account's monthly quota). When the quota is used up the reply stays in the web
+  chat, and the change log records `channel_chat.push_quota`.
+- **Security.** Webhook signatures are checked as before; each person may send 20 messages a minute and 300 a day
+  (past that one notice and a `channel_chat.rate_limited` change-log row); message text never goes to logs or the
+  audit log. AI turns are billed like web turns, against the department AI budget; an exhausted budget is reported
+  in the chat.
+- Telegram's **Register webhook** now also subscribes to `callback_query` (the buttons).
+- Tests: fake LINE and Telegram servers cover the link gate, debounce, the longest wait, attachments (download,
+  storage, type and size refusals), the web history, requester vs staff scope and audience, "do not send to AI"
+  files and noAi projects, the budget, the reply-token / push fallback and push quota, rate limits and the decide
+  buttons.
+
 ## 1.7.2 — 2026-12-01
 
 A fix for the AI provider test with OpenRouter and other providers with large model catalogs. Nothing else

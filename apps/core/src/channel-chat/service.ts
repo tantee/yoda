@@ -1,0 +1,570 @@
+import { randomUUID } from 'node:crypto'
+import { CHANNEL_AUDIO_TYPES, MAX_UPLOAD_BYTES, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type Me, type MyChannelChat } from '@yoda/shared'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
+import type { AppDeps } from '../app.js'
+import { extractText } from '../attachments/extract.js'
+import { sanitizeFileName } from '../attachments/service.js'
+import { HttpError } from '../auth/plugin.js'
+import { ensurePersonalConversation, postMessage } from '../chat/service.js'
+import type { Config } from '../config.js'
+import type { Db } from '../db/client.js'
+import { attachments, channelChatBatches, channelChatPrefs, channelLinks, messages, proposals, settingsAudit } from '../db/schema.js'
+import type { JobRun } from '../jobs/queue.js'
+import type { Download } from '../notifications/channels/http.js'
+import { ChannelError, configuredChannels } from '../notifications/channels/index.js'
+import { availableChannels } from '../notifications/prefs.js'
+import { decideProposal, pendingForDecider, personAsMe } from '../proposals/service.js'
+import { secretaryChat } from '../secretary/chat.js'
+import { RateLimiter } from '../settings/rate-limit.js'
+import { runWork } from '../work/context.js'
+import {
+  lineContent,
+  lineLoading,
+  lineReply,
+  maxText,
+  splitText,
+  telegramFile,
+  telegramReply,
+  telegramTyping,
+  type ChatChannel,
+  type OutgoingReply,
+  type QuickReply,
+} from './platform.js'
+import { cardText, fixedReplies, markerText, plainText, type CardLine } from './render.js'
+
+/**
+ * Chatting with the secretary from LINE and Telegram (on top of their notifications). A linked person's messages
+ * go into their own secretary conversation (personal for staff, intake for requesters), marked with the channel;
+ * they are collected for a short while (debounce) and answered as one turn by the same secretary job as the web
+ * chat, so the role, the thread's permissions, the AI budget and the "do not send to AI" rules are the web's.
+ * The reply goes back on the channel and stays in the web chat.
+ */
+
+export type ChannelChatDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'storage'> & {
+  /** Overrides the global fetch for LINE / Telegram calls (tests). */
+  fetch?: typeof fetch
+  now?: () => Date
+}
+
+export type ChatSettings = { enabled: boolean; audience: ChatAudience; debounceMs: number; maxWaitMs: number }
+
+/** The admin's chat settings for one channel (live: read from the current snapshot). */
+export function chatSettings(config: Config, channel: ChatChannel): ChatSettings {
+  const s =
+    channel === 'line'
+      ? { enabled: config.lineChatEnabled, audience: config.lineChatAudience, debounce: config.lineChatDebounceSeconds, maxWait: config.lineChatMaxWaitSeconds }
+      : { enabled: config.telegramChatEnabled, audience: config.telegramChatAudience, debounce: config.telegramChatDebounceSeconds, maxWait: config.telegramChatMaxWaitSeconds }
+  const debounceMs = Math.max(0, s.debounce * 1000)
+  return { enabled: s.enabled === true, audience: s.audience ?? 'both', debounceMs, maxWaitMs: Math.max(debounceMs, s.maxWait * 1000) }
+}
+
+/** Chat is on for the channel: configured, its notifications enabled by an admin, and chat enabled on top. */
+export async function chatOn(db: Db, config: Config, channel: ChatChannel): Promise<boolean> {
+  if (!chatSettings(config, channel).enabled) return false
+  return (await availableChannels(db, configuredChannels(config))).includes(channel)
+}
+
+export const audienceAllows = (audience: ChatAudience, isStaff: boolean) =>
+  audience === 'both' || (audience === 'staff' ? isStaff : !isStaff)
+
+// --- Limits ------------------------------------------------------------------------------------------------------
+
+/** Per person, across both channels: a person types far less than this; a script does not. */
+export const CHAT_LIMITS = [
+  { max: 20, windowMs: 60_000 },
+  { max: 300, windowMs: 24 * 60 * 60_000 },
+]
+const messageLimiter = new RateLimiter(CHAT_LIMITS)
+/** Fixed replies (link your account, chat off, slow down) and their audit rows: once per sender per 10 minutes. */
+const noticeLimiter = new RateLimiter([{ max: 1, windowMs: 10 * 60_000 }])
+
+/** Every chat file type: the usual upload types and audio (voice messages). */
+const ALLOWED = new Set([...UPLOAD_ALLOWED_TYPES, ...CHANNEL_AUDIO_TYPES])
+const EXT_TYPES: Record<string, string> = {
+  txt: 'text/plain',
+  md: 'text/markdown',
+  csv: 'text/csv',
+  json: 'application/json',
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  wav: 'audio/wav',
+}
+
+/** The file's type: the first allowed one of what the platform declared, what the download said, the extension. */
+export function resolveFileType(fileName: string, ...given: (string | undefined)[]): string | null {
+  for (const t of given) {
+    const type = t?.split(';')[0]?.trim().toLowerCase()
+    if (type && ALLOWED.has(type)) return type === 'audio/x-m4a' || type === 'audio/m4a' ? 'audio/mp4' : type
+  }
+  const ext = fileName.toLowerCase().match(/\.([a-z0-9]{1,5})$/)?.[1]
+  const byExt = ext ? EXT_TYPES[ext] : undefined
+  // Only when the platform gave no usable type: a declared video or archive stays refused.
+  return byExt && given.every((t) => !t || /^application\/octet-stream/i.test(t)) ? byExt : null
+}
+
+// --- Sending -----------------------------------------------------------------------------------------------------
+
+const log = (channel: string, what: string, err: unknown) =>
+  console.warn(`channel-chat: ${channel} ${what} failed (${err instanceof ChannelError ? err.code : 'error'})`)
+
+/** A reply to a sender, best effort (logged by code only). LINE uses the event's reply token when there is one. */
+async function say(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, text: string, replyToken?: string | null, quickReplies?: QuickReply[]): Promise<void> {
+  const reply: OutgoingReply = { texts: splitText(text, maxText(channel)), quickReplies }
+  try {
+    if (channel === 'line') await lineReply(deps, externalId, reply, replyToken ? { replyToken, at: now(deps) } : null, now(deps))
+    else await telegramReply({ ...deps }, externalId, reply)
+  } catch (err) {
+    log(channel, 'reply', err)
+  }
+}
+
+/** Typing (Telegram) or the loading animation (LINE), best effort. */
+async function indicate(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, seconds: number): Promise<void> {
+  try {
+    if (channel === 'line') await lineLoading(deps, externalId, seconds)
+    else await telegramTyping(deps, externalId)
+  } catch (err) {
+    log(channel, 'typing', err)
+  }
+}
+
+const now = (deps: ChannelChatDeps) => deps.now?.() ?? new Date()
+
+/** A security-relevant chat event in the settings audit log: names and codes only, never message text. */
+async function audit(db: Db, me: Me | null, channel: ChatChannel, action: string, newValue: Record<string, unknown>): Promise<void> {
+  await db.insert(settingsAudit).values({
+    actorPerson: me?.id ?? null,
+    actorLabel: me?.displayName ?? 'system',
+    source: channel,
+    action,
+    key: null,
+    newValue,
+  })
+}
+
+// --- Inbound -----------------------------------------------------------------------------------------------------
+
+/** A file in an incoming message: its name, what the platform says about it, and how to fetch it. */
+export type InboundFile = { name: string; type?: string; size?: number; download: (maxBytes: number) => Promise<Download> }
+
+/** One incoming LINE / Telegram message from a private chat. */
+export type InboundMessage = {
+  channel: ChatChannel
+  /** The LINE user id / Telegram chat id. */
+  externalId: string
+  /** The platform's message id, unique per channel (a redelivery has the same one). */
+  messageId: string
+  text: string
+  files: InboundFile[]
+  /** LINE: the event's reply token. */
+  replyToken?: string | null
+}
+
+/** A LINE content download, for `InboundFile.download`. */
+export const lineDownload = (deps: ChannelChatDeps, messageId: string) => (max: number) => lineContent(deps, messageId, max)
+/** A Telegram file download, for `InboundFile.download`. */
+export const telegramDownload = (deps: ChannelChatDeps, fileId: string) => (max: number) => telegramFile(deps, fileId, max)
+
+/** Each sender's messages are handled one at a time, in order (an image download never overtakes the text after it). */
+const chains = new Map<string, Promise<void>>()
+
+/**
+ * Handles an incoming message in the background, after the webhook has answered (its order kept per sender).
+ * Errors are logged by code; the platform is never asked to redeliver.
+ */
+export function receive(deps: ChannelChatDeps, msg: InboundMessage): void {
+  inOrder(msg.channel, msg.externalId, async () => {
+    await handleInbound(deps, msg)
+  })
+}
+
+/** Runs `fn` after the sender's earlier messages (a decide button pressed right after a message waits for it). */
+export function inOrder(channel: ChatChannel, externalId: string, fn: () => Promise<void>): void {
+  const key = `${channel}:${externalId}`
+  const next = (chains.get(key) ?? Promise.resolve())
+    .then(fn)
+    .catch((err) => {
+      console.warn(`channel-chat: ${channel} message not handled (${err instanceof ChannelError ? err.code : ((err as { code?: string })?.code ?? 'error')})`)
+    })
+  chains.set(key, next)
+  void next.finally(() => {
+    if (chains.get(key) === next) chains.delete(key)
+  })
+}
+
+/** Resolves once every incoming message taken so far has been handled (tests, app close). */
+export async function channelChatIdle(): Promise<void> {
+  while (chains.size) await Promise.allSettled([...chains.values()])
+}
+
+async function linkedPerson(db: Db, channel: ChatChannel, externalId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ personId: channelLinks.personId })
+    .from(channelLinks)
+    .where(and(eq(channelLinks.channel, channel), eq(channelLinks.externalId, externalId)))
+  return row?.personId ?? null
+}
+
+/** Files the person sends from LINE / Telegram are "do not send to AI" when they chose so. */
+async function filesNoAi(db: Db, personId: string): Promise<boolean> {
+  const [row] = await db.select({ noAi: channelChatPrefs.filesNoAi }).from(channelChatPrefs).where(eq(channelChatPrefs.personId, personId))
+  return row?.noAi ?? false
+}
+
+export type InboundOutcome = 'chat_off' | 'unlinked' | 'not_allowed' | 'rate_limited' | 'duplicate' | 'empty' | 'queued'
+
+/**
+ * One incoming message: the link gate (linked accounts only), the role gate (the admin's audience), the rate
+ * limit, then the files (downloaded into storage with the upload limits) and the message itself, posted to the
+ * person's secretary conversation without an immediate reply; the batch's flush job answers once they pause.
+ */
+export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage): Promise<InboundOutcome> {
+  const { db } = deps
+  const config = deps.config
+  const { channel, externalId } = msg
+  // Chat off: as before chat existed, a message that is not a link code gets no answer.
+  if (!(await chatOn(db, config, channel))) return 'chat_off'
+  const text = fixedReplies(config.portalUrl)
+  const personId = await linkedPerson(db, channel, externalId)
+  if (!personId) {
+    if (noticeLimiter.take(`unlinked:${channel}:${externalId}`).ok) await say(deps, channel, externalId, text.link, msg.replyToken)
+    return 'unlinked'
+  }
+  const me = await personAsMe(db, personId)
+  if (!me) return 'unlinked'
+  const settings = chatSettings(config, channel)
+  if (!audienceAllows(settings.audience, me.isStaff)) {
+    if (noticeLimiter.take(`role:${me.id}`).ok) await say(deps, channel, externalId, text.notAllowed, msg.replyToken)
+    return 'not_allowed'
+  }
+  // A redelivery (LINE) or retried update (Telegram) of a message already stored.
+  const [dup] = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.source, channel), eq(messages.externalId, msg.messageId)))
+  if (dup) return 'duplicate'
+  if (!messageLimiter.take(me.id).ok) {
+    if (noticeLimiter.take(`rate:${me.id}`).ok) {
+      await audit(db, me, channel, 'channel_chat.rate_limited', { channel })
+      await say(deps, channel, externalId, text.rateLimited, msg.replyToken)
+    }
+    return 'rate_limited'
+  }
+
+  const conversationId = await ensurePersonalConversation(db, me)
+  const noAi = await filesNoAi(db, me.id)
+  const stored: string[] = []
+  let replyToken = msg.replyToken ?? null
+  for (const f of msg.files) {
+    const name = sanitizeFileName(f.name)
+    const refuse = async (why: 'type' | 'size' | 'failed') => {
+      // The event's reply token answers the refusal; the turn's reply then goes out as a push (LINE).
+      await say(deps, channel, externalId, text.fileRefused(name, why), replyToken)
+      replyToken = null
+    }
+    if (f.type && !resolveFileType(name, f.type)) {
+      await refuse('type')
+      continue
+    }
+    if (f.size !== undefined && f.size > MAX_UPLOAD_BYTES) {
+      await refuse('size')
+      continue
+    }
+    let file: Download
+    try {
+      file = await f.download(MAX_UPLOAD_BYTES)
+    } catch (err) {
+      log(channel, 'download', err)
+      await refuse(err instanceof ChannelError && err.code.endsWith('_too_large') ? 'size' : 'failed')
+      continue
+    }
+    const type = resolveFileType(name, f.type, file.type)
+    if (!type) {
+      await refuse('type')
+      continue
+    }
+    stored.push(await storeFile(deps, conversationId, me.id, name, type, file.buf, noAi))
+  }
+  const body = msg.text.trim().slice(0, 20000)
+  if (!body && !stored.length) return 'empty'
+
+  const at = now(deps)
+  const { first } = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    // One sender's batch row at a time (two channels of one person write the same row).
+    await ctx.tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`channel-chat:${me.id}`}))`)
+    const messageId = await postMessage(ctx, {
+      conversationId,
+      authorKind: 'person',
+      authorId: me.id,
+      text: body,
+      attachmentIds: stored,
+      source: channel,
+      externalId: msg.messageId,
+      answer: false,
+    })
+    const [m] = await ctx.tx.select({ seq: messages.seq }).from(messages).where(eq(messages.id, messageId))
+    const [open] = await ctx.tx.select().from(channelChatBatches).where(eq(channelChatBatches.personId, me.id))
+    if (open) {
+      await ctx.tx
+        .update(channelChatBatches)
+        .set({
+          channel,
+          externalId,
+          conversationId,
+          lastMessageId: messageId,
+          lastAt: at,
+          // The newest unused reply token (the same channel's only: a LINE token means nothing on Telegram).
+          ...(replyToken ? { replyToken, replyTokenAt: at } : open.channel !== channel ? { replyToken: null, replyTokenAt: null } : {}),
+        })
+        .where(eq(channelChatBatches.personId, me.id))
+      return { first: false }
+    }
+    await ctx.tx.insert(channelChatBatches).values({
+      personId: me.id,
+      channel,
+      externalId,
+      conversationId,
+      firstSeq: Number(m!.seq),
+      lastMessageId: messageId,
+      firstAt: at,
+      lastAt: at,
+      replyToken,
+      replyTokenAt: replyToken ? at : null,
+    })
+    return { first: true }
+  })
+  // The debounce: a flush after this message's quiet period, and (for a new batch) one at its longest wait.
+  await deps.jobs.send('channel-chat-flush', { id: me.id }, { startAfterSeconds: settings.debounceMs / 1000 })
+  if (first) await deps.jobs.send('channel-chat-flush', { id: me.id }, { startAfterSeconds: settings.maxWaitMs / 1000 })
+  void indicate(deps, channel, externalId, settings.debounceMs / 1000 + 10)
+  return 'queued'
+}
+
+/** Stores a chat file as the person's upload in their own conversation (as `POST /conversations/:id/attachments`). */
+async function storeFile(deps: ChannelChatDeps, conversationId: string, personId: string, fileName: string, type: string, buf: Buffer, noAi: boolean): Promise<string> {
+  const storageKey = `conversations/${conversationId}/${randomUUID()}/${fileName}`
+  const extracted = await extractText(buf, type, fileName)
+  await deps.storage.put(storageKey, buf, type)
+  try {
+    const [row] = await deps.db
+      .insert(attachments)
+      .values({ conversationId, projectId: null, workItemId: null, storageKey, fileName, contentType: type, sizeBytes: buf.length, extractedText: extracted, noAi, uploadedBy: personId })
+      .returning({ id: attachments.id })
+    return row!.id
+  } catch (err) {
+    await deps.storage.remove(storageKey).catch(() => {})
+    throw err
+  }
+}
+
+// --- Flush ---------------------------------------------------------------------------------------------------------
+
+/** Slack for timers firing a little early. */
+const EARLY_MS = 200
+/** Telegram's "typing…" lasts about 5 seconds: renewed this often while the secretary works. */
+const TYPING_EVERY_MS = 4_500
+
+/**
+ * `channel-chat-flush` job (id = person id): when the person's batch is due (quiet for the debounce window, or
+ * open for the longest wait), takes it, runs the secretary on its last message (which answers everything the
+ * person sent before it), and sends the reply. Not due yet: another flush job is already scheduled for then.
+ */
+export async function flushBatch(deps: ChannelChatDeps, run: JobRun): Promise<void> {
+  const { db } = deps
+  const [b] = await db.select().from(channelChatBatches).where(eq(channelChatBatches.personId, run.id))
+  if (!b) return
+  const s = chatSettings(deps.config, b.channel as ChatChannel)
+  const due = Math.min(b.lastAt.getTime() + s.debounceMs, b.firstAt.getTime() + s.maxWaitMs)
+  if (now(deps).getTime() < due - EARLY_MS) return
+  // Taken only as seen: a message that arrived meanwhile moved `last_message_id`, and its own flush follows.
+  const [batch] = await db
+    .delete(channelChatBatches)
+    .where(and(eq(channelChatBatches.personId, run.id), eq(channelChatBatches.lastMessageId, b.lastMessageId)))
+    .returning()
+  if (!batch) return
+  const channel = batch.channel as ChatChannel
+  const stop = keepTyping(deps, channel, batch.externalId)
+  try {
+    // Final attempt: an unexpected error posts the failure marker (and it goes to the person) instead of a retry.
+    await secretaryChat(deps, { id: batch.lastMessageId, attempt: 1, isFinalAttempt: true, signal: run.signal })
+  } finally {
+    stop()
+  }
+  console.info(`channel-chat: ${channel} turn answered for person ${batch.personId}`)
+  await deliverReplies(deps, batch)
+}
+
+function keepTyping(deps: ChannelChatDeps, channel: ChatChannel, externalId: string): () => void {
+  if (channel === 'line') {
+    void indicate(deps, channel, externalId, 60)
+    return () => {}
+  }
+  void indicate(deps, channel, externalId, 5)
+  const timer = setInterval(() => void indicate(deps, channel, externalId, 5), TYPING_EVERY_MS)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
+
+type Batch = typeof channelChatBatches.$inferSelect
+
+/**
+ * Sends the secretary's replies to the batch's messages on the channel: replies (`ai` / `system`) answering a
+ * message from the batch on, not yet delivered anywhere. A delivered reply is marked with the channel. A reply that
+ * cannot be delivered (LINE out of push quota, the bot blocked) stays in the web chat; it is logged by code.
+ */
+export async function deliverReplies(deps: ChannelChatDeps, batch: Batch): Promise<void> {
+  const { db } = deps
+  const channel = batch.channel as ChatChannel
+  const repliedTo = alias(messages, 'replied_to')
+  const rows = await db
+    .select({ m: messages })
+    .from(messages)
+    .innerJoin(repliedTo, eq(repliedTo.id, messages.replyToId))
+    .where(
+      and(
+        eq(messages.conversationId, batch.conversationId),
+        inArray(messages.authorKind, ['ai', 'system']),
+        eq(messages.source, 'web'),
+        sql`${repliedTo.seq} >= ${batch.firstSeq}`,
+      ),
+    )
+    .orderBy(asc(messages.seq))
+  if (!rows.length) return
+  const me = await personAsMe(db, batch.personId)
+  if (!me) return
+  let token = batch.replyToken && batch.replyTokenAt ? { replyToken: batch.replyToken, at: batch.replyTokenAt } : null
+  for (const { m } of rows) {
+    const reply = await renderReply(deps, me, channel, m.text, m.authorKind, m.actions as ActionCard[], m.attachmentIds.length)
+    try {
+      if (channel === 'line') await lineReply(deps, batch.externalId, reply, token, now(deps))
+      else await telegramReply({ ...deps }, batch.externalId, reply)
+      token = null
+      await db.update(messages).set({ source: channel }).where(eq(messages.id, m.id))
+    } catch (err) {
+      log(channel, 'reply', err)
+      if (err instanceof ChannelError && err.code === 'line_push_quota') {
+        console.warn('channel-chat: LINE monthly push quota reached; replies stay in the web chat')
+        if (noticeLimiter.take('audit:line_push_quota').ok) await audit(db, null, 'line', 'channel_chat.push_quota', { channel: 'line' })
+      }
+      return
+    }
+  }
+}
+
+/** One stored reply as chat text: the plain text, its action cards as lines with links, decide buttons for staff. */
+async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, text: string, authorKind: string, cards: ActionCard[], files: number): Promise<OutgoingReply> {
+  const portal = deps.config.portalUrl
+  const parts: string[] = []
+  const main = authorKind === 'system' ? (markerText(text) ?? text) : plainText(text, portal)
+  if (main) parts.push(main)
+  const quick: QuickReply[] = []
+  const ids = cards.flatMap((c) => (c.type === 'proposal' ? [c.proposalId] : []))
+  const props = ids.length
+    ? await deps.db.select({ id: proposals.id, kind: proposals.kind, summary: proposals.summary, payload: proposals.payload, state: proposals.state }).from(proposals).where(inArray(proposals.id, ids))
+    : []
+  const decidable = me.isStaff && props.some((p) => p.state === 'pending') ? new Set((await pendingForDecider(deps.db, me)).map((p) => p.id)) : new Set<string>()
+  let n = 0
+  for (const c of cards) {
+    let line: CardLine | null = null
+    if (c.type === 'work_item_created') {
+      line = { th: `สร้างงานแล้ว: ${c.title}`, en: 'Work item created', url: `${portal}${me.isStaff ? `/work-items/${c.workItemId}` : `/requests/${c.workItemId}`}` }
+    } else if (c.type === 'knowledge_saved') {
+      line = { th: `บันทึกความรู้แล้ว: ${c.title}`, en: 'Knowledge saved' }
+    } else if (c.type === 'link') {
+      const to = c.to.startsWith('/') && !c.to.startsWith('//') ? `${portal}${c.to}` : undefined
+      parts.push([c.label, to].filter(Boolean).join('\n'))
+    } else if (c.type === 'proposal') {
+      const p = props.find((x) => x.id === c.proposalId)
+      if (!p) continue
+      const payloadTitle = (p.payload as { title?: unknown }).title
+      const title = p.kind === 'create_work_item' && typeof payloadTitle === 'string' && payloadTitle.trim() ? payloadTitle : p.summary
+      if (!me.isStaff) {
+        line = { th: `ส่งคำขอถึงทีม IT แล้ว: ${title}`, en: 'Request sent to the IT team', url: `${portal}/requests` }
+      } else if (decidable.has(p.id)) {
+        n++
+        const tag = ids.length > 1 ? ` ${n}` : ''
+        line = { th: `ข้อเสนอรอการตัดสินใจ${tag}: ${title}`, en: 'Waiting for your decision (buttons below, or on the web)', url: `${portal}/todo` }
+        quick.push({ label: `ยืนยัน${tag}`, data: `yoda:p:${p.id}:a` })
+        // A rejected step advance needs a written reason: that one is decided on the web.
+        if (p.kind !== 'step_advance') quick.push({ label: `ยกเลิก${tag}`, data: `yoda:p:${p.id}:r` })
+      } else {
+        line = { th: `ข้อเสนอ: ${title}`, en: p.state === 'pending' ? 'Waiting for a decision' : `Proposal (${p.state})`, url: `${portal}/todo` }
+      }
+    }
+    if (line) parts.push(cardText(line))
+  }
+  if (files) parts.push(`ไฟล์แนบอยู่ในแชตบนเว็บ / Attached files are in the web chat:\n${portal}/chat`)
+  const body = parts.join('\n\n') || '…'
+  return { texts: splitText(body, maxText(channel)), quickReplies: quick.length ? quick : undefined }
+}
+
+// --- Quick-reply decisions -----------------------------------------------------------------------------------------
+
+const DECISION_RE = /^yoda:p:([0-9a-f-]{36}):([ar])$/
+
+/**
+ * A decide button pressed in the chat (LINE postback, Telegram callback): the linked person accepts or dismisses
+ * the proposal, exactly as on the web (`decideProposal` checks they may). Returns the text to answer with, or null
+ * when the data is not ours or the chat is off.
+ */
+export async function handleDecision(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string): Promise<string | null> {
+  const m = DECISION_RE.exec(data)
+  if (!m) return null
+  const { db, config } = deps
+  if (!(await chatOn(db, config, channel))) return null
+  const text = fixedReplies(config.portalUrl)
+  const personId = await linkedPerson(db, channel, externalId)
+  const me = personId ? await personAsMe(db, personId) : null
+  if (!me) return text.link
+  if (!me.isStaff || !audienceAllows(chatSettings(config, channel).audience, me.isStaff)) return text.notAllowed
+  if (!messageLimiter.take(me.id).ok) return text.rateLimited
+  const accept = m[2] === 'a'
+  try {
+    const { superseded } = await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => decideProposal(ctx, me, m[1]!, { decision: accept ? 'accept' : 'reject' }))
+    return superseded ? text.decisionGone : text.decided(accept)
+  } catch (err) {
+    if (err instanceof HttpError) {
+      const code = err.body.error
+      return code === 'invalid_state' || code === 'not_found' ? text.decisionGone : text.decideOnWeb
+    }
+    throw err
+  }
+}
+
+/** Sends the answer to a decide button (LINE: with the postback's reply token). */
+export async function answerDecision(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken?: string | null): Promise<void> {
+  const answer = await handleDecision(deps, channel, externalId, data)
+  if (answer) await say(deps, channel, externalId, answer, replyToken)
+}
+
+// --- Per-person options -----------------------------------------------------------------------------------------
+
+/** `GET /me/channel-chat`: where this person may chat with the secretary, and their file option. */
+export async function getMyChannelChat(db: Db, config: Config, me: Me): Promise<MyChannelChat> {
+  const available = { line: false, telegram: false }
+  for (const channel of ['line', 'telegram'] as const) {
+    available[channel] = (await chatOn(db, config, channel)) && audienceAllows(chatSettings(config, channel).audience, me.isStaff)
+  }
+  return { available, filesNoAi: await filesNoAi(db, me.id) }
+}
+
+export async function setMyChannelChat(db: Db, me: Me, filesNoAiOn: boolean): Promise<void> {
+  await db
+    .insert(channelChatPrefs)
+    .values({ personId: me.id, filesNoAi: filesNoAiOn })
+    .onConflictDoUpdate({ target: channelChatPrefs.personId, set: { filesNoAi: filesNoAiOn, updatedAt: sql`now()` } })
+}

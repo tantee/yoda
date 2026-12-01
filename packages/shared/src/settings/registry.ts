@@ -83,6 +83,10 @@ const hostName = z.preprocess(
 const email = z.string().regex(/^[^\s{}"@]+@[^\s{}"@]+\.[^\s{}"@]+$/, 'must be an email address')
 /** The largest certificate chain or key the proxy settings take (PEM text). */
 export const PROXY_PEM_MAX = 65_536
+/** Who may chat with the secretary from LINE / Telegram. */
+export const ChatAudience = z.enum(['staff', 'requesters', 'both'])
+export type ChatAudience = z.infer<typeof ChatAudience>
+const chatAudience = ChatAudience
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM')
 
 type Base = Omit<SettingDef, 'schema' | 'default' | 'uiEditable' | 'bootstrapOnly' | 'secret' | 'scope' | 'apply'>
@@ -217,6 +221,17 @@ const DEFS = [
     { secret: true },
   ),
   def('telegram.apiUrl', url, { category: 'telegram', envName: 'TELEGRAM_API_URL' }, { ...boot, apply: 'reconnect', default: 'https://api.telegram.org' }),
+
+  // Chat with the secretary from LINE / Telegram (on top of notifications): who may chat, and how long incoming
+  // messages are collected into one turn (seconds after the last message, and at most since the first).
+  def('line.chatEnabled', bool, { category: 'line' }, { default: false }),
+  def('line.chatAudience', chatAudience, { category: 'line' }, { default: 'both' }),
+  def('line.chatDebounceSeconds', int(1, 30), { category: 'line' }, { default: 4 }),
+  def('line.chatMaxWaitSeconds', int(5, 120), { category: 'line' }, { default: 20 }),
+  def('telegram.chatEnabled', bool, { category: 'telegram' }, { default: false }),
+  def('telegram.chatAudience', chatAudience, { category: 'telegram' }, { default: 'both' }),
+  def('telegram.chatDebounceSeconds', int(1, 30), { category: 'telegram' }, { default: 4 }),
+  def('telegram.chatMaxWaitSeconds', int(5, 120), { category: 'telegram' }, { default: 20 }),
 
   // 9.2 Portal. The Keycloak overrides are deprecated: the portal derives them from oidc.issuer / oidc.clientId.
   def('portal.coreUrl', url, { category: 'general', envName: 'NUXT_CORE_URL' }, { ...boot, scope: 'portal' }),

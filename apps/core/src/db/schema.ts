@@ -34,6 +34,7 @@ import {
   KnowledgeStatus,
   KnowledgeType,
   MergeRequestState,
+  MessageSource,
   NotificationKind,
   PipelineStatus,
   Priority,
@@ -276,12 +277,18 @@ export const messages = pgTable(
     actions: jsonb('actions').notNull().default(sql`'[]'::jsonb`),
     /** For secretary replies (`ai` / `system`): the person message being answered. */
     replyToId: uuid('reply_to_id').references((): AnyPgColumn => messages.id, { onDelete: 'set null' }),
+    /** `web`, or the chat channel a person message came from / a secretary reply was also delivered to. */
+    source: text('source').notNull().default('web'),
+    /** The channel's own message id (LINE message id, Telegram `<chat>:<message>`): a redelivery is stored once. */
+    externalId: text('external_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   },
   (t) => [
     index('messages_conversation_seq_idx').on(t.conversationId, t.seq),
     index('messages_reply_to_idx').on(t.replyToId),
     check('messages_author_kind_check', sql`${t.authorKind} in (${list(AuthorKind.options)})`),
+    check('messages_source_check', sql`${t.source} in (${list(MessageSource.options)})`),
+    uniqueIndex('messages_source_external_unique').on(t.source, t.externalId).where(sql`${t.externalId} is not null`),
   ],
 )
 
@@ -745,6 +752,44 @@ export const channelLinks = pgTable(
     check('channel_links_channel_check', sql`${t.channel} in ('line', 'telegram')`),
   ],
 )
+
+/**
+ * A person's LINE / Telegram messages waiting to go to the secretary as one turn (debounce): flushed once
+ * `debounce` has passed since the last message, or `max wait` since the first. One open batch per person.
+ */
+export const channelChatBatches = pgTable(
+  'channel_chat_batches',
+  {
+    personId: uuid('person_id')
+      .primaryKey()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    channel: text('channel').notNull(),
+    externalId: text('external_id').notNull(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    firstSeq: bigint('first_seq', { mode: 'number' }).notNull(),
+    lastMessageId: uuid('last_message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    firstAt: timestamp('first_at', { withTimezone: true }).notNull(),
+    lastAt: timestamp('last_at', { withTimezone: true }).notNull(),
+    /** LINE: the newest event's reply token (free to use, about a minute), so a quick answer needs no push. */
+    replyToken: text('reply_token'),
+    replyTokenAt: timestamp('reply_token_at', { withTimezone: true }),
+  },
+  (t) => [check('channel_chat_batches_channel_check', sql`${t.channel} in ('line', 'telegram')`)],
+)
+
+/** Per-person options for chatting from LINE / Telegram; no row means the defaults. */
+export const channelChatPrefs = pgTable('channel_chat_prefs', {
+  personId: uuid('person_id')
+    .primaryKey()
+    .references(() => people.id, { onDelete: 'cascade' }),
+  /** Files the person sends from LINE / Telegram are stored as "do not send to AI". */
+  filesNoAi: boolean('files_no_ai').notNull().default(false),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
 
 /** One-time codes (`LINK-XXXXXXXX`) a person sends to the LINE account or Telegram bot to link it. */
 export const channelLinkCodes = pgTable(

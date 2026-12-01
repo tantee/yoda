@@ -8,6 +8,8 @@ import { telegramConfigured, telegramSend } from '../notifications/channels/tele
 import { and, eq, gte, lte } from 'drizzle-orm'
 import { channelLinks } from '../db/schema.js'
 import { linkWithCode, normalizeCode, unlinkExternal } from '../notifications/linking.js'
+import { answerDecision, channelChatIdle, inOrder, lineDownload, receive, telegramDownload, type InboundFile } from '../channel-chat/service.js'
+import { telegramAnswerCallback } from '../channel-chat/platform.js'
 
 const WEBHOOK_BODY_LIMIT = 1024 * 1024
 const unauthorized = () => new HttpError(401, { error: 'unauthorized' })
@@ -44,11 +46,64 @@ type LineEvent = {
   deliveryContext?: { isRedelivery?: unknown }
   replyToken?: unknown
   source?: { type?: unknown; userId?: unknown }
-  message?: { type?: unknown; text?: unknown }
+  message?: { type?: unknown; id?: unknown; text?: unknown; fileName?: unknown; fileSize?: unknown; contentProvider?: { type?: unknown } }
+  postback?: { data?: unknown }
+}
+type TelegramFileRef = { file_id?: unknown; file_name?: unknown; mime_type?: unknown; file_size?: unknown; file_unique_id?: unknown }
+type TelegramMessage = {
+  message_id?: unknown
+  chat?: { id?: unknown; type?: unknown }
+  text?: unknown
+  caption?: unknown
+  photo?: (TelegramFileRef & { width?: unknown })[]
+  document?: TelegramFileRef
+  voice?: TelegramFileRef
+  audio?: TelegramFileRef
+  video?: TelegramFileRef
 }
 type TelegramUpdate = {
-  message?: { chat?: { id?: unknown; type?: unknown }; text?: unknown }
+  message?: TelegramMessage
   my_chat_member?: { chat?: { id?: unknown; type?: unknown }; new_chat_member?: { status?: unknown } }
+  callback_query?: { id?: unknown; data?: unknown; message?: { chat?: { id?: unknown; type?: unknown } } }
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+
+/** The file in a LINE message (image, audio, video, file); null for text, stickers, locations and external content. */
+function lineFile(deps: Parameters<typeof lineDownload>[0], ev: LineEvent): InboundFile | null {
+  const m = ev.message
+  const id = str(m?.id)
+  if (!m || !id || m.contentProvider?.type === 'external') return null
+  const download = lineDownload(deps, id)
+  switch (m.type) {
+    case 'image':
+      return { name: `line-image-${id}.jpg`, download }
+    case 'audio':
+      return { name: `line-voice-${id}.m4a`, download }
+    case 'video':
+      return { name: `line-video-${id}.mp4`, type: 'video/mp4', download }
+    case 'file':
+      return { name: str(m.fileName) ?? `line-file-${id}`, size: num(m.fileSize), download }
+    default:
+      return null
+  }
+}
+
+/** The files in a Telegram message: the largest photo size, a document, a voice note, an audio file or a video. */
+function telegramFiles(deps: Parameters<typeof telegramDownload>[0], msg: TelegramMessage, key: string): InboundFile[] {
+  const out: InboundFile[] = []
+  const add = (f: TelegramFileRef | undefined, name: string, type?: string) => {
+    const id = str(f?.file_id)
+    if (f && id) out.push({ name, type: str(f.mime_type) ?? type, size: num(f.file_size), download: telegramDownload(deps, id) })
+  }
+  const photo = Array.isArray(msg.photo) ? msg.photo.at(-1) : undefined
+  add(photo, `telegram-photo-${key}.jpg`, 'image/jpeg')
+  add(msg.document, str(msg.document?.file_name) ?? `telegram-file-${key}`)
+  add(msg.voice, `telegram-voice-${key}.ogg`, 'audio/ogg')
+  add(msg.audio, str(msg.audio?.file_name) ?? `telegram-audio-${key}.mp3`)
+  add(msg.video, str(msg.video?.file_name) ?? `telegram-video-${key}.mp4`, 'video/mp4')
+  return out
 }
 
 /**
@@ -59,6 +114,8 @@ type TelegramUpdate = {
 export function channelWebhookRoutes(app: FastifyInstance): void {
   // Config is read per request (app.deps.config is the live settings snapshot); only the db is fixed.
   const { db } = app.deps
+  // Chat messages are handled after the webhook answers; closing the app waits for them.
+  app.addHook('onClose', async () => channelChatIdle())
 
   const background = (channel: string, send: () => Promise<void>) => {
     void send().catch((err) => {
@@ -116,11 +173,23 @@ export function channelWebhookRoutes(app: FastifyInstance): void {
             reply(text.instructions)
           } else if (ev.type === 'message' && ev.message?.type === 'text' && typeof ev.message.text === 'string') {
             const code = codeIn(ev.message.text)
-            if (!code) continue
+            if (!code) {
+              // Not a link code: a message for the secretary (when chat is on; the service checks).
+              const id = str(ev.message.id)
+              if (id) receive(app.deps, { channel: 'line', externalId: userId, messageId: id, text: ev.message.text, files: [], replyToken })
+              continue
+            }
             // A redelivered code message whose link already happened (we answered, LINE did not hear it).
             if (ev.deliveryContext?.isRedelivery === true && at && (await linkedSince(userId, at))) continue
             const result = await linkWithCode(app.deps, 'line', code, userId)
             if (result !== 'throttled') reply(result === 'linked' ? text.linked : text.invalid)
+          } else if (ev.type === 'message') {
+            const file = lineFile(app.deps, ev)
+            const id = str(ev.message?.id)
+            if (file && id) receive(app.deps, { channel: 'line', externalId: userId, messageId: id, text: '', files: [file], replyToken })
+          } else if (ev.type === 'postback' && typeof ev.postback?.data === 'string') {
+            const data = ev.postback.data
+            inOrder('line', userId, () => answerDecision(app.deps, 'line', userId, data, replyToken))
           }
         }
         return {}
@@ -148,10 +217,30 @@ export function channelWebhookRoutes(app: FastifyInstance): void {
         await unlinkExternal(db, 'telegram', String(member.chat.id))
         return {}
       }
+      const callback = update.callback_query
+      if (callback) {
+        // A decide button under a secretary reply (private chats only, as messages).
+        const cbChat = callback.message?.chat
+        const id = str(callback.id)
+        if (id) background('telegram', () => telegramAnswerCallback(app.deps, id))
+        if (cbChat?.type === 'private' && cbChat.id !== undefined && typeof callback.data === 'string') {
+          const data = callback.data
+          const chatId = String(cbChat.id)
+          inOrder('telegram', chatId, () => answerDecision(app.deps, 'telegram', chatId, data))
+        }
+        return {}
+      }
       const msg = update.message
       // Private chats only: a group's chat id would send one person's notifications to everyone in it.
-      if (!msg || msg.chat?.type !== 'private' || msg.chat.id === undefined || typeof msg.text !== 'string') return {}
+      if (!msg || msg.chat?.type !== 'private' || msg.chat.id === undefined) return {}
       const chatId = String(msg.chat.id)
+      const messageKey = `${chatId}:${String(msg.message_id ?? '')}`
+      if (typeof msg.text !== 'string') {
+        // A photo, file, voice note or audio, with its caption: for the secretary (when chat is on).
+        const files = telegramFiles(app.deps, msg, String(msg.message_id ?? Date.now()))
+        if (files.length && msg.message_id !== undefined) receive(app.deps, { channel: 'telegram', externalId: chatId, messageId: messageKey, text: str(msg.caption) ?? '', files })
+        return {}
+      }
       // `/start <code>` from the deep link, or the code typed into the chat.
       const start = msg.text.trim().match(/^\/start(?:@\w+)?(?:\s+(\S+))?$/)
       if (start && !start[1]) {
@@ -161,6 +250,8 @@ export function channelWebhookRoutes(app: FastifyInstance): void {
       const code = codeIn(start ? start[1]! : msg.text)
       if (!code) {
         if (start) background('telegram', () => telegramSend(app.deps, chatId, text.invalid))
+        // Not a link code: a message for the secretary (when chat is on; the service checks).
+        else if (msg.message_id !== undefined) receive(app.deps, { channel: 'telegram', externalId: chatId, messageId: messageKey, text: msg.text, files: [] })
         return {}
       }
       const result = await linkWithCode(app.deps, 'telegram', code, chatId)
