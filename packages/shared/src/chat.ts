@@ -80,3 +80,18 @@ export type ConversationCreate = z.infer<typeof ConversationCreate>
 export function mentionsSecretary(text: string): boolean {
   return /(?:^|[^\p{L}\p{N}_@.])@(?:ai(?![\p{L}\p{N}_])|ผู้ช่วย)/iu.test(text)
 }
+
+/**
+ * `GET /conversations/:id/composer`: what the chat input needs to know. `images`: the secretary's model reads
+ * images (else attached images are only named to it); `project`: the thread's project, shown as a context chip;
+ * `noAi`: the project is "do not send to AI" (the secretary does not answer there).
+ */
+export const ComposerInfo = z.object({
+  images: z.boolean(),
+  project: z.object({ id: uuid, name: z.string() }).nullable(),
+  noAi: z.boolean(),
+})
+export type ComposerInfo = z.infer<typeof ComposerInfo>
+
+/** `PATCH /conversations/:id/attachments/:attachmentId`: a chat file not yet sent, marked (or not) "do not send to AI". */
+export const ChatAttachmentPatch = z.object({ noAi: z.boolean() })

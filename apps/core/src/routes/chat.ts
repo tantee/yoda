@@ -1,4 +1,4 @@
-import { ConversationCreate, INTAKE_EDIT, IntakeDecide, MessageCreate } from '@yoda/shared'
+import { ChatAttachmentPatch, ComposerInfo, ConversationCreate, INTAKE_EDIT, IntakeDecide, MessageCreate } from '@yoda/shared'
 import type { Me } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -15,7 +15,12 @@ import {
   postMessage,
   requireConversation,
 } from '../chat/service.js'
-import { notFound } from '../auth/plugin.js'
+import { and, eq, sql } from 'drizzle-orm'
+import { getAttachment } from '../attachments/service.js'
+import { forbidden, HttpError, notFound } from '../auth/plugin.js'
+import { attachments, messages, projects } from '../db/schema.js'
+import { stopTurn } from '../secretary/chat.js'
+import { canSeeProject } from '../work/queries.js'
 import { confirmIntake, editIntake, intakeView } from '../secretary/intake.js'
 import { runWork } from '../work/context.js'
 
@@ -104,6 +109,46 @@ export function chatRoutes(app: FastifyInstance): void {
       editIntake(ctx, request.me, id, intakeId, body.version, body.text ?? INTAKE_EDIT.th),
     )
     return { message: await getMessage(db(), request.me, messageId!), intake: await intakeView(db(), id) }
+  })
+
+  // The chat input: the model's image support and the thread's project (a context chip).
+  app.get('/conversations/:id/composer', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    const c = await requireConversation(db(), request.me, id)
+    let project: ComposerInfo['project'] = null
+    let noAi = false
+    if (c.projectId) {
+      const [p] = await db().select({ id: projects.id, name: projects.name, noAi: projects.noAi }).from(projects).where(eq(projects.id, c.projectId))
+      noAi = p?.noAi ?? false
+      // Requesters in a work item thread see no project names.
+      if (p && request.me.isStaff && (await canSeeProject(db(), request.me, p.id))) project = { id: p.id, name: p.name }
+    }
+    return ComposerInfo.parse({ images: app.deps.ai.acceptsImages('fast'), project, noAi })
+  })
+
+  // Stop: the secretary's turn for the caller's newest message is dropped (a running one is aborted).
+  app.post('/conversations/:id/stop', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    await requireConversation(db(), request.me, id)
+    return { stopped: await stopTurn(app.deps, request.me, id) }
+  })
+
+  // A chat file the caller uploaded and has not sent yet: "do not send to AI" on or off.
+  app.patch('/conversations/:id/attachments/:attachmentId', async (request) => {
+    requireSignedIn(request)
+    const { id, attachmentId } = z.object({ id: z.string().uuid(), attachmentId: z.string().uuid() }).parse(request.params)
+    await requireConversation(db(), request.me, id)
+    const { noAi } = ChatAttachmentPatch.parse(request.body)
+    const [row] = await db().select({ uploadedBy: attachments.uploadedBy }).from(attachments).where(and(eq(attachments.id, attachmentId), eq(attachments.conversationId, id)))
+    if (!row) throw notFound()
+    if (row.uploadedBy !== request.me.id) throw forbidden()
+    // Once sent, the file is part of the conversation (and maybe of what the AI already saw): no longer here.
+    const [sent] = await db().select({ id: messages.id }).from(messages).where(and(eq(messages.conversationId, id), sql`${attachmentId}::uuid = any(${messages.attachmentIds})`)).limit(1)
+    if (sent) throw new HttpError(409, { error: 'invalid_state', reason: 'already_sent' })
+    await db().update(attachments).set({ noAi }).where(eq(attachments.id, attachmentId))
+    return getAttachment(db(), attachmentId)
   })
 
   app.post('/conversations/:id/read', async (request, reply) => {

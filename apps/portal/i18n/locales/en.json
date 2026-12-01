@@ -647,7 +647,7 @@
     "select": "Select a conversation",
     "placeholder": "Type a message…",
     "send": "Send",
-    "attach": "Attach a file",
+    "attach": "Attach a file or image",
     "typing": "The secretary is typing…",
     "loadOlder": "Load older messages",
     "visibleToRequester": "This thread is visible to the requester. Do not post internal notes here.",
@@ -690,7 +690,8 @@
       },
       "intakeCreated": "The work item was created from your confirmed summary",
       "intakeAccepted": "Your request was accepted and moves on right away",
-      "intakeSent": "Your request was sent to the team; they will check and confirm it"
+      "intakeSent": "Your request was sent to the team; they will check and confirm it",
+      "secretaryStopped": "You stopped the answer"
     },
     "enterHint": "Enter to send, Shift+Enter for a new line",
     "newMessages": "New messages",
@@ -714,6 +715,15 @@
       "telegram": "Telegram",
       "lineHint": "Sent from LINE, or the reply also went to LINE",
       "telegramHint": "Sent from Telegram, or the reply also went to Telegram"
+    },
+    "composer": {
+      "remove": "Remove attachment #{n}",
+      "notToAi": "Not sent to AI",
+      "keepFromAi": "Do not send this message's files to AI",
+      "keptFromAi": "This message's files are not sent to AI (press to allow)",
+      "imagesUnread": "This AI model cannot read images: the assistant sees only their names.",
+      "projectNoAi": "This project is \"do not send to AI\": the assistant does not answer here.",
+      "stop": "Stop the answer"
     }
   },
   "notifications": {

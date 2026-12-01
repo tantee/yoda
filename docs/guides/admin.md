@@ -149,6 +149,14 @@ up its budget stops getting AI drafts until next month (people can still do the 
 **AI budget alerts** are notified. A model missing from the price list is refused for projects with a budget. Set
 a spending limit in the provider's console as well.
 
+### Images in the chat
+
+The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat
+models read images: Anthropic, OpenAI, OpenRouter and Gemini. For self-hosted servers (Ollama, vLLM) and other
+types it cannot know, it names the images instead, and the chat says so under the thumbnails; if a model refuses
+images, the turn is retried once without them. At most four images (5 MB each) go with one message; documents go
+as their extracted text. Files marked "do not send to AI" and "do not send to AI" projects never reach the model.
+
 ## Notification channels: email, LINE, Telegram
 
 **System settings → Notification channels** has one card per channel. Turn a channel on with its switch once its

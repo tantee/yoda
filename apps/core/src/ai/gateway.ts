@@ -365,6 +365,11 @@ export class AiGateway {
     return { text, steps: stepCount, toolCalls, model }
   }
 
+  /** Whether the job's model may be sent images (its provider's chat models read them). */
+  acceptsImages(job: 'fast' | 'draft'): boolean {
+    return !!this.deps.models.images?.[job] && !!this.deps.models[job]
+  }
+
   async embed(input: { projectId: string | null; texts: string[] }): Promise<number[][] | null> {
     const { models } = this.deps
     const spec = models.ids.embed

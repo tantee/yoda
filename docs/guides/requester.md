@@ -41,7 +41,11 @@ page have an allergy field?"
   press **ยืนยันส่ง** (*Confirm and send*), or **แก้ไข** (*Edit*) to change something. Nothing is sent before
   you confirm.
 - A message then confirms it was sent to the IT team (or accepted straight away), with a link to the request.
-- Attach a screenshot, a sample form or a file with the paper clip.
+- Paste a screenshot, drag a file in, or press **+**. Each one shows as a small numbered picture above your text,
+  and a chip such as **รูป #1** goes into the text so you can say "on this page [รูป #1] ...". Press **×** to remove
+  one, or the shield to keep this message's files from the AI. While the assistant answers, you can press **stop**.
+
+  ![Writing a message with a screenshot on a phone](../images/chat-composer-mobile.webp)
 - Ask the assistant at any time how a request is going: "Where is the SMS reminder?"
 
 ## My requests

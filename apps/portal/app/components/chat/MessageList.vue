@@ -2,6 +2,7 @@
 import type { ConversationKind, IntakeView, Message, Proposal } from '@yoda/shared'
 import { groupMessages, isNearBottom, liveQuestionId, scrollPlan, systemMarkerKey } from '~/utils/chat'
 import { relativeDay } from '~/utils/timeline'
+import { segments } from '~/utils/composer'
 
 const props = defineProps<{
   messages: Message[]
@@ -133,7 +134,7 @@ function onScroll() {
                 <time :datetime="m.createdAt" :title="dateTime(m.createdAt)" class="tabular-nums">{{ time(m.createdAt) }}</time>
               </div>
               <MarkdownView v-if="m.authorKind === 'ai'" :source="m.text" />
-              <div v-else class="message-text">{{ text(m) }}</div>
+              <div v-else class="message-text"><template v-for="(p, i) in segments(text(m))" :key="i"><span v-if="'chip' in p" class="message-chip"><v-icon :icon="p.kind === 'image' ? 'mdi-image-outline' : 'mdi-file-outline'" size="12" aria-hidden="true" />{{ p.chip.slice(1, -1) }}</span><template v-else>{{ p.text }}</template></template></div>
               <AttachmentList :attachments="m.attachments" :conversation-id="conversationId" class="mt-1" />
               <ChatActionCard
                 v-for="(card, i) in m.actions"
@@ -201,6 +202,10 @@ function onScroll() {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 .message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-chip {
+  display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; border-radius: 4px; font-size: .875em; font-weight: 500; vertical-align: baseline;
+  background: rgba(var(--v-theme-primary), .12); color: rgb(var(--v-theme-primary));
+}
 .typing { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .new-pill { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2; }
 </style>

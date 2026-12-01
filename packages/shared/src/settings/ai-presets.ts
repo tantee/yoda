@@ -45,6 +45,11 @@ export type AiPreset = {
   selfHosted: boolean
   /** Embedding requests carry `dimensions: 1024` (the server documents it; elsewhere it can be refused). */
   sendsDimensions: boolean
+  /**
+   * Chat messages may carry images (the service's chat models read them). False where it depends on the model a
+   * hospital runs (self-hosted servers, `other`): the secretary then names the image instead of sending it.
+   */
+  images: boolean
   /** The output-limit parameter of a chat completion (OpenAI deprecated `max_tokens`). */
   tokenParam: 'max_completion_tokens' | 'max_tokens'
   /** Suggested model IDs per role, best first; an empty `embed` means no 1024-dimension model is known there. */
@@ -68,6 +73,7 @@ export const ANTHROPIC_PRESET = {
 export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   openai: {
     id: 'openai',
+    images: true,
     baseUrl: 'https://api.openai.com/v1',
     urlExample: 'https://api.openai.com/v1',
     key: 'required',
@@ -80,6 +86,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   },
   ollama: {
     id: 'ollama',
+    images: false,
     baseUrl: null,
     urlExample: 'http://192.168.1.20:11434/v1',
     key: 'none',
@@ -92,6 +99,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   },
   vllm: {
     id: 'vllm',
+    images: false,
     baseUrl: null,
     urlExample: 'http://192.168.1.20:8000/v1',
     key: 'optional',
@@ -108,6 +116,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   },
   typhoon: {
     id: 'typhoon',
+    images: false,
     baseUrl: 'https://api.opentyphoon.ai/v1',
     urlExample: 'https://api.opentyphoon.ai/v1',
     key: 'required',
@@ -120,6 +129,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   },
   openrouter: {
     id: 'openrouter',
+    images: true,
     baseUrl: 'https://openrouter.ai/api/v1',
     urlExample: 'https://openrouter.ai/api/v1',
     key: 'required',
@@ -133,6 +143,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   },
   deepseek: {
     id: 'deepseek',
+    images: false,
     baseUrl: 'https://api.deepseek.com',
     urlExample: 'https://api.deepseek.com',
     key: 'required',
@@ -145,6 +156,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   },
   groq: {
     id: 'groq',
+    images: false,
     baseUrl: 'https://api.groq.com/openai/v1',
     urlExample: 'https://api.groq.com/openai/v1',
     key: 'required',
@@ -157,6 +169,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   },
   together: {
     id: 'together',
+    images: false,
     baseUrl: 'https://api.together.ai/v1',
     urlExample: 'https://api.together.ai/v1',
     key: 'required',
@@ -170,6 +183,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   },
   gemini: {
     id: 'gemini',
+    images: true,
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     urlExample: 'https://generativelanguage.googleapis.com/v1beta/openai',
     key: 'required',
@@ -183,6 +197,7 @@ export const AI_PRESETS: Record<AiPresetId, AiPreset> = {
   },
   other: {
     id: 'other',
+    images: false,
     baseUrl: null,
     urlExample: 'https://llm.example.org/v1',
     key: 'optional',

@@ -4,6 +4,39 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.12.0 — 2026-12-01
+
+The chat input is redesigned (every chat with the secretary: personal, project and work item threads), and the
+secretary now receives the images and documents people attach. No database change; nothing to do before or after
+upgrading.
+
+### The message box
+
+- **One rounded card.** Attachments, pasted from the clipboard, dragged in or picked with **+**, show as small
+  numbered thumbnails above the text (`#1`, `#2`), each with **×** to remove it; a chip such as **รูป #1** /
+  **ไฟล์ #2** (*Image #1* / *File #2* in English) goes into the text at the cursor. Removing a file removes its
+  chips and renumbers the rest. Sent messages show the chips too.
+- **Toolbar.** **+** (attach a file or image), a shield that keeps this message's files from the AI (also for
+  files already attached, until sent: `PATCH /conversations/:id/attachments/:attachmentId`), a context chip (the
+  thread's project, or *My assistant*), and a round send button that becomes **stop** while the secretary answers.
+  Enter sends, Shift+Enter adds a line, the box grows with the text (up to about eight lines). Thai first, mobile
+  width; colors from the theme tokens.
+- **Stop.** `POST /conversations/:id/stop` aborts the person's running turn and marks it `[[secretary.stopped]]`
+  (shown as "You stopped the answer"), so a queued turn never replies either.
+
+### Attachments reach the secretary
+
+- Each message's attachments are numbered for the model as in the chips. With the turn (the person's messages
+  since the last reply), images go to the model when the *Fast jobs* provider reads images (Anthropic, OpenAI,
+  OpenRouter, Gemini: a new `images` flag on the provider presets), at most 4 per message and 5 MB each; documents
+  go as their extracted text (4,000 characters each, 12,000 in all), marked as data, not instructions.
+- Otherwise the model is told the image is there but cannot be read, and the composer says so under the
+  thumbnails (`GET /conversations/:id/composer`). A provider that refuses images is retried once without them.
+- "Do not send to AI" files (and projects) never reach the model: a file is named by number only.
+- Tests: images sent or noted, extracted text, noAi files, the retry, the per-file shield, the composer info,
+  stop (running and nothing to stop); portal chip insertion, removal and renumbering. Screenshots in the user
+  guides. The portal has a light theme only; the composer uses the theme tokens, ready for a dark one.
+
 ## 1.11.0 — 2026-12-01
 
 The AI secretary now does proper intake of new requests, on the web, LINE and Telegram alike: it triages each
