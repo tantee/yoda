@@ -1043,10 +1043,12 @@ jobs:
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Yoda $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" ${pre:+"$pre"} "$@"
 
-  # Yoda Reporter in the Chrome Web Store and Edge Add-ons (docs/releasing.md, "Yoda Reporter in the stores"): the
+  # Yoda Tester in the Chrome Web Store and Edge Add-ons (docs/releasing.md, "Yoda Tester in the stores"): the
   # store zip of this release, uploaded and submitted through each store's API. Each store runs only when all of its
   # secrets exist (in the release environment or the repository) and otherwise logs which names are missing and skips;
-  # a store that refuses the upload fails its step (re-run the job once the store is ready). Never for a pre-release:
+  # a submission still in review (Chrome NOT_UPDATEABLE, Edge InProgressSubmission) is a warning, and the version goes
+  # up later with the Stores workflow (.github/workflows/stores.yml, by hand, for a tag); any other refusal fails its
+  # step (re-run the job once the store is ready). Never for a pre-release:
   # a store version only goes up, and a candidate's would be live for everyone. The first upload of each store is made
   # by hand (neither API creates an item).
   stores:

@@ -8,22 +8,41 @@
 // `chrome` reads CWS_EXTENSION_ID, CWS_PUBLISHER_ID and CWS_SERVICE_ACCOUNT_KEY (the service account's JSON key) and
 // uses the Chrome Web Store API v2 with a service-account token. `edge` reads EDGE_PRODUCT_ID, EDGE_CLIENT_ID and
 // EDGE_API_KEY and uses the Edge Add-ons API v1.1. When any of its variables is unset or empty, each prints which
-// names are missing (never a value) and exits 0: the store is simply not set up yet. A store that answers with an
-// error exits 1 with the store's message. Secret values are never printed; the access token stays in memory.
+// names are missing (never a value) and exits 0: the store is simply not set up yet. A store that cannot take an
+// update because a submission is still in review (Chrome: NOT_UPDATEABLE; Edge: InProgressSubmission) prints a
+// GitHub warning and exits 0: nothing is wrong, the version goes up by hand once the review ends (the Stores
+// workflow, docs/releasing.md). Any other error exits 1 with the store's message. Secret values are never printed;
+// the access token stays in memory.
 import { createSign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { manifestVersion, OFFICIAL_EXTENSION_ID } from '@yoda/shared'
 
 export type Env = Record<string, string | undefined>
-export type Deps = { fetch: typeof fetch; sleep: (ms: number) => Promise<void>; log: (line: string) => void; now: () => number }
+export type Deps = { fetch: typeof fetch; sleep: (ms: number) => Promise<void>; log: (line: string) => void; now: () => number; warn?: (line: string) => void }
+/** What a store did with this release. */
+export type StoreResult = 'skipped' | 'published' | 'in-review'
 
 const defaults: Deps = {
   fetch: (...a) => fetch(...a),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   log: (line) => console.log(line),
   now: () => Date.now(),
+  // A GitHub Actions warning annotation: shown on the run, without failing it.
+  warn: (line) => console.log(`::warning::${line}`),
 }
+
+const warnOf = (deps: Deps) => deps.warn ?? ((line: string) => deps.log(`::warning::${line}`))
+
+/** Chrome Web Store: the item has a submission in review (google.rpc.ErrorInfo reason NOT_UPDATEABLE). */
+export function cwsInReview(text: string): boolean {
+  return /NOT_UPDATEABLE/.test(text) || /item that is in review/i.test(text)
+}
+
+const CWS_IN_REVIEW =
+  'Chrome Web Store: an earlier submission of this item is still in review, so this version was not uploaded. Nothing is wrong: once the review ends, upload it by hand with Actions → Stores → Run workflow, tag v<version> (docs/releasing.md).'
+const EDGE_IN_REVIEW =
+  'Edge Add-ons: an earlier submission is still in certification, so this version was not submitted. Once it ends, run Actions → Stores → Run workflow with this tag (docs/releasing.md).'
 
 export const CHROME_ENV = ['CWS_EXTENSION_ID', 'CWS_PUBLISHER_ID', 'CWS_SERVICE_ACCOUNT_KEY'] as const
 export const EDGE_ENV = ['EDGE_PRODUCT_ID', 'EDGE_CLIENT_ID', 'EDGE_API_KEY'] as const
@@ -99,7 +118,7 @@ export async function serviceAccountToken(keyJson: string, deps: Deps = defaults
 type CwsUpload = { uploadState?: string; crxVersion?: string; lastAsyncUploadState?: string }
 
 /** Uploads the store zip as the item's new draft, waits for it, then publishes it (review first, as the store decides). */
-export async function publishChrome(zipPath: string, env: Env, deps: Deps = defaults): Promise<'skipped' | 'published'> {
+export async function publishChrome(zipPath: string, env: Env, deps: Deps = defaults): Promise<StoreResult> {
   const gaps = missing(env, CHROME_ENV)
   if (gaps.length) {
     deps.log(`Chrome Web Store: skipped, not set up (missing ${gaps.join(', ')}; docs/releasing.md).`)
@@ -113,7 +132,14 @@ export async function publishChrome(zipPath: string, env: Env, deps: Deps = defa
   const item = `publishers/${encodeURIComponent(publisher)}/items/${id}`
 
   const up = await deps.fetch(`${CWS}/upload/v2/${item}:upload`, { method: 'POST', headers: { ...auth, 'content-type': 'application/zip' }, body: readFileSync(zipPath) })
-  if (!up.ok) throw new StoreError(`Chrome Web Store refused the upload (HTTP ${up.status}): ${await body(up)}`)
+  if (!up.ok) {
+    const text = await body(up)
+    if (cwsInReview(text)) {
+      warnOf(deps)(CWS_IN_REVIEW)
+      return 'in-review'
+    }
+    throw new StoreError(`Chrome Web Store refused the upload (HTTP ${up.status}): ${text}`)
+  }
   let state = ((await up.json()) as CwsUpload).uploadState
   for (let i = 0; state === 'IN_PROGRESS' && i < 30; i++) {
     await deps.sleep(10_000)
@@ -125,7 +151,14 @@ export async function publishChrome(zipPath: string, env: Env, deps: Deps = defa
   deps.log('Chrome Web Store: uploaded.')
 
   const pub = await deps.fetch(`${CWS}/v2/${item}:publish`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ publishType: 'DEFAULT_PUBLISH' }) })
-  if (!pub.ok) throw new StoreError(`Chrome Web Store refused to publish (HTTP ${pub.status}): ${await body(pub)}`)
+  if (!pub.ok) {
+    const text = await body(pub)
+    if (cwsInReview(text)) {
+      warnOf(deps)(CWS_IN_REVIEW.replace('this version was not uploaded', 'this version was uploaded as a draft but not submitted'))
+      return 'in-review'
+    }
+    throw new StoreError(`Chrome Web Store refused to publish (HTTP ${pub.status}): ${text}`)
+  }
   const out = (await pub.json()) as { state?: string; warningInfo?: { warnings?: { reason?: string; description?: string }[] } }
   for (const w of out.warningInfo?.warnings ?? []) deps.log(`Chrome Web Store warning: ${w.reason ?? ''} ${w.description ?? ''}`.trim())
   if (out.state === 'REJECTED' || out.state === 'CANCELLED') throw new StoreError(`Chrome Web Store: the submission is ${out.state}`)
@@ -161,7 +194,7 @@ const edgeFailure = (what: string, op: EdgeOperation) =>
   new StoreError(`Edge Add-ons ${what} ${op.status ?? 'failed'}${op.errorCode ? ` (${op.errorCode})` : ''}: ${[op.message, ...(op.errors ?? []).map((e) => e.message)].filter(Boolean).join('; ')}`)
 
 /** Uploads the store zip as the product's draft, waits for it, then submits the draft for certification. */
-export async function publishEdge(zipPath: string, env: Env, notes: string, deps: Deps = defaults): Promise<'skipped' | 'published'> {
+export async function publishEdge(zipPath: string, env: Env, notes: string, deps: Deps = defaults): Promise<StoreResult> {
   const gaps = missing(env, EDGE_ENV)
   if (gaps.length) {
     deps.log(`Edge Add-ons: skipped, not set up (missing ${gaps.join(', ')}; docs/releasing.md).`)
@@ -173,14 +206,36 @@ export async function publishEdge(zipPath: string, env: Env, notes: string, deps
   const base = `${EDGE}/products/${product}/submissions`
 
   const up = await deps.fetch(`${base}/draft/package`, { method: 'POST', headers: { ...headers, 'content-type': 'application/zip' }, body: readFileSync(zipPath) })
-  if (up.status !== 202) throw new StoreError(`Edge Add-ons refused the upload (HTTP ${up.status}): ${await body(up)}${up.status === 401 ? ' (an expired API key? Partner Center, Publish API)' : ''}`)
+  if (up.status !== 202) {
+    const text = await body(up)
+    if (/InProgressSubmission/.test(text)) {
+      warnOf(deps)(EDGE_IN_REVIEW)
+      return 'in-review'
+    }
+    throw new StoreError(`Edge Add-ons refused the upload (HTTP ${up.status}): ${text}${up.status === 401 ? ' (an expired API key? Partner Center, Publish API)' : ''}`)
+  }
   const upOp = await edgeWait(`${base}/draft/package/operations/${operationId(up.headers.get('location'))}`, headers, 'upload', deps)
+  if (upOp.errorCode === 'InProgressSubmission') {
+    warnOf(deps)(EDGE_IN_REVIEW)
+    return 'in-review'
+  }
   if (upOp.status !== 'Succeeded') throw edgeFailure('upload', upOp)
   deps.log('Edge Add-ons: uploaded.')
 
   const pub = await deps.fetch(base, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ notes }) })
-  if (pub.status !== 202) throw new StoreError(`Edge Add-ons refused to publish (HTTP ${pub.status}): ${await body(pub)}`)
+  if (pub.status !== 202) {
+    const text = await body(pub)
+    if (/InProgressSubmission/.test(text)) {
+      warnOf(deps)(EDGE_IN_REVIEW)
+      return 'in-review'
+    }
+    throw new StoreError(`Edge Add-ons refused to publish (HTTP ${pub.status}): ${text}`)
+  }
   const pubOp = await edgeWait(`${base}/operations/${operationId(pub.headers.get('location'))}`, headers, 'publish', deps)
+  if (pubOp.errorCode === 'InProgressSubmission') {
+    warnOf(deps)(EDGE_IN_REVIEW)
+    return 'in-review'
+  }
   if (pubOp.status !== 'Succeeded') throw edgeFailure('publish', pubOp)
   deps.log('Edge Add-ons: submitted for certification; it goes live once certification passes.')
   return 'published'

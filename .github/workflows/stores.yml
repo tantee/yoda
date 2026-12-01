@@ -1,0 +1,82 @@
+# Uploads and submits the Yoda Tester store package of an existing release to the Chrome Web Store and Edge Add-ons,
+# by hand (docs/releasing.md, "Yoda Tester in the stores"). The release workflow's `stores` job does the same after
+# each final release; run this one when that job could not, typically because an earlier submission was still in
+# review (a warning on the release run, not a failure), once the review has ended.
+#
+# Input: the release tag (v1.15.0). It uses the store zip already on that GitHub Release (yoda-tester-<version>-store.zip,
+# or yoda-reporter-<version>-store.zip for releases before the rename), never a new build, and refuses a draft or a
+# pre-release (a store version only goes up, and a candidate would reach everyone). The same secrets and the same
+# script (apps/extension/scripts/store.ts) as the release job; a store without its secrets is skipped.
+name: Stores
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish to the stores (e.g. v1.15.0)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: stores
+  cancel-in-progress: false
+
+jobs:
+  stores:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read # read the release and download its asset
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: tools
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @yoda/extension...
+      - name: the store zip from the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          printf '%s\n' "$TAG" | grep -Eqx 'v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})' ||
+            { echo "::error::Not a final release tag: $TAG (v<x.y.z>; pre-releases never go to the stores)."; exit 1; }
+          info=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease) ||
+            { echo "::error::No GitHub Release for $TAG."; exit 1; }
+          [ "$(printf '%s' "$info" | jq -r '.isDraft or .isPrerelease')" = false ] ||
+            { echo "::error::$TAG is a draft or a pre-release: it never goes to the stores."; exit 1; }
+          version=${TAG#v}
+          mkdir -p "$RUNNER_TEMP/store"
+          for name in "yoda-tester-$version-store.zip" "yoda-reporter-$version-store.zip"; do
+            if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP/store" 2> /dev/null; then
+              echo "STORE_ZIP=$RUNNER_TEMP/store/$name" >> "$GITHUB_ENV"
+              echo "VERSION=$version" >> "$GITHUB_ENV"
+              ls -l "$RUNNER_TEMP/store"
+              exit 0
+            fi
+          done
+          echo "::error::The release $TAG has no store zip (yoda-tester-$version-store.zip): releases before 1.13.0 have none."
+          exit 1
+      - name: Chrome Web Store
+        env:
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
+        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "$STORE_ZIP"
+      - name: Edge Add-ons
+        # Also when the Chrome Web Store step failed: the stores are independent.
+        if: ${{ !cancelled() && env.STORE_ZIP != '' }}
+        env:
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts edge "$STORE_ZIP"

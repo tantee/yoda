@@ -4,6 +4,21 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.15.1 — 2026-12-02
+
+A release no longer fails when a store is still reviewing an earlier submission, and a release's store package can
+be pushed to the stores by hand later. Nothing to do before upgrading; nothing changes on a Yoda host.
+
+- **In review is a warning.** The release's `stores` job treats "an earlier submission is still in review" (Chrome
+  Web Store `NOT_UPDATEABLE`, "You may not edit or publish an item that is in review"; Edge Add-ons
+  `InProgressSubmission`) as a warning on the run that says what to do next, not a failed release (1.15.0's run
+  failed this way while the first submission was in review). Other store errors still fail the step.
+- **Stores workflow.** New `.github/workflows/stores.yml` (**Actions → Stores → Run workflow**, or
+  `gh workflow run stores.yml -f tag=v1.15.1`): uploads and submits the store zip already on the GitHub Release of
+  that tag (`yoda-tester-<version>-store.zip`, or `yoda-reporter-…` before 1.15.0) with the same secrets and script;
+  refuses drafts and pre-releases and builds nothing. docs/releasing.md, "Publishing a release to the stores by
+  hand".
+
 ## 1.15.0 — 2026-12-02
 
 Yoda Reporter is now **Yoda Tester** (Thai: **Yoda เทสเตอร์**), the name of what it is: a tester's tool that files

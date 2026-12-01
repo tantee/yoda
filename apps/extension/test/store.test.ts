@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { CWS_SCOPE, missing, operationId, publishChrome, publishEdge, StoreError, updatesXml, type Deps } from '../scripts/store'
+import { CWS_SCOPE, cwsInReview, missing, operationId, publishChrome, publishEdge, StoreError, updatesXml, type Deps } from '../scripts/store'
 
 const ID = 'hcnhkfonaflhcknbhcphbfgpdfmgmibm'
 const STORE_ID = 'a'.repeat(32)
@@ -91,6 +91,62 @@ describe('publishChrome', () => {
     await expect(publishChrome(zip, { ...chromeEnv, CWS_SERVICE_ACCOUNT_KEY: 'not json' }, deps(fakeFetch([]).f))).rejects.toThrow(/not JSON/)
     const google = fakeFetch([() => json(401, { error: 'invalid_grant' })])
     await expect(publishChrome(zip, chromeEnv, deps(google.f))).rejects.toThrow(/refused the service account/)
+  })
+})
+
+describe('a submission still in review', () => {
+  // v1.15.0's stores job: the owner's first submission was in review, and Google answered 400 FAILED_PRECONDITION.
+  const notUpdateable = () =>
+    json(400, {
+      error: {
+        code: 400,
+        message: 'You may not edit or publish an item that is in review.',
+        status: 'FAILED_PRECONDITION',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'NOT_UPDATEABLE', domain: 'chromewebstore.googleapis.com' }],
+      },
+    })
+
+  it('Chrome: a refused upload is a warning, not a failure', async () => {
+    const log: string[] = []
+    const warn: string[] = []
+    const { f, calls } = fakeFetch([() => json(200, { access_token: 't' }), notUpdateable])
+    expect(await publishChrome(zip, chromeEnv, { ...deps(f, log), warn: (l) => warn.push(l) })).toBe('in-review')
+    expect(calls).toHaveLength(2)
+    expect(warn.join('\n')).toMatch(/still in review.*Actions → Stores → Run workflow/)
+  })
+
+  it('Chrome: a refused publish after the upload is a warning too', async () => {
+    const warn: string[] = []
+    const { f } = fakeFetch([() => json(200, { access_token: 't' }), () => json(200, { uploadState: 'SUCCEEDED' }), notUpdateable])
+    expect(await publishChrome(zip, chromeEnv, { ...deps(f), warn: (l) => warn.push(l) })).toBe('in-review')
+    expect(warn.join('\n')).toMatch(/uploaded as a draft but not submitted/)
+  })
+
+  it('Chrome: without a warn hook the warning is a GitHub annotation in the log', async () => {
+    const log: string[] = []
+    const { f } = fakeFetch([() => json(200, { access_token: 't' }), notUpdateable])
+    expect(await publishChrome(zip, chromeEnv, deps(f, log))).toBe('in-review')
+    expect(log.join('\n')).toMatch(/^::warning::Chrome Web Store: an earlier submission/m)
+  })
+
+  it('Chrome: other 400s still fail', async () => {
+    const { f } = fakeFetch([() => json(200, { access_token: 't' }), () => json(400, { error: { message: 'The manifest version must be higher', status: 'INVALID_ARGUMENT' } })])
+    await expect(publishChrome(zip, chromeEnv, deps(f))).rejects.toThrow(/version must be higher/)
+    expect(cwsInReview('{"error":{"status":"INVALID_ARGUMENT"}}')).toBe(false)
+  })
+
+  it('Edge: InProgressSubmission on upload or publish is a warning', async () => {
+    const warn: string[] = []
+    const refused = fakeFetch([() => json(409, { errorCode: 'InProgressSubmission', message: 'A submission is in progress' })])
+    expect(await publishEdge(zip, edgeEnv, 'n', { ...deps(refused.f), warn: (l) => warn.push(l) })).toBe('in-review')
+    const op = fakeFetch([
+      () => new Response(null, { status: 202, headers: { location: 'op' } }),
+      () => json(200, { status: 'Succeeded' }),
+      () => new Response(null, { status: 202, headers: { location: 'op2' } }),
+      () => json(200, { status: 'Failed', errorCode: 'InProgressSubmission' }),
+    ])
+    expect(await publishEdge(zip, edgeEnv, 'n', { ...deps(op.f), warn: (l) => warn.push(l) })).toBe('in-review')
+    expect(warn).toHaveLength(2)
   })
 })
 
