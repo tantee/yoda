@@ -67,6 +67,7 @@ export function mergeLatest(
 /** Stable markers the core stores as system message text, mapped to i18n keys. */
 const SYSTEM_MARKERS: Record<string, string> = {
   'secretary.not_ready': 'chat.marker.secretaryNotReady',
+  'secretary.stopped': 'chat.marker.secretaryStopped',
   'request.done': 'chat.marker.requestDone',
   'intake.created': 'chat.marker.intakeCreated',
   'intake.accepted': 'chat.marker.intakeAccepted',

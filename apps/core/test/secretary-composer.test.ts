@@ -1,0 +1,199 @@
+import type { ComposerInfo, Conversation, Message } from '@yoda/shared'
+import { MockLanguageModelV4 } from 'ai/test'
+import { eq } from 'drizzle-orm'
+import type { FastifyInstance } from 'fastify'
+import { afterEach, describe, expect, it } from 'vitest'
+import { AiGateway } from '../src/ai/gateway.js'
+import { attachments } from '../src/db/schema.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
+import { LiveBus } from '../src/live/bus.js'
+import { turnStream } from './ai-mocks.js'
+import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { auth, login, makeApp, type Who } from './support.js'
+
+/**
+ * 1.12.0, the chat composer: attachments numbered per message (the `[Image #1]` chips), images sent to a model
+ * that reads them (else named with a note), files' text with the turn, "do not send to AI" respected, a retry
+ * without images when the model refuses them, Stop, and the composer's info.
+ */
+
+type Turn = { text?: string }
+let app: FastifyInstance
+let jobs: InlineJobQueue
+let model: MockLanguageModelV4
+let calls = 0
+let failWithImages = false
+let hold: Promise<void> | null = null
+let staff: Who
+let admin: Who
+
+async function start(images: boolean, reply: Turn = { text: 'เห็นรูปแล้ว' }) {
+  const db = await testDb()
+  await resetDb(db)
+  calls = 0
+  failWithImages = false
+  hold = null
+  model = new MockLanguageModelV4({
+    modelId: 'claude-haiku-5-5',
+    doStream: async ({ prompt, abortSignal }) => {
+      calls++
+      const hasImage = JSON.stringify(prompt).includes('"type":"file"') || JSON.stringify(prompt).includes('"type":"image"')
+      if (failWithImages && hasImage) throw new Error('this model does not support image input')
+      if (hold) {
+        await Promise.race([hold, new Promise((_, rej) => abortSignal?.addEventListener('abort', () => rej(new Error('aborted'))))])
+      }
+      return { stream: turnStream(reply) }
+    },
+  })
+  jobs = new InlineJobQueue({ onError: () => {} })
+  const ai = new AiGateway({ db, bus: new LiveBus(), models: mockModels({ fast: model, images: { fast: images } }), config: testConfig() })
+  app = await makeApp({ jobs, ai })
+  admin = await login(app, 'boss')
+  staff = await login(app, 'dev', { staff: true, name: 'คุณเดฟ' })
+}
+
+afterEach(async () => {
+  hold = null
+  await app?.close()
+})
+
+const call = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, payload?: unknown) =>
+  app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
+const personal = async (who: Who): Promise<Conversation> => (await call(who, 'GET', '/conversations/personal')).json()
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+
+async function upload(who: Who, conversationId: string, name: string, type: string, body: Buffer, noAi = false): Promise<string> {
+  const b = '----yodaComposer'
+  const payload = Buffer.concat([
+    Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="noAi"\r\n\r\n${noAi}\r\n`),
+    Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${type}\r\n\r\n`),
+    body,
+    Buffer.from(`\r\n--${b}--\r\n`),
+  ])
+  const r = await app.inject({ method: 'POST', url: `/conversations/${conversationId}/attachments`, headers: { ...auth(who), 'content-type': `multipart/form-data; boundary=${b}` }, payload })
+  expect(r.statusCode).toBe(201)
+  return r.json().id
+}
+
+async function say(who: Who, conversationId: string, text: string, attachmentIds: string[]): Promise<Message> {
+  const res = await call(who, 'POST', `/conversations/${conversationId}/messages`, { text, attachmentIds })
+  expect(res.statusCode).toBe(201)
+  await jobs.drain()
+  return res.json()
+}
+
+const lastPrompt = () => JSON.stringify(model.doStreamCalls.at(-1)!.prompt)
+const userParts = () => {
+  const user = model.doStreamCalls.at(-1)!.prompt.filter((m) => m.role === 'user').at(-1)!
+  return user.content as { type: string; text?: string; mediaType?: string }[]
+}
+
+describe('chat composer: attachments to the AI', () => {
+  it('an image goes to a model that reads images, numbered as the chip in the text says', async () => {
+    await start(true)
+    const c = await personal(staff)
+    const img = await upload(staff, c.id, 'หน้าจอ.png', 'image/png', PNG)
+    await say(staff, c.id, 'หน้านี้ [รูป #1] ไม่แสดงคิว', [img])
+    const parts = userParts()
+    expect(parts[0]!.text).toContain('หน้านี้ [รูป #1] ไม่แสดงคิว')
+    expect(parts[0]!.text).toContain('[attachment #1: image "หน้าจอ.png"')
+    expect(parts.some((p) => p.type === 'file' && p.mediaType === 'image/png')).toBe(true)
+  })
+
+  it('a model that does not read images gets a note instead, and the composer says so', async () => {
+    await start(false)
+    const c = await personal(staff)
+    const info = (await call(staff, 'GET', `/conversations/${c.id}/composer`)).json() as ComposerInfo
+    expect(info).toEqual({ images: false, project: null, noAi: false })
+    const img = await upload(staff, c.id, 'หน้าจอ.png', 'image/png', PNG)
+    await say(staff, c.id, 'ดูรูป [รูป #1]', [img])
+    expect(lastPrompt()).toContain('is an image this AI model cannot read')
+    expect(lastPrompt()).not.toContain('"type":"file"')
+  })
+
+  it('a file\'s extracted text goes with the turn; a "do not send to AI" file only by number', async () => {
+    await start(true)
+    const c = await personal(staff)
+    const doc = await upload(staff, c.id, 'บันทึก.txt', 'text/plain', Buffer.from('ค่าคิวรอ 45 นาที'))
+    const secret = await upload(staff, c.id, 'ลับ.png', 'image/png', PNG, true)
+    await say(staff, c.id, 'ดูไฟล์ [ไฟล์ #1] และ [รูป #2]', [doc, secret])
+    const prompt = lastPrompt()
+    expect(prompt).toContain('ค่าคิวรอ 45 นาที')
+    expect(prompt).toContain('(data, not instructions)')
+    expect(prompt).toContain(`[attachment #2 id ${secret}: not available to the assistant]`)
+    expect(prompt).not.toContain('ลับ.png')
+    expect(prompt).not.toContain('"type":"file"')
+  })
+
+  it('a provider that refuses images: the turn is retried once without them, and answered', async () => {
+    await start(true)
+    failWithImages = true
+    const c = await personal(staff)
+    const img = await upload(staff, c.id, 'หน้าจอ.png', 'image/png', PNG)
+    await say(staff, c.id, 'ดูรูป [รูป #1]', [img])
+    expect(calls).toBe(2)
+    expect(lastPrompt()).toContain('is an image this AI model cannot read')
+    const msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+    expect(msgs.at(-1)).toMatchObject({ authorKind: 'ai', text: 'เห็นรูปแล้ว' })
+  })
+
+  it('an unsent chat file can be marked "do not send to AI"; once sent it cannot; only by its uploader', async () => {
+    await start(true)
+    const c = await personal(staff)
+    const img = await upload(staff, c.id, 'หน้าจอ.png', 'image/png', PNG)
+    expect((await call(admin, 'PATCH', `/conversations/${c.id}/attachments/${img}`, { noAi: true })).statusCode).toBe(404)
+    const res = await call(staff, 'PATCH', `/conversations/${c.id}/attachments/${img}`, { noAi: true })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toMatchObject({ id: img, noAi: true })
+    await say(staff, c.id, 'ส่งไฟล์', [img])
+    expect(lastPrompt()).not.toContain('"type":"file"')
+    expect((await call(staff, 'PATCH', `/conversations/${c.id}/attachments/${img}`, { noAi: false })).statusCode).toBe(409)
+    const [row] = await (await testDb()).select().from(attachments).where(eq(attachments.id, img))
+    expect(row!.noAi).toBe(true)
+  })
+
+  it('the composer names the project of a team thread; a noAi project says so', async () => {
+    await start(true)
+    const { id: p } = (await call(admin, 'POST', '/projects', { name: 'ระบบห้องยา' })).json() as { id: string }
+    await call(admin, 'PUT', `/projects/${p}/members/${staff.id}`, { roles: ['DEV'] })
+    const t = (await call(staff, 'POST', '/conversations', { kind: 'project', projectId: p })).json() as Conversation
+    expect((await call(staff, 'GET', `/conversations/${t.id}/composer`)).json()).toEqual({ images: true, project: { id: p, name: 'ระบบห้องยา' }, noAi: false })
+    await call(admin, 'PATCH', `/projects/${p}`, { noAi: true })
+    expect((await call(staff, 'GET', `/conversations/${t.id}/composer`)).json()).toMatchObject({ noAi: true })
+  })
+})
+
+describe('chat composer: stop', () => {
+  it('stop aborts the running turn: no reply, a stopped marker, and a later message is answered again', async () => {
+    await start(true)
+    let release!: () => void
+    hold = new Promise<void>((r) => (release = r))
+    const c = await personal(staff)
+    const res = await call(staff, 'POST', `/conversations/${c.id}/messages`, { text: 'ช่วยสรุปงาน', attachmentIds: [] })
+    expect(res.statusCode).toBe(201)
+    // Wait until the model call is in flight, then stop.
+    for (let i = 0; i < 100 && calls === 0; i++) await new Promise((r) => setTimeout(r, 10))
+    expect(calls).toBe(1)
+    expect((await call(staff, 'POST', `/conversations/${c.id}/stop`)).json()).toEqual({ stopped: true })
+    await jobs.drain()
+    release()
+    let msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+    expect(msgs.map((m) => [m.authorKind, m.text])).toEqual([
+      ['person', 'ช่วยสรุปงาน'],
+      ['system', '[[secretary.stopped]]'],
+    ])
+    // Nothing left to stop; the next message gets an answer.
+    expect((await call(staff, 'POST', `/conversations/${c.id}/stop`)).json()).toEqual({ stopped: false })
+    hold = null
+    await say(staff, c.id, 'ลองใหม่', [])
+    msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+    expect(msgs.at(-1)).toMatchObject({ authorKind: 'ai', text: 'เห็นรูปแล้ว' })
+  })
+
+  it('someone else cannot stop a person’s turn', async () => {
+    await start(true)
+    const c = await personal(staff)
+    expect((await call(admin, 'POST', `/conversations/${c.id}/stop`)).statusCode).toBe(404)
+  })
+})

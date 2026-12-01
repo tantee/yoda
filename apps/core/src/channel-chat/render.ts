@@ -25,6 +25,7 @@ const FAILED: Record<string, { th: string; en: string }> = {
 }
 const MARKERS: Record<string, { th: string; en: string }> = {
   'secretary.not_ready': { th: 'ผู้ช่วยยังไม่พร้อมใช้งาน', en: 'The assistant is not available yet' },
+  'secretary.stopped': { th: 'หยุดคำตอบของผู้ช่วยแล้ว', en: 'The assistant stopped answering' },
   'request.done': { th: 'คำขอของคุณเสร็จสมบูรณ์แล้ว', en: 'Your request is complete' },
   'intake.created': { th: 'สร้างงานจากสรุปที่ยืนยันแล้ว', en: 'The work item was created from your confirmed summary' },
   'intake.accepted': { th: 'รับเรื่องแล้ว งานเริ่มดำเนินการต่อได้ทันที', en: 'Your request was accepted and moves on right away' },

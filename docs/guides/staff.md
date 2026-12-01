@@ -114,8 +114,17 @@ have their own threads too.
   OPD has about 1,200 appointments a day".
 - The secretary answers with cards: a new request to accept, knowledge it saved (as a draft), a work item it
   created with an **Open** button.
-- Attach files and images with the paper clip. <kbd>Enter</kbd> sends, <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a
-  line.
+- **The message box.** Paste a screenshot, drag files in, or press **+**. Each file shows as a numbered thumbnail
+  above the text (**×** removes it), and a chip such as **รูป #1** / **ไฟล์ #2** goes into the text where the cursor
+  is, so you can say which one you mean. The secretary receives images when its AI model reads them (otherwise a
+  note under the thumbnails says it sees only the names) and the text of documents (PDF, Word, Excel, CSV ...).
+  The shield keeps this message's files from the AI. The chip next to it shows where you are talking (your
+  assistant, or the thread's project). <kbd>Enter</kbd> sends, <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line; the
+  box grows as you type. While the secretary answers, the send button becomes **stop**.
+
+  ![The message box with two attachments and their chips](../images/chat-composer-attachments.webp)
+
+  ![The send button becomes stop while the secretary answers](../images/chat-composer-stop.webp)
 - A thread that a requester can see says so at the top. Do not post internal notes there.
 
 ### New requests: one question at a time

@@ -91,6 +91,8 @@ export type AiProviderSpec = {
   key: 'required' | 'optional' | 'none'
   selfHosted: boolean
   sendsDimensions: boolean
+  /** Chat messages may carry images. */
+  images: boolean
   tokenParam: 'max_completion_tokens' | 'max_tokens'
   models: Record<AiRole, readonly string[]>
   keyUrl?: string
@@ -109,6 +111,7 @@ export function providerSpec(type: AiProviderType): AiProviderSpec {
       key: 'required',
       selfHosted: false,
       sendsDimensions: false,
+      images: true,
       tokenParam: 'max_tokens',
       models: ANTHROPIC_PRESET.models,
       keyUrl: ANTHROPIC_PRESET.keyUrl,

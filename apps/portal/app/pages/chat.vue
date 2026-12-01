@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Conversation, IntakeView, Message } from '@yoda/shared'
+import type { ComposerInfo, Conversation, IntakeView, Message } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { applySent, isSecretaryTyping, mergeLatest, mergeMessages, threadIcon } from '~/utils/chat'
 
@@ -80,8 +80,23 @@ const editIntake = (intakeId: string, version: number) =>
   })
 watch(selectedId, () => {
   intake.value = null
+  composerInfo.value = null
   void loadIntake()
+  void loadComposerInfo()
 })
+
+// The composer: whether the secretary's model reads images, and the thread's project (a context chip).
+const composerInfo = ref<ComposerInfo | null>(null)
+async function loadComposerInfo() {
+  const id = selectedId.value
+  if (!id) return
+  try {
+    const info = await api<ComposerInfo>(`/conversations/${id}/composer`)
+    if (id === selectedId.value) composerInfo.value = info
+  } catch {
+    // no chip and no note; sending still works
+  }
+}
 
 // Personal/intake first, then the rest by latest activity.
 function ordered(list: Conversation[]): Conversation[] {
@@ -289,7 +304,15 @@ onBeforeUnmount(() => {
               </EmptyState>
             </template>
           </ChatMessageList>
-          <ChatComposer :key="selected.id" :conversation-id="selected.id" @sent="onSent" />
+          <ChatComposer
+            :key="selected.id"
+            :conversation-id="selected.id"
+            :answering="typing"
+            :info="composerInfo"
+            :context-label="selected.kind === 'personal' || selected.kind === 'intake' ? t('chat.personal') : selected.title"
+            @sent="onSent"
+            @stop="loadLatest"
+          />
         </template>
         <div v-else-if="loading" class="pa-4" data-testid="chat-loading"><SkeletonList :rows="4" /></div>
         <p v-else class="pa-4 text-medium-emphasis">{{ t('chat.select') }}</p>
