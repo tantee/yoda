@@ -13,6 +13,11 @@
 #   which core serves to managed browsers), packed from the clean release zip with the EXTENSION_CRX_KEY secret and
 #   verified against the committed keys/yoda-reporter.pub. Without that secret a release still publishes, with a
 #   warning, no CRX and a line in the notes; a key that does not match keys/yoda-reporter.pub fails the release.
+# - The extension is also a set of GitHub Release assets: yoda-reporter-<version>.zip (self-hosting), the store
+#   package yoda-reporter-<version>-store.zip (no `key`, no `update_url`), and with the CRX, yoda-reporter-<version>.crx
+#   and yoda-reporter-updates.xml (the update manifest IT points ExtensionInstallForcelist at, through
+#   releases/latest/download/). The stores job then uploads and publishes the store package to the Chrome Web Store
+#   and Edge Add-ons, each only when its secrets exist (it skips cleanly otherwise), and never for a pre-release.
 # - A pull request touching the release files, or a manual run (it has no inputs), is always a dry run: the same
 #   builds for linux/amd64 and linux/arm64 on native runners, merged in a registry local to the job, nothing
 #   pushed, no packages permission, the bundle signed with a throwaway key made in the job (never stored or uploaded), and install.sh verifying it end to end against a local HTTP server.
@@ -527,6 +532,39 @@ jobs:
           rm -f "$eph/crx.pem"
           crx3 verify "$out" --expect-id "$id"
           echo "throwaway CRX ID: $id"
+      - name: collect the extension release assets
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          # The self-hosted zip and the store zip (build:zip wrote both; check:dist checked both), and with a CRX, the
+          # CRX and its update manifest naming the CRX's release download URL. A dry run's CRX is throwaway-signed:
+          # its assets are made and checked the same way, never uploaded.
+          # The zips are named after apps/extension/package.json's version: the tag's on a release (meta checks it),
+          # the last release's on a dry run (whose $VERSION, 0.0.0-dryrun.N, is no extension version).
+          pkg=$(jq -r .version apps/extension/package.json)
+          ext="$RUNNER_TEMP/extension-assets"
+          mkdir -p "$ext"
+          cp "apps/extension/release/yoda-reporter-$pkg.zip" "$ext/yoda-reporter-$VERSION.zip"
+          cp "apps/extension/release-store/yoda-reporter-$pkg-store.zip" "$ext/yoda-reporter-$VERSION-store.zip"
+          unzip -p "$ext/yoda-reporter-$VERSION-store.zip" manifest.json | jq -e '(has("key") or has("update_url")) | not' > /dev/null ||
+            { echo "::error::the store zip's manifest has a key or update_url"; exit 1; }
+          crx="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"
+          if [ -f "$crx" ]; then
+            cp "$crx" "$ext/"
+            apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts updates-xml "$pkg" \
+              "https://github.com/$REPO/releases/download/v$VERSION/yoda-reporter-$VERSION.crx" > "$ext/yoda-reporter-updates.xml"
+            cat "$ext/yoda-reporter-updates.xml"
+          fi
+          ls -l "$ext"
+      - name: keep the extension assets for the release job
+        if: needs.meta.outputs.real == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-assets
+          path: ${{ runner.temp }}/extension-assets/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digest-*
@@ -970,6 +1008,10 @@ jobs:
         with:
           name: release-bundle
           path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-assets
+          path: extension-assets
       - name: create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -983,8 +1025,59 @@ jobs:
           # The asset names install.sh and install-runner.sh download (bundle.sh writes them).
           set -- assets/install.sh "assets/yoda-$VERSION.tar.gz" assets/SHA256SUMS assets/SHA256SUMS.minisig \
             assets/install-runner.sh "assets/yoda-runner-$VERSION.mjs"
+          # Yoda Reporter: the self-hosted zip and the store zip always; the CRX and yoda-reporter-updates.xml with a CRX.
+          set -- "$@" "extension-assets/yoda-reporter-$VERSION.zip" "extension-assets/yoda-reporter-$VERSION-store.zip"
+          if [ "$CRX" != false ]; then
+            set -- "$@" "extension-assets/yoda-reporter-$VERSION.crx" extension-assets/yoda-reporter-updates.xml
+          fi
           for f in "$@"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done
           pre=''
           [ "$PRERELEASE" != true ] || pre=--prerelease
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Yoda $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" ${pre:+"$pre"} "$@"
+
+  # Yoda Reporter in the Chrome Web Store and Edge Add-ons (docs/releasing.md, "Yoda Reporter in the stores"): the
+  # store zip of this release, uploaded and submitted through each store's API. Each store runs only when all of its
+  # secrets exist (in the release environment or the repository) and otherwise logs which names are missing and skips;
+  # a store that refuses the upload fails its step (re-run the job once the store is ready). Never for a pre-release:
+  # a store version only goes up, and a candidate's would be live for everyone. The first upload of each store is made
+  # by hand (neither API creates an item).
+  stores:
+    if: ${{ !cancelled() && !failure() && needs.meta.outputs.real == 'true' && needs.meta.outputs.prerelease != 'true' && needs.release.result == 'success' }}
+    needs: [meta, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: tools
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @yoda/extension...
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-assets
+          path: extension-assets
+      - name: Chrome Web Store
+        env:
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
+        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "extension-assets/yoda-reporter-$VERSION-store.zip"
+      - name: Edge Add-ons
+        # Also when the Chrome Web Store step failed: the stores are independent.
+        if: ${{ !cancelled() }}
+        env:
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts edge "extension-assets/yoda-reporter-$VERSION-store.zip"

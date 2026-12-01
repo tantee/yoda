@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import {
   OFFICIAL_EXTENSION_ID,
   chromiumappRedirect,
+  storeListingId,
   extensionTokenRe,
   type ExtensionAuthorize,
   type ExtensionGrant,
@@ -50,10 +51,23 @@ const CODE_TTL_MS = 60_000
 const DAY_MS = 86_400_000
 const LAST_USED_THROTTLE_MS = 60_000
 
-/** `extension.allowedIds` plus the official ID (null until the owner commits its key). */
-export function effectiveAllowedIds(settings: { get(key: 'extension.allowedIds'): string[] | undefined } | null | undefined): string[] {
-  const ids = [...(settings?.get('extension.allowedIds') ?? [])]
-  if (OFFICIAL_EXTENSION_ID && !ids.includes(OFFICIAL_EXTENSION_ID)) ids.push(OFFICIAL_EXTENSION_ID)
+type AllowKey = 'extension.allowedIds' | 'extension.chromeStoreUrl' | 'extension.edgeStoreUrl'
+
+/**
+ * `extension.allowedIds`, the official ID (null until the owner commits its key), and the item IDs of the store
+ * listings an admin set (`extension.chromeStoreUrl`, `extension.edgeStoreUrl`): a store assigns its own ID.
+ */
+export function effectiveAllowedIds(settings: { get(key: AllowKey): unknown } | null | undefined): string[] {
+  const listed = settings?.get('extension.allowedIds')
+  const ids = Array.isArray(listed) ? listed.filter((x): x is string => typeof x === 'string') : []
+  const add = (id: string | null | undefined) => {
+    if (id && !ids.includes(id)) ids.push(id)
+  }
+  add(OFFICIAL_EXTENSION_ID)
+  const chrome = settings?.get('extension.chromeStoreUrl')
+  if (typeof chrome === 'string') add(storeListingId('chrome', chrome))
+  const edge = settings?.get('extension.edgeStoreUrl')
+  if (typeof edge === 'string') add(storeListingId('edge', edge))
   return ids
 }
 

@@ -2430,6 +2430,14 @@
           "label": "เก็บบันทึก console และ network (วัน)",
           "help": "นับจากวันที่ปิดงาน 0 = เก็บไว้ตลอด"
         },
+        "chromeStoreUrl": {
+          "label": "หน้า Chrome เว็บสโตร์",
+          "help": "หน้าของส่วนขยายใน Chrome เว็บสโตร์ https://chromewebstore.google.com/detail/… เมื่อกำหนดแล้ว หน้าช่วยเหลือจะแสดงปุ่ม \"ติดตั้ง Yoda แจ้งปัญหา\" แทนขั้นตอน zip และส่วนขยายจากสโตร์เชื่อมต่อได้"
+        },
+        "edgeStoreUrl": {
+          "label": "หน้า Edge Add-ons",
+          "help": "หน้าของส่วนขยายใน Edge Add-ons https://microsoftedge.microsoft.com/addons/detail/… ผู้ใช้ Edge จะได้ลิงก์สโตร์นี้ก่อน"
+        },
         "dirs": {
           "label": "โฟลเดอร์ไฟล์ส่วนขยาย",
           "help": "ที่ที่ core หาไฟล์ zip และ CRX สำหรับดาวน์โหลด กำหนดได้จาก environment เท่านั้น"
@@ -3151,8 +3159,13 @@
       "title": "Yoda แจ้งปัญหา (ส่วนขยายเบราว์เซอร์)",
       "what": "ส่วนขยายสำหรับ Chrome และ Edge ที่ช่วยแจ้งข้อบกพร่องของระบบที่กำลังทดสอบ: เก็บภาพหน้าจอหรือวิดีโอสั้น ๆ console log และคำขอที่ล้มเหลว ให้คุณวาดเน้น เบลอ หรือทำโมเสกก่อน แล้วส่งเป็นงานในโครงการที่ถูกต้อง",
       "disabled": "Yoda แห่งนี้ปิดการใช้ส่วนขยายไว้",
-      "download": "ดาวน์โหลด",
-      "downloadZip": "ดาวน์โหลด Yoda แจ้งปัญหา {v} (zip)",
+      "installButton": "ติดตั้ง Yoda แจ้งปัญหา",
+      "chromeStore": "Chrome เว็บสโตร์",
+      "edgeStore": "Edge Add-ons",
+      "fromStore": "หรือจาก {store}",
+      "storeText": "จะเปิดหน้า Yoda แจ้งปัญหาใน {store}: กด \"เพิ่มลงใน Chrome\" (หรือ \"รับ\" ใน Edge) แล้วปักหมุดไอคอนไว้ที่แถบเครื่องมือ สโตร์จะอัปเดตให้เอง",
+      "installZip": "ติดตั้ง Yoda แจ้งปัญหา {v} (zip)",
+      "zipIntro": "Yoda แจ้งปัญหายังไม่อยู่ในสโตร์สำหรับเบราว์เซอร์นี้ จึงติดตั้งจากไฟล์ zip:",
       "notAvailable": "การติดตั้งนี้ยังไม่มีไฟล์ส่วนขยาย สร้างได้ด้วยคำสั่ง",
       "install": "ติดตั้ง",
       "step1": "แตกไฟล์ zip ไว้ในโฟลเดอร์ที่จะไม่ลบทิ้ง",
@@ -3173,6 +3186,8 @@
       "managedText": "ฝ่าย IT ติดตั้ง Yoda Reporter บน Chrome และ Edge ที่องค์กรดูแลได้ และให้อัปเดตจาก Yoda นี้เอง ด้วยนโยบาย ExtensionSettings ผู้ทดสอบจึงไม่ต้องใช้ไฟล์ zip หรือเปิด Developer mode",
       "extensionId": "รหัสส่วนขยาย (Extension ID)",
       "updateUrl": "URL สำหรับอัปเดต",
+      "forcelistChrome": "ExtensionInstallForcelist จาก Chrome เว็บสโตร์",
+      "forcelistEdge": "ExtensionInstallForcelist จาก Edge Add-ons",
       "policyJson": "ExtensionSettings (JSON)",
       "itGuide": "คู่มือ IT: Chrome, Edge และ Intune"
     }

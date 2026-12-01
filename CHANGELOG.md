@@ -4,6 +4,50 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.13.0 — 2026-12-01
+
+Yoda Reporter is ready for the Chrome Web Store and Edge Add-ons: staff install it with one click from Help instead
+of the zip and developer mode, and every release updates the store listings by itself once their secrets are set.
+Nothing to do before upgrading; the store buttons appear once an admin sets the store pages.
+
+### Install Yoda Reporter with one click
+
+- **Help → Install Yoda Reporter** opens the extension's store page when an admin has set it (new settings
+  **Chrome Web Store page** and **Edge Add-ons page** under System settings → Yoda Reporter): Edge Add-ons first in
+  Edge, the Chrome Web Store otherwise. Without a store page, Help shows the zip and the install steps as before.
+- A store assigns the extension its own ID: core allows the ID in a store page's address to connect, besides the
+  official `hcnhkfonaflhcknbhcphbfgpdfmgmibm` and `extension.allowedIds`. Clearing a store page disconnects that copy.
+- Help's **Managed install** section adds the `ExtensionInstallForcelist` entries for the store copies.
+
+### Store package and listing kit
+
+- `build:zip` also writes `release-store/yoda-reporter-<version>-store.zip`: the same files, the manifest without
+  `key` and `update_url`, which the stores refuse; `check:dist` checks it as a store package. Permissions are
+  unchanged (already minimal: `activeTab`, `scripting`, `storage`, `identity`, `offscreen`, optional `tabCapture`,
+  optional per-site host access).
+- `docs/store/`: Thai and English listing text, single purpose, a justification per permission, the data-use
+  disclosures, the privacy policy (its GitHub page is the policy URL), the 128px icon, a 300px logo for Edge, three
+  1280x800 screenshots (from the real extension against the e2e stub, `STORE_SHOTS=1`), a 440x280 promo tile, and
+  the owner's checklist for the first upload of each store (Unlisted / Hidden).
+
+### Releases
+
+- Each GitHub Release now has the extension as assets: `yoda-reporter-<version>.zip`,
+  `yoda-reporter-<version>-store.zip`, and with the CRX, `yoda-reporter-<version>.crx` and
+  `yoda-reporter-updates.xml` (the update manifest for managed installs through `releases/latest/download/`).
+- New **stores** job (final releases only): uploads the store zip and submits it, to the Chrome Web Store (API v2,
+  service account: `CWS_EXTENSION_ID`, `CWS_PUBLISHER_ID`, `CWS_SERVICE_ACCOUNT_KEY`) and to Edge Add-ons (API v1.1:
+  `EDGE_PRODUCT_ID`, `EDGE_CLIENT_ID`, `EDGE_API_KEY`). A store whose secrets are missing is skipped with the missing
+  names in the log. Setup: docs/releasing.md, "Yoda Reporter in the stores".
+
+### Docs
+
+- IT guide (`docs/guides/extension-admin.md`): choose the source (store, GitHub, or your Yoda), force-install with
+  `ExtensionInstallForcelist` from a store or `ExtensionSettings` for the self-hosted CRX, by Group Policy,
+  registry, Intune or a macOS profile; the managed settings keyed by either ID.
+- Staff, admin, README, development and operations docs point to the store install; developer mode remains only
+  for development and as the fallback while there is no listing.
+
 ## 1.12.0 — 2026-12-01
 
 The chat input is redesigned (every chat with the secretary: personal, project and work item threads), and the
@@ -36,6 +80,7 @@ upgrading.
 - Tests: images sent or noted, extracted text, noAi files, the retry, the per-file shield, the composer info,
   stop (running and nothing to stop); portal chip insertion, removal and renumbering. Screenshots in the user
   guides. The portal has a light theme only; the composer uses the theme tokens, ready for a dark one.
+
 
 ## 1.11.0 — 2026-12-01
 

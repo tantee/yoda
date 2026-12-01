@@ -95,10 +95,25 @@ describe('extension tokens', () => {
   })
 
   it('the effective allowlist adds the official ID to the setting', () => {
-    expect(effectiveAllowedIds({ get: () => [OTHER] })).toEqual([OTHER, OFFICIAL_EXTENSION_ID])
+    expect(effectiveAllowedIds({ get: (k) => (k === 'extension.allowedIds' ? [OTHER] : undefined) })).toEqual([OTHER, OFFICIAL_EXTENSION_ID])
     // The owner's key is committed (keys/yoda-reporter.pub), so the official ID is always allowed.
     expect(OFFICIAL_EXTENSION_ID).toBe('hcnhkfonaflhcknbhcphbfgpdfmgmibm')
     expect(effectiveAllowedIds(undefined)).toEqual([OFFICIAL_EXTENSION_ID])
+  })
+
+  it('adds the item IDs of the store listings an admin set (the stores assign their own IDs)', () => {
+    const chromeId = 'b'.repeat(32)
+    const edgeId = 'c'.repeat(32)
+    const values: Record<string, unknown> = {
+      'extension.allowedIds': [],
+      'extension.chromeStoreUrl': `https://chromewebstore.google.com/detail/yoda-reporter/${chromeId}`,
+      'extension.edgeStoreUrl': `https://microsoftedge.microsoft.com/addons/detail/yoda-reporter/${edgeId}`,
+    }
+    expect(effectiveAllowedIds({ get: (k) => values[k] })).toEqual([OFFICIAL_EXTENSION_ID, chromeId, edgeId])
+    // A URL that is not a listing adds nothing.
+    values['extension.chromeStoreUrl'] = `https://example.org/detail/x/${chromeId}`
+    delete values['extension.edgeStoreUrl']
+    expect(effectiveAllowedIds({ get: (k) => values[k] })).toEqual([OFFICIAL_EXTENSION_ID])
   })
 })
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { manifestVersion } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { buildManifest, FORBIDDEN_MANIFEST_KEYS, FORBIDDEN_PERMISSIONS, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS, REQUIRED_PERMISSIONS } from '../src/manifest'
+import { buildManifest, storeManifest, STORE_FORBIDDEN_MANIFEST_KEYS, FORBIDDEN_MANIFEST_KEYS, FORBIDDEN_PERMISSIONS, OPTIONAL_HOST_PERMISSIONS, OPTIONAL_PERMISSIONS, REQUIRED_PERMISSIONS } from '../src/manifest'
 import vitestConfig from '../vitest.config'
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
@@ -55,6 +55,18 @@ describe('buildManifest', () => {
   it('key is present only with a public key', () => {
     expect(release).not.toHaveProperty('key')
     expect(buildManifest({ yodaVersion: '1.2.0', publicKey: SPKI, target: 'release' }).key).toBe(SPKI)
+  })
+
+  it('store manifest is the release manifest without key and update_url', () => {
+    const withKey = buildManifest({ yodaVersion: '1.2.0', publicKey: SPKI, target: 'release' })
+    const store = storeManifest({ ...withKey, update_url: 'https://yoda.example.org/updates.xml' } as chrome.runtime.ManifestV3) as Record<string, unknown>
+    expect(STORE_FORBIDDEN_MANIFEST_KEYS).toEqual(['key', 'update_url'])
+    expect(store).not.toHaveProperty('key')
+    expect(store).not.toHaveProperty('update_url')
+    const { key: _k, ...rest } = withKey as Record<string, unknown>
+    expect(store).toEqual(rest)
+    // The input is not changed.
+    expect(withKey.key).toBe(SPKI)
   })
 
   it('names Yoda Reporter in both languages through _locales', () => {

@@ -1,4 +1,6 @@
-// Builds the extension: `release` into dist/ (with --zip, release/yoda-reporter-<version>.zip), or `e2e` into
+// Builds the extension: `release` into dist/ (with --zip, release/yoda-reporter-<version>.zip for self-hosting and
+// managed installs, and release-store/yoda-reporter-<version>-store.zip, the same files with the store manifest:
+// no `key`, no `update_url`, for the Chrome Web Store and Edge Add-ons), or `e2e` into
 // dist-e2e/ (the e2e-only host permission and ?tab= target). The manifest `key` comes from keys/yoda-reporter.pub,
 // or YODA_EXTENSION_PUBLIC_KEY_FILE (tests); never a private key.
 // fflate stamps zip entries in local time: build in UTC so every machine writes the same bytes.
@@ -8,7 +10,7 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { zipSync, type Zippable } from 'fflate'
 import { build } from 'vite'
-import { buildManifest, type BuildTarget } from '../src/manifest'
+import { buildManifest, storeManifest, type BuildTarget } from '../src/manifest'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const target = (process.argv[2] ?? 'release') as BuildTarget
@@ -39,7 +41,9 @@ for (const name of ['isolated', 'main']) {
     },
   })
 }
-writeFileSync(join(outDir, 'manifest.json'), `${JSON.stringify(buildManifest({ yodaVersion: version, publicKey: publicKey(), target }), null, 2)}\n`)
+const manifest = buildManifest({ yodaVersion: version, publicKey: publicKey(), target })
+const manifestJson = (m: chrome.runtime.ManifestV3) => `${JSON.stringify(m, null, 2)}\n`
+writeFileSync(join(outDir, 'manifest.json'), manifestJson(manifest))
 
 if (zip) {
   if (target !== 'release') throw new Error('only the release build is zipped')
@@ -53,5 +57,12 @@ if (zip) {
   mkdirSync(release, { recursive: true })
   writeFileSync(join(release, `yoda-reporter-${version}.zip`), zipSync(files))
   console.log(`release/yoda-reporter-${version}.zip`)
+  // The store package: its own directory, so core (which serves release/) never offers it for download.
+  const store = join(root, 'release-store')
+  rmSync(store, { recursive: true, force: true })
+  mkdirSync(store, { recursive: true })
+  files['manifest.json'] = [Buffer.from(manifestJson(storeManifest(manifest))), { mtime: epoch, level: 9 }]
+  writeFileSync(join(store, `yoda-reporter-${version}-store.zip`), zipSync(files))
+  console.log(`release-store/yoda-reporter-${version}-store.zip`)
 }
 console.log(`built ${target} into ${relative(root, outDir)}`)

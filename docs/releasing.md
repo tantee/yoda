@@ -15,6 +15,7 @@ there by default. An internal mirror is optional ([below](#internal-mirror)).
 - [Rotating the signing key](#rotating-the-signing-key)
 - [Rotating the extension key](#rotating-the-extension-key)
 - [A release without the CRX](#a-release-without-the-crx)
+- [Yoda Reporter in the stores](#yoda-reporter-in-the-stores)
 
 ## What a release is
 
@@ -76,7 +77,14 @@ The tag starts [`.github/workflows/release.yml`](../.github/workflows/release.ym
    each tag resolves to the signed digest. No `latest` tag: hosts always pin a version.
 5. **release** creates the GitHub Release for the tag. Its notes are the `CHANGELOG.md` section
    (`ops/install/release-notes.sh`; with `--no-crx` on a release without the CRX). The assets are `install.sh`, `yoda-<version>.tar.gz`, `SHA256SUMS` and
-   `SHA256SUMS.minisig`. A version with a suffix (`-rc.1`, `-beta.2`) is marked as a pre-release.
+   `SHA256SUMS.minisig`, and for Yoda Reporter `yoda-reporter-<version>.zip` (self-hosting),
+   `yoda-reporter-<version>-store.zip` (the store package: no `key`, no `update_url`) and, with the CRX,
+   `yoda-reporter-<version>.crx` and `yoda-reporter-updates.xml` (the update manifest naming that CRX, for managed
+   installs through `releases/latest/download/`, [IT guide](guides/extension-admin.md)). The extension files are
+   not in `SHA256SUMS`: the CRX carries its own signature, and the stores check their own uploads. A version with a
+   suffix (`-rc.1`, `-beta.2`) is marked as a pre-release.
+6. **stores** uploads the store zip to the Chrome Web Store and Edge Add-ons and submits it for review
+   ([below](#yoda-reporter-in-the-stores)), each store only when its secrets exist; never for a pre-release.
 
 A tag that cannot be signed therefore publishes no image tag and no release; the untagged digests it pushed are
 never referenced.
@@ -84,7 +92,7 @@ never referenced.
 **Never delete untagged versions of the ghcr.io packages** (no "delete untagged" cleanup, by hand, by a retention
 policy or by an action). Hosts pull by digest: a version whose tag later moved, or a re-run's earlier digest, can
 still be pinned in some host's `release.env`, and deleting it breaks that host's next pull, restart or restore. The jobs that sign or publish (**images**,
-**manifest**, **bundle** on a release, **tag**, **release**) run in the `release` environment.
+**manifest**, **bundle** on a release, **tag**, **release**, **stores**) run in the `release` environment.
 
 A host runs exactly the signed images: `deploy.sh` pins the bundle's digests in `release.env`
 (`YODA_<NAME>_DIGEST`), and compose runs `<prefix>/<name>:<version>@<digest>`. Moving a tag later changes nothing
@@ -194,8 +202,8 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
 
    ```bash
    git switch main && git pull
-   git tag -s v1.12.0 -m "Yoda 1.12.0"      # -s: a signed tag (needs a GPG or SSH signing key in git)
-   git push origin v1.12.0
+   git tag -s v1.13.0 -m "Yoda 1.13.0"      # -s: a signed tag (needs a GPG or SSH signing key in git)
+   git push origin v1.13.0
    ```
 
 3. **Watch the workflow**: `gh run watch` (or Actions → Release). The multi-arch image builds take the longest.
@@ -203,13 +211,13 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
 4. **Check the release** from a clean machine with the published files:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.12.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.12.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.12.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.13.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.13.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.13.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.12.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.13.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.12.0 --dir /tmp/yoda-check     # on a test host with Docker
+     sh install.sh --version 1.13.0 --dir /tmp/yoda-check     # on a test host with Docker
    ```
 
    Each command runs only when the one before it passed; the `grep` checks that the signature is for this
@@ -225,7 +233,7 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
   kept: the image digests and the signed bundle (artifacts, 7 days). Nothing is rebuilt or signed twice. Never
   start a new run by hand for this: a manual run is always a dry run.
 - **The cause is in the repository** (the changelog, a version, the code): fix it on `main` through a pull
-  request, delete the tag (`git push --delete origin v1.12.0 && git tag -d v1.12.0`) and tag the fixed commit. A
+  request, delete the tag (`git push --delete origin v1.13.0 && git tag -d v1.13.0`) and tag the fixed commit. A
   failed run tagged no image and created no release, so nothing is left to clean up (leave its untagged
   digests: see above).
 - **An image job ran out of time** (45 minutes, `timeout-minutes`): a build that slow is stuck, not busy; the
@@ -277,18 +285,18 @@ Every release's `SHA256SUMS` is signed with the Yoda release key:
 - where it lives: [`keys/yoda-release.pub`](../keys/yoda-release.pub) in this repository, and built into
   `ops/install/install.sh` (`RELEASE_PUBKEY_EMBEDDED`), which checks every download with it.
 
-Check a release by hand (in the directory holding the downloaded assets; `1.12.0` is the version you downloaded):
+Check a release by hand (in the directory holding the downloaded assets; `1.13.0` is the version you downloaded):
 
 ```bash
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.12.0' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.13.0' &&
   sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 `minisign` prints `Trusted comment: yoda release <version>` only for a valid signature, and the `grep` fails
 unless it names the version you downloaded (an older signed `SHA256SUMS` cannot pass for a newer release). With
 the repository checked out, `minisign -Vm SHA256SUMS -p keys/yoda-release.pub` does the same check of the
-signature. The image digests a release runs are in its bundle: `tar -xzOf yoda-1.12.0.tar.gz bundle.env`.
+signature. The image digests a release runs are in its bundle: `tar -xzOf yoda-1.13.0.tar.gz bundle.env`.
 
 ## Pinned build inputs
 
@@ -336,7 +344,7 @@ Hosts that cannot reach GitHub or ghcr.io install from a mirror inside the netwo
 release's directory and the image registry path:
 
 ```bash
-sh install.sh --version 1.12.0 --dir /srv/yoda \
+sh install.sh --version 1.13.0 --dir /srv/yoda \
   --base-url 'https://files.example.org/yoda/releases/{version}/' \
   --image-prefix registry.example.org/group/yoda
 ```
@@ -349,7 +357,7 @@ Two ways to fill the mirror:
 
 - **Copy the published release.** Put the four GitHub Release assets in one directory per version on any static
   HTTPS server, and copy the images with their manifests, for example
-  `docker buildx imagetools create -t registry.example.org/group/yoda/core:1.12.0 ghcr.io/tantee/yoda/core:1.12.0`
+  `docker buildx imagetools create -t registry.example.org/group/yoda/core:1.13.0 ghcr.io/tantee/yoda/core:1.13.0`
   for each of the four images, or set the registry up as a pull-through cache of ghcr.io. The signature stays
   valid, because the files are unchanged. Copied images keep their digests (a digest names content, not a
   registry), so a host given the mirror's `--image-prefix` still runs the digests the signed bundle pins. A mirror
@@ -357,7 +365,7 @@ Two ways to fill the mirror:
   `YODA_IGNORE_BUNDLE_DIGESTS=1` to run its tags (it warns).
 - **Build it in GitLab CI.** `.gitlab-ci.yml` builds the images into the project's registry and, on tags, the
   signed bundle (`release-bundle` job), without digests. It uploads the bundle to the file server under
-  `releases/<version>/`. A mirrored GitHub tag `v1.12.0` becomes release `1.12.0` there. Its CI/CD variables are
+  `releases/<version>/`. A mirrored GitHub tag `v1.13.0` becomes release `1.13.0` there. Its CI/CD variables are
   YODA_RELEASE_SIGNING_KEY (type File: the same `yoda.key`), YODA_RELEASE_SIGNING_PASSWORD (masked) and
   YODA_RELEASE_UPLOAD_URL and YODA_RELEASE_UPLOAD_TOKEN; see the [runbook, section 5](operations.md#5-upgrade-and-rollback).
   The GitLab pipeline also has the manual `deploy` job.
@@ -423,3 +431,76 @@ A key that is set but does not match `keys/yoda-reporter.pub` is **not** treated
 (`EXTENSION_CRX_KEY does not match keys/yoda-reporter.pub`), because its CRX would install as another extension.
 Fix the secret (one-time setup, step 6) and re-run the failed jobs. The GitLab mirror pipeline
 (`.gitlab-ci.yml`) builds no CRX either, so installs from it behave the same way.
+
+## Yoda Reporter in the stores
+
+The listing kit, and the owner's checklist for the first upload of each store by hand, are in
+[docs/store/](store/README.md). After the first upload, the **stores** job of every final release (not a
+pre-release: a store version only goes up, and a candidate would reach everyone) runs
+`apps/extension/scripts/store.ts` on `yoda-reporter-<version>-store.zip`:
+
+- **Chrome Web Store** (API v2): a service-account access token (JWT bearer grant, signed in the job), upload, wait
+  for the upload to finish, then publish (`DEFAULT_PUBLISH`: live once review passes, with the visibility set in the
+  dashboard, Unlisted).
+- **Edge Add-ons** (API v1.1): upload the draft package, wait, then submit it for certification. It runs even when
+  the Chrome step failed.
+
+Each store runs only when all of its secrets are set; otherwise its step logs `skipped, not set up (missing …)`
+with the names (never values) and succeeds. A store that refuses fails its step with the store's message, while the
+GitHub Release is already published: fix the cause (often a previous version still in review) and use **Re-run
+failed jobs**. A store refuses a version it already has, so a re-run after a successful upload fails harmlessly.
+
+The secrets live where the other release secrets do: in the `release` environment (`gh secret set --env release
+NAME`), or at the repository level until one-time setup step 3 moves them. `gh secret set NAME` prompts for the
+value without echoing it; `< file` reads a file. Never paste a value into an issue, a commit or a chat.
+
+### Chrome Web Store API credentials
+
+The method the Chrome Web Store recommends for automation: a Google Cloud **service account** added to the
+publisher. Three secrets: `CWS_EXTENSION_ID`, `CWS_PUBLISHER_ID`, `CWS_SERVICE_ACCOUNT_KEY`.
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a project (for example `yoda-release`)
+   with the same Google account as the Chrome Web Store publisher.
+2. **APIs & Services → Library**, search **Chrome Web Store API**, **Enable**.
+3. **IAM & Admin → Service accounts → Create service account**, name `yoda-cws-publisher`. Grant it no roles.
+4. Open it → **Keys → Add key → Create new key → JSON**. A `.json` file downloads. (If Google refuses because key
+   creation is disabled by an organisation policy, `iam.disableServiceAccountKeyCreation`, use a project outside
+   that organisation; a personal Google account has no such policy.)
+5. In the [Developer Dashboard](https://chrome.google.com/webstore/devconsole) → **Account**: under **Service
+   account**, add the service account's email (`yoda-cws-publisher@<project>.iam.gserviceaccount.com`) and save.
+   A publisher has one service account.
+6. Still in **Account** (publisher settings): copy the **Publisher ID**.
+7. Store the three secrets, then delete the downloaded key file:
+
+   ```bash
+   gh secret set --env release CWS_EXTENSION_ID          # the item ID (docs/store, first upload step 2)
+   gh secret set --env release CWS_PUBLISHER_ID          # the Publisher ID
+   gh secret set --env release CWS_SERVICE_ACCOUNT_KEY < yoda-cws-publisher-*.json
+   rm yoda-cws-publisher-*.json
+   ```
+
+   (Without the `release` environment yet: drop `--env release`.)
+
+The next final release's **stores** log then shows `Chrome Web Store: uploaded.` and `submitted (PENDING_REVIEW)`.
+To revoke: delete the key in the Cloud console (or remove the service account in the dashboard).
+
+### Edge Add-ons API credentials
+
+Free, in Partner Center. Three secrets: `EDGE_PRODUCT_ID`, `EDGE_CLIENT_ID`, `EDGE_API_KEY`.
+
+1. After the first upload by hand ([docs/store](store/README.md#first-upload-to-edge-add-ons-optional-free)), open
+   [Partner Center](https://partner.microsoft.com/dashboard/microsoftedge/public/login?ref=dd) → **Microsoft
+   Edge** → **Publish API**.
+2. If asked, **Enable** the new API experience, then **Create API credentials** (it can take a few minutes).
+   Copy the **Client ID** and the **API key** (shown once). Note the key's **expiry date**: Partner Center shows
+   it; create a new key before then (an expired key makes the step fail with HTTP 401 and a hint).
+3. The **Product ID** is in **Microsoft Edge → Overview → the extension → Extension identity** (a GUID, also in
+   the address bar after `microsoftedge/`).
+4. Store them:
+
+   ```bash
+   gh secret set --env release EDGE_PRODUCT_ID
+   gh secret set --env release EDGE_CLIENT_ID
+   gh secret set --env release EDGE_API_KEY
+   ```
+

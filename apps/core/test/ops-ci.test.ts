@@ -784,7 +784,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
   })
 
   it('orders the jobs: images by digest, then the bundle pinning them is signed and verified, then tags, then the release', () => {
-    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'keycloak-install', 'runner-install', 'release', 'tag', 'upgrade'].sort())
+    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'keycloak-install', 'runner-install', 'release', 'stores', 'tag', 'upgrade'].sort())
     expect(jobs['images-dry']!.needs).toBe('meta')
     expect(jobs['images-dry']!.if).toBe(DRY)
     expect(jobs.images!.needs).toBe('meta')
@@ -814,6 +814,11 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(jobs.release!.if).toBe(
       "${{ !cancelled() && !failure() && needs.meta.outputs.real == 'true' && needs.bundle.result == 'success' && needs.tag.result == 'success' }}",
     )
+    // The stores, after the GitHub Release, never for a pre-release.
+    expect(jobs.stores!.needs).toEqual(['meta', 'release'])
+    expect(jobs.stores!.if).toBe(
+      "${{ !cancelled() && !failure() && needs.meta.outputs.real == 'true' && needs.meta.outputs.prerelease != 'true' && needs.release.result == 'success' }}",
+    )
   })
 
   // GitHub's job conditions, for the subset this workflow uses: a job runs when its `if` holds; an `if` without a
@@ -824,7 +829,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
   const needsOf = (j: string) => [jobs[j]!.needs ?? []].flat()
   const upstream = (j: string): string[] => [...new Set(needsOf(j).flatMap((n) => [n, ...upstream(n)]))]
   const STATUS = /\b(success|failure|cancelled|always)\(\)/
-  const simulate = (real: boolean, fail: string[] = [], ifs: Record<string, string> = {}) => {
+  const simulate = (real: boolean, fail: string[] = [], ifs: Record<string, string> = {}, prerelease = false) => {
     const result: Record<string, 'success' | 'failure' | 'skipped'> = {}
     const order = Object.keys(jobs)
     while (Object.keys(result).length < order.length) {
@@ -842,6 +847,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
             case '!cancelled()': return true
             case "needs.meta.outputs.real == 'true'": return real
             case "needs.meta.outputs.real != 'true'": return !real
+            case "needs.meta.outputs.prerelease != 'true'": return !prerelease
           }
           const m = /^needs\.([\w-]+)\.result == 'success'$/.exec(t)
           if (m) {
@@ -857,7 +863,10 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
   }
 
   it('runs every job of a release and of a dry run, by GitHub\'s rules (simulated: neither path publishes in CI)', () => {
-    expect(simulate(true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'release', 'tag'])
+    expect(simulate(true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'release', 'stores', 'tag'])
+    // A pre-release never goes to the stores; a failed GitHub Release stops them too.
+    expect(simulate(true, [], {}, true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'release', 'tag'])
+    expect(simulate(true, ['release'])).not.toContain('stores')
     expect(simulate(false)).toEqual(['bundle', 'images-dry', 'keycloak-install', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'runner-install', 'upgrade'])
     // A failure anywhere stops what follows: nothing is tagged or released past a failed job.
     expect(simulate(true, ['manifest'])).toEqual(['images', 'manifest', 'meta'])
@@ -871,6 +880,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(simulate(true)).not.toContain('keycloak-install')
     expect(simulate(true)).not.toContain('upgrade')
     expect(simulate(true)).not.toContain('runner-install')
+    expect(simulate(false)).not.toContain('stores')
     expect(simulate(true, [], { 'one-line-install': "${{ !cancelled() && !failure() && needs.bundle.result == 'success' }}" })).toContain('one-line-install')
     // The conditions v1.1.0's first run had: tag and release skipped behind the skipped manifest-dry.
     const before = { tag: REAL, release: REAL }
@@ -903,8 +913,29 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(jobs.release!.permissions).toEqual({ contents: 'write' })
   })
 
+  it('publishes the extension assets with the release, then the store zip to each store whose secrets exist', () => {
+    const collect = step('bundle', (s) => s.name === 'collect the extension release assets').run!
+    expect(collect).toContain('cp "apps/extension/release-store/yoda-reporter-$pkg-store.zip" "$ext/yoda-reporter-$VERSION-store.zip"')
+    expect(collect).toContain('jq -e \'(has("key") or has("update_url")) | not\'')
+    expect(collect).toContain('scripts/store.ts updates-xml "$pkg"')
+    expect(collect).toContain('"https://github.com/$REPO/releases/download/v$VERSION/yoda-reporter-$VERSION.crx" > "$ext/yoda-reporter-updates.xml"')
+    const keep = step('bundle', (s) => s.name === 'keep the extension assets for the release job')
+    expect(keep.if).toBe(REAL)
+    expect(keep.with!.name).toBe('extension-assets')
+    const create = step('release', (s) => s.name === 'create the GitHub Release').run!
+    expect(create).toContain('"extension-assets/yoda-reporter-$VERSION.zip" "extension-assets/yoda-reporter-$VERSION-store.zip"')
+    expect(create).toContain('"extension-assets/yoda-reporter-$VERSION.crx" extension-assets/yoda-reporter-updates.xml')
+    expect(jobs.stores!.permissions).toEqual({ contents: 'read' })
+    const chrome = step('stores', (s) => s.name === 'Chrome Web Store')
+    expect(chrome.env).toEqual({ CWS_EXTENSION_ID: '${{ secrets.CWS_EXTENSION_ID }}', CWS_PUBLISHER_ID: '${{ secrets.CWS_PUBLISHER_ID }}', CWS_SERVICE_ACCOUNT_KEY: '${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}' })
+    expect(chrome.run).toBe('apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "extension-assets/yoda-reporter-$VERSION-store.zip"')
+    const edge = step('stores', (s) => s.name === 'Edge Add-ons')
+    expect(edge.if).toBe('${{ !cancelled() }}')
+    expect(edge.env).toEqual({ EDGE_PRODUCT_ID: '${{ secrets.EDGE_PRODUCT_ID }}', EDGE_CLIENT_ID: '${{ secrets.EDGE_CLIENT_ID }}', EDGE_API_KEY: '${{ secrets.EDGE_API_KEY }}' })
+  })
+
   it('runs the signing and publishing jobs in the `release` environment (v* tags only); a dry run in none', () => {
-    for (const j of ['images', 'manifest', 'tag', 'release']) expect(jobs[j]!.environment, j).toBe('release')
+    for (const j of ['images', 'manifest', 'tag', 'release', 'stores']) expect(jobs[j]!.environment, j).toBe('release')
     expect(jobs.bundle!.environment).toBe("${{ needs.meta.outputs.real == 'true' && 'release' || '' }}")
     for (const j of ['meta', 'images-dry', 'manifest-dry', 'one-line-install']) expect(jobs[j]!.environment, j).toBeUndefined()
   })
@@ -923,7 +954,12 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
 
   it('keeps secrets out of the file and out of run scripts (they reach scripts as env only)', () => {
     const refs = [...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]!)
-    expect([...new Set(refs)].sort()).toEqual(['EXTENSION_CRX_KEY', 'GITHUB_TOKEN', 'MINISIGN_PASSWORD', 'MINISIGN_SECRET_KEY'])
+    expect([...new Set(refs)].sort()).toEqual(
+      ['CWS_EXTENSION_ID', 'CWS_PUBLISHER_ID', 'CWS_SERVICE_ACCOUNT_KEY', 'EDGE_API_KEY', 'EDGE_CLIENT_ID', 'EDGE_PRODUCT_ID', 'EXTENSION_CRX_KEY', 'GITHUB_TOKEN', 'MINISIGN_PASSWORD', 'MINISIGN_SECRET_KEY'].sort(),
+    )
+    // The store secrets reach only the stores job's own steps.
+    for (const [name, job] of Object.entries(jobs))
+      for (const st of job.steps) if (/secrets\.(CWS|EDGE)_/.test(JSON.stringify(st.env ?? {}))) expect(name).toBe('stores')
     for (const job of Object.values(jobs)) for (const s of job.steps) expect(s.run ?? '', s.name).not.toMatch(/\$\{\{/)
     expect(text).not.toMatch(/BEGIN [A-Z ]*PRIVATE KEY|untrusted comment|RW[A-Za-z0-9+/]{50,}/)
     expect(text).not.toMatch(/\b\d{1,3}(\.\d{1,3}){3}\b/)

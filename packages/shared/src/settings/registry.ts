@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { isExtensionId } from '../extension-id.js'
+import { isExtensionId, storeListingId } from '../extension-id.js'
 import { AiPresetId } from './ai-presets.js'
 import { AiProviderList } from './ai-providers.js'
 
@@ -78,6 +78,14 @@ const extensionIds = z.preprocess(
   (v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v),
   z.array(z.string().refine(isExtensionId, 'must be a 32-letter extension ID (a-p)')),
 )
+/** A Yoda Reporter store listing (its detail page), whose item ID core then allows to connect. */
+const storeUrl = (store: 'chrome' | 'edge') =>
+  url.refine(
+    (u) => storeListingId(store, u) !== null,
+    store === 'chrome'
+      ? 'must be the Chrome Web Store page of the extension, https://chromewebstore.google.com/detail/<name>/<id>'
+      : 'must be the Edge Add-ons page of the extension, https://microsoftedge.microsoft.com/addons/detail/<name>/<id>',
+  )
 /** One DNS host name, lower case (no scheme, port, path, wildcard or IP address), as the proxy serves it. */
 export const PROXY_HOST_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const hostName = z.preprocess(
@@ -318,6 +326,10 @@ const DEFS = [
   def('extension.maxVideoSeconds', int(5, 60), { category: 'extension' }, { default: 30 }),
   def('extension.mediaRetentionDays', int(0, 3650), { category: 'extension' }, { default: 180 }),
   def('extension.logRetentionDays', int(0, 3650), { category: 'extension' }, { default: 90 }),
+  // The extension's store listings (docs/store/README.md). When set, the Help page's "Install Yoda Reporter" opens the
+  // store instead of the zip steps, and the listing's item ID (the stores assign their own) may connect like the official one.
+  def('extension.chromeStoreUrl', storeUrl('chrome'), { category: 'extension' }),
+  def('extension.edgeStoreUrl', storeUrl('edge'), { category: 'extension' }),
   // Where core finds the release zip and CRX it serves (the first directory holding a file wins).
   def('extension.dirs', list, { category: 'extension', envName: 'YODA_EXTENSION_DIRS' }, { ...boot, default: ['/srv/yoda-extension', '/app/extension'] }),
   // Lives on the Keycloak server; the UI only explains it.

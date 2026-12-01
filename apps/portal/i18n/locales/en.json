@@ -2430,6 +2430,14 @@
           "label": "Keep console and network logs (days)",
           "help": "Counted from when the item is closed. 0 keeps them."
         },
+        "chromeStoreUrl": {
+          "label": "Chrome Web Store page",
+          "help": "The extension's page in the Chrome Web Store, https://chromewebstore.google.com/detail/…. When set, Help shows \"Install Yoda Reporter\" instead of the zip steps, and the store's copy may connect."
+        },
+        "edgeStoreUrl": {
+          "label": "Edge Add-ons page",
+          "help": "The extension's page in Edge Add-ons, https://microsoftedge.microsoft.com/addons/detail/…. Edge users get this store first."
+        },
         "dirs": {
           "label": "Extension file folders",
           "help": "Where core finds the zip and CRX it serves for download. Set in the environment only."
@@ -3151,8 +3159,13 @@
       "title": "Yoda Reporter (browser extension)",
       "what": "A Chrome and Edge extension for reporting defects in the system you test: it captures a screenshot or a short video, the console log and failed requests, lets you highlight, blur or mosaic, and files a work item in the right project.",
       "disabled": "The extension is turned off in this Yoda.",
-      "download": "Download",
-      "downloadZip": "Download Yoda Reporter {v} (zip)",
+      "installButton": "Install Yoda Reporter",
+      "chromeStore": "Chrome Web Store",
+      "edgeStore": "Edge Add-ons",
+      "fromStore": "Or from {store}",
+      "storeText": "Opens Yoda Reporter in {store}: press Add (\"Add to Chrome\" or \"Get\"), then pin its icon to the toolbar. The store keeps it up to date.",
+      "installZip": "Install Yoda Reporter {v} (zip)",
+      "zipIntro": "Yoda Reporter is not in a store for this browser yet, so it is installed from the zip:",
       "notAvailable": "Not available in this install; build it with",
       "install": "Install",
       "step1": "Unzip it into a folder you will keep.",
@@ -3173,6 +3186,8 @@
       "managedText": "IT can install Yoda Reporter on managed Chrome and Edge and keep it updated from this Yoda with the ExtensionSettings policy. Testers then need no zip and no Developer mode.",
       "extensionId": "Extension ID",
       "updateUrl": "Update URL",
+      "forcelistChrome": "ExtensionInstallForcelist, from the Chrome Web Store",
+      "forcelistEdge": "ExtensionInstallForcelist, from Edge Add-ons",
       "policyJson": "ExtensionSettings (JSON)",
       "itGuide": "IT guide: Chrome, Edge and Intune"
     }

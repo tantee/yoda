@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- The 440x280 small promo tile (docs/store/images/promo-small-440x280.png). Original art: the Yoda Reporter "Y" tile
+     and an abstract report card, in the portal's blue and gray. Re-render: docs/store/README.md, "Images". -->
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: Plex; font-weight: 400; src: url(../../../apps/extension/node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2); }
+@font-face { font-family: Plex; font-weight: 600; src: url(../../../apps/extension/node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2); }
+@font-face { font-family: Plex; font-weight: 400; src: url(../../../apps/extension/node_modules/@fontsource/ibm-plex-sans-thai/files/ibm-plex-sans-thai-thai-400-normal.woff2); unicode-range: U+0E00-0E7F; }
+@font-face { font-family: Plex; font-weight: 600; src: url(../../../apps/extension/node_modules/@fontsource/ibm-plex-sans-thai/files/ibm-plex-sans-thai-thai-600-normal.woff2); unicode-range: U+0E00-0E7F; }
+html, body { margin: 0; }
+.tile { width: 440px; height: 280px; position: relative; overflow: hidden; font-family: Plex, sans-serif; color: #fff;
+  background: linear-gradient(135deg, #0B2545 0%, #133A6E 55%, #1F5FBF 100%); }
+.mark { position: absolute; left: 28px; top: 30px; width: 64px; height: 64px; border-radius: 15px; background: #1F5FBF;
+  box-shadow: 0 6px 18px rgba(0,0,0,.25), inset 0 0 0 1px rgba(255,255,255,.18); }
+.name { position: absolute; left: 108px; top: 30px; }
+.name .th { font-size: 27px; font-weight: 600; line-height: 1.15; }
+.name .en { font-size: 16px; font-weight: 400; color: #C9D8EE; margin-top: 2px; }
+.tag { position: absolute; left: 28px; top: 118px; width: 190px; font-size: 15px; line-height: 1.45; color: #E3ECF8; }
+.card { position: absolute; right: -14px; top: 104px; width: 214px; height: 150px; border-radius: 12px; background: #F4F6F9;
+  box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+.bar { height: 18px; border-radius: 12px 12px 0 0; background: #DDE3EB; }
+.mosaic { position: absolute; left: 14px; top: 32px; width: 130px; height: 36px; display: grid; grid-template-columns: repeat(10, 1fr); }
+.mosaic i { display: block; }
+.line { position: absolute; left: 14px; height: 9px; border-radius: 5px; background: #C3CCD8; }
+.btn { position: absolute; left: 14px; top: 112px; width: 56px; height: 22px; border-radius: 6px; background: #1F5FBF; }
+.step { position: absolute; left: 80px; top: 98px; width: 20px; height: 20px; border-radius: 50%; background: #C0392B; color: #fff;
+  font-size: 12px; font-weight: 600; display: grid; place-items: center; }
+</style>
+</head>
+<body>
+<div class="tile">
+  <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M19 15 L32 31 L45 15 M32 31 V50" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <div class="name"><div class="th">Yoda แจ้งปัญหา</div><div class="en">Yoda Reporter</div></div>
+  <div class="tag">แจ้งข้อบกพร่อง<br>พร้อมภาพหน้าจอ วิดีโอสั้น<br>และ log ส่งตรงเข้า Yoda<br>ของหน่วยงาน</div>
+  <div class="card">
+    <div class="bar"></div>
+    <div class="mosaic" id="mosaic"></div>
+    <div class="line" style="top:80px;width:150px"></div>
+    <div class="line" style="top:94px;width:96px"></div>
+    <div class="btn"></div>
+    <svg style="position:absolute;left:96px;top:84px" width="80" height="50" viewBox="0 0 80 50" aria-hidden="true">
+      <path d="M74 44 L14 12" stroke="#C0392B" stroke-width="3" stroke-linecap="round"/>
+      <path d="M14 12 L27 13 M14 12 L20 24" stroke="#C0392B" stroke-width="3" stroke-linecap="round"/>
+    </svg>
+    <div class="step">1</div>
+  </div>
+</div>
+<script>
+// A fixed mosaic pattern of blues and grays (no randomness: the same tile every render).
+const tones = ['#8FA9CC', '#A9B9CF', '#7D97BD', '#B7C4D6', '#94A6BF']
+const m = document.getElementById('mosaic')
+for (let i = 0; i < 30; i++) { const b = document.createElement('i'); b.style.background = tones[(i * 7 + (i >> 2)) % tones.length]; m.appendChild(b) }
+</script>
+</body>
+</html>

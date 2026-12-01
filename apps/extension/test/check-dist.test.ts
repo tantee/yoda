@@ -100,6 +100,22 @@ describe('check-dist', () => {
       expect(checkDist(dir({ ...clean(), 'injected/main.js': code }), VERSION, ID), code).not.toEqual([])
   })
 
+  it('checks a *-store.zip as the store package: no key and no update_url, every other rule the same', () => {
+    const storeFiles = manifestWith({ key: undefined })
+    const zipOf = (files: Files, name: string) => {
+      const d = mkdtempSync(join(tmpdir(), 'check-dist-store-'))
+      const zip = join(d, name)
+      writeFileSync(zip, zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)]))))
+      return zip
+    }
+    expect(checkDist(zipOf(storeFiles, 'yoda-reporter-1.2.0-store.zip'), VERSION, ID)).toEqual([])
+    expect(checkDist(zipOf(clean(), 'yoda-reporter-1.2.0-store.zip'), VERSION, ID).join('\n')).toMatch(/store manifest has key/)
+    expect(checkDist(dir(manifestWith({ key: undefined, update_url: 'https://yoda.example.org/u.xml' })), VERSION, ID, { store: true }).join('\n')).toMatch(/store manifest has update_url/)
+    expect(checkDist(dir(manifestWith({ key: undefined, permissions: ['activeTab', 'tabs'] })), VERSION, ID, { store: true }).join('\n')).toMatch(/tabs/)
+    // The same keyless manifest is refused as a self-hosted release.
+    expect(checkDist(zipOf(storeFiles, 'yoda-reporter-1.2.0.zip'), VERSION, ID).join('\n')).toMatch(/no key/)
+  })
+
   it('refuses a missing manifest', () => {
     const f = clean()
     delete f['manifest.json']
