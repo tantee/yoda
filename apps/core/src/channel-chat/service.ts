@@ -397,6 +397,12 @@ export async function flushBatch(deps: ChannelChatDeps, run: JobRun): Promise<vo
     .returning()
   if (!batch) return
   const channel = batch.channel as ChatChannel
+  // The account may have been unlinked (LINE unfollow, a blocked bot, unlinked in the portal), chat turned off or
+  // the person's role left the audience while the batch waited: then the stored messages get no AI turn and no reply.
+  if (!(await stillMayChat(deps, batch))) {
+    console.info(`channel-chat: ${channel} turn dropped for person ${batch.personId} (no longer linked or allowed)`)
+    return
+  }
   const stop = keepTyping(deps, channel, batch.externalId)
   try {
     // Final attempt: an unexpected error posts the failure marker (and it goes to the person) instead of a retry.
@@ -406,6 +412,15 @@ export async function flushBatch(deps: ChannelChatDeps, run: JobRun): Promise<vo
   }
   console.info(`channel-chat: ${channel} turn answered for person ${batch.personId}`)
   await deliverReplies(deps, batch)
+}
+
+/** The batch's account is still linked to its person, chat is on, and the person's role may chat there. */
+async function stillMayChat(deps: ChannelChatDeps, batch: Batch): Promise<boolean> {
+  const channel = batch.channel as ChatChannel
+  if ((await linkedPerson(deps.db, channel, batch.externalId)) !== batch.personId) return false
+  if (!(await chatOn(deps.db, deps.config, channel))) return false
+  const me = await personAsMe(deps.db, batch.personId)
+  return !!me && audienceAllows(chatSettings(deps.config, channel).audience, me.isStaff)
 }
 
 function keepTyping(deps: ChannelChatDeps, channel: ChatChannel, externalId: string): () => void {

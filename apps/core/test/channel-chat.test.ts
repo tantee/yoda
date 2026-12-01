@@ -112,8 +112,13 @@ async function settle() {
     await jobs.drain()
   }
 }
+/**
+ * Links an account as the code flow does: `linked_at` from the app clock, a moment ago. (Postgres' own now() has
+ * microseconds and its own clock, so it may sort after a webhook's millisecond timestamp from the same instant, and
+ * an unfollow sent right away would then look older than the link and be ignored.)
+ */
 const link = (who: Who, channel: 'line' | 'telegram', externalId: string) =>
-  db().insert(channelLinks).values({ personId: who.id, channel, externalId })
+  db().insert(channelLinks).values({ personId: who.id, channel, externalId, linkedAt: new Date(Date.now() - 1000) })
 
 function lineWebhook(events: unknown[]) {
   const body = JSON.stringify({ destination: 'Utest', events })
@@ -184,6 +189,27 @@ describe('chat from LINE / Telegram: the link gate', () => {
     expect(await db().select().from(messages)).toHaveLength(0)
     // Chat on, but the channel's notifications off: chat is off too.
     expect((await app.inject({ url: '/me/channel-chat', headers: auth(dev) })).json()).toEqual({ available: { line: false, telegram: false }, filesNoAi: false })
+  })
+
+  it('an unfollow in the same millisecond as the link (app clock) still unlinks', async () => {
+    const at = Date.now()
+    await db().insert(channelLinks).values({ personId: dev.id, channel: 'line', externalId: LINE_USER, linkedAt: new Date(at) })
+    await lineWebhook([{ type: 'unfollow', timestamp: at, source: { type: 'user', userId: LINE_USER } }])
+    expect(await db().select().from(channelLinks)).toHaveLength(0)
+  })
+
+  it('messages waiting in a batch get no AI turn once the account is unlinked before the flush', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    await tgWebhook(tgMsg({ text: 'ข้อความก่อนยกเลิกการเชื่อม' }))
+    await channelChatIdle()
+    // Unlinked in the portal while the debounce window is still open.
+    expect((await app.inject({ method: 'DELETE', url: '/me/channel-links/telegram', headers: auth(dev) })).statusCode).toBe(204)
+    await settle()
+    expect(model.doStreamCalls).toHaveLength(0)
+    expect(tg.messages.filter((m) => m.chatId === String(TG_CHAT))).toHaveLength(0)
+    // The message the person wrote stays in their conversation, without a reply.
+    expect((await history(dev)).map((m) => [m.authorKind, m.text])).toEqual([['person', 'ข้อความก่อนยกเลิกการเชื่อม']])
+    expect(await db().select().from(channelChatBatches)).toHaveLength(0)
   })
 
   it('unlinking (LINE unfollow) stops the chat: the next message gets the link reply', async () => {
