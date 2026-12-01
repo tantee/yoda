@@ -202,8 +202,8 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
 
    ```bash
    git switch main && git pull
-   git tag -s v1.15.0 -m "Yoda 1.15.0"      # -s: a signed tag (needs a GPG or SSH signing key in git)
-   git push origin v1.15.0
+   git tag -s v1.15.1 -m "Yoda 1.15.1"      # -s: a signed tag (needs a GPG or SSH signing key in git)
+   git push origin v1.15.1
    ```
 
 3. **Watch the workflow**: `gh run watch` (or Actions → Release). The multi-arch image builds take the longest.
@@ -211,13 +211,13 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
 4. **Check the release** from a clean machine with the published files:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.1/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.1/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.1/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.15.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.15.1' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.15.0 --dir /tmp/yoda-check     # on a test host with Docker
+     sh install.sh --version 1.15.1 --dir /tmp/yoda-check     # on a test host with Docker
    ```
 
    Each command runs only when the one before it passed; the `grep` checks that the signature is for this
@@ -233,7 +233,7 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
   kept: the image digests and the signed bundle (artifacts, 7 days). Nothing is rebuilt or signed twice. Never
   start a new run by hand for this: a manual run is always a dry run.
 - **The cause is in the repository** (the changelog, a version, the code): fix it on `main` through a pull
-  request, delete the tag (`git push --delete origin v1.15.0 && git tag -d v1.15.0`) and tag the fixed commit. A
+  request, delete the tag (`git push --delete origin v1.15.1 && git tag -d v1.15.1`) and tag the fixed commit. A
   failed run tagged no image and created no release, so nothing is left to clean up (leave its untagged
   digests: see above).
 - **An image job ran out of time** (45 minutes, `timeout-minutes`): a build that slow is stuck, not busy; the
@@ -285,18 +285,18 @@ Every release's `SHA256SUMS` is signed with the Yoda release key:
 - where it lives: [`keys/yoda-release.pub`](../keys/yoda-release.pub) in this repository, and built into
   `ops/install/install.sh` (`RELEASE_PUBKEY_EMBEDDED`), which checks every download with it.
 
-Check a release by hand (in the directory holding the downloaded assets; `1.15.0` is the version you downloaded):
+Check a release by hand (in the directory holding the downloaded assets; `1.15.1` is the version you downloaded):
 
 ```bash
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.15.0' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.15.1' &&
   sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 `minisign` prints `Trusted comment: yoda release <version>` only for a valid signature, and the `grep` fails
 unless it names the version you downloaded (an older signed `SHA256SUMS` cannot pass for a newer release). With
 the repository checked out, `minisign -Vm SHA256SUMS -p keys/yoda-release.pub` does the same check of the
-signature. The image digests a release runs are in its bundle: `tar -xzOf yoda-1.15.0.tar.gz bundle.env`.
+signature. The image digests a release runs are in its bundle: `tar -xzOf yoda-1.15.1.tar.gz bundle.env`.
 
 ## Pinned build inputs
 
@@ -344,7 +344,7 @@ Hosts that cannot reach GitHub or ghcr.io install from a mirror inside the netwo
 release's directory and the image registry path:
 
 ```bash
-sh install.sh --version 1.15.0 --dir /srv/yoda \
+sh install.sh --version 1.15.1 --dir /srv/yoda \
   --base-url 'https://files.example.org/yoda/releases/{version}/' \
   --image-prefix registry.example.org/group/yoda
 ```
@@ -357,7 +357,7 @@ Two ways to fill the mirror:
 
 - **Copy the published release.** Put the four GitHub Release assets in one directory per version on any static
   HTTPS server, and copy the images with their manifests, for example
-  `docker buildx imagetools create -t registry.example.org/group/yoda/core:1.15.0 ghcr.io/tantee/yoda/core:1.15.0`
+  `docker buildx imagetools create -t registry.example.org/group/yoda/core:1.15.1 ghcr.io/tantee/yoda/core:1.15.1`
   for each of the four images, or set the registry up as a pull-through cache of ghcr.io. The signature stays
   valid, because the files are unchanged. Copied images keep their digests (a digest names content, not a
   registry), so a host given the mirror's `--image-prefix` still runs the digests the signed bundle pins. A mirror
@@ -365,7 +365,7 @@ Two ways to fill the mirror:
   `YODA_IGNORE_BUNDLE_DIGESTS=1` to run its tags (it warns).
 - **Build it in GitLab CI.** `.gitlab-ci.yml` builds the images into the project's registry and, on tags, the
   signed bundle (`release-bundle` job), without digests. It uploads the bundle to the file server under
-  `releases/<version>/`. A mirrored GitHub tag `v1.15.0` becomes release `1.15.0` there. Its CI/CD variables are
+  `releases/<version>/`. A mirrored GitHub tag `v1.15.1` becomes release `1.15.1` there. Its CI/CD variables are
   YODA_RELEASE_SIGNING_KEY (type File: the same `yoda.key`), YODA_RELEASE_SIGNING_PASSWORD (masked) and
   YODA_RELEASE_UPLOAD_URL and YODA_RELEASE_UPLOAD_TOKEN; see the [runbook, section 5](operations.md#5-upgrade-and-rollback).
   The GitLab pipeline also has the manual `deploy` job.
@@ -446,9 +446,36 @@ pre-release: a store version only goes up, and a candidate would reach everyone)
   the Chrome step failed.
 
 Each store runs only when all of its secrets are set; otherwise its step logs `skipped, not set up (missing …)`
-with the names (never values) and succeeds. A store that refuses fails its step with the store's message, while the
-GitHub Release is already published: fix the cause (often a previous version still in review) and use **Re-run
-failed jobs**. A store refuses a version it already has, so a re-run after a successful upload fails harmlessly.
+with the names (never values) and succeeds.
+
+**A submission still in review.** A store takes no new version while an earlier one is in review (Chrome Web Store:
+`NOT_UPDATEABLE`, "You may not edit or publish an item that is in review"; Edge Add-ons: `InProgressSubmission`).
+That is not an error: the step succeeds with a warning on the run (`Chrome Web Store: an earlier submission of this
+item is still in review, so this version was not uploaded…`), and the release is complete. When the review has
+ended, push the latest version by hand with the **Stores** workflow (below).
+
+Any other refusal fails the step with the store's message, while the GitHub Release is already published: fix the
+cause and use **Re-run failed jobs**, or the Stores workflow. A store refuses a version it already has, so a run
+after a successful upload fails harmlessly.
+
+### Publishing a release to the stores by hand
+
+`.github/workflows/stores.yml` (**Actions → Stores → Run workflow**) uploads and submits the store package of an
+existing release, for example after a review ended:
+
+```bash
+gh workflow run stores.yml -f tag=v1.15.1      # the newest final release, usually
+gh run watch "$(gh run list --workflow stores.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+```
+
+- **Input:** `tag`, a final release (`v<x.y.z>`); a draft or pre-release is refused. Use the newest one: a store only
+  takes a version higher than the one it has.
+- It downloads `yoda-tester-<version>-store.zip` (`yoda-reporter-<version>-store.zip` before 1.15.0) from that
+  GitHub Release, never builds anything, and runs the same `store.ts chrome` and `edge` steps with the same secrets,
+  in the `release` environment. A store without its secrets is skipped; one still in review warns again.
+- Run it from `main` (the default). If the `release` environment is later limited to `v*` tags (one-time setup,
+  step 3), add `main` to its allowed branches too, or the run cannot read the secrets; the workflow publishes only
+  files that are already on a release.
 
 The secrets live where the other release secrets do: in the `release` environment (`gh secret set --env release
 NAME`), or at the repository level until one-time setup step 3 moves them. `gh secret set NAME` prompts for the

@@ -1323,3 +1323,56 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(run).not.toMatch(/\bgit (tag|push)\b/)
   })
 })
+
+describe('.github/workflows/stores.yml (a release to the stores by hand)', () => {
+  const text = read('.github/workflows/stores.yml')
+  type S = { name?: string; uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, unknown> }
+  const wf = parse(text) as {
+    on: Record<string, { inputs: Record<string, { required: boolean; type: string }> }>
+    permissions: Record<string, string>
+    jobs: Record<string, { environment?: string; permissions: Record<string, string>; env?: Record<string, string>; steps: S[] }>
+  }
+  const job = wf.jobs.stores!
+  const step = (name: string) => job.steps.find((s) => s.name === name)!
+
+  it('runs only by hand, for one tag, in the release environment, reading nothing but the repository', () => {
+    expect(Object.keys(wf.on)).toEqual(['workflow_dispatch'])
+    expect(wf.on.workflow_dispatch!.inputs).toEqual({ tag: expect.objectContaining({ required: true, type: 'string' }) })
+    expect(wf.permissions).toEqual({})
+    expect(Object.keys(wf.jobs)).toEqual(['stores'])
+    expect(job.environment).toBe('release')
+    expect(job.permissions).toEqual({ contents: 'read' })
+    // The input reaches scripts as env only, never interpolated into a run script.
+    expect(job.env).toEqual({ TAG: '${{ inputs.tag }}' })
+    for (const s of job.steps) expect(s.run ?? '', s.name).not.toMatch(/\$\{\{/)
+  })
+
+  it('takes the store zip already on a final release (never builds), and refuses drafts and pre-releases', () => {
+    const run = step('the store zip from the GitHub Release').run!
+    expect(run).toContain("grep -Eqx 'v(0|[1-9][0-9]{0,4})\\.(0|[1-9][0-9]{0,4})\\.(0|[1-9][0-9]{0,4})'")
+    expect(run).toContain("jq -r '.isDraft or .isPrerelease'")
+    expect(run).toContain('for name in "yoda-tester-$version-store.zip" "yoda-reporter-$version-store.zip"; do')
+    expect(run).toContain('gh release download "$TAG"')
+    expect(text).not.toMatch(/build:zip|crx3/)
+  })
+
+  it('runs the same store steps as the release job, with the same secrets, Edge also after a Chrome failure', () => {
+    const release = parse(read('.github/workflows/release.yml')) as { jobs: Record<string, { steps: S[] }> }
+    const rel = (name: string) => release.jobs.stores!.steps.find((s) => s.name === name)!
+    expect(step('Chrome Web Store').env).toEqual(rel('Chrome Web Store').env)
+    expect(step('Edge Add-ons').env).toEqual(rel('Edge Add-ons').env)
+    expect(step('Chrome Web Store').run).toBe('apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "$STORE_ZIP"')
+    expect(step('Edge Add-ons').run).toBe('apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts edge "$STORE_ZIP"')
+    expect(step('Edge Add-ons').if).toBe("${{ !cancelled() && env.STORE_ZIP != '' }}")
+    const refs = [...new Set([...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]!))].sort()
+    expect(refs).toEqual(['CWS_EXTENSION_ID', 'CWS_PUBLISHER_ID', 'CWS_SERVICE_ACCOUNT_KEY', 'EDGE_API_KEY', 'EDGE_CLIENT_ID', 'EDGE_PRODUCT_ID'])
+    for (const line of text.split('\n').filter((l) => /uses: /.test(l))) expect(line).toMatch(/@[0-9a-f]{40} # v\d+\.\d+\.\d+$/)
+  })
+
+  it('is documented, and the in-review warning names it', () => {
+    const doc = read('docs/releasing.md')
+    expect(doc).toContain('### Publishing a release to the stores by hand')
+    expect(doc).toContain('gh workflow run stores.yml -f tag=v')
+    expect(read('apps/extension/scripts/store.ts')).toContain('Actions → Stores → Run workflow')
+  })
+})
