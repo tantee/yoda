@@ -1,3 +1,5 @@
+import type { IntakeSummary } from '@yoda/shared'
+
 /**
  * Turning a secretary reply (markdown, system markers, action cards) into plain chat text for LINE / Telegram.
  * Pure functions: the service looks up what they need (proposal summaries, links).
@@ -24,6 +26,9 @@ const FAILED: Record<string, { th: string; en: string }> = {
 const MARKERS: Record<string, { th: string; en: string }> = {
   'secretary.not_ready': { th: 'ผู้ช่วยยังไม่พร้อมใช้งาน', en: 'The assistant is not available yet' },
   'request.done': { th: 'คำขอของคุณเสร็จสมบูรณ์แล้ว', en: 'Your request is complete' },
+  'intake.created': { th: 'สร้างงานจากสรุปที่ยืนยันแล้ว', en: 'The work item was created from your confirmed summary' },
+  'intake.accepted': { th: 'รับเรื่องแล้ว งานเริ่มดำเนินการต่อได้ทันที', en: 'Your request was accepted and moves on right away' },
+  'intake.sent': { th: 'ส่งคำขอถึงทีมแล้ว ทีมจะตรวจและยืนยัน', en: 'Your request was sent to the team; they will check and confirm it' },
 }
 
 /** A system message's marker (`[[secretary.failed:budget_exceeded]]`) in Thai, then English; null when it is not one. */
@@ -63,6 +68,27 @@ export function cardText(line: CardLine): string {
   return [`${line.th} / ${line.en}`, line.url].filter(Boolean).join('\n')
 }
 
+/** A summary card as chat text: title, type, project, the person's answers, urgency and files. */
+export function summaryCardText(s: IntakeSummary, staff: boolean, th: boolean): string {
+  const L = (l: { th: string; en: string }) => (th ? l.th : l.en)
+  const lines = [th ? `สรุปคำขอ: ${s.title}` : `Request summary: ${s.title}`, `${th ? 'ประเภท' : 'Type'}: ${L(s.typeLabel)}`]
+  if (s.projectName) lines.push(`${th ? 'ระบบ / โครงการ' : 'Project'}: ${s.projectName}`)
+  if (s.description.trim()) lines.push('', s.description.trim())
+  for (const f of s.fields) lines.push('', `${L(f.label)}:`, f.skipped ? (th ? '(ไม่ทราบ)' : '(not known)') : `“${f.value.trim()}”`)
+  if (s.urgency) lines.push('', `${th ? 'ความเร่งด่วน' : 'Urgency'}: ${URGENCY[s.urgency][th ? 'th' : 'en']}`)
+  if (s.attachments.length) lines.push(`${th ? 'ไฟล์แนบ' : 'Files'}: ${s.attachments.map((a) => a.fileName).join(', ')}`)
+  if (staff && (s.confidence === 'low' || s.missing.length)) lines.push('', `${th ? 'AI ยังไม่มั่นใจ' : 'The AI is not sure'}${s.missing.length ? `: ${s.missing.join(', ')}` : ''}`)
+  lines.push('', th ? 'ถูกต้องไหม กด "ยืนยันส่ง" หรือ "แก้ไข"' : 'Is this right? Press "Confirm and send" or "Edit".')
+  return lines.join('\n')
+}
+
+const URGENCY: Record<IntakeSummary['urgency'] & string, { th: string; en: string }> = {
+  low: { th: 'ไม่เร่ง', en: 'Low' },
+  normal: { th: 'ปกติ', en: 'Normal' },
+  high: { th: 'สูง', en: 'High' },
+  urgent: { th: 'ด่วนมาก', en: 'Urgent' },
+}
+
 /** Text of the link-your-account and other fixed replies, Thai then English. */
 export const fixedReplies = (portalUrl: string) => {
   const settings = `${portalUrl}/settings/notifications`
@@ -80,5 +106,6 @@ export const fixedReplies = (portalUrl: string) => {
     decided: (accepted: boolean) => (accepted ? 'ยืนยันแล้ว\nConfirmed.' : 'ยกเลิกแล้ว\nDismissed.'),
     decideOnWeb: `ทำรายการนี้ในแชตนี้ไม่ได้ กรุณาตัดสินใจบนเว็บที่ ${portalUrl}/todo\nThis cannot be decided here. Please decide on the web at ${portalUrl}/todo`,
     decisionGone: 'รายการนี้ถูกตัดสินใจไปแล้วหรือไม่มีอยู่แล้ว\nThis was already decided or no longer exists.',
+    intakeGone: 'สรุปนี้ถูกแก้ไขหรือส่งไปแล้ว ใช้ข้อความล่าสุดในแชตแทน\nThis summary was changed or already sent. Use the latest message in the chat.',
   }
 }

@@ -4,6 +4,74 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.11.0 — 2026-12-01
+
+The AI secretary now does proper intake of new requests, on the web, LINE and Telegram alike: it triages each
+message, asks one question at a time (with answer buttons) for what the request type needs, shows a summary the
+person confirms or edits, and only then creates the request. In `auto-assign` projects the AI may complete the
+intake step itself from a confirmed, complete summary. One database migration (`0031_secretary_intake`), applied
+on start; nothing else to do before or after upgrading from 1.10.0.
+
+### Triage and one question at a time
+
+- **Triage.** Every message in a person's own chat is one of: a question about something that exists (answered
+  with the lookup tools), a new request (bug, change, new feature, data / report, access), an answer to the open
+  question, or chit-chat (a short reply that brings the person back to an open intake). Urgency signals and the
+  project are noted; the project is one the person may use (staff: their projects; requesters: the projects of
+  their earlier requests), asked when unclear, or left for the team.
+- **Fields from the templates.** Workflow templates gain an `intake` block: the request types they serve and the
+  fields each needs (`bug-fix`: what happened, where, steps, expected result, who is affected, since when,
+  urgency, screenshots; `software-change`: change, feature, data / report and access, each with its own fields).
+  Fields may be required or optional, carry suggested answers, be the urgency, or be satisfied by attached files.
+  The templates' new versions are seeded on start; running work items keep theirs.
+- **One question per reply**, at most six per request, each with up to six suggested answers as buttons plus
+  **ข้าม / ไม่ทราบ** (*Skip / I don't know*); typing an answer always works. A pressed button is recorded without the
+  AI. Nothing already known is asked again: the person's earlier messages, their files, and (staff) their recent
+  Yoda Reporter reports (`my_defect_reports`) fill fields as "inferred".
+- **Across turns and channels.** The intake lives in `intake_sessions`, per conversation: it carries across the
+  LINE / Telegram debounced batches and the web chat (one conversation), and the open intake is in every turn's
+  prompt.
+- **LINE / Telegram.** Answer buttons are LINE quick replies (they send their text as the person's message) and
+  Telegram inline buttons (a callback posts the answer through the same batch); a redelivered press counts once.
+
+### Summary, confirm, create
+
+- `intake_summary` shows a structured summary card: title, type, project, a short description, the person's answers
+  quoted verbatim, urgency and files, with **ยืนยันส่ง** (*Confirm and send*) and **แก้ไข** (*Edit*); on LINE and
+  Telegram as text with the two buttons. Edit reopens the intake; a changed summary gets a new version and the old
+  card can no longer be confirmed (409).
+- Only the confirm button creates anything (`POST /conversations/:id/intake/:intakeId/confirm`, or the button on
+  LINE / Telegram): staff get the work item in their project; a requester's request goes to the team as a
+  `create_work_item` proposal (with its project when known). The summary is the work item's description (plain
+  text with the answers quoted) and its files join the work item. The outcome is posted in the chat.
+- In a person's own chat, `propose_work_item` and `submit_request` are replaced by the intake; `propose_work_item`
+  stays in project threads.
+
+### The AI completes intake (auto-assign projects)
+
+- New project setting **AI intake** (*Allow AI to complete intake*, PM or admin; `aiIntake` on `PATCH
+  /projects/:id`): on by default in `auto-assign` projects; `propose` projects never skip intake.
+- When allowed and the confirmed summary is complete (every required field answered, none skipped), the AI is
+  confident and the urgency is not high or urgent, the work item starts with its intake tasks accepted by the AI
+  (the summary as their result), the timeline says **Intake completed by AI from a confirmed requester summary**
+  (`work_item.intake_by_ai`), and the PMs get a notification (not a task). A requester's request is then created
+  directly, owned by the project's PM. The step advance still runs the guard rails G1–G8 (a missing role, the
+  budget, ...).
+- Otherwise the PM confirms intake as before, with the summary pre-filled on the intake task (**AI intake summary
+  (confirmed by the requester)**, copyable) and the reason the AI did not complete it stored with the work item.
+
+### Scope and safety
+
+- "Do not send to AI" projects are never offered or accepted; the AI budget and the requester / staff tool scope
+  are unchanged; only staff may file for another requester.
+- Prompt-injection guard: the person's words are quoted verbatim, the secretary cannot confirm, set priority or
+  assign anyone (urgency must be one of the template's choices, and becomes the priority only through the person's
+  confirm), and the prompt treats text in messages, files and reports as data.
+- Tests (mock model): triage, one question per reply (concurrent tool calls included), button answers, skip,
+  the cap, summary / edit / confirm, the proposal and the pre-filled intake task, the AI completing intake in
+  auto-assign projects with G3 / G4 / G7 and the setting off, no skip in propose projects, noAi and scope, LINE and
+  Telegram buttons. Screenshots of the web flow in the user guides.
+
 ## 1.10.0 — 2026-12-01
 
 The runner is now easy to install: one command on the machine, a pairing code from the portal instead of a copied

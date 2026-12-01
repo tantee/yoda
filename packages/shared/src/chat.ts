@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Attachment } from './knowledge.js'
+import { IntakeQuestionCard, IntakeSummaryCard } from './intake.js'
 
 const uuid = z.string().uuid()
 
@@ -28,6 +29,8 @@ export const ActionCard = z.discriminatedUnion('type', [
   z.object({ type: z.literal('proposal'), proposalId: uuid }),
   z.object({ type: z.literal('knowledge_saved'), entryId: uuid, title: z.string() }),
   z.object({ type: z.literal('link'), label: z.string(), to: z.string() }),
+  IntakeQuestionCard,
+  IntakeSummaryCard,
 ])
 export type ActionCard = z.infer<typeof ActionCard>
 

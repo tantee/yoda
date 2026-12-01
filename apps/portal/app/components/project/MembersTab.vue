@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Person, ProjectDetail, ProjectMember, ProjectRole } from '@yoda/shared'
+import { aiIntakeOn, type Person, type ProjectDetail, type ProjectMember, type ProjectRole } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { initials } from '~/utils/nav'
 
@@ -32,6 +32,20 @@ async function setAutonomy(v: unknown) {
     autonomyError.value = t(errorKey(e))
   }
   emit('changed') // the page reloads the project (and resets the radio to the server value on failure)
+}
+
+// "Allow AI to complete intake": null follows the default (on for auto-assign); propose projects never skip intake.
+const aiIntake = computed(() => aiIntakeOn(props.project))
+const autoProject = computed(() => props.project.autonomy === 'auto-assign')
+const aiIntakeError = ref('')
+async function setAiIntake(v: boolean | null) {
+  aiIntakeError.value = ''
+  try {
+    await api(`/projects/${props.project.id}`, { method: 'PATCH', body: { aiIntake: !!v } })
+  } catch (e) {
+    aiIntakeError.value = t(errorKey(e))
+  }
+  emit('changed')
 }
 
 // Add / edit roles: one dialog. `editing` null = add.
@@ -198,6 +212,24 @@ async function remove() {
               <span class="d-block text-caption text-medium-emphasis">{{ t(project.autonomy === 'auto-assign' ? 'projects.autonomyHelp.autoAssign' : 'projects.autonomyHelp.propose') }}</span>
             </p>
             <v-alert v-if="autonomyError" type="error" variant="tonal" density="compact" class="mt-2" data-testid="autonomy-error">{{ autonomyError }}</v-alert>
+          </div>
+          <div class="text-body-2 font-weight-medium">{{ t('projects.aiIntake.label') }}</div>
+          <div data-testid="ai-intake-setting">
+            <v-switch
+              v-if="canManage"
+              :model-value="aiIntake"
+              :disabled="!autoProject"
+              :label="t('projects.aiIntake.switch')"
+              color="primary"
+              density="compact"
+              hide-details
+              inset
+              data-testid="ai-intake-switch"
+              @update:model-value="setAiIntake"
+            />
+            <p v-else class="mb-0 text-body-2" data-testid="ai-intake-label">{{ t('projects.aiIntake.switch') }}: {{ aiIntake ? t('projects.aiIntake.on') : t('projects.aiIntake.off') }}</p>
+            <span class="d-block text-caption text-medium-emphasis">{{ autoProject ? t('projects.aiIntake.help') : t('projects.aiIntake.proposeOnly') }}</span>
+            <v-alert v-if="aiIntakeError" type="error" variant="tonal" density="compact" class="mt-2">{{ aiIntakeError }}</v-alert>
           </div>
         </div>
       </div>

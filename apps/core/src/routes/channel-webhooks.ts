@@ -48,6 +48,8 @@ type LineEvent = {
   source?: { type?: unknown; userId?: unknown }
   message?: { type?: unknown; id?: unknown; text?: unknown; fileName?: unknown; fileSize?: unknown; contentProvider?: { type?: unknown } }
   postback?: { data?: unknown }
+  /** LINE's id of the event, the same on a redelivery. */
+  webhookEventId?: unknown
 }
 type TelegramFileRef = { file_id?: unknown; file_name?: unknown; mime_type?: unknown; file_size?: unknown; file_unique_id?: unknown }
 type TelegramMessage = {
@@ -189,7 +191,8 @@ export function channelWebhookRoutes(app: FastifyInstance): void {
             if (file && id) receive(app.deps, { channel: 'line', externalId: userId, messageId: id, text: '', files: [file], replyToken })
           } else if (ev.type === 'postback' && typeof ev.postback?.data === 'string') {
             const data = ev.postback.data
-            inOrder('line', userId, () => answerDecision(app.deps, 'line', userId, data, replyToken))
+            const eventId = str(ev.webhookEventId) ?? null
+            inOrder('line', userId, () => answerDecision(app.deps, 'line', userId, data, replyToken, eventId))
           }
         }
         return {}
@@ -226,7 +229,7 @@ export function channelWebhookRoutes(app: FastifyInstance): void {
         if (cbChat?.type === 'private' && cbChat.id !== undefined && typeof callback.data === 'string') {
           const data = callback.data
           const chatId = String(cbChat.id)
-          inOrder('telegram', chatId, () => answerDecision(app.deps, 'telegram', chatId, data))
+          inOrder('telegram', chatId, () => answerDecision(app.deps, 'telegram', chatId, data, null, id ? `tg:${id}` : null))
         }
         return {}
       }

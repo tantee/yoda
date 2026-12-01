@@ -9,6 +9,7 @@ import { buildApp, type AppDeps } from '../src/app.js'
 import { attachments, defectReports, events, knowledgeEntries, projects, tasks, workflowTemplates, workItems } from '../src/db/schema.js'
 import { createDefect, type StoredDefectFile } from '../src/defects/service.js'
 import { personAsMe } from '../src/proposals/service.js'
+import { intakeCatalog } from '../src/secretary/intake.js'
 import { secretaryTools } from '../src/secretary/tools.js'
 import { runWork } from '../src/work/context.js'
 import { listTemplates } from '../src/work/queries.js'
@@ -83,7 +84,9 @@ describe('the defect template', () => {
 
 describe('the secretary', () => {
   it("the secretary's create tools refuse defect", async () => {
-    const tools = secretaryTools({ db: deps.db, ai: deps.ai }, await me(qc), [])
+    // propose_work_item lives in project threads (personal chats use the intake, whose types never include defect).
+    const tools = secretaryTools({ db: deps.db, ai: deps.ai }, await me(qc), [], { projectId, workItemId: null, hideStaffNames: false, requesterVisible: false })
+    expect([...(await intakeCatalog(deps.db)).values()].map((t) => t.templateKey)).not.toContain('defect')
     const input = { projectId, title: 'x', description: '', templateKey: 'defect', priority: 'normal' }
     await expect(tools.propose_work_item!.execute!(input as never, { toolCallId: 'p', messages: [], context: {} } as never)).rejects.toThrow(
       /Yoda Reporter/,

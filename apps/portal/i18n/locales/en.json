@@ -132,7 +132,15 @@
     },
     "notFound": "Project not found",
     "notFoundHint": "It may have been removed, or you are not a member of this project",
-    "toProjects": "Go to my projects"
+    "toProjects": "Go to my projects",
+    "aiIntake": {
+      "label": "AI intake",
+      "switch": "Allow AI to complete intake",
+      "help": "When a requester confirms a complete summary in the chat, the AI accepts the request and the PM is told (urgent or unclear requests still go to the PM).",
+      "proposeOnly": "Only in auto-assign projects: in propose projects the PM always confirms intake.",
+      "on": "On",
+      "off": "Off"
+    }
   },
   "people": {
     "name": "Name",
@@ -421,7 +429,8 @@
       "cancelled": "Work item cancelled",
       "reopened": "Sent back to an earlier step",
       "priority_changed": "Priority changed",
-      "target_date_changed": "Target date changed"
+      "target_date_changed": "Target date changed",
+      "intake_by_ai": "Intake completed by AI from a confirmed requester summary"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -620,7 +629,20 @@
   "chat": {
     "threads": "Conversations",
     "personal": "My assistant",
-    "intake": "My assistant",
+    "intake": {
+      "answers": "Suggested answers",
+      "orType": "Or type your own answer below.",
+      "summary": "Request summary",
+      "sent": "Sent",
+      "outdated": "Replaced",
+      "project": "Project",
+      "notKnown": "Not known",
+      "urgency": "Urgency",
+      "files": "Files",
+      "unsure": "The AI is not sure about this summary",
+      "incomplete": "Some required information is missing",
+      "editMessage": "Edit"
+    },
     "empty": "No messages yet",
     "select": "Select a conversation",
     "placeholder": "Type a message…",
@@ -665,7 +687,10 @@
         "no_ai": "The assistant can't answer here: this project is marked \"do not send to AI\".",
         "ai_unavailable": "The assistant isn't available right now: AI is not set up. Please ask an administrator.",
         "ai_failed": "The assistant couldn't answer this time. Please try again in a moment."
-      }
+      },
+      "intakeCreated": "The work item was created from your confirmed summary",
+      "intakeAccepted": "Your request was accepted and moves on right away",
+      "intakeSent": "Your request was sent to the team; they will check and confirm it"
     },
     "enterHint": "Enter to send, Shift+Enter for a new line",
     "newMessages": "New messages",

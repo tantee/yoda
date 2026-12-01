@@ -31,8 +31,16 @@ page have an allergy field?"
 
 ![Chat with the assistant on a phone](../images/requester-chat-mobile.webp)
 
-- The assistant asks follow-up questions until the team has what it needs, then sends the request to the IT
-  team. A card confirms it: **Request sent to the IT team**, with a link to the request.
+![The assistant asks one question at a time, with answer buttons](../images/chat-intake-question.webp)
+
+![Your request summary on a phone: confirm it or edit it](../images/chat-intake-mobile.webp)
+
+- The assistant asks what the team needs to know, **one question at a time**. Most questions have answer buttons;
+  press one, press **ข้าม / ไม่ทราบ** (*Skip / I don't know*) if you are not sure, or just type your answer.
+- When it has enough, it shows a **summary** of your request in plain words, with your own answers. Check it and
+  press **ยืนยันส่ง** (*Confirm and send*), or **แก้ไข** (*Edit*) to change something. Nothing is sent before
+  you confirm.
+- A message then confirms it was sent to the IT team (or accepted straight away), with a link to the request.
 - Attach a screenshot, a sample form or a file with the paper clip.
 - Ask the assistant at any time how a request is going: "Where is the SMS reminder?"
 

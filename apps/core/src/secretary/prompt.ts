@@ -1,3 +1,5 @@
+import { INTAKE_RULES } from './intake.js'
+
 /** Who the secretary is talking to, and (for team threads) what the thread is about. All AI-safe content. */
 export type PromptInput = {
   person: { name: string; isStaff: boolean; isAdmin: boolean }
@@ -13,6 +15,8 @@ export type PromptInput = {
   visibleToRequester?: boolean
   /** Today in Asia/Bangkok, `YYYY-MM-DD`. */
   today: string
+  /** The person's own conversation: the intake state (request types, projects, the open intake). */
+  intake?: string | null
 }
 
 const RULES = [
@@ -31,7 +35,7 @@ const RULES = [
 const REQUESTER_RULES = [
   'This person is a requester (outside the IT team). Only discuss their own requests.',
   'Never reveal staff names, internal discussion, other requests, other projects or internal knowledge.',
-  'To ask the team for something new, use submit_request with a clear title and description; collect the details first.',
+  'Use plain, friendly language without IT jargon.',
 ]
 
 export function secretarySystemPrompt(input: PromptInput): string {
@@ -51,7 +55,7 @@ export function secretarySystemPrompt(input: PromptInput): string {
     if (input.hiddenProjects > 0) {
       lines.push(`${input.hiddenProjects} more of their projects are marked "do not send to AI" and are not available to you.`)
     }
-    if (input.templates.length) {
+    if (input.templates.length && !input.intake) {
       lines.push(`Workflow templates for propose_work_item: ${input.templates.map((t) => `${t.key} (${t.name})`).join(', ')}.`)
     }
   } else {
@@ -65,6 +69,7 @@ export function secretarySystemPrompt(input: PromptInput): string {
       input.thread,
     )
   }
+  if (input.intake) lines.push(...INTAKE_RULES, input.intake)
   if (input.visibleToRequester) {
     lines.push("This reply is visible to the requester; don't include staff names, internal notes or anything not meant for them.")
   }

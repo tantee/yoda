@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Message } from '@yoda/shared'
-import { applySent, groupMessages, isNearBottom, isSecretaryTyping, mergeLatest, mergeMessages, scrollPlan, systemMarkerKey, threadIcon, workItemCardLink } from '../app/utils/chat'
+import type { ActionCard, IntakeSummary, IntakeView, Message } from '@yoda/shared'
+import { applySent, groupMessages, isNearBottom, isSecretaryTyping, liveQuestionId, mergeLatest, mergeMessages, questionLive, scrollPlan, summaryState, systemMarkerKey, threadIcon, workItemCardLink } from '../app/utils/chat'
 
 let n = 0
 function msg(over: Partial<Message> & { createdAt: string }): Message {
@@ -160,5 +160,40 @@ describe('workItemCardLink', () => {
   it('opens the work item for staff and the request page for the requester', () => {
     expect(workItemCardLink('wi-1', true)).toBe('/work-items/wi-1')
     expect(workItemCardLink('wi-1', false)).toBe('/requests/wi-1')
+  })
+})
+
+describe('intake cards', () => {
+  const intakeId = '00000000-0000-4000-8000-0000000000aa'
+  const view = (over: Partial<IntakeView> = {}): IntakeView => ({ id: intakeId, state: 'collecting', version: 0, type: 'bug', questionsAsked: 1, maxQuestions: 6, summary: null, workItemId: null, proposalId: null, ...over })
+  const question: ActionCard = { type: 'intake_question', intakeId, field: 'since', choices: ['วันนี้', 'เมื่อวาน'] }
+  const summary = { title: 't', type: 'bug', typeLabel: { th: 'แจ้งปัญหา', en: 'Bug' }, templateKey: 'bug-fix', projectId: null, projectName: null, description: '', fields: [], urgency: null, attachments: [], complete: true, confidence: 'high', missing: [] } as IntakeSummary
+  const summaryCard: ActionCard = { type: 'intake_summary', intakeId, version: 2, summary }
+
+  it('answer buttons are live only on the newest message, while the intake collects', () => {
+    const asked = msg({ createdAt: '2026-12-01T03:00:00Z', authorKind: 'ai', actions: [question] })
+    expect(liveQuestionId([asked])).toBe(asked.id)
+    expect(liveQuestionId([asked, msg({ createdAt: '2026-12-01T03:01:00Z', text: 'วันนี้' })])).toBeNull()
+    expect(questionLive(question, view(), true)).toBe(true)
+    expect(questionLive(question, view(), false)).toBe(false)
+    expect(questionLive(question, view({ state: 'summarised' }), true)).toBe(false)
+    expect(questionLive(question, view({ id: '00000000-0000-4000-8000-0000000000bb' }), true)).toBe(false)
+    expect(questionLive(question, null, true)).toBe(false)
+  })
+
+  it('a summary is live for its own version only, then sent or outdated', () => {
+    expect(summaryState(summaryCard, view({ state: 'summarised', version: 2 }))).toBe('live')
+    expect(summaryState(summaryCard, view({ state: 'confirmed', version: 2 }))).toBe('sent')
+    // Edited since (version bumped), or a later summary: this one can no longer be confirmed.
+    expect(summaryState(summaryCard, view({ state: 'collecting', version: 3 }))).toBe('outdated')
+    expect(summaryState(summaryCard, view({ state: 'summarised', version: 4 }))).toBe('outdated')
+    expect(summaryState(summaryCard, null)).toBe('outdated')
+    expect(summaryState(question, view())).toBeNull()
+  })
+
+  it('the outcome markers are localized', () => {
+    expect(systemMarkerKey({ authorKind: 'system', text: '[[intake.sent]]' })).toBe('chat.marker.intakeSent')
+    expect(systemMarkerKey({ authorKind: 'system', text: '[[intake.accepted]]' })).toBe('chat.marker.intakeAccepted')
+    expect(systemMarkerKey({ authorKind: 'system', text: '[[intake.created]]' })).toBe('chat.marker.intakeCreated')
   })
 })

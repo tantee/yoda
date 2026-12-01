@@ -161,5 +161,150 @@
         }
       ]
     }
-  ]
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "bug",
+        "label": {
+          "th": "แจ้งปัญหา / ข้อผิดพลาด",
+          "en": "Bug report"
+        },
+        "fields": [
+          {
+            "key": "problem",
+            "label": {
+              "th": "เกิดอะไรขึ้น",
+              "en": "What happened"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "where",
+            "label": {
+              "th": "ระบบ / หน้าจอที่พบ",
+              "en": "System / screen"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "steps",
+            "label": {
+              "th": "ขั้นตอนที่ทำจนเกิดปัญหา",
+              "en": "Steps to reproduce"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "expected",
+            "label": {
+              "th": "ผลที่ควรเป็น",
+              "en": "Expected result"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "affected",
+            "label": {
+              "th": "ผู้ได้รับผลกระทบ",
+              "en": "Who is affected"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "เฉพาะฉัน",
+                "en": "Only me"
+              },
+              {
+                "th": "บางคนในหน่วยงาน",
+                "en": "Some people in my unit"
+              },
+              {
+                "th": "ทั้งหน่วยงาน",
+                "en": "My whole unit"
+              },
+              {
+                "th": "หลายหน่วยงาน",
+                "en": "Several units"
+              }
+            ]
+          },
+          {
+            "key": "since",
+            "label": {
+              "th": "เริ่มเกิดเมื่อไร",
+              "en": "Since when"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "วันนี้",
+                "en": "Today"
+              },
+              {
+                "th": "เมื่อวาน",
+                "en": "Yesterday"
+              },
+              {
+                "th": "สัปดาห์นี้",
+                "en": "This week"
+              },
+              {
+                "th": "นานกว่านั้น",
+                "en": "Longer ago"
+              }
+            ]
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          },
+          {
+            "key": "attachments",
+            "label": {
+              "th": "ภาพหน้าจอ / ไฟล์ประกอบ",
+              "en": "Screenshots / files"
+            },
+            "kind": "attachments",
+            "required": false,
+            "choices": []
+          }
+        ]
+      }
+    ]
+  }
 }

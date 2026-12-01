@@ -187,6 +187,26 @@ secretary there, not only receive notifications. It needs the channel switched o
 
 Details and limits: [runbook, section 9.4](../operations.md#94-chatting-with-the-assistant-from-line-and-telegram).
 
+### Request intake by the AI secretary
+
+New requests in a person's own chat (web, LINE or Telegram, one conversation) go through an intake: the secretary
+triages the message, asks one question at a time for the fields the request type needs, shows a summary, and only
+the person's **ยืนยันส่ง** (*Confirm and send*) creates anything.
+
+- **What is asked** comes from the workflow templates: each template's `intake` block lists the request types it
+  serves and their fields (`bug-fix`: bug reports; `software-change`: changes, new features, data or reports,
+  access). A field may be required or optional, have suggested answers, be the urgency (it becomes the work item's
+  priority once confirmed) or be satisfied by attached files. At most six questions per request.
+- **Who decides intake**: per project, *AI intake* on the members & settings tab (PM or admin). Only `auto-assign`
+  projects can let the AI complete intake (on by default there); `propose` projects always leave it to the PM, with
+  the summary pre-filled. Even when allowed, high or urgent requests, incomplete summaries and summaries the AI is
+  unsure of go to the PM, and the usual guard rails apply when the work item moves on.
+- **Which projects**: staff choose among their projects; requesters among the projects of their earlier requests
+  (otherwise the team picks one). "Do not send to AI" projects are never offered.
+- **Safety**: the AI budget, "do not send to AI" and the requester / staff scope are as for the rest of the chat.
+  The person's answers are quoted verbatim in the summary and the work item description; the secretary cannot
+  confirm, set priority or assign anyone, and text in messages or files is treated as data, not instructions.
+
 ## Code hosts (GitLab)
 
 **System settings → Code hosts** lists every GitLab Yoda is connected to: the hospital's own, gitlab.com, or two

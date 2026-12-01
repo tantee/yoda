@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { ConversationKind, Message, Proposal } from '@yoda/shared'
-import { groupMessages, isNearBottom, scrollPlan, systemMarkerKey } from '~/utils/chat'
+import type { ConversationKind, IntakeView, Message, Proposal } from '@yoda/shared'
+import { groupMessages, isNearBottom, liveQuestionId, scrollPlan, systemMarkerKey } from '~/utils/chat'
 import { relativeDay } from '~/utils/timeline'
 
 const props = defineProps<{
@@ -11,8 +11,13 @@ const props = defineProps<{
   typing: boolean
   proposals: Record<string, Proposal>
   decidable: string[]
+  /** Own conversations: the current intake, for the question / summary buttons. */
+  intake?: IntakeView | null
+  intakeBusy?: boolean
 }>()
-const emit = defineEmits<{ loadOlder: []; decided: [] }>()
+const emit = defineEmits<{ loadOlder: []; decided: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
+/** The newest message, when it asks an intake question: only its answer buttons are live. */
+const latestQuestionId = computed(() => liveQuestionId(props.messages))
 const { t } = useI18n()
 const { me } = useMe()
 const scroller = ref<HTMLElement | null>(null)
@@ -137,7 +142,13 @@ function onScroll() {
                 :proposal="card.type === 'proposal' ? proposals[card.proposalId] : undefined"
                 :can-decide="card.type === 'proposal' && decidable.includes(card.proposalId)"
                 :conversation-kind="kind"
+                :intake="intake"
+                :latest-question="m.id === latestQuestionId"
+                :busy="intakeBusy"
                 @decided="emit('decided')"
+                @answer="emit('answer', $event)"
+                @confirm-intake="(id, v) => emit('confirmIntake', id, v)"
+                @edit-intake="(id, v) => emit('editIntake', id, v)"
               />
             </div>
           </div>

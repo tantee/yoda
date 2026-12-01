@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import type { ActionCard, ConversationKind, Proposal } from '@yoda/shared'
+import { INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, type ActionCard, type ConversationKind, type IntakeView, type Proposal } from '@yoda/shared'
 import { proposalFallbackKey } from '~/utils/requests'
 import { guardOf } from '~/utils/guards'
 import { DECISION_KINDS } from '~/utils/todo'
-import { workItemCardLink } from '~/utils/chat'
+import { questionLive, summaryState, workItemCardLink } from '~/utils/chat'
 
 /**
  * One action card in a chat message (proposal §8.2 chat): kind icon + kind label, a title naming the object,
  * a state chip and a real button. Proposal cards carry the same content as To-do decision cards.
  */
-const props = defineProps<{ card: ActionCard; proposal?: Proposal; canDecide?: boolean; conversationKind?: ConversationKind }>()
-const emit = defineEmits<{ decided: [] }>()
-const { t } = useI18n()
+const props = defineProps<{
+  card: ActionCard
+  proposal?: Proposal
+  canDecide?: boolean
+  conversationKind?: ConversationKind
+  /** The conversation's current intake (own conversations): whether question / summary buttons still apply. */
+  intake?: IntakeView | null
+  /** This message holds the newest question: only its answer buttons are live. */
+  latestQuestion?: boolean
+  busy?: boolean
+}>()
+const emit = defineEmits<{ decided: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
+const { t, locale } = useI18n()
 const { me } = useMe()
 
 /** Only same-site paths: a card's `to` is data, never a way off the portal. */
@@ -24,6 +34,10 @@ const workItemLink = computed(() => {
   return workItemCardLink(props.card.workItemId, staff.value)
 })
 const kind = computed(() => (props.proposal ? DECISION_KINDS[props.proposal.kind] : null))
+const th = computed(() => locale.value === 'th')
+const L = (l: { th: string; en: string }) => (th.value ? l.th : l.en)
+const questionIsLive = computed(() => questionLive(props.card, props.intake, !!props.latestQuestion))
+const summary = computed(() => summaryState(props.card, props.intake))
 const proposalTitle = computed(() => {
   const p = props.proposal
   if (!p) return ''
@@ -69,6 +83,68 @@ const stateLabel = computed(() => {
         <div class="action-card__main">
           <div class="action-card__kind">{{ t('chat.card.knowledgeSaved') }}</div>
           <div class="action-card__title">{{ card.title }}</div>
+        </div>
+      </div>
+    </template>
+    <template v-else-if="card.type === 'intake_question'">
+      <div class="action-card__choices" role="group" :aria-label="t('chat.intake.answers')" data-testid="intake-choices">
+        <v-btn
+          v-for="c in card.choices"
+          :key="c"
+          size="small"
+          variant="tonal"
+          color="primary"
+          rounded="pill"
+          :disabled="!questionIsLive || busy"
+          data-testid="intake-choice"
+          @click="emit('answer', c)"
+        >{{ c }}</v-btn>
+        <v-btn
+          size="small"
+          variant="outlined"
+          rounded="pill"
+          :disabled="!questionIsLive || busy"
+          data-testid="intake-skip"
+          @click="emit('answer', th ? INTAKE_SKIP.th : INTAKE_SKIP.en)"
+        >{{ th ? INTAKE_SKIP.th : INTAKE_SKIP.en }}</v-btn>
+      </div>
+      <div v-if="questionIsLive" class="text-caption text-medium-emphasis mt-1">{{ t('chat.intake.orType') }}</div>
+    </template>
+    <template v-else-if="card.type === 'intake_summary'">
+      <div class="action-card__row">
+        <span class="action-card__icon action-card__icon--info"><v-icon icon="mdi-clipboard-text-outline" size="18" aria-hidden="true" /></span>
+        <div class="action-card__main">
+          <div class="action-card__kind">{{ t('chat.intake.summary') }} · {{ L(card.summary.typeLabel) }}</div>
+          <div class="action-card__title" data-testid="intake-title">{{ card.summary.title }}</div>
+        </div>
+        <StatusChip v-if="summary === 'sent'" kind="proposal" value="accepted" :label="t('chat.intake.sent')" size="x-small" data-testid="intake-state" />
+        <StatusChip v-else-if="summary === 'outdated'" kind="proposal" value="superseded" :label="t('chat.intake.outdated')" size="x-small" data-testid="intake-state" />
+      </div>
+      <div class="action-card__body" data-testid="intake-summary">
+        <div v-if="card.summary.projectName" class="text-body-2"><span class="text-medium-emphasis">{{ t('chat.intake.project') }}:</span> {{ card.summary.projectName }}</div>
+        <div v-if="card.summary.description" class="text-body-2">{{ card.summary.description }}</div>
+        <dl class="intake-fields">
+          <template v-for="f in card.summary.fields" :key="f.key">
+            <dt>{{ L(f.label) }}</dt>
+            <dd v-if="f.skipped" class="text-medium-emphasis">{{ t('chat.intake.notKnown') }}</dd>
+            <dd v-else><q>{{ f.value }}</q></dd>
+          </template>
+          <template v-if="card.summary.urgency">
+            <dt>{{ t('chat.intake.urgency') }}</dt>
+            <dd><PriorityMark :priority="card.summary.urgency" /></dd>
+          </template>
+          <template v-if="card.summary.attachments.length">
+            <dt>{{ t('chat.intake.files') }}</dt>
+            <dd>{{ card.summary.attachments.map(a => a.fileName).join(', ') }}</dd>
+          </template>
+        </dl>
+        <div v-if="staff && (card.summary.confidence === 'low' || card.summary.missing.length || !card.summary.complete)" class="action-card__reason text-body-2" data-testid="intake-unsure">
+          <v-icon icon="mdi-alert-circle-outline" size="16" color="warning" aria-hidden="true" />
+          {{ card.summary.complete ? t('chat.intake.unsure') : t('chat.intake.incomplete') }}<template v-if="card.summary.missing.length">: {{ card.summary.missing.join(', ') }}</template>
+        </div>
+        <div v-if="summary === 'live'" class="d-flex flex-wrap ga-2 mt-1">
+          <v-btn color="primary" variant="flat" size="small" prepend-icon="mdi-send" :loading="busy" data-testid="intake-confirm" @click="emit('confirmIntake', card.intakeId, card.version)">{{ th ? INTAKE_CONFIRM.th : INTAKE_CONFIRM.en }}</v-btn>
+          <v-btn variant="outlined" size="small" prepend-icon="mdi-pencil-outline" :disabled="busy" data-testid="intake-edit" @click="emit('editIntake', card.intakeId, card.version)">{{ th ? INTAKE_EDIT.th : INTAKE_EDIT.en }}</v-btn>
         </div>
       </div>
     </template>
@@ -140,4 +216,12 @@ const stateLabel = computed(() => {
 .action-card__title { font-weight: 600; overflow-wrap: anywhere; }
 .action-card__body { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .action-card__reason { padding: 8px 12px; border-radius: 6px; background: rgb(var(--v-theme-background)); }
+.action-card--intake_question { padding: 8px; background: transparent; border-style: dashed; }
+.action-card__choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.action-card__choices :deep(.v-btn) { text-transform: none; letter-spacing: normal; }
+.intake-fields { display: grid; grid-template-columns: minmax(96px, max-content) 1fr; gap: 4px 12px; margin: 4px 0 0; font-size: .875rem; }
+.intake-fields dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.intake-fields dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.intake-fields q { quotes: '“' '”'; }
+@media (max-width: 480px) { .intake-fields { grid-template-columns: 1fr; } .intake-fields dd { margin-bottom: 4px; } }
 </style>

@@ -51,15 +51,16 @@ export class FakeLine {
     return this.requests.filter((r) => r.path === '/v2/bot/chat/loading/start').map((r) => r.body as { chatId: string; loadingSeconds: number })
   }
   /** Every message sent (replies and pushes), in order, with quick-reply data. */
-  get sent(): { kind: 'reply' | 'push'; text: string; quickReplies: { label: string; data: string }[] }[] {
+  get sent(): { kind: 'reply' | 'push'; text: string; quickReplies: { label: string; data: string; text?: string }[] }[] {
     return this.requests
       .filter((r) => (r.path === '/v2/bot/message/push' || r.path === '/v2/bot/message/reply') && r.status === 200)
       .flatMap((r) => {
-        const b = r.body as { messages: (LineText & { quickReply?: { items: { action: { label: string; data: string } }[] } })[] }
+        const b = r.body as { messages: (LineText & { quickReply?: { items: { action: { type: string; label: string; data?: string; text?: string } }[] } })[] }
         return b.messages.map((m) => ({
           kind: r.path.endsWith('reply') ? ('reply' as const) : ('push' as const),
           text: m.text,
-          quickReplies: (m.quickReply?.items ?? []).map((i) => ({ label: i.action.label, data: i.action.data })),
+          // A postback carries `data`; a message action (an answer button) the `text` it sends as the person.
+          quickReplies: (m.quickReply?.items ?? []).map((i) => (i.action.type === 'message' ? { label: i.action.label, data: '', text: i.action.text } : { label: i.action.label, data: i.action.data ?? '' })),
         }))
       })
   }

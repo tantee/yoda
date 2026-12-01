@@ -16,8 +16,11 @@ import { TELEGRAM_MAX_TEXT, telegramConfigured } from '../notifications/channels
 export type PlatformDeps = { config: Config; fetch?: typeof fetch; db?: Db }
 export type ChatChannel = 'line' | 'telegram'
 
-/** A quick-reply button: its label, and the postback / callback data it sends back (never shown to the person). */
-export type QuickReply = { label: string; data: string }
+/**
+ * A quick-reply button: its label, and the postback / callback data it sends back (never shown to the person).
+ * With `text`, LINE sends that text as the person's own message instead of a postback (an answer button).
+ */
+export type QuickReply = { label: string; data: string; text?: string }
 /** One reply: text pieces (each within the channel's limit), quick replies on the last one. */
 export type OutgoingReply = { texts: string[]; quickReplies?: QuickReply[] }
 
@@ -86,7 +89,9 @@ function lineMessages(reply: OutgoingReply): LineMessage[] {
     last.quickReply = {
       items: reply.quickReplies.slice(0, 13).map((q) => ({
         type: 'action',
-        action: { type: 'postback', label: label(q.label), data: q.data, displayText: q.label },
+        action: q.text
+          ? { type: 'message', label: label(q.label), text: q.text.slice(0, 300) }
+          : { type: 'postback', label: label(q.label), data: q.data, displayText: q.label },
       })),
     }
   }
@@ -179,7 +184,7 @@ export async function telegramReply(deps: PlatformDeps, chatId: string, reply: O
         text,
         link_preview_options: { is_disabled: true },
         ...(last && reply.quickReplies?.length
-          ? { reply_markup: { inline_keyboard: [reply.quickReplies.slice(0, 8).map((q) => ({ text: label(q.label), callback_data: q.data }))] } }
+          ? { reply_markup: { inline_keyboard: keyboard(reply.quickReplies.slice(0, 8).map((q) => ({ text: label(q.label), callback_data: q.data }))) } }
           : {}),
       })
     }
@@ -189,6 +194,14 @@ export async function telegramReply(deps: PlatformDeps, chatId: string, reply: O
     }
     throw err
   }
+}
+
+/** Up to three buttons share one row; more go two per row (answer choices stay readable on a phone). */
+function keyboard<T>(buttons: T[]): T[][] {
+  if (buttons.length <= 3) return [buttons]
+  const rows: T[][] = []
+  for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2))
+  return rows
 }
 
 /** "typing…" in the Telegram chat; it shows for about five seconds (or until the next message). */

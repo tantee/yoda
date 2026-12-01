@@ -13,6 +13,20 @@ import type { JobRun } from '../jobs/queue.js'
 import { personAsMe } from '../proposals/service.js'
 import { runWork, type WorkCtx } from '../work/context.js'
 import { canSeeProject, getMyRequests, getWorkItemDetail, listTemplates, listWorkItems } from '../work/queries.js'
+import {
+  applyButtonAnswer,
+  draftOf,
+  intakeCatalog,
+  intakeContext,
+  intakeProjects,
+  intakeStatus,
+  intakeTools,
+  openSession,
+  turnSeqs,
+  writesThai,
+  type IntakeStatus,
+  type IntakeTurn,
+} from './intake.js'
 import { secretarySystemPrompt } from './prompt.js'
 import { logLine, secretaryTools, type PendingAction } from './tools.js'
 import { aiTitle, aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
@@ -127,26 +141,31 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
     // Team threads: everyone in the thread reads the reply, so the secretary works only on the thread's project,
     // and work_item threads (the requester may read them) get no staff names or internal notes.
     const scopeProjectId = audience.projectId
+    // The person's own conversation: new requests go through the intake (its state carries across turns).
+    const turn = team ? null : await intakeTurn(db, me, conversation.id, trigger.seq, m.text)
     const system = secretarySystemPrompt({
       ...(await personContext(db, me, scopeProjectId)),
       thread: await threadContext(db, me, conversation),
       visibleToRequester: audience.hideStaffNames,
       today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }),
+      intake: turn ? intakeContext(turn.status, turn.turn.draft, turn.turn.projects, turn.turn.catalog) : null,
     })
     const { messages: history, lastPersonId } = await loadHistory(db, me, conversation, audience, trigger)
     if (!team && lastPersonId) replyToId = lastPersonId
     const pending: PendingAction[] = []
+    const tools = secretaryTools({ db, ai: deps.ai }, me, pending, {
+      projectId: scopeProjectId,
+      workItemId: audience.workItemId,
+      hideStaffNames: audience.hideStaffNames,
+      requesterVisible: audience.requesterVisible,
+    })
+    if (turn) Object.assign(tools, intakeTools(db, me, pending, turn.turn))
     const out = await deps.ai.chat({
       job: 'fast',
       billing,
       system,
       messages: history,
-      tools: secretaryTools({ db, ai: deps.ai }, me, pending, {
-        projectId: scopeProjectId,
-        workItemId: audience.workItemId,
-        hideStaffNames: audience.hideStaffNames,
-        requesterVisible: audience.requesterVisible,
-      }),
+      tools,
       maxSteps: SECRETARY_MAX_STEPS,
       maxOutputTokens: SECRETARY_MAX_OUTPUT_TOKENS,
       signal: run.signal,
@@ -168,6 +187,31 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
 }
 
 /**
+ * The intake state for a turn in the person's own conversation: the open intake (with a pressed answer button
+ * already recorded), the request types, and the projects a request may go to.
+ */
+async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: number, text: string): Promise<{ turn: IntakeTurn; status: IntakeStatus | null }> {
+  const catalog = await intakeCatalog(db)
+  const open = await openSession(db, conversationId)
+  const draft = open ? draftOf(open) : null
+  const dirty = draft ? await applyButtonAnswer(db, draft, catalog) : false
+  const seqs = await turnSeqs(db, conversationId, triggerSeq)
+  const turn: IntakeTurn = {
+    draft,
+    catalog,
+    projects: await intakeProjects(db, me),
+    turnFromSeq: seqs.from,
+    lastSeq: seqs.last,
+    thai: writesThai(text),
+    conversationId,
+    dirty,
+    asked: false,
+    cards: [],
+  }
+  return { turn, status: draft ? await intakeStatus(db, me, draft, catalog) : null }
+}
+
+/**
  * Applies each staged tool write in its own savepoint: one that fails (e.g. access changed since the tool
  * ran) is rolled back and dropped from the cards; the others still apply with the reply.
  */
@@ -178,8 +222,8 @@ async function applyActions(ctx: WorkCtx, pending: PendingAction[]): Promise<{ a
     const emitted: WorkCtx['emitted'] = []
     const jobs: WorkCtx['jobs'] = []
     try {
-      const card = await ctx.tx.transaction((sp) => apply({ ...ctx, tx: sp, emitted, jobs }))
-      actions.push(card)
+      const cards = await ctx.tx.transaction((sp) => apply({ ...ctx, tx: sp, emitted, jobs }))
+      if (cards) actions.push(...(Array.isArray(cards) ? cards : [cards]))
       ctx.emitted.push(...emitted)
       ctx.jobs.push(...jobs)
     } catch (err) {

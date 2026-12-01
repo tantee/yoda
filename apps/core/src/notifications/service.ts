@@ -155,6 +155,25 @@ export async function notifyTaskProposed(
   }
 }
 
+/**
+ * The AI completed a work item's intake step from the requester's confirmed chat summary: the project's PMs
+ * (admins when it has none) are told, not asked. One notification per work item and person.
+ */
+export async function notifyIntakeByAi(ctx: WorkCtx, w: { projectId: string; workItemId: string; title: string }): Promise<void> {
+  let recipients = await projectPms(ctx, w.projectId)
+  if (!recipients.length) recipients = await admins(ctx)
+  for (const personId of [...new Set(recipients)].sort()) {
+    await notify(ctx, {
+      personId,
+      kind: 'secretary_message',
+      title: `AI รับเรื่องแล้ว: ${w.title}`,
+      body: 'ผู้ช่วย AI รับเรื่องจากสรุปที่ผู้ขอยืนยันในแชต งานไปขั้นตอนถัดไปตามกฎของโครงการ (ไม่ต้องตัดสินใจ)',
+      link: `/work-items/${w.workItemId}`,
+      dedupeKey: `intake-by-ai:${w.workItemId}`,
+    })
+  }
+}
+
 const PROPOSAL_TITLE: Record<ProposalKind, string> = {
   step_advance: 'รอยืนยันการไปขั้นตอนถัดไป',
   priority_change: 'รอยืนยันการเปลี่ยนความสำคัญ',

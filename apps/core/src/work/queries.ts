@@ -223,6 +223,9 @@ function toTask(row: TaskRow, def: WorkflowTemplateDef | undefined, who: Map<str
   })
 }
 
+/** `TaskInput.templateTaskKey` of the confirmed chat intake summary shown on the intake step's tasks. */
+export const INTAKE_INPUT_KEY = 'ai-intake'
+
 /**
  * Tasks joined with their work item / project, in the order the `where`/`orderBy` give.
  * With `viewer`, tasks of projects the viewer cannot see as staff (a requester's own REQUESTER tasks) get the
@@ -235,7 +238,7 @@ export async function tasksWithContext(
   viewer?: Me,
 ): Promise<TaskWithContext[]> {
   const rows = await db
-    .select({ t: tasks, templateId: workItems.templateId, workItemTitle: workItems.title, workItemPriority: workItems.priority, projectName: projects.name })
+    .select({ t: tasks, templateId: workItems.templateId, workItemTitle: workItems.title, workItemPriority: workItems.priority, intake: workItems.intake, projectName: projects.name })
     .from(tasks)
     .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
     .innerJoin(projects, eq(projects.id, tasks.projectId))
@@ -279,6 +282,16 @@ export async function tasksWithContext(
     const def = defs.get(r.templateId)
     const inputs: TaskInput[] = []
     const requesterView = restricted.has(r.t.projectId)
+    // The intake step's tasks start from the summary the requester confirmed with the secretary (staff only).
+    if (r.intake && !requesterView && def?.intake?.step === r.t.stepKey) {
+      inputs.push({
+        templateTaskKey: INTAKE_INPUT_KEY,
+        title: { th: 'สรุปคำขอจากผู้ช่วย AI (ผู้ขอยืนยันแล้ว)', en: 'AI intake summary (confirmed by the requester)' },
+        executor: 'ai',
+        result: { text: r.intake.text, attachmentIds: [], confidence: r.intake.confidence, missing: r.intake.missing },
+        attachments: [],
+      })
+    }
     for (const key of depsOf.get(r.t.id)!) {
       const dep = latestAccepted.get(`${r.t.workItemId}/${key}`)
       if (!dep) continue

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Conversation, Message } from '@yoda/shared'
+import type { Conversation, IntakeView, Message } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { applySent, isSecretaryTyping, mergeLatest, mergeMessages, threadIcon } from '~/utils/chat'
 
@@ -32,6 +32,56 @@ const selectedTitle = computed(() => {
 const otherUnread = computed(() => conversations.value.filter(c => c.id !== selectedId.value).reduce((n, c) => n + c.unread, 0))
 const suggestions = computed(() => (me.value?.isStaff ? ['chat.suggest.myWork', 'chat.suggest.status'] : ['chat.suggest.newRequest', 'chat.suggest.myRequests']))
 const typing = computed(() => (selected.value ? isSecretaryTyping(selected.value.kind, messages.value, now.value) : false))
+const own = computed(() => selected.value?.kind === 'personal' || selected.value?.kind === 'intake')
+
+// The secretary's intake in the person's own conversation: answer buttons, confirm and edit of the summary.
+const intake = ref<IntakeView | null>(null)
+const intakeBusy = ref(false)
+let intakeSeq = 0
+async function loadIntake() {
+  const id = selectedId.value
+  const mine = ++intakeSeq
+  if (!id || !own.value) {
+    intake.value = null
+    return
+  }
+  try {
+    const res = await api<{ intake: IntakeView | null }>(`/conversations/${id}/intake`)
+    if (mine === intakeSeq && id === selectedId.value) intake.value = res.intake
+  } catch {
+    // the cards just show no buttons; the next message retries
+  }
+}
+async function intakeAction(fn: () => Promise<unknown>) {
+  if (intakeBusy.value) return
+  intakeBusy.value = true
+  loadError.value = ''
+  try {
+    await fn()
+  } catch (e) {
+    loadError.value = t(errorKey(e))
+  } finally {
+    intakeBusy.value = false
+    await Promise.all([loadIntake(), loadLatest()])
+  }
+}
+/** An answer button: sent as the person's message, exactly as if typed. */
+const answer = (text: string) =>
+  intakeAction(async () => {
+    const id = selectedId.value!
+    onSent(await api<Message>(`/conversations/${id}/messages`, { method: 'POST', body: { text, attachmentIds: [] } }))
+  })
+const confirmIntake = (intakeId: string, version: number) =>
+  intakeAction(() => api(`/conversations/${selectedId.value}/intake/${intakeId}/confirm`, { method: 'POST', body: { version } }))
+const editIntake = (intakeId: string, version: number) =>
+  intakeAction(async () => {
+    const res = await api<{ message: Message }>(`/conversations/${selectedId.value}/intake/${intakeId}/edit`, { method: 'POST', body: { version, text: t('chat.intake.editMessage') } })
+    onSent(res.message)
+  })
+watch(selectedId, () => {
+  intake.value = null
+  void loadIntake()
+})
 
 // Personal/intake first, then the rest by latest activity.
 function ordered(list: Conversation[]): Conversation[] {
@@ -142,10 +192,14 @@ function debounced(fn: () => void, ms = 200) {
 const latestSoon = debounced(loadLatest)
 const conversationsSoon = debounced(loadConversations)
 const proposalsSoon = debounced(refreshProposals)
+const intakeSoon = debounced(loadIntake)
 
 useLiveEvents((e) => {
   if (e.type === 'message.created') {
-    if (e.conversationId && e.conversationId === selectedId.value) latestSoon()
+    if (e.conversationId && e.conversationId === selectedId.value) {
+      latestSoon()
+      intakeSoon()
+    }
     conversationsSoon()
   } else if (e.type.startsWith('proposal.')) {
     proposalsSoon()
@@ -219,8 +273,13 @@ onBeforeUnmount(() => {
             :typing="typing"
             :proposals="proposals"
             :decidable="decidable"
+            :intake="intake"
+            :intake-busy="intakeBusy"
             @load-older="loadOlder"
             @decided="refreshProposals"
+            @answer="answer"
+            @confirm-intake="confirmIntake"
+            @edit-intake="editIntake"
           >
             <template v-if="selected.kind === 'personal' || selected.kind === 'intake'" #empty>
               <EmptyState wisdom="empty" :title="t('chat.emptyAssistant')" :text="t('chat.emptyAssistantHint')" icon="mdi-robot-outline" data-testid="chat-empty">

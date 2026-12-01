@@ -23,6 +23,7 @@ const toProject = (row: ProjectRow): Project =>
     noAi: row.noAi,
     autonomy: row.autonomy,
     aiBudgetUsd: row.aiBudgetUsd === null ? null : Number(row.aiBudgetUsd),
+    aiIntake: row.aiIntake,
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -225,7 +226,7 @@ export function projectRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = ProjectParams.parse(request.params)
     const patch = ProjectPatch.parse(request.body)
-    // noAi and the AI budget are admin-only; autonomy stays PM/admin. Checked before any write.
+    // noAi and the AI budget are admin-only; autonomy and AI intake stay PM/admin. Checked before any write.
     if (patch.noAi !== undefined || patch.aiBudgetUsd !== undefined) requireAdmin(request)
     await requireManage(request, id)
     // runWork so jobs queued when AI is switched back on are sent after commit.
@@ -236,6 +237,7 @@ export function projectRoutes(app: FastifyInstance): void {
       const [before] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, id))
       const set: Partial<typeof projects.$inferInsert> = {}
       if (patch.autonomy !== undefined) set.autonomy = patch.autonomy
+      if (patch.aiIntake !== undefined) set.aiIntake = patch.aiIntake
       if (patch.noAi !== undefined) set.noAi = patch.noAi
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)

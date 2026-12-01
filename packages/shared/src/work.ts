@@ -63,10 +63,41 @@ export const TemplateStep = z.object({
 })
 export type TemplateStep = z.infer<typeof TemplateStep>
 
+/** The kinds of new request the secretary's intake tells apart (each maps to one template's `intake.types`). */
+export const IntakeRequestType = z.enum(['bug', 'change', 'feature', 'data', 'access'])
+export type IntakeRequestType = z.infer<typeof IntakeRequestType>
+
+/**
+ * One piece of information the secretary's intake collects for a request type. `text` is free text, `urgency`
+ * one of the priorities (it becomes the work item's priority once the person confirms), `attachments` is
+ * satisfied by files the person attached in the chat. `choices` are suggested answers shown as buttons.
+ */
+export const IntakeField = z.object({
+  key: z.string().regex(/^[a-z0-9_]+$/),
+  label: LocalizedText,
+  kind: z.enum(['text', 'urgency', 'attachments']).default('text'),
+  required: z.boolean().default(true),
+  choices: z.array(LocalizedText).max(6).default([]),
+})
+export type IntakeField = z.infer<typeof IntakeField>
+
+/**
+ * A template's chat intake: the request types it serves with the fields each needs, and the step (the first)
+ * whose tasks the AI may complete from a confirmed summary in `auto-assign` projects.
+ */
+export const TemplateIntake = z.object({
+  step: z.string().regex(keyRe),
+  types: z
+    .array(z.object({ type: IntakeRequestType, label: LocalizedText, fields: z.array(IntakeField).min(1) }))
+    .min(1),
+})
+export type TemplateIntake = z.infer<typeof TemplateIntake>
+
 export const WorkflowTemplateDef = z.object({
   key: z.string().regex(keyRe),
   name: LocalizedText,
   steps: z.array(TemplateStep).min(1),
+  intake: TemplateIntake.optional(),
 })
 export type WorkflowTemplateDef = z.infer<typeof WorkflowTemplateDef>
 
@@ -102,6 +133,20 @@ export function validateTemplate(def: WorkflowTemplateDef): string[] {
       }
       earlierInStep.add(task.key)
     })
+  }
+  if (def.intake) {
+    const first = def.steps[0]!
+    if (def.intake.step !== first.key) problems.push(`intake step ${def.intake.step} must be the first step (${first.key})`)
+    else if (first.tasks.some((t) => t.type === 'ai' || t.role === 'REQUESTER')) {
+      problems.push(`intake step ${first.key} may only have staff human, review or approval tasks`)
+    }
+    const types = def.intake.types.map((t) => t.type)
+    if (new Set(types).size !== types.length) problems.push('duplicate intake request type')
+    for (const t of def.intake.types) {
+      const keys = t.fields.map((f) => f.key)
+      if (new Set(keys).size !== keys.length) problems.push(`duplicate intake field in ${t.type}`)
+      if (t.fields.filter((f) => f.kind === 'urgency').length > 1) problems.push(`more than one urgency field in ${t.type}`)
+    }
   }
   return problems
 }
@@ -276,6 +321,8 @@ export const EventType = z.enum([
   'proposal.created', 'proposal.accepted', 'proposal.rejected', 'proposal.superseded', 'work_item.priority_changed',
   /** The PM or owner set or cleared the target date (payload `{ from, to }`, `YYYY-MM-DD` or null). */
   'work_item.target_date_changed',
+  /** The AI completed the intake step from a summary the requester confirmed in the chat (`auto-assign` projects). */
+  'work_item.intake_by_ai',
   'gitlab.issue_synced', 'gitlab.issue_sync_failed', 'gitlab.mr_opened', 'gitlab.mr_merged', 'gitlab.mr_closed',
   /** An MR whose source project is not its target (a fork): not recorded or linked (payload `{ repoId, mrIid, sourceProjectId }`). */
   'gitlab.mr_fork_ignored', 'gitlab.pipeline', 'gitlab.note',
@@ -304,7 +351,7 @@ export type EventType = z.infer<typeof EventType>
  */
 export const KEY_EVENT_TYPES = [
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled', 'work_item.reopened',
-  'work_item.priority_changed', 'work_item.target_date_changed',
+  'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'gitlab.mr_opened', 'gitlab.mr_merged',
   'task.accepted', 'task.rejected',
