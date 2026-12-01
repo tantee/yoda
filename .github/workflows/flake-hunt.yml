@@ -1,0 +1,83 @@
+# Flake hunt (manual): the CI test job ten times in parallel, each on its own runner and Postgres, the files in a
+# shuffled order, plus the extension e2e with every test repeated. A test that fails in any of them is a flake to fix;
+# nothing here gates a merge. Run it from the Actions tab (Run workflow), or push a branch named flake-hunt/<anything>.
+name: Flake hunt
+
+on:
+  push:
+    branches: ['flake-hunt/**']
+  workflow_dispatch:
+    inputs:
+      e2e_repeat:
+        description: Times to repeat each extension e2e test
+        default: '5'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flake-hunt-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: yoda # CI-only throwaway database
+          POSTGRES_PASSWORD: yoda-ci
+          POSTGRES_DB: yoda_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U yoda -d yoda_test" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://yoda:yoda-ci@localhost:5432/yoda_test
+      TEST_STORAGE: memory
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - name: installer test tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign shellcheck
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # The portal's tests read the generated .nuxt (the CI job gets it from pnpm typecheck).
+      - run: pnpm --filter @yoda/portal exec nuxt prepare
+      # Files still run one at a time (they share the database), in a different order each run.
+      - run: pnpm test --sequence.shuffle.files --sequence.seed=${{ github.run_id }}${{ matrix.run }}
+
+  extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm --filter @yoda/extension exec playwright install --with-deps chromium
+      # No retries here: a test that fails once in the repeats is reported as a failure.
+      - run: pnpm --filter @yoda/extension build:e2e && pnpm --filter @yoda/extension e2e --retries=0 --repeat-each="$REPEAT"
+        env:
+          REPEAT: ${{ inputs.e2e_repeat || '5' }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: flake-hunt-e2e
+          path: |
+            apps/extension/playwright-report/
+            apps/extension/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

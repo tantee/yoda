@@ -40,6 +40,11 @@ export class SegmentRing {
       .map((s) => ({ blob: new Blob(s.chunks, { type }), durationMs: (s.endedAt ?? now) - s.startedAt }))
   }
 
+  /** How many segments a save would return now (each non-empty one), without building them. */
+  parts(): number {
+    return [this.prev, this.cur].filter((s) => !!s && s.chunks.length > 0).length
+  }
+
   snapshot(): Blob[] {
     return this.segments().map((s) => s.blob)
   }
@@ -69,7 +74,7 @@ type RecorderOpts = { Recorder?: RecorderCtor; isSupported?: (type: string) => b
 export function runBuffer(
   stream: MediaStream,
   o: RecorderOpts & { segmentMs?: number; maxMs?: number; onDisarmed: (reason: SelfDisarm) => void },
-): { save: () => Promise<Segment[]>; stop: () => void } {
+): { save: () => Promise<Segment[]>; stop: () => void; parts: () => number } {
   const Recorder = o.Recorder ?? (MediaRecorder as unknown as RecorderCtor)
   const isSupported = o.isSupported ?? ((t: string) => MediaRecorder.isTypeSupported(t))
   const fix = o.fix ?? ((b: Blob, ms: number) => fixWebmDuration(b, ms, { logger: false }))
@@ -162,7 +167,7 @@ export function runBuffer(
   }
 
   start()
-  return { save, stop: discard }
+  return { save, stop: discard, parts: () => (over ? 0 : ring.parts()) }
 }
 
 export type BufferJobDeps = RecorderOpts & {
@@ -181,6 +186,8 @@ export function bufferJob(deps: BufferJobDeps): JobHandler {
       running = null
       return { ok: true }
     }
+    // Read only: whether it is armed and how many parts a save would give now (the e2e waits on this, not a clock).
+    if (m.type === 'status') return { ok: true, armed: !!running, parts: running?.buf.parts() ?? 0 }
     if (m.type === 'save') {
       const r = running
       running = null

@@ -1,7 +1,12 @@
+import type { Worker } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { LAB } from './stub-yoda'
 
 if (process.env.DEMO) test.use({ video: 'on' })
+
+/** The parts a save would give now, asked of the offscreen document (read only): tests wait on this, not a clock. */
+const bufferParts = (sw: Worker) =>
+  sw.evaluate(async () => ((await chrome.runtime.sendMessage({ target: 'offscreen', job: 'buffer', type: 'status' })) as { parts?: number } | undefined)?.parts ?? 0)
 
 test('arm the replay buffer on a mapped page, interact, save the last seconds and send them', async ({ context, yoda, app, sw, openPopup, connect, tabIdOf, frame }) => {
   // The replay buffer is for mapped sites: Yoda maps this app (not production).
@@ -32,6 +37,8 @@ test('arm the replay buffer on a mapped page, interact, save the last seconds an
     await page.waitForTimeout(500)
     if (i % 3 === 0) await frame(page)
   }
+  // Recorded video is in memory before the save (a chunk a second).
+  await expect.poll(() => bufferParts(sw), { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
   const clipsDb = (await stored()).includes('yoda-clips')
   if (clipsDb) {
     const n = await sw.evaluate(
@@ -129,16 +136,17 @@ test('segments rotate in a real browser: two standalone WebM parts, each playabl
   // nothing): a moving element keeps frames flowing, so every 2 s segment has video in it.
   await page.addStyleTag({ content: '@keyframes yoda-e2e-move { from { transform: translateX(0) } to { transform: translateX(200px) } } #yoda-e2e-move { width: 20px; height: 20px; background: #b3261e; animation: yoda-e2e-move 1s linear infinite alternate }' })
   await page.evaluate(() => document.body.append(Object.assign(document.createElement('div'), { id: 'yoda-e2e-move' })))
-  for (let i = 0; i < 11; i++) {
-    await page.click('#fail')
-    await page.waitForTimeout(500)
-  }
+  await page.click('#fail')
+  // At least one 2 s segment has rotated and the next one holds video: a save now gives two parts. Waiting on the
+  // buffer itself, not a fixed time, holds on a slow runner (CI once saved after a single part).
+  await expect.poll(() => bufferParts(sw), { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
   const again = await openPopup(tabId)
   const editorP = context.waitForEvent('page')
   await again.getByTestId('action-buffer-save').click()
   const editor = await editorP
   await editor.bringToFront()
-  await expect(editor.getByTestId('editor-buffer-part-1')).toBeVisible()
+  // The editor reads both parts from IndexedDB and fixes their durations first.
+  await expect(editor.getByTestId('editor-buffer-part-1')).toBeVisible({ timeout: 15_000 })
   const durationOf = () =>
     editor.getByTestId('editor-video').evaluate(async (v: HTMLVideoElement) => {
       if (!Number.isFinite(v.duration) || v.readyState < 1) await new Promise((r) => v.addEventListener('loadedmetadata', r, { once: true }))

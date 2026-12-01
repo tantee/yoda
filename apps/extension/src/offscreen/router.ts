@@ -7,7 +7,7 @@ export type OffscreenMsg =
   | { target: 'offscreen'; job: 'clip'; type: 'start'; streamId: string; tabId: number; maxSeconds: number; width?: number; height?: number }
   | { target: 'offscreen'; job: 'clip'; type: 'stop' }
   | { target: 'offscreen'; job: 'buffer'; type: 'start'; streamId: string; tabId: number; width?: number; height?: number; segmentMs?: number }
-  | { target: 'offscreen'; job: 'buffer'; type: 'stop' | 'save' }
+  | { target: 'offscreen'; job: 'buffer'; type: 'stop' | 'save' | 'status' }
 
 export type JobHandler = (m: OffscreenMsg) => Promise<unknown> | unknown
 

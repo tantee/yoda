@@ -28,9 +28,36 @@ export function testDb(): Promise<Db> {
   return dbPromise
 }
 
+/** Postgres reported a deadlock (40P01), possibly wrapped by drizzle. */
+const isDeadlock = (err: unknown): boolean => {
+  for (let e = err as { code?: string; cause?: unknown } | undefined; e; e = e.cause as typeof e) if (e.code === '40P01') return true
+  return false
+}
+
 export async function resetDb(db: Db): Promise<void> {
+  // A previous test's jobs (sent after commit, run on the next tick) may still be writing: let them finish first, or
+  // their row locks and this TRUNCATE's table locks deadlock (CI, discussions.test.ts).
+  await InlineJobQueue.drainAll()
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await truncateAll(db)
+      break
+    } catch (err) {
+      // Work no queue tracks (a fire-and-forget write of a closed app) can still race the TRUNCATE; Postgres picks
+      // one side of a deadlock to abort, so try again once that side is gone.
+      if (!isDeadlock(err) || attempt >= 5) throw err
+      await new Promise((r) => setTimeout(r, 50 * attempt))
+    }
+  }
+  await reseed(db)
+}
+
+async function truncateAll(db: Db): Promise<void> {
   await db.execute(sql`TRUNCATE deploy_environments, project_app_urls, defect_reports, extension_refresh_tokens, extension_auth_codes, extension_grants, local_sessions, local_recovery_codes, local_admins, settings_audit, settings, setup_state, channel_link_attempts, notification_deliveries, notification_prefs, channel_links, channel_link_codes, notification_channel_settings, runner_settings, agent_runs, runners, gitlab_settings, gitlab_deliveries, merge_requests, work_item_repos, project_repos, department_settings, discussion_responses, discussions, agendas, notifications, proposals, conversation_reads, messages, conversations, ai_calls, knowledge_chunks, knowledge_entries, attachments, people, projects, project_members, events, tasks, work_items, workflow_templates CASCADE`)
-  // The migration seeds the single department_settings row; TRUNCATE (cascading from people) removes it.
+}
+
+// The migration seeds the single-row settings tables; TRUNCATE (cascading from people) removes them.
+async function reseed(db: Db): Promise<void> {
   await db.execute(sql`INSERT INTO department_settings (id) VALUES (1) ON CONFLICT DO NOTHING`)
   await db.execute(sql`INSERT INTO gitlab_settings (id) VALUES (1) ON CONFLICT DO NOTHING`)
   await db.execute(sql`INSERT INTO runner_settings (id) VALUES (1) ON CONFLICT DO NOTHING`)
