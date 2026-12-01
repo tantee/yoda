@@ -449,7 +449,11 @@ async function gitlab(ctx: TestContext): Promise<SettingsTestCheck[]> {
       const scopes = Array.isArray(t?.scopes) ? t.scopes.filter((s): s is string => typeof s === 'string').slice(0, 20) : []
       const expiresAt = typeof t?.expires_at === 'string' ? t.expires_at.slice(0, 32) : null
       const ok = scopes.includes('api')
-      return { ok, ...(ok ? {} : { code: 'missing_scope' }), detail: { scopes, expiresAt } }
+      if (!ok) return { ok, code: 'missing_scope', detail: { scopes, expiresAt } }
+      // Passes, with a warning when the token stops working within 30 days.
+      const left = expiresAt ? Date.parse(expiresAt) - Date.now() : NaN
+      if (left < 30 * 86_400_000) return { ok, warning: true, code: 'expires_soon', detail: { scopes, expiresAt } }
+      return { ok, detail: { scopes, expiresAt } }
     }),
   )
   return checks

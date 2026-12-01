@@ -14,7 +14,7 @@ import { and, asc, eq, gt, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { agentRuns, aiCalls, events, knowledgeEntries, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
+import { agentRuns, aiCalls, codeHostConnections, events, knowledgeEntries, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { raiseFromRunnerTask } from '../discussions/service.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderCode, renderContextPack, type RunCode } from '../knowledge/context-pack.js'
@@ -66,13 +66,22 @@ async function runCode(db: RunnerDeps['db'], item: Pick<WorkItemRow, 'id' | 'tit
       defaultBranch: projectRepos.defaultBranch,
       issueIid: workItemRepos.issueIid,
       issueUrl: workItemRepos.issueUrl,
+      connection: codeHostConnections.slug,
     })
     .from(workItemRepos)
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
+    .leftJoin(codeHostConnections, eq(codeHostConnections.id, projectRepos.connectionId))
     .where(eq(workItemRepos.workItemId, item.id))
     .orderBy(asc(projectRepos.pathWithNamespace), asc(projectRepos.id))
+  const hostOf = (url: string) => {
+    try {
+      return new URL(url).host.toLowerCase()
+    } catch {
+      return null
+    }
+  }
   // The branch name reaches GitLab and the agent: a sensitive defect's is made from the neutral title.
-  return { repos: rows, branch: branchFor(item.id, await aiTitleOf(db, item, 'en')) }
+  return { repos: rows.map((r) => ({ ...r, host: hostOf(r.webUrl) })), branch: branchFor(item.id, await aiTitleOf(db, item, 'en')) }
 }
 
 /**

@@ -29,6 +29,9 @@ export const RunCode = z.object({
       defaultBranch: z.string().nullable(),
       issueIid: z.number().int().nullable(),
       issueUrl: z.string().nullable(),
+      /** The GitLab host (`gitlab.example.org`) and connection slug (core 1.9+); absent from older cores. */
+      host: z.string().nullable().optional(),
+      connection: z.string().nullable().optional(),
     }),
   ),
   branch: z.string(),

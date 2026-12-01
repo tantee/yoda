@@ -1,5 +1,5 @@
 {
-  "id": "39ce8e68-cfe7-4507-ba54-fbd9af26003a",
+  "id": "2e6b6d53-fec3-4e8b-a663-94d579161dc4",
   "prevId": "eaf79df9-1b89-43a1-b568-8ef8b744aa98",
   "version": "7",
   "dialect": "postgresql",
@@ -4438,11 +4438,12 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "project_repos_project_gitlab_unique": {
-          "name": "project_repos_project_gitlab_unique",
-          "nullsNotDistinct": false,
+        "project_repos_project_connection_gitlab_unique": {
+          "name": "project_repos_project_connection_gitlab_unique",
+          "nullsNotDistinct": true,
           "columns": [
             "project_id",
+            "connection_id",
             "gitlab_project_id"
           ]
         }

@@ -32,9 +32,11 @@ CREATE TABLE "code_host_connections" (
 	CONSTRAINT "code_host_connections_url_unless_legacy" CHECK ("code_host_connections"."legacy" or "code_host_connections"."base_url" is not null)
 );
 --> statement-breakpoint
+ALTER TABLE "project_repos" DROP CONSTRAINT "project_repos_project_gitlab_unique";--> statement-breakpoint
 ALTER TABLE "project_repos" ADD COLUMN "connection_id" uuid;--> statement-breakpoint
 ALTER TABLE "code_host_connections" ADD CONSTRAINT "code_host_connections_created_by_people_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "code_host_connections_one_default" ON "code_host_connections" USING btree ("is_default") WHERE "code_host_connections"."is_default";--> statement-breakpoint
 CREATE UNIQUE INDEX "code_host_connections_one_legacy" ON "code_host_connections" USING btree ("legacy") WHERE "code_host_connections"."legacy";--> statement-breakpoint
 ALTER TABLE "project_repos" ADD CONSTRAINT "project_repos_connection_id_code_host_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."code_host_connections"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "project_repos_connection_idx" ON "project_repos" USING btree ("connection_id");
+CREATE INDEX "project_repos_connection_idx" ON "project_repos" USING btree ("connection_id");--> statement-breakpoint
+ALTER TABLE "project_repos" ADD CONSTRAINT "project_repos_project_connection_gitlab_unique" UNIQUE NULLS NOT DISTINCT("project_id","connection_id","gitlab_project_id");

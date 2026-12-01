@@ -501,7 +501,12 @@ export const projectRepos = pgTable(
     connectionId: uuid('connection_id').references((): AnyPgColumn => codeHostConnections.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique('project_repos_project_gitlab_unique').on(t.projectId, t.gitlabProjectId), index('project_repos_connection_idx').on(t.connectionId)],
+  (t) => [
+    // Per connection: the same GitLab project id on two GitLabs is two projects (one host's connections are kept
+    // apart by the link route, under the project lock).
+    unique('project_repos_project_connection_gitlab_unique').on(t.projectId, t.connectionId, t.gitlabProjectId).nullsNotDistinct(),
+    index('project_repos_connection_idx').on(t.connectionId),
+  ],
 )
 
 export const workItemRepos = pgTable(

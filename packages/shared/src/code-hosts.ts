@@ -97,18 +97,19 @@ export const CodeHostTestInput = z.object({
 })
 export type CodeHostTestInput = z.infer<typeof CodeHostTestInput>
 
-export const CodeHostTestCheck = z.object({
-  id: z.enum(['reach', 'user', 'scopes', 'expiry']),
-  ok: z.boolean(),
-  /** Set when not ok, or for a warning (`expires_soon`): a short code, never a server's text. */
-  code: z.string().nullable(),
-  detail: z.record(z.string(), z.unknown()).nullable(),
-  ms: z.number().int().nullable(),
+/** A connection as a project's managers see it, to link repos through. */
+export const ProjectCodeHost = z.object({
+  id: z.string().uuid(),
+  slug: z.string(),
+  name: z.string(),
+  type: CodeHostType,
+  host: z.string().nullable(),
+  baseUrl: z.string().nullable(),
+  isDefault: z.boolean(),
+  /** It can make calls now (URL and token set and readable). */
+  connected: z.boolean(),
 })
-export type CodeHostTestCheck = z.infer<typeof CodeHostTestCheck>
-
-export const CodeHostTestResult = z.object({ ok: z.boolean(), checks: z.array(CodeHostTestCheck) })
-export type CodeHostTestResult = z.infer<typeof CodeHostTestResult>
+export type ProjectCodeHost = z.infer<typeof ProjectCodeHost>
 
 /** One repo a connection can see, for the picker. */
 export const RepoSearchItem = z.object({

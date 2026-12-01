@@ -8,7 +8,7 @@ import CategorySection from '~/components/settings/CategorySection.vue'
 import CopyField from '~/components/settings/CopyField.vue'
 import ProxyHttps from '~/components/settings/ProxyHttps.vue'
 import ReauthDialog from '~/components/settings/ReauthDialog.vue'
-import GitlabStatus from '~/components/settings/GitlabStatus.vue'
+import CodeHosts from '~/components/settings/CodeHosts.vue'
 import RestartBanner from '~/components/settings/RestartBanner.vue'
 import ChannelWebhook from '~/components/settings/ChannelWebhook.vue'
 import {
@@ -244,8 +244,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
           <SkeletonList v-else :rows="4" quiet />
         </template>
         <template v-else>
-          <!-- GitLab: today's status page content, then the connection settings and the webhook. -->
-          <GitlabStatus v-if="page.id === 'gitlab'" :refresh="auditRefresh" />
+          <!-- Code hosts: every connection (status, test, webhook), then the first GitLab's settings (migrated from 1.8). -->
+          <CodeHosts v-if="page.id === 'gitlab'" :refresh="auditRefresh" :webhook-url="hook" @changed="auditRefresh++" />
 
           <ProxyHttps v-if="page.id === 'network'" class="mb-4" v-bind="proxyCalls" @applied="onProxyApplied" />
 

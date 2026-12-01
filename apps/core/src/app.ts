@@ -1,3 +1,4 @@
+import { codeHostRoutes } from './routes/code-hosts.js'
 import { ensureLegacyConnection } from './code-hosts/connections.js'
 import multipart from '@fastify/multipart'
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
@@ -218,6 +219,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   adminRoutes(app)
   adminSettingsRoutes(app)
   gitlabRoutes(app)
+  codeHostRoutes(app)
   runnerRoutes(app)
   statusRoutes(app)
   shellRoutes(app)
