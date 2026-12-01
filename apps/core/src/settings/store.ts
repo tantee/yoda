@@ -380,7 +380,7 @@ export class SettingsStore {
     if (d.secret) {
       // Bootstrap-only secrets (database URL, S3 keys, ...) never show even a hint.
       const env = this.envValues.get(key)
-      info.hint = d.bootstrapOnly ? null : inEnv ? (typeof env === 'string' ? secretHint(env) : null) : (s?.hint ?? null)
+      info.hint = d.bootstrapOnly || d.hintless ? null : inEnv ? (typeof env === 'string' ? secretHint(env) : null) : (s?.hint ?? null)
     } else if (source !== 'unset') {
       info.value = this.get(key)
     }
@@ -940,7 +940,7 @@ export class SettingsStore {
     if (d.secret) {
       const plain = value as string
       const e = encryptSecret(mk!, key, plain)
-      fields = { value: null, keyId: e.keyId, wrappedDek: e.wrappedDek, dekNonce: e.dekNonce, nonce: e.nonce, ciphertext: e.ciphertext, hint: secretHint(plain) }
+      fields = { value: null, keyId: e.keyId, wrappedDek: e.wrappedDek, dekNonce: e.dekNonce, nonce: e.nonce, ciphertext: e.ciphertext, hint: d.hintless ? null : secretHint(plain) }
       newFp = fingerprint(mk!, key, plain)
     } else {
       fields = { value: value as object, keyId: null, wrappedDek: null, dekNonce: null, nonce: null, ciphertext: null, hint: null }

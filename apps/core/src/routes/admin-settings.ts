@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import {
   type BuiltinKeycloakStatus,
-  AI_PRESETS,
+  AiModelList,
   SCOPE_CONTAINER,
-  effectivePreset,
+  providerSpec,
   SETTING_KEYS,
   SettingCategory,
   SettingsAuditQuery,
@@ -31,8 +31,10 @@ import {
 import { and, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { ZodError } from 'zod'
+import { catalogOf } from '../ai/catalog.js'
 import { isPriced } from '../ai/gateway.js'
 import { parseModelId } from '../ai/models.js'
+import { ProviderSaveError, draftProviders, planProviderSave, providersView, storeProviders, takeKeyPatch, type ProviderPlan } from '../settings/ai-providers.js'
 import type { AppDeps } from '../app.js'
 import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
 import { knowledgeChunks, knowledgeEntries } from '../db/schema.js'
@@ -190,7 +192,72 @@ export function categoryView(store: SettingsStore, category: SettingCategory, op
   const restart = new Set(store.restartRequiredKeys)
   // The organisation's certificate (public, but long) is summarised by the proxy status instead.
   const settings = store.list(category).map((i) => view(store, i, restart, opts)).map((v) => (v.key === 'proxy.certPem' ? { ...v, value: v.value === undefined ? undefined : null } : v))
-  return { category, settings, test: CATEGORY_TEST[category] ?? null }
+  if (category !== 'ai') return { category, settings, test: CATEGORY_TEST[category] ?? null }
+  // AI (1.8.0): the providers in effect; the list setting shows them as entries even before the first save.
+  const aiProviders = providersView(store)
+  const entries = aiProviders.map(({ id, name, type, baseUrl, enabled }) => ({ id, name, type, baseUrl, enabled }))
+  return {
+    category,
+    settings: settings.map((v) => (v.key === 'ai.providers' ? { ...v, value: entries } : v)),
+    test: CATEGORY_TEST[category] ?? null,
+    aiProviders,
+  }
+}
+
+/**
+ * The AI part of a save (admin and setup): the key patch taken out of `changes` (it is not the secret's value) and
+ * the provider plan (`planProviderSave`). Its writes join the save's; `ai.providers` is written by the plan.
+ */
+export function prepareAiSave(
+  s: SettingsStore,
+  category: SettingCategory,
+  changes: Record<string, unknown>,
+  versions: Record<string, number> | undefined,
+): { values: Map<SettingKey, unknown>; plan: ProviderPlan | null } {
+  const rest = { ...changes }
+  let patch
+  try {
+    patch = category === 'ai' ? takeKeyPatch(rest) : undefined
+  } catch (err) {
+    applyError(err)
+  }
+  const values = parseValues(category, rest)
+  if (category !== 'ai') return { values, plan: null }
+  try {
+    const plan = planProviderSave(s, values, patch, versions)
+    if (plan) values.delete('ai.providers')
+    return { values, plan }
+  } catch (err) {
+    if (err instanceof ProviderSaveError) throw invalidSettings([{ key: err.key, message: err.code }])
+    applyError(err)
+  }
+}
+
+/** The AI test's providers (draft over saved) and whether only booleans may come back (a draft server). */
+export function prepareAiTest(
+  deps: Pick<AppDeps, 'anthropicUrl'> & object,
+  s: SettingsStore,
+  ctx: TestContext,
+  values: Map<SettingKey, unknown>,
+  patch: ReturnType<typeof takeKeyPatch>,
+  provider: string | undefined,
+): { draftServer: boolean } {
+  const dp = draftProviders(s, values, patch, deps.anthropicUrl ? { anthropicUrl: deps.anthropicUrl } : {})
+  ctx.aiProviders = dp.providers
+  ctx.draftEndpoint = dp.draftEndpoint
+  if (provider) ctx.provider = provider
+  const catalog = catalogOf(deps)
+  ctx.onModels = (p, list) => catalog.put(p, list)
+  return { draftServer: provider ? dp.draftEndpoint.has(provider) : dp.draftEndpoint.size > 0 }
+}
+
+/** `GET .../ai/models`: a saved provider's whole model list, from core's cache unless `refresh`. */
+export async function aiModelList(deps: Pick<AppDeps, 'anthropicUrl' | 'outbound'> & object, s: SettingsStore, query: unknown): Promise<AiModelList> {
+  const q = query as { provider?: unknown; refresh?: unknown }
+  const id = typeof q.provider === 'string' ? q.provider : ''
+  const p = storeProviders(s, deps.anthropicUrl ? { anthropicUrl: deps.anthropicUrl } : {}).find((x) => x.id === id)
+  if (!p) throw notFound()
+  return catalogOf(deps).list(p, deps.outbound ?? {}, { refresh: q.refresh === '1' || q.refresh === 'true' })
 }
 
 /**
@@ -201,11 +268,10 @@ export function refuseNetworkSave(category: SettingCategory): void {
   if (category === 'network') throw new HttpError(409, { error: 'invalid_state', reason: 'use_proxy_apply' })
 }
 
-/** The provider slot is a self-hosted preset (Ollama, vLLM): its calls cost nothing. */
-export function selfHostedSlot(store: SettingsStore, provider: string): boolean {
-  if (provider !== 'openai' && provider !== 'custom') return false
-  const preset = effectivePreset(store.get(`ai.${provider}Preset`), store.get(`ai.${provider}BaseUrl`))
-  return AI_PRESETS[preset].selfHosted
+/** The provider is self-hosted (Ollama, vLLM): its calls cost nothing. */
+export function selfHostedProvider(store: SettingsStore, provider: string): boolean {
+  const p = storeProviders(store).find((x) => x.id === provider)
+  return p ? providerSpec(p.type).selfHosted : false
 }
 
 /** Models in effect that have no price: their calls cost null and are refused for budgeted projects. */
@@ -214,7 +280,7 @@ export function modelWarnings(store: SettingsStore): SettingWarning[] {
     const spec = store.get(key)
     if (!spec) return []
     const { provider, model } = parseModelId(spec)
-    return !selfHostedSlot(store, provider) && !isPriced(model) ? [{ key, code: 'unpriced_model' }] : []
+    return !selfHostedProvider(store, provider) && !isPriced(model) ? [{ key, code: 'unpriced_model' }] : []
   })
 }
 
@@ -301,6 +367,15 @@ export function settingsTestContext(
   }
 }
 
+/** A test's key patch (typed keys only), out of its values; a malformed one is 422. */
+export function aiPatch(values: Record<string, unknown>): ReturnType<typeof takeKeyPatch> {
+  try {
+    return takeKeyPatch(values)
+  } catch (err) {
+    applyError(err)
+  }
+}
+
 /** A store refusal as the API's answer (409 lock, version or key; 422 invalid); anything else is rethrown. */
 export function applyError(err: unknown): never {
   if (err instanceof BoundSecretInEnvError) throw locked(err.key, 'bound_secret_in_env', settingDef(err.secret).envName)
@@ -372,11 +447,14 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     refuseNetworkSave(category)
     limit(putLimit, request, reply)
     const body = SettingsPutBody.parse(request.body)
-    const values = parseValues(category, body.changes)
-    for (const key of values.keys()) {
+    for (const key of Object.keys(body.changes)) {
+      if (!isSettingKey(key)) continue
       const l = lockOf(s, s.info(key))
       if (l) throw locked(key, l.reason, l.envName)
     }
+    // The provider list is saved against the version the form loaded: a removed provider takes its key with it.
+    if ('ai.providers' in body.changes && body.versions?.['ai.providers'] === undefined) throw invalidSettings([{ key: 'ai.providers', message: 'version_required' }])
+    const { values, plan } = prepareAiSave(s, category, body.changes, body.versions)
     // An endpoint a secret is bound to is saved only against the version the form loaded: the store clears the
     // bound secret when the locked row's endpoint differs (8.6), and the version makes that a decision on what
     // the admin saw.
@@ -384,13 +462,14 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     if (unversioned.length) throw invalidSettings(unversioned.map((key) => ({ key, message: 'version_required' })))
     refusePlainHttpUrl(values)
     // Recent sign-in: any secret (set, cleared, or cleared with its endpoint), any sign-in setting, and the public
-    // URL (where webhooks and links point).
-    const sensitive = [...values.keys()].some((k) => settingDef(k).secret || BOUND_SECRETS.has(k) || k === 'org.publicUrl')
+    // URL (where webhooks and links point). AI: a provider key set or removed (also by a removed or moved provider).
+    const sensitive = [...values.keys()].some((k) => settingDef(k).secret || BOUND_SECRETS.has(k) || k === 'org.publicUrl') || !!plan?.sensitive
     if ((sensitive || category === 'signin') && !recentlyAuthenticated(request)) throw reauthRequired()
 
     const oldEmbedding = safeGet(s, 'ai.embeddingModel')
     const changes: SettingChange[] = [
       ...[...values].map(([key, value]) => ({ key, value, ...(body.versions?.[key] !== undefined ? { expectedVersion: body.versions[key] } : {}) })),
+      ...(plan?.changes.filter((c) => !values.has(c.key)) ?? []),
     ]
     let result: { changed: SettingKey[]; cleared: SettingKey[] }
     try {
@@ -406,13 +485,24 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
       const n = await embeddedChunks(app)
       if (n > 0) warnings.push({ key: 'ai.embeddingModel', code: 'embedding_model_changed', count: n })
     }
+    if (plan) catalogOf(app.deps).prune(storeProviders(s).map((p) => p.id))
     return {
       applied: result.changed,
       cleared: result.cleared,
+      ...(plan?.clearedKeys.length ? { clearedProviderKeys: plan.clearedKeys } : {}),
       restartRequired: s.restartRequiredKeys,
       warnings,
       category: categoryView(s, category),
     }
+  })
+
+  /** A saved provider's whole model list for the model pickers (cached; `refresh=1` fetches it again). */
+  app.get('/admin/settings/ai/models', async (request, reply): Promise<AiModelList> => {
+    requireAdmin(request)
+    const q = request.query as { refresh?: unknown }
+    if (q.refresh === '1' || q.refresh === 'true') limit(testLimit, request, reply)
+    reply.header('cache-control', 'no-store')
+    return aiModelList(app.deps, store(), request.query)
   })
 
   app.post('/admin/settings/:category/test', async (request, reply): Promise<SettingsTestResult> => {
@@ -423,15 +513,17 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     if (!action) throw notFound()
     limit(testLimit, request, reply)
     const body = SettingsTestBody.parse(request.body ?? {})
+    if (body.provider && action !== 'ai') throw invalidSettings([{ key: 'provider', message: 'ai_only' }])
+    const rawValues = { ...body.values }
+    const patch = action === 'ai' ? aiPatch(rawValues) : undefined
     // Storage is bootstrap-only (D9): its test takes no draft values.
-    const draft = action === 'storage' ? new Map<SettingKey, unknown>() : parseValues(category, body.values)
+    const draft = action === 'storage' ? new Map<SettingKey, unknown>() : parseValues(category, rawValues)
     const ctx = testContext(s, draft, request)
     if (body.sendTo === 'self' && action === 'smtp') ctx.sendTo = request.me.email ?? null
-    if (body.provider && action !== 'ai') throw invalidSettings([{ key: 'provider', message: 'ai_only' }])
-    if (body.provider) ctx.provider = body.provider
+    const ai = action === 'ai' ? prepareAiTest(app.deps, s, ctx, draft, patch, body.provider) : null
     const raw = await runSettingsTest(action, ctx)
     // A draft endpoint is a server the admin chose: only booleans come back from it, never its own fields.
-    const result = [...draft.keys()].some((k) => DRAFT_ENDPOINTS.has(k)) ? booleansOnly(raw) : raw
+    const result = [...draft.keys()].some((k) => DRAFT_ENDPOINTS.has(k)) || ai?.draftServer ? booleansOnly(raw) : raw
     await s.recordTest(category, action, result.ok ? 'ok' : (result.checks.find((c) => !c.ok)?.code ?? 'failed'), actorOf(request))
     return result
   })

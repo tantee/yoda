@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AiProviderSlot, GeneratedSecret, MasterKeyView, SettingCategory, SettingsCategoryView, SettingsPutResponse, SettingsTestResult, SettingWarning } from '@yoda/shared'
+import type { AiModelList, GeneratedSecret, MasterKeyView, SettingCategory, SettingsCategoryView, SettingsPutResponse, SettingsTestResult, SettingWarning } from '@yoda/shared'
 import {
   REAUTH_STASH_KEY,
   categoryApplyModes,
@@ -84,7 +84,10 @@ const dirty = computed(() => Object.keys(changes.value.changes).length)
 watch(dirty, n => emit('dirty', n > 0), { immediate: true })
 const modes = computed(() => categoryApplyModes(props.category, views.value))
 const editable = computed(() => views.value.some(v => !v.locked))
-const label = (key: string) => t(fieldLabelKey(key))
+const providerName = (id: string) => props.view.aiProviders?.find(p => p.id === id)?.name ?? id
+// An AI provider's key draft (`ai.providerKeys:<id>`) is named after its provider.
+const label = (key: string) => (key.startsWith('ai.providerKeys:') ? t('settings.aiProviders.keyOf', { name: providerName(key.slice('ai.providerKeys:'.length)) }) : t(fieldLabelKey(key)))
+const checkNames = computed(() => Object.fromEntries((props.view.aiProviders ?? []).map(p => [p.id, p.name])))
 const notes = computed(() => {
   const out: Record<string, string> = {}
   for (const [k, secrets] of Object.entries(boundSecretNotes(views.value, draft.value))) out[k] = t('settings.boundNote', { secrets: secrets.map(label).join(', ') })
@@ -158,6 +161,7 @@ async function save() {
     resetOnNextView = true
     warnings.value = [
       ...(res.cleared.length ? [t('settings.save.cleared', { secrets: res.cleared.map(label).join(', ') })] : []),
+      ...(res.clearedProviderKeys?.length ? [t('settings.save.cleared', { secrets: res.clearedProviderKeys.map(id => t('settings.aiProviders.keyOf', { name: providerName(id) })).join(', ') })] : []),
       ...res.warnings.map(warningText),
     ]
     embeddingChanged.value = res.warnings.some(w => w.code === 'embedding_model_changed')
@@ -206,7 +210,7 @@ async function runTest(sendTo?: 'self') {
 }
 
 // AI: one provider tested in depth from its own card (models, a tiny completion, an embedding).
-async function testProvider(provider: AiProviderSlot): Promise<{ result?: SettingsTestResult; error?: string; draft: boolean }> {
+async function testProvider(provider: string): Promise<{ result?: SettingsTestResult; error?: string; draft: boolean }> {
   const drafted = dirty.value > 0
   try {
     const r = await api<SettingsTestResult>(`${base}/${props.category}/test`, {
@@ -225,6 +229,8 @@ async function testProvider(provider: AiProviderSlot): Promise<{ result?: Settin
     return { error: t(errorKey(e)), draft: drafted }
   }
 }
+const loadModels = async (provider: string, refresh: boolean) =>
+  api<AiModelList>(`${base}/ai/models?provider=${encodeURIComponent(provider)}${refresh ? '&refresh=1' : ''}`)
 // The setup wizard has no knowledge yet: re-embedding is offered on the admin page only.
 const reembed = props.client
   ? undefined
@@ -312,7 +318,9 @@ onMounted(async () => {
         :error-of="errorOf"
         :notes="notes"
         :key-status="keyStatus"
+        :provider-views="view.aiProviders ?? []"
         :test-provider="view.test ? testProvider : undefined"
+        :load-models="loadModels"
         :reembed="reembed"
         @value="(k: string, v: FormValue) => (draft.values[k] = v)"
         @secret="(k: string, v: SecretDraft) => (draft.secrets[k] = v)"
@@ -340,7 +348,7 @@ onMounted(async () => {
           <v-btn v-if="sendTest" variant="tonal" color="primary" prepend-icon="mdi-send-outline" :loading="testing === 'self'" :disabled="!!testing" :data-testid="`test-${category}-self`" @click="runTest('self')">{{ t('settings.test.sendSelf') }}</v-btn>
           <span v-if="dirty" class="text-caption text-medium-emphasis">{{ t('settings.test.draftHint') }}</span>
         </div>
-        <TestResult v-if="result" :result="result" :draft="testedDraft" class="mt-3" />
+        <TestResult v-if="result" :result="result" :draft="testedDraft" :names="checkNames" class="mt-3" />
         <v-alert v-if="testError" type="error" variant="tonal" density="compact" class="mt-3" data-testid="test-error">{{ testError }}</v-alert>
       </div>
 

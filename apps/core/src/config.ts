@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { AiPresetId, SETTINGS, type ChatAudience } from '@yoda/shared'
+import { AI_MODEL_SPEC_RE, AiPresetId, SETTINGS, type AiProviderEntry, type ChatAudience } from '@yoda/shared'
 import { z } from 'zod'
 
 export type Config = {
@@ -23,6 +23,10 @@ export type Config = {
   customPreset?: AiPresetId
   customBaseUrl?: string
   customApiKey?: string
+  /** The provider list (`ai.providers`, 1.8.0); undefined before the first save (the slots above are the list). */
+  aiProviders?: AiProviderEntry[]
+  /** The listed providers' keys: the JSON map `id → key` (`ai.providerKeys`). */
+  aiProviderKeys?: string
   aiModelDraft: string
   aiModelFast: string
   aiEmbeddingModel?: string
@@ -114,7 +118,7 @@ export type Config = {
   extensionOfficialId?: string | null
 }
 
-const modelId = z.string().regex(/^(anthropic|openai|custom):.+$/, 'must be provider:model with provider anthropic, openai or custom')
+const modelId = z.string().regex(AI_MODEL_SPEC_RE, 'must be provider:model, e.g. anthropic:claude-opus-5-5')
 const optional = <T extends z.ZodTypeAny>(s: T) =>
   z.preprocess((v) => (v === '' ? undefined : v), s.optional())
 /**

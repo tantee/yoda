@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { isExtensionId } from '../extension-id.js'
 import { AiPresetId } from './ai-presets.js'
+import { AiProviderList } from './ai-providers.js'
 
 /**
  * The settings registry (installer proposal §5.1, inventory §9): one declaration per setting, shared by core and
@@ -56,6 +57,8 @@ export type SettingDef<S extends z.ZodTypeAny = z.ZodTypeAny> = {
   /** Credential-bound endpoints: changing one of these clears this secret unless a new one is given (8.6). */
   boundTo?: string[]
   test?: TestActionId
+  /** A secret whose stored value is structured (JSON): it never shows a hint (its last characters are syntax). */
+  hintless?: boolean
 }
 
 // Schemas take the env string form as well as the typed value, so env and stored values go through one rule.
@@ -64,7 +67,9 @@ const trimSlash = (s: string) => s.replace(/\/+$/, '')
 const url = z.string().url().transform(trimSlash)
 const bool = z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean())
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max)
-const modelId = z.string().regex(/^(anthropic|openai|custom):.+$/, 'must be provider:model with provider anthropic, openai or custom')
+/** `<provider id>:<model>`: the id of a provider in `ai.providers` (or a pre-1.8.0 slot: anthropic, openai, custom). */
+export const AI_MODEL_SPEC_RE = /^[a-z][a-z0-9-]{0,31}:\S.*$/
+const modelId = z.string().regex(AI_MODEL_SPEC_RE, 'must be provider:model, e.g. anthropic:claude-opus-5-5')
 const list = z.preprocess(
   (v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v),
   z.array(z.string().min(1)),
@@ -90,7 +95,7 @@ const chatAudience = ChatAudience
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM')
 
 type Base = Omit<SettingDef, 'schema' | 'default' | 'uiEditable' | 'bootstrapOnly' | 'secret' | 'scope' | 'apply'>
-type Opts<S extends z.ZodTypeAny> = Partial<Pick<SettingDef<S>, 'uiEditable' | 'bootstrapOnly' | 'secret' | 'scope' | 'apply' | 'default'>>
+type Opts<S extends z.ZodTypeAny> = Partial<Pick<SettingDef<S>, 'uiEditable' | 'bootstrapOnly' | 'secret' | 'scope' | 'apply' | 'default' | 'hintless'>>
 
 /** A UI-editable core setting unless the options say otherwise. */
 function def<const K extends string, S extends z.ZodTypeAny>(
@@ -108,6 +113,7 @@ function def<const K extends string, S extends z.ZodTypeAny>(
     apply: opts.apply ?? 'live',
     uiEditable: opts.uiEditable ?? true,
     bootstrapOnly: opts.bootstrapOnly ?? false,
+    ...(opts.hintless ? { hintless: true } : {}),
     ...(opts.default !== undefined ? { default: opts.default } : {}),
   }
 }
@@ -165,6 +171,11 @@ const DEFS = [
     { category: 'ai', envName: 'AI_CUSTOM_API_KEY', test: 'ai', boundTo: ['ai.customBaseUrl'] },
     { secret: true, apply: 'reconnect' },
   ),
+  // 1.8.0: the provider list (ai-providers.ts). Unset, the list is derived from the slots above; the first save
+  // from the UI writes it. The keys of the listed providers are one secret, a JSON map `id → key`, written only
+  // through the AI save (a key patch), never shown, not even a hint.
+  def('ai.providers', AiProviderList, { category: 'ai', test: 'ai' }, { apply: 'reconnect' }),
+  def('ai.providerKeys', text, { category: 'ai', test: 'ai' }, { secret: true, apply: 'reconnect', hintless: true }),
   def('ai.modelDraft', modelId, { category: 'ai', envName: 'AI_MODEL_DRAFT', test: 'ai' }, { apply: 'reconnect', default: 'anthropic:claude-opus-5-5' }),
   def('ai.modelFast', modelId, { category: 'ai', envName: 'AI_MODEL_FAST', test: 'ai' }, { apply: 'reconnect', default: 'anthropic:claude-haiku-5-5' }),
   def('ai.embeddingModel', modelId, { category: 'ai', envName: 'AI_EMBEDDING_MODEL', test: 'ai' }, { apply: 'reconnect' }),

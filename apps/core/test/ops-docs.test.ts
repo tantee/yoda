@@ -331,7 +331,7 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
     // 1.2.0, the one-line installer, 1.3.0, Yoda Reporter, 1.4.0, the built-in proxy by default, 1.4.1, the
     // upgrade that fetches the release's files, 1.5.0, the AI provider presets, and 1.6.0, the built-in Keycloak,
     // stay dated, as do 1.7.0, the Yoda Keycloak theme, 1.7.1, the CPU check for the built-in Keycloak, and 1.7.2, the
-    // AI model list of large catalogs; 1.8.0, chat with the secretary from LINE and Telegram, is the newest section
+    // AI model list of large catalogs; 1.8.0, chat with the secretary from LINE and Telegram and the AI provider list, is the newest section
     // (not "Unreleased").
     expect(read('CHANGELOG.md')).toMatch(/^## 1\.2\.0 — 2026-11-28$/m)
     expect(read('CHANGELOG.md')).toMatch(/^## 1\.3\.0 — 2026-11-29$/m)

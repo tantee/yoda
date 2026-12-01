@@ -323,7 +323,10 @@ Portal:
 | `NUXT_PUBLIC_ORG_LINE` | Organisation line at the foot of the side menu, e.g. the department or hospital name | General | live | optional (empty: no line) | `ฝ่ายเทคโนโลยีสารสนเทศ` |
 | `PORTAL_URL` | The portal's public base URL, used in links in emails, chats and GitLab issues; also System settings → General | General | live | optional (`http://localhost:3000`) | `https://portal.example.org` |
 
-AI:
+AI (since 1.8.0 the providers are a list in *System settings › AI*: add, name, switch off and remove providers,
+several of one type too; their keys are one encrypted, write-only secret. The variables below still set the three
+providers that were fixed slots before 1.8.0, with the ids `anthropic`, `openai` and `custom`: a field set here wins
+and is locked in the UI, and a key set here also locks that provider's type and URL):
 
 | Variable | Purpose | UI setting | Apply | Required | Example |
 | --- | --- | --- | --- | --- | --- |
@@ -334,7 +337,7 @@ AI:
 | `AI_CUSTOM_PRESET` | Provider preset of the second OpenAI-compatible slot (`custom:` models), same values | AI | live (reconnects) | optional (inferred from `AI_CUSTOM_BASE_URL`) | `ollama` |
 | `AI_CUSTOM_BASE_URL` | Base URL of the second OpenAI-compatible provider | AI | live (reconnects) | optional | `http://10.0.0.20:11434/v1` |
 | `AI_CUSTOM_API_KEY` | API key of the second provider (not needed for Ollama) | AI | live (reconnects) | optional | `<from the provider console>` |
-| `AI_MODEL_DRAFT` | Model for drafting, briefs and the secretary, `provider:model` (provider `anthropic`, `openai` or `custom`) | AI | live (reconnects) | optional (`anthropic:claude-opus-5-5`) | `anthropic:claude-opus-5-5` |
+| `AI_MODEL_DRAFT` | Model for drafting, briefs and the secretary, `provider:model`: the id of a provider in the list (the slots above are `anthropic`, `openai` and `custom`) | AI | live (reconnects) | optional (`anthropic:claude-opus-5-5`) | `anthropic:claude-opus-5-5` |
 | `AI_MODEL_FAST` | Model for quick jobs and weekly summaries | AI | live (reconnects) | optional (`anthropic:claude-haiku-5-5`) | `anthropic:claude-haiku-5-5` |
 | `AI_EMBEDDING_MODEL` | Embedding model; empty = trigram search only | AI | live (reconnects) | optional | `openai:text-embedding-3-small` |
 | `AI_WORKERS` | AI jobs run at once | AI | restart | optional (`2`) | `2` |

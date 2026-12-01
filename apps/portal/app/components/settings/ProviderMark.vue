@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AI_PRESETS, type AiPresetId } from '@yoda/shared'
+import { providerSpec, type AiProviderType } from '@yoda/shared'
 import { computed } from '#imports'
 import { PRESET_MARK } from '~/utils/aiProviders'
 
@@ -7,8 +7,8 @@ import { PRESET_MARK } from '~/utils/aiProviders'
  * A provider's mark: an original two-letter monogram on a tile, never a vendor logo. Self-hosted presets (Ollama,
  * vLLM) get the primary blue tile and a small shield, cloud ones a neutral gray tile.
  */
-const props = defineProps<{ preset: AiPresetId | 'anthropic'; small?: boolean }>()
-const local = computed(() => props.preset !== 'anthropic' && AI_PRESETS[props.preset].selfHosted)
+const props = defineProps<{ preset: AiProviderType; small?: boolean }>()
+const local = computed(() => providerSpec(props.preset).selfHosted)
 </script>
 
 <template>

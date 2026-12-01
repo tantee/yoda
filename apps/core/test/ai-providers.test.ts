@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { buildModels, compatSlot } from '../src/ai/models.js'
+import { buildModels, configProviders } from '../src/ai/models.js'
 import { buildApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
 import { aiCalls, knowledgeEntries, projects } from '../src/db/schema.js'
@@ -127,7 +127,7 @@ describe('AI provider test (one provider in depth)', () => {
       expect(res.json()).toMatchObject({
         ok: true,
         checks: [
-          { id: 'models', ok: true, detail: { models: 2, ids: ['bge-m3', 'qwen3:8b'] } },
+          { id: 'models', ok: true, detail: { models: 2 } },
           // No fast/draft role on this slot: the preset's first fast suggestion.
           { id: 'completion', ok: true, detail: { model: 'qwen3.5:9b' } },
           { id: 'embedding', ok: true, detail: { model: 'bge-m3', dimensions: 1024 } },
@@ -190,8 +190,14 @@ describe('AI provider test (one provider in depth)', () => {
       })
       expect(json.checks[0].warning).toBeUndefined()
       expect(json.checks[0].detail.models).toBeGreaterThan(400)
-      // Only short IDs, and few of them, come back.
-      expect(json.checks[0].detail.ids.length).toBe(50)
+      // The test returns the count only; the whole list (every ID, not 50) is the models endpoint's, from the cache.
+      expect(json.checks[0].detail.ids).toBeUndefined()
+      const seen = fake.seen.length
+      const list = (await app!.inject({ url: '/admin/settings/ai/models?provider=custom', headers: { authorization: `Bearer ${token}` } })).json()
+      expect(list).toMatchObject({ provider: 'custom', cached: true, truncated: false })
+      expect(list.models.length).toBe(json.checks[0].detail.models)
+      expect(list.models).toContainEqual({ id: 'anthropic/claude-sonnet-5-5', name: 'Vendor: Model 0', contextLength: 131_072 })
+      expect(fake.seen.length).toBe(seen)
     } finally {
       await fake.close()
     }
@@ -396,7 +402,7 @@ describe('presets, migration and per-role selection in buildModels', () => {
 
   it('an install before presets keeps working: OPENAI_BASE_URL at Ollama infers the preset, with no key needed', () => {
     const cfg = { ...base(), openaiBaseUrl: 'http://10.0.0.5:11434/v1', aiModelDraft: 'openai:qwen3:8b', aiEmbeddingModel: 'openai:bge-m3' }
-    expect(compatSlot(cfg, 'openai')).toEqual({ preset: 'ollama', baseUrl: 'http://10.0.0.5:11434/v1', apiKey: undefined })
+    expect(configProviders(cfg).find((p) => p.id === 'openai')).toMatchObject({ type: 'ollama', url: 'http://10.0.0.5:11434/v1', apiKey: undefined })
     const m = buildModels(cfg, () => {})
     expect(m.ids).toEqual({ draft: 'openai:qwen3:8b', fast: null, embed: 'openai:bge-m3' })
     expect(m.free).toEqual({ draft: true, fast: false, embed: true })
@@ -404,7 +410,7 @@ describe('presets, migration and per-role selection in buildModels', () => {
 
   it('an OpenAI install before presets: no base URL is OpenAI, key required, paid, dimensions sent', () => {
     const cfg = { ...base(), openaiApiKey: 'sk-placeholder', aiModelDraft: 'openai:gpt-6.2-sol', aiEmbeddingModel: 'openai:text-embedding-3-small' }
-    expect(compatSlot(cfg, 'openai').preset).toBe('openai')
+    expect(configProviders(cfg).find((p) => p.id === 'openai')?.type).toBe('openai')
     const m = buildModels(cfg, () => {})
     expect(m.ids.draft).toBe('openai:gpt-6.2-sol')
     expect(m.free?.draft).toBe(false)
@@ -429,10 +435,10 @@ describe('presets, migration and per-role selection in buildModels', () => {
     expect(m.free).toEqual({ draft: false, fast: true, embed: true })
     expect(m.embedDimensions).toBe(false)
     expect(warns).toEqual([])
-    // Without its base URL the custom slot is unusable, and says which variable is missing.
+    // Without its base URL the custom provider is unusable, and the warning names it and why.
     const off = buildModels({ ...cfg, customBaseUrl: undefined }, (w) => warns.push(w))
     expect(off.ids.embed).toBeNull()
-    expect(warns.some((w) => w.includes('AI_CUSTOM_BASE_URL'))).toBe(true)
+    expect(warns.some((w) => w.includes('"custom"') && w.includes('no_url'))).toBe(true)
   })
 
   it('env values resolve into the new shape and stay env-locked; stored values migrate unchanged', async () => {
@@ -440,7 +446,7 @@ describe('presets, migration and per-role selection in buildModels', () => {
     expect(store.info('ai.openaiBaseUrl')).toMatchObject({ source: 'env', lock: 'env' })
     const cfg = resolveConfig(base(), store)
     // resolveConfig takes env-set values from the env Config: here the base has none, so read the store directly.
-    expect(compatSlot({ ...cfg, openaiBaseUrl: store.get('ai.openaiBaseUrl') }, 'openai').preset).toBe('typhoon')
+    expect(configProviders({ ...cfg, openaiBaseUrl: store.get('ai.openaiBaseUrl') }).find((p) => p.id === 'openai')?.type).toBe('typhoon')
     const put = await app!.inject({ method: 'PUT', url: '/admin/settings/ai', headers: { authorization: `Bearer ${token}` }, payload: { changes: { 'ai.openaiBaseUrl': 'http://10.0.0.1/v1' }, versions: { 'ai.openaiBaseUrl': 0 } } })
     expect(put.statusCode).toBe(409)
     expect(put.json()).toMatchObject({ error: 'setting_locked', key: 'ai.openaiBaseUrl', reason: 'env' })

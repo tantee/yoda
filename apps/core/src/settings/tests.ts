@@ -1,14 +1,9 @@
 import {
   AI_EMBEDDING_DIMENSIONS,
-  AI_PRESETS,
-  AI_PROVIDER_SLOTS,
-  ANTHROPIC_PRESET,
-  effectivePreset,
-  isAiProviderSlot,
-  presetBaseUrl,
+  providerSpec,
   settingDef,
-  type AiPresetId,
-  type AiProviderSlot,
+  type AiModelInfo,
+  type ResolvedAiProvider,
   type SettingKey,
   type SettingValue,
   type SettingsTestAction,
@@ -18,6 +13,7 @@ import {
 import { createTransport } from 'nodemailer'
 import { isIP } from 'node:net'
 import { isPriced } from '../ai/gateway.js'
+import { ModelListError, fetchModelList, providerHeaders } from '../ai/catalog.js'
 import { parseModelId } from '../ai/models.js'
 import type { Storage } from '../storage/s3.js'
 import { OutboundError, isLoopback, resolveOutbound, safeFetch, type OutboundPolicy, type SafeResponse } from './outbound.js'
@@ -36,10 +32,14 @@ export type TestContext = {
   storage?: Pick<Storage, 'ping'>
   /** Email: also send a test message to this address (the admin's own). */
   sendTo?: string | null
-  /** The Anthropic API base (tests point it at a fake). */
-  anthropicUrl?: string
-  /** AI: test this one provider slot in depth (models, a tiny completion, an embedding). */
-  provider?: AiProviderSlot
+  /** AI: the providers to test (draft over saved, keys resolved; `draftProviders` in ai-providers.ts). */
+  aiProviders?: ResolvedAiProvider[]
+  /** AI: providers whose server the draft chose (new, or a new type or URL): their lists are not kept. */
+  draftEndpoint?: Set<string>
+  /** AI: test this one provider (its id) in depth (models, a tiny completion, an embedding). */
+  provider?: string
+  /** AI: a saved provider's model list, fetched by the test (the settings page's model pickers use it). */
+  onModels?: (p: ResolvedAiProvider, list: { models: AiModelInfo[]; total: number }) => void
   /** Telegram: the bot username from `getMe`, when the tested token is the saved one. */
   onTelegramUsername?: (username: string) => Promise<void>
 }
@@ -67,7 +67,7 @@ async function check(id: string, fn: () => Promise<Outcome | void>): Promise<Set
     return { id, ok: r.ok, ms: ms(), ...(r.code ? { code: r.code } : {}), ...(r.warning ? { warning: true } : {}), ...(r.detail ? { detail: r.detail } : {}) }
   } catch (err) {
     if (err instanceof CheckFailed) return { id, ok: false, ms: ms(), code: err.code, ...(err.detail ? { detail: err.detail } : {}) }
-    if (err instanceof OutboundError) return { id, ok: false, ms: ms(), code: err.code }
+    if (err instanceof OutboundError || err instanceof ModelListError) return { id, ok: false, ms: ms(), code: err.code }
     return { id, ok: false, ms: ms(), code: 'failed' }
   }
 }
@@ -312,46 +312,11 @@ async function gitlab(ctx: TestContext): Promise<SettingsTestCheck[]> {
   return checks
 }
 
-/** An AI provider slot as a test sees it: where it is, the key to send, and its preset's rules. */
-type SlotTarget = { slot: AiProviderSlot; base: string | null; key: string | undefined; preset: AiPresetId | null; keyNeeded: boolean }
-
-function slotTarget(ctx: TestContext, slot: AiProviderSlot): SlotTarget {
-  if (slot === 'anthropic') {
-    return { slot, base: ctx.anthropicUrl ?? 'https://api.anthropic.com', key: ctx.get('ai.anthropicApiKey'), preset: null, keyNeeded: true }
-  }
-  const url = slot === 'openai' ? ctx.get('ai.openaiBaseUrl') : ctx.get('ai.customBaseUrl')
-  const preset = effectivePreset(slot === 'openai' ? ctx.get('ai.openaiPreset') : ctx.get('ai.customPreset'), url)
-  const key = slot === 'openai' ? ctx.get('ai.openaiApiKey') : ctx.get('ai.customApiKey')
-  return { slot, base: presetBaseUrl(preset, url), key, preset, keyNeeded: AI_PRESETS[preset].key === 'required' }
-}
-
-function slotHeaders(t: SlotTarget): Record<string, string> {
-  if (t.slot === 'anthropic') return { 'x-api-key': t.key ?? '', 'anthropic-version': '2023-06-01' }
-  return t.key ? { authorization: `Bearer ${t.key}` } : {}
-}
-
-/** The slot is set up enough to call: a base URL, and a key unless its preset needs none. */
-function slotProblem(t: SlotTarget, id: string): SettingsTestCheck | null {
-  if (!t.base) return notConfigured(id)
-  if (!t.key && t.keyNeeded) return secretMissing(id)
+/** The provider is set up enough to call: switched on, a URL, and a key unless its type needs none. */
+function providerProblemCheck(p: ResolvedAiProvider, id: string): SettingsTestCheck | null {
+  if (!p.url) return notConfigured(id)
+  if (!p.apiKey && providerSpec(p.type).key === 'required') return secretMissing(id)
   return null
-}
-
-/**
- * The models list may be large: OpenRouter's catalog is several MB of JSON (hundreds of models, each with its
- * description and pricing), and Together's, Groq's and OpenAI's grow too. This one call may read up to 16 MB and
- * take 30 s; every other request keeps safeOutbound's defaults. Only the IDs are kept.
- */
-export const MODELS_MAX_BYTES = 16 * 1024 * 1024
-const MODELS_TIMEOUT_MS = 30_000
-
-/** Lists the slot's models (free: no tokens). Null when the server has no models endpoint (404). */
-async function listModels(ctx: TestContext, t: SlotTarget): Promise<Set<string> | null> {
-  const url = t.slot === 'anthropic' ? `${t.base}/v1/models?limit=1000` : `${t.base}/models`
-  const res = await safeFetch(url, { headers: slotHeaders(t), policy: ctx.policy, maxBytes: MODELS_MAX_BYTES, timeoutMs: MODELS_TIMEOUT_MS })
-  if (res.status === 404 && t.slot !== 'anthropic') return null
-  expectOk(res)
-  return modelIds(json(res))
 }
 
 /**
@@ -376,12 +341,14 @@ const MODELS_HARD_FAILURES = new Set([
 
 type Listing = { ok: true; ids: Set<string> | null } | { ok: false; code: string }
 
-/** `listModels`, with a failure turned into its code. */
-async function tryListModels(ctx: TestContext, t: SlotTarget): Promise<Listing> {
+/** The provider's models list (see ai/catalog.ts), a failure turned into its code; a saved provider's list is kept. */
+async function tryListModels(ctx: TestContext, p: ResolvedAiProvider, keep: boolean): Promise<Listing> {
   try {
-    return { ok: true, ids: await listModels(ctx, t) }
+    const r = await fetchModelList(p, ctx.policy)
+    if (r && keep) ctx.onModels?.(p, r)
+    return { ok: true, ids: r ? new Set(r.models.map((m) => m.id)) : null }
   } catch (err) {
-    if (err instanceof CheckFailed || err instanceof OutboundError) return { ok: false, code: err.code }
+    if (err instanceof CheckFailed || err instanceof OutboundError || err instanceof ModelListError) return { ok: false, code: err.code }
     return { ok: false, code: 'failed' }
   }
 }
@@ -395,45 +362,48 @@ function unlisted(code: string): Outcome {
 /** In the list, also as Ollama names it: a model pulled without a tag is listed as `name:latest`. */
 const isListed = (ids: Set<string>, model: string) => ids.has(model) || (!model.includes(':') && ids.has(`${model}:latest`))
 
-/** Model IDs shown back to the admin (saved endpoints only; a draft endpoint gets booleans): short and few. */
-const MAX_LISTED = 50
-const shownIds = (ids: Set<string>) => [...ids].filter((id) => id.length <= 120).sort().slice(0, MAX_LISTED)
-
 const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', embed: 'ai.embeddingModel' } as const
 
 /**
  * The AI test. Without a provider: the free checks of every provider in use (its models list) and of each role's
- * model. With one (`ctx.provider`): that provider in depth: its models, one tiny completion with the role model
- * it serves (fast first) or its preset's suggestion, and one embedding when it serves the embedding role, which
- * must come back 1024 wide. The completion and embedding cost a few tokens.
+ * model. With one (`ctx.provider`, its id): that provider in depth: its models, one tiny completion with the role
+ * model it serves (fast first) or its type's suggestion, and one embedding when it serves the embedding role,
+ * which must come back 1024 wide. The completion and embedding cost a few tokens. The full model list is not
+ * returned here (the settings page reads it from `GET /admin/settings/ai/models`), only its size.
  */
 async function ai(ctx: TestContext): Promise<SettingsTestCheck[]> {
-  if (ctx.provider) return aiProvider(ctx, ctx.provider)
+  const providers = ctx.aiProviders ?? []
+  if (ctx.provider) {
+    const p = providers.find((x) => x.id === ctx.provider)
+    if (!p) return [{ id: 'models', ok: false, ms: 0, code: 'unknown_provider' }]
+    return aiProvider(ctx, p)
+  }
   const jobs = { draft: ctx.get('ai.modelDraft'), fast: ctx.get('ai.modelFast'), embed: ctx.get('ai.embeddingModel') }
   const used = new Set(Object.values(jobs).filter((m): m is string => !!m).map((m) => parseModelId(m).provider))
-  if (ctx.get('ai.anthropicApiKey')) used.add('anthropic')
-  if (ctx.get('ai.openaiApiKey') || ctx.get('ai.openaiBaseUrl')) used.add('openai')
-  if (ctx.get('ai.customApiKey') || ctx.get('ai.customBaseUrl')) used.add('custom')
+  for (const p of providers) if (p.enabled && (p.apiKey || p.baseUrl)) used.add(p.id)
   const listed: Record<string, Set<string> | null> = {}
   const checks: SettingsTestCheck[] = []
-  for (const slot of AI_PROVIDER_SLOTS) {
-    if (!used.has(slot)) continue
-    const t = slotTarget(ctx, slot)
-    const problem = slotProblem(t, slot)
+  for (const p of providers) {
+    if (!used.has(p.id)) continue
+    if (!p.enabled) {
+      checks.push({ id: p.id, ok: false, ms: 0, code: 'provider_disabled' })
+      continue
+    }
+    const problem = providerProblemCheck(p, p.id)
     if (problem) {
       checks.push(problem)
       continue
     }
     checks.push(
-      await check(slot, async () => {
-        const r = await tryListModels(ctx, t)
+      await check(p.id, async () => {
+        const r = await tryListModels(ctx, p, !ctx.draftEndpoint?.has(p.id))
         // An unknown list (null) skips the model checks below; a hard failure leaves them `provider_unavailable`.
         if (!r.ok) {
           const outcome = unlisted(r.code)
-          listed[slot] = null
+          listed[p.id] = null
           return outcome
         }
-        listed[slot] = r.ids
+        listed[p.id] = r.ids
         return { ok: true, detail: { models: r.ids?.size ?? null } }
       }),
     )
@@ -441,10 +411,12 @@ async function ai(ctx: TestContext): Promise<SettingsTestCheck[]> {
   for (const [job, spec] of Object.entries(jobs)) {
     if (!spec) continue
     const { provider, model } = parseModelId(spec)
-    const free = provider !== 'anthropic' && isAiProviderSlot(provider) && AI_PRESETS[slotTarget(ctx, provider).preset!].selfHosted
+    const p = providers.find((x) => x.id === provider)
+    const free = p ? providerSpec(p.type).selfHosted : false
     checks.push(
       await check(`model.${job}`, async () => {
-        if (job === 'embed' && provider === 'anthropic') fail('no_embeddings')
+        if (!p) fail('unknown_provider')
+        if (job === 'embed' && providerSpec(p!.type).api === 'anthropic') fail('no_embeddings')
         const ids = listed[provider]
         if (ids === undefined) fail('provider_unavailable')
         const priced = free || isPriced(model)
@@ -457,29 +429,31 @@ async function ai(ctx: TestContext): Promise<SettingsTestCheck[]> {
   return checks
 }
 
-async function aiProvider(ctx: TestContext, slot: AiProviderSlot): Promise<SettingsTestCheck[]> {
-  const t = slotTarget(ctx, slot)
-  const problem = slotProblem(t, 'models')
+async function aiProvider(ctx: TestContext, p: ResolvedAiProvider): Promise<SettingsTestCheck[]> {
+  const problem = providerProblemCheck(p, 'models')
   if (problem) return [problem]
+  const spec = providerSpec(p.type)
+  const anthropic = spec.api === 'anthropic'
   const roleModel = (role: keyof typeof ROLE_KEYS) => {
-    const spec = ctx.get(ROLE_KEYS[role])
-    if (!spec) return null
-    const { provider, model } = parseModelId(spec)
-    return provider === slot ? model : null
+    const v = ctx.get(ROLE_KEYS[role])
+    if (!v) return null
+    const { provider, model } = parseModelId(v)
+    return provider === p.id ? model : null
   }
-  const suggestions = slot === 'anthropic' ? ANTHROPIC_PRESET.models : AI_PRESETS[t.preset!].models
-  const chatModel = roleModel('fast') ?? roleModel('draft') ?? suggestions.fast[0] ?? suggestions.draft[0] ?? null
+  const chatModel = roleModel('fast') ?? roleModel('draft') ?? spec.models.fast[0] ?? spec.models.draft[0] ?? null
   const embedModel = roleModel('embed')
+  const headers = providerHeaders(p)
 
   const checks: SettingsTestCheck[] = [
     await check('models', async () => {
-      const r = await tryListModels(ctx, t)
+      const r = await tryListModels(ctx, p, !ctx.draftEndpoint?.has(p.id))
       if (!r.ok) return unlisted(r.code)
       const listed = r.ids
       if (!listed) return { ok: true, detail: { models: null } }
-      const detail: SettingsTestCheck['detail'] = { models: listed.size, ids: shownIds(listed) }
+      const detail: SettingsTestCheck['detail'] = { models: listed.size }
       // The role models this provider serves, checked against the list when it has one. A name the list does not
-      // show is a warning, not a failure: some servers answer to aliases they do not list (Ollama's `:latest`).
+      // show is a warning, not a failure: some servers answer to aliases they do not list (Ollama's `:latest`,
+      // OpenRouter's `~vendor/model-latest`).
       const configured = [...new Set((['draft', 'fast', 'embed'] as const).map(roleModel).filter((m): m is string => !!m))]
       const missing = listed.size ? configured.filter((m) => !isListed(listed, m)) : []
       if (missing.length) return { ok: true, warning: true, code: 'model_not_listed', detail: { ...detail, missing: missing.map((m) => m.slice(0, 120)) } }
@@ -490,13 +464,12 @@ async function aiProvider(ctx: TestContext, slot: AiProviderSlot): Promise<Setti
   checks.push(
     await check('completion', async () => {
       if (!chatModel) fail('no_model')
-      const body =
-        slot === 'anthropic'
-          ? { model: chatModel, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
-          : { model: chatModel, [AI_PRESETS[t.preset!].tokenParam]: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
-      const res = await safeFetch(slot === 'anthropic' ? `${t.base}/v1/messages` : `${t.base}/chat/completions`, {
+      const body = anthropic
+        ? { model: chatModel, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
+        : { model: chatModel, [spec.tokenParam]: 16, messages: [{ role: 'user', content: 'Reply with: ok' }] }
+      const res = await safeFetch(anthropic ? `${p.url}/v1/messages` : `${p.url}/chat/completions`, {
         method: 'POST',
-        headers: { ...slotHeaders(t), 'content-type': 'application/json' },
+        headers: { ...headers, 'content-type': 'application/json' },
         body: JSON.stringify(body),
         policy: ctx.policy,
         // A self-hosted server may load the model into memory first.
@@ -505,18 +478,18 @@ async function aiProvider(ctx: TestContext, slot: AiProviderSlot): Promise<Setti
       if (res.status === 404) fail('model_not_found')
       expectOk(res)
       const r = json(res) as { content?: unknown; choices?: unknown } | null
-      if (!Array.isArray(slot === 'anthropic' ? r?.content : r?.choices)) fail('invalid_response')
+      if (!Array.isArray(anthropic ? r?.content : r?.choices)) fail('invalid_response')
       return { ok: true, detail: { model: chatModel!.slice(0, 120) } }
     }),
   )
   if (embedModel) {
     checks.push(
       await check('embedding', async () => {
-        if (slot === 'anthropic') fail('no_embeddings')
-        const body = { model: embedModel, input: 'ping', ...(AI_PRESETS[t.preset!].sendsDimensions ? { dimensions: AI_EMBEDDING_DIMENSIONS } : {}) }
-        const res = await safeFetch(`${t.base}/embeddings`, {
+        if (anthropic) fail('no_embeddings')
+        const body = { model: embedModel, input: 'ping', ...(spec.sendsDimensions ? { dimensions: AI_EMBEDDING_DIMENSIONS } : {}) }
+        const res = await safeFetch(`${p.url}/embeddings`, {
           method: 'POST',
-          headers: { ...slotHeaders(t), 'content-type': 'application/json' },
+          headers: { ...headers, 'content-type': 'application/json' },
           body: JSON.stringify(body),
           policy: ctx.policy,
           timeoutMs: 60_000,
@@ -533,12 +506,6 @@ async function aiProvider(ctx: TestContext, slot: AiProviderSlot): Promise<Setti
     )
   }
   return checks
-}
-
-function modelIds(body: unknown): Set<string> {
-  const data = (body as { data?: unknown } | null)?.data
-  if (!Array.isArray(data)) return fail('invalid_response')
-  return new Set(data.map((m) => (m as { id?: unknown })?.id).filter((id): id is string => typeof id === 'string'))
 }
 
 async function backup(ctx: TestContext): Promise<SettingsTestCheck[]> {

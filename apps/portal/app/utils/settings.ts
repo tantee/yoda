@@ -45,7 +45,16 @@ export const LEGACY_SETTINGS_ROUTES: Record<string, string> = {
 
 // --- Fields ---------------------------------------------------------------------------------------------------
 
-export type FieldKind = 'secret' | 'bool' | 'number' | 'enum' | 'list' | 'url' | 'text'
+export type FieldKind = 'secret' | 'bool' | 'number' | 'enum' | 'list' | 'url' | 'text' | 'json'
+
+/** Settings edited as one structured value (the AI provider list): a JSON string in the form. */
+const JSON_KEYS = new Set(['ai.providers'])
+/**
+ * A secret edited as a patch of per-item drafts (the AI provider keys): `draft.secrets['ai.providerKeys:<id>']`,
+ * sent as `{ id: key | null }`.
+ */
+export const PATCH_SECRET = 'ai.providerKeys'
+const patchItem = (k: string) => (k.startsWith(`${PATCH_SECRET}:`) ? k.slice(PATCH_SECRET.length + 1) : null)
 
 type Def = { typeName?: string; schema?: ZodTypeAny; values?: string[]; type?: ZodTypeAny; checks?: { kind: string }[] }
 const defOf = (s: ZodTypeAny) => s._def as Def
@@ -60,6 +69,7 @@ function unwrap(s: ZodTypeAny): ZodTypeAny {
 /** How a setting is edited, from its registry schema. */
 export function fieldKind(key: string): FieldKind {
   if (!isSettingKey(key)) return 'text'
+  if (JSON_KEYS.has(key)) return 'json'
   const def = SETTINGS[key]
   if (def.secret) return 'secret'
   const inner = unwrap(def.schema as ZodTypeAny)
@@ -92,7 +102,10 @@ export function validateField(key: string, form: FormValue): string | null {
 
 /** The i18n key and values for a field's error: a fixed code core and the form share (D8), else the message. */
 export function fieldErrorMessage(message: string): { key: string; named?: Record<string, unknown> } {
-  return message === 'https_required' ? { key: 'settings.save.httpsRequired' } : { key: 'settings.save.invalidField', named: { message } }
+  if (message === 'https_required') return { key: 'settings.save.httpsRequired' }
+  // The AI provider list's refusals (a provider a job uses, an unknown provider id).
+  if (message === 'provider_in_use' || message === 'unknown_provider') return { key: `settings.test.code.${message}` }
+  return { key: 'settings.save.invalidField', named: { message } }
 }
 
 export const fieldLabelKey = (key: string) => `settings.field.${key}.label`
@@ -213,6 +226,7 @@ export type SecretDraft = { mode: 'keep' | 'replace' | 'clear'; value: string }
 export type SectionDraft = { values: Record<string, FormValue>; secrets: Record<string, SecretDraft> }
 
 export function toFormValue(kind: FieldKind, value: unknown): FormValue {
+  if (kind === 'json') return value === undefined || value === null ? '' : JSON.stringify(value)
   if (kind === 'bool') return value === undefined || value === null ? null : value === true || value === 'true'
   if (value === undefined || value === null) return ''
   if (kind === 'list') return Array.isArray(value) ? value.join(', ') : String(value)
@@ -222,6 +236,14 @@ export function toFormValue(kind: FieldKind, value: unknown): FormValue {
 /** The value sent to the API; null clears the setting (back to its default). */
 export function fromFormValue(kind: FieldKind, form: FormValue): unknown {
   if (kind === 'bool') return form === null ? null : form === true
+  if (kind === 'json') {
+    if (typeof form !== 'string' || !form.trim()) return null
+    try {
+      return JSON.parse(form)
+    } catch {
+      return form
+    }
+  }
   const s = typeof form === 'string' ? form.trim() : ''
   if (s === '') return null
   if (kind === 'number') return /^-?\d+$/.test(s) ? Number(s) : s
@@ -232,10 +254,23 @@ export function fromFormValue(kind: FieldKind, form: FormValue): unknown {
 export function initialDraft(views: SettingView[]): SectionDraft {
   const draft: SectionDraft = { values: {}, secrets: {} }
   for (const v of views) {
+    if (v.key === PATCH_SECRET) continue
     if (v.secret) draft.secrets[v.key] = { mode: 'keep', value: '' }
     else draft.values[v.key] = toFormValue(fieldKind(v.key), v.value)
   }
   return draft
+}
+
+/** The per-item key patch of a patch secret: typed keys, and clears (null). */
+export function secretPatch(draft: SectionDraft): Record<string, string | null> {
+  const out: Record<string, string | null> = {}
+  for (const [k, s] of Object.entries(draft.secrets)) {
+    const id = patchItem(k)
+    if (!id) continue
+    if (s.mode === 'replace' && s.value.trim()) out[id] = s.value.trim()
+    else if (s.mode === 'clear') out[id] = null
+  }
+  return out
 }
 
 const same = (a: FormValue, b: FormValue) => (typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b)
@@ -250,7 +285,11 @@ export function draftChanges(views: SettingView[], draft: SectionDraft): DraftCh
   const out: DraftChanges = { changes: {}, versions: {} }
   for (const v of views) {
     if (v.locked) continue
-    if (v.secret) {
+    if (v.key === PATCH_SECRET) {
+      const patch = secretPatch(draft)
+      if (!Object.keys(patch).length) continue
+      out.changes[v.key] = patch
+    } else if (v.secret) {
       const s = draft.secrets[v.key]
       if (s?.mode === 'replace' && s.value.trim() !== '') out.changes[v.key] = s.value.trim()
       else if (s?.mode === 'clear' && v.secretState?.set) out.changes[v.key] = null
@@ -290,7 +329,9 @@ export function rebaseDraft(oldViews: SettingView[], oldDraft: SectionDraft, new
   const { changes } = draftChanges(oldViews, oldDraft)
   for (const v of newViews) {
     if (v.locked || !(v.key in changes)) continue
-    if (v.secret && oldDraft.secrets[v.key]) next.secrets[v.key] = { ...oldDraft.secrets[v.key]! }
+    if (v.key === PATCH_SECRET) {
+      for (const [k, d] of Object.entries(oldDraft.secrets)) if (patchItem(k)) next.secrets[k] = { ...d }
+    } else if (v.secret && oldDraft.secrets[v.key]) next.secrets[v.key] = { ...oldDraft.secrets[v.key]! }
     else if (!v.secret && v.key in oldDraft.values) next.values[v.key] = oldDraft.values[v.key]!
   }
   return next
@@ -304,7 +345,14 @@ export const dirtyCount = (views: SettingView[], draft: SectionDraft) => Object.
  */
 export function testValues(views: SettingView[], draft: SectionDraft): Record<string, unknown> {
   const { changes } = draftChanges(views, draft)
-  return Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== null))
+  const out = Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== null))
+  // Cleared keys are left out of a test too (it uses what is in effect).
+  if (out[PATCH_SECRET]) {
+    const typed = Object.fromEntries(Object.entries(out[PATCH_SECRET] as Record<string, string | null>).filter(([, v]) => v !== null))
+    if (Object.keys(typed).length) out[PATCH_SECRET] = typed
+    else delete out[PATCH_SECRET]
+  }
+  return out
 }
 
 /**
@@ -409,7 +457,9 @@ export function reauthStash(
   const secretsToRetype: string[] = []
   for (const v of views) {
     if (!(v.key in changes)) continue
-    if (v.secret) {
+    if (v.key === PATCH_SECRET) {
+      for (const [id, val] of Object.entries(changes[v.key] as Record<string, string | null>)) (val === null ? clears : secretsToRetype).push(`${PATCH_SECRET}:${id}`)
+    } else if (v.secret) {
       if (changes[v.key] === null) clears.push(v.key)
       else secretsToRetype.push(v.key)
     } else {
@@ -441,9 +491,11 @@ export function parseReauthStash(raw: string | null, path: string, now = Date.no
 export function applyReauthStash(views: SettingView[], stash: ReauthStash): SectionDraft {
   const draft = initialDraft(views)
   const known = new Set(views.filter(v => !v.locked).map(v => v.key))
+  // A patch secret's items (`ai.providerKeys:<id>`) count as known when the patch secret is.
+  const secretKnown = (k: string) => (patchItem(k) ? known.has(PATCH_SECRET) : known.has(k) && !!draft.secrets[k])
   for (const [k, val] of Object.entries(stash.values)) if (known.has(k) && k in draft.values) draft.values[k] = val
-  for (const k of stash.clears) if (known.has(k) && draft.secrets[k]) draft.secrets[k] = { mode: 'clear', value: '' }
-  for (const k of stash.secretsToRetype) if (known.has(k) && draft.secrets[k]) draft.secrets[k] = { mode: 'replace', value: '' }
+  for (const k of stash.clears) if (secretKnown(k)) draft.secrets[k] = { mode: 'clear', value: '' }
+  for (const k of stash.secretsToRetype) if (secretKnown(k)) draft.secrets[k] = { mode: 'replace', value: '' }
   return draft
 }
 
@@ -488,7 +540,7 @@ export function checkMessage(c: Pick<SettingsTestCheck, 'code' | 'detail'>, t: (
   return t(m.key, m.named ?? {})
 }
 
-const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'anthropic', 'openai', 'custom', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
+const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
 
 /** A check id (`model.draft`) as the i18n key of its label. */
 export function checkLabelKey(id: string): string {

@@ -1808,7 +1808,10 @@
         "not_found": "ไม่พบ",
         "bad_group": "ไม่ใช่เส้นทางกลุ่ม",
         "user_exists": "มีผู้ใช้นี้อยู่แล้ว",
-        "password_policy": "รหัสผ่านไม่ตรงตามนโยบาย"
+        "password_policy": "รหัสผ่านไม่ตรงตามนโยบาย",
+        "provider_in_use": "มีหน้าที่ใช้ผู้ให้บริการนี้อยู่",
+        "unknown_provider": "ไม่พบผู้ให้บริการนี้",
+        "provider_disabled": "ผู้ให้บริการนี้ปิดอยู่"
       },
       "check": {
         "discovery": "ค้นหา issuer",
@@ -2052,6 +2055,12 @@
         },
         "customApiKey": {
           "label": "API key ผู้ให้บริการเพิ่มเติม"
+        },
+        "providers": {
+          "label": "ผู้ให้บริการ AI"
+        },
+        "providerKeys": {
+          "label": "API key ของผู้ให้บริการ"
         }
       },
       "work": {
@@ -2369,21 +2378,11 @@
       }
     },
     "aiProviders": {
-      "intro": "ตั้งค่าผู้ให้บริการได้หลายเจ้าพร้อมกัน แล้วเลือกว่างานแต่ละแบบใช้เจ้าไหนและโมเดลใด เช่น ใช้ Anthropic ร่างงาน และใช้ Ollama ในโรงพยาบาลทำ embedding",
+      "intro": "เพิ่มผู้ให้บริการได้หลายเจ้า (รวมถึงชนิดเดียวกันหลายตัว เช่น OpenAI-compatible สองเครื่อง) แล้วเลือกว่างานแต่ละแบบใช้เจ้าไหนและโมเดลใด เช่น ใช้ Anthropic ร่างงาน และใช้ Ollama ในโรงพยาบาลทำ embedding",
       "providersTitle": "ผู้ให้บริการ",
       "providersTitleEn": "Providers",
       "rolesTitle": "โมเดลตามหน้าที่",
       "rolesTitleEn": "Models per role",
-      "slot": {
-        "anthropic": "Anthropic API",
-        "openai": "ผู้ให้บริการหลัก (OpenAI หรือที่เข้ากันได้)",
-        "custom": "ผู้ให้บริการเพิ่มเติม (เข้ากันได้กับ OpenAI)"
-      },
-      "slotShort": {
-        "anthropic": "Anthropic",
-        "openai": "ช่อง 1",
-        "custom": "ช่อง 2"
-      },
       "preset": {
         "openai": "OpenAI API",
         "ollama": "Ollama",
@@ -2394,7 +2393,8 @@
         "groq": "Groq",
         "together": "Together AI",
         "gemini": "Google Gemini (OpenAI-compatible)",
-        "other": "อื่น ๆ (กรอก base URL เอง)"
+        "other": "OpenAI-compatible อื่น ๆ (กรอก base URL เอง)",
+        "anthropic": "Anthropic API"
       },
       "presetHint": {
         "openai": "คลาวด์ของ OpenAI ไม่ต้องกรอก base URL",
@@ -2406,7 +2406,8 @@
         "groq": "คลาวด์ Groq ตอบเร็ว ไม่มี embedding",
         "together": "คลาวด์ Together AI ไม่มี embedding แบบ serverless",
         "gemini": "Gemini ผ่าน endpoint ที่เข้ากันได้กับ OpenAI ใช้ key จาก Google AI Studio",
-        "other": "gateway หรือเซิร์ฟเวอร์อื่นที่เข้ากันได้กับ OpenAI"
+        "other": "gateway หรือเซิร์ฟเวอร์อื่นที่เข้ากันได้กับ OpenAI",
+        "anthropic": "คลาวด์ของ Anthropic (Claude) ไม่มี embedding ขอ key ได้ที่ console.anthropic.com"
       },
       "presetLabel": "ชนิดผู้ให้บริการ",
       "baseUrl": "Base URL",
@@ -2428,7 +2429,6 @@
       "noEmbeddings": "Anthropic ไม่มี API สำหรับ embedding ให้ใช้ผู้ให้บริการอื่น หรือปิดไว้ (ค้นหาแบบ trigram)",
       "test": "ทดสอบการเชื่อมต่อ",
       "testHint": "ดึงรายชื่อโมเดล ลองถามสั้น ๆ หนึ่งครั้ง และลองทำ embedding หนึ่งครั้งถ้าใช้กับหน้าที่ embedding (เสียโทเคนเล็กน้อย)",
-      "listed": "ผู้ให้บริการมีโมเดล {n} ตัว เลือกได้จากรายการด้านล่าง",
       "role": {
         "draft": "ร่างงาน",
         "fast": "งานเร็ว",
@@ -2441,7 +2441,7 @@
       },
       "provider": "ผู้ให้บริการ",
       "model": "โมเดล",
-      "modelHint": "เลือกจากรายการหรือพิมพ์ชื่อโมเดลเอง",
+      "modelHint": "พิมพ์ชื่อโมเดล หรือกดปุ่มรายการเพื่อค้นหา",
       "embedOff": "ปิด (ค้นหาแบบ trigram)",
       "notConfiguredOption": "{name} · ยังไม่ได้ตั้งค่า",
       "roleProviderNotReady": "ผู้ให้บริการนี้ยังไม่ได้ตั้งค่า งานนี้จะใช้ไม่ได้จนกว่าจะใส่ key หรือ base URL",
@@ -2451,9 +2451,54 @@
       "reembedDone": "ส่งงานทำ embedding ใหม่ {n} รายการแล้ว ทำงานเบื้องหลัง",
       "reembedHelp": "ใช้โมเดล embedding ที่บันทึกไว้ คิดค่าใช้จ่ายตามปกติ",
       "workers": "จำนวนงาน AI พร้อมกัน",
-      "addProvider": "เลือกชนิดเพื่อเพิ่มผู้ให้บริการ",
-      "addProviderHint": "ไม่บังคับ: ผู้ให้บริการที่สองสำหรับบางหน้าที่ เช่น Ollama ในโรงพยาบาลสำหรับ embedding",
-      "selfHostedShort": "ในโรงพยาบาล"
+      "selfHostedShort": "ในโรงพยาบาล",
+      "add": "เพิ่มผู้ให้บริการ",
+      "addPick": "เลือกชนิดผู้ให้บริการ",
+      "new": "ใหม่ · ยังไม่บันทึก",
+      "noUrl": "ยังไม่มี base URL",
+      "status": {
+        "ready": "พร้อมใช้",
+        "notReady": "ยังไม่ได้ตั้งค่า",
+        "off": "ปิดอยู่"
+      },
+      "enabled": "เปิดใช้ผู้ให้บริการนี้",
+      "testShort": "ทดสอบ",
+      "edit": "แก้ไข",
+      "close": "ปิดรายละเอียด",
+      "remove": "ลบ",
+      "removeInUse": "ลบไม่ได้: มีหน้าที่ใช้อยู่ เปลี่ยนผู้ให้บริการของหน้าที่นั้นก่อน",
+      "removeLocked": "ลบไม่ได้: ตั้งค่าไว้ใน environment ของเครื่อง",
+      "removeConfirm": "ลบ {name}? API key ที่บันทึกไว้จะถูกลบด้วยเมื่อกดบันทึก",
+      "removeBlocked": "ลบ {name} ไม่ได้ เพราะใช้อยู่กับ: {roles} ให้เลือกผู้ให้บริการอื่นให้หน้าที่นั้นก่อน",
+      "offInUse": "ปิดอยู่แต่มีหน้าที่ใช้อยู่ งานเหล่านั้นจะใช้ไม่ได้จนกว่าจะเปิดหรือเปลี่ยนผู้ให้บริการ",
+      "name": "ชื่อที่แสดง",
+      "nameRequired": "กรอกชื่อ",
+      "idNote": "รหัส {id} (ใช้ในบันทึกค่าใช้จ่าย AI เปลี่ยนไม่ได้)",
+      "keyMoved": "เปลี่ยนชนิดหรือ base URL แล้ว key เดิมจะถูกลบเมื่อบันทึก ให้ใส่ key ของที่อยู่ใหม่",
+      "keyOf": "API key ของ {name}",
+      "billed": "คิดค่าใช้จ่ายตามราคาโมเดล (หักจากงบ AI)",
+      "empty": "ยังไม่มีผู้ให้บริการ กด \"เพิ่มผู้ให้บริการ\" เพื่อเริ่ม",
+      "offOption": "{name} · ปิดอยู่",
+      "roleProviderOff": "ผู้ให้บริการนี้ปิดอยู่ งานนี้จะใช้ไม่ได้จนกว่าจะเปิด",
+      "roleUnknownProvider": "ไม่พบผู้ให้บริการ {id} ในรายการ ให้เลือกใหม่",
+      "browse": "เลือกจากรายการโมเดล",
+      "browseTitle": "โมเดลของ {name}",
+      "searchModels": "ค้นหาโมเดล เช่น claude, sonnet, ~anthropic/",
+      "modelsTotal": "{n} โมเดล",
+      "modelsFound": "พบ {n} จาก {total} โมเดล",
+      "fetchedAt": "ดึงรายการเมื่อ {at}",
+      "truncated": "แสดงบางส่วน พิมพ์ชื่อเองได้",
+      "refreshModels": "ดึงรายการใหม่",
+      "listFailed": "ดึงรายการโมเดลไม่สำเร็จ",
+      "saveToList": "บันทึกผู้ให้บริการนี้ก่อน จึงจะดึงรายการโมเดลได้ (พิมพ์ชื่อโมเดลเองได้เลย)",
+      "suggested": "แนะนำ:",
+      "noMatch": "ไม่พบโมเดลที่ตรงกับคำค้น",
+      "noList": "ผู้ให้บริการนี้ไม่มีรายการโมเดล พิมพ์ชื่อโมเดลเองได้",
+      "useTyped": "ใช้ \"{id}\" ตามที่พิมพ์",
+      "useTypedHint": "สำหรับชื่อที่ไม่อยู่ในรายการ เช่น alias แบบ ~vendor/model-latest",
+      "modelListed": "อยู่ในรายการของผู้ให้บริการ",
+      "modelNotListed": "ไม่อยู่ในรายการของผู้ให้บริการ ใช้ได้ถ้าเป็น alias หรือชื่อที่ผู้ให้บริการรับ (ทดสอบการเชื่อมต่อเพื่อยืนยัน)",
+      "context": "context {n}"
     }
   },
   "boot": {

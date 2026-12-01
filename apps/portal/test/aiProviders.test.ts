@@ -1,21 +1,33 @@
 import { AI_PRESETS, AI_PRESET_IDS, inferPreset, type SettingView } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
+import type { AiModelInfo, AiProviderEntry, AiProviderView } from '@yoda/shared'
 import {
-  baseUrlForPreset,
+  baseUrlForType,
+  canonicalProviders,
+  draftProviders,
+  formatContext,
+  keyDraftKey,
   modelAfterProviderChange,
-  modelOptions,
+  modelListed,
+  newProvider,
+  renamedId,
+  providerState,
+  providersIssue,
+  removeProvider,
   roleParts,
   roleProviders,
   roleValue,
+  searchModels,
+  serializeProviders,
   showBaseUrl,
-  slotState,
+  updateProvider,
 } from '../app/utils/aiProviders'
-import { draftChanges, initialDraft, type SectionDraft } from '../app/utils/settings'
+import { applyReauthStash, draftChanges, initialDraft, reauthStash, testValues } from '../app/utils/settings'
 
 const view = (key: string, over: Partial<SettingView> = {}): SettingView => ({
   key,
   category: 'ai',
-  secret: key.endsWith('ApiKey'),
+  secret: key.endsWith('ApiKey') || key === 'ai.providerKeys',
   apply: 'reconnect',
   source: 'unset',
   locked: null,
@@ -24,10 +36,10 @@ const view = (key: string, over: Partial<SettingView> = {}): SettingView => ({
   updatedBy: null,
   writeSource: null,
   restartRequired: false,
-  ...(key.endsWith('ApiKey') ? { secretState: { set: false, hint: null, unavailable: false, updatedAt: null, updatedBy: null } } : {}),
+  ...(key.endsWith('ApiKey') || key === 'ai.providerKeys' ? { secretState: { set: false, hint: null, unavailable: false, updatedAt: null, updatedBy: null } } : {}),
   ...over,
 })
-const KEYS = ['ai.anthropicApiKey', 'ai.openaiApiKey', 'ai.openaiBaseUrl', 'ai.openaiPreset', 'ai.customPreset', 'ai.customBaseUrl', 'ai.customApiKey', 'ai.modelDraft', 'ai.modelFast', 'ai.embeddingModel', 'ai.workers']
+const KEYS = ['ai.anthropicApiKey', 'ai.openaiApiKey', 'ai.openaiBaseUrl', 'ai.openaiPreset', 'ai.customPreset', 'ai.customBaseUrl', 'ai.customApiKey', 'ai.providers', 'ai.providerKeys', 'ai.modelDraft', 'ai.modelFast', 'ai.embeddingModel', 'ai.workers']
 const views = (over: Record<string, Partial<SettingView>> = {}) => KEYS.map(k => view(k, over[k]))
 
 describe('AI presets', () => {
@@ -63,81 +75,176 @@ describe('AI presets', () => {
   })
 })
 
-describe('provider slots in the form', () => {
-  it('an untouched install: Anthropic needs its key, slot 1 is OpenAI (key required), slot 2 is not set up', () => {
-    const v = views()
+
+// The list as core shows it for an install upgraded from 1.7.2: Anthropic, and OpenRouter in the old second slot.
+const SAVED: AiProviderEntry[] = [
+  { id: 'anthropic', name: 'Anthropic', type: 'anthropic', baseUrl: null, enabled: true },
+  { id: 'custom', name: 'OpenRouter', type: 'openrouter', baseUrl: null, enabled: true },
+]
+const pview = (e: AiProviderEntry, over: Partial<AiProviderView> = {}): AiProviderView => ({
+  ...e,
+  url: e.baseUrl ?? 'https://x',
+  key: { set: true, hint: 'a1b2', unavailable: false },
+  ready: true,
+  legacy: true,
+  locks: {},
+  roles: [],
+  ...over,
+})
+const loaded = (list = SAVED, roles: Record<string, string> = { 'ai.modelDraft': 'custom:~anthropic/claude-sonnet-latest', 'ai.modelFast': 'anthropic:claude-haiku-5-5' }) =>
+  views({ 'ai.providers': { value: list, version: 3 }, 'ai.providerKeys': { version: 2 }, ...Object.fromEntries(Object.entries(roles).map(([k, v]) => [k, { value: v, version: 1 }])) })
+
+describe('the provider list in the form', () => {
+  it('loads the list as one JSON value that compares equal until edited', () => {
+    const v = loaded()
     const d = initialDraft(v)
-    expect(slotState(v, d, 'anthropic')).toMatchObject({ configured: false })
-    expect(slotState(v, d, 'openai')).toMatchObject({ preset: 'openai', baseUrl: 'https://api.openai.com/v1', configured: false, keyNeed: 'required' })
-    expect(slotState(v, d, 'custom')).toMatchObject({ preset: 'openai', configured: false })
+    expect(draftProviders(d.values['ai.providers'])).toEqual(SAVED)
+    expect(draftChanges(v, d).changes).toEqual({})
+    // The key patch secret gets no draft of its own; each provider's key draft is made when it is edited.
+    expect(d.secrets['ai.providerKeys']).toBeUndefined()
   })
 
-  it('Ollama needs a base URL and no key; a typed key or a saved one makes a cloud slot ready', () => {
-    const v = views({ 'ai.anthropicApiKey': { secretState: { set: true, hint: null, unavailable: false, updatedAt: null, updatedBy: null } } })
-    const d: SectionDraft = initialDraft(v)
-    d.values['ai.customPreset'] = 'ollama'
-    expect(slotState(v, d, 'custom')).toMatchObject({ configured: false, selfHosted: true, keyNeed: 'none' })
-    d.values['ai.customBaseUrl'] = 'http://10.0.0.5:11434/v1'
-    expect(slotState(v, d, 'custom').configured).toBe(true)
-    expect(slotState(v, d, 'anthropic').configured).toBe(true)
-    d.secrets['ai.anthropicApiKey'] = { mode: 'clear', value: '' }
-    expect(slotState(v, d, 'anthropic').configured).toBe(false)
-    d.secrets['ai.openaiApiKey'] = { mode: 'replace', value: 'sk-placeholder' }
-    expect(slotState(v, d, 'openai').configured).toBe(true)
+  it('adds several providers of one type with unique names and ids (never a slot id)', () => {
+    const a = newProvider(SAVED, 'other')
+    const list = [...SAVED, a]
+    const b = newProvider(list, 'other')
+    expect(a).toMatchObject({ name: 'OpenAI-compatible', id: 'openai-compatible', type: 'other', enabled: true })
+    expect(b).toMatchObject({ name: 'OpenAI-compatible 2', id: 'openai-compatible-2' })
+    const o = newProvider(SAVED, 'openai')
+    expect(o.id).not.toBe('openai')
+    expect(providersIssue([...list, b])).toBeNull()
+    expect(providersIssue([...list, a])).toMatch(/duplicate/)
+    // Renamed before saving, a new provider's id follows its name.
+    expect(renamedId(updateProvider(list, a.id, { name: 'Local Llama' }), a.id)).toBe('local-llama')
   })
 
-  it('picking a cloud preset writes its URL (so the old key is cleared, never sent to the new provider)', () => {
-    expect(baseUrlForPreset('openai', 'typhoon', '')).toBe('https://api.opentyphoon.ai/v1')
-    expect(baseUrlForPreset('custom', 'openai', '')).toBe('https://api.openai.com/v1')
-    // OpenAI in slot 1 stays empty, as installs before presets had it.
-    expect(baseUrlForPreset('openai', 'openai', 'https://api.opentyphoon.ai/v1')).toBe('')
-    // Self-hosted keeps a typed LAN address but drops a cloud preset's URL.
-    expect(baseUrlForPreset('custom', 'ollama', 'http://10.0.0.5:11434/v1')).toBe('http://10.0.0.5:11434/v1')
-    expect(baseUrlForPreset('custom', 'vllm', 'https://api.groq.com/openai/v1')).toBe('')
-  })
-
-  it('shows the base URL field only when the preset has none fixed, it differs, or it is locked', () => {
-    expect(showBaseUrl('openai', '', false)).toBe(false)
-    expect(showBaseUrl('typhoon', 'https://api.opentyphoon.ai/v1', false)).toBe(false)
-    expect(showBaseUrl('ollama', '', false)).toBe(true)
-    expect(showBaseUrl('openai', 'https://gateway.example.org/v1', false)).toBe(true)
-    expect(showBaseUrl('openai', '', true)).toBe(true)
-  })
-
-  it('a preset choice and its URL save as the existing keys, with their versions', () => {
-    const v = views()
+  it('saves the list (with its version) and the typed keys as a patch; clears go as null', () => {
+    const v = loaded()
     const d = initialDraft(v)
-    d.values['ai.customPreset'] = 'ollama'
-    d.values['ai.customBaseUrl'] = 'http://10.0.0.5:11434/v1'
-    d.values['ai.embeddingModel'] = roleValue('custom', 'bge-m3')
+    const local: AiProviderEntry = { ...newProvider(SAVED, 'ollama'), name: 'Local Llama', id: 'local-llama', baseUrl: 'http://10.0.0.5:11434/v1' }
+    d.values['ai.providers'] = serializeProviders([...SAVED, local])
+    d.secrets[keyDraftKey('custom')] = { mode: 'replace', value: ' sk-or-placeholder ' }
+    d.secrets[keyDraftKey('anthropic')] = { mode: 'clear', value: '' }
+    d.values['ai.embeddingModel'] = roleValue('local-llama', 'bge-m3')
     expect(draftChanges(v, d)).toEqual({
-      changes: { 'ai.customPreset': 'ollama', 'ai.customBaseUrl': 'http://10.0.0.5:11434/v1', 'ai.embeddingModel': 'custom:bge-m3' },
-      versions: { 'ai.customPreset': 0, 'ai.customBaseUrl': 0, 'ai.embeddingModel': 0 },
+      changes: {
+        'ai.providers': canonicalProviders([...SAVED, local]),
+        'ai.providerKeys': { custom: 'sk-or-placeholder', anthropic: null },
+        'ai.embeddingModel': 'local-llama:bge-m3',
+      },
+      versions: { 'ai.providers': 3, 'ai.providerKeys': 2, 'ai.embeddingModel': 0 },
     })
+    // A test sends the typed keys only (a clear means "what is in effect").
+    expect(testValues(v, d)['ai.providerKeys']).toEqual({ custom: 'sk-or-placeholder' })
+  })
+
+  it('re-authentication keeps the list, re-marks clears and asks to retype each typed key', () => {
+    const v = loaded()
+    const d = initialDraft(v)
+    d.values['ai.providers'] = serializeProviders(updateProvider(SAVED, 'custom', { name: 'OpenRouter (main)' }))
+    d.secrets[keyDraftKey('custom')] = { mode: 'replace', value: 'x'.repeat(24) }
+    d.secrets[keyDraftKey('anthropic')] = { mode: 'clear', value: '' }
+    const stash = reauthStash('ai', '/admin/settings/ai', v, d, 'save', 1000)
+    expect(stash.secretsToRetype).toEqual(['ai.providerKeys:custom'])
+    expect(stash.clears).toEqual(['ai.providerKeys:anthropic'])
+    expect(JSON.stringify(stash)).not.toContain('x'.repeat(24))
+    const back = applyReauthStash(v, stash)
+    expect(draftProviders(back.values['ai.providers'])[1]!.name).toBe('OpenRouter (main)')
+    expect(back.secrets[keyDraftKey('custom')]).toEqual({ mode: 'replace', value: '' })
+    expect(back.secrets[keyDraftKey('anthropic')]).toEqual({ mode: 'clear', value: '' })
+  })
+
+  it('refuses to remove a provider a role uses; removes it otherwise', () => {
+    const d = initialDraft(loaded())
+    expect(removeProvider(SAVED, 'custom', d.values)).toEqual({ ok: false, roles: ['draft'] })
+    d.values['ai.modelDraft'] = 'anthropic:claude-opus-5-5'
+    expect(removeProvider(SAVED, 'custom', d.values)).toEqual({ ok: true, list: [SAVED[0]] })
+  })
+
+  it('state: ready needs a key unless the type takes none; a new type or URL needs the key again (8.6)', () => {
+    const or = SAVED[1]!
+    expect(providerState(or, pview(or), undefined)).toMatchObject({ ready: true, endpointMoved: false, isNew: false })
+    expect(providerState(or, pview(or, { key: { set: false, hint: null, unavailable: false } }), undefined).ready).toBe(false)
+    const moved = { ...or, type: 'groq' as const }
+    expect(providerState(moved, pview(or), undefined)).toMatchObject({ endpointMoved: true, ready: false })
+    expect(providerState(moved, pview(or), { mode: 'replace', value: 'k' }).ready).toBe(true)
+    const ollama: AiProviderEntry = { id: 'local', name: 'Local', type: 'ollama', baseUrl: null, enabled: true }
+    expect(providerState(ollama, undefined, undefined)).toMatchObject({ ready: false, isNew: true, selfHosted: true, keyNeed: 'none' })
+    expect(providerState({ ...ollama, baseUrl: 'http://10.0.0.5:11434/v1' }, undefined, undefined).ready).toBe(true)
+    expect(providerState({ ...ollama, baseUrl: 'http://10.0.0.5:11434/v1', enabled: false }, undefined, undefined).ready).toBe(false)
+  })
+
+  it('a cloud type takes its own URL; a self-hosted type keeps a typed URL but drops a cloud one', () => {
+    expect(baseUrlForType('openrouter', 'http://10.0.0.5:11434/v1')).toBeNull()
+    expect(baseUrlForType('ollama', 'http://10.0.0.5:11434/v1')).toBe('http://10.0.0.5:11434/v1')
+    expect(baseUrlForType('vllm', 'https://openrouter.ai/api/v1')).toBeNull()
+    expect(showBaseUrl('openai', null)).toBe(false)
+    expect(showBaseUrl('other', null)).toBe(true)
   })
 })
 
 describe('per-role provider and model', () => {
-  it('splits and joins provider:model (Ollama tags keep their colon)', () => {
-    expect(roleParts('custom:qwen3:8b')).toEqual({ provider: 'custom', model: 'qwen3:8b' })
-    expect(roleParts('anthropic:claude-opus-5-5')).toEqual({ provider: 'anthropic', model: 'claude-opus-5-5' })
-    expect(roleParts('')).toEqual({ provider: null, model: '' })
-    expect(roleValue('openai', ' gpt-6-luna ')).toBe('openai:gpt-6-luna')
-    expect(roleValue('openai', '')).toBe('')
+  it('splits and joins provider:model (Ollama tags and OpenRouter aliases keep their characters)', () => {
+    expect(roleParts('local-llama:qwen3:8b')).toEqual({ provider: 'local-llama', model: 'qwen3:8b' })
+    expect(roleParts('custom:~anthropic/claude-sonnet-latest')).toEqual({ provider: 'custom', model: '~anthropic/claude-sonnet-latest' })
+    expect(roleValue('custom', ' ~anthropic/claude-sonnet-latest ')).toBe('custom:~anthropic/claude-sonnet-latest')
+    expect(roleValue('custom', ' ')).toBe('')
   })
 
-  it('embeddings never offer Anthropic; anthropic drafting defaults to Opus 5.5, fast to Haiku 5.5', () => {
-    expect(roleProviders('embed')).toEqual(['openai', 'custom'])
-    expect(modelOptions('anthropic', null, 'draft')[0]).toBe('claude-opus-5-5')
-    expect(modelOptions('anthropic', null, 'fast')[0]).toBe('claude-haiku-5-5')
-    expect(modelOptions('anthropic', null, 'embed')).toEqual([])
+  it('embeddings never offer an Anthropic-type provider; moving a role keeps a listed model else the first suggestion', () => {
+    expect(roleProviders(SAVED, 'embed').map(e => e.id)).toEqual(['custom'])
+    expect(roleProviders(SAVED, 'draft').map(e => e.id)).toEqual(['anthropic', 'custom'])
+    expect(modelAfterProviderChange('anthropic', 'draft', 'gpt-x')).toBe('claude-opus-5-5')
+    expect(modelAfterProviderChange('openrouter', 'fast', 'vendor/a', [{ id: 'vendor/a' }])).toBe('vendor/a')
+  })
+})
+
+/** An OpenRouter-sized catalog: about 600 models from many vendors, with names and context lengths. */
+function catalog(): AiModelInfo[] {
+  const vendors = ['ai21', 'alibaba', 'amazon', 'anthropic', 'cohere', 'deepseek', 'google', 'meta-llama', 'mistralai', 'openai', 'qwen', 'x-ai']
+  const out: AiModelInfo[] = []
+  for (const v of vendors) for (let i = 0; i < 50; i++) out.push({ id: `${v}/model-${i}`, name: `${v}: Model ${i}`, contextLength: 8192 * (i + 1) })
+  out.push({ id: 'anthropic/claude-sonnet-5-5', name: 'Anthropic: Claude Sonnet 5.5', contextLength: 1_000_000 })
+  out.push({ id: '~anthropic/claude-sonnet-latest', name: 'Anthropic: Claude Sonnet (latest)', contextLength: 1_000_000 })
+  out.push({ id: 'anthropic/claude-haiku-5-5', name: 'Anthropic: Claude Haiku 5.5', contextLength: 200_000 })
+  return out.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+describe('searching a large model list', () => {
+  const models = catalog()
+
+  it('searches the whole list by substring: ~, / and : are plain characters; the exact id first', () => {
+    expect(models.length).toBeGreaterThan(600)
+    const r = searchModels(models, '~anthropic/claude-sonnet-latest')
+    expect(r[0]!.id).toBe('~anthropic/claude-sonnet-latest')
+    expect(r.every(m => m.id.includes('~anthropic/claude-sonnet-latest'))).toBe(true)
+    // Nothing unrelated (no cohere / deepseek entries for an Anthropic query).
+    expect(searchModels(models, 'claude').map(m => m.id).sort()).toEqual(['anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5', '~anthropic/claude-sonnet-latest'])
+    // A model at the end of the list (past any first 50) is found.
+    expect(searchModels(models, 'x-ai/model-49').map(m => m.id)).toEqual(['x-ai/model-49'])
   })
 
-  it('moving a role keeps a model the new provider offers, else takes its first suggestion; listed IDs join in', () => {
-    expect(modelAfterProviderChange('custom', 'ollama', 'embed', 'text-embedding-3-small')).toBe('bge-m3')
-    expect(modelAfterProviderChange('openai', 'openai', 'embed', 'text-embedding-3-small')).toBe('text-embedding-3-small')
-    expect(modelAfterProviderChange('custom', 'other', 'draft', 'x')).toBe('')
-    expect(modelAfterProviderChange('custom', 'other', 'draft', 'my-model', ['my-model'])).toBe('my-model')
-    expect(modelOptions('custom', 'ollama', 'fast', ['qwen3:8b', 'llama3.2:3b'])).toEqual(['qwen3.5:9b', 'qwen3:8b', 'llama3.1:8b', 'llama3.2:3b'])
+  it('every word must match, in the id or the display name, any case; prefix matches rank before others', () => {
+    expect(searchModels(models, 'SONNET latest').map(m => m.id)).toEqual(['~anthropic/claude-sonnet-latest'])
+    expect(searchModels(models, 'claude sonnet 5.5').map(m => m.id)).toEqual(['anthropic/claude-sonnet-5-5'])
+    const r = searchModels(models, 'anthropic/claude')
+    expect(r.slice(0, 2).map(m => m.id)).toEqual(['anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5'])
+    expect(r[2]!.id).toBe('~anthropic/claude-sonnet-latest')
+    expect(searchModels(models, '')).toHaveLength(models.length)
+  })
+
+  it('is fast enough for typing (600+ models, 100 searches well under a second)', () => {
+    const t0 = performance.now()
+    for (let i = 0; i < 100; i++) searchModels(models, `model-${i % 50}`)
+    expect(performance.now() - t0).toBeLessThan(1000)
+  })
+
+  it('says whether a typed id is listed (an alias need not be); Ollama untagged names count', () => {
+    expect(modelListed(models, '~anthropic/claude-sonnet-latest')).toBe(true)
+    expect(modelListed(models, '~openai/gpt-latest')).toBe(false)
+    expect(modelListed([], 'x')).toBeNull()
+    expect(modelListed([{ id: 'bge-m3:latest' }], 'bge-m3')).toBe(true)
+    expect(formatContext(131_072)).toBe('131K')
+    expect(formatContext(1_000_000)).toBe('1M')
   })
 })

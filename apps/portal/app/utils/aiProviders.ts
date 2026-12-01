@@ -1,129 +1,182 @@
 import {
-  AI_PRESETS,
-  AI_PRESET_IDS,
-  ANTHROPIC_PRESET,
-  effectivePreset,
-  presetBaseUrl,
+  AI_PROVIDER_TYPES,
+  AiProviderList,
+  PRESET_DISPLAY,
+  providerIdFor,
+  providerSpec,
   splitModelId,
-  type AiPresetId,
-  type AiProviderSlot,
+  type AiModelInfo,
+  type AiProviderEntry,
+  type AiProviderType,
+  type AiProviderView,
   type AiRole,
-  type SettingView,
 } from '@yoda/shared'
-import type { FormValue, SectionDraft } from './settings'
+import type { FormValue, SecretDraft, SectionDraft } from './settings'
 
 /**
- * The AI providers card (System settings > AI, and the setup wizard's optional step): which settings keys each
- * provider slot uses, what the form shows for a slot, and how a choice of preset or role writes those keys. The
- * keys themselves are the same as before presets (plus the preset and the second slot), so the generic draft,
- * save, re-auth and test plumbing of CategorySection carries them unchanged.
+ * The AI providers card (System settings > AI, and the setup wizard's optional step), 1.8.0: a list of providers
+ * (`ai.providers`, edited as one JSON value in the form) with their keys as a patch (`ai.providerKeys`, one
+ * write-only draft per provider, `ai.providerKeys:<id>`), and the model of each role as `<provider id>:<model>`.
+ * Everything here is pure so it can be tested; CategorySection's generic draft, save, re-auth and test plumbing
+ * carries the two values.
  */
 
-export type CompatSlot = Exclude<AiProviderSlot, 'anthropic'>
-export const SLOT_KEYS = {
-  openai: { preset: 'ai.openaiPreset', baseUrl: 'ai.openaiBaseUrl', key: 'ai.openaiApiKey' },
-  custom: { preset: 'ai.customPreset', baseUrl: 'ai.customBaseUrl', key: 'ai.customApiKey' },
-} as const satisfies Record<CompatSlot, { preset: string; baseUrl: string; key: string }>
-export const ANTHROPIC_KEY = 'ai.anthropicApiKey'
+export const PROVIDERS_KEY = 'ai.providers'
+export const PROVIDER_KEYS_KEY = 'ai.providerKeys'
+/** The draft of one provider's key: `ai.providerKeys:<id>`. */
+export const keyDraftKey = (id: string) => `${PROVIDER_KEYS_KEY}:${id}`
+export const isKeyDraftKey = (k: string) => k.startsWith(`${PROVIDER_KEYS_KEY}:`)
+export const keyDraftId = (k: string) => k.slice(PROVIDER_KEYS_KEY.length + 1)
+
 export const ROLE_KEYS = { draft: 'ai.modelDraft', fast: 'ai.modelFast', embed: 'ai.embeddingModel' } as const satisfies Record<AiRole, string>
 export const ROLES: AiRole[] = ['draft', 'fast', 'embed']
+/** The pre-1.8.0 slot keys: still there for env, never drawn as fields. */
+const LEGACY_FIELD_KEYS = ['ai.anthropicApiKey', 'ai.openaiApiKey', 'ai.openaiBaseUrl', 'ai.openaiPreset', 'ai.customPreset', 'ai.customBaseUrl', 'ai.customApiKey']
 /** Every key the card draws itself; any other `ai` key falls back to a plain field. */
-export const AI_CARD_KEYS = new Set<string>([ANTHROPIC_KEY, ...Object.values(SLOT_KEYS).flatMap(k => Object.values(k)), ...Object.values(ROLE_KEYS)])
+export const AI_CARD_KEYS = new Set<string>([PROVIDERS_KEY, PROVIDER_KEYS_KEY, ...LEGACY_FIELD_KEYS, ...Object.values(ROLE_KEYS)])
 
-/** Order of the preset list: cloud OpenAI first, then the hospital's own servers, the Thai model, the rest. */
-export const PRESET_ORDER: readonly AiPresetId[] = AI_PRESET_IDS
+/** The "Add provider" menu: the hospital's own servers first, then the clouds, `other` last. */
+export const ADD_ORDER: readonly AiProviderType[] = ['ollama', 'vllm', 'openai', 'anthropic', 'openrouter', 'typhoon', 'deepseek', 'groq', 'together', 'gemini', 'other']
 
 const str = (v: FormValue | undefined) => (typeof v === 'string' ? v.trim() : '')
 
-/** A secret is there to use: saved (and not being cleared) or typed in. */
-export function secretPresent(views: SettingView[], draft: SectionDraft, key: string): boolean {
-  const s = draft.secrets[key]
-  if (s?.mode === 'replace' && s.value.trim()) return true
-  if (s?.mode === 'clear') return false
-  return !!views.find(v => v.key === key)?.secretState?.set
+/** The entries in the stable field order core sends, so an unedited list compares equal. */
+export function canonicalProviders(list: readonly AiProviderEntry[]): AiProviderEntry[] {
+  return list.map(e => ({ id: e.id, name: e.name, type: e.type, baseUrl: e.baseUrl ? e.baseUrl : null, enabled: e.enabled }))
 }
 
-export type SlotState = {
-  slot: AiProviderSlot
-  preset: AiPresetId | null
-  /** The base URL the slot talks to (typed, else the preset's fixed one). */
-  baseUrl: string | null
-  /** Ready to call: a base URL and, unless the preset needs none, a key. */
-  configured: boolean
+export const serializeProviders = (list: readonly AiProviderEntry[]): string => JSON.stringify(canonicalProviders(list))
+
+/** The form's list (a JSON string); a value that does not parse is an empty list. */
+export function draftProviders(value: FormValue | undefined): AiProviderEntry[] {
+  if (typeof value !== 'string' || !value) return []
+  try {
+    const raw = JSON.parse(value) as unknown
+    if (!Array.isArray(raw)) return []
+    return raw
+      .filter((e): e is AiProviderEntry => !!e && typeof e === 'object' && typeof (e as AiProviderEntry).id === 'string')
+      .map(e => ({ id: e.id, name: String(e.name ?? ''), type: (AI_PROVIDER_TYPES as readonly string[]).includes(e.type) ? e.type : 'other', baseUrl: e.baseUrl || null, enabled: e.enabled !== false }))
+  } catch {
+    return []
+  }
+}
+
+/** The list is valid as core will check it (unique ids, names, URLs): null, else the first message. */
+export function providersIssue(list: readonly AiProviderEntry[]): string | null {
+  const r = AiProviderList.safeParse(canonicalProviders(list))
+  return r.success ? null : (r.error.issues[0]?.message ?? 'invalid')
+}
+
+/** A name not used yet: `OpenRouter`, then `OpenRouter 2`, ... */
+export function uniqueName(base: string, list: readonly AiProviderEntry[]): string {
+  const names = new Set(list.map(e => e.name.trim().toLowerCase()))
+  if (!names.has(base.toLowerCase())) return base
+  for (let i = 2; i < 100; i++) if (!names.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`
+  return `${base} ${Date.now() % 1000}`
+}
+
+/** A new provider of a type: named after it (unique), its id from the name, switched on. */
+export function newProvider(list: readonly AiProviderEntry[], type: AiProviderType): AiProviderEntry {
+  const name = uniqueName(PRESET_DISPLAY[type], list)
+  return { id: providerIdFor(name, list.map(e => e.id), type), name, type, baseUrl: null, enabled: true }
+}
+
+/** The id a provider not saved yet gets from its (new) name; unchanged when the name gives no other id. */
+export function renamedId(list: readonly AiProviderEntry[], id: string): string {
+  const e = list.find(x => x.id === id)
+  if (!e || !e.name.trim()) return id
+  return providerIdFor(e.name, list.filter(x => x.id !== id).map(x => x.id), e.type)
+}
+
+export function updateProvider(list: readonly AiProviderEntry[], id: string, patch: Partial<Omit<AiProviderEntry, 'id'>>): AiProviderEntry[] {
+  return list.map(e => (e.id === id ? { ...e, ...patch } : e))
+}
+
+/** The roles using a provider in the form. */
+export function rolesUsing(values: SectionDraft['values'], id: string): AiRole[] {
+  return ROLES.filter(r => roleParts(values[ROLE_KEYS[r]]).provider === id)
+}
+
+/** Removing a provider a role uses is refused (pick another provider for the role first). */
+export function removeProvider(list: readonly AiProviderEntry[], id: string, values: SectionDraft['values']): { ok: true; list: AiProviderEntry[] } | { ok: false; roles: AiRole[] } {
+  const roles = rolesUsing(values, id)
+  if (roles.length) return { ok: false, roles }
+  return { ok: true, list: list.filter(e => e.id !== id) }
+}
+
+/** A secret is there to use: saved (and not being cleared) or typed in. */
+export function keyPresent(view: AiProviderView | undefined, draft: SecretDraft | undefined): boolean {
+  if (draft?.mode === 'replace' && draft.value.trim()) return true
+  if (draft?.mode === 'clear') return false
+  return !!view?.key.set
+}
+
+export type ProviderState = {
+  /** The URL it will talk to (typed, else the type's fixed one). */
+  url: string | null
+  /** Ready to call: switched on, a URL and, unless the type needs none, a key. */
+  ready: boolean
   selfHosted: boolean
   keyNeed: 'required' | 'optional' | 'none'
-  /** The extra slot nobody has started on (no type, URL or key): shown as "add a provider". */
-  empty: boolean
+  /** Saved with another type or URL: its saved key goes with the old endpoint (8.6), so a new one must be typed. */
+  endpointMoved: boolean
+  /** Not saved yet. */
+  isNew: boolean
 }
 
-/** What the form currently says about a slot (draft values over the saved ones). */
-export function slotState(views: SettingView[], draft: SectionDraft, slot: AiProviderSlot): SlotState {
-  if (slot === 'anthropic') {
-    const has = secretPresent(views, draft, ANTHROPIC_KEY)
-    return { slot, preset: null, baseUrl: 'https://api.anthropic.com', configured: has, selfHosted: false, keyNeed: 'required', empty: false }
-  }
-  const k = SLOT_KEYS[slot]
-  const url = str(draft.values[k.baseUrl]) || null
-  const preset = effectivePreset(str(draft.values[k.preset]) || null, url)
-  const p = AI_PRESETS[preset]
-  const baseUrl = presetBaseUrl(preset, url)
-  const keyOk = p.key !== 'required' || secretPresent(views, draft, k.key)
-  const empty = slot === 'custom' && !str(draft.values[k.preset]) && !url && !secretPresent(views, draft, k.key)
-  return { slot, preset, baseUrl, configured: !empty && !!baseUrl && keyOk, selfHosted: p.selfHosted, keyNeed: p.key, empty }
+/** What the form says about a provider (draft over saved). */
+export function providerState(entry: AiProviderEntry, view: AiProviderView | undefined, keyDraft: SecretDraft | undefined): ProviderState {
+  const spec = providerSpec(entry.type)
+  const url = entry.baseUrl || spec.baseUrl
+  const endpointMoved = !!view && (view.type !== entry.type || (view.baseUrl ?? null) !== (entry.baseUrl ?? null))
+  const keyOk = spec.key !== 'required' || (endpointMoved ? keyDraft?.mode === 'replace' && !!keyDraft.value.trim() : keyPresent(view, keyDraft))
+  return { url, ready: entry.enabled && !!url && keyOk, selfHosted: spec.selfHosted, keyNeed: spec.key, endpointMoved, isNew: !view }
 }
 
 /**
- * The base URL to put in the form when the admin picks a preset. A cloud preset writes its own URL (the key is
- * bound to the URL, so switching provider clears the old provider's key instead of sending it to the new one);
- * OpenAI in the first slot leaves it empty, as installs before presets had it. A self-hosted or `other` preset
- * keeps a URL the admin typed but drops a cloud preset's URL, so the placeholder shows the address form.
+ * The base URL to keep when the type changes: a cloud type has its own (empty field), a self-hosted or `other`
+ * type keeps a URL the admin typed but not a cloud type's.
  */
-export function baseUrlForPreset(slot: CompatSlot, preset: AiPresetId, current: string): string {
-  const fixed = AI_PRESETS[preset].baseUrl
-  if (fixed) return slot === 'openai' && preset === 'openai' ? '' : fixed
-  const cloud = Object.values(AI_PRESETS).some(p => p.baseUrl && p.baseUrl === current.trim().replace(/\/+$/, ''))
-  return cloud ? '' : current
+export function baseUrlForType(type: AiProviderType, current: string | null): string | null {
+  if (providerSpec(type).baseUrl) return null
+  const cur = (current ?? '').trim().replace(/\/+$/, '')
+  const cloud = AI_PROVIDER_TYPES.some(t => providerSpec(t).baseUrl === cur)
+  return cloud ? null : current || null
 }
 
-/** The base URL field is shown: the preset has no fixed URL, or one is set (or locked) anyway. */
-export function showBaseUrl(preset: AiPresetId, value: string, locked: boolean): boolean {
-  return !AI_PRESETS[preset].baseUrl || (!!value && value.replace(/\/+$/, '') !== AI_PRESETS[preset].baseUrl) || locked
+/** The base URL field is shown: the type has no fixed URL, or one is set anyway. */
+export function showBaseUrl(type: AiProviderType, value: string | null): boolean {
+  return !providerSpec(type).baseUrl || !!value
 }
 
-/** A role's form value as provider slot and model (`''` / null when off or unset). */
-export function roleParts(value: FormValue | undefined): { provider: AiProviderSlot | null; model: string } {
+/** A role's form value as provider id and model (`''` / null when off or unset). */
+export function roleParts(value: FormValue | undefined): { provider: string | null; model: string } {
   const v = str(value)
   if (!v || !v.includes(':')) return { provider: null, model: '' }
   const { provider, model } = splitModelId(v)
-  return { provider: provider === 'anthropic' || provider === 'openai' || provider === 'custom' ? provider : null, model }
+  return { provider: provider || null, model }
 }
 
-export const roleValue = (provider: AiProviderSlot | null, model: string): string => (provider && model.trim() ? `${provider}:${model.trim()}` : '')
+export const roleValue = (provider: string | null, model: string): string => (provider && model.trim() ? `${provider}:${model.trim()}` : '')
 
-/** Suggested model IDs for a role on a slot, then any the last connection test listed (de-duplicated). */
-export function modelOptions(slot: AiProviderSlot, preset: AiPresetId | null, role: AiRole, listed: readonly string[] = []): string[] {
-  const suggested = slot === 'anthropic' ? ANTHROPIC_PRESET.models[role] : preset ? AI_PRESETS[preset].models[role] : []
-  if (slot === 'anthropic' && role === 'embed') return []
-  return [...new Set([...suggested, ...listed])]
+/** Suggested model ids of a type for a role (Anthropic has no embeddings). */
+export function suggestedModels(type: AiProviderType, role: AiRole): string[] {
+  return [...providerSpec(type).models[role]]
 }
 
-/**
- * The model to fill in when a role moves to another provider: the current one if that provider offers it, else
- * the provider's first suggestion for the role, else empty (the admin types one).
- */
-export function modelAfterProviderChange(slot: AiProviderSlot, preset: AiPresetId | null, role: AiRole, current: string, listed: readonly string[] = []): string {
-  const options = modelOptions(slot, preset, role, listed)
-  if (current && options.includes(current)) return current
-  return options[0] ?? ''
+/** The model to fill in when a role moves to another provider: the current one if listed there, else the first suggestion. */
+export function modelAfterProviderChange(type: AiProviderType, role: AiRole, current: string, listed: readonly AiModelInfo[] = []): string {
+  if (current && listed.some(m => m.id === current)) return current
+  return suggestedModels(type, role)[0] ?? ''
 }
 
-/** Providers a role can pick: every slot, but no Anthropic for embeddings (it has no embeddings API). */
-export function roleProviders(role: AiRole): AiProviderSlot[] {
-  return role === 'embed' ? ['openai', 'custom'] : ['anthropic', 'openai', 'custom']
+/** Providers a role can pick: every listed one, but not Anthropic types for embeddings (no embeddings API). */
+export function roleProviders(list: readonly AiProviderEntry[], role: AiRole): AiProviderEntry[] {
+  return list.filter(e => role !== 'embed' || providerSpec(e.type).api !== 'anthropic')
 }
 
 /** Short initials for the provider mark (an original monogram, no logos). */
-export const PRESET_MARK: Record<AiPresetId | 'anthropic', string> = {
+export const PRESET_MARK: Record<AiProviderType, string> = {
   anthropic: 'An',
   openai: 'OA',
   ollama: 'Ol',
@@ -137,8 +190,42 @@ export const PRESET_MARK: Record<AiPresetId | 'anthropic', string> = {
   other: '··',
 }
 
-/** Model IDs a connection test listed (`detail.ids`), for the model pickers. */
-export function listedIds(detail: Record<string, unknown> | undefined): string[] {
-  const ids = detail?.ids
-  return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
+// --- The model list --------------------------------------------------------------------------------------------
+
+const fold = (s: string) => s.toLowerCase().normalize('NFKC')
+
+/**
+ * Models matching a search, best first: every word of the query must appear somewhere in the id or the display name
+ * (substring, any case; `~`, `/`, `:` and `.` are ordinary characters). An exact id comes first, then ids that start
+ * with the query, then ids that contain it, then ids with every word, then name-only matches; by id within each.
+ */
+export function searchModels(models: readonly AiModelInfo[], query: string): AiModelInfo[] {
+  const q = fold(query.trim())
+  if (!q) return [...models]
+  const words = q.split(/\s+/).filter(Boolean)
+  const ranked: [number, number, AiModelInfo][] = []
+  models.forEach((m, i) => {
+    const id = fold(m.id)
+    const hay = m.name ? `${id} ${fold(m.name)}` : id
+    if (!words.every(w => hay.includes(w))) return
+    const rank = id === q ? 0 : id.startsWith(q) ? 1 : id.includes(q) ? 2 : words.every(w => id.includes(w)) ? 3 : 4
+    ranked.push([rank, i, m])
+  })
+  return ranked.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(r => r[2])
+}
+
+/** Whether a typed model id is in the provider's list (null when the list is not known). */
+export function modelListed(models: readonly AiModelInfo[] | null | undefined, id: string): boolean | null {
+  if (!models || !models.length || !id.trim()) return null
+  const v = id.trim()
+  // Ollama lists an untagged model as `name:latest`.
+  return models.some(m => m.id === v || (!v.includes(':') && m.id === `${v}:latest`))
+}
+
+/** A context length as people say it: 8K, 131K, 1M. */
+export function formatContext(n: number | undefined): string {
+  if (!n) return ''
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M`
+  if (n >= 1000) return `${Math.round(n / 1000)}K`
+  return String(n)
 }

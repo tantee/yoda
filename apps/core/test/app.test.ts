@@ -102,7 +102,10 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...baseEnv, AI_MODEL_DRAFT: 'claude-opus-5-5' })).toThrow(/AI_MODEL_DRAFT/)
     expect(loadConfig({ ...baseEnv, AI_MODEL_DRAFT: 'anthropic:claude-opus-5-5' }).aiModelDraft).toBe('anthropic:claude-opus-5-5')
     expect(loadConfig({ ...baseEnv, AI_EMBEDDING_MODEL: 'openai:text-embedding-3-small' }).aiEmbeddingModel).toBe('openai:text-embedding-3-small')
-    expect(() => loadConfig({ ...baseEnv, AI_MODEL_FAST: 'gemini:x' })).toThrow(/AI_MODEL_FAST/)
+    // 1.8.0: any provider id of the list is fine (it is checked against the list at save and at use); the form is not.
+    expect(loadConfig({ ...baseEnv, AI_MODEL_FAST: 'local-llama:qwen3:8b' }).aiModelFast).toBe('local-llama:qwen3:8b')
+    expect(() => loadConfig({ ...baseEnv, AI_MODEL_FAST: 'Bad Id:x' })).toThrow(/AI_MODEL_FAST/)
+    expect(() => loadConfig({ ...baseEnv, AI_MODEL_FAST: ':x' })).toThrow(/AI_MODEL_FAST/)
   })
 })
 

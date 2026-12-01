@@ -12,6 +12,7 @@ import {
   publicUrlIssue,
   settingDef,
   type AdminSettingsResponse,
+  type AiModelList,
   type BuiltinKeycloakStatus,
   type GeneratedSecret,
   type OidcPending,
@@ -54,6 +55,8 @@ import {
   CATEGORY_TEST,
   DRAFT_ENDPOINTS,
   GENERATED,
+  aiModelList,
+  aiPatch,
   applyError,
   booleansOnly,
   categoryView,
@@ -62,6 +65,8 @@ import {
   locked,
   modelWarnings,
   parseValues,
+  prepareAiSave,
+  prepareAiTest,
   refuseNetworkSave,
   refusePlainHttpUrl,
   safeGet,
@@ -238,11 +243,13 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     refuseNetworkSave(category)
     takeLimit(putLimit, request.ip, reply)
     const body = SettingsPutBody.parse(request.body)
-    const values = parseValues(category, body.changes)
-    for (const key of values.keys()) {
+    for (const key of Object.keys(body.changes)) {
+      if (!isSettingKey(key)) continue
       const l = lockOf(s, s.info(key), { setup: true })
       if (l) throw locked(key, l.reason, l.envName)
     }
+    if ('ai.providers' in body.changes && body.versions?.['ai.providers'] === undefined) throw invalidSettings([{ key: 'ai.providers', message: 'version_required' }])
+    const { values, plan } = prepareAiSave(s, category, body.changes, body.versions)
     // The portal derives its Keycloak URL and realm from the issuer: another provider would save, then never sign in.
     const issue = issuerIssue(values.get('oidc.issuer'))
     if (issue) throw invalidSettings([{ key: 'oidc.issuer', message: issue }])
@@ -254,7 +261,10 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     let result: { changed: SettingKey[]; cleared: SettingKey[] }
     try {
       result = await s.apply(
-        [...values].map(([key, value]) => ({ key, value, ...(body.versions?.[key] !== undefined ? { expectedVersion: body.versions[key] } : {}) })),
+        [
+          ...[...values].map(([key, value]) => ({ key, value, ...(body.versions?.[key] !== undefined ? { expectedVersion: body.versions[key] } : {}) })),
+          ...(plan?.changes.filter((c) => !values.has(c.key)) ?? []),
+        ],
         actorOf(request),
       )
     } catch (err) {
@@ -263,10 +273,20 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     return {
       applied: result.changed,
       cleared: result.cleared,
+      ...(plan?.clearedKeys.length ? { clearedProviderKeys: plan.clearedKeys } : {}),
       restartRequired: s.restartRequiredKeys,
       warnings: modelWarnings(s).filter((w) => values.has(w.key as SettingKey)),
       category: view(s, category),
     }
+  })
+
+  /** A saved provider's model list, as in System settings. */
+  app.get('/setup/settings/ai/models', SETUP, async (request, reply): Promise<AiModelList> => {
+    const { s } = await signed(request)
+    const q = request.query as { refresh?: unknown }
+    if (q.refresh === '1' || q.refresh === 'true') takeLimit(testLimit, request.ip, reply)
+    reply.header('cache-control', 'no-store')
+    return aiModelList(app.deps, s, request.query)
   })
 
   app.post('/setup/settings/:category/test', SETUP, async (request, reply): Promise<SettingsTestResult> => {
@@ -276,13 +296,15 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     if (!action) throw notFound()
     takeLimit(testLimit, request.ip, reply)
     const body = SettingsTestBody.parse(request.body ?? {})
+    const rawValues = { ...body.values }
+    const patch = action === 'ai' ? aiPatch(rawValues) : undefined
     // Storage is bootstrap-only (D9); and there is no person yet, so no "send to me" email.
-    const draft = action === 'storage' ? new Map<SettingKey, unknown>() : parseValues(category, body.values)
+    const draft = action === 'storage' ? new Map<SettingKey, unknown>() : parseValues(category, rawValues)
     const ctx = settingsTestContext(app.deps, s, draft, { source: 'setup', ip: request.ip, requestId: String(request.id) })
-    // AI: one provider in depth, as in System settings.
-    if (body.provider && action === 'ai') ctx.provider = body.provider
+    // AI: the providers of the form; one in depth when `provider` names it, as in System settings.
+    const ai = action === 'ai' ? prepareAiTest(app.deps, s, ctx, draft, patch, body.provider) : null
     const raw = await runSettingsTest(action, ctx)
-    const result = [...draft.keys()].some((k) => DRAFT_ENDPOINTS.has(k)) ? booleansOnly(raw) : raw
+    const result = [...draft.keys()].some((k) => DRAFT_ENDPOINTS.has(k)) || ai?.draftServer ? booleansOnly(raw) : raw
     await s.recordTest(category, action, result.ok ? 'ok' : (result.checks.find((c) => !c.ok)?.code ?? 'failed'), actorOf(request))
     if (action === 'oidc' && result.ok) {
       // The sign-in step is done once the values in effect passed (a draft that differs does not count).
