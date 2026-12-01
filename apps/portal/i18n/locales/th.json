@@ -1812,7 +1812,10 @@
         "password_policy": "รหัสผ่านไม่ตรงตามนโยบาย",
         "provider_in_use": "มีหน้าที่ใช้ผู้ให้บริการนี้อยู่",
         "unknown_provider": "ไม่พบผู้ให้บริการนี้",
-        "provider_disabled": "ผู้ให้บริการนี้ปิดอยู่"
+        "provider_disabled": "ผู้ให้บริการนี้ปิดอยู่",
+        "webhook_last_error": "ลงทะเบียนแล้ว แต่การส่งครั้งล่าสุดไม่สำเร็จ",
+        "webhook_failed": "การทดสอบส่งไปที่ webhook ไม่สำเร็จ",
+        "webhook_inactive": "ส่งถึงแล้ว แต่ “Use webhook” ยังปิดอยู่"
       },
       "check": {
         "discovery": "ค้นหา issuer",
@@ -1845,7 +1848,16 @@
         "models": "รายชื่อโมเดล",
         "completion": "ลองถามโมเดล",
         "embedding": "ลองทำ embedding",
-        "realm": "Realm ของ Keycloak"
+        "realm": "Realm ของ Keycloak",
+        "register": "ลงทะเบียน webhook"
+      },
+      "platformError": "ข้อผิดพลาดที่แจ้งมา: {message}",
+      "hint": {
+        "unreachable": "ที่อยู่ของพอร์ทัลเข้าถึงจากอินเทอร์เน็ตไม่ได้ (เป็น IP ภายใน หรือชื่อที่ไม่มี DNS สาธารณะ) Telegram และ LINE ส่งมาจากอินเทอร์เน็ต ใช้ชื่อสาธารณะ หรือใช้ tunnel",
+        "cert_untrusted": "ใบรับรองไม่ได้รับความเชื่อถือแบบสาธารณะ (เช่น ออกโดย CA ภายใน) Telegram และ LINE ต้องใช้ใบรับรองที่เชื่อถือได้สาธารณะ ใช้โหมด Let's Encrypt ในหน้า เครือข่าย / HTTPS หรือใช้ tunnel",
+        "secret_mismatch": "พอร์ทัลปฏิเสธการส่ง (401/403) เพราะ secret ไม่ตรงกัน บันทึก webhook secret หรือ channel secret ที่ถูกต้อง แล้วลงทะเบียนอีกครั้ง",
+        "https_required": "webhook ต้องใช้ที่อยู่ https ตั้ง Public URL เป็น https",
+        "line_inactive": "เปิด “Use webhook” ใน LINE Developers (แท็บ Messaging API)"
       }
     },
     "reauth": {
@@ -1892,12 +1904,17 @@
       "lineWebhookUrl": "Webhook URL (นำไปใส่ใน LINE Developers)"
     },
     "telegram": {
-      "register": "ลงทะเบียน webhook",
       "dropPending": "ทิ้งข้อความที่ค้างอยู่",
-      "registerHint": "ใช้ token และ webhook secret ที่บันทึกไว้ บันทึกก่อนลงทะเบียน",
       "dropTitle": "ทิ้งข้อความที่ค้างอยู่ใน Telegram?",
       "dropText": "ข้อความที่ส่งถึงบอทแต่ยังไม่ได้ส่งต่อมาจะหายไป เช่น รหัสเชื่อมบัญชีที่เพิ่งส่ง",
       "dropConfirm": "ทิ้งแล้วลงทะเบียน"
+    },
+    "webhook": {
+      "register": "ลงทะเบียน webhook",
+      "hintTelegram": "บันทึกการแก้ไขในการ์ดนี้ก่อน แล้วลงทะเบียนที่อยู่ด้านบนกับ Telegram",
+      "hintLine": "บันทึกการแก้ไขในการ์ดนี้ก่อน ตั้งที่อยู่ด้านบนเป็น Webhook URL ของ channel แล้วให้ LINE ส่ง event ทดสอบ",
+      "saveFailed": "ยังไม่ได้ลงทะเบียน: บันทึกการแก้ไขในการ์ดนี้ไม่สำเร็จ (ดูข้อความด้านล่าง)",
+      "fixFirst": "ยังไม่ได้ลงทะเบียน: แก้ช่องที่ไฮไลต์ก่อน"
     },
     "gitlab": {
       "steps": {
@@ -2841,7 +2858,7 @@
     },
     "optional": {
       "later": "ข้ามได้ ตั้งค่าภายหลังได้ที่ การตั้งค่าระบบ",
-      "lineVerify": "ใส่ Webhook URL นี้ใน LINE Developers Console แล้วกด Verify",
+      "lineVerify": "ใน LINE Developers Console เปิด “Use webhook” ของ channel นี้ หรือจะใส่ URL เองที่นั่นแล้วกด Verify ก็ได้",
       "backupsHost": "คอนเทนเนอร์สำรองข้อมูลจะใช้เวลาสำรองข้อมูลและจำนวนวันที่เก็บที่ตั้งใหม่ภายในหนึ่งนาที ถ้าตั้ง BACKUP_AT หรือ BACKUP_KEEP_DAYS ไว้ในไฟล์ .env บนเครื่องที่ติดตั้ง จะใช้ค่านั้นแทน ปุ่มทดสอบจะตรวจค่าที่ตั้งไว้",
       "email": {
         "kicker": "ขั้นตอนที่ 5 · อีเมล (ไม่บังคับ)",

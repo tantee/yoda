@@ -1,5 +1,6 @@
-import { SETTINGS, SETTINGS_TEST_CODES, isSettingKey, publicUrlIssue, type MasterKeyView, type SettingCategory, type SettingView, type SettingsAuditEntry, type SettingsTestCheck } from '@yoda/shared'
+import { SETTINGS, SETTINGS_TEST_CODES, isSettingKey, publicUrlIssue, type MasterKeyView, type SettingCategory, type SettingView, type SettingsAuditEntry, type SettingsTestCheck, type SettingsTestResult } from '@yoda/shared'
 import type { ZodTypeAny } from 'zod'
+import { errorKey } from './errors'
 
 /**
  * The admin settings pages (installer proposal §5.2, mockup `installer-admin-settings.html`): one rail item, a
@@ -443,6 +444,45 @@ export const REAUTH_STASH_KEY = 'yoda.settings.reauth'
 /** Re-authentication is good for 10 minutes (core's `auth_time` window): an older stash is never replayed. */
 export const REAUTH_STASH_MAX_MS = 10 * 60 * 1000
 
+/**
+ * What a settings card gives a webhook button in its `after` slot: save the card's pending changes first (false
+ * with why: a field is invalid, or the save failed and the card says why), start a re-authentication that comes
+ * back to register, and `resume` once it has (the button then calls `resumed`).
+ */
+export type WebhookCard = {
+  saveFirst: () => Promise<{ ok: boolean; reason?: 'invalid' | 'failed' }>
+  reauth: () => void
+  saving: boolean
+  resume: boolean
+  resumed: () => void
+}
+
+/** How a webhook registration ended: the platform's result, or a message (an i18n key) and nothing registered. */
+export type WebhookOutcome = { result: SettingsTestResult } | { error: { key: string; named?: Record<string, string | number> } } | { reauth: true }
+
+/**
+ * Registers a webhook in one click (the button's flow, kept out of the component so it can be tested): save the
+ * card's pending changes first and stop with why when that fails, then call core. A sign-in that is too old hands
+ * over to the card's re-authentication, which comes back to register.
+ */
+export async function registerWebhook(card: WebhookCard | undefined, call: () => Promise<SettingsTestResult>): Promise<WebhookOutcome> {
+  if (card) {
+    const saved = await card.saveFirst()
+    if (!saved.ok) return { error: { key: saved.reason === 'invalid' ? 'settings.webhook.fixFirst' : 'settings.webhook.saveFailed' } }
+  }
+  try {
+    return { result: await call() }
+  } catch (e) {
+    const err = saveError(e)
+    if (err.kind === 'reauth' && card) {
+      card.reauth()
+      return { reauth: true }
+    }
+    if (err.kind === 'rateLimited') return { error: { key: 'settings.save.rateLimited', named: { s: err.retryAfter ?? 60 } } }
+    return { error: { key: errorKey(e) } }
+  }
+}
+
 export function reauthStash(
   category: SettingCategory,
   path: string,
@@ -540,7 +580,7 @@ export function checkMessage(c: Pick<SettingsTestCheck, 'code' | 'detail'>, t: (
   return t(m.key, m.named ?? {})
 }
 
-const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
+const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'register', 'user', 'scopes', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
 
 /** A check id (`model.draft`) as the i18n key of its label. */
 export function checkLabelKey(id: string): string {
@@ -551,12 +591,31 @@ export function checkLabelKey(id: string): string {
 /** Longest detail shown: some facts come from a third party (a bot's last error), so they are cut short. */
 export const DETAIL_MAX = 200
 
+const OWN_LINE = new Set(['ids', 'reason', 'hint', 'error', 'lastError'])
+
+/** The webhook hints core sends (`detail.hint`): the likely cause of a failed delivery, worded with a fix. */
+export const WEBHOOK_HINTS = ['unreachable', 'cert_untrusted', 'secret_mismatch', 'https_required', 'line_inactive'] as const
+
+/** The i18n key of a check's hint, or null. */
+export function checkHintKey(c: Pick<SettingsTestCheck, 'detail'>): string | null {
+  const h = c.detail?.hint
+  return typeof h === 'string' && (WEBHOOK_HINTS as readonly string[]).includes(h) ? `settings.test.hint.${h}` : null
+}
+
+/** The platform's own error text (Telegram's last delivery error, LINE's test detail), cut short; null when none. */
+export function checkPlatformError(c: Pick<SettingsTestCheck, 'detail'>): string | null {
+  const e = c.detail?.error ?? c.detail?.lastError
+  if (typeof e !== 'string' || !e) return null
+  return e.length > DETAIL_MAX ? `${e.slice(0, DETAIL_MAX - 1)}…` : e
+}
+
 /** Safe detail facts of a check as short "name: value" strings (bot username, scopes, model count). */
 export function checkDetails(c: SettingsTestCheck): string[] {
   if (!c.detail) return []
   return Object.entries(c.detail)
-    // `ids` (the AI models list) fills the model pickers instead; `reason` is worded in the check's message.
-    .filter(([k, v]) => v !== null && v !== '' && k !== 'ids' && k !== 'reason')
+    // `ids` (the AI models list) fills the model pickers instead; `reason` is worded in the check's message; a
+    // platform's error and the hint have their own lines (checkPlatformError, checkHintKey).
+    .filter(([k, v]) => v !== null && v !== '' && !OWN_LINE.has(k))
     .map(([k, v]) => {
       const text = `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`
       return text.length > DETAIL_MAX ? `${text.slice(0, DETAIL_MAX - 1)}…` : text

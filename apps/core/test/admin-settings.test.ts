@@ -613,7 +613,7 @@ describe('POST /admin/settings/:category/test', () => {
     expect((await app.inject({ method: 'POST', url: '/admin/settings/telegram/webhook', headers: h(old) })).statusCode).toBe(401)
     expect(tg.webhook).toBeNull()
     const reg = await app.inject({ method: 'POST', url: '/admin/settings/telegram/webhook', headers: h(boss) })
-    expect(reg.json()).toMatchObject({ ok: true, checks: [{ id: 'webhook', ok: true }] })
+    expect(reg.json()).toMatchObject({ ok: true, checks: [{ id: 'register', ok: true }, { id: 'webhook', ok: true, detail: { registered: true, url: 'https://portal.example.org/api/webhooks/telegram' } }] })
     // Pending updates are kept unless the admin confirmed dropping them.
     expect(tg.webhook).toMatchObject({ url: 'https://portal.example.org/api/webhooks/telegram', secret_token: 'webhook_secret_placeholder_01', drop_pending_updates: false })
     await app.inject({ method: 'POST', url: '/admin/settings/telegram/webhook', headers: h(boss), payload: { dropPending: true } })
@@ -634,18 +634,101 @@ describe('POST /admin/settings/:category/test', () => {
     expect(store.get('telegram.botUsername')).toBe('yoda_test_bot')
   })
 
+  it("telegram: the webhook shows Telegram's own last error, with a hint; a refused URL says why", async () => {
+    await boot({ PORTAL_URL: 'https://portal.example.org' })
+    await store.set('telegram.botToken', TG_TOKEN, system)
+    await store.set('telegram.webhookSecret', 'webhook_secret_placeholder_01', system)
+    // Not registered yet, and nothing failed: no hint for a public host name.
+    const before = (await test(boss, 'telegram')).json().checks[1]
+    expect(before).toMatchObject({ id: 'webhook', ok: false, code: 'webhook_not_registered', detail: { registered: false, hint: null } })
+
+    const reg = await app.inject({ method: 'POST', url: '/admin/settings/telegram/webhook', headers: h(boss) })
+    expect(reg.json().ok).toBe(true)
+    const at = Math.floor(Date.now() / 1000) - 60
+    tg.webhookInfo = { pending_update_count: 3, last_error_date: at, last_error_message: 'SSL error {error:14090086:SSL routines:ssl3_get_server_certificate:certificate verify failed}', ip_address: '203.0.113.7' }
+    const warned = (await test(boss, 'telegram')).json()
+    expect(warned.ok).toBe(true)
+    expect(warned.checks[1]).toMatchObject({
+      id: 'webhook',
+      ok: true,
+      warning: true,
+      code: 'webhook_last_error',
+      detail: { registered: true, pending: 3, lastError: expect.stringContaining('certificate verify failed'), lastErrorAt: new Date(at * 1000).toISOString(), ipAddress: '203.0.113.7', hint: 'cert_untrusted' },
+    })
+    // A wrong secret: our endpoint answers 401.
+    tg.webhookInfo = { last_error_date: at, last_error_message: 'Wrong response from the webhook: 401 Unauthorized' }
+    expect((await test(boss, 'telegram')).json().checks[1].detail.hint).toBe('secret_mismatch')
+    // An old error is shown as a fact, not a warning.
+    tg.webhookInfo = { last_error_date: at - 3 * 86400, last_error_message: 'Connection timed out' }
+    const old = (await test(boss, 'telegram')).json().checks[1]
+    expect(old).toMatchObject({ ok: true, detail: { lastError: 'Connection timed out', hint: null } })
+    expect(old.warning).toBeUndefined()
+
+    // Telegram refuses a private address when registering: its reason and the hint come back.
+    tg.rejectWebhook = 'Bad Request: bad webhook: IP address 10.20.0.5 is reserved'
+    const refused = (await app.inject({ method: 'POST', url: '/admin/settings/telegram/webhook', headers: h(boss) })).json()
+    expect(refused).toMatchObject({ ok: false, checks: [{ id: 'register', ok: false, code: 'rejected', detail: { error: 'Bad Request: bad webhook: IP address 10.20.0.5 is reserved', hint: 'unreachable' } }] })
+    expect(refused.checks).toHaveLength(1)
+    expect(JSON.stringify(refused)).not.toContain(TG_TOKEN)
+    const rows = await (await testDb()).select().from(settingsAudit).where(eq(settingsAudit.action, 'test'))
+    expect(rows.at(-1)).toMatchObject({ result: 'rejected', newValue: { test: 'telegram.webhook', category: 'telegram' } })
+  })
+
+  it('line: registers the webhook endpoint and shows LINE\'s delivery test, with a hint', async () => {
+    await boot({ PORTAL_URL: 'https://portal.example.org' })
+    line.requireToken('line-token-placeholder')
+    const register = () => app.inject({ method: 'POST', url: '/admin/settings/line/webhook', headers: h(boss) })
+    expect((await register()).json()).toMatchObject({ ok: false, checks: [{ id: 'register', code: 'not_configured' }] })
+    await store.set('line.accessToken', 'line-token-placeholder', system)
+    await store.set('line.channelSecret', 'line-secret-placeholder', system)
+    expect((await test(boss, 'line')).json().checks[1]).toMatchObject({ id: 'webhook', ok: false, code: 'webhook_not_registered', detail: { registered: false } })
+
+    // No recent sign-in needed: it sends no secret.
+    const old = await signIn(app, 'boss', { authAgoS: 3600 })
+    const reg = await app.inject({ method: 'POST', url: '/admin/settings/line/webhook', headers: h(old) })
+    expect(reg.json()).toMatchObject({
+      ok: true,
+      checks: [{ id: 'register', ok: true }, { id: 'webhook', ok: true, detail: { registered: true, active: true, success: true, statusCode: 200, url: 'https://portal.example.org/api/webhooks/line' } }],
+    })
+    expect(line.webhook).toEqual({ endpoint: 'https://portal.example.org/api/webhooks/line', active: true })
+
+    // LINE could not verify our certificate.
+    line.webhookTest = { success: false, reason: 'COULD_NOT_CONNECT', detail: 'javax.net.ssl.SSLHandshakeException: PKIX path building failed' }
+    expect((await test(boss, 'line')).json().checks[1]).toMatchObject({
+      ok: false,
+      code: 'webhook_failed',
+      detail: { success: false, result: 'COULD_NOT_CONNECT', error: expect.stringContaining('PKIX'), hint: 'cert_untrusted' },
+    })
+    // Our endpoint refused LINE's signature: the channel secret differs.
+    line.webhookTest = { success: false, statusCode: 401, reason: 'ERROR_STATUS_CODE', detail: '401 Unauthorized' }
+    expect((await test(boss, 'line')).json().checks[1].detail).toMatchObject({ statusCode: 401, hint: 'secret_mismatch' })
+    // Delivered, but "Use webhook" is off in the LINE console.
+    line.webhookTest = { success: true, statusCode: 200, reason: 'OK' }
+    line.webhook = { endpoint: 'https://portal.example.org/api/webhooks/line', active: false }
+    expect((await test(boss, 'line')).json().checks[1]).toMatchObject({ ok: false, code: 'webhook_inactive', detail: { hint: 'line_inactive' } })
+  })
+
+  it('line: a webhook URL LINE refuses comes back with its reason and a private-address hint', async () => {
+    await boot({ PORTAL_URL: 'http://10.20.0.5' })
+    await store.set('line.accessToken', 'line-token-placeholder', system)
+    await store.set('line.channelSecret', 'line-secret-placeholder', system)
+    const res = (await app.inject({ method: 'POST', url: '/admin/settings/line/webhook', headers: h(boss) })).json()
+    expect(res).toMatchObject({ ok: false, checks: [{ id: 'register', ok: false, code: 'rejected', detail: { error: 'Invalid webhook endpoint URL', hint: 'unreachable' } }] })
+    expect((await app.inject({ method: 'POST', url: '/admin/settings/gitlab/webhook', headers: h(boss) })).statusCode).toBe(404)
+  })
+
   it('line: bot info', async () => {
     await boot()
     line.requireToken('line-token-placeholder')
     expect((await test(boss, 'line')).json()).toMatchObject({ ok: false, checks: [{ code: 'not_configured' }] })
     const res = await test(boss, 'line', { values: { 'line.accessToken': 'line-token-placeholder' } })
-    expect(res.json()).toMatchObject({ ok: true, checks: [{ id: 'bot', ok: true, detail: { basicId: '@yoda-test' } }] })
+    expect(res.json().checks[0]).toMatchObject({ id: 'bot', ok: true, detail: { basicId: '@yoda-test' } })
     expect((await test(boss, 'line', { values: { 'line.accessToken': 'nope' } })).json().checks[0].code).toBe('auth_rejected')
     // The API base URL is bootstrap-only: a draft value for it is ignored, so the token cannot be sent elsewhere.
     const other = await startFakeLine()
     try {
       await store.set('line.accessToken', 'line-token-placeholder', system)
-      expect((await test(boss, 'line', { values: { 'line.apiUrl': other.url } })).json()).toMatchObject({ ok: true })
+      expect((await test(boss, 'line', { values: { 'line.apiUrl': other.url } })).json().checks[0]).toMatchObject({ ok: true })
       expect(other.requests).toEqual([])
     } finally {
       await other.stop()

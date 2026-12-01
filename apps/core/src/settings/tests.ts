@@ -16,7 +16,7 @@ import { isPriced } from '../ai/gateway.js'
 import { ModelListError, fetchModelList, providerHeaders } from '../ai/catalog.js'
 import { parseModelId } from '../ai/models.js'
 import type { Storage } from '../storage/s3.js'
-import { OutboundError, isLoopback, resolveOutbound, safeFetch, type OutboundPolicy, type SafeResponse } from './outbound.js'
+import { OutboundError, addressBlocked, isInternalAddress, isLoopback, resolveOutbound, safeFetch, type OutboundPolicy, type SafeResponse } from './outbound.js'
 
 /**
  * The settings test actions (installer proposal §5.2, §8.5, §9). Each runs against the values it is given (draft
@@ -203,7 +203,7 @@ async function smtp(ctx: TestContext): Promise<SettingsTestCheck[]> {
 async function line(ctx: TestContext): Promise<SettingsTestCheck[]> {
   const token = ctx.get('line.accessToken')
   if (!token) return [notConfigured('bot')]
-  return [
+  const checks = [
     await check('bot', async () => {
       const res = await safeFetch(`${ctx.get('line.apiUrl')}/v2/bot/info`, { headers: { authorization: `Bearer ${token}` }, policy: ctx.policy })
       expectOk(res)
@@ -211,6 +211,9 @@ async function line(ctx: TestContext): Promise<SettingsTestCheck[]> {
       return { ok: true, detail: { basicId: typeof b?.basicId === 'string' ? b.basicId.slice(0, 64) : null } }
     }),
   ]
+  if (!checks[0]!.ok) return checks
+  checks.push(await lineWebhookCheck(ctx, token))
+  return checks
 }
 
 const BOT_USERNAME = /^[A-Za-z0-9_]{5,32}$/
@@ -236,39 +239,110 @@ async function telegram(ctx: TestContext): Promise<SettingsTestCheck[]> {
     }),
   ]
   if (!checks[0]!.ok) return checks
-  checks.push(
-    await check('webhook', async () => {
-      const res = await safeFetch(`${api}/getWebhookInfo`, { policy: ctx.policy })
-      expectOk(res)
-      const info = (json(res) as { result?: { url?: unknown; pending_update_count?: unknown; last_error_date?: unknown } } | null)?.result
-      const registered = info?.url === telegramWebhookUrl(ctx.get('org.publicUrl') ?? '')
-      return {
-        ok: registered,
-        ...(registered ? {} : { code: 'webhook_not_registered' }),
-        detail: {
-          registered,
-          pending: typeof info?.pending_update_count === 'number' ? info.pending_update_count : null,
-          lastError: typeof info?.last_error_date === 'number',
-        },
-      }
-    }),
-  )
+  checks.push(await telegramWebhookCheck(ctx, api, Date.now() - RECENT_ERROR_MS))
   return checks
 }
 
-export const telegramWebhookUrl = (publicUrl: string) => `${publicUrl}/api/webhooks/telegram`
+// --- Webhooks (Telegram, LINE) ------------------------------------------------------------------------------------
 
-/** Registers the Telegram webhook with the saved token and secret (`setWebhook`). */
-export async function registerTelegramWebhook(ctx: TestContext, opts: { dropPending: boolean }): Promise<SettingsTestCheck> {
+/**
+ * What most likely stops the platform from delivering to our webhook, read from its own error text: the host is not
+ * reachable from the internet (a private address, no public DNS, refused or timed out), its certificate is not
+ * publicly trusted (an internal CA), our endpoint rejected the secret or signature (401/403), or an https URL is
+ * required. LINE's "Use webhook" switch being off has its own hint. Null when the text says nothing we recognise.
+ */
+export type WebhookHint = 'unreachable' | 'cert_untrusted' | 'secret_mismatch' | 'https_required' | 'line_inactive'
+
+export function webhookHint(message: string | null | undefined, status?: number | null): WebhookHint | null {
+  if (status === 401 || status === 403) return 'secret_mismatch'
+  const m = (message ?? '').toLowerCase()
+  if (!m) return null
+  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|signature/.test(m)) return 'secret_mismatch'
+  if (/ssl|certificate|\bcert\b|\btls\b|self.signed|pkix|handshake/.test(m)) return 'cert_untrusted'
+  if (/https url|https is required|only https|must be https/.test(m)) return 'https_required'
+  if (/reserved|private|resolve|name or service|no address|nxdomain|refused|timed? ?out|timeout|unreachable|could.not.connect|failed to connect|no route|connection/.test(m)) return 'unreachable'
+  return null
+}
+
+const LOCAL_NAME = /\.(local|lan|internal|intranet|corp|home|home\.arpa|localhost)$/i
+
+/** The public URL cannot be reached from the internet as written: a private or loopback address, or a local name. */
+export function publicUrlHint(publicUrl: string | undefined): WebhookHint | null {
+  let host: string
+  try {
+    host = new URL(publicUrl ?? '').hostname.replace(/^\[|\]$/g, '')
+  } catch {
+    return null
+  }
+  if (!host) return null
+  if (isIP(host)) return isInternalAddress(host) || addressBlocked(host, {}) ? 'unreachable' : null
+  if (!host.includes('.') || LOCAL_NAME.test(host)) return 'unreachable'
+  return null
+}
+
+/** Third-party text (a platform's own error) is kept short. */
+const clip = (v: unknown, max = 200): string | null => (typeof v === 'string' && v ? (v.length > max ? `${v.slice(0, max - 1)}…` : v) : null)
+
+/** A field of an error body, or null when the body is not JSON. */
+function bodyField(res: SafeResponse, field: string): unknown {
+  try {
+    return (JSON.parse(res.body) as Record<string, unknown> | null)?.[field] ?? null
+  } catch {
+    return null
+  }
+}
+
+/** A last delivery error newer than this is a warning; an older one is shown as a fact only. */
+const RECENT_ERROR_MS = 24 * 3600_000
+
+export const telegramWebhookUrl = (publicUrl: string) => `${publicUrl}/api/webhooks/telegram`
+export const lineWebhookUrl = (publicUrl: string) => `${publicUrl}/api/webhooks/line`
+
+/**
+ * Telegram's view of the webhook (`getWebhookInfo`): the URL it delivers to, updates waiting, and its last delivery
+ * error with the time and the address it connected to. An error after `warnSince` is a warning with a hint.
+ */
+async function telegramWebhookCheck(ctx: TestContext, api: string, warnSince: number): Promise<SettingsTestCheck> {
+  const publicUrl = ctx.get('org.publicUrl') ?? ''
+  return check('webhook', async () => {
+    const res = await safeFetch(`${api}/getWebhookInfo`, { policy: ctx.policy })
+    expectOk(res)
+    type Info = { url?: unknown; pending_update_count?: unknown; last_error_date?: unknown; last_error_message?: unknown; ip_address?: unknown }
+    const info = (json(res) as { result?: Info } | null)?.result
+    const registered = info?.url === telegramWebhookUrl(publicUrl)
+    const at = typeof info?.last_error_date === 'number' && info.last_error_date > 0 ? info.last_error_date * 1000 : null
+    const lastError = at ? (clip(info?.last_error_message) ?? 'unknown') : null
+    const recent = at !== null && at >= warnSince
+    const hint = recent ? (webhookHint(lastError) ?? publicUrlHint(publicUrl)) : registered ? null : publicUrlHint(publicUrl)
+    const detail = {
+      registered,
+      url: clip(info?.url),
+      pending: typeof info?.pending_update_count === 'number' ? info.pending_update_count : null,
+      lastError,
+      lastErrorAt: at ? new Date(at).toISOString() : null,
+      ipAddress: clip(info?.ip_address, 64),
+      hint,
+    }
+    if (!registered) return { ok: false, code: 'webhook_not_registered', detail }
+    if (recent) return { ok: true, warning: true, code: 'webhook_last_error', detail }
+    return { ok: true, detail }
+  })
+}
+
+/** Registers the Telegram webhook with the saved token and secret (`setWebhook`), then reads it back. */
+export async function registerTelegramWebhook(ctx: TestContext, opts: { dropPending: boolean }): Promise<SettingsTestCheck[]> {
   const token = ctx.get('telegram.botToken')
   const secret = ctx.get('telegram.webhookSecret')
-  if (!token || !secret) return notConfigured('webhook')
-  return check('webhook', async () => {
-    const res = await safeFetch(`${ctx.get('telegram.apiUrl')}/bot${token}/setWebhook`, {
+  if (!token || !secret) return [notConfigured('register')]
+  const api = `${ctx.get('telegram.apiUrl')}/bot${token}`
+  const publicUrl = ctx.get('org.publicUrl') ?? ''
+  const started = Date.now()
+  const set = await check('register', async () => {
+    const res = await safeFetch(`${api}/setWebhook`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        url: telegramWebhookUrl(ctx.get('org.publicUrl') ?? ''),
+        url: telegramWebhookUrl(publicUrl),
         secret_token: secret,
         allowed_updates: ['message', 'my_chat_member', 'callback_query'],
         drop_pending_updates: opts.dropPending,
@@ -276,9 +350,78 @@ export async function registerTelegramWebhook(ctx: TestContext, opts: { dropPend
       policy: ctx.policy,
     })
     if (res.status === 401 || res.status === 404) fail('auth_rejected')
+    // Telegram says why it refused the URL (`Bad Request: bad webhook: IP address 10.0.0.5 is reserved`).
+    if (res.status === 400 || bodyField(res, 'ok') === false) {
+      const error = clip(bodyField(res, 'description'))
+      fail('rejected', { error, hint: webhookHint(error) ?? publicUrlHint(publicUrl) })
+    }
     expectOk(res)
     if ((json(res) as { ok?: unknown } | null)?.ok !== true) fail('rejected')
   })
+  if (!set.ok) return [set]
+  // Errors from before this registration are history: shown, not warned about.
+  return [set, await telegramWebhookCheck(ctx, api, started)]
+}
+
+/**
+ * LINE's view of the webhook: the endpoint set on the channel and whether "Use webhook" is on, then LINE's own
+ * delivery test to it (`POST /v2/bot/channel/webhook/test`): its result, the status our endpoint answered and
+ * LINE's reason.
+ */
+async function lineWebhookCheck(ctx: TestContext, token: string): Promise<SettingsTestCheck> {
+  const api = ctx.get('line.apiUrl')
+  const publicUrl = ctx.get('org.publicUrl') ?? ''
+  const expected = lineWebhookUrl(publicUrl)
+  const headers = { authorization: `Bearer ${token}` }
+  return check('webhook', async () => {
+    const res = await safeFetch(`${api}/v2/bot/channel/webhook/endpoint`, { headers, policy: ctx.policy })
+    expectOk(res)
+    const info = json(res) as { endpoint?: unknown; active?: unknown } | null
+    const registered = info?.endpoint === expected
+    const active = info?.active === true
+    const base = { registered, active, url: clip(info?.endpoint) }
+    if (!registered) return { ok: false, code: 'webhook_not_registered', detail: { ...base, hint: publicUrlHint(publicUrl) } }
+    const t = await safeFetch(`${api}/v2/bot/channel/webhook/test`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ endpoint: expected }),
+      policy: ctx.policy,
+      timeoutMs: 30_000,
+    })
+    expectOk(t)
+    const r = json(t) as { success?: unknown; statusCode?: unknown; reason?: unknown; detail?: unknown } | null
+    const success = r?.success === true
+    const statusCode = typeof r?.statusCode === 'number' ? r.statusCode : null
+    const result = clip(r?.reason, 64)
+    const error = clip(r?.detail)
+    const hint = !success ? (webhookHint(`${result ?? ''} ${error ?? ''}`, statusCode) ?? publicUrlHint(publicUrl)) : active ? null : 'line_inactive'
+    const detail = { ...base, success, statusCode, result, error, hint }
+    if (!success) return { ok: false, code: 'webhook_failed', detail }
+    if (!active) return { ok: false, code: 'webhook_inactive', detail }
+    return { ok: true, detail }
+  })
+}
+
+/** Sets the channel's webhook endpoint to ours with the saved token, then has LINE test a delivery to it. */
+export async function registerLineWebhook(ctx: TestContext): Promise<SettingsTestCheck[]> {
+  const token = ctx.get('line.accessToken')
+  if (!token || !ctx.get('line.channelSecret')) return [notConfigured('register')]
+  const publicUrl = ctx.get('org.publicUrl') ?? ''
+  const set = await check('register', async () => {
+    const res = await safeFetch(`${ctx.get('line.apiUrl')}/v2/bot/channel/webhook/endpoint`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ endpoint: lineWebhookUrl(publicUrl) }),
+      policy: ctx.policy,
+    })
+    if (res.status === 400) {
+      const error = clip(bodyField(res, 'message'))
+      fail('rejected', { error, hint: webhookHint(error) ?? publicUrlHint(publicUrl) })
+    }
+    expectOk(res)
+  })
+  if (!set.ok) return [set]
+  return [set, await lineWebhookCheck(ctx, token)]
 }
 
 async function gitlab(ctx: TestContext): Promise<SettingsTestCheck[]> {

@@ -23,6 +23,7 @@ import {
   type ReauthStash,
   type SecretDraft,
   type SectionDraft,
+  type WebhookCard,
 } from '~/utils/settings'
 import type { SetupFetcher } from '~/utils/setup'
 import AiProviders from './AiProviders.vue'
@@ -37,7 +38,8 @@ import TestResult from './TestResult.vue'
  * One settings category as a card (proposal §5.2): its fields drawn from the registry, the apply hints, a test
  * button that runs on the unsaved form, and a partial save with the loaded versions. A save that needs a recent
  * sign-in explains why and goes through Keycloak (ReauthDialog), then saves again on return; a stale version asks
- * for a reload. Slots: `head` (beside the hints), `before` (above the form), `after` (under the fields).
+ * for a reload. Slots: `head` (beside the hints), `before` (above the form), `after` (under the fields; it gets
+ * `webhook`, so a register button can save the card first and resume after a re-authentication).
  */
 const props = defineProps<{
   category: SettingCategory
@@ -148,8 +150,9 @@ function handleError(e: unknown, action: ReauthStash['action']) {
   }
 }
 
-async function save() {
-  if (!dirty.value || hasClientErrors.value || saving.value) return
+/** Saves the card's changes; true when they were saved. A failure says why in the card's notice or its fields. */
+async function save(action: ReauthStash['action'] = 'save'): Promise<boolean> {
+  if (!dirty.value || hasClientErrors.value || saving.value) return false
   saving.value = true
   notice.value = null
   warnings.value = []
@@ -167,12 +170,30 @@ async function save() {
     embeddingChanged.value = res.warnings.some(w => w.code === 'embedding_model_changed')
     reembedNotice.value = ''
     emit('saved', res)
+    return true
   } catch (e) {
-    handleError(e, 'save')
+    handleError(e, action)
+    return false
   } finally {
     saving.value = false
   }
 }
+
+// A webhook button under the fields (Telegram, LINE) registers with the saved values, so it saves the card's
+// pending changes first, with the same checks and re-authentication as Save. Back from a re-authentication it
+// started, the card saves again (when no secret needs retyping) and `resume` asks the button to register.
+const resume = ref(false)
+async function saveFirst(): Promise<{ ok: boolean; reason?: 'invalid' | 'failed' }> {
+  if (!dirty.value) return { ok: true }
+  if (hasClientErrors.value) return { ok: false, reason: 'invalid' }
+  if (saving.value) return { ok: false, reason: 'failed' }
+  return (await save('webhook')) ? { ok: true } : { ok: false, reason: 'failed' }
+}
+function webhookReauth() {
+  stash.value = reauthStash(props.category, route.path, views.value, draft.value, 'webhook')
+  reauthOpen.value = true
+}
+const webhook = computed<WebhookCard>(() => ({ saveFirst, reauth: webhookReauth, saving: saving.value, resume: resume.value, resumed: () => (resume.value = false) }))
 
 function reset() {
   replay.value = null
@@ -293,6 +314,11 @@ onMounted(async () => {
     await save()
     return
   }
+  if (s.action === 'webhook' && !s.secretsToRetype.length) {
+    if (dirty.value > 0 && !(await save('webhook'))) return
+    resume.value = true
+    return
+  }
   notice.value = {
     type: 'info',
     text: s.secretsToRetype.length ? t('settings.reauth.retypeNow', { secrets: s.secretsToRetype.map(label).join(', ') }) : t(AGAIN[s.action] ?? AGAIN.save),
@@ -340,7 +366,7 @@ onMounted(async () => {
           <SettingField v-else v-model="draft.values[v.key]!" :view="v" :error="errorOf(v.key)" :note="notes[v.key]" />
         </template>
       </div>
-      <slot name="after" />
+      <slot name="after" :webhook="webhook" />
 
       <div v-if="view.test" class="settings-test" data-testid="settings-test">
         <div class="d-flex flex-wrap align-center ga-2">
@@ -368,7 +394,7 @@ onMounted(async () => {
         <span class="text-caption text-medium-emphasis" data-testid="settings-dirty">{{ dirty ? t('settings.save.dirty', { n: dirty }) : '' }}</span>
         <v-spacer />
         <v-btn variant="outlined" :disabled="!dirty || saving" :data-testid="`cancel-${category}`" @click="reset">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" variant="flat" :loading="saving" :disabled="!dirty || hasClientErrors" :data-testid="`save-${category}`" @click="save">{{ t('common.save') }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="saving" :disabled="!dirty || hasClientErrors" :data-testid="`save-${category}`" @click="save()">{{ t('common.save') }}</v-btn>
       </div>
     </div>
 

@@ -4,6 +4,22 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## Unreleased
+
+### Register webhook saves first, and shows the platform's real error
+
+- **Admin › Notifications, Telegram and LINE.** **Register webhook** now saves the card's pending changes first
+  (token, secret and the rest, with the same checks and re-authentication as **Save**), then registers, in one
+  click. If the save fails, the card says why and nothing is registered. Before, it used the saved values while
+  **Test connection** used the form, so a token typed but not saved gave "not set".
+- **LINE gets the button too.** It sets the portal's address as the channel's webhook URL, then has LINE send a
+  test event; **Test connection** also runs LINE's delivery test.
+- **The real webhook error.** The webhook check now shows Telegram's `last_error_message` with its time, the
+  pending updates, the URL and the address Telegram connected to, and LINE's test result, status and reason
+  (before: only `lastError: true`). A hint names the common causes: the host is not reachable from the internet
+  (a private IP or no public DNS), the certificate is not publicly trusted (the internal CA: use the Let's Encrypt
+  mode in *Network / HTTPS*, or a tunnel), and a secret mismatch (401/403).
+
 ## 1.8.2 — 2026-12-01
 
 Two security fixes in the GitLab integration. Nothing to do before or after upgrading from 1.8.1.

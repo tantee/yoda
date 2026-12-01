@@ -21,7 +21,10 @@ import {
   boundSecretsInEnv,
   changedFieldErrors,
   checkDetails,
+  checkHintKey,
   checkLabelKey,
+  checkPlatformError,
+  registerWebhook,
   checkMessage,
   draftChanges,
   enumOptions,
@@ -382,9 +385,12 @@ describe('test result codes', () => {
     expect(testCodeMessage('smtp_550')).toEqual({ key: 'settings.test.code.smtp', named: { status: '550' } })
     expect(testCodeMessage('smtp_error')).toEqual({ key: 'settings.test.code.smtp_error' })
     const long = 'x'.repeat(500)
-    const [d] = checkDetails({ id: 'webhook', ok: false, ms: 1, detail: { lastError: long } })
+    const [d] = checkDetails({ id: 'webhook', ok: false, ms: 1, detail: { url: long } })
     expect(d!.length).toBe(DETAIL_MAX)
     expect(d!.endsWith('…')).toBe(true)
+    const e = checkPlatformError({ detail: { lastError: long } })
+    expect(e!.length).toBe(DETAIL_MAX)
+    expect(e!.endsWith('…')).toBe(true)
     expect(checkDetails({ id: 'bot', ok: true, ms: 1, detail: { username: 'yoda_bot', scopes: ['api', 'read_user'] } })).toEqual(['username: yoda_bot', 'scopes: api, read_user'])
   })
   it('words a model-list warning with its reason when core sent one (a draft endpoint gets none)', () => {
@@ -581,6 +587,96 @@ describe('EnvLockChip and SettingField', () => {
     const html = await render(SettingField, { view: view('smtp.host', { restartRequired: true }), modelValue: 'x', note: 'NOTE' })
     expect(html).toContain('NOTE')
     expect(html).toContain('settings.restart.field')
+  })
+})
+
+describe('webhook checks', () => {
+  const telegram = {
+    id: 'webhook',
+    ok: true,
+    ms: 300,
+    warning: true,
+    code: 'webhook_last_error',
+    detail: {
+      registered: true,
+      url: 'https://portal.example.org/api/webhooks/telegram',
+      pending: 3,
+      lastError: 'SSL error {error:14090086:SSL routines:ssl3_get_server_certificate:certificate verify failed}',
+      lastErrorAt: '2026-12-01T08:00:00.000Z',
+      ipAddress: '203.0.113.7',
+      hint: 'cert_untrusted',
+    },
+  }
+  it("shows the platform's own error and a hint on their own lines, the other facts as chips", async () => {
+    expect(checkPlatformError(telegram)).toContain('certificate verify failed')
+    expect(checkPlatformError({ detail: { error: 'Invalid webhook endpoint URL', lastError: null } })).toBe('Invalid webhook endpoint URL')
+    expect(checkPlatformError({ detail: { registered: false } })).toBeNull()
+    expect(checkHintKey(telegram)).toBe('settings.test.hint.cert_untrusted')
+    expect(checkHintKey({ detail: { hint: 'something_else' } })).toBeNull()
+    expect(checkHintKey({ detail: { hint: null } })).toBeNull()
+    expect(checkDetails(telegram)).toEqual([
+      'registered: true',
+      'url: https://portal.example.org/api/webhooks/telegram',
+      'pending: 3',
+      'lastErrorAt: 2026-12-01T08:00:00.000Z',
+      'ipAddress: 203.0.113.7',
+    ])
+    const html = await render(TestResult, { result: { action: 'telegram', ok: true, checks: [{ id: 'register', ok: true, ms: 120 }, telegram] } })
+    expect(html).toContain('settings.test.check.register')
+    expect(html).toContain('settings.test.code.webhook_last_error')
+    expect(html).toContain('data-testid="test-platform-error"')
+    expect(html).toContain('settings.test.platformError(message=SSL error')
+    expect(html).toContain('data-hint="cert_untrusted"')
+    expect(html).toContain('settings.test.hint.cert_untrusted')
+    expect(html).not.toContain('hint: cert_untrusted')
+  })
+  it('every hint core sends is worded in both languages', () => {
+    const src = readFileSync(new URL('../../core/src/settings/tests.ts', import.meta.url), 'utf8')
+    const sent = /export type WebhookHint = ([^\n]+)/.exec(src)![1]!.match(/'([a-z_]+)'/g)!.map((x) => x.slice(1, -1))
+    for (const f of ['en.json', 'th.json']) {
+      const hints = JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8')).settings.test.hint
+      expect(Object.keys(hints).sort()).toEqual([...sent].sort())
+    }
+  })
+})
+
+describe('registerWebhook (the Register webhook button)', () => {
+  const ok = { action: 'telegram' as const, ok: true, checks: [] }
+  const card = (saved: { ok: boolean; reason?: 'invalid' | 'failed' }) => {
+    const calls: string[] = []
+    return {
+      calls,
+      card: {
+        saveFirst: async () => (calls.push('save'), saved),
+        reauth: () => calls.push('reauth'),
+        saving: false,
+        resume: false,
+        resumed: () => calls.push('resumed'),
+      },
+    }
+  }
+  it('saves the card first, then registers', async () => {
+    const c = card({ ok: true })
+    const out = await registerWebhook(c.card, async () => (c.calls.push('register'), ok))
+    expect(out).toEqual({ result: ok })
+    expect(c.calls).toEqual(['save', 'register'])
+  })
+  it('does not register when the save failed or a field is invalid, and says why', async () => {
+    for (const [reason, key] of [['failed', 'settings.webhook.saveFailed'], ['invalid', 'settings.webhook.fixFirst']] as const) {
+      const c = card({ ok: false, reason })
+      const out = await registerWebhook(c.card, async () => (c.calls.push('register'), ok))
+      expect(out).toEqual({ error: { key } })
+      expect(c.calls).toEqual(['save'])
+    }
+  })
+  it('hands an old sign-in to the card to re-authenticate; other errors are worded', async () => {
+    const c = card({ ok: true })
+    expect(await registerWebhook(c.card, async () => { throw { statusCode: 401, data: { error: 'reauth_required' } } })).toEqual({ reauth: true })
+    expect(c.calls).toEqual(['save', 'reauth'])
+    expect(await registerWebhook(undefined, async () => { throw { statusCode: 429, data: { error: 'rate_limited', retryAfter: 30 } } })).toEqual({
+      error: { key: 'settings.save.rateLimited', named: { s: 30 } },
+    })
+    expect(await registerWebhook(undefined, async () => { throw { statusCode: 500 } })).toEqual({ error: { key: 'errors.generic' } })
   })
 })
 

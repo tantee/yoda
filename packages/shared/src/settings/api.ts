@@ -155,7 +155,7 @@ export const SettingsTestBody = z.object({
 })
 export type SettingsTestBody = z.infer<typeof SettingsTestBody>
 
-/** One check: a short code on failure (`timeout`, `auth_rejected`, `http_404`, ...), never a server's content. */
+/** One check: a short code on failure (`timeout`, `auth_rejected`, `http_404`, ...), not a server's content (see `detail`). */
 export const SettingsTestCheck = z.object({
   id: z.string(),
   ok: z.boolean(),
@@ -166,7 +166,10 @@ export const SettingsTestCheck = z.object({
    * (`models_unlisted`, the other steps still ran) or does not show a configured model (`model_not_listed`).
    */
   warning: z.boolean().optional(),
-  /** Short, safe facts only (a bot username, token scopes, a model count). */
+  /**
+   * Short, safe facts only (a bot username, token scopes, a model count). Webhook checks also carry the platform's
+   * own delivery error (`error`, `lastError`, cut to 200 characters) and a `hint` code for the likely cause.
+   */
   detail: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()), z.null()])).optional(),
 })
 export type SettingsTestCheck = z.infer<typeof SettingsTestCheck>
@@ -229,7 +232,7 @@ export const SETTINGS_TEST_CODES = [
   'invalid_url', 'scheme_not_allowed', 'https_required', 'blocked_host', 'blocked_address', 'blocked_port', 'dns_failed',
   'connect_failed', 'timeout', 'tls_failed', 'too_large',
   // per action
-  'issuer_mismatch', 'no_keys', 'client_rejected', 'smtp_error', 'no_address', 'no_sender', 'webhook_not_registered',
+  'issuer_mismatch', 'no_keys', 'client_rejected', 'smtp_error', 'no_address', 'no_sender', 'webhook_not_registered', 'webhook_last_error', 'webhook_failed', 'webhook_inactive',
   'missing_scope', 'provider_in_use', 'unknown_provider', 'provider_disabled', 'model_not_found', 'models_unlisted', 'model_not_listed', 'provider_unavailable', 'no_embeddings', 'bad_dimensions', 'empty_output', 'no_model',
   // the /recovery test sign-in of a pending OIDC change (core local/oidc-change.ts)
   'state_mismatch', 'expired', 'pending_changed', 'code_rejected', 'token_invalid', 'nonce_mismatch', 'azp_mismatch',

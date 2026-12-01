@@ -46,7 +46,7 @@ import { builtinActive } from '../keycloak/sync.js'
 import { readiness } from '../readiness.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import type { SettingActor, SettingsStore } from '../settings/store.js'
-import { registerTelegramWebhook, runSettingsTest } from '../settings/tests.js'
+import { registerLineWebhook, registerTelegramWebhook, runSettingsTest } from '../settings/tests.js'
 import { setupState as setupMode } from '../setup-state.js'
 import { proxyApply, proxyTest, statusOf } from './proxy.js'
 import { issuerIssue } from './public-config.js'
@@ -67,6 +67,7 @@ import {
   parseValues,
   prepareAiSave,
   prepareAiTest,
+  recordWebhook,
   refuseNetworkSave,
   refusePlainHttpUrl,
   safeGet,
@@ -314,15 +315,16 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     return result
   })
 
-  /** Registers the Telegram webhook with the saved token and secret (§4.2 step 7). */
-  app.post('/setup/settings/telegram/webhook', SETUP, async (request, reply): Promise<SettingsTestResult> => {
+  /** Registers the Telegram or LINE webhook with the saved values (§4.2 steps 6–7), as in System settings. */
+  app.post('/setup/settings/:category/webhook', SETUP, async (request, reply): Promise<SettingsTestResult> => {
     const { s } = await signed(request)
+    const category = (request.params as { category?: string }).category
+    if (category !== 'telegram' && category !== 'line') throw notFound()
     const body = TelegramWebhookBody.parse(request.body ?? {})
     takeLimit(testLimit, request.ip, reply)
     const ctx = settingsTestContext(app.deps, s, new Map(), { source: 'setup', ip: request.ip, requestId: String(request.id) })
-    const c = await registerTelegramWebhook(ctx, { dropPending: body.dropPending })
-    await s.recordTest('telegram', 'telegram.webhook', c.ok ? 'ok' : (c.code ?? 'failed'), actorOf(request))
-    return { action: 'telegram', ok: c.ok, checks: [c] }
+    const checks = category === 'telegram' ? await registerTelegramWebhook(ctx, { dropPending: body.dropPending }) : await registerLineWebhook(ctx)
+    return recordWebhook(s, category, checks, actorOf(request))
   })
 
   /** Generates a webhook secret (GitLab, Telegram), stores it and returns it this once. */
@@ -345,9 +347,7 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     const out: GeneratedSecret & { webhook?: SettingsTestResult } = { key, value, version: s.info(key).version ?? 0 }
     if (key === 'telegram.webhookSecret' && safeGet(s, 'telegram.botToken')) {
       const ctx = settingsTestContext(app.deps, s, new Map(), { source: 'setup', ip: request.ip, requestId: String(request.id) })
-      const c = await registerTelegramWebhook(ctx, { dropPending: false })
-      await s.recordTest('telegram', 'telegram.webhook', c.ok ? 'ok' : (c.code ?? 'failed'), actorOf(request))
-      out.webhook = { action: 'telegram', ok: c.ok, checks: [c] }
+      out.webhook = await recordWebhook(s, 'telegram', await registerTelegramWebhook(ctx, { dropPending: false }), actorOf(request))
     }
     return out
   })

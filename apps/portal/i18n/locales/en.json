@@ -1812,7 +1812,10 @@
         "password_policy": "The password does not meet the policy",
         "provider_in_use": "A job uses this provider",
         "unknown_provider": "Unknown provider",
-        "provider_disabled": "The provider is off"
+        "provider_disabled": "The provider is off",
+        "webhook_last_error": "Registered, but the last delivery failed",
+        "webhook_failed": "The test delivery to the webhook failed",
+        "webhook_inactive": "Delivered, but “Use webhook” is off"
       },
       "check": {
         "discovery": "Issuer discovery",
@@ -1845,7 +1848,16 @@
         "models": "Model list",
         "completion": "Tiny completion",
         "embedding": "Test embedding",
-        "realm": "Keycloak realm"
+        "realm": "Keycloak realm",
+        "register": "Register webhook"
+      },
+      "platformError": "Reported error: {message}",
+      "hint": {
+        "unreachable": "The portal address cannot be reached from the internet (a private IP address, or a name without public DNS). Telegram and LINE deliver from the internet: use a public name, or a tunnel.",
+        "cert_untrusted": "The certificate is not publicly trusted (for example, issued by the internal CA). Telegram and LINE need a publicly trusted certificate: use the Let's Encrypt mode in Network / HTTPS, or a tunnel.",
+        "secret_mismatch": "The portal refused the delivery (401/403): the secret does not match. Save the right webhook secret or channel secret, then register again.",
+        "https_required": "The webhook needs an https address. Set the public URL to https.",
+        "line_inactive": "Turn on “Use webhook” in LINE Developers (the Messaging API tab)."
       }
     },
     "reauth": {
@@ -1892,12 +1904,17 @@
       "lineWebhookUrl": "Webhook URL (put it in LINE Developers)"
     },
     "telegram": {
-      "register": "Register webhook",
       "dropPending": "Drop pending updates",
-      "registerHint": "Uses the saved token and webhook secret: save first",
       "dropTitle": "Drop the updates Telegram holds?",
       "dropText": "Messages sent to the bot but not delivered yet are lost, such as a link code just sent.",
       "dropConfirm": "Drop and register"
+    },
+    "webhook": {
+      "register": "Register webhook",
+      "hintTelegram": "Saves the changes on this card first, then registers the address above with Telegram.",
+      "hintLine": "Saves the changes on this card first, sets the address above as the channel's webhook URL, then has LINE send a test event.",
+      "saveFailed": "Not registered: the changes on this card could not be saved (see the message below).",
+      "fixFirst": "Not registered: fix the highlighted fields first."
     },
     "gitlab": {
       "steps": {
@@ -2841,7 +2858,7 @@
     },
     "optional": {
       "later": "You can skip this and set it later in System settings.",
-      "lineVerify": "Put this webhook URL in the LINE Developers Console, then press Verify.",
+      "lineVerify": "In the LINE Developers Console, turn on “Use webhook” for the channel. You can also put the URL there yourself and press Verify.",
       "backupsHost": "The backup container picks up a new backup time or number of days kept within a minute. BACKUP_AT or BACKUP_KEEP_DAYS in the install host's .env override them. The test checks the values.",
       "email": {
         "kicker": "Step 5 · Email (optional)",

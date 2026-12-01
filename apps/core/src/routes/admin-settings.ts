@@ -26,6 +26,7 @@ import {
   type SettingsCategoryView,
   type SettingsPutResponse,
   type SettingsTestAction,
+  type SettingsTestCheck,
   type SettingsTestResult,
 } from '@yoda/shared'
 import { and, isNotNull, isNull, sql } from 'drizzle-orm'
@@ -51,7 +52,7 @@ import {
   type SettingInfo,
   type SettingsStore,
 } from '../settings/store.js'
-import { registerTelegramWebhook, runSettingsTest, type TestContext } from '../settings/tests.js'
+import { registerLineWebhook, registerTelegramWebhook, runSettingsTest, type TestContext } from '../settings/tests.js'
 
 /**
  * The admin settings API (installer proposal §5.2, §8, §11). Admins only; requesters and staff get 403.
@@ -76,6 +77,18 @@ const RECOVERY_ONLY = new Set<SettingKey>(['oidc.issuer', 'oidc.clientId', 'oidc
 export const GENERATED = new Set<SettingKey>(['gitlab.webhookSecret', 'telegram.webhookSecret'])
 /** Keys that choose which server a test talks to. */
 export const DRAFT_ENDPOINTS = new Set<SettingKey>(['oidc.issuer', 'oidc.jwksUrl', 'gitlab.url', 'smtp.host', 'smtp.port', 'smtp.secure', 'ai.openaiBaseUrl', 'ai.customBaseUrl'])
+
+/** A webhook registration as a test result, audited with its first failing code (`telegram.webhook`, `line.webhook`). */
+export async function recordWebhook(
+  s: Pick<SettingsStore, 'recordTest'>,
+  category: 'telegram' | 'line',
+  checks: SettingsTestCheck[],
+  actor: SettingActor,
+): Promise<SettingsTestResult> {
+  const ok = checks.length > 0 && checks.every((c) => c.ok)
+  await s.recordTest(category, `${category}.webhook`, ok ? 'ok' : (checks.find((c) => !c.ok)?.code ?? 'failed'), actor)
+  return { action: category, ok, checks }
+}
 
 export function booleansOnly(r: SettingsTestResult): SettingsTestResult {
   return {
@@ -547,18 +560,22 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
   })
 
   /**
-   * Registers the Telegram webhook with the saved token and secret. It sends the webhook secret, so it needs a
-   * recent sign-in. `dropPending: true` (the portal confirms it first) discards updates Telegram still holds.
+   * Registers the Telegram or LINE webhook with the saved values (the portal saves the card first), then reads the
+   * platform's view of it back: Telegram's last delivery error, LINE's own delivery test. Telegram's sends the
+   * webhook secret, so it needs a recent sign-in; `dropPending: true` (the portal confirms it first) discards updates
+   * Telegram still holds.
    */
-  app.post('/admin/settings/telegram/webhook', async (request, reply): Promise<SettingsTestResult> => {
+  app.post('/admin/settings/:category/webhook', async (request, reply): Promise<SettingsTestResult> => {
     requireAdmin(request)
     const s = store()
+    const category = (request.params as { category?: string }).category
+    if (category !== 'telegram' && category !== 'line') throw notFound()
     const body = TelegramWebhookBody.parse(request.body ?? {})
     limit(testLimit, request, reply)
-    if (!recentlyAuthenticated(request)) throw reauthRequired()
-    const c = await registerTelegramWebhook(testContext(s, new Map(), request), { dropPending: body.dropPending })
-    await s.recordTest('telegram', 'telegram.webhook', c.ok ? 'ok' : (c.code ?? 'failed'), actorOf(request))
-    return { action: 'telegram', ok: c.ok, checks: [c] }
+    if (category === 'telegram' && !recentlyAuthenticated(request)) throw reauthRequired()
+    const ctx = testContext(s, new Map(), request)
+    const checks = category === 'telegram' ? await registerTelegramWebhook(ctx, { dropPending: body.dropPending }) : await registerLineWebhook(ctx)
+    return recordWebhook(s, category, checks, actorOf(request))
   })
 
   /** Generates a webhook secret, stores it and returns it this once (it is pasted into GitLab's webhook form). */
@@ -586,9 +603,8 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     const out: GeneratedSecret & { webhook?: SettingsTestResult } = { key, value, version: s.info(key).version ?? 0 }
     // Rotating the Telegram secret re-registers the webhook with it (§9.1), when the bot token is set.
     if (key === 'telegram.webhookSecret' && safeGet(s, 'telegram.botToken')) {
-      const c = await registerTelegramWebhook(testContext(s, new Map(), request), { dropPending: false })
-      await s.recordTest('telegram', 'telegram.webhook', c.ok ? 'ok' : (c.code ?? 'failed'), actorOf(request))
-      out.webhook = { action: 'telegram', ok: c.ok, checks: [c] }
+      const checks = await registerTelegramWebhook(testContext(s, new Map(), request), { dropPending: false })
+      out.webhook = await recordWebhook(s, 'telegram', checks, actorOf(request))
     }
     return out
   })
