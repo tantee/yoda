@@ -1,11 +1,14 @@
-import { RunnerCreate, RunnerPatch, RunnerSettings } from '@yoda/shared'
+import { RunnerCreate, RunnerPairRequest, RunnerPatch, RunnerSettings, type RunnerInfo, type RunnerPaired } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { emptyPatch, forbidden, invalidState, notFound, notStaff, requireAdmin, requireStaff } from '../auth/plugin.js'
+import { emptyPatch, forbidden, HttpError, invalidState, notFound, notStaff, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { people, runners, runnerSettings } from '../db/schema.js'
-import { getRunner, listRunners, meFromPerson, revokeRunner, type RunnerRow } from '../runners/records.js'
+import { nowOf, takeLimit } from '../local/http.js'
+import { createPairing, redeemPairing, runnerRepos, runnerSelf } from '../runners/pairing.js'
+import { authenticateRunner, getRunner, listRunners, meFromPerson, revokeRunner, type RunnerRow } from '../runners/records.js'
 import { newRunnerToken } from '../runners/tokens.js'
+import { RateLimiter } from '../settings/rate-limit.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const ListQuery = z.object({ all: z.string().optional() })
@@ -16,7 +19,17 @@ async function readSettings(app: FastifyInstance): Promise<RunnerSettings> {
   return { paused: row?.paused ?? false, allowPersonalUnattended: row?.allowPersonalUnattended ?? false }
 }
 
-export function runnerRoutes(app: FastifyInstance): void {
+const MIN = 60_000
+
+/** Pairing limits per client address: calls, and failed codes (checked first, counted only when a code fails). */
+export function pairingLimits(now: () => number = Date.now) {
+  return {
+    calls: new RateLimiter([{ max: 20, windowMs: MIN }], now),
+    failures: new RateLimiter([{ max: 10, windowMs: 15 * MIN }], now),
+  }
+}
+
+export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): void {
   const db = () => app.deps.db
 
   /** The runner, if the signed-in staff person owns it or is an admin; otherwise 404. */
@@ -46,6 +59,7 @@ export function runnerRoutes(app: FastifyInstance): void {
       const [owner] = await db().select().from(people).where(eq(people.id, ownerId))
       if (!owner || !meFromPerson(owner).isStaff) throw notStaff()
     }
+    // With pairing the token made here is never shown: the machine gets its own when it redeems the code.
     const { token, hash, prefix } = newRunnerToken()
     const [row] = await db()
       .insert(runners)
@@ -63,8 +77,51 @@ export function runnerRoutes(app: FastifyInstance): void {
         createdBy: me.id,
       })
       .returning({ id: runners.id })
+    const runner = await getRunner(db(), row!.id)
+    if (body.pairing) return reply.status(201).send({ runner, pairing: await createPairing(db(), row!.id, me.id, nowOf(app)) })
     // The only response that carries the token.
-    return reply.status(201).send({ runner: await getRunner(db(), row!.id), token })
+    return reply.status(201).send({ runner, token })
+  })
+
+  // A new pairing code for an existing runner (a new machine, or a lost token): redeeming it replaces the token.
+  app.post('/runners/:id/pairing', async (request) => {
+    requireStaff(request)
+    const row = await ownRunner(request)
+    if (row.revokedAt) throw invalidState()
+    return { pairing: await createPairing(db(), row.id, request.me.id, nowOf(app)) }
+  })
+
+  // `yoda-runner pair <url> <code>`: public (the code is the credential), rate limited per address. A wrong,
+  // used or expired code, or a revoked runner, all answer the same 401.
+  app.post('/runner-pairing', { config: { public: true } }, async (request, reply) => {
+    if (!app.deps.config.mcpEnabled) throw notFound()
+    takeLimit(limits.calls, request.ip, reply)
+    const failed = limits.failures.check(request.ip)
+    if (!failed.ok) {
+      reply.header('retry-after', String(failed.retryAfter))
+      throw new HttpError(429, { error: 'rate_limited', retryAfter: failed.retryAfter })
+    }
+    const { code } = RunnerPairRequest.parse(request.body)
+    const paired = await redeemPairing(db(), code, nowOf(app))
+    if (!paired) {
+      limits.failures.take(request.ip)
+      throw new HttpError(401, { error: 'invalid_code' })
+    }
+    request.log.info({ runnerId: paired.runner.id }, 'runner paired')
+    reply.header('cache-control', 'no-store')
+    return { ...paired, coreUrl: app.deps.config.runnerCoreUrl ?? null } satisfies RunnerPaired
+  })
+
+  // For `yoda-runner setup` and `doctor`: authenticated by the runner token (like /mcp), never a Keycloak token.
+  app.get('/runner/info', { config: { public: true } }, async (request) => {
+    if (!app.deps.config.mcpEnabled) throw notFound()
+    const rc = await authenticateRunner(db(), request.headers.authorization)
+    if (!rc) throw new HttpError(401, { error: 'unauthorized' })
+    return {
+      runner: runnerSelf(rc.runner),
+      repos: await runnerRepos(db(), rc.owner),
+      serverTime: new Date().toISOString(),
+    } satisfies RunnerInfo
   })
 
   app.patch('/runners/:id', async (request) => {

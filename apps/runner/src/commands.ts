@@ -1,28 +1,87 @@
-import { loadConfig, maskedConfig, mcpConfig, warnConfigOnce, type RunnerConfig } from './config.js'
+import type { Fetch } from './api.js'
+import {
+  ConfigError,
+  loadConfig,
+  maskedFile,
+  maskToken,
+  mcpConfig,
+  migrateConfigFile,
+  readConfigFile,
+  resolveConfig,
+  warnConfigOnce,
+  writeConfigFile,
+  type RunnerConfig,
+} from './config.js'
 import { connectCore, McpToolError, type CoreClient } from './core.js'
+import { formatChecks, runDoctor } from './doctor.js'
 import { createExecutor } from './executors/index.js'
-import { startLoop, stopOnSignals } from './loop.js'
+import { stopOnSignals } from './loop.js'
+import { defaultsPrompter, linePrompter, type Prompter } from './prompt-io.js'
+import { runInstances } from './scheduler.js'
+import { runService } from './service.js'
+import { runSetup, type SetupOptions } from './setup.js'
 import { workTask } from './work.js'
+
+declare const __RUNNER_VERSION__: string | undefined
+export const RUNNER_VERSION = typeof __RUNNER_VERSION__ === 'string' ? __RUNNER_VERSION__ : 'dev'
 
 export const USAGE = `Usage: yoda-runner <command>
 
-Commands:
-  work <taskId>              Claim and work one task now (on demand)
-  start                      Poll for available tasks and work them (unattended) until SIGINT / SIGTERM
-  mcp-config [--with-token]  Print the Claude Code MCP config for core (the token only with --with-token)
-  config show                Print the runner config (the token is masked)
+Set up:
+  setup                          Connect this machine to Yoda (pairing code or token), pick the agent and repos
+  pair <url> <code>              Pair with the code the portal shows (Runners → Add runner), then setup
+  instance add|list|remove NAME  Manage the Yoda instances this runner works for
+  doctor                         Check the config, tokens, agent CLI and login, git access and the clock
+  service install|uninstall|start|stop|restart|status|logs [-f]
+                                 Run in the background (systemd --user on Linux, launchd on macOS)
+
+Work:
+  start                          Poll every instance for tasks and work them (unattended) until SIGINT / SIGTERM
+  work <taskId>                  Claim and work one task now (on demand)
+
+Other:
+  mcp-config [--with-token]      Print the Claude Code MCP config for core (the token only with --with-token)
+  config show                    Print the runner config (tokens masked)
+  version                        Print the runner's version
+
+Options: --instance NAME (work, mcp-config, setup), --yes (setup, pair: take every default, ask nothing)
 `
 
 export type CommandIo = {
   env: NodeJS.ProcessEnv
   stdout: (s: string) => void
   stderr: (s: string) => void
+  /** Questions for setup (tests script them); default: the terminal, or none without one. */
+  prompter?: Prompter
+  fetch?: Fetch
+  platform?: NodeJS.Platform
 }
 
 const defaultIo: CommandIo = {
   env: process.env,
   stdout: (s) => void process.stdout.write(s),
   stderr: (s) => void process.stderr.write(s),
+}
+
+/** `--name value` from args (removing both), or undefined. */
+function takeOption(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name)
+  if (i < 0) return undefined
+  const v = args[i + 1]
+  args.splice(i, v === undefined ? 1 : 2)
+  return v
+}
+function takeFlag(args: string[], name: string): boolean {
+  const i = args.indexOf(name)
+  if (i < 0) return false
+  args.splice(i, 1)
+  return true
+}
+
+function prompterFor(io: CommandIo, yes: boolean): Prompter {
+  if (io.prompter) return io.prompter
+  if (yes || !process.stdin.isTTY) return defaultsPrompter()
+  return linePrompter(process.stdin, process.stderr)
 }
 
 async function withCore<T>(cfg: RunnerConfig, fn: (core: CoreClient) => Promise<T>): Promise<T> {
@@ -38,16 +97,82 @@ async function withCore<T>(cfg: RunnerConfig, fn: (core: CoreClient) => Promise<
 export async function runCommand(argv: string[], io: CommandIo = defaultIo): Promise<number> {
   const [cmd, ...rest] = argv
   const log = (l: string) => io.stderr(`${l}\n`)
+  const instance = takeOption(rest, '--instance')
+  const yes = takeFlag(rest, '--yes') || takeFlag(rest, '-y')
 
-  if (cmd === 'config' && rest[0] === 'show') {
-    const cfg = loadConfig(io.env)
-    warnConfigOnce(cfg, io.stderr)
-    io.stdout(`${JSON.stringify(maskedConfig(cfg), null, 2)}\n`)
+  if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
+    io.stdout(`${RUNNER_VERSION}\n`)
     return 0
   }
 
+  if (cmd === 'config' && rest[0] === 'show') {
+    const loaded = readConfigFile(io.env)
+    for (const cfg of resolveConfig(io.env, loaded).instances) warnConfigOnce(cfg, io.stderr)
+    io.stdout(`${JSON.stringify(maskedFile(loaded.file), null, 2)}\n`)
+    return 0
+  }
+
+  if (cmd === 'setup' || cmd === 'pair' || (cmd === 'instance' && rest[0] === 'add')) {
+    const opts: SetupOptions = { name: instance }
+    if (cmd === 'pair') {
+      if (!rest[0] || !rest[1]) {
+        log('usage: yoda-runner pair <yoda url> <pairing code> [--instance NAME]')
+        return 1
+      }
+      opts.url = rest[0]
+      opts.code = rest[1]
+    }
+    if (cmd === 'instance') {
+      opts.add = true
+      if (rest[1]) opts.name = rest[1]
+    }
+    const prompter = prompterFor(io, yes)
+    try {
+      return await runSetup({ env: io.env, prompter, say: log, fetch: io.fetch }, opts)
+    } finally {
+      prompter.close()
+    }
+  }
+
+  if (cmd === 'instance' && rest[0] === 'list') {
+    const loaded = readConfigFile(io.env)
+    if (loaded.file.instances.length === 0) log(`yoda-runner: no instances in ${loaded.path} (yoda-runner setup)`)
+    for (const i of loaded.file.instances) {
+      io.stdout(`${i.name}\t${i.coreUrl ?? '(URL from env)'}\t${i.token ? maskToken(i.token) : '(token from env)'}\t${Object.keys(i.repos ?? {}).length} repos\tmax ${i.maxConcurrent ?? 1}\n`)
+    }
+    return 0
+  }
+
+  if (cmd === 'instance' && rest[0] === 'remove') {
+    const name = rest[1]
+    const migrated = migrateConfigFile(io.env)
+    if (migrated) log(migrated)
+    const loaded = readConfigFile(io.env)
+    const at = loaded.file.instances.findIndex((i) => i.name === name)
+    if (!name || at < 0) {
+      log(`yoda-runner: no instance "${name ?? ''}" (yoda-runner instance list)`)
+      return 1
+    }
+    loaded.file.instances.splice(at, 1)
+    writeConfigFile(loaded.path, loaded.file)
+    log(`yoda-runner: removed instance "${name}"; revoke its runner in that Yoda's portal if the machine no longer works for it`)
+    return 0
+  }
+
+  if (cmd === 'doctor') {
+    const checks = await runDoctor({ env: io.env, fetch: io.fetch })
+    io.stdout(`${formatChecks(checks)}\n`)
+    const failed = checks.filter((c) => c.level === 'fail').length
+    io.stdout(failed ? `\n${failed} problem(s) to fix\n` : '\nAll checks passed\n')
+    return failed ? 1 : 0
+  }
+
+  if (cmd === 'service') {
+    return runService(rest[0], rest.slice(1), { platform: io.platform ?? process.platform, env: io.env, say: log })
+  }
+
   if (cmd === 'mcp-config') {
-    const cfg = loadConfig(io.env)
+    const cfg = loadConfig(io.env, instance)
     const withToken = rest.includes('--with-token')
     // Claude Code expands ${VAR} in MCP configs, so by default the token stays in the environment.
     io.stdout(`${JSON.stringify(mcpConfig({ coreUrl: cfg.coreUrl, token: withToken ? cfg.token : '${YODA_RUNNER_TOKEN}' }), null, 2)}\n`)
@@ -57,7 +182,7 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
 
   if (cmd === 'work' && rest[0]) {
     const taskId = rest[0]
-    const cfg = loadConfig(io.env)
+    const cfg = loadConfig(io.env, instance)
     warnConfigOnce(cfg, io.stderr)
     const stop = new AbortController()
     const dispose = stopOnSignals(stop)
@@ -85,17 +210,27 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
   }
 
   if (cmd === 'start') {
-    const cfg = loadConfig(io.env)
-    warnConfigOnce(cfg, io.stderr)
-    if (cfg.executor === 'codex' && !cfg.allowExperimentalCodex) {
+    const migrated = migrateConfigFile(io.env)
+    if (migrated) log(migrated)
+    const resolved = resolveConfig(io.env)
+    if (resolved.instances.length === 0) throw new ConfigError(`no Yoda instance configured in ${resolved.path}: run yoda-runner setup`)
+    for (const cfg of resolved.instances) warnConfigOnce(cfg, io.stderr)
+    const first = resolved.instances[0]!
+    if (first.executor === 'codex' && !first.allowExperimentalCodex) {
       log('yoda-runner: the codex executor is experimental and is not run unattended; set "allowExperimentalCodex": true in the runner config to allow it, or use `yoda-runner work <taskId>`')
       return 1
     }
     const stop = new AbortController()
     const dispose = stopOnSignals(stop)
     try {
-      log(`yoda-runner: polling ${cfg.coreUrl} every ${cfg.pollSeconds} s (up to ${cfg.maxConcurrent} at once)`)
-      return await withCore(cfg, (core) => startLoop({ cfg, core, executor: createExecutor(cfg), log, signal: stop.signal }))
+      return await runInstances({
+        instances: resolved.instances,
+        maxConcurrent: resolved.maxConcurrent,
+        connect: (cfg: RunnerConfig) => connectCore(cfg),
+        executor: (cfg: RunnerConfig) => createExecutor(cfg),
+        log,
+        signal: stop.signal,
+      })
     } finally {
       dispose()
     }

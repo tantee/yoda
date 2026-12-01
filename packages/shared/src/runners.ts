@@ -52,7 +52,11 @@ export const RunnerCreate = Runner.pick({
   mode: true,
   maxConcurrent: true,
   workingHours: true,
-}).extend({ ownerId: uuid.optional() })
+}).extend({
+  ownerId: uuid.optional(),
+  /** Pair the machine with a one-time code (`yoda-runner pair <url> <code>`) instead of showing the token here. */
+  pairing: z.boolean().optional(),
+})
 export type RunnerCreate = z.infer<typeof RunnerCreate>
 
 export const RunnerPatch = Runner.pick({
@@ -65,9 +69,45 @@ export const RunnerPatch = Runner.pick({
 }).partial()
 export type RunnerPatch = z.infer<typeof RunnerPatch>
 
-/** The token is shown once, at creation. */
-export const RunnerCreated = z.object({ runner: Runner, token: z.string() })
+/** A one-time pairing code (`ABCD-1234`): `yoda-runner pair <portal url> <code>` trades it for the token. */
+export const RunnerPairing = z.object({ code: z.string(), expiresAt: z.string() })
+export type RunnerPairing = z.infer<typeof RunnerPairing>
+
+/** The token is shown once, at creation; with `pairing`, no token is shown, only the pairing code. */
+export const RunnerCreated = z.object({ runner: Runner, token: z.string().optional(), pairing: RunnerPairing.optional() })
 export type RunnerCreated = z.infer<typeof RunnerCreated>
+
+/** `POST /runner-pairing`: the code the portal showed (case, spaces and the dash do not matter). */
+export const RunnerPairRequest = z.object({ code: z.string().trim().min(1).max(32) })
+export type RunnerPairRequest = z.infer<typeof RunnerPairRequest>
+
+/** A runner as it sees itself (`yoda-runner setup`, `doctor`). */
+export const RunnerSelf = Runner.pick({ id: true, name: true, kind: true, accountType: true, capabilities: true, mode: true, maxConcurrent: true })
+export type RunnerSelf = z.infer<typeof RunnerSelf>
+
+/**
+ * The answer to a redeemed pairing code: the runner token (shown this once), and the URL runners should use for
+ * core (`RUNNER_CORE_URL`; null: the portal's `/api`, which the runner paired through).
+ */
+export const RunnerPaired = z.object({ token: z.string(), coreUrl: z.string().nullable(), runner: RunnerSelf })
+export type RunnerPaired = z.infer<typeof RunnerPaired>
+
+/**
+ * A repository linked to a project the runner's owner sees, for `yoda-runner setup`. `host` is its GitLab host
+ * (`gitlab.example.org`, a non-default port kept): runner configs key clones by `<host>/<path>`.
+ */
+export const RunnerRepo = z.object({
+  path: z.string(),
+  host: z.string().nullable(),
+  webUrl: z.string(),
+  cloneUrl: z.string(),
+  projects: z.array(z.string()),
+})
+export type RunnerRepo = z.infer<typeof RunnerRepo>
+
+/** `GET /runner/info` (runner token): who the runner is, the repos it may be asked to work, and core's clock. */
+export const RunnerInfo = z.object({ runner: RunnerSelf, repos: z.array(RunnerRepo), serverTime: z.string() })
+export type RunnerInfo = z.infer<typeof RunnerInfo>
 
 export const RunnerSettings = z.object({ paused: z.boolean(), allowPersonalUnattended: z.boolean() })
 export type RunnerSettings = z.infer<typeof RunnerSettings>

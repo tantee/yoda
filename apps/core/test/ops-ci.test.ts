@@ -784,7 +784,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
   })
 
   it('orders the jobs: images by digest, then the bundle pinning them is signed and verified, then tags, then the release', () => {
-    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'keycloak-install', 'release', 'tag', 'upgrade'].sort())
+    expect(Object.keys(jobs).sort()).toEqual(['bundle', 'images', 'images-dry', 'manifest', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'keycloak-install', 'runner-install', 'release', 'tag', 'upgrade'].sort())
     expect(jobs['images-dry']!.needs).toBe('meta')
     expect(jobs['images-dry']!.if).toBe(DRY)
     expect(jobs.images!.needs).toBe('meta')
@@ -858,7 +858,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
 
   it('runs every job of a release and of a dry run, by GitHub\'s rules (simulated: neither path publishes in CI)', () => {
     expect(simulate(true)).toEqual(['bundle', 'images', 'manifest', 'meta', 'release', 'tag'])
-    expect(simulate(false)).toEqual(['bundle', 'images-dry', 'keycloak-install', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'upgrade'])
+    expect(simulate(false)).toEqual(['bundle', 'images-dry', 'keycloak-install', 'manifest-dry', 'meta', 'one-line-install', 'proxy-install', 'runner-install', 'upgrade'])
     // A failure anywhere stops what follows: nothing is tagged or released past a failed job.
     expect(simulate(true, ['manifest'])).toEqual(['images', 'manifest', 'meta'])
     expect(simulate(true, ['bundle'])).toEqual(['bundle', 'images', 'manifest', 'meta'])
@@ -870,6 +870,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(simulate(true)).not.toContain('proxy-install')
     expect(simulate(true)).not.toContain('keycloak-install')
     expect(simulate(true)).not.toContain('upgrade')
+    expect(simulate(true)).not.toContain('runner-install')
     expect(simulate(true, [], { 'one-line-install': "${{ !cancelled() && !failure() && needs.bundle.result == 'success' }}" })).toContain('one-line-install')
     // The conditions v1.1.0's first run had: tag and release skipped behind the skipped manifest-dry.
     const before = { tag: REAL, release: REAL }

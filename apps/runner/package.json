@@ -1,6 +1,6 @@
 {
   "name": "@yoda/runner",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "tsx src/cli.ts",
     "build": "node build.mjs",
+    "build:standalone": "node build.mjs --standalone",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

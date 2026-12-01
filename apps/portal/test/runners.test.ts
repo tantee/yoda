@@ -126,3 +126,14 @@ describe('runnerStatus and sortRunners', () => {
     expect(sortRunners(list).map(x => x.id)).toEqual(['a', 'b', 'x', 'y'])
   })
 })
+
+describe('pairCommands', () => {
+  it('gives the one-line install with --pair, and the pair command, for this portal and code', async () => {
+    const { pairCommands, RUNNER_INSTALL_URL } = await import('../app/utils/runners')
+    expect(pairCommands('https://yoda.example.org', 'ABCD-2345')).toEqual({
+      install: `curl -fsSL ${RUNNER_INSTALL_URL} | sh -s -- --pair https://yoda.example.org ABCD-2345`,
+      pair: 'yoda-runner pair https://yoda.example.org ABCD-2345',
+    })
+    expect(RUNNER_INSTALL_URL).toBe('https://github.com/tantee/yoda/releases/latest/download/install-runner.sh')
+  })
+})

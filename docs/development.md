@@ -170,12 +170,15 @@ Code, or Codex). It talks to core's MCP endpoint (`<core>/mcp`) with a runner to
 worktree on a `yoda/<8hex>-<slug>` branch, pushes that branch, and core opens the merge request. Runners
 act for their owner: results and notes show as "AI on behalf of <owner>".
 
-**Create a runner.** In the portal's **Runners** page, staff create runners for their own machines;
-admins create server runners and choose the staff owner. Pick the account type, capabilities
-(`code-change`, `analyze-repo`, `run-tests`), mode (on demand or unattended), max concurrency and
-optional working hours. The token (`yoda_rt_…`) is shown once: copy it into the runner's config. Use a
-**dedicated token per machine**, and revoke it in the portal if the machine is lost; a revoked token
-stops working at once.
+**Add a runner.** In the portal's **Runners** page, staff add runners for their own machines; admins add
+server runners and choose the staff owner. Pick the account type, capabilities (`code-change`, `analyze-repo`,
+`run-tests`), mode (on demand or unattended), max concurrency and optional working hours. The dialog then shows a
+**one-time pairing code** (`ABCD-2345`, 15 minutes, once) and the command that installs and pairs the runner on the
+machine; the machine trades the code for its token (`POST /runner-pairing`), so the token is never shown or copied.
+**Pair a machine…** on an existing runner makes a new code; redeeming it replaces the runner's token. With **Show
+the token instead of a pairing code** the token (`yoda_rt_…`) is shown once, for runners configured by hand (the
+server runner container). Use a **dedicated runner per machine**, and revoke it in the portal if the machine is
+lost; a revoked token stops working at once.
 
 **Account types.** A runner on a **personal subscription** works tasks only on demand
 (`yoda-runner work <taskId>`); unattended claims are refused (`personal_unattended_not_allowed`, and
@@ -183,34 +186,74 @@ stops working at once.
 in the runner settings, but only after checking the provider's current terms. API-key and org-plan
 runners can work unattended.
 
-**Install and configure** (from this repo: `pnpm --filter @yoda/runner build`, then
-`node apps/runner/dist/cli.js …`, or link it as `yoda-runner`). The config lives in
-`~/.config/yoda-runner/config.json` (or the path in `YODA_RUNNER_CONFIG`); `YODA_CORE_URL` and
-`YODA_RUNNER_TOKEN` override the file. Placeholders only:
+**Install.** On macOS and Linux (Windows: inside WSL), as the user the runner works as:
+
+```sh
+curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh -s -- --pair https://yoda.example.org ABCD-2345
+```
+
+`install-runner.sh` checks Node.js 22+, git and the agent CLI and installs what is missing (asked first), verifies
+the release signature (the minisign release key, checked with Node) and the checksum of `yoda-runner-<version>.mjs`
+(the runner and its dependencies in one file), installs `yoda-runner` in `~/.local/bin`, then runs `yoda-runner pair`
+(or `setup`) and offers the background service. Step by step: [install guide, Install a runner](guides/install.md#install-a-runner).
+From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `node apps/runner/dist/yoda-runner.mjs …`.
+
+**Commands.**
+
+- `yoda-runner setup`: asks for the Yoda address and a pairing code (or a token), tests it against core
+  (`GET /runner/info`), then the agent (`claude` or `codex`), the repositories (picked from those linked to the
+  projects the runner's owner sees: an existing clone, or cloned into the work directory) and the tasks at once.
+  `yoda-runner pair <url> <code>` does the same with the code given; `--yes` takes every default.
+- `yoda-runner instance add | list | remove <name>`: the Yoda instances this runner works for.
+- `yoda-runner doctor`: the config, each instance's token, mode, limits and clock (a skew over 30 s warns, over 2 min
+  fails: leases need it), the agent CLI and its login, git, and `git ls-remote` access to every repository.
+- `yoda-runner service install | uninstall | start | stop | restart | status | logs [-f]`: a systemd `--user` unit
+  (Linux; `loginctl enable-linger` keeps it running after logout) or a launchd agent (macOS, log in
+  `~/Library/Logs/yoda-runner.log`) running `yoda-runner start`. It restarts after a failure, but not after exit 1
+  (rejected token, bad config) or 2 (on-demand runner, personal subscription unattended).
+- `yoda-runner config show` (tokens masked), `mcp-config`, `version`.
+
+**The config** lives in `~/.config/yoda-runner/config.json` (0600, or the path in `YODA_RUNNER_CONFIG`). Setup
+writes it; by hand it looks like this (placeholders only):
 
 ```json
 {
-  "coreUrl": "https://yoda-core.example.org",
-  "token": "yoda_rt_<paste-the-token-shown-once>",
+  "version": 2,
   "executor": "claude",
-  "repos": {
-    "group/app": { "clonePath": "~/src/app" },
-    "group/lib": { "cloneUrl": "https://gitlab.example.org/group/lib.git" }
-  },
-  "pollSeconds": 30,
-  "maxConcurrent": 1,
+  "maxConcurrent": 3,
   "maxTurnsMinutes": 60,
   "permissionMode": "acceptEdits",
-  "extraArgs": ["--model", "sonnet"]
+  "extraArgs": ["--model", "sonnet"],
+  "instances": [
+    {
+      "name": "yoda",
+      "coreUrl": "https://yoda.example.org/api",
+      "token": "yoda_rt_<from pairing>",
+      "repos": {
+        "gitlab.example.org/group/app": { "clonePath": "~/src/app" },
+        "gitlab.example.org/group/lib": { "cloneUrl": "https://gitlab.example.org/group/lib.git" }
+      },
+      "maxConcurrent": 2,
+      "pollSeconds": 30
+    },
+    { "name": "lab", "coreUrl": "https://yoda-lab.example.org/api", "token": "yoda_rt_<from pairing>", "maxConcurrent": 1 }
+  ]
 }
 ```
 
-Keep the file private (`chmod 600`). `repos` maps GitLab paths to an existing local clone
-(`clonePath`) or a URL cloned once into `workRoot` (`cloneUrl`; keep credentials out of the URL and use
-a git credential helper). Set `maxConcurrent` to the runner's max concurrency in the portal: core
-refuses claims beyond it (`at_capacity`) and the runner waits for the next poll.
-`yoda-runner config show` prints the config with the token masked, and warns about
-`bypassPermissions` or a plain-http `coreUrl` off this machine.
+Everything outside `instances` is shared (agent, tool lists, `workRoot`, `pollSeconds` default). Each instance has
+its own URL, token, repos, `maxConcurrent` (at most the runner's max concurrency in the portal: core refuses claims
+beyond it with `at_capacity`) and work directory (`<workRoot>/instances/<name>` unless it sets `workRoot`). The
+top-level `maxConcurrent` caps tasks at once over all instances (default: the sum). One `yoda-runner start` polls
+every instance: an instance whose core is down is retried every `pollSeconds`, one that stops (revoked, on demand)
+leaves the others working, and a machine that cannot work at all (exit 3) stops them all. `repos` maps
+`<host>/<path>` (`gitlab.example.org/group/app`; a bare `group/app` from older configs still works) to an existing local clone (`clonePath`) or a URL cloned once (`cloneUrl`; keep credentials out of the URL
+and use a git credential helper). `YODA_CORE_URL` and `YODA_RUNNER_TOKEN` override the URL and token of the only
+instance (or of `YODA_RUNNER_INSTANCE`). **A version 1 config** (one instance at the top level: `coreUrl`, `token`,
+…) is moved to this format automatically, as instance `default` keeping its `workRoot` and limits, with the old
+file kept as `config.json.v1.bak`; a file that cannot be written (a read-only mount) is read as version 2 each
+time. `yoda-runner config show` prints the config with the tokens masked, and warns about `bypassPermissions` or a
+plain-http `coreUrl` off this machine.
 
 **On demand vs unattended.**
 

@@ -43,6 +43,7 @@ on:
       - infra/keycloak/themes/**
       - apps/*/Dockerfile
       - apps/extension/**
+      - apps/runner/**
       - keys/**
       - .dockerignore
       - docker-compose.yml
@@ -462,6 +463,18 @@ jobs:
           export SOURCE_DATE_EPOCH
           pnpm install --frozen-lockfile --ignore-scripts --filter @yoda/extension...
           pnpm --filter @yoda/extension build:zip && pnpm --filter @yoda/extension check:dist
+      - name: build the runner as one file
+        env:
+          REAL: ${{ needs.meta.outputs.real }}
+        run: |
+          set -eu
+          # yoda-runner-<version>.mjs: the runner with every dependency inlined; install-runner.sh installs it.
+          pnpm install --frozen-lockfile --ignore-scripts --filter @yoda/runner...
+          # A real release must be the version in apps/runner/package.json; a dry run stamps its placeholder version.
+          if [ "$REAL" != true ]; then export RUNNER_VERSION="$VERSION"; fi
+          pnpm --filter @yoda/runner build:standalone
+          node apps/runner/dist/yoda-runner.mjs version | grep -qxF "$VERSION" ||
+            { echo "::error::the runner bundle is not version $VERSION (bump apps/runner/package.json)"; exit 1; }
       - id: crx
         name: sign the extension CRX with the release key
         if: needs.meta.outputs.real == 'true'
@@ -528,6 +541,8 @@ jobs:
       - name: build the bundle
         run: |
           set -eu
+          # The runner built above, listed in SHA256SUMS and signed with the rest.
+          export RUNNER_MJS=apps/runner/dist/yoda-runner.mjs
           # Reproducible: every mtime is the commit's time (GNU tar, gzip -n).
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
@@ -600,6 +615,8 @@ jobs:
           name: release-bundle
           path: |
             ${{ env.DIST }}/install.sh
+            ${{ env.DIST }}/install-runner.sh
+            ${{ env.DIST }}/yoda-runner-${{ env.VERSION }}.mjs
             ${{ env.DIST }}/yoda-${{ env.VERSION }}.tar.gz
             ${{ env.DIST }}/SHA256SUMS
             ${{ env.DIST }}/SHA256SUMS.minisig
@@ -612,6 +629,8 @@ jobs:
           name: dry-run-bundle
           path: |
             ${{ env.DIST }}/install.sh
+            ${{ env.DIST }}/install-runner.sh
+            ${{ env.DIST }}/yoda-runner-${{ env.VERSION }}.mjs
             ${{ env.DIST }}/yoda-${{ env.VERSION }}.tar.gz
             ${{ env.DIST }}/SHA256SUMS
             ${{ env.DIST }}/SHA256SUMS.minisig
@@ -646,6 +665,36 @@ jobs:
           path: ${{ runner.temp }}/release
       - name: the one-line install on a fresh Ubuntu
         run: sh .github/scripts/one-line-install-e2e.sh "$VERSION" "$RUNNER_TEMP/release" "$IMAGE_PREFIX"
+
+  # Dry runs only: the runner's one-line install (install-runner.sh) on a fresh ubuntu:24.04 as a user with sudo,
+  # against the dry run's signed bundle and a stub core (.github/scripts/runner-install-e2e.sh): dependencies installed,
+  # signature checked, paired with a code, then `yoda-runner start` claims, works and submits a stub task.
+  runner-install:
+    if: ${{ !cancelled() && !failure() && needs.meta.outputs.real != 'true' && needs.bundle.result == 'success' }}
+    needs: [meta, bundle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      YODA_RELEASE_PUBKEY: ${{ needs.bundle.outputs.pubkey }}
+      # ubuntu:24.04, the multi-platform index (bump deliberately: docs/releasing.md, "Pinned build inputs").
+      UBUNTU_IMAGE: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dry-run-bundle
+          path: ${{ runner.temp }}/release
+      - name: install the runner on a fresh Ubuntu, pair it, and claim a stub task
+        run: sh .github/scripts/runner-install-e2e.sh "$VERSION" "$RUNNER_TEMP/release"
 
   # Dry runs only: the built-in HTTPS proxy end to end on a fresh ubuntu:24.04 (.github/scripts/proxy-install-e2e.sh).
   # The dry run's images (both architectures, as images-dry built them) go into a registry on this runner and are
@@ -931,8 +980,9 @@ jobs:
           set --
           [ "$CRX" != false ] || set -- --no-crx
           sh ops/install/release-notes.sh "$@" "$VERSION" > "$RUNNER_TEMP/notes.md"
-          # The asset names install.sh downloads (bundle.sh writes them).
-          set -- assets/install.sh "assets/yoda-$VERSION.tar.gz" assets/SHA256SUMS assets/SHA256SUMS.minisig
+          # The asset names install.sh and install-runner.sh download (bundle.sh writes them).
+          set -- assets/install.sh "assets/yoda-$VERSION.tar.gz" assets/SHA256SUMS assets/SHA256SUMS.minisig \
+            assets/install-runner.sh "assets/yoda-runner-$VERSION.mjs"
           for f in "$@"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done
           pre=''
           [ "$PRERELEASE" != true ] || pre=--prerelease

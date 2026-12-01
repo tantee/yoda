@@ -1163,7 +1163,7 @@
     "docs": "How to install and configure a runner",
     "mine": "My runners",
     "all": "All runners",
-    "create": "Create runner",
+    "create": "Add runner",
     "empty": "No runners yet",
     "col": {
       "name": "Name",
@@ -1221,7 +1221,7 @@
       "run-tests": "Run tests"
     },
     "dialog": {
-      "title": "Create runner",
+      "title": "Add runner",
       "name": "Name",
       "nameHint": "e.g. the machine name",
       "owner": "Owner (staff)",
@@ -1233,7 +1233,10 @@
       "hoursHint": "Times are in Asia/Bangkok. The window cannot cross midnight.",
       "invalidHours": "Pick at least one day and an end time after the start",
       "personalHint": "A personal subscription works tasks on demand only, unless an admin allows personal subscriptions unattended.",
-      "nameRequired": "Name (required)"
+      "nameRequired": "Name (required)",
+      "showToken": "Show the token instead of a pairing code",
+      "pairHint": "Next you get a one-time pairing code: one command on the machine installs the runner and connects it, no token to copy.",
+      "showTokenHint": "For a server runner configured by hand (YODA_RUNNER_TOKEN): the token is shown once."
     },
     "days": {
       "0": "Sun",
@@ -1270,7 +1273,19 @@
     "emptyText": "Create a runner on your machine or a server so the AI can change code, analyse repos and run tests.",
     "more": "More actions for {name}",
     "revokeMenu": "Revoke…",
-    "tokenDone": "Copied, close"
+    "tokenDone": "Copied, close",
+    "pairing": {
+      "title": "Pair the machine",
+      "titleFor": "Pair a machine with “{name}”",
+      "menu": "Pair a machine…",
+      "intro": "Run one of these on the machine. It trades the code for the runner's token, which is stored there (readable only by you) and never shown.",
+      "expiresIn": "Works once, for {time} more",
+      "expired": "This code has expired: close and make a new one (Pair a machine…).",
+      "newMachine": "A new machine (installs the runner, then pairs):",
+      "installed": "The runner is already installed:",
+      "after": "Setup then asks for the coding agent and the repositories, and offers to run in the background. Check with yoda-runner doctor.",
+      "replaces": "Pairing replaces this runner's token: a machine still using the old one stops working."
+    }
   },
   "status": {
     "title": "Status",
@@ -2132,6 +2147,10 @@
         },
         "mcpEnabled": {
           "label": "MCP endpoint enabled"
+        },
+        "coreUrl": {
+          "label": "Core URL for runners",
+          "help": "Handed to a runner when it pairs. Empty: the portal's /api."
         }
       },
       "smtp": {

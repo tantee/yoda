@@ -49,6 +49,11 @@ export type Config = {
   runnerLeaseSeconds: number
   /** Serves the runner MCP endpoint at `/mcp`. */
   mcpEnabled: boolean
+  /**
+   * The URL runners use for core (its `/mcp` below it), handed to a runner when it pairs; unset: the portal's `/api`
+   * (the URL the runner paired through).
+   */
+  runnerCoreUrl?: string
   /** SMTP relay for the email channel; unset host or sender = email not configured. */
   smtpHost?: string
   smtpPort: number
@@ -161,6 +166,7 @@ export const envSchema = z.object({
   PORTAL_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().default('http://localhost:3000')),
   RUNNER_LEASE_SECONDS: emptyUnset(z.coerce.number().int().min(180).max(86400).default(600)),
   MCP_ENABLED: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).default('true')),
+  RUNNER_CORE_URL: optional(z.string().url()),
   SMTP_HOST: optional(z.string()),
   SMTP_PORT: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).max(65535).default(587)),
   SMTP_SECURE: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).default('false')),
@@ -253,6 +259,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     portalUrl: e.PORTAL_URL.replace(/\/+$/, ''),
     runnerLeaseSeconds: e.RUNNER_LEASE_SECONDS,
     mcpEnabled: e.MCP_ENABLED === 'true',
+    runnerCoreUrl: e.RUNNER_CORE_URL?.replace(/\/+$/, ''),
     smtpHost: e.SMTP_HOST,
     smtpPort: e.SMTP_PORT,
     smtpSecure: e.SMTP_SECURE === 'true',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Runner, RunnerSettings } from '@yoda/shared'
+import type { Runner, RunnerPairing, RunnerSettings } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { runnerStatus, sortRunners, withinHours } from '~/utils/runners'
 
@@ -30,6 +30,30 @@ const confirmOpen = computed({
   },
 })
 const now = ref(new Date())
+/** "Pair a machine" on an existing runner: a new code; redeeming it replaces the runner's token. */
+const pairFor = ref<Runner | null>(null)
+const pairCode = ref<RunnerPairing | null>(null)
+const pairError = ref('')
+const pairOpen = computed({
+  get: () => !!pairFor.value,
+  set: (v: boolean) => {
+    if (!v) {
+      pairFor.value = null
+      pairCode.value = null
+    }
+  },
+})
+
+async function pairMachine(runner: Runner) {
+  pairFor.value = runner
+  pairCode.value = null
+  pairError.value = ''
+  try {
+    pairCode.value = (await api<{ pairing: RunnerPairing }>(`/runners/${runner.id}/pairing`, { method: 'POST' })).pairing
+  } catch (e) {
+    pairError.value = t(errorKey(e))
+  }
+}
 
 const { dateTime: fmt, relative } = useDateFormat()
 const outsideHours = (r: Runner) => r.mode === 'unattended' && !withinHours(r.workingHours, now.value)
@@ -224,6 +248,7 @@ useLiveEvents((e) => {
                       <v-btn v-bind="act" icon="mdi-dots-horizontal" size="small" variant="text" :aria-label="t('runners.more', { name: r.name })" data-testid="runner-more" />
                     </template>
                     <v-list density="compact">
+                      <v-list-item prepend-icon="mdi-link-variant" :title="t('runners.pairing.menu')" data-testid="runner-pair" @click="pairMachine(r)" />
                       <v-list-item base-color="error" prepend-icon="mdi-cancel" :title="t('runners.revokeMenu')" data-testid="runner-revoke" @click="ask(r, 'revoke')" />
                     </v-list>
                   </v-menu>
@@ -249,6 +274,7 @@ useLiveEvents((e) => {
             </div>
             <div v-if="!r.revokedAt" class="runners-stack__actions">
               <v-btn size="small" variant="outlined" :data-testid="r.paused ? 'runner-resume' : 'runner-pause'" @click="ask(r, r.paused ? 'resume' : 'pause')">{{ r.paused ? t('runners.resume') : t('runners.pause') }}</v-btn>
+              <v-btn size="small" variant="text" data-testid="runner-pair" @click="pairMachine(r)">{{ t('runners.pairing.menu') }}</v-btn>
               <v-btn size="small" variant="text" color="error" data-testid="runner-revoke" @click="ask(r, 'revoke')">{{ t('runners.revokeMenu') }}</v-btn>
             </div>
           </li>
@@ -257,6 +283,18 @@ useLiveEvents((e) => {
     </template>
 
     <RunnerDialog v-if="me" v-model="createOpen" :is-admin="isAdmin" :me-id="me.id" @created="load" />
+
+    <AppDialog v-model="pairOpen" :title="pairFor ? t('runners.pairing.titleFor', { name: pairFor.name }) : ''" persistent data-testid="runner-pair-dialog">
+      <v-alert v-if="pairError" type="error" variant="tonal" density="compact">{{ pairError }}</v-alert>
+      <template v-else-if="pairCode">
+        <v-alert type="info" variant="tonal" density="compact" class="mb-4">{{ t('runners.pairing.replaces') }}</v-alert>
+        <RunnerPairingCode :code="pairCode.code" :expires-at="pairCode.expiresAt" />
+      </template>
+      <SkeletonList v-else :rows="2" quiet />
+      <template #actions>
+        <v-btn color="primary" variant="flat" data-testid="runner-pair-done" @click="pairOpen = false">{{ t('runners.done') }}</v-btn>
+      </template>
+    </AppDialog>
 
     <ConfirmDialog
       v-model="confirmOpen"

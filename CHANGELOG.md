@@ -4,6 +4,56 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.10.0 — 2026-12-01
+
+The runner is now easy to install: one command on the machine, a pairing code from the portal instead of a copied
+token, guided setup, a background service, and one runner for several Yoda instances. Nothing to do before
+upgrading; existing runner configs are moved to the new format automatically.
+
+### Install a runner with one command
+
+- **Release asset.** Each release publishes `yoda-runner-<version>.mjs` (the runner and its dependencies in one
+  file, needs only Node.js 22+) and `install-runner.sh`, both listed in the signed `SHA256SUMS`.
+- **`install-runner.sh`** (`curl -fsSL …/releases/latest/download/install-runner.sh | sh`, macOS, Linux, Windows
+  through WSL): checks Node.js 22+, git and the agent CLI (Claude Code, or Codex) and installs what is missing after
+  asking (git with the package manager; Node.js from nodejs.org into `~/.local/lib/yoda-runner/node`, checksum
+  checked; the agent CLI with npm into `~/.local`); verifies the minisign signature of `SHA256SUMS` with the release
+  key (with Node, no minisign needed), that it names this release, and the runner's checksum; installs `yoda-runner`
+  in `~/.local/bin` (or `/usr/local/bin` with sudo, asked first); then pairs or runs setup and offers the service.
+- **Background service:** `yoda-runner service install | start | stop | status | logs [-f] | uninstall` (systemd
+  `--user` on Linux, launchd on macOS).
+
+### Pairing from the portal
+
+- **Runners → Add runner** now shows a one-time pairing code (`ABCD-2345`, 15 minutes, works once) and the command
+  for the machine (`… | sh -s -- --pair <portal> <code>`, or `yoda-runner pair <portal> <code>`). The machine trades
+  the code for its token (`POST /runner-pairing`, rate limited) and stores it 0600; the token is never shown. **Show
+  the token instead** keeps the old flow for hand-configured server runners. **Pair a machine…** on an existing
+  runner makes a new code; redeeming it replaces the token.
+- New setting **Core URL for runners** (`RUNNER_CORE_URL`): the core address handed to a pairing runner; empty: the
+  portal's `/api`.
+
+### Setup, doctor and several Yoda instances
+
+- `yoda-runner setup` asks for the address and the code (or a token), tests them against core (`GET /runner/info`),
+  then for the agent, the repositories (picked from those linked to your projects: an existing clone or cloned into
+  the work directory) and the tasks at once.
+- `yoda-runner doctor` checks the config, each instance's token, mode and clock skew, the agent CLI and its login,
+  and git access to each repository.
+- The config holds a list of `instances` (name, URL, token, repos, limits); one `yoda-runner start` polls them all,
+  with a `maxConcurrent` per instance and a global cap. `yoda-runner instance add | list | remove`. A version 1
+  config is moved automatically to instance `default` (the old file kept as `config.json.v1.bak`; a read-only file
+  is converted in memory).
+
+### Tests
+
+- Core: pairing codes (format, once, expiry, revoked runners, rate limit, token replacement), `/runner/info`.
+- Runner: config migration, the multi-instance scheduler (per-instance and global caps, an instance down or revoked),
+  setup and pairing against a stub core, doctor, the service files, `install-runner.sh` (dependency detection,
+  signature and checksum refusals, legacy and prehashed signatures).
+- Release dry runs: `runner-install` installs the runner from the signed bundle on a fresh ubuntu:24.04, pairs it
+  with a stub core, and sees it claim, work and submit a stub task.
+
 ## 1.9.0 — 2026-12-01
 
 Several GitLab instances: the hospital's GitLab and gitlab.com side by side, or one access token per group on the

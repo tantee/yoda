@@ -1,0 +1,386 @@
+#!/bin/sh
+# Installs the Yoda runner on a staff machine or server (macOS, Linux, Windows through WSL):
+#
+#   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh
+#   curl -fsSL …/install-runner.sh | sh -s -- --pair https://yoda.example.org ABCD-2345
+#
+# 1. Checks what the runner needs: Node.js 22 or later, git, and the coding agent's CLI (Claude Code, or Codex), and
+#    offers to install what is missing (asked first; --yes answers yes): git from the system's package manager (sudo),
+#    Node.js 22 as a private copy from nodejs.org in ~/.local/lib/yoda-runner/node (no sudo; its SHA-256 checked
+#    against nodejs.org's SHASUMS256.txt), the agent CLI with npm into ~/.local (no sudo).
+# 2. Downloads the release's SHA256SUMS, SHA256SUMS.minisig and yoda-runner-<version>.mjs (one bundled file), checks
+#    the minisign signature of SHA256SUMS with the release key embedded below (the same key as install.sh; Node does
+#    the Ed25519 check, so minisign itself is not needed), that it was signed for this version, and the file's
+#    SHA-256. Anything wrong: nothing is installed.
+# 3. Installs it to ~/.local/lib/yoda-runner/yoda-runner.mjs and a `yoda-runner` command in ~/.local/bin (or, asked
+#    first, /usr/local/bin with sudo when ~/.local/bin is not on PATH).
+# 4. Runs `yoda-runner setup` (or `yoda-runner pair <url> <code>` with --pair) on the terminal, then offers the
+#    background service (`yoda-runner service install`: systemd --user, or launchd on macOS).
+#
+# Run again to upgrade: the config (~/.config/yoda-runner/config.json) is kept.
+#
+# Env (the options win): YODA_VERSION, YODA_RELEASE_BASE_URL, YODA_RELEASE_PUBKEY (a minisign public key replacing
+# the embedded one; tests and key rotation only). For tests: YODA_TTY (the terminal questions are read from,
+# /dev/tty; empty: none), YODA_OS_RELEASE (/etc/os-release), YODA_UNAME_S / YODA_UNAME_M (uname -s / -m),
+# YODA_NODE_DIST (where Node.js is downloaded from), YODA_LATEST_URL.
+# POSIX sh; run it as the user the runner works as (not root: the config, the agent's login and the service are
+# per user). sudo only for what it asked about.
+set -eu
+
+constants() {
+# The release signing public key: the same as install.sh's RELEASE_PUBKEY_EMBEDDED (keys/yoda-release.pub, second line).
+RELEASE_PUBKEY_EMBEDDED='RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j'
+DEFAULT_BASE_URL='https://github.com/tantee/yoda/releases/download/v{version}/'
+# bundle.sh sets it in the published copy; empty in the repository (then: the latest release).
+RELEASE_VERSION=''
+LATEST_URL='https://github.com/tantee/yoda/releases/latest'
+# The Node.js installed when none (22 or later) is found; the runner image uses the same line.
+NODE_VERSION='22.23.5'
+NODE_DIST='https://nodejs.org/dist'
+NODE_MIN=22
+# The agent CLIs, the versions the runner was checked against (the runner image pins the same Claude Code).
+CLAUDE_PACKAGE='@anthropic-ai/claude-code@2.1.332'
+CODEX_PACKAGE='@openai/codex'
+VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+}
+
+say() { printf 'install-runner: %s\n' "$*"; }
+die() {
+  printf 'install-runner: %s\n' "$*" >&2
+  exit 1
+}
+have() { command -v "$1" >/dev/null 2>&1; }
+
+usage() {
+  cat <<'EOF'
+usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh -s -- [options]
+  --pair URL CODE     pair with the code the portal shows (Runners → Add runner) instead of asking
+  --executor NAME     claude (default), codex (experimental) or none (install no agent CLI)
+  --version X.Y.Z     the release (default: this script's, or the latest)
+  --base-url URL      an internal mirror's release directory ("{version}" becomes the version)
+  --yes, -y           answer yes to every question (installing what is missing, the service)
+  --no-setup          install only: run yoda-runner setup later
+  --no-service        do not offer the background service
+  --check             only report what is missing, install nothing
+EOF
+  exit "${1:-0}"
+}
+
+# --- questions: on the terminal, also when piped -----------------------------------------------------------------
+tty_ok() { [ -n "$tty" ] && (: <"$tty") 2>/dev/null; }
+ask() {
+  if [ "$assume_yes" = yes ]; then
+    say "$1 yes (--yes)"
+    return 0
+  fi
+  tty_ok || die "$1 There is no terminal to ask on, and install-runner.sh never assumes yes: run it again with --yes${2:+, or $2}"
+  printf 'install-runner: %s [y/N] ' "$1" >>"$tty"
+  answer=''
+  IFS= read -r answer <"$tty" || :
+  case "$answer" in [Yy] | [Yy][Ee][Ss]) return 0 ;; esac
+  return 1
+}
+is_root() { [ "$(id -u)" = 0 ]; }
+as_root() {
+  if is_root; then "$@"; else
+    have sudo || die "$* needs root, and sudo is missing"
+    sudo "$@"
+  fi
+}
+
+# --- the system --------------------------------------------------------------------------------------------------
+os_field() { sed -n "s/^$1=//p" "$os_release" 2>/dev/null | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/'; }
+os_family() {
+  [ "$uname_s" = Darwin ] && { echo macos; return 0; }
+  [ -r "$os_release" ] || { echo unknown; return 0; }
+  case "$(os_field ID)" in rhel | centos | rocky | almalinux | fedora | ol) echo rhel; return 0 ;; esac
+  case " $(os_field ID) $(os_field ID_LIKE) " in
+    *' debian '* | *' ubuntu '*) echo debian ;;
+    *) echo unknown ;;
+  esac
+}
+node_platform() {
+  case "$uname_s" in Darwin) o=darwin ;; Linux) o=linux ;; *) return 1 ;; esac
+  case "$uname_m" in x86_64 | amd64) a=x64 ;; aarch64 | arm64) a=arm64 ;; *) return 1 ;; esac
+  echo "$o-$a"
+}
+
+# The Node.js to use: a node 22+ on PATH, else the private copy. Sets node (empty: none).
+find_node() {
+  node=''
+  for n in "$lib/node/bin/node" "$(command -v node 2>/dev/null || :)"; do
+    [ -n "$n" ] && [ -x "$n" ] || continue
+    v=$("$n" -p 'process.versions.node' 2>/dev/null) || continue
+    if [ "${v%%.*}" -ge "$NODE_MIN" ] 2>/dev/null; then
+      node=$n
+      return 0
+    fi
+    node_found=$v
+  done
+}
+agent_cli() { case "$executor" in claude) echo claude ;; codex) echo codex ;; *) echo '' ;; esac; }
+
+check_deps() {
+  missing=''
+  report=''
+  have curl || die 'curl is needed (it downloads the release): install it, then run this again'
+  have sha256sum || have shasum || die 'sha256sum or shasum is needed (it checks the download)'
+  node_found=''
+  find_node
+  if [ -z "$node" ]; then
+    missing="$missing node"
+    report="$report
+  - Node.js: ${node_found:+found $node_found, }needs $NODE_MIN or later"
+  fi
+  if ! have git; then
+    missing="$missing git"
+    report="$report
+  - git: not found"
+  fi
+  cli=$(agent_cli)
+  if [ -n "$cli" ] && ! have "$cli" && ! [ -x "$HOME/.local/bin/$cli" ]; then
+    missing="$missing $cli"
+    report="$report
+  - $cli: not found (the coding agent the runner starts)"
+  fi
+}
+
+install_git() {
+  case "$(os_family)" in
+    macos)
+      if have brew; then brew install git; else
+        say 'installing the Xcode command line tools (they bring git): finish the dialog, then run this again'
+        xcode-select --install || :
+        exit 1
+      fi
+      ;;
+    debian) as_root apt-get update && as_root apt-get install -y --no-install-recommends git ca-certificates ;;
+    rhel) as_root dnf install -y git ;;
+    *) die 'cannot install git on this system: install it with your package manager, then run this again' ;;
+  esac
+}
+
+# A private Node.js from nodejs.org, checked against its SHASUMS256.txt (over https).
+install_node() {
+  plat=$(node_platform) || die "no Node.js build for $uname_s $uname_m: install Node.js $NODE_MIN or later yourself"
+  name="node-v$NODE_VERSION-$plat"
+  base="$node_dist/v$NODE_VERSION"
+  fetch "$base/SHASUMS256.txt" "$tmp/SHASUMS256.txt"
+  fetch "$base/$name.tar.gz" "$tmp/$name.tar.gz"
+  want=$(awk -v f="$name.tar.gz" '$2 == f { print $1 }' "$tmp/SHASUMS256.txt")
+  [ -n "$want" ] && [ "$want" = "$(sha256 "$tmp/$name.tar.gz")" ] || die "checksum mismatch for $name.tar.gz: not installed"
+  rm -rf "$lib/node.new"
+  mkdir -p "$lib/node.new"
+  tar -xzf "$tmp/$name.tar.gz" -C "$lib/node.new" --strip-components 1 || die 'could not unpack Node.js'
+  rm -rf "$lib/node"
+  mv "$lib/node.new" "$lib/node"
+  # So the agent CLIs (#!/usr/bin/env node) find it.
+  mkdir -p "$HOME/.local/bin"
+  [ -e "$HOME/.local/bin/node" ] || ln -s "$lib/node/bin/node" "$HOME/.local/bin/node"
+  say "Node.js $NODE_VERSION installed in $lib/node"
+}
+
+install_cli() {
+  case "$1" in claude) pkg=$CLAUDE_PACKAGE ;; codex) pkg=$CODEX_PACKAGE ;; *) return 0 ;; esac
+  npm_bin="$(dirname "$node")/npm"
+  [ -x "$npm_bin" ] || npm_bin=$(command -v npm) || die "npm is missing next to $node: install $pkg yourself"
+  PATH="$(dirname "$node"):$PATH" "$npm_bin" install -g --prefix "$HOME/.local" "$pkg" || die "npm install $pkg failed"
+  say "$1 installed in $HOME/.local/bin"
+}
+
+ensure_deps() {
+  check_deps
+  [ -n "$missing" ] || return 0
+  say "missing:$report"
+  [ "$check_only" = no ] || exit 1
+  for m in $missing; do
+    case "$m" in
+      git) ask 'install git now (with the package manager, sudo)?' 'install git yourself' || die 'git is needed'; install_git ;;
+      node) ask "install Node.js $NODE_VERSION now (from nodejs.org into $lib/node, no sudo)?" "install Node.js $NODE_MIN+ yourself" || die "Node.js $NODE_MIN or later is needed"; install_node ;;
+    esac
+  done
+  find_node
+  [ -n "$node" ] || die "Node.js $NODE_MIN or later is still missing"
+  for m in $missing; do
+    case "$m" in
+      claude | codex)
+        if ask "install the $m CLI now (npm into ~/.local, no sudo)?" "install it yourself, or --executor none"; then install_cli "$m"; else say "skipped: install $m before the runner works tasks"; fi
+        ;;
+    esac
+  done
+  have git || die 'git is still missing'
+}
+
+# --- the release -------------------------------------------------------------------------------------------------
+fetch() {
+  case "$1" in
+    https://*) curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$2" "$1" ;;
+    *) curl -fsSL --retry 2 -o "$2" "$1" ;;
+  esac || die "download failed: $1"
+}
+sha256() {
+  if have sha256sum; then sha256sum "$1" | awk '{ print $1 }'; else shasum -a 256 "$1" | awk '{ print $1 }'; fi
+}
+
+# Verifies a minisign signature (Ed25519; prehashed "ED" with BLAKE2b-512, or legacy "Ed") and its trusted comment
+# with Node's crypto, and prints the trusted comment. Exit 1 on any mismatch.
+MINISIGN_VERIFY='
+const fs = require("fs"), crypto = require("crypto");
+const [pub, file, sigFile] = process.argv.slice(1);
+const fail = (m) => { process.stderr.write(m + "\n"); process.exit(1); };
+const pk = Buffer.from(pub, "base64");
+if (pk.length !== 42 || pk.subarray(0, 2).toString() !== "Ed") fail("not a minisign public key");
+const lines = fs.readFileSync(sigFile, "utf8").split(/\r?\n/);
+if (lines.length < 4 || !lines[2].startsWith("trusted comment: ")) fail("not a minisign signature");
+const sig = Buffer.from(lines[1], "base64");
+if (sig.length !== 74) fail("not a minisign signature");
+const alg = sig.subarray(0, 2).toString();
+if (alg !== "Ed" && alg !== "ED") fail("unknown signature algorithm");
+if (!sig.subarray(2, 10).equals(pk.subarray(2, 10))) fail("signed with another key");
+const key = crypto.createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pk.subarray(10)]), format: "der", type: "spki" });
+let msg = fs.readFileSync(file);
+if (alg === "ED") msg = crypto.createHash("blake2b512").update(msg).digest();
+if (!crypto.verify(null, msg, key, sig.subarray(10))) fail("bad signature");
+const comment = lines[2].slice("trusted comment: ".length);
+const global = Buffer.from(lines[3], "base64");
+if (global.length !== 64 || !crypto.verify(null, Buffer.concat([sig.subarray(10), Buffer.from(comment)]), key, global)) fail("bad trusted comment signature");
+process.stdout.write(comment + "\n");
+'
+
+latest_version() {
+  [ "$base_given" = no ] || die 'an internal mirror (--base-url) has no "latest": pass --version <x.y.z>'
+  loc=$(curl -fsSI --retry 2 -o /dev/null -w '%{redirect_url}' "$latest_url" 2>/dev/null) || loc=''
+  v=${loc##*/releases/tag/}
+  v=${v#v}
+  printf '%s\n' "$v" | grep -Eq "$VERSION_RE" || die "cannot find the latest release ($latest_url): pass --version <x.y.z>"
+  echo "$v"
+}
+
+install_release() {
+  base=$(printf '%s' "$base_url" | sed "s/{version}/$version/g")
+  case "$base" in */) ;; *) base="$base/" ;; esac
+  case "$base" in https://*) ;; *) say "warning: $base is not https" ;; esac
+  asset="yoda-runner-$version.mjs"
+  say "downloading Yoda runner $version from $base"
+  fetch "${base}SHA256SUMS" "$tmp/SHA256SUMS"
+  fetch "${base}SHA256SUMS.minisig" "$tmp/SHA256SUMS.minisig"
+  comment=$("$node" -e "$MINISIGN_VERIFY" "$pubkey" "$tmp/SHA256SUMS" "$tmp/SHA256SUMS.minisig") ||
+    die 'signature check FAILED for SHA256SUMS: refusing to install (wrong key, or the files were changed)'
+  [ "$comment" = "yoda release $version" ] || die "signature check FAILED: SHA256SUMS was not signed for release $version ($comment)"
+  want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$tmp/SHA256SUMS")
+  [ -n "$want" ] || die "SHA256SUMS of $version lists no $asset (a release before the runner was published?)"
+  fetch "$base$asset" "$tmp/$asset"
+  [ "$want" = "$(sha256 "$tmp/$asset")" ] || die "checksum mismatch for $asset: refusing to install"
+  say "signature and checksum OK"
+  mkdir -p "$lib"
+  cp "$tmp/$asset" "$lib/yoda-runner.mjs.new"
+  chmod 0644 "$lib/yoda-runner.mjs.new"
+  mv "$lib/yoda-runner.mjs.new" "$lib/yoda-runner.mjs"
+  # The command: this node (a private one first on PATH for the agent CLIs), this file.
+  mkdir -p "$HOME/.local/bin"
+  wrapper="$HOME/.local/bin/yoda-runner"
+  # The wrapper expands $PATH when it runs, not here.
+  # shellcheck disable=SC2016
+  {
+    echo '#!/bin/sh'
+    echo '# Written by install-runner.sh: runs the Yoda runner with the Node.js it was installed with.'
+    case "$node" in "$lib"/*) printf 'PATH=%s:"$PATH"\nexport PATH\n' "$(dirname "$node")" ;; esac
+    printf 'PATH="$PATH:%s"\nexport PATH\n' "$HOME/.local/bin"
+    printf 'exec %s %s "$@"\n' "'$node'" "'$lib/yoda-runner.mjs'"
+  } >"$wrapper.new"
+  chmod 0755 "$wrapper.new"
+  mv "$wrapper.new" "$wrapper"
+  cmd=$wrapper
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) cmd=yoda-runner ;;
+    *)
+      if [ "$check_only" = no ] && ! is_root && tty_ok && [ "$assume_yes" = no ] &&
+        ask "$HOME/.local/bin is not on your PATH: link yoda-runner into /usr/local/bin (sudo)?" "add ~/.local/bin to PATH"; then
+        as_root ln -sf "$wrapper" /usr/local/bin/yoda-runner && cmd=yoda-runner
+      else
+        say "add ~/.local/bin to your PATH (e.g. echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.profile)"
+      fi
+      ;;
+  esac
+  installed=$("$wrapper" version) || die 'the installed runner does not start'
+  say "yoda-runner $installed installed ($wrapper)"
+}
+
+main() {
+  constants
+  tty=${YODA_TTY-/dev/tty}
+  os_release=${YODA_OS_RELEASE:-/etc/os-release}
+  uname_s=${YODA_UNAME_S:-$(uname -s)}
+  uname_m=${YODA_UNAME_M:-$(uname -m)}
+  node_dist=${YODA_NODE_DIST:-$NODE_DIST}
+  latest_url=${YODA_LATEST_URL:-$LATEST_URL}
+  lib="$HOME/.local/lib/yoda-runner"
+  version=${YODA_VERSION:-}
+  base_url=${YODA_RELEASE_BASE_URL:-}
+  base_given=no
+  [ -z "$base_url" ] || base_given=yes
+  assume_yes=no setup=yes service=ask check_only=no executor='' pair_url='' pair_code=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
+      --executor) [ $# -ge 2 ] || usage 2; executor=$2; shift ;;
+      --version) [ $# -ge 2 ] || usage 2; version=$2; shift ;;
+      --base-url) [ $# -ge 2 ] || usage 2; base_url=$2; base_given=yes; shift ;;
+      --yes | -y) assume_yes=yes ;;
+      --no-setup) setup=no ;;
+      --no-service) service=no ;;
+      --check) check_only=yes ;;
+      -h | --help) usage 0 ;;
+      *) say "unknown option: $1"; usage 2 ;;
+    esac
+    shift
+  done
+  case "$executor" in '' | claude | codex | none) ;; *) die "--executor: claude, codex or none" ;; esac
+  if [ -z "$executor" ]; then
+    if have claude; then executor=claude; elif have codex; then executor=codex; else executor=claude; fi
+  fi
+  is_root && say 'warning: running as root: the runner, its config and the agent login will belong to root'
+  pubkey=${YODA_RELEASE_PUBKEY:-$RELEASE_PUBKEY_EMBEDDED}
+  [ -z "${YODA_RELEASE_PUBKEY:-}" ] || say 'warning: YODA_RELEASE_PUBKEY replaces the embedded release key'
+  case "$pubkey" in '' | *REPLACE-WITH*) die 'no release public key embedded' ;; esac
+  [ -n "$version" ] || version=$RELEASE_VERSION
+  [ -n "$base_url" ] || base_url=$DEFAULT_BASE_URL
+
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  ensure_deps
+  if [ "$check_only" = yes ]; then
+    say "everything the runner needs is here (node $node)"
+    exit 0
+  fi
+  [ -n "$version" ] || version=$(latest_version)
+  printf '%s\n' "$version" | grep -Eq "$VERSION_RE" || die "not a release version: $version"
+  install_release
+
+  if [ "$setup" = yes ]; then
+    if [ -n "$pair_url" ]; then
+      set -- pair "$pair_url" "$pair_code"
+    else
+      set -- setup
+    fi
+    [ "$assume_yes" = no ] || set -- "$@" --yes
+    if tty_ok; then "$wrapper" "$@" <"$tty" || die "yoda-runner $1 failed: run it again ($cmd $*)"
+    elif [ -n "$pair_url" ]; then "$wrapper" "$@" </dev/null || die "yoda-runner pair failed"
+    else say "no terminal: run $cmd setup to connect it to Yoda"; setup=no
+    fi
+  fi
+  if [ "$setup" = yes ] && [ "$service" = ask ]; then
+    case "$uname_s" in
+      Darwin | Linux)
+        if { tty_ok || [ "$assume_yes" = yes ]; } && ask 'install the background service (works tasks after login and restarts; yoda-runner service install)?' "$cmd service install later"; then
+          "$wrapper" service install || say "the service did not install: $cmd start runs it in this terminal"
+        fi
+        ;;
+    esac
+  fi
+  say "done. Check everything with: $cmd doctor"
+  cli=$(agent_cli)
+  [ -z "$cli" ] || say "sign the agent in once if you have not: $cli (or set its API key for the service)"
+}
+
+main "$@"
