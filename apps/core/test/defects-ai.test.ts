@@ -138,7 +138,7 @@ describe('a sensitive defect never reaches AI', () => {
     const id = await report({ sensitive: true, kind: 'bug_fix_request' })
     const [repo] = await deps.db
       .insert(projectRepos)
-      .values({ projectId, gitlabProjectId: 7, pathWithNamespace: 'his/opd-web', webUrl: 'https://gitlab.example.org/his/opd-web' })
+      .values({ projectId, externalId: 7, pathWithNamespace: 'his/opd-web', webUrl: 'https://gitlab.example.org/his/opd-web' })
       .returning()
     await deps.db.insert(workItemRepos).values({ workItemId: id, repoId: repo!.id }).onConflictDoNothing()
     const created: { title: string; description: string }[] = []

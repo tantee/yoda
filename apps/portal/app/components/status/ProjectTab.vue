@@ -108,7 +108,7 @@ defineExpose({ onLive })
             <div class="card-head"><h2>{{ t('status.repos') }}</h2><span class="count-pill">{{ status.repos.length }}</span></div>
             <p v-if="!status.repos.length" class="card-body text-medium-emphasis mb-0">{{ t('status.reposEmpty') }}</p>
             <v-list v-else density="compact" data-testid="status-repos">
-              <v-list-item v-for="r in status.repos" :key="r.id" :href="r.webUrl" target="_blank" rel="noopener noreferrer" prepend-icon="mdi-gitlab" append-icon="mdi-open-in-new">
+              <v-list-item v-for="r in status.repos" :key="r.id" :href="r.webUrl" target="_blank" rel="noopener noreferrer" :prepend-icon="r.connection?.type === 'github' ? 'mdi-github' : 'mdi-gitlab'" append-icon="mdi-open-in-new">
                 <v-list-item-title class="text-body-2">{{ r.pathWithNamespace }}</v-list-item-title>
               </v-list-item>
             </v-list>

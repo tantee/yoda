@@ -1,15 +1,12 @@
 import { OutboundError, outboundFetch, type OutboundPolicy } from '../settings/outbound.js'
+import { HostError, type HostErrorCode } from '../code-hosts/host.js'
 
-export type GitLabErrorCode = 'not_found' | 'forbidden' | 'unavailable' | 'bad_request'
+export type GitLabErrorCode = HostErrorCode
 
 /** Thrown for every failed GitLab call. The message never contains the token or the request URL. */
-export class GitLabError extends Error {
-  constructor(
-    message: string,
-    readonly status: number | null,
-    readonly code: GitLabErrorCode,
-  ) {
-    super(message)
+export class GitLabError extends HostError {
+  constructor(message: string, status: number | null, code: GitLabErrorCode) {
+    super(message, status, code)
     this.name = 'GitLabError'
   }
 }
@@ -225,7 +222,7 @@ export class GitLabClient {
     }
   }
 
-  getIssue(projectId: number, iid: number): Promise<{ iid: number; description: string; web_url: string; state: string }> {
+  getIssue(projectId: number, iid: number): Promise<{ iid: number; title?: string; description: string | null; web_url: string; state: string }> {
     return this.request('GET', `/projects/${this.proj(projectId)}/issues/${iid}`)
   }
 

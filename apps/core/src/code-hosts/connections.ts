@@ -2,9 +2,13 @@ import { codeHostWebhookPath, LEGACY_GITLAB_WEBHOOK_PATH, type CodeHostConnectio
 import { createHash } from 'node:crypto'
 import { and, asc, count, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { codeHostConnections, projectRepos } from '../db/schema.js'
+import { codeHostConnections, codeHostInstallations, projectRepos } from '../db/schema.js'
 import type { Config } from '../config.js'
 import { GitLabClient } from '../gitlab/client.js'
+import { GitLabHost } from '../gitlab/host.js'
+import { GitHubClient, githubApiUrl } from '../github/client.js'
+import { GitHubHost } from '../github/host.js'
+import type { CodeHost, HostRepoRef } from './host.js'
 import type { OutboundPolicy } from '../settings/outbound.js'
 import type { SettingsStore } from '../settings/store.js'
 
@@ -29,6 +33,8 @@ export type CodeHostDeps = {
   gitlab: GitLabClient | null
   settings?: SettingsStore
   outbound?: OutboundPolicy
+  /** Replaces `https://api.github.com` (tests point it at a fake GitHub). */
+  githubApiUrl?: string
 }
 
 type Conn = Db | Tx
@@ -151,6 +157,51 @@ export function clientFor(deps: CodeHostDeps, c: ResolvedConnection): GitLabClie
   return client
 }
 
+/** The host adapter for a connection (`CodeHost`): null when it is disabled or not set up. */
+export function hostFor(deps: CodeHostDeps, c: ResolvedConnection): CodeHost | null {
+  if (c.row.type === 'gitlab') {
+    const client = clientFor(deps, c)
+    return client ? new GitLabHost(client) : null
+  }
+  return githubHostFor(deps, c)
+}
+
+const githubCache = new WeakMap<Db, Map<string, { key: string; client: GitHubClient }>>()
+
+/** A GitHub connection's adapter; the client (and its installation tokens) is cached by URL and credential. */
+export function githubHostFor(deps: CodeHostDeps, c: ResolvedConnection): GitHubHost | null {
+  if (!c.row.enabled || c.row.type !== 'github' || !c.baseUrl || !c.token) return null
+  if (c.row.credentialType === 'app' && !c.row.appId) return null
+  let byId = githubCache.get(deps.db)
+  if (!byId) githubCache.set(deps.db, (byId = new Map()))
+  const key = `${c.baseUrl}\0${c.row.credentialType}\0${c.row.appId ?? ''}\0${createHash('sha256').update(c.token).digest('hex')}`
+  let client = byId.get(c.row.id)?.key === key ? byId.get(c.row.id)!.client : null
+  if (!client) {
+    client = new GitHubClient({
+      apiUrl: deps.githubApiUrl ?? githubApiUrl(c.baseUrl),
+      auth: c.row.credentialType === 'app' ? { kind: 'app', appId: c.row.appId!, privateKey: c.token } : { kind: 'token', token: c.token },
+      policy: deps.outbound ?? {},
+    })
+    byId.set(c.row.id, { key, client })
+  }
+  const bot = c.row.botUserId && c.row.botLogin && /^\d+$/.test(c.row.botUserId) ? { id: Number(c.row.botUserId), login: c.row.botLogin } : null
+  return new GitHubHost(client, { appSlug: c.row.appSlug, bot })
+}
+
+/** The host adapter for a repo's calls (its connection's; the legacy GitLab for a repo linked before 1.9.0). */
+export async function hostForRepo(deps: CodeHostDeps, repo: { connectionId: string | null }, q: Conn = deps.db): Promise<CodeHost | null> {
+  if (!repo.connectionId) return deps.gitlab ? new GitLabHost(deps.gitlab) : null
+  const c = await connectionById(deps, repo.connectionId, q)
+  return c ? hostFor(deps, c) : null
+}
+
+/** How core addresses a linked repo on its host. */
+export const repoRef = (r: { externalId: number; pathWithNamespace: string; installationId?: number | null }): HostRepoRef => ({
+  externalId: r.externalId,
+  path: r.pathWithNamespace,
+  installationId: r.installationId ?? null,
+})
+
 /** The client for a repo's calls: its connection's, or the legacy client for a repo linked before 1.9.0. */
 export async function clientForRepo(deps: CodeHostDeps, repo: { connectionId: string | null }, q: Conn = deps.db): Promise<GitLabClient | null> {
   if (!repo.connectionId) return deps.gitlab
@@ -161,7 +212,7 @@ export async function clientForRepo(deps: CodeHostDeps, repo: { connectionId: st
 /** True when any connection (or the legacy settings) can make calls: what "GitLab connected" means now. */
 export async function anyConnected(deps: CodeHostDeps, q: Conn = deps.db): Promise<boolean> {
   const all = await listConnections(deps, q)
-  if (all.some((c) => clientFor(deps, c) !== null)) return true
+  if (all.some((c) => hostFor(deps, c) !== null)) return true
   // Before the legacy row exists (repos not backfilled yet), the settings-built client still counts.
   return deps.gitlab !== null && !all.some((c) => c.row.legacy)
 }
@@ -222,7 +273,18 @@ export async function repoCounts(q: Conn): Promise<Map<string, number>> {
   return new Map(rows.filter((r) => r.id).map((r) => [r.id!, r.n]))
 }
 
-export function connectionView(deps: CodeHostDeps, c: ResolvedConnection, repoCount: number): CodeHostConnection {
+export type InstallationRow = typeof codeHostInstallations.$inferSelect
+
+export async function installationsOf(q: Conn, connectionId?: string): Promise<InstallationRow[]> {
+  const rows = await q
+    .select()
+    .from(codeHostInstallations)
+    .where(connectionId ? eq(codeHostInstallations.connectionId, connectionId) : undefined)
+    .orderBy(asc(codeHostInstallations.accountLogin), asc(codeHostInstallations.installationId))
+  return rows
+}
+
+export function connectionView(deps: CodeHostDeps, c: ResolvedConnection, repoCount: number, installations: InstallationRow[] = []): CodeHostConnection {
   const r = c.row
   return {
     id: r.id,
@@ -231,7 +293,7 @@ export function connectionView(deps: CodeHostDeps, c: ResolvedConnection, repoCo
     type: r.type as 'gitlab' | 'github',
     baseUrl: c.baseUrl,
     host: c.host,
-    credentialType: 'access_token',
+    credentialType: r.credentialType as CodeHostConnection['credentialType'],
     scopeLabel: r.scopeLabel,
     isDefault: r.isDefault,
     enabled: r.enabled,
@@ -248,6 +310,10 @@ export function connectionView(deps: CodeHostDeps, c: ResolvedConnection, repoCo
     repoCount,
     webhookPath: codeHostWebhookPath(r.type as 'gitlab' | 'github', r.id),
     legacyWebhookPath: r.legacy ? LEGACY_GITLAB_WEBHOOK_PATH : null,
+    appSlug: r.appSlug,
+    installations: installations
+      .filter((i) => i.connectionId === r.id)
+      .map((i) => ({ id: i.installationId, accountLogin: i.accountLogin, accountType: i.accountType, repositorySelection: i.repositorySelection, suspended: i.suspendedAt !== null })),
     version: r.version,
     updatedAt: r.updatedAt.toISOString(),
   }

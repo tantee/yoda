@@ -27,9 +27,9 @@ describe('closesHint', () => {
 
 describe('timeline labels', () => {
   const LIVE_ONLY = new Set(['message.created', 'notification.created', 'run.heartbeat'])
-  it('every stored event type (incl. gitlab.* and discussion.*) has a label in th and en', () => {
+  it('every stored event type (incl. code.* and discussion.*) has a label in th and en', () => {
     const types = EventType.options.filter(t => !LIVE_ONLY.has(t))
-    expect(types.some(t => t.startsWith('gitlab.'))).toBe(true)
+    expect(types.some(t => t.startsWith('code.'))).toBe(true)
     expect(types.some(t => t.startsWith('discussion.'))).toBe(true)
     for (const [name, l] of Object.entries(LOCALES)) {
       for (const t of types) expect(typeof lookup(l, `events.${t}`), `${name}: events.${t}`).toBe('string')

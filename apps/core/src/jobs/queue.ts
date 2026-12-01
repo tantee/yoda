@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -11,6 +11,7 @@ export const JOB_NAMES: readonly JobName[] = [
   'gitlab-issue-sync',
   'gitlab-mr-effect',
   'gitlab-mr-reconcile',
+  'code-checks-refresh',
   'runner-lease-sweep',
   'weekly-summary',
   'weekly-summary-project',
@@ -72,6 +73,8 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'discussion-brief': 'exclusive',
   'gitlab-issue-sync': 'stately',
   'gitlab-mr-reconcile': 'stately',
+  // A burst of check events for one pull request: one refresh queued behind the running one.
+  'code-checks-refresh': 'stately',
   'runner-lease-sweep': 'exclusive',
   'weekly-summary': 'exclusive',
   'weekly-summary-project': 'exclusive',
@@ -81,7 +84,7 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'defect-retention': 'exclusive',
   'defect-orphan-sweep': 'exclusive',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6

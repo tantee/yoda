@@ -1,7 +1,8 @@
 # Code hosts (several GitLabs, GitHub): proposal
 
 Status: **approved 2026-12-01**, with every §12 recommendation (D1–D12). Implementation plans:
-`docs/superpowers/plans/2026-12-01-code-hosts-phase-1.md` (several GitLabs, release 1.9.0), then phase 2 (GitHub).
+`docs/superpowers/plans/2026-12-01-code-hosts-phase-1.md` (several GitLabs, release 1.9.0) and
+`docs/superpowers/plans/2026-12-01-code-hosts-phase-2.md` (GitHub, release 1.14.0).
 
 Owner request: Yoda supports a single GitLab today (plan 6). Extend it to several code hosts: several GitLab
 instances, each with its own credentials (for example the hospital GitLab and gitlab.com); GitHub with several

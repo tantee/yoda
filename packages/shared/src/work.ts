@@ -323,10 +323,10 @@ export const EventType = z.enum([
   'work_item.target_date_changed',
   /** The AI completed the intake step from a summary the requester confirmed in the chat (`auto-assign` projects). */
   'work_item.intake_by_ai',
-  'gitlab.issue_synced', 'gitlab.issue_sync_failed', 'gitlab.mr_opened', 'gitlab.mr_merged', 'gitlab.mr_closed',
+  'code.issue_synced', 'code.issue_sync_failed', 'code.mr_opened', 'code.mr_merged', 'code.mr_closed',
   /** An MR whose source project is not its target (a fork): not recorded or linked (payload `{ repoId, mrIid, sourceProjectId }`). */
-  'gitlab.mr_fork_ignored', 'gitlab.pipeline', 'gitlab.note',
-  'run.claimed', 'run.progress', 'run.succeeded', 'run.failed', 'run.expired', 'run.parked', 'run.released', 'gitlab.mr_requested',
+  'code.mr_fork_ignored', 'code.pipeline', 'code.note',
+  'run.claimed', 'run.progress', 'run.succeeded', 'run.failed', 'run.expired', 'run.parked', 'run.released', 'code.mr_requested',
   /** The weekly AI summary was written (payload `{ week, entryId, version }`) or skipped (`reason`, payload `{ week }`). */
   'status.weekly_summary', 'status.weekly_summary_skipped',
   /** Live-only (never stored in `events`): how a weekly summary run ended (payload `WeeklySummaryOutcome`). */
@@ -353,7 +353,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled', 'work_item.reopened',
   'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
-  'gitlab.mr_opened', 'gitlab.mr_merged',
+  'code.mr_opened', 'code.mr_merged',
   'task.accepted', 'task.rejected',
 ] as const satisfies readonly EventType[]
 

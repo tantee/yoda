@@ -134,7 +134,7 @@ describe('weeklyMaterial', () => {
   it('covers the last 7 days, fenced, without requester names or no-AI entries', async () => {
     const s = await setup()
     await event(s, 'task.accepted', 3, s.requester.id)
-    await event(s, 'gitlab.mr_merged', 10)
+    await event(s, 'code.mr_merged', 10)
     const ctx = (fn: Parameters<typeof runWork<string>>[2]) => runWork(deps, { id: null, kind: 'system' }, fn)
     await ctx((c) =>
       createEntry(c, null, { scope: 'work_item', workItemId: s.workItemId, type: 'document', title: 'สเปก', body: `ยืนยันแล้ว ส่งให้ ${REQUESTER_NAME}`, status: 'confirmed', noAi: false }),
@@ -163,7 +163,7 @@ describe('weeklyMaterial', () => {
     const m = await weeklyMaterial(db, s.projectId, sinceWeek())
     expect(m).toContain('task.accepted')
     expect(m).toContain('แก้รายงานช้า')
-    expect(m).not.toContain('gitlab.mr_merged')
+    expect(m).not.toContain('code.mr_merged')
     expect(m).toContain('ใช้ Postgres')
     expect(m).toContain('สเปก')
     expect(m).toContain('ผลงาน: เร็วขึ้น 3 เท่า')
@@ -367,11 +367,11 @@ describe('summary window', () => {
     await db.update(events).set({ createdAt: daysAgo(30) }).where(eq(events.projectId, s.projectId))
     const inLastWeek = new Date(weekStart(lastWeek()).getTime() + 86_400_000)
     await db.insert(events).values({ projectId: s.projectId, workItemId: s.workItemId, type: 'task.started', createdAt: inLastWeek })
-    await event(s, 'gitlab.mr_merged', 0)
+    await event(s, 'code.mr_merged', 0)
     await runWeeklySummary(deps, { projectId: s.projectId, week: lastWeek(), force: false })
     expect(prompts).toHaveLength(1)
     expect(prompts[0]).toContain('task.started')
-    expect(prompts[0]).not.toContain('gitlab.mr_merged')
+    expect(prompts[0]).not.toContain('code.mr_merged')
   })
 
   it('a regenerate writes the current week and leaves last week untouched', async () => {

@@ -20,8 +20,8 @@ describe('gitlab schemas', () => {
     expect(WorkItemReposPut.safeParse({ repoIds: ids.slice(0, 20) }).success).toBe(true)
   })
   it('knows the gitlab events and source kind', () => {
-    expect(EventType.options).toContain('gitlab.mr_merged')
-    expect(SourceKind.options).toContain('gitlab')
+    expect(EventType.options).toContain('code.mr_merged')
+    expect(SourceKind.options).toEqual(expect.arrayContaining(['gitlab', 'github']))
     expect(GitLabStatus.parse({ configured: false, reachable: null, botUsername: null, lastWebhookAt: null }).configured).toBe(false)
   })
 })

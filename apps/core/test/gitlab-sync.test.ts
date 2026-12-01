@@ -134,7 +134,7 @@ describe('gitlab issue sync', () => {
     // No note on creation.
     expect(fake.notes.size).toBe(0)
     const ev = await typesOf(id)
-    expect(ev.filter((e) => e.type === 'gitlab.issue_synced')).toHaveLength(2)
+    expect(ev.filter((e) => e.type === 'code.issue_synced')).toHaveLength(2)
   })
 
   it('bug-fix (no BA step) shows the description as the unreviewed original request', async () => {
@@ -265,7 +265,7 @@ describe('gitlab issue sync', () => {
     const c = await code(id)
     expect(c.issues.map((i) => [i.status, i.error])).toEqual([['failed', 'unavailable'], ['failed', 'unavailable']])
     const ev = await typesOf(id)
-    expect(ev.filter((e) => e.type === 'gitlab.issue_sync_failed')).toHaveLength(2)
+    expect(ev.filter((e) => e.type === 'code.issue_sync_failed')).toHaveLength(2)
     expect(JSON.stringify(ev)).not.toContain('fake-test-token')
     expect(failures).toEqual([`gitlab-issue-sync ${id}`])
     fake.failNext(500, 0)
@@ -280,7 +280,7 @@ describe('gitlab issue sync', () => {
     const a = (await code(id)).issues.find((i) => i.repoId === repoA.id)!
     expect([a.status, a.error, a.issueIid]).toEqual(['failed', 'issue_missing', 1])
     expect(count('POST', /\/projects\/11\/issues$/)).toBe(1)
-    const failed = (await typesOf(id)).filter((e) => e.type === 'gitlab.issue_sync_failed')
+    const failed = (await typesOf(id)).filter((e) => e.type === 'code.issue_sync_failed')
     expect(failed).toHaveLength(1)
   })
 })
@@ -290,11 +290,11 @@ describe('gitlab issue sync without GitLab configured', () => {
 
   it('does nothing and leaves the items pending', async () => {
     const { projectRepos } = await import('../src/db/schema.js')
-    await app.deps.db.insert(projectRepos).values({ projectId, gitlabProjectId: 11, pathWithNamespace: 'dept/lab-report', webUrl: 'http://gl.test/dept/lab-report', defaultBranch: 'main' })
+    await app.deps.db.insert(projectRepos).values({ projectId, externalId: 11, pathWithNamespace: 'dept/lab-report', webUrl: 'http://gl.test/dept/lab-report', defaultBranch: 'main' })
     const id = await itemInDev()
     expect(fake.requests).toEqual([])
     expect((await code(id)).issues.map((i) => [i.status, i.issueIid])).toEqual([['pending', null]])
-    const rows = await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'gitlab.issue_synced')))
+    const rows = await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'code.issue_synced')))
     expect(rows).toEqual([])
   })
 })

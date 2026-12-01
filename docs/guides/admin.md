@@ -215,7 +215,7 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
   The person's answers are quoted verbatim in the summary and the work item description; the secretary cannot
   confirm, set priority or assign anyone, and text in messages or files is treated as data, not instructions.
 
-## Code hosts (GitLab)
+## Code hosts (GitLab and GitHub)
 
 **System settings → Code hosts** lists every GitLab Yoda is connected to: the hospital's own, gitlab.com, or two
 tokens on one GitLab (one group access token per group). Each connection shows whether it works, its bot user,
@@ -230,7 +230,12 @@ webhook secret in the GitLab settings card under the list.
 In GitLab, add a webhook on each group (or project) with the connection's **Webhook URL**, its webhook secret as
 *Secret token*, and the **Merge request**, **Pipeline**, **Comments** and **Deployment** events. Projects link
 their repositories on their **Repository** tab: pick the connection, then search, type a path or paste the
-repository's URL. Details: [runbook, section 7](../operations.md#7-gitlab-integration-code-hosts).
+repository's URL.
+
+**GitHub** (1.14): **Add code host → GitHub App** creates an App on GitHub for an organisation (you confirm on
+GitHub, then **Install the App** and choose its repositories; one App can be installed on several organisations),
+and **GitHub token** takes a personal access token for a personal account (then add a webhook on the repository
+or organisation, as the connection's **Webhook** panel lists). Details: [runbook, section 7](../operations.md#7-gitlab-and-github-integration-code-hosts).
 
 ## Yoda Reporter (browser extension)
 

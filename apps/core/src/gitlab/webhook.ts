@@ -208,8 +208,8 @@ async function onDeployment(ctx: WorkCtx, hook: z.infer<typeof DeploymentHook>, 
 }
 
 /** The portal repos of a GitLab project id on the scope's host (the same id on another GitLab is another project). */
-const reposOf = (tx: Tx, gitlabProjectId: number, scope: RepoScope) =>
-  tx.select().from(projectRepos).where(and(eq(projectRepos.gitlabProjectId, gitlabProjectId), inScope(scope)))
+const reposOf = (tx: Tx, externalId: number, scope: RepoScope) =>
+  tx.select().from(projectRepos).where(and(eq(projectRepos.externalId, externalId), inScope(scope)))
 
 /** The work item an MR belongs to: a closing reference to one of its issues, else the `yoda/<shortId>-` branch. */
 async function matchWorkItem(tx: Tx, repo: RepoRow, description: string, branch: string): Promise<string | null> {
@@ -237,12 +237,12 @@ async function matchWorkItem(tx: Tx, repo: RepoRow, description: string, branch:
   return null
 }
 
-const MR_EVENT = { opened: 'gitlab.mr_opened', merged: 'gitlab.mr_merged', closed: 'gitlab.mr_closed' } as const
+const MR_EVENT = { opened: 'code.mr_opened', merged: 'code.mr_merged', closed: 'code.mr_closed' } as const
 
 async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope: RepoScope): Promise<WebhookResult> {
   const a = hook.object_attributes
   const linked = await upsertMergeRequest(ctx, {
-    gitlabProjectId: hook.project.id,
+    externalId: hook.project.id,
     iid: a.iid,
     title: a.title,
     url: a.url,
@@ -256,7 +256,7 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope:
 }
 
 export type MergeRequestInput = {
-  gitlabProjectId: number
+  externalId: number
   iid: number
   title: string
   url: string
@@ -272,21 +272,24 @@ export type MergeRequestInput = {
   sourceProjectId: number | null
   /** The GitLab the MR is on: its id is matched only against repos linked through that host's connections. */
   scope: RepoScope
+  /** The head commit and draft flag, when the host gives them (GitHub; checks are per commit). */
+  headSha?: string | null
+  draft?: boolean
   /** The work item the MR belongs to in this repo, when the caller knows it (core opened the MR for a run). */
   linkTo?: { repoId: string; workItemId: string }
 }
 
 /**
  * Records an MR's current state, from a webhook or from reconciling with GitLab: upserts its row for every
- * portal repo of its GitLab project, records `gitlab.mr_*` when its state changed or it got linked to a work
+ * portal repo of its GitLab project, records `code.mr_*` when its state changed or it got linked to a work
  * item, and queues `gitlab-mr-effect` for those (after commit). Null when the state or project is unknown.
  */
 export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Promise<string[] | null> {
   const state = MR_STATES[a.state]
   if (!state) return null
-  const repos = await reposOf(ctx.tx, a.gitlabProjectId, a.scope)
+  const repos = await reposOf(ctx.tx, a.externalId, a.scope)
   if (!repos.length) return null
-  if (a.sourceProjectId !== a.gitlabProjectId) {
+  if (a.sourceProjectId !== a.externalId) {
     await forkIgnored(ctx, repos, a)
     return null
   }
@@ -297,7 +300,7 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
     const match = a.linkTo?.repoId === repo.id ? a.linkTo.workItemId : await matchWorkItem(ctx.tx, repo, a.description, a.sourceBranch)
     const [inserted] = await ctx.tx
       .insert(mergeRequests)
-      .values({ repoId: repo.id, mrIid: a.iid, workItemId: match, title, url: a.url, state, sourceBranch })
+      .values({ repoId: repo.id, mrIid: a.iid, workItemId: match, title, url: a.url, state, sourceBranch, headSha: a.headSha ?? null, draft: a.draft ?? false })
       .onConflictDoNothing()
       .returning()
     let row = inserted
@@ -317,6 +320,8 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
           // Merged is final: a late delivery of an earlier state never un-merges.
           state: old!.state === 'merged' ? 'merged' : state,
           sourceBranch,
+          ...(a.headSha ? { headSha: a.headSha } : {}),
+          ...(a.draft !== undefined ? { draft: a.draft } : {}),
           // Once linked, an MR stays linked (a later description edit may drop the reference).
           workItemId: match ?? old!.workItemId,
           updatedAt: sql`now()`,
@@ -344,10 +349,10 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
 
 /**
  * An MR from another project (a fork) or from an unknown source: logged (ids only) and audited once per repo and
- * MR as `gitlab.mr_fork_ignored`, never recorded as a merge request.
+ * MR as `code.mr_fork_ignored`, never recorded as a merge request.
  */
 async function forkIgnored(ctx: WorkCtx, repos: RepoRow[], a: MergeRequestInput): Promise<void> {
-  console.warn(`gitlab: ignored MR !${a.iid} of project ${a.gitlabProjectId} from source project ${a.sourceProjectId ?? 'unknown'} (not the target project)`)
+  console.warn(`gitlab: ignored MR !${a.iid} of project ${a.externalId} from source project ${a.sourceProjectId ?? 'unknown'} (not the target project)`)
   for (const repo of repos) {
     await lockKey(ctx, `gitlab-mr-fork:${repo.id}:${a.iid}`)
     const [seen] = await ctx.tx
@@ -356,7 +361,7 @@ async function forkIgnored(ctx: WorkCtx, repos: RepoRow[], a: MergeRequestInput)
       .where(
         and(
           eq(events.projectId, repo.projectId),
-          eq(events.type, 'gitlab.mr_fork_ignored'),
+          eq(events.type, 'code.mr_fork_ignored'),
           sql`${events.payload}->>'repoId' = ${repo.id}`,
           sql`${events.payload}->>'mrIid' = ${String(a.iid)}`,
         ),
@@ -364,7 +369,7 @@ async function forkIgnored(ctx: WorkCtx, repos: RepoRow[], a: MergeRequestInput)
       .limit(1)
     if (seen) continue
     await recordEvent(ctx, {
-      type: 'gitlab.mr_fork_ignored',
+      type: 'code.mr_fork_ignored',
       projectId: repo.projectId,
       workItemId: null,
       taskId: null,
@@ -389,6 +394,53 @@ export async function implementTask(tx: Tx, workItemId: string): Promise<{ id: s
   return t ? { ...t, itemTitle: item.title } : null
 }
 
+/**
+ * A merge/pull request's CI reached `status`: a failure is recorded once per pipeline (`code.pipeline`) and the
+ * implement task's assignee is told. `pipelineKey` is GitLab's pipeline id, or `checks:<sha>` for GitHub checks.
+ */
+export async function pipelineResult(
+  ctx: WorkCtx,
+  repo: RepoRow,
+  mr: typeof mergeRequests.$inferSelect,
+  status: PipelineStatus,
+  pipelineKey: number | string,
+): Promise<void> {
+  if (status !== 'failed' || !mr.workItemId) return
+  await lockKey(ctx, `gitlab-pipeline:${mr.id}:${pipelineKey}`)
+  const [seen] = await ctx.tx
+    .select({ id: events.id })
+    .from(events)
+    .where(
+      and(
+        eq(events.type, 'code.pipeline'),
+        eq(events.workItemId, mr.workItemId),
+        sql`${events.payload}->>'mergeRequestId' = ${mr.id}`,
+        sql`${events.payload}->>'pipelineId' = ${String(pipelineKey)}`,
+      ),
+    )
+    .limit(1)
+  if (!seen) {
+    await recordEvent(ctx, {
+      type: 'code.pipeline',
+      projectId: repo.projectId,
+      workItemId: mr.workItemId,
+      taskId: null,
+      payload: { mergeRequestId: mr.id, repoId: repo.id, path: repo.pathWithNamespace, mrIid: mr.mrIid, pipelineId: pipelineKey, status },
+    })
+  }
+  const task = await implementTask(ctx.tx, mr.workItemId)
+  if (task?.assigneeId) {
+    await notify(ctx, {
+      personId: task.assigneeId,
+      kind: 'work_item_stuck',
+      title: clip(`ไปป์ไลน์ไม่ผ่าน: ${mr.title}`, 300),
+      body: task.itemTitle,
+      link: `/todo/${task.id}`,
+      dedupeKey: `pipeline:${mr.id}:${pipelineKey}`,
+    })
+  }
+}
+
 async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scope: RepoScope): Promise<WebhookResult> {
   const status = PIPELINE_STATES[hook.object_attributes.status]
   if (!status) return IGNORED
@@ -411,40 +463,7 @@ async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scop
       .returning()
     for (const mr of mrs) {
       matched = true
-      if (status !== 'failed' || !mr.workItemId) continue
-      await lockKey(ctx, `gitlab-pipeline:${mr.id}:${pipelineId}`)
-      const [seen] = await ctx.tx
-        .select({ id: events.id })
-        .from(events)
-        .where(
-          and(
-            eq(events.type, 'gitlab.pipeline'),
-            eq(events.workItemId, mr.workItemId),
-            sql`${events.payload}->>'mergeRequestId' = ${mr.id}`,
-            sql`${events.payload}->>'pipelineId' = ${String(pipelineId)}`,
-          ),
-        )
-        .limit(1)
-      if (!seen) {
-        await recordEvent(ctx, {
-          type: 'gitlab.pipeline',
-          projectId: repo.projectId,
-          workItemId: mr.workItemId,
-          taskId: null,
-          payload: { mergeRequestId: mr.id, repoId: repo.id, path: repo.pathWithNamespace, mrIid: mr.mrIid, pipelineId, status },
-        })
-      }
-      const task = await implementTask(ctx.tx, mr.workItemId)
-      if (task?.assigneeId) {
-        await notify(ctx, {
-          personId: task.assigneeId,
-          kind: 'work_item_stuck',
-          title: clip(`ไปป์ไลน์ไม่ผ่าน: ${mr.title}`, 300),
-          body: task.itemTitle,
-          link: `/todo/${task.id}`,
-          dedupeKey: `pipeline:${mr.id}:${pipelineId}`,
-        })
-      }
+      await pipelineResult(ctx, repo, mr, status, pipelineId)
     }
   }
   return matched ? OK : IGNORED
@@ -453,45 +472,63 @@ async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scop
 async function onNote(ctx: WorkCtx, hook: z.infer<typeof NoteHook>, botUserId: number | null, scope: RepoScope): Promise<WebhookResult> {
   const a = hook.object_attributes
   if (a.noteable_type !== 'Issue' || !hook.issue || a.system) return IGNORED
+  return recordIssueNote(ctx, scope, botUserId, {
+    host: 'gitlab',
+    repoExternalId: hook.project.id,
+    issueNumber: hook.issue.iid,
+    noteId: a.id,
+    body: a.note,
+    author: { id: hook.user.id, login: hook.user.username },
+  })
+}
+
+export type IssueNote = { host: 'gitlab' | 'github'; repoExternalId: number; issueNumber: number; noteId: number; body: string; author: { id: number; login: string } }
+
+/**
+ * A developer's comment on a portal issue (GitLab note, GitHub issue comment): a `code.note` event and a draft
+ * knowledge entry, once per comment. The portal's own comments (by marker, or by the bot's id) are ignored.
+ */
+export async function recordIssueNote(ctx: WorkCtx, scope: RepoScope, botUserId: number | null, n: IssueNote): Promise<WebhookResult> {
   // The portal's own notes: by marker always, by author once the bot's id is cached.
-  if (a.note.includes(PORTAL_NOTE_MARKER) || (botUserId !== null && hook.user.id === botUserId)) return IGNORED
-  const text = sanitizeNote(a.note)
+  if (n.body.includes(PORTAL_NOTE_MARKER) || (botUserId !== null && n.author.id === botUserId)) return IGNORED
+  const text = sanitizeNote(n.body)
   if (!text) return IGNORED
   const links = await ctx.tx
     .select({ workItemId: workItemRepos.workItemId, repo: projectRepos })
     .from(workItemRepos)
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
-    .where(and(eq(projectRepos.gitlabProjectId, hook.project.id), eq(workItemRepos.issueIid, hook.issue.iid), inScope(scope)))
+    .where(and(eq(projectRepos.externalId, n.repoExternalId), eq(workItemRepos.issueIid, n.issueNumber), inScope(scope)))
   if (!links.length) return IGNORED
-  const author = clip(hook.user.username.replace(/[^\w.-]/g, ''), 100)
-  const sourceRef = `gitlab-note:${hook.project.id}:${a.id}`
+  const author = clip(n.author.login.replace(/[^\w.\-[\]]/g, ''), 100)
+  const hostName = n.host === 'github' ? 'GitHub' : 'GitLab'
+  const sourceRef = n.host === 'github' ? `github-comment:${n.repoExternalId}:${n.noteId}` : `gitlab-note:${n.repoExternalId}:${n.noteId}`
   for (const { workItemId, repo } of links) {
-    // One entry per note, however often GitLab delivers it.
+    // One entry per note, however often the host delivers it.
     await lockKey(ctx, `${sourceRef}:${workItemId}`)
     const [seen] = await ctx.tx
       .select({ id: knowledgeEntries.id })
       .from(knowledgeEntries)
-      .where(and(eq(knowledgeEntries.workItemId, workItemId), eq(knowledgeEntries.sourceKind, 'gitlab'), eq(knowledgeEntries.sourceRef, sourceRef)))
+      .where(and(eq(knowledgeEntries.workItemId, workItemId), eq(knowledgeEntries.sourceKind, n.host), eq(knowledgeEntries.sourceRef, sourceRef)))
       .limit(1)
     if (seen) continue
     await recordEvent(ctx, {
-      type: 'gitlab.note',
+      type: 'code.note',
       projectId: repo.projectId,
       workItemId,
       taskId: null,
-      payload: { repoId: repo.id, path: repo.pathWithNamespace, issueIid: hook.issue.iid, noteId: a.id, author, excerpt: clip(text, NOTE_EXCERPT) },
+      payload: { repoId: repo.id, path: repo.pathWithNamespace, issueIid: n.issueNumber, noteId: n.noteId, author, host: n.host, excerpt: clip(text, NOTE_EXCERPT) },
     })
     // A draft for staff to review. Developer comment text never reaches an AI prompt or embedding as is: noAi,
-    // and unreviewed GitLab drafts are excluded from every AI input even if the flag is cleared.
+    // and unreviewed code host drafts are excluded from every AI input even if the flag is cleared.
     await createEntry(ctx, null, {
       scope: 'work_item',
       workItemId,
       type: 'progress',
-      title: clip(`GitLab ${repo.pathWithNamespace}#${hook.issue.iid}: @${author}`, 300),
+      title: clip(`${hostName} ${repo.pathWithNamespace}#${n.issueNumber}: @${author}`, 300),
       body: clip(text, NOTE_BODY),
       noAi: true,
       status: 'draft',
-      sourceKind: 'gitlab',
+      sourceKind: n.host,
       sourceRef,
     })
   }

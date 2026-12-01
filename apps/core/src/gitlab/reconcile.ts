@@ -2,10 +2,10 @@ import { and, asc, eq, isNotNull } from 'drizzle-orm'
 import { events, mergeRequests, projectRepos, workItemRepos } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
 import { runWork, type WorkCtx } from '../work/context.js'
-import { GitLabError, type GitLabMergeRequest } from './client.js'
+import { HostError, type HostChangeRequest } from '../code-hosts/host.js'
 import type { SyncDeps } from './sync.js'
 import { upsertMergeRequest } from './webhook.js'
-import { anyConnected, clientForRepo, repoScope, type RepoScope } from '../code-hosts/connections.js'
+import { anyConnected, hostForRepo, repoRef, repoScope, type RepoScope } from '../code-hosts/connections.js'
 
 /** Queues `gitlab-mr-reconcile` for the work item after commit (once per transaction). */
 export function queueMrReconcile(ctx: WorkCtx, workItemId: string): void {
@@ -24,39 +24,58 @@ export async function reconcileMergeRequests(deps: SyncDeps, run: Pick<JobRun, '
   // No connection can make calls (none set up, or all disabled): nothing to reconcile, as before 1.9.0.
   if (!(await anyConnected(deps))) return
   const links = await deps.db
-    .select({ gitlabProjectId: projectRepos.gitlabProjectId, iid: workItemRepos.issueIid, connectionId: projectRepos.connectionId })
+    .select({ repo: projectRepos, iid: workItemRepos.issueIid })
     .from(workItemRepos)
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
     .where(and(eq(workItemRepos.workItemId, run.id), isNotNull(workItemRepos.issueIid)))
-  // Each link is asked through its own repo's connection, and its MRs are matched on that GitLab only.
-  const found = new Map<string, { mr: GitLabMergeRequest; scope: RepoScope }>()
+  // Each link is asked through its own repo's connection, and its change requests are matched on that host only.
+  const found = new Map<string, { cr: HostChangeRequest; scope: RepoScope }>()
   const failed: string[] = []
+  const keep = (cr: HostChangeRequest, scope: RepoScope) => {
+    // Shown as links in the portal, like the webhook's (which validates them the same way).
+    if (!/^https?:\/\//i.test(cr.url)) return
+    const group = [...scope.ids].sort().join(',') || 'legacy'
+    found.set(`${group}:${cr.repoExternalId}!${cr.number}`, { cr, scope })
+  }
   for (const l of links) {
-    const gitlab = await clientForRepo(deps, l)
-    if (!gitlab) continue
+    const host = await hostForRepo(deps, l.repo)
+    if (!host) continue
     try {
-      const scope = await repoScope(deps, l.connectionId)
-      const group = [...scope.ids].sort().join(',') || 'legacy'
-      for (const mr of await gitlab.relatedMergeRequests(l.gitlabProjectId, l.iid!)) {
-        // Shown as links in the portal, like the webhook's (which validates them the same way).
-        if (/^https?:\/\//i.test(mr.web_url)) found.set(`${group}:${mr.project_id}!${mr.iid}`, { mr, scope })
-      }
+      const scope = await repoScope(deps, l.repo.connectionId)
+      for (const cr of await host.relatedChangeRequests(repoRef(l.repo), l.iid!)) keep(cr, scope)
     } catch (err) {
-      failed.push(err instanceof GitLabError ? err.code : 'internal')
+      failed.push(err instanceof HostError ? err.code : 'internal')
+    }
+  }
+  // Hosts that can read one change request (GitHub) also refresh the ones already known: a lost `closed` event.
+  const known = await deps.db
+    .select({ repo: projectRepos, number: mergeRequests.mrIid })
+    .from(mergeRequests)
+    .innerJoin(projectRepos, eq(projectRepos.id, mergeRequests.repoId))
+    .where(and(eq(mergeRequests.workItemId, run.id), eq(mergeRequests.state, 'opened')))
+  for (const k of known) {
+    const host = await hostForRepo(deps, k.repo)
+    if (!host?.getChangeRequest) continue
+    try {
+      keep(await host.getChangeRequest(repoRef(k.repo), k.number), await repoScope(deps, k.repo.connectionId))
+    } catch (err) {
+      failed.push(err instanceof HostError ? err.code : 'internal')
     }
   }
   await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
-    for (const { mr, scope } of found.values()) {
+    for (const { cr, scope } of found.values()) {
       await upsertMergeRequest(ctx, {
         scope,
-        gitlabProjectId: mr.project_id,
-        iid: mr.iid,
-        title: mr.title,
-        url: mr.web_url,
-        state: mr.state,
-        sourceBranch: mr.source_branch,
-        description: mr.description,
-        sourceProjectId: mr.source_project_id ?? null,
+        externalId: cr.repoExternalId,
+        iid: cr.number,
+        title: cr.title,
+        url: cr.url,
+        state: cr.state,
+        sourceBranch: cr.sourceBranch,
+        description: cr.body,
+        sourceProjectId: cr.sourceRepoExternalId,
+        headSha: cr.headSha,
+        draft: cr.draft,
       })
     }
     // An MR opened before the code-change attempt existed: nothing changed, so nothing queued its effect. Only

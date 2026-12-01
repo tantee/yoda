@@ -374,7 +374,7 @@ describe('requesters in the workflow', () => {
     const db = await testDb()
     const [repo] = await db
       .insert(projectRepos)
-      .values({ projectId: p, gitlabProjectId: 11, pathWithNamespace: 'dept/lab-report', webUrl: `${GITLAB}/dept/lab-report`, defaultBranch: 'main' })
+      .values({ projectId: p, externalId: 11, pathWithNamespace: 'dept/lab-report', webUrl: `${GITLAB}/dept/lab-report`, defaultBranch: 'main' })
       .returning()
     await db.insert(workItemRepos).values({ workItemId: wi.id, repoId: repo!.id, issueIid: 3, issueUrl: `${GITLAB}/dept/lab-report/-/issues/3`, syncStatus: 'synced' })
     const [mr] = await db
@@ -384,7 +384,7 @@ describe('requesters in the workflow', () => {
     await db.insert(events).values({
       projectId: p,
       workItemId: wi.id,
-      type: 'gitlab.mr_merged',
+      type: 'code.mr_merged',
       actorKind: 'system',
       payload: { mergeRequestId: mr!.id, path: 'dept/lab-report', mrIid: 5, url: mr!.url },
     })

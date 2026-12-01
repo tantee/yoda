@@ -4,6 +4,56 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.14.0 — 2026-12-01
+
+GitHub, next to GitLab (the second phase of [code hosts](docs/design/code-hosts-proposal.md)): a **GitHub App** for
+organisations, or a **personal access token** for a personal account. Repositories, issues, pull requests,
+comments, checks and deployments work as they do with GitLab, and a work item may mix GitLab and GitHub repos.
+Nothing to do before or after upgrading from 1.13.0.
+
+### GitHub
+
+- **System settings → Code hosts → Add code host** now offers **GitHub App** and **GitHub token**. *GitHub App*
+  creates the App on GitHub for you (the manifest flow): Yoda prepares its permissions, events and webhook, you
+  confirm on GitHub, GitHub sends you back with the App's id, private key and webhook secret (stored encrypted;
+  GitHub's client secret is not kept), and you install it on your organisations, choosing their repositories. One
+  App can be installed on several organisations; the list shows each installation. *GitHub token* takes a
+  fine-grained or classic personal access token and a webhook secret you set on the repository or organisation.
+- **Pull requests drive the steps like merge requests:** a pull request opened from the work item's branch (or
+  closing its issue) accepts the implement task; once every repo of the item has a merged pull or merge request,
+  the review is approved. Drafts count as opened. A pull request from a fork is never linked.
+- **Checks:** GitHub's check runs, check suites, commit statuses and workflow runs on the pull request's head
+  commit are combined into the same pipeline states as GitLab's (pending, running, passed, failed, canceled), and a
+  failure tells the implementer, once.
+- **Issues and comments:** the portal's issue section is written to the GitHub issue as to GitLab's; a developer's
+  comment on it becomes a draft note that never reaches the AI until staff confirm it. Importing an issue refuses a
+  pull request number.
+- **Deployments:** a successful deployment's environment URL feeds Yoda Reporter's URL mapping (a production
+  deployment is a production site).
+- **Webhooks:** `https://<portal>/api/webhooks/github/<connection id>`, verified with GitHub's HMAC SHA-256 signature
+  over the exact body; any refusal is the same 401. A renamed repository is followed.
+- **Security:** core's App tokens are installation tokens narrowed to the one repository a call is for, with
+  read-only contents (never permission to push, even when GitHub refuses part of the asked permissions: then only
+  issues and pull requests, or nothing); a token GitHub revokes is replaced at once. Webhook links must be https,
+  and repository paths cannot climb out of GitHub's repo API. Every call goes through the outbound rules. Only
+  `https://github.com` is accepted for now (GitHub Enterprise Server comes later).
+- A personal access token's owner is a person: their own comments on portal issues are kept (only a GitHub App's
+  bot is skipped by id; the portal's own comments carry its marker).
+
+### Also
+
+- Timeline events are host-neutral: the `gitlab.*` events are now `code.*` (stored history is renamed by the
+  migration), and their labels read "merge request / PR".
+- Work item code panels write GitHub pull requests as `#7` and GitLab merge requests as `!7`.
+- The API's `Repo` gains `externalId` (the host's id); `gitlabProjectId` stays one more release as its alias.
+
+### Upgrading from 1.13.0
+
+- Migration `0032_code_hosts_github`: GitHub App fields, installations, `project_repos.external_id` as a bigint,
+  the pull request head commit and draft flag, GitHub comment notes, and the `code.*` event rename.
+- Runners keep using their own git credentials; for a GitHub repo, key the clone as `"github.com/<owner>/<repo>"`
+  (or the bare `"<owner>/<repo>"`) in the runner's `repos`.
+
 ## 1.13.0 — 2026-12-01
 
 Yoda Reporter is ready for the Chrome Web Store and Edge Add-ons: staff install it with one click from Help instead

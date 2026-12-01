@@ -27,7 +27,7 @@ const loadSoon = debounceMax(load, 1000, 5000)
 onBeforeUnmount(loadSoon.cancel)
 onMounted(load)
 
-const RELOAD_ON = ['work_item.', 'task.', 'discussion.', 'gitlab.issue_sync', 'ai.budget']
+const RELOAD_ON = ['work_item.', 'task.', 'discussion.', 'code.issue_sync', 'ai.budget']
 useLiveEvents((e: LiveEvent) => {
   if (RELOAD_ON.some(p => e.type.startsWith(p))) loadSoon()
 }, loadSoon)

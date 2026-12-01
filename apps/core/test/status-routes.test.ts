@@ -161,7 +161,7 @@ describe('status routes', () => {
     const item = await createItem(id)
     const [repo] = await db
       .insert(projectRepos)
-      .values({ projectId: id, gitlabProjectId: 7, pathWithNamespace: 'group/app', webUrl: 'https://gitlab.example.org/group/app' })
+      .values({ projectId: id, externalId: 7, pathWithNamespace: 'group/app', webUrl: 'https://gitlab.example.org/group/app' })
       .returning()
     await db.insert(workItemRepos).values({ workItemId: item.id, repoId: repo!.id, syncStatus: 'failed', syncError: 'http_500' })
     // A finished item's failed sync no longer blocks the project.

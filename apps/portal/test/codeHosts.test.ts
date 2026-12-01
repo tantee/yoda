@@ -44,6 +44,8 @@ const conn = (over: Partial<CodeHostConnection>): CodeHostConnection => ({
   repoCount: 3,
   webhookPath: '/api/webhooks/gitlab/00000000-0000-4000-8000-000000000001',
   legacyWebhookPath: '/api/gitlab/webhook',
+  appSlug: null,
+  installations: [],
   version: 1,
   updatedAt: '2026-12-01T00:00:00.000Z',
   ...over,
@@ -121,12 +123,53 @@ describe('System settings › Code hosts', () => {
   })
 })
 
+describe('System settings › Code hosts: GitHub', () => {
+  const app = conn({
+    id: '00000000-0000-4000-8000-000000000003',
+    slug: 'acme',
+    name: 'GitHub (acme)',
+    type: 'github',
+    baseUrl: 'https://github.com',
+    credentialType: 'app',
+    appSlug: 'yoda-acme',
+    legacy: false,
+    isDefault: false,
+    legacyWebhookPath: null,
+    webhookPath: '/api/webhooks/github/00000000-0000-4000-8000-000000000003',
+    installations: [
+      { id: 77, accountLogin: 'acme', accountType: 'Organization', repositorySelection: 'selected', suspended: false },
+      { id: 78, accountLogin: 'acme-labs', accountType: 'Organization', repositorySelection: 'all', suspended: true },
+    ],
+  })
+  const pat = conn({ id: '00000000-0000-4000-8000-000000000004', slug: 'mine', name: 'GitHub (me)', type: 'github', baseUrl: 'https://github.com', credentialType: 'fine_grained_pat', legacy: false, isDefault: false, legacyWebhookPath: null, webhookPath: '/api/webhooks/github/00000000-0000-4000-8000-000000000004' })
+
+  it('shows an App\'s installations with install and refresh, and the webhook steps per kind', async () => {
+    const api = stubApi((url) => (url === '/admin/code-hosts' ? [HOSTS[0], app, pat] : {}))
+    const w = mountIt(CodeHosts, { refresh: 0, webhookUrl: (p: string) => `https://portal.example.org${p}` })
+    await flushPromises()
+    expect(w.get('[data-testid="code-host-acme"] [data-testid="code-host-credential"]').text()).toBe('codeHosts.credential.app · yoda-acme')
+    expect(w.get('[data-testid="code-host-mine"] [data-testid="code-host-credential"]').text()).toBe('codeHosts.credential.fine_grained_pat')
+    const installs = w.get('[data-testid="code-host-installs-acme"]')
+    expect(installs.text()).toContain('acme-labs')
+    expect(installs.text()).toContain('codeHosts.installSuspended')
+    expect(w.get('[data-testid="code-host-install-acme"]').attributes('href')).toBe('https://github.com/apps/yoda-acme/installations/new')
+    await w.get('[data-testid="code-host-refresh-acme"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`/admin/code-hosts/${app.id}/installations/refresh`, { method: 'POST' })
+    await w.get('[data-testid="code-host-webhook-acme"]').trigger('click')
+    expect(w.get('[data-testid="code-host-webhook-panel-acme"]').text()).toContain('codeHosts.appWebhook')
+    await w.get('[data-testid="code-host-webhook-mine"]').trigger('click')
+    expect(w.get('[data-testid="code-host-webhook-panel-mine"]').text()).toContain('codeHosts.githubSteps.2')
+  })
+})
+
 describe('Project › Repository tab', () => {
   const PROJECT = '00000000-0000-4000-8000-0000000000aa'
-  const projectHosts: ProjectCodeHost[] = HOSTS.map((h) => ({ id: h.id, slug: h.slug, name: h.name, type: 'gitlab', host: h.host, baseUrl: h.baseUrl, isDefault: h.isDefault, connected: true }))
+  const projectHosts: ProjectCodeHost[] = HOSTS.map((h) => ({ id: h.id, slug: h.slug, name: h.name, type: 'gitlab', host: h.host, baseUrl: h.baseUrl, isDefault: h.isDefault, credentialType: 'access_token', connected: true }))
   const repo: Repo = {
     id: '00000000-0000-4000-8000-0000000000bb',
     projectId: PROJECT,
+    externalId: 42,
     gitlabProjectId: 42,
     pathWithNamespace: 'team/app',
     webUrl: 'https://code.example.com/team/app',

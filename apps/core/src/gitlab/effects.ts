@@ -96,7 +96,7 @@ export async function latestMergedMrs(tx: Tx, workItemIds: string[]): Promise<st
   if (!workItemIds.length) return []
   const rows = await tx.execute<{ id: string }>(sql`
     SELECT DISTINCT ON (m.work_item_id) m.id FROM merge_requests m
-    LEFT JOIN events e ON e.work_item_id = m.work_item_id AND e.type = 'gitlab.mr_merged' AND e.payload->>'mergeRequestId' = m.id::text
+    LEFT JOIN events e ON e.work_item_id = m.work_item_id AND e.type = 'code.mr_merged' AND e.payload->>'mergeRequestId' = m.id::text
     WHERE m.state = 'merged' AND m.work_item_id IN (${sql.join(workItemIds.map((id) => sql`${id}::uuid`), sql`, `)})
     ORDER BY m.work_item_id, e.seq DESC NULLS LAST, m.id
   `)
@@ -147,7 +147,7 @@ async function acceptedImplementBefore(tx: Tx, workItemId: string, mergeRequestI
   return !!row
 }
 
-/** The MR's merge (its `gitlab.mr_merged` event on this work item) was recorded after the task was created. */
+/** The MR's merge (its `code.mr_merged` event on this work item) was recorded after the task was created. */
 async function mergedAfter(tx: Tx, workItemId: string, mergeRequestId: string, taskId: string): Promise<boolean> {
   const [mergedAt] = await tx
     .select({ seq: sql<string>`max(${events.seq})` })
@@ -155,7 +155,7 @@ async function mergedAfter(tx: Tx, workItemId: string, mergeRequestId: string, t
     .where(
       and(
         eq(events.workItemId, workItemId),
-        eq(events.type, 'gitlab.mr_merged'),
+        eq(events.type, 'code.mr_merged'),
         sql`${events.payload}->>'mergeRequestId' = ${mergeRequestId}`,
       ),
     )

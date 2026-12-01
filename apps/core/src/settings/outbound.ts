@@ -227,7 +227,7 @@ export async function resolveOutbound(rawHost: string, policy: OutboundPolicy = 
 export type SafeResponse = { status: number; headers: http.IncomingHttpHeaders; body: string }
 
 export type SafeFetchOptions = {
-  method?: 'GET' | 'POST' | 'PUT' | 'HEAD'
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'HEAD'
   headers?: Record<string, string>
   body?: string
   /** Whole request (default 10 s). */
@@ -337,14 +337,14 @@ export async function safeFetch(rawUrl: string | URL, opts: SafeFetchOptions = {
 /**
  * A `fetch` for API clients whose host an admin typed (the live GitLab client): every request goes through
  * `safeFetch` with `policy`, so it gets the same address rules, DNS pinning and no-redirect behaviour as the
- * settings test. GET, POST, PUT and HEAD with a string body only. Refusals and network failures reject with an
+ * settings test. GET, POST, PUT, PATCH and HEAD with a string body only. Refusals and network failures reject with an
  * `OutboundError` (a short code, never the URL).
  */
 export function outboundFetch(policy: OutboundPolicy, opts: { timeoutMs?: number; maxBytes?: number; userAgent?: string } = {}): typeof fetch {
   return (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = input instanceof Request ? input.url : input
     const method = (init.method ?? 'GET').toUpperCase()
-    if (method !== 'GET' && method !== 'POST' && method !== 'PUT' && method !== 'HEAD') throw new OutboundError('invalid_url')
+    if (method !== 'GET' && method !== 'POST' && method !== 'PUT' && method !== 'PATCH' && method !== 'HEAD') throw new OutboundError('invalid_url')
     if (init.body !== undefined && init.body !== null && typeof init.body !== 'string') throw new OutboundError('invalid_url')
     const headers: Record<string, string> = { 'user-agent': opts.userAgent ?? 'yoda-core' }
     new Headers(init.headers).forEach((v, k) => (headers[k] = v))

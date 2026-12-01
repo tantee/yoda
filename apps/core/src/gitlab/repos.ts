@@ -20,7 +20,8 @@ export function toRepo(r: typeof projectRepos.$inferSelect, conn: ConnRef): Repo
   return {
     id: r.id,
     projectId: r.projectId,
-    gitlabProjectId: r.gitlabProjectId,
+    externalId: r.externalId,
+    gitlabProjectId: r.externalId,
     pathWithNamespace: r.pathWithNamespace,
     webUrl: r.webUrl,
     defaultBranch: r.defaultBranch,

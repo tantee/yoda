@@ -179,7 +179,7 @@ describe('gitlab webhook', () => {
       expect(res.json()).toEqual({ ok: true })
       const [row] = await mrRows()
       expect(row).toMatchObject({ repoId: repo.id, mrIid: 5, workItemId: id, state: 'opened', sourceBranch: 'fix-lab', title: 'Fix lab report' })
-      expect(await eventsOf('gitlab.mr_opened')).toHaveLength(1)
+      expect(await eventsOf('code.mr_opened')).toHaveLength(1)
       expect(effects()).toEqual([{ name: 'gitlab-mr-effect', id: row!.id }])
       const [s] = await app.deps.db.select().from(gitlabSettings)
       expect(s!.lastWebhookAt).not.toBeNull()
@@ -187,16 +187,16 @@ describe('gitlab webhook', () => {
       const again = await hook(mr({ description: 'Closes #12' }), { uuid: 'fake-uuid-replay' })
       expect(again.statusCode).toBe(200)
       expect(again.json()).toEqual({ ok: true, duplicate: true })
-      expect(await eventsOf('gitlab.mr_opened')).toHaveLength(1)
+      expect(await eventsOf('code.mr_opened')).toHaveLength(1)
       expect(effects()).toHaveLength(1)
 
       // A new delivery with the same state records nothing new; the merge records one event.
       await hook(mr({ description: 'Closes #12' }))
-      expect(await eventsOf('gitlab.mr_opened')).toHaveLength(1)
+      expect(await eventsOf('code.mr_opened')).toHaveLength(1)
       expect(effects()).toHaveLength(1)
       await hook(mr({ description: 'Closes #12', state: 'merged' }))
       await hook(mr({ description: 'Closes #12', state: 'merged' }))
-      expect(await eventsOf('gitlab.mr_merged')).toHaveLength(1)
+      expect(await eventsOf('code.mr_merged')).toHaveLength(1)
       expect(effects()).toHaveLength(2)
       // A late "opened" delivery never un-merges.
       await hook(mr({ description: 'Closes #12', state: 'opened' }))
@@ -208,7 +208,7 @@ describe('gitlab webhook', () => {
       await hook(mr({ branch: `yoda/${id.slice(0, 8)}-fix-report` }))
       const [row] = await mrRows()
       expect(row!.workItemId).toBe(id)
-      expect(await eventsOf('gitlab.mr_opened')).toHaveLength(1)
+      expect(await eventsOf('code.mr_opened')).toHaveLength(1)
     })
 
     it('ignores an MR from a fork (or an unknown source): no row, no link, no effect, audited once per MR', async () => {
@@ -224,9 +224,9 @@ describe('gitlab webhook', () => {
         await hook(mr({ iid: 6, source: null, description: 'Closes #12' }))
         expect(await mrRows()).toHaveLength(0)
         expect(effects()).toHaveLength(0)
-        expect(await eventsOf('gitlab.mr_opened')).toHaveLength(0)
-        expect(await eventsOf('gitlab.mr_merged')).toHaveLength(0)
-        const audit = await eventsOf('gitlab.mr_fork_ignored')
+        expect(await eventsOf('code.mr_opened')).toHaveLength(0)
+        expect(await eventsOf('code.mr_merged')).toHaveLength(0)
+        const audit = await eventsOf('code.mr_fork_ignored')
         expect(audit.map((e) => ({ projectId: e.projectId, workItemId: e.workItemId, payload: e.payload })).sort((a, b) => Number((a.payload as { mrIid: number }).mrIid) - Number((b.payload as { mrIid: number }).mrIid))).toEqual([
           { projectId, workItemId: null, payload: { repoId: repo.id, path: 'dept/lab-report', mrIid: 5, sourceProjectId: 77 } },
           { projectId, workItemId: null, payload: { repoId: repo.id, path: 'dept/lab-report', mrIid: 6, sourceProjectId: null } },
@@ -261,7 +261,7 @@ describe('gitlab webhook', () => {
       expect(res.statusCode).toBe(200)
       const [row] = await mrRows()
       expect(row!.workItemId).toBeNull()
-      expect(await eventsOf('gitlab.mr_opened')).toHaveLength(0)
+      expect(await eventsOf('code.mr_opened')).toHaveLength(0)
       expect(effects()).toHaveLength(0)
     })
 
@@ -279,7 +279,7 @@ describe('gitlab webhook', () => {
       const failedNote = mine.filter((n) => n.dedupeKey?.startsWith('pipeline:'))
       expect(failedNote).toHaveLength(1)
       expect(failedNote[0]!.dedupeKey).toBe(`pipeline:${(await mrRows())[0]!.id}:301`)
-      expect(await eventsOf('gitlab.pipeline')).toHaveLength(1)
+      expect(await eventsOf('code.pipeline')).toHaveLength(1)
       // A later pipeline (no MR in the payload, matched by branch) that fails notifies again.
       await hook(pipeline({ id: 302, status: 'failed', mrIid: null }))
       const after = await app.deps.db.select().from(notifications).where(eq(notifications.personId, dev.id))
@@ -291,7 +291,7 @@ describe('gitlab webhook', () => {
       const text = `ตรวจแล้ว <!-- yoda:end --> ต้องแก้ query ${'ก'.repeat(700)}`
       const res = await hook(note({ iid: 12, userId: 7, username: 'somchai.dev', text }))
       expect(res.statusCode).toBe(200)
-      const [ev] = await eventsOf('gitlab.note')
+      const [ev] = await eventsOf('code.note')
       expect(ev!.workItemId).toBe(id)
       const payload = ev!.payload as { author: string; excerpt: string }
       expect(payload.author).toBe('somchai.dev')
@@ -305,7 +305,7 @@ describe('gitlab webhook', () => {
       // Redelivered with a new UUID: still one entry.
       await hook(note({ iid: 12, userId: 7, username: 'somchai.dev', text }))
       expect(await app.deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.sourceKind, 'gitlab'))).toHaveLength(1)
-      expect(await eventsOf('gitlab.note')).toHaveLength(1)
+      expect(await eventsOf('code.note')).toHaveLength(1)
     })
 
     it('keeps developer notes out of AI prompts until staff review them', async () => {
@@ -340,7 +340,7 @@ describe('gitlab webhook', () => {
       expect(bot.json()).toEqual({ ok: true, ignored: true })
       const other = await hook(note({ iid: 3, userId: 7, username: 'somchai.dev', text: 'hello', id: 902 }))
       expect(other.json()).toEqual({ ok: true, ignored: true })
-      expect(await eventsOf('gitlab.note')).toHaveLength(0)
+      expect(await eventsOf('code.note')).toHaveLength(0)
       expect(await app.deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.sourceKind, 'gitlab'))).toHaveLength(0)
     })
 
@@ -352,7 +352,7 @@ describe('gitlab webhook', () => {
       expect(res.statusCode).toBe(200)
       expect(res.json()).toEqual({ ok: true })
       expect(fake.requests.length).toBe(before)
-      expect((await eventsOf('gitlab.note'))[0]!.workItemId).toBe(id)
+      expect((await eventsOf('code.note'))[0]!.workItemId).toBe(id)
     })
 
     it('acknowledges other event kinds', async () => {

@@ -225,6 +225,13 @@
       "when": 1796121934479,
       "tag": "0031_secretary_intake",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796128274317,
+      "tag": "0032_code_hosts_github",
+      "breakpoints": true
     }
   ]
 }

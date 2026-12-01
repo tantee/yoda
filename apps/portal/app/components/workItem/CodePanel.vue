@@ -17,6 +17,8 @@ const managing = ref(false)
 
 /** Repos can be added at any time; a repo whose issue exists can't be removed (the server answers 409). */
 const canPick = computed(() => props.canManage && props.active)
+/** GitLab writes merge requests `!7`, GitHub pull requests `#7`. */
+const changeRef = (mr: { repoId: string; mrIid: number }) => `${code.value?.repos.find(r => r.id === mr.repoId)?.connection?.type === 'github' ? '#' : '!'}${mr.mrIid}`
 const withIssue = computed(() => new Set(code.value?.issues.filter(i => i.issueIid !== null).map(i => i.repoId) ?? []))
 const repoItemProps = (r: Repo) => (withIssue.value.has(r.id) ? { disabled: true, subtitle: t('gitlab.code.hasIssue') } : {})
 const repoPath = (repoId: string) => code.value?.repos.find(r => r.id === repoId)?.pathWithNamespace ?? ''
@@ -135,7 +137,7 @@ onMounted(load)
         <p v-if="!code.mergeRequests.length" class="text-medium-emphasis text-caption mb-0" data-testid="code-no-mrs">{{ t('gitlab.code.noMrs') }}</p>
         <div v-for="mr in code.mergeRequests" :key="mr.id" class="code-mr" data-testid="code-mr">
           <div class="code-row">
-            <a :href="mr.url" target="_blank" rel="noopener noreferrer" class="code-mr__title">!{{ mr.mrIid }} {{ mr.title }}</a>
+            <a :href="mr.url" target="_blank" rel="noopener noreferrer" class="code-mr__title">{{ changeRef(mr) }} {{ mr.title }}</a>
             <span class="code-row__end">
               <StatusChip v-if="mr.pipeline !== 'none'" kind="pipeline" :value="mr.pipeline" size="x-small" :label="t(`gitlab.pipeline.${mr.pipeline}`)" data-testid="code-mr-pipeline" />
             </span>

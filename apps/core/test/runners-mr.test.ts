@@ -103,7 +103,7 @@ beforeEach(async () => {
     .values({ workItemId: itemId, projectId, stepKey: 'dev', attempt: 1, type: 'ai', role: 'QC', executor: 'ai', state: 'open', templateTaskKey: 'draft-tests' })
   const [repo] = await db
     .insert(projectRepos)
-    .values({ projectId, gitlabProjectId: GL_PROJECT, pathWithNamespace: 'lab/report', webUrl: `${fake.url}/lab/report`, defaultBranch: 'main' })
+    .values({ projectId, externalId: GL_PROJECT, pathWithNamespace: 'lab/report', webUrl: `${fake.url}/lab/report`, defaultBranch: 'main' })
     .returning()
   repoId = repo!.id
   await db.insert(workItemRepos).values({ workItemId: itemId, repoId, issueIid: 7, issueUrl: `${fake.url}/lab/report/-/issues/7` })
@@ -129,7 +129,7 @@ describe('openMergeRequest', () => {
     expect(rows).toEqual([expect.objectContaining({ repoId, mrIid: mr!.iid, workItemId: itemId, state: 'opened', sourceBranch: branch, url: mr!.web_url })])
     expect((await runRow(runId)).branch).toBe(branch)
     const db = await testDb()
-    const [ev] = await db.select().from(events).where(eq(events.type, 'gitlab.mr_requested'))
+    const [ev] = await db.select().from(events).where(eq(events.type, 'code.mr_requested'))
     expect(ev).toMatchObject({
       workItemId: itemId,
       taskId: implement.id,
@@ -227,7 +227,7 @@ describe('openMergeRequest', () => {
     const db = await testDb()
     const [other] = await db
       .insert(projectRepos)
-      .values({ projectId, gitlabProjectId: 43, pathWithNamespace: 'lab/other', webUrl: `${fake.url}/lab/other`, defaultBranch: 'main' })
+      .values({ projectId, externalId: 43, pathWithNamespace: 'lab/other', webUrl: `${fake.url}/lab/other`, defaultBranch: 'main' })
       .returning()
     const runId = await claim()
     await rejects(open(runId, { repoId: other!.id }), 422, 'repo_not_found')
