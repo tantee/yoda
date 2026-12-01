@@ -1,3 +1,5 @@
+import { OutboundError, outboundFetch, type OutboundPolicy } from '../settings/outbound.js'
+
 export type GitLabErrorCode = 'not_found' | 'forbidden' | 'unavailable' | 'bad_request'
 
 /** Thrown for every failed GitLab call. The message never contains the token or the request URL. */
@@ -15,6 +17,11 @@ export class GitLabError extends Error {
 export type GitLabClientOptions = {
   baseUrl: string
   token: string
+  /**
+   * The outbound rules every request goes through (`safeFetch`, as the settings test): no metadata, link-local or
+   * compose addresses, DNS pinned, no redirects. Ignored when `fetch` is given (tests).
+   */
+  policy: OutboundPolicy
   fetch?: typeof fetch
   timeoutMs?: number
   /** Base of the exponential backoff between retries (default 500 ms); tests lower it. */
@@ -22,6 +29,8 @@ export type GitLabClientOptions = {
 }
 
 const MAX_RETRIES = 2
+/** A page of 100 issues, MRs or environments stays well under this. */
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 const MAX_RETRY_AFTER_MS = 30_000
 
 function codeFor(status: number): GitLabErrorCode {
@@ -43,6 +52,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 export type GitLabMergeRequest = {
   project_id: number
+  /** Differs from `project_id` for an MR from a fork. */
+  source_project_id?: number | null
   iid: number
   title: string
   web_url: string
@@ -66,8 +77,8 @@ export class GitLabClient {
   constructor(opts: GitLabClientOptions) {
     this.api = `${opts.baseUrl.replace(/\/+$/, '')}/api/v4`
     this.token = opts.token
-    this.fetchFn = opts.fetch ?? fetch
     this.timeoutMs = opts.timeoutMs ?? 10_000
+    this.fetchFn = opts.fetch ?? outboundFetch(opts.policy, { timeoutMs: this.timeoutMs, maxBytes: MAX_RESPONSE_BYTES })
     this.retryBaseMs = opts.retryBaseMs ?? 500
   }
 
@@ -75,6 +86,7 @@ export class GitLabClient {
     const url = `${this.api}${path}`
     for (let attempt = 0; ; attempt++) {
       let res: Response | null = null
+      let refused: string | null = null
       try {
         res = await this.fetchFn(url, {
           method,
@@ -86,10 +98,13 @@ export class GitLabClient {
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: AbortSignal.timeout(this.timeoutMs),
         })
-      } catch {
-        // Network failure or timeout: the underlying error may embed the URL, so it is dropped.
+      } catch (err) {
+        // Network failure or timeout: the underlying error may embed the URL, so it is dropped. An outbound refusal
+        // keeps its short code (no address or URL in it); it is never retried.
         res = null
+        if (err instanceof OutboundError && err.code !== 'timeout' && err.code !== 'connect_failed' && err.code !== 'dns_failed') refused = err.code
       }
+      if (refused) throw new GitLabError(`GitLab ${method} request refused by the outbound rules (${refused})`, null, 'unavailable')
       if (res && res.ok) {
         if (res.status === 204) return undefined as T
         try {

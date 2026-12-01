@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { Repo, Task, WorkItemDetail } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, notifications } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { PORTAL_NOTE_MARKER } from '../src/gitlab/issue-section.js'
@@ -40,7 +40,7 @@ const hook = (payload: unknown, opts: { token?: string | null; uuid?: string; ev
   return app.inject({ method: 'POST', url: '/gitlab/webhook', headers, payload: typeof payload === 'string' ? payload : JSON.stringify(payload) })
 }
 
-const mr = (o: { project?: number; iid?: number; state?: string; description?: string; branch?: string; title?: string }) => ({
+const mr = (o: { project?: number; iid?: number; state?: string; description?: string; branch?: string; title?: string; source?: number | null }) => ({
   object_kind: 'merge_request',
   project: { id: o.project ?? 11, path_with_namespace: 'dept/lab-report' },
   user: { id: 7, username: 'somchai.dev' },
@@ -52,6 +52,7 @@ const mr = (o: { project?: number; iid?: number; state?: string; description?: s
     action: 'open',
     source_branch: o.branch ?? 'fix-lab',
     description: o.description ?? '',
+    source_project_id: o.source === undefined ? (o.project ?? 11) : o.source,
   },
 })
 
@@ -83,7 +84,7 @@ async function setup(opts: { secret?: boolean } = {}) {
     sent.push({ name, id: data.id })
     return send(name, data)
   }
-  app = await makeApp({ jobs, gitlab: new GitLabClient({ baseUrl: fake.url, token: 'fake-test-token', retryBaseMs: 1 }) })
+  app = await makeApp({ jobs, gitlab: new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'fake-test-token', retryBaseMs: 1 }) })
   if (opts.secret !== false) app.deps.config.gitlabWebhookSecret = SECRET
   admin = await login(app, 'boss', { staff: true })
   pm = await login(app, 'pm', { staff: true })
@@ -208,6 +209,41 @@ describe('gitlab webhook', () => {
       const [row] = await mrRows()
       expect(row!.workItemId).toBe(id)
       expect(await eventsOf('gitlab.mr_opened')).toHaveLength(1)
+    })
+
+    it('ignores an MR from a fork (or an unknown source): no row, no link, no effect, audited once per MR', async () => {
+      const id = await itemInDev()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const fork = { source: 77, description: 'Closes #12', branch: `yoda/${id.slice(0, 8)}-fix-report` }
+        const res = await hook(mr(fork))
+        expect(res.statusCode).toBe(200)
+        expect(res.json()).toEqual({ ok: true, ignored: true })
+        await hook(mr({ ...fork, state: 'merged' }))
+        // GitLab left the source out: treated the same (never trusted).
+        await hook(mr({ iid: 6, source: null, description: 'Closes #12' }))
+        expect(await mrRows()).toHaveLength(0)
+        expect(effects()).toHaveLength(0)
+        expect(await eventsOf('gitlab.mr_opened')).toHaveLength(0)
+        expect(await eventsOf('gitlab.mr_merged')).toHaveLength(0)
+        const audit = await eventsOf('gitlab.mr_fork_ignored')
+        expect(audit.map((e) => ({ projectId: e.projectId, workItemId: e.workItemId, payload: e.payload })).sort((a, b) => Number((a.payload as { mrIid: number }).mrIid) - Number((b.payload as { mrIid: number }).mrIid))).toEqual([
+          { projectId, workItemId: null, payload: { repoId: repo.id, path: 'dept/lab-report', mrIid: 5, sourceProjectId: 77 } },
+          { projectId, workItemId: null, payload: { repoId: repo.id, path: 'dept/lab-report', mrIid: 6, sourceProjectId: null } },
+        ])
+        expect(warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('ignored MR'))).toEqual([
+          'gitlab: ignored MR !5 of project 11 from source project 77 (not the target project)',
+          'gitlab: ignored MR !5 of project 11 from source project 77 (not the target project)',
+          'gitlab: ignored MR !6 of project 11 from source project unknown (not the target project)',
+        ])
+        // The implement task is untouched.
+        expect((await active(id, 'implement')).state).not.toBe('accepted')
+        // The same MR from the project itself is still recorded and linked.
+        await hook(mr({ iid: 7, description: 'Closes #12' }))
+        expect((await mrRows()).map((r) => [r.mrIid, r.workItemId])).toEqual([[7, id]])
+      } finally {
+        warn.mockRestore()
+      }
     })
 
     it('ignores an MR in a GitLab project no portal project links', async () => {

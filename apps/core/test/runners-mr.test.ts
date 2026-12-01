@@ -83,7 +83,7 @@ beforeEach(async () => {
   await resetDb(db)
   fake = await startFakeGitLab()
   fake.addProject('lab/report', GL_PROJECT)
-  await makeDeps(new GitLabClient({ baseUrl: fake.url, token: 'fake-test-token', retryBaseMs: 1 }))
+  await makeDeps(new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'fake-test-token', retryBaseMs: 1 }))
   owner = await person('dev')
   const [p] = await db.insert(projects).values({ name: 'Lab', autonomy: 'auto-assign' }).returning()
   projectId = p!.id
@@ -154,7 +154,7 @@ describe('openMergeRequest', () => {
   })
 
   it('createMergeRequest: GitLab\'s 409 for an open MR on the branch returns that MR', async () => {
-    const client = new GitLabClient({ baseUrl: fake.url, token: 'fake-test-token', retryBaseMs: 1 })
+    const client = new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'fake-test-token', retryBaseMs: 1 })
     const input = { sourceBranch: branch, targetBranch: 'main', title: 'T', description: 'D', removeSourceBranch: true as const }
     const first = await client.createMergeRequest(GL_PROJECT, input)
     const again = await client.createMergeRequest(GL_PROJECT, input)
@@ -285,7 +285,7 @@ describe('openMergeRequest', () => {
     await handleWebhook(deps, 'fake-uuid-1', {
       object_kind: 'merge_request',
       project: { id: GL_PROJECT },
-      object_attributes: { iid: mrIid, title: mr.title, url, state: 'opened', source_branch: branch, description: mr.description },
+      object_attributes: { iid: mrIid, title: mr.title, url, state: 'opened', source_branch: branch, description: mr.description, source_project_id: GL_PROJECT },
     }, null)
     await jobs.drain()
     expect(await mrRows()).toHaveLength(1)

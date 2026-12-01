@@ -11,7 +11,7 @@ beforeEach(async () => {
   fake = await startFakeGitLab()
   fake.requireToken(TOKEN)
   fake.addProject('group/sub/app', 42)
-  client = new GitLabClient({ baseUrl: fake.url, token: TOKEN, retryBaseMs: 5, timeoutMs: 300 })
+  client = new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: TOKEN, retryBaseMs: 5, timeoutMs: 300 })
 })
 afterEach(() => fake.stop())
 
@@ -90,7 +90,7 @@ describe('GitLabClient', () => {
   })
 
   it('maps 401 to forbidden without retry', async () => {
-    const bad = new GitLabClient({ baseUrl: fake.url, token: 'wrong-token-xyz', retryBaseMs: 5 })
+    const bad = new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'wrong-token-xyz', retryBaseMs: 5 })
     const e = await caught(bad.getProject(42))
     expect(e).toMatchObject({ code: 'forbidden', status: 401 })
     expect(fake.requests).toHaveLength(1)
@@ -111,8 +111,8 @@ describe('GitLabClient', () => {
     const errs: GitLabError[] = []
     fake.failNext(500, 3)
     errs.push(await caught(client.getProject(42)))
-    errs.push(await caught(new GitLabClient({ baseUrl: fake.url, token: TOKEN, fetch: () => Promise.reject(new Error(`boom ${fake.url}`)), retryBaseMs: 1 }).currentUser()))
-    errs.push(await caught(new GitLabClient({ baseUrl: fake.url, token: 'other-token-abc' }).getProject(42)))
+    errs.push(await caught(new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: TOKEN, fetch: () => Promise.reject(new Error(`boom ${fake.url}`)), retryBaseMs: 1 }).currentUser()))
+    errs.push(await caught(new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'other-token-abc' }).getProject(42)))
     fake.delayNext(1000, 3)
     errs.push(await caught(client.currentUser()))
     for (const e of errs) {
@@ -123,5 +123,39 @@ describe('GitLabClient', () => {
       }
     }
     expect(fake.requests.some((r) => JSON.stringify(r).includes(TOKEN))).toBe(false)
+  })
+
+  describe('outbound rules (the same safeFetch rules as the settings test)', () => {
+    it('refuses loopback unless the policy allows it, without connecting or retrying', async () => {
+      const strict = new GitLabClient({ baseUrl: fake.url, policy: {}, token: TOKEN, retryBaseMs: 1 })
+      const e = await caught(strict.getProject(42))
+      expect(e).toMatchObject({ code: 'unavailable', status: null })
+      expect(e.message).toContain('blocked_address')
+      expect(e.message).not.toContain(fake.url)
+      expect(fake.requests).toHaveLength(0)
+    })
+
+    it('refuses cloud metadata and blocked addresses (core, compose services)', async () => {
+      const metadata = new GitLabClient({ baseUrl: 'http://169.254.169.254', policy: { allowLoopback: true }, token: TOKEN, retryBaseMs: 1 })
+      expect((await caught(metadata.currentUser())).message).toContain('blocked_address')
+      const named = new GitLabClient({ baseUrl: 'http://metadata.google.internal', policy: { allowLoopback: true }, token: TOKEN, retryBaseMs: 1 })
+      expect((await caught(named.currentUser())).message).toContain('blocked_host')
+      const own = new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true, blockedAddresses: new Set(['127.0.0.1']) }, token: TOKEN, retryBaseMs: 1 })
+      expect((await caught(own.getProject(42))).message).toContain('blocked_address')
+      expect(fake.requests).toHaveLength(0)
+    })
+
+    it('does not follow redirects', async () => {
+      fake.failNext(302, 1)
+      expect(await caught(client.getProject(42))).toMatchObject({ code: 'bad_request', status: 302 })
+      expect(fake.requests).toHaveLength(1)
+    })
+
+    it('sends PUT bodies through the guard', async () => {
+      const issue = await client.createIssue(42, { title: 'T', description: 'one' })
+      await client.updateIssue(42, issue.iid, { description: 'two' })
+      expect((await client.getIssue(42, issue.iid)).description).toBe('two')
+      expect(fake.requests.map((r) => r.method)).toEqual(['POST', 'PUT', 'GET'])
+    })
   })
 })
