@@ -11,9 +11,19 @@ export const Project = z.object({
   noAi: z.boolean(),
   autonomy: z.enum(['propose', 'auto-assign']),
   aiBudgetUsd: z.number().nullable(),
+  /**
+   * May the AI complete the intake step from a summary the requester confirmed in the chat? null follows the
+   * default: on for `auto-assign` projects. `propose` projects never skip intake (the PM confirms it).
+   */
+  aiIntake: z.boolean().nullable().default(null),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
+
+/** Whether the AI may complete intake in this project: `auto-assign` only, on unless turned off. */
+export function aiIntakeOn(p: { autonomy: string; aiIntake: boolean | null }): boolean {
+  return p.autonomy === 'auto-assign' && p.aiIntake !== false
+}
 
 /** `GET /projects` row: the project plus what the projects list shows (PM names, member count, last event). */
 export const ProjectListItem = Project.extend({
@@ -56,6 +66,7 @@ export const ProjectPatch = z
     autonomy: z.enum(['propose', 'auto-assign']),
     noAi: z.boolean(),
     aiBudgetUsd: AiBudgetUsd.nullable(),
+    aiIntake: z.boolean().nullable(),
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

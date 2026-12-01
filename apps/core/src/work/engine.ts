@@ -6,6 +6,7 @@ import {
   type WorkflowTemplateDef,
   type WorkItemCreate,
   type WorkItemPatch,
+  type WorkItemIntake,
   isExtensionOnlyTemplate,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, like, or, sql } from 'drizzle-orm'
@@ -46,6 +47,7 @@ import { createTaskAttempt } from './tasks.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
   notifyChangesRequested,
+  notifyIntakeByAi,
   notifyRequestEnded,
   notifyTaskAssigned,
 } from '../notifications/service.js'
@@ -122,6 +124,13 @@ export async function createWorkItem(
     repos?: { repoId: string; issueIid: number; issueUrl: string }[]
     /** Only the defect service (Yoda Reporter) may use an extension-only template (plan decision 12). */
     allowExtensionOnly?: boolean
+    /**
+     * The secretary creates it from a requester's confirmed chat intake: `me` (the requester) need not be a
+     * member, `ownerId` must be given, and no person is recorded as its creator.
+     */
+    system?: boolean
+    /** The chat intake summary the request came from (pre-fills, or lets the AI complete, the intake step). */
+    intake?: WorkItemIntake
   } = {},
 ): Promise<string> {
   const { tx } = ctx
@@ -130,7 +139,7 @@ export async function createWorkItem(
   }
   // Waits for any in-flight member removal, so the new item's tasks never go to a departing member.
   await lockProject(tx, projectId, 'share')
-  if (!me.isAdmin && !(await memberRoles(tx, projectId, me.id))) throw notFound()
+  if (opts.system ? !input.ownerId : !me.isAdmin && !(await memberRoles(tx, projectId, me.id))) throw notFound()
   const ownerId = input.ownerId ?? me.id
   if (!(await memberRoles(tx, projectId, ownerId))) throw notMember()
   // Any person may be the requester (staff or not); they need not be a project member.
@@ -152,7 +161,8 @@ export async function createWorkItem(
       priority: input.priority,
       ownerId,
       requesterId,
-      createdBy: me.id,
+      intake: opts.intake ?? null,
+      createdBy: opts.system ? null : me.id,
     })
     .returning({ id: workItems.id })
   const workItemId = row!.id
@@ -289,6 +299,13 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       continue
     }
 
+    // A requester's confirmed chat summary may stand for the intake step (first attempt only: a reopen to the
+    // intake step is the PM's again). The loop then continues as if the PM had accepted it.
+    if (item.intake?.completeByAi && status.def.intake?.step === step.key && step.tasks.every((t) => !lastAttempt.has(t.key))) {
+      await completeIntakeByAi(ctx, item, step, item.intake)
+      continue
+    }
+
     for (const t of step.tasks) {
       if (satisfied(t.key) || active.has(t.key) || !t.dependsOn.every(satisfied)) continue
       const prev = latest.get(t.key)
@@ -308,6 +325,47 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
     }
     return
   }
+}
+
+/**
+ * The intake step's tasks, accepted by the AI with the requester's confirmed summary as their result; the
+ * timeline says so and the project's PMs are told (not asked). Guard rails still apply when the step advances.
+ */
+async function completeIntakeByAi(ctx: WorkCtx, item: WorkItemRow, step: StepStatus['step'], intake: WorkItemIntake): Promise<void> {
+  for (const t of step.tasks) {
+    const [row] = await ctx.tx
+      .insert(tasks)
+      .values({
+        workItemId: item.id,
+        projectId: item.projectId,
+        stepKey: step.key,
+        templateTaskKey: t.key,
+        attempt: 1,
+        type: t.type,
+        role: t.role,
+        executor: 'ai',
+        state: 'accepted',
+        result: {
+          text: intake.text,
+          ...(t.type === 'approval' || t.type === 'review' ? { decision: 'approve' as const } : {}),
+          attachmentIds: [],
+          confidence: intake.confidence,
+          missing: intake.missing,
+        },
+      })
+      .returning({ id: tasks.id })
+    const base = { projectId: item.projectId, workItemId: item.id, taskId: row!.id }
+    await recordEvent(ctx, { type: 'task.created', ...base })
+    await recordEvent(ctx, { type: 'task.accepted', ...base, payload: { byAi: true, intake: true } })
+  }
+  await recordEvent(ctx, {
+    type: 'work_item.intake_by_ai',
+    projectId: item.projectId,
+    workItemId: item.id,
+    taskId: null,
+    payload: { step: step.key, sessionId: intake.sessionId, confirmedBy: intake.confirmedBy },
+  })
+  await notifyIntakeByAi(ctx, { projectId: item.projectId, workItemId: item.id, title: item.title })
 }
 
 async function projectAutonomy(tx: Tx, projectId: string): Promise<string> {

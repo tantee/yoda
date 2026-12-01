@@ -3,6 +3,7 @@ import {
   Priority,
   Proposal,
   WorkItemCreate,
+  WorkItemIntake,
   type Me,
   type ProposalDecision,
   type ProposalKind,
@@ -261,7 +262,9 @@ export async function decideProposal(ctx: WorkCtx, me: Me, id: string, decision:
         priority: payload.priority ?? 'normal',
         requesterId: requested ?? (behalf && !behalfCanCreate ? behalf.id : undefined),
       })
-      const workItemId = await createWorkItem(ctx, creator, target, input)
+      // A request confirmed in the chat intake: its summary pre-fills the intake step (the PM decides it).
+      const intake = WorkItemIntake.safeParse(payload.intake)
+      const workItemId = await createWorkItem(ctx, creator, target, input, intake.success ? { intake: { ...intake.data, completeByAi: false } } : {})
       if (p.onBehalfOf) await linkIntakeUploads(tx, p.onBehalfOf, payload.attachmentIds, target, workItemId)
       await setState(ctx, p, 'accepted', me, note, { projectId: target, workItemId })
       return { superseded: false }
@@ -295,7 +298,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  * rule as a requester's own chat files on a task submit: uploaded by `personId` to a conversation they own and
  * not yet in any project. Ids that no longer qualify (deleted, already linked elsewhere) are skipped.
  */
-async function linkIntakeUploads(tx: Tx, personId: string, raw: unknown, projectId: string, workItemId: string): Promise<void> {
+export async function linkIntakeUploads(tx: Tx, personId: string, raw: unknown, projectId: string, workItemId: string): Promise<void> {
   const ids = Array.isArray(raw) ? [...new Set(raw.filter((x): x is string => typeof x === 'string' && UUID.test(x)))] : []
   if (!ids.length) return
   await tx

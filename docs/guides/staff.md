@@ -95,6 +95,11 @@ development, testing, close), and each step holds tasks for people and AI.
 - Roles are per project (BA, SA, DEV, QC, PM); the AI proposes assignees by role and current load.
 - **Autonomy**: *Propose* (the AI proposes who should do each task and a PM confirms) or *Auto-assign* (the
   proposed person is assigned straight away).
+- **AI intake** (*Allow AI to complete intake*, auto-assign projects only, on unless a PM turns it off): when a
+  requester confirms a complete, clear summary in the chat, the AI accepts the request itself and the PM is told,
+  not asked. Urgent or unclear requests still go to the PM; in *Propose* projects the PM always confirms intake.
+
+![The AI intake setting under the autonomy setting](../images/staff-project-ai-intake.webp)
 - **Knowledge** holds the project's facts, decisions and documents, shared by people and AI. Facts the AI saves
   from chat stay drafts until a person confirms them.
 
@@ -113,6 +118,35 @@ have their own threads too.
   line.
 - A thread that a requester can see says so at the top. Do not post internal notes there.
 
+### New requests: one question at a time
+
+When you (or a requester) ask for something new in **My assistant**, the secretary first works out what kind of
+request it is (a bug, a change, a new feature, data or a report, access) and which project it concerns, then asks
+for what that kind of request needs, **one question per reply**. Most questions come with suggested answers as
+buttons, plus **Skip / I don't know**; you can always type instead. It never asks again for what you already
+said, what your files show or what your Yoda Reporter report contains, and it asks at most six questions.
+
+![The secretary asks one question with answer buttons](../images/chat-intake-question.webp)
+
+Then it shows a **request summary**: title, type, project, a short description, your answers quoted word for
+word, urgency and files. Press **ยืนยันส่ง** (*Confirm and send*) to create it, or **แก้ไข** (*Edit*) to change
+something; nothing is created before you confirm. Your own request becomes a work item in the project straight
+away (its summary is the description); a requester's goes to the team, or, in an auto-assign project where the
+AI may complete intake, starts past the intake step. The secretary never sets priority or assigns anyone itself:
+the urgency in the summary is the one you confirmed.
+
+![The request summary with Confirm and send / Edit](../images/chat-intake-summary.webp)
+
+**For the PM.** The intake task of a request that came from the chat shows **AI intake summary (confirmed by the
+requester)** under *From the previous step*, ready to copy into your decision. When the AI completed intake
+itself, the timeline says **Intake completed by AI from a confirmed requester summary**, and you get a
+notification instead of a task; the guard rails (high or urgent priority, an unsure AI, the budget, a missing
+role) still hand the next step to you.
+
+![The intake task with the confirmed summary pre-filled](../images/staff-intake-prefilled.webp)
+
+![A work item whose intake the AI completed](../images/staff-intake-by-ai.webp)
+
 ### From LINE or Telegram
 
 When your IT team has turned it on, you can also talk to the secretary from LINE or Telegram: link the account in
@@ -120,7 +154,8 @@ When your IT team has turned it on, you can also talk to the secretary from LINE
 It is the same conversation as **My assistant** here, with the same permissions; messages from there are marked
 LINE or Telegram, and photos, files and voice messages you send are saved in the chat. When the secretary
 prepares something to confirm, buttons under its reply (**ยืนยัน** / **ยกเลิก**) confirm or dismiss it, as on the
-web. In **Notification settings** you can mark files you send from LINE or Telegram as "do not send to AI".
+web. Intake questions come with the same answer buttons (LINE quick replies, Telegram buttons), and a summary
+with **ยืนยันส่ง** / **แก้ไข**; you can start a request on the web and finish it on LINE, or the other way round. In **Notification settings** you can mark files you send from LINE or Telegram as "do not send to AI".
 
 ![Chat with the assistant in notification settings](../images/staff-channel-chat-settings.webp)
 

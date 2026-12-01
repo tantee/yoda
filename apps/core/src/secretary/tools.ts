@@ -4,8 +4,8 @@ import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { errorSummary, type AiGateway } from '../ai/gateway.js'
 import { HttpError, notFound } from '../auth/plugin.js'
-import type { Db, Tx } from '../db/client.js'
-import { attachments, conversations, knowledgeEntries, people, projects, workItems } from '../db/schema.js'
+import type { Db } from '../db/client.js'
+import { knowledgeEntries, people, projects, workItems } from '../db/schema.js'
 import { redactToolOutput } from '../defects/ai-view.js'
 import { codeSummary, withoutGitLabLinks } from '../gitlab/repos.js'
 import { createEntry, notGitLabDraft } from '../knowledge/service.js'
@@ -20,7 +20,7 @@ import { latestTemplate } from '../workflow/seed.js'
  * A tool's write, applied only after the model's reply succeeded, in the same transaction that posts the reply
  * (so a failed or aborted chat leaves nothing half-done). `apply` re-checks permissions inside the transaction.
  */
-export type PendingAction = (ctx: WorkCtx) => Promise<ActionCard>
+export type PendingAction = (ctx: WorkCtx) => Promise<ActionCard | ActionCard[] | null>
 
 /** A refusal whose message is safe to show the model and the person (no ids, SQL or stack). */
 export class ToolRefusal extends Error {
@@ -418,6 +418,8 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
   }
   // The person's to-do spans all their projects: personal chat only.
   if (scope.projectId) delete tools.my_todo
+  // In the person's own chat a new request goes through the intake (summary, then their confirm button).
+  else delete tools.propose_work_item
   if (scope.requesterVisible) {
     delete tools.search_knowledge
     delete tools.project_status
@@ -474,62 +476,12 @@ function requesterTools(deps: ToolDeps, me: Me, pending: PendingAction[]): ToolS
         }
       }),
     }),
-
-    submit_request: tool({
-      description:
-        'Send a new request to the team, optionally with files the person uploaded in this chat. The team confirms it and chooses the project.',
-      inputSchema: z.object({
-        title: z.string().trim().min(1).max(200),
-        description: z.string().max(10000),
-        attachmentIds: z.array(uuid).max(10).default([]),
-      }),
-      execute: guarded(async ({ title, description, attachmentIds }) => {
-        const ids = [...new Set(attachmentIds)]
-        await requireOwnIntakeUploads(db, me, ids)
-        const templates = await listTemplates(db)
-        const templateKey = templates.find((t) => t.key === 'software-change')?.key ?? templates[0]?.key
-        if (!templateKey) throw new ToolRefusal('Requests cannot be submitted right now.')
-        const payload = { ...WorkItemCreate.parse({ title, description, templateKey, priority: 'normal' }), attachmentIds: ids }
-        pending.push(async (ctx) => {
-          await requireOwnIntakeUploads(ctx.tx, me, ids)
-          const proposalId = await createProposal(ctx, {
-            projectId: null,
-            workItemId: null,
-            kind: 'create_work_item',
-            summary: title,
-            reason: '',
-            payload,
-            onBehalfOf: me.id,
-          })
-          return { type: 'proposal', proposalId }
-        })
-        return { status: 'prepared', note: 'The request will be sent to the team when your reply is posted; they will confirm it.' }
-      }),
-    }),
   }
 }
 
 async function requirePerson(db: Db, id: string): Promise<void> {
   const [p] = await db.select({ id: people.id }).from(people).where(eq(people.id, id))
   if (!p) throw new ToolRefusal('That requester is not a known person.')
-}
-
-/** Every id must be a file `me` uploaded to their own personal/intake conversation. */
-async function requireOwnIntakeUploads(db: Db | Tx, me: Me, ids: string[]): Promise<void> {
-  if (!ids.length) return
-  const rows = await db
-    .select({ id: attachments.id })
-    .from(attachments)
-    .innerJoin(conversations, eq(conversations.id, attachments.conversationId))
-    .where(
-      and(
-        inArray(attachments.id, ids),
-        eq(attachments.uploadedBy, me.id),
-        eq(conversations.ownerId, me.id),
-        inArray(conversations.kind, ['personal', 'intake']),
-      ),
-    )
-  if (rows.length !== ids.length) throw new ToolRefusal('Only files you uploaded in this chat can be attached.')
 }
 
 async function projectNames(db: Db, ids: (string | null)[]): Promise<Map<string, string>> {

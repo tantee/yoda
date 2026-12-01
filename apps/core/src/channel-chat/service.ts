@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { CHANNEL_AUDIO_TYPES, MAX_UPLOAD_BYTES, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type Me, type MyChannelChat } from '@yoda/shared'
+import { CHANNEL_AUDIO_TYPES, INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, MAX_UPLOAD_BYTES, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type Me, type MyChannelChat } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { AppDeps } from '../app.js'
@@ -16,6 +16,7 @@ import { ChannelError, configuredChannels } from '../notifications/channels/inde
 import { availableChannels } from '../notifications/prefs.js'
 import { decideProposal, pendingForDecider, personAsMe } from '../proposals/service.js'
 import { secretaryChat } from '../secretary/chat.js'
+import { confirmIntake, editIntake, intakeCollecting } from '../secretary/intake.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { runWork } from '../work/context.js'
 import {
@@ -31,7 +32,7 @@ import {
   type OutgoingReply,
   type QuickReply,
 } from './platform.js'
-import { cardText, fixedReplies, markerText, plainText, type CardLine } from './render.js'
+import { cardText, fixedReplies, markerText, plainText, summaryCardText, type CardLine } from './render.js'
 
 /**
  * Chatting with the secretary from LINE and Telegram (on top of their notifications). A linked person's messages
@@ -463,7 +464,7 @@ export async function deliverReplies(deps: ChannelChatDeps, batch: Batch): Promi
   if (!me) return
   let token = batch.replyToken && batch.replyTokenAt ? { replyToken: batch.replyToken, at: batch.replyTokenAt } : null
   for (const { m } of rows) {
-    const reply = await renderReply(deps, me, channel, m.text, m.authorKind, m.actions as ActionCard[], m.attachmentIds.length)
+    const reply = await renderReply(deps, me, channel, m.text, m.authorKind, m.actions as ActionCard[], m.attachmentIds.length, m.id)
     try {
       if (channel === 'line') await lineReply(deps, batch.externalId, reply, token, now(deps))
       else await telegramReply({ ...deps }, batch.externalId, reply)
@@ -481,12 +482,13 @@ export async function deliverReplies(deps: ChannelChatDeps, batch: Batch): Promi
 }
 
 /** One stored reply as chat text: the plain text, its action cards as lines with links, decide buttons for staff. */
-async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, text: string, authorKind: string, cards: ActionCard[], files: number): Promise<OutgoingReply> {
+async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, text: string, authorKind: string, cards: ActionCard[], files: number, messageId: string): Promise<OutgoingReply> {
   const portal = deps.config.portalUrl
   const parts: string[] = []
   const main = authorKind === 'system' ? (markerText(text) ?? text) : plainText(text, portal)
   if (main) parts.push(main)
   const quick: QuickReply[] = []
+  const th = /[\u0E00-\u0E7F]/.test(text) || authorKind === 'system'
   const ids = cards.flatMap((c) => (c.type === 'proposal' ? [c.proposalId] : []))
   const props = ids.length
     ? await deps.db.select({ id: proposals.id, kind: proposals.kind, summary: proposals.summary, payload: proposals.payload, state: proposals.state }).from(proposals).where(inArray(proposals.id, ids))
@@ -495,7 +497,16 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
   let n = 0
   for (const c of cards) {
     let line: CardLine | null = null
-    if (c.type === 'work_item_created') {
+    if (c.type === 'intake_question') {
+      // Answer buttons: on LINE each sends its label as the person's message; on Telegram a callback does.
+      c.choices.forEach((choice, i) => quick.push({ label: choice, data: `yoda:c:${messageId}:${i}`, text: choice }))
+      const skip = th ? INTAKE_SKIP.th : INTAKE_SKIP.en
+      quick.push({ label: skip, data: `yoda:c:${messageId}:s`, text: skip })
+    } else if (c.type === 'intake_summary') {
+      parts.push(summaryCardText(c.summary, me.isStaff, th))
+      quick.push({ label: th ? INTAKE_CONFIRM.th : INTAKE_CONFIRM.en, data: `yoda:i:${c.intakeId}:${c.version}:c` })
+      quick.push({ label: th ? INTAKE_EDIT.th : INTAKE_EDIT.en, data: `yoda:i:${c.intakeId}:${c.version}:e` })
+    } else if (c.type === 'work_item_created') {
       line = { th: `สร้างงานแล้ว: ${c.title}`, en: 'Work item created', url: `${portal}${me.isStaff ? `/work-items/${c.workItemId}` : `/requests/${c.workItemId}`}` }
     } else if (c.type === 'knowledge_saved') {
       line = { th: `บันทึกความรู้แล้ว: ${c.title}`, en: 'Knowledge saved' }
@@ -560,10 +571,83 @@ export async function handleDecision(deps: ChannelChatDeps, channel: ChatChannel
   }
 }
 
-/** Sends the answer to a decide button (LINE: with the postback's reply token). */
-export async function answerDecision(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken?: string | null): Promise<void> {
+/** Sends the answer to a decide button (LINE: with the postback's reply token); intake buttons go to `handleIntakeButton`. */
+export async function answerDecision(
+  deps: ChannelChatDeps,
+  channel: ChatChannel,
+  externalId: string,
+  data: string,
+  replyToken?: string | null,
+  /** The platform's id of the button press (LINE webhook event id, Telegram callback id), for redeliveries. */
+  eventId?: string | null,
+): Promise<void> {
+  if (INTAKE_RE.test(data) || CHOICE_RE.test(data)) {
+    await handleIntakeButton(deps, channel, externalId, data, replyToken ?? null, eventId ?? null)
+    return
+  }
   const answer = await handleDecision(deps, channel, externalId, data)
   if (answer) await say(deps, channel, externalId, answer, replyToken)
+}
+
+// --- Intake buttons --------------------------------------------------------------------------------------------
+
+/** "Confirm and send" (`c`) or "Edit" (`e`) under a summary: the intake, the summary version shown. */
+const INTAKE_RE = /^yoda:i:([0-9a-f-]{36}):(\d{1,9}):([ce])$/
+/** An answer button under an intake question (Telegram callbacks; LINE sends the label as a message): message, choice. */
+const CHOICE_RE = /^yoda:c:([0-9a-f-]{36}):(\d|s)$/
+
+/**
+ * An intake button pressed in the chat by the linked person. Confirm creates the request exactly as the web's
+ * button does, and its outcome is sent back; edit reopens the intake and goes to the secretary as an "edit"
+ * message; an answer button goes to the secretary as the person's message with the answer's text (the same batch
+ * and debounce as typed messages).
+ */
+export async function handleIntakeButton(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null, eventId: string | null): Promise<void> {
+  const { db, config } = deps
+  if (!(await chatOn(db, config, channel))) return
+  const text = fixedReplies(config.portalUrl)
+  const personId = await linkedPerson(db, channel, externalId)
+  const me = personId ? await personAsMe(db, personId) : null
+  if (!me) return void (await say(deps, channel, externalId, text.link, replyToken))
+  if (!audienceAllows(chatSettings(config, channel).audience, me.isStaff)) return void (await say(deps, channel, externalId, text.notAllowed, replyToken))
+  const conversationId = await ensurePersonalConversation(db, me)
+  // A redelivered press must not post the answer twice: its id becomes the message's external id.
+  const messageId = `btn:${eventId ?? randomUUID()}`
+  const choice = CHOICE_RE.exec(data)
+  if (choice) {
+    const [m] = await db.select({ conversationId: messages.conversationId, actions: messages.actions }).from(messages).where(eq(messages.id, choice[1]!))
+    const card = m?.conversationId === conversationId ? (m.actions as ActionCard[]).find((c) => c.type === 'intake_question') : undefined
+    if (!card || card.type !== 'intake_question' || !(await intakeCollecting(db, card.intakeId, me.id))) {
+      return void (await say(deps, channel, externalId, text.intakeGone, replyToken))
+    }
+    const label = choice[2] === 's' ? INTAKE_SKIP.th : card.choices[Number(choice[2])]
+    if (!label) return
+    await handleInbound(deps, { channel, externalId, messageId, text: label, files: [], replyToken })
+    return
+  }
+  const m = INTAKE_RE.exec(data)!
+  if (!messageLimiter.take(me.id).ok) return void (await say(deps, channel, externalId, text.rateLimited, replyToken))
+  const [intakeId, version, action] = [m[1]!, Number(m[2]), m[3]]
+  try {
+    if (action === 'e') {
+      await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => editIntake(ctx, me, conversationId, intakeId, version, null))
+      await handleInbound(deps, { channel, externalId, messageId, text: INTAKE_EDIT.th, files: [], replyToken })
+      return
+    }
+    const outcome = await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => confirmIntake(ctx, me, conversationId, intakeId, version, channel))
+    const card: ActionCard = outcome.kind === 'work_item' ? { type: 'work_item_created', workItemId: outcome.workItemId, title: outcome.title } : { type: 'proposal', proposalId: outcome.proposalId }
+    const marker = outcome.kind === 'work_item' ? (outcome.byAi ? '[[intake.accepted]]' : '[[intake.created]]') : '[[intake.sent]]'
+    const reply = await renderReply(deps, me, channel, marker, 'system', [card], 0, '')
+    try {
+      if (channel === 'line') await lineReply(deps, externalId, reply, replyToken ? { replyToken, at: now(deps) } : null, now(deps))
+      else await telegramReply({ ...deps }, externalId, reply)
+    } catch (err) {
+      log(channel, 'reply', err)
+    }
+  } catch (err) {
+    if (err instanceof HttpError) return void (await say(deps, channel, externalId, text.intakeGone, replyToken))
+    throw err
+  }
 }
 
 // --- Per-person options -----------------------------------------------------------------------------------------

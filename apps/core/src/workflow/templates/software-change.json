@@ -274,5 +274,457 @@
         }
       ]
     }
-  ]
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "change",
+        "label": {
+          "th": "ขอเปลี่ยนแปลงระบบ",
+          "en": "Change request"
+        },
+        "fields": [
+          {
+            "key": "what",
+            "label": {
+              "th": "ต้องการเปลี่ยนอะไร",
+              "en": "What should change"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "where",
+            "label": {
+              "th": "ระบบ / หน้าจอ",
+              "en": "System / screen"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "why",
+            "label": {
+              "th": "เหตุผล / ประโยชน์",
+              "en": "Why / benefit"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "users",
+            "label": {
+              "th": "ใครใช้งานส่วนนี้",
+              "en": "Who uses it"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "เฉพาะฉัน",
+                "en": "Only me"
+              },
+              {
+                "th": "หน่วยงานของฉัน",
+                "en": "My unit"
+              },
+              {
+                "th": "หลายหน่วยงาน",
+                "en": "Several units"
+              },
+              {
+                "th": "ทั้งองค์กร",
+                "en": "Everyone"
+              }
+            ]
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          },
+          {
+            "key": "due",
+            "label": {
+              "th": "ต้องการใช้ภายในวันที่",
+              "en": "Needed by"
+            },
+            "kind": "text",
+            "required": false,
+            "choices": [
+              {
+                "th": "ไม่มีกำหนด",
+                "en": "No deadline"
+              },
+              {
+                "th": "ภายในสัปดาห์นี้",
+                "en": "This week"
+              },
+              {
+                "th": "ภายในเดือนนี้",
+                "en": "This month"
+              }
+            ]
+          },
+          {
+            "key": "attachments",
+            "label": {
+              "th": "ตัวอย่าง / ไฟล์ประกอบ",
+              "en": "Examples / files"
+            },
+            "kind": "attachments",
+            "required": false,
+            "choices": []
+          }
+        ]
+      },
+      {
+        "type": "feature",
+        "label": {
+          "th": "ขอความสามารถใหม่",
+          "en": "New feature"
+        },
+        "fields": [
+          {
+            "key": "what",
+            "label": {
+              "th": "ต้องการให้ระบบทำอะไรได้",
+              "en": "What it should do"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "why",
+            "label": {
+              "th": "ปัญหาที่ต้องการแก้ / ประโยชน์",
+              "en": "Problem it solves / benefit"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "where",
+            "label": {
+              "th": "ระบบที่เกี่ยวข้อง",
+              "en": "Which system"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "users",
+            "label": {
+              "th": "ใครจะใช้งาน",
+              "en": "Who will use it"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "เฉพาะฉัน",
+                "en": "Only me"
+              },
+              {
+                "th": "หน่วยงานของฉัน",
+                "en": "My unit"
+              },
+              {
+                "th": "หลายหน่วยงาน",
+                "en": "Several units"
+              },
+              {
+                "th": "ทั้งองค์กร",
+                "en": "Everyone"
+              }
+            ]
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          },
+          {
+            "key": "attachments",
+            "label": {
+              "th": "ตัวอย่าง / ไฟล์ประกอบ",
+              "en": "Examples / files"
+            },
+            "kind": "attachments",
+            "required": false,
+            "choices": []
+          }
+        ]
+      },
+      {
+        "type": "data",
+        "label": {
+          "th": "ขอข้อมูล / รายงาน",
+          "en": "Data or report"
+        },
+        "fields": [
+          {
+            "key": "what",
+            "label": {
+              "th": "ต้องการข้อมูล / รายงานอะไร",
+              "en": "What data or report"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "purpose",
+            "label": {
+              "th": "นำไปใช้ทำอะไร",
+              "en": "What it is for"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "period",
+            "label": {
+              "th": "ช่วงเวลา / ขอบเขตข้อมูล",
+              "en": "Period / scope"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "format",
+            "label": {
+              "th": "รูปแบบที่ต้องการ",
+              "en": "Format"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไฟล์ Excel",
+                "en": "Excel file"
+              },
+              {
+                "th": "ไฟล์ PDF",
+                "en": "PDF file"
+              },
+              {
+                "th": "ดูบนหน้าจอ",
+                "en": "On screen"
+              },
+              {
+                "th": "ส่งเป็นประจำ",
+                "en": "Recurring report"
+              }
+            ]
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          },
+          {
+            "key": "due",
+            "label": {
+              "th": "ต้องการภายในวันที่",
+              "en": "Needed by"
+            },
+            "kind": "text",
+            "required": false,
+            "choices": [
+              {
+                "th": "ไม่มีกำหนด",
+                "en": "No deadline"
+              },
+              {
+                "th": "ภายในสัปดาห์นี้",
+                "en": "This week"
+              },
+              {
+                "th": "ภายในเดือนนี้",
+                "en": "This month"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "access",
+        "label": {
+          "th": "ขอสิทธิ์การใช้งาน",
+          "en": "Access request"
+        },
+        "fields": [
+          {
+            "key": "system",
+            "label": {
+              "th": "ระบบที่ต้องการสิทธิ์",
+              "en": "Which system"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "who",
+            "label": {
+              "th": "สิทธิ์สำหรับใคร",
+              "en": "For whom"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "ตัวฉันเอง",
+                "en": "Myself"
+              },
+              {
+                "th": "คนในหน่วยงาน",
+                "en": "Someone in my unit"
+              },
+              {
+                "th": "คนใหม่ที่เพิ่งเข้างาน",
+                "en": "A new staff member"
+              }
+            ]
+          },
+          {
+            "key": "level",
+            "label": {
+              "th": "สิทธิ์ / บทบาทที่ต้องการ",
+              "en": "Access level / role"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "ดูอย่างเดียว",
+                "en": "View only"
+              },
+              {
+                "th": "บันทึก / แก้ไข",
+                "en": "Enter / edit"
+              },
+              {
+                "th": "ผู้ดูแล",
+                "en": "Administrator"
+              }
+            ]
+          },
+          {
+            "key": "reason",
+            "label": {
+              "th": "เหตุผลที่ต้องใช้",
+              "en": "Reason"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
 }

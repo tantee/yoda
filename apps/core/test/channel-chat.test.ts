@@ -11,7 +11,7 @@ import { buildApp, type AppDeps } from '../src/app.js'
 import { channelChatIdle } from '../src/channel-chat/service.js'
 import { splitText } from '../src/channel-chat/platform.js'
 import { markerText, plainText } from '../src/channel-chat/render.js'
-import { aiCalls, attachments, channelChatBatches, channelLinks, departmentSettings, messages, notificationChannelSettings, proposals, settingsAudit } from '../src/db/schema.js'
+import { aiCalls, attachments, channelChatBatches, channelLinks, departmentSettings, intakeSessions, messages, notificationChannelSettings, proposals, settingsAudit } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
@@ -459,11 +459,12 @@ describe('chat from LINE / Telegram: role and scope', () => {
     await link(dev, 'telegram', String(TG_CHAT))
     const p = (await app.inject({ method: 'POST', url: '/projects', headers: auth(admin), payload: { name: 'ระบบแล็บ' } })).json() as { id: string }
     await app.inject({ method: 'PUT', url: `/projects/${p.id}/members/${dev.id}`, headers: auth(admin), payload: { roles: ['PM'] } })
+    const wi = (await app.inject({ method: 'POST', url: `/projects/${p.id}/work-items`, headers: auth(dev), payload: { title: 'แก้ระบบแล็บช้า', templateKey: 'bug-fix' } })).json() as { id: string }
     play(
-      { toolCalls: [{ name: 'propose_work_item', input: { projectId: p.id, title: 'แก้ระบบแล็บช้า', description: 'ช้ามาก', templateKey: 'bug-fix', priority: 'normal' } }] },
-      { text: 'เตรียมงานให้แล้ว กดยืนยันได้เลย' },
+      { toolCalls: [{ name: 'propose_priority', input: { workItemId: wi.id, priority: 'high', reason: 'ผู้ใช้รอนาน' } }] },
+      { text: 'เตรียมข้อเสนอให้แล้ว กดยืนยันได้เลย' },
     )
-    await tgWebhook(tgMsg({ text: 'สร้างงานแก้ระบบแล็บช้า' }))
+    await tgWebhook(tgMsg({ text: 'ขอเพิ่มความสำคัญงานแก้ระบบแล็บช้า' }))
     await settle()
     const [proposal] = await db().select().from(proposals)
     expect(tg.messages.at(-1)!.text).toContain('แก้ระบบแล็บช้า')
@@ -514,5 +515,118 @@ describe('rendering', () => {
     const emoji = splitText('😀'.repeat(10), 5)
     for (const p of emoji) expect(p.length).toBeLessThanOrEqual(5)
     expect(emoji.join('')).toBe('😀'.repeat(10))
+  })
+})
+
+describe('chat from LINE / Telegram: intake buttons', () => {
+  beforeEach(() => start())
+
+  const askWho: Turn[] = [
+    { toolCalls: [{ name: 'intake_update', input: { type: 'access', answers: { system: 'ระบบห้องยา' } } }] },
+    { toolCalls: [{ name: 'ask_intake_question', input: { field: 'who', choices: ['ตัวฉันเอง', 'คนในหน่วยงาน'] } }] },
+    { text: 'สิทธิ์นี้สำหรับใครครับ' },
+  ]
+  const summarise: Turn[] = [
+    { toolCalls: [{ name: 'intake_update', input: { answers: { who: 'ตัวฉันเอง', level: 'ดูอย่างเดียว', reason: 'ดูผลยา', urgency: 'ปกติ' } } }] },
+    { toolCalls: [{ name: 'intake_summary', input: { title: 'ขอสิทธิ์ดูระบบห้องยา', description: 'ขอสิทธิ์ดูอย่างเดียว', confidence: 'high' } }] },
+    { text: 'ตรวจสรุปนะครับ' },
+  ]
+
+  it('LINE: an intake question gets answer buttons that send their text; a pressed one is recorded', async () => {
+    await link(nurse, 'line', LINE_USER)
+    play(...askWho)
+    await lineWebhook([lineText('ขอสิทธิ์เข้าระบบห้องยา')])
+    await settle()
+    const last = line.sent.at(-1)!
+    expect(last.text).toBe('สิทธิ์นี้สำหรับใครครับ')
+    expect(last.quickReplies).toEqual([
+      { label: 'ตัวฉันเอง', data: '', text: 'ตัวฉันเอง' },
+      { label: 'คนในหน่วยงาน', data: '', text: 'คนในหน่วยงาน' },
+      { label: 'ข้าม / ไม่ทราบ', data: '', text: 'ข้าม / ไม่ทราบ' },
+    ])
+    // LINE sends the pressed button's text as the person's message: the next turn records it without the AI.
+    play({ text: 'ต้องการสิทธิ์ระดับไหนครับ' })
+    await lineWebhook([lineText('ตัวฉันเอง')])
+    await settle()
+    const [s] = await db().select().from(intakeSessions)
+    expect(s!.fields.who).toEqual({ value: 'ตัวฉันเอง', by: 'choice' })
+  })
+
+  it('Telegram: answer buttons are inline keyboard callbacks; pressing one answers like typing it', async () => {
+    await link(nurse, 'telegram', String(TG_CHAT))
+    play(...askWho)
+    await tgWebhook(tgMsg({ text: 'ขอสิทธิ์เข้าระบบห้องยา' }))
+    await settle()
+    const reply = (await history(nurse)).at(-1)!
+    expect(tg.buttons.at(-1)).toEqual([
+      { text: 'ตัวฉันเอง', data: `yoda:c:${reply.id}:0` },
+      { text: 'คนในหน่วยงาน', data: `yoda:c:${reply.id}:1` },
+      { text: 'ข้าม / ไม่ทราบ', data: `yoda:c:${reply.id}:s` },
+    ])
+    play({ text: 'ต้องการสิทธิ์ระดับไหนครับ' })
+    const press = { update_id: ++seq, callback_query: { id: 'cb-choice', from: { id: TG_CHAT }, data: `yoda:c:${reply.id}:1`, message: { message_id: 1, chat: { id: TG_CHAT, type: 'private' } } } }
+    await tgWebhook(press)
+    await tgWebhook(press) // a retried update: answered once
+    await settle()
+    const msgs = await history(nurse)
+    expect(msgs.filter((m) => m.authorKind === 'person').map((m) => [m.text, m.source])).toEqual([
+      ['ขอสิทธิ์เข้าระบบห้องยา', 'telegram'],
+      ['คนในหน่วยงาน', 'telegram'],
+    ])
+    const [s] = await db().select().from(intakeSessions)
+    expect(s!.fields.who).toEqual({ value: 'คนในหน่วยงาน', by: 'choice' })
+    expect(tg.messages.at(-1)!.text).toBe('ต้องการสิทธิ์ระดับไหนครับ')
+  })
+
+  it('LINE: the summary is sent as text with confirm / edit postbacks; confirm creates the request and says so', async () => {
+    await link(nurse, 'line', LINE_USER)
+    play(...askWho)
+    await lineWebhook([lineText('ขอสิทธิ์เข้าระบบห้องยา')])
+    await settle()
+    play(...summarise)
+    await lineWebhook([lineText('ตัวฉันเอง ขอดูอย่างเดียว ไว้ดูผลยา ไม่ด่วน')])
+    await settle()
+    const [s] = await db().select().from(intakeSessions)
+    const last = line.sent.at(-1)!
+    expect(last.text).toContain('สรุปคำขอ: ขอสิทธิ์ดูระบบห้องยา')
+    expect(last.text).toContain('“ดูอย่างเดียว”')
+    expect(last.quickReplies).toEqual([
+      { label: 'ยืนยันส่ง', data: `yoda:i:${s!.id}:${s!.version}:c` },
+      { label: 'แก้ไข', data: `yoda:i:${s!.id}:${s!.version}:e` },
+    ])
+    const postback = (data: string, id: string) => ({ type: 'postback', webhookEventId: id, timestamp: Date.now(), replyToken: `reply-${++seq}`, source: { type: 'user', userId: LINE_USER }, postback: { data } })
+    await lineWebhook([postback(`yoda:i:${s!.id}:${s!.version}:c`, 'ev-confirm')])
+    await settle()
+    const [prop] = await db().select().from(proposals)
+    expect(prop).toMatchObject({ kind: 'create_work_item', onBehalfOf: nurse.id, summary: 'ขอสิทธิ์ดูระบบห้องยา' })
+    expect(line.sent.at(-1)!.text).toContain('ส่งคำขอถึงทีมแล้ว')
+    expect((await history(nurse)).at(-1)).toMatchObject({ authorKind: 'system', text: '[[intake.sent]]', source: 'line' })
+    // Pressing it again (an old message): nothing more is created.
+    await lineWebhook([postback(`yoda:i:${s!.id}:${s!.version}:c`, 'ev-confirm-2')])
+    await settle()
+    expect(await db().select().from(proposals)).toHaveLength(1)
+    expect(line.sent.at(-1)!.text).toContain('This summary was changed or already sent')
+  })
+
+  it('Telegram: edit reopens the intake and goes to the secretary as an "edit" message', async () => {
+    await link(nurse, 'telegram', String(TG_CHAT))
+    play(...askWho)
+    await tgWebhook(tgMsg({ text: 'ขอสิทธิ์เข้าระบบห้องยา' }))
+    await settle()
+    play(...summarise)
+    await tgWebhook(tgMsg({ text: 'ตัวฉันเอง ดูอย่างเดียว' }))
+    await settle()
+    const [s] = await db().select().from(intakeSessions)
+    expect(tg.buttons.at(-1)).toEqual([
+      { text: 'ยืนยันส่ง', data: `yoda:i:${s!.id}:${s!.version}:c` },
+      { text: 'แก้ไข', data: `yoda:i:${s!.id}:${s!.version}:e` },
+    ])
+    play({ text: 'ต้องการแก้ส่วนไหนครับ' })
+    await tgWebhook({ update_id: ++seq, callback_query: { id: 'cb-edit', from: { id: TG_CHAT }, data: `yoda:i:${s!.id}:${s!.version}:e`, message: { message_id: 1, chat: { id: TG_CHAT, type: 'private' } } } })
+    await settle()
+    const [after] = await db().select().from(intakeSessions)
+    expect(after).toMatchObject({ state: 'collecting', version: s!.version + 1 })
+    expect((await history(nurse)).slice(-2).map((m) => [m.authorKind, m.text])).toEqual([['person', 'แก้ไข'], ['ai', 'ต้องการแก้ส่วนไหนครับ']])
+    expect(await db().select().from(proposals)).toHaveLength(0)
   })
 })

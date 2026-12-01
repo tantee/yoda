@@ -1,10 +1,10 @@
-import type { Attachment, Conversation, Message, Proposal, WorkItemDetail } from '@yoda/shared'
+import type { Conversation, Message, Proposal, WorkItemDetail } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
 import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { aiCalls, departmentSettings, discussions, events, knowledgeEntries, mergeRequests, messages, projectRepos, proposals, workItemRepos, workItems } from '../src/db/schema.js'
+import { aiCalls, departmentSettings, intakeSessions, discussions, events, knowledgeEntries, mergeRequests, messages, projectRepos, proposals, workItemRepos, workItems } from '../src/db/schema.js'
 import { postMessage } from '../src/chat/service.js'
 import { runWork } from '../src/work/context.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -61,6 +61,13 @@ async function say(who: Who, conversationId: string, text: string, attachmentIds
   return res.json()
 }
 
+/** A team thread of the project (the secretary answers `@ai` there). */
+async function projectThread(who: Who, projectId: string): Promise<Conversation> {
+  const res = await call(who, 'POST', '/conversations', { kind: 'project', projectId })
+  expect(res.statusCode).toBe(201)
+  return res.json()
+}
+
 const thread = async (who: Who, conversationId: string): Promise<Message[]> =>
   (await call(who, 'GET', `/conversations/${conversationId}/messages`)).json()
 
@@ -70,26 +77,6 @@ const sent = () => JSON.stringify(model.doStreamCalls.map((c) => c.prompt))
 function lastToolOutputs(): string {
   const prompt = model.doStreamCalls.at(-1)!.prompt
   return JSON.stringify(prompt.filter((m) => m.role === 'tool'))
-}
-
-function upload(who: Who, conversationId: string, name = 'ผลแล็บ.txt'): Promise<Attachment> {
-  const b = '----yodaSecretaryBoundary'
-  const payload = Buffer.concat([
-    Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: text/plain\r\n\r\n`),
-    Buffer.from('ค่าน้ำตาล 180'),
-    Buffer.from(`\r\n--${b}--\r\n`),
-  ])
-  return app
-    .inject({
-      method: 'POST',
-      url: `/conversations/${conversationId}/attachments`,
-      headers: { ...auth(who), 'content-type': `multipart/form-data; boundary=${b}` },
-      payload,
-    })
-    .then((r) => {
-      expect(r.statusCode).toBe(201)
-      return r.json()
-    })
 }
 
 beforeEach(async () => {
@@ -143,7 +130,7 @@ describe('secretary chat: staff', () => {
     expect(JSON.stringify(system)).toContain('ระบบแล็บ')
   })
 
-  it('propose_work_item creates one pending proposal on behalf of the person with a proposal card, no work item', async () => {
+  it('propose_work_item (a project thread) creates one pending proposal on behalf of the person with a proposal card, no work item', async () => {
     const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
     play(
       {
@@ -156,8 +143,8 @@ describe('secretary chat: staff', () => {
       },
       { text: 'เตรียมข้อเสนอสร้างงานไว้แล้ว กรุณายืนยัน' },
     )
-    const c = await personal(dev)
-    await say(dev, c.id, 'ช่วยเปิดงานแก้รายงานช้าให้หน่อย')
+    const c = await projectThread(dev, p)
+    await say(dev, c.id, '@ai ช่วยเปิดงานแก้รายงานช้าให้หน่อย')
     const db = await testDb()
     const rows = await db.select().from(proposals)
     expect(rows).toHaveLength(1)
@@ -181,25 +168,29 @@ describe('secretary chat: staff', () => {
     expect(decided.statusCode).toBe(200)
   })
 
-  it('proposing into a project the person is not a member of → tool error relayed, nothing created', async () => {
+  it('a request into a project the person is not a member of → tool error relayed, nothing created', async () => {
     const p = await project('โครงการลับ', [[pm, ['PM']]])
     play(
-      {
-        toolCalls: [
-          { name: 'propose_work_item', input: { projectId: p, title: 'งานใหม่', description: '', templateKey: 'bug-fix', priority: 'normal' } },
-        ],
-      },
-      { text: 'ขออภัย คุณไม่ได้เป็นสมาชิกโครงการนั้น' },
+      { toolCalls: [{ name: 'intake_update', input: { type: 'bug', projectId: p } }] },
+      { text: 'ขออภัย ส่งคำขอไปโครงการนั้นไม่ได้' },
     )
     const c = await personal(outsider)
     await say(outsider, c.id, 'สร้างงานในโครงการลับให้หน่อย')
     const tool = lastToolOutputs()
     expect(tool).toContain('error-text')
-    expect(tool).toContain('not a member')
-    expect(tool).not.toContain(p)
+    expect(tool).toContain('not one this request can go to')
     expect(await (await testDb()).select().from(proposals)).toHaveLength(0)
     const msgs = await thread(outsider, c.id)
-    expect(msgs.at(-1)).toMatchObject({ authorKind: 'ai', text: 'ขออภัย คุณไม่ได้เป็นสมาชิกโครงการนั้น', actions: [] })
+    expect(msgs.at(-1)).toMatchObject({ authorKind: 'ai', text: 'ขออภัย ส่งคำขอไปโครงการนั้นไม่ได้', actions: [] })
+  })
+
+  it('in the personal chat a new request goes through the intake: no propose_work_item there', async () => {
+    await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
+    const c = await personal(dev)
+    await say(dev, c.id, 'สวัสดี')
+    const tools = model.doStreamCalls[0]!.tools!.map((t) => t.name)
+    expect(tools).not.toContain('propose_work_item')
+    expect(tools).toEqual(expect.arrayContaining(['intake_update', 'ask_intake_question', 'intake_summary', 'cancel_intake', 'my_defect_reports']))
   })
 
   it('cannot read another project’s knowledge', async () => {
@@ -320,7 +311,7 @@ describe('secretary chat: staff', () => {
     expect((await thread(dev, c.id)).at(-1)!.actions).toEqual([{ type: 'proposal', proposalId: rows[1]!.id }])
   })
 
-  it('propose_work_item with a requester (staff, personal chat): accepted; the proposal lists the requester name', async () => {
+  it('propose_work_item with a requester (staff, project thread): accepted; the proposal lists the requester name', async () => {
     const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
     play(
       {
@@ -333,8 +324,8 @@ describe('secretary chat: staff', () => {
       },
       { text: 'เตรียมไว้แล้ว' },
     )
-    const c = await personal(dev)
-    await say(dev, c.id, 'เปิดงานให้พยาบาลหนึ่ง')
+    const c = await projectThread(dev, p)
+    await say(dev, c.id, '@ai เปิดงานให้พยาบาลหนึ่ง')
     const [row] = await (await testDb()).select().from(proposals)
     expect(row!.payload).toMatchObject({ requesterId: nurse.id })
     const listed = (await call(pm, 'GET', `/proposals?projectId=${p}`)).json() as Proposal[]
@@ -726,56 +717,6 @@ describe('secretary chat: personal thread replies', () => {
 })
 
 describe('secretary chat: requesters', () => {
-  it('submit_request creates a project-less proposal on behalf of the requester, visible to admins', async () => {
-    const c = await personal(nurse)
-    const file = await upload(nurse, c.id)
-    play(
-      { toolCalls: [{ name: 'submit_request', input: { title: 'ระบบแล็บช้า', description: 'เปิดผลแล็บนานมาก', attachmentIds: [file.id] } }] },
-      { text: 'ส่งคำขอให้ทีมแล้ว รอการยืนยัน' },
-    )
-    await say(nurse, c.id, 'ระบบแล็บช้ามาก', [file.id])
-    const db = await testDb()
-    const rows = await db.select().from(proposals)
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ kind: 'create_work_item', projectId: null, onBehalfOf: nurse.id, createdByKind: 'ai', state: 'pending' })
-    expect(rows[0]!.payload).toMatchObject({ title: 'ระบบแล็บช้า', attachmentIds: [file.id] })
-    expect((await thread(nurse, c.id)).at(-1)).toMatchObject({ authorKind: 'ai', actions: [{ type: 'proposal', proposalId: rows[0]!.id }] })
-    const listed = (await call(admin, 'GET', '/proposals?state=pending')).json() as Proposal[]
-    expect(listed.map((p) => p.id)).toEqual([rows[0]!.id])
-  })
-
-  it('submit_request files join the work item once a PM accepts the request', async () => {
-    const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
-    const c = await personal(nurse)
-    const file = await upload(nurse, c.id)
-    play(
-      { toolCalls: [{ name: 'submit_request', input: { title: 'ระบบแล็บช้า', description: 'เปิดผลแล็บนานมาก', attachmentIds: [file.id] } }] },
-      { text: 'ส่งคำขอให้ทีมแล้ว' },
-    )
-    await say(nurse, c.id, 'ระบบแล็บช้ามาก', [file.id])
-    const db = await testDb()
-    const [prop] = await db.select().from(proposals)
-    expect((await call(pm, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'accept', projectId: p })).statusCode).toBe(200)
-    const [accepted] = await db.select().from(proposals)
-    expect(accepted).toMatchObject({ state: 'accepted', projectId: p })
-    const listed = (await call(dev, 'GET', `/projects/${p}/attachments?workItemId=${accepted!.workItemId}`)).json() as Attachment[]
-    expect(listed.map((a) => a.id)).toEqual([file.id])
-    expect((await call(dev, 'GET', `/attachments/${file.id}/download`)).statusCode).toBe(200)
-  })
-
-  it('submit_request with another requester’s upload is refused; nothing created', async () => {
-    const other = await upload(nurse2, (await personal(nurse2)).id)
-    play(
-      { toolCalls: [{ name: 'submit_request', input: { title: 'ขอดูไฟล์', description: '', attachmentIds: [other.id] } }] },
-      { text: 'แนบไฟล์นั้นไม่ได้' },
-    )
-    const c = await personal(nurse)
-    await say(nurse, c.id, 'ส่งคำขอพร้อมไฟล์')
-    expect(lastToolOutputs()).toContain('error-text')
-    expect(lastToolOutputs()).not.toContain(other.id)
-    expect(await (await testDb()).select().from(proposals)).toHaveLength(0)
-  })
-
   it('requesters only get requester tools and see only their own requests, without staff names', async () => {
     const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
     const mine = (await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'คำขอของพยาบาลหนึ่ง', templateKey: 'bug-fix', requesterId: nurse.id })).json() as WorkItemDetail
@@ -794,7 +735,7 @@ describe('secretary chat: requesters', () => {
     const c = await personal(nurse)
     await say(nurse, c.id, 'คำขอของฉันถึงไหนแล้ว')
     const tools = model.doStreamCalls[0]!.tools?.map((t) => t.name).sort()
-    expect(tools).toEqual(['my_requests', 'request_status', 'submit_request'])
+    expect(tools).toEqual(['ask_intake_question', 'cancel_intake', 'intake_summary', 'intake_update', 'my_requests', 'request_status'])
     const out = lastToolOutputs()
     expect(out).toContain('คำขอของพยาบาลหนึ่ง')
     expect(out).not.toContain('คำขอของคนอื่น')
@@ -819,7 +760,7 @@ describe('secretary chat: failures', () => {
   })
 
   it('malformed tool input → tool error, the conversation still gets a reply', async () => {
-    play({ toolCalls: [{ name: 'propose_work_item', input: { title: 5 } }] }, { text: 'ขอข้อมูลเพิ่มเติมก่อนนะ' })
+    play({ toolCalls: [{ name: 'intake_update', input: { type: 5 } }] }, { text: 'ขอข้อมูลเพิ่มเติมก่อนนะ' })
     const c = await personal(dev)
     await say(dev, c.id, 'สร้างงาน')
     expect(lastToolOutputs()).toContain('error')
@@ -830,11 +771,12 @@ describe('secretary chat: failures', () => {
   it('provider failure after a tool call → ai_failed marker and no half-applied tool effects', async () => {
     const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
     play(
-      { toolCalls: [{ name: 'propose_work_item', input: { projectId: p, title: 'งาน', description: '', templateKey: 'bug-fix', priority: 'normal' } }] },
+      { toolCalls: [{ name: 'intake_update', input: { type: 'bug', projectId: p, answers: { problem: 'ระบบช้า' } } }] },
       'fail',
     )
     const c = await personal(dev)
     await say(dev, c.id, 'สร้างงาน')
+    expect(await (await testDb()).select().from(intakeSessions)).toHaveLength(0)
     expect(await (await testDb()).select().from(proposals)).toHaveLength(0)
     expect((await thread(dev, c.id)).map((m) => [m.authorKind, m.text])).toEqual([
       ['person', 'สร้างงาน'],

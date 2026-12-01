@@ -49,6 +49,12 @@ import {
   TaskType,
   TemplateRole,
   WorkItemState,
+  IntakeRequestType,
+  IntakeState,
+  type IntakeFieldValue,
+  type IntakeLastQuestion,
+  type IntakeSummary,
+  type WorkItemIntake,
   type NotificationPrefs,
   type RunUsage,
   type TaskResult,
@@ -88,6 +94,8 @@ export const projects = pgTable(
     noAi: boolean('no_ai').notNull().default(false),
     autonomy: text('autonomy').notNull().default('propose'),
     aiBudgetUsd: numeric('ai_budget_usd', { precision: 12, scale: 2 }),
+    /** May the AI complete intake from a confirmed chat summary; null = the default (on for auto-assign). */
+    aiIntake: boolean('ai_intake'),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -150,6 +158,8 @@ export const workItems = pgTable(
     state: text('state').notNull().default('active'),
     /** Optional, set by the PM or owner; an active item is overdue once this Asia/Bangkok date has passed. */
     targetDate: date('target_date', { mode: 'string' }),
+    /** The chat intake summary the requester confirmed (pre-fills the intake step; null when not from intake). */
+    intake: jsonb('intake').$type<WorkItemIntake>(),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -811,6 +821,51 @@ export const channelChatBatches = pgTable(
     replyTokenAt: timestamp('reply_token_at', { withTimezone: true }),
   },
   (t) => [check('channel_chat_batches_channel_check', sql`${t.channel} in ('line', 'telegram')`)],
+)
+
+/**
+ * The secretary's intake of one new request in a person's own conversation (web, LINE and Telegram share it):
+ * what is known so far, the questions asked, and the summary waiting for the person's confirmation. At most one
+ * open (collecting / summarised) intake per conversation.
+ */
+export const intakeSessions = pgTable(
+  'intake_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    state: text('state').notNull().default('collecting'),
+    type: text('type'),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    /** Staff only: the person the request is for (not the staff member themself). */
+    requesterId: uuid('requester_id').references(() => people.id, { onDelete: 'set null' }),
+    title: text('title'),
+    /** field key → the answer, how it was given (`person`, `choice`, `inferred`) or `skipped`. */
+    fields: jsonb('fields').$type<Record<string, IntakeFieldValue>>().notNull().default({}),
+    questionsAsked: integer('questions_asked').notNull().default(0),
+    /** The open question: its field, choices and the message that asked it. */
+    lastQuestion: jsonb('last_question').$type<IntakeLastQuestion | null>(),
+    /** Bumped by every change after a summary: a confirm must name the version the person saw. */
+    version: integer('version').notNull().default(0),
+    summary: jsonb('summary').$type<IntakeSummary | null>(),
+    /** Seq of the first message of the intake: files attached from here on belong to the request. */
+    fromSeq: bigint('from_seq', { mode: 'number' }).notNull().default(0),
+    workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
+    proposalId: uuid('proposal_id').references(() => proposals.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('intake_sessions_state_check', sql`${t.state} in (${list(IntakeState.options)})`),
+    check('intake_sessions_type_check', sql`${t.type} is null or ${t.type} in (${list(IntakeRequestType.options)})`),
+    uniqueIndex('intake_sessions_one_open')
+      .on(t.conversationId)
+      .where(sql`${t.state} in ('collecting', 'summarised')`),
+  ],
 )
 
 /** Per-person options for chatting from LINE / Telegram; no row means the defaults. */

@@ -1,4 +1,4 @@
-import { mentionsSecretary, type ConversationKind, type Message } from '@yoda/shared'
+import { mentionsSecretary, type ActionCard, type ConversationKind, type IntakeView, type Message } from '@yoda/shared'
 
 const dayFormat = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Bangkok',
@@ -68,6 +68,9 @@ export function mergeLatest(
 const SYSTEM_MARKERS: Record<string, string> = {
   'secretary.not_ready': 'chat.marker.secretaryNotReady',
   'request.done': 'chat.marker.requestDone',
+  'intake.created': 'chat.marker.intakeCreated',
+  'intake.accepted': 'chat.marker.intakeAccepted',
+  'intake.sent': 'chat.marker.intakeSent',
 }
 /** `[[secretary.failed:<reason>]]`: why the secretary could not answer. */
 const SECRETARY_FAILED = new Set(['budget_exceeded', 'no_ai', 'ai_unavailable', 'ai_failed'])
@@ -115,4 +118,26 @@ export function workItemCardLink(workItemId: string, staff: boolean): string {
 export function threadIcon(kind: ConversationKind): string {
   if (kind === 'personal' || kind === 'intake') return 'mdi-robot-outline'
   return kind === 'project' ? 'mdi-folder-outline' : 'mdi-clipboard-text-outline'
+}
+
+/** The newest message carrying an intake question, when it is also the newest message: only its buttons are live. */
+export function liveQuestionId(messages: Message[]): string | null {
+  const last = messages.at(-1)
+  return last && last.actions.some(a => a.type === 'intake_question') ? last.id : null
+}
+
+/** Answer buttons count while the card's intake still collects and the question is the live one. */
+export function questionLive(card: ActionCard, intake: IntakeView | null | undefined, live: boolean): boolean {
+  return card.type === 'intake_question' && live && intake?.id === card.intakeId && intake.state === 'collecting'
+}
+
+/**
+ * A summary card: `live` (confirm / edit) while it is the intake's current version waiting for the person, `sent`
+ * once that version was confirmed, `outdated` when a newer summary (or another intake) replaced it.
+ */
+export function summaryState(card: ActionCard, intake: IntakeView | null | undefined): 'live' | 'sent' | 'outdated' | null {
+  if (card.type !== 'intake_summary') return null
+  if (!intake || intake.id !== card.intakeId || intake.version !== card.version) return 'outdated'
+  if (intake.state === 'summarised') return 'live'
+  return intake.state === 'confirmed' ? 'sent' : 'outdated'
 }
