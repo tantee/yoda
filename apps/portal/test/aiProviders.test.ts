@@ -188,7 +188,10 @@ describe('per-role provider and model', () => {
     expect(roleParts('local-llama:qwen3:8b')).toEqual({ provider: 'local-llama', model: 'qwen3:8b' })
     expect(roleParts('custom:~anthropic/claude-sonnet-latest')).toEqual({ provider: 'custom', model: '~anthropic/claude-sonnet-latest' })
     expect(roleValue('custom', ' ~anthropic/claude-sonnet-latest ')).toBe('custom:~anthropic/claude-sonnet-latest')
-    expect(roleValue('custom', ' ')).toBe('')
+    // 1.8.1: a provider with no model yet stays chosen (it does not validate until a model is picked).
+    expect(roleValue('custom', ' ')).toBe('custom:')
+    expect(roleParts('custom:')).toEqual({ provider: 'custom', model: '' })
+    expect(roleValue(null, 'x')).toBe('')
   })
 
   it('embeddings never offer an Anthropic-type provider; moving a role keeps a listed model else the first suggestion', () => {

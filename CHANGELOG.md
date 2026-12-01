@@ -4,7 +4,28 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## Unreleased
+## 1.8.1 — 2026-12-01
+
+Two fixes: in *Admin › System settings › AI › Models per role*, one provider can serve several roles again; and
+LINE / Telegram chat no longer answers messages from an account that was unlinked while they waited. Nothing to do
+before or after upgrading from 1.8.0.
+
+### One provider for several roles
+
+- **The bug.** With drafting on OpenRouter, picking OpenRouter for **Fast jobs** (or **Embeddings**) did not take:
+  the provider field stayed empty, so the same provider could not be used by two roles. A role's form value is
+  `<provider>:<model>`; OpenRouter's preset has no suggested model for fast jobs or embeddings, so the model came
+  out empty, and an empty model dropped the whole value, provider included. Draft worked only because OpenRouter
+  suggests a drafting model. Any provider type without a suggestion for a role was affected (OpenRouter, Other,
+  Together for embeddings, ...).
+- **Now** the chosen provider stays; the model field shows the provider's model list (loaded once, shared by every
+  role on that provider) and says "pick a model for this job" until one is picked or typed, and saving waits for
+  it. A model the new provider lists is kept when a role moves to it. Any enabled provider can serve any number of
+  roles.
+- Tests: a component test mounts the AI card and puts drafting, fast jobs and embeddings on one OpenRouter
+  provider (the choice sticks, the list fills, a model is required, the save carries all three).
+
+### LINE and Telegram chat
 
 - **LINE / Telegram chat:** messages still waiting for their turn are no longer sent to the AI when the account
   was unlinked (LINE unfollow, a blocked bot, unlinked in the portal), chat was turned off, or the person's role
