@@ -37,7 +37,7 @@ async function setup(connected = true) {
     onError: (_err, name, id) => failures.push(`${name} ${id}`),
     ignore: ['draft-task', 'secretary-chat', 'secretary-event', 'discussion-brief'],
   })
-  app = await makeApp({ jobs, gitlab: connected ? new GitLabClient({ baseUrl: fake.url, token: 'fake-test-token', retryBaseMs: 1 }) : null })
+  app = await makeApp({ jobs, gitlab: connected ? new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'fake-test-token', retryBaseMs: 1 }) : null })
   admin = await login(app, 'boss', { staff: true })
   pm = await login(app, 'pm', { staff: true })
   dev = await login(app, 'dev', { staff: true })
