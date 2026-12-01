@@ -81,7 +81,7 @@ function checkManifest(m: Record<string, unknown>, version: string, officialId: 
   return issues
 }
 
-/** A store package by its name (build.ts writes `release-store/yoda-reporter-<version>-store.zip`). */
+/** A store package by its name (build.ts writes `release-store/yoda-tester-<version>-store.zip`). */
 export const isStoreZip = (path: string) => /-store\.zip$/.test(path)
 
 /** Every problem in a release output (a directory or a zip); empty when it may ship. */

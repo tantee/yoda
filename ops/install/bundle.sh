@@ -11,7 +11,7 @@
 #                          docker-compose.prod.yml), ops/keycloak/ and infra/keycloak/themes/ (the optional built-in
 #                          Keycloak's start script and login theme; its image is pinned there too), .env.example, CHANGELOG.md, docs/operations.md and bundle.env (YODA_IMAGE_PREFIX, YODA_VERSION, and
 #                          with a digests file YODA_<NAME>_DIGEST for core, portal, runner and backup), and with
-#                          an extension CRX, extension/yoda-reporter-<version>.crx (the signed Yoda Reporter package
+#                          an extension CRX, extension/yoda-tester-<version>.crx (the signed Yoda Reporter package
 #                          core serves to managed browsers: deploy directory ./extension, mounted read-only)
 #   install.sh             the installer, also on its own (download it, check it, then run it), with
 #                          RELEASE_VERSION='<version>' set, so it installs this release by default
@@ -90,8 +90,8 @@ done
 printf 'YODA_IMAGE_PREFIX=%s\nYODA_VERSION=%s\n%s' "$prefix" "$version" "$pins" > "$stage/bundle.env"
 if [ -n "$crx" ]; then
   mkdir -p "$stage/extension"
-  cp "$crx" "$stage/extension/yoda-reporter-$version.crx"
-  files="$files extension/yoda-reporter-$version.crx"
+  cp "$crx" "$stage/extension/yoda-tester-$version.crx"
+  files="$files extension/yoda-tester-$version.crx"
 fi
 # The published install.sh (in the bundle and on its own) names its release: it installs that one by default, so
 # the one-liner of release N never resolves N+1 (the version is checked above: safe in sed).

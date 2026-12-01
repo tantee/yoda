@@ -2,7 +2,8 @@ import type { Me, MeCounts } from '@yoda/shared'
 
 /** Which `/me/counts` field badges a rail item. */
 export type CountKey = 'todo' | 'chat' | 'discussions' | 'answers'
-export type NavItem = { key: string; to: string; icon: string; count?: CountKey }
+/** `image`: a picture shown instead of the mdi `icon` (the extension's own icon). */
+export type NavItem = { key: string; to: string; icon: string; count?: CountKey; image?: string }
 /** `key` is the group label's i18n key; null for the requester rail, which has no labels. */
 export type NavGroup = { key: string | null; items: NavItem[] }
 
@@ -16,13 +17,15 @@ const STATUS = item('status', '/status', 'mdi-chart-box-outline')
 const REQUESTS = item('requests', '/requests', 'mdi-clipboard-text-outline')
 const ANSWERS = item('answers', '/answers', 'mdi-comment-question-outline', 'answers')
 const ASSISTANT = item('assistant', '/chat', 'mdi-message-text-outline')
+/** Yoda Tester, the browser extension (install, connect, IT policy), with the extension's icon. */
+const TESTER: NavItem = { ...item('tester', '/tester', 'mdi-puzzle-outline'), image: '/tester-icon.png' }
 
 /** The side rail (proposal §5.1, §5.2). */
 export function navGroupsFor(me: Me): NavGroup[] {
   if (!me.isStaff) return [{ key: null, items: [REQUESTS, ANSWERS, ASSISTANT] }]
   const groups: NavGroup[] = [
     { key: 'nav.group.mine', items: [TODO, CHAT] },
-    { key: 'nav.group.projects', items: [PROJECTS, STATUS, item('runners', '/runners', 'mdi-server-network-outline'), item('help', '/help', 'mdi-help-circle-outline')] },
+    { key: 'nav.group.projects', items: [PROJECTS, STATUS, item('runners', '/runners', 'mdi-server-network-outline'), TESTER] },
     {
       key: 'nav.group.meetings',
       items: [
@@ -39,7 +42,7 @@ export function navGroupsFor(me: Me): NavGroup[] {
         item('admin.ai', '/admin/ai', 'mdi-cash-multiple'),
         // One item for every system setting (D5); GitLab and the notification channels are its categories.
         item('admin.settings', '/admin/settings', 'mdi-cog-outline'),
-        // Yoda Reporter grants: everyone's connected browsers.
+        // Yoda Tester grants: everyone's connected browsers.
         item('admin.browsers', '/admin/browsers', 'mdi-monitor-cellphone'),
       ],
     })
@@ -79,7 +82,7 @@ export function navCount(i: NavItem, counts: MeCounts | null): string | null {
   return capCount((counts as Record<string, number>)[i.count] ?? 0)
 }
 
-const STAFF_PREFIXES = ['/todo', '/discussions', '/agendas', '/status', '/projects', '/work-items', '/runners', '/admin', '/help']
+const STAFF_PREFIXES = ['/todo', '/discussions', '/agendas', '/status', '/projects', '/work-items', '/runners', '/admin', '/tester', '/help']
 
 export function isStaffPath(path: string): boolean {
   // A single task page (/todo/<id>) is also reached by requesters, from notifications and "answers".

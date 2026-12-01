@@ -53,7 +53,7 @@ export const PublicConfig = z.object({
     .object({
       enabled: z.boolean(),
       apiVersion: z.number().int(),
-      /** Days defect media and logs are kept after their item closes (0: kept), for the Help page. */
+      /** Days defect media and logs are kept after their item closes (0: kept), for the Yoda Tester page. */
       mediaRetentionDays: z.number().int().optional(),
       logRetentionDays: z.number().int().optional(),
       /** The address testers paste into the extension (`org.publicUrl`). */

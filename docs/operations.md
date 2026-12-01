@@ -23,7 +23,7 @@ Contents:
 5. [Upgrade and rollback](#5-upgrade-and-rollback)
 6. [Backups and restore](#6-backups-and-restore)
 7. [GitLab and GitHub integration (code hosts)](#7-gitlab-and-github-integration-code-hosts)
-   - [7a. Yoda Reporter (browser extension)](#7a-yoda-reporter-browser-extension)
+   - [7a. Yoda Tester (browser extension)](#7a-yoda-tester-browser-extension)
 8. [Runners](#8-runners)
 9. [Email, LINE and Telegram](#9-email-line-and-telegram)
 10. [Rotating secrets](#10-rotating-secrets)
@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.14.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.15.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -257,7 +257,7 @@ Bootstrap only: master key and settings import (installer proposal §3.5, §6):
 | `YODA_DEV_SKIP_SETUP` | Dev only: setup counts as done without the setup wizard. Never set in production | optional (`false`) | `true` |
 | `YODA_SETTINGS_IMPORT` | `false` = env secrets are not copied into the database on start (other values still are) | optional (`true`) | `true` |
 | `YODA_TRUSTED_PROXY_HOPS` | How many proxies in front of core add a believed `X-Forwarded-For` entry; decides the client address in rate limits, the audit log and break-glass alerts. `1` = the portal only (the portal published directly, or reached through an SSH tunnel). Set `2` when a reverse proxy (nginx, Caddy, a load balancer) sits in front of the portal and adds `X-Forwarded-For`; otherwise every browser shows as the reverse proxy's address. Never higher than the proxies really there: a client could then choose its own address. The portal reads it too: with `1` it tells core its own `Host` (what the setup wizard detects as the public URL) and honours an incoming `X-Forwarded-Proto: https` (upgrade only); with `2` it passes on the reverse proxy's scheme and host, so the proxy must set them (see the upgrade notes in section 5) | optional (`1`) | `2` |
-| `YODA_EXTENSION_DIRS` | Comma-separated directories where core finds the Yoda Reporter zip and CRX it serves at `/extension/download/:file` and `/extension/updates.xml`; the first directory holding a file wins | optional (`/srv/yoda-extension,/app/extension`) | `/srv/yoda-extension,/app/extension` |
+| `YODA_EXTENSION_DIRS` | Comma-separated directories where core finds the Yoda Tester zip and CRX it serves at `/extension/download/:file` and `/extension/updates.xml`; the first directory holding a file wins | optional (`/srv/yoda-extension,/app/extension`) | `/srv/yoda-extension,/app/extension` |
 | `YODA_OUTBOUND_ALLOW_LOOPBACK` | Dev only: the admin settings tests may connect to loopback (the dev fakes). Never set in production | optional (`false`) | `false` |
 
 In production core reads the master key from the bootstrap volume (section 4a): the `init` service generates it,
@@ -411,26 +411,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.14.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.15.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.14.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.15.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.14.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.15.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.14.0 --dir /srv/yoda
+     sh install.sh --version 1.15.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.14.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.15.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -475,7 +475,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.14.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.15.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -700,7 +700,7 @@ the `0600` keys (the uploaded one, owned by core's user, and `proxy/certs/key.pe
 Caddy reads as root (`DAC_OVERRIDE`, part of Docker's default set and limited to the container's own mounts; never
 `DAC_READ_SEARCH`, which re-enables `open_by_handle_at`, the "shocker" escape to host files), with
 `no-new-privileges` and a read-only root file system (it writes only its volumes and `/tmp`). Slow clients get 30
-seconds for their request headers and a request body is capped at 32 MiB, except Yoda Reporter's defect reports
+seconds for their request headers and a request body is capped at 32 MiB, except Yoda Tester's defect reports
 (`/api/extension/defects`, 56 MiB; section 7a); there is no body or write timeout, which would cut the portal's
 server-sent events (on HTTP/1.1 Go's read timeout covers the whole request). Its healthcheck asks a listener on
 `127.0.0.1:2020` inside the container. It sends no `Strict-Transport-Security` (HSTS) header: in internal mode a
@@ -991,7 +991,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.14.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.15.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1058,9 +1058,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.14.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.15.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.14.0` pins the release; without it, the latest):
+   (`--version 1.15.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1300,7 +1300,7 @@ Owner checklist, per connection (details in [docs/development.md, "GitLab integr
       `https://portal.example.org/api/gitlab/webhook`), secret token = that connection's webhook secret, triggers
       **Merge request events**, **Pipeline events**, **Comments** and **Deployment events**, SSL verification on.
       Connections on the same GitLab share webhooks: a delivery through any of them updates repositories linked
-      through all of them. Deployment events keep the environments current for Yoda Reporter's URL mapping (an
+      through all of them. Deployment events keep the environments current for Yoda Tester's URL mapping (an
       environment with tier `production` counts as a production site); a nightly sync at 03:30 also reads them.
 - [ ] Code hosts shows each connection connected, its bot user, and the time of its last webhook.
 
@@ -1339,18 +1339,18 @@ have the same path.
       `https://github.com/<owner>/<repo>`).
 
 Pull requests work like merge requests (opened accepts the implement task; every repo merged approves the review),
-checks and statuses on the head commit become the pipeline state, and successful deployments feed Yoda Reporter.
+checks and statuses on the head commit become the pipeline state, and successful deployments feed Yoda Tester.
 GitHub does not retry failed deliveries either: redeliver from the webhook's (or the App's) *Recent deliveries*;
 the 15-minute reconcile also re-reads pull requests. Repositories should **delete head branches** automatically
 (repository settings), or `yoda/…` branches stay after merging.
 
-## 7a. Yoda Reporter (browser extension)
+## 7a. Yoda Tester (browser extension)
 
-Yoda Reporter (Thai: Yoda แจ้งปัญหา) is a Chrome and Edge extension that files a UI defect, with a screenshot or a
+Yoda Tester (Thai: Yoda เทสเตอร์) is a Chrome and Edge extension that files a UI defect, with a screenshot or a
 short video, the console log and failed requests, as a `defect` work item in the right project. Staff members
 of a project report to it; the extension connects to Yoda through the approve page and holds its own tokens.
 
-**Settings** (System settings → Yoda Reporter; all live):
+**Settings** (System settings → Yoda Tester; all live):
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -1365,25 +1365,25 @@ of a project report to it; the extension connects to Yoda through the approve pa
 `YODA_EXTENSION_DIRS` (section 3) lists where core finds the release files it serves: the zip built into the
 core image (`/app/extension`) and, for managed installs, the signed CRX mounted at `/srv/yoda-extension`.
 
-**Managed installs.** A release signed with the extension key carries `extension/yoda-reporter-<version>.crx` in
+**Managed installs.** A release signed with the extension key carries `extension/yoda-tester-<version>.crx` in
 its bundle. `install.sh` unpacks it into the deploy directory's `extension/`, which the prod compose mounts
 read-only into core at `/srv/yoda-extension` (`deploy.sh` creates the directory, so Docker never creates it as
 root). Core then serves:
 
 - `/api/extension/updates.xml`: Chrome's update manifest, which names the official ID, the extension version
   (`1.2.0` is `1.2.0.1000`) and the CRX under the portal address (`PORTAL_URL`);
-- `/api/extension/download/yoda-reporter-<version>.crx`: the signed package.
+- `/api/extension/download/yoda-tester-<version>.crx`: the signed package.
 
-IT points the `ExtensionSettings` policy at the update URL. The Help page's **Managed install** section gives the
+IT points the `ExtensionSettings` policy at the update URL. The **Yoda Tester** page's **Managed install** section gives the
 ID, the update URL and the policy JSON (for example `https://yoda.example.org/api/extension/updates.xml`). A
 release made without the key has no CRX ([releasing](releasing.md#a-release-without-the-crx)). Then
-`updates.xml` answers 404, the Help page hides the section, and managed browsers keep the version they have. Both
+`updates.xml` answers 404, the Yoda Tester page hides the section, and managed browsers keep the version they have. Both
 routes are public (no sign-in) and answer 404 while `extension.enabled` is off. The GitLab mirror pipeline builds
 no CRX.
 
 **Store installs.** Once the extension is listed in the Chrome Web Store or Edge Add-ons ([docs/store](store/README.md)),
-set its store page in **System settings → Yoda Reporter** (`extension.chromeStoreUrl`, `extension.edgeStoreUrl`,
-stored in the database, live). The Help page then shows **Install Yoda Reporter** linking to the store (Edge
+set its store page in **System settings → Yoda Tester** (`extension.chromeStoreUrl`, `extension.edgeStoreUrl`,
+stored in the database, live). The **Yoda Tester** page (side menu, `/reporter`) then shows **Install Yoda Tester** linking to the store (Edge
 Add-ons first in Edge), and core adds the listing's item ID, which the store assigns, to the allowed extension IDs.
 Clearing a store page disconnects that copy's browsers at their next request.
 

@@ -1,5 +1,5 @@
-// Builds the extension: `release` into dist/ (with --zip, release/yoda-reporter-<version>.zip for self-hosting and
-// managed installs, and release-store/yoda-reporter-<version>-store.zip, the same files with the store manifest:
+// Builds the extension: `release` into dist/ (with --zip, release/yoda-tester-<version>.zip for self-hosting and
+// managed installs, and release-store/yoda-tester-<version>-store.zip, the same files with the store manifest:
 // no `key`, no `update_url`, for the Chrome Web Store and Edge Add-ons), or `e2e` into
 // dist-e2e/ (the e2e-only host permission and ?tab= target). The manifest `key` comes from keys/yoda-reporter.pub,
 // or YODA_EXTENSION_PUBLIC_KEY_FILE (tests); never a private key.
@@ -55,14 +55,14 @@ if (zip) {
   const release = join(root, 'release')
   rmSync(release, { recursive: true, force: true })
   mkdirSync(release, { recursive: true })
-  writeFileSync(join(release, `yoda-reporter-${version}.zip`), zipSync(files))
-  console.log(`release/yoda-reporter-${version}.zip`)
+  writeFileSync(join(release, `yoda-tester-${version}.zip`), zipSync(files))
+  console.log(`release/yoda-tester-${version}.zip`)
   // The store package: its own directory, so core (which serves release/) never offers it for download.
   const store = join(root, 'release-store')
   rmSync(store, { recursive: true, force: true })
   mkdirSync(store, { recursive: true })
   files['manifest.json'] = [Buffer.from(manifestJson(storeManifest(manifest))), { mtime: epoch, level: 9 }]
-  writeFileSync(join(store, `yoda-reporter-${version}-store.zip`), zipSync(files))
-  console.log(`release-store/yoda-reporter-${version}-store.zip`)
+  writeFileSync(join(store, `yoda-tester-${version}-store.zip`), zipSync(files))
+  console.log(`release-store/yoda-tester-${version}-store.zip`)
 }
 console.log(`built ${target} into ${relative(root, outDir)}`)

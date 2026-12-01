@@ -3,22 +3,31 @@ import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isReleaseVersion, manifestVersion, OFFICIAL_EXTENSION_ID, type ExtensionLatest } from '@yoda/shared'
 
-/** The release files core may serve: `yoda-reporter-<version>.zip` / `.crx`, nothing else (no paths). */
-export const EXTENSION_FILE_RE = /^yoda-reporter-\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?\.(zip|crx)$/
+/**
+ * The release files core may serve: `yoda-tester-<version>.zip` / `.crx`, nothing else (no paths). Releases before
+ * the rename to Yoda Tester (1.15.0) named them `yoda-reporter-…`: either name is served, and each finds the other's
+ * file, so old links and an older release's files still work.
+ */
+export const EXTENSION_FILE_RE = /^yoda-(tester|reporter)-\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?\.(zip|crx)$/
+
+/** The same release file under the other name (`yoda-tester-` ↔ `yoda-reporter-`). */
+const otherName = (name: string) => (name.startsWith('yoda-tester-') ? `yoda-reporter-${name.slice(12)}` : `yoda-tester-${name.slice(14)}`)
 
 export const DEFAULT_EXTENSION_DIRS = ['/srv/yoda-extension', '/app/extension']
 
 /** The first directory that holds `name` (a regular file), or null. `name` must match EXTENSION_FILE_RE. */
 export async function findExtensionFile(dirs: readonly string[], name: string): Promise<{ path: string; size: number } | null> {
   if (!EXTENSION_FILE_RE.test(name)) return null
-  for (const dir of dirs) {
-    const path = join(dir, name)
-    try {
-      // A regular file only: a symlink (pointing anywhere) is never served.
-      const s = await lstat(path)
-      if (s.isFile()) return { path, size: s.size }
-    } catch {
-      // not in this directory
+  for (const candidate of [name, otherName(name)]) {
+    for (const dir of dirs) {
+      const path = join(dir, candidate)
+      try {
+        // A regular file only: a symlink (pointing anywhere) is never served.
+        const s = await lstat(path)
+        if (s.isFile()) return { path, size: s.size }
+      } catch {
+        // not in this directory
+      }
     }
   }
   return null
@@ -34,16 +43,16 @@ const downloadBase = (publicUrl: string) => `${publicUrl.replace(/\/+$/, '')}/ap
  */
 export async function managedCrxUrl(dirs: readonly string[], version: string, publicUrl: string, officialId: string | null = OFFICIAL_EXTENSION_ID): Promise<string | null> {
   if (!officialId || !isReleaseVersion(version)) return null
-  const crx = `yoda-reporter-${version}.crx`
+  const crx = `yoda-tester-${version}.crx`
   return (await findExtensionFile(dirs, crx)) ? `${downloadBase(publicUrl)}/${crx}` : null
 }
 
 /**
  * The release built for this Yoda version, when core can serve its zip. `crxUrl` is set only when updates.xml
- * answers too (the Help page shows its managed install section for it).
+ * answers too (the Yoda Tester page shows its managed install section for it).
  */
 export async function latestExtension(dirs: readonly string[], version: string, publicUrl: string, officialId: string | null = OFFICIAL_EXTENSION_ID): Promise<ExtensionLatest> {
-  const zip = `yoda-reporter-${version}.zip`
+  const zip = `yoda-tester-${version}.zip`
   if (!(await findExtensionFile(dirs, zip))) return null
   return { version, zipUrl: `${downloadBase(publicUrl)}/${zip}`, crxUrl: await managedCrxUrl(dirs, version, publicUrl, officialId) }
 }

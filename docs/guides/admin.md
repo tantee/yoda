@@ -237,16 +237,16 @@ GitHub, then **Install the App** and choose its repositories; one App can be ins
 and **GitHub token** takes a personal access token for a personal account (then add a webhook on the repository
 or organisation, as the connection's **Webhook** panel lists). Details: [runbook, section 7](../operations.md#7-gitlab-and-github-integration-code-hosts).
 
-## Yoda Reporter (browser extension)
+## Yoda Tester (browser extension)
 
-Yoda Reporter lets staff report a defect from the page they test, with a screenshot or short video and the
-browser's logs. The runbook ([operations section 7a](../operations.md#7a-yoda-reporter-browser-extension)) has
+Yoda Tester lets staff report a defect from the page they test, with a screenshot or short video and the
+browser's logs. The runbook ([operations section 7a](../operations.md#7a-yoda-tester-browser-extension)) has
 the details; in the portal:
 
-- **System settings → Yoda Reporter** turns it on or off, sets token lifetimes, the longest video and how long
+- **System settings → Yoda Tester** turns it on or off, sets token lifetimes, the longest video and how long
   files are kept. **Allowed extension IDs** adds IDs besides the official one (for example a copy built
   locally); removing an ID disconnects its browsers at once. **Chrome Web Store page** and **Edge Add-ons page**
-  hold the extension's store listings ([docs/store](../store/README.md)): Help then shows **Install Yoda
+  hold the extension's store listings ([docs/store](../store/README.md)): the **Yoda Tester** page then shows **Install Yoda
   Reporter** (one click from the store) instead of the zip steps, and the store copy, which has its own ID, may
   connect.
 - **System → Connected browsers** lists everyone's connected browsers. Revoke one when a computer is lost, or

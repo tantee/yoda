@@ -342,7 +342,7 @@ Environment (from the deploy environment only):
 
 Worktrees and clones live in the `runner-work` volume.
 
-## Yoda Reporter by hand (DEV ONLY)
+## Yoda Tester by hand (DEV ONLY)
 
 The extension's server side can be driven with curl against the dev stack, signed in to the portal as a staff
 member who is a member of a project. Use the official extension ID (it is always allowed) and a PKCE pair:
@@ -375,14 +375,14 @@ echo "http://localhost:3000/extension/connect?ext=$EXT&redirect_uri=https://$EXT
 
 Tokens are secrets even in dev: never paste them into issues, logs or commits.
 
-## Yoda Reporter extension
+## Yoda Tester extension
 
 The extension lives in `apps/extension` (Vue 3, Vuetify, Vite; Manifest V3). Builds:
 
 - `pnpm --filter @yoda/extension build` writes the release build to `apps/extension/dist/`;
 - `pnpm --filter @yoda/extension build:zip` makes a clean release build and zips it to
-  `apps/extension/release/yoda-reporter-<version>.zip` (reproducible: the same commit gives the same bytes), plus
-  the store package `apps/extension/release-store/yoda-reporter-<version>-store.zip` (the same files, the manifest
+  `apps/extension/release/yoda-tester-<version>.zip` (reproducible: the same commit gives the same bytes), plus
+  the store package `apps/extension/release-store/yoda-tester-<version>-store.zip` (the same files, the manifest
   without `key` and `update_url`, for the Chrome Web Store and Edge Add-ons: [docs/store](store/README.md)), and
   `check:dist` checks `dist/` and both zips (the manifest permissions of the proposal §5, no e2e-only code, no
   `eval` or remote code, no private key, the version; the key in the self-hosted zip, none in the store zip);

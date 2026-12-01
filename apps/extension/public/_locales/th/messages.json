@@ -1,5 +1,11 @@
 {
-  "extName": { "message": "Yoda แจ้งปัญหา" },
-  "extShortName": { "message": "Yoda" },
-  "extDescription": { "message": "แจ้งข้อบกพร่องของระบบที่กำลังทดสอบไปยัง Yoda พร้อมภาพหน้าจอ วิดีโอสั้น และ log" }
+  "extName": {
+    "message": "Yoda เทสเตอร์"
+  },
+  "extShortName": {
+    "message": "Yoda"
+  },
+  "extDescription": {
+    "message": "ส่งข้อบกพร่องของระบบที่กำลังทดสอบเข้าโครงการใน Yoda พร้อมภาพหน้าจอ วิดีโอสั้น และ log"
+  }
 }

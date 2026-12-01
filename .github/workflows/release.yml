@@ -9,14 +9,16 @@
 #   `v`, the YODA_VERSION a host pins) and sha-<short sha>, and the GitHub Release is created with the
 #   CHANGELOG.md section of that version as its notes. The jobs that sign or publish run in the `release`
 #   environment, which only v* tags may use (docs/releasing.md, one-time setup).
-# - The bundle also carries the Yoda Reporter extension as a signed CRX (extension/yoda-reporter-<version>.crx,
+# - The bundle also carries the Yoda Tester extension (formerly Yoda Reporter) as a signed CRX
+#   (extension/yoda-tester-<version>.crx,
 #   which core serves to managed browsers), packed from the clean release zip with the EXTENSION_CRX_KEY secret and
 #   verified against the committed keys/yoda-reporter.pub. Without that secret a release still publishes, with a
 #   warning, no CRX and a line in the notes; a key that does not match keys/yoda-reporter.pub fails the release.
-# - The extension is also a set of GitHub Release assets: yoda-reporter-<version>.zip (self-hosting), the store
-#   package yoda-reporter-<version>-store.zip (no `key`, no `update_url`), and with the CRX, yoda-reporter-<version>.crx
-#   and yoda-reporter-updates.xml (the update manifest IT points ExtensionInstallForcelist at, through
-#   releases/latest/download/). The stores job then uploads and publishes the store package to the Chrome Web Store
+# - The extension is also a set of GitHub Release assets: yoda-tester-<version>.zip (self-hosting), the store
+#   package yoda-tester-<version>-store.zip (no `key`, no `update_url`), and with the CRX, yoda-tester-<version>.crx
+#   and yoda-tester-updates.xml (the update manifest IT points the policy at, through releases/latest/download/;
+#   also published as yoda-reporter-updates.xml, its name before the rename to Yoda Tester). The stores job then
+#   uploads and publishes the store package to the Chrome Web Store
 #   and Edge Add-ons, each only when its secrets exist (it skips cleanly otherwise), and never for a pre-release.
 # - A pull request touching the release files, or a manual run (it has no inputs), is always a dry run: the same
 #   builds for linux/amd64 and linux/arm64 on native runners, merged in a registry local to the job, nothing
@@ -503,10 +505,10 @@ jobs:
             echo "::error::EXTENSION_CRX_KEY does not match keys/yoda-reporter.pub: the extension would get another ID (docs/releasing.md)."
             exit 1
           fi
-          set -- apps/extension/release/yoda-reporter-*.zip
+          set -- apps/extension/release/yoda-tester-*.zip
           { [ $# -eq 1 ] && [ -f "$1" ]; } || { echo "::error::No single extension zip in apps/extension/release: $*"; exit 1; }
           mkdir -p "$RUNNER_TEMP/crx"
-          out="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"
+          out="$RUNNER_TEMP/crx/yoda-tester-$VERSION.crx"
           crx3 pack "$1" "$key" "$out"
           crx3 verify "$out" --expect-id "$(crx3 official-id)"
           echo "crx=true" >> "$GITHUB_OUTPUT"
@@ -524,10 +526,10 @@ jobs:
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$eph/crx.pem" 2> /dev/null
           crx3 pubkey "$eph/crx.pem" > "$eph/crx.pub"
           id=$(crx3 id "$eph/crx.pub")
-          set -- apps/extension/release/yoda-reporter-*.zip
+          set -- apps/extension/release/yoda-tester-*.zip
           { [ $# -eq 1 ] && [ -f "$1" ]; } || { echo "::error::No single extension zip in apps/extension/release: $*"; exit 1; }
           mkdir -p "$RUNNER_TEMP/crx"
-          out="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"
+          out="$RUNNER_TEMP/crx/yoda-tester-$VERSION.crx"
           crx3 pack "$1" "$eph/crx.pem" "$out"
           rm -f "$eph/crx.pem"
           crx3 verify "$out" --expect-id "$id"
@@ -545,16 +547,19 @@ jobs:
           pkg=$(jq -r .version apps/extension/package.json)
           ext="$RUNNER_TEMP/extension-assets"
           mkdir -p "$ext"
-          cp "apps/extension/release/yoda-reporter-$pkg.zip" "$ext/yoda-reporter-$VERSION.zip"
-          cp "apps/extension/release-store/yoda-reporter-$pkg-store.zip" "$ext/yoda-reporter-$VERSION-store.zip"
-          unzip -p "$ext/yoda-reporter-$VERSION-store.zip" manifest.json | jq -e '(has("key") or has("update_url")) | not' > /dev/null ||
+          cp "apps/extension/release/yoda-tester-$pkg.zip" "$ext/yoda-tester-$VERSION.zip"
+          cp "apps/extension/release-store/yoda-tester-$pkg-store.zip" "$ext/yoda-tester-$VERSION-store.zip"
+          unzip -p "$ext/yoda-tester-$VERSION-store.zip" manifest.json | jq -e '(has("key") or has("update_url")) | not' > /dev/null ||
             { echo "::error::the store zip's manifest has a key or update_url"; exit 1; }
-          crx="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"
+          crx="$RUNNER_TEMP/crx/yoda-tester-$VERSION.crx"
           if [ -f "$crx" ]; then
             cp "$crx" "$ext/"
             apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts updates-xml "$pkg" \
-              "https://github.com/$REPO/releases/download/v$VERSION/yoda-reporter-$VERSION.crx" > "$ext/yoda-reporter-updates.xml"
-            cat "$ext/yoda-reporter-updates.xml"
+              "https://github.com/$REPO/releases/download/v$VERSION/yoda-tester-$VERSION.crx" > "$ext/yoda-tester-updates.xml"
+            cat "$ext/yoda-tester-updates.xml"
+            # The same manifest under the name it had before the rename to Yoda Tester (1.15.0), so policies that
+            # point at releases/latest/download/yoda-reporter-updates.xml keep updating.
+            cp "$ext/yoda-tester-updates.xml" "$ext/yoda-reporter-updates.xml"
           fi
           ls -l "$ext"
       - name: keep the extension assets for the release job
@@ -585,7 +590,7 @@ jobs:
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
           # The signed CRX, when one was packed above (none on a release without EXTENSION_CRX_KEY).
-          crx="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"
+          crx="$RUNNER_TEMP/crx/yoda-tester-$VERSION.crx"
           set --
           [ ! -f "$crx" ] || set -- "$crx"
           sh ops/install/bundle.sh "$VERSION" "$IMAGE_PREFIX" dist "$RUNNER_TEMP/digests.txt" "$@"
@@ -1025,10 +1030,12 @@ jobs:
           # The asset names install.sh and install-runner.sh download (bundle.sh writes them).
           set -- assets/install.sh "assets/yoda-$VERSION.tar.gz" assets/SHA256SUMS assets/SHA256SUMS.minisig \
             assets/install-runner.sh "assets/yoda-runner-$VERSION.mjs"
-          # Yoda Reporter: the self-hosted zip and the store zip always; the CRX and yoda-reporter-updates.xml with a CRX.
-          set -- "$@" "extension-assets/yoda-reporter-$VERSION.zip" "extension-assets/yoda-reporter-$VERSION-store.zip"
+          # Yoda Tester: the self-hosted zip and the store zip always; with a CRX, the CRX and its update manifest (also
+          # as yoda-reporter-updates.xml, the name before 1.15.0).
+          set -- "$@" "extension-assets/yoda-tester-$VERSION.zip" "extension-assets/yoda-tester-$VERSION-store.zip"
           if [ "$CRX" != false ]; then
-            set -- "$@" "extension-assets/yoda-reporter-$VERSION.crx" extension-assets/yoda-reporter-updates.xml
+            set -- "$@" "extension-assets/yoda-tester-$VERSION.crx" extension-assets/yoda-tester-updates.xml \
+              extension-assets/yoda-reporter-updates.xml
           fi
           for f in "$@"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done
           pre=''
@@ -1072,7 +1079,7 @@ jobs:
           CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
           CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
-        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "extension-assets/yoda-reporter-$VERSION-store.zip"
+        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "extension-assets/yoda-tester-$VERSION-store.zip"
       - name: Edge Add-ons
         # Also when the Chrome Web Store step failed: the stores are independent.
         if: ${{ !cancelled() }}
@@ -1080,4 +1087,4 @@ jobs:
           EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
           EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
           EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
-        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts edge "extension-assets/yoda-reporter-$VERSION-store.zip"
+        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts edge "extension-assets/yoda-tester-$VERSION-store.zip"

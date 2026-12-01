@@ -48,7 +48,7 @@ export async function readPolicy(): Promise<{ policy: Policy; notice: 'invalid_p
   }
   const parsed = Policy.safeParse(raw)
   if (parsed.success) return { policy: parsed.data, notice: null }
-  console.warn('Yoda Reporter: the managed policy is invalid and was ignored', parsed.error.issues)
+  console.warn('Yoda Tester: the managed policy is invalid and was ignored', parsed.error.issues)
   return { policy: restrictiveParts(raw), notice: 'invalid_policy' }
 }
 

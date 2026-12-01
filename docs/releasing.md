@@ -15,7 +15,7 @@ there by default. An internal mirror is optional ([below](#internal-mirror)).
 - [Rotating the signing key](#rotating-the-signing-key)
 - [Rotating the extension key](#rotating-the-extension-key)
 - [A release without the CRX](#a-release-without-the-crx)
-- [Yoda Reporter in the stores](#yoda-reporter-in-the-stores)
+- [Yoda Tester in the stores](#yoda-tester-in-the-stores)
 
 ## What a release is
 
@@ -28,13 +28,13 @@ because the Reporter extension's Chrome version is derived from it (`1.2.0-rc.3`
 
 **The Reporter extension ships inside the core image.** The image's `extension` stage builds the release zip
 (`pnpm --filter @yoda/extension build:zip`), checks it (`check:dist`: the manifest permissions, no e2e-only code,
-no `eval` or remote code, no private key, the version) and copies it to `/app/extension/`, where the Help page's
+no `eval` or remote code, no private key, the version) and copies it to `/app/extension/`, where the Yoda Tester page's
 download serves it. Its manifest `key` is the public key [`keys/yoda-reporter.pub`](../keys/yoda-reporter.pub),
 which fixes the extension ID `hcnhkfonaflhcknbhcphbfgpdfmgmibm` (`OFFICIAL_EXTENSION_ID` in `packages/shared`; a
 test keeps the two equal). The owner holds the matching private key, which no build reads. Only the release
 workflow uses it, from the `EXTENSION_CRX_KEY` secret, to sign the `.crx` that managed Chrome and Edge installs
 download (one-time setup, step 6). The signed CRX travels in the release bundle as
-`extension/yoda-reporter-<version>.crx`. Core serves it, with `updates.xml`, from the deploy directory's
+`extension/yoda-tester-<version>.crx`. Core serves it, with `updates.xml`, from the deploy directory's
 `extension/`, which the prod compose mounts read-only at `/srv/yoda-extension`.
 
 Only a pushed `v*` tag publishes anything. A pull request or a manual run (**Actions → Release → Run workflow**,
@@ -77,14 +77,14 @@ The tag starts [`.github/workflows/release.yml`](../.github/workflows/release.ym
    each tag resolves to the signed digest. No `latest` tag: hosts always pin a version.
 5. **release** creates the GitHub Release for the tag. Its notes are the `CHANGELOG.md` section
    (`ops/install/release-notes.sh`; with `--no-crx` on a release without the CRX). The assets are `install.sh`, `yoda-<version>.tar.gz`, `SHA256SUMS` and
-   `SHA256SUMS.minisig`, and for Yoda Reporter `yoda-reporter-<version>.zip` (self-hosting),
-   `yoda-reporter-<version>-store.zip` (the store package: no `key`, no `update_url`) and, with the CRX,
-   `yoda-reporter-<version>.crx` and `yoda-reporter-updates.xml` (the update manifest naming that CRX, for managed
+   `SHA256SUMS.minisig`, and for Yoda Tester `yoda-tester-<version>.zip` (self-hosting),
+   `yoda-tester-<version>-store.zip` (the store package: no `key`, no `update_url`) and, with the CRX,
+   `yoda-tester-<version>.crx` and `yoda-tester-updates.xml` (the update manifest naming that CRX, for managed
    installs through `releases/latest/download/`, [IT guide](guides/extension-admin.md)). The extension files are
    not in `SHA256SUMS`: the CRX carries its own signature, and the stores check their own uploads. A version with a
    suffix (`-rc.1`, `-beta.2`) is marked as a pre-release.
 6. **stores** uploads the store zip to the Chrome Web Store and Edge Add-ons and submits it for review
-   ([below](#yoda-reporter-in-the-stores)), each store only when its secrets exist; never for a pre-release.
+   ([below](#yoda-tester-in-the-stores)), each store only when its secrets exist; never for a pre-release.
 
 A tag that cannot be signed therefore publishes no image tag and no release; the untagged digests it pushed are
 never referenced.
@@ -202,8 +202,8 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
 
    ```bash
    git switch main && git pull
-   git tag -s v1.14.0 -m "Yoda 1.14.0"      # -s: a signed tag (needs a GPG or SSH signing key in git)
-   git push origin v1.14.0
+   git tag -s v1.15.0 -m "Yoda 1.15.0"      # -s: a signed tag (needs a GPG or SSH signing key in git)
+   git push origin v1.15.0
    ```
 
 3. **Watch the workflow**: `gh run watch` (or Actions → Release). The multi-arch image builds take the longest.
@@ -211,13 +211,13 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
 4. **Check the release** from a clean machine with the published files:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.14.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.15.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.14.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.15.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.14.0 --dir /tmp/yoda-check     # on a test host with Docker
+     sh install.sh --version 1.15.0 --dir /tmp/yoda-check     # on a test host with Docker
    ```
 
    Each command runs only when the one before it passed; the `grep` checks that the signature is for this
@@ -233,7 +233,7 @@ move them into the `release` environment. Steps 4, 5 and 6 remain as well (6, th
   kept: the image digests and the signed bundle (artifacts, 7 days). Nothing is rebuilt or signed twice. Never
   start a new run by hand for this: a manual run is always a dry run.
 - **The cause is in the repository** (the changelog, a version, the code): fix it on `main` through a pull
-  request, delete the tag (`git push --delete origin v1.14.0 && git tag -d v1.14.0`) and tag the fixed commit. A
+  request, delete the tag (`git push --delete origin v1.15.0 && git tag -d v1.15.0`) and tag the fixed commit. A
   failed run tagged no image and created no release, so nothing is left to clean up (leave its untagged
   digests: see above).
 - **An image job ran out of time** (45 minutes, `timeout-minutes`): a build that slow is stuck, not busy; the
@@ -285,18 +285,18 @@ Every release's `SHA256SUMS` is signed with the Yoda release key:
 - where it lives: [`keys/yoda-release.pub`](../keys/yoda-release.pub) in this repository, and built into
   `ops/install/install.sh` (`RELEASE_PUBKEY_EMBEDDED`), which checks every download with it.
 
-Check a release by hand (in the directory holding the downloaded assets; `1.14.0` is the version you downloaded):
+Check a release by hand (in the directory holding the downloaded assets; `1.15.0` is the version you downloaded):
 
 ```bash
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.14.0' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.15.0' &&
   sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 `minisign` prints `Trusted comment: yoda release <version>` only for a valid signature, and the `grep` fails
 unless it names the version you downloaded (an older signed `SHA256SUMS` cannot pass for a newer release). With
 the repository checked out, `minisign -Vm SHA256SUMS -p keys/yoda-release.pub` does the same check of the
-signature. The image digests a release runs are in its bundle: `tar -xzOf yoda-1.14.0.tar.gz bundle.env`.
+signature. The image digests a release runs are in its bundle: `tar -xzOf yoda-1.15.0.tar.gz bundle.env`.
 
 ## Pinned build inputs
 
@@ -344,7 +344,7 @@ Hosts that cannot reach GitHub or ghcr.io install from a mirror inside the netwo
 release's directory and the image registry path:
 
 ```bash
-sh install.sh --version 1.14.0 --dir /srv/yoda \
+sh install.sh --version 1.15.0 --dir /srv/yoda \
   --base-url 'https://files.example.org/yoda/releases/{version}/' \
   --image-prefix registry.example.org/group/yoda
 ```
@@ -357,7 +357,7 @@ Two ways to fill the mirror:
 
 - **Copy the published release.** Put the four GitHub Release assets in one directory per version on any static
   HTTPS server, and copy the images with their manifests, for example
-  `docker buildx imagetools create -t registry.example.org/group/yoda/core:1.14.0 ghcr.io/tantee/yoda/core:1.14.0`
+  `docker buildx imagetools create -t registry.example.org/group/yoda/core:1.15.0 ghcr.io/tantee/yoda/core:1.15.0`
   for each of the four images, or set the registry up as a pull-through cache of ghcr.io. The signature stays
   valid, because the files are unchanged. Copied images keep their digests (a digest names content, not a
   registry), so a host given the mirror's `--image-prefix` still runs the digests the signed bundle pins. A mirror
@@ -365,7 +365,7 @@ Two ways to fill the mirror:
   `YODA_IGNORE_BUNDLE_DIGESTS=1` to run its tags (it warns).
 - **Build it in GitLab CI.** `.gitlab-ci.yml` builds the images into the project's registry and, on tags, the
   signed bundle (`release-bundle` job), without digests. It uploads the bundle to the file server under
-  `releases/<version>/`. A mirrored GitHub tag `v1.14.0` becomes release `1.14.0` there. Its CI/CD variables are
+  `releases/<version>/`. A mirrored GitHub tag `v1.15.0` becomes release `1.15.0` there. Its CI/CD variables are
   YODA_RELEASE_SIGNING_KEY (type File: the same `yoda.key`), YODA_RELEASE_SIGNING_PASSWORD (masked) and
   YODA_RELEASE_UPLOAD_URL and YODA_RELEASE_UPLOAD_TOKEN; see the [runbook, section 5](operations.md#5-upgrade-and-rollback).
   The GitLab pipeline also has the manual `deploy` job.
@@ -408,10 +408,10 @@ in one pull request:
 
 Then set `EXTENSION_CRX_KEY` again (`gh secret set EXTENSION_CRX_KEY < yoda-reporter.pem`, or with
 `--env release` once the secrets live in the environment) and cut a release. After that release is deployed,
-**re-push the policy**: IT replaces the old ID with the new one in `ExtensionSettings` (the Help page's managed
+**re-push the policy**: IT replaces the old ID with the new one in `ExtensionSettings` (the Yoda Tester page's managed
 section shows the new JSON, and the IT guide explains the change), and admins add the new ID to
 `extension.allowedIds` if they keep a list. Testers then connect the new extension again. Keep the old public key
-(for example as `keys/yoda-reporter-<old ID>.pub`) so that anyone can still check old CRX files.
+(for example as `keys/yoda-tester-<old ID>.pub`) so that anyone can still check old CRX files.
 
 ## A release without the CRX
 
@@ -423,8 +423,8 @@ While `EXTENSION_CRX_KEY` is not set (or is empty), a release still publishes:
 
   > This release has no signed extension package (CRX); managed Chrome and Edge installs keep their current version.
 
-- core still serves the zip from the image (the Help page's download, for loading by hand), but
-  `/api/extension/updates.xml` answers 404 and the Help page hides the managed install section. Managed browsers
+- core still serves the zip from the image (the Yoda Tester page's download, for loading by hand), but
+  `/api/extension/updates.xml` answers 404 and the Yoda Tester page hides the managed install section. Managed browsers
   keep the version they have until a release with a CRX is deployed.
 
 A key that is set but does not match `keys/yoda-reporter.pub` is **not** treated this way: the release fails
@@ -432,12 +432,12 @@ A key that is set but does not match `keys/yoda-reporter.pub` is **not** treated
 Fix the secret (one-time setup, step 6) and re-run the failed jobs. The GitLab mirror pipeline
 (`.gitlab-ci.yml`) builds no CRX either, so installs from it behave the same way.
 
-## Yoda Reporter in the stores
+## Yoda Tester in the stores
 
 The listing kit, and the owner's checklist for the first upload of each store by hand, are in
 [docs/store/](store/README.md). After the first upload, the **stores** job of every final release (not a
 pre-release: a store version only goes up, and a candidate would reach everyone) runs
-`apps/extension/scripts/store.ts` on `yoda-reporter-<version>-store.zip`:
+`apps/extension/scripts/store.ts` on `yoda-tester-<version>-store.zip`:
 
 - **Chrome Web Store** (API v2): a service-account access token (JWT bearer grant, signed in the job), upload, wait
   for the upload to finish, then publish (`DEFAULT_PUBLISH`: live once review passes, with the visibility set in the

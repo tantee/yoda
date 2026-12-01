@@ -3,7 +3,7 @@
 # from a local HTTP server and runs the directory's own install.sh against it with --base-url
 # http://127.0.0.1:<port>/releases/{version}/, with a stub `docker` first on PATH (nothing is pulled or started).
 # It checks that install.sh verified the signature and the checksum, unpacked the bundle (with its signed extension
-# package, extension/yoda-reporter-<version>.crx, when the bundle has one) and pinned the release
+# package, extension/yoda-tester-<version>.crx, when the bundle has one) and pinned the release
 # in release.env: the version, the image prefix and, given a digests file, exactly those image digests (also when
 # installed with a mirror's prefix: digests name content, not a registry). With a
 # real `docker compose` on the machine it also resolves the prod compose files with that release.env and checks
@@ -165,7 +165,7 @@ grep -qx "YODA_IMAGE_PREFIX=$prefix" "$work/srv/yoda/bundle.env" || fail "bundle
 list=$(tar -tzf "$rel/yoda-$version.tar.gz") || fail "cannot list yoda-$version.tar.gz"
 crxs=$(printf '%s\n' "$list" | sed -n 's#^\(\./\)\{0,1\}\(extension/.*\.crx\)$#\2#p')
 if [ -n "$crxs" ]; then
-  [ "$crxs" = "extension/yoda-reporter-$version.crx" ] || fail "the bundle's extension package is not extension/yoda-reporter-$version.crx alone: $crxs"
+  [ "$crxs" = "extension/yoda-tester-$version.crx" ] || fail "the bundle's extension package is not extension/yoda-tester-$version.crx alone: $crxs"
   [ -f "$work/srv/yoda/$crxs" ] || fail "install.sh did not unpack $crxs"
   [ "$(od -An -tx1 -N8 "$work/srv/yoda/$crxs" | tr -d ' \n')" = 4372323403000000 ] || fail "$crxs is not a CRX3 file"
   echo "check-release: the signed extension package is unpacked ($crxs)"

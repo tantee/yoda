@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ExtensionGrant } from '@yoda/shared'
 
-/** My connected browsers (Yoda Reporter): revoke one when a browser is lost or no longer used. */
+/** My connected browsers (Yoda Tester): revoke one when a browser is lost or no longer used. */
 definePageMeta({ crumbs: [{ key: 'grants.title' }] })
 const { t } = useI18n()
 const api = useApi()

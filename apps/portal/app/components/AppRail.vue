@@ -46,7 +46,8 @@ const active = computed(() => activeNavItem((props.groups ?? []).flatMap(g => g.
             :title="collapsed ? t(i.key) : undefined"
             :data-testid="`nav-${i.to.slice(1).replaceAll('/', '-')}`"
           >
-            <v-icon :icon="i.icon" size="20" aria-hidden="true" />
+            <img v-if="i.image" :src="i.image" width="20" height="20" alt="" class="app-rail__image" aria-hidden="true">
+            <v-icon v-else :icon="i.icon" size="20" aria-hidden="true" />
             <span v-if="!collapsed" class="app-rail__text">{{ t(i.key) }}</span>
             <span v-if="navCount(i, counts)" class="app-rail__count" :data-testid="`nav-count-${i.count}`">{{ navCount(i, counts) }}</span>
           </NuxtLink>
@@ -92,6 +93,7 @@ const active = computed(() => activeNavItem((props.groups ?? []).flatMap(g => g.
   content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0;
   background: rgb(var(--v-theme-nav-accent));
 }
+.app-rail__image { flex: none; border-radius: 5px; }
 .app-rail__text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-rail__count {
   margin-left: auto; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; display: grid; place-items: center;

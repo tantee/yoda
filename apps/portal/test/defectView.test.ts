@@ -66,23 +66,38 @@ describe('buildLine and links', () => {
   })
 })
 
-describe('the Help page', () => {
+describe('the Yoda Tester page', () => {
   const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8'))
   it('is in the staff rail and says nothing is masked', async () => {
     const { navItemsFor } = await import('../app/utils/nav')
-    expect(navItemsFor({ id: 'x', username: 'u', displayName: 'U', email: null, isStaff: true, isAdmin: false }).map((i) => i.to)).toContain('/help')
+    expect(navItemsFor({ id: 'x', username: 'u', displayName: 'U', email: null, isStaff: true, isAdmin: false }).map((i) => i.to)).toContain('/tester')
     for (const f of ['th.json', 'en.json']) {
       const l = load(f)
-      expect(typeof l.help.reporter.noMasking).toBe('string')
+      expect(typeof l.tester.noMasking).toBe('string')
       expect(typeof l.defect.removed).toBe('string')
     }
-    const page = readFileSync(new URL('../app/pages/help.vue', import.meta.url), 'utf8')
+    const page = readFileSync(new URL('../app/pages/tester.vue', import.meta.url), 'utf8')
     expect(page).toContain('/extension/latest')
     expect(page).toContain('build:zip')
-    // "Install Yoda Reporter": the store when an admin set its page, else the zip steps.
+    // "Install Yoda Tester": the store when an admin set its page, else the zip steps.
     expect(page).toContain("reporterInstall(config.value?.extension, userAgent.value)")
-    expect(page).toContain('data-testid="help-install-store"')
-    expect(page).toMatch(/<template v-else>[\s\S]*data-testid="help-install"/)
-    for (const f of ['th.json', 'en.json']) expect(typeof load(f).help.reporter.installButton, f).toBe('string')
+    expect(page).toContain('data-testid="tester-install-store"')
+    expect(page).toMatch(/<template v-else>[\s\S]*data-testid="tester-install"/)
+    for (const f of ['th.json', 'en.json']) expect(typeof load(f).tester.installButton, f).toBe('string')
+    // Its own rail item, named for the extension, with the extension's icon; /help (the old page) redirects.
+    const reporter = navItemsFor({ id: 'x', username: 'u', displayName: 'U', email: null, isStaff: true, isAdmin: false }).find((i) => i.to === '/tester')!
+    expect(reporter).toMatchObject({ key: 'nav.tester', image: '/tester-icon.png' })
+    // The extension's name lives in one key per language (tester.name); every other message links to it, and it
+    // equals the extension's own name (its UI's app.name and the store name in _locales), so a rename is one edit each.
+    const ext = (f: string) => JSON.parse(readFileSync(new URL(`../../extension/${f}`, import.meta.url), 'utf8'))
+    for (const lang of ['th', 'en']) {
+      const l = load(`${lang}.json`)
+      expect(l.nav.tester).toBe("@:{'tester.name'}")
+      expect(l.tester.title).toBe("@:{'tester.name'}")
+      expect(JSON.stringify(l).split(l.tester.name).length - 1, lang).toBe(1)
+      expect(ext(`src/i18n/${lang}.json`).app.name, lang).toBe(l.tester.name)
+      expect(ext(`public/_locales/${lang}/messages.json`).extName.message, lang).toBe(l.tester.name)
+    }
+    expect(readFileSync(new URL('../app/pages/help.vue', import.meta.url), 'utf8')).toContain("definePageMeta({ redirect: '/tester' })")
   })
 })

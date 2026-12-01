@@ -16,8 +16,8 @@ describe('extension strings', () => {
 
   it('_locales name the extension in Thai and English', () => {
     const msg = (l: string) => JSON.parse(readFileSync(new URL(`../public/_locales/${l}/messages.json`, import.meta.url), 'utf8')) as Record<string, { message: string }>
-    expect(msg('th').extName!.message).toBe('Yoda แจ้งปัญหา')
-    expect(msg('en').extName!.message).toBe('Yoda Reporter')
+    expect(msg('th').extName!.message).toBe('Yoda เทสเตอร์')
+    expect(msg('en').extName!.message).toBe('Yoda Tester')
     expect(Object.keys(msg('th')).sort()).toEqual(Object.keys(msg('en')).sort())
   })
 })

@@ -89,7 +89,7 @@ describe('the secretary', () => {
     expect([...(await intakeCatalog(deps.db)).values()].map((t) => t.templateKey)).not.toContain('defect')
     const input = { projectId, title: 'x', description: '', templateKey: 'defect', priority: 'normal' }
     await expect(tools.propose_work_item!.execute!(input as never, { toolCallId: 'p', messages: [], context: {} } as never)).rejects.toThrow(
-      /Yoda Reporter/,
+      /Yoda Tester/,
     )
   })
 })

@@ -81,9 +81,9 @@ const LOOKS = {
   knowledge: { draft: dot('neutral'), confirmed: dot('success') },
   project: { active: dot('info'), archived: dot('neutral') },
   yesNo: { yes: dot('success'), no: dot('neutral') },
-  // A project application URL (Yoda Reporter): production sites get stricter capture rules.
+  // A project application URL (Yoda Tester): production sites get stricter capture rules.
   appUrl: { production: icon('error', 'mdi-shield-alert-outline'), test: dot('info') },
-  // A connected browser (Yoda Reporter grant): idle after 7 days without use.
+  // A connected browser (Yoda Tester grant): idle after 7 days without use.
   grant: { active: dot('success'), idle: dot('warning'), revoked: icon('neutral', 'mdi-link-off') },
   // A defect's severity, as the tester stated it (the priority is derived once from it).
   severity: { blocker: icon('error', 'mdi-octagon'), critical: dot('error'), major: dot('warning'), minor: dot('info'), trivial: dot('neutral') },

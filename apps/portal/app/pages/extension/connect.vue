@@ -3,7 +3,7 @@ import type { ExtensionAuthorizeResponse } from '@yoda/shared'
 import { cancelUrl, parseConnectQuery } from '~/utils/extensionConnect'
 
 /**
- * The approve page Yoda Reporter opens with `launchWebAuthFlow` (proposal §7.3), in the small auth window: no app
+ * The approve page Yoda Tester opens with `launchWebAuthFlow` (proposal §7.3), in the small auth window: no app
  * shell to wander off into. Approving mints a one-minute code for the extension's own `chromiumapp.org` redirect.
  * Never framed: the server sends `frame-ancestors 'none'` and the page refuses to work inside a frame.
  * Requesters reach it too (no staff guard) so they get a clear answer and a way back to the extension.

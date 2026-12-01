@@ -1,4 +1,4 @@
-# Store listing text: Yoda Reporter (English)
+# Store listing text: Yoda Tester (English)
 
 The text the owner pastes into the Chrome Web Store Developer Dashboard (and Edge Add-ons in Partner Center). The
 extension's default language is Thai (`default_locale: th`): the Thai listing is [listing.th.md](listing.th.md);
@@ -8,13 +8,13 @@ add English as a second listing language. The upload checklist is [README.md](RE
 
 Both come from the package (`_locales/en/messages.json`); the dashboard shows them but does not edit them.
 
-- **Name:** Yoda Reporter
-- **Summary (at most 132 characters):** Report defects in the system you test to Yoda, with a screenshot, a short video and logs.
+- **Name:** Yoda Tester
+- **Summary (at most 132 characters):** File defects of the system you test into a Yoda project, with a screenshot, a short video and logs.
 
 ## Description
 
 ```text
-Yoda Reporter lets testers report a defect from the web page they are testing, straight into Yoda: the work portal your organisation runs on its own server.
+Yoda Tester lets testers report a defect from the web page they are testing, straight into Yoda: the work portal your organisation runs on its own server.
 
 What it does
 • Takes a screenshot of the current tab, or records a short video (up to 30 seconds), with a replay of the last 30 seconds.
@@ -25,7 +25,7 @@ What it does
 • Files a work item in the right Yoda project, with steps to reproduce, expected and actual result.
 
 What it works with
-Yoda Reporter only works with a Yoda your organisation already runs. After installing, open the extension, paste your organisation's Yoda address, press Connect, and approve on the Yoda page that opens.
+Yoda Tester only works with a Yoda your organisation already runs. After installing, open the extension, paste your organisation's Yoda address, press Connect, and approve on the Yoda page that opens.
 
 Where your data goes
 Screenshots, video, logs and report text go only to your organisation's Yoda. Nothing goes to the extension's developer or to any third party. No ads, no analytics, no tracking. The extension reads only the tab you use it on, and asks for each site's access when it is needed.

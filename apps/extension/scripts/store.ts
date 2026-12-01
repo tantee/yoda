@@ -1,4 +1,4 @@
-// The Yoda Reporter store and self-hosting helpers the release workflow runs (docs/releasing.md, "Yoda Reporter in
+// The Yoda Tester (formerly Yoda Reporter) store and self-hosting helpers the release workflow runs (docs/releasing.md, "Yoda Reporter in
 // the stores"):
 //
 //   tsx scripts/store.ts updates-xml <yoda version> <crx url>   Chrome's update manifest for the self-hosted CRX
@@ -195,7 +195,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     if (cmd === 'updates-xml' && args.length === 2) process.stdout.write(updatesXml(args[0]!, args[1]!))
     else if (cmd === 'chrome' && args.length === 1) await publishChrome(args[0]!, process.env)
-    else if (cmd === 'edge' && args.length === 1) await publishEdge(args[0]!, process.env, `Yoda Reporter ${process.env.VERSION ?? ''}: see the release notes at https://github.com/tantee/yoda/releases`.replace('  ', ' '))
+    else if (cmd === 'edge' && args.length === 1) await publishEdge(args[0]!, process.env, `Yoda Tester ${process.env.VERSION ?? ''}: see the release notes at https://github.com/tantee/yoda/releases`.replace('  ', ' '))
     else usage()
   } catch (e) {
     if (!(e instanceof StoreError)) throw e

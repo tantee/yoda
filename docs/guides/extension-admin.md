@@ -1,8 +1,8 @@
-# Yoda Reporter: managed install and policy (IT guide)
+# Yoda Tester: managed install and policy (IT guide)
 
-Yoda Reporter is the browser extension staff use to report defects into Yoda. This guide is for the IT team that
+Yoda Tester is the browser extension staff use to report defects into Yoda. This guide is for the IT team that
 installs it on managed Chrome and Edge and presets it with policy. Staff can also install it themselves from
-Yoda's **Help** page (one click from the store once the extension is listed there); nothing here is required for
+Yoda's **Yoda Tester** page in the side menu (one click from the store once the extension is listed there); nothing here is required for
 that.
 
 Throughout, `yoda.example.org` stands for your Yoda's address.
@@ -10,15 +10,15 @@ Throughout, `yoda.example.org` stands for your Yoda's address.
 ## 1. Choose where the extension comes from
 
 Pick **one** source per fleet. The store copy and the self-hosted copy have different extension IDs, so a browser
-given both would show two Yoda Reporter icons.
+given both would show two Yoda Tester icons.
 
 | Source | Extension ID | Updates | Machines |
 |---|---|---|---|
-| **A. Chrome Web Store / Edge Add-ons** (recommended once listed) | the store's item ID: the last part of the store page address, also on Yoda's Help page under "Managed install" | from the store, automatically | any managed machine |
-| **B. Self-hosted CRX from GitHub Releases** | `hcnhkfonaflhcknbhcphbfgpdfmgmibm` | `https://github.com/tantee/yoda/releases/latest/download/yoda-reporter-updates.xml` (the newest release) | domain-joined, cloud-managed or MDM-managed only |
+| **A. Chrome Web Store / Edge Add-ons** (recommended once listed) | the store's item ID: the last part of the store page address, also on Yoda's Yoda Tester page under "Managed install" | from the store, automatically | any managed machine |
+| **B. Self-hosted CRX from GitHub Releases** | `hcnhkfonaflhcknbhcphbfgpdfmgmibm` | `https://github.com/tantee/yoda/releases/latest/download/yoda-tester-updates.xml` (the newest release; the old name `yoda-reporter-updates.xml` keeps working) | domain-joined, cloud-managed or MDM-managed only |
 | **C. Self-hosted CRX from your Yoda** | `hcnhkfonaflhcknbhcphbfgpdfmgmibm` | `https://yoda.example.org/api/extension/updates.xml` (always the version your Yoda runs) | domain-joined, cloud-managed or MDM-managed only |
 
-- **A** needs the Yoda admin to set the store page in **System settings → Yoda Reporter** (Chrome Web Store page,
+- **A** needs the Yoda admin to set the store page in **System settings → Yoda Tester** (Chrome Web Store page,
   Edge Add-ons page): Yoda then lets the store's ID connect. The listing is *unlisted* (or *hidden* in Edge): it
   installs by ID and link, it is not found by search.
 - **B** and **C** use the signed CRX of each release (the same ID forever, fixed by the committed public key).
@@ -44,7 +44,7 @@ One entry, `<id>;<store update URL>`:
 | Edge (Edge Add-ons) | `<edge store id>;https://edge.microsoft.com/extensionwebstorebase/v1/crx` |
 | Edge, from the Chrome Web Store listing | `<store id>;https://clients2.google.com/service/update2/crx` |
 
-Yoda's **Help** page shows the exact entries, with a copy button, once the store pages are set.
+Yoda's **Yoda Tester** page shows the exact entries, with a copy button, once the store pages are set.
 
 | | Chrome | Edge |
 |---|---|---|
@@ -86,8 +86,8 @@ update on your URL, so use it for B and C:
 }
 ```
 
-For B, the `update_url` is `https://github.com/tantee/yoda/releases/latest/download/yoda-reporter-updates.xml`.
-Yoda's **Help** page shows the C values and this JSON, with copy buttons, under "Managed install" (when the running
+For B, the `update_url` is `https://github.com/tantee/yoda/releases/latest/download/yoda-tester-updates.xml`.
+Yoda's **Yoda Tester** page shows the C values and this JSON, with copy buttons, under "Managed install" (when the running
 release includes a CRX; otherwise that section is missing and managed installs keep their version until a release
 with one).
 
@@ -101,7 +101,7 @@ with one).
 ### Check it
 
 On a managed machine, `chrome://policy` or `edge://policy` lists the policy with no error, and
-`chrome://extensions` or `edge://extensions` shows Yoda Reporter as installed by your organisation.
+`chrome://extensions` or `edge://extensions` shows Yoda Tester as installed by your organisation.
 
 **Moving from self-hosted to the store:** add the store entry and remove the self-hosted one in the same policy
 change. Users connect the store copy once (its ID is new to Yoda); the old copy's connections stop working when the

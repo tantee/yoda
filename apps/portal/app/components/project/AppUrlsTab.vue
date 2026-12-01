@@ -3,7 +3,7 @@ import { normalizeMatchPattern, type AppUrl } from '@yoda/shared'
 import { validatePatternInput } from '~/utils/appUrls'
 
 /**
- * A project's application URLs (Yoda Reporter URL mapping): members read; the PM or an admin edits. Every change
+ * A project's application URLs (Yoda Tester URL mapping): members read; the PM or an admin edits. Every change
  * re-reads the list first and sends the whole list back, so another PM's change made meanwhile is kept.
  */
 const props = defineProps<{ projectId: string; canManage: boolean }>()
