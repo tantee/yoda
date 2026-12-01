@@ -4,6 +4,15 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## Unreleased
+
+- **LINE / Telegram chat:** messages still waiting for their turn are no longer sent to the AI when the account
+  was unlinked (LINE unfollow, a blocked bot, unlinked in the portal), chat was turned off, or the person's role
+  left *Who may chat* before the turn ran. The messages stay in the person's chat, without a reply.
+- Tests: the flaky "LINE unfollow stops the chat" test linked accounts with the database clock (microseconds), so
+  an unfollow sent in the same millisecond looked older than the link and was ignored. Test links now use the app
+  clock, as the code flow does.
+
 ## 1.8.0 — 2026-12-01
 
 Chat with the AI secretary from LINE and Telegram, not only receive notifications there; AI providers become a
