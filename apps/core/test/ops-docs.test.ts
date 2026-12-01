@@ -522,10 +522,10 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
     expect(notes.stdout).not.toContain('### Yoda Reporter extension (Chrome and Edge)')
   })
 
-  it('points the README at the Yoda Reporter guides', () => {
+  it('points the README at the Yoda Tester guides (formerly Yoda Reporter)', () => {
     const readme = read('README.md')
-    expect(readme).toContain('## Yoda Reporter')
-    for (const link of ['docs/guides/extension-admin.md', 'docs/guides/staff.md#reporting-a-defect-with-yoda-reporter', 'docs/guides/admin.md#yoda-reporter-browser-extension', 'docs/operations.md#7a-yoda-reporter-browser-extension'])
+    expect(readme).toContain('## Yoda Tester')
+    for (const link of ['docs/guides/extension-admin.md', 'docs/guides/staff.md#reporting-a-defect-with-yoda-tester', 'docs/guides/admin.md#yoda-tester-browser-extension', 'docs/operations.md#7a-yoda-tester-browser-extension'])
       expect(readme, link).toContain(`(${link})`)
     expect(readme).toContain('version-1.15.0-1F5FBF')
   })
