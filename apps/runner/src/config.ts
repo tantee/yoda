@@ -1,10 +1,10 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { scrub } from './git.js'
 
-const expandHome = (p: string) => (p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p)
+export const expandHome = (p: string) => (p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p)
 const localPath = z.string().min(1).transform((p) => resolve(expandHome(p)))
 
 /** A repo the runner can work: an existing local clone, or (server runners) a URL cloned once into workRoot. */
@@ -66,6 +66,8 @@ export const DEFAULT_DISALLOWED_TOOLS = [
 ]
 
 export const RunnerConfig = z.object({
+  /** The Yoda instance this config is for (`instances[].name` in the config file). */
+  name: z.string().default('default'),
   coreUrl: z.string().url(),
   token: z.string().startsWith('yoda_rt_', { message: 'must be a runner token (yoda_rt_…)' }),
   executor: z.enum(['claude', 'codex', 'fake']).default('claude'),
@@ -97,42 +99,177 @@ export const RunnerConfig = z.object({
 export type RunnerConfig = z.infer<typeof RunnerConfig>
 
 export const defaultConfigPath = () => join(homedir(), '.config', 'yoda-runner', 'config.json')
+export const DEFAULT_WORK_ROOT = '~/.local/share/yoda-runner'
 
 /** Config errors name the field and the problem only: never a value (the token could be one). */
 export class ConfigError extends Error {
   override name = 'ConfigError'
 }
 
+/** An instance name: short, lower case, usable in a path. */
+export const INSTANCE_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/
+/** Settings of one Yoda instance; everything else in the file is shared by all instances. */
+const INSTANCE_KEYS = ['name', 'coreUrl', 'token', 'repos', 'maxConcurrent', 'pollSeconds', 'workRoot'] as const
+
+/** One Yoda instance as the config file holds it (`coreUrl` and `token` may come from the environment instead). */
+export type RawInstance = { name: string; coreUrl?: string; token?: string; repos?: Record<string, unknown>; maxConcurrent?: number; pollSeconds?: number; workRoot?: string }
 /**
- * Loads the config from `YODA_RUNNER_CONFIG` or `~/.config/yoda-runner/config.json`; `YODA_CORE_URL` and
- * `YODA_RUNNER_TOKEN` override the file. A missing file is fine when env supplies the rest.
+ * The config file (version 2): settings shared by every instance (executor, workRoot, tool lists, …), an optional
+ * global `maxConcurrent` (tasks at once over all instances), and `instances`.
  */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): RunnerConfig {
-  const path = env.YODA_RUNNER_CONFIG || defaultConfigPath()
-  let raw: Record<string, unknown> = {}
+export type RawFile = { version: 2; maxConcurrent?: number; instances: RawInstance[]; [key: string]: unknown }
+
+/** A version 1 file: one instance at the top level (`coreUrl`, `token`, `repos`, …). */
+export const isLegacyFile = (raw: Record<string, unknown>) => raw.version === undefined && !('instances' in raw)
+
+/**
+ * A version 1 file as version 2: its instance becomes `default`, keeping its workRoot (so its clones are reused) and
+ * its maxConcurrent (no global cap: an instance added later gets its own slots).
+ */
+export function migrateLegacy(raw: Record<string, unknown>): RawFile {
+  const { coreUrl, token, repos, maxConcurrent, pollSeconds, workRoot, ...shared } = raw
+  const instance: Record<string, unknown> = { name: 'default', coreUrl, token, repos, maxConcurrent, pollSeconds, workRoot: workRoot ?? DEFAULT_WORK_ROOT }
+  for (const k of Object.keys(instance)) if (instance[k] === undefined) delete instance[k]
+  const out: Record<string, unknown> = { version: 2, ...shared }
+  if (workRoot !== undefined) out.workRoot = workRoot
+  out.instances = [instance]
+  return out as RawFile
+}
+
+/** The config file as stored: `legacy` when it is version 1 (`file` is then its version 2 form). */
+export type LoadedFile = { path: string; exists: boolean; legacy: boolean; file: RawFile }
+
+export const configPath = (env: NodeJS.ProcessEnv) => env.YODA_RUNNER_CONFIG || defaultConfigPath()
+
+/** Reads the config file (`YODA_RUNNER_CONFIG` or `~/.config/yoda-runner/config.json`); a missing file is empty. */
+export function readConfigFile(env: NodeJS.ProcessEnv = process.env): LoadedFile {
+  const path = configPath(env)
   let text: string | undefined
   try {
     text = readFileSync(path, 'utf8')
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new ConfigError(`cannot read config file ${path}`)
   }
-  if (text !== undefined) {
-    try {
-      raw = JSON.parse(text) as Record<string, unknown>
-    } catch {
-      // JSON.parse's message quotes the text around the error, which may be the token.
-      throw new ConfigError(`config file ${path} is not valid JSON`)
+  if (text === undefined) return { path, exists: false, legacy: false, file: { version: 2, instances: [] } }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    // JSON.parse's message quotes the text around the error, which may be the token.
+    throw new ConfigError(`config file ${path} is not valid JSON`)
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError(`config file ${path} must hold a JSON object`)
+  const obj = raw as Record<string, unknown>
+  if (isLegacyFile(obj)) return { path, exists: true, legacy: true, file: migrateLegacy(obj) }
+  if (obj.version !== 2) throw new ConfigError(`config file ${path}: unknown version (this runner reads version 2)`)
+  if (!Array.isArray(obj.instances)) throw new ConfigError(`config file ${path}: instances must be a list`)
+  return { path, exists: true, legacy: false, file: obj as RawFile }
+}
+
+/** Writes the config file privately (directory 0700, file 0600), replacing it in one step. */
+export function writeConfigFile(path: string, file: RawFile): void {
+  const dir = dirname(path)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const tmp = join(dir, `.${basename(path)}.${process.pid}.tmp`)
+  writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
+  chmodSync(tmp, 0o600)
+  renameSync(tmp, path)
+}
+
+/**
+ * Rewrites a version 1 config file as version 2, keeping the old one as `<file>.v1.bak` (0600). Returns a line to
+ * show, or null when there was nothing to do. A file that cannot be written (a read-only mount) stays as it is:
+ * it is migrated in memory each time.
+ */
+export function migrateConfigFile(env: NodeJS.ProcessEnv = process.env): string | null {
+  const loaded = readConfigFile(env)
+  if (!loaded.legacy) return null
+  try {
+    copyFileSync(loaded.path, `${loaded.path}.v1.bak`)
+    chmodSync(`${loaded.path}.v1.bak`, 0o600)
+    writeConfigFile(loaded.path, loaded.file)
+  } catch {
+    return `yoda-runner: note: ${loaded.path} is a version 1 config and cannot be rewritten here; it is read as version 2 (instance "default")`
+  }
+  return `yoda-runner: moved ${loaded.path} to the multi-instance format (instance "default"); the old file is ${loaded.path}.v1.bak`
+}
+
+/** Every instance resolved to its full config, and the global cap on tasks at once. */
+export type Resolved = { path: string; instances: RunnerConfig[]; maxConcurrent: number }
+
+/**
+ * Resolves the file to one config per instance. `YODA_CORE_URL` and `YODA_RUNNER_TOKEN` override the URL and token of
+ * the only instance (or the one `YODA_RUNNER_INSTANCE` names; with no instance at all, they make one, "default").
+ */
+export function resolveConfig(env: NodeJS.ProcessEnv = process.env, loaded: LoadedFile = readConfigFile(env)): Resolved {
+  const { path } = loaded
+  const file = loaded.file
+  const instances = file.instances.map((i) => ({ ...i }))
+  if (env.YODA_CORE_URL || env.YODA_RUNNER_TOKEN) {
+    const named = env.YODA_RUNNER_INSTANCE
+    let target = named ? instances.find((i) => i.name === named) : instances.length === 1 ? instances[0] : undefined
+    if (!target && instances.length === 0) {
+      target = { name: named || 'default' }
+      instances.push(target)
     }
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ConfigError(`config file ${path} must hold a JSON object`)
+    if (!target) {
+      throw new ConfigError(
+        named
+          ? `YODA_RUNNER_INSTANCE names no instance in ${path}`
+          : `YODA_CORE_URL / YODA_RUNNER_TOKEN: ${path} has several instances; set YODA_RUNNER_INSTANCE to the one they are for`,
+      )
+    }
+    if (env.YODA_CORE_URL) target.coreUrl = env.YODA_CORE_URL
+    if (env.YODA_RUNNER_TOKEN) target.token = env.YODA_RUNNER_TOKEN
   }
-  if (env.YODA_CORE_URL) raw = { ...raw, coreUrl: env.YODA_CORE_URL }
-  if (env.YODA_RUNNER_TOKEN) raw = { ...raw, token: env.YODA_RUNNER_TOKEN }
-  const parsed = RunnerConfig.safeParse(raw)
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
-    throw new ConfigError(`invalid runner config (${path}): ${issues}`)
+  const shared: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(file)) if (k !== 'version' && k !== 'instances' && k !== 'maxConcurrent' && k !== 'pollSeconds') shared[k] = v
+  const sharedRoot = typeof file.workRoot === 'string' ? file.workRoot : DEFAULT_WORK_ROOT
+  const seen = new Set<string>()
+  const configs = instances.map((inst, n) => {
+    const where = `instances[${n}]`
+    if (!inst || typeof inst !== 'object' || typeof inst.name !== 'string' || !INSTANCE_NAME_RE.test(inst.name)) {
+      throw new ConfigError(`invalid runner config (${path}): ${where}.name: lower-case letters, digits, ".", "_" or "-" (at most 40)`)
+    }
+    if (seen.has(inst.name)) throw new ConfigError(`invalid runner config (${path}): ${where}.name: "${inst.name}" is used twice`)
+    seen.add(inst.name)
+    const unknown = Object.keys(inst).filter((k) => !(INSTANCE_KEYS as readonly string[]).includes(k))
+    if (unknown.length) throw new ConfigError(`invalid runner config (${path}): ${where}: unknown setting ${unknown.join(', ')}`)
+    const parsed = RunnerConfig.safeParse({
+      ...shared,
+      pollSeconds: inst.pollSeconds ?? file.pollSeconds,
+      ...inst,
+      workRoot: inst.workRoot ?? join(sharedRoot, 'instances', inst.name),
+    })
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
+      throw new ConfigError(`invalid runner config (${path}): ${where} (${inst.name}): ${issues}`)
+    }
+    return parsed.data
+  })
+  const sum = configs.reduce((n, c) => n + c.maxConcurrent, 0)
+  const cap = file.maxConcurrent
+  if (cap !== undefined && !(Number.isInteger(cap) && cap >= 1 && cap <= 16)) {
+    throw new ConfigError(`invalid runner config (${path}): maxConcurrent: a whole number from 1 to 16`)
   }
-  return parsed.data
+  return { path, instances: configs, maxConcurrent: Math.max(1, Math.min(cap ?? sum, sum || 1)) }
+}
+
+/**
+ * The config of one instance: `name` (or `YODA_RUNNER_INSTANCE`), else the only one. A missing file is fine when env
+ * supplies the URL and token.
+ */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, name?: string): RunnerConfig {
+  const { path, instances } = resolveConfig(env)
+  const want = name ?? env.YODA_RUNNER_INSTANCE
+  if (want) {
+    const found = instances.find((c) => c.name === want)
+    if (!found) throw new ConfigError(`no instance "${want}" in ${path} (yoda-runner instance list)`)
+    return found
+  }
+  if (instances.length === 1) return instances[0]!
+  if (instances.length === 0) throw new ConfigError(`no Yoda instance configured in ${path}: run yoda-runner setup (or yoda-runner pair <url> <code>)`)
+  throw new ConfigError(`${path} has several instances (${instances.map((c) => c.name).join(', ')}): choose one with --instance <name>`)
 }
 
 /** The token reduced to its prefix, for display. */
@@ -146,6 +283,29 @@ export const maskedConfig = (cfg: RunnerConfig) => ({
     Object.entries(cfg.repos).map(([path, r]) => [path, 'cloneUrl' in r ? { cloneUrl: scrub(r.cloneUrl) } : r]),
   ),
 })
+
+/** The config file as `config show` prints it: tokens masked, credentials removed from clone URLs. */
+export function maskedFile(file: RawFile): RawFile {
+  return {
+    ...file,
+    instances: file.instances.map((i) => ({
+      ...i,
+      ...(typeof i.token === 'string' ? { token: maskToken(i.token) } : {}),
+      ...(i.repos && typeof i.repos === 'object'
+        ? {
+            repos: Object.fromEntries(
+              Object.entries(i.repos).map(([path, r]) => [
+                path,
+                r && typeof r === 'object' && typeof (r as { cloneUrl?: unknown }).cloneUrl === 'string'
+                  ? { ...r, cloneUrl: scrub((r as { cloneUrl: string }).cloneUrl) }
+                  : r,
+              ]),
+            ),
+          }
+        : {}),
+    })),
+  }
+}
 
 const isLocalHost = (host: string) =>
   ['localhost', '127.0.0.1', '[::1]', '::1'].includes(host) || host.endsWith('.localhost')

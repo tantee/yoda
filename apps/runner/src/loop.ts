@@ -9,6 +9,25 @@ export type LoopDeps = Omit<WorkDeps, 'signal'> & {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   /** Clock for the skip list (tests replace it). */
   now?: () => number
+  /** Task slots shared with the other instances' loops (the global `maxConcurrent`); none: no global cap. */
+  slots?: Slots
+}
+
+/** A counting semaphore without waiting: a loop takes a slot before each claim and gives it back when the work ends. */
+export class Slots {
+  private used = 0
+  constructor(readonly max: number) {}
+  get free(): number {
+    return this.max - this.used
+  }
+  tryTake(): boolean {
+    if (this.used >= this.max) return false
+    this.used++
+    return true
+  }
+  give(): void {
+    if (this.used > 0) this.used--
+  }
 }
 
 /** Claim refusals that pass with time or an admin's action: wait for the next poll. */
@@ -80,6 +99,7 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
   const sleepSignal = signal ? AbortSignal.any([signal, fatal.signal]) : fatal.signal
   let exit = 0
 
+  const slots = deps.slots
   const startWork = (task: AvailableTask, claim: { runId: string; leaseExpiresAt: string }) => {
     const { runId } = claim
     const p = workTask({ ...deps, log, signal }, { runId, alreadyClaimed: true, capability: task.capability, leaseExpiresAt: claim.leaseExpiresAt })
@@ -92,22 +112,28 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
         return r
       })
       .catch((err: unknown) => log(`run ${runId}: ${shortError(err)}`))
-      .finally(() => active.delete(p))
+      .finally(() => {
+        active.delete(p)
+        slots?.give()
+      })
     active.add(p)
   }
 
   /** One poll; returns an exit code to stop with, or null to keep going. */
   const poll = async (): Promise<number | null> => {
-    if (active.size >= max) return null
+    if (active.size >= max || (slots && slots.free <= 0)) return null
     const { tasks } = await deps.core.listAvailableTasks({})
     for (const [id, until] of skipUntil) if (until <= now()) skipUntil.delete(id)
     for (const task of tasks) {
       if (active.size >= max || signal?.aborted || fatal.signal.aborted) break
       if (skipUntil.has(task.taskId)) continue
+      // Another instance's loop may have taken the last slot meanwhile.
+      if (slots && !slots.tryTake()) break
       try {
         const claim = await deps.core.claimTask({ taskId: task.taskId })
         startWork(task, claim)
       } catch (err) {
+        slots?.give()
         if (!(err instanceof McpToolError)) throw err
         const reason = err.reason ?? err.code
         if (reason === 'personal_unattended_not_allowed') {

@@ -265,6 +265,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/settings/browsers.vue SkeletonList': 'caption',
       'app/pages/admin/browsers.vue SkeletonList': 'caption',
       // project tabs and in-page sections: quiet
+      'app/pages/runners.vue SkeletonList #2': 'quiet',
       'app/components/project/KnowledgeTab.vue SkeletonList': 'quiet',
       'app/components/project/WorkItemsTab.vue SkeletonList': 'quiet',
       'app/components/project/AiSettings.vue SkeletonList': 'quiet',

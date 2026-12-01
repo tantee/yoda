@@ -15,7 +15,10 @@
 #                          core serves to managed browsers: deploy directory ./extension, mounted read-only)
 #   install.sh             the installer, also on its own (download it, check it, then run it), with
 #                          RELEASE_VERSION='<version>' set, so it installs this release by default
-#   SHA256SUMS             both of the above
+#   install-runner.sh      the runner installer (ops/install/install-runner.sh), RELEASE_VERSION set the same way
+#   yoda-runner-<version>.mjs  with RUNNER_MJS=<file> in the environment: the runner as one bundled file
+#                          (pnpm --filter @yoda/runner build:standalone), which install-runner.sh installs
+#   SHA256SUMS             all of the above
 # The digests file has one line per image, "<name> sha256:<64 hex>", for all four: the manifest digests the release
 # workflow pushed. They are signed with the bundle, and deploy.sh pins them in release.env, so a host runs exactly
 # the images that were built for the release, whatever a registry tag later points to.
@@ -52,6 +55,12 @@ if [ -n "$digests" ]; then
     pins="${pins}YODA_${upper}_DIGEST=$d
 "
   done
+fi
+
+runner=${RUNNER_MJS:-}
+if [ -n "$runner" ]; then
+  [ -f "$runner" ] || { echo "bundle: RUNNER_MJS: $runner is missing" >&2; exit 1; }
+  [ "$(head -n 1 "$runner")" = '#!/usr/bin/env node' ] || { echo "bundle: $runner is not the bundled runner" >&2; exit 2; }
 fi
 
 if [ -n "$crx" ]; then
@@ -108,12 +117,23 @@ fi
 gzip -n -9 "$stage/bundle.tar"
 mv "$stage/bundle.tar.gz" "$dest/yoda-$version.tar.gz"
 cp "$stage/ops/install/install.sh" "$dest/install.sh"
+sed "s/^RELEASE_VERSION=''\$/RELEASE_VERSION='$version'/" ops/install/install-runner.sh > "$dest/install-runner.sh"
+grep -qx "RELEASE_VERSION='$version'" "$dest/install-runner.sh" ||
+  { echo "bundle: ops/install/install-runner.sh has no RELEASE_VERSION='' line to set" >&2; exit 1; }
+chmod 0755 "$dest/install-runner.sh"
+assets="yoda-$version.tar.gz install.sh install-runner.sh"
+if [ -n "$runner" ]; then
+  cp "$runner" "$dest/yoda-runner-$version.mjs"
+  chmod 0644 "$dest/yoda-runner-$version.mjs"
+  assets="$assets yoda-runner-$version.mjs"
+fi
 
 cd "$dest"
+# shellcheck disable=SC2086 # $assets is a fixed list of plain names
 if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "yoda-$version.tar.gz" install.sh > SHA256SUMS
+  sha256sum $assets > SHA256SUMS
 else
-  shasum -a 256 "yoda-$version.tar.gz" install.sh > SHA256SUMS
+  shasum -a 256 $assets > SHA256SUMS
 fi
 echo "bundle: $dest"
 cat SHA256SUMS

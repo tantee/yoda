@@ -58,7 +58,7 @@ directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.9.0 --dir /srv/yoda
+  sh -s -- --version 1.10.0 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -106,22 +106,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.9.0` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.10.0` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.9.0/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.9.0/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.9.0/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.10.0/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.10.0/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.10.0/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.9.0' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.10.0' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.9.0 --dir /srv/yoda
+  sh install.sh --version 1.10.0 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.9.0`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.10.0`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -175,7 +175,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.9.0`: a mirror has no "latest")
+`--version 1.10.0`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -269,13 +269,47 @@ are kept). See the [runbook, section 4](../operations.md#4-first-install).
 ## 3. After setup
 
 - [ ] Set the AI budgets (**System settings → AI**, and each project's **AI budget** tab).
-- [ ] Connect GitLab and its webhooks, and set up runners ([admin guide](admin.md)).
+- [ ] Connect GitLab and its webhooks, and set up runners: **Runners → Add runner** gives the one command to run on
+      each machine ([install a runner](#install-a-runner), [admin guide](admin.md#runners)).
 - [ ] Turn on the notification channels you configured.
 - [ ] Copy the `backups` volume off the host on a schedule, and try a restore
       ([runbook, section 6](../operations.md#6-backups-and-restore)).
 - [ ] Alert on the `core`, `portal` and `backup` containers turning unhealthy.
 - [ ] Built-in proxy: put the internal CA's root certificate on the staff PCs (or switch the public name to your
       organisation's certificate in **System settings → Network / HTTPS**).
+
+## Install a runner
+
+A runner works AI coding tasks on a staff machine or a server (macOS or Linux; on Windows inside WSL). In the
+portal, **Runners → Add runner** (or **Pair a machine…** on an existing runner) shows a one-time code and the command;
+run it on the machine as the user the runner should work as (not root):
+
+```sh
+curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh -s -- --pair https://yoda.example.org ABCD-2345
+```
+
+`install-runner.sh`:
+
+1. checks for Node.js 22 or later, git and the coding agent's CLI (`--executor claude`, the default, or `codex`), and
+   asks before installing what is missing: git with the package manager (sudo), Node.js from nodejs.org into
+   `~/.local/lib/yoda-runner/node` (no sudo, checksum checked), the agent CLI with npm into `~/.local` (no sudo);
+2. downloads `SHA256SUMS`, its signature and `yoda-runner-<version>.mjs` from the release, checks the signature with
+   the release key (the same key as `install.sh`; Node does the check, minisign is not needed), that it was signed
+   for this release, and the file's checksum: anything wrong installs nothing;
+3. installs `yoda-runner` in `~/.local/bin` (or, asked first, links it into `/usr/local/bin` with sudo);
+4. pairs (`yoda-runner pair <url> <code>`): the machine gets its runner token from core, stores it in
+   `~/.config/yoda-runner/config.json` (0600) and never prints it. Setup then asks for the agent, the repositories
+   (picked from those linked to your projects: an existing clone, or cloned into the work directory) and the tasks at
+   once;
+5. offers the background service: `yoda-runner service install` (systemd `--user` on Linux, launchd on macOS;
+   `service status`, `logs -f`, `stop`, `start`, `uninstall`).
+
+Then sign the agent in once (`claude`, or `codex login`) and run `yoda-runner doctor`: it checks the config, each
+instance's token and clock, the agent CLI and its login, and git access to each repository. Without a code,
+`… | sh` runs `yoda-runner setup`, which asks for the Yoda address and a code (or a token). Options: `--yes` (ask
+nothing), `--no-setup`, `--no-service`, `--check` (report what is missing only), `--version`, `--base-url` (an
+internal mirror's release directory). Run the one-liner again to upgrade; the config is kept. One runner can work
+for several Yoda instances: `yoda-runner instance add` (pairs another), `instance list`, `instance remove <name>`.
 
 ## Recovery
 
@@ -325,7 +359,7 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
 3. On the host, as the deploy user, run the install one-liner with the install's directory. It finds the install
-   there and upgrades it to the latest release (add `--version 1.9.0` to pin one):
+   there and upgrades it to the latest release (add `--version 1.10.0` to pin one):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |

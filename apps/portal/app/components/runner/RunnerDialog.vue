@@ -8,11 +8,13 @@ import {
   type Person,
   type RunnerCreate,
   type RunnerCreated,
+  type RunnerPairing,
 } from '@yoda/shared'
 
 /**
- * Create a runner. Staff register their own dev machine; admins also pick the kind and the staff owner.
- * After creation the dialog shows the token once; it is dropped when the dialog closes.
+ * Add a runner. Staff register their own dev machine; admins also pick the kind and the staff owner.
+ * By default the machine pairs with a one-time code (`yoda-runner pair`), so no token is shown at all; with
+ * "show the token instead" the dialog shows it once, and drops it when it closes.
  */
 const props = defineProps<{ modelValue: boolean; isAdmin: boolean; meId: string }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; created: [] }>()
@@ -35,6 +37,8 @@ const staff = ref<Person[]>([])
 const error = ref('')
 const busy = ref(false)
 const token = ref<string | null>(null)
+const pairing = ref<RunnerPairing | null>(null)
+const showToken = ref(false)
 
 const opts = <T extends string>(values: readonly T[], prefix: string) => values.map(v => ({ value: v, title: t(`${prefix}.${v}`) }))
 const kindItems = computed(() => opts(RunnerKind.options, 'runners.kind'))
@@ -49,8 +53,11 @@ const canSubmit = computed(() => !!name.value.trim() && capabilities.value.lengt
 watch(() => props.modelValue, (open) => {
   if (!open) {
     token.value = null // shown once: never kept after the dialog closes
+    pairing.value = null
     return
   }
+  showToken.value = false
+  pairing.value = null
   name.value = ''
   kind.value = 'dev-machine'
   ownerId.value = props.meId
@@ -84,8 +91,10 @@ async function submit() {
       workingHours: hours.value?.success ? hours.value.data : null,
     }
     if (props.isAdmin && ownerId.value) body.ownerId = ownerId.value
+    if (!showToken.value) body.pairing = true
     const created = await api<RunnerCreated>('/runners', { method: 'POST', body })
-    token.value = created.token
+    token.value = created.token ?? null
+    pairing.value = created.pairing ?? null
     emit('created')
   } catch (e) {
     error.value = t(errorKey(e))
@@ -95,21 +104,23 @@ async function submit() {
 }
 
 const close = () => emit('update:modelValue', false)
-const dirty = computed(() => !token.value && !!name.value.trim())
+const done = computed(() => !!token.value || !!pairing.value)
+const dirty = computed(() => !done.value && !!name.value.trim())
 </script>
 
 <template>
   <AppDialog
     :model-value="modelValue"
-    :title="token ? t('runners.tokenTitle') : t('runners.dialog.title')"
+    :title="token ? t('runners.tokenTitle') : pairing ? t('runners.pairing.title') : t('runners.dialog.title')"
     :busy="busy"
     :dirty="dirty"
-    :persistent="!!token"
+    :persistent="done"
     scrollable
     data-testid="runner-dialog"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <RunnerTokenOnce v-if="token" :token="token" />
+    <RunnerPairingCode v-else-if="pairing" :code="pairing.code" :expires-at="pairing.expiresAt" />
     <div v-else class="runner-form">
       <v-alert v-if="error" type="error" variant="tonal" density="compact" data-testid="runner-create-error">{{ error }}</v-alert>
       <v-text-field v-model="name" :label="t('runners.dialog.nameRequired')" :hint="t('runners.dialog.nameHint')" persistent-hint maxlength="80" autofocus data-testid="runner-name" />
@@ -141,10 +152,15 @@ const dirty = computed(() => !token.value && !!name.value.trim())
           <v-icon icon="mdi-alert-circle-outline" size="14" aria-hidden="true" />{{ t('runners.dialog.invalidHours') }}
         </div>
       </fieldset>
+      <v-switch v-model="showToken" :label="t('runners.dialog.showToken')" color="primary" hide-details inset density="compact" data-testid="runner-show-token" />
+      <div class="text-caption text-medium-emphasis">{{ showToken ? t('runners.dialog.showTokenHint') : t('runners.dialog.pairHint') }}</div>
     </div>
     <template #actions>
       <template v-if="token">
         <v-btn color="primary" variant="flat" prepend-icon="mdi-check" data-testid="runner-token-done" @click="close">{{ t('runners.tokenDone') }}</v-btn>
+      </template>
+      <template v-else-if="pairing">
+        <v-btn color="primary" variant="flat" prepend-icon="mdi-check" data-testid="runner-pairing-done" @click="close">{{ t('runners.done') }}</v-btn>
       </template>
       <template v-else>
         <v-btn variant="text" :disabled="busy" @click="close">{{ t('common.cancel') }}</v-btn>

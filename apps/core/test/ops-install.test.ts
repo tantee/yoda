@@ -1297,7 +1297,7 @@ describe.skipIf(!ci && !canInstall)('ops/install/install.sh (fixture bundle, tes
     const rel = join(dist, 'releases', version)
     const list = spawnSync('tar', ['-tzf', join(rel, `yoda-${version}.tar.gz`)], { encoding: 'utf8' }).stdout.split('\n')
     expect(list).toContain(`extension/yoda-reporter-${version}.crx`)
-    expect(readdirSync(rel).sort()).toEqual(['SHA256SUMS', 'install.sh', `yoda-${version}.tar.gz`])
+    expect(readdirSync(rel).sort()).toEqual(['SHA256SUMS', 'install-runner.sh', 'install.sh', `yoda-${version}.tar.gz`])
     expect(spawnSync('tar', ['-xzOf', join(rel, `yoda-${version}.tar.gz`), `extension/yoda-reporter-${version}.crx`]).stdout.equals(readFileSync(crx))).toBe(true)
     sign(join(work, 'key'), join(rel, 'SHA256SUMS'), `yoda release ${version}`)
     const r = await run('sh', ['ops/install/check-release.sh', version, rel, 'registry.example.org/group/yoda'], {
@@ -2335,8 +2335,8 @@ describe.skipIf(!posix)('release assets: bundle.sh, install.sh and release.yml a
     const r = spawnSync('sh', ['ops/install/bundle.sh', '1.2.0', 'ghcr.io/tantee/yoda', out], { cwd: root, encoding: 'utf8' })
     expect(r.status, r.stderr).toBe(0)
     const files = readdirSync(join(out, 'releases/1.2.0')).sort()
-    expect(files).toEqual(['SHA256SUMS', 'install.sh', 'yoda-1.2.0.tar.gz'])
-    expect(readFileSync(join(out, 'releases/1.2.0/SHA256SUMS'), 'utf8')).toMatch(/^[0-9a-f]{64} [ *]?yoda-1\.2\.0\.tar\.gz\n[0-9a-f]{64} [ *]?install\.sh\n$/)
+    expect(files).toEqual(['SHA256SUMS', 'install-runner.sh', 'install.sh', 'yoda-1.2.0.tar.gz'])
+    expect(readFileSync(join(out, 'releases/1.2.0/SHA256SUMS'), 'utf8')).toMatch(/^[0-9a-f]{64} [ *]?yoda-1\.2\.0\.tar\.gz\n[0-9a-f]{64} [ *]?install\.sh\n[0-9a-f]{64} [ *]?install-runner\.sh\n$/)
     const bundleEnv = spawnSync('tar', ['-xzOf', join(out, 'releases/1.2.0/yoda-1.2.0.tar.gz'), 'bundle.env'], { encoding: 'utf8' }).stdout
     expect(bundleEnv).toBe('YODA_IMAGE_PREFIX=ghcr.io/tantee/yoda\nYODA_VERSION=1.2.0\n')
     rmSync(out, { recursive: true, force: true })

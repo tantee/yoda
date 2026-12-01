@@ -51,3 +51,14 @@ export function waitingFor(t: WaitingTask): 'runner' | 'ai' | null {
   }
   return 'ai'
 }
+
+/** Where install-runner.sh is published (an internal mirror serves its own copy: docs/guides/install.md). */
+export const RUNNER_INSTALL_URL = 'https://github.com/tantee/yoda/releases/latest/download/install-runner.sh'
+
+/** The commands that pair a machine with a code: a new machine (install, then pair), or one with the runner. */
+export function pairCommands(origin: string, code: string): { install: string; pair: string } {
+  return {
+    install: `curl -fsSL ${RUNNER_INSTALL_URL} | sh -s -- --pair ${origin} ${code}`,
+    pair: `yoda-runner pair ${origin} ${code}`,
+  }
+}

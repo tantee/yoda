@@ -197,6 +197,8 @@ const DEFS = [
   def('runners.leaseSeconds', int(180, 86400), { category: 'runners', envName: 'RUNNER_LEASE_SECONDS' }, { default: 600 }),
   // R5: restart mode until the /mcp routes get a per-request guard.
   def('runners.mcpEnabled', bool, { category: 'runners', envName: 'MCP_ENABLED' }, { apply: 'restart', default: true }),
+  // Handed to a runner when it pairs; unset: the portal's /api.
+  def('runners.coreUrl', url, { category: 'runners', envName: 'RUNNER_CORE_URL' }, { apply: 'restart' }),
 
   // 9.1 Core: email
   def('smtp.host', text, { category: 'email', envName: 'SMTP_HOST', test: 'smtp' }, { apply: 'reconnect' }),

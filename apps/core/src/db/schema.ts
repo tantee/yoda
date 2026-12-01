@@ -679,6 +679,28 @@ export const runners = pgTable(
   ],
 )
 
+/**
+ * A one-time code that pairs a machine with a runner (`yoda-runner pair <url> <code>`): redeeming it gives the
+ * runner a new token. Only the SHA-256 of the code is stored; it expires after 15 minutes and works once.
+ */
+export const runnerPairings = pgTable(
+  'runner_pairings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runnerId: uuid('runner_id')
+      .notNull()
+      .references(() => runners.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('runner_pairings_runner_idx').on(t.runnerId)],
+)
+
 /** Runner settings: a single row (id 1), seeded by its migration. */
 export const runnerSettings = pgTable(
   'runner_settings',
