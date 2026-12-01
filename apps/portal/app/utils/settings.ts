@@ -474,6 +474,20 @@ export function testCodeMessage(code: string | undefined): { key: string; named?
   return { key: KNOWN_CODES.has(code) ? `settings.test.code.${code}` : 'settings.test.code.failed' }
 }
 
+/**
+ * A check's message: its code worded, and for `models_unlisted` the reason the list could not be fetched
+ * (`detail.reason`, itself a code) worded inside it when core sent it (a draft endpoint gets no details).
+ */
+export function checkMessage(c: Pick<SettingsTestCheck, 'code' | 'detail'>, t: (key: string, named?: Record<string, string>) => string): string {
+  const m = testCodeMessage(c.code)
+  const reason = c.detail?.reason
+  if (c.code === 'models_unlisted' && typeof reason === 'string') {
+    const r = testCodeMessage(reason)
+    return t('settings.test.modelsUnlistedReason', { reason: t(r.key, r.named ?? {}) })
+  }
+  return t(m.key, m.named ?? {})
+}
+
 const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'user', 'scopes', 'anthropic', 'openai', 'custom', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
 
 /** A check id (`model.draft`) as the i18n key of its label. */
@@ -489,8 +503,8 @@ export const DETAIL_MAX = 200
 export function checkDetails(c: SettingsTestCheck): string[] {
   if (!c.detail) return []
   return Object.entries(c.detail)
-    // `ids` (the AI models list) fills the model pickers instead.
-    .filter(([k, v]) => v !== null && v !== '' && k !== 'ids')
+    // `ids` (the AI models list) fills the model pickers instead; `reason` is worded in the check's message.
+    .filter(([k, v]) => v !== null && v !== '' && k !== 'ids' && k !== 'reason')
     .map(([k, v]) => {
       const text = `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`
       return text.length > DETAIL_MAX ? `${text.slice(0, DETAIL_MAX - 1)}…` : text

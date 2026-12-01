@@ -33,7 +33,7 @@ type Seen = { method: string; path: string; auth: string | undefined; body: Reco
  * A fake provider that speaks both the Anthropic and the OpenAI-compatible API: models lists, a chat completion,
  * and embeddings of `dims` dimensions. `noKey` answers without checking a key (Ollama).
  */
-async function fakeProvider(opts: { dims?: number; key?: string; models?: string[] } = {}) {
+async function fakeProvider(opts: { dims?: number; key?: string; models?: string[]; modelsBody?: string; modelsStatus?: number } = {}) {
   const seen: Seen[] = []
   const read = (req: IncomingMessage) =>
     new Promise<string>((r) => {
@@ -51,7 +51,14 @@ async function fakeProvider(opts: { dims?: number; key?: string; models?: string
     }
     if (opts.key && auth !== `Bearer ${opts.key}` && auth !== opts.key) return send(401, { error: 'no' })
     const url = req.url ?? ''
-    if (url.endsWith('/models') || url.startsWith('/v1/models')) return send(200, { data: (opts.models ?? ['qwen3:8b', 'bge-m3']).map((id) => ({ id })) })
+    if (url.endsWith('/models') || url.startsWith('/v1/models')) {
+      if (opts.modelsStatus) return send(opts.modelsStatus, { error: 'upstream' })
+      if (opts.modelsBody !== undefined) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end(opts.modelsBody)
+      }
+      return send(200, { data: (opts.models ?? ['qwen3:8b', 'bge-m3']).map((id) => ({ id })) })
+    }
     if (url.endsWith('/chat/completions')) return send(200, { choices: [{ message: { role: 'assistant', content: 'ok' } }] })
     if (url.endsWith('/v1/messages')) return send(200, { content: [{ type: 'text', text: 'ok' }] })
     if (url.endsWith('/embeddings')) return send(200, { data: [{ embedding: Array.from({ length: opts.dims ?? 1024 }, () => 0.01) }] })
@@ -60,6 +67,29 @@ async function fakeProvider(opts: { dims?: number; key?: string; models?: string
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return { url, seen, close: () => new Promise<void>((r) => server.close(() => r())) }
+}
+
+/**
+ * A models list shaped like the big catalogs (OpenRouter's: hundreds of models, each with a long description,
+ * pricing and architecture; Together's and OpenAI's are similar), padded to about `bytes`. `ids` come first.
+ */
+function bigCatalog(ids: string[], bytes: number): string {
+  const entry = (id: string, i: number) => ({
+    id,
+    canonical_slug: `${id}-2026${i}`,
+    name: `Vendor: Model ${i}`,
+    created: 1_780_000_000 + i,
+    description: `A placeholder model description number ${i}. `.repeat(60),
+    context_length: 131_072,
+    architecture: { modality: 'text+image->text', input_modalities: ['text', 'image'], output_modalities: ['text'], tokenizer: 'Other' },
+    pricing: { prompt: '0.000001', completion: '0.000002', request: '0', image: '0', web_search: '0', internal_reasoning: '0' },
+    top_provider: { context_length: 131_072, max_completion_tokens: 32_768, is_moderated: false },
+    supported_parameters: ['max_tokens', 'temperature', 'top_p', 'tools', 'tool_choice', 'stop', 'response_format', 'seed'],
+  })
+  const data = ids.map(entry)
+  const per = JSON.stringify(entry('vendor/model-000', 0)).length + 1
+  for (let i = 0; per * data.length < bytes; i++) data.push(entry(`vendor/model-${i}`, i + ids.length))
+  return JSON.stringify({ data })
 }
 
 let app: FastifyInstance | undefined
@@ -135,6 +165,134 @@ describe('AI provider test (one provider in depth)', () => {
       expect(vllm.seen.every((s) => s.auth === `Bearer ${VLLM_KEY}`)).toBe(true)
     } finally {
       await vllm.close()
+    }
+  })
+
+  it('OpenRouter: a catalog of several MB lists, checks the configured model, and runs the completion', async () => {
+    const KEY = 'o'.repeat(24)
+    const body = bigCatalog(['anthropic/claude-sonnet-5-5', 'openai/gpt-6-luna'], 4 * 1024 * 1024)
+    expect(body.length).toBeGreaterThan(4 * 1024 * 1024)
+    const fake = await fakeProvider({ key: KEY, modelsBody: body })
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'openrouter', system)
+      await store.set('ai.customBaseUrl', `${fake.url}/api/v1`, system)
+      await store.set('ai.customApiKey', KEY, system)
+      await store.set('ai.modelFast', 'custom:anthropic/claude-sonnet-5-5', system)
+      const res = await testAi({ provider: 'custom' })
+      const json = res.json()
+      expect(json).toMatchObject({
+        ok: true,
+        checks: [
+          { id: 'models', ok: true, detail: { models: expect.any(Number) } },
+          { id: 'completion', ok: true, detail: { model: 'anthropic/claude-sonnet-5-5' } },
+        ],
+      })
+      expect(json.checks[0].warning).toBeUndefined()
+      expect(json.checks[0].detail.models).toBeGreaterThan(400)
+      // Only short IDs, and few of them, come back.
+      expect(json.checks[0].detail.ids.length).toBe(50)
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('every preset: a realistic catalog lists, the configured model is checked, completion runs', async () => {
+    const presets = { openai: 'gpt-6-luna', ollama: 'qwen3:8b', vllm: 'Qwen/Qwen3-32B', typhoon: 'typhoon-v2.1-12b-instruct', groq: 'llama-3.1-8b-instant', together: 'Qwen/Qwen3.5-9B', deepseek: 'deepseek-flash', gemini: 'gemini-3.5-flash-lite', openrouter: 'openai/gpt-6-luna' } as const
+    // Sizes as the services answer today, rounded up: the cloud catalogs are large, the self-hosted ones small.
+    const sizes: Record<keyof typeof presets, number> = { openai: 512 * 1024, ollama: 8 * 1024, vllm: 8 * 1024, typhoon: 16 * 1024, groq: 256 * 1024, together: 2 * 1024 * 1024, deepseek: 4 * 1024, gemini: 512 * 1024, openrouter: 6 * 1024 * 1024 }
+    const KEY = 'p'.repeat(24)
+    await boot()
+    for (const [preset, model] of Object.entries(presets) as [keyof typeof presets, string][]) {
+        const one = await fakeProvider({ key: KEY, modelsBody: bigCatalog([model], sizes[preset]) })
+        try {
+          await store.set('ai.customPreset', preset, system)
+          await store.set('ai.customBaseUrl', `${one.url}/v1`, system)
+          await store.set('ai.customApiKey', KEY, system)
+          await store.set('ai.modelFast', `custom:${model}`, system)
+          const json = (await testAi({ provider: 'custom' })).json()
+          expect(json, preset).toMatchObject({ ok: true, checks: [{ id: 'models', ok: true }, { id: 'completion', ok: true, detail: { model } }] })
+          expect(json.checks[0].warning, preset).toBeUndefined()
+          expect(one.seen.find((s) => s.path === '/v1/chat/completions'), preset).toBeTruthy()
+        } finally {
+          await one.close()
+        }
+      }
+  }, 60_000)
+
+  it('a list that cannot be fetched (too large, 5xx, not JSON) is a warning; completion and embedding still run', async () => {
+    const KEY = 'w'.repeat(24)
+    for (const [opts, reason] of [
+      [{ modelsBody: bigCatalog([], 17 * 1024 * 1024) }, 'too_large'],
+      [{ modelsStatus: 502 }, 'http_502'],
+      [{ modelsBody: '<html>gateway</html>' }, 'invalid_response'],
+    ] as const) {
+      const fake = await fakeProvider({ key: KEY, ...opts })
+      try {
+        await boot()
+        await store.set('ai.customPreset', 'openrouter', system)
+        await store.set('ai.customBaseUrl', `${fake.url}/api/v1`, system)
+        await store.set('ai.customApiKey', KEY, system)
+        await store.set('ai.modelFast', 'custom:openai/gpt-6-luna', system)
+        await store.set('ai.embeddingModel', 'custom:baai/bge-m3', system)
+        const res = await testAi({ provider: 'custom' })
+        expect(res.json(), reason).toMatchObject({
+          ok: true,
+          checks: [
+            { id: 'models', ok: true, warning: true, code: 'models_unlisted', detail: { reason, models: null } },
+            { id: 'completion', ok: true },
+            { id: 'embedding', ok: true },
+          ],
+        })
+      } finally {
+        await fake.close()
+        await app?.close()
+        app = undefined
+      }
+    }
+  }, 60_000)
+
+  it('a rejected key still fails the model list and stops; a configured model missing from the list warns', async () => {
+    const fake = await fakeProvider({ key: 'k'.repeat(24), models: ['openai/gpt-6-luna', 'bge-m3:latest'] })
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'openrouter', system)
+      await store.set('ai.customBaseUrl', `${fake.url}/api/v1`, system)
+      await store.set('ai.customApiKey', 'x'.repeat(24), system)
+      expect((await testAi({ provider: 'custom' })).json()).toEqual({
+        action: 'ai',
+        ok: false,
+        checks: [{ id: 'models', ok: false, ms: expect.any(Number), code: 'auth_rejected' }],
+      })
+
+      await store.set('ai.customApiKey', 'k'.repeat(24), system)
+      await store.set('ai.modelFast', 'custom:vendor/not-there', system)
+      // Ollama lists an untagged model as `name:latest`: that counts as listed.
+      await store.set('ai.embeddingModel', 'custom:bge-m3', system)
+      const json = (await testAi({ provider: 'custom' })).json()
+      expect(json.checks[0]).toMatchObject({ id: 'models', ok: true, warning: true, code: 'model_not_listed', detail: { models: 2, missing: ['vendor/not-there'] } })
+      expect(json.checks[1]).toMatchObject({ id: 'completion', ok: true })
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('the whole-card test warns, not fails, when a big catalog cannot be listed', async () => {
+    const KEY = 'c'.repeat(24)
+    const fake = await fakeProvider({ key: KEY, modelsBody: bigCatalog([], 17 * 1024 * 1024) })
+    try {
+      await boot()
+      await store.set('ai.customPreset', 'openrouter', system)
+      await store.set('ai.customBaseUrl', `${fake.url}/api/v1`, system)
+      await store.set('ai.customApiKey', KEY, system)
+      await store.set('ai.modelFast', 'custom:openai/gpt-6-luna', system)
+      await store.set('ai.modelDraft', 'custom:openai/gpt-6-luna', system)
+      const json = (await testAi({})).json()
+      expect(json.ok, JSON.stringify(json)).toBe(true)
+      expect(json.checks).toContainEqual(expect.objectContaining({ id: 'custom', ok: true, warning: true, code: 'models_unlisted', detail: { reason: 'too_large', models: null } }))
+      expect(json.checks).toContainEqual(expect.objectContaining({ id: 'model.fast', ok: true }))
+    } finally {
+      await fake.close()
     }
   })
 

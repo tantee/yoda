@@ -122,7 +122,7 @@ describe('buildPublicConfig', () => {
       setup: 'done',
       recovery: true,
       recoveryForced: false,
-      version: '1.7.1',
+      version: '1.7.2',
       extension: { enabled: true, apiVersion: 1, mediaRetentionDays: 180, logRetentionDays: 90, publicUrl: 'http://localhost:3000' },
     })
   })

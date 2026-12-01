@@ -124,6 +124,11 @@ export const SettingsTestCheck = z.object({
   ok: z.boolean(),
   ms: z.number(),
   code: z.string().optional(),
+  /**
+   * Passed, but with something the admin should know (`code` says what): the AI model list could not be fetched
+   * (`models_unlisted`, the other steps still ran) or does not show a configured model (`model_not_listed`).
+   */
+  warning: z.boolean().optional(),
   /** Short, safe facts only (a bot username, token scopes, a model count). */
   detail: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()), z.null()])).optional(),
 })
@@ -188,7 +193,7 @@ export const SETTINGS_TEST_CODES = [
   'connect_failed', 'timeout', 'tls_failed', 'too_large',
   // per action
   'issuer_mismatch', 'no_keys', 'client_rejected', 'smtp_error', 'no_address', 'no_sender', 'webhook_not_registered',
-  'missing_scope', 'model_not_found', 'provider_unavailable', 'no_embeddings', 'bad_dimensions', 'empty_output', 'no_model',
+  'missing_scope', 'model_not_found', 'models_unlisted', 'model_not_listed', 'provider_unavailable', 'no_embeddings', 'bad_dimensions', 'empty_output', 'no_model',
   // the /recovery test sign-in of a pending OIDC change (core local/oidc-change.ts)
   'state_mismatch', 'expired', 'pending_changed', 'code_rejected', 'token_invalid', 'nonce_mismatch', 'azp_mismatch',
   'typ_mismatch', 'claims_missing', 'groups_missing', 'not_admin',
