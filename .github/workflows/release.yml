@@ -540,15 +540,19 @@ jobs:
           # The self-hosted zip and the store zip (build:zip wrote both; check:dist checked both), and with a CRX, the
           # CRX and its update manifest naming the CRX's release download URL. A dry run's CRX is throwaway-signed:
           # its assets are made and checked the same way, never uploaded.
+          # The zips are named after apps/extension/package.json's version: the tag's on a release (meta checks it),
+          # the last release's on a dry run (whose $VERSION, 0.0.0-dryrun.N, is no extension version).
+          pkg=$(jq -r .version apps/extension/package.json)
           ext="$RUNNER_TEMP/extension-assets"
           mkdir -p "$ext"
-          cp "apps/extension/release/yoda-reporter-$VERSION.zip" "apps/extension/release-store/yoda-reporter-$VERSION-store.zip" "$ext/"
-          unzip -p "$ext/yoda-reporter-$VERSION-store.zip" manifest.json | jq -e 'has("key") or has("update_url") | not' > /dev/null ||
+          cp "apps/extension/release/yoda-reporter-$pkg.zip" "$ext/yoda-reporter-$VERSION.zip"
+          cp "apps/extension/release-store/yoda-reporter-$pkg-store.zip" "$ext/yoda-reporter-$VERSION-store.zip"
+          unzip -p "$ext/yoda-reporter-$VERSION-store.zip" manifest.json | jq -e '(has("key") or has("update_url")) | not' > /dev/null ||
             { echo "::error::the store zip's manifest has a key or update_url"; exit 1; }
           crx="$RUNNER_TEMP/crx/yoda-reporter-$VERSION.crx"
           if [ -f "$crx" ]; then
             cp "$crx" "$ext/"
-            apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts updates-xml "$VERSION" \
+            apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts updates-xml "$pkg" \
               "https://github.com/$REPO/releases/download/v$VERSION/yoda-reporter-$VERSION.crx" > "$ext/yoda-reporter-updates.xml"
             cat "$ext/yoda-reporter-updates.xml"
           fi

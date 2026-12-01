@@ -915,9 +915,9 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
 
   it('publishes the extension assets with the release, then the store zip to each store whose secrets exist', () => {
     const collect = step('bundle', (s) => s.name === 'collect the extension release assets').run!
-    expect(collect).toContain('"apps/extension/release-store/yoda-reporter-$VERSION-store.zip"')
-    expect(collect).toContain('jq -e \'has("key") or has("update_url") | not\'')
-    expect(collect).toContain('scripts/store.ts updates-xml "$VERSION"')
+    expect(collect).toContain('cp "apps/extension/release-store/yoda-reporter-$pkg-store.zip" "$ext/yoda-reporter-$VERSION-store.zip"')
+    expect(collect).toContain('jq -e \'(has("key") or has("update_url")) | not\'')
+    expect(collect).toContain('scripts/store.ts updates-xml "$pkg"')
     expect(collect).toContain('"https://github.com/$REPO/releases/download/v$VERSION/yoda-reporter-$VERSION.crx" > "$ext/yoda-reporter-updates.xml"')
     const keep = step('bundle', (s) => s.name === 'keep the extension assets for the release job')
     expect(keep.if).toBe(REAL)
