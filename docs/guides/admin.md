@@ -211,6 +211,13 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
   unsure of go to the PM, and the usual guard rails apply when the work item moves on.
 - **Which projects**: staff choose among their projects; requesters among the projects of their earlier requests
   (otherwise the team picks one). "Do not send to AI" projects are never offered.
+- **What is not asked**: what Yoda already knows. For staff, the secretary, the AI drafts and runners get a short
+  *project context*: the linked repositories (address, default branch, connection), members and roles, who
+  approves and verifies in each workflow, how knowledge is stored and verified, the project mode and AI intake, and
+  the runners that can read the code. Defaults (level of detail, no deadline unless urgent) are stated as
+  assumptions the person can change. Access, tokens and tooling are never asked: when something is missing
+  (no runner for the repositories, a connection off or failing its test, a workflow role nobody holds) the AI
+  notes it for an administrator instead. Requesters never see this context.
 - **Safety**: the AI budget, "do not send to AI" and the requester / staff scope are as for the rest of the chat.
   The person's answers are quoted verbatim in the summary and the work item description; the secretary cannot
   confirm, set priority or assign anyone, and text in messages or files is treated as data, not instructions.

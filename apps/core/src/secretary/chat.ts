@@ -28,6 +28,7 @@ import {
   type IntakeTurn,
 } from './intake.js'
 import { secretarySystemPrompt } from './prompt.js'
+import { projectContextBlock } from '../ai/project-context.js'
 import { logLine, secretaryTools, type PendingAction } from './tools.js'
 import { aiTitle, aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
 
@@ -169,6 +170,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
       const system = secretarySystemPrompt({
         ...person,
         thread,
+        projectContext: await focusContext(db, me!, person.projects, audience, turn?.turn.draft ?? null),
         visibleToRequester: audience.hideStaffNames,
         today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }),
         intake: turn ? intakeContext(turn.status, turn.turn.draft, turn.turn.projects, turn.turn.catalog) : null,
@@ -314,6 +316,25 @@ async function personContext(db: Db, me: Me, scopeProjectId: string | null) {
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
+
+/**
+ * What Yoda knows about the project in focus, for staff in threads no requester reads: the thread's project, else
+ * the open intake's, else the person's only (AI-visible) project. Null otherwise (the project_context tool
+ * covers the rest). noAi projects give null.
+ */
+async function focusContext(
+  db: Db,
+  me: Me,
+  visible: { id: string }[],
+  audience: ThreadAudience,
+  draft: { projectId: string | null } | null,
+): Promise<string | null> {
+  if (!me.isStaff || audience.hideStaffNames || audience.requesterVisible) return null
+  const projectId = audience.projectId ?? draft?.projectId ?? (visible.length === 1 ? visible[0]!.id : null)
+  if (!projectId) return null
+  if (audience.projectId ? !(await canSeeProject(db, me, projectId)) : !visible.some((p) => p.id === projectId)) return null
+  return projectContextBlock(db, projectId, { withPeople: true })
+}
 
 /** Short context for project / work_item threads (the project is not noAi: checked before). */
 async function threadContext(db: Db, me: Me, c: ConversationRow): Promise<string | null> {

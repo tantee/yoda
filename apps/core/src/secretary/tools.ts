@@ -15,6 +15,7 @@ import type { WorkCtx } from '../work/context.js'
 import { lockItem, memberRoles } from '../work/engine.js'
 import { canSeeProject, getMyAnswers, getMyRequests, getTodo, getWorkItemDetail, listTemplates, listWorkItems } from '../work/queries.js'
 import { latestTemplate } from '../workflow/seed.js'
+import { projectContextBlock } from '../ai/project-context.js'
 
 /**
  * A tool's write, applied only after the model's reply succeeded, in the same transaction that posts the reply
@@ -162,6 +163,19 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
           verified: h.status === 'confirmed',
           text: h.snippet,
         }))
+      }),
+    }),
+
+    project_context: tool({
+      description:
+        "What Yoda knows about a project: its linked repositories (address, host, default branch, connection), members and roles, who approves / reviews / verifies in each workflow, how knowledge is stored and verified, existing knowledge titles, the runners that can read the code, and setup warnings. Look here before asking the person about any of these.",
+      inputSchema: z.object({ projectId: uuid }),
+      execute: guarded(async ({ projectId }) => {
+        requireInScope(scope, projectId)
+        // Team internals (names, repositories, runners): never in a thread a requester reads.
+        if (scope.requesterVisible || scope.hideStaffNames) throw new ToolRefusal(OUT_OF_SCOPE)
+        await aiVisibleProject(db, me, projectId)
+        return { projectContext: await projectContextBlock(db, projectId, { withPeople: true }) }
       }),
     }),
 
@@ -420,6 +434,8 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
   if (scope.projectId) delete tools.my_todo
   // In the person's own chat a new request goes through the intake (summary, then their confirm button).
   else delete tools.propose_work_item
+  // Team internals (names, repositories, runners) never reach a thread a non-staff person reads.
+  if (scope.requesterVisible || scope.hideStaffNames) delete tools.project_context
   if (scope.requesterVisible) {
     delete tools.search_knowledge
     delete tools.project_status
