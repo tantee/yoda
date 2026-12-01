@@ -67,7 +67,7 @@ const importIssue = (who: Who, body: Record<string, unknown>, project = projectI
 const detail = async (id: string) => (await call(pm, 'GET', `/work-items/${id}`)).json() as WorkItemDetail
 const latest = async (id: string, key: string): Promise<Task> => (await detail(id)).tasks.filter((t) => t.templateTaskKey === key).at(-1)!
 const code = async (id: string) => (await call(pm, 'GET', `/work-items/${id}/code`)).json() as WorkItemCode
-const issue = (gitlabProjectId: number, iid: number) => fake.issues.get(gitlabProjectId)!.find((i) => i.iid === iid)!
+const issue = (externalId: number, iid: number) => fake.issues.get(externalId)!.find((i) => i.iid === iid)!
 
 async function submit(id: string, key: string, who: Who, result: Record<string, unknown> = { text: 'ok' }) {
   const t = await latest(id, key)
@@ -150,7 +150,7 @@ describe('import a gitlab issue', () => {
     expect(c.issues).toMatchObject([{ repoId: repoA.id, issueIid: seeded.iid, status: 'synced' }])
     const types = (await app.deps.db.select({ type: events.type }).from(events).where(eq(events.workItemId, item.id))).map((e) => e.type)
     expect(types).toContain('work_item.created')
-    expect(types).toContain('gitlab.issue_synced')
+    expect(types).toContain('code.issue_synced')
 
     // Dev starts: the issue is adopted, never duplicated.
     await submit(item.id, 'accept-bug', pm, approve)
@@ -254,7 +254,7 @@ describe('requester probing', () => {
 
     // Staff see the GitLab trail on the item's timeline.
     const staffJson = JSON.stringify([await detail(id), await timelineOf(app, pm, id)])
-    expect(staffJson).toContain('gitlab.mr_merged')
+    expect(staffJson).toContain('code.mr_merged')
     expect(staffJson).toContain(fake.url)
 
     const probe = (body: string) => {
@@ -288,8 +288,8 @@ describe('requester probing', () => {
 
     // Live events about GitLab activity never reach the requester's stream.
     const me = (await personAsMe(app.deps.db, nurse.id))!
-    const gitlabEvents = (await app.deps.db.select().from(events).where(eq(events.workItemId, id))).filter((e) => e.type.startsWith('gitlab.'))
-    expect(gitlabEvents.map((e) => e.type).sort()).toEqual(expect.arrayContaining(['gitlab.issue_synced', 'gitlab.mr_opened', 'gitlab.mr_merged', 'gitlab.pipeline', 'gitlab.note']))
+    const gitlabEvents = (await app.deps.db.select().from(events).where(eq(events.workItemId, id))).filter((e) => e.type.startsWith('code.'))
+    expect(gitlabEvents.map((e) => e.type).sort()).toEqual(expect.arrayContaining(['code.issue_synced', 'code.mr_opened', 'code.mr_merged', 'code.pipeline', 'code.note']))
     for (const e of gitlabEvents) {
       const live: LiveEvent = { type: e.type as LiveEvent['type'], projectId: e.projectId, workItemId: e.workItemId, taskId: e.taskId, conversationId: null, personId: null }
       expect(await deliverable(app.deps.db, me, live)).toBe(false)

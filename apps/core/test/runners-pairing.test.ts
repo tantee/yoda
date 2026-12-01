@@ -137,7 +137,7 @@ describe('GET /runner/info', () => {
       .values([{ name: 'Mine' }, { name: 'Other' }, { name: 'Old', status: 'archived' }, { name: 'Quiet', noAi: true }])
       .returning()
     for (const p of [mine!, archived!, noAi!]) await db.insert(projectMembers).values({ projectId: p.id, personId: dev.id, roles: ['DEV'] })
-    const repo = (projectId: string, id: number, path: string) => ({ projectId, gitlabProjectId: id, pathWithNamespace: path, webUrl: `https://gitlab.example.org/${path}` })
+    const repo = (projectId: string, id: number, path: string) => ({ projectId, externalId: id, pathWithNamespace: path, webUrl: `https://gitlab.example.org/${path}` })
     await db.insert(projectRepos).values([
       repo(mine!.id, 1, 'group/app'),
       repo(other!.id, 2, 'group/secret'),

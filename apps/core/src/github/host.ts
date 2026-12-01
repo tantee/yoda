@@ -1,0 +1,300 @@
+import type { PipelineStatus } from '@yoda/shared'
+import type { CodeHost, HostChangeRequest, HostDeployment, HostEnvironment, HostIssue, HostRepo, HostRepoRef, OpenChangeRequest } from '../code-hosts/host.js'
+import { GitHubError, type GitHubAs, type GitHubClient } from './client.js'
+
+/**
+ * The `CodeHost` adapter for GitHub (docs/design/code-hosts-proposal.md §4.2). Repos are addressed by `owner/repo`
+ * and matched by repository id. A GitHub App reaches a repo through the installation stored with it (or found by
+ * `GET /repos/{owner}/{repo}/installation` when the repo is linked); a token connection uses its token everywhere.
+ */
+
+type GhRepo = { id: number; full_name: string; html_url: string; default_branch?: string | null; pushed_at?: string | null; size?: number }
+type GhIssue = { number: number; html_url: string; title: string; body?: string | null; pull_request?: unknown; user?: { login?: string } | null }
+type GhPull = {
+  number: number
+  html_url: string
+  title: string
+  body?: string | null
+  state: string
+  merged_at?: string | null
+  merged?: boolean
+  draft?: boolean
+  head: { ref: string; sha: string; repo?: { id: number } | null }
+  base: { ref: string; repo: { id: number } }
+}
+type GhCheckRun = { status: string; conclusion: string | null }
+type GhStatus = { state: string }
+
+/** `owner/repo`, each segment GitHub's characters, never `.` or `..` (a URL parser would collapse those). */
+export const GITHUB_REPO_PATH = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
+/** A repo path for a URL; anything but `owner/repo` (a `..` that would climb out of `/repos/`) is refused. */
+const enc = (path: string) => {
+  if (!GITHUB_REPO_PATH.test(path) || path.split('/').some((seg) => seg === '.' || seg === '..')) throw new GitHubError('not a repository path', 404, 'not_found')
+  return path.split('/').map(encodeURIComponent).join('/')
+}
+
+/** Only for reading repository metadata (finding a repo, listing an installation's repos). */
+const METADATA_ONLY = { metadata: 'read' }
+
+/** A pull request as Yoda reads it: merged is its own state; drafts count as opened (D6). */
+export function changeRequestOf(p: GhPull): HostChangeRequest {
+  return {
+    repoExternalId: p.base.repo.id,
+    number: p.number,
+    title: p.title,
+    url: p.html_url,
+    state: p.merged_at || p.merged ? 'merged' : p.state === 'open' ? 'opened' : 'closed',
+    sourceBranch: p.head.ref,
+    body: p.body ?? '',
+    sourceRepoExternalId: p.head.repo?.id ?? null,
+    headSha: p.head.sha ?? null,
+    draft: !!p.draft,
+  }
+}
+
+/**
+ * GitHub checks and commit statuses of one commit as one pipeline state (§4.4): nothing → `none`; anything still
+ * running → `running` (`pending` when nothing has started); any failure → `failed`; a cancel without failures →
+ * `canceled`; otherwise `success`. Every check counts, required or not (D8).
+ */
+export function aggregateChecks(runs: GhCheckRun[], statuses: GhStatus[]): PipelineStatus {
+  if (!runs.length && !statuses.length) return 'none'
+  const failedRun = runs.some((r) => r.status === 'completed' && ['failure', 'timed_out', 'action_required', 'startup_failure'].includes(r.conclusion ?? ''))
+  const failedStatus = statuses.some((s) => s.state === 'failure' || s.state === 'error')
+  if (failedRun || failedStatus) return 'failed'
+  const started = runs.some((r) => r.status === 'in_progress')
+  const waiting = runs.some((r) => r.status !== 'completed') || statuses.some((s) => s.state === 'pending')
+  if (started) return 'running'
+  if (waiting) return 'pending'
+  if (runs.some((r) => r.conclusion === 'cancelled')) return 'canceled'
+  return 'success'
+}
+
+export class GitHubHost implements CodeHost {
+  readonly type = 'github' as const
+  private me: { id: number; login: string } | null
+  private readonly envCache = new Map<string, HostDeployment | null>()
+
+  constructor(
+    readonly client: GitHubClient,
+    private readonly opts: {
+      /** App connections: the App's slug (its bot is `<slug>[bot]`) and its installations (the repository picker). */
+      appSlug?: string | null
+      installations?: number[]
+      /** The bot user a test or status check saw (webhooks read it; nothing here fetches it for them). */
+      bot?: { id: number; login: string } | null
+    } = {},
+  ) {
+    this.me = opts.bot ?? null
+  }
+
+  /** App connections: the installations the repository picker scans (from `code_host_installations`). */
+  setInstallations(ids: number[]): this {
+    this.opts.installations = ids
+    return this
+  }
+
+  /**
+   * How a call for this repo authenticates (App connections): its installation's token, narrowed to this one
+   * repository and core's permissions (§5.4); undefined for token connections.
+   */
+  private as(repo: HostRepoRef | null): GitHubAs | undefined {
+    if (!this.client.isApp) return undefined
+    if (!repo?.installationId) throw new GitHubError('GitHub App repo without an installation', null, 'forbidden')
+    return { installation: repo.installationId, repositoryIds: [repo.externalId] }
+  }
+
+  /** The App's bot login, `<slug>[bot]` (from the connection, else `GET /app`, the one call the App JWT may make). */
+  private async botLogin(): Promise<string> {
+    if (this.me) return this.me.login
+    const slug = this.opts.appSlug ?? (await this.client.request<{ slug: string }>('GET', '/app', undefined, { as: 'app' })).data.slug
+    return `${slug}[bot]`
+  }
+
+  /**
+   * Who the credential acts as. An App's bot user id is read with an installation token (GitHub accepts the App
+   * JWT on `/app` endpoints only): the given repo's installation, else the first known one.
+   */
+  async whoami(repo?: HostRepoRef) {
+    if (this.me) return this.me
+    if (this.client.isApp) {
+      const login = await this.botLogin()
+      const installation = repo?.installationId ?? this.opts.installations?.[0]
+      if (!installation) throw new GitHubError('GitHub App not installed anywhere yet', null, 'forbidden')
+      const user = (await this.client.request<{ id: number }>('GET', `/users/${encodeURIComponent(login)}`, undefined, { as: { installation, permissions: METADATA_ONLY } })).data
+      this.me = { id: user.id, login }
+    } else {
+      const u = (await this.client.request<{ id: number; login: string }>('GET', '/user')).data
+      this.me = { id: u.id, login: u.login }
+    }
+    return this.me
+  }
+
+  private repoOf(r: GhRepo, installationId: number | null): HostRepo {
+    return {
+      externalId: r.id,
+      path: r.full_name,
+      webUrl: r.html_url,
+      // An empty repo (size 0, never pushed) has no branch yet, whatever its default is set to.
+      defaultBranch: r.size === 0 && !r.pushed_at ? null : (r.default_branch ?? null),
+      lastActivityAt: r.pushed_at ?? null,
+      installationId,
+    }
+  }
+
+  async getRepo(pathOrId: string | number): Promise<HostRepo> {
+    const path = typeof pathOrId === 'number' ? null : pathOrId.replace(/^\/+|\/+$/g, '')
+    let installationId: number | null = null
+    if (this.client.isApp) {
+      const where = path ? `/repos/${enc(path)}/installation` : `/repositories/${Number(pathOrId)}/installation`
+      // Not installed on that repo's account (or not given that repo): GitHub answers 404.
+      installationId = (await this.client.request<{ id: number }>('GET', where, undefined, { as: 'app' })).data.id
+    }
+    const as = installationId ? { installation: installationId, permissions: METADATA_ONLY } : undefined
+    const r = (await this.client.request<GhRepo>('GET', path ? `/repos/${enc(path)}` : `/repositories/${Number(pathOrId)}`, undefined, { as })).data
+    return this.repoOf(r, installationId)
+  }
+
+  async searchRepos(q: { search: string; page: number }): Promise<{ items: HostRepo[]; more: boolean }> {
+    const term = q.search.trim().toLowerCase()
+    const all: HostRepo[] = []
+    // Up to 300 repos per source are scanned, filtered by name here (GitHub's search API is rate limited hard).
+    const scan = async (fetchPage: (page: number) => Promise<{ repos: GhRepo[]; inst: number | null }>) => {
+      for (let page = 1; page <= 3; page++) {
+        const { repos, inst } = await fetchPage(page)
+        for (const r of repos) if (!term || r.full_name.toLowerCase().includes(term)) all.push(this.repoOf(r, inst))
+        if (repos.length < 100) break
+      }
+    }
+    if (this.client.isApp) {
+      for (const inst of this.opts.installations ?? []) {
+        await scan(async (page) => ({
+          repos: (await this.client.request<{ repositories: GhRepo[] }>('GET', `/installation/repositories?per_page=100&page=${page}`, undefined, { as: { installation: inst, permissions: METADATA_ONLY } })).data.repositories,
+          inst,
+        }))
+      }
+    } else {
+      await scan(async (page) => ({
+        repos: (await this.client.request<GhRepo[]>('GET', `/user/repos?per_page=100&page=${page}&sort=pushed&affiliation=owner,collaborator,organization_member`)).data,
+        inst: null,
+      }))
+    }
+    all.sort((a, b) => (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''))
+    const per = 20
+    return { items: all.slice((q.page - 1) * per, q.page * per), more: all.length > q.page * per }
+  }
+
+  private issueOf(i: GhIssue): HostIssue {
+    return { number: i.number, url: i.html_url, title: i.title, body: i.body ?? '' }
+  }
+
+  async createIssue(repo: HostRepoRef, input: { title: string; body: string }) {
+    return this.issueOf((await this.client.request<GhIssue>('POST', `/repos/${enc(repo.path)}/issues`, input, { as: this.as(repo) })).data)
+  }
+
+  async getIssue(repo: HostRepoRef, n: number) {
+    const i = (await this.client.request<GhIssue>('GET', `/repos/${enc(repo.path)}/issues/${n}`, undefined, { as: this.as(repo) })).data
+    // Issues and pull requests share numbers; a pull request is not an issue here.
+    if (i.pull_request) throw new GitHubError('not an issue', 404, 'not_found')
+    return this.issueOf(i)
+  }
+
+  async updateIssueBody(repo: HostRepoRef, n: number, body: string) {
+    await this.client.request('PATCH', `/repos/${enc(repo.path)}/issues/${n}`, { body }, { as: this.as(repo) })
+  }
+
+  async addIssueComment(repo: HostRepoRef, n: number, body: string) {
+    await this.client.request('POST', `/repos/${enc(repo.path)}/issues/${n}/comments`, { body }, { as: this.as(repo) })
+  }
+
+  /** Among the bot's 50 most recent issues in the repo (a lost create response); the marker is confirmed in the body. */
+  async findIssueByMarker(repo: HostRepoRef, q: { search: string; contains: string }) {
+    const login = this.client.isApp ? await this.botLogin() : (await this.whoami()).login
+    const list = (
+      await this.client.request<GhIssue[]>(
+        'GET',
+        `/repos/${enc(repo.path)}/issues?creator=${encodeURIComponent(login)}&state=all&sort=created&direction=desc&per_page=50`,
+        undefined,
+        { as: this.as(repo) },
+      )
+    ).data
+    const hit = list.find((i) => !i.pull_request && (i.body ?? '').includes(q.contains))
+    return hit ? this.issueOf(hit) : null
+  }
+
+  /** Pull requests of this repo that reference the issue (its timeline's cross-references). */
+  async relatedChangeRequests(repo: HostRepoRef, issue: number): Promise<HostChangeRequest[]> {
+    type Ev = { event?: string; source?: { issue?: { number: number; pull_request?: unknown; repository?: { id: number } } } }
+    const timeline = (await this.client.request<Ev[]>('GET', `/repos/${enc(repo.path)}/issues/${issue}/timeline?per_page=100`, undefined, { as: this.as(repo) })).data
+    const numbers = new Set<number>()
+    for (const e of timeline) {
+      const src = e.source?.issue
+      if (e.event === 'cross-referenced' && src?.pull_request && (!src.repository || src.repository.id === repo.externalId)) numbers.add(src.number)
+    }
+    const out: HostChangeRequest[] = []
+    for (const n of [...numbers].slice(0, 20)) out.push(await this.getChangeRequest(repo, n))
+    return out
+  }
+
+  async getChangeRequest(repo: HostRepoRef, n: number): Promise<HostChangeRequest> {
+    return changeRequestOf((await this.client.request<GhPull>('GET', `/repos/${enc(repo.path)}/pulls/${n}`, undefined, { as: this.as(repo) })).data)
+  }
+
+  /** Opens the pull request; GitHub's 422 "already exists" returns the open one for that branch (idempotent). */
+  async openChangeRequest(repo: HostRepoRef, input: OpenChangeRequest) {
+    const base = `/repos/${enc(repo.path)}/pulls`
+    try {
+      const p = (await this.client.request<GhPull>('POST', base, { title: input.title, body: input.body, head: input.sourceBranch, base: input.targetBranch }, { as: this.as(repo) })).data
+      const cr = changeRequestOf(p)
+      return { number: cr.number, url: cr.url, state: cr.state, headSha: cr.headSha }
+    } catch (err) {
+      if (!(err instanceof GitHubError) || err.status !== 422 || !/already exists/i.test((err as GitHubError & { reason?: string }).reason ?? '')) throw err
+      const owner = repo.path.split('/')[0]!
+      const open = (await this.client.request<GhPull[]>('GET', `${base}?head=${encodeURIComponent(`${owner}:${input.sourceBranch}`)}&state=open&per_page=1`, undefined, { as: this.as(repo) })).data
+      const p = open[0]
+      if (!p) throw err
+      const cr = changeRequestOf(p)
+      return { number: cr.number, url: cr.url, state: cr.state, headSha: cr.headSha }
+    }
+  }
+
+  async checksStatus(repo: HostRepoRef, sha: string): Promise<PipelineStatus> {
+    const as = this.as(repo)
+    const runs = (await this.client.request<{ check_runs: GhCheckRun[] }>('GET', `/repos/${enc(repo.path)}/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`, undefined, { as })).data.check_runs
+    const combined = (await this.client.request<{ statuses: GhStatus[] }>('GET', `/repos/${enc(repo.path)}/commits/${encodeURIComponent(sha)}/status?per_page=100`, undefined, { as })).data.statuses
+    return aggregateChecks(runs ?? [], combined ?? [])
+  }
+
+  /**
+   * Environments, each with its latest successful deployment: GitHub keeps the URL on the deployment status
+   * (`environment_url`), and `production_environment` marks a production one.
+   */
+  async listEnvironments(repo: HostRepoRef): Promise<HostEnvironment[] | null> {
+    const as = this.as(repo)
+    type Env = { name: string }
+    type Dep = { id: number; ref: string; sha: string; production_environment?: boolean; created_at: string }
+    type St = { state: string; environment_url?: string | null; created_at: string }
+    const envs = (await this.client.request<{ total_count: number; environments: Env[] }>('GET', `/repos/${enc(repo.path)}/environments?per_page=100`, undefined, { as })).data
+    const out: HostEnvironment[] = []
+    for (const e of envs.environments ?? []) {
+      const deps = (await this.client.request<Dep[]>('GET', `/repos/${enc(repo.path)}/deployments?environment=${encodeURIComponent(e.name)}&per_page=10`, undefined, { as })).data
+      let found: { dep: Dep; st: St } | null = null
+      for (const d of deps) {
+        const st = (await this.client.request<St[]>('GET', `/repos/${enc(repo.path)}/deployments/${d.id}/statuses?per_page=1`, undefined, { as })).data[0]
+        if (st?.state === 'success') {
+          found = { dep: d, st }
+          break
+        }
+      }
+      const at = found ? new Date(found.st.created_at) : null
+      this.envCache.set(e.name, found ? { ref: found.dep.ref, sha: found.dep.sha, status: 'success', deployedAt: at && !Number.isNaN(at.getTime()) ? at : new Date(found.dep.created_at) } : null)
+      out.push({ key: e.name, name: e.name, externalUrl: found?.st.environment_url || null, tier: found?.dep.production_environment ? 'production' : null })
+    }
+    return envs.total_count > (envs.environments?.length ?? 0) ? null : out
+  }
+
+  async lastDeployment(_repo: HostRepoRef, env: HostEnvironment): Promise<HostDeployment | null> {
+    return this.envCache.get(env.key) ?? null
+  }
+}

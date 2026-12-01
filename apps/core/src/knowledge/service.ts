@@ -83,7 +83,7 @@ async function canRead(db: Conn, me: Me, row: { projectId: string | null }): Pro
  * untrusted input until staff confirm it).
  */
 export function notGitLabDraft(): SQL {
-  return sql`not (${knowledgeEntries.sourceKind} = 'gitlab' and ${knowledgeEntries.status} = 'draft')`
+  return sql`not (${knowledgeEntries.sourceKind} in ('gitlab', 'github') and ${knowledgeEntries.status} = 'draft')`
 }
 
 /** SQL condition: entries `me` may read. */

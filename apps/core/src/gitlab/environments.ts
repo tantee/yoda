@@ -1,9 +1,9 @@
-import { clientForRepo, type CodeHostDeps } from '../code-hosts/connections.js'
+import { hostForRepo, repoRef, type CodeHostDeps } from '../code-hosts/connections.js'
+import { HostError } from '../code-hosts/host.js'
 import { parseMatchPattern, type MappingRule } from '@yoda/shared'
 import { and, asc, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { deployEnvironments, projectRepos } from '../db/schema.js'
-import { GitLabError, type GitLabClient } from './client.js'
 
 type Conn = Db | Tx
 
@@ -78,19 +78,20 @@ export async function syncEnvironments(deps: EnvDeps, repoId: string, signal?: A
   const [repo] = await db.select().from(projectRepos).where(eq(projectRepos.id, repoId))
   if (!repo) return 0
   // The repo's own connection.
-  const gitlab = await clientForRepo(deps, repo)
-  if (!gitlab) return 0
-  const envs = await gitlab.listEnvironments(repo.gitlabProjectId)
+  const host = await hostForRepo(deps, repo)
+  if (!host) return 0
+  const ref = repoRef(repo)
+  const envs = await host.listEnvironments(ref)
   for (const env of envs ?? []) {
     if (signal?.aborted) throw new Error('aborted')
-    const last = await gitlab.lastDeployment(repo.gitlabProjectId, env.id)
+    const last = await host.lastDeployment(ref, env)
     await upsertDeployment(
       db,
       repoId,
       {
         name: env.name,
-        externalUrl: env.external_url ?? null,
-        tier: env.tier ?? null,
+        externalUrl: env.externalUrl,
+        tier: env.tier,
         ref: last?.ref ?? null,
         sha: last?.sha ?? null,
         status: last?.status ?? null,
@@ -133,7 +134,7 @@ export async function syncEnvironmentsJob(deps: EnvDeps, id: string, signal?: Ab
       done++
     } catch (err) {
       failed++
-      if (err instanceof GitLabError && err.code === 'unavailable') down.add(conn)
+      if (err instanceof HostError && err.code === 'unavailable') down.add(conn)
     }
   }
   if (failed) console.warn(`gitlab-env-sync: ${failed} of ${ids.length} repo(s) failed, ${done} synced`)

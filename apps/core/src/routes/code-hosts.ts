@@ -2,7 +2,13 @@ import {
   CodeHostCreate,
   CodeHostPatch,
   CodeHostTestInput,
+  codeHostWebhookPath,
+  GITHUB_COM,
+  GitHubManifestComplete,
+  GitHubManifestStart,
+  githubTokenKind,
   RepoSearchResult,
+  type GitHubManifestForm,
   type ProjectCodeHost,
   type CodeHostConnection,
   type SettingsTestResult,
@@ -14,9 +20,12 @@ import { z } from 'zod'
 import { forbidden, gitlabNotConnected, HttpError, invalidState, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import {
   clientFor,
+  hostFor,
   connectionById,
   connectionView,
   ensureLegacyConnection,
+  githubHostFor,
+  installationsOf,
   hostScope,
   inScope,
   listConnections,
@@ -28,8 +37,16 @@ import {
 } from '../code-hosts/connections.js'
 import type { Tx } from '../db/client.js'
 import { codeHostConnections, projectRepos } from '../db/schema.js'
-import { GitLabError } from '../gitlab/client.js'
+import { HostError } from '../code-hosts/host.js'
 import { canManageProject } from '../projects/access.js'
+import { GitHubClient, githubApiUrl, type GitHubAuth } from '../github/client.js'
+import { GitHubHost } from '../github/host.js'
+import { upsertInstallation } from '../github/webhook.js'
+import { deriveKey } from '../settings/crypto.js'
+import { codeHostInstallations } from '../db/schema.js'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { outboundFetch } from '../settings/outbound.js'
+import { and as andWhere, notInArray } from 'drizzle-orm'
 import { fingerprint } from '../settings/crypto.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import type { SettingsStore } from '../settings/store.js'
@@ -79,7 +96,8 @@ export function codeHostRoutes(app: FastifyInstance): void {
 
   async function views(q: Tx | typeof app.deps.db = db()): Promise<CodeHostConnection[]> {
     const counts = await repoCounts(q)
-    return (await listConnections(app.deps, q)).map((c) => connectionView(app.deps, c, counts.get(c.row.id) ?? 0))
+    const installations = await installationsOf(q)
+    return (await listConnections(app.deps, q)).map((c) => connectionView(app.deps, c, counts.get(c.row.id) ?? 0, installations))
   }
 
   async function view(id: string): Promise<CodeHostConnection> {
@@ -99,6 +117,232 @@ export function codeHostRoutes(app: FastifyInstance): void {
     if (!u) throw invalid('baseUrl', 'invalid_url')
     return u
   }
+
+  const fetchOutbound = (url: string, init: RequestInit) => outboundFetch(app.deps.outbound ?? {}, { timeoutMs: 10_000 })(url, init)
+  const githubApi = () => app.deps.githubApiUrl ?? githubApiUrl(GITHUB_COM)
+
+  /** Runs one test step: its time, and a short code on failure (never a server's text). */
+  type StepDetail = Record<string, string | number | boolean | string[] | null>
+  type StepOut = { ok: boolean; code?: string; warning?: boolean; detail?: StepDetail }
+  async function step(id: string, fn: () => Promise<{ ok: boolean; code?: string; warning?: boolean; detail?: StepDetail }>): Promise<SettingsTestResult["checks"][number]> {
+    const started = performance.now()
+    const ms = () => Math.round(performance.now() - started)
+    try {
+      const r = await fn()
+      return { id, ok: r.ok, ms: ms(), ...(r.code ? { code: r.code } : {}), ...(r.warning ? { warning: true } : {}), ...(r.detail ? { detail: r.detail } : {}) }
+    } catch (err) {
+      const e = err as { code?: string; status?: number | null; message?: string }
+      const refused = /outbound rules \(([a-z_]+)\)/.exec(e.message ?? '')?.[1]
+      const code = refused ?? (e.status === 401 || e.status === 403 ? 'auth_rejected' : e.status === null ? 'unreachable' : 'failed')
+      return { id, ok: false, ms: ms(), code }
+    }
+  }
+
+  /**
+   * GitHub's test: who the credential acts as (`GET /user`, or the App's own `GET /app`), then what it may do: a
+   * classic token needs the `repo` scope, a fine-grained one is listed as such; a token that expires within 30 days
+   * is a warning. A saved App is tested with its key; a typed token replaces the saved credential for the test.
+   */
+  async function githubTest(saved: ResolvedConnection | null, token: string | undefined, tokenTyped: boolean): Promise<SettingsTestResult> {
+    const app_ = saved?.row.credentialType === 'app' && !tokenTyped
+    if (!token) return { action: 'gitlab', ok: false, checks: [{ id: 'user', ok: false, ms: 0, code: 'secret_required' }] }
+    const auth: GitHubAuth = app_ ? { kind: 'app', appId: saved!.row.appId!, privateKey: token } : { kind: 'token', token }
+    const client = new GitHubClient({ apiUrl: githubApi(), auth, policy: app.deps.outbound ?? {}, retryBaseMs: 200 })
+    let headers: Headers | null = null
+    const checks = [
+      await step('user', async () => {
+        if (app_) {
+          const r = await client.request<{ slug: string }>('GET', '/app', undefined, { as: 'app' })
+          return { ok: true, detail: { username: `${r.data.slug}[bot]`.slice(0, 64) } }
+        }
+        const r = await client.request<{ login: string }>('GET', '/user')
+        headers = r.headers
+        return { ok: true, detail: { username: String(r.data.login).slice(0, 64) } }
+      }),
+    ]
+    if (!checks[0]!.ok) return { action: 'gitlab', ok: false, checks }
+    checks.push(
+      await step('scopes', async (): Promise<StepOut> => {
+        if (app_) {
+          const n = (await client.request<unknown[]>('GET', '/app/installations?per_page=100', undefined, { as: 'app' })).data.length
+          return { ok: true, detail: { installations: n } }
+        }
+        const h = headers as Headers | null
+        const expiry = h?.get('github-authentication-token-expiration') ?? null
+        const left = expiry ? Date.parse(expiry.replace(' UTC', 'Z').replace(' ', 'T')) - Date.now() : NaN
+        const raw = h?.get('x-oauth-scopes')
+        if (githubTokenKind(token) === 'classic_pat' && raw !== null && raw !== undefined) {
+          const scopes = raw.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 20)
+          if (!scopes.includes('repo')) return { ok: false, code: 'missing_scope', detail: { scopes, expiresAt: expiry } }
+          if (left < 30 * 86_400_000) return { ok: true, warning: true, code: 'expires_soon', detail: { scopes, expiresAt: expiry } }
+          return { ok: true, detail: { scopes, expiresAt: expiry } }
+        }
+        if (left < 30 * 86_400_000) return { ok: true, warning: true, code: 'expires_soon', detail: { scopes: ['fine-grained'], expiresAt: expiry } }
+        return { ok: true, detail: { scopes: ['fine-grained'], expiresAt: expiry } }
+      }),
+    )
+    return { action: 'gitlab', ok: checks.every((c) => c.ok), checks }
+  }
+
+  // --- GitHub App manifest flow (§6.2) ------------------------------------------------------------------------
+
+  const STATE_TTL_MS = 60 * 60_000
+  function stateKey(s: SettingsStore): Buffer {
+    const k = s.withKey((mk) => deriveKey(mk, 'yoda-code-host-github-manifest'))
+    if (!k) throw new HttpError(503, { error: 'secrets_unavailable' })
+    return k
+  }
+  type ManifestState = { d: string; n: string; s: string; a: string; e: number }
+  function signState(s: SettingsStore, st: ManifestState): string {
+    const body = Buffer.from(JSON.stringify(st)).toString('base64url')
+    return `${body}.${createHmac('sha256', stateKey(s)).update(body).digest('base64url')}`
+  }
+  function readState(s: SettingsStore, raw: string, adminId: string): ManifestState {
+    const [body, sig] = raw.split('.')
+    const want = createHmac('sha256', stateKey(s)).update(body ?? '').digest()
+    const given = Buffer.from(sig ?? '', 'base64url')
+    if (!body || given.length !== want.length || !timingSafeEqual(given, want)) throw invalid('state', 'invalid')
+    const st = JSON.parse(Buffer.from(body, 'base64url').toString()) as ManifestState
+    // Bound to the admin who started it, and to GitHub's hour for the code.
+    if (st.a !== adminId || st.e < Date.now()) throw invalid('state', 'expired')
+    return st
+  }
+
+  /** The permissions and events a Yoda App asks for (§7.4). Contents write is only ever used for runner tokens (phase 3). */
+  const APP_PERMISSIONS = {
+    metadata: 'read',
+    contents: 'write',
+    issues: 'write',
+    pull_requests: 'write',
+    checks: 'read',
+    statuses: 'read',
+    actions: 'read',
+    deployments: 'read',
+  }
+  const APP_EVENTS = ['pull_request', 'issue_comment', 'check_suite', 'check_run', 'status', 'workflow_run', 'deployment_status']
+
+  app.post('/admin/code-hosts/github/manifest', async (request, reply): Promise<GitHubManifestForm> => {
+    requireAdmin(request)
+    const s = store()
+    limit(writeLimit, request, reply)
+    const input = GitHubManifestStart.parse(request.body)
+    if (!recentlyAuthenticated(request)) throw reauthRequired()
+    const [taken] = await db().select({ id: codeHostConnections.id }).from(codeHostConnections).where(eq(codeHostConnections.slug, input.slug))
+    if (taken) throw invalid('slug', 'taken')
+    const portal = app.deps.config.portalUrl.replace(/\/+$/, '')
+    const draftId = randomUUID()
+    const state = signState(s, { d: draftId, n: input.name, s: input.slug, a: request.me.id, e: Date.now() + STATE_TTL_MS })
+    const manifest = {
+      name: input.appName,
+      url: portal,
+      hook_attributes: { url: `${portal}${codeHostWebhookPath('github', draftId)}`, active: true },
+      redirect_url: `${portal}/admin/code-hosts/github/callback`,
+      public: false,
+      default_permissions: APP_PERMISSIONS,
+      default_events: APP_EVENTS,
+    }
+    const where = input.owner.type === 'org' ? `/organizations/${encodeURIComponent(input.owner.login)}/settings/apps/new` : '/settings/apps/new'
+    return { action: `${GITHUB_COM}${where}?state=${encodeURIComponent(state)}`, manifest: JSON.stringify(manifest), state }
+  })
+
+  /**
+   * GitHub redirected back with a code: it is exchanged (once, within GitHub's hour) for the App's id, slug, client
+   * id, private key and webhook secret. The key and secret are sealed; the client secret is dropped (Yoda does not
+   * act on behalf of users). The connection gets the id its webhook URL was made with.
+   */
+  app.post('/admin/code-hosts/github/manifest/complete', async (request, reply) => {
+    requireAdmin(request)
+    const s = store()
+    limit(writeLimit, request, reply)
+    const { code, state } = GitHubManifestComplete.parse(request.body)
+    if (!recentlyAuthenticated(request)) throw reauthRequired()
+    const st = readState(s, state, request.me.id)
+    const [exists] = await db().select({ id: codeHostConnections.id }).from(codeHostConnections).where(eq(codeHostConnections.id, st.d))
+    if (exists) throw invalidState('used')
+    type Conversion = { id: number; slug: string; client_id: string; pem: string; webhook_secret: string | null }
+    let conv: Conversion
+    try {
+      const res = await fetchOutbound(`${githubApi()}/app-manifests/${encodeURIComponent(code)}/conversions`, {
+        method: 'POST',
+        headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
+      })
+      if (!res.ok) throw new HttpError(res.status === 404 || res.status === 422 ? 422 : 502, { error: res.status === 404 || res.status === 422 ? 'invalid_settings' : 'gitlab_unavailable', ...(res.status === 404 || res.status === 422 ? { issues: [{ key: 'code', message: 'expired' }] } : {}) })
+      conv = (await res.json()) as Conversion
+    } catch (err) {
+      if (err instanceof HttpError) throw err
+      throw new HttpError(502, { error: 'gitlab_unavailable' })
+    }
+    if (!conv?.id || !conv.slug || !conv.pem || !conv.webhook_secret) throw new HttpError(502, { error: 'gitlab_unavailable' })
+    const key = seal(s, st.d, 'token', conv.pem)
+    const secret = seal(s, st.d, 'webhook_secret', conv.webhook_secret)
+    await db().transaction(async (tx) => {
+      const [taken] = await tx.select({ id: codeHostConnections.id }).from(codeHostConnections).where(eq(codeHostConnections.slug, st.s))
+      const slug = taken ? `${st.s.slice(0, 33)}-${st.d.slice(0, 6)}` : st.s
+      const [dflt] = await tx.select({ id: codeHostConnections.id }).from(codeHostConnections).where(eq(codeHostConnections.isDefault, true)).for('update')
+      await tx.insert(codeHostConnections).values({
+        id: st.d,
+        slug,
+        name: st.n,
+        type: 'github',
+        baseUrl: GITHUB_COM,
+        credentialType: 'app',
+        appId: String(conv.id),
+        appSlug: conv.slug.slice(0, 100),
+        clientId: (conv.client_id ?? '').slice(0, 100) || null,
+        tokenBlob: key.blob,
+        tokenKeyId: key.keyId,
+        webhookSecretBlob: secret.blob,
+        webhookSecretKeyId: secret.keyId,
+        isDefault: !dflt,
+        createdBy: request.me.id,
+      })
+      await s.audit(
+        {
+          action: 'code_host.created',
+          actor: actorOf(request),
+          key: `code_host:${slug}`,
+          newValue: { type: 'github', credentialType: 'app', appId: String(conv.id), appSlug: conv.slug, name: st.n, keyFp: fp(s, st.d, 'token', conv.pem), webhookSecretFp: fp(s, st.d, 'webhook_secret', conv.webhook_secret!) },
+          result: 'ok',
+        },
+        tx,
+      )
+    })
+    return reply.status(201).send({ connection: await view(st.d), installUrl: `${GITHUB_COM}/apps/${encodeURIComponent(conv.slug)}/installations/new` })
+  })
+
+  /** Reads where a GitHub App is installed (also kept current by its `installation` webhooks). */
+  app.post('/admin/code-hosts/:id/installations/refresh', async (request, reply): Promise<CodeHostConnection> => {
+    requireAdmin(request)
+    limit(testLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    const c = await connectionById(app.deps, id)
+    if (!c) throw notFound()
+    if (c.row.credentialType !== 'app') throw invalidState('not_app')
+    const host = githubHostFor(app.deps, c)
+    if (!host) throw gitlabNotConnected()
+    type Inst = { id: number; account: { login: string; type: string }; repository_selection?: string; suspended_at?: string | null }
+    let list: Inst[]
+    try {
+      list = (await host.client.request<Inst[]>('GET', '/app/installations?per_page=100', undefined, { as: 'app' })).data
+    } catch {
+      throw new HttpError(502, { error: 'gitlab_unavailable' })
+    }
+    await db().transaction(async (tx) => {
+      for (const i of list) {
+        await upsertInstallation(tx, id, {
+          id: i.id,
+          accountLogin: i.account.login.slice(0, 255),
+          accountType: i.account.type.slice(0, 40),
+          repositorySelection: (i.repository_selection ?? 'selected').slice(0, 20),
+          suspendedAt: i.suspended_at ? new Date(i.suspended_at) : null,
+        })
+      }
+      await tx
+        .delete(codeHostInstallations)
+        .where(andWhere(eq(codeHostInstallations.connectionId, id), list.length ? notInArray(codeHostInstallations.installationId, list.map((i) => i.id)) : undefined))
+    })
+    return view(id)
+  })
 
   app.get('/admin/code-hosts', async (request): Promise<CodeHostConnection[]> => {
     requireAdmin(request)
@@ -130,9 +374,9 @@ export function codeHostRoutes(app: FastifyInstance): void {
         id,
         slug: input.slug,
         name: input.name,
-        type: 'gitlab',
+        type: input.type,
         baseUrl,
-        credentialType: input.credentialType,
+        credentialType: input.type === 'github' ? githubTokenKind(input.token) : 'access_token',
         scopeLabel: input.scopeLabel ?? null,
         tokenBlob: token.blob,
         tokenKeyId: token.keyId,
@@ -146,7 +390,7 @@ export function codeHostRoutes(app: FastifyInstance): void {
           action: 'code_host.created',
           actor,
           key: `code_host:${input.slug}`,
-          newValue: { type: 'gitlab', baseUrl, name: input.name, isDefault: makeDefault, tokenFp: fp(s, id, 'token', input.token), webhookSecretFp: fp(s, id, 'webhook_secret', input.webhookSecret) },
+          newValue: { type: input.type, baseUrl, name: input.name, isDefault: makeDefault, tokenFp: fp(s, id, 'token', input.token), webhookSecretFp: fp(s, id, 'webhook_secret', input.webhookSecret) },
           result: 'ok',
         },
         tx,
@@ -181,6 +425,8 @@ export function codeHostRoutes(app: FastifyInstance): void {
       let urlChanged = false
       if (patch.baseUrl !== undefined) {
         const u = baseUrlOf(patch.baseUrl)
+        // GitHub Enterprise Server is phase 4: a GitHub connection stays on github.com.
+        if (row.type === 'github' && u !== GITHUB_COM) throw invalid('baseUrl', 'github_com_only')
         if (u !== row.baseUrl) {
           set.baseUrl = changed.baseUrl = u
           urlChanged = true
@@ -189,6 +435,8 @@ export function codeHostRoutes(app: FastifyInstance): void {
       if (patch.token) {
         const t = seal(s, id, 'token', patch.token)
         Object.assign(set, { tokenBlob: t.blob, tokenKeyId: t.keyId })
+        // A GitHub token's kind follows the new token (an App's token field is its private key).
+        if (row.type === 'github' && row.credentialType !== 'app') set.credentialType = githubTokenKind(patch.token)
         changed.tokenFp = fp(s, id, 'token', patch.token)
       } else if (patch.token === null || (urlChanged && row.tokenBlob)) {
         // Cleared, or the URL moved without a new token: the old token is not sent to the new host.
@@ -276,12 +524,20 @@ export function codeHostRoutes(app: FastifyInstance): void {
       policy: app.deps.outbound ?? {},
       storage: app.deps.storage,
     }
-    const result = await runSettingsTest('gitlab', ctx)
+    const type = saved?.row.type ?? input.type
+    const result = type === 'github' ? await githubTest(saved, token, input.token !== undefined) : await runSettingsTest('gitlab', ctx)
     await s.recordTest('gitlab', 'gitlab', result.ok ? 'ok' : (result.checks.find((c) => !c.ok)?.code ?? 'failed'), actorOf(request))
     if (saved && !urlMoved && input.token === undefined) {
       await db().update(codeHostConnections).set({ lastTestAt: new Date(), lastTestOk: result.ok }).where(eq(codeHostConnections.id, saved.row.id))
       const user = result.checks.find((c) => c.id === 'user' && c.ok)?.detail?.username
-      if (typeof user === 'string') {
+      if (type === 'github' && result.ok) {
+        // An App's bot id is read with one of its installations' tokens (the App JWT cannot read users).
+        const host = githubHostFor(app.deps, saved)
+        if (host && saved.row.credentialType === 'app') host.setInstallations((await installationsOf(db(), saved.row.id)).filter((i) => !i.suspendedAt).map((i) => i.installationId))
+        const me = await host?.whoami().catch(() => null)
+        if (me) await rememberBotUser(db(), saved.row.id, { id: me.id, username: me.login })
+      }
+      if (type === 'gitlab' && typeof user === 'string') {
         // The status check's client knows the id; remember the login now and the id on the next status call.
         const client = clientFor(app.deps, saved)
         const me = await client?.currentUser().catch(() => null)
@@ -300,7 +556,17 @@ export function codeHostRoutes(app: FastifyInstance): void {
     await ensureLegacyConnection(app.deps)
     return (await listConnections(app.deps))
       .filter((c) => c.row.enabled)
-      .map((c) => ({ id: c.row.id, slug: c.row.slug, name: c.row.name, type: c.row.type as 'gitlab', host: c.host, baseUrl: c.baseUrl, isDefault: c.row.isDefault, connected: clientFor(app.deps, c) !== null }))
+      .map((c) => ({
+        id: c.row.id,
+        slug: c.row.slug,
+        name: c.row.name,
+        type: c.row.type as 'gitlab' | 'github',
+        host: c.host,
+        baseUrl: c.baseUrl,
+        isDefault: c.row.isDefault,
+        credentialType: c.row.credentialType as ProjectCodeHost['credentialType'],
+        connected: hostFor(app.deps, c) !== null,
+      }))
   })
 
   /** A project's managers search the repos a connection can see (the "Link a repository" dialog). */
@@ -314,29 +580,30 @@ export function codeHostRoutes(app: FastifyInstance): void {
     limit(searchLimit, request, reply)
     const conn = await connectionById(app.deps, q.connectionId)
     if (!conn) throw notFound()
-    const client = clientFor(app.deps, conn)
-    if (!client) throw gitlabNotConnected()
+    const host = hostFor(app.deps, conn)
+    if (!host) throw gitlabNotConnected()
+    if (host instanceof GitHubHost) host.setInstallations((await installationsOf(db(), conn.row.id)).filter((i) => !i.suspendedAt).map((i) => i.installationId))
     let found
     try {
-      found = await client.searchProjects({ search: q.search, page: q.page })
+      found = await host.searchRepos({ search: q.search, page: q.page })
     } catch (err) {
-      if (err instanceof GitLabError && err.code === 'forbidden') throw gitlabNotConnected()
+      if (err instanceof HostError && err.code === 'forbidden') throw gitlabNotConnected()
       throw new HttpError(502, { error: 'gitlab_unavailable' })
     }
     const scope = await hostScope(app.deps, conn.row.id)
     const linked = new Set(
-      (await db().select({ gid: projectRepos.gitlabProjectId }).from(projectRepos).where(and(eq(projectRepos.projectId, id), inScope(scope)))).map((r) => r.gid),
+      (await db().select({ gid: projectRepos.externalId }).from(projectRepos).where(and(eq(projectRepos.projectId, id), inScope(scope)))).map((r) => r.gid),
     )
     return {
       items: found.items
-        .filter((p) => /^https?:\/\//i.test(p.web_url))
+        .filter((p) => /^https?:\/\//i.test(p.webUrl))
         .map((p) => ({
-          externalId: p.id,
-          path: p.path_with_namespace.slice(0, 300),
-          webUrl: p.web_url,
-          defaultBranch: p.default_branch,
-          lastActivityAt: p.last_activity_at,
-          linked: linked.has(p.id),
+          externalId: p.externalId,
+          path: p.path.slice(0, 300),
+          webUrl: p.webUrl,
+          defaultBranch: p.defaultBranch,
+          lastActivityAt: p.lastActivityAt,
+          linked: linked.has(p.externalId),
         })),
       more: found.more,
     }

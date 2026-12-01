@@ -329,7 +329,7 @@ describe('merge request effects', () => {
 
     it('unlinking the repo still waiting for a merge approves the review', async () => {
       const id = await itemInDev()
-      const [b] = await app.deps.db.select().from(projectRepos).where(eq(projectRepos.gitlabProjectId, 12))
+      const [b] = await app.deps.db.select().from(projectRepos).where(eq(projectRepos.externalId, 12))
       await mrHook({ workItemId: id, project: 11, iid: 5 })
       await mrHook({ workItemId: id, project: 11, iid: 5, state: 'merged' })
       expect((await latest(id, 'review-code'))!.state).not.toBe('accepted')
@@ -345,7 +345,7 @@ describe('merge request effects', () => {
       const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'แก้รายงานแล็บ', description: 'ผลแล็บไม่แสดง', templateKey: 'bug-fix' })
       const id = (res.json() as { id: string }).id
       await mrHook({ workItemId: id, project: 11, iid: 5, state: 'merged' })
-      const [a] = await app.deps.db.select().from(projectRepos).where(eq(projectRepos.gitlabProjectId, 11))
+      const [a] = await app.deps.db.select().from(projectRepos).where(eq(projectRepos.externalId, 11))
       sent.length = 0
       expect((await call(pm, 'PUT', `/work-items/${id}/repos`, { repoIds: [a!.id] })).statusCode).toBe(200)
       await jobs.drain()
@@ -380,10 +380,10 @@ describe('merge request effects', () => {
       expect(approved.state).toBe('accepted')
       expect(await accepted(id, 'merged_in_gitlab')).toHaveLength(1)
       // A second sweep changes nothing (no new event, no second acceptance).
-      const merged = (await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'gitlab.mr_merged')))).length
+      const merged = (await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'code.mr_merged')))).length
       await jobs.runScheduled('secretary-sweep')
       await jobs.drain()
-      expect((await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'gitlab.mr_merged'))))).toHaveLength(merged)
+      expect((await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'code.mr_merged'))))).toHaveLength(merged)
       expect(await accepted(id, 'merged_in_gitlab')).toHaveLength(1)
     })
 
@@ -398,7 +398,7 @@ describe('merge request effects', () => {
         expect(fake.requests.some((r) => r.method === 'GET' && r.path.endsWith('/related_merge_requests'))).toBe(true)
         expect(await app.deps.db.select().from(mergeRequests)).toHaveLength(0)
         expect((await latest(id, 'implement'))!.state).not.toBe('accepted')
-        expect(await app.deps.db.select().from(events).where(eq(events.type, 'gitlab.mr_fork_ignored'))).toHaveLength(1)
+        expect(await app.deps.db.select().from(events).where(eq(events.type, 'code.mr_fork_ignored'))).toHaveLength(1)
       } finally {
         warn.mockRestore()
       }

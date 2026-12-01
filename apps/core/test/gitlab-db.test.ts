@@ -10,7 +10,7 @@ async function seed() {
   const [proj] = await db.insert(projects).values({ name: 'P' }).returning()
   const [repo] = await db
     .insert(projectRepos)
-    .values({ projectId: proj!.id, gitlabProjectId: 7, pathWithNamespace: 'g/app', webUrl: 'http://gl/g/app', defaultBranch: 'main' })
+    .values({ projectId: proj!.id, externalId: 7, pathWithNamespace: 'g/app', webUrl: 'http://gl/g/app', defaultBranch: 'main' })
     .returning()
   return { db, p: p!, proj: proj!, repo: repo! }
 }
@@ -28,7 +28,7 @@ describe('gitlab tables', () => {
   it('rejects a duplicate gitlab project within a project', async () => {
     const { db, proj } = await seed()
     await expect(
-      db.insert(projectRepos).values({ projectId: proj.id, gitlabProjectId: 7, pathWithNamespace: 'g/x', webUrl: 'u', defaultBranch: 'main' }),
+      db.insert(projectRepos).values({ projectId: proj.id, externalId: 7, pathWithNamespace: 'g/x', webUrl: 'u', defaultBranch: 'main' }),
     ).rejects.toThrow()
   })
 
@@ -48,7 +48,7 @@ describe('gitlab tables', () => {
     await expect(db.insert(workItemRepos).values({ workItemId: b!.id, repoId: repo.id, issueIid: 3 })).rejects.toThrow()
     // Many links without an issue yet.
     await db.insert(workItemRepos).values({ workItemId: b!.id, repoId: repo.id })
-    await db.insert(projectRepos).values({ projectId: proj.id, gitlabProjectId: 8, pathWithNamespace: 'g/empty', webUrl: 'http://gl/g/empty', defaultBranch: null })
+    await db.insert(projectRepos).values({ projectId: proj.id, externalId: 8, pathWithNamespace: 'g/empty', webUrl: 'http://gl/g/empty', defaultBranch: null })
   })
 
   it('keeps one gitlab_settings row and accepts gitlab knowledge', async () => {

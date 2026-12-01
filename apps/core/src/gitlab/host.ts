@@ -1,0 +1,89 @@
+import type { CodeHost, HostChangeRequest, HostEnvironment, HostRepo, HostRepoRef } from '../code-hosts/host.js'
+import type { GitLabClient } from './client.js'
+
+/**
+ * The `CodeHost` adapter over `GitLabClient` (behaviour as before 1.14: the same calls, the same retries). GitLab
+ * addresses a project by its numeric id; issue and merge request numbers are their `iid`s.
+ */
+export class GitLabHost implements CodeHost {
+  readonly type = 'gitlab' as const
+
+  constructor(readonly client: GitLabClient) {}
+
+  async whoami() {
+    const u = this.client.botUser ?? (await this.client.currentUser())
+    return { id: u.id, login: u.username }
+  }
+
+  async getRepo(pathOrId: string | number): Promise<HostRepo> {
+    const p = await this.client.getProject(pathOrId)
+    return { externalId: p.id, path: p.path_with_namespace, webUrl: p.web_url, defaultBranch: p.default_branch ?? null, lastActivityAt: null }
+  }
+
+  async searchRepos(q: { search: string; page: number }) {
+    const r = await this.client.searchProjects(q)
+    return {
+      items: r.items.map((p) => ({ externalId: p.id, path: p.path_with_namespace, webUrl: p.web_url, defaultBranch: p.default_branch, lastActivityAt: p.last_activity_at })),
+      more: r.more,
+    }
+  }
+
+  async createIssue(repo: HostRepoRef, input: { title: string; body: string }) {
+    const i = await this.client.createIssue(repo.externalId, { title: input.title, description: input.body })
+    return { number: i.iid, url: i.web_url, title: input.title, body: i.description ?? '' }
+  }
+
+  async getIssue(repo: HostRepoRef, n: number) {
+    const i = await this.client.getIssue(repo.externalId, n)
+    return { number: i.iid, url: i.web_url, title: i.title ?? '', body: i.description ?? '' }
+  }
+
+  async updateIssueBody(repo: HostRepoRef, n: number, body: string) {
+    await this.client.updateIssue(repo.externalId, n, { description: body })
+  }
+
+  async addIssueComment(repo: HostRepoRef, n: number, body: string) {
+    await this.client.addIssueNote(repo.externalId, n, body)
+  }
+
+  async findIssueByMarker(repo: HostRepoRef, q: { search: string; contains: string }) {
+    const i = await this.client.findIssueByMarker(repo.externalId, q)
+    return i ? { number: i.iid, url: i.web_url, title: '', body: i.description } : null
+  }
+
+  async relatedChangeRequests(repo: HostRepoRef, issue: number): Promise<HostChangeRequest[]> {
+    const list = await this.client.relatedMergeRequests(repo.externalId, issue)
+    return list.map((m) => ({
+      repoExternalId: m.project_id,
+      number: m.iid,
+      title: m.title,
+      url: m.web_url,
+      state: m.state,
+      sourceBranch: m.source_branch,
+      body: m.description,
+      sourceRepoExternalId: m.source_project_id ?? null,
+      headSha: null,
+      draft: false,
+    }))
+  }
+
+  async openChangeRequest(repo: HostRepoRef, input: { sourceBranch: string; targetBranch: string; title: string; body: string }) {
+    const mr = await this.client.createMergeRequest(repo.externalId, {
+      sourceBranch: input.sourceBranch,
+      targetBranch: input.targetBranch,
+      title: input.title,
+      description: input.body,
+      removeSourceBranch: true,
+    })
+    return { number: mr.iid, url: mr.webUrl, state: mr.state, headSha: null }
+  }
+
+  async listEnvironments(repo: HostRepoRef): Promise<HostEnvironment[] | null> {
+    const envs = await this.client.listEnvironments(repo.externalId)
+    return envs === null ? null : envs.map((e) => ({ key: String(e.id), name: e.name, externalUrl: e.external_url ?? null, tier: e.tier ?? null }))
+  }
+
+  lastDeployment(repo: HostRepoRef, env: HostEnvironment) {
+    return this.client.lastDeployment(repo.externalId, Number(env.key))
+  }
+}

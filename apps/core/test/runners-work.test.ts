@@ -151,7 +151,7 @@ beforeEach(async () => {
   await addTask({ templateTaskKey: 'draft-tests', role: 'QC' })
   const [repo] = await db
     .insert(projectRepos)
-    .values({ projectId, gitlabProjectId: 42, pathWithNamespace: 'lab/report', webUrl: 'https://gitlab.example/lab/report', defaultBranch: 'main' })
+    .values({ projectId, externalId: 42, pathWithNamespace: 'lab/report', webUrl: 'https://gitlab.example/lab/report', defaultBranch: 'main' })
     .returning()
   await db.insert(workItemRepos).values({ workItemId: itemId, repoId: repo!.id, issueIid: 7, issueUrl: 'https://gitlab.example/lab/report/-/issues/7' })
   rc = await runner(owner)

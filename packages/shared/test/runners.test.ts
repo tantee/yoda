@@ -47,6 +47,6 @@ describe('runner schemas', () => {
     expect(RunUsage.safeParse({ model: 'm', inputTokens: 10, outputTokens: 5, costUsd: 0.1 }).success).toBe(true)
   })
   it('knows the run events', () => {
-    expect(EventType.options).toEqual(expect.arrayContaining(['run.claimed', 'run.expired', 'run.parked', 'gitlab.mr_requested']))
+    expect(EventType.options).toEqual(expect.arrayContaining(['run.claimed', 'run.expired', 'run.parked', 'code.mr_requested']))
   })
 })

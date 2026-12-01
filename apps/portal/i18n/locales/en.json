@@ -491,17 +491,6 @@
       "updated": "Knowledge updated",
       "confirmed": "Knowledge confirmed"
     },
-    "gitlab": {
-      "issue_synced": "GitLab issue synced",
-      "issue_sync_failed": "GitLab issue sync failed",
-      "mr_requested": "Merge request requested by AI",
-      "mr_opened": "Merge request opened",
-      "mr_merged": "Merge request merged",
-      "mr_closed": "Merge request closed without merging",
-      "mr_fork_ignored": "Merge request from a fork ignored",
-      "pipeline": "Pipeline status changed",
-      "note": "New comment in GitLab"
-    },
     "run": {
       "claimed": "AI runner started the task",
       "progress": "AI runner reported progress",
@@ -526,6 +515,17 @@
     "attachment": {
       "removed": "Defect file removed",
       "purged": "File removed by retention"
+    },
+    "code": {
+      "issue_synced": "Issue synced",
+      "issue_sync_failed": "Issue sync failed",
+      "mr_requested": "Merge request / PR requested by AI",
+      "mr_opened": "Merge request / PR opened",
+      "mr_merged": "Merge request / PR merged",
+      "mr_closed": "Merge request / PR closed without merging",
+      "mr_fork_ignored": "Merge request / PR from a fork ignored",
+      "pipeline": "Pipeline / checks status changed",
+      "note": "New comment on the issue"
     }
   },
   "knowledge": {
@@ -550,7 +550,8 @@
       "ai": "AI",
       "upload": "Upload",
       "task": "Task",
-      "gitlab": "GitLab"
+      "gitlab": "GitLab",
+      "github": "GitHub"
     },
     "noAi": "No AI",
     "empty": "No knowledge yet",
@@ -1134,7 +1135,7 @@
     "repos": {
       "title": "Linked repositories",
       "empty": "No repositories linked yet",
-      "path": "GitLab project path",
+      "path": "Repository (path or URL)",
       "pathHint": "Search, type a path such as group/sub/app, or paste the repository URL",
       "link": "Link",
       "unlink": "Unlink",
@@ -3358,7 +3359,9 @@
       "addTitle": "Add a GitLab connection",
       "editTitle": "Edit the GitLab connection",
       "stale": "Someone changed this connection meanwhile: reload and try again",
-      "invalid": "Check the fields: the short name may be taken, or the URL is not valid"
+      "invalid": "Check the fields: the short name may be taken, or the URL is not valid",
+      "addGitHubTitle": "Add a GitHub token connection",
+      "editGitHubTitle": "Edit the GitHub connection"
     },
     "field": {
       "name": "Name",
@@ -3376,7 +3379,53 @@
       "webhookSecret": "Webhook secret",
       "webhookSecretHint": "At least 16 characters; generate one and copy it into GitLab’s webhook",
       "generate": "Generate",
-      "default": "Use for new links by default"
+      "default": "Use for new links by default",
+      "githubToken": "Personal access token",
+      "githubTokenHint": "Fine-grained (one owner, selected repositories: Issues and Pull requests read/write; Contents, Commit statuses, Actions and Deployments read) or classic with the repo scope"
+    },
+    "addHost": "Add code host",
+    "addGitLabHint": "gitlab.com or a GitLab of your own, with an access token",
+    "addApp": "GitHub App",
+    "addAppHint": "Recommended for organisations: created on GitHub for you, one webhook, per-installation tokens",
+    "addToken": "GitHub token",
+    "addTokenHint": "A fine-grained or classic personal access token; webhooks set up by hand",
+    "credential": {
+      "access_token": "Access token",
+      "app": "GitHub App",
+      "fine_grained_pat": "Fine-grained token",
+      "classic_pat": "Classic token"
+    },
+    "installAll": "all repositories",
+    "installSelected": "selected repositories",
+    "installSuspended": "Suspended",
+    "installActive": "Active",
+    "noInstalls": "Not installed anywhere yet: install the App on an organisation or account.",
+    "installMore": "Install on another account",
+    "refresh": "Refresh",
+    "appWebhook": "Nothing to set up: the App carries its own webhook (this URL and secret), set by GitHub when the App was created.",
+    "githubSteps": {
+      "1": "On GitHub, open Settings → Webhooks of the organisation (covers every repository) or the repository, then Add webhook",
+      "2": "Paste the URL above as the Payload URL and choose Content type application/json",
+      "3": "Set the Secret to this connection’s webhook secret",
+      "4": "Choose Pull requests, Issue comments, Check suites, Check runs, Statuses, Workflow runs and Deployment statuses, then save"
+    },
+    "app": {
+      "title": "Create a GitHub App",
+      "org": "Organisation",
+      "user": "My account",
+      "orgLogin": "Organisation on GitHub",
+      "appName": "App name on GitHub",
+      "appNameHint": "Unique on GitHub, at most 34 characters",
+      "next": "Next you confirm on GitHub. GitHub then sends you back here with the App’s id, private key and webhook secret, which Yoda stores encrypted; then you install the App and pick its repositories.",
+      "create": "Create the App on GitHub",
+      "missing": "GitHub did not send the App back (no code). Start again from Code hosts.",
+      "used": "This App was already added.",
+      "expired": "GitHub’s code has expired (it lasts one hour). Start again from Code hosts.",
+      "working": "Finishing the App with GitHub…",
+      "created": "GitHub App “{slug}” added as {name}.",
+      "installNext": "Install it on the organisations or accounts whose repositories Yoda should reach, choosing “Only select repositories”.",
+      "install": "Install the App",
+      "back": "Back to Code hosts"
     }
   }
 }

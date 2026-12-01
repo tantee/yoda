@@ -632,7 +632,7 @@ async function main(): Promise<void> {
   for (const [pk, gid, path] of REPOS) {
     const [row] = await db
       .insert(projectRepos)
-      .values({ projectId: PR[pk]!, gitlabProjectId: gid, pathWithNamespace: path, webUrl: `https://gitlab.example.org/${path}`, defaultBranch: 'main', addedBy: P.somchai!.id, createdAt: daysAgo(60) })
+      .values({ projectId: PR[pk]!, externalId: gid, pathWithNamespace: path, webUrl: `https://gitlab.example.org/${path}`, defaultBranch: 'main', addedBy: P.somchai!.id, createdAt: daysAgo(60) })
       .returning()
     REPO[path] = row!.id
   }

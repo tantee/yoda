@@ -491,17 +491,6 @@
       "updated": "แก้ไขความรู้",
       "confirmed": "ยืนยันความรู้"
     },
-    "gitlab": {
-      "issue_synced": "ซิงก์ issue ใน GitLab แล้ว",
-      "issue_sync_failed": "ซิงก์ issue ใน GitLab ไม่สำเร็จ",
-      "mr_requested": "AI ขอเปิด merge request",
-      "mr_opened": "เปิด merge request แล้ว",
-      "mr_merged": "merge แล้ว",
-      "mr_closed": "ปิด merge request โดยไม่ merge",
-      "mr_fork_ignored": "ไม่รับ merge request ที่มาจาก fork",
-      "pipeline": "สถานะไปป์ไลน์เปลี่ยน",
-      "note": "มีความเห็นใหม่ใน GitLab"
-    },
     "run": {
       "claimed": "AI runner เริ่มทำงานนี้",
       "progress": "AI runner รายงานความคืบหน้า",
@@ -526,6 +515,17 @@
     "attachment": {
       "removed": "ลบไฟล์รายงานข้อบกพร่อง",
       "purged": "ลบไฟล์ตามระยะเวลาเก็บรักษา"
+    },
+    "code": {
+      "issue_synced": "ซิงก์ issue แล้ว",
+      "issue_sync_failed": "ซิงก์ issue ไม่สำเร็จ",
+      "mr_requested": "AI ขอเปิด merge request / PR",
+      "mr_opened": "เปิด merge request / PR แล้ว",
+      "mr_merged": "merge แล้ว",
+      "mr_closed": "ปิด merge request / PR โดยไม่ merge",
+      "mr_fork_ignored": "ไม่รับ merge request / PR ที่มาจาก fork",
+      "pipeline": "สถานะ pipeline / checks เปลี่ยน",
+      "note": "มีความคิดเห็นใหม่ใน issue"
     }
   },
   "knowledge": {
@@ -550,7 +550,8 @@
       "ai": "AI",
       "upload": "อัปโหลด",
       "task": "งาน",
-      "gitlab": "GitLab"
+      "gitlab": "GitLab",
+      "github": "GitHub"
     },
     "noAi": "ไม่ส่งให้ AI",
     "empty": "ยังไม่มีความรู้",
@@ -1134,7 +1135,7 @@
     "repos": {
       "title": "Repositories ที่เชื่อมไว้",
       "empty": "ยังไม่มี repository ที่เชื่อมไว้",
-      "path": "Path ของโครงการใน GitLab",
+      "path": "Repository (path หรือ URL)",
       "pathHint": "ค้นหา พิมพ์ path เช่น group/sub/app หรือวาง URL ของ repository",
       "link": "เชื่อม",
       "unlink": "ยกเลิกการเชื่อม",
@@ -3358,7 +3359,9 @@
       "addTitle": "เพิ่มการเชื่อมต่อ GitLab",
       "editTitle": "แก้ไขการเชื่อมต่อ GitLab",
       "stale": "มีผู้แก้ไขการเชื่อมต่อนี้ไปแล้ว: โหลดใหม่แล้วลองอีกครั้ง",
-      "invalid": "ตรวจสอบข้อมูล: ชื่อย่ออาจซ้ำ หรือ URL ไม่ถูกต้อง"
+      "invalid": "ตรวจสอบข้อมูล: ชื่อย่ออาจซ้ำ หรือ URL ไม่ถูกต้อง",
+      "addGitHubTitle": "เพิ่มการเชื่อมต่อ GitHub ด้วย token",
+      "editGitHubTitle": "แก้ไขการเชื่อมต่อ GitHub"
     },
     "field": {
       "name": "ชื่อ",
@@ -3376,7 +3379,53 @@
       "webhookSecret": "Webhook secret",
       "webhookSecretHint": "อย่างน้อย 16 ตัวอักษร กดสร้างแล้วคัดลอกไปใส่ใน webhook ของ GitLab",
       "generate": "สร้าง",
-      "default": "ใช้เป็นค่าเริ่มต้นสำหรับการผูกใหม่"
+      "default": "ใช้เป็นค่าเริ่มต้นสำหรับการผูกใหม่",
+      "githubToken": "Personal access token",
+      "githubTokenHint": "แบบ fine-grained (เจ้าของเดียว เลือก repository: Issues และ Pull requests อ่าน/เขียน; Contents, Commit statuses, Actions และ Deployments อ่าน) หรือ classic ที่มี scope repo"
+    },
+    "addHost": "เพิ่มโฮสต์โค้ด",
+    "addGitLabHint": "gitlab.com หรือ GitLab ที่ติดตั้งเอง ใช้ access token",
+    "addApp": "GitHub App",
+    "addAppHint": "แนะนำสำหรับองค์กร: สร้างบน GitHub ให้อัตโนมัติ webhook เดียว token แยกต่อการติดตั้ง",
+    "addToken": "GitHub token",
+    "addTokenHint": "personal access token แบบ fine-grained หรือ classic ตั้ง webhook เอง",
+    "credential": {
+      "access_token": "Access token",
+      "app": "GitHub App",
+      "fine_grained_pat": "Fine-grained token",
+      "classic_pat": "Classic token"
+    },
+    "installAll": "ทุก repository",
+    "installSelected": "เลือกบาง repository",
+    "installSuspended": "ถูกระงับ",
+    "installActive": "ใช้งาน",
+    "noInstalls": "ยังไม่ได้ติดตั้งที่ใด: ติดตั้ง App ในองค์กรหรือบัญชี",
+    "installMore": "ติดตั้งในบัญชีอื่น",
+    "refresh": "รีเฟรช",
+    "appWebhook": "ไม่ต้องตั้งค่า: App มี webhook ของตัวเอง (URL และ secret นี้) ที่ GitHub ตั้งให้ตอนสร้าง App",
+    "githubSteps": {
+      "1": "บน GitHub เปิด Settings → Webhooks ขององค์กร (ครอบทุก repository) หรือของ repository แล้วกด Add webhook",
+      "2": "วาง URL ด้านบนเป็น Payload URL และเลือก Content type application/json",
+      "3": "ตั้ง Secret เป็น webhook secret ของการเชื่อมต่อนี้",
+      "4": "เลือก Pull requests, Issue comments, Check suites, Check runs, Statuses, Workflow runs และ Deployment statuses แล้วบันทึก"
+    },
+    "app": {
+      "title": "สร้าง GitHub App",
+      "org": "องค์กร",
+      "user": "บัญชีของฉัน",
+      "orgLogin": "ชื่อองค์กรบน GitHub",
+      "appName": "ชื่อ App บน GitHub",
+      "appNameHint": "ต้องไม่ซ้ำบน GitHub ไม่เกิน 34 ตัวอักษร",
+      "next": "ขั้นต่อไปยืนยันบน GitHub จากนั้น GitHub ส่งกลับมาพร้อม App id, private key และ webhook secret ซึ่ง Yoda เก็บแบบเข้ารหัส แล้วจึงติดตั้ง App และเลือก repository",
+      "create": "สร้าง App บน GitHub",
+      "missing": "GitHub ไม่ได้ส่ง App กลับมา (ไม่มี code) เริ่มใหม่จากหน้าโฮสต์โค้ด",
+      "used": "เพิ่ม App นี้ไปแล้ว",
+      "expired": "code ของ GitHub หมดอายุแล้ว (ใช้ได้หนึ่งชั่วโมง) เริ่มใหม่จากหน้าโฮสต์โค้ด",
+      "working": "กำลังสร้าง App ให้เสร็จกับ GitHub…",
+      "created": "เพิ่ม GitHub App “{slug}” เป็น {name} แล้ว",
+      "installNext": "ติดตั้ง App ในองค์กรหรือบัญชีที่มี repository ที่ Yoda ต้องเข้าถึง โดยเลือก “Only select repositories”",
+      "install": "ติดตั้ง App",
+      "back": "กลับไปหน้าโฮสต์โค้ด"
     }
   }
 }

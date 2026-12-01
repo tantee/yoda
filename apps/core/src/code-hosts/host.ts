@@ -1,0 +1,92 @@
+import type { MergeRequestState, PipelineStatus } from '@yoda/shared'
+
+/**
+ * The code host interface (docs/design/code-hosts-proposal.md §4.1): what core asks of a GitLab or a GitHub, in
+ * host-neutral terms. Adapters: `gitlab/host.ts` (over `GitLabClient`) and `github/host.ts`. Every adapter error is
+ * a `HostError` whose message never carries the token or the request URL.
+ */
+
+export type HostErrorCode = 'not_found' | 'forbidden' | 'unavailable' | 'bad_request'
+
+export class HostError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+    readonly code: HostErrorCode,
+  ) {
+    super(message)
+    this.name = 'HostError'
+  }
+}
+
+/** A repo as core addresses it: the host's numeric id, and its path (`group/sub/app`, `owner/repo`). */
+export type HostRepoRef = { externalId: number; path: string; installationId?: number | null }
+
+export type HostRepo = {
+  externalId: number
+  path: string
+  webUrl: string
+  /** Null for an empty repo (no commits yet). */
+  defaultBranch: string | null
+  lastActivityAt: string | null
+  /** GitHub App: the installation that reaches it. */
+  installationId?: number | null
+}
+
+export type HostIssue = { number: number; url: string; title: string; body: string }
+
+/** A merge request (GitLab) or pull request (GitHub). */
+export type HostChangeRequest = {
+  /** The target repo's id. */
+  repoExternalId: number
+  number: number
+  title: string
+  url: string
+  /** The host's own state word; `upsertMergeRequest` maps it (merged is final). */
+  state: string
+  sourceBranch: string
+  body: string
+  /** Where the branch lives; differs from `repoExternalId` for a fork, null when the host did not say. */
+  sourceRepoExternalId: number | null
+  headSha: string | null
+  draft: boolean
+}
+
+export type HostEnvironment = { key: string; name: string; externalUrl: string | null; tier: string | null }
+export type HostDeployment = { ref: string; sha: string; status: string; deployedAt: Date }
+
+export type OpenChangeRequest = { sourceBranch: string; targetBranch: string; title: string; body: string }
+
+export interface CodeHost {
+  readonly type: 'gitlab' | 'github'
+  /** The account the credential acts as (cached by adapters; webhooks read the cache only). */
+  whoami(): Promise<{ id: number; login: string }>
+  /** A repo by path (`group/sub/app`, `owner/repo`) or numeric id. */
+  getRepo(pathOrId: string | number): Promise<HostRepo>
+  /** Repos the credential can see, most recently active first (the repository picker). */
+  searchRepos(q: { search: string; page: number }): Promise<{ items: HostRepo[]; more: boolean }>
+
+  createIssue(repo: HostRepoRef, input: { title: string; body: string }): Promise<HostIssue>
+  /** An issue (GitHub: a pull request number is `not_found`). */
+  getIssue(repo: HostRepoRef, n: number): Promise<HostIssue>
+  updateIssueBody(repo: HostRepoRef, n: number, body: string): Promise<void>
+  addIssueComment(repo: HostRepoRef, n: number, body: string): Promise<void>
+  /** An issue whose body contains `q.contains` (the portal's marker), found by `q.search` and among the bot's own. */
+  findIssueByMarker(repo: HostRepoRef, q: { search: string; contains: string }): Promise<HostIssue | null>
+
+  /** Merge/pull requests the host relates to the issue (closing or mentioning it). */
+  relatedChangeRequests(repo: HostRepoRef, issue: number): Promise<HostChangeRequest[]>
+  /** Opens one; an open one for the same source branch is returned instead (idempotent). */
+  openChangeRequest(repo: HostRepoRef, input: OpenChangeRequest): Promise<{ number: number; url: string; state: string; headSha: string | null }>
+  /** The aggregated CI state of a commit (GitHub checks and statuses, §4.4); GitLab reports pipelines by webhook. */
+  checksStatus?(repo: HostRepoRef, sha: string): Promise<PipelineStatus>
+  /** A change request's current state (the reconcile of known GitHub pull requests). */
+  getChangeRequest?(repo: HostRepoRef, n: number): Promise<HostChangeRequest>
+
+  /** Every available environment, or null when the list was cut off (then nothing may be pruned). */
+  listEnvironments(repo: HostRepoRef): Promise<HostEnvironment[] | null>
+  lastDeployment(repo: HostRepoRef, env: HostEnvironment): Promise<HostDeployment | null>
+}
+
+/** How a host's change request state reads in Yoda (GitHub's `closed` with a merge is `merged` already). */
+export const CHANGE_REQUEST_STATES: Record<string, MergeRequestState> = { opened: 'opened', locked: 'opened', reopened: 'opened', merged: 'merged', closed: 'closed' }

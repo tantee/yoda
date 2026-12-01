@@ -210,7 +210,7 @@ describe('contents', () => {
       { projectId: p3!.id, personId: dev.id, roles: ['DEV'] },
       { projectId: p2!.id, personId: boss.id, roles: ['PM'] },
     ])
-    await db.insert(projectRepos).values({ projectId: p1!.id, gitlabProjectId: 7, pathWithNamespace: 'his/opd-web', webUrl: 'https://gitlab.example.org/his/opd-web' })
+    await db.insert(projectRepos).values({ projectId: p1!.id, externalId: 7, pathWithNamespace: 'his/opd-web', webUrl: 'https://gitlab.example.org/his/opd-web' })
 
     const devSession = (await get('/extension/session', xt(await connect(dev)))).json() as ExtensionSession
     expect(devSession.projects).toEqual([{ id: p1!.id, name: 'OPD', noAi: true, kinds: ['defect', 'bug_fix_request'], repos: ['his/opd-web'] }])

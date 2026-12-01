@@ -117,7 +117,7 @@ describe('code host connections', () => {
     // A repo linked before 1.9.0 (no connection) is put on it.
     const [row] = await app.deps.db
       .insert(projectRepos)
-      .values({ projectId, gitlabProjectId: 7, pathWithNamespace: 'old/repo', webUrl: `${fakeA.url}/old/repo` })
+      .values({ projectId, externalId: 7, pathWithNamespace: 'old/repo', webUrl: `${fakeA.url}/old/repo` })
       .returning()
     await ensureLegacyConnection(app.deps)
     const [after] = await app.deps.db.select().from(projectRepos).where(eq(projectRepos.id, row!.id))
@@ -160,6 +160,8 @@ describe('code host connections', () => {
     expect(byUrl.statusCode).toBe(201)
     expect(byUrl.json()).toMatchObject({ pathWithNamespace: 'team/api', connection: { id: b.id } })
     expect((await call(pm, 'POST', `/projects/${projectId}/repos`, { url: 'https://unknown.example.org/a/b' })).json()).toEqual({ error: 'no_connection_for_host' })
+    // A path never climbs out of the host's repo API.
+    expect((await call(pm, 'POST', `/projects/${projectId}/repos`, { connectionId: b.id, path: 'team/../../users/x' })).statusCode).toBe(400)
     // Each fake saw only its own token (requireToken answers 401 otherwise) and its own projects.
     expect(fakeB.requests.some((r) => r.path === '/api/v4/projects/team%2Fapp')).toBe(true)
     expect(fakeA.requests.some((r) => r.path.includes('team'))).toBe(false)

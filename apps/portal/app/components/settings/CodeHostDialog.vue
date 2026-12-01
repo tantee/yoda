@@ -11,7 +11,7 @@ import TestResult from './TestResult.vue'
  * editing shows "set" and takes a new value only when typed. A changed URL needs the token again (core clears the
  * saved one otherwise). The test runs on the form's values before saving.
  */
-const props = defineProps<{ modelValue: boolean; connection: CodeHostConnection | null }>()
+const props = defineProps<{ modelValue: boolean; connection: CodeHostConnection | null; type?: 'gitlab' | 'github' }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [id: string]; reauth: [] }>()
 const { t } = useI18n()
 const api = useApi()
@@ -31,10 +31,16 @@ const result = ref<SettingsTestResult | null>(null)
 const showSecret = ref(false)
 
 const editing = computed(() => props.connection !== null)
-const urlChanged = computed(() => editing.value && baseUrl.value.trim().replace(/\/+$/, '') !== (props.connection?.baseUrl ?? ''))
+const kind = computed(() => props.connection?.type ?? props.type ?? 'gitlab')
+const github = computed(() => kind.value === 'github')
+/** A GitHub App's key and webhook secret came from GitHub (the manifest flow): only its names are edited here. */
+const isApp = computed(() => props.connection?.credentialType === 'app')
+const urlChanged = computed(() => !github.value && editing.value && baseUrl.value.trim().replace(/\/+$/, '') !== (props.connection?.baseUrl ?? ''))
 const dirty = computed(() => !!(token.value || webhookSecret.value || (!editing.value && (name.value || baseUrl.value))))
 const valid = computed(() => {
-  if (!name.value.trim() || !/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(slug.value) || !/^https?:\/\/\S+$/.test(baseUrl.value.trim())) return false
+  if (!name.value.trim() || !/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(slug.value)) return false
+  if (!github.value && !/^https?:\/\/\S+$/.test(baseUrl.value.trim())) return false
+  if (isApp.value) return true
   if (!editing.value) return !!token.value.trim() && webhookSecret.value.trim().length >= 16
   if (urlChanged.value && !token.value.trim()) return false
   return !webhookSecret.value || webhookSecret.value.trim().length >= 16
@@ -77,7 +83,8 @@ async function test() {
       method: 'POST',
       body: {
         ...(props.connection ? { id: props.connection.id } : {}),
-        baseUrl: baseUrl.value.trim(),
+        type: kind.value,
+        ...(github.value ? {} : { baseUrl: baseUrl.value.trim() }),
         ...(token.value.trim() ? { token: token.value.trim() } : {}),
       },
     })
@@ -100,20 +107,20 @@ async function save() {
           version: props.connection.version,
           name: name.value.trim(),
           slug: slug.value,
-          baseUrl: baseUrl.value.trim(),
+          ...(github.value ? {} : { baseUrl: baseUrl.value.trim() }),
           scopeLabel: scopeLabel.value.trim() || null,
-          ...(token.value.trim() ? { token: token.value.trim() } : {}),
-          ...(webhookSecret.value.trim() ? { webhookSecret: webhookSecret.value.trim() } : {}),
+          ...(token.value.trim() && !isApp.value ? { token: token.value.trim() } : {}),
+          ...(webhookSecret.value.trim() && !isApp.value ? { webhookSecret: webhookSecret.value.trim() } : {}),
         },
       })
     } else {
       saved = await api<CodeHostConnection>('/admin/code-hosts', {
         method: 'POST',
         body: {
-          type: 'gitlab',
+          type: kind.value,
           name: name.value.trim(),
           slug: slug.value,
-          baseUrl: baseUrl.value.trim(),
+          ...(github.value ? {} : { baseUrl: baseUrl.value.trim() }),
           scopeLabel: scopeLabel.value.trim() || null,
           token: token.value.trim(),
           webhookSecret: webhookSecret.value.trim(),
@@ -138,7 +145,7 @@ async function save() {
 <template>
   <AppDialog
     :model-value="modelValue"
-    :title="t(editing ? 'codeHosts.dialog.editTitle' : 'codeHosts.dialog.addTitle')"
+    :title="t(editing ? (github ? 'codeHosts.dialog.editGitHubTitle' : 'codeHosts.dialog.editTitle') : github ? 'codeHosts.dialog.addGitHubTitle' : 'codeHosts.dialog.addTitle')"
     size="form"
     :busy="busy"
     :dirty="dirty"
@@ -149,19 +156,20 @@ async function save() {
     <div class="host-form">
       <v-text-field v-model="name" :label="t('codeHosts.field.name')" :hint="t('codeHosts.field.nameHint')" persistent-hint autofocus data-testid="code-host-name" />
       <v-text-field v-model="slug" :label="t('codeHosts.field.slug')" :hint="t('codeHosts.field.slugHint')" persistent-hint data-testid="code-host-slug" @update:model-value="slugTouched = true" />
-      <v-text-field v-model="baseUrl" :label="t('codeHosts.field.baseUrl')" placeholder="https://gitlab.example.org" :hint="t('codeHosts.field.baseUrlHint')" persistent-hint inputmode="url" data-testid="code-host-url" />
+      <v-text-field v-if="!github" v-model="baseUrl" :label="t('codeHosts.field.baseUrl')" placeholder="https://gitlab.example.org" :hint="t('codeHosts.field.baseUrlHint')" persistent-hint inputmode="url" data-testid="code-host-url" />
       <v-text-field v-model="scopeLabel" :label="t('codeHosts.field.scope')" :hint="t('codeHosts.field.scopeHint')" persistent-hint data-testid="code-host-scope" />
       <v-text-field
+        v-if="!isApp"
         v-model="token"
-        :label="t('codeHosts.field.token')"
+        :label="t(github ? 'codeHosts.field.githubToken' : 'codeHosts.field.token')"
         :placeholder="editing && connection?.tokenSet && !urlChanged ? t('codeHosts.field.secretSet') : ''"
-        :hint="urlChanged ? t('codeHosts.field.tokenAgain') : t('codeHosts.field.tokenHint')"
+        :hint="urlChanged ? t('codeHosts.field.tokenAgain') : t(github ? 'codeHosts.field.githubTokenHint' : 'codeHosts.field.tokenHint')"
         persistent-hint
         type="password"
         autocomplete="new-password"
         data-testid="code-host-token"
       />
-      <div class="secret-row">
+      <div v-if="!isApp" class="secret-row">
         <v-text-field
           v-model="webhookSecret"
           :label="t('codeHosts.field.webhookSecret')"
@@ -179,7 +187,7 @@ async function save() {
       <TestResult v-if="result" :result="result" draft data-testid="code-host-test-result" />
     </div>
     <template #actions>
-      <v-btn variant="text" :loading="testing" :disabled="!baseUrl.trim() || busy" prepend-icon="mdi-connection" data-testid="code-host-test" @click="test">{{ t('codeHosts.test') }}</v-btn>
+      <v-btn variant="text" :loading="testing" :disabled="(!github && !baseUrl.trim()) || (github && !token.trim() && !editing) || busy" prepend-icon="mdi-connection" data-testid="code-host-test" @click="test">{{ t('codeHosts.test') }}</v-btn>
       <v-spacer />
       <v-btn variant="text" :disabled="busy" data-testid="code-host-cancel" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</v-btn>
       <v-btn color="primary" variant="flat" :loading="busy" :disabled="!valid" data-testid="code-host-save" @click="save">{{ t('common.save') }}</v-btn>

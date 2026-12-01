@@ -8,8 +8,9 @@ import type { JobRun } from '../jobs/queue.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { templateById } from '../workflow/seed.js'
 import { aiTitle } from '../defects/ai-view.js'
-import { clientForRepo } from '../code-hosts/connections.js'
-import { GitLabError, type GitLabClient } from './client.js'
+import { hostForRepo, repoRef } from '../code-hosts/connections.js'
+import { HostError, type CodeHost } from '../code-hosts/host.js'
+import type { GitLabClient } from './client.js'
 import { changedSections, markerQuery, mergeSection, PORTAL_NOTE_MARKER, renderIssueSection, sectionHash, type IssueSectionInput } from './issue-section.js'
 
 export type SyncDeps = WorkDeps & {
@@ -114,7 +115,7 @@ async function readContent(db: Db, item: typeof workItems.$inferSelect, projectN
   return { workItem: { id: item.id, title }, projectName, portalUrl, requirements, originalRequest, design, decisions, testCases, feedback, defect }
 }
 
-const errorCode = (err: unknown) => (err instanceof GitLabError ? err.code : 'internal')
+const errorCode = (err: unknown) => (err instanceof HostError ? err.code : 'internal')
 
 // One sync per work item at a time in this process (pg-boss's `stately` queue covers other instances).
 const running = new Map<string, Promise<void>>()
@@ -144,9 +145,9 @@ async function syncOnce(deps: SyncDeps, run: JobRun): Promise<void> {
     .orderBy(asc(projectRepos.pathWithNamespace), asc(projectRepos.id))
   if (!links.length) return
   // Each repo through its own connection; a repo whose connection is disabled or not set up is left as it is.
-  const clients = new Map<string, GitLabClient>()
+  const clients = new Map<string, CodeHost>()
   for (const l of links) {
-    const c = await clientForRepo(deps, l.repo)
+    const c = await hostForRepo(deps, l.repo)
     if (c) clients.set(l.repo.id, c)
   }
   if (!clients.size) return
@@ -174,14 +175,13 @@ async function syncOnce(deps: SyncDeps, run: JobRun): Promise<void> {
     if (l.link.issueIid !== null || !gitlab) continue
     try {
       const section = render(l)
-      const issue =
-        (await gitlab.findIssueByMarker(l.repo.gitlabProjectId, markerQuery(item.id))) ??
-        (await gitlab.createIssue(l.repo.gitlabProjectId, { title: content.workItem.title, description: section }))
-      known.set(l.repo.id, { iid: issue.iid, url: issue.web_url })
+      const ref = repoRef(l.repo)
+      const issue = (await gitlab.findIssueByMarker(ref, markerQuery(item.id))) ?? (await gitlab.createIssue(ref, { title: content.workItem.title, body: section }))
+      known.set(l.repo.id, { iid: issue.number, url: issue.url })
       created.add(l.repo.id)
       await db
         .update(workItemRepos)
-        .set({ issueIid: issue.iid, issueUrl: issue.web_url, sectionHash: sectionHash(section) })
+        .set({ issueIid: issue.number, issueUrl: issue.url, sectionHash: sectionHash(section) })
         .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, l.repo.id), isNull(workItemRepos.issueIid)))
     } catch (err) {
       failed.set(l.repo.id, errorCode(err))
@@ -198,23 +198,24 @@ async function syncOnce(deps: SyncDeps, run: JobRun): Promise<void> {
     const section = render(l)
     const hash = sectionHash(section)
     try {
-      const current = await gitlab.getIssue(l.repo.gitlabProjectId, own.iid)
-      const body = current.description ?? ''
+      const ref = repoRef(l.repo)
+      const current = await gitlab.getIssue(ref, own.iid)
+      const body = current.body ?? ''
       const merged = mergeSection(body, section)
       const changed = hash !== l.link.sectionHash
-      if (merged !== body) await gitlab.updateIssue(l.repo.gitlabProjectId, own.iid, { description: merged })
+      if (merged !== body) await gitlab.updateIssueBody(ref, own.iid, merged)
       // Never on a brand-new issue, including one whose first sync crashed before finishing (never synced yet).
       if (changed && !created.has(l.repo.id) && l.link.lastSyncedAt !== null) {
         const heads = changedSections(body, section)
         const note = heads.length
           ? `ปรับปรุงจากพอร์ทัล / Updated from the portal: ${heads.join(', ')}`
           : 'ปรับปรุงจากพอร์ทัล / Updated from the portal'
-        await gitlab.addIssueNote(l.repo.gitlabProjectId, own.iid, `${note}\n\n${PORTAL_NOTE_MARKER}`)
+        await gitlab.addIssueComment(ref, own.iid, `${note}\n\n${PORTAL_NOTE_MARKER}`)
       }
       synced.push({ l, hash, pushed: merged !== body || created.has(l.repo.id) })
     } catch (err) {
       // The issue was deleted (or moved) in GitLab: it is not recreated.
-      if (err instanceof GitLabError && err.code === 'not_found') missing.push(l)
+      if (err instanceof HostError && err.code === 'not_found') missing.push(l)
       else failed.set(l.repo.id, errorCode(err))
     }
   }
@@ -231,7 +232,7 @@ async function syncOnce(deps: SyncDeps, run: JobRun): Promise<void> {
         .where(where(l.repo.id))
       if (pushed || l.link.syncStatus !== 'synced') {
         await recordEvent(ctx, {
-          type: 'gitlab.issue_synced',
+          type: 'code.issue_synced',
           ...base,
           payload: { repoId: l.repo.id, path: l.repo.pathWithNamespace, issueIid: own.iid, created: created.has(l.repo.id) },
         })
@@ -239,7 +240,7 @@ async function syncOnce(deps: SyncDeps, run: JobRun): Promise<void> {
     }
     const fail = async (l: Link, code: string) => {
       await ctx.tx.update(workItemRepos).set({ syncStatus: 'failed', syncError: code }).where(where(l.repo.id))
-      await recordEvent(ctx, { type: 'gitlab.issue_sync_failed', ...base, reason: code, payload: { repoId: l.repo.id, path: l.repo.pathWithNamespace, code } })
+      await recordEvent(ctx, { type: 'code.issue_sync_failed', ...base, reason: code, payload: { repoId: l.repo.id, path: l.repo.pathWithNamespace, code } })
     }
     for (const l of missing) if (l.link.syncError !== 'issue_missing') await fail(l, 'issue_missing')
     for (const [repoId, code] of finalFailures) await fail(links.find((l) => l.repo.id === repoId)!, code)

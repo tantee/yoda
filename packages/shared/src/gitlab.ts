@@ -5,6 +5,9 @@ const uuid = z.string().uuid()
 export const Repo = z.object({
   id: uuid,
   projectId: uuid,
+  /** The host's id of the repo: GitLab project id or GitHub repository id. */
+  externalId: z.number().int(),
+  /** Deprecated (1.14): `externalId`, kept one release for API clients. */
   gitlabProjectId: z.number().int(),
   pathWithNamespace: z.string(),
   webUrl: z.string().url(),
@@ -23,7 +26,14 @@ export type Repo = z.infer<typeof Repo>
 export const RepoLink = z
   .object({
     connectionId: uuid.optional(),
-    path: z.string().trim().min(1).max(300).optional(),
+    // No `.` or `..` segment: a path is never allowed to climb out of the host's repo API.
+    path: z
+      .string()
+      .trim()
+      .min(1)
+      .max(300)
+      .refine((p) => !p.split('/').some((s) => s === '.' || s === '..'), { message: 'invalid path' })
+      .optional(),
     url: z.string().trim().url().max(500).optional(),
   })
   .refine((v) => !!v.path !== !!v.url, { message: 'give a path or a url' })

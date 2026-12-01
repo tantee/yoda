@@ -1,4 +1,5 @@
 import { codeHostRoutes } from './routes/code-hosts.js'
+import { githubRoutes } from './routes/github.js'
 import multipart from '@fastify/multipart'
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import type { JWTVerifyGetKey } from 'jose'
@@ -74,6 +75,8 @@ export type AppDeps = {
   settings?: SettingsStore
   /** The settings tests' outbound rules (`safeOutbound`); server.ts allows loopback outside production (dev fakes). */
   outbound?: OutboundPolicy
+  /** Replaces `https://api.github.com` for GitHub connections; tests point it at a fake GitHub. */
+  githubApiUrl?: string
   /** The Anthropic API base for the AI settings test; tests point it at a fake. */
   anthropicUrl?: string
   /** The TLS handshake behind the built-in proxy's status and apply checks (proxy-status.ts); tests inject a fake. */
@@ -217,6 +220,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   adminSettingsRoutes(app)
   gitlabRoutes(app)
   codeHostRoutes(app)
+  await githubRoutes(app)
   runnerRoutes(app)
   statusRoutes(app)
   shellRoutes(app)

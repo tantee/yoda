@@ -498,7 +498,8 @@ export const projectRepos = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
-    gitlabProjectId: integer('gitlab_project_id').notNull(),
+    /** GitLab project id or GitHub repository id (bigint: GitHub's ids are past one billion and growing). */
+    externalId: bigint('external_id', { mode: 'number' }).notNull(),
     pathWithNamespace: text('path_with_namespace').notNull(),
     webUrl: text('web_url').notNull(),
     /** Null for an empty GitLab project (no commits yet). */
@@ -509,12 +510,14 @@ export const projectRepos = pgTable(
      * repos linked before 1.9.0 onto the legacy connection.
      */
     connectionId: uuid('connection_id').references((): AnyPgColumn => codeHostConnections.id, { onDelete: 'restrict' }),
+    /** GitHub App repos: the installation whose token reaches it (null for GitLab and token connections). */
+    installationId: bigint('installation_id', { mode: 'number' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     // Per connection: the same GitLab project id on two GitLabs is two projects (one host's connections are kept
     // apart by the link route, under the project lock).
-    unique('project_repos_project_connection_gitlab_unique').on(t.projectId, t.connectionId, t.gitlabProjectId).nullsNotDistinct(),
+    unique('project_repos_project_connection_gitlab_unique').on(t.projectId, t.connectionId, t.externalId).nullsNotDistinct(),
     index('project_repos_connection_idx').on(t.connectionId),
   ],
 )
@@ -557,6 +560,9 @@ export const mergeRequests = pgTable(
     url: text('url').notNull(),
     state: text('state').notNull(),
     sourceBranch: text('source_branch').notNull(),
+    /** The head commit (GitHub checks are per commit); null for GitLab MRs recorded before 1.14. */
+    headSha: text('head_sha'),
+    draft: boolean('draft').notNull().default(false),
     pipeline: text('pipeline').notNull().default('none'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -961,6 +967,10 @@ export const codeHostConnections = pgTable(
     webhookSecretBlob: bytea('webhook_secret_blob'),
     webhookSecretKeyId: text('webhook_secret_key_id'),
     scopeLabel: text('scope_label'),
+    /** GitHub App connections: the App's id, slug and client id (not secret); its private key is the token blob. */
+    appId: text('app_id'),
+    appSlug: text('app_slug'),
+    clientId: text('client_id'),
     isDefault: boolean('is_default').notNull().default(false),
     enabled: boolean('enabled').notNull().default(true),
     legacy: boolean('legacy').notNull().default(false),
@@ -977,7 +987,8 @@ export const codeHostConnections = pgTable(
   },
   (t) => [
     check('code_host_connections_type_check', sql`${t.type} in ('gitlab', 'github')`),
-    check('code_host_connections_credential_check', sql`${t.credentialType} in ('access_token')`),
+    check('code_host_connections_credential_check', sql`${t.credentialType} in ('access_token', 'app', 'fine_grained_pat', 'classic_pat')`),
+    check('code_host_connections_app_complete', sql`(${t.credentialType} = 'app') = (${t.appId} is not null)`),
     check('code_host_connections_runner_credentials_check', sql`${t.runnerCredentials} in ('runner')`),
     check('code_host_connections_token_complete', sql`(${t.tokenBlob} is null) = (${t.tokenKeyId} is null)`),
     check('code_host_connections_secret_complete', sql`(${t.webhookSecretBlob} is null) = (${t.webhookSecretKeyId} is null)`),
@@ -985,6 +996,23 @@ export const codeHostConnections = pgTable(
     uniqueIndex('code_host_connections_one_default').on(t.isDefault).where(sql`${t.isDefault}`),
     uniqueIndex('code_host_connections_one_legacy').on(t.legacy).where(sql`${t.legacy}`),
   ],
+)
+
+/** A GitHub App connection's installations (one per organisation or account it is installed on). */
+export const codeHostInstallations = pgTable(
+  'code_host_installations',
+  {
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => codeHostConnections.id, { onDelete: 'cascade' }),
+    installationId: bigint('installation_id', { mode: 'number' }).notNull(),
+    accountLogin: text('account_login').notNull(),
+    accountType: text('account_type').notNull(),
+    repositorySelection: text('repository_selection').notNull().default('selected'),
+    suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.connectionId, t.installationId] })],
 )
 
 /**

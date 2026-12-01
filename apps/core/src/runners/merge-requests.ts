@@ -3,11 +3,12 @@ import { and, desc, eq, sql } from 'drizzle-orm'
 import { gitlabNotConnected, gitlabUnavailable, invalidBranch, invalidState, repoNotFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
 import { agentRuns, events, mergeRequests, projectRepos, tasks, workItemRepos } from '../db/schema.js'
-import { GitLabError, type GitLabClient } from '../gitlab/client.js'
+import type { GitLabClient } from '../gitlab/client.js'
 import { stripCommentMarkers } from '../gitlab/issue-section.js'
 import { upsertMergeRequest, workItemShortId } from '../gitlab/webhook.js'
 import { recordEvent, runWork } from '../work/context.js'
-import { clientForRepo, repoScope } from '../code-hosts/connections.js'
+import { hostForRepo, repoRef, repoScope } from '../code-hosts/connections.js'
+import { HostError } from '../code-hosts/host.js'
 import type { SettingsStore } from '../settings/store.js'
 import type { OutboundPolicy } from '../settings/outbound.js'
 import { definitionOf } from '../work/engine.js'
@@ -55,7 +56,7 @@ async function alreadyOpened(tx: Tx, rc: RunnerCtx, input: OpenMrInput): Promise
  * Opens the run's MR in GitLab (409 `not_code_change` unless the run's template task is a `code-change`), from the branch the runner pushed to the repo's default branch, with
  * `Closes #<issue>` added when the work item has an issue in that repo. Reads in one transaction, calls GitLab
  * outside any, then records the MR in a short one: the `merge_requests` row is upserted the way the MR webhook
- * does it (linked to the run's work item), `gitlab.mr_requested` is recorded once per run and MR, and the branch
+ * does it (linked to the run's work item), `code.mr_requested` is recorded once per run and MR, and the branch
  * is stored on the run. `gitlab-mr-effect` is queued after commit even when the row did not change (it is
  * idempotent, and the webhook that would queue it may be lost). The same call again returns the same MR (via
  * GitLab's 409 while the run is live; from the stored row once the MR effect has ended the run).
@@ -89,28 +90,28 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
   if ('mrIid' in read) return read
   const { repo } = read
   // The repo's own connection (its GitLab and token).
-  const gitlab = await clientForRepo(deps, repo)
-  if (!gitlab) throw gitlabNotConnected()
+  const host = await hostForRepo(deps, repo)
+  if (!host) throw gitlabNotConnected()
+  const ref = repoRef(repo)
   const scope = await repoScope(deps, repo.connectionId)
   if (!runnerBranchPattern(read.workItemId).test(input.sourceBranch)) throw invalidBranch()
 
   const title = runnerMrText(input.title) || input.sourceBranch
-  let created: { iid: number; webUrl: string; state: string }
+  let created: { number: number; url: string; state: string; headSha: string | null }
   try {
-    const target = repo.defaultBranch ?? (await gitlab.getProject(repo.gitlabProjectId)).default_branch
+    const target = repo.defaultBranch ?? (await host.getRepo(repo.externalId)).defaultBranch
     if (!target) throw invalidBranch('no_default_branch')
     if (input.sourceBranch === target) throw invalidBranch()
     const text = runnerMrText(input.description)
     const closes = read.issueIid === null ? '' : `Closes #${read.issueIid}`
-    created = await gitlab.createMergeRequest(repo.gitlabProjectId, {
+    created = await host.openChangeRequest(ref, {
       sourceBranch: input.sourceBranch,
       targetBranch: target,
       title,
-      description: [text, closes].filter(Boolean).join('\n\n'),
-      removeSourceBranch: true,
+      body: [text, closes].filter(Boolean).join('\n\n'),
     })
   } catch (err) {
-    if (!(err instanceof GitLabError)) throw err
+    if (!(err instanceof HostError)) throw err
     // e.g. the branch was never pushed; GitLab's message is not passed on.
     if (err.code === 'bad_request') throw invalidBranch('gitlab_rejected')
     throw gitlabUnavailable()
@@ -121,21 +122,22 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     const task = await lockRunTask(tx, read.taskId)
     await upsertMergeRequest(ctx, {
       scope,
-      gitlabProjectId: repo.gitlabProjectId,
-      iid: created.iid,
+      externalId: repo.externalId,
+      iid: created.number,
       title,
-      url: created.webUrl,
+      url: created.url,
       state: created.state,
+      headSha: created.headSha,
       sourceBranch: input.sourceBranch,
       description: '',
       // Core opened it from a branch the runner pushed to this repo.
-      sourceProjectId: repo.gitlabProjectId,
+      sourceProjectId: repo.externalId,
       linkTo: { repoId: repo.id, workItemId: read.workItemId },
     })
     const [mr] = await tx
       .select()
       .from(mergeRequests)
-      .where(and(eq(mergeRequests.repoId, repo.id), eq(mergeRequests.mrIid, created.iid)))
+      .where(and(eq(mergeRequests.repoId, repo.id), eq(mergeRequests.mrIid, created.number)))
     // The repo was unlinked from the project meanwhile: GitLab has the MR, the portal has nowhere to keep it.
     if (!mr) throw repoNotFound()
     // The run's branch is a record; it is kept even when the run ended while GitLab answered.
@@ -145,7 +147,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       .from(events)
       .where(
         and(
-          eq(events.type, 'gitlab.mr_requested'),
+          eq(events.type, 'code.mr_requested'),
           eq(events.taskId, task.id),
           sql`${events.payload}->>'runId' = ${read.runId}`,
           sql`${events.payload}->>'mergeRequestId' = ${mr.id}`,
@@ -154,7 +156,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       .limit(1)
     if (!seen) {
       await recordEvent(ctx, {
-        type: 'gitlab.mr_requested',
+        type: 'code.mr_requested',
         projectId: task.projectId,
         workItemId: task.workItemId,
         taskId: task.id,

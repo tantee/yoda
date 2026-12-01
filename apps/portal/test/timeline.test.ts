@@ -56,7 +56,7 @@ describe('relativeDay', () => {
 describe('eventDot / isKeyEvent', () => {
   it('step changes, MRs and decisions are key; AI actors get the AI dot; the rest are plain', () => {
     expect(isKeyEvent(ev(1, '2026-11-25T00:00:00Z', { type: 'work_item.step_advanced' }))).toBe(true)
-    expect(isKeyEvent(ev(1, '2026-11-25T00:00:00Z', { type: 'gitlab.mr_opened' }))).toBe(true)
+    expect(isKeyEvent(ev(1, '2026-11-25T00:00:00Z', { type: 'code.mr_opened' }))).toBe(true)
     expect(isKeyEvent(ev(1, '2026-11-25T00:00:00Z', { type: 'discussion.decided' }))).toBe(true)
     expect(isKeyEvent(ev(1, '2026-11-25T00:00:00Z', { type: 'task.created' }))).toBe(false)
     expect(eventDot(ev(1, '2026-11-25T00:00:00Z', { type: 'work_item.reopened' }))).toBe('key')

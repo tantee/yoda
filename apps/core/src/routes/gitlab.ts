@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, gitlabNotConnected, HttpError, invalidState, issueNotFound, notFound, repoNotFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { codeHostConnections, gitlabSettings, projectRepos, workItemRepos, workItems } from '../db/schema.js'
-import { GitLabError } from '../gitlab/client.js'
+import { HostError } from '../code-hosts/host.js'
 import { latestMergedMrs } from '../gitlab/effects.js'
 import { importedText } from '../gitlab/import.js'
 import { devStarted, listProjectRepos, repoHasIssues, toRepo, workItemCode } from '../gitlab/repos.js'
@@ -13,7 +13,9 @@ import { handleWebhook, tokenMatches } from '../gitlab/webhook.js'
 import {
   anyConnected,
   clientFor,
-  clientForRepo,
+  hostFor,
+  hostForRepo,
+  repoRef,
   connectionById,
   defaultConnection,
   ensureLegacyConnection,
@@ -107,7 +109,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
         base = null
       }
       const host = hostKey(base)
-      const all = (await listConnections(app.deps)).filter((c) => c.row.enabled && c.row.type === 'gitlab' && c.host === host && c.baseUrl)
+      const all = (await listConnections(app.deps)).filter((c) => c.row.enabled && c.host === host && c.baseUrl)
       // The longest base URL that prefixes the link (GitLab under a relative URL root), default first among equals.
       const match = all
         .filter((c) => base!.startsWith(`${c.baseUrl!}/`))
@@ -115,7 +117,9 @@ export function gitlabRoutes(app: FastifyInstance): void {
       if (!match) throw new HttpError(422, { error: 'no_connection_for_host' })
       let path = ''
       try {
-        path = decodeURIComponent(base!.slice(match.baseUrl!.length + 1)).replace(/\.git$/, '').split('/-/')[0]!.replace(/\/+$/, '')
+        const rest = decodeURIComponent(base!.slice(match.baseUrl!.length + 1)).replace(/\.git$/, '')
+        // GitHub: `owner/repo` and nothing after (`/tree/main`, `/pull/7`); GitLab: everything before `/-/`.
+        path = (match.row.type === 'github' ? rest.split('/').slice(0, 2).join('/').replace(/\.git$/, '') : rest.split('/-/')[0]!).replace(/\/+$/, '')
       } catch {
         // A malformed escape: no path.
       }
@@ -144,13 +148,13 @@ export function gitlabRoutes(app: FastifyInstance): void {
     if (!(await canSeeProject(db(), me, id))) throw notFound()
     if (!(await canManageProject(db(), me, id))) throw forbidden()
     const { conn, path } = await linkTarget(link)
-    const gitlab = clientFor(app.deps, conn)
-    if (!gitlab) throw gitlabNotConnected()
+    const host = hostFor(app.deps, conn)
+    if (!host) throw gitlabNotConnected()
     let found
     try {
-      found = await gitlab.getProject(path)
+      found = await host.getRepo(path)
     } catch (err) {
-      if (err instanceof GitLabError && (err.code === 'not_found' || err.code === 'forbidden')) throw repoNotFound()
+      if (err instanceof HostError && (err.code === 'not_found' || err.code === 'forbidden')) throw repoNotFound()
       throw new HttpError(502, { error: 'gitlab_unavailable' })
     }
     const row = await db().transaction(async (tx) => {
@@ -160,17 +164,18 @@ export function gitlabRoutes(app: FastifyInstance): void {
       const [dup] = await tx
         .select({ id: projectRepos.id })
         .from(projectRepos)
-        .where(and(eq(projectRepos.projectId, id), eq(projectRepos.gitlabProjectId, found.id), inScope(scope)))
+        .where(and(eq(projectRepos.projectId, id), eq(projectRepos.externalId, found.externalId), inScope(scope)))
       if (dup) return null
       const [r] = await tx
         .insert(projectRepos)
         .values({
           projectId: id,
-          gitlabProjectId: found.id,
-          pathWithNamespace: found.path_with_namespace,
-          webUrl: found.web_url,
+          externalId: found.externalId,
+          pathWithNamespace: found.path,
+          webUrl: found.webUrl,
           // An empty project has no default branch yet.
-          defaultBranch: found.default_branch ?? null,
+          defaultBranch: found.defaultBranch,
+          installationId: found.installationId ?? null,
           addedBy: me.id,
           connectionId: conn.row.id,
         })
@@ -231,16 +236,16 @@ export function gitlabRoutes(app: FastifyInstance): void {
     if (!(await canSeeProject(db(), me, id))) throw notFound()
     const [repo] = await db().select().from(projectRepos).where(and(eq(projectRepos.id, repoId), eq(projectRepos.projectId, id)))
     if (!repo) throw (await anyConnected(app.deps)) ? repoNotFound() : gitlabNotConnected()
-    const gitlab = await clientForRepo(app.deps, repo)
-    if (!gitlab) throw gitlabNotConnected()
+    const host = await hostForRepo(app.deps, repo)
+    if (!host) throw gitlabNotConnected()
     let found
     try {
-      found = await gitlab.importIssue(repo.gitlabProjectId, issueIid)
+      found = await host.getIssue(repoRef(repo), issueIid)
     } catch (err) {
-      if (err instanceof GitLabError && (err.code === 'not_found' || err.code === 'forbidden')) throw issueNotFound()
+      if (err instanceof HostError && (err.code === 'not_found' || err.code === 'forbidden')) throw issueNotFound()
       throw new HttpError(502, { error: 'gitlab_unavailable' })
     }
-    const issue = found
+    const issue = { title: found.title, description: found.body, web_url: found.url, iid: found.number }
     const text = importedText(issue, repo.pathWithNamespace)
     const input = WorkItemCreate.parse({ ...text, templateKey: templateKey ?? 'bug-fix' })
     const workItemId = await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {

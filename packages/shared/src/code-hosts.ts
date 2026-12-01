@@ -1,14 +1,14 @@
 import { z } from 'zod'
 
-/**
- * Code host connections (docs/design/code-hosts-proposal.md §3.1). Phase 1: GitLab only; `github` is reserved in
- * the type so phase 2 needs no new column.
- */
+/** Code host connections (docs/design/code-hosts-proposal.md §3.1): GitLab (1.9) and GitHub (1.14). */
 export const CodeHostType = z.enum(['gitlab', 'github'])
 export type CodeHostType = z.infer<typeof CodeHostType>
 
-/** GitLab: a personal, group or project access token (all sent as `PRIVATE-TOKEN`). */
-export const CodeHostCredentialType = z.enum(['access_token'])
+/**
+ * GitLab: `access_token` (a personal, group or project access token). GitHub: `app` (a GitHub App: private key,
+ * installation tokens), `fine_grained_pat` or `classic_pat`.
+ */
+export const CodeHostCredentialType = z.enum(['access_token', 'app', 'fine_grained_pat', 'classic_pat'])
 export type CodeHostCredentialType = z.infer<typeof CodeHostCredentialType>
 
 /** Who supplies git credentials for clone and push (§5.3). Phase 1: the runner machine. */
@@ -57,22 +57,45 @@ export const CodeHostConnection = z.object({
   webhookPath: z.string(),
   /** Legacy only: the 1.8.x webhook path that keeps working. */
   legacyWebhookPath: z.string().nullable(),
+  /** GitHub App connections: the App's slug, and where it is installed. */
+  appSlug: z.string().nullable(),
+  installations: z.array(
+    z.object({ id: z.number().int(), accountLogin: z.string(), accountType: z.string(), repositorySelection: z.string(), suspended: z.boolean() }),
+  ),
   version: z.number().int(),
   updatedAt: z.string(),
 })
 export type CodeHostConnection = z.infer<typeof CodeHostConnection>
 
-export const CodeHostCreate = z.object({
+/** The only GitHub accepted in 1.14 (GitHub Enterprise Server is phase 4). */
+export const GITHUB_COM = 'https://github.com'
+
+/** A GitHub token's kind from its prefix: `github_pat_` fine-grained, `ghp_` classic. */
+export const githubTokenKind = (token: string): 'fine_grained_pat' | 'classic_pat' => (token.startsWith('github_pat_') ? 'fine_grained_pat' : 'classic_pat')
+
+const GitLabCreate = z.object({
   type: z.literal('gitlab'),
   name,
   slug,
   baseUrl,
-  credentialType: CodeHostCredentialType.default('access_token'),
+  credentialType: z.literal('access_token').default('access_token'),
   scopeLabel: scopeLabel.nullable().optional(),
   token: z.string().trim().min(1).max(4096),
   webhookSecret: z.string().trim().min(16).max(256),
   isDefault: z.boolean().optional(),
 })
+/** A GitHub token connection (an App is made by the manifest flow instead). */
+const GitHubTokenCreate = z.object({
+  type: z.literal('github'),
+  name,
+  slug,
+  baseUrl: z.literal(GITHUB_COM).default(GITHUB_COM),
+  scopeLabel: scopeLabel.nullable().optional(),
+  token: z.string().trim().min(1).max(4096),
+  webhookSecret: z.string().trim().min(16).max(256),
+  isDefault: z.boolean().optional(),
+})
+export const CodeHostCreate = z.discriminatedUnion('type', [GitLabCreate, GitHubTokenCreate])
 export type CodeHostCreate = z.infer<typeof CodeHostCreate>
 
 /** A change: the legacy connection takes only `name`, `scopeLabel`, `enabled` (its URL and secrets are settings). */
@@ -91,11 +114,29 @@ export type CodeHostPatch = z.infer<typeof CodeHostPatch>
 /** Tests a draft (`baseUrl` + `token`) or a saved connection (`id`, optionally with a new `baseUrl`/`token`). */
 export const CodeHostTestInput = z.object({
   id: z.string().uuid().optional(),
-  type: z.literal('gitlab').default('gitlab'),
+  type: CodeHostType.default('gitlab'),
   baseUrl: baseUrl.optional(),
   token: z.string().trim().min(1).max(4096).optional(),
 })
 export type CodeHostTestInput = z.infer<typeof CodeHostTestInput>
+
+/**
+ * Starts the GitHub App manifest flow (§6.2): the App is created on GitHub under an organisation (`owner.login`) or
+ * the admin's own account. Core answers with the form to post to GitHub.
+ */
+export const GitHubManifestStart = z.object({
+  name,
+  slug,
+  appName: z.string().trim().min(1).max(34),
+  owner: z.discriminatedUnion('type', [z.object({ type: z.literal('org'), login: z.string().trim().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/) }), z.object({ type: z.literal('user') })]),
+})
+export type GitHubManifestStart = z.infer<typeof GitHubManifestStart>
+
+export const GitHubManifestForm = z.object({ action: z.string().url(), manifest: z.string(), state: z.string() })
+export type GitHubManifestForm = z.infer<typeof GitHubManifestForm>
+
+export const GitHubManifestComplete = z.object({ code: z.string().trim().regex(/^[A-Za-z0-9_-]{1,200}$/), state: z.string().trim().min(1).max(2000) })
+export type GitHubManifestComplete = z.infer<typeof GitHubManifestComplete>
 
 /** A connection as a project's managers see it, to link repos through. */
 export const ProjectCodeHost = z.object({
@@ -106,6 +147,7 @@ export const ProjectCodeHost = z.object({
   host: z.string().nullable(),
   baseUrl: z.string().nullable(),
   isDefault: z.boolean(),
+  credentialType: CodeHostCredentialType,
   /** It can make calls now (URL and token set and readable). */
   connected: z.boolean(),
 })
