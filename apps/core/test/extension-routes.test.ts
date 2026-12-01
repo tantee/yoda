@@ -220,9 +220,14 @@ describe('contents', () => {
   })
 
   it('public-config reports extension.enabled', async () => {
-    expect((await get('/public-config')).json().extension).toEqual({ enabled: true, apiVersion: 1, mediaRetentionDays: 180, logRetentionDays: 90, publicUrl: 'http://localhost:3000' })
+    expect((await get('/public-config')).json().extension).toEqual({ enabled: true, apiVersion: 1, mediaRetentionDays: 180, logRetentionDays: 90, publicUrl: 'http://localhost:3000', chromeStoreUrl: null, edgeStoreUrl: null })
     store.values['extension.enabled'] = false
-    expect((await get('/public-config')).json().extension).toEqual({ enabled: false, apiVersion: 1, mediaRetentionDays: 180, logRetentionDays: 90, publicUrl: 'http://localhost:3000' })
+    expect((await get('/public-config')).json().extension).toEqual({ enabled: false, apiVersion: 1, mediaRetentionDays: 180, logRetentionDays: 90, publicUrl: 'http://localhost:3000', chromeStoreUrl: null, edgeStoreUrl: null })
+
+    // The store listings an admin set, for the Help page's Install button.
+    const listing = `https://chromewebstore.google.com/detail/yoda-reporter/${'b'.repeat(32)}`
+    store.values['extension.chromeStoreUrl'] = listing
+    expect((await get('/public-config')).json().extension).toMatchObject({ chromeStoreUrl: listing, edgeStoreUrl: null })
   })
 
   it('a grant whose extension ID is no longer allowed is refused at once', async () => {

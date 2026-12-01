@@ -58,6 +58,9 @@ export const PublicConfig = z.object({
       logRetentionDays: z.number().int().optional(),
       /** The address testers paste into the extension (`org.publicUrl`). */
       publicUrl: z.string().optional(),
+      /** The extension's store listings an admin set (`extension.chromeStoreUrl` / `edgeStoreUrl`), for "Install". */
+      chromeStoreUrl: z.string().nullable().optional(),
+      edgeStoreUrl: z.string().nullable().optional(),
     })
     .optional(),
 })

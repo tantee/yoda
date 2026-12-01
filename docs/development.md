@@ -381,13 +381,16 @@ The extension lives in `apps/extension` (Vue 3, Vuetify, Vite; Manifest V3). Bui
 
 - `pnpm --filter @yoda/extension build` writes the release build to `apps/extension/dist/`;
 - `pnpm --filter @yoda/extension build:zip` makes a clean release build and zips it to
-  `apps/extension/release/yoda-reporter-<version>.zip` (reproducible: the same commit gives the same bytes), and
-  `check:dist` checks `dist/` and the zip (the manifest permissions of the proposal §5, no e2e-only code, no
-  `eval` or remote code, no private key, the version);
+  `apps/extension/release/yoda-reporter-<version>.zip` (reproducible: the same commit gives the same bytes), plus
+  the store package `apps/extension/release-store/yoda-reporter-<version>-store.zip` (the same files, the manifest
+  without `key` and `update_url`, for the Chrome Web Store and Edge Add-ons: [docs/store](store/README.md)), and
+  `check:dist` checks `dist/` and both zips (the manifest permissions of the proposal §5, no e2e-only code, no
+  `eval` or remote code, no private key, the version; the key in the self-hosted zip, none in the store zip);
 - `pnpm --filter @yoda/extension build:e2e` (also `dev`) writes `apps/extension/dist-e2e/`, which adds
   `<all_urls>` and a `?tab=<id>` popup target for Playwright. Never load it for real use: `check:dist` refuses it.
 
-**Load it unpacked.** `chrome://extensions` (or `edge://extensions`) → Developer mode → **Load unpacked** →
+**Load it unpacked** (development only; staff install from the store, or IT by policy:
+[docs/store](store/README.md), [IT guide](guides/extension-admin.md)). `chrome://extensions` (or `edge://extensions`) → Developer mode → **Load unpacked** →
 `apps/extension/dist`. The build's manifest carries the public key `keys/yoda-reporter.pub`, so the unpacked
 extension has the official ID `hcnhkfonaflhcknbhcphbfgpdfmgmibm`, which Yoda always allows. A build without that
 key (for example with `YODA_EXTENSION_PUBLIC_KEY_FILE` pointing at a missing file) gets an ID derived from its

@@ -10,6 +10,7 @@ import {
   DEFECT_TYPES,
   DEFECT_WITHHELD_DESCRIPTION,
   DefectReportCreate,
+  storeListingId,
   EXTENSION_API_VERSION,
   EXTENSION_ONLY_TEMPLATES,
   EXTENSION_TOKEN,
@@ -221,5 +222,24 @@ describe('connect shapes', () => {
       policy: { videoOnProduction: false, logsOnProductionDefault: false, requireConfirm: true },
     })
     expect(s.success).toBe(true)
+  })
+})
+
+describe('storeListingId', () => {
+  const id = 'b'.repeat(32)
+  it('reads the item ID from a Chrome Web Store or Edge Add-ons detail page', () => {
+    expect(storeListingId('chrome', `https://chromewebstore.google.com/detail/yoda-reporter/${id}`)).toBe(id)
+    expect(storeListingId('chrome', `https://chromewebstore.google.com/detail/yoda-reporter/${id}?hl=th&authuser=0`)).toBe(id)
+    expect(storeListingId('chrome', `https://chrome.google.com/webstore/detail/yoda-reporter/${id}`)).toBe(id)
+    expect(storeListingId('edge', `https://microsoftedge.microsoft.com/addons/detail/yoda-reporter/${id}`)).toBe(id)
+  })
+  it('refuses other hosts, the other store, plain http, credentials and non-IDs', () => {
+    expect(storeListingId('chrome', `https://microsoftedge.microsoft.com/addons/detail/yoda-reporter/${id}`)).toBeNull()
+    expect(storeListingId('edge', `https://chromewebstore.google.com/detail/yoda-reporter/${id}`)).toBeNull()
+    expect(storeListingId('chrome', `http://chromewebstore.google.com/detail/yoda-reporter/${id}`)).toBeNull()
+    expect(storeListingId('chrome', `https://evil.example.org/detail/yoda-reporter/${id}`)).toBeNull()
+    expect(storeListingId('chrome', `https://u:p@chromewebstore.google.com/detail/yoda-reporter/${id}`)).toBeNull()
+    expect(storeListingId('chrome', 'https://chromewebstore.google.com/detail/yoda-reporter/abc')).toBeNull()
+    expect(storeListingId('chrome', 'not a url')).toBeNull()
   })
 })

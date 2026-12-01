@@ -220,7 +220,9 @@ menu → **Notification settings**.
 ## Reporting a defect with Yoda Reporter
 
 Yoda Reporter is a browser extension (Chrome or Edge) for reporting a problem in a system you test. **Help** in
-the side menu has the download and the install steps.
+the side menu has **Install Yoda Reporter**: it opens the extension in the Chrome Web Store (or Edge Add-ons), where
+you press **Add**. If your Yoda has no store link yet, Help shows the zip and the install steps instead, and IT may
+also install it for you.
 
 1. Open the extension, paste the Yoda address shown on the Help page and press **Connect**. Approve on the page
    that opens, only if you just pressed Connect yourself.

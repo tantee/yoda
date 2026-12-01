@@ -108,6 +108,8 @@ export async function buildPublicConfig(
       mediaRetentionDays: extensionSetting(s, 'extension.mediaRetentionDays'),
       logRetentionDays: extensionSetting(s, 'extension.logRetentionDays'),
       publicUrl: config.portalUrl,
+      chromeStoreUrl: extensionSetting(s, 'extension.chromeStoreUrl') ?? null,
+      edgeStoreUrl: extensionSetting(s, 'extension.edgeStoreUrl') ?? null,
     },
   })
 }

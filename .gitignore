@@ -20,6 +20,7 @@ release.env.next
 
 # Yoda Reporter build output
 apps/extension/release/
+apps/extension/release-store/
 apps/extension/dist-e2e/
 apps/extension/test-results/
 apps/extension/playwright-report/

@@ -77,10 +77,15 @@ describe('settings registry', () => {
       'extension.maxVideoSeconds',
       'extension.mediaRetentionDays',
       'extension.logRetentionDays',
+      'extension.chromeStoreUrl',
+      'extension.edgeStoreUrl',
       'extension.dirs',
     ])
+    const STORE_URLS = ['extension.chromeStoreUrl', 'extension.edgeStoreUrl']
     for (const d of byCategory('extension')) {
-      expect(d.default, d.key).toBeDefined()
+      // The store listings are unset until the owner lists the extension.
+      if (STORE_URLS.includes(d.key)) expect(d.default, d.key).toBeUndefined()
+      else expect(d.default, d.key).toBeDefined()
       expect(d.scope, d.key).toBe('core')
       if (d.key === 'extension.dirs') continue
       expect(d.uiEditable, d.key).toBe(true)
@@ -95,6 +100,13 @@ describe('settings registry', () => {
     expect(SETTINGS['extension.maxVideoSeconds'].schema.safeParse(61).success).toBe(false)
     expect(SETTINGS['extension.mediaRetentionDays'].schema.safeParse(0).success).toBe(true)
     expect(SETTINGS['extension.reauthDays'].schema.safeParse(366).success).toBe(false)
+    const id = 'b'.repeat(32)
+    expect(SETTINGS['extension.chromeStoreUrl'].schema.safeParse(`https://chromewebstore.google.com/detail/yoda-reporter/${id}`).success).toBe(true)
+    expect(SETTINGS['extension.chromeStoreUrl'].schema.safeParse(`https://chromewebstore.google.com/detail/yoda-reporter/${id}?hl=th`).success).toBe(true)
+    expect(SETTINGS['extension.chromeStoreUrl'].schema.safeParse(`https://microsoftedge.microsoft.com/addons/detail/yoda-reporter/${id}`).success).toBe(false)
+    expect(SETTINGS['extension.chromeStoreUrl'].schema.safeParse('https://chromewebstore.google.com/detail/yoda-reporter/not-an-id').success).toBe(false)
+    expect(SETTINGS['extension.edgeStoreUrl'].schema.safeParse(`https://microsoftedge.microsoft.com/addons/detail/yoda-reporter/${id}`).success).toBe(true)
+    expect(SETTINGS['extension.edgeStoreUrl'].schema.safeParse(`http://microsoftedge.microsoft.com/addons/detail/yoda-reporter/${id}`).success).toBe(false)
   })
 
   it('shows the last 4 characters only for long secrets', () => {

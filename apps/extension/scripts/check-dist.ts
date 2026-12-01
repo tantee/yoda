@@ -1,6 +1,8 @@
 // Checks a release output (dist/ or the zip) before it ships (plan B13): the proposal §5 manifest rules, no e2e-only
 // code, no eval or remote code, no private key, and the version. `tsx scripts/check-dist.ts [dir|zip ...]`; with no
-// argument it checks dist/ and every zip in release/. Exits 1 with one line per problem.
+// argument it checks dist/, every zip in release/ and every store zip in release-store/. A `*-store.zip` is checked
+// as the store package: the same rules, but no `key` and no `update_url` (the stores refuse both). Exits 1 with one
+// line per problem.
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -13,6 +15,7 @@ import {
   OPTIONAL_HOST_PERMISSIONS,
   OPTIONAL_PERMISSIONS,
   REQUIRED_PERMISSIONS,
+  STORE_FORBIDDEN_MANIFEST_KEYS,
 } from '../src/manifest'
 import { E2E_TAB_TARGET } from '../src/popup/e2e-marker'
 
@@ -55,10 +58,13 @@ function idOfKey(b64: string): string {
   return [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('')
 }
 
-function checkManifest(m: Record<string, unknown>, version: string, officialId: string | null): string[] {
+function checkManifest(m: Record<string, unknown>, version: string, officialId: string | null, store: boolean): string[] {
   const issues: string[] = []
-  // A release without the key gets a path-derived ID: not allowlisted, and the auth redirect breaks.
-  if (officialId) {
+  if (store) {
+    // The Chrome Web Store and Edge Add-ons assign the ID and serve updates themselves.
+    for (const key of STORE_FORBIDDEN_MANIFEST_KEYS) if (key in m) issues.push(`store manifest has ${key}`)
+  } else if (officialId) {
+    // A release without the key gets a path-derived ID: not allowlisted, and the auth redirect breaks.
     if (typeof m.key !== 'string' || !m.key) issues.push(`manifest has no key (keys/yoda-reporter.pub missing from the build?)`)
     else if (idOfKey(m.key) !== officialId) issues.push(`manifest key gives ID ${idOfKey(m.key)}, not the official ${officialId}`)
   }
@@ -75,8 +81,12 @@ function checkManifest(m: Record<string, unknown>, version: string, officialId: 
   return issues
 }
 
+/** A store package by its name (build.ts writes `release-store/yoda-reporter-<version>-store.zip`). */
+export const isStoreZip = (path: string) => /-store\.zip$/.test(path)
+
 /** Every problem in a release output (a directory or a zip); empty when it may ship. */
-export function checkDist(path: string, version: string, officialId: string | null = OFFICIAL_EXTENSION_ID): string[] {
+export function checkDist(path: string, version: string, officialId: string | null = OFFICIAL_EXTENSION_ID, opts: { store?: boolean } = {}): string[] {
+  const store = opts.store ?? isStoreZip(path)
   if (!existsSync(path)) return [`${path} does not exist`]
   const files = read(path)
   const issues: string[] = []
@@ -84,7 +94,7 @@ export function checkDist(path: string, version: string, officialId: string | nu
   if (!manifest) issues.push('no manifest.json')
   else {
     try {
-      issues.push(...checkManifest(JSON.parse(manifest.toString('utf8')) as Record<string, unknown>, version, officialId))
+      issues.push(...checkManifest(JSON.parse(manifest.toString('utf8')) as Record<string, unknown>, version, officialId, store))
     } catch {
       issues.push('manifest.json is not JSON')
     }
@@ -108,10 +118,8 @@ export function checkDist(path: string, version: string, officialId: string | nu
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const version = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }).version
-  const release = join(root, 'release')
-  const targets = process.argv.slice(2).length
-    ? process.argv.slice(2)
-    : [join(root, 'dist'), ...(existsSync(release) ? readdirSync(release).filter((f) => f.endsWith('.zip')).map((f) => join(release, f)) : [])]
+  const zips = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.zip')).map((f) => join(dir, f)) : [])
+  const targets = process.argv.slice(2).length ? process.argv.slice(2) : [join(root, 'dist'), ...zips(join(root, 'release')), ...zips(join(root, 'release-store'))]
   let failed = false
   for (const t of targets) {
     const issues = checkDist(t, version)

@@ -9,6 +9,12 @@ export const OPTIONAL_HOST_PERMISSIONS = ['https://*/*', 'http://localhost/*', '
 export const FORBIDDEN_PERMISSIONS = ['<all_urls>', 'tabs', 'alarms', 'debugger', 'webRequest', 'cookies', 'downloads', 'history', 'clipboardRead', 'notifications'] as const
 export const FORBIDDEN_MANIFEST_KEYS = ['content_scripts', 'web_accessible_resources', 'externally_connectable', 'host_permissions'] as const
 
+/**
+ * Never in the Chrome Web Store / Edge Add-ons package: the stores assign their own ID and serve their own updates,
+ * and refuse a manifest that carries either.
+ */
+export const STORE_FORBIDDEN_MANIFEST_KEYS = ['key', 'update_url'] as const
+
 export type BuildTarget = 'release' | 'e2e'
 
 /**
@@ -45,4 +51,14 @@ export function buildManifest(opts: { yodaVersion: string; publicKey: string | n
     manifest.permissions = [...manifest.permissions!, 'tabCapture']
   }
   return manifest
+}
+
+/**
+ * The store package's manifest: the release manifest without `key` (the store assigns the item its own ID) and
+ * without `update_url` (the store serves updates). Everything else, permissions included, is the release manifest.
+ */
+export function storeManifest(release: chrome.runtime.ManifestV3): chrome.runtime.ManifestV3 {
+  const out: Record<string, unknown> = { ...release }
+  for (const k of STORE_FORBIDDEN_MANIFEST_KEYS) delete out[k]
+  return out as chrome.runtime.ManifestV3
 }

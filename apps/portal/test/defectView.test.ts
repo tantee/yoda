@@ -79,5 +79,10 @@ describe('the Help page', () => {
     const page = readFileSync(new URL('../app/pages/help.vue', import.meta.url), 'utf8')
     expect(page).toContain('/extension/latest')
     expect(page).toContain('build:zip')
+    // "Install Yoda Reporter": the store when an admin set its page, else the zip steps.
+    expect(page).toContain("reporterInstall(config.value?.extension, userAgent.value)")
+    expect(page).toContain('data-testid="help-install-store"')
+    expect(page).toMatch(/<template v-else>[\s\S]*data-testid="help-install"/)
+    for (const f of ['th.json', 'en.json']) expect(typeof load(f).help.reporter.installButton, f).toBe('string')
   })
 })

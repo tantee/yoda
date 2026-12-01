@@ -20,7 +20,7 @@ export function extensionSetting<K extends Extract<SettingKey, `extension.${stri
 /** The grant ttl and allowlist, read once per call. */
 export function grantSettings(settings: FastifyInstance['deps']['settings']) {
   return {
-    allowedIds: effectiveAllowedIds({ get: () => extensionSetting(settings, 'extension.allowedIds') }),
+    allowedIds: effectiveAllowedIds({ get: (key) => extensionSetting(settings, key) }),
     ttl: {
       accessMinutes: extensionSetting(settings, 'extension.accessTtlMinutes'),
       idleDays: extensionSetting(settings, 'extension.refreshIdleDays'),

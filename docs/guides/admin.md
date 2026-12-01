@@ -240,7 +240,10 @@ the details; in the portal:
 
 - **System settings → Yoda Reporter** turns it on or off, sets token lifetimes, the longest video and how long
   files are kept. **Allowed extension IDs** adds IDs besides the official one (for example a copy built
-  locally); removing an ID disconnects its browsers at once.
+  locally); removing an ID disconnects its browsers at once. **Chrome Web Store page** and **Edge Add-ons page**
+  hold the extension's store listings ([docs/store](../store/README.md)): Help then shows **Install Yoda
+  Reporter** (one click from the store) instead of the zip steps, and the store copy, which has its own ID, may
+  connect.
 - **System → Connected browsers** lists everyone's connected browsers. Revoke one when a computer is lost, or
   **Revoke all** (type REVOKE) if you suspect tokens leaked; everyone then connects again.
 - Each project's PM sets **App URLs** (project → App URLs): where the project's application runs, so the
