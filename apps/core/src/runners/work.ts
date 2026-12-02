@@ -4,6 +4,7 @@ import type {
   DiscussionOption,
   KnowledgeSearchHit,
   ProgressInput,
+  ProjectContextInput,
   SearchInput,
   SubmitInput,
   TemplateTask,
@@ -12,9 +13,22 @@ import type {
 } from '@yoda/shared'
 import { and, asc, eq, gt, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
+import { projectContextBlock } from '../ai/project-context.js'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { agentRuns, aiCalls, codeHostConnections, events, knowledgeEntries, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
+import {
+  agentRuns,
+  aiCalls,
+  codeHostConnections,
+  events,
+  knowledgeEntries,
+  projectRepos,
+  projects,
+  tasks,
+  workflowTemplates,
+  workItemRepos,
+  workItems,
+} from '../db/schema.js'
 import { raiseFromRunnerTask } from '../discussions/service.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderCode, renderContextPack, type RunCode } from '../knowledge/context-pack.js'
@@ -117,6 +131,38 @@ export async function getContextPack(
     throw err
   }
 }
+
+/**
+ * What Yoda knows about a project, for a live run (the same block as the context pack's "What Yoda knows about
+ * this project"): the run's own project, with the approvers of its work item's template, unless `projectId` names
+ * another project, which the run's owner must see (404 otherwise, as for an unknown project), with every
+ * template's approvers. 409 `no_ai` for a project marked "do not send to AI"; entries and files so marked are
+ * never listed.
+ */
+export async function projectContextForRunner(deps: RunnerDeps, rc: RunnerCtx, input: ProjectContextInput): Promise<string> {
+  const run = await requireLiveRun(deps.db, rc, input.runId, nowOf(deps))
+  const [row] = await deps.db
+    .select({ projectId: tasks.projectId, templateKey: workflowTemplates.key })
+    .from(tasks)
+    .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
+    .innerJoin(workflowTemplates, eq(workflowTemplates.id, workItems.templateId))
+    .where(eq(tasks.id, run.taskId))
+  if (!row) throw notFound()
+  const projectId = input.projectId ?? row.projectId
+  if (!(await canSeeProject(deps.db, rc.owner, projectId))) throw notFound()
+  const [project] = await deps.db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, projectId))
+  if (!project) throw notFound()
+  if (project.noAi) throw invalidState('no_ai')
+  const own = projectId === row.projectId
+  const block = await projectContextBlock(deps.db, projectId, { templateKeys: own ? [row.templateKey] : undefined, withPeople: true })
+  // Marked "do not send to AI" between the check and the load.
+  if (block === null) throw invalidState('no_ai')
+  return `${block}\n${RUNNER_KNOWLEDGE_POSTING}`
+}
+
+/** How a run posts knowledge, after the shared knowledge model. */
+const RUNNER_KNOWLEDGE_POSTING =
+  'From a run, post knowledge with write_knowledge (type fact, document, memory or progress; a title and a Markdown body, one topic per entry): it is saved on the run\'s work item as an unverified draft that a project member verifies.'
 
 /**
  * Knowledge search for a live run, as the owner, without anything flagged "do not send to AI": the run's project

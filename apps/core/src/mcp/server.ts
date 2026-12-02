@@ -7,6 +7,7 @@ import {
   ListTasksInput,
   OpenMrInput,
   ProgressInput,
+  ProjectContextInput,
   ReleaseInput,
   RunRef,
   SearchInput,
@@ -19,7 +20,7 @@ import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
 import { claimTask, heartbeat, listAvailableTasks, releaseRun, type RunnerCtx } from '../runners/claims.js'
 import { openMergeRequest } from '../runners/merge-requests.js'
-import { askHuman, getContextPack, postProgress, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
+import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
   description: string
@@ -63,6 +64,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         const { text, code, capability } = await getContextPack(deps, rc, i.runId)
         return { text, code, capability }
       },
+    }),
+    project_context: tool({
+      description:
+        "What Yoda knows about the run's project: linked repositories (path, web address, host, default branch, connection), the runners that can reach them, members and roles, who approves, reviews and verifies in the workflow, how knowledge is stored, posted (write_knowledge) and verified, the project mode and AI intake, existing knowledge titles, and setup warnings. Call it before asking anyone about repositories, people, conventions or the knowledge format. Takes the runId, and optionally the projectId of another project your owner can see. Returns { projectContext }.",
+      input: ProjectContextInput,
+      run: async (i) => ({ projectContext: await projectContextForRunner(deps, rc, i) }),
     }),
     search_knowledge: tool({
       description:
@@ -130,7 +137,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.16.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.16.1' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

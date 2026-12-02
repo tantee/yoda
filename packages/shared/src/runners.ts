@@ -196,6 +196,13 @@ export type ClaimInput = z.infer<typeof ClaimInput>
 export const RunRef = z.object({ runId: uuid })
 export type RunRef = z.infer<typeof RunRef>
 
+/**
+ * What Yoda knows about a project, for a run: the run's own project unless `projectId` names another project the
+ * run's owner may see.
+ */
+export const ProjectContextInput = RunRef.extend({ projectId: uuid.optional() })
+export type ProjectContextInput = z.infer<typeof ProjectContextInput>
+
 /** Knowledge search for a run: scoped to the run's project (and department-wide knowledge). */
 export const SearchInput = RunRef.extend({
   query: z.string().min(1).max(500),

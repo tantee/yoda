@@ -35,6 +35,7 @@ describe('buildPrompt', () => {
     expect(prompt).toMatch(/never push/i)
     expect(prompt).toContain('post_progress')
     expect(prompt).toContain('ask_human')
+    expect(prompt).toMatch(/project_context[^\n]*before asking/)
     expect(prompt).toMatch(/summary/i)
   })
 
