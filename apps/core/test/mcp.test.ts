@@ -18,6 +18,7 @@ import { login, makeApp } from './support.js'
 
 const TOOLS = [
   'list_available_tasks',
+  'my_runs',
   'claim_task',
   'heartbeat',
   'get_context_pack',
@@ -126,7 +127,7 @@ afterEach(async () => {
 })
 
 describe('MCP server', () => {
-  it('lists exactly the 20 runner tools, with input schemas', async () => {
+  it('lists exactly the 21 runner tools, with input schemas', async () => {
     const client = await connect((await addRunner('r1')).token)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort())
@@ -149,9 +150,9 @@ describe('MCP server', () => {
     const { tasks: available } = (await ok(client, 'list_available_tasks', {})) as { tasks: { taskId: string }[] }
     expect(available.map((t) => t.taskId)).toEqual([taskId])
     const claimed = await ok(client, 'claim_task', { taskId })
-    expect(claimed).toEqual({ runId: expect.any(String), leaseExpiresAt: expect.any(String) })
+    expect(claimed).toEqual({ runId: expect.any(String), leaseExpiresAt: expect.any(String), holdUntil: expect.any(String) })
     const runId = claimed.runId as string
-    expect(await ok(client, 'heartbeat', { runId })).toEqual({ leaseExpiresAt: expect.any(String) })
+    expect(await ok(client, 'heartbeat', { runId })).toEqual({ leaseExpiresAt: expect.any(String), holdUntil: expect.any(String) })
     // The web tools are for agent tasks only (D6).
     expect(await call(client, 'web_search', { runId, query: 'vitest fake timers' })).toEqual({ isError: true, body: { code: 'invalid_state', reason: 'web_off' } })
     const pack = await ok(client, 'get_context_pack', { runId })
@@ -241,7 +242,7 @@ describe('MCP server', () => {
     expect(out).toEqual({ isError: true, body: { code: 'validation', reason: expect.stringContaining('taskId') } })
     expect(await call(client, 'heartbeat', {})).toEqual({ isError: true, body: { code: 'validation', reason: expect.stringContaining('runId') } })
     // The server is still fine.
-    expect((await client.listTools()).tools).toHaveLength(20)
+    expect((await client.listTools()).tools).toHaveLength(21)
   })
 
   it('maps HTTP errors to tool errors with code and reason', async () => {

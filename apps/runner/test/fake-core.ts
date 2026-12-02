@@ -67,8 +67,18 @@ export class FakeCore {
   }
   /** Lease length the fake grants on claim and heartbeat. */
   leaseMs = 10 * 60_000
+  /** With a hold (core 1.22+), claim and heartbeat also return `holdUntil` this far ahead. */
+  holdMs: number | null = null
+  /**
+   * Network loss: while true every call fails on the way, as fetch does offline (`TypeError: fetch failed`). A
+   * number: that many calls fail, then the network is back.
+   */
+  offline: boolean | number = false
+  /** Calls that failed on the "network". */
+  dropped: string[] = []
   private seq = 0
   private lease = () => new Date(Date.now() + this.leaseMs).toISOString()
+  private leaseBody = () => ({ leaseExpiresAt: this.lease(), ...(this.holdMs ? { holdUntil: new Date(Date.now() + this.holdMs).toISOString() } : {}) })
 
   named = (name: string) => this.calls.filter((c) => c.name === name)
 
@@ -95,10 +105,18 @@ export class FakeCore {
         }
         const runId = `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`
         this.runs.set(runId, { runId, taskId, state: 'running' })
-        return { body: { runId, leaseExpiresAt: this.lease() } }
+        return { body: { runId, ...this.leaseBody() } }
       }
       case 'heartbeat':
-        return this.live(args) ? { body: { leaseExpiresAt: this.lease() } } : inactive
+        return this.live(args) ? { body: this.leaseBody() } : inactive
+      case 'my_runs':
+        return {
+          body: {
+            runs: [...this.runs.values()]
+              .filter((r) => r.state === 'running')
+              .map((r) => ({ runId: r.runId, kind: 'task', taskId: r.taskId, startedAt: new Date().toISOString(), ...this.leaseBody(), holdUntil: this.leaseBody().holdUntil ?? this.lease(), held: true })),
+          },
+        }
       case 'get_context_pack': {
         const run = this.live(args)
         if (!run) return inactive
@@ -161,10 +179,20 @@ export class FakeCore {
     return server
   }
 
-  /** A CoreClient connected to this fake over in-memory transports. */
+  /** A CoreClient connected to this fake over in-memory transports (whose sends fail while `offline`). */
   async connect(): Promise<CoreClient> {
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
     await this.server().connect(serverSide)
+    const send = clientSide.send.bind(clientSide)
+    clientSide.send = async (message, options) => {
+      const m = message as { method?: string; params?: { name?: string } }
+      if (m.method === 'tools/call' && this.offline !== false) {
+        if (typeof this.offline === 'number') this.offline = this.offline > 1 ? this.offline - 1 : false
+        this.dropped.push(m.params?.name ?? '?')
+        throw new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND core.example.invalid'), { code: 'ENOTFOUND' }) })
+      }
+      return send(message, options)
+    }
     return CoreClient.over(clientSide)
   }
 }

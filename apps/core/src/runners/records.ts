@@ -1,5 +1,6 @@
 import type { Me, Runner } from '@yoda/shared'
 import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm'
+import { heldThrough } from './hold.js'
 import type { Db, Tx } from '../db/client.js'
 import { agentRuns, people, runners, tasks } from '../db/schema.js'
 import { lockProject } from '../projects/access.js'
@@ -173,7 +174,7 @@ export async function endRun(
 ): Promise<typeof agentRuns.$inferSelect | null> {
   const [run] = await ctx.tx
     .update(agentRuns)
-    .set({ ...opts.set, state: opts.state, endedAt: sql`now()`, error: opts.error ?? null })
+    .set({ ...opts.set, state: opts.state, endedAt: sql`now()`, error: opts.error ?? null, heldSeconds: heldThrough(sql`now()`) })
     .where(and(eq(agentRuns.id, runId), eq(agentRuns.state, 'running'), opts.where))
     .returning()
   if (!run) return null

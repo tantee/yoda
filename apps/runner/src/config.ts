@@ -84,6 +84,7 @@ export const DEFAULT_DISALLOWED_TOOLS = [
   'Bash(git reset --hard:*)',
   'Bash(git remote:*)',
   'mcp__yoda__list_available_tasks',
+  'mcp__yoda__my_runs',
   'mcp__yoda__claim_task',
   'mcp__yoda__heartbeat',
   'mcp__yoda__open_merge_request',
@@ -164,8 +165,13 @@ export const RunnerConfig = z.object({
    * beyond that (`at_capacity`), and the runner then waits for the next poll.
    */
   maxConcurrent: z.number().int().min(1).max(4).default(1),
-  /** Hard timeout per task, in minutes. */
+  /** Hard timeout per task, in minutes (time spent waiting for the network does not count). */
   maxTurnsMinutes: z.number().int().min(1).max(24 * 60).default(60),
+  /**
+   * How many times a run's agent session is resumed after it stopped on a network or API error (Claude Code;
+   * the runner waits for the network first). 0: such a run fails as before.
+   */
+  agentResumes: z.number().int().min(0).max(20).default(5),
   permissionMode: PermissionMode.default('acceptEdits'),
   /** Claude Code `--allowedTools`: headless runs deny anything not allowed (MCP tools, Bash). */
   allowedTools: z.array(z.string().min(1)).default(DEFAULT_ALLOWED_TOOLS),

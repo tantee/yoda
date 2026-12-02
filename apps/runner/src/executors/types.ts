@@ -22,6 +22,11 @@ export type ExecutorInput = {
   agent?: { exec: boolean; web?: boolean; knowledge?: boolean; files?: boolean; toolRules?: string[] }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
+  /**
+   * The agent session (a UUID; the runner uses the run id). `resume: false` starts it under that id, `resume:
+   * true` continues it (`prompt` is then the message that continues it). Executors that cannot resume ignore it.
+   */
+  session?: { id: string; resume: boolean }
 }
 
 export type ExecutorResult = {
@@ -32,6 +37,13 @@ export type ExecutorResult = {
   usage?: RunUsage
   /** The executor could not be started (binary missing): nothing ran, and no run on this machine can. */
   notStarted?: boolean
+  /**
+   * The agent stopped on a network or API error (connection lost, API overloaded or down), not on its work: the
+   * runner waits for the network and resumes the session (`session.resume`) instead of failing the run.
+   */
+  retryable?: boolean
+  /** A resume found no such session (the agent's transcript is gone): the run cannot be continued here. */
+  sessionLost?: boolean
 }
 
 export type Executor = { name: string; run(input: ExecutorInput): Promise<ExecutorResult> }

@@ -4,6 +4,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
   AvailableTask,
   KnowledgeSearchHit,
+  MyRun,
   RunnerCapability,
   StaleKnowledge,
   type AskHumanInput,
@@ -44,12 +45,14 @@ export const RunCode = z.object({
 })
 export type RunCode = z.infer<typeof RunCode>
 
-const Lease = z.object({ leaseExpiresAt: z.string() })
+/** `holdUntil` (core 1.22+): how long core holds the run for this runner if it goes silent past the lease. */
+const Lease = z.object({ leaseExpiresAt: z.string(), holdUntil: z.string().optional() })
 const Entry = z.object({ entryId: z.string() })
 
 /** Success bodies of core's MCP tools (Task 6 contract). */
 const Outputs = {
   list_available_tasks: z.object({ tasks: z.array(AvailableTask) }),
+  my_runs: z.object({ runs: z.array(MyRun) }),
   claim_task: Lease.extend({ runId: z.string() }),
   heartbeat: Lease,
   // `capability` is the template task's (null without one); optional for a core that does not send it yet.
@@ -162,6 +165,8 @@ export class CoreClient {
 
   listAvailableTasks = (input: ListTasksInput = {}) => this.call('list_available_tasks', input)
   claimTask = (input: ClaimInput) => this.call('claim_task', input)
+  /** This runner's live runs, held ones included (core 1.22+; an older core refuses the unknown tool). */
+  myRuns = () => this.call('my_runs', {})
   heartbeat = (input: RunRef) => this.call('heartbeat', input)
   getContextPack = (input: RunRef) => this.call('get_context_pack', input)
   searchKnowledge = (input: SearchInput) => this.call('search_knowledge', input)

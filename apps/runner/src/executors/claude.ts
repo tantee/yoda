@@ -4,7 +4,13 @@ import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { runProcess } from './process.js'
 import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
-type ClaudeResult = ClaudeResultEvent
+type ClaudeResult = ClaudeResultEvent & {
+  /** The HTTP status of the API error that ended the session, when one did (Claude Code 2.1+). */
+  api_error_status?: number | null
+  /** Why the session could not start (`resume_target_not_found` for `--resume` of an unknown session). */
+  startup_failure_reason?: string
+  errors?: string[]
+}
 
 const isResult = (v: unknown): v is ClaudeResult => !!v && typeof v === 'object' && !Array.isArray(v) && (v as ClaudeResult).type === 'result'
 
@@ -40,6 +46,24 @@ export function parseResult(stdout: string): ClaudeResult | null {
   }
   return null
 }
+
+/** An API or network failure in Claude Code's words (its `API Error: …` results, Node's network errors). */
+const NETWORK_TEXT =
+  /API Error: (Connection error|Request timed out|5\d\d|429|529)|overloaded_error|Overloaded|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|fetch failed|socket hang up|getaddrinfo|network (error|is unreachable)|Connection error/i
+const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504, 529])
+
+/** The session ended on the network or the API (not on the agent's work): resuming it later may finish it. */
+export function networkFailure(r: ClaudeResult | null, stderr: string, stdout: string): boolean {
+  if (r) {
+    if (!r.is_error && r.subtype === 'success') return false
+    if (typeof r.api_error_status === 'number' && RETRY_STATUS.has(r.api_error_status)) return true
+    return NETWORK_TEXT.test(String(r.result ?? '')) || NETWORK_TEXT.test(stderr.slice(-4000))
+  }
+  return NETWORK_TEXT.test(stderr.slice(-4000)) || NETWORK_TEXT.test(stdout.slice(-4000))
+}
+
+/** A resume of a session Claude Code does not have (`--resume <id>`). */
+const NO_SESSION = /No conversation found with session ID|session .* (was )?not found/i
 
 function usageOf(r: ClaudeResult): RunUsage | undefined {
   const models = Object.entries(r.modelUsage ?? {})
@@ -113,6 +137,8 @@ export function claudeExecutor(
         ...(tools.disallowed.length ? ['--disallowedTools', ...tools.disallowed] : []),
         '--permission-mode',
         tools.mode,
+        // The session id is the run's, so a run interrupted by the network (or a runner restart) can be resumed.
+        ...(input.session ? (input.session.resume ? ['--resume', input.session.id] : ['--session-id', input.session.id]) : []),
         ...cfg.extraArgs,
       ]
       const stream = claudeStream(input.onSession)
@@ -129,10 +155,20 @@ export function claudeExecutor(
       if (p.spawnError) return notStarted('claude', p.spawnError)
       if (p.timedOut) return { ok: false, summary: `claude timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
       if (p.aborted) return { ok: false, summary: 'claude was stopped', needsHuman: false }
-      const r = stream.result ?? parseResult(p.stdout)
+      // The stream keeps the whole result event, fields this type adds included.
+      const r = (stream.result as ClaudeResult | null) ?? parseResult(p.stdout)
       if (!r) {
         const why = p.code === 0 ? 'claude printed no JSON result' : `claude exited with ${p.code ?? p.signal}`
-        return { ok: false, summary: `${why}: ${tail(p.stderr) || tail(p.stdout)}`, needsHuman: false }
+        const sessionLost = !!input.session?.resume && NO_SESSION.test(`${p.stderr}\n${p.stdout.slice(-4000)}`)
+        return {
+          ok: false,
+          summary: `${why}: ${tail(p.stderr) || tail(p.stdout)}`,
+          needsHuman: false,
+          ...(sessionLost ? { sessionLost } : networkFailure(null, p.stderr, p.stdout) ? { retryable: true } : {}),
+        }
+      }
+      if (input.session?.resume && (r.startup_failure_reason === 'resume_target_not_found' || NO_SESSION.test(`${(r.errors ?? []).join('\n')}\n${p.stderr}`))) {
+        return { ok: false, summary: `claude has no session ${input.session.id} to resume`, needsHuman: false, sessionLost: true }
       }
       const { needsHuman, summary } = readMarker(String(r.result ?? ''))
       const usage = usageOf(r)
@@ -142,6 +178,7 @@ export function claudeExecutor(
         summary: ok ? summary : `claude failed (${r.subtype ?? 'error'}): ${summary || tail(p.stderr)}`,
         needsHuman: ok && needsHuman,
         ...(usage ? { usage } : {}),
+        ...(!ok && networkFailure(r, p.stderr, p.stdout) ? { retryable: true } : {}),
       }
     },
   }

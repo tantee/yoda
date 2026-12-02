@@ -9,8 +9,11 @@ type Conn = Db | Tx
 
 export const MONTH_START = sql`date_trunc('month', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'`
 
-/** Minutes a run took (to its end, or its last heartbeat while running), rounded up. */
-export const runMinutes = sql<number>`greatest(0, ceil(extract(epoch from (coalesce(${agentRuns.endedAt}, ${agentRuns.heartbeatAt}) - ${agentRuns.startedAt})) / 60.0))`
+/**
+ * Minutes a run took (to its end, or its last heartbeat while running), rounded up, less the time it was held
+ * waiting for its silent runner (`held_seconds`, see runners/hold.ts).
+ */
+export const runMinutes = sql<number>`greatest(0, ceil((extract(epoch from (coalesce(${agentRuns.endedAt}, ${agentRuns.heartbeatAt}) - ${agentRuns.startedAt})) - ${agentRuns.heldSeconds}) / 60.0))`
 
 /** Runner minutes of agent tasks this Asia/Bangkok month: one project's, or the department's (`projectId` null). */
 export async function monthMinutes(db: Conn, projectId: string | null): Promise<number> {

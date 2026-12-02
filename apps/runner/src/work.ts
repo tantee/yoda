@@ -3,8 +3,10 @@ import { basename, join, relative } from 'node:path'
 import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, splitAgentResult, type AgentResult, type RunnerCapability, type RunUsage } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
-import type { Executor, ExecutorResult } from './executors/index.js'
-import { commitLeftovers, EnvironmentError, hasNewCommits, prepareWorkspace, pushBranch, scrub, type Workspace } from './git.js'
+import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
+import { commitLeftovers, EnvironmentError, hasNewCommits, prepareWorkspace, pushBranch, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
+import { loadRunState, removeRunState, saveRunState } from './runstate.js'
 import { buildAgentPrompt, buildPrompt } from './prompt.js'
 import { SessionSink, type SinkOptions } from './session.js'
 
@@ -13,17 +15,27 @@ export type WorkDeps = {
   core: CoreClient
   executor: Executor
   log?: (line: string) => void
-  /** Aborted when the runner stops: the executor is aborted and the run released (`failed: false`). */
+  /** Aborted when the runner stops: the executor is aborted and the run released (`failed: false`), or kept. */
   signal?: AbortSignal
   /** Options for sending the agent's steps to core (tests inject `fetch`); `false` sends none. */
   session?: Partial<SinkOptions> | false
+  /**
+   * On a stop after the agent ran, keep the run for this runner (core holds it) instead of releasing it, so the
+   * runner continues it after its restart (the service loop sets this; `work <id>` does not).
+   */
+  holdOnStop?: boolean
+  /** Waits between retries (tests replace it). */
+  sleep?: Sleep
 }
 
 /** A task to claim, or a run the loop already claimed. `capability` (from the task list) is a fallback for the pack's. */
 export type WorkTarget =
   | { taskId: string; capability?: RunnerCapability }
-  /** `leaseExpiresAt` (from the claim) sets the heartbeat interval. */
-  | { runId: string; alreadyClaimed: true; capability?: RunnerCapability; leaseExpiresAt?: string }
+  /**
+   * `leaseExpiresAt` (from the claim) sets the heartbeat interval; `holdUntil` bounds retries. `resume`: a run core
+   * held for this runner, continued after a restart from its worktree and agent session (see runstate.ts).
+   */
+  | { runId: string; alreadyClaimed: true; capability?: RunnerCapability; leaseExpiresAt?: string; holdUntil?: string; resume?: boolean }
 
 export type WorkResult =
   | { status: 'submitted'; runId: string; outcome: string; mrUrl: string | null }
@@ -37,8 +49,8 @@ export type WorkResult =
   | { status: 'environment'; runId: string; error: string; fatal: boolean }
   /** The task was cancelled, reassigned, superseded or done meanwhile: released with `failed: false`. */
   | { status: 'unavailable'; runId: string }
-  /** The runner stopped: released with `failed: false`. */
-  | { status: 'stopped'; runId: string }
+  /** The runner stopped: released with `failed: false`, or `kept` for this runner to continue after a restart. */
+  | { status: 'stopped'; runId: string; kept?: boolean }
 
 /** The longest time between heartbeats. */
 export const HEARTBEAT_MS = 60_000
@@ -182,59 +194,135 @@ class Stop extends Error {
   }
 }
 
+/** The message that continues an interrupted agent session (`--resume`). */
+export const RESUME_PROMPT =
+  'Your session was interrupted (a network or API error, or the runner restarted) and is now resumed in the same ' +
+  'directory. Continue the task from where you left off. Check what you already did before repeating anything: ' +
+  'files and commits in this directory, and the knowledge entries and progress notes you already posted (writing ' +
+  'the same knowledge title again updates your draft; do not post duplicates). Then finish as the original ' +
+  'instructions say.'
+
+/** A hold this much longer than the lease means core waits for this runner (core 1.22+ with `holdHours` > 0). */
+const HOLD_MARGIN_MS = 60_000
+
 /**
  * Works one task end to end: claim (unless already claimed), heartbeats (see `heartbeatInterval`), context pack,
  * a worktree for the run's repo, the executor, then push + MR (code changes with new commits) and
  * `submit_result`. A parked or ended run stops with nothing pushed; a task no longer available, a stop and a
  * failure of this machine (`EnvironmentError`, e.g. the executor is not installed) are released `failed: false`;
  * a failure of the agent's work (executor not ok, push refused) is released `failed: true` (a strike).
- * The worktree is always removed and the heartbeat stopped. A claim refusal is thrown (`McpToolError`).
+ *
+ * Network resilience: a call to core that fails on the network is retried with backoff until the run's hold
+ * passes (see net.ts); an agent session that stopped on a network or API error is resumed (`--resume`, up to
+ * `agentResumes` times) once core answers again. With `holdOnStop` and a hold from core, a stop keeps the run (its
+ * worktree and session, `<runId>.run.json`) for this runner to continue after a restart (`resume`), instead of
+ * releasing it. The worktree is otherwise always removed and the heartbeat stopped. A claim refusal is thrown.
  */
 export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<WorkResult> {
   const { cfg, core, executor } = deps
   const log = deps.log ?? (() => undefined)
-  const claimed = 'runId' in target ? { runId: target.runId, leaseExpiresAt: target.leaseExpiresAt } : await core.claimTask({ taskId: target.taskId })
+  const sleep = deps.sleep ?? sleepFor
+  const claimed =
+    'runId' in target
+      ? { runId: target.runId, leaseExpiresAt: target.leaseExpiresAt, holdUntil: target.holdUntil }
+      : await core.claimTask({ taskId: target.taskId })
   const { runId } = claimed
-  log(`run ${runId}: claimed`)
+  const resuming = 'runId' in target && !!target.resume
+  log(`run ${runId}: ${resuming ? 'continuing after a restart' : 'claimed'}`)
+
+  /** Until when core keeps the run for this runner (its hold, else its lease): retries stop there. */
+  let liveUntil = Date.parse(claimed.holdUntil ?? claimed.leaseExpiresAt ?? '') || Date.now() + HEARTBEAT_MS * 5
+  let held = !!claimed.holdUntil && !!claimed.leaseExpiresAt && Date.parse(claimed.holdUntil) - Date.parse(claimed.leaseExpiresAt) > HOLD_MARGIN_MS
+  const noteLease = (r: { leaseExpiresAt: string; holdUntil?: string }) => {
+    liveUntil = Date.parse(r.holdUntil ?? r.leaseExpiresAt) || liveUntil
+    held = !!r.holdUntil && Date.parse(r.holdUntil) - Date.parse(r.leaseExpiresAt) > HOLD_MARGIN_MS
+  }
+  const until = new Date(0)
+  const untilText = () => (until.setTime(liveUntil), until.toISOString())
 
   const ended = new AbortController()
   const signal = deps.signal ? AbortSignal.any([deps.signal, ended.signal]) : ended.signal
+  let offline = false
+  const wentOffline = (err: unknown) => {
+    if (offline) return
+    offline = true
+    log(`run ${runId}: cannot reach core (${shortError(err)}); core keeps the run until ${untilText()}, retrying`)
+  }
+  const backOnline = () => {
+    if (!offline) return
+    offline = false
+    log(`run ${runId}: core is reachable again`)
+  }
   const heartbeat = setInterval(() => {
-    core.heartbeat({ runId }).catch((err: unknown) => {
-      if (runNotActive(err)) {
-        log(`run ${runId}: no longer active in core (parked, expired or the task is no longer available); stopping`)
-        ended.abort()
-      } else {
-        log(`run ${runId}: heartbeat failed: ${shortError(err)}`)
-      }
-    })
+    core
+      .heartbeat({ runId })
+      .then((r) => {
+        noteLease(r)
+        backOnline()
+      })
+      .catch((err: unknown) => {
+        if (runNotActive(err)) {
+          log(`run ${runId}: no longer active in core (parked, expired or the task is no longer available); stopping`)
+          ended.abort()
+        } else if (isTransient(err)) {
+          wentOffline(err)
+        } else {
+          log(`run ${runId}: heartbeat failed: ${shortError(err)}`)
+        }
+      })
   }, heartbeatInterval(claimed.leaseExpiresAt))
 
   // The agent's steps for the task page; sending never fails or holds up the run (see SessionSink).
   const session = deps.session === false ? null : new SessionSink({ coreUrl: cfg.coreUrl, token: cfg.token, runId, log, ...deps.session })
+  /** A core call, retried on the network until the run's hold passes (net.ts). */
+  const retry = <T>(fn: () => Promise<T>) =>
+    retryTransient(fn, { until: () => liveUntil, signal: deps.signal, sleep, onRetry: wentOffline, onRecovered: backOnline })
+
   let workspace: Workspace | undefined
   let scratch: string | undefined
   /** An agent task's worktrees (one per repository) and its run folder. */
   const agentSpaces: { key: string; ws: Workspace }[] = []
   let agentRunDir: string | undefined
   let lockKey = ''
+  /** Kept for this runner to continue after a restart: nothing is removed. */
+  let kept = false
   /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
   const release = async (failed: boolean, reason: string) => {
     if (failed) log(`run ${runId}: failed: ${reason}`)
     try {
-      await core.releaseTask({ runId, failed, reason })
+      await retry(() => core.releaseTask({ runId, failed, reason }))
     } catch (err) {
       if (!runNotActive(err)) log(`run ${runId}: release failed: ${shortError(err)}`)
     }
   }
   const stopped = (): WorkResult => ({ status: 'stopped', runId })
   /**
-   * A core call on the run. `run_not_active`: the run was parked or ended, stop without a release.
-   * `task_unavailable`: the task was cancelled, reassigned or done meanwhile, give the run back without a strike.
+   * The runner is stopping after the agent ran. With a hold from core (and `holdOnStop`, the service loop), the run
+   * is kept: core waits for this runner, which continues it after its restart; otherwise it is released.
+   */
+  const stopping = async (): Promise<WorkResult> => {
+    if (deps.holdOnStop && held && Date.now() < liveUntil) {
+      kept = true
+      log(`run ${runId}: stopped; core keeps the run for this runner until ${untilText()}, and it continues after a restart`)
+      return { status: 'stopped', runId, kept: true }
+    }
+    await release(false, 'runner_stopped')
+    return stopped()
+  }
+  /** The run cannot be continued here (worktree or session gone): released without a strike, with a handover. */
+  const lost = async (why: string): Promise<WorkResult> => {
+    log(`run ${runId}: cannot continue it here (${why}); released, the next run gets its progress`)
+    await release(false, `runner_lost_state: ${why}`)
+    return { status: 'unavailable', runId }
+  }
+  /**
+   * A core call on the run (retried on the network). `run_not_active`: the run was parked or ended, stop without a
+   * release. `task_unavailable`: the task was cancelled, reassigned or done meanwhile, give the run back without a
+   * strike.
    */
   const onRun = async <T>(fn: () => Promise<T>): Promise<T> => {
     try {
-      return await fn()
+      return await retry(fn)
     } catch (err) {
       if (runNotActive(err)) throw new Stop({ status: 'parked', runId })
       if (taskUnavailable(err)) {
@@ -244,8 +332,61 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       throw err
     }
   }
+  /**
+   * Waits until core answers (a heartbeat, which also revives the run if core held it): true when it did; false when
+   * the run ended, the runner stopped, or the hold passed.
+   */
+  const waitForCore = async (): Promise<boolean> => {
+    for (let attempt = 0; !signal.aborted; attempt++) {
+      try {
+        noteLease(await core.heartbeat({ runId }))
+        backOnline()
+        return true
+      } catch (err) {
+        if (runNotActive(err)) {
+          ended.abort()
+          return false
+        }
+        if (!isTransient(err)) return false
+        wentOffline(err)
+        if (Date.now() + backoffMs(attempt) > liveUntil) return false
+        await sleep(backoffMs(attempt), signal)
+      }
+    }
+    return false
+  }
+  /**
+   * Runs the agent; when its session stops on a network or API error, waits for core and resumes the session (up
+   * to `agentResumes` times). Time spent waiting does not count toward `timeoutMs`.
+   */
+  const runAgent = async (input: Omit<ExecutorInput, 'mcpConfigPath' | 'session' | 'onSession'>, resumeFirst: boolean): Promise<ExecutorResult> => {
+    let resume = resumeFirst
+    let budget = input.timeoutMs
+    for (let resumes = 0; ; resumes++) {
+      await saveRunState(cfg, { runId, sessionStarted: true })
+      const started = Date.now()
+      const result = await withMcpConfigFile(cfg, (mcpConfigPath) =>
+        executor.run({ ...input, onSession: session?.push, prompt: resume ? RESUME_PROMPT : input.prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: runId, resume } }),
+      )
+      budget -= Date.now() - started
+      if (!result.retryable || signal.aborted || resumes >= cfg.agentResumes) return result
+      log(`run ${runId}: the agent stopped on a network or API error (${shortError(result.summary)}); resuming it when the network is back (${resumes + 1}/${cfg.agentResumes})`)
+      if (!(await waitForCore())) return result
+      // The API may still be down while core answers: give it a moment, longer each time.
+      await sleep(backoffMs(resumes + 2), signal)
+      if (signal.aborted) return result
+      resume = true
+    }
+  }
 
   try {
+    const state = resuming ? await loadRunState(cfg, runId) : null
+    if (resuming && !state) return await lost('no local state for the run')
+    // A run continued after a restart: core held it; the heartbeat revives it before anything else.
+    if (resuming && !(await waitForCore())) {
+      if (ended.signal.aborted) return { status: 'parked', runId }
+      return await lost('core could not be reached before the hold passed')
+    }
     const pack = await onRun(() => core.getContextPack({ runId }))
     if ((pack.capability ?? target.capability) === 'agent') {
       // An agent task: read-only worktrees of every repository, the agent profile, a report back. Nothing is pushed.
@@ -255,7 +396,10 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const repoDirs: { path: string; dir: string }[] = []
       for (const r of pack.code.repos) {
         if (!r.defaultBranch) continue
-        const ws = await withRepoLock(r.path, () => prepareWorkspace(cfg, r, pack.code.branch, { runId, detach: true }))
+        const ws = resuming
+          ? await reuseWorkspace(cfg, r, pack.code.branch, { runId, detach: true })
+          : await withRepoLock(r.path, () => prepareWorkspace(cfg, r, pack.code.branch, { runId, detach: true }))
+        if (!ws) return await lost(`the worktree of ${r.path} is gone`)
         agentSpaces.push({ key: r.path, ws })
         repoDirs.push({ path: r.path, dir: relative(runDir, ws.dir) })
       }
@@ -280,9 +424,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
       if (withFiles) await mkdir(join(runDir, 'out'), { recursive: true })
       const toolRules = (agent.needs ?? []).flatMap((t) => cfg.agentTools?.[t] ?? [])
-      const result: ExecutorResult = await withMcpConfigFile(cfg, (mcpConfigPath) =>
-        executor.run({
-          onSession: session?.push,
+      const result: ExecutorResult = await runAgent(
+        {
           dir: runDir,
           prompt: buildAgentPrompt(pack, runId, {
             exec: agent.exec,
@@ -294,23 +437,21 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             inputs: inputs.map((f) => safeName(f.fileName)),
             meeting: !!agent.agendaId,
           }),
-          mcpConfigPath,
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
           agent: { exec: agent.exec, web: agent.web, knowledge, files: withFiles || inputs.length > 0 || !!agent.agendaId, toolRules },
-        }),
+        },
+        !!state?.sessionStarted,
       )
       await session?.close()
       if (result.notStarted) throw new EnvironmentError(result.summary, true)
+      if (result.sessionLost) return await lost('the agent session is gone')
       if (ended.signal.aborted) {
         log(`run ${runId}: no longer active in core (cancelled or expired); stopping`)
         return { status: 'parked', runId }
       }
       if (!result.ok) {
-        if (deps.signal?.aborted) {
-          await release(false, 'runner_stopped')
-          return stopped()
-        }
+        if (deps.signal?.aborted) return await stopping()
         const error = shortError(result.summary || 'executor failed')
         await release(true, error)
         return { status: 'failed', runId, error }
@@ -341,8 +482,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if (repo) {
       lockKey = repo.path
       // Runs that push nothing work on a detached HEAD, so they never hold the work item's branch.
-      workspace = await withRepoLock(lockKey, () => prepareWorkspace(cfg, repo, pack.code.branch, { runId, detach: !code }))
-      dir = workspace.dir
+      const ws = resuming
+        ? await reuseWorkspace(cfg, repo, pack.code.branch, { runId, detach: !code })
+        : await withRepoLock(lockKey, () => prepareWorkspace(cfg, repo, pack.code.branch, { runId, detach: !code }))
+      if (!ws) return await lost('the worktree is gone')
+      workspace = ws
+      dir = ws.dir
     } else if (code) {
       throw new Error('no repository is linked to this work item')
     } else {
@@ -358,26 +503,22 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       return stopped()
     }
 
-    const result: ExecutorResult = await withMcpConfigFile(cfg, (mcpConfigPath) =>
-      executor.run({ dir, prompt: buildPrompt(pack, runId), mcpConfigPath, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, onSession: session?.push }),
-    )
+    const result: ExecutorResult = await runAgent({ dir, prompt: buildPrompt(pack, runId), timeoutMs: cfg.maxTurnsMinutes * 60_000, signal }, !!state?.sessionStarted)
     await session?.close()
     if (result.notStarted) throw new EnvironmentError(result.summary, true)
+    if (result.sessionLost) return await lost('the agent session is gone')
     if (ended.signal.aborted || result.needsHuman) {
       log(`run ${runId}: waiting for a person`)
       return { status: 'parked', runId }
     }
     if (!result.ok) {
-      if (deps.signal?.aborted) {
-        await release(false, 'runner_stopped')
-        return stopped()
-      }
+      if (deps.signal?.aborted) return await stopping()
       const error = shortError(result.summary || 'executor failed')
       await release(true, error)
       return { status: 'failed', runId, error }
     }
     // The agent may have asked a person without the marker: core parked the run, so nothing is pushed.
-    await onRun(() => core.heartbeat({ runId })).catch((err: unknown) => {
+    await onRun(() => core.heartbeat({ runId })).then(noteLease, (err: unknown) => {
       if (err instanceof Stop) throw err
       log(`run ${runId}: heartbeat failed: ${shortError(err)}`)
     })
@@ -388,7 +529,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const base = `origin/${repo.defaultBranch}`
       await commitLeftovers(ws.dir, LEFTOVERS_MESSAGE)
       if (await hasNewCommits(ws.dir, base)) {
-        await withRepoLock(lockKey, () => pushBranch(ws.dir, pack.code.branch, repo.defaultBranch!))
+        // A push that fails on the network is retried like a core call (pushing the same commits again is harmless).
+        await retry(() => withRepoLock(lockKey, () => pushBranch(ws.dir, pack.code.branch, repo.defaultBranch!)))
         log(`run ${runId}: pushed ${pack.code.branch}`)
         const mr = await onRun(() =>
           core.openMergeRequest({
@@ -427,12 +569,19 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   } finally {
     clearInterval(heartbeat)
     await session?.close(0)
-    if (workspace) {
-      const ws = workspace
-      await withRepoLock(lockKey, () => ws.cleanup())
+    if (kept) {
+      // Left for this runner to continue after its restart: worktrees, session and `<runId>.run.json` stay.
+      if (workspace) releaseWorktree(workspace)
+      for (const { ws } of agentSpaces) releaseWorktree(ws)
+    } else {
+      await removeRunState(cfg, runId)
+      if (workspace) {
+        const ws = workspace
+        await withRepoLock(lockKey, () => ws.cleanup())
+      }
+      if (scratch) await rm(join(cfg.workRoot, runId), { recursive: true, force: true }).catch(() => undefined)
+      for (const { key, ws } of agentSpaces) await withRepoLock(key, () => ws.cleanup())
+      if (agentRunDir) await rm(agentRunDir, { recursive: true, force: true }).catch(() => undefined)
     }
-    if (scratch) await rm(join(cfg.workRoot, runId), { recursive: true, force: true }).catch(() => undefined)
-    for (const { key, ws } of agentSpaces) await withRepoLock(key, () => ws.cleanup())
-    if (agentRunDir) await rm(agentRunDir, { recursive: true, force: true }).catch(() => undefined)
   }
 }

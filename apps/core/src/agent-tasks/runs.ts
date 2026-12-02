@@ -12,7 +12,7 @@ import {
   type SearchInput,
   type SubmitInput,
 } from '@yoda/shared'
-import { and, asc, eq, gt, inArray, lt, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, inArray, lt, sql, type SQL } from 'drizzle-orm'
 import { projectContextBlock } from '../ai/project-context.js'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -22,6 +22,8 @@ import { currentEntries, fence, SYSTEM_ME, type RunCode } from '../knowledge/con
 import { searchKnowledge } from '../knowledge/search.js'
 import { lockProject } from '../projects/access.js'
 import { asOwner, leaseFrom, nowOf, requireAnyLiveRun, type RunnerCtx, type RunnerDeps } from '../runners/claims.js'
+import { previousAttempts } from '../runners/handover.js'
+import { contactAt, deadAt, heldSecondsAt, heldThrough, holdAt, isHeld, isLive, liveAt } from '../runners/hold.js'
 import { checkSafeguards } from '../runners/safeguards.js'
 import type { RunnerWorkDeps } from '../runners/work.js'
 import { workItemShortId } from '../gitlab/webhook.js'
@@ -179,7 +181,7 @@ async function ownerSees(tx: Tx, rc: RunnerCtx, projectId: string): Promise<bool
  * project, the work item is active, nothing else runs it, and the claim safeguards pass (an unattended runner's
  * hours, capacity, personal subscriptions; no-AI; the AI budget). Refusals are 409 `invalid_state`.
  */
-export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string): Promise<{ runId: string; leaseExpiresAt: string }> {
+export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string): Promise<{ runId: string; leaseExpiresAt: string; holdUntil: string }> {
   const now = nowOf(deps)
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { tx } = ctx
@@ -201,7 +203,7 @@ export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string
     if (overBudget(await minutesUse(tx, row.projectId))) throw invalidState('budget_exceeded')
     const [run] = await tx
       .insert(agentRuns)
-      .values({ agentTaskId: row.id, runnerId: runner.id, ownerId: rc.owner.id, startedAt: now, heartbeatAt: now, leaseExpiresAt: leaseFrom(deps, now) })
+      .values({ agentTaskId: row.id, runnerId: runner.id, ownerId: rc.owner.id, startedAt: now, heartbeatAt: now, leaseExpiresAt: leaseFrom(deps, now), holdUntil: holdAt(deps, now) })
       .returning()
     await tx.update(agentTasks).set({ state: 'running', updatedAt: sql`now()` }).where(eq(agentTasks.id, row.id))
     await recordEvent(ctx, {
@@ -211,7 +213,7 @@ export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string
       taskId: null,
       payload: { runId: run!.id, runnerId: runner.id, agentTaskId: row.id },
     })
-    return { runId: run!.id, leaseExpiresAt: run!.leaseExpiresAt.toISOString() }
+    return { runId: run!.id, leaseExpiresAt: run!.leaseExpiresAt.toISOString(), holdUntil: (run!.holdUntil ?? run!.leaseExpiresAt).toISOString() }
   })
 }
 
@@ -232,7 +234,7 @@ export async function lockLiveAgentRun(tx: Tx, rc: RunnerCtx, runId: string, now
   const [run] = await tx
     .select()
     .from(agentRuns)
-    .where(and(eq(agentRuns.id, runId), eq(agentRuns.runnerId, rc.runner.id), eq(agentRuns.state, 'running'), gt(agentRuns.leaseExpiresAt, now)))
+    .where(and(eq(agentRuns.id, runId), eq(agentRuns.runnerId, rc.runner.id), eq(agentRuns.state, 'running'), liveAt(now)))
     .for('update')
   if (!run) throw invalidState('run_not_active')
   return { run: run as AgentRunRow, task }
@@ -275,7 +277,7 @@ export async function getAgentContextPack(
 ): Promise<{ text: string; code: RunCode; capability: 'agent'; agent: AgentPackInfo }> {
   const { task: a } = await liveAgentRun(deps, rc, runId)
   if (!(await canSeeProject(deps.db, rc.owner, a.projectId))) throw notFound()
-  const brief = await agentBrief(deps, a, { light: false, owner: rc.owner })
+  const brief = await agentBrief(deps, a, { light: false, owner: rc.owner, runId })
   const repos = await reposOf(deps.db, a.repoIds)
   const inputs = await inputFiles(deps.db, a)
   const code: RunCode = {
@@ -316,7 +318,8 @@ export function taskPreset(a: Pick<AgentTaskRow, 'presetKey' | 'presetTitle' | '
 export async function agentBrief(
   deps: Pick<RunnerWorkDeps, 'db' | 'ai' | 'config'>,
   a: AgentTaskRow,
-  opts: { light: boolean; owner?: Me },
+  /** `runId`: the runner run reading it (its earlier runs are handed over); none for a light run. */
+  opts: { light: boolean; owner?: Me; runId?: string },
 ): Promise<{ text: string; web: boolean }> {
   const [project] = await deps.db.select().from(projects).where(eq(projects.id, a.projectId))
   if (!project) throw notFound()
@@ -449,6 +452,9 @@ export async function agentBrief(
     if (!entries.length) lines.push('Nothing is left to review: report that and submit.')
     lines.push('')
   }
+  // What earlier runs of this task did, so this one continues and does not repeat side effects.
+  const handover = opts.runId ? await previousAttempts(deps.db, { kind: 'agent', taskId: a.id, currentRunId: opts.runId, code: false }) : ''
+  if (handover) lines.push(handover)
   const block = await projectContextBlock(deps.db, a.projectId, { withPeople: true })
   if (block) lines.push('# What Yoda knows about this project (look here before asking)', '', block, '')
   const hits = await searchKnowledge(deps.db, SYSTEM_ME, { query: a.goal.slice(0, 400), projectId: a.projectId, limit: 6, forAi: true }, deps.ai)
@@ -482,14 +488,15 @@ export async function agentSearch(deps: RunnerWorkDeps, rc: RunnerCtx, input: Se
 }
 
 /** Has the run passed its task's timeout plus the grace? */
-const timedOut = (run: Pick<RunRow, 'startedAt'>, task: Pick<AgentTaskRow, 'timeoutMinutes'>, now: Date) =>
-  now.getTime() > run.startedAt.getTime() + (task.timeoutMinutes + TIMEOUT_GRACE_MINUTES) * 60_000
+/** Past the task's timeout (plus the grace), not counting the time the run was held (its runner silent). */
+const timedOut = (run: Pick<RunRow, 'startedAt' | 'heldSeconds' | 'holdUntil' | 'leaseExpiresAt'>, task: Pick<AgentTaskRow, 'timeoutMinutes'>, now: Date) =>
+  now.getTime() > run.startedAt.getTime() + heldSecondsAt(run, now) * 1000 + (task.timeoutMinutes + TIMEOUT_GRACE_MINUTES) * 60_000
 
 /**
  * Extends a live agent run's lease. A task no longer `running` (cancelled) or a run past its timeout ends the
  * run (`released` / `failed: timeout`) and refuses `run_not_active`, so the runner stops.
  */
-export async function agentHeartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: string): Promise<{ leaseExpiresAt: string }> {
+export async function agentHeartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: string): Promise<{ leaseExpiresAt: string; holdUntil: string }> {
   const now = nowOf(deps)
   const { run, task } = await liveAgentRun(deps, rc, runId)
   // D10: at 100% of the project's or the department's runner minutes the run is stopped (the task fails).
@@ -515,12 +522,12 @@ export async function agentHeartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: str
   }
   const [updated] = await deps.db
     .update(agentRuns)
-    .set({ heartbeatAt: now, leaseExpiresAt: leaseFrom(deps, now) })
-    .where(and(eq(agentRuns.id, runId), eq(agentRuns.runnerId, rc.runner.id), eq(agentRuns.state, 'running'), gt(agentRuns.leaseExpiresAt, now)))
+    .set(contactAt(deps, now))
+    .where(and(eq(agentRuns.id, runId), eq(agentRuns.runnerId, rc.runner.id), eq(agentRuns.state, 'running'), liveAt(now)))
     .returning()
   if (!updated) throw invalidState('run_not_active')
   deps.bus.publish({ type: 'run.heartbeat', projectId: task.projectId, workItemId: task.workItemId, taskId: null, conversationId: null, personId: null })
-  return { leaseExpiresAt: updated.leaseExpiresAt.toISOString() }
+  return { leaseExpiresAt: updated.leaseExpiresAt.toISOString(), holdUntil: (updated.holdUntil ?? updated.leaseExpiresAt).toISOString() }
 }
 
 /** A progress note on an agent run: the `run.progress` event (shown on the card) and a longer lease. No knowledge entry. */
@@ -529,7 +536,7 @@ export async function agentProgress(deps: RunnerDeps, rc: RunnerCtx, input: Prog
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { run, task } = await lockLiveAgentRun(ctx.tx, rc, input.runId, now)
     if (task.state !== 'running') throw invalidState('task_unavailable')
-    await ctx.tx.update(agentRuns).set({ heartbeatAt: now, leaseExpiresAt: leaseFrom(deps, now) }).where(eq(agentRuns.id, run.id))
+    await ctx.tx.update(agentRuns).set(contactAt(deps, now)).where(eq(agentRuns.id, run.id))
     await recordEvent(ctx, {
       type: 'run.progress',
       projectId: task.projectId,
@@ -622,7 +629,13 @@ export async function endAgentRun(
 ): Promise<boolean> {
   const [ended] = await ctx.tx
     .update(agentRuns)
-    .set({ state: opts.state, endedAt: opts.now ?? sql`now()`, error: opts.error ?? null, ...(opts.usage ? { usage: opts.usage } : {}) })
+    .set({
+      state: opts.state,
+      endedAt: opts.now ?? sql`now()`,
+      error: opts.error ?? null,
+      heldSeconds: heldThrough(opts.now ?? sql`now()`),
+      ...(opts.usage ? { usage: opts.usage } : {}),
+    })
     .where(and(eq(agentRuns.id, run.id), eq(agentRuns.state, 'running'), opts.where))
     .returning()
   if (!ended) return false
@@ -656,20 +669,31 @@ export async function endAgentRun(
 }
 
 /**
- * Part of `runner-lease-sweep`: agent runs whose lease passed are `expired` (a strike); runs past their task's
+ * Part of `runner-lease-sweep`: agent runs whose lease and hold passed are `expired` (a strike); runs past their task's
  * timeout plus the grace fail the task (`timeout`); tasks queued longer than `AGENT_QUEUE_DAYS` expire. One
  * transaction each; one failure does not stop the sweep.
  */
 export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
   const now = nowOf(deps)
   const running = await deps.db
-    .select({ id: agentRuns.id, runnerId: agentRuns.runnerId, agentTaskId: agentRuns.agentTaskId, startedAt: agentRuns.startedAt, leaseExpiresAt: agentRuns.leaseExpiresAt, timeout: agentTasks.timeoutMinutes })
+    .select({
+      id: agentRuns.id,
+      runnerId: agentRuns.runnerId,
+      agentTaskId: agentRuns.agentTaskId,
+      state: agentRuns.state,
+      startedAt: agentRuns.startedAt,
+      leaseExpiresAt: agentRuns.leaseExpiresAt,
+      holdUntil: agentRuns.holdUntil,
+      heldSeconds: agentRuns.heldSeconds,
+      timeout: agentTasks.timeoutMinutes,
+    })
     .from(agentRuns)
     .innerJoin(agentTasks, eq(agentTasks.id, agentRuns.agentTaskId))
     .where(eq(agentRuns.state, 'running'))
   for (const r of running) {
-    const expired = r.leaseExpiresAt < now
-    const late = timedOut(r, { timeoutMinutes: r.timeout }, now)
+    const expired = !isLive(r, now)
+    // A held run is not working (its runner is silent): its timeout waits until it is back.
+    const late = !isHeld(r, now) && timedOut(r, { timeoutMinutes: r.timeout }, now)
     if (!expired && !late) continue
     try {
       await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
@@ -677,7 +701,7 @@ export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
         if (late) {
           await endAgentRun(ctx, r, task, { state: 'failed', reason: 'timeout', error: 'timeout', failTask: true, now })
         } else {
-          await endAgentRun(ctx, r, task, { state: 'expired', reason: 'lease_expired', where: lt(agentRuns.leaseExpiresAt, now), now })
+          await endAgentRun(ctx, r, task, { state: 'expired', reason: 'lease_expired', where: deadAt(now), now })
         }
       })
     } catch (err) {

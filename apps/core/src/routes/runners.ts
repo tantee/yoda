@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { emptyPatch, forbidden, HttpError, invalidState, notFound, notStaff, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { people, runners, runnerSettings } from '../db/schema.js'
 import { nowOf, takeLimit } from '../local/http.js'
+import { releaseHeldRun } from '../runners/claims.js'
 import { createPairing, redeemPairing, runnerRepos, runnerSelf } from '../runners/pairing.js'
 import { authenticateRunner, getRunner, listRunners, meFromPerson, revokeRunner, RUNNER_VERSION_HEADER, type RunnerRow } from '../runners/records.js'
 import { newRunnerToken } from '../runners/tokens.js'
@@ -139,6 +140,14 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     const row = await ownRunner(request)
     await revokeRunner(app.deps, request.me, row.id)
     return getRunner(db(), row.id)
+  })
+
+  /** Stop waiting for a held run's silent runner: the task goes back to the queue (see `releaseHeldRun`). */
+  app.post('/runs/:id/release-hold', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await releaseHeldRun(app.deps, request.me, id)
+    return reply.code(204).send()
   })
 
   app.get('/admin/runner-settings', async (request) => {

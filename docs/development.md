@@ -268,7 +268,9 @@ plain-http `coreUrl` off this machine.
   queue), works it and exits.
 - `yoda-runner start` polls every `pollSeconds`, claims and works up to `maxConcurrent` tasks, and
   waits when core refuses with `outside_hours`, a pause or `at_capacity`. SIGINT / SIGTERM stops
-  polling, aborts the agents and gives their tasks back to the queue (not counted as failures).
+  polling and aborts the agents. With core 1.25 or later the runs stay held for this runner (see below) and
+  `start` continues them when it comes back; with an older core, or the hold set to 0, their tasks go back to
+  the queue (not counted as failures).
   A runner set to **on demand** in the portal may not poll: core refuses (`on_demand_runner`) and
   `start` exits with code 2.
 - A run that asks a person (`ask_human`) stops without pushing; it is picked up again once the
@@ -284,12 +286,37 @@ plain-http `coreUrl` off this machine.
   heartbeat and the runner stops (not a failure). Heartbeats go every min(60 s, lease / 3); core's
   `RUNNER_LEASE_SECONDS` is at least 180.
 
+**Network loss, sleep and restarts (1.25).** Core holds a run whose runner went silent for that runner, for
+`RUNNER_HOLD_HOURS` (default 24 h) from its last contact: the task stays in progress, no other runner takes it, and
+the time held counts neither as runner minutes nor toward an agent task's time limit.
+
+- Every call to core that fails on the network (offline, Wi-Fi dropped, DNS down, core restarting behind its
+  proxy) is retried with backoff (2 s doubling, at most a minute apart) until it works or the run's hold (its lease,
+  with no hold) runs out. Heartbeats keep going; the log says `cannot reach core (…); core keeps the run until …`
+  once, and `core is reachable again` when it is back. A push that fails on the network is retried the same way.
+  An answer from core (a refusal) is never retried.
+- When Claude Code stops on a network or API error (a connection error, API status 408/429/5xx/529), the runner
+  keeps the worktree, waits until core answers, and continues the same session with `claude --resume <run id>` in
+  the same directory, up to `agentResumes` times (config, default 5, 0 to turn off). Waiting does not count toward
+  `maxTurnsMinutes`. Each run's Claude session id is its run id. Codex runs are not resumed: a Codex run that
+  fails on the network fails as before, and the next run gets the handover below.
+- On a stop (`service stop`, a restart, an update, the machine shutting down) a held run keeps its worktree and a
+  small state file (`<workRoot>/<runId>.run.json`, 0600, no secrets). When `start` comes back it asks core for its
+  runs (`my_runs`) before polling, and continues each held one from the same worktree and session. A held run the
+  machine has no state or worktree for (another machine, a wiped `workRoot`) is given back at once (reason
+  `runner_lost_state: …`, not a failure), so the queue does not wait out the hold.
+- Past the hold, core's sweep expires the run and the task goes back to the queue. PM or admin can end the wait
+  early on the task page (**เลิกรอ ให้รันเนอร์อื่นทำ**), or cancel the task. The next run's context pack has
+  **Previous attempts**: how each earlier run ended and why, its progress notes, the knowledge entries the task
+  already wrote (writing the same type and title again updates the draft instead of adding a duplicate), and for
+  code the hint that the worktree starts from the branch an earlier run pushed.
+
 **What the agent may do (Claude Code).** Runs are headless with `--permission-mode` from the config
 (default `acceptEdits`; avoid `bypassPermissions` outside a sandbox) and tool lists from
 `allowedTools` / `disallowedTools`. The defaults allow the `yoda` MCP tools and `git add` / `commit` /
 `status` / `diff` / `log`, and deny `git push` / `checkout` / `switch` / `branch` / `reset --hard` /
 `remote` plus the run lifecycle tools (`claim_task`, `heartbeat`, `open_merge_request`,
-`submit_result`, `release_task`, `list_available_tasks`), which the runner calls itself. Whatever the
+`submit_result`, `release_task`, `list_available_tasks`, `my_runs`), which the runner calls itself. Whatever the
 agent does, the runner refuses to push anything but the run's branch, and core refuses MRs from the
 default branch. The default `allowedTools` permit only git, so an agent cannot build or run tests until
 you allow it. Add the commands your projects need to `allowedTools`, per runner and capability, e.g. a

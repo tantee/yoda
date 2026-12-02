@@ -8,6 +8,7 @@ import {
   ClaimInput,
   ListStaleInput,
   ListTasksInput,
+  MyRunsInput,
   MarkCheckedInput,
   OpenMrInput,
   ProgressInput,
@@ -26,7 +27,7 @@ import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
 import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
-import { claimTask, heartbeat, listAvailableTasks, releaseRun, type RunnerCtx } from '../runners/claims.js'
+import { claimTask, heartbeat, listAvailableTasks, myRuns, releaseRun, type RunnerCtx } from '../runners/claims.js'
 import { openMergeRequest } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
@@ -59,13 +60,19 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     claim_task: tool({
       description:
-        'Claim a task to work on it. Returns { runId, leaseExpiresAt }. Keep the lease alive with heartbeat (every minute); every other run tool takes the runId.',
+        'Claim a task to work on it. Returns { runId, leaseExpiresAt, holdUntil }. Keep the lease alive with heartbeat (every minute); every other run tool takes the runId. If the runner goes silent past the lease, the run is held for it until holdUntil: any call on the run (heartbeat first) revives it.',
       input: ClaimInput,
       run: async (i) => {
         if (await isAgentTask(deps, i.taskId)) return claimAgentTask(deps, rc, i.taskId)
         const { run } = await claimTask(deps, rc, i.taskId)
-        return { runId: run.id, leaseExpiresAt: run.leaseExpiresAt }
+        return { runId: run.id, leaseExpiresAt: run.leaseExpiresAt, holdUntil: run.holdUntil ?? run.leaseExpiresAt }
       },
+    }),
+    my_runs: tool({
+      description:
+        "This runner's own live runs: running, or held for it after it went silent (network down, asleep, restarted) until holdUntil. A runner that restarts continues these first (heartbeat revives a held run), or releases one it cannot continue. Returns { runs }.",
+      input: MyRunsInput,
+      run: async () => ({ runs: await myRuns(deps, rc) }),
     }),
     heartbeat: tool({
       description: 'Extend the lease of your run. Call it about once a minute while you work. Returns { leaseExpiresAt }.',
@@ -228,7 +235,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.24.1' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.25.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

@@ -1,6 +1,6 @@
 {
   "name": "@yoda/extension",
-  "version": "1.24.1",
+  "version": "1.25.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",

@@ -59,6 +59,7 @@ const FIELD_KEYS = {
   gitlabWebhookSecret: 'gitlab.webhookSecret',
   portalUrl: 'org.publicUrl',
   runnerLeaseSeconds: 'runners.leaseSeconds',
+  runnerHoldHours: 'runners.holdHours',
   mcpEnabled: 'runners.mcpEnabled',
   smtpHost: 'smtp.host',
   smtpPort: 'smtp.port',

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AccountType, AgentRunState, RunnerCapability, RunnerKind, RunnerMode } from '@yoda/shared'
-import { heartbeatAgeMinutes, RUNNER_UPGRADE_COMMAND, runnerOutdated, runnerStatus, sortRunners, waitingFor, withinHours } from '../app/utils/runners'
+import { heartbeatAgeMinutes, heldInfo, RUNNER_UPGRADE_COMMAND, runnerOutdated, runnerStatus, sortRunners, waitingFor, withinHours } from '../app/utils/runners'
 import { isStaffPath, navItemsFor } from '../app/utils/nav'
 
 const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8'))
@@ -159,5 +159,20 @@ describe('runnerOutdated', () => {
     for (const loc of Object.values(LOCALES)) {
       for (const k of ['chip', 'older', 'unknown', 'hint']) expect(lookup(loc, `runners.upgrade.${k}`), k).toBeTruthy()
     }
+  })
+})
+
+describe('heldInfo', () => {
+  const now = new Date('2026-12-02T10:00:00Z')
+  const run = { state: 'running' as const, leaseExpiresAt: '2026-12-02T09:00:00Z', holdUntil: '2026-12-03T08:50:00Z' }
+  it('is held past the lease and before the hold', () => {
+    expect(heldInfo(run, now)).toEqual({ since: run.leaseExpiresAt, until: run.holdUntil })
+  })
+  it('is not held in contact, past the hold, without a hold, or when the run ended', () => {
+    expect(heldInfo({ ...run, leaseExpiresAt: '2026-12-02T10:05:00Z' }, now)).toBeNull()
+    expect(heldInfo({ ...run, holdUntil: '2026-12-02T09:30:00Z' }, now)).toBeNull()
+    expect(heldInfo({ ...run, holdUntil: run.leaseExpiresAt }, now)).toBeNull()
+    expect(heldInfo({ ...run, holdUntil: null }, now)).toBeNull()
+    expect(heldInfo({ ...run, state: 'expired' }, now)).toBeNull()
   })
 })

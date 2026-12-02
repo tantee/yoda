@@ -1,4 +1,4 @@
-import { olderVersion, RunnerCapability, type Runner, type Task, type WorkingHours } from '@yoda/shared'
+import { olderVersion, RunnerCapability, type Runner, type Task, type TaskRunSummary, type WorkingHours } from '@yoda/shared'
 
 /** Bangkok has no daylight saving: UTC+7 all year. */
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000
@@ -14,6 +14,21 @@ export function withinHours(h: WorkingHours | null, now: Date): boolean {
   if (!h.days.includes(bkk.getUTCDay())) return false
   const hhmm = `${String(bkk.getUTCHours()).padStart(2, '0')}:${String(bkk.getUTCMinutes()).padStart(2, '0')}`
   return hhmm >= h.start && hhmm < h.end
+}
+
+/**
+ * A running run whose lease has passed is held for its silent runner (network down, asleep, restarting) until
+ * `holdUntil` (core 1.22+): since when it is silent and until when it waits. Null when it is not held.
+ */
+export function heldInfo(
+  run: Pick<TaskRunSummary, 'state' | 'leaseExpiresAt' | 'holdUntil'>,
+  now: Date,
+): { since: string; until: string } | null {
+  if (run.state !== 'running' || !run.leaseExpiresAt || !run.holdUntil) return null
+  const lease = new Date(run.leaseExpiresAt).getTime()
+  const hold = new Date(run.holdUntil).getTime()
+  if (!(lease <= now.getTime() && now.getTime() < hold && hold > lease)) return null
+  return { since: run.leaseExpiresAt, until: run.holdUntil }
 }
 
 /** Whole minutes since a run's last heartbeat. */

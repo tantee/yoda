@@ -3,7 +3,8 @@ import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { agentRuns, aiCalls, discussions, events, people, projectMembers, projects, runners, runnerSettings, tasks, workItems } from '../src/db/schema.js'
-import { claimTask, expireLeases, heartbeat, listAvailableTasks, releaseRun, requireLiveRun, type RunnerCtx } from '../src/runners/claims.js'
+import { claimTask, expireLeases, heartbeat, listAvailableTasks, myRuns, releaseHeldRun, releaseRun, requireLiveRun, type RunnerCtx } from '../src/runners/claims.js'
+import { postProgress, writeKnowledge, getContextPack } from '../src/runners/work.js'
 import { meFromPerson, revokeRunner } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { deliverable } from '../src/routes/stream.js'
@@ -520,5 +521,80 @@ describe('task view', () => {
     expect(await parkedOf()).toBe(false)
     expect((await getTask(db, owner, implement.id)).parked).toBe(false)
     expect((await getTask(db, owner, draftTests.id)).parked).toBe(false)
+  })
+})
+
+describe('the hold: a silent runner\'s run waits for it (runner network resilience)', () => {
+  const HOUR = 3_600_000
+  beforeEach(() => {
+    deps = { ...deps, config: { ...deps.config, runnerHoldHours: 24 } }
+  })
+  const at = (ms: number) => (clock = new Date(WED_10.getTime() + ms))
+
+  it('past the lease the run is held: not expired, not claimable by another runner, and its runner can come back', async () => {
+    const rc = await runner(owner)
+    const { run } = await claimTask(deps, rc, implement.id)
+    expect(new Date(run.holdUntil!).getTime()).toBe(WED_10.getTime() + 24 * HOUR)
+    at(2 * HOUR) // network down for two hours
+    await expireLeases(deps)
+    expect((await runsOf(implement.id))[0]).toMatchObject({ state: 'running' })
+    await refused(claimTask(deps, await runner(owner, { name: 'other' }), implement.id), 'task_unavailable')
+    expect(await myRuns(deps, rc)).toEqual([expect.objectContaining({ runId: run.id, kind: 'task', taskId: implement.id, held: true })])
+    const detail = (await getTask(await testDb(), owner, implement.id)).run!
+    expect(detail).toMatchObject({ state: 'running', runId: run.id, holdUntil: new Date(WED_10.getTime() + 24 * HOUR).toISOString() })
+    expect(new Date(detail.leaseExpiresAt!).getTime()).toBeLessThan(clock.getTime())
+    // Back: the heartbeat revives it, the lease and hold start again, and the silent time is counted as held.
+    const hb = await heartbeat(deps, rc, run.id)
+    expect(new Date(hb.holdUntil).getTime()).toBe(clock.getTime() + 24 * HOUR)
+    const [r] = await runsOf(implement.id)
+    expect(r!.heldSeconds).toBe(2 * 3600 - 600)
+    expect(await myRuns(deps, rc)).toEqual([expect.objectContaining({ runId: run.id, held: false })])
+  })
+
+  it('past the hold the sweep expires it (a strike) and the runner can no longer come back', async () => {
+    const rc = await runner(owner)
+    const { run } = await claimTask(deps, rc, implement.id)
+    at(24 * HOUR + 1000)
+    await expireLeases(deps)
+    expect((await runsOf(implement.id))[0]).toMatchObject({ state: 'expired' })
+    await refused(heartbeat(deps, rc, run.id), 'run_not_active')
+    expect(await myRuns(deps, rc)).toEqual([])
+    expect(await listed(rc)).toEqual([implement.id])
+  })
+
+  it('a PM, an admin or the runner\'s owner can stop waiting: released, no strike, back in the queue', async () => {
+    const db = await testDb()
+    const rc = await runner(owner)
+    const { run } = await claimTask(deps, rc, implement.id)
+    // Not held yet: refused.
+    await refused(releaseHeldRun(deps, owner, run.id), 'not_held')
+    at(HOUR)
+    await expect(releaseHeldRun(deps, other, run.id)).rejects.toMatchObject({ statusCode: 404 })
+    const pm = await person('pm')
+    await db.insert(projectMembers).values({ projectId, personId: pm.id, roles: ['PM'] })
+    await releaseHeldRun(deps, pm, run.id)
+    expect((await runsOf(implement.id))[0]).toMatchObject({ state: 'released' })
+    const [ev] = await db.select().from(events).where(eq(events.type, 'run.released'))
+    expect(ev).toMatchObject({ reason: 'hold_released', actorId: pm.id })
+    expect(await listed(rc)).toEqual([implement.id])
+    await refused(heartbeat(deps, rc, run.id), 'run_not_active')
+  })
+
+  it('the next run gets the previous attempts: how they ended, their progress, and the knowledge already written', async () => {
+    const rc = await runner(owner)
+    const { run } = await claimTask(deps, rc, implement.id)
+    // The first run of a task has none.
+    expect((await getContextPack(deps, rc, run.id)).text).not.toContain('# Previous attempts')
+    await postProgress(deps, rc, { runId: run.id, note: 'Surveyed his-service; drafted N-01 and N-02' })
+    await writeKnowledge(deps, rc, { runId: run.id, type: 'fact', title: 'N-01 overview', body: 'x' })
+    at(HOUR)
+    await releaseHeldRun(deps, owner, run.id)
+    const next = await claimTask(deps, rc, implement.id)
+    const { text } = await getContextPack(deps, rc, next.run.id)
+    expect(text).toContain('# Previous attempts')
+    expect(text).toContain('Why it ended: released by dev while waiting for the runner')
+    expect(text).toContain('Surveyed his-service; drafted N-01 and N-02')
+    expect(text).toMatch(/- fact `[0-9a-f-]{36}` \[draft\] N-01 overview/)
+    expect(text).toContain('git log')
   })
 })
