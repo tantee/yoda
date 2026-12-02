@@ -148,6 +148,9 @@ const stateLabel = computed(() => {
         </div>
       </div>
     </template>
+    <template v-else-if="card.type === 'agent_task'">
+      <AgentChatTask v-if="staff" :id="card.agentTaskId" />
+    </template>
     <template v-else-if="card.type === 'link'">
       <div class="action-card__row">
         <span class="action-card__icon action-card__icon--info"><v-icon icon="mdi-link-variant" size="18" aria-hidden="true" /></span>

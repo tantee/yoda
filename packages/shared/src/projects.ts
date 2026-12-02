@@ -29,6 +29,8 @@ export const Project = z.object({
   knowledgeRefresh: z.boolean().nullable().default(null),
   /** Monthly runner minutes for agent tasks (D10); null = no limit. */
   runnerMinutesBudget: z.number().int().nullable().default(600),
+  /** May agent tasks run commands (tests, scripts) on the runner (D5)? On by default; the ceiling for every preset (D3). */
+  agentExec: z.boolean().default(true),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
@@ -95,6 +97,7 @@ export const ProjectPatch = z
     knowledgeReviewDays: z.number().int().min(7).max(730),
     knowledgeRefresh: z.boolean().nullable(),
     runnerMinutesBudget: RunnerMinutesBudget.nullable(),
+    agentExec: z.boolean(),
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

@@ -41,7 +41,7 @@ export type IsoDate = z.infer<typeof IsoDate>
 export const TaskGate = z.enum(['test-deployment'])
 export type TaskGate = z.infer<typeof TaskGate>
 
-export const TaskCapability = z.enum(['draft-text', 'analyze-repo', 'code-change', 'run-tests'])
+export const TaskCapability = z.enum(['draft-text', 'analyze-repo', 'code-change', 'run-tests', 'agent'])
 export type TaskCapability = z.infer<typeof TaskCapability>
 
 /** Project roles plus REQUESTER: the person who asked for the work. */
@@ -56,6 +56,19 @@ export const TemplateTask = z.object({
   instructions: LocalizedText,
   dependsOn: z.array(z.string()).default([]),
   capability: TaskCapability.optional(),
+  /**
+   * `capability: "agent"` only: the agent task queued when the step opens (agent tasks §4). `preset` is a built-in
+   * preset key (`explore`, `investigate`) or a department preset's key; `goal` is what to ask, with the work item
+   * as context. The step task is done when a person keeps the result; it is skipped at once (with a note) when the
+   * task needs the code and the project has no linked repository or no runner that takes agent tasks.
+   */
+  agent: z
+    .object({
+      preset: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/),
+      goal: LocalizedText,
+      web: z.boolean().default(true),
+    })
+    .optional(),
   /**
    * A gate Yoda completes itself (human tasks only): `test-deployment` is accepted by the system once the work
    * item's merged change is deployed to the project's test environment, or at once when the project has none.
@@ -139,6 +152,8 @@ export function validateTemplate(def: WorkflowTemplateDef): string[] {
       }
       if (task.type === 'ai' && !task.capability) problems.push(`ai task ${task.key} must declare a capability`)
       if (task.type !== 'ai' && task.capability) problems.push(`task ${task.key} must not declare a capability (only ai tasks may)`)
+      if (task.capability === 'agent' && !task.agent) problems.push(`agent task ${task.key} must name its agent preset and goal`)
+      if (task.agent && task.capability !== 'agent') problems.push(`task ${task.key}: only agent tasks may have an agent block`)
       if (task.gate && (task.type !== 'human' || task.role === 'REQUESTER')) problems.push(`gate task ${task.key} must be a staff human task`)
       if (task.heldByBlockingDefects && task.type !== 'approval') problems.push(`task ${task.key}: only approval tasks may be held by blocking defects`)
       if (task.role === 'REQUESTER' && task.type !== 'human' && task.type !== 'approval') {
@@ -359,6 +374,13 @@ export const EventType = z.enum([
    */
   'agent_task.created', 'agent_task.cancelled', 'agent_task.submitted', 'agent_task.accepted', 'agent_task.discarded',
   'agent_task.failed', 'agent_task.expired',
+  /**
+   * Phase 3: the secretary proposed a task (a card; payload `{ agentTaskId, why }`), a person confirmed or declined
+   * it, a workflow step skipped its agent task (no repository or agent runner), a department or project preset was
+   * saved or archived (payload `{ presetId, key, version }`).
+   */
+  'agent_task.proposed', 'agent_task.confirmed', 'agent_task.declined', 'agent_task.skipped', 'agent_task.rerouted',
+  'agent_preset.saved', 'agent_preset.archived',
   /** Live-only (never stored in `events`): a message was posted in `conversationId`. */
   'message.created',
   /** Live-only (never stored in `events`): a notification was created for `personId`. */

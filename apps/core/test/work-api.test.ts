@@ -223,7 +223,7 @@ describe('work API', () => {
     expect(d.steps.map((s) => s.status)).toEqual(['done', 'done', 'current', 'pending'])
     // Tasks follow step order, then template order, then attempt.
     expect(d.tasks.map((t) => t.templateTaskKey)).toEqual([
-      'accept-bug', 'implement', 'draft-tests', 'review-code', 'deploy-test', 'verify',
+      'accept-bug', 'investigate', 'implement', 'draft-tests', 'review-code', 'deploy-test', 'verify',
     ])
     const seqTypes = (await timelineOf(app, pm, wi.id)).map((e) => e.type)
     expect(seqTypes[0]).toBe('work_item.created')

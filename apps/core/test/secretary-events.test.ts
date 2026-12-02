@@ -54,7 +54,7 @@ async function setup(noAi = false) {
     { projectId, personId: dev.id, roles: ['DEV'] },
     { projectId, personId: qc.id, roles: ['QC'] },
   ])
-  return { projectId, pm, dev, qc, nurse }
+  return { projectId, pm, dev, qc, nurse, noAi }
 }
 
 const run = <T>(me: Me | null, fn: Parameters<typeof runWork<T>>[2]) =>
@@ -85,6 +85,8 @@ async function complete(s: Setup, wi: string, key: string, me: Me, result: Parti
 async function finish(s: Setup, wi: string, closer: Me = s.pm) {
   const approve = { decision: 'approve' as const }
   await complete(s, wi, 'accept-bug', s.pm, approve)
+  // The agent step: skipped without a linked repository; in a noAi project it waits for a person.
+  if (s.noAi) await complete(s, wi, 'investigate', s.dev, { text: 'ดูแล้ว' })
   await complete(s, wi, 'implement', s.dev, { text: 'แก้ query ให้ใช้ index ของคุณเดฟ' })
   await complete(s, wi, 'draft-tests', s.qc, { text: 'tests' })
   await complete(s, wi, 'review-code', s.dev, approve)

@@ -29,9 +29,11 @@ const presets = ref<AgentPresetView[]>([])
 const error = ref('')
 const busyId = ref<string | null>(null)
 const dialogOpen = ref(false)
+const editing = ref<AgentTask | null>(null)
+const editOpen = computed({ get: () => !!editing.value, set: (v: boolean) => { if (!v) editing.value = null } })
 
 const tasks = computed(() => agentTasksFor(list.value?.tasks ?? [], props.taskId))
-const presetTitle = (key: string) => presets.value.find(p => p.key === key)?.title ?? null
+const presetTitle = (key: string) => presets.value.find(p => !p.id && p.key === key)?.title ?? null
 const titleOf = (x: AgentTask) => (!props.taskId && x.taskId ? (props.taskTitles?.[x.taskId] ?? null) : null)
 const showAsk = computed(() => props.canAsk && props.active && !props.noAi)
 const waiting = computed(() => tasks.value.some(x => x.state === 'queued'))
@@ -42,7 +44,7 @@ async function load() {
   try {
     const [l, ps] = await Promise.all([
       api<AgentTaskList>(`/work-items/${props.workItemId}/agent-tasks`),
-      presets.value.length ? Promise.resolve(presets.value) : api<AgentPresetView[]>('/agent-presets').catch(() => [] as AgentPresetView[]),
+      presets.value.length ? Promise.resolve(presets.value) : api<AgentPresetView[]>(`/agent-presets?projectId=${props.projectId}`).catch(() => [] as AgentPresetView[]),
     ])
     if (mine !== seq) return
     list.value = l
@@ -53,11 +55,11 @@ async function load() {
   }
 }
 
-async function act(x: AgentTask, what: 'cancel' | 'accept' | 'discard') {
+async function act(x: AgentTask, what: 'cancel' | 'accept' | 'discard' | 'confirm' | 'decline' | 'gateway', body: Record<string, unknown> = {}) {
   busyId.value = x.id
   error.value = ''
   try {
-    await api(`/agent-tasks/${x.id}/${what}`, { method: 'POST' })
+    await api(`/agent-tasks/${x.id}/${what}`, { method: 'POST', body })
     await load()
   } catch (e) {
     error.value = agentErrorText(e, t, te)
@@ -102,11 +104,17 @@ watch(() => props.workItemId, load)
         @cancel="act(x, 'cancel')"
         @accept="act(x, 'accept')"
         @discard="act(x, 'discard')"
+        @confirm="act(x, 'confirm')"
+        @decline="act(x, 'decline')"
+        @gateway="act(x, 'gateway')"
+        @edit="editing = x"
+        :no-runner="!list.runnersOnline"
       />
       <p class="text-caption text-medium-emphasis px-4 pb-3 mb-0" data-testid="agent-month">
         {{ t('agentTasks.intro') }} {{ list.monthBudget == null ? t('agentTasks.monthMinutes', { n: list.monthMinutes }) : t('agentTasks.monthMinutesOf', { n: list.monthMinutes, budget: list.monthBudget }) }}
       </p>
     </v-card>
+ <AgentConfirmDialog v-if="editing" v-model="editOpen" :task="editing" @confirm="(b) => { const x = editing!; editing = null; void act(x, 'confirm', b) }" />
     <AgentTaskDialog v-model="dialogOpen" :work-item-id="workItemId" :project-id="projectId" :task-id="taskId" @created="created" />
   </section>
 </template>

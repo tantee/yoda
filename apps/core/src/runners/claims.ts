@@ -202,6 +202,7 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string)
           task.assigneeId === null &&
           !!tt?.capability &&
           tt.capability !== 'draft-text' &&
+          tt.capability !== 'agent' &&
           runner.capabilities.includes(tt.capability) &&
           !(await gaveUp(tx, task.id)))
     if (!eligible) throw invalidState('task_unavailable')

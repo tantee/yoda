@@ -100,6 +100,7 @@ onMounted(load)
           </v-table>
         </template>
       </v-card>
+      <AgentPresetEditor class="mt-4" />
     </template>
   </div>
 </template>

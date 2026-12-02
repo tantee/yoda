@@ -16,6 +16,10 @@ import { lockItem, memberRoles } from '../work/engine.js'
 import { canSeeProject, getMyAnswers, getMyRequests, getTodo, getWorkItemDetail, listTemplates, listWorkItems } from '../work/queries.js'
 import { latestTemplate } from '../workflow/seed.js'
 import { projectContextBlock } from '../ai/project-context.js'
+import { lockProject } from '../projects/access.js'
+import { presetByKey } from '../agent-tasks/presets.js'
+import { secretaryMayStart } from '../agent-tasks/secretary.js'
+import { insertAgentTask, taskRepos } from '../agent-tasks/service.js'
 
 /**
  * A tool's write, applied only after the model's reply succeeded, in the same transaction that posts the reply
@@ -418,6 +422,65 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
       }),
     }),
 
+    propose_agent_task: tool({
+      description:
+        "Hand a task to a runner agent when the answer needs the current code, a long read, running the tests, or fresher facts than Yoda's knowledge holds, or when the person asks for a runner. Write the goal as the person would. presetKey: explore (how the code works, impact), investigate (root cause of a bug, with a proposed patch), custom (anything else), or a department or project preset's key. needsCode false: no repository is read (it may then run on Yoda's own AI). In a propose project, or when it needs the web or the day's cap is reached, this becomes a card the person confirms; in an auto-assign project a task without the web may start at once. Say why in one line (shown on the card).",
+      inputSchema: z.object({
+        projectId: uuid,
+        workItemId: uuid.optional(),
+        goal: z.string().trim().min(3).max(4000),
+        presetKey: z.string().trim().max(40).optional(),
+        needsCode: z.boolean().default(true),
+        web: z.boolean().default(false),
+        why: z.string().trim().min(1).max(300),
+      }),
+      execute: guarded(async (input) => {
+        requireInScope(scope, input.projectId)
+        requireOwnItem(scope, input.workItemId)
+        await seeProject(input.projectId)
+        if (input.workItemId) {
+          const { item } = await seeWorkItem(input.workItemId)
+          if (item.projectId !== input.projectId) throw new ToolRefusal('That work item is not in that project.')
+          if (item.state !== 'active') throw new ToolRefusal('That work item is no longer active.')
+        }
+        const key = input.presetKey ?? (input.needsCode ? 'explore' : 'custom')
+        const preset = await presetByKey(db, input.projectId, key)
+        if (!preset || !preset.startableBy.includes('secretary')) {
+          throw new ToolRefusal('Unknown agent preset. Use explore, investigate or custom, or a preset the team has added.')
+        }
+        const first = await secretaryMayStart(db, { projectId: input.projectId, personId: me.id, web: input.web, preset })
+        pending.push(async (ctx) => {
+          if (!me.isAdmin && !(await memberRoles(ctx.tx, input.projectId, me.id))) throw notFound()
+          // The daily caps are counted under the project lock, so two answers never both pass the last slot.
+          await lockProject(ctx.tx, input.projectId, 'exclusive')
+          if (input.workItemId) {
+            const locked = await lockItem(ctx.tx, input.workItemId)
+            if (locked.state !== 'active') throw new ToolRefusal('That work item is no longer active.')
+          }
+          const decision = await secretaryMayStart(ctx.tx, { projectId: input.projectId, personId: me.id, web: input.web, preset })
+          const repoIds = input.needsCode ? await taskRepos(ctx.tx, input.projectId, input.workItemId ?? null) : []
+          const agentTaskId = await insertAgentTask(ctx, {
+            projectId: input.projectId,
+            workItemId: input.workItemId ?? null,
+            taskId: null,
+            preset: input.needsCode ? preset : { ...preset, repos: false },
+            goal: input.goal,
+            repoIds,
+            web: input.web,
+            createdBy: me.id,
+            origin: 'secretary',
+            state: decision.start ? 'queued' : 'proposed',
+            why: input.why,
+            autoStarted: decision.start,
+          })
+          return { type: 'agent_task', agentTaskId }
+        })
+        return first.start
+          ? { status: 'prepared', note: 'The task starts when your reply is sent; its card (progress and result) is attached to your reply.' }
+          : { status: 'prepared', note: 'A card is attached to your reply; nothing runs until the person confirms it.', why: first.why }
+      }),
+    }),
+
     save_note: tool({
       description: 'Save a note (a fact or a memory) to a project, or to one of its work items, as an unverified draft for the team to confirm.',
       inputSchema: z.object({
@@ -460,6 +523,8 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
   else delete tools.propose_work_item
   // Team internals (names, repositories, runners) never reach a thread a non-staff person reads.
   if (scope.requesterVisible || scope.hideStaffNames) delete tools.project_context
+  // Agent tasks are staff-only (D9): never proposed in a work item's thread, which a requester may read.
+  if (scope.requesterVisible || scope.hideStaffNames) delete tools.propose_agent_task
   if (scope.requesterVisible) {
     delete tools.search_knowledge
     delete tools.project_status

@@ -1,16 +1,90 @@
-import { AgentPresetKey, AgentTaskCreate } from '@yoda/shared'
+import { AgentPresetInput, AgentPresetKey, AgentTaskConfirm, AgentTaskCreate, ProjectAgentTaskCreate } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requireStaff } from '../auth/plugin.js'
-import { cancelAgentTask, createAgentTask, decideAgentTask, getAgentTask, listAgentTasks, listPresets, listProjectAgentTasks } from '../agent-tasks/service.js'
+import {
+  agentTasksByIds,
+  cancelAgentTask,
+  confirmAgentTask,
+  createAgentTask,
+  createProjectAgentTask,
+  decideAgentTask,
+  declineAgentTask,
+  getAgentTask,
+  listAgentTasks,
+  listProjectAgentTasks,
+  runOnGateway,
+} from '../agent-tasks/service.js'
+import { archivePreset, listEditablePresets, listPresets, savePreset } from '../agent-tasks/presets.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
+const PresetParams = z.object({ id: z.string().uuid(), presetId: z.string().uuid() })
 
 /** Agent tasks ("ให้ runner ช่วย"): staff only; requesters get 403 before any lookup (D9). */
 export function agentTaskRoutes(app: FastifyInstance): void {
+  /** Presets a staff member may start (`?projectId=`: with the department's and that project's). */
   app.get('/agent-presets', async (request) => {
     requireStaff(request)
-    return listPresets()
+    const { projectId } = z.object({ projectId: z.string().uuid().optional() }).parse(request.query)
+    return listPresets(app.deps.db, request.me, projectId)
+  })
+
+  // Department presets (admins) and project presets (the project's PMs): D3, a simple form in the portal.
+  app.get('/admin/agent-presets', async (request) => {
+    requireStaff(request)
+    return listEditablePresets(app.deps.db, request.me, null)
+  })
+  app.post('/admin/agent-presets', async (request, reply) => {
+    requireStaff(request)
+    return reply.status(201).send(await savePreset(app.deps, request.me, null, null, AgentPresetInput.parse(request.body)))
+  })
+  app.put('/admin/agent-presets/:id', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return savePreset(app.deps, request.me, null, id, AgentPresetInput.parse(request.body))
+  })
+  app.delete('/admin/agent-presets/:id', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await archivePreset(app.deps, request.me, null, id)
+    return reply.status(204).send()
+  })
+  app.get('/projects/:id/agent-presets', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return listEditablePresets(app.deps.db, request.me, id)
+  })
+  app.post('/projects/:id/agent-presets', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return reply.status(201).send(await savePreset(app.deps, request.me, id, null, AgentPresetInput.parse(request.body)))
+  })
+  app.put('/projects/:id/agent-presets/:presetId', async (request) => {
+    requireStaff(request)
+    const { id, presetId } = PresetParams.parse(request.params)
+    return savePreset(app.deps, request.me, id, presetId, AgentPresetInput.parse(request.body))
+  })
+  app.delete('/projects/:id/agent-presets/:presetId', async (request, reply) => {
+    requireStaff(request)
+    const { id, presetId } = PresetParams.parse(request.params)
+    await archivePreset(app.deps, request.me, id, presetId)
+    return reply.status(204).send()
+  })
+
+  /** A task on the project (the chat's "ให้ runner ช่วย"; `conversationId` posts its card there). */
+  app.post('/projects/:id/agent-tasks', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const created = await createProjectAgentTask(app.deps, request.me, id, ProjectAgentTaskCreate.parse(request.body))
+    return reply.status(201).send(await getAgentTask(app.deps.db, request.me, created))
+  })
+
+  /** Agent tasks by id (`?ids=a,b`): the chat's cards. Tasks the person cannot see are left out. */
+  app.get('/agent-tasks', async (request) => {
+    requireStaff(request)
+    const { ids } = z.object({ ids: z.string().max(2000) }).parse(request.query)
+    const list = ids.split(',').map((s) => s.trim()).filter(Boolean)
+    return agentTasksByIds(app.deps.db, request.me, z.array(z.string().uuid()).max(50).parse(list))
   })
 
   app.get('/work-items/:id/agent-tasks', async (request) => {
@@ -45,6 +119,29 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     await cancelAgentTask(app.deps, request.me, id)
+    return getAgentTask(app.deps.db, request.me, id)
+  })
+
+  /** The secretary's card (D12): start it (optionally reworded or narrowed), or decline it. */
+  app.post('/agent-tasks/:id/confirm', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await confirmAgentTask(app.deps, request.me, id, AgentTaskConfirm.parse(request.body ?? {}))
+    return getAgentTask(app.deps.db, request.me, id)
+  })
+
+  app.post('/agent-tasks/:id/decline', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await declineAgentTask(app.deps, request.me, id)
+    return getAgentTask(app.deps.db, request.me, id)
+  })
+
+  /** D13 "ลองด้วย AI ในระบบ": a queued task runs on the gateway instead, without the code. */
+  app.post('/agent-tasks/:id/gateway', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await runOnGateway(app.deps, request.me, id)
     return getAgentTask(app.deps.db, request.me, id)
   })
 

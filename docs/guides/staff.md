@@ -315,3 +315,17 @@ with its result: a short summary with the agent's confidence, the full report wi
 investigation, a proposed patch you can copy. Choose **Keep** or **Discard**; **Cancel** stops one still waiting or
 running. If no runner that takes agent tasks is online, the request waits up to 7 days. Projects marked "Do not
 send to AI" have no agent tasks. A runner takes them only when its owner gave it the *Agent tasks* capability.
+
+Since 1.22.0 the list also offers your department's and your project's own **presets** (task templates an admin or a
+PM added): pick one, fill in its few boxes, and its goal is written for you. A preset that does not read code runs
+on Yoda's built-in AI instead of a runner (the card says so). You can also ask from the **chat**: **Ask a runner**
+above the message box, in your own chat (choose the project) or in a project thread; the card appears in the chat.
+When the assistant thinks an answer needs the current code or a long read, it proposes a runner task as a card in
+the chat with its reason: **Start**, **Edit first** (reword the goal or take permissions away) or **No thanks**. In
+auto-assign projects a task without the web may start at once (at most 5 a day per project and 3 per person). If a
+task waits with no runner online, **Try the built-in AI** runs it without the code.
+
+Some workflow steps now start a runner task themselves: a bug fix is investigated before it is implemented, and a
+software change's system design starts from an exploration of the existing code. The step's task is done when its
+owner (or a PM) keeps the result; **Discard** hands it back to people. A project with no linked repository or no
+runner that takes agent tasks skips these checks with a note.

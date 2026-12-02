@@ -1,5 +1,6 @@
 import {
   AGENT_PRESETS,
+  LIGHT_CONTEXT_CHARS,
   AGENT_QUEUE_DAYS,
   AGENT_RUN_STRIKES,
   AvailableTask,
@@ -113,7 +114,7 @@ export async function listAvailableAgentTasks(deps: RunnerDeps, rc: RunnerCtx, r
     .from(agentTasks)
     .innerJoin(projects, eq(projects.id, agentTasks.projectId))
     .leftJoin(workItems, eq(workItems.id, agentTasks.workItemId))
-    .where(and(eq(agentTasks.state, 'queued'), eq(projects.noAi, false), anchor, visible))
+    .where(and(eq(agentTasks.state, 'queued'), eq(agentTasks.route, 'runner'), eq(projects.noAi, false), anchor, visible))
     .orderBy(priorityRank, asc(agentTasks.createdAt), asc(agentTasks.id))
     .limit(100)
   const repos = await reposOf(deps.db, [...new Set(rows.flatMap((r) => r.a.repoIds))])
@@ -127,7 +128,7 @@ export async function listAvailableAgentTasks(deps: RunnerDeps, rc: RunnerCtx, r
     if (!own.every((r) => reaches(keys, r))) continue
     if (!spent.has(a.projectId)) spent.set(a.projectId, overBudget(await minutesUse(deps.db, a.projectId)))
     if (spent.get(a.projectId)) continue
-    const preset = AGENT_PRESETS[a.presetKey as keyof typeof AGENT_PRESETS] ?? AGENT_PRESETS.custom
+    const preset = taskPreset(a)
     out.push(
       AvailableTask.parse({
         kind: 'agent',
@@ -175,7 +176,8 @@ export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string
     if (!(await ownerSees(tx, rc, row.projectId))) throw notFound()
     if (!runner.capabilities.includes('agent')) throw invalidState('task_unavailable')
     if (row.state === 'running') throw invalidState('already_claimed')
-    if (row.state !== 'queued') throw invalidState('task_unavailable')
+    // A light run (§5.1) is core's own: never a runner's.
+    if (row.state !== 'queued' || row.route !== 'runner') throw invalidState('task_unavailable')
     if (row.workItemId) {
       const [item] = await tx.select({ state: workItems.state }).from(workItems).where(eq(workItems.id, row.workItemId))
       if (item?.state !== 'active') throw invalidState('task_unavailable')
@@ -249,23 +251,58 @@ export async function getAgentContextPack(
 ): Promise<{ text: string; code: RunCode; capability: 'agent'; agent: AgentPackInfo }> {
   const { task: a } = await liveAgentRun(deps, rc, runId)
   if (!(await canSeeProject(deps.db, rc.owner, a.projectId))) throw notFound()
-  const [project] = await deps.db.select().from(projects).where(eq(projects.id, a.projectId))
-  if (!project) throw notFound()
-  if (project.noAi) throw invalidState('no_ai')
-  const preset = AGENT_PRESETS[a.presetKey as keyof typeof AGENT_PRESETS] ?? AGENT_PRESETS.custom
-  const [requester] = a.createdBy ? await deps.db.select({ name: people.displayName }).from(people).where(eq(people.id, a.createdBy)) : []
-  const writesKnowledge = a.outputs.includes('knowledge')
+  const brief = await agentBrief(deps, a, { light: false })
   const repos = await reposOf(deps.db, a.repoIds)
   const code: RunCode = {
     repos: repos.map((r) => ({ repoId: r.id, path: r.path, webUrl: r.webUrl, defaultBranch: r.defaultBranch, issueIid: null, issueUrl: null, host: hostOf(r.webUrl), connection: r.connection })),
     branch: agentBranch(a.id),
   }
+  return {
+    text: brief.text,
+    code,
+    capability: 'agent',
+    agent: { presetKey: a.presetKey, outputs: a.outputs, exec: a.exec, web: brief.web, timeoutMinutes: a.timeoutMinutes, maxCostUsd: Number(a.maxCostUsd) },
+  }
+}
+
+/** The preset's title and instructions as the task recorded them (a department or project preset), else the built-in's. */
+export function taskPreset(a: Pick<AgentTaskRow, 'presetKey' | 'presetTitle' | 'instructions'>) {
+  const preset = AGENT_PRESETS[a.presetKey as keyof typeof AGENT_PRESETS] ?? AGENT_PRESETS.custom
+  return { key: preset.key, title: a.presetTitle ?? preset.title, instructions: a.instructions ?? preset.instructions }
+}
+
+/**
+ * The brief of an agent task, as a runner agent (or, `light`, the gateway's light run, §5.1) reads it: the goal
+ * (quoted), how to work, the limits, the repositories (read-only), the work item (and the anchored task), what Yoda
+ * knows about the project, confirmed documents and decisions, and knowledge related to the goal. Nothing marked
+ * "do not send to AI"; 409 `no_ai` for such a project. `web`: the task may use the web now (task and switches).
+ */
+export async function agentBrief(
+  deps: Pick<RunnerWorkDeps, 'db' | 'ai' | 'config'>,
+  a: AgentTaskRow,
+  opts: { light: boolean },
+): Promise<{ text: string; web: boolean }> {
+  const [project] = await deps.db.select().from(projects).where(eq(projects.id, a.projectId))
+  if (!project) throw notFound()
+  if (project.noAi) throw invalidState('no_ai')
+  const preset = taskPreset(a)
+  const [requester] = a.createdBy ? await deps.db.select({ name: people.displayName }).from(people).where(eq(people.id, a.createdBy)) : []
+  const writesKnowledge = a.outputs.includes('knowledge')
+  const repos = await reposOf(deps.db, a.repoIds)
   const withPatch = a.outputs.includes('patch')
   const web = a.web && (await webPolicy(deps.db, deps.config, { projectId: a.projectId })).enabled
+  const startedBy =
+    a.origin === 'schedule'
+      ? 'started by the knowledge-refresh schedule'
+      : a.origin === 'workflow'
+        ? 'started by a workflow step of the work item below'
+        : a.origin === 'secretary'
+          ? `proposed by the assistant for ${requester?.name ?? 'a staff member'}${a.why ? ` (why: ${a.why.replace(/\s+/g, ' ')})` : ''}`
+          : `asked by ${requester?.name ?? 'a staff member'}`
   const lines = [
     '# Agent task',
     '',
-    `**${preset.title.en}** / ${preset.title.th} (preset \`${preset.key}\`), ${a.createdBy ? `asked by ${requester?.name ?? 'a staff member'}` : 'started by the knowledge-refresh schedule'}.`,
+    `**${preset.title.en}** / ${preset.title.th} (preset \`${a.presetKey === 'custom' && a.presetTitle ? 'custom preset' : preset.key}\`), ${startedBy}.`,
     '',
     '## Goal (the person\'s words)',
     '',
@@ -277,24 +314,35 @@ export async function getAgentContextPack(
     '',
     '## Limits',
     '',
-    '- Read-only: do not create, change or delete files in the repositories; never commit, push, or create branches.',
-    a.exec
-      ? '- Commands: you may run the commands this runner allows (for example the test suite) inside the repositories; nothing else.'
-      : '- Commands: do not run commands other than reading files and git history.',
-    `- Time: about ${a.timeoutMinutes} minutes; the run is stopped after that. Cost cap: about $${Number(a.maxCostUsd).toFixed(2)}.`,
-    `- Hand back: a report${withPatch ? ' and, when you have one, a proposed patch as a ```diff block (not applied)' : ''}${writesKnowledge ? '; knowledge goes through the yoda write_knowledge and mark_knowledge_checked tools only (drafts people confirm)' : ''}.`,
+    ...(opts.light
+      ? [
+          '- You run inside Yoda without the code: no repositories, no commands. Answer from Yoda\'s knowledge below, the search_knowledge tool and (when allowed) the web. Say plainly what would need the code to confirm.',
+          '- Hand back: a report.',
+        ]
+      : [
+          '- Read-only: do not create, change or delete files in the repositories; never commit, push, or create branches.',
+          a.exec
+            ? '- Commands: you may run the commands this runner allows (for example the test suite) inside the repositories; nothing else.'
+            : '- Commands: do not run commands other than reading files and git history.',
+          `- Time: about ${a.timeoutMinutes} minutes; the run is stopped after that. Cost cap: about $${Number(a.maxCostUsd).toFixed(2)}.`,
+          `- Hand back: a report${withPatch ? ' and, when you have one, a proposed patch as a \`\`\`diff block (not applied)' : ''}${writesKnowledge ? '; knowledge goes through the yoda write_knowledge and mark_knowledge_checked tools only (drafts people confirm)' : ''}.`,
+        ]),
     web
-      ? '- Web: you may use the yoda web_search and fetch_url tools (never your own web tools). Cite every web page you use as evidence with its URL.'
+      ? `- Web: you may use the ${opts.light ? '' : 'yoda '}web_search and fetch_url tools${opts.light ? '' : ' (never your own web tools)'}. Cite every web page you use as evidence with its URL.`
       : '- Web: not allowed for this task.',
     ...(web ? ['', ...WEB_RULES.map((r) => `- ${r}`)] : []),
     '',
-    '## Repositories (read-only, on their default branch)',
-    '',
-    ...(repos.length
-      ? repos.map((r) => `- ${r.path} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}`)
-      : ['No repository is attached to this task.']),
-    '',
   ]
+  if (!opts.light) {
+    lines.push(
+      '## Repositories (read-only, on their default branch)',
+      '',
+      ...(repos.length
+        ? repos.map((r) => `- ${r.path} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}`)
+        : ['No repository is attached to this task.']),
+      '',
+    )
+  }
   if (a.workItemId) {
     const [item] = await deps.db.select().from(workItems).where(eq(workItems.id, a.workItemId))
     if (item) {
@@ -341,13 +389,8 @@ export async function getAgentContextPack(
     lines.push('# Related knowledge', '')
     for (const h of hits) lines.push(`### ${h.status === 'draft' ? '[UNVERIFIED DRAFT] ' : ''}${h.title.replace(/\s+/g, ' ')}`, '', fence([...h.body].slice(0, 3000).join('')), '')
   }
-  const text = [...lines.join('\n')].slice(0, 60_000).join('')
-  return {
-    text,
-    code,
-    capability: 'agent',
-    agent: { presetKey: a.presetKey, outputs: a.outputs, exec: a.exec, web, timeoutMinutes: a.timeoutMinutes, maxCostUsd: Number(a.maxCostUsd) },
-  }
+  const text = [...lines.join('\n')].slice(0, opts.light ? LIGHT_CONTEXT_CHARS : 60_000).join('')
+  return { text, web }
 }
 
 /** `project_context` for an agent run: its project unless `projectId` names another the owner sees. */
@@ -577,14 +620,16 @@ export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
   const stale = await deps.db
     .select({ id: agentTasks.id })
     .from(agentTasks)
-    .where(and(eq(agentTasks.state, 'queued'), lt(agentTasks.createdAt, new Date(now.getTime() - AGENT_QUEUE_DAYS * 86_400_000))))
+    .where(and(inArray(agentTasks.state, ['queued', 'proposed']), lt(agentTasks.createdAt, new Date(now.getTime() - AGENT_QUEUE_DAYS * 86_400_000))))
   for (const s of stale) {
     try {
       await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
         const task = await lockAgentTask(ctx.tx, s.id)
-        if (task.state !== 'queued') return
-        await ctx.tx.update(agentTasks).set({ state: 'expired', reason: 'no_runner', updatedAt: sql`now()` }).where(eq(agentTasks.id, task.id))
-        await recordAgentEvent(ctx, task, 'agent_task.expired', { reason: 'no_runner' })
+        if (task.state !== 'queued' && task.state !== 'proposed') return
+        // A card nobody confirmed, or a task no runner took (D13).
+        const reason = task.state === 'proposed' ? 'not_confirmed' : 'no_runner'
+        await ctx.tx.update(agentTasks).set({ state: 'expired', reason, updatedAt: sql`now()` }).where(eq(agentTasks.id, task.id))
+        await recordAgentEvent(ctx, task, 'agent_task.expired', { reason })
       })
     } catch (err) {
       console.error(`runner-lease-sweep: failed to expire agent task ${s.id}`, err)

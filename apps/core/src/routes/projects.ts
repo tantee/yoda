@@ -30,6 +30,7 @@ const toProject = (row: ProjectRow): Project =>
     knowledgeReviewDays: row.knowledgeReviewDays,
     knowledgeRefresh: row.knowledgeRefresh,
     runnerMinutesBudget: row.runnerMinutesBudget,
+    agentExec: row.agentExec,
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -254,6 +255,8 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.knowledgeReviewDays !== undefined) set.knowledgeReviewDays = patch.knowledgeReviewDays
       if (patch.knowledgeRefresh !== undefined) set.knowledgeRefresh = patch.knowledgeRefresh
       if (patch.runnerMinutesBudget !== undefined) set.runnerMinutesBudget = patch.runnerMinutesBudget
+      // Agent tasks may run commands (D5): the PM or an admin; the ceiling for every preset (D3).
+      if (patch.agentExec !== undefined) set.agentExec = patch.agentExec
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)
       }

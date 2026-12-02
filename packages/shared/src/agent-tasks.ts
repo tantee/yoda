@@ -8,10 +8,36 @@ const Localized = z.object({ th: z.string(), en: z.string() })
  * inputs it may read, what it hands back and what it may do. Phase 1: read-only, report out, anchored on a work
  * item (optionally one of its tasks), started by staff.
  */
-export const AgentTaskState = z.enum(['queued', 'running', 'submitted', 'accepted', 'discarded', 'cancelled', 'failed', 'expired'])
+export const AgentTaskState = z.enum(['proposed', 'queued', 'running', 'submitted', 'accepted', 'discarded', 'cancelled', 'failed', 'expired', 'declined'])
 export type AgentTaskState = z.infer<typeof AgentTaskState>
 /** States in which the task still waits for, or is worked by, a runner. */
 export const LIVE_AGENT_TASK_STATES = ['queued', 'running'] as const satisfies readonly AgentTaskState[]
+
+/**
+ * Who started the task (§4): a person (a button, or the chat), the secretary (`propose_agent_task`), a workflow
+ * step (`"capability": "agent"`) or a schedule (knowledge refresh).
+ */
+export const AgentOrigin = z.enum(['person', 'secretary', 'workflow', 'schedule'])
+export type AgentOrigin = z.infer<typeof AgentOrigin>
+
+/**
+ * Where it runs (§5.1): on a runner, or as a light run on core's AI gateway (one model call with Yoda's tools and
+ * the web: no repositories, no commands, no patch).
+ */
+export const AgentRoute = z.enum(['runner', 'gateway'])
+export type AgentRoute = z.infer<typeof AgentRoute>
+
+/** Can a task with these needs run on the gateway (§5.1)? No repositories, no commands, no patch. */
+export function lightRunnable(t: { repoIds: readonly unknown[]; exec: boolean; outputs: readonly string[] }): boolean {
+  return t.repoIds.length === 0 && !t.exec && !t.outputs.includes('patch')
+}
+
+/** A light run's context is cut to about this many characters (about 30k tokens, §5.1). */
+export const LIGHT_CONTEXT_CHARS = 90_000
+
+/** Secretary-started tasks a day that may run without a click in `auto-assign` projects (D12), per project and per person. */
+export const SECRETARY_AGENT_DAILY_PROJECT = 5
+export const SECRETARY_AGENT_DAILY_PERSON = 3
 
 export const AgentPresetKey = z.enum(['explore', 'investigate', 'custom', 'refresh'])
 export type AgentPresetKey = z.infer<typeof AgentPresetKey>
@@ -50,6 +76,8 @@ export type AgentPreset = {
   outputs: AgentOutput[]
   /** May the agent run commands (tests, scripts) from the runner's allowed list. */
   exec: boolean
+  /** Does the task read the project's repositories (a code preset)? Without, it can run on the gateway (§5.1). */
+  repos: boolean
   timeoutMinutes: number
   maxCostUsd: number
 }
@@ -70,6 +98,7 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     ].join('\n'),
     outputs: ['report'],
     exec: false,
+    repos: true,
     timeoutMinutes: 20,
     maxCostUsd: 1,
   },
@@ -87,6 +116,7 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     ].join('\n'),
     outputs: ['report', 'patch'],
     exec: true,
+    repos: true,
     timeoutMinutes: 45,
     maxCostUsd: 3,
   },
@@ -100,6 +130,7 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     instructions: 'Work towards the goal as stated. Report what you found or produced, with evidence, and what is left open.',
     outputs: ['report'],
     exec: false,
+    repos: true,
     timeoutMinutes: 30,
     maxCostUsd: 2,
   },
@@ -120,6 +151,7 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     ].join('\n'),
     outputs: ['report', 'knowledge'],
     exec: false,
+    repos: true,
     timeoutMinutes: 30,
     maxCostUsd: 2,
   },
@@ -128,6 +160,8 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
 /** `POST /work-items/:id/agent-tasks`: staff of the project, on an active work item that is not no-AI. */
 export const AgentTaskCreate = z.object({
   presetKey: z.enum(STAFF_AGENT_PRESETS).default('custom'),
+  /** A department or project preset (phase 3, D3): its instructions and limits; `presetKey` is then ignored. */
+  presetId: uuid.optional(),
   goal: z.string().trim().min(3).max(4000),
   /** One of the work item's tasks, to show the result on. */
   taskId: uuid.optional(),
@@ -140,6 +174,92 @@ export const AgentTaskCreate = z.object({
   web: z.boolean().optional(),
 })
 export type AgentTaskCreate = z.input<typeof AgentTaskCreate>
+
+/**
+ * `POST /projects/:id/agent-tasks`: a task on the project, not on a work item: from the chat ("ให้ runner ช่วย" in a
+ * conversation the person can read, whose result card shows there) or the project page.
+ */
+export const ProjectAgentTaskCreate = AgentTaskCreate.omit({ taskId: true }).extend({ conversationId: uuid.optional() })
+export type ProjectAgentTaskCreate = z.input<typeof ProjectAgentTaskCreate>
+
+/**
+ * `POST /agent-tasks/:id/confirm`: a person starts a task the secretary proposed (D12). They may reword the goal
+ * and narrow what it may do (never widen it).
+ */
+export const AgentTaskConfirm = z.object({
+  goal: z.string().trim().min(3).max(4000).optional(),
+  exec: z.literal(false).optional(),
+  web: z.literal(false).optional(),
+  repoIds: z.array(uuid).max(10).optional(),
+})
+export type AgentTaskConfirm = z.infer<typeof AgentTaskConfirm>
+
+/** Preset keys people write: lowercase words with dashes, never a built-in key. */
+const PresetKeyText = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{1,39}$/, 'lowercase letters, digits and dashes')
+  .refine((k) => !(AgentPresetKey.options as readonly string[]).includes(k), 'a built-in preset has this key')
+
+export const AgentPresetScope = z.enum(['built-in', 'department', 'project'])
+export type AgentPresetScope = z.infer<typeof AgentPresetScope>
+
+/** Who may start a preset (§3): staff by hand, or only PMs / DEVs of the project, the secretary, a workflow step. */
+export const AgentPresetStarter = z.enum(['staff', 'PM', 'DEV', 'secretary', 'workflow'])
+export type AgentPresetStarter = z.infer<typeof AgentPresetStarter>
+
+/** One box of a preset's form; its answer fills `{{key}}` in the goal template. */
+export const AgentPresetField = z.object({
+  key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+  label: z.object({ th: z.string().trim().min(1).max(100), en: z.string().trim().min(1).max(100) }),
+  required: z.boolean().default(true),
+  multiline: z.boolean().default(false),
+})
+export type AgentPresetField = z.infer<typeof AgentPresetField>
+
+/** Outputs a department or project preset may ask for (knowledge is the refresh schedule's; artifacts are phase 4). */
+export const AgentPresetOutput = z.enum(['report', 'patch'])
+
+/**
+ * A department preset (admins) or a project preset (its PMs), edited in a form (D3). Its permissions are a ceiling
+ * for the tasks started from it, and are themselves capped by the project policy: a project preset is refused
+ * (`above_project_policy`) when it asks for commands or the web the project does not allow; a department preset
+ * is narrowed per project when used.
+ */
+export const AgentPresetInput = z
+  .object({
+    key: PresetKeyText,
+    title: z.object({ th: z.string().trim().min(1).max(100), en: z.string().trim().min(1).max(100) }),
+    description: z.object({ th: z.string().trim().max(500), en: z.string().trim().max(500) }).default({ th: '', en: '' }),
+    /** The goal with `{{field}}` placeholders for the form's answers; empty: the person writes the goal. */
+    goalTemplate: z.string().trim().max(2000).default(''),
+    /** How to work and what a good result looks like (goes to the agent). */
+    instructions: z.string().trim().min(10).max(8000),
+    fields: z.array(AgentPresetField).max(8).default([]),
+    outputs: z.array(AgentPresetOutput).min(1).default(['report']),
+    /** Reads the project's repositories (else it runs on the gateway when nothing else needs a runner). */
+    repos: z.boolean().default(true),
+    exec: z.boolean().default(false),
+    web: z.boolean().default(true),
+    timeoutMinutes: z.number().int().min(AGENT_MIN_TIMEOUT_MINUTES).max(AGENT_MAX_TIMEOUT_MINUTES).default(30),
+    maxCostUsd: z.number().min(0.1).max(AGENT_MAX_COST_USD).multipleOf(0.01).default(2),
+    startableBy: z.array(AgentPresetStarter).min(1).default(['staff', 'secretary', 'workflow']),
+  })
+  .superRefine((v, ctx) => {
+    const bad = (message: string, path: (string | number)[]) => ctx.addIssue({ code: z.ZodIssueCode.custom, message, path })
+    if (!v.outputs.includes('report')) bad('every preset hands back a report', ['outputs'])
+    if (v.outputs.includes('patch') && !v.repos) bad('a patch needs the repositories', ['outputs'])
+    const keys = v.fields.map((f) => f.key)
+    if (new Set(keys).size !== keys.length) bad('field keys must be unique', ['fields'])
+    for (const m of v.goalTemplate.matchAll(/\{\{\s*([a-z0-9_]+)\s*\}\}/g)) {
+      if (!keys.includes(m[1]!)) bad(`the goal template names an unknown field: ${m[1]}`, ['goalTemplate'])
+    }
+  })
+export type AgentPresetInput = z.input<typeof AgentPresetInput>
+
+/** Fills a goal template's `{{field}}` placeholders with the form's answers (missing ones become empty). */
+export function fillGoalTemplate(template: string, values: Record<string, string>): string {
+  return template.replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/g, (_, k: string) => (values[k] ?? '').trim()).trim()
+}
 
 export const AgentConfidence = z.enum(['high', 'medium', 'low'])
 export type AgentConfidence = z.infer<typeof AgentConfidence>
@@ -182,6 +302,15 @@ export const AgentTask = z.object({
   workItemId: uuid.nullable(),
   taskId: uuid.nullable(),
   presetKey: AgentPresetKey,
+  /** The department or project preset it was started from, and that preset's title then (null: built-in). */
+  presetId: uuid.nullable().default(null),
+  presetTitle: Localized.nullable().default(null),
+  origin: AgentOrigin.default('person'),
+  route: AgentRoute.default('runner'),
+  /** Why the secretary proposed it (shown on its card). */
+  why: z.string().nullable().default(null),
+  /** The chat conversation it was started from (its card shows there). */
+  conversationId: uuid.nullable().default(null),
   goal: z.string(),
   repos: z.array(z.object({ id: uuid, path: z.string() })),
   outputs: z.array(AgentOutput),
@@ -221,13 +350,26 @@ export const AgentTaskList = z.object({
 export type AgentTaskList = z.infer<typeof AgentTaskList>
 
 export const AgentPresetView = z.object({
-  key: AgentPresetKey,
+  /** Null for a built-in preset. */
+  id: uuid.nullable().default(null),
+  key: z.string(),
+  scope: AgentPresetScope.default('built-in'),
+  projectId: uuid.nullable().default(null),
+  version: z.number().int().default(1),
   title: Localized,
   description: Localized,
+  goalTemplate: z.string().default(''),
+  /** Department and project presets only (built-in ones are not edited). */
+  instructions: z.string().default(''),
+  fields: z.array(AgentPresetField).default([]),
   outputs: z.array(AgentOutput),
+  repos: z.boolean().default(true),
   exec: z.boolean(),
+  web: z.boolean().default(true),
   timeoutMinutes: z.number().int(),
   maxCostUsd: z.number(),
+  startableBy: z.array(AgentPresetStarter).default(['staff', 'secretary', 'workflow']),
+  updatedAt: z.string().nullable().default(null),
 })
 export type AgentPresetView = z.infer<typeof AgentPresetView>
 

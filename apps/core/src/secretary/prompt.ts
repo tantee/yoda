@@ -67,6 +67,11 @@ export function secretarySystemPrompt(input: PromptInput): string {
     }
     lines.push(...LOOKUP_FIRST_RULES)
     lines.push('For a project\'s repositories, team, approvers, knowledge and runners, call project_context (unless it is shown below).')
+    if (!input.visibleToRequester) {
+      lines.push(
+        'When a good answer needs the current code (how it works, what a change would affect, why a bug happens), running the tests, a long read, or fresher facts than the knowledge holds, or the person asks for a runner, offer propose_agent_task instead of guessing. Give the reason in "why" (for example: needs the current code; the knowledge is 4 months old).',
+      )
+    }
     if (input.projectContext) lines.push('', 'What Yoda knows about the project in focus:', input.projectContext, '')
     if (input.templates.length && !input.intake) {
       lines.push(`Workflow templates for propose_work_item: ${input.templates.map((t) => `${t.key} (${t.name})`).join(', ')}.`)

@@ -4,6 +4,33 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.22.0 — 2026-12-02
+
+Agent tasks, phase 3: presets for everyone, the assistant and workflow steps (decisions D3, D12 and D13 of the
+[proposal](docs/design/agent-tasks-proposal.md)). Upgrading runs one migration (`0039_agent_presets`). Runners need
+no update; tasks started from the chat (no work item) go to runners 1.21.0 or later.
+
+### Presets
+
+- **Department and project presets** (D3): admins add them in **AI**, PMs in their project's **Members &
+  settings**, in a form: a goal template with a few boxes, instructions for the agent, whether it reads the code,
+  may propose a patch, run commands or use the web, a time limit and cost cap, and who may start it. A preset never
+  goes beyond the project's settings; edits make a new version and tasks keep the one they started with.
+- **Runner commands**: PMs can turn off commands for their project's agent tasks.
+
+### Where tasks run and who starts them
+
+- **Light runs** (§5.1): a task that reads no code, runs no commands and proposes no patch runs on Yoda's built-in AI
+  with the project's knowledge (and the web when allowed), and comes back as the same draft card.
+- **Try the built-in AI** (D13): a task waiting with no runner online can run there instead, without the code.
+- **The assistant proposes runner tasks** (D12): when an answer needs the current code, a long read or fresher
+  facts, a card in the chat with its reason: **Start**, **Edit first** (reword, narrow) or **No thanks**. In
+  auto-assign projects a task without the web starts at once, at most 5 a day per project and 3 per person.
+- **Ask a runner from the chat**: in your own chat (pick the project) or a project thread; the card shows there.
+- **Workflow steps** (`"capability": "agent"`): a bug fix is investigated by a runner before it is implemented, and a
+  software change's design starts from an exploration of the existing code. Keeping the result completes the step;
+  projects without a linked repository or an agent runner skip it with a note.
+
 ## 1.21.2 — 2026-12-02
 
 A patch for the runner installer: running the install one-liner again on a machine that already has a runner asked

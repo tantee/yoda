@@ -10,6 +10,7 @@ import { queueIssueSync } from '../gitlab/sync.js'
 import { recordEvent, type WorkCtx } from './context.js'
 import { guardText, REPEATED_REWORK, reworkCount } from './guards.js'
 import { gateOpened, testUrlForTask } from '../test-env/service.js'
+import { queueWorkflowAgentTask } from '../agent-tasks/workflow.js'
 
 export async function createTaskAttempt(
   ctx: WorkCtx,
@@ -125,6 +126,10 @@ export async function createTaskAttempt(
   if (input.executor === 'ai' && input.task.capability === 'draft-text') {
     const [proj] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, input.projectId))
     if (proj && !proj.noAi) ctx.jobs.push({ name: 'draft-task', id: taskId })
+  }
+  // An agent step task (agent tasks §4): its agent task is queued now, acting as the project.
+  if (input.executor === 'ai' && input.task.capability === 'agent') {
+    await queueWorkflowAgentTask(ctx, { taskId, workItemId: input.workItemId, projectId: input.projectId, task: input.task, feedback: input.feedback })
   }
   // The Dev step started (or the code was sent back with feedback): create / refresh the GitLab issues, and
   // pull MR state (an MR may exist already, or a webhook delivery may have been lost).

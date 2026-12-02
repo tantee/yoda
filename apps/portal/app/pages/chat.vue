@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ComposerInfo, Conversation, IntakeView, Message } from '@yoda/shared'
+import type { ComposerInfo, Conversation, IntakeView, Message, Project } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { applySent, isSecretaryTyping, mergeLatest, mergeMessages, threadIcon } from '~/utils/chat'
 
@@ -225,6 +225,24 @@ useLiveEvents((e) => {
   proposalsSoon()
 })
 
+// "ให้ runner ช่วย" from the chat (staff, agent tasks §4): the person's own chat picks a project; a project thread
+// uses its own. Never in a work item's thread (a requester may read it, D9). The task's card is posted in the chat.
+const agentOpen = ref(false)
+const agentProjects = ref<{ id: string; name: string }[]>([])
+const canAskRunner = computed(() => !!me.value?.isStaff && !!selected.value && ['personal', 'intake', 'project'].includes(selected.value.kind))
+async function openAgent() {
+  if (selected.value?.kind !== 'project' && !agentProjects.value.length) {
+    try {
+      const list = await api<Project[]>('/projects')
+      agentProjects.value = list.filter(p => p.status === 'active' && !p.noAi).map(p => ({ id: p.id, name: p.name }))
+    } catch (e) {
+      loadError.value = t(errorKey(e))
+      return
+    }
+  }
+  agentOpen.value = true
+}
+
 let ticker: ReturnType<typeof setInterval> | null = null
 onMounted(async () => {
   ticker = setInterval(() => (now.value = Date.now()), 5000)
@@ -304,6 +322,17 @@ onBeforeUnmount(() => {
               </EmptyState>
             </template>
           </ChatMessageList>
+          <div v-if="canAskRunner" class="chat-agent-row">
+            <v-btn variant="text" size="small" color="primary" prepend-icon="mdi-robot-outline" data-testid="chat-agent-ask" @click="openAgent">{{ t('agentTasks.ask') }}</v-btn>
+          </div>
+          <AgentTaskDialog
+            v-if="canAskRunner"
+            v-model="agentOpen"
+            :project-id="selected.kind === 'project' ? selected.projectId : null"
+            :projects="selected.kind === 'project' ? undefined : agentProjects"
+            :conversation-id="selected.id"
+            @created="loadLatest"
+          />
           <ChatComposer
             :key="selected.id"
             :conversation-id="selected.id"
@@ -333,6 +362,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.chat-agent-row { display: flex; justify-content: flex-end; padding: 0 8px; }
 /* The page fills the space between the top bar and the bottom navigation, so the composer always stays in view. */
 .chat-page {
   display: flex; flex-direction: column; gap: 8px;

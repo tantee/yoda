@@ -30,9 +30,9 @@ it('ai tasks carry the expected capabilities', () => {
   const caps = (n: string) =>
     Object.fromEntries(load(n).steps.flatMap((s) => s.tasks).filter((t) => t.type === 'ai').map((t) => [t.key, t.capability]))
   expect(caps('software-change')).toEqual({
-    'draft-requirements': 'draft-text', 'draft-design': 'draft-text', implement: 'code-change', 'draft-tests': 'draft-text',
+    'draft-requirements': 'draft-text', 'explore-existing': 'agent', 'draft-design': 'draft-text', implement: 'code-change', 'draft-tests': 'draft-text',
   })
-  expect(caps('bug-fix')).toEqual({ implement: 'code-change', 'draft-tests': 'draft-text' })
+  expect(caps('bug-fix')).toEqual({ investigate: 'agent', implement: 'code-change', 'draft-tests': 'draft-text' })
   // The defect template is human-only, so it works unchanged in noAi projects.
   expect(caps('defect')).toEqual({})
 })

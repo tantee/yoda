@@ -337,9 +337,28 @@ async function remove() {
             <span class="d-block text-caption text-medium-emphasis">{{ project.noAi ? t('projects.web.noAi') : t('projects.refresh.help') }}</span>
             <v-alert v-if="reviewError" type="error" variant="tonal" density="compact" class="mt-2" data-testid="refresh-error">{{ reviewError }}</v-alert>
           </div>
+          <div class="text-body-2 font-weight-medium">{{ t('projects.agentExec.label') }}</div>
+          <div data-testid="agent-exec-setting">
+            <v-switch
+              v-if="canManage"
+              :model-value="project.agentExec"
+              :disabled="project.noAi"
+              :label="t('projects.agentExec.switch')"
+              color="primary"
+              density="compact"
+              hide-details
+              inset
+              data-testid="agent-exec-switch"
+              @update:model-value="(v: boolean | null) => patchWeb({ agentExec: !!v })"
+            />
+            <p v-else class="mb-0 text-body-2">{{ t('projects.agentExec.switch') }}: {{ project.agentExec ? t('projects.web.on') : t('projects.web.off') }}</p>
+            <span class="d-block text-caption text-medium-emphasis">{{ t('projects.agentExec.help') }}</span>
+          </div>
         </div>
       </div>
     </v-card>
+
+    <AgentPresetEditor v-if="canManage && !project.noAi" :project-id="project.id" class="mt-4" />
 
     <AppDialog
       v-model="rolesOpen"

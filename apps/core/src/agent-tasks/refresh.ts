@@ -84,6 +84,7 @@ export async function queueRefresh(ctx: WorkCtx, projectId: string): Promise<str
       timeoutMinutes: preset.timeoutMinutes,
       maxCostUsd: preset.maxCostUsd.toFixed(2),
       createdBy: null,
+      origin: 'schedule',
       knowledgeIds: ids,
     })
     .returning({ id: agentTasks.id })

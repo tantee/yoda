@@ -346,6 +346,16 @@ run the commands in `agentExecTools`, empty unless you set it, e.g.:
 A task has a time limit (5 to 120 minutes; the run ends at the limit plus 10 minutes' grace) and a cost cap
 the agent is told about; after 3 failed or expired runs it fails, and one no runner took in 7 days expires.
 
+**Presets, light runs and workflow steps (1.22.0).** Admins and PMs add department and project presets (goal
+template, instructions, what the agent may do); a task records the preset's version and instructions, and the
+context pack's "How to work" reads those. Commands are allowed only when the project's **Runner commands** switch
+is on (`agentExec`). A task that reads no repository, runs no commands and proposes no patch never reaches a
+runner: core runs it as one model call with `search_knowledge` (and the web tools when allowed) and submits the same
+result card. Workflow templates may use `"capability": "agent"` with an `agent: { preset, goal }` block
+(bug-fix `investigate`, software-change `explore-existing`); runners never claim those step tasks as AI tasks. The
+assistant's `propose_agent_task` tool always leaves a card in propose mode; in auto-assign a read-only task without the web
+starts at once, at most 5 a day per project and 3 per person.
+
 **The agent can read the runner's secrets.** The agent runs as the same OS user as the runner, so it
 can read anything that user can: the MCP config file the runner writes for it, the runner config (with
 its token), the runner's environment (e.g. via `/proc`) and any credentials in that user's home. Use
