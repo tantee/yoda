@@ -1,6 +1,6 @@
 # Infrastructure assets: an inventory Yoda's AI can read and change (proposal)
 
-Status: **draft for the owner's decision** (§12).
+Status: **approved 2026-12-02**: the owner approved every §12 recommendation (D1–D16) as written.
 
 Owner request: "Can we make Yoda store infrastructure assets, which we may ask AI to manipulate?" The team wants
 Yoda to know each project's infrastructure (servers, containers, databases, DNS, certificates, environments) and to
@@ -477,7 +477,7 @@ pipeline (or per-project compose files) and, for level T, the panel additions.
 
 ## 12. Decisions for the owner
 
-Approve "as recommended", or change any item.
+Approved 2026-12-02: every recommendation as written.
 
 - **D1. Scope of the inventory.** (a) What Yoda's projects run on and depend on (§3.1 kinds), owned per project;
   (b) the hospital's whole estate; (c) only environments and URLs (no hosts or databases). **Recommended: (a).**
