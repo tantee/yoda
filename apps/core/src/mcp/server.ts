@@ -20,6 +20,7 @@ import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
 import { claimTask, heartbeat, listAvailableTasks, releaseRun, type RunnerCtx } from '../runners/claims.js'
 import { openMergeRequest } from '../runners/merge-requests.js'
+import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
@@ -35,10 +36,13 @@ const tool = <S extends z.AnyZodObject>(t: ToolDef<S>) => t as unknown as ToolDe
  * shapes the runner relies on); names and shapes are a contract with `@yoda/runner`.
  */
 function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.AnyZodObject>> {
+  /** Agent tasks' runs take their own path (docs/design/agent-tasks-proposal.md); the rest is the workflow's. */
+  const byRun = async <A, W>(runId: string, agent: () => Promise<A>, workflow: () => Promise<W>): Promise<A | W> =>
+    (await isAgentRun(deps, runId)) ? agent() : workflow()
   return {
     list_available_tasks: tool({
       description:
-        'List tasks you may claim now, most urgent first (at most 20). Optionally narrow by capability. Returns { tasks }.',
+        'List tasks you may claim now, most urgent first (at most 20). Optionally narrow by capability; pass agent: { repos } (your repo keys) to also list agent tasks. Returns { tasks }.',
       input: ListTasksInput,
       run: async (i) => ({ tasks: await listAvailableTasks(deps, rc, i) }),
     }),
@@ -47,6 +51,7 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         'Claim a task to work on it. Returns { runId, leaseExpiresAt }. Keep the lease alive with heartbeat (every minute); every other run tool takes the runId.',
       input: ClaimInput,
       run: async (i) => {
+        if (await isAgentTask(deps, i.taskId)) return claimAgentTask(deps, rc, i.taskId)
         const { run } = await claimTask(deps, rc, i.taskId)
         return { runId: run.id, leaseExpiresAt: run.leaseExpiresAt }
       },
@@ -54,28 +59,33 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     heartbeat: tool({
       description: 'Extend the lease of your run. Call it about once a minute while you work. Returns { leaseExpiresAt }.',
       input: RunRef,
-      run: (i) => heartbeat(deps, rc, i.runId),
+      run: (i) => byRun(i.runId, () => agentHeartbeat(deps, rc, i.runId), () => heartbeat(deps, rc, i.runId)),
     }),
     get_context_pack: tool({
       description:
         'Get everything known about the run\'s task: the task, the work item, knowledge and the code (repos, issues, the branch to push). Returns { text, code, capability }. Read text first. When done, report with post_progress and finish with submit_result (or ask_human / release_task).',
       input: RunRef,
-      run: async (i) => {
-        const { text, code, capability } = await getContextPack(deps, rc, i.runId)
-        return { text, code, capability }
-      },
+      run: async (i) =>
+        byRun(
+          i.runId,
+          () => getAgentContextPack(deps, rc, i.runId),
+          async () => {
+            const { text, code, capability } = await getContextPack(deps, rc, i.runId)
+            return { text, code, capability }
+          },
+        ),
     }),
     project_context: tool({
       description:
         "What Yoda knows about the run's project: linked repositories (path, web address, host, default branch, connection), the runners that can reach them, members and roles, who approves, reviews and verifies in the workflow, how knowledge is stored, posted (write_knowledge) and verified, the project mode and AI intake, existing knowledge titles, and setup warnings. Call it before asking anyone about repositories, people, conventions or the knowledge format. Takes the runId, and optionally the projectId of another project your owner can see. Returns { projectContext }.",
       input: ProjectContextInput,
-      run: async (i) => ({ projectContext: await projectContextForRunner(deps, rc, i) }),
+      run: async (i) => ({ projectContext: await byRun(i.runId, () => agentProjectContext(deps, rc, i), () => projectContextForRunner(deps, rc, i)) }),
     }),
     search_knowledge: tool({
       description:
         'Search the knowledge base (facts, documents, decisions) for your run: the run\'s project and department-wide knowledge your owner can see. Takes the runId. Returns { hits }.',
       input: SearchInput,
-      run: async (i) => ({ hits: await searchForRunner(deps, rc, i) }),
+      run: async (i) => ({ hits: await byRun(i.runId, () => agentSearch(deps, rc, i), () => searchForRunner(deps, rc, i)) }),
     }),
     write_knowledge: tool({
       description:
@@ -86,7 +96,8 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     post_progress: tool({
       description: 'Post a short progress note on the run (also extends its lease). Returns { entryId }.',
       input: ProgressInput,
-      run: async (i) => ({ entryId: await postProgress(deps, rc, i) }),
+      // An agent run's note is an event only; its id stands in for the entry id.
+      run: async (i) => ({ entryId: await byRun(i.runId, () => agentProgress(deps, rc, i), () => postProgress(deps, rc, i)) }),
     }),
     open_merge_request: tool({
       description:
@@ -96,9 +107,9 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     submit_result: tool({
       description:
-        'Finish the run with your result: what you did, and the merge request when there is one. Report model usage when known. Returns { outcome }.',
+        'Finish the run with your result: what you did, and the merge request when there is one (an agent task: the report, with an optional structured agent part). Report model usage when known. Returns { outcome }.',
       input: SubmitInput,
-      run: (i) => submitResult(deps, rc, i),
+      run: (i) => byRun(i.runId, () => agentSubmit(deps, rc, i), () => submitResult(deps, rc, i)),
     }),
     ask_human: tool({
       description:
@@ -111,7 +122,7 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         'Give the task back without a result. Set failed: true when you tried and could not do it. Ends the run. Returns { released: true }.',
       input: ReleaseInput,
       run: async (i) => {
-        await releaseRun(deps, rc, i)
+        await byRun(i.runId, () => agentRelease(deps, rc, i), () => releaseRun(deps, rc, i))
         return { released: true }
       },
     }),
@@ -137,7 +148,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.17.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.18.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

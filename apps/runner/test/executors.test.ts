@@ -150,6 +150,24 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(args).not.toContain('--disallowedTools')
   })
 
+  it('uses the read-only agent profile for agent tasks, with agentExecTools only when commands are allowed', async () => {
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    const ex = claudeExecutor(cfg({ agentExecTools: ['Bash(pnpm test:*)'] }), { env: env() })
+    await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, agent: { exec: false } })
+    let args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    const between = (from: string, to: string) => args.slice(args.indexOf(from) + 1, args.indexOf(to))
+    expect(between('--allowedTools', '--disallowedTools')).toEqual(expect.arrayContaining(['Read', 'Grep', 'Glob', 'Bash(git log:*)', 'mcp__yoda__post_progress']))
+    expect(between('--allowedTools', '--disallowedTools')).not.toContain('Bash(pnpm test:*)')
+    expect(between('--allowedTools', '--disallowedTools')).not.toContain('Bash(git commit:*)')
+    expect(between('--disallowedTools', '--permission-mode')).toEqual(
+      expect.arrayContaining(['Edit', 'Write', 'WebFetch', 'Bash(git commit:*)', 'Bash(git push:*)', 'mcp__yoda__write_knowledge', 'mcp__yoda__ask_human', 'mcp__yoda__open_merge_request', 'mcp__yoda__submit_result']),
+    )
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk')
+    await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, agent: { exec: true } })
+    args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    expect(between('--allowedTools', '--disallowedTools')).toContain('Bash(pnpm test:*)')
+  })
+
   it('reports needsHuman when the agent asked a person', async () => {
     const asked = { ...claudeResult, result: 'ASKED_HUMAN\nWhich colour should the button be?' }
     stub('claude', `cat > /dev/null\nprintf '%s\\n' '${JSON.stringify(asked)}'`)
@@ -220,6 +238,19 @@ describe('codex enabled_tools', () => {
     const enabled = args.find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
     expect(enabled).not.toContain('write_knowledge')
     expect(enabled).toContain('claim_task')
+  })
+})
+
+describe('codex agent profile', () => {
+  it('runs read-only, outside a repository, with only the agent yoda tools', async () => {
+    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args3"`)
+    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false } })
+    const args = readFileSync(join(out, 'codex-args3'), 'utf8').trim().split('\n')
+    expect(args[args.indexOf('--sandbox') + 1]).toBe('read-only')
+    expect(args).toContain('--skip-git-repo-check')
+    expect(args.some((a) => a.startsWith('sandbox_workspace_write'))).toBe(false)
+    const enabled = args.find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
+    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress"]')
   })
 })
 

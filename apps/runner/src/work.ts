@@ -1,11 +1,11 @@
 import { mkdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
-import type { RunnerCapability, RunUsage } from '@yoda/shared'
+import { join, relative } from 'node:path'
+import { splitAgentResult, type RunnerCapability, type RunUsage } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorResult } from './executors/index.js'
 import { commitLeftovers, EnvironmentError, hasNewCommits, prepareWorkspace, pushBranch, scrub, type Workspace } from './git.js'
-import { buildPrompt } from './prompt.js'
+import { buildAgentPrompt, buildPrompt } from './prompt.js'
 
 export type WorkDeps = {
   cfg: RunnerConfig
@@ -131,6 +131,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
 
   let workspace: Workspace | undefined
   let scratch: string | undefined
+  /** An agent task's worktrees (one per repository) and its run folder. */
+  const agentSpaces: { key: string; ws: Workspace }[] = []
+  let agentRunDir: string | undefined
   let lockKey = ''
   const release = async (failed: boolean, reason: string) => {
     try {
@@ -159,6 +162,58 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
 
   try {
     const pack = await onRun(() => core.getContextPack({ runId }))
+    if ((pack.capability ?? target.capability) === 'agent') {
+      // An agent task: read-only worktrees of every repository, the agent profile, a report back. Nothing is pushed.
+      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, timeoutMinutes: 30, maxCostUsd: 2 }
+      const runDir = join(cfg.workRoot, runId)
+      agentRunDir = runDir
+      const repoDirs: { path: string; dir: string }[] = []
+      for (const r of pack.code.repos) {
+        if (!r.defaultBranch) continue
+        const ws = await withRepoLock(r.path, () => prepareWorkspace(cfg, r, pack.code.branch, { runId, detach: true }))
+        agentSpaces.push({ key: r.path, ws })
+        repoDirs.push({ path: r.path, dir: relative(runDir, ws.dir) })
+      }
+      await mkdir(runDir, { recursive: true }).catch((err: unknown) => {
+        throw new EnvironmentError(`cannot create ${runDir}: ${err instanceof Error ? err.message : String(err)}`)
+      })
+      if (deps.signal?.aborted) {
+        await release(false, 'runner_stopped')
+        return stopped()
+      }
+      const withPatch = agent.outputs.includes('patch')
+      const result: ExecutorResult = await withMcpConfigFile(cfg, (mcpConfigPath) =>
+        executor.run({
+          dir: runDir,
+          prompt: buildAgentPrompt(pack, runId, { exec: agent.exec, withPatch, repoDirs }),
+          mcpConfigPath,
+          timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
+          signal,
+          agent: { exec: agent.exec },
+        }),
+      )
+      if (result.notStarted) throw new EnvironmentError(result.summary, true)
+      if (ended.signal.aborted) {
+        log(`run ${runId}: no longer active in core (cancelled or expired); stopping`)
+        return { status: 'parked', runId }
+      }
+      if (!result.ok) {
+        if (deps.signal?.aborted) {
+          await release(false, 'runner_stopped')
+          return stopped()
+        }
+        const error = shortError(result.summary || 'executor failed')
+        await release(true, error)
+        return { status: 'failed', runId, error }
+      }
+      const report = result.summary.trim() || 'Done.'
+      const usage: RunUsage | undefined = result.usage
+      const { outcome } = await onRun(() =>
+        core.submitResult({ runId, text: report.slice(0, 50000), agent: splitAgentResult(report, { withPatch }), ...(usage ? { usage } : {}) }),
+      )
+      log(`run ${runId}: report submitted (${outcome})`)
+      return { status: 'submitted', runId, outcome, mrUrl: null }
+    }
     const { repo, note } = pickRepo(pack.code)
     // The pack's capability is core's word for it; without one (an older core), a run with a repo is code.
     const capability = pack.capability ?? target.capability
@@ -255,5 +310,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await withRepoLock(lockKey, () => ws.cleanup())
     }
     if (scratch) await rm(join(cfg.workRoot, runId), { recursive: true, force: true }).catch(() => undefined)
+    for (const { key, ws } of agentSpaces) await withRepoLock(key, () => ws.cleanup())
+    if (agentRunDir) await rm(agentRunDir, { recursive: true, force: true }).catch(() => undefined)
   }
 }

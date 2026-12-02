@@ -122,7 +122,8 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
   /** One poll; returns an exit code to stop with, or null to keep going. */
   const poll = async (): Promise<number | null> => {
     if (active.size >= max || (slots && slots.free <= 0)) return null
-    const { tasks } = await deps.core.listAvailableTasks({})
+    // Agent tasks too (core offers them only to runners with the `agent` capability): with the repos this machine has.
+    const { tasks } = await deps.core.listAvailableTasks({ agent: { repos: Object.keys(deps.cfg.repos) } })
     for (const [id, until] of skipUntil) if (until <= now()) skipUntil.delete(id)
     for (const task of tasks) {
       if (active.size >= max || signal?.aborted || fatal.signal.aborted) break

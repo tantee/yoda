@@ -23,7 +23,11 @@ import {
 import {
   AccountType,
   ActorKind,
+  AgentOutput,
+  AgentPresetKey,
   AgentRunState,
+  AgentTaskState,
+  type AgentResult,
   AuthorKind,
   ChannelName,
   ConversationKind,
@@ -729,13 +733,56 @@ export const runnerSettings = pgTable(
 )
 
 /** One runner's attempt at one task, held by a lease that heartbeats extend. */
+/**
+ * Agent tasks (docs/design/agent-tasks-proposal.md): a free-form request for a runner agent. Phase 1: read-only,
+ * report out, anchored on a work item (and optionally one of its tasks), started by a staff member.
+ */
+export const agentTasks = pgTable(
+  'agent_tasks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'cascade' }),
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    presetKey: text('preset_key').notNull(),
+    goal: text('goal').notNull(),
+    /** Project repos (`project_repos.id`) the agent reads; an unlinked repo is dropped from the task. */
+    repoIds: uuid('repo_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    outputs: text('outputs').array().notNull(),
+    exec: boolean('exec').notNull().default(false),
+    timeoutMinutes: integer('timeout_minutes').notNull(),
+    maxCostUsd: numeric('max_cost_usd', { precision: 8, scale: 2 }).notNull(),
+    state: text('state').notNull().default('queued'),
+    result: jsonb('result').$type<AgentResult>(),
+    /** Why the task failed, expired or was cancelled. */
+    reason: text('reason'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('agent_tasks_state_check', sql`${t.state} in (${list(AgentTaskState.options)})`),
+    check('agent_tasks_preset_check', sql`${t.presetKey} in (${list(AgentPresetKey.options)})`),
+    check('agent_tasks_outputs_check', sql`${t.outputs} <@ array[${list(AgentOutput.options)}]::text[]`),
+    check('agent_tasks_timeout_check', sql`${t.timeoutMinutes} between 5 and 120`),
+    index('agent_tasks_work_item_idx').on(t.workItemId, t.createdAt),
+    index('agent_tasks_queued_idx').on(t.createdAt).where(sql`${t.state} = 'queued'`),
+  ],
+)
+
 export const agentRuns = pgTable(
   'agent_runs',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    taskId: uuid('task_id')
-      .notNull()
-      .references(() => tasks.id, { onDelete: 'cascade' }),
+    /** The workflow task of the run; null for an agent task's run (`agent_task_id`). Exactly one is set. */
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
+    agentTaskId: uuid('agent_task_id').references(() => agentTasks.id, { onDelete: 'cascade' }),
     runnerId: uuid('runner_id')
       .notNull()
       .references(() => runners.id),
@@ -756,6 +803,10 @@ export const agentRuns = pgTable(
     uniqueIndex('agent_runs_one_running')
       .on(t.taskId)
       .where(sql`${t.state} = 'running'`),
+    uniqueIndex('agent_runs_one_running_agent')
+      .on(t.agentTaskId)
+      .where(sql`${t.state} = 'running'`),
+    check('agent_runs_one_target_check', sql`(${t.taskId} is null) <> (${t.agentTaskId} is null)`),
     index('agent_runs_runner_state_idx').on(t.runnerId, t.state),
   ],
 )

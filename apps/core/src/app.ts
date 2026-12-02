@@ -30,6 +30,7 @@ import { requestRoutes } from './routes/requests.js'
 import { chatRoutes } from './routes/chat.js'
 import { proposalRoutes } from './routes/proposals.js'
 import { discussionRoutes } from './routes/discussions.js'
+import { agentTaskRoutes } from './routes/agent-tasks.js'
 import { notificationRoutes } from './routes/notifications.js'
 import { adminRoutes } from './routes/admin.js'
 import { adminSettingsRoutes } from './routes/admin-settings.js'
@@ -213,6 +214,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   chatRoutes(app)
   proposalRoutes(app)
   discussionRoutes(app)
+  agentTaskRoutes(app)
   notificationRoutes(app)
   notificationChannelRoutes(app)
   channelWebhookRoutes(app)

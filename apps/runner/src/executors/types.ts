@@ -9,6 +9,11 @@ export type ExecutorInput = {
   /** Hard timeout: the whole process tree is killed and the result is `ok: false`. */
   timeoutMs: number
   signal?: AbortSignal
+  /**
+   * An agent task (read-only, report out): the executor uses the read-only agent profile instead of the code
+   * profile; `exec` adds the runner's `agentExecTools` (commands the agent may run).
+   */
+  agent?: { exec: boolean }
 }
 
 export type ExecutorResult = {

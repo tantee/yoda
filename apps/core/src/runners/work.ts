@@ -256,14 +256,14 @@ export async function submitResult(deps: RunnerDeps, rc: RunnerCtx, input: Submi
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { tx } = ctx
     const [prior] = await tx.select().from(agentRuns).where(eq(agentRuns.id, input.runId))
-    if (prior?.runnerId === rc.runner.id && prior.state === 'succeeded') return alreadySucceeded(ctx, rc, prior, input)
+    if (prior?.taskId && prior.runnerId === rc.runner.id && prior.state === 'succeeded') return alreadySucceeded(ctx, rc, { ...prior, taskId: prior.taskId }, input)
     let live: Awaited<ReturnType<typeof lockLiveRun>>
     try {
       live = await lockLiveRun(tx, rc, input.runId, now)
     } catch (err) {
       // Read again after the locks: an MR effect may have ended the run while this submit waited for them.
       const [ended] = await tx.select().from(agentRuns).where(eq(agentRuns.id, input.runId))
-      if (ended?.runnerId === rc.runner.id && ended.state === 'succeeded') return alreadySucceeded(ctx, rc, ended, input)
+      if (ended?.taskId && ended.runnerId === rc.runner.id && ended.state === 'succeeded') return alreadySucceeded(ctx, rc, { ...ended, taskId: ended.taskId }, input)
       throw err
     }
     const { run, task, item } = live
@@ -323,7 +323,7 @@ const RESULT_TITLE = 'ผลงานของ AI / Runner result'
 async function alreadySucceeded(
   ctx: WorkCtx,
   rc: RunnerCtx,
-  prior: typeof agentRuns.$inferSelect,
+  prior: typeof agentRuns.$inferSelect & { taskId: string },
   input: SubmitInput,
 ): Promise<{ outcome: SubmitOutcome }> {
   const task = await lockRunTask(ctx.tx, prior.taskId)

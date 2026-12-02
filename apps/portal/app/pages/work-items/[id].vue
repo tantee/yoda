@@ -37,6 +37,7 @@ const assignOpen = ref(false)
 const raiseOpen = ref(false)
 const discussions = ref<Discussion[]>([])
 const codePanel = ref<{ reload: () => Promise<void> } | null>(null)
+const agentPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const expanded = ref<Record<string, boolean>>({})
 
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
@@ -83,6 +84,7 @@ async function load() {
     loadError.value = ''
     notFound.value = false
     void codePanel.value?.reload()
+    void agentPanel.value?.reload()
     try {
       const all = await api<Discussion[]>('/discussions', { query: { projectId: loaded.projectId } })
       if (mine === seq) discussions.value = all.filter(x => x.workItemId === id)
@@ -375,6 +377,18 @@ useLiveEvents((e) => {
               </template>
             </v-card>
           </section>
+
+          <AgentTaskPanel
+            v-if="me?.isStaff"
+            ref="agentPanel"
+            :work-item-id="item.id"
+            :project-id="item.projectId"
+            :task-titles="taskTitles"
+            :active="isActive"
+            :no-ai="project?.noAi"
+            :can-ask="!!me?.isAdmin || isMember"
+            :can-manage="canManage"
+          />
 
           <section :aria-labelledby="'wi-timeline-title'">
             <div class="wi-timeline-head">

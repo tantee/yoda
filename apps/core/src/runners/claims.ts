@@ -7,7 +7,7 @@ import {
   type TemplateTask,
   type WorkflowTemplateDef,
 } from '@yoda/shared'
-import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { agentRuns, discussions, events, projectMembers, projects, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
@@ -17,6 +17,7 @@ import { definitionOf, failAiTask, lockItem, type WorkItemRow } from '../work/en
 import { endRun, type RunnerRow } from './records.js'
 import { checkSafeguards } from './safeguards.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
+import { listAvailableAgentTasks, sweepAgentTasks } from '../agent-tasks/runs.js'
 
 /** An authenticated runner and the staff person it acts for. */
 export type RunnerCtx = { runner: RunnerRow; owner: Me }
@@ -29,6 +30,8 @@ export type RunnerDeps = WorkDeps & {
 
 type TaskRow = typeof tasks.$inferSelect
 type RunRow = typeof agentRuns.$inferSelect
+/** A run of a workflow task (not of an agent task). */
+export type TaskRunRow = RunRow & { taskId: string }
 
 /** Failed or expired runs on one task row after which the task goes back to people. */
 export const RUN_STRIKES = 3
@@ -71,7 +74,19 @@ function offered(rc: RunnerCtx, input: ListTasksInput): RunnerCapability[] {
  */
 export async function listAvailableTasks(deps: RunnerDeps, rc: RunnerCtx, input: ListTasksInput): Promise<AvailableTask[]> {
   if (rc.runner.mode === 'on-demand') throw invalidState('on_demand_runner')
-  const caps = offered(rc, input)
+  const workflow = await listAvailableWorkflowTasks(deps, rc, input)
+  // Agent tasks only for runners that ask (older runners cannot parse them) and may take them.
+  const wantsAgent = input.agent && (!input.capabilities || input.capabilities.includes('agent'))
+  if (!wantsAgent) return workflow
+  const agent = await listAvailableAgentTasks(deps, rc, input.agent!.repos)
+  const rank = { urgent: 0, high: 1, normal: 2, low: 3 } as const
+  return [...workflow, ...agent]
+    .sort((a, b) => rank[a.priority] - rank[b.priority] || a.createdAt.localeCompare(b.createdAt) || a.taskId.localeCompare(b.taskId))
+    .slice(0, LIST_LIMIT)
+}
+
+async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input: ListTasksInput): Promise<AvailableTask[]> {
+  const caps = offered(rc, input).filter((c) => c !== 'agent')
   if (caps.length === 0) return []
   const capList = sql.join(caps.map((c) => sql`${c}`), sql`, `)
   const visible = rc.owner.isAdmin
@@ -227,15 +242,26 @@ async function gaveUp(tx: Tx, taskId: string): Promise<boolean> {
 }
 
 /**
- * The run, when it is `running`, belongs to this runner and its lease has not passed; else 409
- * `invalid_state` (`run_not_active`). Takes no lock: callers lock the task (global order) before writing.
+ * The run (of a workflow task or an agent task), when it is `running`, belongs to this runner and its lease has
+ * not passed; else 409 `invalid_state` (`run_not_active`). Takes no lock.
  */
-export async function requireLiveRun(tx: Db | Tx, rc: RunnerCtx, runId: string, now: Date = new Date()): Promise<RunRow> {
+export async function requireAnyLiveRun(tx: Db | Tx, rc: RunnerCtx, runId: string, now: Date = new Date()): Promise<RunRow> {
   const [run] = await tx.select().from(agentRuns).where(eq(agentRuns.id, runId))
   if (!run || run.runnerId !== rc.runner.id || run.state !== 'running' || run.leaseExpiresAt <= now) {
     throw invalidState('run_not_active')
   }
   return run
+}
+
+/**
+ * A live run of a workflow task (see `requireAnyLiveRun`). An agent task's run is refused 409 `read_only_task`:
+ * the tools that need a workflow task (merge request, ask a person, write knowledge) are not open to it.
+ * Takes no lock: callers lock the task (global order) before writing.
+ */
+export async function requireLiveRun(tx: Db | Tx, rc: RunnerCtx, runId: string, now: Date = new Date()): Promise<TaskRunRow> {
+  const run = await requireAnyLiveRun(tx, rc, runId, now)
+  if (!run.taskId) throw invalidState('read_only_task')
+  return run as TaskRunRow
 }
 
 /** May the run still finish (or ask about) its task: an unassigned AI task or the owner's own, on the current step. */
@@ -306,7 +332,7 @@ export async function heartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: string):
       ),
     )
     .returning()
-  if (!run) throw invalidState('run_not_active')
+  if (!run?.taskId) throw invalidState('run_not_active')
   await publishHeartbeat(deps, run.id, run.taskId, now)
   return { leaseExpiresAt: run.leaseExpiresAt.toISOString() }
 }
@@ -393,9 +419,10 @@ export async function expireLeases(deps: RunnerDeps): Promise<void> {
   const due = await deps.db
     .select({ id: agentRuns.id, taskId: agentRuns.taskId })
     .from(agentRuns)
-    .where(and(eq(agentRuns.state, 'running'), lt(agentRuns.leaseExpiresAt, now)))
+    .where(and(eq(agentRuns.state, 'running'), lt(agentRuns.leaseExpiresAt, now), isNotNull(agentRuns.taskId)))
     .orderBy(asc(agentRuns.leaseExpiresAt))
-  for (const r of due) {
+  for (const { id, taskId } of due) {
+    const r = { id, taskId: taskId! }
     // One run's failure (e.g. a deadlock victim) must not stop the sweep; the next sweep retries it.
     try {
       await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
@@ -408,4 +435,5 @@ export async function expireLeases(deps: RunnerDeps): Promise<void> {
       console.error(`runner-lease-sweep: failed to expire run ${r.id}`, err)
     }
   }
+  await sweepAgentTasks(deps)
 }

@@ -267,3 +267,17 @@ marked as AI work done for you, and every code change arrives as a GitLab merge 
 - A runner on a *personal subscription* works only on demand (`yoda-runner work <taskId>`).
 - **Pause**, **Resume** or **Revoke** a runner from its row. Revoke it at once if the machine is lost.
 - Installing and configuring the runner program: [development guide, Runners](../development.md#runners).
+
+### Ask a runner for help
+
+On a work item, or on one of its tasks, **Ask a runner** sends a request to a runner agent: pick **Explore code**
+(how something works, where it is, what a change would affect), **Investigate a bug** (the root cause and a
+proposed fix), or **Other** and write your own goal. Choose the repositories to read (default: the work item's),
+whether the agent may run commands such as tests, and a time limit. The agent only reads: it never edits files,
+pushes, or opens a merge request.
+
+The request shows under **Runner agent tasks** while it waits and runs (with the agent's latest progress), then
+with its result: a short summary with the agent's confidence, the full report with evidence, and, for an
+investigation, a proposed patch you can copy. Choose **Keep** or **Discard**; **Cancel** stops one still waiting or
+running. If no runner that takes agent tasks is online, the request waits up to 7 days. Projects marked "Do not
+send to AI" have no agent tasks. A runner takes them only when its owner gave it the *Agent tasks* capability.

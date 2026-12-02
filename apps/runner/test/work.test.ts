@@ -434,3 +434,54 @@ describe('heartbeatInterval', () => {
     expect(heartbeatInterval('not a date', now)).toBe(60_000)
   })
 })
+
+describe('workTask (agent task)', () => {
+  it('works every repo read-only on detached worktrees, in the run folder, and submits the structured report', async () => {
+    fake.capability = 'agent'
+    fake.agent = { presetKey: 'investigate', outputs: ['report', 'patch'], exec: true, timeoutMinutes: 5, maxCostUsd: 3 }
+    fake.code = { ...fake.code, branch: 'yoda/abcd1234-agent' }
+    let seen: { dir: string; prompt: string; timeoutMs: number; agent?: { exec: boolean }; head: string; files: string[] } | undefined
+    const report = 'Rows repeat because the query is not distinct.\n\n```diff\n-a\n+b\n```\n<!--yoda-result {"summary":"Missing DISTINCT","confidence":"high"}-->'
+    const res = await workTask(
+      {
+        cfg: cfg(),
+        core,
+        executor: fakeExecutor((input) => {
+          const files = readdirSync(input.dir)
+          seen = { ...input, files, head: git(join(input.dir, files[0]!), 'rev-parse', '--abbrev-ref', 'HEAD') }
+          return { ok: true, summary: report, needsHuman: false, usage: { model: 'claude-test', costUsd: 0.2 } }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res).toMatchObject({ status: 'submitted', mrUrl: null })
+    expect(seen!.agent).toEqual({ exec: true })
+    expect(seen!.files).toEqual(['group-demo'])
+    expect(seen!.head).toBe('HEAD')
+    expect(seen!.timeoutMs).toBe(5 * 60_000)
+    expect(seen!.prompt).toContain('READ-ONLY')
+    expect(seen!.prompt).toContain('group/demo: ./group-demo')
+    expect(seen!.prompt).toContain('Proposed patch')
+    const submit = fake.named('submit_result')[0]!.args
+    expect(submit.agent).toMatchObject({ summary: 'Missing DISTINCT', confidence: 'high', patch: '-a\n+b' })
+    expect(submit.usage).toEqual({ model: 'claude-test', costUsd: 0.2 })
+    expect(fake.named('open_merge_request')).toHaveLength(0)
+    expect(originBranches()).not.toContain('refs/heads/yoda/abcd1234-agent')
+    expect(runDirs()).toEqual([])
+  })
+
+  it('releases as a strike when the agent fails, and without one when the repo is not configured here', async () => {
+    fake.capability = 'agent'
+    fake.agent = { presetKey: 'explore', outputs: ['report'], exec: false, timeoutMinutes: 20, maxCostUsd: 1 }
+    fake.code = { ...fake.code, branch: 'yoda/abcd1234-agent' }
+    const failed = await workTask({ cfg: cfg(), core, executor: fakeExecutor(() => ({ ok: false, summary: 'boom', needsHuman: false })) }, { taskId: TASK_ID })
+    expect(failed).toMatchObject({ status: 'failed' })
+    expect(fake.named('release_task').at(-1)!.args).toMatchObject({ failed: true })
+    const noRepo = RunnerConfig.parse({ coreUrl: 'https://core.example.invalid', token: TOKEN, executor: 'fake', workRoot, repos: {} })
+    const env = await workTask({ cfg: noRepo, core, executor: fakeExecutor(() => ({ ok: true, summary: 'x', needsHuman: false })) }, { taskId: '00000000-0000-4000-8000-0000000000c2' })
+    expect(env).toMatchObject({ status: 'environment' })
+    expect(fake.named('release_task').at(-1)!.args).toMatchObject({ failed: false })
+    expect(runDirs()).toEqual([])
+  })
+})
+

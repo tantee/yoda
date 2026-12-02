@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { KnowledgeType } from './knowledge.js'
+import { AgentResult } from './agent-tasks.js'
 
 const uuid = z.string().uuid()
 
@@ -9,8 +10,11 @@ export const RunnerMode = z.enum(['on-demand', 'unattended'])
 export type RunnerMode = z.infer<typeof RunnerMode>
 export const AccountType = z.enum(['api-key', 'org-plan', 'personal-subscription'])
 export type AccountType = z.infer<typeof AccountType>
-/** Template capabilities a runner can work; `draft-text` is drafted by core and never offered. */
-export const RunnerCapability = z.enum(['analyze-repo', 'code-change', 'run-tests'])
+/**
+ * Template capabilities a runner can work (`draft-text` is drafted by core and never offered), and `agent`: the
+ * runner takes agent tasks (docs/design/agent-tasks-proposal.md) when it also asks for them.
+ */
+export const RunnerCapability = z.enum(['analyze-repo', 'code-change', 'run-tests', 'agent'])
 export type RunnerCapability = z.infer<typeof RunnerCapability>
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
@@ -165,14 +169,18 @@ export const ClaimRefusal = z.enum([
   'needs_decision',
   'on_demand_runner',
   'not_code_change',
+  /** An agent task's run may not open merge requests, ask people or write knowledge (phase 1: read-only, report out). */
+  'read_only_task',
 ])
 export type ClaimRefusal = z.infer<typeof ClaimRefusal>
 
 // Declared here, not imported from work.ts, which imports this file.
 const TaskTitle = z.object({ th: z.string(), en: z.string() })
 
-/** A task a runner may claim. */
+/** A task a runner may claim: a workflow task, or (`kind: 'agent'`, capability `agent`) an agent task. */
 export const AvailableTask = z.object({
+  /** Absent from cores before 1.17: a workflow task. */
+  kind: z.enum(['task', 'agent']).default('task'),
   taskId: uuid,
   title: TaskTitle,
   workItemId: uuid,
@@ -187,7 +195,14 @@ export type AvailableTask = z.infer<typeof AvailableTask>
 
 // MCP tool inputs, shared by core's MCP server and the runner.
 
-export const ListTasksInput = z.object({ capabilities: z.array(RunnerCapability).optional() })
+export const ListTasksInput = z.object({
+  capabilities: z.array(RunnerCapability).optional(),
+  /**
+   * Also list agent tasks (runners with the `agent` capability): `repos` are the runner's configured repo keys
+   * (`host/path` or `path`); an agent task is listed only when every repo it reads is among them.
+   */
+  agent: z.object({ repos: z.array(z.string().max(300)).max(500) }).optional(),
+})
 export type ListTasksInput = z.infer<typeof ListTasksInput>
 
 export const ClaimInput = z.object({ taskId: uuid })
@@ -232,6 +247,8 @@ export type OpenMrInput = z.infer<typeof OpenMrInput>
 export const SubmitInput = RunRef.extend({
   text: z.string().min(1).max(50000),
   usage: RunUsage.optional(),
+  /** An agent task's structured result (core derives one from `text` when absent). */
+  agent: AgentResult.optional(),
 })
 export type SubmitInput = z.infer<typeof SubmitInput>
 

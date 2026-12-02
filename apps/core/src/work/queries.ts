@@ -188,7 +188,7 @@ async function latestRuns(db: Conn, taskIds: string[]): Promise<Map<string, Task
     .orderBy(agentRuns.taskId, desc(agentRuns.startedAt), desc(agentRuns.id))
   return new Map(
     rows.map((r) => [
-      r.taskId,
+      r.taskId!,
       { state: r.state as TaskRunSummary['state'], runnerName: r.runnerName, heartbeatAt: r.heartbeatAt.toISOString(), branch: r.branch },
     ]),
   )

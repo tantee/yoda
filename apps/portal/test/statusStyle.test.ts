@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import {
   AgentRunState,
+  AgentTaskState,
   DiscussionState,
   Health,
   IssueSyncStatus,
@@ -30,6 +31,7 @@ const DOMAINS: Record<StatusKind, readonly string[]> = {
   aiDraft: ['low', 'normal'],
   waiting: ['runner', 'ai'],
   run: AgentRunState.options,
+  agentTask: AgentTaskState.options,
   runner: ['active', 'paused', 'revoked'],
   sync: IssueSyncStatus.options,
   pipeline: PipelineStatus.options,

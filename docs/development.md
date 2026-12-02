@@ -172,7 +172,7 @@ act for their owner: results and notes show as "AI on behalf of <owner>".
 
 **Add a runner.** In the portal's **Runners** page, staff add runners for their own machines; admins add
 server runners and choose the staff owner. Pick the account type, capabilities (`code-change`, `analyze-repo`,
-`run-tests`), mode (on demand or unattended), max concurrency and optional working hours. The dialog then shows a
+`run-tests`, `agent`), mode (on demand or unattended), max concurrency and optional working hours. The dialog then shows a
 **one-time pairing code** (`ABCD-2345`, 15 minutes, once) and the command that installs and pairs the runner on the
 machine; the machine trades the code for its token (`POST /runner-pairing`), so the token is never shown or copied.
 **Pair a machine…** on an existing runner makes a new code; redeeming it replaces the runner's token. With **Show
@@ -298,6 +298,30 @@ you allow it. Add the commands your projects need to `allowedTools`, per runner 
 An `analyze-repo` runner usually needs nothing beyond the defaults (reading files is always allowed).
 Setting either list replaces its defaults, so copy them in, and keep the allowed commands narrow: a
 build or test script runs whatever the repo's scripts say.
+
+**Agent tasks (1.18.0, read-only).** Staff can ask a runner for help from a work item or one of its tasks ("Ask a
+runner": a goal in their own words, or the **Explore code** / **Investigate a bug** presets). Such an *agent task*
+is not a workflow task: no branch is pushed and no merge request is opened; the agent reads and hands back a
+report (summary, confidence, evidence, and for Investigate a proposed patch shown only to people), which staff
+keep or discard. A runner takes agent tasks only when it has the `agent` capability in the portal **and** runs
+1.18.0 or later (it lists them with `list_available_tasks({ agent: { repos } })`; older runners never see them).
+Every repository of the task must be in the runner's `repos`. The runner checks each one out detached (no
+branch) under `<workRoot>/<runId>/`, starts the agent there, and removes it afterwards.
+
+The agent runs with a fixed **read-only profile**, whatever `permissionMode` / `allowedTools` say: Claude Code
+with `--permission-mode dontAsk`, only `Read` / `Grep` / `Glob`, `git log` / `show` / `grep` / `blame` / `diff` /
+`status` and the yoda tools `get_context_pack`, `project_context`, `search_knowledge` and `post_progress`; edits,
+web tools, other git commands and every other yoda tool are denied. Codex runs with `--sandbox read-only`. Core
+refuses the write tools for an agent run too (`open_merge_request`, `ask_human`, `write_knowledge`:
+`invalid_state` `read_only_task`). When the task allows commands (Investigate does by default), the agent may also
+run the commands in `agentExecTools`, empty unless you set it, e.g.:
+
+```json
+"agentExecTools": ["Bash(pnpm test:*)", "Bash(pnpm vitest:*)"]
+```
+
+A task has a time limit (5 to 120 minutes; the run ends at the limit plus 10 minutes' grace) and a cost cap
+the agent is told about; after 3 failed or expired runs it fails, and one no runner took in 7 days expires.
 
 **The agent can read the runner's secrets.** The agent runs as the same OS user as the runner, so it
 can read anything that user can: the MCP config file the runner writes for it, the runner config (with

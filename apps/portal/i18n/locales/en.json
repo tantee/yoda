@@ -526,6 +526,15 @@
       "mr_fork_ignored": "Merge request / PR from a fork ignored",
       "pipeline": "Pipeline / checks status changed",
       "note": "New comment on the issue"
+    },
+    "agent_task": {
+      "created": "Runner task requested",
+      "cancelled": "Runner task cancelled",
+      "submitted": "Runner task result ready",
+      "accepted": "Runner task result kept",
+      "discarded": "Runner task result discarded",
+      "failed": "Runner task failed",
+      "expired": "Runner task expired"
     }
   },
   "knowledge": {
@@ -1254,7 +1263,8 @@
     "capability": {
       "analyze-repo": "Analyze repo",
       "code-change": "Code change",
-      "run-tests": "Run tests"
+      "run-tests": "Run tests",
+      "agent": "Agent tasks (read-only)"
     },
     "dialog": {
       "title": "Add runner",
@@ -1568,6 +1578,16 @@
       "major": "Major",
       "minor": "Minor",
       "trivial": "Trivial"
+    },
+    "agentTask": {
+      "queued": "Queued",
+      "running": "Running",
+      "submitted": "Result ready",
+      "accepted": "Kept",
+      "discarded": "Discarded",
+      "cancelled": "Cancelled",
+      "failed": "Failed",
+      "expired": "Expired"
     }
   },
   "stateView": {
@@ -3466,6 +3486,68 @@
       "installNext": "Install it on the organisations or accounts whose repositories Yoda should reach, choosing “Only select repositories”.",
       "install": "Install the App",
       "back": "Back to Code hosts"
+    }
+  },
+  "agentTasks": {
+    "title": "Runner agent tasks",
+    "ask": "Ask a runner",
+    "intro": "A runner agent reads the code and the project's documents (read-only) and reports back. It changes nothing and pushes nothing.",
+    "empty": "No runner tasks yet. Ask a runner to explore code or investigate a bug.",
+    "noRunner": "No runner that takes agent tasks is online. The task waits in the queue for up to 7 days.",
+    "noAi": "This project is no-AI, so runner tasks are off.",
+    "monthMinutes": "Runner time this month: {n} min",
+    "forTask": "For task: {title}",
+    "dialog": {
+      "title": "Ask a runner",
+      "preset": "Kind of work",
+      "goal": "What should the runner do?",
+      "goalHint": "Write the goal in plain words: the question, the problem, or what you want back. Don't paste patient data.",
+      "repos": "Repositories to read",
+      "reposHint": "Default: the work item's repositories, else the project's.",
+      "noRepos": "No repository is linked to this project; the runner works from the documents only.",
+      "exec": "Allow running commands (tests, scripts) from the runner's allowed list",
+      "timeout": "Time limit",
+      "minutes": "{n} min",
+      "readOnly": "Read-only: the runner never edits files, pushes, or opens a merge request. A patch, if any, is only shown to you.",
+      "submit": "Send to runner",
+      "goalMissing": "Write a goal of at least 3 characters."
+    },
+    "card": {
+      "by": "{name} · {time}",
+      "minutes": "{n} min",
+      "cost": "≈ {n} USD",
+      "progress": "Latest: {text}",
+      "report": "Full report",
+      "evidence": "Evidence",
+      "patch": "Proposed patch (not applied)",
+      "copyPatch": "Copy patch",
+      "copied": "Copied",
+      "partial": "Stopped early: {reason}",
+      "decided": "{name} · {time}",
+      "keep": "Keep",
+      "discard": "Discard",
+      "cancel": "Cancel",
+      "goal": "Goal",
+      "showGoal": "Show goal"
+    },
+    "confidence": {
+      "high": "High confidence",
+      "medium": "Medium confidence",
+      "low": "Low confidence"
+    },
+    "reason": {
+      "no_runner": "No runner took the task in time",
+      "timeout": "The time limit was reached",
+      "lease_expired": "The runner stopped responding",
+      "cancelled": "Cancelled",
+      "runner_revoked": "The runner was revoked",
+      "task_unavailable": "The task could no longer run",
+      "no_ai": "This project is no-AI",
+      "work_item_not_active": "The work item is no longer active",
+      "task_not_on_work_item": "That task is not on this work item",
+      "repo_not_linked": "A repository is not linked to this project",
+      "not_cancellable": "The task has already finished",
+      "not_submitted": "There is no result to decide on yet"
     }
   }
 }

@@ -7,6 +7,7 @@ import { lockItem } from '../work/engine.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import type { PersonRow } from '../auth/people.js'
 import { hashToken, RUNNER_TOKEN_RE } from './tokens.js'
+import { releaseAgentRunsOf } from '../agent-tasks/runs.js'
 
 export type RunnerRow = typeof runners.$inferSelect
 
@@ -128,6 +129,8 @@ export async function revokeRunner(deps: WorkDeps, me: Me, runnerId: string): Pr
       await endRun(ctx, r.runId, { state: 'released', event: 'run.released', reason: 'runner_revoked' })
     }
   })
+  // Agent tasks' runs in their own transaction (their locks: project, then the agent task).
+  await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => releaseAgentRunsOf(ctx, runnerId))
 }
 
 /**
@@ -156,6 +159,7 @@ export async function endRun(
     .where(and(eq(agentRuns.id, runId), eq(agentRuns.state, 'running'), opts.where))
     .returning()
   if (!run) return null
+  if (!run.taskId) return run
   const [task] = await ctx.tx.select().from(tasks).where(eq(tasks.id, run.taskId))
   if (!task) return run
   if (opts.reopen !== false) await reopenTaskAfterRun(ctx.tx, task)

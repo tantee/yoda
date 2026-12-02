@@ -1,0 +1,61 @@
+import type { AgentTask } from '@yoda/shared'
+import { AgentPresetKey, AgentTaskState } from '@yoda/shared'
+import { describe, expect, it } from 'vitest'
+import { agentErrorText, agentReasonText, agentTasksFor, canDecideAgentTask, errorReason, isLiveAgentTask } from '../app/utils/agentTasks'
+import en from '../i18n/locales/en.json'
+import th from '../i18n/locales/th.json'
+
+const LOCALES = { en, th } as Record<string, Record<string, unknown>>
+const lookup = (o: unknown, key: string): unknown => key.split('.').reduce<unknown>((x, k) => (x && typeof x === 'object' ? (x as Record<string, unknown>)[k] : undefined), o)
+const t = (key: string) => `T:${key}`
+const known = new Set(['agentTasks.reason.no_ai', 'agentTasks.reason.timeout'])
+const te = (key: string) => known.has(key)
+
+describe('agent task helpers', () => {
+  it('reads the reason code of an API error and puts it in words when known', () => {
+    expect(errorReason({ data: { error: 'invalid_state', reason: 'no_ai' } })).toBe('no_ai')
+    expect(errorReason({ data: { error: 'invalid_state' } })).toBeNull()
+    expect(agentErrorText({ statusCode: 409, data: { error: 'invalid_state', reason: 'no_ai' } }, t, te)).toBe('T:agentTasks.reason.no_ai')
+    expect(agentErrorText({ statusCode: 409, data: { error: 'invalid_state', reason: 'other' } }, t, te)).toBe('T:errors.invalidState')
+  })
+  it('shows stored reasons in words, runner errors as they are', () => {
+    expect(agentReasonText('timeout', t, te)).toBe('T:agentTasks.reason.timeout')
+    expect(agentReasonText('git clone failed', t, te)).toBe('git clone failed')
+    expect(agentReasonText(null, t, te)).toBe('')
+  })
+  it('lets the starter, a PM or an admin decide', () => {
+    const task = { createdById: 'a' }
+    expect(canDecideAgentTask(task, { id: 'a' }, false)).toBe(true)
+    expect(canDecideAgentTask(task, { id: 'b' }, true)).toBe(true)
+    expect(canDecideAgentTask(task, { id: 'b', isAdmin: true }, false)).toBe(true)
+    expect(canDecideAgentTask(task, { id: 'b' }, false)).toBe(false)
+    expect(canDecideAgentTask(task, null, true)).toBe(false)
+  })
+  it('knows live tasks and filters by task', () => {
+    expect(isLiveAgentTask({ state: 'queued' })).toBe(true)
+    expect(isLiveAgentTask({ state: 'running' })).toBe(true)
+    expect(isLiveAgentTask({ state: 'submitted' })).toBe(false)
+    const tasks = [{ id: '1', taskId: 'x' }, { id: '2', taskId: null }] as AgentTask[]
+    expect(agentTasksFor(tasks).map(x => x.id)).toEqual(['1', '2'])
+    expect(agentTasksFor(tasks, 'x').map(x => x.id)).toEqual(['1'])
+  })
+})
+
+describe('agent task wording', () => {
+  it('has a chip label for every state and an event label for every agent_task event, in th and en', () => {
+    for (const [name, l] of Object.entries(LOCALES)) {
+      for (const s of AgentTaskState.options) expect(typeof lookup(l, `chip.agentTask.${s}`), `${name}: ${s}`).toBe('string')
+      for (const e of ['created', 'cancelled', 'submitted', 'accepted', 'discarded', 'failed', 'expired']) {
+        expect(typeof lookup(l, `events.agent_task.${e}`), `${name}: ${e}`).toBe('string')
+      }
+      expect(typeof lookup(l, 'runners.capability.agent'), name).toBe('string')
+      for (const c of ['high', 'medium', 'low']) expect(typeof lookup(l, `agentTasks.confidence.${c}`)).toBe('string')
+    }
+  })
+  it('has the same agentTasks keys in th and en', () => {
+    const keys = (o: unknown, p = ''): string[] =>
+      o && typeof o === 'object' ? Object.entries(o).flatMap(([k, v]) => keys(v, p ? `${p}.${k}` : k)) : [p]
+    expect(keys(th.agentTasks).sort()).toEqual(keys(en.agentTasks).sort())
+    expect(AgentPresetKey.options).toContain('custom')
+  })
+})

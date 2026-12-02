@@ -59,6 +59,16 @@ const LOOKS = {
     parked: icon('warning', 'mdi-help-circle-outline'),
     released: icon('neutral', 'mdi-undo'),
   },
+  agentTask: {
+    queued: icon('neutral', 'mdi-tray-full'),
+    running: spin('info'),
+    submitted: icon('warning', 'mdi-file-eye-outline'),
+    accepted: icon('success', 'mdi-check'),
+    discarded: icon('neutral', 'mdi-close'),
+    cancelled: icon('neutral', 'mdi-cancel'),
+    failed: icon('error', 'mdi-alert-circle-outline'),
+    expired: icon('warning', 'mdi-timer-sand-complete'),
+  },
   runner: { active: dot('success'), paused: icon('warning', 'mdi-pause'), revoked: icon('neutral', 'mdi-cancel') },
   sync: { synced: dot('success'), failed: dot('error'), pending: dot('neutral') },
   pipeline: {
