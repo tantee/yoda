@@ -188,6 +188,15 @@ The files stay drafts until someone keeps the result, and are never shown to req
 decision themselves: keeping them proposes each decision on its discussion for a PM to record. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
+### Runner code changes
+
+Since 1.27.0 agent tasks may change code, but only in repositories a PM lists in the project's **Members &
+settings → Runner code changes** (none by default). Such a task (the **Write tests** preset) pushes a
+`yoda/agent-…` branch and opens a merge request; nothing is merged by Yoda. A DEV or PM of the project starts or
+approves each one; the assistant, schedules and workflow steps cannot. On **Runners**, give the *Agent tasks that
+change code* capability only to runners whose owner set `"agentWrite": true` in the runner config and that may
+push to those repositories. Details: [operations guide, section 8](../operations.md#8-runners).
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat

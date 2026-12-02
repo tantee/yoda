@@ -493,7 +493,7 @@ describe('workTask (agent task)', () => {
       { taskId: TASK_ID },
     )
     expect(res).toMatchObject({ status: 'submitted', mrUrl: null })
-    expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false, files: false, toolRules: [] })
+    expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false, files: false, toolRules: [], write: null })
     expect(seen!.files).toEqual(['group-demo'])
     expect(seen!.head).toBe('HEAD')
     expect(seen!.timeoutMs).toBe(5 * 60_000)
@@ -545,7 +545,7 @@ describe('workTask (agent task)', () => {
     )
     expect(res).toMatchObject({ status: 'submitted' })
     expect(seen!.input).toBe('สรุปการประชุม')
-    expect(seen!.agent).toEqual({ exec: false, web: false, knowledge: false, files: true, toolRules: ['Bash(soffice:*)'] })
+    expect(seen!.agent).toEqual({ exec: false, web: false, knowledge: false, files: true, toolRules: ['Bash(soffice:*)'], write: null })
     expect(seen!.prompt).toContain('./out/')
     expect(seen!.prompt).toContain('notes.txt')
     const attached = fake.named('attach_artifact').map((c) => c.args)
@@ -556,6 +556,79 @@ describe('workTask (agent task)', () => {
     expect(submit.agent.report).toContain('notes.bin (unknown format)')
     expect(submit.agent.partial).toBeNull()
     expect(runDirs()).toEqual([])
+  })
+
+  it('a write task (phase 5): changes one repo on its own branch; the runner commits, pushes, opens the MR and reports the branch', async () => {
+    const write = { repoId: REPO_ID, path: 'group/demo', branch: 'yoda/agent-abcd1234-tests' }
+    fake.capability = 'agent'
+    fake.agent = { presetKey: 'tests', outputs: ['report', 'merge_request'], exec: true, timeoutMinutes: 45, maxCostUsd: 3, write }
+    fake.code = { ...fake.code, branch: 'yoda/abcd1234-agent' }
+    let seen: { agent?: unknown; prompt: string; head: string } | undefined
+    const report = 'Added 2 tests.\n<!--yoda-result {"summary":"Added parser tests","confidence":"high"}-->'
+    const res = await workTask(
+      {
+        cfg: RunnerConfig.parse({ ...cfg(), token: TOKEN, agentWrite: true }),
+        core,
+        executor: fakeExecutor((input) => {
+          const repoDir = join(input.dir, 'group-demo')
+          seen = { agent: input.agent, prompt: input.prompt, head: git(repoDir, 'rev-parse', '--abbrev-ref', 'HEAD') }
+          writeFileSync(join(repoDir, 'parser.test.ts'), 'test()\n')
+          return { ok: true, summary: report, needsHuman: false }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res).toMatchObject({ status: 'submitted', mrUrl: 'https://gitlab.example.invalid/group/demo/-/merge_requests/7' })
+    expect(seen!.head).toBe(write.branch)
+    expect(seen!.agent).toMatchObject({ exec: true, write: 'group-demo' })
+    expect(seen!.prompt).toContain('This task changes ONE repository: group/demo')
+    expect(git(origin, 'show', `${write.branch}:parser.test.ts`)).toBe('test()')
+    expect(git(origin, 'log', '-1', '--format=%s', write.branch)).toBe('yoda: Added parser tests')
+    expect(fake.named('open_merge_request')[0]!.args).toMatchObject({ repoId: REPO_ID, sourceBranch: write.branch, title: 'Added parser tests' })
+    const submit = fake.named('submit_result')[0]!.args as { branch?: string; agent: { report: string } }
+    expect(submit.branch).toBe(write.branch)
+    expect(submit.agent.report).toContain('Merge request: https://gitlab.example.invalid/group/demo/-/merge_requests/7')
+    expect(runDirs()).toEqual([])
+  })
+
+  it('a write task with no change opens no MR and pushes nothing; a runner without agentWrite gives it back', async () => {
+    const write = { repoId: REPO_ID, path: 'group/demo', branch: 'yoda/agent-abcd1234-tests' }
+    fake.capability = 'agent'
+    fake.agent = { presetKey: 'tests', outputs: ['report', 'merge_request'], exec: true, timeoutMinutes: 45, maxCostUsd: 3, write }
+    fake.code = { ...fake.code, branch: 'yoda/abcd1234-agent' }
+    await workTask(
+      { cfg: RunnerConfig.parse({ ...cfg(), token: TOKEN, agentWrite: true }), core, executor: fakeExecutor(() => ({ ok: true, summary: 'Nothing to add.', needsHuman: false })) },
+      { taskId: TASK_ID },
+    )
+    expect(fake.named('open_merge_request')).toHaveLength(0)
+    expect(originBranches()).not.toContain(`refs/heads/${write.branch}`)
+    const submit = fake.named('submit_result')[0]!.args as { branch?: string; agent: { partial: string } }
+    expect(submit.branch).toBeUndefined()
+    expect(submit.agent.partial).toContain('no merge request')
+
+    const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(() => ({ ok: true, summary: 'x', needsHuman: false })) }, { taskId: TASK_ID })
+    expect(res).toMatchObject({ status: 'environment' })
+    expect(fake.named('release_task').at(-1)!.args).toMatchObject({ failed: false, reason: expect.stringContaining('agentWrite') })
+  })
+
+  it('a read-only agent task never pushes, whatever the agent changes', async () => {
+    fake.capability = 'agent'
+    fake.agent = { presetKey: 'explore', outputs: ['report'], exec: false, timeoutMinutes: 20, maxCostUsd: 1 }
+    fake.code = { ...fake.code, branch: 'yoda/abcd1234-agent' }
+    await workTask(
+      {
+        cfg: RunnerConfig.parse({ ...cfg(), token: TOKEN, agentWrite: true }),
+        core,
+        executor: fakeExecutor((input) => {
+          writeFileSync(join(input.dir, 'group-demo', 'sneaky.txt'), 'x')
+          return { ok: true, summary: 'Done.', needsHuman: false }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(fake.named('open_merge_request')).toHaveLength(0)
+    expect(originBranches()).toEqual('refs/heads/main')
+    expect((fake.named('submit_result')[0]!.args as { branch?: string }).branch).toBeUndefined()
   })
 
   it('a task with files that hands back none is marked partial', async () => {

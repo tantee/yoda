@@ -34,6 +34,7 @@ import {
   RunSessionEventKind,
   AgentTaskState,
   type AgentResult,
+  type AgentTaskMergeRequest,
   AuthorKind,
   ChannelName,
   ConversationKind,
@@ -121,6 +122,8 @@ export const projects = pgTable(
     runnerMinutesBudget: integer('runner_minutes_budget').default(600),
     /** May agent tasks run commands on the runner (D5); the ceiling for every preset (D3). */
     agentExec: boolean('agent_exec').notNull().default(true),
+    /** Linked repos (`project_repos.id`) agent tasks may write (phase 5, §6.1): a `yoda/agent-*` branch and an MR. None by default. */
+    agentWriteRepoIds: uuid('agent_write_repo_ids').array().notNull().default(sql`'{}'::uuid[]`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -877,6 +880,17 @@ export const agentTasks = pgTable(
     needs: text('needs').array().notNull().default(sql`'{}'::text[]`),
     /** Input files (project attachments) the agent reads. */
     attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /**
+     * Repo write (phase 5): the one repository the task may change (a project repo the project lets agent tasks
+     * write), the `yoda/agent-*` branch it pushes, and the DEV or PM who granted it (null while it waits in
+     * `approval`). Unlinking the repo drops the write: the task can then open no merge request.
+     */
+    writeRepoId: uuid('write_repo_id').references(() => projectRepos.id, { onDelete: 'set null' }),
+    writeBranch: text('write_branch'),
+    writeApprovedBy: uuid('write_approved_by').references(() => people.id, { onDelete: 'set null' }),
+    writeApprovedAt: timestamp('write_approved_at', { withTimezone: true }),
+    /** The merge request it opened through core. */
+    mergeRequest: jsonb('merge_request').$type<AgentTaskMergeRequest>(),
     decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -890,6 +904,7 @@ export const agentTasks = pgTable(
     check('agent_tasks_origin_check', sql`${t.origin} in (${list(AgentOrigin.options)})`),
     check('agent_tasks_route_check', sql`${t.route} in (${list(AgentRoute.options)})`),
     check('agent_tasks_artifact_format_check', sql`${t.artifactFormat} in (${list(ArtifactFormat.options)})`),
+    check('agent_tasks_write_branch_check', sql`${t.writeBranch} is null or ${t.writeBranch} ~ '^yoda/agent-[0-9a-f]{8}-[a-z0-9-]{1,60}$'`),
     index('agent_tasks_conversation_idx').on(t.conversationId).where(sql`${t.conversationId} is not null`),
     index('agent_tasks_task_idx').on(t.taskId).where(sql`${t.taskId} is not null`),
     index('agent_tasks_work_item_idx').on(t.workItemId, t.createdAt),

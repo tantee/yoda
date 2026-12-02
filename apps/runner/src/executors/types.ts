@@ -19,7 +19,15 @@ export type ExecutorInput = {
    * `files`: the task hands back files (written in `out/`) or reads a meeting or input files: the yoda file tools are
    * allowed, and writes under `out/` only. `toolRules`: the commands of the tool tags the task needs (`agentTools`).
    */
-  agent?: { exec: boolean; web?: boolean; knowledge?: boolean; files?: boolean; toolRules?: string[] }
+  agent?: {
+    exec: boolean
+    web?: boolean
+    knowledge?: boolean
+    files?: boolean
+    toolRules?: string[]
+    /** A write task (phase 5): the folder (relative to the cwd) of the one repository the agent may change. */
+    write?: string | null
+  }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
   /**

@@ -1,7 +1,7 @@
 import type { AgentArtifact, AgentTask } from '@yoda/shared'
-import { AgentPresetKey, AgentTaskState, ArtifactFormat, RequestEventKind, MEETING_AGENT_PRESETS, FILE_INPUT_AGENT_PRESETS } from '@yoda/shared'
+import { AgentPresetKey, AgentTaskState, ArtifactFormat, ClaimRefusal, EventType, RequestEventKind, RunnerCapability, MEETING_AGENT_PRESETS, FILE_INPUT_AGENT_PRESETS, STAFF_AGENT_PRESETS } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { agentErrorText, agentReasonText, agentTasksFor, artifactPreview, canDecideAgentTask, errorReason, fileSize, isLiveAgentTask, listedArtifacts } from '../app/utils/agentTasks'
+import { agentErrorText, agentReasonText, agentTasksFor, artifactPreview, canDecideAgentTask, canGrantAgentWrite, errorReason, fileSize, isLiveAgentTask, listedArtifacts } from '../app/utils/agentTasks'
 import en from '../i18n/locales/en.json'
 import th from '../i18n/locales/th.json'
 
@@ -30,6 +30,16 @@ describe('agent task helpers', () => {
     expect(canDecideAgentTask(task, { id: 'b', isAdmin: true }, false)).toBe(true)
     expect(canDecideAgentTask(task, { id: 'b' }, false)).toBe(false)
     expect(canDecideAgentTask(task, null, true)).toBe(false)
+  })
+  it('lets a DEV or PM of the project (or an admin) grant repo write', () => {
+    const project = { members: [{ personId: 'd', roles: ['DEV'] }, { personId: 'p', roles: ['PM', 'BA'] }, { personId: 'q', roles: ['QC'] }] }
+    expect(canGrantAgentWrite(project, { id: 'd' })).toBe(true)
+    expect(canGrantAgentWrite(project, { id: 'p' })).toBe(true)
+    expect(canGrantAgentWrite(project, { id: 'q' })).toBe(false)
+    expect(canGrantAgentWrite(project, { id: 'x', isAdmin: true })).toBe(true)
+    expect(canGrantAgentWrite(project, { id: 'x' })).toBe(false)
+    expect(canGrantAgentWrite(null, { id: 'd' })).toBe(false)
+    expect(canGrantAgentWrite(project, null)).toBe(false)
   })
   it('knows live tasks and filters by task', () => {
     expect(isLiveAgentTask({ state: 'queued' })).toBe(true)
@@ -66,6 +76,19 @@ describe('agent task wording', () => {
       }
       for (const k of RequestEventKind.options) expect(typeof lookup(l, `requests.event.${k}`), `${name}: ${k}`).toBe('string')
       for (const k of ['requests.shared', 'requests.sharedAt', 'events.agent_task.shared', 'events.agent_task.share_withdrawn', 'agentTasks.share.open']) {
+        expect(typeof lookup(l, k), `${name}: ${k}`).toBe('string')
+      }
+      // Phase 5: write access and the new presets.
+      for (const k of STAFF_AGENT_PRESETS) expect(typeof lookup(l, `agentTasks.presets.${k}`), `${name}: ${k}`).toBe('string')
+      for (const c of RunnerCapability.options) expect(typeof lookup(l, `runners.capability.${c}`), `${name}: ${c}`).toBe('string')
+      for (const e of EventType.options.filter((x) => x.startsWith('agent_task.') || x.startsWith('project.'))) {
+        expect(typeof lookup(l, `events.${e}`), `${name}: ${e}`).toBe('string')
+      }
+      for (const r of ['read_only_task', 'repo_write_not_allowed', 'write_repo_required', 'write_not_offered', 'write_needs_person', 'not_awaiting_approval', 'push_refused', 'not_approved', 'write_declined', 'approval_needs_work_item']) {
+        expect(typeof lookup(l, `agentTasks.reason.${r}`), `${name}: ${r}`).toBe('string')
+      }
+      expect(ClaimRefusal.options).toContain('repo_write_not_allowed')
+      for (const k of ['agentTasks.dialog.needsApproval', 'agentTasks.dialog.writeRepo', 'agentTasks.card.approveWrite', 'agentTasks.card.mergeRequest', 'projects.agentWrite.label', 'projects.agentWrite.help']) {
         expect(typeof lookup(l, k), `${name}: ${k}`).toBe('string')
       }
       for (const k of ['todo.kind.recordDecision', 'todo.verb.record', 'discussions.proposal.decision']) expect(typeof lookup(l, k), `${name}: ${k}`).toBe('string')

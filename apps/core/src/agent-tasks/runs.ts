@@ -36,6 +36,7 @@ import { refreshList } from './knowledge.js'
 import { WEB_RULES } from '../web/tools.js'
 import { personAsMe } from '../proposals/service.js'
 import { inputFiles, meetingText } from './artifacts.js'
+import { recordWriteRefused, writeAllowed, writeRunner } from './write.js'
 import type { Me } from '@yoda/shared'
 
 type RunRow = typeof agentRuns.$inferSelect
@@ -112,8 +113,12 @@ export async function listAvailableAgentTasks(
   unanchored = false,
   /** The runner's tool tags (runner 1.24+); undefined from older runners, which never get files in or out. */
   tools?: string[],
+  /** The runner works write tasks (runner 1.26+, `agent.write`). */
+  write = false,
 ): Promise<AvailableTask[]> {
   if (!rc.runner.capabilities.includes('agent')) return []
+  // Write tasks (phase 5) only to runners with `agent-write` that work them.
+  const writes = write && writeRunner(rc.runner)
   const keys = new Set(repoKeys.map((k) => k.toLowerCase()))
   const visible = rc.owner.isAdmin
     ? undefined
@@ -122,7 +127,7 @@ export async function listAvailableAgentTasks(
     ? sql`(${agentTasks.workItemId} is null or ${workItems.state} = 'active')`
     : sql`(${agentTasks.workItemId} is not null and ${workItems.state} = 'active')`
   const rows = await deps.db
-    .select({ a: agentTasks, w: workItems, projectName: projects.name })
+    .select({ a: agentTasks, w: workItems, projectName: projects.name, writeRepos: projects.agentWriteRepoIds })
     .from(agentTasks)
     .innerJoin(projects, eq(projects.id, agentTasks.projectId))
     .leftJoin(workItems, eq(workItems.id, agentTasks.workItemId))
@@ -134,8 +139,12 @@ export async function listAvailableAgentTasks(
   const hidden = await sensitiveDefectIds(deps.db, rows.flatMap((r) => (r.w ? [r.w.id] : [])))
   const spent = new Map<string, boolean>()
   const out: AvailableTask[] = []
-  for (const { a, w, projectName } of rows) {
+  for (const { a, w, projectName, writeRepos } of rows) {
     if (out.length >= LIST_LIMIT) break
+    // A write task: granted, its repo still on the project's write list, and a runner that may write.
+    if (a.writeRepoId || a.outputs.includes('merge_request')) {
+      if (!writes || !a.writeRepoId || !a.writeApprovedBy || !writeRepos.includes(a.writeRepoId)) continue
+    }
     const own = a.repoIds.map((id) => repoOf.get(id)).filter((r): r is RepoRow => !!r)
     if (!own.every((r) => reaches(keys, r))) continue
     // §5.2: every tool tag the task needs; files in or out, and meetings, only for runners that handle them.
@@ -197,6 +206,11 @@ export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string
       const [item] = await tx.select({ state: workItems.state }).from(workItems).where(eq(workItems.id, row.workItemId))
       if (item?.state !== 'active') throw invalidState('task_unavailable')
     }
+    // Phase 5: a write task only for a runner that may write, while the project still lets agent tasks write its repo.
+    if (row.writeRepoId || row.outputs.includes('merge_request')) {
+      if (!writeRunner(runner) || !row.writeRepoId || !row.writeApprovedBy) throw invalidState('task_unavailable')
+      if (!(await writeAllowed(tx, row.projectId, row.writeRepoId))) throw invalidState('repo_write_not_allowed')
+    }
     const refusal = await checkSafeguards(tx, { runner, owner: rc.owner }, { unattended: runner.mode === 'unattended', projectId: row.projectId, now })
     if (refusal) throw invalidState(refusal)
     // D10: no run starts once the project's or the department's runner minutes for the month are spent.
@@ -256,6 +270,8 @@ export type AgentPackInfo = {
   needs: string[]
   inputs: { id: string; fileName: string }[]
   agendaId: string | null
+  /** Repo write (phase 5): the one repository the agent may change and the branch the runner pushes; null: read-only. */
+  write: { repoId: string; path: string; branch: string } | null
 }
 
 /** The people a run's reads are for (D8): the starter and the runner's owner; a workflow or schedule task acts as the project. */
@@ -299,6 +315,7 @@ export async function getAgentContextPack(
       needs: a.needs,
       inputs: inputs.map((f) => ({ id: f.id, fileName: f.fileName })),
       agendaId: a.agendaId,
+      write: a.writeRepoId && a.writeBranch && a.writeApprovedBy ? { repoId: a.writeRepoId, path: repos.find((r) => r.id === a.writeRepoId)?.path ?? '', branch: a.writeBranch } : null,
     },
   }
 }
@@ -329,6 +346,7 @@ export async function agentBrief(
   const writesKnowledge = a.outputs.includes('knowledge')
   const repos = await reposOf(deps.db, a.repoIds)
   const withPatch = a.outputs.includes('patch')
+  const writeRepo = a.writeRepoId && a.writeBranch && a.writeApprovedBy ? repos.find((r) => r.id === a.writeRepoId) : undefined
   const file = a.outputs.includes('artifact') ? (a.artifactFormat ?? 'md') : null
   const inputs = await inputFiles(deps.db, a)
   const web = a.web && (await webPolicy(deps.db, deps.config, { projectId: a.projectId })).enabled
@@ -363,12 +381,14 @@ export async function agentBrief(
             : '- Hand back: a report.',
         ]
       : [
-          '- Read-only: do not create, change or delete files in the repositories; never commit, push, or create branches.',
+          writeRepo
+            ? `- Write: you may change files in ${writeRepo.path} only (its folder is on the branch \`${a.writeBranch}\`). The runner commits your changes, pushes that branch and Yoda opens a merge request people review; never commit, push, or create or switch branches yourself, and never touch the default branch. Every other repository is read-only.`
+            : '- Read-only: do not create, change or delete files in the repositories; never commit, push, or create branches.',
           a.exec
             ? '- Commands: you may run the commands this runner allows (for example the test suite) inside the repositories; nothing else.'
             : '- Commands: do not run commands other than reading files and git history.',
           `- Time: about ${a.timeoutMinutes} minutes; the run is stopped after that. Cost cap: about $${Number(a.maxCostUsd).toFixed(2)}.`,
-          `- Hand back: a report${withPatch ? ' and, when you have one, a proposed patch as a \`\`\`diff block (not applied)' : ''}${writesKnowledge ? '; knowledge goes through the yoda write_knowledge and mark_knowledge_checked tools only (drafts people confirm)' : ''}${file ? `; and the file (${file}) described under "Files to hand back"` : ''}.`,
+          `- Hand back: a report${writeRepo ? ' (the merge request is opened from your changes)' : ''}${withPatch ? ' and, when you have one, a proposed patch as a \`\`\`diff block (not applied)' : ''}${writesKnowledge ? '; knowledge goes through the yoda write_knowledge and mark_knowledge_checked tools only (drafts people confirm)' : ''}${file ? `; and the file (${file}) described under "Files to hand back"` : ''}.`,
         ]),
     web
       ? `- Web: you may use the ${opts.light ? '' : 'yoda '}web_search and fetch_url tools${opts.light ? '' : ' (never your own web tools)'}. Cite every web page you use as evidence with its URL.`
@@ -378,10 +398,10 @@ export async function agentBrief(
   ]
   if (!opts.light) {
     lines.push(
-      '## Repositories (read-only, on their default branch)',
+      writeRepo ? '## Repositories (on their default branch; only the one marked writable may be changed)' : '## Repositories (read-only, on their default branch)',
       '',
       ...(repos.length
-        ? repos.map((r) => `- ${r.path} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}`)
+        ? repos.map((r) => `- ${r.path} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}${r.id === writeRepo?.id ? ' (writable, on its own branch)' : ''}`)
         : ['No repository is attached to this task.']),
       '',
     )
@@ -476,8 +496,11 @@ export async function agentProjectContext(deps: RunnerDeps, rc: RunnerCtx, input
   if (project.noAi) throw invalidState('no_ai')
   const block = await projectContextBlock(deps.db, projectId, { withPeople: true })
   if (block === null) throw invalidState('no_ai')
+  if (task.outputs.includes('merge_request')) {
+    return `${block}\nThis run is an agent task that writes tests or code in one repository on its own branch; the runner pushes it and Yoda opens a merge request people review. It does not write knowledge.`
+  }
   return task.outputs.includes('knowledge')
-    ? `${block}\nThis run is an agent task: it does not change code; it hands back a report and proposes knowledge (write_knowledge with supersedes, mark_knowledge_checked) for people to confirm.`
+    ? `${block}\nThis run is an agent task: it does not change code; it hands back a report and proposes knowledge (write_knowledge; with supersedes for a new version of an entry, mark_knowledge_checked) for people to confirm.`
     : `${block}\nThis run is an agent task: it is read-only and hands back a report; it does not write knowledge.`
 }
 
@@ -572,10 +595,18 @@ async function logAgentCost(tx: Tx, task: Pick<AgentTaskRow, 'projectId'>, usage
  */
 export async function agentSubmit(deps: RunnerDeps, rc: RunnerCtx, input: SubmitInput): Promise<{ outcome: 'accepted' | 'task_unavailable' }> {
   const now = nowOf(deps)
-  return runWork(deps, asOwner(rc), async (ctx) => {
+  const out = await runWork(deps, asOwner(rc), async (ctx): Promise<{ outcome: 'accepted' | 'task_unavailable'; refused?: undefined } | { refused: AgentTaskRow }> => {
     const { run, task } = await lockLiveAgentRun(ctx.tx, rc, input.runId, now)
     const usage = input.usage ?? null
     await logAgentCost(ctx.tx, task, usage)
+    // §6.1: only a granted write task pushes, and only its own branch. Any other reported push fails the run and the task.
+    if (input.branch !== undefined) {
+      const mayPush = !!task.writeRepoId && !!task.writeApprovedBy && task.outputs.includes('merge_request') && input.branch === task.writeBranch
+      if (!mayPush) {
+        await endAgentRun(ctx, run, task, { state: 'failed', reason: 'push_refused', error: 'push_refused', usage, failTask: true, now })
+        return { refused: task }
+      }
+    }
     if (task.state !== 'running') {
       await endAgentRun(ctx, run, task, { state: 'released', reason: 'task_unavailable', usage, now })
       return { outcome: 'task_unavailable' as const }
@@ -584,9 +615,16 @@ export async function agentSubmit(deps: RunnerDeps, rc: RunnerCtx, input: Submit
     if (!task.outputs.includes('patch')) result.patch = null
     await ctx.tx.update(agentTasks).set({ state: 'submitted', result, reason: null, updatedAt: sql`now()` }).where(eq(agentTasks.id, task.id))
     await endAgentRun(ctx, run, task, { state: 'succeeded', reason: null, usage, keepTask: true, now })
-    await recordAgentEvent(ctx, task, 'agent_task.submitted', { payload: { runId: run.id, confidence: result.confidence, partial: !!result.partial } })
+    await recordAgentEvent(ctx, task, 'agent_task.submitted', {
+      payload: { runId: run.id, confidence: result.confidence, partial: !!result.partial, ...(task.mergeRequest ? { mergeRequest: task.mergeRequest.url } : {}) },
+    })
     return { outcome: 'accepted' as const }
   })
+  if (out.refused) {
+    await recordWriteRefused(deps, rc, out.refused, { runId: input.runId, what: 'pushed_branch', reason: 'push_refused', branch: input.branch })
+    throw invalidState('read_only_task')
+  }
+  return { outcome: out.outcome }
 }
 
 /** The runner gives a live agent run back: `failed` (a strike) or `released` (the task queues again). */
@@ -711,14 +749,14 @@ export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
   const stale = await deps.db
     .select({ id: agentTasks.id })
     .from(agentTasks)
-    .where(and(inArray(agentTasks.state, ['queued', 'proposed']), lt(agentTasks.createdAt, new Date(now.getTime() - AGENT_QUEUE_DAYS * 86_400_000))))
+    .where(and(inArray(agentTasks.state, ['queued', 'proposed', 'approval']), lt(agentTasks.createdAt, new Date(now.getTime() - AGENT_QUEUE_DAYS * 86_400_000))))
   for (const s of stale) {
     try {
       await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
         const task = await lockAgentTask(ctx.tx, s.id)
-        if (task.state !== 'queued' && task.state !== 'proposed') return
-        // A card nobody confirmed, or a task no runner took (D13).
-        const reason = task.state === 'proposed' ? 'not_confirmed' : 'no_runner'
+        if (task.state !== 'queued' && task.state !== 'proposed' && task.state !== 'approval') return
+        // A card nobody confirmed, a write nobody approved, or a task no runner took (D13).
+        const reason = task.state === 'proposed' ? 'not_confirmed' : task.state === 'approval' ? 'not_approved' : 'no_runner'
         await ctx.tx.update(agentTasks).set({ state: 'expired', reason, updatedAt: sql`now()` }).where(eq(agentTasks.id, task.id))
         await recordAgentEvent(ctx, task, 'agent_task.expired', { reason })
       })

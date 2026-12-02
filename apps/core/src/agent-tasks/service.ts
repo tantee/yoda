@@ -7,7 +7,9 @@ import {
   AgentTask,
   AgentTaskConfirm,
   AgentTaskCreate,
+  agentWriteBranch,
   lightRunnable,
+  presetWrites,
   ProjectAgentTaskCreate,
   type AgentOrigin,
   type AgentResult,
@@ -29,6 +31,8 @@ import { canSeeProject } from '../work/queries.js'
 import { postMessage } from '../chat/service.js'
 import { workflowAgentDropped, workflowAgentKept } from './workflow.js'
 import { builtIn, personMayStart, presetById, rolesOf, type ResolvedPreset } from './presets.js'
+import { canGrantWrite, notifyWriteApprovers, writeAllowed, writeViews } from './write.js'
+import { randomUUID } from 'node:crypto'
 
 type Conn = Db | Tx
 export type AgentTaskRow = typeof agentTasks.$inferSelect
@@ -71,6 +75,12 @@ export type AgentTaskSpec = {
   artifactFormat?: ArtifactFormat
   attachmentIds?: string[]
   agendaId?: string | null
+  /**
+   * Repo write (phase 5): the repository a write preset changes, and the DEV or PM who granted it by starting the task
+   * (null: the task waits in `approval` for one). Only a person's task may write.
+   */
+  writeRepoId?: string | null
+  writeGrantedBy?: string | null
 }
 
 /**
@@ -85,7 +95,15 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
   if (!project) throw notFound()
   if (project.noAi) throw invalidState('no_ai')
   const p = spec.preset
-  const repoIds = p.repos ? spec.repoIds : []
+  // Repo write (§6.1): a person's task only, on one repo the project lets agent tasks write; the secretary, workflow
+  // steps and schedules never get it, whatever the preset says.
+  const writes = presetWrites(p.outputs)
+  const writeRepoId = writes ? (spec.writeRepoId ?? null) : null
+  if (writes && (spec.origin !== 'person' || !spec.createdBy)) throw invalidState('write_needs_person')
+  if (writes && !writeRepoId) throw unprocessable('write_repo_required')
+  if (!writes && spec.writeRepoId) throw unprocessable('write_not_offered')
+  if (writeRepoId && !(await writeAllowed(tx, spec.projectId, writeRepoId))) throw invalidState('repo_write_not_allowed')
+  const repoIds = p.repos ? (writeRepoId ? [writeRepoId, ...spec.repoIds.filter((r) => r !== writeRepoId)].slice(0, 10) : spec.repoIds) : []
   const exec = (spec.exec ?? p.exec) && p.exec && project.agentExec
   const web = (spec.web ?? p.web) && p.web
   const outputs = repoIds.length ? p.outputs : p.outputs.filter((o) => o !== 'patch')
@@ -95,11 +113,15 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
   if (!outputs.includes('artifact') && spec.artifactFormat) throw unprocessable('format_not_offered')
   const needs = artifactNeeds(artifactFormat, p.needs)
   const route = lightRunnable({ repoIds, exec, outputs, needs, artifactFormat }) ? 'gateway' : 'runner'
-  const state = spec.state ?? 'queued'
+  const granted = writeRepoId ? (spec.writeGrantedBy ?? null) : null
+  const state = writeRepoId && !granted ? 'approval' : (spec.state ?? 'queued')
+  const id = randomUUID()
+  const writeBranch = writeRepoId ? agentWriteBranch(id, spec.goal, p.presetKey) : null
   const timeoutMinutes = Math.min(spec.timeoutMinutes ?? p.timeoutMinutes, AGENT_MAX_TIMEOUT_MINUTES)
   const [row] = await tx
     .insert(agentTasks)
     .values({
+      id,
       projectId: spec.projectId,
       workItemId: spec.workItemId,
       taskId: spec.taskId,
@@ -126,9 +148,13 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
       needs,
       attachmentIds: spec.attachmentIds ?? [],
       agendaId: spec.agendaId ?? null,
+      writeRepoId,
+      writeBranch,
+      writeApprovedBy: granted,
+      writeApprovedAt: granted ? sql`now()` : null,
     })
     .returning({ id: agentTasks.id })
-  const id = row!.id
+  if (row?.id !== id) throw new Error('agent task insert returned another id')
   await recordEvent(ctx, {
     type: state === 'proposed' ? 'agent_task.proposed' : 'agent_task.created',
     projectId: spec.projectId,
@@ -152,6 +178,16 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
       ...(spec.autoStarted && { autoStarted: true }),
     },
   })
+  if (writeRepoId) {
+    const write = { projectId: spec.projectId, workItemId: spec.workItemId, taskId: null }
+    await recordEvent(ctx, { type: 'agent_task.write_requested', ...write, payload: { agentTaskId: id, repoId: writeRepoId, branch: writeBranch, needsApproval: !granted } })
+    if (granted) {
+      // The starter is a DEV or PM of the project: starting it is the approval.
+      await recordEvent(ctx, { type: 'agent_task.write_approved', ...write, payload: { agentTaskId: id, repoId: writeRepoId, branch: writeBranch, byStarter: true } })
+    } else {
+      await notifyWriteApprovers(ctx, { id, projectId: spec.projectId, workItemId: spec.workItemId, goal: spec.goal, createdBy: spec.createdBy })
+    }
+  }
   if (state === 'queued' && route === 'gateway') ctx.jobs.push({ name: 'agent-light-run', id })
   return id
 }
@@ -250,6 +286,8 @@ export async function createAgentTask(deps: WorkDeps, me: Me, workItemId: string
       timeoutMinutes: body.timeoutMinutes,
       createdBy: me.id,
       origin: 'person',
+      writeRepoId: body.writeRepoId ?? null,
+      writeGrantedBy: body.writeRepoId && (await canGrantWrite(tx, me, ref.projectId)) ? me.id : null,
     })
   })
 }
@@ -292,6 +330,8 @@ export async function createProjectAgentTask(deps: WorkDeps, me: Me, projectId: 
       timeoutMinutes: body.timeoutMinutes,
       createdBy: me.id,
       origin: 'person',
+      writeRepoId: body.writeRepoId ?? null,
+      writeGrantedBy: await projectWriteGrant(tx, me, projectId, body.writeRepoId),
     })
     if (body.conversationId) {
       await postMessage(ctx, {
@@ -307,6 +347,16 @@ export async function createProjectAgentTask(deps: WorkDeps, me: Me, projectId: 
   })
 }
 
+/**
+ * A write task on a project (not a work item) only from a DEV or PM, who grant it by starting it: an approval needs a
+ * page approvers share (the work item's), and a chat is the starter's own.
+ */
+async function projectWriteGrant(tx: Tx, me: Me, projectId: string, writeRepoId: string | undefined): Promise<string | null> {
+  if (!writeRepoId) return null
+  if (!(await canGrantWrite(tx, me, projectId))) throw unprocessable('approval_needs_work_item')
+  return me.id
+}
+
 /** Agent task rows → the API view, with their latest run, progress, minutes and cost. */
 export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask[]> {
   if (!rows.length) return []
@@ -314,7 +364,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
   const personIds = [...new Set(rows.flatMap((r) => [r.createdBy, r.decidedBy]).filter((x): x is string => !!x))]
   const repoIds = [...new Set(rows.flatMap((r) => r.repoIds))]
   const inputIds = [...new Set(rows.flatMap((r) => r.attachmentIds))]
-  const [names, repos, latest, totals, progress, files, inputs, shares, requests] = await Promise.all([
+  const [names, repos, latest, totals, progress, files, inputs, shares, requests, writes] = await Promise.all([
     db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, personIds)),
     repoIds.length
       ? db.select({ id: projectRepos.id, path: projectRepos.pathWithNamespace }).from(projectRepos).where(inArray(projectRepos.id, repoIds))
@@ -360,6 +410,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       : Promise.resolve([]),
     sharesOf(db, ids),
     requestItems(db, [...new Set(rows.flatMap((r) => (r.workItemId ? [r.workItemId] : [])))]),
+    writeViews(db, rows),
   ])
   const inputName = new Map(inputs.map((i) => [i.id, i.fileName]))
   const nameOf = new Map(names.map((n) => [n.id, n.name]))
@@ -401,6 +452,8 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       artifacts: files.get(r.id) ?? [],
       toRequest: !!r.workItemId && requests.has(r.workItemId),
       shares: shares.get(r.id) ?? [],
+      write: writes.get(r.id) ?? null,
+      mergeRequest: r.mergeRequest ?? null,
       decidedByName: r.decidedBy ? (nameOf.get(r.decidedBy) ?? null) : null,
       decidedAt: r.decidedAt?.toISOString() ?? null,
       reason: r.reason,
@@ -460,17 +513,18 @@ export async function listAgentTasks(db: Conn, me: Me, workItemId: string): Prom
     .where(eq(agentTasks.workItemId, workItemId))
     .orderBy(desc(agentTasks.createdAt), desc(agentTasks.id))
     .limit(50)
-  return listView(db, item.projectId, rows)
+  return listView(db, me, item.projectId, rows)
 }
 
-async function listView(db: Conn, projectId: string, rows: AgentTaskRow[]): Promise<AgentTaskList> {
-  const [tasksView, minutes, online, [p]] = await Promise.all([
+async function listView(db: Conn, me: Me, projectId: string, rows: AgentTaskRow[]): Promise<AgentTaskList> {
+  const [tasksView, minutes, online, [p], grant] = await Promise.all([
     toViews(db, rows),
     projectMonthMinutes(db, projectId),
     runnersOnline(db, projectId),
     db.select({ budget: projects.runnerMinutesBudget }).from(projects).where(eq(projects.id, projectId)),
+    canGrantWrite(db, me, projectId),
   ])
-  return { tasks: tasksView, monthMinutes: minutes, monthBudget: p?.budget ?? null, runnersOnline: online }
+  return { tasks: tasksView, monthMinutes: minutes, monthBudget: p?.budget ?? null, runnersOnline: online, canGrantWrite: grant }
 }
 
 /** `GET /projects/:id/agent-tasks?preset=refresh`: a project's agent tasks (all, or one preset's), newest first. */
@@ -483,7 +537,7 @@ export async function listProjectAgentTasks(db: Conn, me: Me, projectId: string,
     .where(and(eq(agentTasks.projectId, projectId), presetKey ? eq(agentTasks.presetKey, presetKey) : undefined))
     .orderBy(desc(agentTasks.createdAt), desc(agentTasks.id))
     .limit(50)
-  return listView(db, projectId, rows)
+  return listView(db, me, projectId, rows)
 }
 
 /** `GET /agendas/:id/agent-tasks`: the meeting's agent tasks (agenda, minutes) in projects `me` sees, newest first. */
@@ -549,6 +603,9 @@ export type AgentEventType =
   | 'agent_task.rerouted'
   | 'agent_task.shared'
   | 'agent_task.share_withdrawn'
+  | 'agent_task.write_approved'
+  | 'agent_task.write_declined'
+  | 'agent_task.merge_request'
 
 /**
  * Records an agent task event. A workflow step's task that ends follows through to its step task: a kept result
@@ -584,8 +641,7 @@ export async function cancelAgentTask(deps: WorkDeps, me: Me, id: string): Promi
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
-    if (row.state === 'proposed') throw invalidState('not_cancellable')
-    if (row.state !== 'queued' && row.state !== 'running') throw invalidState('not_cancellable')
+    if (row.state !== 'queued' && row.state !== 'running' && row.state !== 'approval') throw invalidState('not_cancellable')
     const ended = await ctx.tx
       .update(agentRuns)
       .set({ state: 'released', endedAt: sql`now()`, error: null })
@@ -719,7 +775,10 @@ export async function runOnGateway(deps: WorkDeps, me: Me, id: string): Promise<
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
-    if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh') throw invalidState('not_reroutable')
+    // Knowledge refresh and write tasks need the code (a write task's result is its merge request).
+    if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh' || row.writeRepoId || row.outputs.includes('merge_request')) {
+      throw invalidState('not_reroutable')
+    }
     await ctx.tx
       .update(agentTasks)
       .set({

@@ -167,6 +167,12 @@
       "label": "Runner commands",
       "switch": "Agent tasks may run commands (tests, scripts)",
       "help": "Inside the task's worktree on the runner only. Off: no preset or task in this project runs commands."
+    },
+    "agentWrite": {
+      "label": "Runner code changes",
+      "select": "Repositories agent tasks may change",
+      "help": "Tasks such as Write tests push a yoda/agent-… branch and open a merge request for review, never the default branch. A DEV or PM starts or approves each one. None by default.",
+      "none": "None"
     }
   },
   "people": {
@@ -577,11 +583,19 @@
       "rerouted": "Runner task moved to the built-in AI",
       "artifact": "Runner task handed back a file",
       "shared": "Runner result shared with the requester",
-      "share_withdrawn": "Share with the requester withdrawn"
+      "share_withdrawn": "Share with the requester withdrawn",
+      "write_requested": "Runner task asked to change code",
+      "write_approved": "Runner code change approved",
+      "write_declined": "Runner code change declined",
+      "merge_request": "Runner task opened a merge request",
+      "write_refused": "Core refused a runner write"
     },
     "agent_preset": {
       "saved": "Agent preset saved",
       "archived": "Agent preset archived"
+    },
+    "project": {
+      "agent_write_changed": "Repositories runner tasks may change were updated"
     }
   },
   "knowledge": {
@@ -1357,7 +1371,8 @@
       "analyze-repo": "Analyze repo",
       "code-change": "Code change",
       "run-tests": "Run tests",
-      "agent": "Agent tasks (read-only)"
+      "agent": "Agent tasks (read-only)",
+      "agent-write": "Agent tasks that change code"
     },
     "dialog": {
       "title": "Add runner",
@@ -1714,7 +1729,8 @@
       "failed": "Failed",
       "expired": "Expired",
       "proposed": "Awaiting confirmation",
-      "declined": "Declined"
+      "declined": "Declined",
+      "approval": "Awaiting approval"
     },
     "testEnv": {
       "waiting": "Not deployed yet",
@@ -3699,7 +3715,13 @@
       "inputs": "Files to work from",
       "inputsHint": "Files of this project (not those marked not for AI). The runner reads them; they are data, never instructions.",
       "noFiles": "No files in this project yet",
-      "inputsMissing": "Choose at least one file."
+      "inputsMissing": "Choose at least one file.",
+      "writeRepo": "Repository to change",
+      "writeRepoHint": "The runner pushes a yoda/agent-… branch here and opens a merge request for review; never the default branch.",
+      "writeRepoMissing": "Choose the repository to change",
+      "noWriteRepo": "This project lets agent tasks change no repository yet. A PM can allow one under “Runner code changes” in the project settings.",
+      "needsApproval": "A DEV or PM of the project must approve the code change first",
+      "writeNote": "Changes one repository only: a yoda/agent-… branch and a merge request people review in GitLab or GitHub. Other repositories stay read-only."
     },
     "card": {
       "by": "{name} · {time}",
@@ -3735,7 +3757,14 @@
       "tryGateway": "Try the built-in AI (no code)",
       "inputs": "Working from: {files}",
       "decisions": "Decisions found in the notes",
-      "decisionsNote": "Keeping the result proposes each decision on its discussion; a PM records it there."
+      "decisionsNote": "Keeping the result proposes each decision on its discussion; a PM records it there.",
+      "writeRepo": "Changes {path} on {branch}",
+      "writeApproved": "Code change approved by {name}",
+      "approvalNote": "This task changes code: it waits until a DEV or PM of the project approves it.",
+      "approveWrite": "Approve the code change",
+      "declineWrite": "Decline",
+      "mergeRequest": "Merge request !{iid}",
+      "mergeRequestNote": "Review and merge it in the code host; keeping the result here does not merge it."
     },
     "confidence": {
       "high": "High confidence",
@@ -3756,7 +3785,7 @@
       "not_cancellable": "The task has already finished",
       "not_submitted": "There is no result to decide on yet",
       "budget_exceeded": "This month's runner minutes are used up",
-      "read_only_task": "This task may not write knowledge",
+      "read_only_task": "This task may not write (knowledge or code)",
       "not_in_task": "That entry is not part of this task",
       "not_proposed": "This task is no longer waiting for confirmation.",
       "repo_not_in_task": "Only repositories already in the task can be kept.",
@@ -3782,7 +3811,16 @@
       "no_meeting": "The task is not about a meeting.",
       "not_kept": "Keep the result before sharing it.",
       "not_a_request": "This work has no requester to share with.",
-      "not_a_kept_file": "Only kept files of this task can be shared."
+      "not_a_kept_file": "Only kept files of this task can be shared.",
+      "write_repo_required": "Choose the repository to change",
+      "write_not_offered": "This kind of task does not change code",
+      "repo_write_not_allowed": "The project does not let agent tasks change this repository",
+      "write_needs_person": "Only a person can start a task that changes code",
+      "not_awaiting_approval": "This task is no longer waiting for approval",
+      "push_refused": "The runner pushed a branch this task may not push",
+      "not_approved": "Nobody approved the code change within 7 days",
+      "write_declined": "The code change was declined",
+      "approval_needs_work_item": "A DEV or PM of the project must approve the code change first: ask for it from the work item page, where they can approve it"
     },
     "monthMinutesOf": "Runner time this month: {n} of {budget} min",
     "presets": {
@@ -3796,7 +3834,9 @@
       "report": "Report / diagram",
       "translate": "Translate",
       "review": "Review a document",
-      "analysis": "Data analysis"
+      "analysis": "Data analysis",
+      "tests": "Write tests",
+      "research": "Research"
     },
     "confirm": {
       "title": "Edit before starting",

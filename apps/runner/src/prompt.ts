@@ -43,6 +43,8 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
     inputs?: string[]
     /** The task is about a meeting (read_meeting). */
     meeting?: boolean
+    /** A write task (phase 5): the one repository the agent may change, its folder and the branch it is on. */
+    write?: { path: string; dir: string; branch: string } | null
   },
 ): string {
   const where = opts.repoDirs.length
@@ -52,9 +54,17 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
     `You are an automated Yoda runner working one agent task. Run id: ${runId}`,
     '',
     'Rules:',
-    `${opts.files ? '1. This task does not change code: it reads, and writes only its files in ./out/.' : '1. This task is READ-ONLY.'} Each repository is checked out (detached, on its default branch) in a folder of the current directory:`,
-    where,
-    '   Never create, change or delete files there; never commit, push, or create or switch branches.',
+    ...(opts.write
+      ? [
+          `1. This task changes ONE repository: ${opts.write.path}, checked out in ./${opts.write.dir} on the branch \`${opts.write.branch}\`. Change files only in that folder. Do not commit, push, or create or switch branches: when you finish, the runner commits your changes, pushes the branch and Yoda opens a merge request that people review. The other repositories are read-only (detached, on their default branch):`,
+          where,
+          '   Never create, change or delete files outside the writable folder.',
+        ]
+      : [
+          `${opts.files ? '1. This task does not change code: it reads, and writes only its files in ./out/.' : '1. This task is READ-ONLY.'} Each repository is checked out (detached, on its default branch) in a folder of the current directory:`,
+          where,
+          '   Never create, change or delete files there; never commit, push, or create or switch branches.',
+        ]),
     opts.exec
       ? '2. You may run the commands this runner allows (for example the test suite) to reproduce or check something. Nothing else.'
       : '2. Do not run commands other than reading files and git history (log, show, grep, blame, diff).',
@@ -85,6 +95,14 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
     '---',
     '',
   ]
-  const after = ['', '---', '', `Reminder: follow the rules above (read-only, report out, end with the yoda-result line). Run id: ${runId}.`, '']
+  const after = [
+    '',
+    '---',
+    '',
+    opts.write
+      ? `Reminder: follow the rules above (change files only in ./${opts.write.dir}, never commit or push, end with the yoda-result line). Run id: ${runId}.`
+      : `Reminder: follow the rules above (read-only, report out, end with the yoda-result line). Run id: ${runId}.`,
+    '',
+  ]
   return [...rules, pack.text.trimEnd(), ...after].join('\n')
 }

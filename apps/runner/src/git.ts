@@ -8,8 +8,11 @@ import type { RunCode } from './core.js'
 
 type Repo = RunCode['repos'][number]
 
-/** The branches a runner may create and push: `yoda/<8 hex>-<slug>` (core: runners/merge-requests.ts). */
-export const RUNNER_BRANCH = /^yoda\/[0-9a-f]{8}-[a-z0-9-]{1,60}$/
+/**
+ * The branches a runner may create and push: `yoda/<8 hex>-<slug>` (core: runners/merge-requests.ts), and a write
+ * agent task's `yoda/agent-<8 hex>-<slug>` (core: agent-tasks/write.ts).
+ */
+export const RUNNER_BRANCH = /^yoda\/(?:agent-)?[0-9a-f]{8}-[a-z0-9-]{1,60}$/
 
 export type PushRefusal = 'default_branch' | 'not_runner_branch' | 'detached_head' | 'head_not_on_branch'
 

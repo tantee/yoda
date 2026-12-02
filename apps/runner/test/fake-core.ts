@@ -48,6 +48,7 @@ export class FakeCore {
         needs?: string[]
         inputs?: { id: string; fileName: string }[]
         agendaId?: string | null
+        write?: { repoId: string; path: string; branch: string } | null
       }
     | undefined = undefined
   /** Input files read_attachment serves (by id). */

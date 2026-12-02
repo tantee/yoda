@@ -4,6 +4,39 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.27.0 — 2026-12-02
+
+Agent tasks phase 5: runner agents may change code, under guard rails (decision D4 of the
+[agent tasks proposal](docs/design/agent-tasks-proposal.md)), and a Research preset. Upgrading runs one migration
+(`0044_agent_write`). Nothing changes until a PM allows a repository: by default no agent task writes. Runners that
+should take write tasks need 1.27.0, `"agentWrite": true` in their config and the *Agent tasks that change code*
+capability; other runners keep working as before and never see write tasks.
+
+### Write access
+
+- **Which repositories.** A PM chooses, in the project's **Members & settings → Runner code changes**, the linked
+  repositories agent tasks may change. None by default. Unlinking a repository takes it off the list.
+- **Who.** A write task needs a DEV or PM of the project: one starts it, or one approves it (**Approve the code
+  change** / **Decline** on the card; DEVs and PMs are notified). The dialog says "ต้องให้ DEV หรือ PM อนุมัติการแก้โค้ด".
+  The assistant, schedules, workflow steps and presets alone never grant write; a task nobody approves in 7 days
+  expires. From a chat, a person who cannot approve is asked to start it from the work item page.
+- **What it may do.** One repository only, on its own branch `yoda/agent-<id>-<slug>`: the runner commits what the
+  agent changed, pushes that branch and opens a merge request through core (`open_merge_request`). Nothing is
+  merged; people review it in the code host. Other repositories stay read-only; only the runner pushes, never the
+  agent. A run that reports a pushed branch on a read-only task (or another branch) fails and is logged;
+  `open_merge_request` refuses runs without write (`read_only_task`).
+- **Runners.** Write tasks are listed only to runners with the `agent-write` capability, 1.27.0 or later, that send
+  `agent.write: true` (config `agentWrite`). The agent may edit files in that repository's worktree only.
+- **Audit.** Events `agent_task.write_requested`, `write_approved`, `write_declined`, `merge_request`,
+  `write_refused` (a refused merge request or pushed branch) and `project.agent_write_changed`.
+
+### Presets
+
+- **Write tests** (*เขียนชุดทดสอบ*): writes tests for a part of the code and opens a merge request; runs commands;
+  45 minutes, $3.
+- **Research** (*ค้นคว้าข้อมูล*): a report from the web and the project's knowledge, with draft knowledge entries for
+  people to confirm; no repository, so it runs on the built-in AI; 30 minutes, $2.
+
 ## 1.26.0 — 2026-12-02
 
 Share runner results with the requester (decision D9 of the

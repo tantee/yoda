@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { AGENT_MAX_TIMEOUT_MINUTES, FILE_INPUT_AGENT_PRESETS, MEETING_AGENT_PRESETS, fillGoalTemplate, type Agenda, type AgentPresetView, type AgentTask, type ArtifactFormat, type Attachment, type Repo } from '@yoda/shared'
+import { AGENT_MAX_TIMEOUT_MINUTES, FILE_INPUT_AGENT_PRESETS, MEETING_AGENT_PRESETS, fillGoalTemplate, type Agenda, type AgentPresetView, type AgentTask, type ArtifactFormat, type Attachment, type ProjectDetail, type Repo } from '@yoda/shared'
+import { canGrantAgentWrite } from '~/utils/agentTasks'
 import { localized } from '~/utils/localized'
 import { agentErrorText } from '~/utils/agentTasks'
 
@@ -10,7 +11,9 @@ import { agentErrorText } from '~/utils/agentTasks'
  * pick it, `conversationId` posts the card there. The server checks the rest (no-AI, active work item, repos linked
  * to the project, who may start the preset, the project policy). Phase 4: a preset that hands back a file offers its
  * formats; the person may give input files of the project (required for translate and review), and a meeting
- * (required for agenda and minutes; `agendaId` preselects it, from the agenda page).
+ * (required for agenda and minutes; `agendaId` preselects it, from the agenda page). Phase 5: a write preset (Write
+ * tests) changes one repository the project lets agent tasks write; when the person is not a DEV or PM of the project
+ * the dialog says a DEV or PM must approve the code change first.
  */
 const props = defineProps<{
   modelValue: boolean
@@ -27,6 +30,9 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean]; created: [task
 
 const { t, te, locale } = useI18n()
 const api = useApi()
+const { me } = useMe()
+const detail = ref<ProjectDetail | null>(null)
+const writeRepoId = ref<string | null>(null)
 const presets = ref<AgentPresetView[]>([])
 const repos = ref<Repo[]>([])
 /** A built-in preset by its key, a department or project preset by its id. */
@@ -83,6 +89,14 @@ const inputsOk = computed(() => (!needsFiles.value || inputIds.value.length > 0)
 watch(preset, (p) => {
   format.value = p?.formats[0] ?? null
 })
+// Repo write (phase 5): one repository the project lets agent tasks write; a DEV or PM grants it by starting the task.
+const writes = computed(() => !!preset.value?.outputs.includes('merge_request'))
+const writableRepos = computed(() => repos.value.filter(r => detail.value?.agentWriteRepoIds.includes(r.id)))
+const canGrant = computed(() => canGrantAgentWrite(detail.value, me.value))
+const writeOk = computed(() => !writes.value || !!writeRepoId.value)
+watch(writableRepos, (rs) => {
+  if (!rs.some(r => r.id === writeRepoId.value)) writeRepoId.value = rs.length === 1 ? rs[0]!.id : null
+})
 const fieldsOk = computed(() => (preset.value?.fields ?? []).every(f => !f.required || (fieldValues.value[f.key] ?? '').trim()))
 
 async function prepare() {
@@ -94,19 +108,23 @@ async function prepare() {
   meeting.value = props.agendaId ?? null
   web.value = true
   fieldValues.value = {}
+  writeRepoId.value = null
   if (!project.value) {
     presets.value = []
     repos.value = []
     files.value = []
+    detail.value = null
     return
   }
   try {
-    const [ps, rs, fs, ms] = await Promise.all([
+    const [ps, rs, fs, ms, pd] = await Promise.all([
       api<AgentPresetView[]>(`/agent-presets?projectId=${project.value}`),
       api<Repo[]>(`/projects/${project.value}/repos`).catch(() => [] as Repo[]),
       api<Attachment[]>(`/projects/${project.value}/attachments`).catch(() => [] as Attachment[]),
       api<Agenda[]>('/agendas?upcoming=false').catch(() => [] as Agenda[]),
+      api<ProjectDetail>(`/projects/${project.value}`).catch(() => null),
     ])
+    detail.value = pd
     presets.value = ps
     repos.value = rs
     files.value = fs
@@ -135,7 +153,7 @@ watch(chosenProject, () => {
 
 async function submit() {
   tried.value = true
-  if (!goalOk.value || !fieldsOk.value || !inputsOk.value || !project.value) return
+  if (!goalOk.value || !fieldsOk.value || !inputsOk.value || !writeOk.value || !project.value) return
   busy.value = true
   error.value = ''
   const p = preset.value
@@ -155,6 +173,7 @@ async function submit() {
         ...(format.value ? { artifactFormat: format.value } : {}),
         ...(inputIds.value.length ? { attachmentIds: inputIds.value } : {}),
         ...(meeting.value && (isMeeting.value || props.agendaId) ? { agendaId: meeting.value } : {}),
+        ...(writes.value && writeRepoId.value ? { writeRepoId: writeRepoId.value } : {}),
       },
     })
     emit('created', created)
@@ -275,6 +294,24 @@ async function submit() {
       :error-messages="tried && needsFiles && !inputIds.length ? [t('agentTasks.dialog.inputsMissing')] : []"
       data-testid="agent-inputs"
     />
+    <template v-if="writes">
+      <v-select
+        v-if="writableRepos.length"
+        v-model="writeRepoId"
+        :items="writableRepos"
+        item-title="pathWithNamespace"
+        item-value="id"
+        :label="t('agentTasks.dialog.writeRepo') + ' *'"
+        :hint="t('agentTasks.dialog.writeRepoHint')"
+        persistent-hint
+        class="mb-3"
+        :error-messages="tried && !writeRepoId ? [t('agentTasks.dialog.writeRepoMissing')] : []"
+        data-testid="agent-write-repo"
+      />
+      <v-alert v-else type="warning" variant="tonal" density="compact" class="mb-3" data-testid="agent-no-write-repo">{{ t('agentTasks.dialog.noWriteRepo') }}</v-alert>
+      <v-alert v-if="!canGrant && workItemId" type="info" variant="tonal" density="compact" class="mb-3" data-testid="agent-needs-approval">{{ t('agentTasks.dialog.needsApproval') }}</v-alert>
+      <v-alert v-else-if="!canGrant" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="agent-needs-work-item">{{ t('agentTasks.reason.approval_needs_work_item') }}</v-alert>
+    </template>
     <v-select
       v-if="repos.length"
       v-model="repoIds"
@@ -298,11 +335,11 @@ async function submit() {
       <v-icon icon="mdi-creation-outline" size="14" aria-hidden="true" /> {{ t('agentTasks.dialog.noCode') }}
     </p>
     <p class="text-caption text-medium-emphasis d-flex ga-1 mb-0">
-      <v-icon icon="mdi-shield-lock-outline" size="16" aria-hidden="true" />{{ t('agentTasks.dialog.readOnly') }}
+      <v-icon :icon="writes ? 'mdi-source-merge' : 'mdi-shield-lock-outline'" size="16" aria-hidden="true" />{{ writes ? t('agentTasks.dialog.writeNote') : t('agentTasks.dialog.readOnly') }}
     </p>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</v-btn>
-      <v-btn color="primary" variant="flat" :loading="busy" :disabled="!presets.length || !project" data-testid="agent-submit" @click="submit">{{ t('agentTasks.dialog.submit') }}</v-btn>
+      <v-btn color="primary" variant="flat" :loading="busy" :disabled="!presets.length || !project || (writes && (!writableRepos.length || (!canGrant && !workItemId)))" data-testid="agent-submit" @click="submit">{{ t('agentTasks.dialog.submit') }}</v-btn>
     </template>
   </AppDialog>
 </template>

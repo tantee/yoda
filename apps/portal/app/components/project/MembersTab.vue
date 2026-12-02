@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { aiIntakeOn, KNOWLEDGE_REVIEW_DAYS_MAX, KNOWLEDGE_REVIEW_DAYS_MIN, knowledgeRefreshOn, type Person, type ProjectDetail, type ProjectMember, type ProjectRole } from '@yoda/shared'
+import { aiIntakeOn, KNOWLEDGE_REVIEW_DAYS_MAX, KNOWLEDGE_REVIEW_DAYS_MIN, knowledgeRefreshOn, type Person, type ProjectDetail, type ProjectMember, type ProjectRole, type Repo } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { initials } from '~/utils/nav'
 
@@ -90,6 +90,16 @@ function saveReviewDays() {
   }
   return patchReview({ knowledgeReviewDays: n })
 }
+
+// Repo write for agent tasks (phase 5): the PM picks the linked repositories agent tasks may change (none by default).
+const repos = ref<Repo[]>([])
+const writeIds = computed(() => props.project.agentWriteRepoIds ?? [])
+const writeNames = computed(() => repos.value.filter(r => writeIds.value.includes(r.id)).map(r => r.pathWithNamespace))
+async function loadRepos() {
+  repos.value = await api<Repo[]>(`/projects/${props.project.id}/repos`).catch(() => [] as Repo[])
+}
+onMounted(loadRepos)
+watch(() => props.project.id, loadRepos)
 
 const domains = (s: string) => s.split(/[\s,]+/).filter(Boolean)
 const saveWebDomains = () => patchWeb({ webBlockedDomains: domains(webBlocked.value), webAllowedDomains: domains(webAllowed.value) })
@@ -353,6 +363,29 @@ async function remove() {
             />
             <p v-else class="mb-0 text-body-2">{{ t('projects.agentExec.switch') }}: {{ project.agentExec ? t('projects.web.on') : t('projects.web.off') }}</p>
             <span class="d-block text-caption text-medium-emphasis">{{ t('projects.agentExec.help') }}</span>
+          </div>
+          <div class="text-body-2 font-weight-medium">{{ t('projects.agentWrite.label') }}</div>
+          <div data-testid="agent-write-setting">
+            <v-select
+              v-if="canManage"
+              :model-value="writeIds"
+              :items="repos"
+              item-title="pathWithNamespace"
+              item-value="id"
+              multiple
+              chips
+              closable-chips
+              :disabled="project.noAi || !repos.length"
+              :label="t('projects.agentWrite.select')"
+              :placeholder="t('projects.agentWrite.none')"
+              persistent-placeholder
+              density="compact"
+              hide-details
+              data-testid="agent-write-select"
+              @update:model-value="(v: string[]) => patchWeb({ agentWriteRepoIds: v })"
+            />
+            <p v-else class="mb-0 text-body-2">{{ t('projects.agentWrite.select') }}: {{ writeNames.length ? writeNames.join(', ') : t('projects.agentWrite.none') }}</p>
+            <span class="d-block text-caption text-medium-emphasis">{{ t('projects.agentWrite.help') }}</span>
           </div>
         </div>
       </div>

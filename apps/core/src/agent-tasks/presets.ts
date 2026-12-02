@@ -61,8 +61,9 @@ export function builtIn(key: AgentPresetKey): ResolvedPreset {
     web: true,
     timeoutMinutes: p.timeoutMinutes,
     maxCostUsd: p.maxCostUsd,
-    // `refresh` is the schedule's; the staff presets are open to everyone.
-    startableBy: key === 'refresh' ? [] : ['staff', 'secretary', 'workflow'],
+    // `refresh` is the schedule's; a write preset only a person starts (phase 5: the secretary and workflow steps never
+    // write); the other staff presets are open to everyone.
+    startableBy: key === 'refresh' ? [] : p.write ? ['staff'] : ['staff', 'secretary', 'workflow'],
     formats: p.formats ?? [],
     needs: p.needs ?? [],
   }

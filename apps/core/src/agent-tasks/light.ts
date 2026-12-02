@@ -1,4 +1,4 @@
-import { splitAgentResult, type AgentEvidence } from '@yoda/shared'
+import { KnowledgeSources, splitAgentResult, type AgentEvidence } from '@yoda/shared'
 import { tool, type ToolSet } from 'ai'
 import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -9,6 +9,7 @@ import { agentTasks } from '../db/schema.js'
 import { artifactOwner, storeArtifact } from './artifacts.js'
 import { SYSTEM_ME } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
+import { createEntry } from '../knowledge/service.js'
 import { webPolicy } from '../web/policy.js'
 import { createWebLookup } from '../web/lookup.js'
 import { webTools } from '../web/tools.js'
@@ -20,6 +21,8 @@ export type LightDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config'> &
 
 /** Model calls a light run may make (each tool round is one). */
 export const LIGHT_MAX_STEPS = 8
+/** Draft knowledge entries a light run may propose (the Research preset). */
+export const LIGHT_MAX_KNOWLEDGE = 5
 const LIGHT_MAX_OUTPUT_TOKENS = 8000
 
 export const LIGHT_SYSTEM = [
@@ -93,6 +96,42 @@ export async function runLightAgentTask(
         )
       : null
     if (web) Object.assign(tools, webTools(web))
+    // A task that hands back knowledge (Research): new draft entries on its work item or project, for people to confirm.
+    let written = 0
+    if (started.outputs.includes('knowledge')) {
+      tools.write_knowledge = tool({
+        description: `Propose a knowledge entry (a draft people confirm): a fact or a short document the team will need again, with its sources. At most ${LIGHT_MAX_KNOWLEDGE}.`,
+        inputSchema: z.object({
+          type: z.enum(['fact', 'document']),
+          title: z.string().trim().min(1).max(200),
+          body: z.string().trim().min(1).max(20000),
+          sources: KnowledgeSources.optional(),
+        }),
+        execute: async (input) => {
+          if (written >= LIGHT_MAX_KNOWLEDGE) return { ok: false, error: `at most ${LIGHT_MAX_KNOWLEDGE} entries per task` }
+          const id = await runWork(deps, { id: null, kind: 'ai' }, async (ctx) => {
+            const row = await lockAgentTask(ctx.tx, started.id)
+            if (row.state !== 'running') return null
+            return createEntry(ctx, null, {
+              scope: row.workItemId ? 'work_item' : 'project',
+              projectId: row.projectId,
+              workItemId: row.workItemId ?? undefined,
+              type: input.type,
+              title: input.title,
+              body: input.body,
+              noAi: false,
+              status: 'draft',
+              sourceKind: 'ai',
+              sourceRef: row.id,
+              sources: input.sources,
+            })
+          })
+          if (!id) return { ok: false, error: 'the task is no longer running' }
+          written++
+          return { ok: true, id, status: 'draft' }
+        },
+      })
+    }
     const out = await deps.ai.chat({
       job: 'draft',
       billing,

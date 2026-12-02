@@ -392,6 +392,24 @@ describe('agent knowledge tools', () => {
   })
 })
 
+describe('agent write tasks (phase 5)', () => {
+  it('claude may change files in the writable repo folder only; commits, pushes and branch changes stay denied', () => {
+    const w = agentTools(cfg(), true, false, false, false, [], 'lab-report')
+    expect(w.allowed).toEqual(expect.arrayContaining(['Write(./lab-report/**)', 'Edit(./lab-report/**)', 'MultiEdit(./lab-report/**)']))
+    expect(w.allowed).not.toContain('Write(./out/**)')
+    expect(w.disallowed).not.toContain('Edit')
+    expect(w.disallowed).toEqual(expect.arrayContaining(['Bash(git commit:*)', 'Bash(git push:*)', 'Bash(git checkout:*)', 'Bash(git branch:*)', 'mcp__yoda__open_merge_request']))
+    const ro = agentTools(cfg(), true)
+    expect(ro.disallowed).toEqual(expect.arrayContaining(['Edit', 'Write', 'MultiEdit']))
+  })
+  it('codex works a write task in workspace-write', async () => {
+    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args-w"`)
+    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: true, write: 'lab-report' } })
+    const args = readFileSync(join(out, 'codex-args-w'), 'utf8').trim().split('\n')
+    expect(args[args.indexOf('--sandbox') + 1]).toBe('workspace-write')
+  })
+})
+
 describe('missing executor binary', () => {
   it('claude and codex report notStarted when the command is not on PATH', async () => {
     const noPath = { ...process.env, PATH: join(tmp.dir, 'empty-bin') }

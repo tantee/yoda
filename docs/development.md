@@ -421,6 +421,22 @@ to runners that have it, and tasks with files, inputs or a meeting only to runne
 later). When the minutes find decisions (`"decisions": [{ "discussionId", "text" }]` in the result note), keeping
 the result proposes each one (`record_decision`); people record it.
 
+**Write access (1.27.0).** A task whose outputs include `merge_request` (preset *Write tests*) changes one
+repository: the one a PM allowed for agent tasks (project **Runner code changes**) and a DEV or PM started or
+approved. Such tasks are listed only to runners with the `agent-write` capability, 1.27.0 or later, that send
+`list_available_tasks({ agent: { repos, write: true } })`, which the runner does when its config has:
+
+```json
+"agentWrite": true
+```
+
+The context pack's `agent.write` names the repository and its branch (`yoda/agent-<id>-<slug>`). The runner checks
+that repository out on that branch (the others stay detached), and lets the agent edit files there only (Claude:
+`Write` / `Edit` / `MultiEdit` limited to that folder, `git commit` and `git push` still denied; Codex:
+`workspace-write`, which has no network). After a successful run the runner commits what changed, pushes the branch, calls
+`open_merge_request` and submits the result with `branch`. With no change it submits a partial result and opens
+nothing. A runner without `agentWrite` that gets a write task gives it back.
+
 **The agent can read the runner's secrets.** The agent runs as the same OS user as the runner, so it
 can read anything that user can: the MCP config file the runner writes for it, the runner config (with
 its token), the runner's environment (e.g. via `/proc`) and any credentials in that user's home. Use

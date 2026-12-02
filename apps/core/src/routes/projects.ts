@@ -1,15 +1,15 @@
 import type { Me } from '@yoda/shared'
 import { AppUrlsPut, MemberRolesPut, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch } from '@yoda/shared'
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { forbidden, lastPm, notStaff, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
+import { forbidden, HttpError, lastPm, notStaff, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { people, projectMembers, projects } from '../db/schema.js'
+import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
 import { canSeeProject } from '../work/queries.js'
-import { runWork } from '../work/context.js'
+import { recordEvent, runWork } from '../work/context.js'
 import { resumeProjectAi, unassignMemberTasks } from '../work/engine.js'
 
 type ProjectRow = typeof projects.$inferSelect
@@ -31,6 +31,7 @@ const toProject = (row: ProjectRow): Project =>
     knowledgeRefresh: row.knowledgeRefresh,
     runnerMinutesBudget: row.runnerMinutesBudget,
     agentExec: row.agentExec,
+    agentWriteRepoIds: row.agentWriteRepoIds,
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -257,6 +258,27 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.runnerMinutesBudget !== undefined) set.runnerMinutesBudget = patch.runnerMinutesBudget
       // Agent tasks may run commands (D5): the PM or an admin; the ceiling for every preset (D3).
       if (patch.agentExec !== undefined) set.agentExec = patch.agentExec
+      // Repos agent tasks may write (phase 5, §6.1): the PM or an admin; linked repos only; recorded for the audit.
+      if (patch.agentWriteRepoIds !== undefined) {
+        const ids = [...new Set(patch.agentWriteRepoIds)]
+        const linked = ids.length
+          ? await tx.select({ id: projectRepos.id }).from(projectRepos).where(and(eq(projectRepos.projectId, id), inArray(projectRepos.id, ids)))
+          : []
+        if (linked.length !== ids.length) throw new HttpError(422, { error: 'bad_request', reason: 'repo_not_linked' })
+        const [cur] = await tx.select({ ids: projects.agentWriteRepoIds }).from(projects).where(eq(projects.id, id))
+        const before = [...(cur?.ids ?? [])].sort()
+        const after = [...ids].sort()
+        if (before.join() !== after.join()) {
+          set.agentWriteRepoIds = ids
+          await recordEvent(ctx, {
+            type: 'project.agent_write_changed',
+            projectId: id,
+            workItemId: null,
+            taskId: null,
+            payload: { repoIds: after, added: after.filter((r) => !before.includes(r)), removed: before.filter((r) => !after.includes(r)) },
+          })
+        }
+      }
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)
       }

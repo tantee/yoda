@@ -389,6 +389,13 @@ export const EventType = z.enum([
   'agent_task.artifact',
   'agent_task.shared',
   'agent_task.share_withdrawn',
+  /**
+   * Phase 5 (repo write): a write task was asked for (payload `{ agentTaskId, repoId, branch, needsApproval }`), a DEV
+   * or PM approved or declined the write, the task opened its merge request, core refused a write (an MR or a pushed
+   * branch from a task without write on that repo), and the PM changed which repos agent tasks may write.
+   */
+  'agent_task.write_requested', 'agent_task.write_approved', 'agent_task.write_declined', 'agent_task.merge_request',
+  'agent_task.write_refused', 'project.agent_write_changed',
   /** Live-only (never stored in `events`): a message was posted in `conversationId`. */
   'message.created',
   /** Live-only (never stored in `events`): a notification was created for `personId`. */

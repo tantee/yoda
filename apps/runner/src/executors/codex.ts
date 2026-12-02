@@ -74,8 +74,9 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           '--cd',
           input.dir,
           '--sandbox',
-          // A task with files writes them in out/ of its run folder (its worktrees are thrown away after the run).
-          input.agent && !input.agent.files ? 'read-only' : 'workspace-write',
+          // A task with files writes them in out/ of its run folder (its worktrees are thrown away after the run); a write
+          // task changes its one repository's worktree (the runner commits and pushes it).
+          input.agent && !input.agent.files && !input.agent.write ? 'read-only' : 'workspace-write',
           // An agent task's folder holds one worktree per repository; it is not itself a repository.
           ...(input.agent ? ['--skip-git-repo-check'] : []),
           '--output-last-message',
