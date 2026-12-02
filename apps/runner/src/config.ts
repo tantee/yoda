@@ -172,7 +172,21 @@ export const agentKnowledgeTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>):
   cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_KNOWLEDGE_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
 
 /** A credential an infra collector uses, by name: an environment variable or a private file (its first line). */
-const InfraCredential = z.union([z.object({ env: z.string().min(1) }).strict(), z.object({ file: localPath }).strict()])
+/**
+ * Where a credential may be sent: host names (`pve.example.org`), with an optional port (`pve.example.org:8006`)
+ * or a leading wildcard for one level of subdomain (`*.pve.example.org`). A source whose address is not listed is
+ * refused before the credential is read, so core (or a person editing sources) cannot send it elsewhere.
+ */
+const CredentialHost = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/, 'a host name, optionally with :port or a leading *.')
+const credentialHosts = { hosts: z.array(CredentialHost).min(1, 'list the hosts this credential may be sent to') }
+const InfraCredential = z.union([
+  z.object({ env: z.string().min(1), ...credentialHosts }).strict(),
+  z.object({ file: localPath, ...credentialHosts }).strict(),
+])
 
 /**
  * Infra runner settings (runner kind `infra`, core 1.23+): the credentials its sources name, by name only in core.

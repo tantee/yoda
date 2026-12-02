@@ -1676,8 +1676,8 @@ notify their owners (`infra_alert`); new unmanaged assets notify the admins.
      "instances": [{ "name": "default", "coreUrl": "https://yoda.example.org/api", "token": "…" }],
      "infra": {
        "credentials": {
-         "proxmox-readonly": { "env": "PVE_TOKEN" },
-         "panel-inventory": { "file": "~/.config/yoda-runner/panel-inventory.token" }
+         "proxmox-readonly": { "env": "PVE_TOKEN", "hosts": ["pve.example.org:8006", "*.pve.example.org:8006"] },
+         "panel-inventory": { "file": "~/.config/yoda-runner/panel-inventory.token", "hosts": ["appctl.example.org", "infractl.example.org"] }
        },
        "caFile": "/etc/ssl/certs/hospital-root.pem",
        "pollMinutes": 15
@@ -1687,7 +1687,10 @@ notify their owners (`infra_alert`); new unmanaged assets notify the admins.
 
    A Proxmox token is `user@realm!tokenid=<secret>`: create it with **Datacenter → Permissions → API Tokens**
    (privilege separation on) and give the token the **PVEAuditor** role on `/`. A file credential is its first line;
-   keep it `0600`.
+   keep it `0600`. Each credential lists the `hosts` it may be sent to (`host`, `host:port`, or `*.domain` for one
+   level of subdomain): core names a source's address and credential, so the runner refuses a source whose address
+   is not HTTPS or not on that list, before reading the credential. Changing a source's address therefore needs the
+   runner's config changed too.
 3. Add the sources in `/infra/sources`, naming the credential (`proxmox-readonly`), never pasting it. A source with
    a secret-looking setting is refused.
 4. `yoda-runner infra collect --all` collects every source once and prints the counts; `yoda-runner start` (or the
@@ -1695,8 +1698,9 @@ notify their owners (`infra_alert`); new unmanaged assets notify the admins.
 
 **What the AI sees.** Runner agents get `infra_context`, `get_infra_asset` and `infra_graph` for their run's project,
 and `project_context` gains a short infrastructure summary; the assistant has `infra_status` for staff. "Do not send
-to AI" projects get nothing; a **noAi** asset is hidden (counted only); patient-data assets show no locating facts
-(addresses, host and database names, URLs, paths); a project's **AI → Infrastructure detail sent to AI: Summary**
+to AI" projects get nothing; a **noAi** asset is hidden (counted only); patient-data assets get an alias
+(`patient-data-database-1`) and show no name, title, notes or locating facts (addresses, host and database names,
+URLs, paths), and cannot be looked up by their real name; a project's **AI → Infrastructure detail sent to AI: Summary**
 replaces names with aliases (`host-1`) and drops every locating fact. Requesters never see infrastructure. Asset
 names and addresses join the web query filter's block list.
 

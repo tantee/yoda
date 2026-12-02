@@ -6,7 +6,7 @@ import { claimAgentTask } from '../src/agent-tasks/runs.js'
 import { createAgentTask } from '../src/agent-tasks/service.js'
 import { projectContextBlock } from '../src/ai/project-context.js'
 import { agentTasks, infraAssets, infraAudit, infraSources, notifications, people, projectMembers, projects, runners, workItems } from '../src/db/schema.js'
-import { aiAsset, aiScope, renderOutline } from '../src/infra/ai.js'
+import { aiAsset, aiGraph, aiScope, renderOutline } from '../src/infra/ai.js'
 import { infraReminders } from '../src/infra/alerts.js'
 import { applySnapshot, collectorSources, composeToItems, createSource, environmentOf, reportSnapshot, requestCollect } from '../src/infra/collect.js'
 import { addLink, confirmAsset, createAsset, getAsset, graphFor, importAssets, listAssets, retireAsset, updateAsset } from '../src/infra/service.js'
@@ -181,6 +181,28 @@ describe('inventory (phase A)', () => {
     expect(r).toEqual({ created: 1, updated: 1, links: 1, skipped: [] })
     expect((await listAssets(deps.db, dev, { kind: 'vm' }))[0]!.attributes).toEqual({ ramGb: 8 })
   })
+  it('an import neither updates, links nor describes assets the importer cannot see', async () => {
+    const rc = await runnerFor(admin)
+    await as(dev, (ctx) => make(ctx, dev, vm('appt-test-01') as never))
+    const src = await as(admin, (ctx) => createSource(ctx, admin, { kind: 'proxmox', label: 'PVE', projectId: null, runnerId: rc.runner.id, settings: { url: 'https://pve.example.org', credential: 'pve' }, intervalHours: 24, enabled: true }))
+    await reportSnapshot(deps, rc, { sourceId: src, complete: false, items: [{ key: 'node/pve-09', kind: 'host', name: 'pve-09', attributes: {}, links: [] }], error: null })
+    // The other project's PM imports names that exist only in Lab report (or unassigned, from a collector).
+    const r = await as(outsider, (ctx) =>
+      importAssets(ctx, outsider, InfraImport.parse({
+        projectId: otherProjectId,
+        assets: [{ ...vm('appt-test-01'), projects: undefined, attributes: { ramGb: 64 } }, { kind: 'host', name: 'pve-09', environment: 'shared' }] as never,
+        links: [{ from: { kind: 'vm', name: 'appt-test-01' }, to: { kind: 'host', name: 'pve-09' }, kind: 'runs_on' }],
+      })),
+    )
+    expect(r).toEqual({
+      created: 0,
+      updated: 0,
+      links: 0,
+      skipped: ['vm appt-test-01: the name is already in use', 'host pve-09: the name is already in use', 'link appt-test-01 runs_on pve-09: an end is unknown'],
+    })
+    expect(JSON.stringify(r)).not.toMatch(/proxmox|you may not change/)
+    expect((await listAssets(deps.db, dev, { kind: 'vm' }))[0]!.attributes).toEqual({ ramGb: 4, ip: '10.20.0.5', os: 'ubuntu-24.04' })
+  })
 })
 
 describe('sources and snapshots (phase B)', () => {
@@ -255,15 +277,81 @@ describe('sources and snapshots (phase B)', () => {
     ).rejects.toThrow(/secret/)
   })
 
-  it('hands DNS and TLS collectors the names in the inventory', async () => {
+  it('hands DNS and TLS collectors only what an admin listed, or with fromInventory the source project\'s own records', async () => {
     const rc = await runnerFor(admin)
     await as(dev, (ctx) => make(ctx, dev, { kind: 'dns', name: '*.test.example.org', environment: 'test', projects: [{ projectId, relation: 'owns' }] } as never))
     await as(dev, (ctx) => make(ctx, dev, { kind: 'certificate', name: 'test wildcard', environment: 'test', attributes: { host: 'appt.test.example.org' }, projects: [{ projectId, relation: 'owns' }] } as never))
-    await as(admin, (ctx) => createSource(ctx, admin, { kind: 'dns', label: 'DNS', projectId: null, runnerId: rc.runner.id, settings: {}, intervalHours: 24, enabled: true }))
-    await as(admin, (ctx) => createSource(ctx, admin, { kind: 'tls', label: 'TLS', projectId: null, runnerId: rc.runner.id, settings: {}, intervalHours: 24, enabled: true }))
+    // Another project's PM enters internal addresses: the runner must not be made to probe them.
+    await as(outsider, (ctx) => make(ctx, outsider, { kind: 'dns', name: 'internal.example.org', environment: 'prod', projects: [{ projectId: otherProjectId, relation: 'owns' }] } as never))
+    await as(outsider, (ctx) => make(ctx, outsider, { kind: 'endpoint', name: 'admin', environment: 'prod', attributes: { url: 'https://10.1.2.3:8443/' }, projects: [{ projectId: otherProjectId, relation: 'owns' }] } as never))
+    await as(outsider, (ctx) => make(ctx, outsider, { kind: 'certificate', name: 'db cert', environment: 'prod', attributes: { host: 'db.internal.example.org:5432' }, projects: [{ projectId: otherProjectId, relation: 'owns' }] } as never))
+    const src = (kind: 'dns' | 'tls', label: string, pid: string | null, settings: Record<string, unknown>) =>
+      as(admin, (ctx) => createSource(ctx, admin, { kind, label, projectId: pid, runnerId: rc.runner.id, settings, intervalHours: 24, enabled: true }))
+    // By default (and with fromInventory but no project) a source with nothing listed checks nothing: not handed out.
+    await src('dns', 'DNS default', null, {})
+    await src('tls', 'TLS default', projectId, {})
+    await src('tls', 'TLS all', null, { fromInventory: true })
+    await src('dns', 'DNS listed', null, { names: ['www.example.org'] })
+    await src('dns', 'DNS project', projectId, { fromInventory: true })
+    await src('tls', 'TLS project', projectId, { fromInventory: true })
     const s = await collectorSources(deps.db, rc, false)
-    expect(s.find((x) => x.kind === 'dns')!.settings.names).toEqual(['yoda-check.test.example.org'])
-    expect(s.find((x) => x.kind === 'tls')!.settings.endpoints).toEqual(['appt.test.example.org:443'])
+    expect(s.map((x) => x.label).sort()).toEqual(['DNS listed', 'DNS project', 'TLS project'])
+    expect(s.find((x) => x.label === 'DNS listed')!.settings.names).toEqual(['www.example.org'])
+    expect(s.find((x) => x.label === 'DNS project')!.settings.names).toEqual(['yoda-check.test.example.org'])
+    expect(s.find((x) => x.label === 'TLS project')!.settings.endpoints).toEqual(['appt.test.example.org:443'])
+    expect(JSON.stringify(s)).not.toMatch(/internal\.example\.org|10\.1\.2\.3/)
+  })
+
+  it('a project source matches names within its project only; a department source matches across projects', async () => {
+    const rc = await runnerFor(admin)
+    const mine = await as(dev, (ctx) => make(ctx, dev, { ...vm('appt-test-01'), attributes: { ramGb: 4 } } as never))
+    const theirs = await as(outsider, (ctx) => make(ctx, outsider, { ...vm('pharm-test-01'), projects: [{ projectId: otherProjectId, relation: 'owns' }], attributes: { ramGb: 4 } } as never))
+    const scoped = await as(admin, (ctx) =>
+      createSource(ctx, admin, { kind: 'proxmox', label: 'PVE lab', projectId, runnerId: rc.runner.id, settings: { url: 'https://pve.example.org', credential: 'pve' }, intervalHours: 24, enabled: true }),
+    )
+    const r = await reportSnapshot(deps, rc, {
+      sourceId: scoped,
+      complete: true,
+      items: [
+        { key: 'qemu/1', kind: 'vm', name: 'appt-test-01', attributes: { ramGb: 8 }, links: [] },
+        { key: 'qemu/2', kind: 'vm', name: 'PHARM-test-01', attributes: { ramGb: 64 }, links: [] },
+      ],
+      error: null,
+    })
+    expect(r).toMatchObject({ seen: 2, created: 0, drifted: 1, skipped: ["qemu/2: the name is used by an asset outside this source's project"] })
+    expect(await assetRow(mine)).toMatchObject({ drift: 'drifted', observedBy: scoped })
+    // The other project's asset is neither observed nor drifted, and is not marked missing later.
+    expect(await assetRow(theirs)).toMatchObject({ drift: 'none', observedBy: null, observed: null })
+    await reportSnapshot(deps, rc, { sourceId: scoped, complete: true, items: [], error: null })
+    expect((await assetRow(theirs)).drift).toBe('none')
+    // A department-wide source (admins only) still matches across projects.
+    const wide = await as(admin, (ctx) =>
+      createSource(ctx, admin, { kind: 'proxmox', label: 'PVE all', projectId: null, runnerId: rc.runner.id, settings: { url: 'https://pve.example.org', credential: 'pve' }, intervalHours: 24, enabled: true }),
+    )
+    expect(await reportSnapshot(deps, rc, { sourceId: wide, complete: true, items: [{ key: 'qemu/2', kind: 'vm', name: 'pharm-test-01', attributes: { ramGb: 64 }, links: [] }], error: null })).toMatchObject({ drifted: 1, skipped: [] })
+  })
+
+  it('drops items whose name or key looks like a secret, and never stores a secret from a runner\'s error', async () => {
+    const rc = await runnerFor(admin)
+    const id = await as(admin, (ctx) => createSource(ctx, admin, { kind: 'proxmox', label: 'PVE', projectId: null, runnerId: rc.runner.id, settings: { url: 'https://pve.example.org', credential: 'pve' }, intervalHours: 24, enabled: true }))
+    const r = await reportSnapshot(deps, rc, {
+      sourceId: id,
+      complete: false,
+      items: [
+        { key: 'qemu/1', kind: 'vm', name: `vm ${FAKE_GITLAB_TOKEN}`, attributes: {}, links: [] },
+        { key: `qemu/${FAKE_GITLAB_TOKEN}`, kind: 'vm', name: 'fine-name', attributes: {}, links: [] },
+        { key: 'qemu/3', kind: 'vm', name: 'ok-vm', attributes: {}, links: [] },
+      ],
+      error: null,
+    })
+    expect(r).toMatchObject({ seen: 1, created: 1, rejected: ['item 1', 'item 2'] })
+    await reportSnapshot(deps, rc, { sourceId: id, complete: false, items: [], error: `HTTP 401 for token ${FAKE_GITLAB_TOKEN}` })
+    const [src] = await deps.db.select().from(infraSources).where(eq(infraSources.id, id))
+    expect(src!.lastStatus).toBe('failed')
+    expect(src!.lastError).toMatch(/^HTTP 401 for token /)
+    const stored = JSON.stringify([src, await deps.db.select().from(infraAssets), await deps.db.select().from(infraAudit)])
+    expect(stored).not.toContain(FAKE_GITLAB_TOKEN)
+    expect(stored).not.toContain('Zx9Zx9Zx9')
   })
 })
 
@@ -314,32 +402,59 @@ describe('AI read access', () => {
       make(ctx, dev, {
         kind: 'database',
         name: 'appt-prod-db',
+        title: 'Appointments DB on db1.example.org',
         environment: 'prod',
         holdsPatientData: true,
         attributes: { engine: 'postgres', version: '16', host: 'db1.example.org', databaseName: 'appt' },
-        secretRefs: [{ name: 'app user', where: 'vault', ref: 'kv/appt/prod/db', rotatedAt: null }],
+        notes: 'Primary at 10.9.9.9, replica in rack 4',
+        secretRefs: [
+          { name: 'app user', where: 'vault', ref: 'kv/appt/prod/db', rotatedAt: null },
+          { name: 'db1.example.org admin', where: 'vault', ref: 'kv/appt/prod/admin', rotatedAt: null },
+        ],
         projects: [{ projectId, relation: 'owns' }],
       } as never),
     )
     await as(dev, (ctx) => make(ctx, dev, { kind: 'external', name: 'his-gateway', environment: 'prod', noAi: true, projects: [{ projectId, relation: 'uses' }] } as never))
     await as(dev, (ctx) => make(ctx, dev, { kind: 'certificate', name: 'appt-cert', environment: 'prod', attributes: { notAfter: new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10) }, projects: [{ projectId, relation: 'owns' }] } as never))
     await as(dev, (ctx) => addLink(ctx, dev, { fromId: db, toId: host, kind: 'runs_on' }))
-    return { host, db }
+    // A collected endpoint is named by its URL; one serving patient data must not give its address away either.
+    const ep = await as(dev, (ctx) =>
+      make(ctx, dev, { kind: 'endpoint', name: 'https://appt.example.org/', title: 'appt.example.org', environment: 'prod', holdsPatientData: true, notes: 'behind 10.9.9.10', projects: [{ projectId, relation: 'owns' }] } as never),
+    )
+    await as(dev, (ctx) => addLink(ctx, dev, { fromId: ep, toId: db, kind: 'depends_on' }))
+    return { host, db, ep }
   }
 
   it('hides no-AI assets and the location of patient-data assets, and never shows secret references', async () => {
-    const { db } = await seedForAi()
+    const { host } = await seedForAi()
     const s = await aiScope(deps.db, projectId)
     expect(s.hidden).toBe(1)
     const outline = renderOutline(s)
-    expect(outline).toContain('[database] appt-prod-db: engine=postgres, version=16 (holds patient data (location hidden))')
+    // Patient-data assets: an alias instead of the name, no title or notes, no locating facts.
+    expect(outline).toContain('[database] patient-data-database-1: engine=postgres, version=16 (holds patient data (location hidden))')
+    expect(outline).toContain('[endpoint] patient-data-endpoint-1 (holds patient data (location hidden))')
     expect(outline).toContain('[host] pve-02: ip=10.0.0.2, cpu=32')
     expect(outline).toMatch(/appt-cert.*certificate expires in (9|10) days/)
-    expect(outline).not.toContain('his-gateway')
-    expect(outline).not.toContain('db1.example.org')
-    const a = await aiAsset(deps.db, s, 'appt-prod-db')
-    expect(a).toMatchObject({ id: db, secrets: [{ name: 'app user', where: 'vault' }], links: [{ from: 'appt-prod-db', kind: 'runs_on', to: 'pve-02' }] })
-    expect(JSON.stringify(a)).not.toContain('kv/appt')
+    for (const leak of ['his-gateway', 'appt-prod-db', 'Appointments DB', 'db1.example.org', 'appt.example.org', '10.9.9.']) expect(outline).not.toContain(leak)
+    const a = await aiAsset(deps.db, s, 'patient-data-database-1')
+    expect(a).toMatchObject({
+      name: 'patient-data-database-1',
+      secrets: [{ name: 'app user', where: 'vault' }, { name: 'a secret', where: 'vault' }],
+      links: expect.arrayContaining([{ from: 'patient-data-database-1', kind: 'runs_on', to: 'pve-02' }, { from: 'patient-data-endpoint-1', kind: 'depends_on', to: 'patient-data-database-1' }]),
+    })
+    expect(a).not.toHaveProperty('id')
+    expect(a).not.toHaveProperty('title')
+    expect(a?.notes).toBeUndefined()
+    for (const leak of ['kv/appt', 'appt-prod-db', 'Appointments DB', 'db1.example.org', 'appt.example.org', '10.9.9.']) expect(JSON.stringify(a)).not.toContain(leak)
+    // The real name (or URL) of a masked asset is not a key: the AI cannot confirm a guess.
+    expect(await aiAsset(deps.db, s, 'appt-prod-db')).toBeNull()
+    expect(await aiAsset(deps.db, s, 'https://appt.example.org/')).toBeNull()
+    expect(await aiGraph(deps.db, s, 'appt-prod-db', 2, 'both')).toBeNull()
+    // Graph neighbours of an unmasked asset show aliases for the masked ones.
+    const g = await aiGraph(deps.db, s, 'pve-02', 3, 'dependents')
+    expect(g).toMatchObject({ nodes: [{ name: 'pve-02' }, { name: 'patient-data-database-1' }, { name: 'patient-data-endpoint-1' }] })
+    for (const leak of ['appt-prod-db', 'appt.example.org']) expect(JSON.stringify(g)).not.toContain(leak)
+    expect(await aiAsset(deps.db, s, host)).toMatchObject({ name: 'pve-02', id: host })
     expect(await aiAsset(deps.db, s, 'his-gateway')).toBeNull()
   })
 
@@ -352,6 +467,7 @@ describe('AI read access', () => {
     expect(outline).not.toContain('pve-02')
     expect(outline).not.toContain('10.0.0.2')
     expect(await aiAsset(deps.db, s, 'host-1')).toMatchObject({ name: 'host-1', links: [{ from: 'database-1', kind: 'runs_on', to: 'host-1' }] })
+    expect(outline).not.toContain('appt.example.org')
     expect(await aiAsset(deps.db, s, 'pve-02')).toBeNull()
     await deps.db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
     await expect(aiScope(deps.db, projectId)).rejects.toMatchObject({ statusCode: 409, body: { reason: 'no_ai' } })
@@ -366,12 +482,17 @@ describe('AI read access', () => {
     await deps.db.update(agentTasks).set({ route: 'runner' }).where(eq(agentTasks.id, taskId))
     const rc = await runnerFor(dev, 'dev-machine')
     const { runId } = await claimAgentTask(deps, rc, taskId)
-    expect(await infraContextForRun(deps, rc, { runId, environment: 'prod' })).toContain('appt-prod-db')
+    const prod = await infraContextForRun(deps, rc, { runId, environment: 'prod' })
+    expect(prod).toContain('patient-data-database-1')
+    expect(prod).not.toContain('appt-prod-db')
     expect(await infraAssetForRun(deps, rc, { runId, assetId: 'pve-02' })).toMatchObject({ kind: 'host' })
-    expect(await infraGraphForRun(deps, rc, { runId, assetId: 'pve-02', depth: 2, direction: 'dependents' })).toMatchObject({ nodes: [{ name: 'pve-02' }, { name: 'appt-prod-db' }] })
+    const graph = await infraGraphForRun(deps, rc, { runId, assetId: 'pve-02', depth: 2, direction: 'dependents' })
+    expect(graph).toMatchObject({ nodes: [{ name: 'pve-02' }, { name: 'patient-data-database-1' }, { name: 'patient-data-endpoint-1' }] })
+    expect(JSON.stringify(graph)).not.toMatch(/appt-prod-db|appt\.example\.org/)
+    await expect(infraAssetForRun(deps, rc, { runId, assetId: 'appt-prod-db' })).rejects.toMatchObject({ body: { reason: 'unknown_asset' } })
     await expect(infraAssetForRun(deps, rc, { runId, assetId: 'his-gateway' })).rejects.toMatchObject({ body: { reason: 'unknown_asset' } })
     const block = await projectContextBlock(deps.db, projectId, { withPeople: false })
-    expect(block).toMatch(/Infrastructure recorded in Yoda: production: 1 database, 1 certificate; shared/)
+    expect(block).toMatch(/Infrastructure recorded in Yoda: production: 1 database, 1 endpoint, 1 certificate; shared/)
     expect(block).toContain('1 certificate(s) expire within 30 days')
   })
 

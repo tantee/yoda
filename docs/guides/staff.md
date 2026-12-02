@@ -273,7 +273,7 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
   the projects a failure would reach) and history. **ยืนยันว่าถูกต้อง** says it is still right; **ขอเปลี่ยนแปลง**
   changes it (an imported asset only in Yoda's own fields: change its facts at the source); **สำรวจใหม่** asks its
   source to collect again; **ปลดระวาง** retires it.
-- **Holds patient data** keeps its location from the AI; **Do not send to AI** hides it from the AI entirely. The
+- **Holds patient data** keeps its name and location from the AI (it sees an alias, no title or notes); **Do not send to AI** hides it from the AI entirely. The
   project's **AI** tab can send the AI a summary only (aliases, no addresses).
 - The assistant answers questions like "ระบบทดสอบรันอยู่เครื่องไหน" or "ใบรับรองใดใกล้หมดอายุ" from the same data.
 

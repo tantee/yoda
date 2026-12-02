@@ -364,7 +364,10 @@ environments (core reads them itself), or Proxmox, the infra-control-panel, DNS 
 a runner of kind *Infra runner* added on the Runners page). Pick the project the assets it finds belong to (empty:
 only admins see them until someone adopts them), how often it runs, and for runner sources the runner and the
 **name** of the credential in that runner's config, never the credential itself (a secret-looking setting is
-refused). **Collect again** runs it at the next poll. Deleting a source keeps its assets as hand-entered ones.
+refused). The runner sends a credential only over HTTPS to the hosts its config lists for it, so a new address needs
+the runner's config changed too. DNS and TLS sources check the names or addresses you list; **When none are listed,
+use this project's records** (off by default) checks the DNS records, certificates and HTTPS endpoints of the
+source's project instead, never other projects'. **Collect again** runs it at the next poll. Deleting a source keeps its assets as hand-entered ones.
 
 New things a collector finds show as **ไม่มีที่มา** (unmanaged) in `/infra?drift=unmanaged` and notify the admins:
 adopt them (the asset's page, **รับเป็นของโครงการ**) or retire them. Setting up the infra runner, its credentials

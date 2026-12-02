@@ -22,7 +22,7 @@ import { deployEnvironments, infraAssetProjects, infraAssets, infraLinks, infraS
 import { notify } from '../notifications/service.js'
 import type { RunnerCtx } from '../runners/claims.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
-import { scrubAttributes } from './secrets.js'
+import { scrubAttributes, scrubText } from './secrets.js'
 import { diffAttributes, writeAudit } from './service.js'
 
 /**
@@ -153,8 +153,10 @@ const dueSql = sql<boolean>`(${infraSources.requestedAt} is not null or ${infraS
   or ${infraSources.lastRunAt} < now() - make_interval(hours => ${infraSources.intervalHours}))`
 
 /**
- * `infra_list_sources` (infra runners): the sources this runner collects, with what to read. DNS and TLS sources with
- * no names listed get the names of the inventory's DNS records and certificates.
+ * `infra_list_sources` (infra runners): the sources this runner collects, with what to read. DNS and TLS sources
+ * check the names and addresses an admin listed; with `fromInventory` on and none listed, those of the DNS records,
+ * certificates and endpoints of the source's own project (never all projects: anyone who may enter an asset could
+ * otherwise make the runner probe an address). A DNS or TLS source with nothing to check is not handed out.
  */
 export async function collectorSources(db: Conn, rc: RunnerCtx, dueOnly: boolean): Promise<CollectorSource[]> {
   const rows = await db
@@ -166,25 +168,39 @@ export async function collectorSources(db: Conn, rc: RunnerCtx, dueOnly: boolean
   for (const { s, due } of rows) {
     if (!isRunnerSource(s.kind)) continue
     const settings = { ...s.settings }
-    if (s.kind === 'dns' && !(settings.names as string[] | undefined)?.length) settings.names = await inventoryNames(db, 'dns')
-    if (s.kind === 'tls' && !(settings.endpoints as string[] | undefined)?.length) settings.endpoints = await inventoryEndpoints(db)
+    const fromInventory = settings.fromInventory === true && !!s.projectId
+    if (s.kind === 'dns' && !(settings.names as string[] | undefined)?.length) {
+      settings.names = fromInventory ? await inventoryNames(db, s.projectId!) : []
+      if (!(settings.names as string[]).length) continue
+    }
+    if (s.kind === 'tls' && !(settings.endpoints as string[] | undefined)?.length) {
+      settings.endpoints = fromInventory ? await inventoryEndpoints(db, s.projectId!) : []
+      if (!(settings.endpoints as string[]).length) continue
+    }
     out.push({ sourceId: s.id, kind: s.kind as CollectorSource['kind'], label: s.label, settings, due })
   }
   return out
 }
 
-/** Names of active DNS records (wildcards are checked by a sample name). */
-async function inventoryNames(db: Conn, kind: 'dns'): Promise<string[]> {
-  const rows = await db.select({ name: infraAssets.name }).from(infraAssets).where(and(eq(infraAssets.kind, kind), eq(infraAssets.state, 'active'))).limit(200)
+/** Assets linked to `projectId`. */
+const inProject = (projectId: string) => sql`exists (select 1 from ${infraAssetProjects} ap where ap.asset_id = ${infraAssets.id} and ap.project_id = ${projectId})`
+
+/** Names of the project's active DNS records (wildcards are checked by a sample name). */
+async function inventoryNames(db: Conn, projectId: string): Promise<string[]> {
+  const rows = await db
+    .select({ name: infraAssets.name })
+    .from(infraAssets)
+    .where(and(eq(infraAssets.kind, 'dns'), eq(infraAssets.state, 'active'), inProject(projectId)))
+    .limit(200)
   return [...new Set(rows.map((r) => r.name.replace(/^\*\./, 'yoda-check.').toLowerCase()))]
 }
 
-/** `host:port` of active certificates (their `host` attribute) and HTTPS endpoints. */
-async function inventoryEndpoints(db: Conn): Promise<string[]> {
+/** `host:port` of the project's active certificates (their `host` attribute) and HTTPS endpoints. */
+async function inventoryEndpoints(db: Conn, projectId: string): Promise<string[]> {
   const rows = await db
     .select({ kind: infraAssets.kind, name: infraAssets.name, attributes: infraAssets.attributes })
     .from(infraAssets)
-    .where(and(inArray(infraAssets.kind, ['certificate', 'endpoint']), eq(infraAssets.state, 'active')))
+    .where(and(inArray(infraAssets.kind, ['certificate', 'endpoint']), eq(infraAssets.state, 'active'), inProject(projectId)))
     .limit(400)
   const out = new Set<string>()
   for (const r of rows) {
@@ -212,7 +228,7 @@ export async function reportSnapshot(deps: WorkDeps, rc: RunnerCtx, input: Repor
   })
 }
 
-const EMPTY: SnapshotResult = { seen: 0, created: 0, updated: 0, missing: 0, drifted: 0, rejected: [] }
+const EMPTY: SnapshotResult = { seen: 0, created: 0, updated: 0, missing: 0, drifted: 0, rejected: [], skipped: [] }
 const same = (a: Record<string, AttrValue>, b: Record<string, AttrValue>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort())
 
 /** Is this asset important enough to tell people about a change at once (production, or high criticality)? */
@@ -226,26 +242,36 @@ const alertWorthy = (a: Pick<AssetRow, 'environment' | 'criticality'>) => a.envi
 export async function applySnapshot(ctx: WorkCtx, source: SourceRow, input: Pick<ReportSnapshotInput, 'items' | 'complete' | 'error'>, actor: 'runner' | 'system'): Promise<SnapshotResult> {
   const now = new Date()
   if (input.error) {
-    await ctx.tx
-      .update(infraSources)
-      .set({ lastRunAt: now, requestedAt: null, lastStatus: 'failed', lastError: input.error.slice(0, 300) })
-      .where(eq(infraSources.id, source.id))
-    await writeAudit(ctx.tx, { sourceId: source.id, actorId: null, actorKind: actor, action: 'snapshot.failed', summary: input.error.slice(0, 300) })
+    // A runner's error is free text: stored only once nothing in it looks like a secret.
+    const error = (scrubText(input.error.slice(0, 300)) ?? 'the collection failed (its message looked like a secret and was not kept)').slice(0, 300)
+    await ctx.tx.update(infraSources).set({ lastRunAt: now, requestedAt: null, lastStatus: 'failed', lastError: error }).where(eq(infraSources.id, source.id))
+    await writeAudit(ctx.tx, { sourceId: source.id, actorId: null, actorKind: actor, action: 'snapshot.failed', summary: error })
     return EMPTY
   }
-  const result: SnapshotResult = { seen: 0, created: 0, updated: 0, missing: 0, drifted: 0, rejected: [] }
+  const result: SnapshotResult = { seen: 0, created: 0, updated: 0, missing: 0, drifted: 0, rejected: [], skipped: [] }
   const fromRunner = isRunnerSource(source.kind)
   const byKey = new Map<string, string>()
   const seenKinds = new Set<string>()
   const alerts: { asset: AssetRow; what: 'drifted' | 'missing' }[] = []
-  for (const item of input.items) {
+  for (const [index, item] of input.items.entries()) {
+    // An item's name and key are stored too (as the asset's name and source reference): one that looks like a
+    // secret is dropped whole, and reported by position only.
+    if (scrubText(item.name) !== item.name || scrubText(item.key) !== item.key) {
+      result.rejected.push(`item ${index + 1}`)
+      continue
+    }
     const nameKey = `${item.kind}\u0000${item.name.toLowerCase()}`
     if (byKey.has(item.key) || seenKinds.has(nameKey)) continue
     seenKinds.add(nameKey)
     result.seen++
     const { clean, dropped } = scrubAttributes(item.attributes)
     result.rejected.push(...dropped.map((d) => `${item.key}.${d}`))
-    const asset = await matchAsset(ctx.tx, source.id, item)
+    const asset = await matchAsset(ctx.tx, source, item)
+    if (!asset && source.projectId && (await nameInUse(ctx.tx, item.kind, item.name))) {
+      // Another project's asset has this name: a project's source neither observes it nor makes a second one.
+      result.skipped.push(`${item.key}: the name is used by an asset outside this source's project`)
+      continue
+    }
     if (!asset) {
       const [row] = await ctx.tx
         .insert(infraAssets)
@@ -374,7 +400,24 @@ export async function applySnapshot(ctx: WorkCtx, source: SourceRow, input: Pick
 const changedKeys = (a: Record<string, AttrValue>, b: Record<string, AttrValue>) =>
   [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => String(a[k]) !== String(b[k])).sort().join(', ')
 
-async function matchAsset(tx: Tx, sourceId: string, item: SnapshotItem): Promise<AssetRow | null> {
+async function nameInUse(tx: Tx, kind: string, name: string): Promise<boolean> {
+  const [hit] = await tx
+    .select({ id: infraAssets.id })
+    .from(infraAssets)
+    .where(and(eq(infraAssets.kind, kind), sql`lower(${infraAssets.name}) = lower(${name})`, eq(infraAssets.state, 'active')))
+    .limit(1)
+  return !!hit
+}
+
+/**
+ * The asset an item describes: this source's own (by key), one it observed before, else the same kind and name, or
+ * for a certificate the same `host`. Name and host matching stay within the source's project when it has one: a
+ * project's compose file (or any project source) must not observe, and so drift or mark missing, another project's
+ * assets by naming them. Department-wide sources (no project, admins only) match across projects.
+ */
+async function matchAsset(tx: Tx, source: Pick<SourceRow, 'id' | 'projectId'>, item: SnapshotItem): Promise<AssetRow | null> {
+  const sourceId = source.id
+  const scope = source.projectId ? inProject(source.projectId) : undefined
   const [own] = await tx.select().from(infraAssets).where(and(eq(infraAssets.sourceId, sourceId), eq(infraAssets.sourceRef, item.key), eq(infraAssets.state, 'active'))).for('update')
   if (own) return own
   const [seen] = await tx.select().from(infraAssets).where(and(eq(infraAssets.observedBy, sourceId), eq(infraAssets.observedRef, item.key), eq(infraAssets.state, 'active'))).for('update')
@@ -382,7 +425,8 @@ async function matchAsset(tx: Tx, sourceId: string, item: SnapshotItem): Promise
   const [named] = await tx
     .select()
     .from(infraAssets)
-    .where(and(eq(infraAssets.kind, item.kind), sql`lower(${infraAssets.name}) = lower(${item.name})`, eq(infraAssets.state, 'active')))
+    .where(and(eq(infraAssets.kind, item.kind), sql`lower(${infraAssets.name}) = lower(${item.name})`, eq(infraAssets.state, 'active'), scope))
+    .limit(1)
     .for('update')
   if (named) return named
   // A TLS check reports the certificate an address serves: the one recorded with that `host` (with or without :443).
@@ -392,7 +436,7 @@ async function matchAsset(tx: Tx, sourceId: string, item: SnapshotItem): Promise
   const [byHost] = await tx
     .select()
     .from(infraAssets)
-    .where(and(eq(infraAssets.kind, 'certificate'), eq(infraAssets.state, 'active'), sql`lower(${infraAssets.attributes}->>'host') in (${bare}, ${`${bare}:443`})`))
+    .where(and(eq(infraAssets.kind, 'certificate'), eq(infraAssets.state, 'active'), sql`lower(${infraAssets.attributes}->>'host') in (${bare}, ${`${bare}:443`})`, scope))
     .limit(1)
     .for('update')
   return byHost ?? null

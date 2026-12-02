@@ -3,7 +3,7 @@ import type { CollectorSource, SnapshotResult } from '@yoda/shared'
 import type { InfraConfig, RunnerConfig } from '../config.js'
 import { McpToolError, type CoreClient } from '../core.js'
 import { COLLECTORS, type CollectorDeps } from './collectors.js'
-import { httpGetJson, short } from './http.js'
+import { CollectError, httpGetJson, short } from './http.js'
 
 /**
  * The infra runner (infra assets §5.4): asks core which sources are due, reads each with its collector and reports a
@@ -11,17 +11,50 @@ import { httpGetJson, short } from './http.js'
  * (`infra.credentials`) and never sent to core.
  */
 
-/** A named credential: from an environment variable or a private file (first line). */
-export function credentialReader(infra: InfraConfig | undefined, env: NodeJS.ProcessEnv): (name: string) => string | null {
-  return (name) => {
-    const c = infra?.credentials[name]
-    if (!c) return null
-    if ('env' in c) return env[c.env]?.trim() || null
-    try {
-      return readFileSync(c.file, 'utf8').split('\n')[0]!.trim() || null
-    } catch {
-      return null
+/** Is `url`'s host (and port) one of `hosts` (`host`, `host:port`, `*.domain`)? */
+export function hostAllowed(url: URL, hosts: readonly string[]): boolean {
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const port = url.port || (url.protocol === 'https:' ? '443' : '80')
+  return hosts.some((h) => {
+    const [name, p] = h.toLowerCase().split(':') as [string, string | undefined]
+    if (p && p !== port) return false
+    if (name.startsWith('*.')) {
+      const base = name.slice(2)
+      return host.endsWith(`.${base}`) && !host.slice(0, -base.length - 1).includes('.')
     }
+    return host === name
+  })
+}
+
+/**
+ * A named credential for one address: from an environment variable or a private file (first line), and only when
+ * the address is HTTPS and its host is one the credential lists (`infra.credentials.<name>.hosts`). Otherwise the
+ * source is refused before the credential is read: core names the credential and the address, so it must not be
+ * able to send a credential anywhere else, or in clear text.
+ */
+export function credentialReader(infra: InfraConfig | undefined, env: NodeJS.ProcessEnv): (name: string, url: string) => string {
+  return (name, url) => {
+    const c = infra?.credentials[name]
+    if (!c) throw new CollectError(`credential "${name}" is not set on this runner (infra.credentials)`)
+    let u: URL
+    try {
+      u = new URL(url)
+    } catch {
+      throw new CollectError('the source address is not a URL')
+    }
+    if (u.protocol !== 'https:') throw new CollectError(`credential "${name}" is only sent over HTTPS`)
+    if (!hostAllowed(u, c.hosts)) throw new CollectError(`credential "${name}" may not be sent to ${u.host} (infra.credentials.${name}.hosts)`)
+    let value: string | null
+    if ('env' in c) value = env[c.env]?.trim() || null
+    else {
+      try {
+        value = readFileSync(c.file, 'utf8').split('\n')[0]!.trim() || null
+      } catch {
+        value = null
+      }
+    }
+    if (!value) throw new CollectError(`credential "${name}" is empty on this runner`)
+    return value
   }
 }
 
@@ -54,7 +87,8 @@ export async function collectOnce(core: CoreClient, deps: CollectorDeps, log: (l
     log(
       `yoda-runner: ${source.kind} "${source.label}": ${result.seen} seen, ${result.created} new, ${result.updated} changed, ${result.missing} missing, ${result.drifted} drifted` +
         (snapshot.complete ? '' : ' (partial: nothing marked missing)') +
-        (result.rejected.length ? `; dropped as secret-looking: ${result.rejected.join(', ')}` : ''),
+        (result.rejected.length ? `; dropped as secret-looking: ${result.rejected.join(', ')}` : '') +
+        (result.skipped.length ? `; not recorded: ${result.skipped.join('; ')}` : ''),
     )
     out.push({ source, result })
   }

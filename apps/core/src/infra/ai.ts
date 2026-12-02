@@ -8,10 +8,12 @@ import { dueSql, walkGraph, type AssetRow, type GraphDirection } from './service
 
 /**
  * What the AI sees of a project's infrastructure (docs/design/infra-assets-proposal.md §5, D6). Never built for a
- * "do not send to AI" project. Assets marked "no AI" are left out (only counted). Assets holding patient data keep
- * their existence, kind, environment, owners and links, but lose every attribute that says where they are. A project
- * in `summary` mode shows aliases (`host-1`, `database-2`) instead of names and no locating facts at all. Secret
- * references show their name and the kind of place only.
+ * "do not send to AI" project. Assets marked "no AI" are left out (only counted). An asset is *masked* in a project in
+ * `summary` mode and, in every mode, when it holds patient data: the AI gets an alias (`host-1`, `database-2`, or
+ * `patient-data-database-1` in full mode) instead of its name, no title, notes or id, no locating fact (addresses, host
+ * names, URLs, paths), and no secret reference name that looks like an address; it cannot be looked up by its real
+ * name. Masked assets keep their kind, environment, owners, state and links. Secret references show their name and
+ * the kind of place only.
  */
 
 type Conn = Db | Tx
@@ -30,6 +32,9 @@ export type AiScope = {
 export const aiAllowed = (projectId: string): SQL =>
   sql`(not ${infraAssets.noAi} and exists (select 1 from ${infraAssetProjects} ap where ap.asset_id = ${infraAssets.id} and ap.project_id = ${projectId}))`
 
+/** Is the asset masked for the AI (summary mode, or patient data in any mode)? */
+export const masked = (a: Pick<AssetRow, 'holdsPatientData'>, mode: InfraAiDetail): boolean => mode === 'summary' || a.holdsPatientData
+
 export async function aiScope(db: Conn, projectId: string): Promise<AiScope> {
   const [p] = await db.select({ name: projects.name, noAi: projects.noAi, mode: projects.infraAiDetail }).from(projects).where(eq(projects.id, projectId))
   if (!p) throw notFound()
@@ -47,7 +52,7 @@ export async function aiScope(db: Conn, projectId: string): Promise<AiScope> {
   for (const a of visible) {
     const n = (perKind.get(a.kind) ?? 0) + 1
     perKind.set(a.kind, n)
-    label.set(a.id, mode === 'summary' ? `${a.kind}-${n}` : a.name)
+    label.set(a.id, mode === 'summary' ? `${a.kind}-${n}` : a.holdsPatientData ? `patient-data-${a.kind}-${n}` : a.name)
   }
   return { projectId, projectName: p.name, mode, assets: visible, hidden: rows.length - visible.length, label }
 }
@@ -55,7 +60,7 @@ export async function aiScope(db: Conn, projectId: string): Promise<AiScope> {
 /** The attributes the AI may see of one asset. */
 export function aiAttributes(a: Pick<AssetRow, 'attributes' | 'holdsPatientData'>, mode: InfraAiDetail): Record<string, AttrValue> {
   const out: Record<string, AttrValue> = {}
-  const hideLocating = mode === 'summary' || a.holdsPatientData
+  const hideLocating = masked(a, mode)
   for (const [k, v] of Object.entries(a.attributes)) if (!(hideLocating && isLocating(k, v))) out[k] = v
   return out
 }
@@ -111,7 +116,7 @@ export function renderOutline(s: AiScope, opts: { environment?: string; now?: Da
     lines.push(`## ${ENV_NAME[env]}`)
     for (const a of inEnv) {
       const name = s.label.get(a.id)!
-      const title = s.mode === 'full' && a.title ? ` "${oneLine(a.title)}"` : ''
+      const title = !masked(a, s.mode) && a.title ? ` "${oneLine(a.title)}"` : ''
       const facts = factLine(aiAttributes(a, s.mode))
       const m = markers(a, now)
       lines.push(`- [${a.kind}] ${name}${title}${facts ? `: ${facts}` : ''}${m.length ? ` (${m.join('; ')})` : ''}`)
@@ -129,17 +134,25 @@ export function renderOutline(s: AiScope, opts: { environment?: string; now?: Da
   return [...head, 'The inventory is large; counts by environment:', ...counts, `Hosts, VMs, stacks and databases: ${top.join('; ').slice(0, 6000)}`, 'Call get_infra_asset with a name for details.'].join('\n')
 }
 
+/** By id or AI name; by real name only when the asset is not masked (the AI must not confirm a guessed name). */
+function lookupMatches(s: AiScope, x: AiScope['assets'][number], ref: string, r: string): boolean {
+  if (s.label.get(x.id)!.toLowerCase() === r) return true
+  if (masked(x, s.mode)) return false
+  return x.id === ref || x.name.toLowerCase() === r
+}
+
 /** One asset as the AI sees it, by id, name or alias; null when it is not visible to this project's AI. */
 export async function aiAsset(db: Conn, s: AiScope, ref: string): Promise<Record<string, unknown> | null> {
   const r = ref.trim().toLowerCase()
-  const a = s.assets.find((x) => x.id === ref || s.label.get(x.id)!.toLowerCase() === r || (s.mode === 'full' && x.name.toLowerCase() === r))
+  const a = s.assets.find((x) => lookupMatches(s, x, ref, r))
   if (!a) return null
   const g = await walkGraph(db, a.id, { depth: 1, direction: 'both', allowed: aiAllowed(s.projectId) })
   const ownerIds = a.owners.map((o) => o.personId).filter((x): x is string => !!x)
   const names = ownerIds.length ? new Map((await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, ownerIds))).map((p) => [p.id, p.name])) : new Map<string, string>()
+  const hide = masked(a, s.mode)
   return {
     name: s.label.get(a.id),
-    ...(s.mode === 'full' ? { id: a.id, title: a.title } : {}),
+    ...(hide ? {} : { id: a.id, title: a.title }),
     kind: a.kind,
     environment: a.environment,
     criticality: a.criticality,
@@ -152,8 +165,8 @@ export async function aiAsset(db: Conn, s: AiScope, ref: string): Promise<Record
     observedAt: a.observedAt?.toISOString() ?? null,
     checkedAt: a.checkedAt?.toISOString() ?? null,
     owners: a.owners.map((o) => (o.personId ? (names.get(o.personId) ?? 'a person') : (o.team ?? 'a team'))),
-    secrets: a.secretRefs.map((x) => ({ name: x.name, where: x.where })),
-    notes: s.mode === 'full' ? a.notes.slice(0, 2000) : undefined,
+    secrets: a.secretRefs.map((x) => ({ name: hide && isLocating('name', x.name) ? 'a secret' : x.name, where: x.where })),
+    notes: hide ? undefined : a.notes.slice(0, 2000),
     links: g.edges.map((e) => ({ from: s.label.get(e.fromId), kind: e.kind, to: s.label.get(e.toId) })),
   }
 }
@@ -161,7 +174,7 @@ export async function aiAsset(db: Conn, s: AiScope, ref: string): Promise<Record
 /** `infra_graph` for the AI: only assets of the run's project, by their AI names. */
 export async function aiGraph(db: Conn, s: AiScope, ref: string, depth: number, direction: GraphDirection): Promise<Record<string, unknown> | null> {
   const r = ref.trim().toLowerCase()
-  const a = s.assets.find((x) => x.id === ref || s.label.get(x.id)!.toLowerCase() === r || (s.mode === 'full' && x.name.toLowerCase() === r))
+  const a = s.assets.find((x) => lookupMatches(s, x, ref, r))
   if (!a) return null
   const g = await walkGraph(db, a.id, { depth, direction, allowed: aiAllowed(s.projectId) })
   return {

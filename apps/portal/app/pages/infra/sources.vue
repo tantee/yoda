@@ -35,13 +35,14 @@ const projectItems = computed(() => projects.value.map((p) => ({ value: p.id, ti
 const runnerItems = computed(() => runners.value.filter((r) => r.kind === 'infra' && !r.revokedAt).map((r) => ({ value: r.id, title: r.name })))
 
 /** The settings fields of each kind (all plain values; `credential` is a name on the runner). */
-const FIELDS: Record<ConfiguredSourceKind, { key: string; type?: 'bool' | 'list' }[]> = {
+/** `off`: a switch that is off unless turned on (the others default to on). */
+const FIELDS: Record<ConfiguredSourceKind, { key: string; type?: 'bool' | 'list'; off?: boolean }[]> = {
   compose: [{ key: 'repo' }, { key: 'path' }, { key: 'environment' }],
   'code-host-env': [],
   proxmox: [{ key: 'url' }, { key: 'credential' }, { key: 'verifyTls', type: 'bool' }],
   'infra-panel': [{ key: 'appctlUrl' }, { key: 'infractlUrl' }, { key: 'credential' }, { key: 'host' }],
-  dns: [{ key: 'names', type: 'list' }],
-  tls: [{ key: 'endpoints', type: 'list' }],
+  dns: [{ key: 'names', type: 'list' }, { key: 'fromInventory', type: 'bool', off: true }],
+  tls: [{ key: 'endpoints', type: 'list' }, { key: 'fromInventory', type: 'bool', off: true }],
 }
 
 async function load() {
@@ -77,7 +78,7 @@ function settings(): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const f of FIELDS[kind.value]) {
     const v = s[f.key]
-    if (f.type === 'bool') out[f.key] = v !== false
+    if (f.type === 'bool') out[f.key] = f.off ? v === true : v !== false
     else if (f.type === 'list') out[f.key] = String(v ?? '').split(/[\n,]+/).map((x) => x.trim()).filter(Boolean)
     else if (typeof v === 'string' && v.trim()) out[f.key] = v.trim()
     else if (f.key === 'appctlUrl' || f.key === 'infractlUrl' || f.key === 'host') out[f.key] = null
@@ -179,7 +180,17 @@ async function remove() {
       <v-autocomplete v-model="projectId" :items="projectItems" :label="t('infra.sources.project')" :hint="t('infra.sources.projectHint')" persistent-hint clearable class="mb-2" />
       <v-select v-if="isRunnerKind" v-model="runnerId" :items="runnerItems" :label="t('infra.sources.runnerLabel')" :hint="runnerItems.length ? '' : t('infra.sources.noRunner')" persistent-hint class="mb-2" />
       <template v-for="f in FIELDS[kind]" :key="f.key">
-        <v-switch v-if="f.type === 'bool'" :model-value="s[f.key] !== false" color="primary" inset hide-details :label="t(`infra.sources.field.${f.key}`)" @update:model-value="(v) => (s[f.key] = !!v)" />
+        <v-switch
+          v-if="f.type === 'bool'"
+          :model-value="f.off ? s[f.key] === true : s[f.key] !== false"
+          color="primary"
+          inset
+          :hide-details="f.key !== 'fromInventory'"
+          :hint="f.key === 'fromInventory' ? t('infra.sources.fromInventoryHint') : ''"
+          persistent-hint
+          :label="t(`infra.sources.field.${f.key}`)"
+          @update:model-value="(v) => (s[f.key] = !!v)"
+        />
         <v-textarea v-else-if="f.type === 'list'" v-model="s[f.key] as string" :label="t(`infra.sources.field.${f.key}`)" :hint="t('infra.sources.listHint')" persistent-hint rows="3" auto-grow spellcheck="false" />
         <v-text-field v-else v-model="s[f.key] as string" :label="t(`infra.sources.field.${f.key}`)" :hint="f.key === 'credential' ? t('infra.sources.credentialHint') : ''" persistent-hint spellcheck="false" autocapitalize="off" />
       </template>

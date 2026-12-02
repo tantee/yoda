@@ -420,7 +420,8 @@ export function diffAttributes(recorded: Record<string, AttrValue>, observed: Re
 
 /**
  * `POST /infra/import`: a prepared list for one project (CSV or JSON from the portal). A hand-entered asset with the
- * same kind and name is updated (when `me` may change it); an asset another source owns is skipped.
+ * same kind and name that `me` can see is updated (when `me` may change it); an asset another source owns is skipped,
+ * and so is a name already used by an asset `me` cannot see.
  */
 export async function importAssets(ctx: WorkCtx, me: Me, input: InfraImport): Promise<InfraImportResult> {
   await assertProjects(ctx.tx, me, [input.projectId])
@@ -433,11 +434,21 @@ export async function importAssets(ctx: WorkCtx, me: Me, input: InfraImport): Pr
   for (const a of input.assets) {
     assertNoSecrets(a)
     await assertOwners(ctx.tx, a.owners)
+    // Only assets `me` may see: one they may not see is neither updated, linked nor described (its source stays
+    // unsaid); its name is taken all the same, as when creating one (`name_taken`).
     const [hit] = await ctx.tx
       .select()
       .from(infraAssets)
-      .where(and(eq(infraAssets.kind, a.kind), sql`lower(${infraAssets.name}) = lower(${a.name})`, eq(infraAssets.state, 'active')))
+      .where(and(eq(infraAssets.kind, a.kind), sql`lower(${infraAssets.name}) = lower(${a.name})`, eq(infraAssets.state, 'active'), visibleTo(me)))
       .for('update')
+    if (!hit) {
+      try {
+        await assertNameFree(ctx.tx, a.kind, a.name)
+      } catch {
+        skipped.push(`${a.kind} ${a.name}: the name is already in use`)
+        continue
+      }
+    }
     if (hit) {
       if (hit.sourceKind !== 'manual') {
         skipped.push(`${a.kind} ${a.name}: kept by its source (${hit.sourceKind})`)

@@ -34,13 +34,18 @@ collecting needs an **infra runner** at 1.28.0. Setup: [runbook, section 8b](doc
   token), the **infra-control-panel** inventory API ([requirements](docs/design/infra-control-panel-inventory-api.md)),
   **DNS** and **TLS**, with credentials kept on its machine and named in Yoda's sources (**Infrastructure →
   Infrastructure sources**, admins). `yoda-runner infra collect [--all]` runs once; `start` collects due sources.
+  Each credential lists the hosts it may be sent to (`infra.credentials.<name>.hosts`) and goes over HTTPS only, so
+  core cannot send it elsewhere. DNS and TLS sources check what an admin lists; **When none are listed, use this
+  project's records** (off by default) uses the source's own project's records, never other projects'. A project's
+  source matches assets by name within its project only.
 - **Drift**: what a collector sees that differs from the record is ค่าจริงไม่ตรงกับที่กำหนด (with the field-by-field
   difference), what it no longer sees is ไม่พบในระบบ, and what it finds that nobody recorded is ไม่มีที่มา until
   adopted or retired. Production and high-criticality changes notify their owners.
 - **AI**: runner agents get `infra_context`, `get_infra_asset` and `infra_graph`; `project_context` gains an
   infrastructure summary; the assistant answers infrastructure questions for staff (`infra_status`). Never for
-  "do not send to AI" projects or assets; patient-data assets show no address, host or database name; the project's
-  **AI → Infrastructure detail sent to AI: Summary** uses aliases and no addresses. Requesters never see it, and
+  "do not send to AI" projects or assets; patient-data assets get an alias (`patient-data-database-1`) and show no
+  name, title, notes, address, host or database name; the project's **AI → Infrastructure detail sent to AI:
+  Summary** does the same for every asset. Requesters never see it, and
   asset names and addresses are kept out of web searches.
 
 ## 1.27.1 — 2026-12-02

@@ -16,8 +16,11 @@ export type TlsInfo = { names: string[]; issuer: string | null; notAfter: string
 
 export type CollectorDeps = {
   getJson: GetJson
-  /** The value of a named credential on this machine (`infra.credentials`), or null. */
-  credential: (name: string) => string | null
+  /**
+   * The value of a named credential on this machine (`infra.credentials`) for sending to `url`; throws a
+   * CollectError when it is not set, the address is not HTTPS or its host is not one the credential lists.
+   */
+  credential: (name: string, url: string) => string
   resolveDns?: (name: string) => Promise<{ type: string; values: string[] } | null>
   probeTls?: (host: string, port: number) => Promise<TlsInfo>
 }
@@ -35,10 +38,9 @@ function attrs(o: Record<string, string | number | boolean | undefined>): Attrs 
   return out
 }
 
-function needCredential(deps: CollectorDeps, name: unknown): string {
-  const value = typeof name === 'string' ? deps.credential(name) : null
-  if (!value) throw new CollectError(`credential "${String(name)}" is not set on this runner (infra.credentials)`)
-  return value
+function needCredential(deps: CollectorDeps, name: unknown, url: string): string {
+  if (typeof name !== 'string' || !name) throw new CollectError('no credential named in the source settings')
+  return deps.credential(name, url)
 }
 
 const asList = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object') : [])
@@ -49,8 +51,9 @@ const asList = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.
 
 export async function collectProxmox(source: CollectorSource, deps: CollectorDeps): Promise<Snapshot> {
   const { url, credential, verifyTls } = source.settings as { url: string; credential: string; verifyTls?: boolean }
-  const token = needCredential(deps, credential)
-  const body = (await deps.getJson(`${url.replace(/\/+$/, '')}/api2/json/cluster/resources`, {
+  const address = `${url.replace(/\/+$/, '')}/api2/json/cluster/resources`
+  const token = needCredential(deps, credential, address)
+  const body = (await deps.getJson(address, {
     headers: { authorization: `PVEAPIToken=${token}` },
     verifyTls: verifyTls !== false,
   })) as { data?: unknown }
@@ -99,7 +102,6 @@ export async function collectProxmox(source: CollectorSource, deps: CollectorDep
 
 export async function collectPanel(source: CollectorSource, deps: CollectorDeps): Promise<Snapshot> {
   const s = source.settings as { appctlUrl?: string | null; infractlUrl?: string | null; credential: string; host?: string | null }
-  const token = needCredential(deps, s.credential)
   const bases = [
     ['appctl', s.appctlUrl],
     ['infractl', s.infractlUrl],
@@ -113,7 +115,9 @@ export async function collectPanel(source: CollectorSource, deps: CollectorDeps)
     items.push(i)
   }
   for (const [label, base] of bases) {
-    const inv = (await deps.getJson(`${base.replace(/\/+$/, '')}/api/inventory`, { headers: { authorization: `Bearer ${token}` }, verifyTls: true })) as Record<string, unknown>
+    const address = `${base.replace(/\/+$/, '')}/api/inventory`
+    const token = needCredential(deps, s.credential, address)
+    const inv = (await deps.getJson(address, { headers: { authorization: `Bearer ${token}` }, verifyTls: true })) as Record<string, unknown>
     if (!inv || typeof inv !== 'object' || !Array.isArray(inv.instances)) throw new CollectError(`unexpected answer from the panel (${label})`)
     const hostName = str(s.host) ?? str(inv.host)
     const hostKey = hostName ? `host/${hostName.toLowerCase()}` : null

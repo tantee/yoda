@@ -1,4 +1,4 @@
-import { findSecret, findSecretInAttributes, type AttrValue, type SecretRef } from '@yoda/shared'
+import { findSecret, findSecretInAttributes, redactSecrets, type AttrValue, type SecretRef } from '@yoda/shared'
 import { HttpError } from '../auth/plugin.js'
 
 /**
@@ -57,4 +57,13 @@ export function scrubAttributes(attrs: Record<string, AttrValue>): { clean: Reco
     else clean[k] = v
   }
   return { clean, dropped }
+}
+
+/**
+ * A collector's free text (an item's name or key, a runner's error) as it may be stored: secret-looking parts
+ * masked (`redactSecrets`), or null when something still looks like a secret.
+ */
+export function scrubText(text: string): string | null {
+  const masked = redactSecrets(text)
+  return findSecret(masked) ? null : masked
 }

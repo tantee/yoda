@@ -346,8 +346,12 @@ const SourceSettings = {
     credential: z.string().trim().min(1).max(80),
     host: z.string().trim().max(200).nullable().default(null),
   }),
-  dns: z.object({ names: z.array(z.string().trim().min(1).max(253)).max(200).default([]) }),
-  tls: z.object({ endpoints: z.array(z.string().trim().min(1).max(260)).max(200).default([]) }),
+  /**
+   * DNS and TLS sources check the listed names / `host:port` addresses. With none listed and `fromInventory` on
+   * (off by default), the source's project's DNS records, certificates and HTTPS endpoints; never other projects'.
+   */
+  dns: z.object({ names: z.array(z.string().trim().min(1).max(253)).max(200).default([]), fromInventory: z.boolean().default(false) }),
+  tls: z.object({ endpoints: z.array(z.string().trim().min(1).max(260)).max(200).default([]), fromInventory: z.boolean().default(false) }),
 } satisfies Record<ConfiguredSourceKind, z.AnyZodObject>
 export const InfraSourceSettings = SourceSettings
 export type InfraSourceSettings = { [K in ConfiguredSourceKind]: z.infer<(typeof SourceSettings)[K]> }
@@ -443,8 +447,10 @@ export const SnapshotResult = z.object({
   updated: z.number().int(),
   missing: z.number().int(),
   drifted: z.number().int(),
-  /** Attributes dropped because they looked like secrets (field names only). */
+  /** Attributes (or whole items, by position) dropped because they looked like secrets (field names only). */
   rejected: z.array(z.string()),
+  /** Items not recorded, by key, with why (a name another project's asset already uses). */
+  skipped: z.array(z.string()).default([]),
 })
 export type SnapshotResult = z.infer<typeof SnapshotResult>
 

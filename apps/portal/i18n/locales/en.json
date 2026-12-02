@@ -4261,8 +4261,10 @@
         "infractlUrl": "infractl URL",
         "host": "Machine the panel manages",
         "names": "DNS names",
-        "endpoints": "Addresses (host:port)"
-      }
+        "endpoints": "Addresses (host:port)",
+        "fromInventory": "When none are listed, use this project's records"
+      },
+      "fromInventoryHint": "Off by default: the runner checks only what is listed. On: with nothing listed, the DNS records, certificates and HTTPS endpoints recorded for this source's project (never other projects)."
     }
   }
 }

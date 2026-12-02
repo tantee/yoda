@@ -515,7 +515,8 @@ on, imported or collected facts, and read access for the AI. Operating it: [runb
   strings; `assertNoSecrets` and `scrubAttributes` (`apps/core/src/infra/secrets.ts`) apply it on every write and
   snapshot.
 - **Snapshots** (`apps/core/src/infra/collect.ts`, `applySnapshot`): matched by the source's own key, then by what
-  it observed before, then by kind and name (a certificate also by its `host`); new things from a runner source are
+  it observed before, then by kind and name (a certificate also by its `host`; within the source's project when it
+  has one, and an item named like another project's asset is skipped); new things from a runner source are
   `unmanaged`, facts that differ from another source's asset are `drifted`, and a complete snapshot marks unseen
   assets `missing`. Core imports compose files (`composeToItems`: image, ports, limits, `depends_on`; never
   environment variables) and code-host environments itself.
@@ -524,10 +525,13 @@ on, imported or collected facts, and read access for the AI. Operating it: [runb
   switches to the collect loop when core offers them; `yoda-runner infra collect [--all]` runs once. Collectors are
   plain code (no model): Proxmox (`PVEAPIToken`), infra-control-panel inventory API, DNS (`node:dns`), TLS
   (`node:tls`, certificate read without trusting it). Credentials come from `infra.credentials` in the runner config
-  by name. Tests: `apps/runner/test/infra.test.ts` with a fake core and fake HTTP, DNS and TLS.
+  by name, and only for an HTTPS address whose host the credential lists (`hosts`; `credentialReader`). DNS and TLS
+  sources get what an admin listed, or with `fromInventory` the source project's records (`collectorSources`). Item
+  names and keys and runner errors pass `scrubText` before they are stored. Tests: `apps/runner/test/infra.test.ts` with a fake core and fake HTTP, DNS and TLS.
 - **AI** (`apps/core/src/infra/ai.ts`, `runs.ts`): `infra_context`, `get_infra_asset`, `infra_graph` for a run's
   project (allowed for agent tasks too), the summary line in `project_context`, the assistant's `infra_status`.
-  `aiScope` drops noAi assets, hides locating attributes of patient-data assets and, in `summary` mode, uses aliases.
+  `aiScope` drops noAi assets; a *masked* asset (patient data, or every asset in `summary` mode) gets an alias, loses
+  its title, notes, id and locating attributes, and cannot be looked up by its real name (`masked`, `lookupMatches`).
 - **Portal**: the project tab (`components/infra/Tab.vue`), `/infra`, `/infra/assets/:id`, `/infra/sources`.
 
 ## Yoda Tester by hand (DEV ONLY)

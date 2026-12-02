@@ -171,7 +171,7 @@ export class FakeCore {
         return this.infraSources ? { body: { sources: this.infraSources.filter((x) => args.dueOnly === false || x.due) } } : { error: { code: 'unknown_tool' } }
       case 'report_infra_snapshot': {
         const items = (args.items as unknown[]) ?? []
-        return { body: { seen: items.length, created: items.length, updated: 0, missing: 0, drifted: 0, rejected: [] } }
+        return { body: { seen: items.length, created: items.length, updated: 0, missing: 0, drifted: 0, rejected: [], skipped: [] } }
       }
       default:
         return { error: { code: 'unknown_tool' } }

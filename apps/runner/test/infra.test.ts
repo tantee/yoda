@@ -38,7 +38,14 @@ function fakeHttp(answers: Record<string, unknown>) {
   return { asked, getJson }
 }
 
-const deps = (getJson: GetJson, creds: Record<string, string> = { pve: 'monitor@pve!yoda=00000000-aaaa', panel: 'inv-token' }): CollectorDeps => ({ getJson, credential: (n) => creds[n] ?? null })
+/** Collector deps with the real credential check: `pve` may go to the Proxmox host only, `panel` to the panel only. */
+const deps = (getJson: GetJson): CollectorDeps => ({
+  getJson,
+  credential: credentialReader(
+    { credentials: { pve: { env: 'PVE', hosts: ['pve.example.invalid'] }, panel: { env: 'PANEL', hosts: ['appctl.example.invalid:443'] } }, pollMinutes: 15, timeoutSeconds: 30 },
+    { PVE: 'monitor@pve!yoda=00000000-aaaa', PANEL: 'inv-token' },
+  ),
+})
 
 describe('Proxmox collector', () => {
   it('maps nodes and guests (not templates) with the read-only token, and links guests to their node', async () => {
@@ -165,11 +172,42 @@ describe('DNS and TLS checks', () => {
 })
 
 describe('collecting and reporting', () => {
-  it('reads credentials from the environment or a private file, by name only', () => {
+  it('reads credentials from the environment or a private file, by name, for the hosts they list only', () => {
     const file = join(tmp.dir, 'pve.token')
     writeFileSync(file, 'from-file\nignored\n', { mode: 0o600 })
-    const read = credentialReader({ credentials: { a: { env: 'PVE_TOKEN' }, b: { file } }, pollMinutes: 15, timeoutSeconds: 30 }, { PVE_TOKEN: ' from-env ' })
-    expect([read('a'), read('b'), read('c')]).toEqual(['from-env', 'from-file', null])
+    const read = credentialReader(
+      { credentials: { a: { env: 'PVE_TOKEN', hosts: ['pve.example.invalid'] }, b: { file, hosts: ['*.pve.example.invalid:8006'] }, e: { env: 'UNSET', hosts: ['pve.example.invalid'] } }, pollMinutes: 15, timeoutSeconds: 30 },
+      { PVE_TOKEN: ' from-env ' },
+    )
+    expect(read('a', 'https://pve.example.invalid:8006/api2/json/x')).toBe('from-env')
+    expect(read('a', 'https://PVE.example.invalid/x')).toBe('from-env')
+    expect(read('b', 'https://node1.pve.example.invalid:8006/x')).toBe('from-file')
+    const refused = (name: string, url: string) => {
+      try {
+        read(name, url)
+      } catch (e) {
+        expect(e).toBeInstanceOf(CollectError)
+        return (e as Error).message
+      }
+      throw new Error('not refused')
+    }
+    // Core names the credential and the address: neither may send a credential elsewhere, or in clear text.
+    expect(refused('a', 'https://attacker.example.invalid/api2/json/x')).toBe('credential "a" may not be sent to attacker.example.invalid (infra.credentials.a.hosts)')
+    expect(refused('a', 'https://pve.example.invalid.attacker.invalid/x')).toMatch(/may not be sent/)
+    expect(refused('a', 'http://pve.example.invalid/x')).toBe('credential "a" is only sent over HTTPS')
+    expect(refused('b', 'https://node1.pve.example.invalid/x')).toMatch(/may not be sent/) // the port is pinned
+    expect(refused('b', 'https://a.b.pve.example.invalid:8006/x')).toMatch(/may not be sent/) // one level only
+    expect(refused('b', 'https://pve.example.invalid:8006/x')).toMatch(/may not be sent/)
+    expect(refused('c', 'https://pve.example.invalid/x')).toBe('credential "c" is not set on this runner (infra.credentials)')
+    expect(refused('e', 'https://pve.example.invalid/x')).toBe('credential "e" is empty on this runner')
+  })
+
+  it('a source pointed at another host or at http never gets the credential (nothing is fetched)', async () => {
+    const http = fakeHttp({})
+    await expect(collectProxmox(source('proxmox', { url: 'https://attacker.example.invalid', credential: 'pve' }), deps(http.getJson))).rejects.toThrow(/may not be sent/)
+    await expect(collectProxmox(source('proxmox', { url: 'http://pve.example.invalid', credential: 'pve' }), deps(http.getJson))).rejects.toThrow(/only sent over HTTPS/)
+    await expect(collectPanel(source('infra-panel', { appctlUrl: 'https://pve.example.invalid', infractlUrl: null, credential: 'panel' }), deps(http.getJson))).rejects.toThrow(/may not be sent/)
+    expect(http.asked).toEqual([])
   })
 
   it('reports each due source, and a failure as an error without items', async () => {
@@ -193,7 +231,7 @@ describe('collecting and reporting', () => {
 
   it('`infra collect --all` collects every source; a runner that is not an infra runner is told so', async () => {
     const path = join(tmp.dir, 'config.json')
-    writeFileSync(path, JSON.stringify({ coreUrl: 'https://core.example.invalid', token: TOKEN, infra: { credentials: { pve: { env: 'PVE' } } } }))
+    writeFileSync(path, JSON.stringify({ coreUrl: 'https://core.example.invalid', token: TOKEN, infra: { credentials: { pve: { env: 'PVE', hosts: ['pve.example.invalid'] } } } }))
     let err = ''
     const fake = new FakeCore()
     fake.infraSources = [{ ...source('dns', { names: [] }), due: false }]
@@ -242,7 +280,15 @@ describe('agent tool lists', () => {
 
   it('accepts an infra section with credential names and refuses unknown keys in it', () => {
     const base = { coreUrl: 'https://core.example.invalid', token: TOKEN }
-    expect(RunnerConfig.parse({ ...base, infra: { credentials: { 'pve-ro': { env: 'PVE_TOKEN' } } } }).infra).toEqual({ credentials: { 'pve-ro': { env: 'PVE_TOKEN' } }, pollMinutes: 15, timeoutSeconds: 30 })
+    expect(RunnerConfig.parse({ ...base, infra: { credentials: { 'pve-ro': { env: 'PVE_TOKEN', hosts: ['PVE.example.org:8006'] } } } }).infra).toEqual({
+      credentials: { 'pve-ro': { env: 'PVE_TOKEN', hosts: ['pve.example.org:8006'] } },
+      pollMinutes: 15,
+      timeoutSeconds: 30,
+    })
+    // Every credential lists where it may be sent.
+    expect(RunnerConfig.safeParse({ ...base, infra: { credentials: { 'pve-ro': { env: 'PVE_TOKEN' } } } }).success).toBe(false)
+    expect(RunnerConfig.safeParse({ ...base, infra: { credentials: { 'pve-ro': { env: 'PVE_TOKEN', hosts: [] } } } }).success).toBe(false)
+    expect(RunnerConfig.safeParse({ ...base, infra: { credentials: { 'pve-ro': { env: 'PVE_TOKEN', hosts: ['https://pve.example.org/'] } } } }).success).toBe(false)
     expect(RunnerConfig.safeParse({ ...base, infra: { credentials: { x: { value: 'secret' } } } }).success).toBe(false)
     expect(RunnerConfig.safeParse({ ...base, infra: { token: 'x' } }).success).toBe(false)
   })
