@@ -1,5 +1,5 @@
 import type { PipelineStatus } from '@yoda/shared'
-import type { CodeHost, HostChangeRequest, HostDeployment, HostEnvironment, HostIssue, HostRepo, HostRepoRef, OpenChangeRequest } from '../code-hosts/host.js'
+import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest } from '../code-hosts/host.js'
 import { GitHubError, type GitHubAs, type GitHubClient } from './client.js'
 
 /**
@@ -306,5 +306,14 @@ export class GitHubHost implements CodeHost {
     const path = `/repos/${enc(repo.path)}/compare/${encodeURIComponent(ancestor)}...${encodeURIComponent(head)}?per_page=1`
     const r = (await this.client.request<{ status: string }>('GET', path, undefined, { as: this.as(repo) })).data
     return r.status === 'ahead' || r.status === 'identical'
+  }
+
+  async readFile(repo: HostRepoRef, path: string, ref: string, maxBytes = READ_FILE_MAX_BYTES): Promise<string> {
+    const clean = path.replace(/^\/+/, '')
+    if (!clean || clean.split('/').some((seg) => seg === '.' || seg === '..')) throw new GitHubError('not a file path', 404, 'not_found')
+    const url = `/repos/${enc(repo.path)}/contents/${clean.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`
+    const f = (await this.client.request<{ type?: string; content?: string; size?: number }>('GET', url, undefined, { as: this.as(repo) })).data
+    if (f.type !== 'file' || typeof f.content !== 'string') throw new GitHubError('not a file', 404, 'not_found')
+    return decodeFile(f.content, f.size, maxBytes)
   }
 }

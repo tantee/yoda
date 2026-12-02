@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { markSourcesChanged, pushedFiles } from '../knowledge/due.js'
+import { markInfraSourcesChanged } from '../infra/collect.js'
 import type { Tx } from '../db/client.js'
 import { codeHostConnections, events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { createEntry } from '../knowledge/service.js'
@@ -242,6 +243,7 @@ async function onPush(ctx: WorkCtx, hook: z.infer<typeof PushHook>, scope: RepoS
     const branch = repo.defaultBranch ?? hook.project.default_branch
     if (!branch || hook.ref !== `refs/heads/${branch}`) continue
     await markSourcesChanged(ctx.tx, repo, files)
+    await markInfraSourcesChanged(ctx, repo, files)
   }
   return OK
 }

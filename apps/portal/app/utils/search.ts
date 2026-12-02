@@ -21,6 +21,7 @@ export const NOTIFICATION_ICONS: Record<NotificationKind, string> = {
   budget_alert: 'mdi-cash-alert',
   discussion: 'mdi-forum-outline',
   security_alert: 'mdi-shield-alert-outline',
+  infra_alert: 'mdi-server-network-outline',
 }
 
 /** True for a ⌘K / Ctrl K press (the search shortcut). */

@@ -1,4 +1,4 @@
-import type { CodeHost, HostChangeRequest, HostEnvironment, HostRepo, HostRepoRef } from '../code-hosts/host.js'
+import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef } from '../code-hosts/host.js'
 import type { GitLabClient } from './client.js'
 
 /**
@@ -93,5 +93,10 @@ export class GitLabHost implements CodeHost {
     const base = (await this.client.mergeBase(repo.externalId, ancestor, head)).toLowerCase()
     const a = ancestor.toLowerCase()
     return base === a || (a.length >= 7 && base.startsWith(a))
+  }
+
+  async readFile(repo: HostRepoRef, path: string, ref: string, maxBytes = READ_FILE_MAX_BYTES): Promise<string> {
+    const f = await this.client.getFile(repo.externalId, path, ref)
+    return decodeFile(f.content, f.size, maxBytes)
   }
 }

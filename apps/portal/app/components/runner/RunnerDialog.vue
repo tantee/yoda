@@ -43,7 +43,14 @@ const showToken = ref(false)
 const opts = <T extends string>(values: readonly T[], prefix: string) => values.map(v => ({ value: v, title: t(`${prefix}.${v}`) }))
 const kindItems = computed(() => opts(RunnerKind.options, 'runners.kind'))
 const accountItems = computed(() => opts(AccountType.options, 'runners.accountType'))
-const capabilityItems = computed(() => opts(RunnerCapability.options, 'runners.capability'))
+// An infra runner collects infrastructure facts only (infra assets §6.5); other runners never get that capability.
+const capabilityItems = computed(() => opts(RunnerCapability.options.filter(c => (kind.value === 'infra') === (c === 'infra')), 'runners.capability'))
+watch(kind, (k) => {
+  if (k === 'infra') {
+    capabilities.value = ['infra']
+    mode.value = 'unattended'
+  } else if (capabilities.value.includes('infra')) capabilities.value = ['code-change']
+})
 const modeItems = computed(() => opts(RunnerMode.options, 'runners.mode'))
 const ownerItems = computed(() => staff.value.filter(p => p.isStaff).map(p => ({ title: p.displayName, subtitle: p.username, value: p.id })))
 

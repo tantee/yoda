@@ -14,6 +14,8 @@ import {
 } from './config.js'
 import { connectCore, McpToolError, type CoreClient } from './core.js'
 import { formatChecks, runDoctor } from './doctor.js'
+import { collectOnce, collectorDeps } from './infra/loop.js'
+import type { CollectorDeps } from './infra/collectors.js'
 import { createExecutor } from './executors/index.js'
 import { stopOnSignals } from './loop.js'
 import { defaultsPrompter, linePrompter, type Prompter } from './prompt-io.js'
@@ -42,6 +44,7 @@ Set up:
 Work:
   start                          Poll every instance for tasks and work them (unattended) until SIGINT / SIGTERM
   work <taskId>                  Claim and work one task now (on demand)
+  infra collect [--all]          Infra runners: collect the due sources (or all of them) once and report them
 
 Other:
   mcp-config [--with-token]      Print the Claude Code MCP config for core (the token only with --with-token)
@@ -61,6 +64,9 @@ export type CommandIo = {
   platform?: NodeJS.Platform
   /** Tests: where the runner is installed, and the installer run in place of sh. */
   upgrade?: Pick<UpgradeDeps, 'script' | 'home' | 'latestUrl' | 'runInstaller'>
+  /** Core and the collectors' reach (tests replace them). */
+  connect?: (cfg: RunnerConfig) => Promise<CoreClient>
+  collectors?: (cfg: RunnerConfig) => CollectorDeps
 }
 
 const defaultIo: CommandIo = {
@@ -90,8 +96,8 @@ function prompterFor(io: CommandIo, yes: boolean): Prompter {
   return linePrompter(process.stdin, process.stderr)
 }
 
-async function withCore<T>(cfg: RunnerConfig, fn: (core: CoreClient) => Promise<T>): Promise<T> {
-  const core = await connectCore(cfg)
+async function withCore<T>(cfg: RunnerConfig, fn: (core: CoreClient) => Promise<T>, connect: (cfg: RunnerConfig) => Promise<CoreClient> = connectCore): Promise<T> {
+  const core = await connect(cfg)
   try {
     return await fn(core)
   } finally {
@@ -222,6 +228,31 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
       throw err
     } finally {
       dispose()
+    }
+  }
+
+  if (cmd === 'infra' && rest[0] === 'collect') {
+    const cfg = loadConfig(io.env, instance)
+    try {
+      return await withCore(
+        cfg,
+        async (core) => {
+          if (!(await core.isInfraRunner())) {
+            log('yoda-runner: this runner is not an infra runner (Runners → kind "infra" in the portal)')
+            return 1
+          }
+          const done = await collectOnce(core, io.collectors?.(cfg) ?? collectorDeps(cfg, io.env), log, { all: rest.includes('--all') })
+          if (!done.length) log('yoda-runner: no source is due (--all collects every source)')
+          return done.some((d) => d.error) ? 1 : 0
+        },
+        io.connect,
+      )
+    } catch (err) {
+      if (err instanceof McpToolError) {
+        log(`yoda-runner: core refused: ${err.message}`)
+        return 1
+      }
+      throw err
     }
   }
 

@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.27.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.28.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -416,26 +416,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.27.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.28.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.27.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.28.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.27.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.27.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.27.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.28.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.28.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.28.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.27.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.28.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.27.1 --dir /srv/yoda
+     sh install.sh --version 1.28.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.27.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.28.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -480,7 +480,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.27.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.28.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -996,7 +996,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.27.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.28.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1063,9 +1063,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.27.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.28.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.27.1` pins the release; without it, the latest):
+   (`--version 1.28.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1570,6 +1570,9 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
     `http.proxy`, `remote.origin.url` / `pushurl`, `include.path`). Restart the runner after you change its git
     setup (a credential helper, `insteadOf`, a proxy). What git reads outside its config (`~/.ssh/config`, an SSH
     agent, a credential helper's own store) is still the machine's: protect the branches.
+- **Infra runners** (1.28.0): a runner of kind **infra** (capability `infra` only) works no tasks; it collects
+  infrastructure facts for the inventory (section 8b). Give it its own machine or container with network reach to
+  Proxmox, the infra-control-panel and the DNS and TLS endpoints, and read-only credentials only.
 - `RUNNER_LEASE_SECONDS` (600) is how long a claim survives without a heartbeat; `MCP_ENABLED=false` turns
   the runner endpoint off.
 - **Held runs** (1.25): past the lease, a run is held for its runner for `RUNNER_HOLD_HOURS` (24) from its last
@@ -1631,6 +1634,80 @@ SELECT created_at, via, kind, ok, reason, target FROM web_lookups ORDER BY creat
 Answers that used the web end with a **Web sources** list (title, link, date); knowledge drafts saved from such an
 answer carry it too, and agent reports cite the URLs as evidence. An agent task uses the web only when the person
 who asked allowed it (on by default) and the runner is 1.20.0 or later.
+
+## 8b. Infrastructure assets (1.28.0)
+
+Each project's **Infrastructure** tab (โครงสร้างพื้นฐาน) lists what it runs on and depends on: hosts, VMs, stacks,
+services, databases, storage, DNS records, certificates, endpoints, environments and external systems, with owners,
+links and secret *references*. Yoda is an index, never the source of truth: imported facts change at their source.
+Design: [docs/design/infra-assets-proposal.md](design/infra-assets-proposal.md) (phases A and B).
+
+**Secrets are never stored.** Assets hold where a secret lives (`kv/appt/test/db`, a CI variable, …), never its
+value; core refuses values that look like passwords, tokens, keys or passwords inside addresses (`secret_value`),
+and drops secret-looking attributes from collector snapshots (listed by field name in the run's result).
+
+**Sources** (admins: **Infrastructure → Infrastructure sources**, `/infra/sources`):
+
+| Kind | Read by | Needs |
+|---|---|---|
+| Compose file in a repo | core, through the code-host connection (no new credential); a push touching the file re-reads it | a linked repository and the file's path |
+| GitLab/GitHub environments | core, from the deployments it already tracks | nothing |
+| Proxmox | the infra runner: `GET /api2/json/cluster/resources` | an API token with the **PVEAuditor** role only |
+| infra-control-panel | the infra runner: `GET /api/inventory` | the panel's read-only inventory token ([requirements](design/infra-control-panel-inventory-api.md)) |
+| DNS | the infra runner resolves names (empty list: the DNS assets in the inventory) | network reach |
+| TLS | the infra runner reads certificates and expiry (empty list: certificates with a `host`, HTTPS endpoints) | network reach |
+
+Each source runs every `intervalHours` (24 by default), on **Collect again** (a PM of the source's project or an
+admin), and core sources also after a push. A complete run marks assets it no longer sees **missing**; facts that
+differ from a hand-entered or imported asset mark it **drifted** (with the field-by-field difference); new things
+a collector finds are **unmanaged** until an owner adopts or retires them. Production and high-criticality changes
+notify their owners (`infra_alert`); new unmanaged assets notify the admins.
+
+**Set up an infra runner.**
+
+1. Portal → **Runners → Add runner**: kind **Infra runner**, capability **Collect infrastructure** (the only one
+   allowed for that kind), unattended. Install and pair it like any runner ([install guide](guides/install.md#install-a-runner));
+   it needs no agent CLI.
+2. Give it read-only credentials **on its machine**, by name, in the runner config (`~/.config/yoda-runner/config.json`):
+
+   ```json
+   {
+     "version": 2,
+     "instances": [{ "name": "default", "coreUrl": "https://yoda.example.org/api", "token": "…" }],
+     "infra": {
+       "credentials": {
+         "proxmox-readonly": { "env": "PVE_TOKEN", "hosts": ["pve.example.org:8006", "*.pve.example.org:8006"] },
+         "panel-inventory": { "file": "~/.config/yoda-runner/panel-inventory.token", "hosts": ["appctl.example.org", "infractl.example.org"] }
+       },
+       "caFile": "/etc/ssl/certs/hospital-root.pem",
+       "pollMinutes": 15
+     }
+   }
+   ```
+
+   A Proxmox token is `user@realm!tokenid=<secret>`: create it with **Datacenter → Permissions → API Tokens**
+   (privilege separation on) and give the token the **PVEAuditor** role on `/`. A file credential is its first line;
+   keep it `0600`. Each credential lists the `hosts` it may be sent to (`host`, `host:port`, or `*.domain` for one
+   level of subdomain): core names a source's address and credential, so the runner refuses a source whose address
+   is not HTTPS or not on that list, before reading the credential. Changing a source's address therefore needs the
+   runner's config changed too.
+3. Add the sources in `/infra/sources`, naming the credential (`proxmox-readonly`), never pasting it. A source with
+   a secret-looking setting is refused.
+4. `yoda-runner infra collect --all` collects every source once and prints the counts; `yoda-runner start` (or the
+   service) then collects due sources every `pollMinutes`. Core's answer lists dropped secret-looking fields.
+
+**What the AI sees.** Runner agents get `infra_context`, `get_infra_asset` and `infra_graph` for their run's project,
+and `project_context` gains a short infrastructure summary; the assistant has `infra_status` for staff. "Do not send
+to AI" projects get nothing; a **noAi** asset is hidden (counted only); patient-data assets get an alias
+(`patient-data-database-1`) and show no name, title, notes or locating facts (addresses, host and database names,
+URLs, paths), and cannot be looked up by their real name; a project's **AI → Infrastructure detail sent to AI: Summary**
+replaces names with aliases (`host-1`) and drops every locating fact. Requesters never see infrastructure. Asset
+names and addresses join the web query filter's block list.
+
+**Reminders.** The `infra-daily` job (04:00) warns owners (else the project PMs, else admins) about certificates
+expiring within 30 and 7 days (and expired ones), and about databases whose `lastBackupAt` is older than
+`backupMaxAgeHours` (default 26). Hand-entered assets nobody confirmed within the project's review period show
+**อาจล้าสมัย** (possibly outdated) until an owner presses **ยืนยันว่าถูกต้อง** (still correct).
 
 ## 9. Email, LINE and Telegram
 

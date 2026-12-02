@@ -229,6 +229,10 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/discussions/index.vue discussions-empty': 'none',
       'app/pages/agendas/[id]/index.vue agenda-empty': 'none',
       'app/pages/forbidden.vue forbidden': 'none',
+      'app/components/infra/Tab.vue infra-empty': 'none',
+      'app/pages/infra/index.vue infra-list-empty': 'none',
+      'app/pages/infra/sources.vue infra-sources-admin-only': 'none',
+      'app/pages/infra/sources.vue infra-sources-empty': 'none',
     })
   })
   it('skeleton captions only on whole-page loads: tabs and in-page sections are quiet', () => {
@@ -264,11 +268,15 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/admin/ai.vue SkeletonList': 'caption',
       'app/pages/settings/browsers.vue SkeletonList': 'caption',
       'app/pages/admin/browsers.vue SkeletonList': 'caption',
+      'app/pages/infra/index.vue SkeletonList': 'caption',
+      'app/pages/infra/sources.vue SkeletonList': 'caption',
+      'app/pages/infra/assets/[id].vue SkeletonDetail': 'caption',
       // project tabs and in-page sections: quiet
       'app/pages/runners.vue SkeletonList #2': 'quiet',
       'app/components/project/KnowledgeTab.vue SkeletonList': 'quiet',
       'app/components/project/WorkItemsTab.vue SkeletonList': 'quiet',
       'app/components/project/AiSettings.vue SkeletonList': 'quiet',
+      'app/components/infra/Tab.vue SkeletonList': 'quiet',
       'app/pages/work-items/[id].vue SkeletonList #2': 'quiet',
       // system settings: no fun lines in settings forms (owner rule)
       'app/pages/admin/settings/[page].vue SkeletonList': 'quiet',

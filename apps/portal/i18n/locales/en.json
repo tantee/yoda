@@ -40,7 +40,8 @@
       "status": "Status",
       "assistant": "Assistant"
     },
-    "tester": "@:{'tester.name'}"
+    "tester": "@:{'tester.name'}",
+    "infra": "Infrastructure"
   },
   "projects": {
     "title": "Projects",
@@ -67,7 +68,8 @@
       "ai": "AI budget",
       "repos": "Repository",
       "status": "Status",
-      "appUrls": "App URLs"
+      "appUrls": "App URLs",
+      "infra": "Infrastructure"
     },
     "list": {
       "active": "Active",
@@ -733,6 +735,12 @@
       "usedNoLimit": "{n} min used this month (no limit)",
       "deptCard": "Runner minutes",
       "deptHint": "Monthly runner time for agent tasks across all projects. Each project also has its own limit (600 min to start). Empty = no limit."
+    },
+    "infraDetail": {
+      "label": "Infrastructure detail sent to AI",
+      "full": "Full",
+      "summary": "Summary (no names or addresses)",
+      "help": "Summary: the AI sees aliases such as host-1, and no IP addresses, host names or URLs."
     }
   },
   "chat": {
@@ -848,7 +856,8 @@
       "secretary_message": "AI secretary messages",
       "budget_alert": "AI budget alerts",
       "discussion": "Discussions",
-      "security_alert": "Security alerts (break-glass use)"
+      "security_alert": "Security alerts (break-glass use)",
+      "infra_alert": "Infrastructure alerts (drift, certificates, backups)"
     },
     "channels": {
       "email": "Email",
@@ -1358,7 +1367,8 @@
     },
     "kind": {
       "server": "Server",
-      "dev-machine": "Dev machine"
+      "dev-machine": "Dev machine",
+      "infra": "Infra runner (collects infrastructure)"
     },
     "mode": {
       "on-demand": "On demand",
@@ -1374,7 +1384,8 @@
       "code-change": "Code change",
       "run-tests": "Run tests",
       "agent": "Agent tasks (read-only)",
-      "agent-write": "Agent tasks that change code"
+      "agent-write": "Agent tasks that change code",
+      "infra": "Collect infrastructure (read only)"
     },
     "dialog": {
       "title": "Add runner",
@@ -1739,6 +1750,23 @@
       "ready": "Ready to test",
       "untracked": "Not tracked",
       "unconfirmed": "Unconfirmed"
+    },
+    "infra": {
+      "retired": "Retired",
+      "drifted": "Drifted",
+      "missing": "Missing",
+      "unmanaged": "Unmanaged",
+      "due": "Possibly outdated",
+      "certExpired": "Certificate expired",
+      "certUrgent": "Certificate expiring",
+      "certSoon": "Certificate expiring",
+      "patientData": "Patient data",
+      "noAi": "Not sent to AI"
+    },
+    "infraSource": {
+      "ok": "OK",
+      "failed": "Failed",
+      "never": "Never"
     }
   },
   "stateView": {
@@ -3964,5 +3992,279 @@
     "noRepos": "no code",
     "formats": "Files it hands back",
     "formatsHint": "Optional. The first is the default; office formats need a runner with office tools."
+  },
+  "infra": {
+    "title": "Infrastructure",
+    "intro": "Machines, databases, services and certificates the projects use. Yoda is an index, not the source: imported facts change at their source.",
+    "add": "Add",
+    "search": "Search names",
+    "empty": "No infrastructure recorded yet",
+    "emptyHint": "Record the machines, databases and services this project uses, or import a CSV file.",
+    "emptyAll": "Nothing found",
+    "emptyAllHint": "Change the filters, or add assets from a project's Infrastructure tab.",
+    "noMatch": "Nothing matches the filters",
+    "noFacts": "No facts yet",
+    "noOwner": "Not set",
+    "unassigned": "No project",
+    "kind": {
+      "host": "Host",
+      "vm": "Virtual machine",
+      "stack": "Stack",
+      "service": "Service",
+      "database": "Database",
+      "storage": "Storage",
+      "dns": "DNS record",
+      "certificate": "TLS certificate",
+      "endpoint": "Endpoint",
+      "environment": "Environment",
+      "external": "External system"
+    },
+    "env": {
+      "all": "All",
+      "prod": "Production",
+      "test": "Test",
+      "preview": "Preview",
+      "dev": "Development",
+      "shared": "Shared"
+    },
+    "source": {
+      "manual": "Entered by hand",
+      "compose": "Compose file in a repo",
+      "code-host-env": "GitLab/GitHub environments",
+      "proxmox": "Proxmox",
+      "infra-panel": "infra-control-panel",
+      "dns": "DNS check",
+      "tls": "TLS check"
+    },
+    "link": {
+      "runs_on": "runs on",
+      "depends_on": "depends on",
+      "exposed_by": "exposed by",
+      "resolves_to": "resolves to",
+      "secured_by": "secured by",
+      "backs_up_to": "backs up to",
+      "part_of": "part of"
+    },
+    "action": {
+      "created": "created",
+      "discovered": "found by a collector",
+      "drifted": "drifted",
+      "imported": "imported",
+      "linked": "linked",
+      "missing": "missing",
+      "retired": "retired",
+      "snapshot": "collected",
+      "snapshot.failed": "collection failed",
+      "source.created": "source added",
+      "source.deleted": "source deleted",
+      "source.removed": "source removed",
+      "source.updated": "source changed",
+      "unlinked": "unlinked",
+      "updated": "changed",
+      "confirmed": "confirmed",
+      "adopted": "adopted"
+    },
+    "driftState": {
+      "none": "OK",
+      "drifted": "Drifted",
+      "missing": "Missing",
+      "unmanaged": "Unmanaged"
+    },
+    "relation": {
+      "owns": "owns",
+      "uses": "uses"
+    },
+    "actor": {
+      "person": "A person",
+      "system": "System",
+      "runner": "Runner"
+    },
+    "secretWhere": {
+      "vault": "Vault",
+      "ci-variable": "CI variable",
+      "infra-panel": "infra-control-panel",
+      "runner-local": "Runner machine",
+      "other": "Other"
+    },
+    "chip": {
+      "certExpires": "Certificate expires in {n} days"
+    },
+    "filter": {
+      "all": "All",
+      "attention": "Needs attention",
+      "due": "Possibly outdated"
+    },
+    "counts": {
+      "drift": "{n} drifted or missing",
+      "unmanaged": "{n} unmanaged",
+      "due": "{n} possibly outdated"
+    },
+    "field": {
+      "kind": "Kind",
+      "environment": "Environment",
+      "name": "Name",
+      "nameHint": "The real name, e.g. appt-test-01 (unique per kind)",
+      "title": "Short description",
+      "critical": "High criticality",
+      "patientData": "Holds patient data",
+      "noAi": "Do not send to AI",
+      "aiHint": "Patient data: the AI never sees where it is. Do not send to AI: the AI never sees it at all.",
+      "owners": "Owners",
+      "ownership": "Ownership",
+      "projects": "Projects",
+      "facts": "Facts",
+      "notes": "Notes",
+      "drift": "State"
+    },
+    "dialog": {
+      "addTitle": "Add an infrastructure asset",
+      "editTitle": "Change {name}",
+      "imported": "This asset comes from {source}: only Yoda's own fields can change here (owners, criticality, patient data, notes). Change its facts at the source.",
+      "factsLocked": "These facts come from the source. Change them there, then collect again.",
+      "addFact": "Add a fact",
+      "factKey": "Fact",
+      "factValue": "Value",
+      "suggested": "Common:",
+      "removeRow": "Remove row",
+      "nameRequired": "Enter a name",
+      "badKey": "Fact name \"{key}\": letters, digits, \".\", \"_\" or \"-\" only",
+      "dupKey": "Fact name \"{key}\" is used twice",
+      "secretValue": "\"{field}\" looks like a password or token: record where the secret lives, never its value",
+      "secretRefused": "Values that look like passwords or tokens are refused. Record where the secret lives instead.",
+      "nameTaken": "An asset of this kind already has this name"
+    },
+    "secrets": {
+      "title": "Secrets (references only)",
+      "hint": "Say where the secret is kept, e.g. kv/appt/test/db. Never a password or token.",
+      "add": "Add a reference",
+      "name": "Name",
+      "where": "Kept in",
+      "ref": "Reference",
+      "none": "None",
+      "rotated": "rotated {date}"
+    },
+    "actions": {
+      "confirm": "Still correct",
+      "adopt": "Adopt",
+      "change": "Request a change",
+      "recollect": "Collect again",
+      "retire": "Retire"
+    },
+    "meta": {
+      "source": "Source: {source}",
+      "observed": "collected {when}",
+      "checked": "confirmed {when}"
+    },
+    "tabs": {
+      "facts": "Facts",
+      "graph": "Connections",
+      "history": "History"
+    },
+    "drift": {
+      "title": "Drifted: what runs differs from what is recorded",
+      "text": "The last collection found different values. Check, then fix it at the source or record the real value.",
+      "fact": "Fact",
+      "recorded": "Recorded",
+      "observed": "Observed",
+      "missing": "The last collection did not find this asset. Retire it if it is gone.",
+      "unmanaged": "Found by a collector and adopted by nobody yet. Check it, then adopt or retire it.",
+      "due": "Nobody has confirmed this within the review period. Check it, then press \"Still correct\"."
+    },
+    "links": {
+      "title": "Connections",
+      "add": "Link",
+      "none": "None yet",
+      "hidden": "(an asset you cannot see)",
+      "this": "this asset",
+      "remove": "Unlink",
+      "kind": "Relation",
+      "target": "Asset",
+      "out": "{name} → other",
+      "in": "other → {name}"
+    },
+    "graph": {
+      "depth": "Depth",
+      "dependsOn": "This asset relies on",
+      "dependents": "What relies on this asset",
+      "none": "None",
+      "affected": "Projects affected",
+      "truncated": "Partly shown (many assets)"
+    },
+    "retire": {
+      "title": "Retire {name}?",
+      "text": "It leaves the current lists and the AI's view; its history is kept. Use it when the thing is really gone."
+    },
+    "import": {
+      "button": "Import",
+      "title": "Import assets (CSV or JSON)",
+      "intro": "First row is the header: kind, name, environment; other columns become facts. Hand-entered assets with the same name are updated.",
+      "file": "Choose a file",
+      "paste": "Or paste the text",
+      "read": "{n} assets read",
+      "readWithErrors": "{n} assets read; could not read line(s) {lines}",
+      "nothing": "Nothing readable found",
+      "badJson": "Invalid JSON",
+      "run": "Import",
+      "done": "{created} created, {updated} updated, {links} linked",
+      "skipped": "Skipped: {names}"
+    },
+    "sources": {
+      "title": "Infrastructure sources",
+      "intro": "Where facts come from: core reads compose files and environments from repositories; Proxmox, infra-control-panel, DNS and TLS are read by an infra runner, which keeps the credentials on its machine.",
+      "add": "Add a source",
+      "editTitle": "Change source",
+      "edit": "Change",
+      "remove": "Delete",
+      "removeTitle": "Delete source {name}?",
+      "removeText": "Assets it created stay, as hand-entered assets.",
+      "empty": "No sources yet",
+      "emptyHint": "Add Proxmox or the infra-control-panel through an infra runner, or let core read compose files.",
+      "adminOnly": "Admins only",
+      "forProject": "This project's sources",
+      "collect": "Collect again",
+      "requested": "Requested",
+      "lastRun": "collected {when}",
+      "never": "never collected",
+      "disabled": "off",
+      "runner": "runner {name}",
+      "every": "every {n} h",
+      "counts": "{seen} seen, {created} new, {updated} changed, {missing} missing, {drifted} drifted",
+      "kind": "Kind",
+      "label": "Name",
+      "project": "Project",
+      "projectHint": "Assets it finds are linked to this project (empty: only admins see them until someone adopts them)",
+      "runnerLabel": "Infra runner",
+      "noRunner": "No infra runner yet: add one on the Runners page",
+      "interval": "Collect every",
+      "hours": "hours",
+      "enabled": "On",
+      "listHint": "One per line; leave empty to use the inventory's",
+      "credentialHint": "The credential's name in the runner config (infra.credentials), never the credential",
+      "secretInSettings": "The settings hold something that looks like a password or token: give the credential's name instead",
+      "notInfraRunner": "The chosen runner is not an infra runner",
+      "kindHint": {
+        "compose": "Core reads the compose file from a linked repository (never environment variables)",
+        "code-host-env": "Core reads the environments of linked repositories",
+        "proxmox": "An infra runner reads nodes and VMs with a read-only token (PVEAuditor)",
+        "infra-panel": "An infra runner reads the infra-control-panel inventory API",
+        "dns": "An infra runner resolves DNS records",
+        "tls": "An infra runner reads certificates and their expiry"
+      },
+      "field": {
+        "repo": "Repository (path)",
+        "path": "File",
+        "environment": "Environment (prod, test, preview, dev, shared)",
+        "url": "Proxmox URL",
+        "credential": "Credential name",
+        "verifyTls": "Verify the TLS certificate",
+        "appctlUrl": "appctl URL",
+        "infractlUrl": "infractl URL",
+        "host": "Machine the panel manages",
+        "names": "DNS names",
+        "endpoints": "Addresses (host:port)",
+        "fromInventory": "When none are listed, use this project's records"
+      },
+      "fromInventoryHint": "Off by default: the runner checks only what is listed. On: with nothing listed, the DNS records, certificates and HTTPS endpoints recorded for this source's project (never other projects)."
+    }
   }
 }

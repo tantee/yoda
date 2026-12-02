@@ -25,7 +25,7 @@ export function navGroupsFor(me: Me): NavGroup[] {
   if (!me.isStaff) return [{ key: null, items: [REQUESTS, ANSWERS, ASSISTANT] }]
   const groups: NavGroup[] = [
     { key: 'nav.group.mine', items: [TODO, CHAT] },
-    { key: 'nav.group.projects', items: [PROJECTS, STATUS, item('runners', '/runners', 'mdi-server-network-outline'), TESTER] },
+    { key: 'nav.group.projects', items: [PROJECTS, STATUS, item('infra', '/infra', 'mdi-server-outline'), item('runners', '/runners', 'mdi-server-network-outline'), TESTER] },
     {
       key: 'nav.group.meetings',
       items: [

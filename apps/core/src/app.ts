@@ -48,6 +48,7 @@ import { setupWizardRoutes } from './routes/setup-wizard.js'
 import { recoveryRoutes } from './routes/recovery.js'
 import { extensionRoutes } from './routes/extension.js'
 import { testEnvironmentRoutes } from './routes/test-environments.js'
+import { infraRoutes } from './routes/infra.js'
 import type { ProxyProbe } from './proxy-status.js'
 import type { ProxyManager } from './proxy/manager.js'
 import type { KeycloakSync } from './keycloak/sync.js'
@@ -232,6 +233,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.config.mcpEnabled) mcpRoutes(app)
   extensionRoutes(app)
   testEnvironmentRoutes(app)
+  infraRoutes(app)
   proxyRoutes(app)
   streamRoutes(app)
   // Text-bearing uploads become `document` entries. The attachment is already committed, so a failure here

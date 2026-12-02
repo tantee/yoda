@@ -4,6 +4,50 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.28.0 — 2026-12-02
+
+Infrastructure assets, phases A and B: an inventory of what each project runs on, kept fresh by collectors, that
+the AI can read ([proposal](docs/design/infra-assets-proposal.md), decisions D1 to D16). Upgrading runs one migration
+(`0045_infra_assets`). Runners need no update to keep working; agents read the inventory with runners 1.28.0, and
+collecting needs an **infra runner** at 1.28.0. Setup: [runbook, section 8b](docs/operations.md#8b-infrastructure-assets-1280).
+
+### Inventory (phase A)
+
+- **Project → โครงสร้างพื้นฐาน (Infrastructure)**: assets by environment (ใช้งานจริง, ทดสอบ, พรีวิว, …) as a tree from
+  the machine down: hosts, VMs, stacks, services, databases, storage, DNS records, certificates, endpoints,
+  environments and external systems, with chips for drift, ไม่มีที่มา, อาจล้าสมัย, certificate expiry, patient data and
+  "do not send to AI". **/infra** lists every asset you may see, with filters.
+- **Asset page**: facts, owners, projects, links, secret **references** (where a secret is kept, never its value: Yoda
+  refuses values that look like passwords, tokens or keys), history, and **ความเชื่อมโยง** (what it relies on, what
+  relies on it and the projects a failure reaches). Buttons: ยืนยันว่าถูกต้อง, ขอเปลี่ยนแปลง, สำรวจใหม่, ปลดระวาง.
+- **Hand entry and import** (PMs and DEVs): a form, or a CSV or JSON list. Hand-entered assets nobody confirms within
+  the project's review period show อาจล้าสมัย.
+- **Imported by core** (no new credential): compose files in linked repositories (images, ports, limits,
+  `depends_on`; never environment variables), re-read after a push, and the repositories' environments. An imported
+  asset changes at its source; in Yoda only its owners, projects, criticality, patient-data and AI flags and notes.
+- **Reminders**: certificates 30 and 7 days before expiry, and databases whose last backup is too old
+  (`infra_alert` notifications, also by email, LINE or Telegram as set).
+
+### Collectors and AI read (phase B)
+
+- **Infra runners**: a runner kind that works no tasks and collects read-only facts from **Proxmox** (PVEAuditor
+  token), the **infra-control-panel** inventory API ([requirements](docs/design/infra-control-panel-inventory-api.md)),
+  **DNS** and **TLS**, with credentials kept on its machine and named in Yoda's sources (**Infrastructure →
+  Infrastructure sources**, admins). `yoda-runner infra collect [--all]` runs once; `start` collects due sources.
+  Each credential lists the hosts it may be sent to (`infra.credentials.<name>.hosts`) and goes over HTTPS only, so
+  core cannot send it elsewhere. DNS and TLS sources check what an admin lists; **When none are listed, use this
+  project's records** (off by default) uses the source's own project's records, never other projects'. A project's
+  source matches assets by name within its project only.
+- **Drift**: what a collector sees that differs from the record is ค่าจริงไม่ตรงกับที่กำหนด (with the field-by-field
+  difference), what it no longer sees is ไม่พบในระบบ, and what it finds that nobody recorded is ไม่มีที่มา until
+  adopted or retired. Production and high-criticality changes notify their owners.
+- **AI**: runner agents get `infra_context`, `get_infra_asset` and `infra_graph`; `project_context` gains an
+  infrastructure summary; the assistant answers infrastructure questions for staff (`infra_status`). Never for
+  "do not send to AI" projects or assets; patient-data assets get an alias (`patient-data-database-1`) and show no
+  name, title, notes, address, host or database name; the project's **AI → Infrastructure detail sent to AI:
+  Summary** does the same for every asset. Requesters never see it, and
+  asset names and addresses are kept out of web searches.
+
 ## 1.27.1 — 2026-12-02
 
 A security fix for runners that take write tasks. Update runners to 1.27.1; core and portal change nothing else and

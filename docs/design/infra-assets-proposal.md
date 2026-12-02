@@ -440,7 +440,8 @@ budget count infra tasks; the secretary's daily caps apply; three failed runs ha
 
 ## 9. infra-control-panel additions
 
-Made in that repository, like the five previews additions:
+Made in that repository, like the five previews additions (exact requirements:
+[infra-control-panel-inventory-api.md](infra-control-panel-inventory-api.md)):
 
 1. **An inventory API with its own read-only token** (`GET /api/inventory`): instances, templates and their
    revisions, services with image and limits, routes and domains, TLS domains with expiry, snapshots, drift state.

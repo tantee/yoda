@@ -1,5 +1,5 @@
 import type { Db, Tx } from '../db/client.js'
-import { codeHostConnections, people, projectRepos, projects } from '../db/schema.js'
+import { codeHostConnections, infraAssets, people, projectRepos, projects } from '../db/schema.js'
 
 /**
  * The query filter (D6): a search query leaves the hospital, so it must hold only public terms. The prompt rule
@@ -84,17 +84,26 @@ function hostOf(url: string | null): string | null {
  * code hosts and the hosts of `urls` (the portal, the first GitLab connection). Public cloud hosts (github.com, gitlab.com) are not internal and stay allowed.
  */
 export async function sensitiveTerms(db: Db | Tx, opts: { urls?: (string | null | undefined)[] } = {}): Promise<SensitiveTerms> {
-  const [ppl, prj, rps, hosts] = await Promise.all([
+  const [ppl, prj, rps, hosts, assets] = await Promise.all([
     db.select({ name: people.displayName }).from(people),
     db.select({ name: projects.name }).from(projects),
     db.select({ path: projectRepos.pathWithNamespace, url: projectRepos.webUrl }).from(projectRepos),
     db.select({ url: codeHostConnections.baseUrl }).from(codeHostConnections),
+    // Infrastructure names and addresses (infra assets §5.3): never searched for.
+    db.select({ name: infraAssets.name, attributes: infraAssets.attributes }).from(infraAssets),
   ])
+  const assetHosts = assets.flatMap((a) =>
+    ['host', 'ip', 'domain', 'url', 'healthUrl', 'value', 'names'].flatMap((k) => {
+      const v = a.attributes[k]
+      if (typeof v !== 'string') return []
+      return v.split(/[\s,]+/).map((x) => hostOf(x) ?? x.replace(/^\*\./, '').replace(/:\d+$/, '').toLowerCase()).filter((x) => x.length >= 4)
+    }),
+  )
   const PUBLIC = new Set(['github.com', 'gitlab.com', 'api.github.com'])
-  const hostList = [...hosts.map((h) => hostOf(h.url)), ...rps.map((r) => hostOf(r.url)), ...(opts.urls ?? []).map((u) => hostOf(u ?? null))].filter((h): h is string => !!h && !PUBLIC.has(h))
+  const hostList = [...hosts.map((h) => hostOf(h.url)), ...rps.map((r) => hostOf(r.url)), ...(opts.urls ?? []).map((u) => hostOf(u ?? null)), ...assetHosts].filter((h): h is string => !!h && !PUBLIC.has(h))
   return {
     names: [...new Set(ppl.flatMap((p) => nameForms(p.name)))],
-    internal: [...new Set([...prj.map((p) => norm(p.name)), ...rps.map((r) => norm(r.path))].filter((n) => n.length >= 4))],
+    internal: [...new Set([...prj.map((p) => norm(p.name)), ...rps.map((r) => norm(r.path)), ...assets.map((a) => norm(a.name.replace(/^\*\./, ''))).filter((n) => /[-._/0-9]/.test(n))].filter((n) => n.length >= 4))],
     hosts: [...new Set(hostList)],
   }
 }

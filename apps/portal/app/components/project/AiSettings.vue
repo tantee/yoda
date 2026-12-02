@@ -53,7 +53,7 @@ watch(() => props.project.aiBudgetUsd, (v) => {
   budget.value = v == null ? '' : String(v)
 }, { immediate: true })
 
-async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; runnerMinutesBudget?: number | null }) {
+async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; runnerMinutesBudget?: number | null; infraAiDetail?: 'full' | 'summary' }) {
   error.value = ''
   try {
     await api(`/projects/${props.project.id}`, { method: 'PATCH', body })
@@ -105,6 +105,24 @@ onMounted(() => {
             />
             <p class="text-caption text-medium-emphasis mb-2">{{ t('ai.noAiHelp') }}</p>
             <v-alert type="warning" variant="tonal" density="compact" data-testid="no-ai-warning">{{ t('ai.noAiWarning') }}</v-alert>
+          </div>
+
+          <div class="text-body-2 font-weight-medium">{{ t('ai.infraDetail.label') }}</div>
+          <div data-testid="infra-ai-detail">
+            <v-btn-toggle
+              :model-value="project.infraAiDetail"
+              mandatory
+              density="compact"
+              variant="outlined"
+              divided
+              color="primary"
+              :disabled="!canManage || project.noAi"
+              @update:model-value="(v: 'full' | 'summary') => v !== project.infraAiDetail && patch({ infraAiDetail: v })"
+            >
+              <v-btn value="full" size="small">{{ t('ai.infraDetail.full') }}</v-btn>
+              <v-btn value="summary" size="small" data-testid="infra-ai-summary">{{ t('ai.infraDetail.summary') }}</v-btn>
+            </v-btn-toggle>
+            <p class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('ai.infraDetail.help') }}</p>
           </div>
 
           <div class="text-body-2 font-weight-medium">{{ t('ai.budget') }}</div>

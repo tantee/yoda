@@ -114,6 +114,21 @@ const LOOKS = {
     malformed: icon('error', 'mdi-alert-circle-outline'),
     mismatch: icon('error', 'mdi-key-alert-outline'),
   },
+  // Infrastructure assets (infra assets §3.6, §10): drift, freshness, expiry and the AI markers.
+  infra: {
+    retired: icon('neutral', 'mdi-archive-outline'),
+    drifted: icon('error', 'mdi-swap-horizontal'),
+    missing: icon('error', 'mdi-help-circle-outline'),
+    unmanaged: icon('warning', 'mdi-source-branch-remove'),
+    due: icon('warning', 'mdi-clock-alert-outline'),
+    certExpired: icon('error', 'mdi-certificate-outline'),
+    certUrgent: icon('error', 'mdi-certificate-outline'),
+    certSoon: icon('warning', 'mdi-certificate-outline'),
+    patientData: icon('info', 'mdi-shield-account-outline'),
+    noAi: icon('neutral', 'mdi-robot-off-outline'),
+  },
+  // The last run of an infrastructure source.
+  infraSource: { ok: icon('success', 'mdi-check'), failed: icon('error', 'mdi-alert-circle-outline'), never: dot('neutral') },
 } as const satisfies Record<string, Record<string, Look>>
 
 export type StatusKind = keyof typeof LOOKS

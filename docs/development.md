@@ -172,7 +172,7 @@ act for their owner: results and notes show as "AI on behalf of <owner>".
 
 **Add a runner.** In the portal's **Runners** page, staff add runners for their own machines; admins add
 server runners and choose the staff owner. Pick the account type, capabilities (`code-change`, `analyze-repo`,
-`run-tests`, `agent`), mode (on demand or unattended), max concurrency and optional working hours. The dialog then shows a
+`run-tests`, `agent`; an **infra** runner has `infra` only, see [Infrastructure assets](#infrastructure-assets)), mode (on demand or unattended), max concurrency and optional working hours. The dialog then shows a
 **one-time pairing code** (`ABCD-2345`, 15 minutes, once) and the command that installs and pairs the runner on the
 machine; the machine trades the code for its token (`POST /runner-pairing`), so the token is never shown or copied.
 **Pair a machine…** on an existing runner makes a new code; redeeming it replaces the runner's token. With **Show
@@ -495,6 +495,44 @@ Environment (from the deploy environment only):
   Create the file before starting, or Docker mounts an empty directory in its place.
 
 Worktrees and clones live in the `runner-work` volume.
+
+## Infrastructure assets
+
+Phases A and B of [the infra assets proposal](design/infra-assets-proposal.md): an inventory of what projects run
+on, imported or collected facts, and read access for the AI. Operating it: [runbook, section 8b](operations.md#8b-infrastructure-assets-1280).
+
+- **Data** (`apps/core/src/db/schema.ts`, migration `0045_infra_assets`): `infra_assets` (kind, name unique per kind
+  among active assets, environment, attributes, `observed` and `drift_diff`, secret references, source), 
+  `infra_asset_projects` (`owns` / `uses`), `infra_links` (`runs_on`, `depends_on`, `exposed_by`, `resolves_to`,
+  `secured_by`, `backs_up_to`, `part_of`), `infra_sources` and `infra_audit`; `projects.infra_ai_detail`.
+- **API** (`apps/core/src/routes/infra.ts`): `GET/POST /infra/assets`, `GET/PATCH /infra/assets/:id`,
+  `POST /infra/assets/:id/confirm|retire`, `GET /infra/assets/:id/graph`, `GET /infra/map` (assets and the links
+  among them), `POST /infra/links`, `DELETE /infra/links/:id`, `POST /infra/import` (CSV or JSON from the portal),
+  `GET /projects/:id/infra/summary`, and the sources (`/infra/sources`, admins; `POST /infra/sources/:id/collect`).
+  Members see the assets of their projects; admins, owners and the PMs and DEVs of an asset's projects change them.
+  An imported asset takes only the Yoda-only fields (`SOURCE_EDITABLE_FIELDS`, D2).
+- **Secrets**: `findSecret` (`packages/shared/src/infra.ts`) refuses token, key and password shapes and long random
+  strings; `assertNoSecrets` and `scrubAttributes` (`apps/core/src/infra/secrets.ts`) apply it on every write and
+  snapshot.
+- **Snapshots** (`apps/core/src/infra/collect.ts`, `applySnapshot`): matched by the source's own key, then by what
+  it observed before, then by kind and name (a certificate also by its `host`; within the source's project when it
+  has one, and an item named like another project's asset is skipped); new things from a runner source are
+  `unmanaged`, facts that differ from another source's asset are `drifted`, and a complete snapshot marks unseen
+  assets `missing`. Core imports compose files (`composeToItems`: image, ports, limits, `depends_on`; never
+  environment variables) and code-host environments itself.
+- **Infra runner** (`apps/runner/src/infra/`): a runner of kind `infra` gets only `infra_list_sources` and
+  `report_infra_snapshot` over MCP (and no task tools); other runners never get those two. `yoda-runner start`
+  switches to the collect loop when core offers them; `yoda-runner infra collect [--all]` runs once. Collectors are
+  plain code (no model): Proxmox (`PVEAPIToken`), infra-control-panel inventory API, DNS (`node:dns`), TLS
+  (`node:tls`, certificate read without trusting it). Credentials come from `infra.credentials` in the runner config
+  by name, and only for an HTTPS address whose host the credential lists (`hosts`; `credentialReader`). DNS and TLS
+  sources get what an admin listed, or with `fromInventory` the source project's records (`collectorSources`). Item
+  names and keys and runner errors pass `scrubText` before they are stored. Tests: `apps/runner/test/infra.test.ts` with a fake core and fake HTTP, DNS and TLS.
+- **AI** (`apps/core/src/infra/ai.ts`, `runs.ts`): `infra_context`, `get_infra_asset`, `infra_graph` for a run's
+  project (allowed for agent tasks too), the summary line in `project_context`, the assistant's `infra_status`.
+  `aiScope` drops noAi assets; a *masked* asset (patient data, or every asset in `summary` mode) gets an alias, loses
+  its title, notes, id and locating attributes, and cannot be looked up by its real name (`masked`, `lookupMatches`).
+- **Portal**: the project tab (`components/infra/Tab.vue`), `/infra`, `/infra/assets/:id`, `/infra/sources`.
 
 ## Yoda Tester by hand (DEV ONLY)
 

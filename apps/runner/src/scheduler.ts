@@ -1,6 +1,8 @@
 import type { RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient } from './core.js'
 import type { Executor } from './executors/index.js'
+import type { CollectorDeps } from './infra/collectors.js'
+import { collectorDeps, infraLoop } from './infra/loop.js'
 import { EXIT_ENVIRONMENT, Slots, startLoop, type LoopDeps } from './loop.js'
 import { shortError } from './work.js'
 
@@ -14,6 +16,8 @@ export type InstanceDeps = {
   signal?: AbortSignal
   sleep?: LoopDeps['sleep']
   now?: LoopDeps['now']
+  /** How infra collectors reach their sources (tests replace it). */
+  collectors?: (cfg: RunnerConfig) => CollectorDeps
 }
 
 const defaultSleep = (ms: number, signal?: AbortSignal) =>
@@ -59,6 +63,10 @@ export async function runInstances(deps: InstanceDeps): Promise<number> {
     }
     if (!core) return 0
     try {
+      // An infra runner works no tasks: it collects its sources instead (core gives it only the collector tools).
+      if (await core.isInfraRunner()) {
+        return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), log, signal, sleep })
+      }
       log(`yoda-runner: polling ${cfg.coreUrl} every ${cfg.pollSeconds} s (up to ${cfg.maxConcurrent} at once)`)
       const code = await startLoop({ cfg, core, executor: deps.executor(cfg), log, signal, slots, sleep: deps.sleep, now: deps.now })
       if (code === EXIT_ENVIRONMENT) all.abort()

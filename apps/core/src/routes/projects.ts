@@ -32,6 +32,7 @@ const toProject = (row: ProjectRow): Project =>
     runnerMinutesBudget: row.runnerMinutesBudget,
     agentExec: row.agentExec,
     agentWriteRepoIds: row.agentWriteRepoIds,
+    infraAiDetail: row.infraAiDetail as 'full' | 'summary',
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -279,6 +280,8 @@ export function projectRoutes(app: FastifyInstance): void {
           })
         }
       }
+      // Infrastructure detail for the AI (infra assets D6): the PM or an admin.
+      if (patch.infraAiDetail !== undefined) set.infraAiDetail = patch.infraAiDetail
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)
       }
