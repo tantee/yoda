@@ -64,6 +64,7 @@ describe('startLoop', () => {
     )
     expect(code).toBe(0)
     expect(fake.named('list_available_tasks')).toHaveLength(1)
+    expect(fake.named('list_available_tasks')[0]!.args).toEqual({ agent: { repos: ['group/demo'] } })
     expect(fake.named('claim_task').map((c) => c.args.taskId)).toEqual([taskId(1), taskId(2)])
     expect(fake.named('submit_result')).toHaveLength(2)
     expect(peak).toBe(2)

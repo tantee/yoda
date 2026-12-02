@@ -336,6 +336,12 @@ export const EventType = z.enum([
   'discussion.responded',
   /** Live-only (never stored in `events`): a runner's heartbeat on a task (throttled), so open pages refresh the run. */
   'run.heartbeat',
+  /**
+   * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or
+   * discarded by a person, failed (three failed runs, or the timeout) or expired (no runner took it).
+   */
+  'agent_task.created', 'agent_task.cancelled', 'agent_task.submitted', 'agent_task.accepted', 'agent_task.discarded',
+  'agent_task.failed', 'agent_task.expired',
   /** Live-only (never stored in `events`): a message was posted in `conversationId`. */
   'message.created',
   /** Live-only (never stored in `events`): a notification was created for `personId`. */

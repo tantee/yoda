@@ -51,6 +51,16 @@ const Outputs = {
     text: z.string(),
     code: RunCode,
     capability: z.union([RunnerCapability, z.literal('draft-text')]).nullable().optional(),
+    /** An agent task's settings (core 1.17+, capability `agent`). */
+    agent: z
+      .object({
+        presetKey: z.string(),
+        outputs: z.array(z.string()),
+        exec: z.boolean(),
+        timeoutMinutes: z.number().int().positive(),
+        maxCostUsd: z.number(),
+      })
+      .optional(),
   }),
   search_knowledge: z.object({ hits: z.array(KnowledgeSearchHit) }),
   write_knowledge: Entry,

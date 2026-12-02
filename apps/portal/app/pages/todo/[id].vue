@@ -53,6 +53,8 @@ useBreadcrumb(() =>
 
 const isAssignee = computed(() => !!task.value?.assigneeId && task.value.assigneeId === me.value?.id)
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
+const isProjectMember = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id))
+const agentPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const canManage = computed(() => staff.value && (!!me.value?.isAdmin || isPm.value))
 const active = computed(() => ['proposed', 'open', 'in_progress', 'submitted'].includes(task.value?.state ?? ''))
 const workable = computed(() => task.value?.state === 'open' || task.value?.state === 'in_progress')
@@ -79,6 +81,7 @@ async function load() {
       if (mine !== seq) return
       project.value = p
       workItem.value = w
+      void agentPanel.value?.reload()
     }
   } catch (e) {
     if (mine === seq) {
@@ -364,6 +367,18 @@ useLiveEvents((e) => {
               <v-btn v-else color="primary" :loading="busy" data-testid="submit-btn" @click="submit">{{ t('task.submit') }}</v-btn>
             </div>
           </v-card>
+          <AgentTaskPanel
+            v-if="staff && me?.isStaff && task.workItemId"
+            ref="agentPanel"
+            class="mt-6"
+            :work-item-id="task.workItemId"
+            :project-id="task.projectId"
+            :task-id="task.id"
+            :active="workItem?.state === 'active'"
+            :no-ai="project?.noAi"
+            :can-ask="!!me?.isAdmin || isProjectMember"
+            :can-manage="canManage"
+          />
         </div>
 
         <aside v-if="staff" class="task-side" :aria-label="t('task.side.label')">

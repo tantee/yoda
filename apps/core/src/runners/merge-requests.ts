@@ -41,7 +41,7 @@ export const runnerBranchPattern = (workItemId: string) => new RegExp(`^yoda/${w
  */
 async function alreadyOpened(tx: Tx, rc: RunnerCtx, input: OpenMrInput): Promise<{ mrIid: number; url: string } | null> {
   const [run] = await tx.select().from(agentRuns).where(eq(agentRuns.id, input.runId))
-  if (!run || run.runnerId !== rc.runner.id || run.state !== 'succeeded' || run.branch !== input.sourceBranch) return null
+  if (!run?.taskId || run.runnerId !== rc.runner.id || run.state !== 'succeeded' || run.branch !== input.sourceBranch) return null
   const [mr] = await tx
     .select({ mrIid: mergeRequests.mrIid, url: mergeRequests.url })
     .from(mergeRequests)

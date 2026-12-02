@@ -526,6 +526,15 @@
       "mr_fork_ignored": "ไม่รับ merge request / PR ที่มาจาก fork",
       "pipeline": "สถานะ pipeline / checks เปลี่ยน",
       "note": "มีความคิดเห็นใหม่ใน issue"
+    },
+    "agent_task": {
+      "created": "ขอให้ runner ช่วย",
+      "cancelled": "ยกเลิกงานของ runner",
+      "submitted": "runner ส่งผลแล้ว",
+      "accepted": "เก็บผลของ runner",
+      "discarded": "ทิ้งผลของ runner",
+      "failed": "งานของ runner ไม่สำเร็จ",
+      "expired": "งานของ runner หมดเวลา"
     }
   },
   "knowledge": {
@@ -1254,7 +1263,8 @@
     "capability": {
       "analyze-repo": "วิเคราะห์ repo",
       "code-change": "แก้โค้ด",
-      "run-tests": "รันเทสต์"
+      "run-tests": "รันเทสต์",
+      "agent": "งาน agent (อ่านอย่างเดียว)"
     },
     "dialog": {
       "title": "เพิ่มรันเนอร์",
@@ -1568,6 +1578,16 @@
       "major": "สำคัญ",
       "minor": "เล็กน้อย",
       "trivial": "ไม่สำคัญ"
+    },
+    "agentTask": {
+      "queued": "รอคิว",
+      "running": "กำลังทำ",
+      "submitted": "มีผลแล้ว",
+      "accepted": "เก็บไว้",
+      "discarded": "ทิ้งแล้ว",
+      "cancelled": "ยกเลิก",
+      "failed": "ไม่สำเร็จ",
+      "expired": "หมดเวลา"
     }
   },
   "stateView": {
@@ -3466,6 +3486,68 @@
       "installNext": "ติดตั้ง App ในองค์กรหรือบัญชีที่มี repository ที่ Yoda ต้องเข้าถึง โดยเลือก “Only select repositories”",
       "install": "ติดตั้ง App",
       "back": "กลับไปหน้าโฮสต์โค้ด"
+    }
+  },
+  "agentTasks": {
+    "title": "งานของ runner",
+    "ask": "ให้ runner ช่วย",
+    "intro": "runner อ่านโค้ดและเอกสารของโครงการ (อ่านอย่างเดียว) แล้วรายงานกลับ ไม่แก้ไขและไม่ push อะไรทั้งสิ้น",
+    "empty": "ยังไม่มีงานของ runner ลองให้ runner สำรวจโค้ดหรือตรวจหาสาเหตุปัญหา",
+    "noRunner": "ตอนนี้ไม่มี runner ที่รับงานประเภทนี้ออนไลน์ งานจะรอในคิวได้นานสุด 7 วัน",
+    "noAi": "โครงการนี้ตั้งเป็นไม่ใช้ AI จึงใช้งาน runner ไม่ได้",
+    "monthMinutes": "เวลาของ runner เดือนนี้: {n} นาที",
+    "forTask": "สำหรับงาน: {title}",
+    "dialog": {
+      "title": "ให้ runner ช่วย",
+      "preset": "ประเภทงาน",
+      "goal": "ต้องการให้ runner ทำอะไร",
+      "goalHint": "เขียนเป้าหมายด้วยภาษาธรรมดา: คำถาม ปัญหา หรือสิ่งที่อยากได้กลับมา ห้ามใส่ข้อมูลผู้ป่วย",
+      "repos": "repository ที่ให้อ่าน",
+      "reposHint": "ค่าเริ่มต้น: repository ของงานนี้ ถ้าไม่มีใช้ของโครงการ",
+      "noRepos": "โครงการนี้ยังไม่ได้ผูก repository runner จะทำงานจากเอกสารเท่านั้น",
+      "exec": "อนุญาตให้รันคำสั่ง (เทสต์ สคริปต์) ตามรายการที่ runner อนุญาต",
+      "timeout": "เวลาสูงสุด",
+      "minutes": "{n} นาที",
+      "readOnly": "อ่านอย่างเดียว: runner ไม่แก้ไฟล์ ไม่ push และไม่เปิด merge request แพตช์ (ถ้ามี) แสดงให้ดูเท่านั้น",
+      "submit": "ส่งให้ runner",
+      "goalMissing": "เขียนเป้าหมายอย่างน้อย 3 ตัวอักษร"
+    },
+    "card": {
+      "by": "{name} · {time}",
+      "minutes": "{n} นาที",
+      "cost": "≈ {n} USD",
+      "progress": "ล่าสุด: {text}",
+      "report": "รายงานฉบับเต็ม",
+      "evidence": "หลักฐาน",
+      "patch": "แพตช์ที่เสนอ (ยังไม่ได้ใช้)",
+      "copyPatch": "คัดลอกแพตช์",
+      "copied": "คัดลอกแล้ว",
+      "partial": "หยุดก่อนเสร็จ: {reason}",
+      "decided": "{name} · {time}",
+      "keep": "เก็บไว้",
+      "discard": "ทิ้ง",
+      "cancel": "ยกเลิก",
+      "goal": "เป้าหมาย",
+      "showGoal": "ดูเป้าหมาย"
+    },
+    "confidence": {
+      "high": "มั่นใจสูง",
+      "medium": "มั่นใจปานกลาง",
+      "low": "มั่นใจต่ำ"
+    },
+    "reason": {
+      "no_runner": "ไม่มี runner รับงานภายในเวลาที่กำหนด",
+      "timeout": "ครบเวลาสูงสุดแล้ว",
+      "lease_expired": "runner ขาดการติดต่อ",
+      "cancelled": "ยกเลิกแล้ว",
+      "runner_revoked": "runner ถูกเพิกถอน",
+      "task_unavailable": "งานนี้ทำต่อไม่ได้แล้ว",
+      "no_ai": "โครงการนี้ตั้งเป็นไม่ใช้ AI",
+      "work_item_not_active": "งานนี้ไม่ได้อยู่ระหว่างดำเนินการแล้ว",
+      "task_not_on_work_item": "งานย่อยนี้ไม่ได้อยู่ในงานนี้",
+      "repo_not_linked": "มี repository ที่ไม่ได้ผูกกับโครงการ",
+      "not_cancellable": "งานนี้จบไปแล้ว",
+      "not_submitted": "ยังไม่มีผลให้ตัดสิน"
     }
   }
 }

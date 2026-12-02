@@ -66,6 +66,43 @@ export const DEFAULT_DISALLOWED_TOOLS = [
   'mcp__yoda__release_task',
 ]
 
+/**
+ * Agent tasks (read-only, report out): the yoda tools the agent may call, then the Claude Code tools of the
+ * agent profile. Reading files and git history only; `agentExecTools` adds commands when the task allows them.
+ */
+export const AGENT_YODA_TOOLS = ['get_context_pack', 'project_context', 'search_knowledge', 'post_progress'] as const
+export const AGENT_ALLOWED_TOOLS = [
+  ...AGENT_YODA_TOOLS.map((t) => `mcp__yoda__${t}`),
+  'Read',
+  'Grep',
+  'Glob',
+  'Bash(git log:*)',
+  'Bash(git show:*)',
+  'Bash(git grep:*)',
+  'Bash(git blame:*)',
+  'Bash(git diff:*)',
+  'Bash(git status:*)',
+]
+/** Denied in the agent profile whatever else allows them: file changes, commits and pushes, the web, and the run tools. */
+export const AGENT_DISALLOWED_TOOLS = [
+  'Edit',
+  'Write',
+  'MultiEdit',
+  'NotebookEdit',
+  'WebFetch',
+  'WebSearch',
+  'Bash(git add:*)',
+  'Bash(git commit:*)',
+  'Bash(git push:*)',
+  'Bash(git checkout:*)',
+  'Bash(git switch:*)',
+  'Bash(git branch:*)',
+  'Bash(git reset:*)',
+  'Bash(git remote:*)',
+  'Bash(git stash:*)',
+  ...YODA_TOOLS.filter((t) => !(AGENT_YODA_TOOLS as readonly string[]).includes(t)).map((t) => `mcp__yoda__${t}`),
+]
+
 export const RunnerConfig = z.object({
   /** The Yoda instance this config is for (`instances[].name` in the config file). */
   name: z.string().default('default'),
@@ -96,6 +133,11 @@ export const RunnerConfig = z.object({
   allowExperimentalCodex: z.boolean().default(false),
   /** Appended to the executor's command line (e.g. `["--model", "sonnet"]`). */
   extraArgs: z.array(z.string()).default([]),
+  /**
+   * Commands an agent task may run when it allows commands (Claude Code rules, e.g. `"Bash(pnpm test:*)"`): the
+   * Investigate preset runs tests this way. Empty: agent tasks read only.
+   */
+  agentExecTools: z.array(z.string().min(1)).default([]),
 })
 export type RunnerConfig = z.infer<typeof RunnerConfig>
 

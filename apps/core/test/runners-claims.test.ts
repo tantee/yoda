@@ -105,6 +105,7 @@ describe('listAvailableTasks', () => {
     const list = await listAvailableTasks(deps, rc, {})
     expect(list).toEqual([
       {
+        kind: 'task',
         taskId: implement.id,
         title: expect.objectContaining({ en: expect.any(String), th: expect.any(String) }),
         workItemId: itemId,

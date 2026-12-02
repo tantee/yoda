@@ -23,8 +23,9 @@ const MARKER = '…[truncated]'
  */
 export const SYSTEM_ME: Me = { id: '00000000-0000-0000-0000-000000000000', username: 'system', displayName: 'system', email: null, isAdmin: true, isStaff: true }
 
-/** SQL conditions that keep anything flagged "do not send to AI" out of a prompt. */
-const sendable: SQL[] = [
+/** SQL conditions that keep anything flagged "do not send to AI" out of a prompt (built on use: knowledge/service may
+ * still be loading when this module is first imported through the runner modules). */
+const sendable = (): SQL[] => [
   notGitLabDraft(),
   sql`not ${knowledgeEntries.noAi}`,
   sql`not exists (select 1 from attachments a where a.id = ${knowledgeEntries.attachmentId} and a.no_ai)`,
@@ -58,7 +59,7 @@ export async function currentEntries(
     isNull(knowledgeEntries.supersededAt),
     or(...scopes),
     ...(o.confirmedOnly ? [eq(knowledgeEntries.status, 'confirmed')] : []),
-    ...sendable,
+    ...sendable(),
   ]
   const rank = sql`case when ${knowledgeEntries.workItemId} is not null then 0 when ${knowledgeEntries.projectId} is not null then 1 else 2 end`
   const q = db

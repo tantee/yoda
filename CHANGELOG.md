@@ -4,6 +4,42 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.18.0 — 2026-12-02
+
+Agent tasks, phase 1: staff can ask a runner agent for read-only help from any work item or task, not only
+through a workflow's AI tasks ([proposal](docs/design/agent-tasks-proposal.md)). Upgrading runs one migration
+(`0034_agent_tasks`). To use agent tasks, give a runner the new **Agent tasks** capability in the portal and update
+it to 1.18.0; older runners keep working and never see agent tasks.
+
+### Agent tasks
+
+- **Ask a runner** on a work item or one of its tasks: a goal in your own words, or the **Explore code** and
+  **Investigate a bug** presets; the repositories to read (default: the work item's, else the project's), whether
+  commands may run, and a time limit (5 to 120 minutes). Refused for "Do not send to AI" projects and for work
+  items that are not active.
+- The result comes back as a draft: a summary with the agent's confidence, the full report with evidence
+  (`repo/path:line`), and for an investigation a proposed patch that is only shown (never applied or pushed).
+  The person who asked, a PM or an admin keeps or discards it, or cancels a task still waiting or running.
+- The work item and task pages list agent tasks with their state, the agent's latest progress, runner minutes and
+  cost, a note when no runner that takes them is online, and the project's runner minutes this month. Live
+  updates as runners work. The timeline shows when one is asked for, finishes, is kept, discarded, cancelled,
+  fails or expires.
+- API: `GET /agent-presets`, `GET` / `POST /work-items/:id/agent-tasks`, `GET /agent-tasks/:id`, and
+  `POST /agent-tasks/:id/cancel`, `/accept`, `/discard`.
+
+### Runners
+
+- New capability `agent`. A runner 1.18.0 asks for agent tasks with `list_available_tasks({ agent: { repos } })`
+  and takes those whose repositories it has. Claims, heartbeats, the context pack, `project_context`,
+  `search_knowledge`, `post_progress`, `submit_result` and `release_task` work for agent runs as for task runs;
+  `open_merge_request`, `ask_human` and `write_knowledge` are refused (`invalid_state` `read_only_task`).
+- The agent runs read-only whatever the runner's own tool settings: Claude Code with `dontAsk`, read tools and
+  read-only git commands only; Codex with `--sandbox read-only`. Repositories are checked out detached in a
+  throw-away directory. Commands run only from the new `agentExecTools` config list, and only when the task
+  allows them.
+- A run past the task's time limit (plus 10 minutes) is ended; 3 failed or expired runs fail the task, and a task
+  no runner took in 7 days expires. Revoking a runner gives its agent runs back to the queue.
+
 ## 1.17.0 — 2026-12-02
 
 Telegram works where its webhook cannot reach Yoda: on a hospital LAN with no public address or trusted

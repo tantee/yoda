@@ -1,0 +1,128 @@
+<script setup lang="ts">
+import type { AgentTask } from '@yoda/shared'
+import { localized } from '~/utils/localized'
+import { agentReasonText, isLiveAgentTask } from '~/utils/agentTasks'
+
+/**
+ * One agent task: state, who asked, the goal, the latest progress while it runs, and the result as a draft
+ * (summary, full report, evidence, proposed patch) with keep / discard. Every action is the parent's.
+ */
+const props = defineProps<{ task: AgentTask; presetTitle?: { th: string; en: string } | null; canDecide: boolean; busy?: boolean; taskTitle?: string | null }>()
+const emit = defineEmits<{ cancel: []; accept: []; discard: [] }>()
+
+const { t, te, locale } = useI18n()
+const { relative, dateTime } = useDateFormat()
+const showReport = ref(false)
+const showGoal = ref(false)
+const copied = ref(false)
+
+const title = computed(() => (props.presetTitle ? localized(props.presetTitle, locale.value) : props.task.presetKey))
+const live = computed(() => isLiveAgentTask(props.task))
+const result = computed(() => props.task.result)
+const why = computed(() => agentReasonText(props.task.reason ?? props.task.run?.error ?? null, t, te))
+/** A long goal is folded; a short one shows in full. */
+const longGoal = computed(() => props.task.goal.length > 240 || props.task.goal.includes('\n'))
+
+async function copyPatch() {
+  if (!result.value?.patch) return
+  try {
+    await navigator.clipboard.writeText(result.value.patch)
+    copied.value = true
+    setTimeout(() => { copied.value = false }, 2000)
+  } catch {
+    copied.value = false
+  }
+}
+</script>
+
+<template>
+  <article class="agent-card" data-testid="agent-task" :data-state="task.state">
+    <header class="agent-card__head">
+      <div class="agent-card__title">
+        <v-icon icon="mdi-robot-outline" size="18" aria-hidden="true" />
+        <span class="font-weight-medium">{{ title }}</span>
+        <StatusChip kind="agentTask" :value="task.state" size="x-small" data-testid="agent-state" />
+      </div>
+      <div class="text-caption text-medium-emphasis" :title="dateTime(task.createdAt)">
+        {{ t('agentTasks.card.by', { name: task.createdByName, time: relative(task.createdAt) }) }}
+        <template v-if="task.minutes"> · <span class="tabular-nums" data-testid="agent-minutes">{{ t('agentTasks.card.minutes', { n: task.minutes }) }}</span></template>
+        <template v-if="task.costUsd"> · <span class="tabular-nums">{{ t('agentTasks.card.cost', { n: task.costUsd.toFixed(2) }) }}</span></template>
+      </div>
+    </header>
+
+    <p v-if="taskTitle" class="text-caption text-medium-emphasis mb-1">{{ t('agentTasks.forTask', { title: taskTitle }) }}</p>
+    <p v-if="!longGoal || showGoal" class="agent-card__goal text-body-2" data-testid="agent-goal-text">{{ task.goal }}</p>
+    <v-btn v-else variant="text" size="small" color="primary" class="px-0 mb-1" @click="showGoal = true">{{ t('agentTasks.card.showGoal') }}</v-btn>
+    <p v-if="task.repos.length" class="text-caption text-medium-emphasis mb-2">
+      <v-icon icon="mdi-source-branch" size="14" aria-hidden="true" />
+      <code v-for="(r, i) in task.repos" :key="r.id">{{ i ? ', ' : ' ' }}{{ r.path }}</code>
+    </p>
+
+    <div v-if="live && task.run" class="agent-card__progress text-body-2" data-testid="agent-progress">
+      <RunnerRunChip :run="{ ...task.run, branch: null }" />
+      <span v-if="task.run.progress" class="text-medium-emphasis">{{ t('agentTasks.card.progress', { text: task.run.progress }) }}</span>
+    </div>
+
+    <v-alert v-if="why && ['failed', 'expired', 'cancelled'].includes(task.state)" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="agent-reason">{{ why }}</v-alert>
+
+    <template v-if="result">
+      <v-alert v-if="result.partial" type="info" variant="tonal" density="compact" class="mb-2">{{ t('agentTasks.card.partial', { reason: result.partial }) }}</v-alert>
+      <div class="agent-card__summary" data-testid="agent-summary">
+        <MarkdownView :source="result.summary" />
+        <span class="text-caption text-medium-emphasis">{{ t(`agentTasks.confidence.${result.confidence}`) }}</span>
+      </div>
+      <div class="d-flex flex-wrap ga-1 mt-1">
+        <v-btn variant="text" size="small" color="primary" :aria-expanded="showReport" :prepend-icon="showReport ? 'mdi-chevron-down' : 'mdi-chevron-right'" data-testid="agent-report-toggle" @click="showReport = !showReport">
+          {{ t('agentTasks.card.report') }}
+        </v-btn>
+      </div>
+      <div v-if="showReport" class="agent-card__report" data-testid="agent-report">
+        <MarkdownView :source="result.report" />
+        <template v-if="result.evidence.length">
+          <h3 class="agent-card__label">{{ t('agentTasks.card.evidence') }}</h3>
+          <ul class="agent-card__evidence">
+            <li v-for="(ev, i) in result.evidence" :key="i"><code>{{ ev.ref }}</code><template v-if="ev.note"> — {{ ev.note }}</template></li>
+          </ul>
+        </template>
+      </div>
+      <template v-if="result.patch">
+        <div class="d-flex align-center justify-space-between mt-2">
+          <h3 class="agent-card__label mb-0">{{ t('agentTasks.card.patch') }}</h3>
+          <v-btn variant="text" size="small" :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'" data-testid="agent-copy-patch" @click="copyPatch">
+            {{ copied ? t('agentTasks.card.copied') : t('agentTasks.card.copyPatch') }}
+          </v-btn>
+        </div>
+        <pre class="agent-card__patch" data-testid="agent-patch">{{ result.patch }}</pre>
+      </template>
+    </template>
+
+    <p v-if="task.decidedByName && task.decidedAt && (task.state === 'accepted' || task.state === 'discarded' || task.state === 'cancelled')" class="text-caption text-medium-emphasis mt-2 mb-0">
+      {{ t('agentTasks.card.decided', { name: task.decidedByName, time: relative(task.decidedAt) }) }}
+    </p>
+
+    <div v-if="canDecide && (live || task.state === 'submitted')" class="agent-card__actions">
+      <v-btn v-if="live" variant="text" size="small" color="error" :loading="busy" data-testid="agent-cancel" @click="emit('cancel')">{{ t('agentTasks.card.cancel') }}</v-btn>
+      <template v-if="task.state === 'submitted'">
+        <v-btn variant="text" size="small" :disabled="busy" data-testid="agent-discard" @click="emit('discard')">{{ t('agentTasks.card.discard') }}</v-btn>
+        <v-btn variant="flat" size="small" color="primary" :loading="busy" data-testid="agent-accept" @click="emit('accept')">{{ t('agentTasks.card.keep') }}</v-btn>
+      </template>
+    </div>
+  </article>
+</template>
+
+<style scoped>
+.agent-card { padding: 12px 16px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.agent-card:first-child { border-top: 0; }
+.agent-card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-bottom: 4px; }
+.agent-card__title { display: flex; align-items: center; gap: 8px; }
+.agent-card__goal { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 4px; }
+.agent-card__progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.agent-card__summary { padding: 8px 12px; border-left: 3px solid rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.04); border-radius: 0 4px 4px 0; }
+.agent-card__summary :deep(.markdown-view p:last-child) { margin-bottom: 4px; }
+.agent-card__report { margin-top: 8px; }
+.agent-card__label { font-size: .8125rem; font-weight: 600; margin: 8px 0 4px; }
+.agent-card__evidence { padding-left: 1.25rem; font-size: .875rem; }
+.agent-card__evidence code { overflow-wrap: anywhere; }
+.agent-card__patch { max-height: 360px; overflow: auto; padding: 8px; font-size: .8125rem; background: rgba(128, 128, 128, 0.12); border-radius: 4px; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+.agent-card__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+</style>

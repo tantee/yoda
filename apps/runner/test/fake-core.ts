@@ -12,6 +12,7 @@ export const REPO_ID = '00000000-0000-4000-8000-0000000000a1'
 export const BRANCH = 'yoda/abcd1234-demo-change'
 
 export const availableTask = (taskId: string, capability: AvailableTask['capability'] = 'code-change'): AvailableTask => ({
+  kind: capability === 'agent' ? 'agent' : 'task',
   taskId,
   title: { th: 'งานทดสอบ', en: 'Test task' },
   workItemId: '00000000-0000-4000-8000-0000000000b1',
@@ -35,6 +36,8 @@ export class FakeCore {
   override: Record<string, (args: Args) => Body | undefined> = {}
   /** The template task's capability, as get_context_pack returns it. */
   capability: string | null = 'code-change'
+  /** An agent task's settings, as get_context_pack returns them (capability `agent`). */
+  agent: { presetKey: string; outputs: string[]; exec: boolean; timeoutMinutes: number; maxCostUsd: number } | undefined = undefined
   code: RunCode = {
     repos: [
       {
@@ -90,7 +93,7 @@ export class FakeCore {
         const taskIds = [...new Set([...this.runs.values()].map((r) => r.taskId))]
         const n = taskIds.indexOf(run.taskId) + 1
         const code = { ...this.code, branch: n === 1 ? this.code.branch : `${this.code.branch}-${n}` }
-        return { body: { text: '# Task\n\n**Test task**\n\n# Work item\n\n**Demo item** (priority: normal)', code, capability: this.capability } }
+        return { body: { text: '# Task\n\n**Test task**\n\n# Work item\n\n**Demo item** (priority: normal)', code, capability: this.capability, ...(this.agent ? { agent: this.agent } : {}) } }
       }
       case 'search_knowledge':
         return { body: { hits: [] } }

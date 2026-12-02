@@ -1,5 +1,5 @@
 import { RunUsage } from '@yoda/shared'
-import type { RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, type RunnerConfig } from '../config.js'
 import { runProcess } from './process.js'
 import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -43,15 +43,33 @@ function usageOf(r: ClaudeResult): RunUsage | undefined {
 }
 
 /**
+ * The read-only agent profile: read tools and git history, the agent's yoda tools, and with `exec` the runner's
+ * `agentExecTools`; file changes, commits, pushes and the web denied (plus the config's own denials). `dontAsk`
+ * refuses anything not allowed instead of waiting for a person.
+ */
+export function agentTools(
+  cfg: Pick<RunnerConfig, 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools'>>,
+  exec: boolean,
+): { allowed: string[]; disallowed: string[]; mode: 'dontAsk' } {
+  const allowed = [...AGENT_ALLOWED_TOOLS, ...(exec ? (cfg.agentExecTools ?? []) : [])]
+  const disallowed = [...new Set([...AGENT_DISALLOWED_TOOLS, ...cfg.disallowedTools])]
+  return { allowed, disallowed, mode: 'dontAsk' }
+}
+
+/**
  * Claude Code, headless: `claude -p --output-format json --mcp-config <file> --strict-mcp-config
  * --allowedTools <...> --disallowedTools <...> --permission-mode <mode> ...extraArgs`, cwd = the worktree. Each
  * tool rule is its own argument (the flags are variadic; a flag ends the list). The prompt goes on stdin (a context pack can be
  * larger than one command-line argument may be).
  */
-export function claudeExecutor(cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'>, opts: ExecutorOptions = {}): Executor {
+export function claudeExecutor(
+  cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools'>>,
+  opts: ExecutorOptions = {},
+): Executor {
   return {
     name: 'claude',
     async run(input) {
+      const tools = input.agent ? agentTools(cfg, input.agent.exec) : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       const args = [
         '-p',
         '--output-format',
@@ -59,10 +77,10 @@ export function claudeExecutor(cfg: Pick<RunnerConfig, 'permissionMode' | 'extra
         '--mcp-config',
         input.mcpConfigPath,
         '--strict-mcp-config',
-        ...(cfg.allowedTools.length ? ['--allowedTools', ...cfg.allowedTools] : []),
-        ...(cfg.disallowedTools.length ? ['--disallowedTools', ...cfg.disallowedTools] : []),
+        ...(tools.allowed.length ? ['--allowedTools', ...tools.allowed] : []),
+        ...(tools.disallowed.length ? ['--disallowedTools', ...tools.disallowed] : []),
         '--permission-mode',
-        cfg.permissionMode,
+        tools.mode,
         ...cfg.extraArgs,
       ]
       const p = await runProcess('claude', args, {

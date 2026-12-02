@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { RunUsage } from '@yoda/shared'
-import { agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
+import { AGENT_YODA_TOOLS, agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
 import { runProcess } from './process.js'
 import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -73,7 +73,9 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           '--cd',
           input.dir,
           '--sandbox',
-          'workspace-write',
+          input.agent ? 'read-only' : 'workspace-write',
+          // An agent task's folder holds one worktree per repository; it is not itself a repository.
+          ...(input.agent ? ['--skip-git-repo-check'] : []),
           '--output-last-message',
           lastMessage,
           '-c',
@@ -83,8 +85,8 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           // Same as Claude's defaults: the agent gets context, search, knowledge, progress and ask_human; the
           // runner calls the lifecycle tools itself (key from the Codex config reference: an allow list).
           '-c',
-          `mcp_servers.yoda.enabled_tools=[${agentYodaTools(cfg).map(toml).join(', ')}]`,
-          ...(common ? ['-c', `sandbox_workspace_write.writable_roots=[${toml(common)}]`] : []),
+          `mcp_servers.yoda.enabled_tools=[${(input.agent ? agentYodaTools(cfg).filter((t) => (AGENT_YODA_TOOLS as readonly string[]).includes(t)) : agentYodaTools(cfg)).map(toml).join(', ')}]`,
+          ...(common && !input.agent ? ['-c', `sandbox_workspace_write.writable_roots=[${toml(common)}]`] : []),
           ...cfg.extraArgs,
           '-',
         ]
