@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
@@ -483,7 +483,7 @@ describe('workTask (agent task)', () => {
       { taskId: TASK_ID },
     )
     expect(res).toMatchObject({ status: 'submitted', mrUrl: null })
-    expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false })
+    expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false, files: false, toolRules: [] })
     expect(seen!.files).toEqual(['group-demo'])
     expect(seen!.head).toBe('HEAD')
     expect(seen!.timeoutMs).toBe(5 * 60_000)
@@ -496,6 +496,65 @@ describe('workTask (agent task)', () => {
     expect(fake.named('open_merge_request')).toHaveLength(0)
     expect(originBranches()).not.toContain('refs/heads/yoda/abcd1234-agent')
     expect(runDirs()).toEqual([])
+  })
+
+  it('a task with files: inputs in in/, the agent writes out/ only, the runner attaches them (originals first) and titles them', async () => {
+    fake.capability = 'agent'
+    fake.agent = {
+      presetKey: 'deck',
+      outputs: ['report', 'artifact'],
+      exec: false,
+      timeoutMinutes: 30,
+      maxCostUsd: 2,
+      artifactFormat: 'pptx',
+      needs: ['office'],
+      inputs: [{ id: '00000000-0000-4000-8000-0000000000f1', fileName: '../notes.txt' }],
+      agendaId: null,
+    }
+    fake.files.set('00000000-0000-4000-8000-0000000000f1', { fileName: '../notes.txt', bytes: Buffer.from('สรุปการประชุม') })
+    fake.code = { ...fake.code, repos: [], branch: 'yoda/abcd1234-agent' }
+    let seen: { prompt: string; agent?: unknown; input: string } | undefined
+    const report = [
+      'สไลด์ 8 หน้า',
+      '<!--yoda-result {"summary":"Deck","confidence":"high","artifacts":[{"file":"out/deck.pptx","title":"สไลด์สถานะ"},{"file":"out/deck.pdf","previewOf":"out/deck.pptx"}]}-->',
+    ].join('\n')
+    const withOffice = RunnerConfig.parse({ ...cfg(), token: TOKEN, agentTools: { office: ['Bash(soffice:*)'] } })
+    const res = await workTask(
+      {
+        cfg: withOffice,
+        core,
+        executor: fakeExecutor((input) => {
+          seen = { prompt: input.prompt, agent: input.agent, input: readFileSync(join(input.dir, 'in', 'notes.txt'), 'utf8') }
+          writeFileSync(join(input.dir, 'out', 'deck.pdf'), '%PDF-1.4')
+          writeFileSync(join(input.dir, 'out', 'deck.pptx'), 'PK')
+          writeFileSync(join(input.dir, 'out', 'notes.bin'), 'x')
+          return { ok: true, summary: report, needsHuman: false }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res).toMatchObject({ status: 'submitted' })
+    expect(seen!.input).toBe('สรุปการประชุม')
+    expect(seen!.agent).toEqual({ exec: false, web: false, knowledge: false, files: true, toolRules: ['Bash(soffice:*)'] })
+    expect(seen!.prompt).toContain('./out/')
+    expect(seen!.prompt).toContain('notes.txt')
+    const attached = fake.named('attach_artifact').map((c) => c.args)
+    expect(attached.map((a) => a.fileName)).toEqual(['deck.pptx', 'deck.pdf'])
+    expect(attached[0]).toMatchObject({ title: 'สไลด์สถานะ', contentBase64: Buffer.from('PK').toString('base64') })
+    expect(attached[1]).toMatchObject({ previewOf: 'deck.pptx' })
+    const submit = fake.named('submit_result')[0]!.args as { agent: { report: string; partial: string | null } }
+    expect(submit.agent.report).toContain('notes.bin (unknown format)')
+    expect(submit.agent.partial).toBeNull()
+    expect(runDirs()).toEqual([])
+  })
+
+  it('a task with files that hands back none is marked partial', async () => {
+    fake.capability = 'agent'
+    fake.agent = { presetKey: 'report', outputs: ['report', 'artifact'], exec: false, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: 'md', needs: [], inputs: [], agendaId: null }
+    fake.code = { ...fake.code, repos: [], branch: 'yoda/abcd1234-agent' }
+    await workTask({ cfg: cfg(), core, executor: fakeExecutor(() => ({ ok: true, summary: 'nothing', needsHuman: false })) }, { taskId: TASK_ID })
+    expect(fake.named('attach_artifact')).toHaveLength(0)
+    expect((fake.named('submit_result')[0]!.args as { agent: { partial: string } }).agent.partial).toContain('No file')
   })
 
   it('releases as a strike when the agent fails, and without one when the repo is not configured here', async () => {

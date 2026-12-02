@@ -4,6 +4,7 @@ import {
   AgentPresetView,
   STAFF_AGENT_PRESETS,
   type AgentOutput,
+  type ArtifactFormat,
   type AgentPresetKey,
   type AgentPresetStarter,
   type Me,
@@ -37,6 +38,9 @@ export type ResolvedPreset = {
   timeoutMinutes: number
   maxCostUsd: number
   startableBy: AgentPresetStarter[]
+  /** File formats it hands back (first = default); runner tool tags it always needs. */
+  formats: ArtifactFormat[]
+  needs: string[]
 }
 
 const unprocessable = (reason: string) => new HttpError(422, { error: 'bad_request', reason })
@@ -59,6 +63,8 @@ export function builtIn(key: AgentPresetKey): ResolvedPreset {
     maxCostUsd: p.maxCostUsd,
     // `refresh` is the schedule's; the staff presets are open to everyone.
     startableBy: key === 'refresh' ? [] : ['staff', 'secretary', 'workflow'],
+    formats: p.formats ?? [],
+    needs: p.needs ?? [],
   }
 }
 
@@ -78,6 +84,8 @@ function fromRow(r: PresetRow): ResolvedPreset {
     timeoutMinutes: r.timeoutMinutes,
     maxCostUsd: Number(r.maxCostUsd),
     startableBy: r.startableBy as AgentPresetStarter[],
+    formats: r.formats as ArtifactFormat[],
+    needs: [],
   }
 }
 
@@ -100,13 +108,14 @@ function view(r: PresetRow): AgentPresetView {
     timeoutMinutes: r.timeoutMinutes,
     maxCostUsd: Number(r.maxCostUsd),
     startableBy: r.startableBy,
+    formats: r.formats,
     updatedAt: r.updatedAt.toISOString(),
   })
 }
 
 function builtInView(key: AgentPresetKey): AgentPresetView {
-  const { title, description, outputs, exec, repos, timeoutMinutes, maxCostUsd } = AGENT_PRESETS[key]
-  return AgentPresetView.parse({ key, title, description, outputs, exec, repos, web: true, timeoutMinutes, maxCostUsd })
+  const { title, description, outputs, exec, repos, timeoutMinutes, maxCostUsd, formats, needs } = AGENT_PRESETS[key]
+  return AgentPresetView.parse({ key, title, description, outputs, exec, repos, web: true, timeoutMinutes, maxCostUsd, formats: formats ?? [], needs: needs ?? [] })
 }
 
 /** The project's roles for `me` (admins count as PM). */
@@ -208,6 +217,7 @@ export async function savePreset(deps: WorkDeps, me: Me, projectId: string | nul
       timeoutMinutes: body.timeoutMinutes,
       maxCostUsd: body.maxCostUsd.toFixed(2),
       startableBy: [...new Set(body.startableBy)],
+      formats: body.outputs.includes('artifact') ? body.formats : [],
       updatedBy: me.id,
     }
     const [clash] = await tx

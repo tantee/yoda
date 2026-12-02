@@ -13,8 +13,8 @@ import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { commentRequired, forbidden, HttpError, invalidState, notFound, projectRequired } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, conversations, people, projectMembers, projects, proposals, workItems } from '../db/schema.js'
-import { createDiscussion } from '../discussions/service.js'
+import { attachments, conversations, discussions, people, projectMembers, projects, proposals, workItems } from '../db/schema.js'
+import { createDiscussion, decideDiscussion } from '../discussions/service.js'
 import { notifyProposalPending } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
@@ -285,6 +285,20 @@ export async function decideProposal(ctx: WorkCtx, me: Me, id: string, decision:
       const behalfCanRaise = !!behalf && behalf.isStaff && (behalf.isAdmin || (await memberRoles(tx, p.projectId, behalf.id)) !== null)
       const discussionId = await createDiscussion(ctx, behalfCanRaise ? behalf! : me, input.data)
       await setState(ctx, p, 'accepted', me, note, { payload: { ...payload, discussionId } })
+      return { superseded: false }
+    }
+    case 'record_decision': {
+      // A decision meeting minutes found (D14): recorded on its discussion by the deciding PM, as they would by hand.
+      const discussionId = typeof payload.discussionId === 'string' ? payload.discussionId : null
+      const text = typeof payload.decision === 'string' ? payload.decision.trim() : ''
+      if (!discussionId || !text) throw invalidState()
+      const [d] = await tx.select({ state: discussions.state }).from(discussions).where(eq(discussions.id, discussionId))
+      if (!d || (d.state !== 'open' && d.state !== 'scheduled')) {
+        await setState(ctx, p, 'superseded', null, null)
+        return { superseded: true }
+      }
+      await decideDiscussion(ctx, me, discussionId, { decision: text })
+      await setState(ctx, p, 'accepted', me, note)
       return { superseded: false }
     }
   }

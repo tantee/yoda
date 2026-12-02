@@ -179,6 +179,15 @@ narrowed per project. PMs can now turn commands off for agent tasks of their pro
 make a new version; tasks keep the version they started with. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
+### Files from runners
+
+Since 1.24.0 runner agents also hand back files: meeting agendas and minutes, slide decks, reports and diagrams,
+translations, document reviews and data analyses. Presets (yours and the built-in ones) may offer file formats; Word,
+PowerPoint, Excel and PDF need a runner whose owner listed office tools in its config, data analysis needs Python.
+The files stay drafts until someone keeps the result, and are never shown to requesters. Minutes never record a
+decision themselves: keeping them proposes each decision on its discussion for a PM to record. Details:
+[operations guide, section 8](../operations.md#8-runners).
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat

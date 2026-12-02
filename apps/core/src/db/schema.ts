@@ -28,6 +28,7 @@ import {
   type AgentPresetField,
   AgentPresetKey,
   AgentPresetStarter,
+  ArtifactFormat,
   AgentRoute,
   AgentRunState,
   RunSessionEventKind,
@@ -415,9 +416,18 @@ export const attachments = pgTable(
     role: text('role'),
     /** When a defect file's object was removed (by a person or retention); the row stays. */
     purgedAt: timestamp('purged_at', { withTimezone: true }),
+    /** A file an agent task handed back (§9): a draft until its result is kept; listed on the task's card. */
+    agentTaskId: uuid('agent_task_id').references((): AnyPgColumn => agentTasks.id, { onDelete: 'cascade' }),
+    draft: boolean('draft').notNull().default(false),
+    format: text('format'),
+    title: text('title'),
+    /** The PDF render the portal previews for this file (a pptx / docx / xlsx). */
+    previewAttachmentId: uuid('preview_attachment_id').references((): AnyPgColumn => attachments.id, { onDelete: 'set null' }),
   },
   (t) => [
     check('attachments_owner_check', sql`${t.projectId} is not null or ${t.conversationId} is not null`),
+    check('attachments_format_check', sql`${t.format} in (${list(ArtifactFormat.options)})`),
+    index('attachments_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
     check('attachments_role_check', sql`${t.role} in (${list(AttachmentRole.options)})`),
   ],
 )
@@ -794,6 +804,8 @@ export const agentPresets = pgTable(
     timeoutMinutes: integer('timeout_minutes').notNull(),
     maxCostUsd: numeric('max_cost_usd', { precision: 8, scale: 2 }).notNull(),
     startableBy: text('startable_by').array().notNull(),
+    /** With the `artifact` output: the file formats (the first is the default). */
+    formats: text('formats').array().notNull().default(sql`'{}'::text[]`),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
@@ -801,7 +813,8 @@ export const agentPresets = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('agent_presets_outputs_check', sql`${t.outputs} <@ array['report', 'patch']::text[] and 'report' = any(${t.outputs})`),
+    check('agent_presets_outputs_check', sql`${t.outputs} <@ array['report', 'patch', 'artifact']::text[] and 'report' = any(${t.outputs})`),
+    check('agent_presets_formats_check', sql`${t.formats} <@ array[${list(ArtifactFormat.options)}]::text[]`),
     check('agent_presets_starters_check', sql`${t.startableBy} <@ array[${list(AgentPresetStarter.options)}]::text[]`),
     check('agent_presets_timeout_check', sql`${t.timeoutMinutes} between 5 and 120`),
     uniqueIndex('agent_presets_live_key')
@@ -856,6 +869,14 @@ export const agentTasks = pgTable(
     autoStarted: boolean('auto_started').notNull().default(false),
     /** The chat conversation it was started from (its card shows there). */
     conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    /** The meeting it is about (agenda / minutes presets). */
+    agendaId: uuid('agenda_id').references(() => agendas.id, { onDelete: 'set null' }),
+    /** The file format it hands back (with the `artifact` output). */
+    artifactFormat: text('artifact_format'),
+    /** Runner tool tags it needs (§5.2): listed only to runners that have them all. */
+    needs: text('needs').array().notNull().default(sql`'{}'::text[]`),
+    /** Input files (project attachments) the agent reads. */
+    attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
     decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -868,6 +889,7 @@ export const agentTasks = pgTable(
     check('agent_tasks_timeout_check', sql`${t.timeoutMinutes} between 5 and 120`),
     check('agent_tasks_origin_check', sql`${t.origin} in (${list(AgentOrigin.options)})`),
     check('agent_tasks_route_check', sql`${t.route} in (${list(AgentRoute.options)})`),
+    check('agent_tasks_artifact_format_check', sql`${t.artifactFormat} in (${list(ArtifactFormat.options)})`),
     index('agent_tasks_conversation_idx').on(t.conversationId).where(sql`${t.conversationId} is not null`),
     index('agent_tasks_task_idx').on(t.taskId).where(sql`${t.taskId} is not null`),
     index('agent_tasks_work_item_idx').on(t.workItemId, t.createdAt),

@@ -1,5 +1,5 @@
 import { RunUsage } from '@yoda/shared'
-import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, agentKnowledgeTools, agentWebTools, type RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_OUT_RULES, agentFileTools, agentKnowledgeTools, agentWebTools, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { runProcess } from './process.js'
 import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
@@ -48,13 +48,20 @@ export function agentTools(
   exec: boolean,
   web = false,
   knowledge = false,
+  files = false,
+  toolRules: string[] = [],
 ): { allowed: string[]; disallowed: string[]; mode: 'dontAsk' } {
-  // The yoda web (and knowledge) tools the operator did not deny; only the fixed agent denials of them are lifted,
-  // never the config's.
-  const webRules = [...(web ? agentWebTools(cfg) : []), ...(knowledge ? agentKnowledgeTools(cfg) : [])].map((t) => `mcp__yoda__${t}`)
-  const allowed = [...AGENT_ALLOWED_TOOLS, ...(exec ? (cfg.agentExecTools ?? []) : []), ...webRules]
+  // The yoda web, knowledge and file tools the operator did not deny; only the fixed agent denials of them are
+  // lifted, never the config's.
+  const webRules = [...(web ? agentWebTools(cfg) : []), ...(knowledge ? agentKnowledgeTools(cfg) : []), ...(files ? agentFileTools(cfg) : [])].map(
+    (t) => `mcp__yoda__${t}`,
+  )
+  // A task with files writes under out/ only: the blanket Write / Edit denials give way to path rules for out/.
+  const writeRules = files ? AGENT_OUT_RULES : []
+  const lifted = new Set([...webRules, ...(files ? ['Write', 'Edit', 'MultiEdit'] : [])])
+  const allowed = [...AGENT_ALLOWED_TOOLS, ...(exec ? (cfg.agentExecTools ?? []) : []), ...toolRules, ...webRules, ...writeRules]
   // Claude Code's own WebSearch / WebFetch stay denied: the web goes through core (filter, guard, log).
-  const disallowed = [...new Set([...AGENT_DISALLOWED_TOOLS.filter((t) => !webRules.includes(t)), ...cfg.disallowedTools])]
+  const disallowed = [...new Set([...AGENT_DISALLOWED_TOOLS.filter((t) => !lifted.has(t)), ...cfg.disallowedTools])]
   return { allowed, disallowed, mode: 'dontAsk' }
 }
 
@@ -72,7 +79,9 @@ export function claudeExecutor(
   return {
     name: 'claude',
     async run(input) {
-      const tools = input.agent ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge) : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
+      const tools = input.agent
+        ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules)
+        : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       const args = [
         '-p',
         '--output-format',

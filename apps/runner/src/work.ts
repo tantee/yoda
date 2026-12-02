@@ -1,6 +1,6 @@
-import { mkdir, rm } from 'node:fs/promises'
-import { join, relative } from 'node:path'
-import { splitAgentResult, type RunnerCapability, type RunUsage } from '@yoda/shared'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, join, relative } from 'node:path'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, splitAgentResult, type AgentResult, type RunnerCapability, type RunUsage } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorResult } from './executors/index.js'
@@ -78,6 +78,82 @@ function withRepoLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
     if (repoLocks.get(key) === settled) repoLocks.delete(key)
   })
   return next
+}
+
+/** A file name safe to write in `in/`: no path, no control characters (Thai is kept). */
+export function safeName(name: string): string {
+  const base = basename(name.replace(/\\/g, '/'))
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/^\.+/, '')
+    .trim()
+    .slice(0, 120)
+  return base || 'file'
+}
+
+/** Files under `dir` (two levels deep, no hidden ones), as paths relative to it, sorted. */
+async function listFiles(dir: string, depth = 2): Promise<string[]> {
+  const out: string[] = []
+  const walk = async (rel: string, level: number) => {
+    const entries = await readdir(join(dir, rel), { withFileTypes: true }).catch(() => [])
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue
+      const p = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory() && level < depth) await walk(p, level + 1)
+      else if (e.isFile()) out.push(p)
+    }
+  }
+  await walk('', 0)
+  return out.sort()
+}
+
+/**
+ * Hands back the files the agent wrote in `out/` (core 1.24+, `attach_artifact`): known formats only, at most
+ * `ARTIFACT_MAX_FILES` and 20 MB each, originals before their PDF renders (so `previewOf` finds them), titled from the
+ * result note's `artifacts`. Returns what was attached and what was skipped (for the report).
+ */
+export async function uploadOutFiles(
+  core: Pick<CoreClient, 'attachArtifact'>,
+  runId: string,
+  runDir: string,
+  report: string,
+  log: (line: string) => void,
+): Promise<{ attached: string[]; skipped: string[] }> {
+  const outDir = join(runDir, 'out')
+  const notes = new Map(artifactNotes(report).map((n) => [n.file.replace(/^\.?\/?out\//, '').replace(/^\.\//, ''), n]))
+  const files = (await listFiles(outDir)).filter((f) => artifactFormatOf(f))
+  const skipped = (await listFiles(outDir)).filter((f) => !artifactFormatOf(f)).map((f) => `${f} (unknown format)`)
+  // Originals first, PDF renders after.
+  files.sort((a, b) => Number(!!notes.get(a)?.previewOf) - Number(!!notes.get(b)?.previewOf) || a.localeCompare(b))
+  const attached: string[] = []
+  for (const f of files) {
+    if (attached.length >= ARTIFACT_MAX_FILES) {
+      skipped.push(`${f} (over ${ARTIFACT_MAX_FILES} files)`)
+      continue
+    }
+    const path = join(outDir, f)
+    const size = (await stat(path)).size
+    if (size > ARTIFACT_MAX_BYTES || size === 0) {
+      skipped.push(`${f} (${size === 0 ? 'empty' : 'over 20 MB'})`)
+      continue
+    }
+    const note = notes.get(f)
+    const previewOf = note?.previewOf?.replace(/^\.?\/?out\//, '')
+    try {
+      await core.attachArtifact({
+        runId,
+        fileName: basename(f),
+        title: note?.title,
+        contentBase64: (await readFile(path)).toString('base64'),
+        ...(previewOf ? { previewOf: basename(previewOf) } : {}),
+      })
+      attached.push(f)
+      log(`run ${runId}: attached ${f}`)
+    } catch (err) {
+      skipped.push(`${f} (${shortError(err)})`)
+      log(`run ${runId}: could not attach ${f}: ${shortError(err)}`)
+    }
+  }
+  return { attached, skipped }
 }
 
 /** The work item's title from the context pack (`# Work item` then `**title**`), for the MR title. */
@@ -169,7 +245,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const pack = await onRun(() => core.getContextPack({ runId }))
     if ((pack.capability ?? target.capability) === 'agent') {
       // An agent task: read-only worktrees of every repository, the agent profile, a report back. Nothing is pushed.
-      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2 }
+      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: null, needs: [] as string[], inputs: [] as { id: string; fileName: string }[], agendaId: null }
       const runDir = join(cfg.workRoot, runId)
       agentRunDir = runDir
       const repoDirs: { path: string; dir: string }[] = []
@@ -188,15 +264,36 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
       const withPatch = agent.outputs.includes('patch')
       const knowledge = agent.outputs.includes('knowledge')
+      const withFiles = agent.outputs.includes('artifact')
+      const inputs = agent.inputs ?? []
+      // Input files go to in/ (binary, for office and data tools); the agent writes files to hand back in out/.
+      if (inputs.length) {
+        await mkdir(join(runDir, 'in'), { recursive: true })
+        for (const f of inputs) {
+          const file = await onRun(() => core.readAttachment({ runId, attachmentId: f.id, binary: true }))
+          if (file.contentBase64 !== undefined) await writeFile(join(runDir, 'in', safeName(file.fileName)), Buffer.from(file.contentBase64, 'base64'))
+        }
+      }
+      if (withFiles) await mkdir(join(runDir, 'out'), { recursive: true })
+      const toolRules = (agent.needs ?? []).flatMap((t) => cfg.agentTools?.[t] ?? [])
       const result: ExecutorResult = await withMcpConfigFile(cfg, (mcpConfigPath) =>
         executor.run({
           onSession: session?.push,
           dir: runDir,
-          prompt: buildAgentPrompt(pack, runId, { exec: agent.exec, web: agent.web, withPatch, knowledge, repoDirs }),
+          prompt: buildAgentPrompt(pack, runId, {
+            exec: agent.exec,
+            web: agent.web,
+            withPatch,
+            knowledge,
+            repoDirs,
+            files: withFiles ? (agent.artifactFormat ?? 'md') : null,
+            inputs: inputs.map((f) => safeName(f.fileName)),
+            meeting: !!agent.agendaId,
+          }),
           mcpConfigPath,
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
-          agent: { exec: agent.exec, web: agent.web, knowledge },
+          agent: { exec: agent.exec, web: agent.web, knowledge, files: withFiles || inputs.length > 0 || !!agent.agendaId, toolRules },
         }),
       )
       await session?.close()
@@ -214,10 +311,20 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         await release(true, error)
         return { status: 'failed', runId, error }
       }
-      const report = result.summary.trim() || 'Done.'
+      let report = result.summary.trim() || 'Done.'
       const usage: RunUsage | undefined = result.usage
+      const structured: AgentResult = splitAgentResult(report, { withPatch })
+      if (withFiles) {
+        const { attached, skipped } = await onRun(() => uploadOutFiles(core, runId, runDir, report, log))
+        if (skipped.length) {
+          const note = `\n\nFiles not attached: ${skipped.join('; ')}`
+          report += note
+          structured.report = [...(structured.report + note)].slice(0, 50000).join('')
+        }
+        if (!attached.length) structured.partial = structured.partial ?? 'No file was handed back (nothing usable in out/).'
+      }
       const { outcome } = await onRun(() =>
-        core.submitResult({ runId, text: report.slice(0, 50000), agent: splitAgentResult(report, { withPatch }), ...(usage ? { usage } : {}) }),
+        core.submitResult({ runId, text: report.slice(0, 50000), agent: structured, ...(usage ? { usage } : {}) }),
       )
       log(`run ${runId}: report submitted (${outcome})`)
       return { status: 'submitted', runId, outcome, mrUrl: null }

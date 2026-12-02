@@ -1,7 +1,7 @@
-import type { AgentTask } from '@yoda/shared'
-import { AgentPresetKey, AgentTaskState } from '@yoda/shared'
+import type { AgentArtifact, AgentTask } from '@yoda/shared'
+import { AgentPresetKey, AgentTaskState, ArtifactFormat, MEETING_AGENT_PRESETS, FILE_INPUT_AGENT_PRESETS } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { agentErrorText, agentReasonText, agentTasksFor, canDecideAgentTask, errorReason, isLiveAgentTask } from '../app/utils/agentTasks'
+import { agentErrorText, agentReasonText, agentTasksFor, artifactPreview, canDecideAgentTask, errorReason, fileSize, isLiveAgentTask, listedArtifacts } from '../app/utils/agentTasks'
 import en from '../i18n/locales/en.json'
 import th from '../i18n/locales/th.json'
 
@@ -39,6 +39,15 @@ describe('agent task helpers', () => {
     expect(agentTasksFor(tasks).map(x => x.id)).toEqual(['1', '2'])
     expect(agentTasksFor(tasks, 'x').map(x => x.id)).toEqual(['1'])
   })
+  it('lists original files only, each with its PDF preview, and sizes them', () => {
+    const f = (id: string, format: string, previewId: string | null = null) => ({ id, format, previewId }) as AgentArtifact
+    const all = [f('deck', 'pptx', 'pdf'), f('pdf', 'pdf'), f('notes', 'md')]
+    expect(listedArtifacts(all).map(a => a.id)).toEqual(['deck', 'notes'])
+    expect(artifactPreview(all, all[0]!)?.id).toBe('pdf')
+    expect(artifactPreview(all, all[2]!)).toBeNull()
+    expect(fileSize(200)).toBe('1 KB')
+    expect(fileSize(3 * 1024 * 1024)).toBe('3.0 MB')
+  })
 })
 
 describe('agent task wording', () => {
@@ -50,6 +59,12 @@ describe('agent task wording', () => {
       }
       expect(typeof lookup(l, 'runners.capability.agent'), name).toBe('string')
       for (const c of ['high', 'medium', 'low']) expect(typeof lookup(l, `agentTasks.confidence.${c}`)).toBe('string')
+      expect(typeof lookup(l, 'events.agent_task.artifact'), name).toBe('string')
+      for (const f of ArtifactFormat.options) expect(typeof lookup(l, `agentTasks.format.${f}`), `${name}: ${f}`).toBe('string')
+      for (const k of [...MEETING_AGENT_PRESETS, ...FILE_INPUT_AGENT_PRESETS, 'deck', 'report', 'analysis']) {
+        expect(typeof lookup(l, `agentTasks.presets.${k}`), `${name}: ${k}`).toBe('string')
+      }
+      for (const k of ['todo.kind.recordDecision', 'todo.verb.record', 'discussions.proposal.decision']) expect(typeof lookup(l, k), `${name}: ${k}`).toBe('string')
     }
   })
   it('has the same agentTasks keys in th and en', () => {

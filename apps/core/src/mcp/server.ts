@@ -2,7 +2,9 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import {
+  ArtifactTemplateInput,
   AskHumanInput,
+  AttachArtifactInput,
   ClaimInput,
   ListStaleInput,
   ListTasksInput,
@@ -10,6 +12,8 @@ import {
   OpenMrInput,
   ProgressInput,
   ProjectContextInput,
+  ReadAttachmentInput,
+  ReadMeetingInput,
   ReleaseInput,
   RunRef,
   SearchInput,
@@ -26,6 +30,7 @@ import { claimTask, heartbeat, listAvailableTasks, releaseRun, type RunnerCtx } 
 import { openMergeRequest } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
+import { agentArtifactTemplate, agentAttachArtifact, agentReadAttachment, agentReadMeeting } from '../agent-tasks/artifact-tools.js'
 import { agentListStale, agentMarkChecked, agentWriteKnowledge } from '../agent-tasks/knowledge.js'
 import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
 
@@ -132,6 +137,42 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         return { checked: true }
       },
     }),
+    get_artifact_template: tool({
+      description:
+        'The Yoda template for a file you hand back (agent tasks that hand back files): the style guide (colours, font, Thai dates, layouts) and starting files for a format (md, html, svg, mermaid, csv, pdf, docx, pptx, xlsx), optionally of a kind (agenda, minutes, report, deck). Call it before building the file. Returns { format, kind, guide, files: [{ name, content }] }.',
+      input: ArtifactTemplateInput,
+      run: async (i) => {
+        if (!(await isAgentRun(deps, i.runId))) throw new HttpError(409, { error: 'invalid_state', reason: 'no_artifact_output' })
+        return agentArtifactTemplate(deps, rc, i)
+      },
+    }),
+    attach_artifact: tool({
+      description:
+        'Hand back one file (agent tasks that hand back files): text formats as content, others as contentBase64 (at most 20 MB, 10 files per task), with a short Thai title. previewOf names an earlier file of this run that this PDF renders. It lands as a draft people keep or discard. The runner attaches the files you write in out/ itself; use this only for a file you cannot write there. Returns { attachmentId }.',
+      input: AttachArtifactInput,
+      run: async (i) => {
+        if (!(await isAgentRun(deps, i.runId))) throw new HttpError(409, { error: 'invalid_state', reason: 'no_artifact_output' })
+        return agentAttachArtifact(deps, rc, i)
+      },
+    }),
+    read_meeting: tool({
+      description:
+        "The meeting the agent task is about: the agenda's title and time, then each discussion with its details, brief (context, options, recommendation), responses and the recorded decision. Returns { text }.",
+      input: ReadMeetingInput,
+      run: async (i) => {
+        if (!(await isAgentRun(deps, i.runId))) throw new HttpError(409, { error: 'invalid_state', reason: 'no_meeting' })
+        return agentReadMeeting(deps, rc, i)
+      },
+    }),
+    read_attachment: tool({
+      description:
+        "One of the agent task's input files: its extracted text, and with binary: true the file as base64 (for office or data tools). Returns { fileName, contentType, sizeBytes, text, contentBase64? }.",
+      input: ReadAttachmentInput,
+      run: async (i) => {
+        if (!(await isAgentRun(deps, i.runId))) throw new HttpError(409, { error: 'invalid_state', reason: 'not_an_input' })
+        return agentReadAttachment(deps, rc, i)
+      },
+    }),
     post_progress: tool({
       description: 'Post a short progress note on the run (also extends its lease). Returns { entryId }.',
       input: ProgressInput,
@@ -187,7 +228,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.23.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.24.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

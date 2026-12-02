@@ -1,4 +1,4 @@
-import { sourcesBlock, type WebSource, DiscussionCreate, DiscussionOption, isExtensionOnlyTemplate, KnowledgeCreate, Priority, WorkItemCreate, type ActionCard, type Me } from '@yoda/shared'
+import { FILE_INPUT_AGENT_PRESETS, MEETING_AGENT_PRESETS, sourcesBlock, type WebSource, DiscussionCreate, DiscussionOption, isExtensionOnlyTemplate, KnowledgeCreate, Priority, WorkItemCreate, type ActionCard, type Me } from '@yoda/shared'
 import { tool, type ToolSet } from 'ai'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -424,7 +424,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
 
     propose_agent_task: tool({
       description:
-        "Hand a task to a runner agent when the answer needs the current code, a long read, running the tests, or fresher facts than Yoda's knowledge holds, or when the person asks for a runner. Write the goal as the person would. presetKey: explore (how the code works, impact), investigate (root cause of a bug, with a proposed patch), custom (anything else), or a department or project preset's key. needsCode false: no repository is read (it may then run on Yoda's own AI). In a propose project, or when it needs the web or the day's cap is reached, this becomes a card the person confirms; in an auto-assign project a task without the web may start at once. Say why in one line (shown on the card).",
+        "Hand a task to a runner agent when the answer needs the current code, a long read, running the tests, or fresher facts than Yoda's knowledge holds, or when the person asks for a runner. Write the goal as the person would. presetKey: explore (how the code works, impact), investigate (root cause of a bug, with a proposed patch), deck (a slide deck), report (a report or diagram), analysis (data analysis), custom (anything else), or a department or project preset's key. needsCode false: no repository is read (it may then run on Yoda's own AI). In a propose project, or when it needs the web or the day's cap is reached, this becomes a card the person confirms; in an auto-assign project a task without the web may start at once. Say why in one line (shown on the card).",
       inputSchema: z.object({
         projectId: uuid,
         workItemId: uuid.optional(),
@@ -447,6 +447,10 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         const preset = await presetByKey(db, input.projectId, key)
         if (!preset || !preset.startableBy.includes('secretary')) {
           throw new ToolRefusal('Unknown agent preset. Use explore, investigate or custom, or a preset the team has added.')
+        }
+        // Meeting and file presets need an agenda or files a person picks: started from the agenda page or the dialog.
+        if ((MEETING_AGENT_PRESETS as readonly string[]).includes(key) || (FILE_INPUT_AGENT_PRESETS as readonly string[]).includes(key)) {
+          throw new ToolRefusal('That preset needs a meeting or files a person picks: tell them to use "Ask a runner" on the agenda or work item page.')
         }
         const first = await secretaryMayStart(db, { projectId: input.projectId, personId: me.id, web: input.web, preset })
         pending.push(async (ctx) => {

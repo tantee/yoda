@@ -1,5 +1,9 @@
 import {
   AGENT_MAX_TIMEOUT_MINUTES,
+  FILE_INPUT_AGENT_PRESETS,
+  MEETING_AGENT_PRESETS,
+  artifactNeeds,
+  type ArtifactFormat,
   AgentTask,
   AgentTaskConfirm,
   AgentTaskCreate,
@@ -13,7 +17,10 @@ import {
 import { and, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, agentTasks, conversations, events, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
+import { agendas, agentRuns, agentTasks, attachments, conversations, events, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
+import type { Storage } from '../storage/s3.js'
+import { createProposal } from '../proposals/service.js'
+import { artifactsOf, dropArtifacts, keepArtifacts, removeObjects, undecidedOfMeeting } from './artifacts.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { monthMinutes, runMinutes } from './budget.js'
@@ -59,6 +66,10 @@ export type AgentTaskSpec = {
   why?: string | null
   /** The secretary started it without a click (D12 caps). */
   autoStarted?: boolean
+  /** The file format to hand back (default: the preset's first); its input files; the meeting it is about. */
+  artifactFormat?: ArtifactFormat
+  attachmentIds?: string[]
+  agendaId?: string | null
 }
 
 /**
@@ -77,7 +88,12 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
   const exec = (spec.exec ?? p.exec) && p.exec && project.agentExec
   const web = (spec.web ?? p.web) && p.web
   const outputs = repoIds.length ? p.outputs : p.outputs.filter((o) => o !== 'patch')
-  const route = lightRunnable({ repoIds, exec, outputs }) ? 'gateway' : 'runner'
+  // A file out (§9): one of the preset's formats; office formats need a runner with the `office` tool (§5.2).
+  const artifactFormat = outputs.includes('artifact') ? (spec.artifactFormat ?? p.formats[0] ?? null) : null
+  if (outputs.includes('artifact') && (!artifactFormat || !p.formats.includes(artifactFormat))) throw unprocessable('format_not_offered')
+  if (!outputs.includes('artifact') && spec.artifactFormat) throw unprocessable('format_not_offered')
+  const needs = artifactNeeds(artifactFormat, p.needs)
+  const route = lightRunnable({ repoIds, exec, outputs, needs, artifactFormat }) ? 'gateway' : 'runner'
   const state = spec.state ?? 'queued'
   const timeoutMinutes = Math.min(spec.timeoutMinutes ?? p.timeoutMinutes, AGENT_MAX_TIMEOUT_MINUTES)
   const [row] = await tx
@@ -105,6 +121,10 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
       state,
       why: spec.why ?? null,
       autoStarted: spec.autoStarted ?? false,
+      artifactFormat,
+      needs,
+      attachmentIds: spec.attachmentIds ?? [],
+      agendaId: spec.agendaId ?? null,
     })
     .returning({ id: agentTasks.id })
   const id = row!.id
@@ -123,6 +143,10 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
       repos: repoIds.length,
       exec,
       web,
+      ...(artifactFormat && { artifactFormat }),
+      ...(needs.length && { needs }),
+      ...(spec.attachmentIds?.length && { inputs: spec.attachmentIds.length }),
+      ...(spec.agendaId && { agendaId: spec.agendaId }),
       ...(spec.why && { why: spec.why }),
       ...(spec.autoStarted && { autoStarted: true }),
     },
@@ -153,6 +177,42 @@ async function personPreset(tx: Tx, me: Me, projectId: string, body: { presetKey
 }
 
 /**
+ * A person's inputs (§2.2): files of the project they may read (not "do not send to AI", not removed, not another
+ * task's draft) and the meeting a meeting preset is about. Meeting presets need a meeting; translate and review
+ * need a file.
+ */
+async function personInputs(
+  tx: Tx,
+  projectId: string,
+  preset: ResolvedPreset,
+  body: { attachmentIds?: string[]; agendaId?: string },
+): Promise<{ attachmentIds: string[]; agendaId: string | null }> {
+  const ids = [...new Set(body.attachmentIds ?? [])]
+  if (ids.length) {
+    const rows = await tx
+      .select({ id: attachments.id })
+      .from(attachments)
+      .where(
+        and(
+          inArray(attachments.id, ids),
+          eq(attachments.projectId, projectId),
+          eq(attachments.noAi, false),
+          isNull(attachments.purgedAt),
+          eq(attachments.draft, false),
+        ),
+      )
+    if (rows.length !== ids.length) throw unprocessable('attachment_not_usable')
+  }
+  if (body.agendaId) {
+    const [a] = await tx.select({ id: agendas.id }).from(agendas).where(eq(agendas.id, body.agendaId))
+    if (!a) throw unprocessable('unknown_agenda')
+  }
+  if ((MEETING_AGENT_PRESETS as readonly string[]).includes(preset.presetKey) && !body.agendaId) throw unprocessable('agenda_required')
+  if ((FILE_INPUT_AGENT_PRESETS as readonly string[]).includes(preset.presetKey) && !ids.length) throw unprocessable('input_required')
+  return { attachmentIds: ids, agendaId: body.agendaId ?? null }
+}
+
+/**
  * Creates an agent task on a work item (and optionally one of its tasks): staff who see the project, an active
  * work item, a project not marked "do not send to AI". Repos must be linked to the project; by default the work
  * item's, else every repo of the project. Queues at once (D12 applies to the secretary only). Returns the new id.
@@ -176,6 +236,8 @@ export async function createAgentTask(deps: WorkDeps, me: Me, workItemId: string
     }
     const preset = await personPreset(tx, me, ref.projectId, body)
     return insertAgentTask(ctx, {
+      ...(await personInputs(tx, ref.projectId, preset, body)),
+      artifactFormat: body.artifactFormat,
       projectId: ref.projectId,
       workItemId,
       taskId: body.taskId ?? null,
@@ -215,6 +277,8 @@ export async function createProjectAgentTask(deps: WorkDeps, me: Me, projectId: 
     }
     const preset = await personPreset(tx, me, projectId, body)
     const id = await insertAgentTask(ctx, {
+      ...(await personInputs(tx, projectId, preset, body)),
+      artifactFormat: body.artifactFormat,
       projectId,
       workItemId: null,
       taskId: null,
@@ -248,7 +312,8 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
   const ids = rows.map((r) => r.id)
   const personIds = [...new Set(rows.flatMap((r) => [r.createdBy, r.decidedBy]).filter((x): x is string => !!x))]
   const repoIds = [...new Set(rows.flatMap((r) => r.repoIds))]
-  const [names, repos, latest, totals, progress] = await Promise.all([
+  const inputIds = [...new Set(rows.flatMap((r) => r.attachmentIds))]
+  const [names, repos, latest, totals, progress, files, inputs] = await Promise.all([
     db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, personIds)),
     repoIds.length
       ? db.select({ id: projectRepos.id, path: projectRepos.pathWithNamespace }).from(projectRepos).where(inArray(projectRepos.id, repoIds))
@@ -286,7 +351,12 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       .from(events)
       .where(and(eq(events.type, 'run.progress'), inArray(sql`${events.payload}->>'agentTaskId'`, ids)))
       .orderBy(sql`${events.payload}->>'agentTaskId'`, desc(events.seq)),
+    artifactsOf(db, ids),
+    inputIds.length
+      ? db.select({ id: attachments.id, fileName: attachments.fileName }).from(attachments).where(inArray(attachments.id, inputIds))
+      : Promise.resolve([]),
   ])
+  const inputName = new Map(inputs.map((i) => [i.id, i.fileName]))
   const nameOf = new Map(names.map((n) => [n.id, n.name]))
   const pathOf = new Map(repos.map((r) => [r.id, r.path]))
   const runOf = new Map(latest.map((r) => [r.agentTaskId!, r]))
@@ -319,6 +389,11 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       createdById: r.createdBy,
       createdByName: r.createdBy ? (nameOf.get(r.createdBy) ?? '') : '',
       knowledgeIds: r.knowledgeIds,
+      artifactFormat: r.artifactFormat,
+      needs: r.needs,
+      attachments: r.attachmentIds.flatMap((id) => (inputName.has(id) ? [{ id, fileName: inputName.get(id)! }] : [])),
+      agendaId: r.agendaId,
+      artifacts: files.get(r.id) ?? [],
       decidedByName: r.decidedBy ? (nameOf.get(r.decidedBy) ?? null) : null,
       decidedAt: r.decidedAt?.toISOString() ?? null,
       reason: r.reason,
@@ -399,6 +474,24 @@ export async function listProjectAgentTasks(db: Conn, me: Me, projectId: string,
     .orderBy(desc(agentTasks.createdAt), desc(agentTasks.id))
     .limit(50)
   return listView(db, projectId, rows)
+}
+
+/** `GET /agendas/:id/agent-tasks`: the meeting's agent tasks (agenda, minutes) in projects `me` sees, newest first. */
+export async function listAgendaAgentTasks(db: Conn, me: Me, agendaId: string): Promise<AgentTask[]> {
+  if (!me.isStaff) throw forbidden()
+  const rows = await db
+    .select()
+    .from(agentTasks)
+    .where(eq(agentTasks.agendaId, agendaId))
+    .orderBy(desc(agentTasks.createdAt), desc(agentTasks.id))
+    .limit(30)
+  const seen: AgentTaskRow[] = []
+  const sees = new Map<string, boolean>()
+  for (const r of rows) {
+    if (!sees.has(r.projectId)) sees.set(r.projectId, await canSeeProject(db, me, r.projectId))
+    if (sees.get(r.projectId)) seen.push(r)
+  }
+  return toViews(db, seen)
 }
 
 /** One agent task for staff who see its project. */
@@ -501,9 +594,14 @@ export async function cancelAgentTask(deps: WorkDeps, me: Me, id: string): Promi
   })
 }
 
-/** Keeps (`accept`) or discards a submitted result (the person who asked, a PM, an admin). */
-export async function decideAgentTask(deps: WorkDeps, me: Me, id: string, decision: 'accept' | 'discard'): Promise<void> {
-  await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+/**
+ * Keeps (`accept`) or discards a submitted result (the person who asked, a PM, an admin). Kept: its files are no
+ * longer drafts, and each decision the minutes found for an undecided discussion of the meeting becomes a
+ * `record_decision` proposal a PM records on its discussion (D14, never recorded directly). Discarded: its draft
+ * files are removed (their objects once the transaction commits).
+ */
+export async function decideAgentTask(deps: WorkDeps & { storage?: Storage }, me: Me, id: string, decision: 'accept' | 'discard'): Promise<void> {
+  const keys = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
     if (row.state !== 'submitted') throw invalidState('not_submitted')
@@ -512,8 +610,38 @@ export async function decideAgentTask(deps: WorkDeps, me: Me, id: string, decisi
       .update(agentTasks)
       .set({ state, decidedBy: me.id, decidedAt: sql`now()`, updatedAt: sql`now()` })
       .where(eq(agentTasks.id, id))
-    await recordAgentEvent(ctx, row, decision === 'accept' ? 'agent_task.accepted' : 'agent_task.discarded')
+    let dropped: string[] = []
+    let proposed = 0
+    if (decision === 'accept') {
+      await keepArtifacts(ctx.tx, id)
+      const decisions = (row.result as AgentResult | null)?.decisions ?? []
+      if (row.agendaId && decisions.length) {
+        const open = await undecidedOfMeeting(ctx.tx, row.agendaId)
+        for (const d of decisions) {
+          const disc = open.get(d.discussionId)
+          if (!disc?.projectId) continue
+          open.delete(d.discussionId)
+          await createProposal(ctx, {
+            projectId: disc.projectId,
+            workItemId: disc.workItemId,
+            kind: 'record_decision',
+            summary: [...disc.question].slice(0, 300).join(''),
+            reason: 'มติจากบันทึกการประชุมที่ runner จัดทำ',
+            payload: { discussionId: d.discussionId, decision: d.text, agentTaskId: id },
+            onBehalfOf: me.id,
+          })
+          proposed++
+        }
+      }
+    } else {
+      dropped = await dropArtifacts(ctx.tx, id)
+    }
+    await recordAgentEvent(ctx, row, decision === 'accept' ? 'agent_task.accepted' : 'agent_task.discarded', {
+      payload: { ...(proposed ? { decisionsProposed: proposed } : {}), ...(dropped.length ? { filesRemoved: dropped.length } : {}) },
+    })
+    return dropped
   })
+  if (deps.storage && keys.length) await removeObjects(deps.storage, keys)
 }
 
 /**
@@ -536,7 +664,7 @@ export async function confirmAgentTask(deps: WorkDeps, me: Me, id: string, input
     const repoIds = body.repoIds ? [...new Set(body.repoIds)] : row.repoIds
     const exec = body.exec === false ? false : row.exec
     const outputs = repoIds.length ? row.outputs : row.outputs.filter((o) => o !== 'patch')
-    const route = lightRunnable({ repoIds, exec, outputs }) ? 'gateway' : 'runner'
+    const route = lightRunnable({ repoIds, exec, outputs, needs: row.needs, artifactFormat: row.artifactFormat }) ? 'gateway' : 'runner'
     await ctx.tx
       .update(agentTasks)
       .set({
@@ -582,7 +710,16 @@ export async function runOnGateway(deps: WorkDeps, me: Me, id: string): Promise<
     if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh') throw invalidState('not_reroutable')
     await ctx.tx
       .update(agentTasks)
-      .set({ route: 'gateway', repoIds: [], exec: false, outputs: row.outputs.filter((o) => o !== 'patch'), updatedAt: sql`now()` })
+      .set({
+        route: 'gateway',
+        repoIds: [],
+        exec: false,
+        outputs: row.outputs.filter((o) => o !== 'patch'),
+        // Without a runner's tools: a file comes back as Markdown.
+        needs: [],
+        artifactFormat: row.artifactFormat ? 'md' : null,
+        updatedAt: sql`now()`,
+      })
       .where(eq(agentTasks.id, id))
     await recordAgentEvent(ctx, row, 'agent_task.rerouted', { payload: { route: 'gateway', repos: row.repoIds.length } })
     ctx.jobs.push({ name: 'agent-light-run', id })

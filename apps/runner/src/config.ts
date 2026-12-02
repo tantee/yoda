@@ -35,6 +35,10 @@ export const YODA_TOOLS = [
   'fetch_url',
   'list_stale_knowledge',
   'mark_knowledge_checked',
+  'get_artifact_template',
+  'attach_artifact',
+  'read_meeting',
+  'read_attachment',
 ] as const
 
 /** Core's web tools (1.19+): agent tasks that allow the web only; core refuses them for any other run (`web_off`). */
@@ -45,7 +49,12 @@ export const AGENT_WEB_TOOLS = ['web_search', 'fetch_url'] as const
  * versions and "still correct" checks. `list_stale_knowledge` and `mark_knowledge_checked` are for agent tasks only.
  */
 export const AGENT_KNOWLEDGE_TOOLS = ['write_knowledge', 'list_stale_knowledge', 'mark_knowledge_checked'] as const
-const AGENT_ONLY_TOOLS: readonly string[] = [...AGENT_WEB_TOOLS, 'list_stale_knowledge', 'mark_knowledge_checked']
+/**
+ * Core's file tools for agent tasks that hand back files or read a meeting or input files (core 1.24+): the Yoda
+ * templates, attaching a file, the meeting, the input files.
+ */
+export const AGENT_FILE_TOOLS = ['get_artifact_template', 'attach_artifact', 'read_meeting', 'read_attachment'] as const
+const AGENT_ONLY_TOOLS: readonly string[] = [...AGENT_WEB_TOOLS, 'list_stale_knowledge', 'mark_knowledge_checked', ...AGENT_FILE_TOOLS]
 
 /** The yoda tools an agent may call: those `disallowedTools` does not deny as `mcp__yoda__<tool>` (or `mcp__yoda`). */
 export const agentYodaTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
@@ -125,6 +134,16 @@ export const AGENT_WEB_TOOL_RULES = AGENT_WEB_TOOLS.map((t) => `mcp__yoda__${t}`
 export const agentWebTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
   cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_WEB_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
 
+/** The file tools a task with files may get on this runner: none the operator denied. */
+export const agentFileTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
+  cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_FILE_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
+
+/**
+ * Where an agent may write when its task hands back files: the `out/` folder of the run directory (its cwd), and
+ * nothing else (Claude Code path rules relative to the cwd).
+ */
+export const AGENT_OUT_RULES = ['Write(./out/**)', 'Edit(./out/**)', 'MultiEdit(./out/**)']
+
 /** The knowledge tools a task that hands back knowledge may get on this runner: none the operator denied. */
 export const agentKnowledgeTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
   cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_KNOWLEDGE_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
@@ -164,6 +183,13 @@ export const RunnerConfig = z.object({
    * Investigate preset runs tests this way. Empty: agent tasks read only.
    */
   agentExecTools: z.array(z.string().min(1)).default([]),
+  /**
+   * The runner's tool tags (§5.2): what agents can use on this machine, each with the commands it allows (Claude Code
+   * rules), e.g. `{ "office": ["Bash(soffice:*)", "Bash(pandoc:*)"], "python": ["Bash(python3:*)"] }`. Core offers a
+   * task that needs tags (a pptx needs `office`, data analysis `python`) only to runners that report them all; the
+   * agent of such a task may run the commands of the tags it needs.
+   */
+  agentTools: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'lowercase tag'), z.array(z.string().min(1))).default({}),
 })
 export type RunnerConfig = z.infer<typeof RunnerConfig>
 

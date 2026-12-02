@@ -1,6 +1,6 @@
 {
   "name": "@yoda/core",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -21,6 +21,7 @@
     "@fastify/multipart": "^10.1.9",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@node-rs/argon2": "2.2.2",
+    "@yoda/artifact-templates": "workspace:*",
     "@yoda/shared": "workspace:*",
     "ai": "^7.0.181",
     "drizzle-orm": "^0.45.0",

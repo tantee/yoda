@@ -288,6 +288,13 @@
       "when": 1796201694815,
       "tag": "0040_run_session_events",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796206201410,
+      "tag": "0041_agent_artifacts",
+      "breakpoints": true
     }
   ]
 }

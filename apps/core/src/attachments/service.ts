@@ -81,7 +81,8 @@ export async function listAttachments(
   projectId: string,
   filter: { workItemId?: string; taskId?: string },
 ): Promise<Attachment[]> {
-  const conds: SQL[] = [eq(attachments.projectId, projectId)]
+  // An agent task's draft files show on its card only, until its result is kept.
+  const conds: SQL[] = [eq(attachments.projectId, projectId), eq(attachments.draft, false)]
   if (filter.workItemId) conds.push(eq(attachments.workItemId, filter.workItemId))
   if (filter.taskId) conds.push(eq(attachments.taskId, filter.taskId))
   const rows = await db

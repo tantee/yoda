@@ -4,7 +4,8 @@ import { createMcpServer } from '../mcp/server.js'
 import type { RunnerCtx } from '../runners/claims.js'
 import { authenticateRunner, RUNNER_VERSION_HEADER } from '../runners/records.js'
 
-const MCP_BODY_LIMIT = 1024 * 1024
+// A file an agent hands back (attach_artifact: 20 MB, base64) fits; the proxy caps bodies at 32 MiB.
+const MCP_BODY_LIMIT = 28 * 1024 * 1024
 const PARSE_ERRORS = new Set(['FST_ERR_CTP_INVALID_JSON_BODY', 'FST_ERR_CTP_EMPTY_JSON_BODY'])
 
 const rpcError = (reply: FastifyReply, status: number, code: number, message: string) =>

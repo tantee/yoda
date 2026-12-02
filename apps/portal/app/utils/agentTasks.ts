@@ -1,4 +1,4 @@
-import type { AgentTask } from '@yoda/shared'
+import type { AgentArtifact, AgentTask } from '@yoda/shared'
 import { errorKey } from './errors'
 
 type T = (key: string, values?: Record<string, unknown>) => string
@@ -33,3 +33,17 @@ export const isLiveAgentTask = (task: Pick<AgentTask, 'state'>) => task.state ==
 export function agentTasksFor(tasks: AgentTask[], taskId?: string | null): AgentTask[] {
   return taskId ? tasks.filter(x => x.taskId === taskId) : tasks
 }
+
+/** The files of a task to list: originals only; a PDF render of one is reached through it (`previewId`). */
+export function listedArtifacts(all: AgentArtifact[]): AgentArtifact[] {
+  const previews = new Set(all.map(a => a.previewId).filter(Boolean))
+  return all.filter(a => !previews.has(a.id))
+}
+
+/** The PDF preview of an artifact, if the runner made one. */
+export function artifactPreview(all: AgentArtifact[], a: AgentArtifact | null): AgentArtifact | null {
+  return a?.previewId ? all.find(x => x.id === a.previewId) ?? null : null
+}
+
+/** A file size in words (KB under 1 MB, else MB with one decimal). */
+export const fileSize = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)

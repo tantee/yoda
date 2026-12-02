@@ -11,6 +11,7 @@ import {
   decideAgentTask,
   declineAgentTask,
   getAgentTask,
+  listAgendaAgentTasks,
   listAgentTasks,
   listProjectAgentTasks,
   runOnGateway,
@@ -85,6 +86,13 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     const { ids } = z.object({ ids: z.string().max(2000) }).parse(request.query)
     const list = ids.split(',').map((s) => s.trim()).filter(Boolean)
     return agentTasksByIds(app.deps.db, request.me, z.array(z.string().uuid()).max(50).parse(list))
+  })
+
+  /** A meeting's agent tasks (agenda and minutes), for its page. */
+  app.get('/agendas/:id/agent-tasks', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return listAgendaAgentTasks(app.deps.db, request.me, id)
   })
 
   app.get('/work-items/:id/agent-tasks', async (request) => {

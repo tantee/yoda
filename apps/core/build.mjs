@@ -1,10 +1,11 @@
 // Bundles core into dist/. Third-party deps stay external (installed in the image);
-// @yoda/shared ships TypeScript source, so it is inlined.
+// @yoda/shared and @yoda/artifact-templates ship TypeScript source, so they are inlined.
 import { cpSync, readFileSync } from 'node:fs'
 import { build } from 'esbuild'
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
-const external = Object.keys(pkg.dependencies).filter((d) => d !== '@yoda/shared')
+const INLINED = new Set(['@yoda/shared', '@yoda/artifact-templates'])
+const external = Object.keys(pkg.dependencies).filter((d) => !INLINED.has(d))
 
 // src/env-preload.ts must run before every external (the AI SDK reads the environment when it is imported). esbuild
 // places external imports where their module lands in the bundle (lazily loaded modules come first), so each entry

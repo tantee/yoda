@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AGENT_MAX_TIMEOUT_MINUTES, fillGoalTemplate, type AgentPresetView, type AgentTask, type Repo } from '@yoda/shared'
+import { AGENT_MAX_TIMEOUT_MINUTES, FILE_INPUT_AGENT_PRESETS, MEETING_AGENT_PRESETS, fillGoalTemplate, type Agenda, type AgentPresetView, type AgentTask, type ArtifactFormat, type Attachment, type Repo } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { agentErrorText } from '~/utils/agentTasks'
 
@@ -8,7 +8,9 @@ import { agentErrorText } from '~/utils/agentTasks'
  * form fills its goal template. Then the repos to read (default: the work item's, else the project's), whether
  * commands may run, and the time limit. On a work item, or (from the chat) on a project: `projects` lets the person
  * pick it, `conversationId` posts the card there. The server checks the rest (no-AI, active work item, repos linked
- * to the project, who may start the preset, the project policy).
+ * to the project, who may start the preset, the project policy). Phase 4: a preset that hands back a file offers its
+ * formats; the person may give input files of the project (required for translate and review), and a meeting
+ * (required for agenda and minutes; `agendaId` preselects it, from the agenda page).
  */
 const props = defineProps<{
   modelValue: boolean
@@ -18,6 +20,8 @@ const props = defineProps<{
   conversationId?: string | null
   /** From the personal chat: the projects to choose from. */
   projects?: { id: string; name: string }[]
+  /** From the agenda page: the meeting, preselected (with the agenda preset). */
+  agendaId?: string | null
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; created: [task: AgentTask] }>()
 
@@ -35,6 +39,11 @@ const repoIds = ref<string[]>([])
 const exec = ref(false)
 const web = ref(true)
 const timeout = ref(20)
+const files = ref<Attachment[]>([])
+const meetings = ref<Agenda[]>([])
+const format = ref<ArtifactFormat | null>(null)
+const inputIds = ref<string[]>([])
+const meeting = ref<string | null>(null)
 const busy = ref(false)
 const tried = ref(false)
 const error = ref('')
@@ -65,6 +74,15 @@ watch(preset, (p) => {
   timeout.value = p.timeoutMinutes
   fieldValues.value = Object.fromEntries(p.fields.map(f => [f.key, '']))
 })
+const isMeeting = computed(() => !!preset.value && !preset.value.id && (MEETING_AGENT_PRESETS as readonly string[]).includes(preset.value.key))
+const needsFiles = computed(() => !!preset.value && !preset.value.id && (FILE_INPUT_AGENT_PRESETS as readonly string[]).includes(preset.value.key))
+const formatItems = computed(() => (preset.value?.formats ?? []).map(f => ({ value: f, title: t(`agentTasks.format.${f}`) })))
+const fileItems = computed(() => files.value.filter(f => !f.noAi).map(f => ({ value: f.id, title: f.fileName })))
+const meetingItems = computed(() => meetings.value.map(a => ({ value: a.id, title: `${a.title} · ${new Date(a.meetingAt).toLocaleDateString(locale.value === 'th' ? 'th-TH' : 'en-GB')}` })))
+const inputsOk = computed(() => (!needsFiles.value || inputIds.value.length > 0) && (!isMeeting.value || !!meeting.value))
+watch(preset, (p) => {
+  format.value = p?.formats[0] ?? null
+})
 const fieldsOk = computed(() => (preset.value?.fields ?? []).every(f => !f.required || (fieldValues.value[f.key] ?? '').trim()))
 
 async function prepare() {
@@ -72,26 +90,35 @@ async function prepare() {
   tried.value = false
   goal.value = ''
   repoIds.value = []
+  inputIds.value = []
+  meeting.value = props.agendaId ?? null
   web.value = true
   fieldValues.value = {}
   if (!project.value) {
     presets.value = []
     repos.value = []
+    files.value = []
     return
   }
   try {
-    const [ps, rs] = await Promise.all([
+    const [ps, rs, fs, ms] = await Promise.all([
       api<AgentPresetView[]>(`/agent-presets?projectId=${project.value}`),
       api<Repo[]>(`/projects/${project.value}/repos`).catch(() => [] as Repo[]),
+      api<Attachment[]>(`/projects/${project.value}/attachments`).catch(() => [] as Attachment[]),
+      api<Agenda[]>('/agendas?upcoming=false').catch(() => [] as Agenda[]),
     ])
     presets.value = ps
     repos.value = rs
-    presetKey.value = ps.some(p => p.key === 'explore' && !p.id) ? 'explore' : (ps[0] ? choiceOf(ps[0]) : 'custom')
+    files.value = fs
+    meetings.value = ms.slice(0, 30)
+    const first = props.agendaId && ps.some(p => p.key === 'agenda' && !p.id) ? 'agenda' : 'explore'
+    presetKey.value = ps.some(p => p.key === first && !p.id) ? first : (ps[0] ? choiceOf(ps[0]) : 'custom')
     const p = ps.find(x => choiceOf(x) === presetKey.value)
     if (p) {
       exec.value = p.exec
       web.value = p.web
       timeout.value = p.timeoutMinutes
+      format.value = p.formats[0] ?? null
     }
   } catch (e) {
     error.value = t(errorKey(e))
@@ -108,7 +135,7 @@ watch(chosenProject, () => {
 
 async function submit() {
   tried.value = true
-  if (!goalOk.value || !fieldsOk.value || !project.value) return
+  if (!goalOk.value || !fieldsOk.value || !inputsOk.value || !project.value) return
   busy.value = true
   error.value = ''
   const p = preset.value
@@ -125,6 +152,9 @@ async function submit() {
         exec: exec.value,
         web: web.value,
         timeoutMinutes: timeout.value,
+        ...(format.value ? { artifactFormat: format.value } : {}),
+        ...(inputIds.value.length ? { attachmentIds: inputIds.value } : {}),
+        ...(meeting.value && (isMeeting.value || props.agendaId) ? { agendaId: meeting.value } : {}),
       },
     })
     emit('created', created)
@@ -208,6 +238,42 @@ async function submit() {
       class="mb-3"
       :error-messages="tried && !goalOk ? [t('agentTasks.dialog.goalMissing')] : []"
       data-testid="agent-goal"
+    />
+    <v-select
+      v-if="formatItems.length"
+      v-model="format"
+      :items="formatItems"
+      :label="t('agentTasks.dialog.format')"
+      :hint="t('agentTasks.dialog.formatHint')"
+      persistent-hint
+      class="mb-3"
+      data-testid="agent-format"
+    />
+    <v-select
+      v-if="isMeeting || agendaId"
+      v-model="meeting"
+      :items="meetingItems"
+      :label="t('agentTasks.dialog.meeting') + (isMeeting ? ' *' : '')"
+      :clearable="!isMeeting"
+      :no-data-text="t('agentTasks.dialog.noMeetings')"
+      class="mb-3"
+      :error-messages="tried && isMeeting && !meeting ? [t('agentTasks.dialog.meetingMissing')] : []"
+      data-testid="agent-meeting"
+    />
+    <v-select
+      v-if="fileItems.length || needsFiles"
+      v-model="inputIds"
+      :items="fileItems"
+      multiple
+      chips
+      closable-chips
+      :label="t('agentTasks.dialog.inputs') + (needsFiles ? ' *' : '')"
+      :hint="t('agentTasks.dialog.inputsHint')"
+      persistent-hint
+      :no-data-text="t('agentTasks.dialog.noFiles')"
+      class="mb-3"
+      :error-messages="tried && needsFiles && !inputIds.length ? [t('agentTasks.dialog.inputsMissing')] : []"
+      data-testid="agent-inputs"
     />
     <v-select
       v-if="repos.length"

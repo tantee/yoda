@@ -372,6 +372,28 @@ three lost batches, a refused token or a core without the endpoint (older than 1
 that run. Core keeps at most 2,000 steps per run and removes them 90 days after the run ended. A runner older than
 1.23.0 keeps working; its runs show the progress notes only.
 
+**Files: decks, minutes, reports (1.24.0).** A task whose outputs include `artifact` hands back files. The runner
+creates `out/` in the task folder, lets the agent write there only (Claude: `Write(./out/**)` and `Edit(./out/**)`;
+Codex: `workspace-write`), and after the run uploads every file in `out/` with `attach_artifact` (originals before
+their PDF renders; titles and `previewOf` from the agent's `"artifacts"` note). Input files of the task are copied
+into `in/` with `read_attachment` (`binary: true`). The agent calls `get_artifact_template` for the Yoda style guide
+and starting files (`packages/artifact-templates`: Markdown agenda, minutes and report, an HTML deck and document,
+Mermaid, SVG; HTML gets the IBM Plex Sans Thai fonts embedded at `/*yoda:fonts*/`), and `read_meeting` for an
+agenda or minutes task. Office formats and data analysis need tools on the machine: list them by tag in the
+runner config, each with the commands it allows, e.g.:
+
+```json
+"agentTools": {
+  "office": ["Bash(soffice:*)", "Bash(pandoc:*)"],
+  "python": ["Bash(python3:*)"]
+}
+```
+
+The runner reports the tags (`list_available_tasks` sends `agent.tools`); a task that `needs` a tag is listed only
+to runners that have it, and tasks with files, inputs or a meeting only to runners that send tags at all (1.24.0 and
+later). When the minutes find decisions (`"decisions": [{ "discussionId", "text" }]` in the result note), keeping
+the result proposes each one (`record_decision`); people record it.
+
 **The agent can read the runner's secrets.** The agent runs as the same OS user as the runner, so it
 can read anything that user can: the MCP config file the runner writes for it, the runner config (with
 its token), the runner's environment (e.g. via `/proc`) and any credentials in that user's home. Use

@@ -386,6 +386,7 @@ export const EventType = z.enum([
    */
   'agent_task.proposed', 'agent_task.confirmed', 'agent_task.declined', 'agent_task.skipped', 'agent_task.rerouted',
   'agent_preset.saved', 'agent_preset.archived',
+  'agent_task.artifact',
   /** Live-only (never stored in `events`): a message was posted in `conversationId`. */
   'message.created',
   /** Live-only (never stored in `events`): a notification was created for `personId`. */

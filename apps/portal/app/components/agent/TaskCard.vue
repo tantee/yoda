@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import type { AgentTask } from '@yoda/shared'
+import type { AgentArtifact, AgentTask } from '@yoda/shared'
 import { localized } from '~/utils/localized'
-import { agentReasonText, isLiveAgentTask } from '~/utils/agentTasks'
+import { agentReasonText, artifactPreview, fileSize, isLiveAgentTask, listedArtifacts } from '~/utils/agentTasks'
 
 /**
  * One agent task: state, who asked, the goal, the latest progress while it runs, and the result as a draft
- * (summary, full report, evidence, proposed patch) with keep / discard. Every action is the parent's.
+ * (summary, full report, evidence, proposed patch) with keep / discard. Every action is the parent's. Files it
+ * handed back (phase 4) are listed with a preview (drafts until kept; a PDF render sits under its original), and the
+ * decisions minutes found, which keeping turns into proposals on their discussions.
  */
 const props = defineProps<{
   task: AgentTask
@@ -24,6 +26,16 @@ const showReport = ref(false)
 const showGoal = ref(false)
 const copied = ref(false)
 const sessionOpen = ref(false)
+const previewing = ref<AgentArtifact | null>(null)
+const showPreview = ref(false)
+/** The files to list: originals, each with its PDF preview (a preview is not listed on its own). */
+const files = computed(() => listedArtifacts(props.task.artifacts ?? []))
+const previewOf = (a: AgentArtifact | null) => artifactPreview(props.task.artifacts ?? [], a)
+const FILE_ICONS: Record<string, string> = { md: 'mdi-language-markdown-outline', html: 'mdi-presentation', svg: 'mdi-vector-square', mermaid: 'mdi-sitemap-outline', csv: 'mdi-table', pdf: 'mdi-file-pdf-box', docx: 'mdi-file-word-outline', pptx: 'mdi-file-powerpoint-outline', xlsx: 'mdi-file-excel-outline' }
+function open(a: AgentArtifact) {
+  previewing.value = a
+  showPreview.value = true
+}
 
 const title = computed(() => {
   const own = props.task.presetTitle ?? props.presetTitle
@@ -81,6 +93,9 @@ async function copyPatch() {
     <p v-if="task.route === 'gateway'" class="text-caption text-medium-emphasis mb-1" data-testid="agent-gateway">
       <v-icon icon="mdi-creation-outline" size="14" aria-hidden="true" /> {{ t('agentTasks.card.gatewayRoute') }}
     </p>
+    <p v-if="task.attachments?.length" class="text-caption text-medium-emphasis mb-1" data-testid="agent-inputs">
+      <v-icon icon="mdi-paperclip" size="14" aria-hidden="true" /> {{ t('agentTasks.card.inputs', { files: task.attachments.map(a => a.fileName).join(', ') }) }}
+    </p>
     <p v-if="task.repos.length" class="text-caption text-medium-emphasis mb-2">
       <v-icon icon="mdi-source-branch" size="14" aria-hidden="true" />
       <code v-for="(r, i) in task.repos" :key="r.id">{{ i ? ', ' : ' ' }}{{ r.path }}</code>
@@ -114,6 +129,24 @@ async function copyPatch() {
           </ul>
         </template>
       </div>
+      <template v-if="files.length">
+        <h3 class="agent-card__label">{{ t('agentTasks.files.title') }}</h3>
+        <ul class="agent-card__files" data-testid="agent-files">
+          <li v-for="f in files" :key="f.id">
+            <v-btn variant="text" size="small" class="px-1 text-none" :prepend-icon="FILE_ICONS[f.format] ?? 'mdi-file-outline'" data-testid="agent-file" @click="open(f)">{{ f.title }}</v-btn>
+            <span class="text-caption text-medium-emphasis">{{ f.fileName }} · {{ fileSize(f.sizeBytes) }}</span>
+            <v-chip v-if="f.draft" size="x-small" color="warning" variant="tonal">{{ t('agentTasks.files.draft') }}</v-chip>
+          </li>
+        </ul>
+        <p class="text-caption text-medium-emphasis mb-0">{{ t(task.state === 'submitted' ? 'agentTasks.files.keepNote' : 'agentTasks.files.byRunnerNote') }}</p>
+      </template>
+      <template v-if="result.decisions?.length">
+        <h3 class="agent-card__label">{{ t('agentTasks.card.decisions') }}</h3>
+        <ul class="agent-card__evidence" data-testid="agent-decisions">
+          <li v-for="d in result.decisions" :key="d.discussionId">{{ d.text }}</li>
+        </ul>
+        <p v-if="task.state === 'submitted'" class="text-caption text-medium-emphasis mb-0">{{ t('agentTasks.card.decisionsNote') }}</p>
+      </template>
       <template v-if="result.patch">
         <div class="d-flex align-center justify-space-between mt-2">
           <h3 class="agent-card__label mb-0">{{ t('agentTasks.card.patch') }}</h3>
@@ -158,6 +191,7 @@ async function copyPatch() {
       </template>
     </div>
     <RunnerSessionDialog v-model="sessionOpen" :source="{ kind: 'agentTask', id: task.id }" :subtitle="title" />
+    <AgentArtifactPreview v-model="showPreview" :artifact="previewing" :preview="previewOf(previewing)" />
   </article>
 </template>
 
@@ -175,6 +209,8 @@ async function copyPatch() {
 .agent-card__evidence { padding-left: 1.25rem; font-size: .875rem; }
 .agent-card__evidence code { overflow-wrap: anywhere; }
 .agent-card__patch { max-height: 360px; overflow: auto; padding: 8px; font-size: .8125rem; background: rgba(128, 128, 128, 0.12); border-radius: 4px; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+.agent-card__files { list-style: none; padding: 0; margin: 0 0 4px; }
+.agent-card__files li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .agent-card__proposed { padding: 8px 12px; background: rgba(var(--v-theme-warning), 0.08); border-radius: 4px; }
 .agent-card__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 </style>

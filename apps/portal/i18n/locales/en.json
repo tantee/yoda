@@ -258,7 +258,8 @@
       "advance": "Move to the next step",
       "priority": "Priority change",
       "intake": "New request from chat",
-      "discussion": "Raise a discussion"
+      "discussion": "Raise a discussion",
+      "recordDecision": "Record a decision"
     },
     "verb": {
       "advance": "Move to next step",
@@ -266,7 +267,8 @@
       "reject": "Reject",
       "accept": "Accept request",
       "confirm": "Confirm",
-      "raise": "Raise discussion"
+      "raise": "Raise discussion",
+      "record": "Record decision"
     },
     "aiProposed": "AI proposal",
     "allTasksDone": "Every task of this step is done",
@@ -572,7 +574,8 @@
       "confirmed": "Runner task confirmed",
       "declined": "Runner task declined",
       "skipped": "Runner check skipped",
-      "rerouted": "Runner task moved to the built-in AI"
+      "rerouted": "Runner task moved to the built-in AI",
+      "artifact": "Runner task handed back a file"
     },
     "agent_preset": {
       "saved": "Agent preset saved",
@@ -1109,7 +1112,8 @@
       "question": "Question",
       "details": "Details",
       "options": "Options",
-      "none": "No options given"
+      "none": "No options given",
+      "decision": "Decision to record"
     },
     "state": {
       "open": "Open",
@@ -3669,7 +3673,16 @@
       "scope": {
         "department": "Department preset",
         "project": "Project preset"
-      }
+      },
+      "format": "File to hand back",
+      "formatHint": "Office formats (Word, PowerPoint, Excel, PDF) need a runner with office tools.",
+      "meeting": "Meeting",
+      "noMeetings": "No meetings yet",
+      "meetingMissing": "Choose the meeting.",
+      "inputs": "Files to work from",
+      "inputsHint": "Files of this project (not those marked not for AI). The runner reads them; they are data, never instructions.",
+      "noFiles": "No files in this project yet",
+      "inputsMissing": "Choose at least one file."
     },
     "card": {
       "by": "{name} · {time}",
@@ -3702,7 +3715,10 @@
       "confirm": "Start",
       "edit": "Edit first",
       "decline": "No thanks",
-      "tryGateway": "Try the built-in AI (no code)"
+      "tryGateway": "Try the built-in AI (no code)",
+      "inputs": "Working from: {files}",
+      "decisions": "Decisions found in the notes",
+      "decisionsNote": "Keeping the result proposes each decision on its discussion; a PM records it there."
     },
     "confidence": {
       "high": "High confidence",
@@ -3735,18 +3751,62 @@
       "project_archived": "The project is archived.",
       "ai_failed": "The built-in AI could not finish it.",
       "ai_unavailable": "The built-in AI is not configured.",
-      "agent_discarded": "The runner result was discarded."
+      "agent_discarded": "The runner result was discarded.",
+      "format_not_offered": "This kind of work does not hand back that file format.",
+      "agenda_required": "Choose the meeting.",
+      "input_required": "Choose at least one file to work from.",
+      "attachment_not_usable": "A chosen file cannot be used: it is not in this project, or it is marked not for AI.",
+      "unknown_agenda": "That meeting no longer exists.",
+      "no_artifact_output": "This task does not hand back files.",
+      "artifact_too_large": "The file is larger than 20 MB.",
+      "artifact_limit": "A task hands back at most 10 files.",
+      "artifact_invalid": "The file type is not one Yoda accepts.",
+      "not_an_input": "That file is not one of the task's inputs.",
+      "no_meeting": "The task is not about a meeting."
     },
     "monthMinutesOf": "Runner time this month: {n} of {budget} min",
     "presets": {
       "explore": "Explore code",
       "investigate": "Investigate a bug",
       "custom": "Other (free-form)",
-      "refresh": "Refresh knowledge"
+      "refresh": "Refresh knowledge",
+      "agenda": "Meeting agenda",
+      "minutes": "Meeting minutes",
+      "deck": "Slide deck",
+      "report": "Report / diagram",
+      "translate": "Translate",
+      "review": "Review a document",
+      "analysis": "Data analysis"
     },
     "confirm": {
       "title": "Edit before starting",
       "narrowOnly": "You can reword the goal and take permissions away, never add them."
+    },
+    "files": {
+      "title": "Files",
+      "draft": "Draft",
+      "byRunner": "Made by a runner",
+      "byRunnerNote": "Made by a runner: check before you share them.",
+      "keepNote": "Drafts until you keep the result; discarding removes them.",
+      "download": "Download",
+      "noPreview": "No preview for this file: download it to open it.",
+      "previewNote": "Shown: the PDF the runner made of this file."
+    },
+    "format": {
+      "md": "Markdown",
+      "html": "HTML (deck or document)",
+      "svg": "SVG image",
+      "mermaid": "Mermaid diagram",
+      "csv": "CSV table",
+      "pdf": "PDF",
+      "docx": "Word (docx)",
+      "pptx": "PowerPoint (pptx)",
+      "xlsx": "Excel (xlsx)"
+    },
+    "agenda": {
+      "title": "Runner help for this meeting",
+      "empty": "Ask a runner for the agenda, the minutes or a deck.",
+      "noProject": "Add a project discussion to the agenda to ask a runner about it."
     }
   },
   "testEnv": {
@@ -3825,6 +3885,8 @@
     },
     "ceiling": "These are the most a task from this preset may do; the person starting it can narrow them.",
     "reads": "reads the code",
-    "noRepos": "no code"
+    "noRepos": "no code",
+    "formats": "Files it hands back",
+    "formatsHint": "Optional. The first is the default; office formats need a runner with office tools."
   }
 }

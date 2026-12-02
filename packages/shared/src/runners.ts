@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { KnowledgeDueReason, KnowledgeSources, KnowledgeType } from './knowledge.js'
-import { AgentResult } from './agent-tasks.js'
+import { AgentResult, ArtifactFormat, RunnerToolTag } from './agent-tasks.js'
 
 const uuid = z.string().uuid()
 
@@ -174,6 +174,14 @@ export const ClaimRefusal = z.enum([
   /** An agent task's run may not open merge requests or ask people, nor write knowledge unless its outputs include it. */
   'read_only_task',
   'web_off',
+  /** `attach_artifact` on a task that hands back no file, a file over 20 MB or beyond 10 per task, a bad file. */
+  'no_artifact_output',
+  'artifact_too_large',
+  'artifact_limit',
+  'artifact_invalid',
+  /** `read_attachment` of a file that is not one of the task's inputs; `read_meeting` on a task with no meeting. */
+  'not_an_input',
+  'no_meeting',
   /** The project's (or the department's) runner minutes for the month are spent (D10). */
   'budget_exceeded',
 ])
@@ -212,6 +220,11 @@ export const ListTasksInput = z.object({
       repos: z.array(z.string().max(300)).max(500),
       /** The runner handles agent tasks with no work item (runner 1.21+); older runners are never offered them. */
       unanchored: z.boolean().optional(),
+      /**
+       * The runner's tool tags (§5.2, runner 1.24+: `office`, `python`, …): a task that needs tags is listed only when
+       * they are all here. Older runners send none, so they are never offered such tasks.
+       */
+      tools: z.array(RunnerToolTag).max(30).optional(),
     })
     .optional(),
 })
@@ -281,6 +294,33 @@ export const MarkCheckedInput = RunRef.extend({
   note: z.string().trim().max(500).optional(),
 })
 export type MarkCheckedInput = z.infer<typeof MarkCheckedInput>
+
+/**
+ * `attach_artifact` (agent runs whose task hands back a file, §7): one file, as text (`content`, the text formats)
+ * or base64 (`contentBase64`, at most 20 MB), with a title. It lands as a draft on the task's anchor. `previewOf`
+ * names an earlier file of the same run (its file name) this one is a PDF render of.
+ */
+export const AttachArtifactInput = RunRef.extend({
+  fileName: z.string().trim().min(1).max(120),
+  title: z.string().trim().max(200).optional(),
+  format: ArtifactFormat.optional(),
+  content: z.string().max(5_000_000).optional(),
+  contentBase64: z.string().max(28_000_000).optional(),
+  previewOf: z.string().trim().max(120).optional(),
+})
+export type AttachArtifactInput = z.infer<typeof AttachArtifactInput>
+
+/** `read_meeting`: the task's meeting (agenda) with its discussions, briefs, responses and decisions. */
+export const ReadMeetingInput = RunRef
+export type ReadMeetingInput = z.infer<typeof ReadMeetingInput>
+
+/** `read_attachment`: an input file of the task, as extracted text, or (`binary`) base64 for tools such as office. */
+export const ReadAttachmentInput = RunRef.extend({ attachmentId: z.string().uuid(), binary: z.boolean().optional() })
+export type ReadAttachmentInput = z.infer<typeof ReadAttachmentInput>
+
+/** `get_artifact_template`: the Yoda template and style guide for a format (default: the task's; optionally a kind: deck, minutes, …). */
+export const ArtifactTemplateInput = RunRef.extend({ format: ArtifactFormat.optional(), kind: z.string().trim().max(40).optional() })
+export type ArtifactTemplateInput = z.infer<typeof ArtifactTemplateInput>
 
 export const ProgressInput = RunRef.extend({ note: z.string().min(1).max(4000) })
 export type ProgressInput = z.infer<typeof ProgressInput>

@@ -27,6 +27,13 @@ const addId = ref<string | null>(null)
 
 const { dateTimeLong: fmt } = useDateFormat()
 const ids = computed(() => agenda.value?.items.map(i => i.discussionId) ?? [])
+/** The projects of the agenda's discussions: where a runner task about the meeting may run. */
+const agendaProjects = computed(() => {
+  const m = new Map<string, string>()
+  for (const d of Object.values(full.value)) if (d.projectId && d.projectName) m.set(d.projectId, d.projectName)
+  return [...m].map(([pid, name]) => ({ id: pid, name }))
+})
+const { me: viewer } = useMe()
 const addItems = computed(() => candidates.value.filter(c => !ids.value.includes(c.id)).map(c => ({ value: c.id, title: c.question, subtitle: c.projectName ?? t('discussions.department') })))
 
 let seq = 0
@@ -221,6 +228,7 @@ async function deleteAgenda() {
             <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="!addId" :loading="busy" data-testid="add-btn" @click="add">{{ t('discussions.agenda.addAction') }}</v-btn>
           </div>
         </v-card>
+        <AgentAgendaTasks v-if="viewer?.isStaff" class="mt-6" :agenda-id="id" :projects="agendaProjects" />
       </div>
 
       <!-- Printable layout: shown only when printing. -->

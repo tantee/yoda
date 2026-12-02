@@ -180,6 +180,7 @@ const PROPOSAL_TITLE: Record<ProposalKind, string> = {
   priority_change: 'รอยืนยันการเปลี่ยนความสำคัญ',
   create_work_item: 'รอยืนยันการสร้างงานใหม่',
   raise_discussion: 'รอยืนยันการยกประเด็นหารือ',
+  record_decision: 'รอยืนยันการบันทึกมติจากบันทึกการประชุม',
 }
 
 /**
