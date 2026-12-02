@@ -1,6 +1,9 @@
 # Test environments: a place to test each change before release (proposal)
 
-Status: **draft for the owner**, 2026-12-02. Nothing here is built. §11 lists the decisions (D1–D12).
+Status: **approved 2026-12-02**, with every §11 recommendation (D1–D12) as written. The owner added: if
+infra-control-panel does not fit or should be improved, improve it. So the five infra-control-panel additions in
+§7.3 are being made now, in that repository, rather than left in its backlog. Implementation plan for Yoda's
+phase 1: `docs/superpowers/plans/2026-12-02-test-environments-phase-1.md`.
 
 Owner request: when a change (a new function or a bug fix) is made through Yoda, it should be deployed somewhere
 testers can try it before release. Testers report defects with the Yoda Tester extension, and those defects should
@@ -399,8 +402,10 @@ For phase 3 previews, used **by CI on the test host**:
    external object-sync sources on that host.
 5. Optional: a template parameter for the seed job (a one-shot container run after the database is up).
 
-These belong to infra-control-panel's own backlog, as an issue on the hospital GitLab. This proposal does not
-change that repository.
+Update after approval: the owner asked for these to be done now, so they are being built in the
+infra-control-panel repository itself (on the hospital GitLab), in parallel with Yoda's phase 1. Yoda's own code
+does not depend on them: phase 1 works with any deploy method that reports a GitLab environment or a GitHub
+deployment.
 
 Nothing from **rama-host-agent** is reused for deployment. Its only link is §2.2: a host-agent-dependent work item
 should name it, so testers with the hardware are chosen.
@@ -493,4 +498,5 @@ declares a GitLab environment or GitHub deployment with a URL.
   reaches production is unchanged.
 - Building images or editing projects' pipelines from Yoda.
 - Load or performance test environments.
-- Changes to infra-control-panel or rama-host-agent (listed in §7.3 for their own backlogs).
+- Changes to infra-control-panel or rama-host-agent in this repository (the §7.3 additions are made in
+  infra-control-panel's own repository).
