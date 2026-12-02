@@ -1388,6 +1388,9 @@
     "done": "เสร็จสิ้น",
     "run": {
       "chip": "{state} · {name}",
+      "failedReason": "สาเหตุที่ไม่สำเร็จ: {reason}",
+      "showReason": "ดูสาเหตุ",
+      "hideReason": "ซ่อนสาเหตุ",
       "runningOn": "กำลังทำบน {name}",
       "heartbeat": "ติดต่อล่าสุด {n} นาทีที่แล้ว",
       "branch": "branch {branch}"

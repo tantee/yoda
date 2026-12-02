@@ -239,6 +239,33 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect((await run()).ok).toBe(false)
   })
 
+  // The 2026-12-02 false failure: `verbose: true` in the user's settings makes `--output-format json` print an
+  // array of every message, which the runner did not read, so a finished run was released as failed.
+  it('reads the result from stream-json lines, a verbose json array, or a single object', async () => {
+    const run = () => claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000 })
+    const init = { type: 'system', subtype: 'init', session_id: 's1' }
+    const assistant = { type: 'assistant', message: { content: [{ type: 'text', text: 'working' }] } }
+    const after = { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+    const lines = [init, assistant, claudeResult, after].map((m) => JSON.stringify(m)).join('\n')
+    writeFileSync(join(out, 'stream.jsonl'), `${lines}\nnot json\n`)
+    stub('claude', `cat > /dev/null\ncat "$STUB_OUT/stream.jsonl"`)
+    expect(await run()).toMatchObject({ ok: true, summary: 'Fixed the login button.', usage: { model: 'claude-main-x' } })
+    writeFileSync(join(out, 'array.json'), `${JSON.stringify([init, assistant, claudeResult])}\n`)
+    stub('claude', `cat > /dev/null\ncat "$STUB_OUT/array.json"`)
+    expect(await run()).toMatchObject({ ok: true, summary: 'Fixed the login button.' })
+    writeFileSync(join(out, 'pretty.json'), JSON.stringify([init, claudeResult], null, 2))
+    stub('claude', `cat > /dev/null\ncat "$STUB_OUT/pretty.json"`)
+    expect(await run()).toMatchObject({ ok: true, summary: 'Fixed the login button.' })
+  })
+
+  it('keeps the newest output when the agent prints more than the cap, so the final result is still read', async () => {
+    // ~20 MB of messages before the result line: the head is dropped, the result line kept.
+    writeFileSync(join(out, 'big-line.json'), JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'x'.repeat(1024 * 1024) }] } }))
+    stub('claude', `cat > /dev/null\ni=0; while [ $i -lt 20 ]; do cat "$STUB_OUT/big-line.json"; echo; i=$((i+1)); done\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    const r = await claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 30_000 })
+    expect(r).toMatchObject({ ok: true, summary: 'Fixed the login button.' })
+  })
+
   it('kills the whole process tree on timeout', async () => {
     stub(
       'claude',

@@ -34,7 +34,7 @@ import { raiseFromRunnerTask } from '../discussions/service.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderCode, renderContextPack, type RunCode } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
-import { createEntry, proposeVersion } from '../knowledge/service.js'
+import { createAiEntryOnce, createEntry, proposeVersion } from '../knowledge/service.js'
 import { notify } from '../notifications/service.js'
 import { runWork, recordEvent, type WorkCtx } from '../work/context.js'
 import { lockItem, submitRunnerResult, submitTask, type WorkItemRow } from '../work/engine.js'
@@ -205,7 +205,18 @@ export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: Wri
     if (input.supersedes) {
       return proposeVersion(ctx, rc.owner, { targetId: input.supersedes, projectId: task.projectId, title: input.title, body: input.body, sources: input.sources, sourceRef: task.id })
     }
-    return writeDraft(ctx, rc, task, { type: input.type, title: input.title, body: input.body, sources: input.sources })
+    // Once per task and title: a retried run does not post the same entry twice (see `createAiEntryOnce`).
+    return createAiEntryOnce(ctx, rc.owner, {
+      scope: 'work_item',
+      projectId: task.projectId,
+      workItemId: task.workItemId,
+      type: input.type,
+      title: input.title,
+      body: input.body,
+      sources: input.sources,
+      noAi: false,
+      sourceRef: task.id,
+    })
   })
 }
 

@@ -4,7 +4,7 @@ import { invalidState } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { knowledgeEntries } from '../db/schema.js'
 import { dueExpr } from '../knowledge/due.js'
-import { createEntry, markChecked, proposeVersion } from '../knowledge/service.js'
+import { createAiEntryOnce, markChecked, proposeVersion } from '../knowledge/service.js'
 import { asOwner, nowOf, type RunnerCtx, type RunnerDeps } from '../runners/claims.js'
 import { runWork } from '../work/context.js'
 import { liveAgentRun, lockLiveAgentRun } from './runs.js'
@@ -85,7 +85,8 @@ export async function agentWriteKnowledge(deps: RunnerDeps, rc: RunnerCtx, input
       const target = await taskEntry(ctx.tx, task, input.supersedes)
       return proposeVersion(ctx, rc.owner, { targetId: target.id, projectId: task.projectId, title: input.title, body: input.body, sources: input.sources, sourceRef: task.id })
     }
-    return createEntry(ctx, rc.owner, {
+    // Once per task and title: a retried run does not post the same entry twice (see `createAiEntryOnce`).
+    return createAiEntryOnce(ctx, rc.owner, {
       scope: task.workItemId ? 'work_item' : 'project',
       projectId: task.projectId,
       workItemId: task.workItemId ?? undefined,

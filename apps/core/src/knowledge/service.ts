@@ -263,6 +263,41 @@ export async function createEntry(ctx: WorkCtx, me: Me | null, input: CreateInpu
   return row!.id
 }
 
+/**
+ * An AI draft written once per task and title (`write_knowledge` from a run, `sourceRef` = the task). A retried run
+ * that writes the same entry again (same task, type and title, where it lives) updates the earlier draft instead of
+ * adding a duplicate: the same text is a no-op, changed text a new draft version. An entry a person has confirmed
+ * meanwhile is left as it is (AI text never replaces a person's confirmation; a run proposes changes with
+ * `supersedes`). Callers hold the task's lock, so two writes of one title cannot race. Returns the current id.
+ */
+export async function createAiEntryOnce(ctx: WorkCtx, me: Me | null, input: CreateInput & { sourceRef: string }): Promise<string> {
+  const k = knowledgeEntries
+  const [prior] = await ctx.tx
+    .select()
+    .from(k)
+    .where(
+      and(
+        eq(k.sourceKind, 'ai'),
+        eq(k.sourceRef, input.sourceRef),
+        eq(k.type, input.type),
+        eq(k.title, input.title),
+        isNull(k.supersededAt),
+        isNull(k.supersedesId),
+        input.workItemId ? eq(k.workItemId, input.workItemId) : isNull(k.workItemId),
+      ),
+    )
+    .orderBy(desc(k.createdAt))
+    .limit(1)
+    .for('update')
+  if (!prior) return createEntry(ctx, me, { ...input, sourceKind: 'ai', status: 'draft' })
+  await assertWritable(ctx.tx, me, prior.projectId)
+  if (prior.status !== 'draft') return prior.id
+  const body = input.body ?? ''
+  const sources = cleanSources(input.sources)
+  if (prior.body === body && JSON.stringify(prior.sources) === JSON.stringify(sources)) return prior.id
+  return insertNextVersion(ctx, prior, { body, sources, status: 'draft' }, 'knowledge.updated')
+}
+
 /** Locks the row; 404 unless it exists and is visible, 403/404 unless writable, 409 if superseded. */
 async function lockCurrent(ctx: WorkCtx, me: Me | null, id: string): Promise<EntryRow> {
   const [row] = await ctx.tx.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, id)).for('update')

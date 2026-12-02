@@ -152,6 +152,8 @@ export const TaskRunSummary = z.object({
   runnerName: z.string(),
   heartbeatAt: z.string(),
   branch: z.string().nullable(),
+  /** Why the run failed, as the runner reported it (credential-free, at most 500 chars); null otherwise. */
+  error: z.string().nullable().optional(),
 })
 export type TaskRunSummary = z.infer<typeof TaskRunSummary>
 

@@ -50,6 +50,8 @@ export function heartbeatInterval(leaseExpiresAt: string | undefined, now = Date
   if (!(left > 0)) return HEARTBEAT_MS
   return Math.max(HEARTBEAT_MIN_MS, Math.min(HEARTBEAT_MS, Math.floor(left / 3)))
 }
+/** Added to a code run's result when the agent made no commits: nothing was pushed and no merge request opened. */
+export const NO_CODE_CHANGES = 'ไม่มีการเปลี่ยนแปลงโค้ด: agent ไม่ได้ commit จึงไม่มี merge request / No code changes: the agent made no commits, so no merge request was opened.'
 const LEFTOVERS_MESSAGE = 'yoda: uncommitted changes from agent run'
 /** Capabilities whose result is a merge request; the others submit their summary only. */
 const CODE_CAPABILITIES: RunnerCapability[] = ['code-change']
@@ -216,7 +218,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   const agentSpaces: { key: string; ws: Workspace }[] = []
   let agentRunDir: string | undefined
   let lockKey = ''
+  /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
   const release = async (failed: boolean, reason: string) => {
+    if (failed) log(`run ${runId}: failed: ${reason}`)
     try {
       await core.releaseTask({ runId, failed, reason })
     } catch (err) {
@@ -400,10 +404,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
     }
 
-    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, note].filter(Boolean).join('\n\n')
+    // A code step whose agent changed nothing is done all the same: say so, so nobody waits for a merge request.
+    const noChanges = code && !mrUrl ? NO_CODE_CHANGES : null
+    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, note].filter(Boolean).join('\n\n')
     const usage: RunUsage | undefined = result.usage
     const { outcome } = await onRun(() => core.submitResult({ runId, text: text.slice(0, 50000), ...(usage ? { usage } : {}) }))
-    log(`run ${runId}: submitted (${outcome})`)
+    log(`run ${runId}: submitted (${outcome})${noChanges ? ', no code changes' : ''}`)
     return { status: 'submitted', runId, outcome, mrUrl }
   } catch (err) {
     if (err instanceof Stop) {
@@ -416,7 +422,6 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await release(false, `runner_environment: ${error}`.slice(0, 500))
       return { status: 'environment', runId, error, fatal: err.fatal }
     }
-    log(`run ${runId}: failed: ${error}`)
     await release(true, error)
     return { status: 'failed', runId, error }
   } finally {

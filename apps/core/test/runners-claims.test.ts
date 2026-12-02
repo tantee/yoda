@@ -487,6 +487,16 @@ describe('task view', () => {
     expect(withContext!.capability).toBe('code-change')
   })
 
+  it('staff see why the latest run failed; other states carry no error', async () => {
+    const db = await testDb()
+    const rc = await runner(owner)
+    const { run } = await claimTask(deps, rc, implement.id)
+    await releaseRun(deps, rc, { runId: run.id, failed: true, reason: 'claude printed no JSON result' })
+    const t = (await getWorkItemDetail(db, owner, itemId)).tasks.find((x) => x.id === implement.id)!
+    expect(t.run).toMatchObject({ state: 'failed', error: 'claude printed no JSON result' })
+    expect((await getTask(db, owner, implement.id)).run).toMatchObject({ state: 'failed', error: 'claude printed no JSON result' })
+  })
+
   it('staff see the latest run on the task detail too', async () => {
     const db = await testDb()
     const rc = await runner(owner)

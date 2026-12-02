@@ -40,6 +40,8 @@ export function runProcess(
     killGraceMs?: number
     /** Each complete stdout line as it arrives (an event stream); errors it throws are ignored. */
     onStdoutLine?: (line: string) => void
+    /** Past the 16 MB cap, keep the newest output instead of the oldest (line-oriented output read from the end). */
+    keepStdoutTail?: boolean
   },
 ): Promise<ProcessResult> {
   const grace = opts.killGraceMs ?? 5000
@@ -88,11 +90,15 @@ export function runProcess(
       clearTimeout(timer)
       if (killTimer) clearTimeout(killTimer)
       opts.signal?.removeEventListener('abort', onAbort)
+      if (opts.keepStdoutTail && stdout.length > MAX_OUTPUT) stdout = stdout.slice(-MAX_OUTPUT)
       resolve({ code, signal, stdout, stderr, timedOut, aborted, spawnError })
     }
 
     child.stdout.setEncoding('utf8').on('data', (d: string) => {
-      if (stdout.length < MAX_OUTPUT) stdout += d
+      if (opts.keepStdoutTail) {
+        stdout += d
+        if (stdout.length > MAX_OUTPUT * 2) stdout = stdout.slice(-MAX_OUTPUT)
+      } else if (stdout.length < MAX_OUTPUT) stdout += d
       if (!opts.onStdoutLine) return
       const parts = (partial + d).split('\n')
       partial = parts.pop() ?? ''

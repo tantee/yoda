@@ -4,6 +4,38 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.24.1 — 2026-12-02
+
+A runner run whose agent finished is no longer reported failed, and when a run does fail, the runner log and the
+task page say why. Nothing to do before or after upgrading from 1.24.0; update runners to 1.24.1 (`yoda-runner
+upgrade` or the install one-liner) for the runner fix.
+
+### Runners
+
+- **Fixed:** a run whose Claude Code agent finished normally could be released as failed (chip "ไม่สำเร็จ"), and
+  retried, with nothing in the runner log. With `"verbose": true` in the user's Claude Code settings,
+  `claude -p --output-format json` prints an array of every message instead of one result object, and the runner
+  read only an object, so it took the run for a failure ("claude printed no JSON result"). Since 1.23.0 the runner
+  asks for `--output-format stream-json --verbose` (one message per line, whatever the user's settings); it now
+  also reads the array and the single-object forms whenever the stream gives no result. Past 16 MB of output it
+  keeps the newest output rather than the oldest, so a long run's final result is never cut off.
+- **Fixed:** every path that releases a run as failed now logs `run <id>: failed: <reason>`, the same text core
+  records (the executor-failure path was silent).
+- A code step whose agent made no commits is submitted as done, with the note "ไม่มีการเปลี่ยนแปลงโค้ด / No code
+  changes" in its result (no merge request is opened, nothing is pushed), and the runner logs `no code changes`.
+
+### Portal
+
+- A failed run's chip on the task and work item pages shows why it failed: in a tooltip, and inline behind
+  "ดูสาเหตุ" (for touch screens). Staff only, as before; the reason is the runner's credential-free summary.
+
+### Knowledge
+
+- `write_knowledge` from a run is idempotent per task, type and title: a retried run that writes the same entry
+  again updates its earlier draft (a new draft version when the text changed, nothing when it did not) instead of
+  posting a duplicate. An entry a person has confirmed meanwhile is left as it is. This covers work-item runs and
+  agent tasks.
+
 ## 1.24.0 — 2026-12-02
 
 Agent tasks, phase 4: runners hand back files (meeting agendas and minutes, slide decks, reports and diagrams,
@@ -110,6 +142,7 @@ every setup question again, pairing code included. It now upgrades in place. Upg
 - **Runners report their version** to core (`x-yoda-runner-version`, stored on the runner). The portal's **Runners**
   page shows it, and marks a runner older than core with **Update available** and the one-line command. Runners
   before 1.21.2 report none, so a runner seen without a version is marked too.
+
 ## 1.21.1 — 2026-12-02
 
 Runners connect through the portal again. Nothing to do before or after upgrading from 1.21.0; runners need no

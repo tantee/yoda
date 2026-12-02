@@ -6,19 +6,37 @@ import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOpt
 
 type ClaudeResult = ClaudeResultEvent
 
+const isResult = (v: unknown): v is ClaudeResult => !!v && typeof v === 'object' && !Array.isArray(v) && (v as ClaudeResult).type === 'result'
+
 /**
- * The final `result` event of the output: one JSON object (`--output-format json`) or the last of the
- * `stream-json` lines. Takes the last line that parses as one.
+ * The final `result` message, whatever shape Claude Code printed: `stream-json` (one message per line, what the
+ * runner asks for), `json` (one object) or `json` with `verbose` on in the user's settings (one array of every
+ * message). The last result found wins. Exported for tests.
  */
-function parseResult(stdout: string): ClaudeResult | null {
-  const whole = stdout.trim()
-  for (const candidate of [whole, ...whole.split('\n').reverse()]) {
+export function parseResult(stdout: string): ClaudeResult | null {
+  const lines = stdout.trim().split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim()
+    if (!line.startsWith('{') && !line.startsWith('[')) continue
+    let v: unknown
     try {
-      const v = JSON.parse(candidate) as unknown
-      if (v && typeof v === 'object' && (v as ClaudeResult).type === 'result') return v as ClaudeResult
+      v = JSON.parse(line)
     } catch {
-      // Try the next candidate.
+      continue
     }
+    if (isResult(v)) return v
+    if (Array.isArray(v)) {
+      const found = v.findLast(isResult)
+      if (found) return found
+    }
+  }
+  // A pretty-printed object or array spread over lines.
+  try {
+    const v = JSON.parse(stdout.trim()) as unknown
+    if (isResult(v)) return v
+    if (Array.isArray(v)) return v.findLast(isResult) ?? null
+  } catch {
+    // Not JSON as a whole either.
   }
   return null
 }
@@ -70,7 +88,8 @@ export function agentTools(
  * --allowedTools <...> --disallowedTools <...> --permission-mode <mode> ...extraArgs`, cwd = the worktree. Each
  * tool rule is its own argument (the flags are variadic; a flag ends the list). The prompt goes on stdin (a context pack can be
  * larger than one command-line argument may be). The stream's events become session steps (`input.onSession`);
- * its final `result` event is the run's result.
+ * its final `result` event is the run's result. `stream-json` prints one message per line whatever the user's
+ * `verbose` setting (with it on, `json` prints an array of every message instead of the result object).
  */
 export function claudeExecutor(
   cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools'>>,
@@ -105,6 +124,7 @@ export function claudeExecutor(
         signal: input.signal,
         killGraceMs: opts.killGraceMs,
         onStdoutLine: stream.line,
+        keepStdoutTail: true,
       })
       if (p.spawnError) return notStarted('claude', p.spawnError)
       if (p.timedOut) return { ok: false, summary: `claude timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
