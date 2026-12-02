@@ -39,6 +39,8 @@ const form = ref<ReportForm>({
   confirmedNoPatientData: false,
   textMayContainPatientData: saved.textMayContainPatientData ?? false,
   build: saved.build ?? null,
+  testingWorkItemId: saved.testingWorkItemId ?? '',
+  blocksRelease: saved.blocksRelease ?? false,
 })
 // The confirmation is never restored: it is ticked for this send, after looking at what goes.
 watch(form, (f) => (props.draft.form = { ...f, confirmedNoPatientData: false }), { deep: true })
@@ -47,6 +49,18 @@ const project = computed(() => session.value?.projects.find((p) => p.id === form
 // Set by the worker from the mapping rules when the report started (a production site: no video).
 const production = computed(() => props.draft.production === true)
 const severities = DefectSeverity.options
+// Test environments: the work items on this test site, offered only while the report goes to that project.
+const testingChoices = computed(() => {
+  const testing = props.draft.testing
+  if (!testing?.workItems.length || (testing.projectId && testing.projectId !== form.value.projectId)) return []
+  return [
+    ...testing.workItems.map((w) => ({ value: w.id, title: w.state === 'ready' ? w.title : `${w.title} (${t(`report.testingState.${w.state}`)})` })),
+    { value: '', title: t('report.testingNone') },
+  ]
+})
+watch(testingChoices, (c) => {
+  if (!c.length) form.value.testingWorkItemId = ''
+})
 const buildText = ref(detected.value ? [detected.value.repo, detected.value.branch, detected.value.commit].filter(Boolean).join(' · ') : '')
 
 const files = computed<ReviewFile[]>(() => {
@@ -162,6 +176,27 @@ onMounted(load)
         class="mb-2"
         data-testid="report-project"
       />
+      <template v-if="testingChoices.length">
+        <v-select
+          v-model="form.testingWorkItemId"
+          :items="testingChoices"
+          :label="t('report.testing')"
+          :hint="t('report.testingHint')"
+          persistent-hint
+          class="mb-2"
+          data-testid="report-testing"
+        />
+        <v-checkbox
+          v-if="form.testingWorkItemId"
+          v-model="form.blocksRelease"
+          :label="t('report.blocksRelease')"
+          :hint="t('report.blocksReleaseHint')"
+          persistent-hint
+          density="compact"
+          class="mb-3"
+          data-testid="report-blocks-release"
+        />
+      </template>
       <v-btn-toggle v-model="form.kind" mandatory density="compact" color="primary" class="mb-3" data-testid="report-kind">
         <v-btn value="defect" size="small" data-testid="kind-defect">{{ t('report.kind.defect') }}</v-btn>
         <v-btn value="bug_fix_request" size="small" data-testid="kind-bug_fix_request">{{ t('report.kind.bug_fix_request') }}</v-btn>

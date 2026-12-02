@@ -20,6 +20,7 @@ import { extensionLimits, type ExtensionLimits } from '../extension/limits.js'
 import { memberProjectIds } from '../extension/mappings.js'
 import { gitlabRules } from '../gitlab/environments.js'
 import { appUrlRules } from '../projects/app-urls.js'
+import { mergeTestRules, testEnvRules } from '../test-env/service.js'
 import type { RateLimiter } from '../settings/rate-limit.js'
 import { VERSION } from '../version.js'
 import { DEFAULT_EXTENSION_DIRS, extensionUpdates, findExtensionFile, latestExtension, openExtensionFile } from '../extension/files.js'
@@ -198,7 +199,8 @@ export function extensionRoutes(app: FastifyInstance, limits: ExtensionLimits = 
     const { grant, me } = ext(request)
     take(limits.session, grant.id)
     const ids = await memberProjectIds(db(), me.id, { activeOnly: true })
-    return ExtensionMappings.parse({ rules: [...(await appUrlRules(db(), ids)), ...(await gitlabRules(db(), ids))], ttlSeconds: 600 })
+    const rules = mergeTestRules(await appUrlRules(db(), ids), await testEnvRules(db(), ids))
+    return ExtensionMappings.parse({ rules: [...rules, ...(await gitlabRules(db(), ids))], ttlSeconds: 600 })
   })
 
   // --- Connected browsers (plan A4): Keycloak routes, open while the extension is disabled so grants can still

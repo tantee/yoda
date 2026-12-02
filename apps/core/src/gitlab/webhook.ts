@@ -10,6 +10,7 @@ import { notify } from '../notifications/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { templateById } from '../workflow/seed.js'
 import { upsertDeployment } from './environments.js'
+import { queueSweepForRepos } from '../test-env/service.js'
 import { inScope, type RepoScope } from '../code-hosts/connections.js'
 
 export type WebhookResult = { ok: true; duplicate?: true; ignored?: true }
@@ -88,6 +89,9 @@ const MrHook = z.object({
     description: z.string().nullish(),
     /** The project the MR's branch lives in; a fork's id differs from `project.id` (the target). */
     source_project_id: z.number().int().nullish(),
+    merge_commit_sha: z.string().max(64).nullish(),
+    squash_commit_sha: z.string().max(64).nullish(),
+    last_commit: z.object({ id: z.string().max(64) }).nullish(),
   }),
 })
 
@@ -204,6 +208,7 @@ async function onDeployment(ctx: WorkCtx, hook: z.infer<typeof DeploymentHook>, 
     deployedAt: hookTime(hook.status_changed_at) ?? new Date(),
   }
   for (const repo of repos) await upsertDeployment(ctx.tx, repo.id, deployment)
+  await queueSweepForRepos(ctx, repos.map((r) => r.id))
   return OK
 }
 
@@ -251,6 +256,8 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope:
     description: a.description ?? '',
     sourceProjectId: a.source_project_id ?? null,
     scope,
+    // The commit on the target branch: the merge commit, the squash commit, or (a fast-forward merge) the head.
+    mergeCommitSha: a.state === 'merged' ? (a.merge_commit_sha ?? a.squash_commit_sha ?? a.last_commit?.id ?? null) : null,
   })
   return linked === null ? IGNORED : OK
 }
@@ -274,6 +281,8 @@ export type MergeRequestInput = {
   scope: RepoScope
   /** The head commit and draft flag, when the host gives them (GitHub; checks are per commit). */
   headSha?: string | null
+  /** The commit that landed on the target branch, once merged (test environments). */
+  mergeCommitSha?: string | null
   draft?: boolean
   /** The work item the MR belongs to in this repo, when the caller knows it (core opened the MR for a run). */
   linkTo?: { repoId: string; workItemId: string }
@@ -300,7 +309,7 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
     const match = a.linkTo?.repoId === repo.id ? a.linkTo.workItemId : await matchWorkItem(ctx.tx, repo, a.description, a.sourceBranch)
     const [inserted] = await ctx.tx
       .insert(mergeRequests)
-      .values({ repoId: repo.id, mrIid: a.iid, workItemId: match, title, url: a.url, state, sourceBranch, headSha: a.headSha ?? null, draft: a.draft ?? false })
+      .values({ repoId: repo.id, mrIid: a.iid, workItemId: match, title, url: a.url, state, sourceBranch, headSha: a.headSha ?? null, mergeCommitSha: a.mergeCommitSha ?? null, draft: a.draft ?? false })
       .onConflictDoNothing()
       .returning()
     let row = inserted
@@ -321,6 +330,7 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
           state: old!.state === 'merged' ? 'merged' : state,
           sourceBranch,
           ...(a.headSha ? { headSha: a.headSha } : {}),
+          ...(a.mergeCommitSha ? { mergeCommitSha: a.mergeCommitSha } : {}),
           ...(a.draft !== undefined ? { draft: a.draft } : {}),
           // Once linked, an MR stays linked (a later description edit may drop the reference).
           workItemId: match ?? old!.workItemId,

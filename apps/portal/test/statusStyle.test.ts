@@ -14,6 +14,7 @@ import {
   RequestStatus,
   TaskState,
   TaskType,
+  TestState,
   WorkItemState,
 } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
@@ -43,6 +44,7 @@ const DOMAINS: Record<StatusKind, readonly string[]> = {
   project: ['active', 'archived'],
   yesNo: ['yes', 'no'],
   appUrl: ['production', 'test'],
+  testEnv: TestState.options,
   grant: ['active', 'idle', 'revoked'],
   severity: ['blocker', 'critical', 'major', 'minor', 'trivial'],
   masterKey: MasterKeyView.shape.status.options,

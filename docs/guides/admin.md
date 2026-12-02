@@ -276,6 +276,10 @@ the details; in the portal:
 - Each project's PM sets **App URLs** (project → App URLs): where the project's application runs, so the
   extension picks the project by itself, and which sites are production (no video there, logs off by default).
   GitLab environments of linked repos count too; add **Deployment events** to the GitLab webhook.
+- The PM may also set the project's **Test environment** (project → App URLs): the shared address its CI
+  deploys to for testers. Yoda tracks the GitLab environment or GitHub deployment at that address and opens testing
+  once a work item's merged changes are deployed there ([staff guide](staff.md#test-environments)). GitHub repos
+  need the **Deployment statuses** webhook event.
 - Nothing is masked automatically: testers use mosaic, blur or redact in the extension. Media and logs never go
   to AI.
 

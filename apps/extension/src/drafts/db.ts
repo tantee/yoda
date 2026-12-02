@@ -1,4 +1,4 @@
-import type { ConsoleEntry, DefectBuild, NetworkEntry } from '@yoda/shared'
+import type { ConsoleEntry, DefectBuild, MappingWorkItem, NetworkEntry } from '@yoda/shared'
 import type { PageMetadata } from '../capture/metadata'
 import type { VideoRegion } from '../video/regions'
 
@@ -37,6 +37,8 @@ export type Draft = {
   idempotencyKey: string
   /** The page is a production site (a policy or Yoda rule says so, decision 3): no video, logs off by default. */
   production?: boolean
+  /** Test environments: the work items on the page's test environment, for the "Testing work item" choice. */
+  testing?: { projectId: string | null; workItems: MappingWorkItem[] }
   /** Shown in the editor: the clip was discarded because the tab went to a page not known to be safe. */
   notice?: 'video_dropped'
 }

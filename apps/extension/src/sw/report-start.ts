@@ -3,7 +3,7 @@ import type { PageMetadata } from '../capture/metadata'
 import { newDraft, purgeOldDrafts, putDraft } from '../drafts/db'
 import { entries } from './capture-session'
 import { readPolicy } from './policy'
-import { productionVerdict } from './rules'
+import { productionVerdict, testingItems } from './rules'
 
 /** Reads the page's metadata in its ISOLATED world (the reader is injected first when capture is not armed). */
 export async function pageMetadata(tabId: number): Promise<PageMetadata | null> {
@@ -73,9 +73,13 @@ export async function startReport(o: {
   const logs = await entries(o.tabId)
   draft.console = logs.console
   draft.network = logs.network
+  // A test environment's work items: the tester says which one this report is about (one alone is preselected).
+  const testing = await testingItems(draft.tabUrl, o.profileId, o.projectId).catch(() => [])
+  if (testing.length) draft.testing = { projectId: o.projectId ?? null, workItems: testing }
   // The popup's choices become the form's starting point.
   draft.form = {
     ...(o.projectId ? { projectId: o.projectId } : {}),
+    ...(testing.length === 1 ? { testingWorkItemId: testing[0]!.id } : {}),
     attach: { screenshot: true, video: true, buffer: true, console: o.attach?.console ?? !draft.production, network: o.attach?.network ?? !draft.production },
   }
   await putDraft(draft)

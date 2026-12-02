@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { exchangeProfile } from '../src/sw/profiles'
-import { allRules, MINE_KEY, productionVerdict, resolveUrl, validateRuleInput, yodaRules } from '../src/sw/rules'
+import { allRules, MINE_KEY, productionVerdict, resolveUrl, testingItems, validateRuleInput, yodaRules } from '../src/sw/rules'
 import { updateProfile } from '../src/sw/store'
 import { initSecrets } from '../src/sw/secrets'
 import { profiles } from '../src/sw/store'
@@ -127,5 +127,20 @@ describe('sw rules', () => {
     await connect()
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'))
     expect(await productionVerdict('https://uat.example.org/')).toBe('unknown')
+  })
+})
+
+describe('testingItems', () => {
+  const W1 = { id: '00000000-0000-4000-8000-0000000000c1', title: 'แก้รายงานแล็บ', state: 'ready' }
+  it("lists the test environment rule's work items for the page's profile and project", async () => {
+    const id = await connect()
+    mappings = [{ ...yodaRule('https://test.example.org/*', P1), environment: 'test', workItems: [W1] }, yodaRule('https://app.example.org/*', P1)]
+    await yodaRules(id, { refresh: true })
+    expect(await testingItems('https://test.example.org/opd', id, P1)).toEqual([W1])
+    expect(await testingItems('https://test.example.org/opd', id, null)).toEqual([W1])
+    expect(await testingItems('https://test.example.org/opd', id, P2)).toEqual([])
+    expect(await testingItems('https://test.example.org/opd', 'other-profile', P1)).toEqual([])
+    expect(await testingItems('https://app.example.org/opd', id, P1)).toEqual([])
+    expect(await testingItems('https://elsewhere.example.org/', id, P1)).toEqual([])
   })
 })

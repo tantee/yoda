@@ -38,6 +38,9 @@ export const IsoDate = z
   }, 'invalid date')
 export type IsoDate = z.infer<typeof IsoDate>
 
+export const TaskGate = z.enum(['test-deployment'])
+export type TaskGate = z.infer<typeof TaskGate>
+
 export const TaskCapability = z.enum(['draft-text', 'analyze-repo', 'code-change', 'run-tests'])
 export type TaskCapability = z.infer<typeof TaskCapability>
 
@@ -53,6 +56,14 @@ export const TemplateTask = z.object({
   instructions: LocalizedText,
   dependsOn: z.array(z.string()).default([]),
   capability: TaskCapability.optional(),
+  /**
+   * A gate Yoda completes itself (human tasks only): `test-deployment` is accepted by the system once the work
+   * item's merged change is deployed to the project's test environment, or at once when the project has none.
+   * A person may still complete it by hand (tested elsewhere).
+   */
+  gate: TaskGate.optional(),
+  /** Approval tasks only: refused while a defect found testing this item blocks its release (D9). */
+  heldByBlockingDefects: z.boolean().optional(),
 })
 export type TemplateTask = z.infer<typeof TemplateTask>
 
@@ -128,6 +139,8 @@ export function validateTemplate(def: WorkflowTemplateDef): string[] {
       }
       if (task.type === 'ai' && !task.capability) problems.push(`ai task ${task.key} must declare a capability`)
       if (task.type !== 'ai' && task.capability) problems.push(`task ${task.key} must not declare a capability (only ai tasks may)`)
+      if (task.gate && (task.type !== 'human' || task.role === 'REQUESTER')) problems.push(`gate task ${task.key} must be a staff human task`)
+      if (task.heldByBlockingDefects && task.type !== 'approval') problems.push(`task ${task.key}: only approval tasks may be held by blocking defects`)
       if (task.role === 'REQUESTER' && task.type !== 'human' && task.type !== 'approval') {
         problems.push(`REQUESTER task ${task.key} must be a human or approval task`)
       }
@@ -194,6 +207,8 @@ export const Task = z.object({
   aiFailReason: z.string().nullable(),
   /** The template task's capability (AI tasks only; null for people's tasks). */
   capability: TaskCapability.nullable(),
+  /** The template task's gate (Yoda completes it itself); null for ordinary tasks. Absent from older responses. */
+  gate: TaskGate.nullable().optional(),
   /** Work item detail and task detail (staff only): the task's latest runner run, null when none. Absent elsewhere. */
   run: TaskRunSummary.nullable().optional(),
   /** Alongside `run` (staff only): the task waits on a runner's question (an undecided parked discussion). */
@@ -348,6 +363,8 @@ export const EventType = z.enum([
   'notification.created',
   /** Yoda Reporter: a defect report was filed; a defect file was removed by a person or purged by retention. */
   'defect.reported', 'attachment.removed', 'attachment.purged',
+  /** Test environments: a defect was filed while testing this item (payload `{ defectWorkItemId, blocking }`). */
+  'defect.found',
 ])
 export type EventType = z.infer<typeof EventType>
 

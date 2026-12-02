@@ -75,6 +75,7 @@ export async function reconcileMergeRequests(deps: SyncDeps, run: Pick<JobRun, '
         description: cr.body,
         sourceProjectId: cr.sourceRepoExternalId,
         headSha: cr.headSha,
+        mergeCommitSha: cr.state === 'merged' ? (cr.mergeCommitSha ?? null) : null,
         draft: cr.draft,
       })
     }

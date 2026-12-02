@@ -192,6 +192,10 @@ export type ExtensionSession = z.infer<typeof ExtensionSession>
 
 const pattern = z.string().max(500).refine((p) => parseMatchPattern(p) !== null, 'not a match pattern')
 
+/** A work item testers may be testing on a mapped test site. */
+export const MappingWorkItem = z.object({ id: uuid, title: z.string().max(200), state: z.enum(['waiting', 'ready', 'untracked', 'unconfirmed']) })
+export type MappingWorkItem = z.infer<typeof MappingWorkItem>
+
 export const MappingRule = z.object({
   pattern,
   projectId: uuid,
@@ -199,6 +203,11 @@ export const MappingRule = z.object({
   production: z.boolean(),
   source: z.enum(['app_url', 'gitlab']),
   build: z.object({ repo: z.string(), ref: z.string().nullable(), sha: z.string().nullable(), deployedAt: z.string().nullable() }).nullable(),
+  /**
+   * Test environments: the project's work items on this test site, ready ones first (the report form's "Testing
+   * work item" choices). Optional, so extensions from before 1.18 ignore it.
+   */
+  workItems: z.array(MappingWorkItem).max(50).optional(),
 })
 export type MappingRule = z.infer<typeof MappingRule>
 
@@ -324,6 +333,10 @@ export const DefectReportCreate = z.object({
   page: DefectPage,
   build: DefectBuild.optional(),
   backendBuilds: z.array(DefectBackendBuild).max(CAPTURE_CAPS.backendBuilds),
+  /** Test environments: the work item the tester was testing (same project); dropped when it is not one. */
+  testingWorkItemId: uuid.optional(),
+  /** The tester says this defect blocks that work item's release (D9). */
+  blocksRelease: z.boolean().default(false),
   client: DefectClient,
   capturedAt: z.string().datetime({ offset: true }),
   attachments: z
@@ -366,6 +379,9 @@ export const DefectReportView = z.object({
   textMayContainPatientData: z.boolean(),
   /** The tester's flag or the project's noAi: the text is kept from AI. */
   sensitive: z.boolean(),
+  /** Test environments: the work item being tested when it was found (null when none). */
+  testingWorkItem: z.object({ id: uuid, title: z.string() }).nullable().default(null),
+  blocksRelease: z.boolean().default(false),
 })
 export type DefectReportView = z.infer<typeof DefectReportView>
 

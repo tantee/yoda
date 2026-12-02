@@ -52,6 +52,8 @@ import {
   notifyTaskAssigned,
 } from '../notifications/service.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
+import { blockingDefectCount } from '../test-env/defects.js'
+import { getTestEnvironment, NO_TEST_ENVIRONMENT_RESULT } from '../test-env/service.js'
 
 const ACTIVE_STATES: readonly TaskState[] = ACTIVE_TASK_STATES
 const isActive = (state: string) => (ACTIVE_STATES as readonly string[]).includes(state)
@@ -306,6 +308,16 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       continue
     }
 
+    let openedGate = false
+    // A "ready for test" gate in a project without a test environment is skipped at once (whoever opened it:
+    // the step, a reopen or a rejection), so the work never waits on it.
+    const gate = step.tasks.find((t) => t.gate === 'test-deployment' && active.has(t.key))
+    const gateRow = gate ? latest.get(gate.key) : undefined
+    if (gateRow && isActive(gateRow.state) && !(await getTestEnvironment(tx, item.projectId))) {
+      await acceptTask(ctx, item, gateRow, NO_TEST_ENVIRONMENT_RESULT, { reason: 'no_test_environment' })
+      continue
+    }
+
     for (const t of step.tasks) {
       if (satisfied(t.key) || active.has(t.key) || !t.dependsOn.every(satisfied)) continue
       const prev = latest.get(t.key)
@@ -322,7 +334,10 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
         assigneeHint: last?.assigneeId ?? null,
         executor: t.type === 'ai' ? 'ai' : 'human',
       })
+      if (t.gate) openedGate = true
     }
+    // A gate just opened: one more pass, which skips it when the project has no test environment.
+    if (openedGate) continue
     return
   }
 }
@@ -556,6 +571,7 @@ export async function submitTask(ctx: WorkCtx, me: Me, taskId: string, result: T
     if (!result.decision) throw decisionRequired()
     if (result.decision === 'changes' && !result.text.trim()) throw commentRequired()
   }
+  if (decides && result.decision === 'approve') await requireNoBlockingDefects(tx, item, task)
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId }
   // confidence / missing are the AI drafter's own note; a person's submission never carries them.
   const { confidence: _confidence, missing: _missing, ...submitted } = result
@@ -597,6 +613,19 @@ export async function submitTask(ctx: WorkCtx, me: Me, taskId: string, result: T
     }
   }
   await progressWorkItem(ctx, task.workItemId)
+}
+
+/**
+ * D9: an approval the template holds for blocking defects (`heldByBlockingDefects`, e.g. approve-release) is refused
+ * (409 `blocking_defects`) while a defect found testing this item is still active and blocker / critical or marked
+ * as blocking the release. Asking for changes stays possible.
+ */
+async function requireNoBlockingDefects(tx: Tx, item: WorkItemRow, task: TaskRow): Promise<void> {
+  const def = await definitionOf(tx, item)
+  const held = def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.heldByBlockingDefects
+  if (!held) return
+  const count = await blockingDefectCount(tx, item.id)
+  if (count > 0) throw new HttpError(409, { error: 'invalid_state', reason: 'blocking_defects', count })
 }
 
 /**

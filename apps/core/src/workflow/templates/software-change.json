@@ -204,6 +204,21 @@
       },
       "tasks": [
         {
+          "key": "deploy-test",
+          "type": "human",
+          "role": "DEV",
+          "title": {
+            "th": "ขึ้นระบบทดสอบ",
+            "en": "Ready on the test environment"
+          },
+          "instructions": {
+            "th": "Yoda ทำเครื่องหมายงานนี้ให้เองเมื่อ CI ของโครงการ deploy การเปลี่ยนแปลงที่ merge แล้วขึ้นระบบทดสอบ (หรือทันทีถ้าโครงการไม่มีระบบทดสอบ) ถ้าขึ้นระบบทดสอบด้วยวิธีอื่นหรือทดสอบที่อื่น ให้ทำเครื่องหมายเอง",
+            "en": "Yoda completes this itself when the project's CI deploys the merged change to the test environment (or at once when the project has none). If it was deployed another way or is tested elsewhere, complete it yourself."
+          },
+          "dependsOn": [],
+          "gate": "test-deployment"
+        },
+        {
           "key": "verify",
           "type": "human",
           "role": "QC",
@@ -212,10 +227,12 @@
             "en": "Verify the change"
           },
           "instructions": {
-            "th": "ทดสอบตามกรณีทดสอบ และบันทึกผลที่พบ",
-            "en": "Run the test cases and record the findings"
+            "th": "เปิดระบบทดสอบจากงานนี้ ทดสอบตามกรณีทดสอบ และบันทึกผลที่พบ รายงานข้อบกพร่องด้วย Yoda Tester โดยเลือกงานนี้เป็นงานที่ทดสอบ",
+            "en": "Open the test site from this work item, run the test cases and record the findings. Report defects with Yoda Tester, choosing this work item as the one being tested."
           },
-          "dependsOn": []
+          "dependsOn": [
+            "deploy-test"
+          ]
         },
         {
           "key": "approve-release",
@@ -226,12 +243,13 @@
             "en": "Approve the release"
           },
           "instructions": {
-            "th": "ยืนยันว่าผลทดสอบผ่านและพร้อมปล่อยใช้งาน",
-            "en": "Confirm the tests passed and the change is ready to release"
+            "th": "ยืนยันว่าผลทดสอบผ่านและพร้อมปล่อยใช้งาน (อนุมัติไม่ได้ขณะยังมีข้อบกพร่องร้ายแรงหรือที่ผู้ทดสอบระบุว่าขวางการปล่อยค้างอยู่)",
+            "en": "Confirm the tests passed and the change is ready to release (it cannot be approved while a blocker, critical or release-blocking defect found in testing is still open)"
           },
           "dependsOn": [
             "verify"
-          ]
+          ],
+          "heldByBlockingDefects": true
         }
       ]
     },

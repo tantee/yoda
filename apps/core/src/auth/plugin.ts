@@ -68,6 +68,8 @@ export class HttpError extends Error {
       retryAfter?: number
       /** The required setup steps still open (`invalid_state` reason `incomplete`, POST /setup/complete). */
       missing?: string[]
+      /** How many items cause the error (`invalid_state` reason `blocking_defects`: the blocking defects). */
+      count?: number
     },
   ) {
     super(body.error)

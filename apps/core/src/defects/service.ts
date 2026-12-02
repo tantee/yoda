@@ -1,7 +1,8 @@
 import { DEFECT_WITHHELD_DESCRIPTION, severityPriority, type AttachmentRole, type DefectReportCreate, type Me } from '@yoda/shared'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { notFound } from '../auth/plugin.js'
-import { attachments, defectReports, projects } from '../db/schema.js'
+import { attachments, defectReports, projects, workItems } from '../db/schema.js'
+import { isBlocking } from '../test-env/defects.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import { createWorkItem, memberRoles } from '../work/engine.js'
@@ -44,6 +45,17 @@ export async function createDefect(
   if (!project || project.status !== 'active' || !me.isStaff || !(await memberRoles(tx, input.projectId, me.id))) throw notFound()
   const sensitive = input.privacy.textMayContainPatientData || project.noAi
 
+  // The item being tested counts only when it is another work item of this project; otherwise the report is still
+  // filed, just not linked (a stale extension rule must not lose the tester's report).
+  let testing: string | null = null
+  if (input.testingWorkItemId) {
+    const [t] = await tx
+      .select({ id: workItems.id })
+      .from(workItems)
+      .where(and(eq(workItems.id, input.testingWorkItemId), eq(workItems.projectId, input.projectId)))
+    testing = t?.id ?? null
+  }
+
   const workItemId = await createWorkItem(
     ctx,
     me,
@@ -82,6 +94,8 @@ export async function createDefect(
     textMayContainPatientData: input.privacy.textMayContainPatientData,
     sensitive,
     idempotencyKey: meta.idempotencyKey,
+    testingWorkItemId: testing,
+    blocksRelease: input.blocksRelease ?? false,
   })
 
   // Media and logs are never AI material: noAi always, and no knowledge entry (the onStored hook is not called).
@@ -115,7 +129,17 @@ export async function createDefect(
       files: files.map((f) => ({ role: f.role, sizeBytes: f.sizeBytes })),
       productionSite: input.privacy.productionSite,
       aiAllowed: !sensitive,
+      ...(testing ? { testingWorkItemId: testing, blocksRelease: input.blocksRelease ?? false } : {}),
     },
   })
+  if (testing) {
+    await recordEvent(ctx, {
+      type: 'defect.found',
+      projectId: input.projectId,
+      workItemId: testing,
+      taskId: null,
+      payload: { defectWorkItemId: workItemId, severity: input.severity, blocking: isBlocking(input.severity, input.blocksRelease ?? false) },
+    })
+  }
   return { workItemId }
 }

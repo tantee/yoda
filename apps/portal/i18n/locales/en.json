@@ -191,7 +191,9 @@
     "gitlabUnavailable": "Cannot reach GitLab. Please try again later.",
     "invalidPrefs": "Those notification settings are not valid",
     "channelNotConfigured": "This channel is not set up on the server, so it cannot be enabled",
-    "channelUnavailable": "This channel is not enabled, so it cannot be linked"
+    "channelUnavailable": "This channel is not enabled, so it cannot be linked",
+    "blockingDefects": "This cannot be approved yet: a defect found in testing still blocks the release. Close it first, or ask for changes.",
+    "productionUrl": "This URL is one of the project's production sites. A test environment must not be production."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -476,7 +478,9 @@
       "asked_human": "Asked a person a question",
       "lease_expired": "No heartbeat before the lease ran out",
       "runner_revoked": "The runner was revoked",
-      "runner_released": "The runner gave the task back"
+      "runner_released": "The runner gave the task back",
+      "deployed_to_test": "deployed to the test environment",
+      "no_test_environment": "the project has no test environment"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -510,7 +514,8 @@
       "responded": "New response in a discussion"
     },
     "defect": {
-      "reported": "Defect reported from the extension"
+      "reported": "Defect reported from the extension",
+      "found": "Defect found while testing"
     },
     "attachment": {
       "removed": "Defect file removed",
@@ -1588,6 +1593,12 @@
       "cancelled": "Cancelled",
       "failed": "Failed",
       "expired": "Expired"
+    },
+    "testEnv": {
+      "waiting": "Not deployed yet",
+      "ready": "Ready to test",
+      "untracked": "Not tracked",
+      "unconfirmed": "Unconfirmed"
     }
   },
   "stateView": {
@@ -3213,7 +3224,8 @@
     "projectNoAi": "This project sends nothing to AI",
     "noFiles": "This report has no files",
     "retry": "Retry",
-    "loadVideo": "Load video ({mb} MB)"
+    "loadVideo": "Load video ({mb} MB)",
+    "testing": "Found while testing"
   },
   "tester": {
     "name": "Yoda Tester",
@@ -3548,6 +3560,41 @@
       "repo_not_linked": "A repository is not linked to this project",
       "not_cancellable": "The task has already finished",
       "not_submitted": "There is no result to decide on yet"
+    }
+  },
+  "testEnv": {
+    "title": "Test environment",
+    "open": "Open the test site",
+    "notYet": "Testing starts after the change is merged and deployed here.",
+    "noEnvironment": "This project has no test environment. A PM can set one on the project's App URLs tab.",
+    "explain": {
+      "waiting": "Not deployed yet: the latest deployment to the test environment does not contain this change.",
+      "ready": "Ready to test: the deployed version contains this change.",
+      "untracked": "Yoda sees no deployment of this change's repositories to the test URL. If it is deployed another way, a DEV completes \"Ready on the test environment\" by hand.",
+      "unconfirmed": "A deployment exists, but the code host could not confirm it contains this change."
+    },
+    "deployed": "Deployed",
+    "contains": "contains this change",
+    "notContains": "does not contain this change yet",
+    "pipeline": "Pipeline",
+    "defects": "Defects found in testing",
+    "blocking": "{n} defect(s) block the release until they are closed.",
+    "blocksRelease": "Blocks the release",
+    "defectState": {
+      "done": "closed",
+      "cancelled": "cancelled"
+    },
+    "gateHint": "Yoda completes this step itself when the project's CI deploys the merged change to the test environment. Complete it yourself only if it was deployed another way or tested elsewhere.",
+    "settings": {
+      "title": "Test environment",
+      "set": "Set",
+      "change": "Change",
+      "remove": "Remove",
+      "url": "Test site URL",
+      "urlHint": "The address testers open. The project's CI deploys here and reports a GitLab environment or GitHub deployment with this URL.",
+      "intro": "One shared test environment per project. Work items wait at \"Ready on the test environment\" until their merged change is deployed here; then the tester is assigned and can open the site from the work item. Use synthetic test data only, never real patient data.",
+      "empty": "No test environment. Work items skip the \"Ready on the test environment\" step.",
+      "invalid": "Enter an http(s) address without a user name or password."
     }
   }
 }

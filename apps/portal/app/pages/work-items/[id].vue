@@ -466,6 +466,8 @@ useLiveEvents((e) => {
             </div>
           </v-card>
 
+          <WorkItemTestEnvPanel v-if="me?.isStaff" :work-item-id="item.id" />
+
           <WorkItemCodePanel
             v-if="me?.isStaff"
             ref="codePanel"

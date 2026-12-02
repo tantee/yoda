@@ -1,4 +1,4 @@
-import { ExtensionMappings, ExtensionSession, isTooBroadPattern, normalizeMatchPattern, parseMatchPattern } from '@yoda/shared'
+import { ExtensionMappings, ExtensionSession, isTooBroadPattern, normalizeMatchPattern, parseMatchPattern, type MappingWorkItem } from '@yoda/shared'
 import { detectBuild } from '../capture/build'
 import type { PageMetadata } from '../capture/metadata'
 import { isProduction, pickRule, projectFor, type Rule, type SessionView } from '../rules/match'
@@ -34,6 +34,7 @@ export async function yodaRules(profileId: string, opts: { refresh?: boolean; no
       production: r.production,
       source: 'yoda',
       order: i,
+      ...(r.workItems?.length ? { workItems: r.workItems } : {}),
     }))
     await chrome.storage.local.set({ [key]: { at: now, ttlMs: body.ttlSeconds * 1000, rules } satisfies Cached })
     return rules
@@ -215,6 +216,17 @@ export async function resolveUrl(url: string, opts: { refresh?: boolean; readBui
     if (r) return { production, videoAllowed, bufferAllowed, profileId: r.profileId, projectId: r.projectId, via: 'repo', ruleId: null, why: [] }
   }
   return { production, videoAllowed, bufferAllowed, profileId: null, projectId: null, via: null, ruleId: null, why: [] }
+}
+
+/**
+ * The work items a tester may be testing on this page: the winning rule's, when it is a Yoda test environment rule
+ * of the report's profile and project (test environments). Empty otherwise.
+ */
+export async function testingItems(url: string, profileId: string, projectId: string | null | undefined): Promise<MappingWorkItem[]> {
+  const picked = pickRule(url, await allRules().catch(() => []))
+  const r = picked?.rule
+  if (!r || r.source !== 'yoda' || r.profileId !== profileId || (projectId && r.projectId !== projectId)) return []
+  return r.workItems ?? []
 }
 
 /** The repo of the page's build, from what the page itself says (meta, well-known, headers). */

@@ -1,7 +1,7 @@
 import { DefectReportView } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { defectReports, people } from '../db/schema.js'
+import { defectReports, people, workItems } from '../db/schema.js'
 
 /** The defect card's data (`WorkItemDetail.defect`): the real text, also for a sensitive report; null when none. */
 export async function defectView(db: Db | Tx, workItemId: string): Promise<DefectReportView | null> {
@@ -12,6 +12,7 @@ export async function defectView(db: Db | Tx, workItemId: string): Promise<Defec
     .where(eq(defectReports.workItemId, workItemId))
   if (!r) return null
   const { d } = r
+  const [tested] = d.testingWorkItemId ? await db.select({ id: workItems.id, title: workItems.title }).from(workItems).where(eq(workItems.id, d.testingWorkItemId)) : []
   return DefectReportView.parse({
     kind: d.kind,
     severity: d.severity,
@@ -29,5 +30,7 @@ export async function defectView(db: Db | Tx, workItemId: string): Promise<Defec
     productionSite: d.productionSite,
     textMayContainPatientData: d.textMayContainPatientData,
     sensitive: d.sensitive,
+    testingWorkItem: tested ?? null,
+    blocksRelease: d.blocksRelease,
   })
 }

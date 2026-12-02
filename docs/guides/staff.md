@@ -220,6 +220,26 @@ menu → **Notification settings**.
   confirmation, request updates, work item stuck, AI secretary messages, AI budget alerts, discussions).
 - A channel shows only once an admin has turned it on.
 
+## Test environments
+
+A project can have one shared **test environment**: the address where its CI deploys builds for testers. Yoda
+does not deploy anything. It reads what the project's GitLab environments or GitHub deployments report.
+
+- A PM sets it on the project's **App URLs** tab under **Test environment**. A production address is
+  refused.
+- Software change and Bug fix items start testing with a **Ready on the test environment** task (DEV). Yoda
+  completes it by itself once the deployment at that address contains every merged change of the work item.
+  If the project has no test environment, it is skipped at once. A DEV may also complete it by hand, for
+  example when the change was tested elsewhere.
+- The work item and its testing tasks show a **Test environment** panel with the address, an **Open the test
+  site** button, the state (*Not deployed yet*, *Ready to test*, *Not tracked*, *Unconfirmed*), the
+  deployed commit per repository, the pipeline, and the defects found while testing.
+- The tester assigned to **Verify** is notified with the test address.
+- In Yoda Tester, a report from the test site offers **Testing work item** (the items on test) and **Blocks the
+  release**.
+- **Approve release** is refused while a defect found on that item is still open and is blocker or critical, or
+  was marked as blocking the release. Close or cancel it first, or ask for changes.
+
 ## Reporting a defect with Yoda Tester
 
 Yoda Tester is a browser extension (Chrome or Edge) for reporting a problem in a system you test. **Yoda Tester** in

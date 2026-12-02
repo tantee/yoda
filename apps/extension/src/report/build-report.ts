@@ -19,6 +19,9 @@ export type ReportForm = {
   attach: { screenshot: boolean; video: boolean; buffer: boolean; console: boolean; network: boolean }
   confirmedNoPatientData: boolean
   textMayContainPatientData: boolean
+  /** Test environments: the work item being tested ('' for none) and whether this defect blocks its release (D9). */
+  testingWorkItemId?: string
+  blocksRelease?: boolean
   /** The tester's edit of the detected build (then source manual), or null to keep what was detected. */
   build: Partial<Omit<DefectBuild, 'source'>> | null
 }
@@ -76,6 +79,7 @@ export function buildReport(
     page: { url: form.includeQuery ? url : stripQuery(url), title: meta?.page.title ?? '', ...(meta?.page.route ? { route: meta.page.route } : {}) },
     ...(build ? { build } : {}),
     backendBuilds: backendBuilds(draft.network),
+    ...(form.testingWorkItemId ? { testingWorkItemId: form.testingWorkItemId, blocksRelease: !!form.blocksRelease } : {}),
     client: { ...(meta?.client ?? { browser: 'Chrome', browserVersion: '', os: '', osVersion: '', viewport: { w: 0, h: 0, dpr: 1 }, zoom: 1, locale: navigator.language, timeZone: 'Asia/Bangkok' }), extensionVersion: ctx.extensionVersion },
     capturedAt: new Date(draft.createdAt || Date.now()).toISOString(),
     attachments: files.map((f) => ({ part: f.part, role: f.role, name: f.name, type: f.type, sizeBytes: f.data.size })),

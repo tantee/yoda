@@ -159,3 +159,19 @@ describe('GitLabClient', () => {
     })
   })
 })
+
+describe('GitLabHost.commitContains (test environments)', () => {
+  it('reads repository/merge_base: the commit is contained when it is the merge base (short ids too)', async () => {
+    const { GitLabHost } = await import('../src/gitlab/host.js')
+    const [a, b, c] = ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)]
+    fake.commits.set(a, new Set())
+    fake.commits.set(b, new Set([a]))
+    fake.commits.set(c, new Set())
+    const host = new GitLabHost(client)
+    const repo = { externalId: 42, path: 'group/sub/app', installationId: null }
+    expect(await host.commitContains(repo, a, b)).toBe(true)
+    expect(await host.commitContains(repo, a, a)).toBe(true)
+    expect(await host.commitContains(repo, b, a)).toBe(false)
+    expect((await caught(host.commitContains(repo, a, 'd'.repeat(40)))).code).toBe('not_found')
+  })
+})

@@ -18,6 +18,7 @@ type GhPull = {
   state: string
   merged_at?: string | null
   merged?: boolean
+  merge_commit_sha?: string | null
   draft?: boolean
   head: { ref: string; sha: string; repo?: { id: number } | null }
   base: { ref: string; repo: { id: number } }
@@ -49,6 +50,8 @@ export function changeRequestOf(p: GhPull): HostChangeRequest {
     body: p.body ?? '',
     sourceRepoExternalId: p.head.repo?.id ?? null,
     headSha: p.head.sha ?? null,
+    // Before the merge GitHub's merge_commit_sha is a test merge that never lands: only a merged one counts.
+    mergeCommitSha: p.merged_at || p.merged ? (p.merge_commit_sha ?? null) : null,
     draft: !!p.draft,
   }
 }
@@ -296,5 +299,12 @@ export class GitHubHost implements CodeHost {
 
   async lastDeployment(_repo: HostRepoRef, env: HostEnvironment): Promise<HostDeployment | null> {
     return this.envCache.get(env.key) ?? null
+  }
+
+  /** `compare/{ancestor}...{head}`: `ahead` or `identical` means head contains ancestor. */
+  async commitContains(repo: HostRepoRef, ancestor: string, head: string): Promise<boolean> {
+    const path = `/repos/${enc(repo.path)}/compare/${encodeURIComponent(ancestor)}...${encodeURIComponent(head)}?per_page=1`
+    const r = (await this.client.request<{ status: string }>('GET', path, undefined, { as: this.as(repo) })).data
+    return r.status === 'ahead' || r.status === 'identical'
   }
 }

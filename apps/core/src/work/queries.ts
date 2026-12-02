@@ -218,6 +218,7 @@ function toTask(row: TaskRow, def: WorkflowTemplateDef | undefined, who: Map<str
     aiStatus: ai.get(row.id)?.status ?? null,
     aiFailReason: ai.get(row.id)?.reason ?? null,
     capability: tt.capability ?? null,
+    gate: tt.gate ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   })

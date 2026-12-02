@@ -13,13 +13,21 @@ const CODES: Record<string, string> = {
   channel_unavailable: 'errors.channelUnavailable',
 }
 
+/** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */
+const REASONS: Record<string, string> = {
+  blocking_defects: 'errors.blockingDefects',
+  production_url: 'errors.productionUrl',
+}
+
 export function errorKey(e: unknown): string {
   const err = e as {
     statusCode?: number
     status?: number
     response?: { status?: number }
-    data?: { error?: string }
+    data?: { error?: string; reason?: string }
   }
+  const reason = err?.data?.reason
+  if (reason && REASONS[reason]) return REASONS[reason]
   const code = err?.data?.error
   if (code && CODES[code]) return CODES[code]
   const status = err?.statusCode ?? err?.status ?? err?.response?.status

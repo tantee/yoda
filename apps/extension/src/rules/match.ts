@@ -1,4 +1,4 @@
-import { matchesPattern, patternSpecificity } from '@yoda/shared'
+import { matchesPattern, patternSpecificity, type MappingWorkItem } from '@yoda/shared'
 
 /** Where a rule came from: managed policy, a Yoda's /extension/mappings, or the tester's own options page. */
 export type RuleSource = 'policy' | 'yoda' | 'mine'
@@ -12,6 +12,8 @@ export type Rule = {
   production: boolean
   source: RuleSource
   order: number
+  /** A Yoda rule for a test environment: the work items on it, ready ones first (the report form's choices). */
+  workItems?: MappingWorkItem[]
 }
 
 /** What the mapping needs of each connected Yoda's session: its member projects and their repos. */

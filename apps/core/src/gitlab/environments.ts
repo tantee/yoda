@@ -3,6 +3,7 @@ import { HostError } from '../code-hosts/host.js'
 import { parseMatchPattern, type MappingRule } from '@yoda/shared'
 import { and, asc, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
+import type { JobQueue } from '../jobs/queue.js'
 import { deployEnvironments, projectRepos } from '../db/schema.js'
 
 type Conn = Db | Tx
@@ -67,7 +68,7 @@ export async function upsertDeployment(db: Conn, repoId: string, d: Deployment, 
 }
 
 /** What the environment sync needs: the legacy client and what other connections' clients are built from. */
-export type EnvDeps = CodeHostDeps
+export type EnvDeps = CodeHostDeps & { jobs?: Pick<JobQueue, 'send'> }
 
 /**
  * Reads a linked repo's environments and their last deployments from GitLab; environments no longer listed
@@ -132,6 +133,9 @@ export async function syncEnvironmentsJob(deps: EnvDeps, id: string, signal?: Ab
     try {
       await syncEnvironments(deps, r.id, signal)
       done++
+      // Test environments: the project's work items are re-checked against what is deployed now.
+      const [p] = await deps.db.select({ projectId: projectRepos.projectId }).from(projectRepos).where(eq(projectRepos.id, r.id))
+      if (p && deps.jobs) await deps.jobs.send('test-env-sweep', { id: p.projectId }).catch(() => {})
     } catch (err) {
       failed++
       if (err instanceof HostError && err.code === 'unavailable') down.add(conn)
