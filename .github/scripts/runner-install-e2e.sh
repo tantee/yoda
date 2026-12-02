@@ -97,11 +97,11 @@ grep -q '"git.example.invalid/demo/app"' "$work/config.json" || fail 'setup did 
 
 say 'the plain one-liner again upgrades in place: no question, no setup, the config kept'
 # The installed runner is made to report an older version (the dry run has one signed release), so the rerun must
-# replace it with the release's.
+# replace it with the release's. A dry run is 0.0.0-dryrun.<n>: only another 0.0.0 pre-release is not newer.
 docker exec -u dev "$name" sh -euc "
   f=\$HOME/.local/lib/yoda-runner/yoda-runner.mjs
-  sed -i 's/\"$version\"/\"0.0.1-old\"/' \"\$f\"
-  [ \"\$(\$HOME/.local/bin/yoda-runner version)\" = 0.0.1-old ]
+  sed -i 's/\"$version\"/\"0.0.0-old\"/' \"\$f\"
+  [ \"\$(\$HOME/.local/bin/yoda-runner version)\" = 0.0.0-old ]
 "
 before=$(docker exec -u dev "$name" sha256sum /home/dev/.config/yoda-runner/config.json)
 pairs_before=$(grep -cx 'paired' "$work/state")
@@ -112,7 +112,7 @@ cat "$work/upgrade.log"
 for line in \
   'upgrading in place' \
   'install-runner: signature and checksum OK' \
-  "install-runner: upgraded yoda-runner 0.0.1-old → $version" \
+  "install-runner: upgraded yoda-runner 0.0.0-old → $version" \
   'install-runner: instances:' \
   'default	http://127.0.0.1:18090/api' \
   'install-runner: yoda-runner doctor:'; do
