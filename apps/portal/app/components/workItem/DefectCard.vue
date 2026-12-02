@@ -186,6 +186,13 @@ onBeforeUnmount(() => {
             <div v-for="(b, i) in defect.backendBuilds" :key="i" class="defect__mono">{{ b.origin }} · {{ [b.repo, b.branch, b.commit].filter(Boolean).join(' · ') }}</div>
           </dd>
         </template>
+        <template v-if="defect.testingWorkItem">
+          <dt>{{ t('defect.testing') }}</dt>
+          <dd data-testid="defect-testing">
+            <NuxtLink :to="`/work-items/${defect.testingWorkItem.id}`">{{ defect.testingWorkItem.title }}</NuxtLink>
+            <span v-if="defect.blocksRelease" class="text-error ml-2" data-testid="defect-blocks-release">· {{ t('testEnv.blocksRelease') }}</span>
+          </dd>
+        </template>
         <dt>{{ t('defect.browser') }}</dt>
         <dd data-testid="defect-client">{{ client }}</dd>
         <dt>{{ t('defect.reported') }}</dt>

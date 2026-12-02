@@ -24,6 +24,8 @@ export class FakeGitHub {
   readonly checkRuns = new Map<string, { status: string; conclusion: string | null }[]>()
   readonly statuses = new Map<string, { state: string }[]>()
   readonly environments = new Map<number, { name: string; deployments: { id: number; ref: string; sha: string; production: boolean; created_at: string; status: string; url: string | null }[] }[]>()
+  /** A commit graph for `compare`: each commit → the commits it contains (itself implied). */
+  readonly commits = new Map<string, Set<string>>()
   /** PAT → the user it acts as. */
   readonly tokens = new Map<string, { id: number; login: string }>()
   readonly app = { id: '123456', slug: 'yoda-acme', botId: 900001 }
@@ -250,6 +252,12 @@ export class FakeGitHub {
     if (rest[0] === 'deployments' && rest[2] === 'statuses') {
       const d = [...this.environments.values()].flat().flatMap((e) => e.deployments).find((x) => x.id === Number(rest[1]))
       return send(200, d ? [{ state: d.status, environment_url: d.url, created_at: d.created_at }] : [])
+    }
+    if (rest[0] === 'compare' && rest[1]) {
+      const [base, head] = decodeURIComponent(rest[1]).split('...')
+      if (!base || !head || !this.commits.has(base) || !this.commits.has(head)) return send(404, { message: 'Not Found' })
+      const has = (h: string, c: string) => h === c || this.commits.get(h)!.has(c)
+      return send(200, { status: base === head ? 'identical' : has(head, base) ? 'ahead' : has(base, head) ? 'behind' : 'diverged' })
     }
     if (rest[0] === 'branches') return send(200, { name: rest[1], protected: rest[1] === repo.default_branch })
     return send(404, { message: 'Not Found' })

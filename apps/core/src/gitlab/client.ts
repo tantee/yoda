@@ -57,6 +57,8 @@ export type GitLabMergeRequest = {
   state: string
   source_branch: string
   description: string
+  merge_commit_sha?: string | null
+  squash_commit_sha?: string | null
 }
 
 export class GitLabClient {
@@ -177,6 +179,12 @@ export class GitLabClient {
       if (batch.length < 100) return out
     }
     return null
+  }
+
+  /** The merge base of two commits (`repository/merge_base`): its full id. */
+  async mergeBase(projectId: number, a: string, b: string): Promise<string> {
+    const q = `refs[]=${encodeURIComponent(a)}&refs[]=${encodeURIComponent(b)}`
+    return (await this.request<{ id: string }>('GET', `/projects/${this.proj(projectId)}/repository/merge_base?${q}`)).id
   }
 
   /** An environment's last deployment, when it has one. */

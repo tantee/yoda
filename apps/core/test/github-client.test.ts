@@ -209,3 +209,19 @@ describe('GitHubHost as a GitHub App', () => {
     expect(e.message).not.toContain('not-a-key')
   })
 })
+
+describe('commitContains (test environments)', () => {
+  it('reads GitHub compare: identical or ahead contains the commit; behind, diverged or unknown does not', async () => {
+    const [a, b, c] = ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)]
+    fake.commits.set(a, new Set())
+    fake.commits.set(b, new Set([a]))
+    fake.commits.set(c, new Set())
+    const host = patHost()
+    const repo = ref(1_300_000_001, 'acme/app')
+    expect(await host.commitContains(repo, a, a)).toBe(true)
+    expect(await host.commitContains(repo, a, b)).toBe(true)
+    expect(await host.commitContains(repo, b, a)).toBe(false)
+    expect(await host.commitContains(repo, a, c)).toBe(false)
+    expect((await caught(host.commitContains(repo, a, 'd'.repeat(40)))).code).toBe('not_found')
+  })
+})

@@ -5,6 +5,7 @@ import { inScope, type RepoScope } from '../code-hosts/connections.js'
 import type { Tx } from '../db/client.js'
 import { codeHostConnections, codeHostInstallations, gitlabDeliveries, mergeRequests, projectRepos } from '../db/schema.js'
 import { upsertDeployment } from '../gitlab/environments.js'
+import { queueSweepForRepos } from '../test-env/service.js'
 import { recordIssueNote, upsertMergeRequest, type WebhookResult } from '../gitlab/webhook.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { changeRequestOf } from './host.js'
@@ -43,6 +44,7 @@ const PullEvent = z.object({
     state: z.string(),
     merged: z.boolean().nullish(),
     merged_at: z.string().nullish(),
+    merge_commit_sha: z.string().max(64).nullish(),
     draft: z.boolean().nullish(),
     head: z.object({ ref: z.string(), sha: z.string(), repo: z.object({ id: z.number().int() }).nullish() }),
     base: z.object({ ref: z.string(), repo: z.object({ id: z.number().int() }) }),
@@ -106,6 +108,7 @@ async function onPullRequest(ctx: WorkCtx, e: z.infer<typeof PullEvent>, scope: 
     // A pull request from a fork is never linked (head repo ≠ base repo), as a GitLab fork MR.
     sourceProjectId: cr.sourceRepoExternalId,
     headSha: cr.headSha,
+    mergeCommitSha: cr.mergeCommitSha ?? null,
     draft: cr.draft,
   })
   if (rows === null) return IGNORED
@@ -143,6 +146,7 @@ async function onDeploymentStatus(ctx: WorkCtx, e: z.infer<typeof DeploymentStat
     deployedAt: Number.isNaN(at.getTime()) ? new Date() : at,
   }
   for (const repo of repos) await upsertDeployment(ctx.tx, repo.id, deployment)
+  await queueSweepForRepos(ctx, repos.map((r) => r.id))
   return OK
 }
 

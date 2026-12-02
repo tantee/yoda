@@ -210,6 +210,7 @@ useLiveEvents((e) => {
           <ProjectReposTab :project-id="id" :can-manage="canManage" :can-import="canCreate" @changed="loadStatusSoon" />
         </v-window-item>
         <v-window-item value="appUrls">
+          <ProjectTestEnvironmentCard :project-id="id" :can-manage="canManage" />
           <ProjectAppUrlsTab :project-id="id" :can-manage="canManage" />
         </v-window-item>
         <v-window-item value="knowledge">

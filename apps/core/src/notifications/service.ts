@@ -54,7 +54,7 @@ async function workItemTitle(ctx: WorkCtx, workItemId: string): Promise<string> 
  */
 export async function notifyTaskAssigned(
   ctx: WorkCtx,
-  t: { taskId: string; workItemId: string; role: string; personId: string; taskTitle: string },
+  t: { taskId: string; workItemId: string; role: string; personId: string; taskTitle: string; testUrl?: string | null },
 ): Promise<void> {
   const itemTitle = await workItemTitle(ctx, t.workItemId)
   if (t.role === 'REQUESTER') {
@@ -72,7 +72,8 @@ export async function notifyTaskAssigned(
     personId: t.personId,
     kind: 'task_assigned',
     title: `คุณได้รับมอบหมายงาน: ${t.taskTitle}`,
-    body: itemTitle,
+    // A tester's task after the "ready for test" gate names the test site to open.
+    body: t.testUrl ? `${itemTitle}\nพร้อมทดสอบที่ระบบทดสอบ: ${t.testUrl}` : itemTitle,
     link: `/todo/${t.taskId}`,
     dedupeKey: `task:${t.taskId}`,
   })

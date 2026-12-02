@@ -37,6 +37,8 @@ export class FakeGitLab {
   readonly branches = new Map<number, Set<string>>()
   /** Environments by project, each with its last deployment (`GET …/environments[/:id]`). */
   readonly environments = new Map<number, FakeEnvironment[]>()
+  /** A commit graph for `repository/merge_base`: each commit → the commits it contains (itself implied). */
+  readonly commits = new Map<string, Set<string>>()
   /** DEV ONLY (fake-gitlab-dev): the fake hosts no git, so treat every source branch as pushed. */
   acceptAnyBranch = false
   private readonly nextIid = new Map<number, number>()
@@ -166,6 +168,12 @@ export class FakeGitLab {
     if (!project) return send(404, { message: '404 Project Not Found' })
     if (parts.length === 2 && method === 'GET') return send(200, project)
     if (parts[2] === 'merge_requests' && parts.length === 3) return this.handleMergeRequests(project, method, rawUrl, body, send)
+    if (parts[2] === 'repository' && parts[3] === 'merge_base' && method === 'GET') {
+      const [a, b] = new URL(rawUrl, 'http://x').searchParams.getAll('refs[]')
+      if (!a || !b || !this.commits.has(a) || !this.commits.has(b)) return send(404, { message: '404 Commit Not Found' })
+      const has = (head: string, c: string) => head === c || this.commits.get(head)!.has(c)
+      return send(200, { id: has(b, a) ? a : has(a, b) ? b : '0000000000000000000000000000000000000000' })
+    }
     if (parts[2] === 'environments' && method === 'GET') {
       const envs = this.environments.get(project.id) ?? []
       if (parts.length === 3) {

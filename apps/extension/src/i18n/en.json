@@ -176,7 +176,18 @@
       "network": "Sending failed (network); the draft is kept, try again",
       "other": "Sending failed; the draft is kept",
       "mosaicNotApplied": "Apply the mosaic to the video first, or untick the video"
-    }
+    },
+    "testing": "Testing work item",
+    "testingHint": "The change you were testing on this test site. The defect is linked to it.",
+    "testingNone": "None of these",
+    "testingState": {
+      "waiting": "not deployed yet",
+      "untracked": "deployment not tracked",
+      "unconfirmed": "deployment unconfirmed",
+      "ready": "ready"
+    },
+    "blocksRelease": "Blocks the release",
+    "blocksReleaseHint": "The tested change cannot be approved for release until this defect is closed. Blocker and critical defects always block."
   },
   "popup": {
     "notConnected": "Not connected to a Yoda yet",

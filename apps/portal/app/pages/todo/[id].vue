@@ -257,6 +257,8 @@ useLiveEvents((e) => {
             </div>
           </div>
 
+          <v-alert v-if="staff && task.gate && active" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-gate">{{ t('testEnv.gateHint') }}</v-alert>
+
           <v-card class="mb-4" data-testid="task-instructions">
             <div class="task-card-head"><h2 class="text-subtitle-1">{{ t('task.instructions') }}</h2></div>
             <div class="task-card-body text-body-1" style="white-space: pre-wrap">{{ localized(task.instructions, locale) }}</div>
@@ -382,6 +384,7 @@ useLiveEvents((e) => {
         </div>
 
         <aside v-if="staff" class="task-side" :aria-label="t('task.side.label')">
+          <WorkItemTestEnvPanel v-if="task.type !== 'ai'" :work-item-id="task.workItemId" compact />
           <v-card class="mb-4" data-testid="side-work-item">
             <div class="task-card-head"><h2 class="text-subtitle-2">{{ t('todo.workItem') }}</h2></div>
             <div class="task-card-body task-facts">

@@ -93,6 +93,13 @@ const LOOKS = {
   yesNo: { yes: dot('success'), no: dot('neutral') },
   // A project application URL (Yoda Tester): production sites get stricter capture rules.
   appUrl: { production: icon('error', 'mdi-shield-alert-outline'), test: dot('info') },
+  // A work item on its project's test environment (test environments phase 1).
+  testEnv: {
+    waiting: icon('neutral', 'mdi-clock-outline'),
+    ready: icon('success', 'mdi-check'),
+    untracked: dot('neutral'),
+    unconfirmed: icon('warning', 'mdi-help-circle-outline'),
+  },
   // A connected browser (Yoda Tester grant): idle after 7 days without use.
   grant: { active: dot('success'), idle: dot('warning'), revoked: icon('neutral', 'mdi-link-off') },
   // A defect's severity, as the tester stated it (the priority is derived once from it).

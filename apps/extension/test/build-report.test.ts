@@ -109,3 +109,14 @@ describe('buildReport', () => {
     expect(report.build).toEqual({ commit: 'fff0000', branch: 'main', source: 'manual' })
   })
 })
+
+describe('buildReport: the work item under test', () => {
+  const ITEM = '00000000-0000-4000-8000-0000000000bb'
+  it('sends the testing work item and blocks-release only when an item is picked', () => {
+    expect(buildReport(draft(), form(), ctx()).report).toMatchObject({ blocksRelease: false })
+    expect(buildReport(draft(), form(), ctx()).report.testingWorkItemId).toBeUndefined()
+    expect(buildReport(draft(), form({ blocksRelease: true }), ctx()).report).toMatchObject({ blocksRelease: false })
+    expect(buildReport(draft(), form({ testingWorkItemId: ITEM, blocksRelease: true }), ctx()).report).toMatchObject({ testingWorkItemId: ITEM, blocksRelease: true })
+    expect(buildReport(draft(), form({ testingWorkItemId: ITEM }), ctx()).report).toMatchObject({ testingWorkItemId: ITEM, blocksRelease: false })
+  })
+})

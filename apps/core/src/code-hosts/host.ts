@@ -49,6 +49,8 @@ export type HostChangeRequest = {
   /** Where the branch lives; differs from `repoExternalId` for a fork, null when the host did not say. */
   sourceRepoExternalId: number | null
   headSha: string | null
+  /** The commit that landed on the target branch (merge or squash commit), once merged; null when unknown. */
+  mergeCommitSha?: string | null
   draft: boolean
 }
 
@@ -86,6 +88,11 @@ export interface CodeHost {
   /** Every available environment, or null when the list was cut off (then nothing may be pruned). */
   listEnvironments(repo: HostRepoRef): Promise<HostEnvironment[] | null>
   lastDeployment(repo: HostRepoRef, env: HostEnvironment): Promise<HostDeployment | null>
+  /**
+   * Whether commit `ancestor` is contained in `head` (test environments: is a merged change in the deployed
+   * commit). A `HostError` `not_found` means the host does not know one of the commits.
+   */
+  commitContains(repo: HostRepoRef, ancestor: string, head: string): Promise<boolean>
 }
 
 /** How a host's change request state reads in Yoda (GitHub's `closed` with a merge is `merged` already). */

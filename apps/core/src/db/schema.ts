@@ -70,6 +70,8 @@ import {
   type DefectBackendBuild,
   type DefectBuild,
   type DefectClient,
+  TestState,
+  type TestStatusDetail,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -566,6 +568,8 @@ export const mergeRequests = pgTable(
     sourceBranch: text('source_branch').notNull(),
     /** The head commit (GitHub checks are per commit); null for GitLab MRs recorded before 1.14. */
     headSha: text('head_sha'),
+    /** The commit that landed on the target branch (merge or squash commit), once merged; null when the host did not say. */
+    mergeCommitSha: text('merge_commit_sha'),
     draft: boolean('draft').notNull().default(false),
     pipeline: text('pipeline').notNull().default('none'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1350,9 +1354,14 @@ export const defectReports = pgTable(
     /** The tester's flag or the project's noAi at report time: the text is kept from AI. */
     sensitive: boolean('sensitive').notNull(),
     idempotencyKey: uuid('idempotency_key'),
+    /** The work item the tester was testing when they found it (test environments, D9); null when none was picked. */
+    testingWorkItemId: uuid('testing_work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
+    /** The tester marked it as blocking the tested item's release (D9; blocker and critical block anyway). */
+    blocksRelease: boolean('blocks_release').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    index('defect_reports_testing_idx').on(t.testingWorkItemId),
     check('defect_reports_kind_check', sql`${t.kind} in (${list(DefectKind.options)})`),
     check('defect_reports_severity_check', sql`${t.severity} in (${list(DefectSeverity.options)})`),
     check('defect_reports_source_check', sql`${t.source} in ('extension', 'portal')`),
@@ -1375,6 +1384,36 @@ export const projectAppUrls = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [unique('project_app_urls_pattern').on(t.projectId, t.pattern)],
+)
+
+/** A project's shared test environment (test environments phase 1): the URL testers open. One per project. */
+export const projectTestEnvironments = pgTable('project_test_environments', {
+  projectId: uuid('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * Where a work item stands on its project's test environment, written by `test-env-check` from the deployments
+ * Yoda tracks. A row exists once the item reached its "ready for test" gate.
+ */
+export const workItemTestStatus = pgTable(
+  'work_item_test_status',
+  {
+    workItemId: uuid('work_item_id')
+      .primaryKey()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    state: text('state').notNull().default('waiting'),
+    /** Per merged MR: repo, environment, deployed sha and time, and whether the deployment contains it. */
+    details: jsonb('details').$type<TestStatusDetail[]>().notNull().default([]),
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    readyAt: timestamp('ready_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('work_item_test_status_state_check', sql`${t.state} in (${list(TestState.options)})`)],
 )
 
 /** A linked repo's GitLab environments and their last deployment (Yoda Reporter URL mapping, plan A8). */

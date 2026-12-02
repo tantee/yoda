@@ -63,6 +63,7 @@ export class GitLabHost implements CodeHost {
       body: m.description,
       sourceRepoExternalId: m.source_project_id ?? null,
       headSha: null,
+      mergeCommitSha: m.merge_commit_sha ?? m.squash_commit_sha ?? null,
       draft: false,
     }))
   }
@@ -85,5 +86,12 @@ export class GitLabHost implements CodeHost {
 
   lastDeployment(repo: HostRepoRef, env: HostEnvironment) {
     return this.client.lastDeployment(repo.externalId, Number(env.key))
+  }
+
+  /** `ancestor` is in `head` when it is their merge base (short ids compare by prefix). */
+  async commitContains(repo: HostRepoRef, ancestor: string, head: string): Promise<boolean> {
+    const base = (await this.client.mergeBase(repo.externalId, ancestor, head)).toLowerCase()
+    const a = ancestor.toLowerCase()
+    return base === a || (a.length >= 7 && base.startsWith(a))
   }
 }

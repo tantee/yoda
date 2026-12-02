@@ -9,6 +9,7 @@ import { queueMrReconcile } from '../gitlab/reconcile.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import { recordEvent, type WorkCtx } from './context.js'
 import { guardText, REPEATED_REWORK, reworkCount } from './guards.js'
+import { gateOpened, testUrlForTask } from '../test-env/service.js'
 
 export async function createTaskAttempt(
   ctx: WorkCtx,
@@ -102,19 +103,24 @@ export async function createTaskAttempt(
   await recordEvent(ctx, { type: 'task.created', ...base, reason: guard ?? (noCandidate ? 'no_candidate' : null) })
   if (assigneeId) {
     await recordEvent(ctx, { type: 'task.assigned', ...base, payload: auto ? { assigneeId, auto: true } : { assigneeId } })
-    await notifyTaskAssigned(ctx, {
-      taskId,
-      workItemId: input.workItemId,
-      role: input.task.role,
-      personId: assigneeId,
-      taskTitle: input.task.title.th,
-    })
+    // A gate is Yoda's to complete: its assignee is not asked to act (it stays on their list in case it stalls).
+    if (!input.task.gate) {
+      await notifyTaskAssigned(ctx, {
+        taskId,
+        workItemId: input.workItemId,
+        role: input.task.role,
+        personId: assigneeId,
+        taskTitle: input.task.title.th,
+        testUrl: await testUrlForTask(tx, input.workItemId, input.stepKey, input.task.dependsOn),
+      })
+    }
   } else if (proposedAssigneeId) {
     await recordEvent(ctx, { type: 'task.proposed', ...base, reason: guard, payload: { proposedAssigneeId } })
     // A guard rail handed this assignment back: the PMs hear why (plain proposals show up in their to-do).
     if (guard) await notifyTaskProposed(ctx, { ...base, taskTitle: input.task.title.th, reason: guardText({ reason: guard }) })
   }
 
+  if (input.task.gate === 'test-deployment') await gateOpened(ctx, input.workItemId, input.projectId)
   // AI drafting runs after commit; a noAi project gets no AI calls at all (its AI tasks wait for a person).
   if (input.executor === 'ai' && input.task.capability === 'draft-text') {
     const [proj] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, input.projectId))
