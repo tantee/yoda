@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { InfraAiDetail } from './infra.js'
 import { WebDomainList } from './web.js'
 
 export const ProjectRole = z.enum(['PM', 'BA', 'SA', 'DEV', 'QC'])
@@ -36,6 +37,8 @@ export const Project = z.object({
    * default branch. Set by the PM or an admin; none by default.
    */
   agentWriteRepoIds: z.array(z.string().uuid()).default([]),
+  /** How much of the project's infrastructure its AI sees (infra assets D6): full, or summary (aliases, no addresses). */
+  infraAiDetail: InfraAiDetail.default('full'),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
@@ -104,6 +107,7 @@ export const ProjectPatch = z
     runnerMinutesBudget: RunnerMinutesBudget.nullable(),
     agentExec: z.boolean(),
     agentWriteRepoIds: z.array(z.string().uuid()).max(20),
+    infraAiDetail: InfraAiDetail,
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

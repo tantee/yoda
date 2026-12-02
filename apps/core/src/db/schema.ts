@@ -80,6 +80,21 @@ import {
   type DefectClient,
   TestState,
   type TestStatusDetail,
+  AssetCriticality,
+  AssetEnvironment,
+  AssetKind,
+  AssetLinkKind,
+  AssetProjectRelation,
+  AssetState,
+  ConfiguredSourceKind,
+  DriftState,
+  InfraAiDetail,
+  InfraSourceKind,
+  type AssetOwner,
+  type AssetRepoLink,
+  type AttrValue,
+  type DriftDiff,
+  type SecretRef,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -124,6 +139,8 @@ export const projects = pgTable(
     agentExec: boolean('agent_exec').notNull().default(true),
     /** Linked repos (`project_repos.id`) agent tasks may write (phase 5, §6.1): a `yoda/agent-*` branch and an MR. None by default. */
     agentWriteRepoIds: uuid('agent_write_repo_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** How much of the project's infrastructure its AI sees (infra assets D6). */
+    infraAiDetail: text('infra_ai_detail').notNull().default('full'),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -131,6 +148,7 @@ export const projects = pgTable(
     check('projects_status_check', sql`${t.status} in ('active', 'archived')`),
     check('projects_autonomy_check', sql`${t.autonomy} in ('propose', 'auto-assign')`),
     check('projects_knowledge_review_days_check', sql`${t.knowledgeReviewDays} between 7 and 730`),
+    check('projects_infra_ai_detail_check', sql`${t.infraAiDetail} in (${list(InfraAiDetail.options)})`),
   ],
 )
 
@@ -1669,5 +1687,153 @@ export const webLookups = pgTable(
     index('web_lookups_created_idx').on(t.createdAt),
     index('web_lookups_project_created_idx').on(t.projectId, t.createdAt),
     index('web_lookups_agent_run_idx').on(t.agentRunId),
+  ],
+)
+
+/**
+ * Where infrastructure facts come from (docs/design/infra-assets-proposal.md §3.5): a compose file or the code-host
+ * environments core reads itself, or a system an infra runner collects (Proxmox, infra-control-panel, DNS, TLS).
+ * Settings are plain values; a credential is only ever named (it lives on the runner machine).
+ */
+export const infraSources = pgTable(
+  'infra_sources',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').notNull(),
+    label: text('label').notNull(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    runnerId: uuid('runner_id').references(() => runners.id, { onDelete: 'set null' }),
+    settings: jsonb('settings').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    intervalHours: integer('interval_hours').notNull().default(24),
+    enabled: boolean('enabled').notNull().default(true),
+    /** "Collect again" (or a push touching a compose file): due at once. */
+    requestedAt: timestamp('requested_at', { withTimezone: true }),
+    lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+    lastStatus: text('last_status').notNull().default('never'),
+    lastError: text('last_error'),
+    lastCounts: jsonb('last_counts').$type<{ seen: number; created: number; updated: number; missing: number; drifted: number }>(),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('infra_sources_kind_check', sql`${t.kind} in (${list(ConfiguredSourceKind.options)})`),
+    check('infra_sources_status_check', sql`${t.lastStatus} in ('ok', 'failed', 'never')`),
+    check('infra_sources_interval_check', sql`${t.intervalHours} between 1 and 168`),
+    index('infra_sources_runner_idx').on(t.runnerId),
+  ],
+)
+
+/**
+ * An infrastructure asset (§3): one thing a project runs on or depends on. `attributes` are the recorded facts
+ * (from its source, or by hand); `observed` is what a collector last saw for an asset another source describes, and
+ * `drift_diff` the difference. Never a secret value: `secret_refs` say where secrets live.
+ */
+export const infraAssets = pgTable(
+  'infra_assets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    title: text('title'),
+    environment: text('environment').notNull(),
+    criticality: text('criticality').notNull().default('normal'),
+    holdsPatientData: boolean('holds_patient_data').notNull().default(false),
+    noAi: boolean('no_ai').notNull().default(false),
+    owners: jsonb('owners').$type<AssetOwner[]>().notNull().default(sql`'[]'::jsonb`),
+    repos: jsonb('repos').$type<AssetRepoLink[]>().notNull().default(sql`'[]'::jsonb`),
+    attributes: jsonb('attributes').$type<Record<string, AttrValue>>().notNull().default(sql`'{}'::jsonb`),
+    observed: jsonb('observed').$type<Record<string, AttrValue>>(),
+    secretRefs: jsonb('secret_refs').$type<SecretRef[]>().notNull().default(sql`'[]'::jsonb`),
+    notes: text('notes').notNull().default(''),
+    sourceKind: text('source_kind').notNull().default('manual'),
+    sourceId: uuid('source_id').references(() => infraSources.id, { onDelete: 'set null' }),
+    /** The source's own key for it (a VM id, an instance id, a compose service). */
+    sourceRef: text('source_ref'),
+    /** A collector that matched this asset (it may be described by another source). */
+    observedBy: uuid('observed_by').references(() => infraSources.id, { onDelete: 'set null' }),
+    observedRef: text('observed_ref'),
+    observedAt: timestamp('observed_at', { withTimezone: true }),
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    drift: text('drift').notNull().default('none'),
+    driftSince: timestamp('drift_since', { withTimezone: true }),
+    driftDiff: jsonb('drift_diff').$type<DriftDiff[]>().notNull().default(sql`'[]'::jsonb`),
+    state: text('state').notNull().default('active'),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('infra_assets_kind_check', sql`${t.kind} in (${list(AssetKind.options)})`),
+    check('infra_assets_environment_check', sql`${t.environment} in (${list(AssetEnvironment.options)})`),
+    check('infra_assets_criticality_check', sql`${t.criticality} in (${list(AssetCriticality.options)})`),
+    check('infra_assets_source_kind_check', sql`${t.sourceKind} in (${list(InfraSourceKind.options)})`),
+    check('infra_assets_drift_check', sql`${t.drift} in (${list(DriftState.options)})`),
+    check('infra_assets_state_check', sql`${t.state} in (${list(AssetState.options)})`),
+    uniqueIndex('infra_assets_active_name_idx').on(t.kind, sql`lower(${t.name})`).where(sql`${t.state} = 'active'`),
+    uniqueIndex('infra_assets_source_ref_idx').on(t.sourceId, t.sourceRef).where(sql`${t.sourceRef} is not null`),
+    index('infra_assets_observed_by_idx').on(t.observedBy, t.observedRef),
+  ],
+)
+
+/** Which projects an asset serves: `owns` (the project answers for it) or `uses` (a shared host, the hospital Keycloak). */
+export const infraAssetProjects = pgTable(
+  'infra_asset_projects',
+  {
+    assetId: uuid('asset_id')
+      .notNull()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    relation: text('relation').notNull().default('uses'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.assetId, t.projectId] }),
+    check('infra_asset_projects_relation_check', sql`${t.relation} in (${list(AssetProjectRelation.options)})`),
+    index('infra_asset_projects_project_idx').on(t.projectId),
+  ],
+)
+
+/** The dependency graph (§3.4): `from` runs on / depends on / is exposed by … `to`. */
+export const infraLinks = pgTable(
+  'infra_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    fromId: uuid('from_id')
+      .notNull()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    toId: uuid('to_id')
+      .notNull()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    sourceKind: text('source_kind').notNull().default('manual'),
+    sourceId: uuid('source_id').references(() => infraSources.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('infra_links_kind_check', sql`${t.kind} in (${list(AssetLinkKind.options)})`),
+    check('infra_links_not_self_check', sql`${t.fromId} <> ${t.toId}`),
+    unique('infra_links_unique').on(t.fromId, t.toId, t.kind),
+    index('infra_links_to_idx').on(t.toId),
+  ],
+)
+
+/** Every change to an asset or a source (§6.9): who, what, when. Never deleted; never holds a secret. */
+export const infraAudit = pgTable(
+  'infra_audit',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    assetId: uuid('asset_id').references(() => infraAssets.id, { onDelete: 'cascade' }),
+    sourceId: uuid('source_id').references(() => infraSources.id, { onDelete: 'set null' }),
+    actorId: uuid('actor_id').references(() => people.id, { onDelete: 'set null' }),
+    actorKind: text('actor_kind').notNull(),
+    action: text('action').notNull(),
+    summary: text('summary').notNull().default(''),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  },
+  (t) => [
+    check('infra_audit_actor_kind_check', sql`${t.actorKind} in ('person', 'system', 'runner')`),
+    index('infra_audit_asset_idx').on(t.assetId, t.at),
   ],
 )

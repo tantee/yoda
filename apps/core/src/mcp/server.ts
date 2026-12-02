@@ -22,6 +22,11 @@ import {
   FetchUrlInput,
   WebSearchInput,
   WriteKnowledgeInput,
+  GetInfraAssetInput,
+  InfraContextInput,
+  InfraGraphInput,
+  ListSourcesInput,
+  ReportSnapshotInput,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
@@ -33,6 +38,8 @@ import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agent
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
 import { agentArtifactTemplate, agentAttachArtifact, agentReadAttachment, agentReadMeeting } from '../agent-tasks/artifact-tools.js'
 import { agentListStale, agentMarkChecked, agentWriteKnowledge } from '../agent-tasks/knowledge.js'
+import { collectorSources, reportSnapshot } from '../infra/collect.js'
+import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
@@ -204,6 +211,24 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: AskHumanInput,
       run: async (i) => ({ discussionId: await askHuman(deps, rc, i) }),
     }),
+    infra_context: tool({
+      description:
+        "The infrastructure recorded for the run's project (servers, VMs, stacks, services, databases, DNS, certificates, environments), by environment, with drift and out-of-date markers. Read only: it never changes anything. Assets marked not for AI are left out, and assets holding patient data never show where they are. Optionally narrow to one environment (prod, test, preview, dev, shared). Takes the runId. Returns { infraContext }.",
+      input: InfraContextInput,
+      run: async (i) => ({ infraContext: await infraContextForRun(deps, rc, i) }),
+    }),
+    get_infra_asset: tool({
+      description:
+        "One infrastructure asset of the run's project, by the name infra_context shows: its facts, owners, links, the names and kind of place of its secrets (never their values), its source and when it was last seen or confirmed. Takes the runId. Returns the asset.",
+      input: GetInfraAssetInput,
+      run: (i) => infraAssetForRun(deps, rc, i),
+    }),
+    infra_graph: tool({
+      description:
+        "What an infrastructure asset of the run's project depends on and what depends on it (the blast radius), to a depth of 1 to 4: direction dependencies, dependents or both. Takes the runId. Returns { root, nodes, edges }.",
+      input: InfraGraphInput,
+      run: (i) => infraGraphForRun(deps, rc, i),
+    }),
     release_task: tool({
       description:
         'Give the task back without a result. Set failed: true when you tried and could not do it. Ends the run. Returns { released: true }.',
@@ -212,6 +237,26 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         await byRun(i.runId, () => agentRelease(deps, rc, i), () => releaseRun(deps, rc, i))
         return { released: true }
       },
+    }),
+  }
+}
+
+/**
+ * The tools of an infra runner (infra assets §5.4, §6.5): it only collects. It lists the sources it reads and reports
+ * scrubbed snapshots; it never sees tasks, knowledge or the AI tools, and other runners never see these.
+ */
+function infraRunnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.AnyZodObject>> {
+  return {
+    infra_list_sources: tool({
+      description: 'The infrastructure sources this infra runner collects (Proxmox, infra-control-panel, DNS, TLS), with what to read and the name of the local credential. dueOnly (default true): only those due now. Returns { sources }.',
+      input: ListSourcesInput,
+      run: async (i) => ({ sources: await collectorSources(deps.db, rc, i.dueOnly) }),
+    }),
+    report_infra_snapshot: tool({
+      description:
+        'Report what a source holds now: one item per thing seen (key, kind, name, plain facts, links by key). Never include secret values, environment variables or command output; core drops anything that looks like a secret. complete: false when only part could be read (then nothing is marked missing). On failure send error and no items. Returns the counts.',
+      input: ReportSnapshotInput,
+      run: (i) => reportSnapshot(deps, rc, i),
     }),
   }
 }
@@ -234,8 +279,8 @@ function zodReason(err: ZodError): string {
  * code (with its reason) for refusals, and `internal` for anything else, logged without request details.
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
-  const tools = runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.27.1' }, { capabilities: { tools: {} } })
+  const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
+  const server = new Server({ name: 'yoda-core', version: '1.28.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

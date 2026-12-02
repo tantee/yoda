@@ -39,7 +39,13 @@ export const YODA_TOOLS = [
   'attach_artifact',
   'read_meeting',
   'read_attachment',
+  'infra_context',
+  'get_infra_asset',
+  'infra_graph',
 ] as const
+
+/** Core's collector tools (1.23+): an infra runner's own, called by `yoda-runner` itself and never by an agent. */
+export const INFRA_RUNNER_TOOLS = ['infra_list_sources', 'report_infra_snapshot'] as const
 
 /** Core's web tools (1.19+): agent tasks that allow the web only; core refuses them for any other run (`web_off`). */
 export const AGENT_WEB_TOOLS = ['web_search', 'fetch_url'] as const
@@ -96,7 +102,7 @@ export const DEFAULT_DISALLOWED_TOOLS = [
  * Agent tasks (read-only, report out): the yoda tools the agent may call, then the Claude Code tools of the
  * agent profile. Reading files and git history only; `agentExecTools` adds commands when the task allows them.
  */
-export const AGENT_YODA_TOOLS = ['get_context_pack', 'project_context', 'search_knowledge', 'post_progress'] as const
+export const AGENT_YODA_TOOLS = ['get_context_pack', 'project_context', 'search_knowledge', 'post_progress', 'infra_context', 'get_infra_asset', 'infra_graph'] as const
 export const AGENT_ALLOWED_TOOLS = [
   ...AGENT_YODA_TOOLS.map((t) => `mcp__yoda__${t}`),
   'Read',
@@ -127,6 +133,7 @@ export const AGENT_DISALLOWED_TOOLS = [
   'Bash(git remote:*)',
   'Bash(git stash:*)',
   ...YODA_TOOLS.filter((t) => !(AGENT_YODA_TOOLS as readonly string[]).includes(t)).map((t) => `mcp__yoda__${t}`),
+  ...INFRA_RUNNER_TOOLS.map((t) => `mcp__yoda__${t}`),
 ]
 /** The yoda web tools as Claude Code tool rules: allowed (and taken off the denials) when the task allows the web. */
 export const AGENT_WEB_TOOL_RULES = AGENT_WEB_TOOLS.map((t) => `mcp__yoda__${t}`)
@@ -163,6 +170,25 @@ export const agentGitDenials = (dir: string): string[] => {
 /** The knowledge tools a task that hands back knowledge may get on this runner: none the operator denied. */
 export const agentKnowledgeTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
   cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_KNOWLEDGE_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
+
+/** A credential an infra collector uses, by name: an environment variable or a private file (its first line). */
+const InfraCredential = z.union([z.object({ env: z.string().min(1) }).strict(), z.object({ file: localPath }).strict()])
+
+/**
+ * Infra runner settings (runner kind `infra`, core 1.23+): the credentials its sources name, by name only in core.
+ * Shared by every instance.
+ */
+export const InfraConfig = z
+  .object({
+    credentials: z.record(z.string().regex(/^[A-Za-z0-9._-]{1,80}$/, 'letters, digits, ".", "_" or "-"'), InfraCredential).default({}),
+    /** A private CA (PEM) trusted on top of the system's, for internal HTTPS APIs. */
+    caFile: localPath.optional(),
+    /** How often to ask core for due sources. */
+    pollMinutes: z.number().int().min(1).max(24 * 60).default(15),
+    timeoutSeconds: z.number().int().min(5).max(300).default(30),
+  })
+  .strict()
+export type InfraConfig = z.infer<typeof InfraConfig>
 
 export const RunnerConfig = z.object({
   /** The Yoda instance this config is for (`instances[].name` in the config file). */
@@ -217,6 +243,8 @@ export const RunnerConfig = z.object({
    * the `agent-write` capability on this runner (set in the portal). Off by default.
    */
   agentWrite: z.boolean().default(false),
+  /** Infra runners only: the credentials the collectors use (see `InfraConfig`). */
+  infra: InfraConfig.optional(),
 })
 export type RunnerConfig = z.infer<typeof RunnerConfig>
 

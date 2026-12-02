@@ -187,6 +187,11 @@ export class GitLabClient {
     return (await this.request<{ id: string }>('GET', `/projects/${this.proj(projectId)}/repository/merge_base?${q}`)).id
   }
 
+  /** A repository file at `ref` (base64 content; `repository/files`). */
+  getFile(projectId: number, path: string, ref: string): Promise<{ content: string; size?: number }> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/repository/files/${encodeURIComponent(path)}?ref=${encodeURIComponent(ref)}`)
+  }
+
   /** An environment's last deployment, when it has one. */
   async lastDeployment(projectId: number, envId: number): Promise<{ ref: string; sha: string; status: string; deployedAt: Date } | null> {
     const env = await this.request<{

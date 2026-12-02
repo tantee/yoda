@@ -356,6 +356,20 @@ code: redeeming it replaces the runner's token, so use it for a replaced machine
 Installing a runner (`install-runner.sh`, `yoda-runner setup`, `doctor`, the background service): [development
 guide, Runners](../development.md#runners).
 
+## Infrastructure sources
+
+**Infrastructure → Infrastructure sources** (`/infra/sources`) lists where asset facts come from, each with its
+last run, counts and error. **Add a source**: a compose file in a linked repository or the repositories'
+environments (core reads them itself), or Proxmox, the infra-control-panel, DNS or TLS (read by an **infra runner**:
+a runner of kind *Infra runner* added on the Runners page). Pick the project the assets it finds belong to (empty:
+only admins see them until someone adopts them), how often it runs, and for runner sources the runner and the
+**name** of the credential in that runner's config, never the credential itself (a secret-looking setting is
+refused). **Collect again** runs it at the next poll. Deleting a source keeps its assets as hand-entered ones.
+
+New things a collector finds show as **ไม่มีที่มา** (unmanaged) in `/infra?drift=unmanaged` and notify the admins:
+adopt them (the asset's page, **รับเป็นของโครงการ**) or retire them. Setting up the infra runner, its credentials
+and the Proxmox token: [runbook, section 8b](../operations.md#8b-infrastructure-assets-1280).
+
 ## Fun touches (the "Jedi" switch)
 
 The portal has a few light, original touches that fit the name: a light-blade "Y" mark with a star, an extra line

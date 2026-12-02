@@ -6,6 +6,7 @@ import type { Tx } from '../db/client.js'
 import { codeHostConnections, codeHostInstallations, gitlabDeliveries, mergeRequests, projectRepos } from '../db/schema.js'
 import { upsertDeployment } from '../gitlab/environments.js'
 import { markSourcesChanged, pushedFiles } from '../knowledge/due.js'
+import { markInfraSourcesChanged } from '../infra/collect.js'
 import { queueSweepForRepos } from '../test-env/service.js'
 import { recordIssueNote, upsertMergeRequest, type WebhookResult } from '../gitlab/webhook.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
@@ -104,6 +105,7 @@ async function onPush(ctx: WorkCtx, e: z.infer<typeof PushEvent>, scope: RepoSco
     const branch = repo.defaultBranch ?? e.repository.default_branch
     if (!branch || e.ref !== `refs/heads/${branch}`) continue
     await markSourcesChanged(ctx.tx, repo, files)
+    await markInfraSourcesChanged(ctx, repo, files)
   }
   return OK
 }

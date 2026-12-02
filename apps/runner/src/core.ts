@@ -3,6 +3,10 @@ import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontex
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
   AvailableTask,
+  CollectorSource,
+  SnapshotResult,
+  type ListSourcesInput,
+  type ReportSnapshotInput,
   KnowledgeSearchHit,
   MyRun,
   RunnerCapability,
@@ -97,6 +101,8 @@ const Outputs = {
     text: z.string().nullable(),
     contentBase64: z.string().optional(),
   }),
+  infra_list_sources: z.object({ sources: z.array(CollectorSource) }),
+  report_infra_snapshot: SnapshotResult,
 }
 type ToolName = keyof typeof Outputs
 type Output<N extends ToolName> = z.infer<(typeof Outputs)[N]>
@@ -182,6 +188,18 @@ export class CoreClient {
   releaseTask = (input: ReleaseInput) => this.call('release_task', input)
   attachArtifact = (input: AttachArtifactInput) => this.call('attach_artifact', input)
   readAttachment = (input: ReadAttachmentInput) => this.call('read_attachment', input)
+  infraListSources = (input: Partial<ListSourcesInput> = {}) => this.call('infra_list_sources', input)
+  reportInfraSnapshot = (input: ReportSnapshotInput) => this.call('report_infra_snapshot', input)
+
+  /** True when core gives this runner the collector tools (an infra runner, which works no tasks). */
+  async isInfraRunner(): Promise<boolean> {
+    try {
+      const { tools } = await this.client.listTools()
+      return tools.some((t) => t.name === 'infra_list_sources')
+    } catch (err) {
+      throw translate(err)
+    }
+  }
 }
 
 /** Connects to `<coreUrl>/mcp` with the runner token as a bearer header. */

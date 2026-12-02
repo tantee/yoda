@@ -1,3 +1,4 @@
+import { infraSummary } from '../infra/ai.js'
 import { aiIntakeOn, isExtensionOnlyTemplate, type WorkflowTemplateDef } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
@@ -43,6 +44,8 @@ export type ProjectContext = {
   runners: { name: string; capabilities: string[]; paused: boolean; mode: string; lastSeenAt: Date | null }[] | null
   /** Current project-level knowledge titles (newest first), so a new note does not repeat one. */
   knowledge: { title: string; type: string; verified: boolean }[]
+  /** The infrastructure summary (infra assets §5.1); null when none is recorded. */
+  infra?: string | null
   warnings: string[]
 }
 
@@ -179,6 +182,7 @@ export async function loadProjectContext(
     approvals,
     runners: opts.withPeople ? repoRunners : null,
     knowledge: knowledgeRows.map((k) => ({ title: k.title, type: k.type, verified: k.status === 'confirmed' })),
+    infra: await infraSummary(db, projectId),
     warnings,
   }
 }
@@ -236,6 +240,7 @@ export function renderProjectContext(c: ProjectContext): string {
   } else {
     lines.push('The project has no knowledge entries yet.')
   }
+  if (c.infra) lines.push(c.infra)
   if (c.warnings.length) {
     lines.push('Setup warnings (for an administrator; mention once if the request depends on it, never ask the person about access, tokens or tools):')
     for (const w of c.warnings) lines.push(`- ${w}`)

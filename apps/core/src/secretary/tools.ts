@@ -20,6 +20,7 @@ import { lockProject } from '../projects/access.js'
 import { presetByKey } from '../agent-tasks/presets.js'
 import { secretaryMayStart } from '../agent-tasks/secretary.js'
 import { insertAgentTask, taskRepos } from '../agent-tasks/service.js'
+import { aiScope, renderOutline } from '../infra/ai.js'
 
 /**
  * A tool's write, applied only after the model's reply succeeded, in the same transaction that posts the reply
@@ -200,6 +201,18 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         if (scope.requesterVisible || scope.hideStaffNames) throw new ToolRefusal(OUT_OF_SCOPE)
         await seeProject(projectId)
         return { projectContext: await projectContextBlock(db, projectId, { withPeople: true }) }
+      }),
+    }),
+
+    infra_status: tool({
+      description:
+        "The infrastructure Yoda records for a project: where it runs (hosts, VMs, stacks), its databases, DNS, certificates (with expiry) and environments, with drift and out-of-date markers. Use it for questions such as which server a system runs on, which certificates expire soon, or what is affected if a server goes down. Read only; it never changes anything. Optionally one environment (prod, test, preview, dev, shared).",
+      inputSchema: z.object({ projectId: uuid, environment: z.enum(['prod', 'test', 'preview', 'dev', 'shared']).optional() }),
+      execute: guarded(async ({ projectId, environment }) => {
+        requireInScope(scope, projectId)
+        if (scope.requesterVisible || scope.hideStaffNames) throw new ToolRefusal(OUT_OF_SCOPE)
+        await seeProject(projectId)
+        return { infra: renderOutline(await aiScope(db, projectId), { environment }) }
       }),
     }),
 
@@ -526,7 +539,11 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
   // In the person's own chat a new request goes through the intake (summary, then their confirm button).
   else delete tools.propose_work_item
   // Team internals (names, repositories, runners) never reach a thread a non-staff person reads.
-  if (scope.requesterVisible || scope.hideStaffNames) delete tools.project_context
+  if (scope.requesterVisible || scope.hideStaffNames) {
+    delete tools.project_context
+    // Infrastructure is staff-only (infra assets §5.2).
+    delete tools.infra_status
+  }
   // Agent tasks are staff-only (D9): never proposed in a work item's thread, which a requester may read.
   if (scope.requesterVisible || scope.hideStaffNames) delete tools.propose_agent_task
   if (scope.requesterVisible) {

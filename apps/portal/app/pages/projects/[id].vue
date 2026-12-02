@@ -23,7 +23,7 @@ const statusError = ref('')
 const knowledgeTotal = ref<number | null>(null)
 /** Bumped by the overdue KPI: the work items tab turns its overdue filter on. */
 const overdueRequest = ref(0)
-const TABS = ['status', 'items', 'overview', 'repos', 'appUrls', 'knowledge', 'ai'] as const
+const TABS = ['status', 'items', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai'] as const
 // Only staff reach project pages (a staff path), so the status tab is the default.
 const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
 const statusTab = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
@@ -33,6 +33,13 @@ const isMember = computed(() => !!project.value?.members.some(m => m.personId ==
 const canCreate = computed(() => (isMember.value || !!me.value?.isAdmin) && project.value?.status !== 'archived')
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
 const canManage = computed(() => !!me.value?.isAdmin || isPm.value)
+/** PMs and DEVs (and admins) add and change the project's infrastructure assets. */
+const canEditInfra = computed(() => !!me.value?.isAdmin || !!project.value?.members.some(m => m.personId === me.value?.id && (m.roles.includes('PM') || m.roles.includes('DEV'))))
+const infraPeople = ref<Person[]>([])
+watch(tab, async (v) => {
+  if (v !== 'infra' || infraPeople.value.length || !canEditInfra.value) return
+  infraPeople.value = people.value.length ? people.value : await api<Person[]>('/people').catch(() => [])
+}, { immediate: true })
 const pmNames = computed(() => project.value?.members.filter(m => m.roles.includes('PM')).map(m => m.displayName) ?? [])
 const activeItems = computed(() => workItems.value?.filter(w => w.state === 'active').length ?? null)
 
@@ -168,6 +175,7 @@ useLiveEvents((e) => {
               {{ t('projects.tabs.repos') }}<span v-if="status" class="count-pill ml-2">{{ status.repos.length }}</span>
             </v-tab>
             <v-tab value="appUrls" data-testid="tab-app-urls">{{ t('projects.tabs.appUrls') }}</v-tab>
+            <v-tab value="infra" data-testid="tab-infra">{{ t('projects.tabs.infra') }}</v-tab>
             <v-tab value="knowledge" data-testid="tab-knowledge">
               {{ t('projects.tabs.knowledge') }}<span v-if="knowledgeTotal !== null" class="count-pill ml-2">{{ knowledgeTotal }}</span>
             </v-tab>
@@ -212,6 +220,9 @@ useLiveEvents((e) => {
         <v-window-item value="appUrls">
           <ProjectTestEnvironmentCard :project-id="id" :can-manage="canManage" />
           <ProjectAppUrlsTab :project-id="id" :can-manage="canManage" />
+        </v-window-item>
+        <v-window-item value="infra">
+          <InfraTab v-if="tab === 'infra'" :project-id="id" :can-edit="canEditInfra && project.status !== 'archived'" :can-manage="canManage" :people="infraPeople" />
         </v-window-item>
         <v-window-item value="knowledge">
           <ProjectKnowledgeTab :project-id="id" :is-member="isMember" :can-manage="canManage" @changed="loadKnowledgeTotal" />

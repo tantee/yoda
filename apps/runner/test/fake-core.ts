@@ -1,7 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import type { AvailableTask } from '@yoda/shared'
+import type { AvailableTask, CollectorSource } from '@yoda/shared'
 import { CoreClient, type RunCode } from '../src/core.js'
 
 type Args = Record<string, unknown>
@@ -65,6 +65,12 @@ export class FakeCore {
       },
     ],
     branch: BRANCH,
+  }
+  /** Set: this fake is core for an infra runner (only the collector tools, these sources). */
+  infraSources: CollectorSource[] | null = null
+  /** Tools listTools returns (core lists them; the task loop does not look). */
+  get toolNames(): string[] {
+    return this.infraSources ? ['infra_list_sources', 'report_infra_snapshot'] : []
   }
   /** Lease length the fake grants on claim and heartbeat. */
   leaseMs = 10 * 60_000
@@ -161,6 +167,12 @@ export class FakeCore {
         run.state = args.failed ? 'failed' : 'released'
         return { body: { released: true } }
       }
+      case 'infra_list_sources':
+        return this.infraSources ? { body: { sources: this.infraSources.filter((x) => args.dueOnly === false || x.due) } } : { error: { code: 'unknown_tool' } }
+      case 'report_infra_snapshot': {
+        const items = (args.items as unknown[]) ?? []
+        return { body: { seen: items.length, created: items.length, updated: 0, missing: 0, drifted: 0, rejected: [] } }
+      }
       default:
         return { error: { code: 'unknown_tool' } }
     }
@@ -168,7 +180,7 @@ export class FakeCore {
 
   private server(): Server {
     const server = new Server({ name: 'fake-core', version: '0.0.0' }, { capabilities: { tools: {} } })
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }))
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: this.toolNames.map((name) => ({ name, inputSchema: { type: 'object' as const } })) }))
     server.setRequestHandler(CallToolRequestSchema, async (req) => {
       const name = req.params.name
       const args = (req.params.arguments ?? {}) as Args

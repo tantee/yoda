@@ -357,18 +357,18 @@ describe('codex agent profile', () => {
     expect(args).toContain('--skip-git-repo-check')
     expect(args.some((a) => a.startsWith('sandbox_workspace_write'))).toBe(false)
     const enabled = args.find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
-    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress"]')
+    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "infra_context", "get_infra_asset", "infra_graph"]')
   })
   it('adds core\'s web tools when the task allows the web', async () => {
     stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args4"`)
     await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false, web: true } })
     const args = readFileSync(join(out, 'codex-args4'), 'utf8').trim().split('\n')
     const enabled = args.find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
-    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "web_search", "fetch_url"]')
+    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "infra_context", "get_infra_asset", "infra_graph", "web_search", "fetch_url"]')
     // An operator's denial holds.
     await codexExecutor(cfg({ disallowedTools: ['mcp__yoda__web_search'] }), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false, web: true } })
     const again = readFileSync(join(out, 'codex-args4'), 'utf8').trim().split('\n').find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
-    expect(again).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "fetch_url"]')
+    expect(again).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "infra_context", "get_infra_asset", "infra_graph", "fetch_url"]')
   })
 })
 
@@ -377,7 +377,7 @@ describe('agent knowledge tools', () => {
     stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args5"`)
     await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false, knowledge: true } })
     const enabled = readFileSync(join(out, 'codex-args5'), 'utf8').trim().split('\n').find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
-    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "write_knowledge", "list_stale_knowledge", "mark_knowledge_checked"]')
+    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "infra_context", "get_infra_asset", "infra_graph", "write_knowledge", "list_stale_knowledge", "mark_knowledge_checked"]')
   })
   it('claude lifts only the fixed agent denials of the knowledge tools, never the operator\'s', () => {
     const plain = agentTools(cfg(), false)
@@ -472,7 +472,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":0
     expect(args).toContain('mcp_servers.yoda.url="http://core.invalid/base/mcp"')
     expect(args).toContain('mcp_servers.yoda.bearer_token_env_var="YODA_RUNNER_TOKEN"')
     expect(args).toContain(
-      'mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "write_knowledge", "post_progress", "ask_human"]',
+      'mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "write_knowledge", "post_progress", "ask_human", "infra_context", "get_infra_asset", "infra_graph"]',
     )
     expect(args.at(-1)).toBe('-')
     expect(args.join(' ')).not.toContain(TOKEN)

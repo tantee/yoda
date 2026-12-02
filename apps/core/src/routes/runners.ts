@@ -51,6 +51,7 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
   app.post('/runners', async (request, reply) => {
     requireStaff(request)
     const body = RunnerCreate.parse(request.body)
+    checkInfraCapabilities(body.kind, body.capabilities)
     const me = request.me
     const ownerId = body.ownerId ?? me.id
     if (!me.isAdmin) {
@@ -131,6 +132,7 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     const patch = RunnerPatch.parse(request.body)
     if (Object.keys(patch).length === 0) throw emptyPatch()
     if (row.revokedAt) throw invalidState()
+    if (patch.capabilities) checkInfraCapabilities(row.kind, patch.capabilities)
     await db().update(runners).set(patch).where(eq(runners.id, row.id))
     return getRunner(db(), row.id)
   })
@@ -166,4 +168,15 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
       .onConflictDoUpdate({ target: runnerSettings.id, set: patch })
     return readSettings(app)
   })
+}
+
+/**
+ * An infra runner only collects infrastructure facts (infra assets §6.5): its one capability is `infra`, and no other
+ * runner may have it, so infra credentials never share a machine profile with general tasks.
+ */
+function checkInfraCapabilities(kind: string, capabilities: readonly string[]): void {
+  const infra = kind === 'infra'
+  if (infra ? capabilities.length !== 1 || capabilities[0] !== 'infra' : capabilities.includes('infra')) {
+    throw new HttpError(400, { error: 'bad_request', reason: 'infra_capability' })
+  }
 }

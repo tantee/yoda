@@ -258,6 +258,25 @@ does not deploy anything. It reads what the project's GitLab environments or Git
 - **Approve release** is refused while a defect found on that item is still open and is blocker or critical, or
   was marked as blocking the release. Close or cancel it first, or ask for changes.
 
+## Infrastructure
+
+A project's **Infrastructure** tab (โครงสร้างพื้นฐาน) shows what it runs on, by environment (production, test,
+preview, …), each machine with what runs on it underneath. Chips flag what needs a look: **ค่าจริงไม่ตรงกับที่กำหนด**
+(drifted: what runs differs from what is recorded), **ไม่พบในระบบ** (missing), **ไม่มีที่มา** (found by a collector,
+nobody adopted it), **อาจล้าสมัย** (hand-entered and not confirmed for a while), **ใบรับรองหมดอายุใน N วัน**,
+**มีข้อมูลผู้ป่วย** and **ไม่ส่งให้ AI**. **Needs attention** shows only those.
+
+- **Add** (PMs and DEVs) records a machine, database, service, certificate, … with its facts (`ip`, `ramGb`,
+  `version`, …), owners and secret **references**: where a secret is kept (`kv/appt/test/db`), never the password
+  or token itself, which Yoda refuses. **Import** takes a CSV (`kind,name,environment` then any facts) or JSON list.
+- An asset's page shows its facts, owners, connections (**ความเชื่อมโยง**: what it relies on, what relies on it, and
+  the projects a failure would reach) and history. **ยืนยันว่าถูกต้อง** says it is still right; **ขอเปลี่ยนแปลง**
+  changes it (an imported asset only in Yoda's own fields: change its facts at the source); **สำรวจใหม่** asks its
+  source to collect again; **ปลดระวาง** retires it.
+- **Holds patient data** keeps its location from the AI; **Do not send to AI** hides it from the AI entirely. The
+  project's **AI** tab can send the AI a summary only (aliases, no addresses).
+- The assistant answers questions like "ระบบทดสอบรันอยู่เครื่องไหน" or "ใบรับรองใดใกล้หมดอายุ" from the same data.
+
 ## Reporting a defect with Yoda Tester
 
 Yoda Tester is a browser extension (Chrome or Edge) for reporting a problem in a system you test. **Yoda Tester** in

@@ -20,6 +20,8 @@ import { flushBatch } from '../channel-chat/service.js'
 import { checkWorkItem, sweepProject } from '../test-env/service.js'
 import { scheduleKnowledgeRefresh } from '../agent-tasks/refresh.js'
 import { runLightAgentTask } from '../agent-tasks/light.js'
+import { queueDueImports, runImport } from '../infra/collect.js'
+import { infraReminders } from '../infra/alerts.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
@@ -45,6 +47,14 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('knowledge-refresh', async () => {
     const n = await scheduleKnowledgeRefresh(deps)
     if (n) console.info(`knowledge-refresh: queued ${n} refresh tasks`)
+  })
+  await deps.jobs.work('infra-import', async (run) => {
+    await runImport(deps, run.id)
+  })
+  await deps.jobs.work('infra-daily', async () => {
+    const n = await queueDueImports(deps)
+    const flagged = await infraReminders(deps)
+    if (n || flagged) console.info(`infra-daily: queued ${n} imports, ${flagged} reminders`)
   })
   await deps.jobs.work('defect-retention', async () => {
     const r = await purgeExpired(deps, new Date())

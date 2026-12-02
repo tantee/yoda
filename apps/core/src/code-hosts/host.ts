@@ -93,6 +93,22 @@ export interface CodeHost {
    * commit). A `HostError` `not_found` means the host does not know one of the commits.
    */
   commitContains(repo: HostRepoRef, ancestor: string, head: string): Promise<boolean>
+  /**
+   * A file's text at `ref` (infra assets: compose files). `not_found` when the file or ref does not exist; files over
+   * `maxBytes` are refused (`bad_request`).
+   */
+  readFile(repo: HostRepoRef, path: string, ref: string, maxBytes?: number): Promise<string>
+}
+
+/** Largest file `readFile` returns by default (compose files are small). */
+export const READ_FILE_MAX_BYTES = 512 * 1024
+
+/** Decodes a base64 file body from a host's API, refusing one over `maxBytes`. */
+export function decodeFile(content: string, size: number | undefined, maxBytes: number): string {
+  if ((size ?? 0) > maxBytes) throw new HostError('file too large', null, 'bad_request')
+  const buf = Buffer.from(content.replace(/\s+/g, ''), 'base64')
+  if (buf.length > maxBytes) throw new HostError('file too large', null, 'bad_request')
+  return buf.toString('utf8')
 }
 
 /** How a host's change request state reads in Yoda (GitHub's `closed` with a merge is `merged` already). */

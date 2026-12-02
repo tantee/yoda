@@ -38,6 +38,9 @@ const TOOLS = [
   'attach_artifact',
   'read_meeting',
   'read_attachment',
+  'infra_context',
+  'get_infra_asset',
+  'infra_graph',
 ]
 
 let app: FastifyInstance
@@ -47,17 +50,17 @@ let taskId: string
 let projectId: string
 const clients: Client[] = []
 
-async function addRunner(name: string): Promise<{ id: string; token: string }> {
+async function addRunner(name: string, kind: 'server' | 'infra' = 'server'): Promise<{ id: string; token: string }> {
   const db = await testDb()
   const { token, hash, prefix } = newRunnerToken()
   const [r] = await db
     .insert(runners)
     .values({
       name,
-      kind: 'server',
+      kind,
       ownerId,
       accountType: 'api-key',
-      capabilities: ['code-change'],
+      capabilities: kind === 'infra' ? ['infra'] : ['code-change'],
       mode: 'unattended',
       maxConcurrent: 2,
       tokenHash: hash,
@@ -127,7 +130,7 @@ afterEach(async () => {
 })
 
 describe('MCP server', () => {
-  it('lists exactly the 21 runner tools, with input schemas', async () => {
+  it('lists exactly the runner tools, with input schemas', async () => {
     const client = await connect((await addRunner('r1')).token)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort())
@@ -143,6 +146,16 @@ describe('MCP server', () => {
     await client.listTools()
     const [row] = await (await testDb()).select().from(runners).where(eq(runners.id, r.id))
     expect(row!.version).toBe('1.20.1')
+  })
+
+  it('gives an infra runner the collector tools only, and other runners none of them', async () => {
+    const infra = await connect((await addRunner('collector', 'infra')).token)
+    expect((await infra.listTools()).tools.map((t) => t.name).sort()).toEqual(['infra_list_sources', 'report_infra_snapshot'])
+    expect(await ok(infra, 'infra_list_sources', {})).toEqual({ sources: [] })
+    const normal = await connect((await addRunner('r1')).token)
+    const names = (await normal.listTools()).tools.map((t) => t.name)
+    expect(names).not.toContain('report_infra_snapshot')
+    expect(names).toContain('infra_context')
   })
 
   it('works a task end to end: list, claim, context pack, progress, submit', async () => {
@@ -242,7 +255,7 @@ describe('MCP server', () => {
     expect(out).toEqual({ isError: true, body: { code: 'validation', reason: expect.stringContaining('taskId') } })
     expect(await call(client, 'heartbeat', {})).toEqual({ isError: true, body: { code: 'validation', reason: expect.stringContaining('runId') } })
     // The server is still fine.
-    expect((await client.listTools()).tools).toHaveLength(21)
+    expect((await client.listTools()).tools).toHaveLength(TOOLS.length)
   })
 
   it('maps HTTP errors to tool errors with code and reason', async () => {

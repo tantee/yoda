@@ -46,6 +46,8 @@ const DOMAINS: Record<StatusKind, readonly string[]> = {
   appUrl: ['production', 'test'],
   testEnv: TestState.options,
   grant: ['active', 'idle', 'revoked'],
+  infra: ['retired', 'drifted', 'missing', 'unmanaged', 'due', 'certExpired', 'certUrgent', 'certSoon', 'patientData', 'noAi'],
+  infraSource: ['ok', 'failed', 'never'],
   severity: ['blocker', 'critical', 'major', 'minor', 'trivial'],
   masterKey: MasterKeyView.shape.status.options,
 }

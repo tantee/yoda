@@ -1,0 +1,110 @@
+<script setup lang="ts">
+import { AssetEnvironment, AssetKind, DriftState, type InfraAsset } from '@yoda/shared'
+import { KIND_ICONS, headlineFacts } from '~/utils/infra'
+
+/**
+ * Every infrastructure asset the viewer may see, across projects (infra assets §10): filters by environment, kind
+ * and state (`?drift=unmanaged` lists what collectors found and nobody adopted). Admins also see unassigned assets
+ * and reach the sources page.
+ */
+const { t } = useI18n()
+const { me } = useMe()
+const api = useApi()
+const route = useRoute()
+const router = useRouter()
+const assets = ref<InfraAsset[] | null>(null)
+const loadError = ref<unknown>(null)
+const pick = <T extends string>(v: unknown, values: readonly T[]) => (values.includes(v as T) ? (v as T) : null)
+const environment = ref<AssetEnvironment | null>(pick(route.query.environment, AssetEnvironment.options))
+const kind = ref<AssetKind | null>(pick(route.query.kind, AssetKind.options))
+const drift = ref<DriftState | null>(pick(route.query.drift, DriftState.options))
+const due = ref(route.query.due === '1')
+const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
+
+const opts = <T extends string>(values: readonly T[], prefix: string) => values.map((v) => ({ value: v, title: t(`${prefix}.${v}`) }))
+const envItems = computed(() => opts(AssetEnvironment.options, 'infra.env'))
+const kindItems = computed(() => opts(AssetKind.options, 'infra.kind'))
+const driftItems = computed(() => opts(DriftState.options, 'infra.driftState'))
+
+let seq = 0
+async function load() {
+  const mine = ++seq
+  const query: Record<string, string> = {}
+  if (environment.value) query.environment = environment.value
+  if (kind.value) query.kind = kind.value
+  if (drift.value) query.drift = drift.value
+  if (due.value) query.due = '1'
+  if (q.value.trim()) query.q = q.value.trim()
+  router.replace({ query })
+  try {
+    const list = await api<InfraAsset[]>('/infra/assets', { query })
+    if (mine !== seq) return
+    assets.value = list
+    loadError.value = null
+  } catch (e) {
+    if (mine === seq) loadError.value = e
+  }
+}
+let timer: ReturnType<typeof setTimeout> | null = null
+watch([environment, kind, drift, due], load)
+watch(q, () => {
+  if (timer) clearTimeout(timer)
+  timer = setTimeout(load, 300)
+})
+onMounted(load)
+onBeforeUnmount(() => timer && clearTimeout(timer))
+</script>
+
+<template>
+  <div>
+    <PageHeader :title="t('infra.title')">
+      <template #actions>
+        <v-btn v-if="me?.isAdmin" variant="tonal" prepend-icon="mdi-database-cog-outline" to="/infra/sources" data-testid="infra-sources-link">{{ t('infra.sources.title') }}</v-btn>
+      </template>
+      <template #meta>{{ t('infra.intro') }}</template>
+    </PageHeader>
+
+    <div class="filters mb-4">
+      <v-text-field v-model="q" :placeholder="t('infra.search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable data-testid="infra-q" />
+      <v-select v-model="environment" :items="envItems" :label="t('infra.field.environment')" density="compact" hide-details clearable />
+      <v-select v-model="kind" :items="kindItems" :label="t('infra.field.kind')" density="compact" hide-details clearable />
+      <v-select v-model="drift" :items="driftItems" :label="t('infra.field.drift')" density="compact" hide-details clearable data-testid="infra-drift-filter" />
+      <v-checkbox v-model="due" :label="t('infra.filter.due')" density="compact" hide-details />
+    </div>
+
+    <ErrorState v-if="loadError && !assets" :error="loadError" @retry="load" />
+    <SkeletonList v-else-if="!assets" :rows="6" />
+    <EmptyState v-else-if="!assets.length" icon="mdi-server-network-outline" :title="t('infra.emptyAll')" :text="t('infra.emptyAllHint')" data-testid="infra-list-empty" />
+    <v-card v-else>
+      <ul class="asset-list" data-testid="infra-list">
+        <li v-for="a in assets" :key="a.id">
+          <NuxtLink :to="`/infra/assets/${a.id}`" class="asset-row">
+            <v-icon :icon="KIND_ICONS[a.kind]" size="20" class="asset-row__icon" :aria-label="t(`infra.kind.${a.kind}`)" />
+            <div class="asset-row__main">
+              <div class="font-weight-medium">{{ a.name }}<span v-if="a.title" class="text-medium-emphasis font-weight-regular"> · {{ a.title }}</span></div>
+              <div class="text-caption text-medium-emphasis">
+                {{ t(`infra.kind.${a.kind}`) }} · {{ t(`infra.env.${a.environment}`) }}
+                <template v-if="a.projects.length"> · {{ a.projects.map((p) => p.projectName).join(', ') }}</template>
+                <template v-else> · {{ t('infra.unassigned') }}</template>
+                <template v-if="headlineFacts(a)"> · {{ headlineFacts(a) }}</template>
+              </div>
+            </div>
+            <InfraChips :asset="a" />
+          </NuxtLink>
+        </li>
+      </ul>
+    </v-card>
+  </div>
+</template>
+
+<style scoped>
+.filters { display: grid; grid-template-columns: minmax(200px, 2fr) repeat(3, minmax(140px, 1fr)) auto; gap: 12px; align-items: center; }
+@media (max-width: 959px) { .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filters > :first-child { grid-column: 1 / -1; } }
+.asset-list { list-style: none; margin: 0; padding: 0; }
+.asset-list li + li { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.asset-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 16px; color: inherit; text-decoration: none; }
+.asset-row:hover { background: rgba(var(--v-theme-primary), .04); }
+.asset-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.asset-row__icon { color: rgb(var(--v-theme-primary)); flex: none; }
+.asset-row__main { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+</style>
