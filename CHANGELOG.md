@@ -4,6 +4,23 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.27.1 — 2026-12-02
+
+A security fix for runners that take write tasks. Update runners to 1.27.1; core and portal change nothing else and
+no migration runs.
+
+### Runners
+
+- **Credentialed git isolated.** A write task that runs commands (its tests) runs them as the runner's user, and
+  could edit the shared clone's git config or `~/.gitconfig`: `core.sshCommand`, `credential.helper`,
+  `url.<x>.insteadOf`, `http.proxy`, `remote.origin.url` / `pushurl`, `include.path`. The runner's next fetch or
+  push would then have run that, or gone there, with the runner's git credentials. Now clone, fetch and push run in
+  a scratch bare repository that borrows the clone's objects, to the runner's own URL (`cloneUrl`, or a `clonePath`
+  clone's origin as the runner process first read it), with git's config files ignored and the operator's system
+  and global git config as the runner read it at its first fetch passed instead. Fetched branches reach the clone
+  through that scratch repository, with no credentials.
+- Restart the runner after changing its git setup (a credential helper, `insteadOf`, a proxy): it reads it once.
+
 ## 1.27.0 — 2026-12-02
 
 Agent tasks phase 5: runner agents may change code, under guard rails (decision D4 of the
