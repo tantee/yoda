@@ -4,6 +4,29 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.28.1 — 2026-12-03
+
+A fix for runners on macOS (and other gits that read an extra config file), broken since 1.27.1. Update runners to
+1.28.1; core and portal change nothing else and no migration runs.
+
+### Runners
+
+- **HTTPS fetch works again with Apple's git.** Since 1.27.1 the runner's clone, fetch and push ignore git's config
+  files and get a copy of the operator's config made at start; that copy had only the system and global files. Apple's
+  git keeps `credential.helper=osxkeychain` in a third file (Xcode / Command Line Tools `gitconfig`, scope
+  "unknown"), so the runner lost its credentials: `git fetch failed: fatal: could not read Username for 'https://…':
+  terminal prompts disabled`. The copy is now everything git reads outside a repository (system, global and those
+  extra files, such as Homebrew's and Git for Windows'), never a repository's (`local`, `worktree`) or the
+  environment's; a missing `/etc/gitconfig` drops nothing. The 1.27.1 protections (a clone's or a rewritten
+  `~/.gitconfig`'s `core.sshCommand`, `credential.helper`, `insteadOf`, `pushurl`, `include.path`) stay.
+- **Missing credentials say what to do.** A clone, fetch or push over HTTPS that fails for want of credentials ends
+  with how to fix it: a credential helper as the runner's user, or `YODA_GIT_USERNAME` / `YODA_GIT_PASSWORD`, then
+  restart the runner ([runbook, section 8](docs/operations.md#runner-git-credentials), English and Thai).
+- **`yoda-runner doctor` tries the runner's own git.** Each configured repo (its `cloneUrl`, or a `clonePath`
+  clone's origin URL) is reached with `git ls-remote` in the runner's credentialed environment (the config read at
+  start, no config files, no prompts, no secrets printed), so a credential helper only your shell sees no longer
+  passes the doctor and fails the run.
+
 ## 1.28.0 — 2026-12-02
 
 Infrastructure assets, phases A and B: an inventory of what each project runs on, kept fresh by collectors, that

@@ -25,6 +25,8 @@ function infoFetch(skewMs: number): Fetch {
   }
 }
 
+const noConfig = async (): Promise<[string, string][]> => []
+
 const runner =
   (fail: string[] = []) =>
   (cmd: string, args: string[]): RunResult => {
@@ -42,7 +44,7 @@ describe('doctor', () => {
 
   it('passes a healthy setup: config, git, executor and login, token, clock, repos', async () => {
     const env = write([{ name: 'a', coreUrl: 'https://a.example.invalid/api', token: TOKEN, repos: { 'g/app': { cloneUrl: 'https://git.invalid/g/app.git' } } }])
-    const checks = await runDoctor({ env, fetch: infoFetch(2_000), run: runner() })
+    const checks = await runDoctor({ env, fetch: infoFetch(2_000), run: runner(), gitConfig: noConfig })
     expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
     const text = formatChecks(checks)
     expect(text).toContain('claude CLI: 2.1.332')
@@ -56,15 +58,40 @@ describe('doctor', () => {
       { name: 'a', coreUrl: 'https://a.example.invalid/api', token: TOKEN, repos: { 'g/app': { cloneUrl: 'https://git.invalid/g/app.git' }, 'g/other': { clonePath: '/nope' } } },
       { name: 'b', coreUrl: 'https://bad.example.invalid/api', token: TOKEN },
     ])
-    const checks = await runDoctor({ env, fetch: infoFetch(-300_000), run: runner(['claude --version', 'ls-remote', '-C /nope']) })
+    const checks = await runDoctor({ env, fetch: infoFetch(-300_000), run: runner(['claude --version', 'ls-remote', '-C /nope']), gitConfig: noConfig })
     const fails = checks.filter((c) => c.level === 'fail').map((c) => c.what)
     expect(fails).toEqual(expect.arrayContaining(['claude CLI', '[a] clock', '[a] g/app', '[a] g/other', '[b] token']))
     expect(checks.find((c) => c.what === '[a] g/other' && c.level === 'warn')?.detail).toMatch(/not linked/)
     expect(checks.find((c) => c.what === '[b] repos')?.level).toBe('warn')
   })
 
+  it('reaches each repo with the runner\'s credentialed git (config as read at start, no config files, no core token), and says how to add credentials', async () => {
+    const env = { ...write([{ name: 'a', coreUrl: 'https://a.example.invalid/api', token: TOKEN, repos: { 'g/app': { cloneUrl: 'https://git.invalid/g/app.git' }, 'g/local': { clonePath: tmp.dir } } }]), YODA_RUNNER_TOKEN: TOKEN }
+    const calls: { args: string[]; opts?: { cwd?: string; env?: NodeJS.ProcessEnv } }[] = []
+    const run = (cmd: string, args: string[], opts?: { cwd?: string; env?: NodeJS.ProcessEnv }): RunResult => {
+      calls.push({ args, opts })
+      if (args.includes('ls-remote')) return { status: 128, stdout: '', stderr: "fatal: could not read Username for 'https://git.invalid': terminal prompts disabled\n" }
+      if (args.includes('remote.origin.url')) return { status: 0, stdout: 'https://git.invalid/g/local.git\n', stderr: '' }
+      return { status: 0, stdout: cmd === 'claude' ? '2.1.332 (Claude Code)\n' : 'ok\n', stderr: '' }
+    }
+    const checks = await runDoctor({ env, fetch: infoFetch(0), run, gitConfig: async () => [['credential.https://other.invalid.helper', 'osxkeychain']] })
+    const lsRemote = calls.filter((c) => c.args.includes('ls-remote'))
+    expect(lsRemote.map((c) => c.args.at(-1))).toEqual(['https://git.invalid/g/app.git', 'https://git.invalid/g/local.git'])
+    for (const c of lsRemote) {
+      expect(c.opts?.env).toMatchObject({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_KEY_0: 'credential.https://other.invalid.helper', GIT_TERMINAL_PROMPT: '0' })
+      expect(c.opts?.env?.YODA_RUNNER_TOKEN).toBeUndefined()
+      expect(c.opts?.cwd).toBeTruthy()
+      expect(c.args).not.toContain('-C')
+    }
+    const app = checks.find((c) => c.what === '[a] g/app')!
+    expect(app.level).toBe('fail')
+    expect(app.detail).toMatch(/runner's git cannot reach https:\/\/git\.invalid\/g\/app\.git: fatal: could not read Username.*\(no git credentials for git\.invalid: configure a credential helper/)
+    expect(checks.find((c) => c.what === '[a] g/local' && c.level === 'fail')?.detail).toMatch(/origin of .* \(https:\/\/git\.invalid\/g\/local\.git\)/)
+    expect(formatChecks(checks)).not.toContain(TOKEN)
+  })
+
   it('fails without any instance', async () => {
-    const checks = await runDoctor({ env: { YODA_RUNNER_CONFIG: join(tmp.dir, 'none.json') }, run: runner() })
+    const checks = await runDoctor({ env: { YODA_RUNNER_CONFIG: join(tmp.dir, 'none.json') }, run: runner(), gitConfig: noConfig })
     expect(checks.map((c) => c.level)).toEqual(['fail', 'fail'])
   })
 })
