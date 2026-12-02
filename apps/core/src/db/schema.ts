@@ -898,6 +898,40 @@ export const agentTasks = pgTable(
   ],
 )
 
+/**
+ * What staff shared from a kept agent task with the requester of its request (D9): a kept file of the task, or a
+ * plain-language summary staff wrote or checked. The requester sees it on their request page; staff may withdraw it
+ * (the row is deleted). Removed with the work item, the agent task or the file.
+ */
+export const requestShares = pgTable(
+  'request_shares',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    agentTaskId: uuid('agent_task_id')
+      .notNull()
+      .references(() => agentTasks.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    attachmentId: uuid('attachment_id').references(() => attachments.id, { onDelete: 'cascade' }),
+    text: text('text'),
+    sharedBy: uuid('shared_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('request_shares_kind_check', sql`${t.kind} in ('artifact', 'summary')`),
+    check(
+      'request_shares_shape_check',
+      sql`(${t.kind} = 'artifact' and ${t.attachmentId} is not null and ${t.text} is null) or (${t.kind} = 'summary' and ${t.attachmentId} is null and ${t.text} is not null)`,
+    ),
+    index('request_shares_work_item_idx').on(t.workItemId),
+    uniqueIndex('request_shares_attachment_uq').on(t.workItemId, t.attachmentId),
+  ],
+)
+
 export const agentRuns = pgTable(
   'agent_runs',
   {

@@ -4,6 +4,21 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.26.0 — 2026-12-02
+
+Share runner results with the requester (decision D9 of the
+[agent tasks proposal](docs/design/agent-tasks-proposal.md)). Upgrading runs one migration (`0043_request_shares`);
+runners need no update.
+
+### Sharing with the requester
+
+- **Share with the requester**: on a request, once a runner result is kept, the person who asked, a PM or an admin
+  shares kept files and/or a short summary in plain words (it starts from the runner's summary, to edit). The
+  runner's full report is never shared.
+- **The requester** sees them on their request page under **Shared with you** (summaries as written, files to
+  download), with a line in the history and a notification.
+- **Withdraw** removes something shared; it disappears from the request page, history line included.
+
 ## 1.25.0 — 2026-12-02
 
 Runner work survives the internet going away. A run whose runner goes silent (network down, the machine asleep or

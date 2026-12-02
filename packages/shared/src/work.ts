@@ -387,6 +387,8 @@ export const EventType = z.enum([
   'agent_task.proposed', 'agent_task.confirmed', 'agent_task.declined', 'agent_task.skipped', 'agent_task.rerouted',
   'agent_preset.saved', 'agent_preset.archived',
   'agent_task.artifact',
+  'agent_task.shared',
+  'agent_task.share_withdrawn',
   /** Live-only (never stored in `events`): a message was posted in `conversationId`. */
   'message.created',
   /** Live-only (never stored in `events`): a notification was created for `personId`. */
@@ -496,7 +498,7 @@ export type MyRequest = z.infer<typeof MyRequest>
  */
 export const RequestEventKind = z.enum([
   'received', 'step', 'reopened', 'question', 'delivery', 'answered', 'accepted', 'changes', 'expected_date', 'done',
-  'cancelled',
+  'cancelled', 'shared',
 ])
 export type RequestEventKind = z.infer<typeof RequestEventKind>
 
@@ -517,9 +519,26 @@ export type RequestEvent = z.infer<typeof RequestEvent>
  * first, at most `REQUEST_TIMELINE_LIMIT` rows) and `delivered`: the result text the requester already sees as
  * the input of their delivery acceptance (the latest accepted attempt of its last dependency), else null.
  */
+/**
+ * Something staff shared with the requester from a kept runner result (D9): a file (download with
+ * `GET /me/requests/:id/shared/:shareId/download`) or a summary in plain words. Never the runner's report itself.
+ */
+export const RequestShare = z.object({
+  id: z.string().uuid(),
+  kind: z.enum(['artifact', 'summary']),
+  /** The file's title, or null for a summary. */
+  title: z.string().nullable(),
+  text: z.string().nullable(),
+  file: z.object({ fileName: z.string(), contentType: z.string(), sizeBytes: z.number().int() }).nullable(),
+  sharedAt: z.string(),
+})
+export type RequestShare = z.infer<typeof RequestShare>
+
 export const MyRequestDetail = MyRequest.extend({
   timeline: z.array(RequestEvent),
   delivered: z.string().nullable(),
+  /** What staff shared from runner results, newest first. */
+  shared: z.array(RequestShare).default([]),
 })
 export type MyRequestDetail = z.infer<typeof MyRequestDetail>
 export const REQUEST_TIMELINE_LIMIT = 50

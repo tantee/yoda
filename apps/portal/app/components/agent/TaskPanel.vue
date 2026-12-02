@@ -108,6 +108,7 @@ watch(() => props.workItemId, load)
         @decline="act(x, 'decline')"
         @gateway="act(x, 'gateway')"
         @edit="editing = x"
+        @changed="load"
         :no-runner="!list.runnersOnline"
       />
       <p class="text-caption text-medium-emphasis px-4 pb-3 mb-0" data-testid="agent-month">

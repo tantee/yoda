@@ -1,5 +1,5 @@
 import type { AgentArtifact, AgentTask } from '@yoda/shared'
-import { AgentPresetKey, AgentTaskState, ArtifactFormat, MEETING_AGENT_PRESETS, FILE_INPUT_AGENT_PRESETS } from '@yoda/shared'
+import { AgentPresetKey, AgentTaskState, ArtifactFormat, RequestEventKind, MEETING_AGENT_PRESETS, FILE_INPUT_AGENT_PRESETS } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { agentErrorText, agentReasonText, agentTasksFor, artifactPreview, canDecideAgentTask, errorReason, fileSize, isLiveAgentTask, listedArtifacts } from '../app/utils/agentTasks'
 import en from '../i18n/locales/en.json'
@@ -63,6 +63,10 @@ describe('agent task wording', () => {
       for (const f of ArtifactFormat.options) expect(typeof lookup(l, `agentTasks.format.${f}`), `${name}: ${f}`).toBe('string')
       for (const k of [...MEETING_AGENT_PRESETS, ...FILE_INPUT_AGENT_PRESETS, 'deck', 'report', 'analysis']) {
         expect(typeof lookup(l, `agentTasks.presets.${k}`), `${name}: ${k}`).toBe('string')
+      }
+      for (const k of RequestEventKind.options) expect(typeof lookup(l, `requests.event.${k}`), `${name}: ${k}`).toBe('string')
+      for (const k of ['requests.shared', 'requests.sharedAt', 'events.agent_task.shared', 'events.agent_task.share_withdrawn', 'agentTasks.share.open']) {
+        expect(typeof lookup(l, k), `${name}: ${k}`).toBe('string')
       }
       for (const k of ['todo.kind.recordDecision', 'todo.verb.record', 'discussions.proposal.decision']) expect(typeof lookup(l, k), `${name}: ${k}`).toBe('string')
     }

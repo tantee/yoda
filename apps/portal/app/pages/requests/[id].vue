@@ -70,7 +70,18 @@ const timeline = computed(() =>
     return { id: `${e.at}-${i}`, at: e.at, kind: e.kind, text: t(key, params) }
   }),
 )
+const { downloadShared } = useUpload()
+const shareError = ref('')
+async function saveShared(shareId: string, fileName: string) {
+  shareError.value = ''
+  try {
+    await downloadShared(id, shareId, fileName)
+  } catch (e) {
+    shareError.value = t((e as { key?: string }).key ?? 'errors.generic')
+  }
+}
 const EVENT_ICONS: Record<string, string> = {
+  shared: 'mdi-share-variant-outline',
   received: 'mdi-inbox-arrow-down-outline',
   step: 'mdi-arrow-right-circle-outline',
   reopened: 'mdi-undo-variant',
@@ -142,6 +153,26 @@ const EVENT_ICONS: Record<string, string> = {
             <v-card class="rq-card-body"><MarkdownView :source="request.delivered" /></v-card>
           </section>
 
+          <section v-if="request.shared?.length" class="mb-4" data-testid="request-shared">
+            <h2 class="rq-section-title text-subtitle-1">{{ t('requests.shared') }}</h2>
+            <v-card class="rq-card-body">
+              <v-alert v-if="shareError" type="error" variant="tonal" density="compact" class="mb-2">{{ shareError }}</v-alert>
+              <div v-for="s in request.shared" :key="s.id" class="rq-shared" data-testid="request-shared-item">
+                <p v-if="s.kind === 'summary'" class="rq-shared__text text-body-2 mb-1">{{ s.text }}</p>
+                <v-btn
+                  v-else-if="s.file"
+                  variant="text"
+                  color="primary"
+                  class="px-1 text-none"
+                  prepend-icon="mdi-download"
+                  data-testid="request-shared-file"
+                  @click="saveShared(s.id, s.file.fileName)"
+                >{{ s.title }}</v-btn>
+                <div class="text-caption text-medium-emphasis">{{ t('requests.sharedAt', { time: dateTime(s.sharedAt) }) }}</div>
+              </div>
+            </v-card>
+          </section>
+
           <section data-testid="request-timeline">
             <h2 class="rq-section-title text-subtitle-1">{{ t('requests.timeline') }}</h2>
             <v-card>
@@ -204,6 +235,9 @@ const EVENT_ICONS: Record<string, string> = {
 .rq-action__title { font-weight: 500; overflow-wrap: anywhere; }
 .rq-action__btn { flex: none; }
 .rq-nothing { display: flex; align-items: center; gap: 8px; padding: 14px 16px; }
+.rq-shared { padding: 6px 0; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.rq-shared:last-child { border-bottom: 0; }
+.rq-shared__text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .rq-timeline { list-style: none; margin: 0; padding: 4px 0; }
 .rq-timeline__row {
   display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: start; gap: 4px 12px;

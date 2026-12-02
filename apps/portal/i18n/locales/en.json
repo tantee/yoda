@@ -575,7 +575,9 @@
       "declined": "Runner task declined",
       "skipped": "Runner check skipped",
       "rerouted": "Runner task moved to the built-in AI",
-      "artifact": "Runner task handed back a file"
+      "artifact": "Runner task handed back a file",
+      "shared": "Runner result shared with the requester",
+      "share_withdrawn": "Share with the requester withdrawn"
     },
     "agent_preset": {
       "saved": "Agent preset saved",
@@ -982,11 +984,14 @@
       "done": "Request completed",
       "cancelled": "Request cancelled",
       "answeredOther": "The question was answered",
-      "acceptedOther": "The delivery was accepted"
+      "acceptedOther": "The delivery was accepted",
+      "shared": "The team shared something with you"
     },
     "contact": "Contact {name}",
     "contactLabel": "Contact",
-    "lastUpdate": "Last update"
+    "lastUpdate": "Last update",
+    "shared": "Shared with you",
+    "sharedAt": "Shared {time}"
   },
   "guards": {
     "rework": "Changes were requested in this step",
@@ -3774,7 +3779,10 @@
       "artifact_limit": "A task hands back at most 10 files.",
       "artifact_invalid": "The file type is not one Yoda accepts.",
       "not_an_input": "That file is not one of the task's inputs.",
-      "no_meeting": "The task is not about a meeting."
+      "no_meeting": "The task is not about a meeting.",
+      "not_kept": "Keep the result before sharing it.",
+      "not_a_request": "This work has no requester to share with.",
+      "not_a_kept_file": "Only kept files of this task can be shared."
     },
     "monthMinutesOf": "Runner time this month: {n} of {budget} min",
     "presets": {
@@ -3819,6 +3827,20 @@
       "title": "Runner help for this meeting",
       "empty": "Ask a runner for the agenda, the minutes or a deck.",
       "noProject": "Add a project discussion to the agenda to ask a runner about it."
+    },
+    "share": {
+      "title": "Share with the requester",
+      "intro": "The requester sees what you share on their request page and gets a notification. Share kept files, a short summary in plain words, or both; the runner's full report is never shared.",
+      "files": "Kept files",
+      "summaryOn": "Add a summary",
+      "summary": "Summary for the requester",
+      "summaryHint": "Plain words for someone outside IT: no code, server names or patient data.",
+      "submit": "Share",
+      "sharedTitle": "Shared with the requester",
+      "none": "Nothing shared yet.",
+      "by": "{name} · {time}",
+      "withdraw": "Withdraw",
+      "open": "Share with the requester"
     }
   },
   "testEnv": {

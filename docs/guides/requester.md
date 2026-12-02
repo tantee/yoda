@@ -63,6 +63,9 @@ page have an allergy field?"
 Open a request to see its progress bar, what you need to do, the full history and the contact person.
 **Open chat** talks to the assistant about this request.
 
+The team may also share something with you there, under **Shared with you**: a short summary in plain words, or a
+file (a slide deck, a report) to download. You get a notification when they do.
+
 ![A request waiting for you to accept the delivery](../images/requester-request-detail.webp)
 
 The steps you see are: *Received*, *The team is gathering requirements*, *The team is designing*, *The team is

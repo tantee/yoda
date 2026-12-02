@@ -1,4 +1,4 @@
-import { AgentPresetInput, AgentPresetKey, AgentTaskConfirm, AgentTaskCreate, ProjectAgentTaskCreate } from '@yoda/shared'
+import { AgentPresetInput, AgentPresetKey, AgentTaskConfirm, AgentTaskCreate, AgentTaskShareInput, ProjectAgentTaskCreate } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requireStaff } from '../auth/plugin.js'
@@ -16,6 +16,7 @@ import {
   listProjectAgentTasks,
   runOnGateway,
 } from '../agent-tasks/service.js'
+import { shareAgentTask, withdrawShare } from '../agent-tasks/shares.js'
 import { archivePreset, listEditablePresets, listPresets, savePreset } from '../agent-tasks/presets.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -158,6 +159,21 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     await decideAgentTask(app.deps, request.me, id, 'accept')
     return getAgentTask(app.deps.db, request.me, id)
+  })
+
+  /** D9: share kept files and/or a summary with the requester of the task's request → the task. */
+  app.post('/agent-tasks/:id/share', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await shareAgentTask(app.deps, request.me, id, AgentTaskShareInput.parse(request.body ?? {}))
+    return getAgentTask(app.deps.db, request.me, id)
+  })
+
+  app.delete('/request-shares/:id', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await withdrawShare(app.deps, request.me, id)
+    return reply.status(204).send()
   })
 
   app.post('/agent-tasks/:id/discard', async (request) => {

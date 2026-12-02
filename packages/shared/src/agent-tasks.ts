@@ -570,6 +570,29 @@ export const AgentTaskRun = z.object({
 })
 export type AgentTaskRun = z.infer<typeof AgentTaskRun>
 
+/** One thing shared from a kept agent task with the requester of its request (D9). */
+export const AgentTaskShare = z.object({
+  id: uuid,
+  kind: z.enum(['artifact', 'summary']),
+  attachmentId: uuid.nullable(),
+  text: z.string().nullable(),
+  sharedByName: z.string(),
+  sharedAt: z.string(),
+})
+export type AgentTaskShare = z.infer<typeof AgentTaskShare>
+
+/**
+ * `POST /agent-tasks/:id/share`: share a kept result with the requester (D9): kept files of the task and/or a summary
+ * in plain words (staff write or check it; the runner's report is never shared as it is).
+ */
+export const AgentTaskShareInput = z
+  .object({
+    attachmentIds: z.array(uuid).max(ARTIFACT_MAX_FILES).default([]),
+    summary: z.string().trim().max(4000).optional(),
+  })
+  .refine((v) => v.attachmentIds.length > 0 || !!v.summary, { message: 'share a file or a summary', path: ['summary'] })
+export type AgentTaskShareInput = z.input<typeof AgentTaskShareInput>
+
 export const AgentTask = z.object({
   id: uuid,
   projectId: uuid,
@@ -607,6 +630,10 @@ export const AgentTask = z.object({
   agendaId: uuid.nullable().default(null),
   /** The files it handed back (drafts until the result is kept). */
   artifacts: z.array(AgentArtifact).default([]),
+  /** Its work item is a request with a requester: a kept result may be shared with them (D9). */
+  toRequest: z.boolean().default(false),
+  /** What was shared with the requester (D9). */
+  shares: z.array(AgentTaskShare).default([]),
   decidedByName: z.string().nullable(),
   decidedAt: z.string().nullable(),
   /** Why the task failed, expired or was cancelled (a reason code or a short runner error). */

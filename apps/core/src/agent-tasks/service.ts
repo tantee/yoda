@@ -20,6 +20,7 @@ import type { Db, Tx } from '../db/client.js'
 import { agendas, agentRuns, agentTasks, attachments, conversations, events, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
 import type { Storage } from '../storage/s3.js'
 import { createProposal } from '../proposals/service.js'
+import { requestItems, sharesOf } from './shares.js'
 import { artifactsOf, dropArtifacts, keepArtifacts, removeObjects, undecidedOfMeeting } from './artifacts.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
@@ -313,7 +314,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
   const personIds = [...new Set(rows.flatMap((r) => [r.createdBy, r.decidedBy]).filter((x): x is string => !!x))]
   const repoIds = [...new Set(rows.flatMap((r) => r.repoIds))]
   const inputIds = [...new Set(rows.flatMap((r) => r.attachmentIds))]
-  const [names, repos, latest, totals, progress, files, inputs] = await Promise.all([
+  const [names, repos, latest, totals, progress, files, inputs, shares, requests] = await Promise.all([
     db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, personIds)),
     repoIds.length
       ? db.select({ id: projectRepos.id, path: projectRepos.pathWithNamespace }).from(projectRepos).where(inArray(projectRepos.id, repoIds))
@@ -357,6 +358,8 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
     inputIds.length
       ? db.select({ id: attachments.id, fileName: attachments.fileName }).from(attachments).where(inArray(attachments.id, inputIds))
       : Promise.resolve([]),
+    sharesOf(db, ids),
+    requestItems(db, [...new Set(rows.flatMap((r) => (r.workItemId ? [r.workItemId] : [])))]),
   ])
   const inputName = new Map(inputs.map((i) => [i.id, i.fileName]))
   const nameOf = new Map(names.map((n) => [n.id, n.name]))
@@ -396,6 +399,8 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       attachments: r.attachmentIds.flatMap((id) => (inputName.has(id) ? [{ id, fileName: inputName.get(id)! }] : [])),
       agendaId: r.agendaId,
       artifacts: files.get(r.id) ?? [],
+      toRequest: !!r.workItemId && requests.has(r.workItemId),
+      shares: shares.get(r.id) ?? [],
       decidedByName: r.decidedBy ? (nameOf.get(r.decidedBy) ?? null) : null,
       decidedAt: r.decidedAt?.toISOString() ?? null,
       reason: r.reason,
@@ -508,7 +513,7 @@ export async function getAgentTask(db: Conn, me: Me, id: string): Promise<AgentT
 }
 
 /** Locks the agent task's project (share), then the task row; 404 when gone or not visible to `me`. */
-async function lockForPerson(tx: Tx, me: Me, id: string): Promise<AgentTaskRow> {
+export async function lockForPerson(tx: Tx, me: Me, id: string): Promise<AgentTaskRow> {
   const [ref] = await tx.select({ projectId: agentTasks.projectId }).from(agentTasks).where(eq(agentTasks.id, id))
   if (!ref || !(await canSeeProject(tx, me, ref.projectId))) throw notFound()
   await lockProject(tx, ref.projectId, 'share')
@@ -521,7 +526,7 @@ async function lockForPerson(tx: Tx, me: Me, id: string): Promise<AgentTaskRow> 
  * Who may confirm, cancel, keep or discard: the person who asked (or for whom the secretary proposed it), the
  * project's PMs, admins; for a workflow step's task also the project's members in that task's role.
  */
-async function requireDecider(tx: Tx, me: Me, row: AgentTaskRow): Promise<void> {
+export async function requireDecider(tx: Tx, me: Me, row: AgentTaskRow): Promise<void> {
   if (!me.isStaff) throw forbidden()
   if (row.createdBy && row.createdBy === me.id) return
   if (await isPm(tx, me, row.projectId)) return
@@ -542,6 +547,8 @@ export type AgentEventType =
   | 'agent_task.confirmed'
   | 'agent_task.declined'
   | 'agent_task.rerouted'
+  | 'agent_task.shared'
+  | 'agent_task.share_withdrawn'
 
 /**
  * Records an agent task event. A workflow step's task that ends follows through to its step task: a kept result

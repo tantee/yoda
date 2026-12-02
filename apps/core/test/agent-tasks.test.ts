@@ -244,6 +244,9 @@ describe('web lookup (D6)', () => {
       expect((await getAgentContextPack(deps, rc, offRun)).agent).toMatchObject({ web: false })
       await refused(agentFetchUrl(deps, rc, { runId: offRun, url: page }), 'web_off')
       await cancelAgentTask(deps, dev, off)
+      // The test clock is fixed while cancel ends the run at SQL now(), so the cancelled run counts
+      // every minute since START against the runner budget. Lift the budget so the next claim passes.
+      await deps.db.update(projects).set({ runnerMinutesBudget: null }).where(eq(projects.id, projectId))
 
       const on = await create()
       expect((await getAgentTask(deps.db, dev, on)).web).toBe(true)
