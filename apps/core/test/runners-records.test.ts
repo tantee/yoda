@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { agentRuns, events, people, projects, runners, runnerSettings, tasks, workItems } from '../src/db/schema.js'
-import { authenticateRunner } from '../src/runners/records.js'
+import { authenticateRunner, reportedVersion } from '../src/runners/records.js'
 import { hashToken, newRunnerToken } from '../src/runners/tokens.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { resetDb, testDb } from './helpers.js'
@@ -168,6 +168,21 @@ describe('authenticateRunner', () => {
     await authenticateRunner(db, `Bearer ${token}`)
     const [b] = await db.select().from(runners)
     expect(b!.lastSeenAt!.getTime()).toBeGreaterThan(old.getTime() + 60_000)
+  })
+
+  it('stores the version the runner reports, at once when it changes, and ignores one that is not a version', async () => {
+    const db = await testDb()
+    const { token, runner } = (await create(dev)).json()
+    expect((await authenticateRunner(db, `Bearer ${token}`, '1.20.0'))?.runner.version).toBe('1.20.0')
+    // Within the last-seen minute: an upgrade still shows at once.
+    expect((await authenticateRunner(db, `Bearer ${token}`, '1.20.1'))?.runner.version).toBe('1.20.1')
+    expect((await authenticateRunner(db, `Bearer ${token}`, 'not a version<script>'))?.runner.version).toBe('1.20.1')
+    expect((await authenticateRunner(db, `Bearer ${token}`))?.runner.version).toBe('1.20.1')
+    const [row] = await db.select().from(runners).where(eq(runners.id, runner.id))
+    expect(row!.version).toBe('1.20.1')
+    expect(reportedVersion(['1.2.3-rc.1'])).toBe('1.2.3-rc.1')
+    expect(reportedVersion('dev')).toBe('dev')
+    expect(reportedVersion(`1.2.3-${'a'.repeat(80)}`)).toBeNull()
   })
 
   it('returns null after revoke', async () => {

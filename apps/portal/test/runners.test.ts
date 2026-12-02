@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AccountType, AgentRunState, RunnerCapability, RunnerKind, RunnerMode } from '@yoda/shared'
-import { heartbeatAgeMinutes, runnerStatus, sortRunners, waitingFor, withinHours } from '../app/utils/runners'
+import { heartbeatAgeMinutes, RUNNER_UPGRADE_COMMAND, runnerOutdated, runnerStatus, sortRunners, waitingFor, withinHours } from '../app/utils/runners'
 import { isStaffPath, navItemsFor } from '../app/utils/nav'
 
 const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8'))
@@ -135,5 +135,29 @@ describe('pairCommands', () => {
       pair: 'yoda-runner pair https://yoda.example.org ABCD-2345',
     })
     expect(RUNNER_INSTALL_URL).toBe('https://github.com/tantee/yoda/releases/latest/download/install-runner.sh')
+  })
+})
+
+describe('runnerOutdated', () => {
+  const seen = { version: '1.20.0', lastSeenAt: '2026-12-01T00:00:00Z', revokedAt: null }
+  it('suggests an upgrade for a runner older than core, or seen without a version (before 1.21.2)', () => {
+    expect(runnerOutdated(seen, '1.20.1')).toBe(true)
+    expect(runnerOutdated({ ...seen, version: null }, '1.20.1')).toBe(true)
+    expect(runnerOutdated({ ...seen, version: '1.21.0-rc.1' }, '1.21.0')).toBe(true)
+  })
+  it('not for a current or newer runner, a dev build, a revoked or never seen runner, or a dev core', () => {
+    expect(runnerOutdated({ ...seen, version: '1.20.1' }, '1.20.1')).toBe(false)
+    expect(runnerOutdated({ ...seen, version: '1.21.0' }, '1.20.1')).toBe(false)
+    expect(runnerOutdated({ ...seen, version: 'dev' }, '1.20.1')).toBe(false)
+    expect(runnerOutdated({ ...seen, revokedAt: '2026-12-01T00:00:00Z' }, '1.20.1')).toBe(false)
+    expect(runnerOutdated({ ...seen, version: null, lastSeenAt: null }, '1.20.1')).toBe(false)
+    expect(runnerOutdated(seen, 'dev')).toBe(false)
+    expect(runnerOutdated(seen, '')).toBe(false)
+  })
+  it('the hint has its text in both languages and the one-line command', () => {
+    expect(RUNNER_UPGRADE_COMMAND).toBe('yoda-runner upgrade')
+    for (const loc of Object.values(LOCALES)) {
+      for (const k of ['chip', 'older', 'unknown', 'hint']) expect(lookup(loc, `runners.upgrade.${k}`), k).toBeTruthy()
+    }
   })
 })

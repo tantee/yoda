@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.21.2 — 2026-12-02
+
+A patch for the runner installer: running the install one-liner again on a machine that already has a runner asked
+every setup question again, pairing code included. It now upgrades in place. Upgrading runs one migration
+(`0038_runner_version`).
+
+### Runner upgrades
+
+- **Rerunning `install-runner.sh` upgrades in place.** When `~/.config/yoda-runner/config.json` has an instance, it
+  checks the new version's signature and checksum, checks that it starts with this Node.js (before replacing
+  anything), installs it and stops there. No setup, no pairing, and no question about the service or the agent CLI.
+  It restarts the background service when one is installed, and prints `upgraded yoda-runner X → Y`, the instances
+  and a short `yoda-runner doctor`. `--setup` (new) or `--pair` runs setup or pairing again on purpose.
+- **`yoda-runner upgrade [--version X.Y.Z]`**: the same verified upgrade from the runner. It checks the release's
+  `install-runner.sh` against the signed `SHA256SUMS` and runs it with `--upgrade` (never asks, fails on a runner
+  that is not configured). A runner installed from a mirror (`--base-url`) upgrades from that mirror.
+- **Runners report their version** to core (`x-yoda-runner-version`, stored on the runner). The portal's **Runners**
+  page shows it, and marks a runner older than core with **Update available** and the one-line command. Runners
+  before 1.21.2 report none, so a runner seen without a version is marked too.
 ## 1.21.1 — 2026-12-02
 
 Runners connect through the portal again. Nothing to do before or after upgrading from 1.21.0; runners need no

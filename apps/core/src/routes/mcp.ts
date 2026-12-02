@@ -2,7 +2,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { createMcpServer } from '../mcp/server.js'
 import type { RunnerCtx } from '../runners/claims.js'
-import { authenticateRunner } from '../runners/records.js'
+import { authenticateRunner, RUNNER_VERSION_HEADER } from '../runners/records.js'
 
 const MCP_BODY_LIMIT = 1024 * 1024
 const PARSE_ERRORS = new Set(['FST_ERR_CTP_INVALID_JSON_BODY', 'FST_ERR_CTP_EMPTY_JSON_BODY'])
@@ -25,7 +25,7 @@ export function mcpRoutes(app: FastifyInstance): void {
       bodyLimit: MCP_BODY_LIMIT,
       // Before the body is read: an unauthenticated caller never gets it parsed (or a 413 instead of a 401).
       onRequest: async (request, reply) => {
-        const rc = await authenticateRunner(app.deps.db, request.headers.authorization)
+        const rc = await authenticateRunner(app.deps.db, request.headers.authorization, request.headers[RUNNER_VERSION_HEADER])
         // The unread body is not drained: close the connection after the answer.
         if (!rc) return rpcError(reply.header('connection', 'close'), 401, -32000, 'Unauthorized')
         request.runner = rc

@@ -1,0 +1,193 @@
+import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { runCommand } from '../src/commands.js'
+import { olderVersion } from '@yoda/shared'
+import { RELEASE_PUBKEY, runUpgrade, verifyMinisign, type UpgradeDeps } from '../src/upgrade.js'
+import { tempDir } from './helpers.js'
+
+// Minisign keys and signatures made here with Node's Ed25519 (the format minisign writes), never committed.
+type Key = { pub: string; priv: KeyObject; id: Buffer }
+function makeKey(): Key {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)
+  const id = randomBytes(8)
+  return { pub: Buffer.concat([Buffer.from('Ed'), id, raw]).toString('base64'), priv: privateKey, id }
+}
+function minisign(key: Key, message: Buffer, comment: string, legacy = false): string {
+  const msg = legacy ? message : createHash('blake2b512').update(message).digest()
+  const sig = sign(null, msg, key.priv)
+  const global = sign(null, Buffer.concat([sig, Buffer.from(comment)]), key.priv)
+  return `untrusted comment: test\n${Buffer.concat([Buffer.from(legacy ? 'Ed' : 'ED'), key.id, sig]).toString('base64')}\ntrusted comment: ${comment}\n${global.toString('base64')}\n`
+}
+const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
+
+const INSTALLER = '#!/bin/sh\necho installer\n'
+const BASE = 'https://github.com/tantee/yoda/releases/download/v'
+
+/** A release served by a fake fetch: SHA256SUMS listing install-runner.sh, signed for `comment`. */
+function release(key: Key, version: string, o: { comment?: string; installer?: string } = {}) {
+  const sums = Buffer.from(`${sha(INSTALLER)}  install-runner.sh\n${sha('x')}  yoda-runner-${version}.mjs\n`)
+  return {
+    SHA256SUMS: sums,
+    'SHA256SUMS.minisig': Buffer.from(minisign(key, sums, o.comment ?? `yoda release ${version}`)),
+    'install-runner.sh': Buffer.from(o.installer ?? INSTALLER),
+  } as Record<string, Buffer>
+}
+
+let tmp: ReturnType<typeof tempDir>
+let key: Key
+let lines: string[]
+let calls: string[]
+let ran: { script: string; args: string[]; body: string }[]
+let files: Record<string, Record<string, Buffer>>
+let latest: string
+
+beforeEach(() => {
+  tmp = tempDir('yoda-runner-upgrade-')
+  key = makeKey()
+  lines = []
+  calls = []
+  ran = []
+  files = {}
+  latest = '1.20.1'
+  mkdirSync(join(tmp.dir, '.local/lib/yoda-runner'), { recursive: true })
+  writeFileSync(join(tmp.dir, '.local/lib/yoda-runner/yoda-runner.mjs'), '')
+})
+afterEach(() => tmp.remove())
+
+const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = String(input)
+  calls.push(`${init?.method ?? 'GET'} ${url}`)
+  if (url === 'https://latest.example.invalid') return new Response(null, { status: 302, headers: { location: `https://github.com/tantee/yoda/releases/tag/v${latest}` } })
+  const name = url.slice(url.lastIndexOf('/') + 1)
+  const body = files[url.slice(0, url.lastIndexOf('/') + 1)]?.[name] ?? undefined
+  return body ? new Response(body) : new Response('not found', { status: 404 })
+}) as typeof fetch
+
+function deps(over: Partial<UpgradeDeps> = {}): UpgradeDeps {
+  return {
+    env: { YODA_RELEASE_PUBKEY: key.pub },
+    say: (l) => void lines.push(l),
+    fetch: fakeFetch,
+    current: '1.20.0',
+    home: tmp.dir,
+    script: join(tmp.dir, '.local/lib/yoda-runner/yoda-runner.mjs'),
+    latestUrl: 'https://latest.example.invalid',
+    runInstaller: (script, args) => {
+      ran.push({ script, args, body: readFileSync(script, 'utf8') })
+      return 0
+    },
+    ...over,
+  }
+}
+const serve = (base: string, rel: Record<string, Buffer>) => void (files[base] = rel)
+
+describe('yoda-runner upgrade', () => {
+  it('finds the latest release, checks the signature and the installer checksum, and runs it with --upgrade', async () => {
+    serve(`${BASE}1.20.1/`, release(key, '1.20.1'))
+    expect(await runUpgrade({}, deps())).toBe(0)
+    expect(calls[0]).toBe('HEAD https://latest.example.invalid')
+    expect(ran).toHaveLength(1)
+    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1'])
+    expect(ran[0]!.body).toBe(INSTALLER)
+    expect(lines.join('\n')).toContain('warning: YODA_RELEASE_PUBKEY replaces the embedded release key')
+  })
+
+  it('--version installs that release', async () => {
+    serve(`${BASE}1.19.0/`, release(key, '1.19.0'))
+    expect(await runUpgrade({ version: '1.19.0' }, deps())).toBe(0)
+    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.19.0'])
+    expect(calls.some((c) => c.includes('latest'))).toBe(false)
+  })
+
+  it('does nothing when the latest release is installed (or older)', async () => {
+    latest = '1.20.0'
+    expect(await runUpgrade({}, deps())).toBe(0)
+    expect(lines.join('\n')).toContain('1.20.0 is the latest release, and it is installed')
+    latest = '1.19.9'
+    expect(await runUpgrade({}, deps())).toBe(0)
+    expect(lines.join('\n')).toContain('newer than the latest release')
+    expect(ran).toHaveLength(0)
+  })
+
+  it.each([
+    ['a signature by another key', () => release(makeKey(), '1.20.1'), /signature check FAILED for SHA256SUMS \(signed with another key\)/],
+    ['a signature for another release', () => release(key, '1.20.1', { comment: 'yoda release 1.0.0' }), /not signed for release 1\.20\.1 \(yoda release 1\.0\.0\)/],
+    ['a changed installer', () => ({ ...release(key, '1.20.1'), 'install-runner.sh': Buffer.from('#!/bin/sh\nevil\n') }), /checksum mismatch for install-runner\.sh/],
+    ['a changed SHA256SUMS', () => ({ ...release(key, '1.20.1'), SHA256SUMS: Buffer.from(`${sha('#!/bin/sh\nevil\n')}  install-runner.sh\n`) }), /signature check FAILED for SHA256SUMS \(bad signature\)/],
+  ])('refuses %s and runs nothing', async (_name, rel, message) => {
+    serve(`${BASE}1.20.1/`, rel())
+    expect(await runUpgrade({}, deps())).toBe(1)
+    expect(lines.join('\n')).toMatch(message)
+    expect(ran).toHaveLength(0)
+  })
+
+  it('refuses a missing signature', async () => {
+    const rel = release(key, '1.20.1')
+    delete rel['SHA256SUMS.minisig']
+    serve(`${BASE}1.20.1/`, rel)
+    expect(await runUpgrade({}, deps())).toBe(1)
+    expect(lines.join('\n')).toMatch(/download failed: .*SHA256SUMS\.minisig \(HTTP 404\)/)
+    expect(ran).toHaveLength(0)
+  })
+
+  it('uses the mirror the runner was installed from, which needs --version', async () => {
+    const mirror = 'https://mirror.example.invalid/yoda/{version}/'
+    writeFileSync(join(tmp.dir, '.local/lib/yoda-runner/release-base-url'), `${mirror}\n`)
+    expect(await runUpgrade({}, deps())).toBe(1)
+    expect(lines.join('\n')).toContain('has no "latest": pass --version')
+    serve('https://mirror.example.invalid/yoda/1.20.1/', release(key, '1.20.1'))
+    expect(await runUpgrade({ version: '1.20.1' }, deps())).toBe(0)
+    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1', '--base-url', mirror])
+  })
+
+  it('refuses a runner install-runner.sh did not install (the runner image, a checkout)', async () => {
+    expect(await runUpgrade({}, deps({ script: join(tmp.dir, 'dist/cli.js') }))).toBe(1)
+    expect(lines.join('\n')).toContain('was not installed by install-runner.sh')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('passes on the installer failing', async () => {
+    serve(`${BASE}1.20.1/`, release(key, '1.20.1'))
+    expect(await runUpgrade({}, deps({ runInstaller: () => 1 }))).toBe(1)
+    expect(lines.join('\n')).toContain('the upgrade to 1.20.1 failed (exit 1)')
+  })
+
+  it('is the command `yoda-runner upgrade [--version X.Y.Z]`, and refuses a bad version', async () => {
+    serve(`${BASE}1.20.1/`, release(key, '1.20.1'))
+    let err = ''
+    const io = { env: { YODA_RELEASE_PUBKEY: key.pub }, stdout: () => undefined, stderr: (s: string) => void (err += s), fetch: fakeFetch, upgrade: deps() }
+    expect(await runCommand(['upgrade', '--version', '1.20.1'], io)).toBe(0)
+    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1'])
+    expect(await runCommand(['upgrade', '--version', 'latest'], io)).toBe(1)
+    expect(err).toContain('not a release version: latest')
+    expect(await runCommand(['upgrade', 'now'], io)).toBe(1)
+    expect(err).toContain('usage: yoda-runner upgrade')
+  })
+})
+
+describe('the release key and the minisign check', () => {
+  const root = fileURLToPath(new URL('../../../', import.meta.url))
+  it('embeds the same key as keys/yoda-release.pub and install-runner.sh', () => {
+    expect(readFileSync(join(root, 'keys/yoda-release.pub'), 'utf8').split('\n')[1]!.trim()).toBe(RELEASE_PUBKEY)
+    expect(readFileSync(join(root, 'ops/install/install-runner.sh'), 'utf8')).toContain(`RELEASE_PUBKEY_EMBEDDED='${RELEASE_PUBKEY}'`)
+  })
+  it('accepts a legacy (non-prehashed) signature', () => {
+    const k = makeKey()
+    expect(verifyMinisign(k.pub, Buffer.from('hi'), minisign(k, Buffer.from('hi'), 'c', true))).toBe('c')
+  })
+})
+
+describe('olderVersion', () => {
+  it.each([
+    ['1.20.0', '1.20.1', true],
+    ['1.9.9', '1.20.0', true],
+    ['1.20.1', '1.20.0', false],
+    ['1.20.0', '1.20.0', false],
+    ['1.21.0-rc.1', '1.21.0', true],
+    ['dev', '1.20.0', false],
+  ])('%s < %s: %s', (a, b, want) => expect(olderVersion(a, b)).toBe(want))
+})

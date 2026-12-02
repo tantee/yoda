@@ -20,10 +20,12 @@ import { defaultsPrompter, linePrompter, type Prompter } from './prompt-io.js'
 import { runInstances } from './scheduler.js'
 import { runService } from './service.js'
 import { runSetup, type SetupOptions } from './setup.js'
+import { runUpgrade, UPGRADE_USAGE, type UpgradeDeps } from './upgrade.js'
 import { workTask } from './work.js'
 
-declare const __RUNNER_VERSION__: string | undefined
-export const RUNNER_VERSION = typeof __RUNNER_VERSION__ === 'string' ? __RUNNER_VERSION__ : 'dev'
+import { RUNNER_VERSION } from './version.js'
+
+export { RUNNER_VERSION }
 
 export const USAGE = `Usage: yoda-runner <command>
 
@@ -32,6 +34,8 @@ Set up:
   pair <url> <code>              Pair with the code the portal shows (Runners → Add runner), then setup
   instance add|list|remove NAME  Manage the Yoda instances this runner works for
   doctor                         Check the config, tokens, agent CLI and login, git access and the clock
+  upgrade [--version X.Y.Z]      Install the latest (or that) release in place: signature and checksum checked,
+                                 config kept, the background service restarted; asks nothing
   service install|uninstall|start|stop|restart|status|logs [-f]
                                  Run in the background (systemd --user on Linux, launchd on macOS)
 
@@ -55,6 +59,8 @@ export type CommandIo = {
   prompter?: Prompter
   fetch?: Fetch
   platform?: NodeJS.Platform
+  /** Tests: where the runner is installed, and the installer run in place of sh. */
+  upgrade?: Pick<UpgradeDeps, 'script' | 'home' | 'latestUrl' | 'runInstaller'>
 }
 
 const defaultIo: CommandIo = {
@@ -165,6 +171,16 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     const failed = checks.filter((c) => c.level === 'fail').length
     io.stdout(failed ? `\n${failed} problem(s) to fix\n` : '\nAll checks passed\n')
     return failed ? 1 : 0
+  }
+
+  if (cmd === 'upgrade') {
+    const version = takeOption(rest, '--version')
+    const baseUrl = takeOption(rest, '--base-url')
+    if (rest.length) {
+      log(UPGRADE_USAGE)
+      return 1
+    }
+    return runUpgrade({ version, baseUrl }, { env: io.env, say: log, fetch: io.fetch, current: RUNNER_VERSION, script: io.upgrade?.script, home: io.upgrade?.home, latestUrl: io.upgrade?.latestUrl, runInstaller: io.upgrade?.runInstaller })
   }
 
   if (cmd === 'service') {

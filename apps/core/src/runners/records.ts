@@ -12,6 +12,15 @@ import { releaseAgentRunsOf } from '../agent-tasks/runs.js'
 export type RunnerRow = typeof runners.$inferSelect
 
 const LAST_SEEN_THROTTLE_MS = 60_000
+/** A version the runner reports (x-yoda-runner-version): a release (x.y.z, maybe a pre-release) or `dev`. */
+const REPORTED_VERSION_RE = /^(?:[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?|dev)$/
+export const RUNNER_VERSION_HEADER = 'x-yoda-runner-version'
+
+/** The reported version when it is a plausible one (anything else is ignored, never stored). */
+export function reportedVersion(header: string | string[] | undefined): string | null {
+  const v = Array.isArray(header) ? header[0] : header
+  return v && v.length <= 64 && REPORTED_VERSION_RE.test(v) ? v : null
+}
 
 /**
  * A person's `Me` from their stored row, for requests that carry no Keycloak token (runners). Matches the auth
@@ -35,6 +44,7 @@ export function meFromPerson(p: PersonRow): Me {
 export async function authenticateRunner(
   db: Db,
   authorization: string | undefined,
+  versionHeader?: string | string[],
 ): Promise<{ runner: RunnerRow; owner: Me } | null> {
   const token = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1]
   if (!token || !RUNNER_TOKEN_RE.test(token)) return null
@@ -48,8 +58,15 @@ export async function authenticateRunner(
   const owner = meFromPerson(found.owner)
   if (!owner.isStaff) return null
   let runner = found.runner
-  if (!runner.lastSeenAt || Date.now() - runner.lastSeenAt.getTime() >= LAST_SEEN_THROTTLE_MS) {
-    const [updated] = await db.update(runners).set({ lastSeenAt: sql`now()` }).where(eq(runners.id, runner.id)).returning()
+  // A new version is stored at once (an upgraded runner shows as current); last seen at most once a minute.
+  const version = reportedVersion(versionHeader)
+  const newVersion = version !== null && version !== runner.version
+  if (newVersion || !runner.lastSeenAt || Date.now() - runner.lastSeenAt.getTime() >= LAST_SEEN_THROTTLE_MS) {
+    const [updated] = await db
+      .update(runners)
+      .set({ lastSeenAt: sql`now()`, ...(newVersion ? { version } : {}) })
+      .where(eq(runners.id, runner.id))
+      .returning()
     if (updated) runner = updated
   }
   return { runner, owner }
@@ -83,6 +100,7 @@ export async function listRunners(db: Db | Tx, where?: SQL): Promise<Runner[]> {
     paused: r.paused,
     revokedAt: iso(r.revokedAt),
     lastSeenAt: iso(r.lastSeenAt),
+    version: r.version,
     activeRuns: Number(activeRuns),
     createdAt: r.createdAt.toISOString(),
   }))

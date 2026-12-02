@@ -17,7 +17,12 @@
 # 4. Runs `yoda-runner setup` (or `yoda-runner pair <url> <code>` with --pair) on the terminal, then offers the
 #    background service (`yoda-runner service install`: systemd --user, or launchd on macOS).
 #
-# Run again to upgrade: the config (~/.config/yoda-runner/config.json) is kept.
+# Run again to upgrade in place: with a config that has an instance (~/.config/yoda-runner/config.json, or
+# YODA_RUNNER_CONFIG), it verifies and installs the new version only. No setup, no pairing and no questions about the
+# service or the agent CLI. The config is kept, a background service that is installed is restarted, and it prints
+# "upgraded yoda-runner X → Y", the instances and a short `yoda-runner doctor`. --pair or --setup runs those again on
+# purpose. `yoda-runner upgrade` does the same from the runner (it runs this script, checked against the release's
+# signed SHA256SUMS, with --upgrade).
 #
 # Env (the options win): YODA_VERSION, YODA_RELEASE_BASE_URL, YODA_RELEASE_PUBKEY (a minisign public key replacing
 # the embedded one; tests and key rotation only). For tests: YODA_TTY (the terminal questions are read from,
@@ -59,7 +64,9 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
   --version X.Y.Z     the release (default: this script's, or the latest)
   --base-url URL      an internal mirror's release directory ("{version}" becomes the version)
   --yes, -y           answer yes to every question (installing what is missing, the service)
+  --setup             run yoda-runner setup even when the runner is already configured (a rerun upgrades only)
   --no-setup          install only: run yoda-runner setup later
+  --upgrade           upgrade only: fail unless the runner is configured, never ask anything
   --no-service        do not offer the background service
   --check             only report what is missing, install nothing
 EOF
@@ -69,6 +76,7 @@ EOF
 # --- questions: on the terminal, also when piped -----------------------------------------------------------------
 tty_ok() { [ -n "$tty" ] && (: <"$tty") 2>/dev/null; }
 ask() {
+  [ "$upgrade_only" = no ] || die "$1 An upgrade asks nothing: run install-runner.sh on a terminal${2:+, or $2}"
   if [ "$assume_yes" = yes ]; then
     say "$1 yes (--yes)"
     return 0
@@ -118,6 +126,19 @@ find_node() {
     node_found=$v
   done
 }
+# Whether the runner is configured: its config file holds at least one instance (a version 1 file: a coreUrl or a
+# token at the top level). Needs node (find_node).
+CONFIG_INSTANCES='
+const fs = require("fs");
+let c;
+try { c = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { process.exit(1); }
+if (!c || typeof c !== "object") process.exit(1);
+const n = Array.isArray(c.instances) ? c.instances.length : c.version === undefined && (c.coreUrl || c.token) ? 1 : 0;
+process.exit(n > 0 ? 0 : 1);
+'
+configured() {
+  [ -n "$node" ] && [ -f "$config" ] && "$node" -e "$CONFIG_INSTANCES" "$config" 2>/dev/null
+}
 agent_cli() { case "$executor" in claude) echo claude ;; codex) echo codex ;; *) echo '' ;; esac; }
 
 check_deps() {
@@ -138,6 +159,8 @@ check_deps() {
   - git: not found"
   fi
   cli=$(agent_cli)
+  # An upgrade leaves the agent CLI alone (yoda-runner doctor reports it).
+  [ "$upgrade" = no ] || cli=''
   if [ -n "$cli" ] && ! have "$cli" && ! [ -x "$HOME/.local/bin/$cli" ]; then
     missing="$missing $cli"
     report="$report
@@ -272,6 +295,10 @@ install_release() {
   fetch "$base$asset" "$tmp/$asset"
   [ "$want" = "$(sha256 "$tmp/$asset")" ] || die "checksum mismatch for $asset: refusing to install"
   say "signature and checksum OK"
+  # Before anything is replaced: the new runner must start with this Node.js (a release may need a newer one).
+  got=$("$node" "$tmp/$asset" version 2>&1 </dev/null | head -n 1 || :)
+  [ "$got" = "$version" ] ||
+    die "yoda-runner $version does not start with Node.js $("$node" -p 'process.versions.node') ($node): nothing was replaced${got:+ ($got)}"
   mkdir -p "$lib"
   cp "$tmp/$asset" "$lib/yoda-runner.mjs.new"
   chmod 0644 "$lib/yoda-runner.mjs.new"
@@ -294,7 +321,7 @@ install_release() {
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) cmd=yoda-runner ;;
     *)
-      if [ "$check_only" = no ] && ! is_root && tty_ok && [ "$assume_yes" = no ] &&
+      if [ "$check_only" = no ] && [ "$upgrade" = no ] && ! is_root && tty_ok && [ "$assume_yes" = no ] &&
         ask "$HOME/.local/bin is not on your PATH: link yoda-runner into /usr/local/bin (sudo)?" "add ~/.local/bin to PATH"; then
         as_root ln -sf "$wrapper" /usr/local/bin/yoda-runner && cmd=yoda-runner
       else
@@ -303,7 +330,47 @@ install_release() {
       ;;
   esac
   installed=$("$wrapper" version) || die 'the installed runner does not start'
+  # Where it came from, so `yoda-runner upgrade` uses the same mirror (none: the GitHub releases).
+  if [ "$base_given" = yes ]; then printf '%s\n' "$base_url" >"$lib/release-base-url"; else rm -f "$lib/release-base-url"; fi
   say "yoda-runner $installed installed ($wrapper)"
+}
+
+# Exit 0 when release $1 is older than release $2 (x.y.z; a pre-release before its release).
+OLDER='
+const p = (v) => { const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v); return m && [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : 0]; };
+const a = p(process.argv[1]), b = p(process.argv[2]);
+if (!a || !b) process.exit(1);
+for (let i = 0; i < 4; i++) if (a[i] !== b[i]) process.exit(a[i] < b[i] ? 0 : 1);
+process.exit(1);
+'
+# The service yoda-runner service install writes (service.ts: unitPath, plistPath).
+service_installed() {
+  case "$uname_s" in
+    Darwin) [ -f "$HOME/Library/LaunchAgents/org.yoda.runner.plist" ] ;;
+    Linux) [ -f "$HOME/.config/systemd/user/yoda-runner.service" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# The rest of an upgrade: no setup, no questions. Restarts the service when there is one, then reports.
+finish_upgrade() {
+  if [ "$previous" = "$installed" ]; then say "yoda-runner $installed was already installed: reinstalled it"
+  elif [ -n "$previous" ] && "$node" -e "$OLDER" "$installed" "$previous" 2>/dev/null; then say "downgraded yoda-runner $previous → $installed"
+  else say "upgraded yoda-runner ${previous:-(unknown)} → $installed"
+  fi
+  if service_installed; then
+    if "$wrapper" service restart </dev/null; then say 'the background service was restarted'
+    else say "the background service did not restart: $cmd service status"
+    fi
+  fi
+  say 'instances:'
+  "$wrapper" instance list </dev/null 2>&1 | cut -f1,2 | sed 's/^/  /' || :
+  say 'yoda-runner doctor:'
+  doctor_out=$("$wrapper" doctor </dev/null 2>&1) && doctor_ok=yes || doctor_ok=no
+  # The problems and the verdict only; `yoda-runner doctor` shows every check.
+  printf '%s\n' "$doctor_out" | grep -E '^(FAIL|warn) ' | sed 's/^/  /' || :
+  printf '%s\n' "$doctor_out" | tail -n 1 | sed 's/^/  /'
+  [ "$doctor_ok" = yes ] || say "fix what doctor reports: $cmd doctor"
 }
 
 main() {
@@ -319,7 +386,9 @@ main() {
   base_url=${YODA_RELEASE_BASE_URL:-}
   base_given=no
   [ -z "$base_url" ] || base_given=yes
-  assume_yes=no setup=yes service=ask check_only=no executor='' pair_url='' pair_code=''
+  config=${YODA_RUNNER_CONFIG:-$HOME/.config/yoda-runner/config.json}
+  assume_yes=no setup=yes setup_given=no service=ask check_only=no executor='' pair_url='' pair_code=''
+  upgrade=no upgrade_only=no
   while [ $# -gt 0 ]; do
     case "$1" in
       --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
@@ -327,7 +396,9 @@ main() {
       --version) [ $# -ge 2 ] || usage 2; version=$2; shift ;;
       --base-url) [ $# -ge 2 ] || usage 2; base_url=$2; base_given=yes; shift ;;
       --yes | -y) assume_yes=yes ;;
+      --setup) setup=yes; setup_given=yes ;;
       --no-setup) setup=no ;;
+      --upgrade) upgrade_only=yes ;;
       --no-service) service=no ;;
       --check) check_only=yes ;;
       -h | --help) usage 0 ;;
@@ -346,6 +417,16 @@ main() {
   [ -n "$version" ] || version=$RELEASE_VERSION
   [ -n "$base_url" ] || base_url=$DEFAULT_BASE_URL
 
+  if [ "$upgrade_only" = yes ] && { [ -n "$pair_url" ] || [ "$setup_given" = yes ]; }; then die '--upgrade does not go with --pair or --setup'; fi
+  # A rerun on a configured runner is an upgrade (unless --pair or --setup asks for setup again).
+  node_found=''
+  find_node
+  if [ "$check_only" = no ] && [ -z "$pair_url" ] && [ "$setup_given" = no ] && configured; then upgrade=yes; fi
+  [ "$upgrade_only" = no ] || [ "$upgrade" = yes ] || die "--upgrade: no configured runner here ($config has no instance): install with install-runner.sh first"
+  previous=''
+  [ "$upgrade" = no ] || [ ! -x "$HOME/.local/bin/yoda-runner" ] || previous=$("$HOME/.local/bin/yoda-runner" version 2>/dev/null </dev/null) || previous=''
+  [ "$upgrade" = no ] || say "the runner is configured ($config): upgrading in place (setup again: --setup)"
+
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   ensure_deps
@@ -356,6 +437,10 @@ main() {
   [ -n "$version" ] || version=$(latest_version)
   printf '%s\n' "$version" | grep -Eq "$VERSION_RE" || die "not a release version: $version"
   install_release
+  if [ "$upgrade" = yes ]; then
+    finish_upgrade
+    exit 0
+  fi
 
   if [ "$setup" = yes ]; then
     if [ -n "$pair_url" ]; then

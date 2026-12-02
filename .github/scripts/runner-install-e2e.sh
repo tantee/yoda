@@ -13,8 +13,11 @@
 #
 # which must report Node.js and git missing, install git (apt, sudo) and Node.js (nodejs.org, private copy), verify
 # the signature and checksum, install `yoda-runner`, pair (the token stored 0600, never printed), and try the
-# service (no systemd in a container: it says so and goes on). Then, with the dev-only fake executor in place of an
-# agent CLI, `yoda-runner start` must claim the stub task, work it in a clone of the stub's repo and submit it.
+# service (no systemd in a container: it says so and goes on). Then the plain one-liner again (no --yes, no --pair,
+# no terminal), over an installed runner made to look older, must upgrade in place: no question, no setup or pairing,
+# the config byte for byte the same, `yoda-runner version` the release's, and "upgraded yoda-runner X → Y" with the
+# instances and a doctor summary. Then, with the dev-only fake executor in place of an agent CLI, `yoda-runner start`
+# must claim the stub task, work it in a clone of the stub's repo and submit it.
 # Needs docker and node on the runner.
 set -eu
 
@@ -91,6 +94,37 @@ mode=$(docker exec -u dev "$name" stat -c %a /home/dev/.config/yoda-runner/confi
 docker exec -u dev "$name" /home/dev/.local/bin/yoda-runner config show | tee "$work/config.json"
 grep -q '"git.example.invalid/demo/app"' "$work/config.json" || fail 'setup did not configure the stub repo'
 ! grep -q 'yoda_rt_e2e' "$work/config.json" || fail 'config show printed the token'
+
+say 'the plain one-liner again upgrades in place: no question, no setup, the config kept'
+# The installed runner is made to report an older version (the dry run has one signed release), so the rerun must
+# replace it with the release's. A dry run is 0.0.0-dryrun.<n>: only another 0.0.0 pre-release is not newer.
+docker exec -u dev "$name" sh -euc "
+  f=\$HOME/.local/lib/yoda-runner/yoda-runner.mjs
+  sed -i 's/\"$version\"/\"0.0.0-old\"/' \"\$f\"
+  [ \"\$(\$HOME/.local/bin/yoda-runner version)\" = 0.0.0-old ]
+"
+before=$(docker exec -u dev "$name" sha256sum /home/dev/.config/yoda-runner/config.json)
+pairs_before=$(grep -cx 'paired' "$work/state")
+docker exec -u dev -e YODA_RELEASE_PUBKEY -e YODA_TTY= -w /home/dev "$name" sh -c \
+  "curl -fsSL '$stub/releases/$version/install-runner.sh' | sh -s -- --base-url '$stub/releases/{version}/'" \
+  > "$work/upgrade.log" 2>&1 || { cat "$work/upgrade.log" >&2; fail 'the rerun of install-runner.sh failed'; }
+cat "$work/upgrade.log"
+for line in \
+  'upgrading in place' \
+  'install-runner: signature and checksum OK' \
+  "install-runner: upgraded yoda-runner 0.0.0-old → $version" \
+  'install-runner: instances:' \
+  'default	http://127.0.0.1:18090/api' \
+  'install-runner: yoda-runner doctor:'; do
+  grep -qF "$line" "$work/upgrade.log" || fail "the upgrade log lacks: $line"
+done
+! grep -qE '\[y/N\]|no terminal|paired with|connected to|background service \(|There is no terminal' "$work/upgrade.log" ||
+  fail 'the rerun asked a question, or ran setup or pairing'
+! grep -q 'yoda_rt_e2e' "$work/upgrade.log" || fail 'the upgrade printed the runner token'
+[ "$(docker exec -u dev "$name" sha256sum /home/dev/.config/yoda-runner/config.json)" = "$before" ] || fail 'the upgrade changed the config'
+[ "$(grep -cx 'paired' "$work/state")" = "$pairs_before" ] || fail 'the upgrade paired again'
+got=$(docker exec -u dev "$name" /home/dev/.local/bin/yoda-runner version)
+[ "$got" = "$version" ] || fail "after the upgrade, yoda-runner version is $got, not $version"
 
 say 'a bare repository for demo/app, and the fake executor in place of an agent CLI (dev only)'
 docker exec "$name" sh -euc '
