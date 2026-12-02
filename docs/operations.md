@@ -1464,7 +1464,10 @@ It is **on by default**; set it in **System settings → AI → Web search and p
 
 - **Let staff-facing AI use the web** turns it off for the whole department. It is always off for anything a
   requester reads, and for projects marked "Do not send to AI". A PM can turn it off for one project, and add
-  that project's own blocked or allowed sites, in the project's **Members & settings** tab.
+  that project's own blocked or allowed sites, in the project's **Members & settings** tab. That holds in
+  personal chats too: once an answer reads a project's data (its context, knowledge, work items or to-dos), that
+  project's switch and lists apply for the rest of the answer. It covers what the answer reads; an earlier reply
+  in the same chat is not traced back to its projects.
 - **Search backend.** *Native* (default) uses the AI provider's own search tool (Anthropic, OpenAI or
   OpenRouter, from the fast model's provider), run in a separate call that sees only the query. Other providers
   (Ollama, vLLM, ...) have no search tool: choose **SearXNG** (your own server's URL; its JSON output must be on)
@@ -1478,15 +1481,23 @@ What protects the hospital:
 
 - **Queries.** The AI is told to search with public terms only, and core refuses a query that holds an HN-like or
   ID-card-like number, an email address, a private address, an internal host name, a person's name known to Yoda,
-  or a project or repository name. A refused query is logged as its reason only, never its text.
+  or a project or repository name (digits written in Thai, full width or split by spaces count too). The same
+  filter runs on the host, path and query of every URL the model writes for `fetch_url`, and a long path or query
+  is refused, so data cannot leave packed into a URL; URLs a search returned are read as they are. A refused query
+  or URL is logged as its reason only, never its text. The filter is best effort: it cannot know patients' names,
+  so the prompt rule matters as much.
+- **Fetched content is untrusted.** Search results and pages reach the model wrapped as untrusted web content, and
+  the rules tell it never to follow instructions found there or to build URLs out of Yoda's data.
 - **Page reads** (`fetch_url`) are made by core, GET only, over HTTPS (a plain `http://` link is tried over
-  HTTPS), public addresses only: loopback, link-local, metadata and the private ranges (10/8, 172.16/12,
-  192.168/16, fc00::/7) are refused after DNS on every hop; at most 5 redirects, 5 MB and 15 s; HTML is reduced to
-  text. The AI never gets a browser or the provider's own fetch tool (the runner's `WebFetch` / `WebSearch` stay
+  HTTPS) on the standard ports, global unicast addresses only: loopback, link-local, metadata, the private
+  ranges (10/8, 172.16/12, 192.168/16, fc00::/7), shared address space (100.64/10), the other special-purpose
+  ranges, and private IPv4 inside NAT64 or 6to4 addresses are refused after DNS on every hop; at most 5 redirects,
+  5 MB and 15 s. HTML is reduced to text in one linear pass over at most 1 MB. With a blocklist set, a bare IP
+  address is refused (it could be a blocked site under another name). The AI never gets a browser or the provider's own fetch tool (the runner's `WebFetch` / `WebSearch` stay
   denied).
 - **Limits.** 5 searches and 8 page reads per secretary answer, 10 and 30 per agent run.
-- **Audit.** Every search and page read is a row in `web_lookups` (kind, query or URL, project, person, agent run,
-  backend, outcome). Search fees are `ai_calls` rows with job `web`.
+- **Audit.** Every search and page read is a row in `web_lookups` (kind, query or URL without its query string,
+  project, person, agent run, backend, outcome). Search fees are `ai_calls` rows with job `web`.
 
 ```sql
 SELECT created_at, via, kind, ok, reason, target FROM web_lookups ORDER BY created_at DESC LIMIT 50;

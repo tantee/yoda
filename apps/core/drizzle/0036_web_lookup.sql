@@ -23,4 +23,5 @@ ALTER TABLE "web_lookups" ADD CONSTRAINT "web_lookups_project_id_projects_id_fk"
 ALTER TABLE "web_lookups" ADD CONSTRAINT "web_lookups_person_id_people_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "web_lookups" ADD CONSTRAINT "web_lookups_agent_run_id_agent_runs_id_fk" FOREIGN KEY ("agent_run_id") REFERENCES "public"."agent_runs"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "web_lookups_created_idx" ON "web_lookups" USING btree ("created_at");--> statement-breakpoint
-CREATE INDEX "web_lookups_project_created_idx" ON "web_lookups" USING btree ("project_id","created_at");
+CREATE INDEX "web_lookups_project_created_idx" ON "web_lookups" USING btree ("project_id","created_at");--> statement-breakpoint
+CREATE INDEX "web_lookups_agent_run_idx" ON "web_lookups" USING btree ("agent_run_id");

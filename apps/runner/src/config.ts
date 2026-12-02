@@ -112,6 +112,10 @@ export const AGENT_DISALLOWED_TOOLS = [
 /** The yoda web tools as Claude Code tool rules: allowed (and taken off the denials) when the task allows the web. */
 export const AGENT_WEB_TOOL_RULES = AGENT_WEB_TOOLS.map((t) => `mcp__yoda__${t}`)
 
+/** The web tools a task may get on this runner: none the operator denied (`mcp__yoda` or `mcp__yoda__<tool>`). */
+export const agentWebTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
+  cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_WEB_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
+
 export const RunnerConfig = z.object({
   /** The Yoda instance this config is for (`instances[].name` in the config file). */
   name: z.string().default('default'),

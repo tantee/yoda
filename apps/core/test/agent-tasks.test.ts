@@ -251,7 +251,7 @@ describe('web lookup (D6)', () => {
       const pack = await getAgentContextPack(deps, rc, runId)
       expect(pack.agent).toMatchObject({ web: true })
       expect(JSON.stringify(pack)).toContain('A search query leaves the hospital')
-      expect(await agentFetchUrl(deps, rc, { runId, url: page })).toMatchObject({ title: 'Docs', text: 'LabReportService builds it.' })
+      expect(await agentFetchUrl(deps, rc, { runId, url: page })).toMatchObject({ untrusted_web_content: { title: 'Docs', text: 'LabReportService builds it.' } })
       // The query filter knows the project's own names.
       expect(await agentWebSearch(deps, rc, { runId, query: 'lab/report duplicates' })).toMatchObject({ refused: 'internal_name' })
       const logged = await deps.db.select().from(webLookups).where(eq(webLookups.agentRunId, runId))

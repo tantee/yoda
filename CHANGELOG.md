@@ -16,13 +16,21 @@ the web and read public pages, and cite what they used. On by default; upgrading
 - **Search** uses the AI provider's own search tool (Anthropic, OpenAI, OpenRouter), in a separate call that sees
   only the query, or a configured **SearXNG** server, **Brave** or **Tavily** backend (System settings → AI → Web
   search and page reading).
-- **Page reading** (`fetch_url`) is done by core: HTTPS, public addresses only (private ranges, loopback,
-  link-local and metadata refused after DNS on every hop), at most 5 redirects, 5 MB and 15 s, HTML reduced to text.
-- **No project data in queries.** A prompt rule, and a filter that refuses queries with HN-like or ID-card-like
-  numbers, email addresses, private addresses, internal hosts, people's names, or project and repository names. A
-  refused query is logged by its reason only.
+- **Page reading** (`fetch_url`) is done by core: HTTPS on the standard ports, global unicast addresses only
+  (private, shared 100.64/10 and other special-purpose ranges, loopback, link-local, metadata, and private IPv4
+  inside NAT64 or 6to4 refused after DNS on every hop), at most 5 redirects, 5 MB and 15 s, HTML reduced to text in
+  one linear pass over at most 1 MB. The settings' outbound guard gains the same global-unicast check under
+  `publicOnly`.
+- **No project data in queries or URLs.** A prompt rule, and a filter that refuses queries with HN-like or
+  ID-card-like numbers (Thai, full-width or split digits too), email addresses, private addresses, internal hosts,
+  people's names, or project and repository names. The same filter runs on every URL the model writes for
+  `fetch_url`, and long paths or query strings are refused. A refused query or URL is logged by its reason only;
+  logged URLs drop their query string.
+- **Fetched content is untrusted.** Search results and pages reach the model wrapped as untrusted web content; the
+  rules forbid following instructions in them or building URLs from Yoda's data.
 - **Switches.** Admins turn it off for the department and set blocked or allowed sites; PMs turn it off per
-  project and add the project's own lists (project **Members & settings**). Always off for requesters and for
+  project and add the project's own lists (project **Members & settings**); a personal chat that reads a project's
+  data takes on that project's switch and lists for the rest of the answer. Always off for requesters and for
   "Do not send to AI" projects. **Ask a runner** has an *Allow web search* box (on by default).
 - **Citations.** Answers end with a **Web sources** list (title, link, date); knowledge drafts saved from them keep
   it; agent reports cite URLs as evidence.

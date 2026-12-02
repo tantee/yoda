@@ -78,6 +78,14 @@ export type WebSearchResult = z.infer<typeof WebSearchResult>
  * The "Sources" block appended to a reply or a draft: one markdown line per source (title, link, date). Thai when
  * the text is Thai.
  */
+const decodeSafe = (u: string) => {
+  try {
+    return decodeURI(u)
+  } catch {
+    return u
+  }
+}
+
 export function sourcesBlock(sources: WebSource[], thai: boolean): string {
   if (!sources.length) return ''
   const seen = new Set<string>()
@@ -85,8 +93,12 @@ export function sourcesBlock(sources: WebSource[], thai: boolean): string {
   for (const s of sources) {
     if (seen.has(s.url)) continue
     seen.add(s.url)
-    const title = (s.title || s.url).replace(/[[\]]/g, '').slice(0, 200)
-    lines.push(`- [${title}](${s.url}) (${s.at.slice(0, 10)})`)
+    // Only http(s) links, written so markdown cannot be broken out of (spaces, brackets and parentheses encoded).
+    if (!/^https?:\/\//i.test(s.url)) continue
+    const title = (s.title || s.url).replace(/[[\]\n\r]/g, ' ').slice(0, 200)
+    const url = encodeURI(decodeSafe(s.url)).replace(/[()[\]<>]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+    lines.push(`- [${title}](${url}) (${s.at.slice(0, 10)})`)
   }
+  if (!lines.length) return ''
   return `${thai ? 'แหล่งข้อมูลจากเว็บ' : 'Web sources'}:\n${lines.join('\n')}`
 }

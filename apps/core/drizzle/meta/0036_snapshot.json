@@ -1,5 +1,5 @@
 {
-  "id": "b91d3684-478f-485a-96d0-8e71d9556911",
+  "id": "f81b2423-708d-4d0b-93c4-0c7abdbe3e7f",
   "prevId": "e6191716-7f1e-4f96-b4bb-c1f4731c9984",
   "version": "7",
   "dialect": "postgresql",
@@ -6770,6 +6770,21 @@
             },
             {
               "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "web_lookups_agent_run_idx": {
+          "name": "web_lookups_agent_run_idx",
+          "columns": [
+            {
+              "expression": "agent_run_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

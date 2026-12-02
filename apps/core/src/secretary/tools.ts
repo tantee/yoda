@@ -57,6 +57,8 @@ export type ToolScope = {
   requesterVisible: boolean
   /** The web sources this turn used so far (D6), recorded with a saved note. */
   webSources?: () => WebSource[]
+  /** Called with the projects whose data a tool returned (D6: their web switch and site lists then apply). */
+  touchProjects?: (projectIds: string[]) => Promise<void>
 }
 const PERSONAL: ToolScope = { projectId: null, workItemId: null, hideStaffNames: false, requesterVisible: false }
 
@@ -146,6 +148,21 @@ const uuid = z.string().uuid()
 function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: ToolScope): ToolSet {
   const { db } = deps
   const guarded = guardedWith(db, me)
+  // Each project whose data a tool hands the model is reported (D6): the web policy then takes on that project's
+  // switch and site lists for the rest of the answer, so a personal chat cannot read a web-off project and then search.
+  const touch = async (ids: (string | null)[]) => {
+    if (scope.touchProjects) await scope.touchProjects(ids.filter((x): x is string => !!x))
+  }
+  const seeProject = async (projectId: string) => {
+    const p = await aiVisibleProject(db, me, projectId)
+    await touch([p.id])
+    return p
+  }
+  const seeWorkItem = async (workItemId: string) => {
+    const r = await aiVisibleWorkItem(db, me, workItemId)
+    await touch([r.item.projectId])
+    return r
+  }
   const tools: ToolSet = {
     search_knowledge: tool({
       description:
@@ -154,8 +171,9 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
       execute: guarded(async ({ query, projectId: asked }) => {
         if (asked) requireInScope(scope, asked)
         const projectId = scope.projectId ?? asked
-        if (projectId) await aiVisibleProject(db, me, projectId)
+        if (projectId) await seeProject(projectId)
         const hits = await searchKnowledge(db, me, { query, projectId, forAi: true, limit: 8 }, deps.ai)
+        await touch(hits.map((h) => h.projectId))
         const names = await projectNames(db, hits.map((h) => h.projectId))
         return hits.map((h) => ({
           entryId: h.id,
@@ -176,7 +194,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         requireInScope(scope, projectId)
         // Team internals (names, repositories, runners): never in a thread a requester reads.
         if (scope.requesterVisible || scope.hideStaffNames) throw new ToolRefusal(OUT_OF_SCOPE)
-        await aiVisibleProject(db, me, projectId)
+        await seeProject(projectId)
         return { projectContext: await projectContextBlock(db, projectId, { withPeople: true }) }
       }),
     }),
@@ -202,6 +220,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
           state: t.state,
         })
         const visible = <T extends { projectId: string | null }>(xs: T[]) => xs.filter((x) => !x.projectId || !hidden.has(x.projectId))
+        await touch([...todo.tasks, ...todo.confirmations, ...todo.proposals, ...todo.awaitingAdvance].map((x) => x.projectId))
         const all = todo.tasks.length + todo.confirmations.length + todo.proposals.length + todo.awaitingAdvance.length
         const shown = visible(todo.tasks).length + visible(todo.confirmations).length + visible(todo.proposals).length + visible(todo.awaitingAdvance).length
         return {
@@ -219,7 +238,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
       inputSchema: z.object({ projectId: uuid }),
       execute: guarded(async ({ projectId }) => {
         requireInScope(scope, projectId)
-        const p = await aiVisibleProject(db, me, projectId)
+        const p = await seeProject(projectId)
         const items = await listWorkItems(db, me, projectId)
         const count = (state: string) => items.filter((w) => w.state === state).length
         return {
@@ -244,7 +263,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
       description: 'Details of one work item: description, steps, open tasks, recent progress notes and (where shown) its code status in GitLab.',
       inputSchema: z.object({ workItemId: uuid }),
       execute: guarded(async ({ workItemId }) => {
-        const { item } = await aiVisibleWorkItem(db, me, workItemId)
+        const { item } = await seeWorkItem(workItemId)
         requireInScope(scope, item.projectId)
         // A requester-visible thread only ever shows its own work item.
         if (scope.requesterVisible && workItemId !== scope.workItemId) throw new ToolRefusal(OUT_OF_SCOPE)
@@ -291,7 +310,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         if (input.requesterId && (!me.isStaff || scope.requesterVisible)) {
           throw new ToolRefusal('I cannot set a requester from this thread. Ask me in your personal chat.')
         }
-        await aiVisibleProject(db, me, input.projectId)
+        await seeProject(input.projectId)
         if (isExtensionOnlyTemplate(input.templateKey)) throw new ToolRefusal(EXTENSION_ONLY)
         if (!(await latestTemplate(db, input.templateKey))) {
           const keys = (await listTemplates(db)).map((t) => t.key)
@@ -321,7 +340,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
       inputSchema: z.object({ workItemId: uuid, priority: Priority, reason: z.string().trim().min(1).max(2000) }),
       execute: guarded(async ({ workItemId, priority, reason }) => {
         requireOwnItem(scope, workItemId)
-        const { item } = await aiVisibleWorkItem(db, me, workItemId)
+        const { item } = await seeWorkItem(workItemId)
         requireInScope(scope, item.projectId)
         if (item.state !== 'active') throw new ToolRefusal('That work item is no longer active.')
         if (item.priority === priority) throw new ToolRefusal(`The priority is already ${priority}.`)
@@ -363,13 +382,13 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         const workItemId = input.workItemId ?? scope.workItemId ?? undefined
         let projectId = input.projectId ?? scope.projectId ?? undefined
         if (workItemId) {
-          const { item } = await aiVisibleWorkItem(db, me, workItemId)
+          const { item } = await seeWorkItem(workItemId)
           requireInScope(scope, item.projectId)
           if (projectId && projectId !== item.projectId) throw new ToolRefusal('That work item is not in that project.')
           if (item.state !== 'active') throw new ToolRefusal('That work item is no longer active.')
           projectId = item.projectId
         } else if (projectId) {
-          await aiVisibleProject(db, me, projectId)
+          await seeProject(projectId)
         } else {
           throw new ToolRefusal('A discussion needs a project or a work item.')
         }
@@ -411,9 +430,9 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
       execute: guarded(async (input) => {
         requireInScope(scope, input.projectId)
         requireOwnItem(scope, input.workItemId)
-        await aiVisibleProject(db, me, input.projectId)
+        await seeProject(input.projectId)
         if (input.workItemId) {
-          const { item } = await aiVisibleWorkItem(db, me, input.workItemId)
+          const { item } = await seeWorkItem(input.workItemId)
           if (item.projectId !== input.projectId) throw new ToolRefusal(NOT_FOUND)
         }
         const create = KnowledgeCreate.parse({

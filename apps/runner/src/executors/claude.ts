@@ -1,5 +1,5 @@
 import { RunUsage } from '@yoda/shared'
-import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_WEB_TOOL_RULES, type RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, agentWebTools, type RunnerConfig } from '../config.js'
 import { runProcess } from './process.js'
 import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -52,9 +52,11 @@ export function agentTools(
   exec: boolean,
   web = false,
 ): { allowed: string[]; disallowed: string[]; mode: 'dontAsk' } {
-  const allowed = [...AGENT_ALLOWED_TOOLS, ...(exec ? (cfg.agentExecTools ?? []) : []), ...(web ? AGENT_WEB_TOOL_RULES : [])]
+  // The yoda web tools the operator did not deny; only the fixed agent denials of them are lifted, never the config's.
+  const webRules = web ? agentWebTools(cfg).map((t) => `mcp__yoda__${t}`) : []
+  const allowed = [...AGENT_ALLOWED_TOOLS, ...(exec ? (cfg.agentExecTools ?? []) : []), ...webRules]
   // Claude Code's own WebSearch / WebFetch stay denied: the web goes through core (filter, guard, log).
-  const disallowed = [...new Set([...AGENT_DISALLOWED_TOOLS, ...cfg.disallowedTools])].filter((t) => !(web && AGENT_WEB_TOOL_RULES.includes(t)))
+  const disallowed = [...new Set([...AGENT_DISALLOWED_TOOLS.filter((t) => !webRules.includes(t)), ...cfg.disallowedTools])]
   return { allowed, disallowed, mode: 'dontAsk' }
 }
 

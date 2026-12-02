@@ -12,23 +12,52 @@ export type QueryRefusal = 'id_number' | 'email' | 'private_address' | 'internal
 /** What must never be searched for: names and hosts Yoda knows (lower case, whitespace collapsed). */
 export type SensitiveTerms = { names: string[]; internal: string[]; hosts: string[] }
 
-const norm = (s: string) => s.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim()
+/** Thai and other Unicode decimal digits as ASCII (NFKC already folds full-width ones). */
+const asciiDigits = (s: string) => s.replace(/[\u0E50-\u0E59]/g, (d) => String(d.charCodeAt(0) - 0x0e50))
+const norm = (s: string) => asciiDigits(s.normalize('NFKC')).toLowerCase().replace(/\s+/g, ' ').trim()
 
-/** Runs of 7+ digits (HN, phone, account numbers), "HN 123", and Thai ID numbers written with separators. */
-const ID_NUMBER = [/\d{7,}/, /\bhn\s*[:#.]?\s*\d{3,}/i, /\b\d[\s-]\d{4}[\s-]\d{5}[\s-]\d{2}[\s-]\d\b/, /\d{3,}[\s-]\d{3,}[\s-]\d{3,}/]
+/**
+ * 7+ digits in a run, single spaces or dashes allowed between them (HN, phone, account and Thai ID numbers, also
+ * split as "1234 567"), and "HN 123". ISO dates are taken out first (a release date is a public term).
+ */
+const ID_NUMBER = [/\d(?:[\s-]?\d){6,}/, /\bhn\s*[:#.]?\s*\d{3,}/i]
+const ISO_DATE = /\b\d{4}-\d{2}-\d{2}\b/g
 const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/
 const PRIVATE_V4 = /\b(?:10\.\d{1,3}|127\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\.\d{1,3}(?:\.\d{1,3})?\b/
 const INTERNAL_SUFFIX = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:local|localdomain|internal|intranet|intra|lan|corp|home\.arpa)\b/i
 
 export function checkQuery(query: string, terms: SensitiveTerms): QueryRefusal | null {
   const q = norm(query)
-  if (ID_NUMBER.some((re) => re.test(q))) return 'id_number'
+  if (ID_NUMBER.some((re) => re.test(q.replace(ISO_DATE, ' ')))) return 'id_number'
   if (EMAIL.test(q)) return 'email'
   if (PRIVATE_V4.test(q) || /\[?(?:fc|fd)[0-9a-f]{2}:/i.test(q)) return 'private_address'
   if (INTERNAL_SUFFIX.test(q) || terms.hosts.some((h) => h && q.includes(h))) return 'internal_host'
   if (terms.names.some((n) => n && q.includes(n))) return 'person_name'
   if (terms.internal.some((n) => n && q.includes(n))) return 'internal_name'
   return null
+}
+
+/** The most a model-written URL may carry in its query string and its path (a search result's URL may carry more). */
+export const URL_QUERY_MAX = 120
+export const URL_PATH_MAX = 200
+
+const decodeSafe = (s: string) => {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, ' '))
+  } catch {
+    return s
+  }
+}
+
+/**
+ * The query filter for a URL the model wrote itself (fetch_url): a URL leaves the hospital like a search query, so
+ * its host, path and query are checked the same way, and a long path or query (data packed into a URL) is refused.
+ */
+export function checkUrl(url: URL, terms: SensitiveTerms): QueryRefusal | 'url_data' | null {
+  if (url.search.length > URL_QUERY_MAX || url.pathname.length > URL_PATH_MAX || url.hash.length > URL_QUERY_MAX) return 'url_data'
+  const text = `${url.hostname} ${decodeSafe(url.pathname)} ${decodeSafe(url.search.slice(1))} ${decodeSafe(url.hash.slice(1))}`.replace(/[/?&=#_]+/g, ' ')
+  // Dashes and dots join words in host names and paths ("somchai-jaidee.example"): checked as spaces as well.
+  return checkQuery(text, terms) ?? checkQuery(text.replace(/[-.]+/g, ' '), terms)
 }
 
 /** Names of a person: the full display name, and first + last name when it has more parts (titles dropped). */

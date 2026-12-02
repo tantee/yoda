@@ -1,5 +1,7 @@
 import { domainAllowed, type WebPolicy } from '@yoda/shared'
+import { isIP } from 'node:net'
 import { OutboundError, safeFetch, type OutboundPolicy } from '../settings/outbound.js'
+import type { QueryRefusal } from './query-filter.js'
 
 /**
  * `fetch_url` (D6): core reads a page for the AI. GET only, http(s) only, public addresses only (the outbound
@@ -14,6 +16,8 @@ export const FETCH_MAX_REDIRECTS = 5
 export const FETCH_TEXT_CHARS = 20_000
 
 export type FetchRefusal =
+  | 'url_data'
+  | QueryRefusal
   | 'invalid_url'
   | 'scheme_not_allowed'
   | 'blocked_domain'
@@ -24,7 +28,7 @@ export type FetchRefusal =
   | OutboundError['code']
 
 export class FetchRefused extends Error {
-  constructor(readonly reason: FetchRefusal) {
+  constructor(readonly reason: FetchRefusal | string) {
     super(`fetch refused: ${reason}`)
     this.name = 'FetchRefused'
   }
@@ -44,7 +48,7 @@ export async function fetchPage(
   rawUrl: string,
   policy: Pick<WebPolicy, 'blocked' | 'allowed'>,
   outbound: OutboundPolicy,
-  opts: { timeoutMs?: number; maxBytes?: number } = {},
+  opts: { timeoutMs?: number; maxBytes?: number; /** Refuses a hop by reason (the query filter on URLs). */ checkHop?: (url: URL, hop: number) => string | null } = {},
 ): Promise<FetchedPage> {
   let url: URL
   try {
@@ -58,7 +62,15 @@ export async function fetchPage(
   const deadline = Date.now() + (opts.timeoutMs ?? FETCH_TIMEOUT_MS)
   for (let hop = 0; ; hop++) {
     if (url.username || url.password) throw new FetchRefused('invalid_url')
+    // Public sites are on the default ports; any other port is refused (dev and tests aside).
+    if (url.port && !outbound.allowLoopback) throw new FetchRefused('blocked_port')
+    // A blocklist matches host names: an IP literal could reach a blocked site under another name, so it is refused.
+    if (policy.blocked.length && isIP(url.hostname.replace(/^\[|\]$/g, ''))) throw new FetchRefused('blocked_domain')
     if (!domainAllowed(policy, url.hostname)) throw new FetchRefused('blocked_domain')
+    if (opts.checkHop) {
+      const bad = opts.checkHop(url, hop)
+      if (bad) throw new FetchRefused(bad)
+    }
     let res
     try {
       res = await safeFetch(url, {
@@ -104,10 +116,11 @@ function clipPage(p: Omit<FetchedPage, 'truncated'>): FetchedPage {
     : { ...p, truncated: false }
 }
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" }
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
 
+/** Character references; the pattern is bounded (no nested quantifiers), so it is linear in the input. */
 function decode(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*|#39);/gi, (m, e: string) => {
+  return s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (m, e: string) => {
     const k = e.toLowerCase()
     if (k.startsWith('#x')) return safeChar(parseInt(k.slice(2), 16), m)
     if (k.startsWith('#')) return safeChar(parseInt(k.slice(1), 10), m)
@@ -116,22 +129,83 @@ function decode(s: string): string {
 }
 const safeChar = (n: number, fallback: string) => (Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : fallback)
 
-/** Page text the model can read: scripts, styles and markup dropped, block elements as line breaks. */
-export function htmlToText(html: string): { title: string; text: string } {
-  const title = decode((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '').replace(/\s+/g, ' ').trim()).slice(0, 300)
-  const body = html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|svg|template|iframe|head|title)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<(br|hr)\b[^>]*>/gi, '\n')
-    .replace(/<\/(p|div|section|article|header|footer|li|tr|h[1-6]|pre|blockquote|table|ul|ol|dt|dd)\s*>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '\n- ')
-    .replace(/<[^>]+>/g, ' ')
-  const text = decode(body)
+/** The most HTML reduced to text: a bigger page is cut first (the text handed on is clipped far below this anyway). */
+export const HTML_PARSE_MAX = 1024 * 1024
+
+/** Elements whose content is never text for the reader (skipped up to their end tag). */
+const SKIP = new Set(['script', 'style', 'noscript', 'svg', 'template', 'iframe', 'head', 'title', 'object', 'canvas', 'math'])
+/** Elements that end a line. */
+const BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote', 'table', 'ul', 'ol', 'dt', 'dd', 'br', 'hr', 'main', 'nav', 'aside', 'form', 'figure', 'figcaption'])
+const TAG_NAME = /^\/?\s*([a-z][a-z0-9-]{0,31})/
+
+/**
+ * Page text the model can read: scripts, styles and markup dropped, block elements as line breaks. One pass with
+ * `indexOf` only, each search starting past the last one, so the time is linear in the input (a page of unclosed
+ * `<a`, `<!--` or `<script` openers cannot stall the event loop); input past HTML_PARSE_MAX is cut first.
+ */
+export function htmlToText(rawHtml: string): { title: string; text: string } {
+  const html = rawHtml.length > HTML_PARSE_MAX ? rawHtml.slice(0, HTML_PARSE_MAX) : rawHtml
+  // ASCII-only lower case keeps every index the same as in `html` (toLowerCase can change the length).
+  const lower = html.replace(/[A-Z]+/g, (c) => c.toLowerCase())
+  let title = ''
+  const out: string[] = []
+  let i = 0
+  const n = html.length
+  while (i < n) {
+    const lt = html.indexOf('<', i)
+    if (lt < 0) {
+      out.push(html.slice(i))
+      break
+    }
+    if (lt > i) out.push(html.slice(i, lt))
+    if (lower.startsWith('<!--', lt)) {
+      const end = lower.indexOf('-->', lt + 4)
+      if (end < 0) break
+      out.push(' ')
+      i = end + 3
+      continue
+    }
+    const gt = html.indexOf('>', lt + 1)
+    // No '>' after this point at all: what is left is an unclosed tag, never text.
+    if (gt < 0) break
+    const m = TAG_NAME.exec(lower.slice(lt + 1, Math.min(gt, lt + 40)))
+    i = gt + 1
+    if (!m) {
+      // `<!doctype>`, `<?xml?>`, or a stray '<' in text: dropped.
+      out.push(' ')
+      continue
+    }
+    const name = m[1]!
+    const closing = lower[lt + 1] === '/'
+    if (!closing && SKIP.has(name)) {
+      const end = lower.indexOf(`</${name}`, i)
+      if (name === 'title' && !title) title = html.slice(i, end < 0 ? Math.min(n, i + 2000) : Math.min(end, i + 2000))
+      if (end < 0) break
+      const close = html.indexOf('>', end)
+      if (close < 0) break
+      // A <title> inside <head> is read above before the head is skipped.
+      if (name === 'head' && !title) {
+        const t = lower.indexOf('<title', i)
+        if (t >= 0 && t < end) {
+          const ts = html.indexOf('>', t)
+          const te = lower.indexOf('</title', ts)
+          if (ts >= 0 && te >= 0 && te < end) title = html.slice(ts + 1, Math.min(te, ts + 2001))
+        }
+      }
+      out.push(' ')
+      i = close + 1
+      continue
+    }
+    if (!closing && name === 'li') out.push('\n- ')
+    else if (BLOCK.has(name)) out.push('\n')
+    else out.push(' ')
+  }
+  const text = decode(out.join(''))
     .split('\n')
     .map((l) => l.replace(/[ \t\f\v\r]+/g, ' ').trim())
-    .filter((l, i, all) => l || (i > 0 && all[i - 1]))
+    .filter((l, idx, all) => l || (idx > 0 && all[idx - 1]))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-  return { title, text }
+  return { title: decode(title).replace(/\s+/g, ' ').trim().slice(0, 300), text }
 }

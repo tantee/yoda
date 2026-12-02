@@ -1470,5 +1470,6 @@ export const webLookups = pgTable(
     check('web_lookups_via_check', sql`${t.via} in ('secretary', 'agent')`),
     index('web_lookups_created_idx').on(t.createdAt),
     index('web_lookups_project_created_idx').on(t.projectId, t.createdAt),
+    index('web_lookups_agent_run_idx').on(t.agentRunId),
   ],
 )

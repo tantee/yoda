@@ -423,13 +423,13 @@ export class AiGateway {
       text = await result.text
       const usage = await result.totalUsage
       for (const s of await result.sources) {
-        if (s.sourceType === 'url') found.push({ title: s.title ?? s.url, url: s.url, snippet: '' })
+        if (s.sourceType === 'url' && /^https?:\/\//i.test(s.url)) found.push({ title: s.title ?? s.url, url: s.url, snippet: '' })
       }
       for (const step of await result.steps) {
         for (const part of step.content) {
           if (part.type !== 'tool-result' || !Array.isArray(part.output)) continue
           for (const r of part.output as { url?: unknown; title?: unknown }[]) {
-            if (typeof r?.url === 'string') found.push({ title: typeof r.title === 'string' ? r.title : r.url, url: r.url, snippet: '' })
+            if (typeof r?.url === 'string' && /^https?:\/\//i.test(r.url)) found.push({ title: typeof r.title === 'string' ? r.title : r.url, url: r.url, snippet: '' })
           }
         }
       }

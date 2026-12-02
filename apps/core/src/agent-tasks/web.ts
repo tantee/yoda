@@ -6,9 +6,32 @@ import { webLookups } from '../db/schema.js'
 import type { RunnerCtx } from '../runners/claims.js'
 import type { RunnerWorkDeps } from '../runners/work.js'
 import type { OutboundPolicy } from '../settings/outbound.js'
-import { createWebLookup, REFUSAL_TEXT, type WebLookup } from '../web/lookup.js'
+import { createWebLookup, type WebLookup } from '../web/lookup.js'
+import { fetchUrlOutput, webSearchOutput } from '../web/tools.js'
 import { webPolicy } from '../web/policy.js'
 import { liveAgentRun } from './runs.js'
+
+/**
+ * The URLs each live agent run's searches returned, so fetching one is not run through the URL filter (the model did
+ * not write it). In memory and bounded: after a restart, or on another core instance, such a URL is filtered like
+ * one the model wrote, which only refuses more.
+ */
+const KNOWN_RUNS_MAX = 200
+const KNOWN_URLS_MAX = 200
+const knownUrls = new Map<string, Set<string>>()
+function knownFor(runId: string): Set<string> {
+  let set = knownUrls.get(runId)
+  if (set) {
+    knownUrls.delete(runId)
+    knownUrls.set(runId, set)
+  } else {
+    set = new Set()
+    knownUrls.set(runId, set)
+    while (knownUrls.size > KNOWN_RUNS_MAX) knownUrls.delete(knownUrls.keys().next().value!)
+  }
+  while (set.size > KNOWN_URLS_MAX) set.delete(set.values().next().value!)
+  return set
+}
 
 /** Web lookups one agent run may make (each search is billed to the project). */
 export const AGENT_WEB_LIMITS = { searches: 10, fetches: 30 }
@@ -45,18 +68,15 @@ async function runLookup(deps: AgentWebDeps, rc: RunnerCtx, runId: string): Prom
       via: 'agent',
       done: { searches: n('search'), fetches: n('fetch') },
       limits: AGENT_WEB_LIMITS,
+      known: knownFor(run.id),
     },
   )
 }
 
-const refused = (reason: string) => ({ refused: reason, why: REFUSAL_TEXT[reason] ?? 'The web lookup was refused.' })
-
 export async function agentWebSearch(deps: AgentWebDeps, rc: RunnerCtx, input: WebSearchInput) {
-  const out = await (await runLookup(deps, rc, input.runId)).search(input.query)
-  return out.ok ? { results: out.results } : refused(out.refused)
+  return webSearchOutput(await (await runLookup(deps, rc, input.runId)).search(input.query))
 }
 
 export async function agentFetchUrl(deps: AgentWebDeps, rc: RunnerCtx, input: FetchUrlInput) {
-  const out = await (await runLookup(deps, rc, input.runId)).fetch(input.url)
-  return out.ok ? { url: out.url, title: out.title, text: out.text, truncated: out.truncated } : refused(out.refused)
+  return fetchUrlOutput(await (await runLookup(deps, rc, input.runId)).fetch(input.url))
 }

@@ -174,6 +174,13 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(between('--allowedTools', '--disallowedTools')).toEqual(expect.arrayContaining(['mcp__yoda__web_search', 'mcp__yoda__fetch_url']))
     expect(between('--disallowedTools', '--permission-mode')).not.toContain('mcp__yoda__fetch_url')
     expect(between('--disallowedTools', '--permission-mode')).toEqual(expect.arrayContaining(['WebFetch', 'WebSearch']))
+    // An operator's own denial of a web tool holds even when the task allows the web.
+    const denied = claudeExecutor(cfg({ disallowedTools: ['mcp__yoda__fetch_url'] }), { env: env() })
+    await denied.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, agent: { exec: false, web: true } })
+    args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    expect(between('--allowedTools', '--disallowedTools')).toContain('mcp__yoda__web_search')
+    expect(between('--allowedTools', '--disallowedTools')).not.toContain('mcp__yoda__fetch_url')
+    expect(between('--disallowedTools', '--permission-mode')).toContain('mcp__yoda__fetch_url')
   })
 
   it('reports needsHuman when the agent asked a person', async () => {
@@ -266,6 +273,10 @@ describe('codex agent profile', () => {
     const args = readFileSync(join(out, 'codex-args4'), 'utf8').trim().split('\n')
     const enabled = args.find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
     expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "web_search", "fetch_url"]')
+    // An operator's denial holds.
+    await codexExecutor(cfg({ disallowedTools: ['mcp__yoda__web_search'] }), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false, web: true } })
+    const again = readFileSync(join(out, 'codex-args4'), 'utf8').trim().split('\n').find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
+    expect(again).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "fetch_url"]')
   })
 })
 
