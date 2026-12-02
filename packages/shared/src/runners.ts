@@ -139,6 +139,8 @@ export const AgentRun = z.object({
   startedAt: z.string(),
   heartbeatAt: z.string(),
   leaseExpiresAt: z.string(),
+  /** Until when the run is held for its runner once the lease passes (core 1.22+); see core's runners/hold.ts. */
+  holdUntil: z.string().nullable().optional(),
   endedAt: z.string().nullable(),
   branch: z.string().nullable(),
   error: z.string().nullable(),
@@ -154,6 +156,13 @@ export const TaskRunSummary = z.object({
   branch: z.string().nullable(),
   /** Why the run failed, as the runner reported it (credential-free, at most 500 chars); null otherwise. */
   error: z.string().nullable().optional(),
+  /**
+   * The hold (core 1.22+): past `leaseExpiresAt` a running run's runner is silent and the run waits for it until
+   * `holdUntil` (then it expires). `runId` is for "stop waiting" (`POST /runs/:id/release-hold`).
+   */
+  runId: uuid.optional(),
+  leaseExpiresAt: z.string().optional(),
+  holdUntil: z.string().nullable().optional(),
 })
 export type TaskRunSummary = z.infer<typeof TaskRunSummary>
 
@@ -234,6 +243,25 @@ export type ListTasksInput = z.infer<typeof ListTasksInput>
 
 export const ClaimInput = z.object({ taskId: uuid })
 export type ClaimInput = z.infer<typeof ClaimInput>
+
+/** `my_runs` takes nothing: the runner's own live runs (running or held). */
+export const MyRunsInput = z.object({})
+export type MyRunsInput = z.infer<typeof MyRunsInput>
+
+/**
+ * One of the runner's own live runs (`my_runs`, core 1.22+): `taskId` is the workflow task or the agent task
+ * (`kind`). `held` when its lease has passed (the runner was silent) and it waits for the runner until `holdUntil`.
+ */
+export const MyRun = z.object({
+  runId: uuid,
+  kind: z.enum(['task', 'agent']),
+  taskId: uuid,
+  startedAt: z.string(),
+  leaseExpiresAt: z.string(),
+  holdUntil: z.string(),
+  held: z.boolean(),
+})
+export type MyRun = z.infer<typeof MyRun>
 
 export const RunRef = z.object({ runId: uuid })
 export type RunRef = z.infer<typeof RunRef>

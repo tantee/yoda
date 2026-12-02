@@ -4,6 +4,44 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.25.0 — 2026-12-02
+
+Runner work survives the internet going away. A run whose runner goes silent (network down, the machine asleep or
+restarting) now waits for that runner, 24 hours by default, and the runner continues it when it is back, in the
+same Claude Code session. Upgrading runs one migration (`0042_runner_hold`). Update runners to 1.25.0 for the
+retries and the resume; older runners keep working as before.
+
+### Runners
+
+- **Held runs.** Past its lease, a run is held for its runner until `RUNNER_HOLD_HOURS` (System settings →
+  Runners, 0–168, default 24) after the runner's last contact. The task stays in progress and no other runner takes
+  it; any call from the runner revives the run. Past the hold the sweep expires the run and the task goes back to
+  the queue as before. Held time is kept in `held_seconds` and counts neither as runner minutes nor toward an agent
+  task's time limit.
+- **Retries.** Every runner call to core that fails on the network (offline, DNS, a dropped connection, a proxy or
+  core restarting: 408/425/429/5xx) is retried with backoff (2 s doubling, at most a minute apart) until it works
+  or the run's hold (its lease, without one) passes; a push to the code host likewise. An answer from core is
+  never retried. The log says once that core cannot be reached and until when core keeps the run, and says when it
+  is back.
+- **Resume.** When Claude Code stops on a network or API error (a connection error; API status 408, 429, 5xx or
+  529), the runner keeps the worktree, waits for core, and continues with `claude --resume <run id>` in the same
+  directory, up to `agentResumes` times (runner config, default 5). Each run's session id is its run id. Waiting does
+  not count toward `maxTurnsMinutes`. Codex runs are not resumed.
+- **Restarts.** On a stop (service restart, update, shutdown) a held run keeps its worktrees and a small state file
+  (`<workRoot>/<runId>.run.json`, no secrets). `yoda-runner start` asks core for its runs (new MCP tool `my_runs`)
+  before polling, and continues each held one from the same worktree and session. A held run the machine has no
+  state for is given back at once (`runner_lost_state: …`, not a failure).
+- **Handover.** A run of a task that earlier runs left unfinished gets "Previous attempts" in its context pack: how
+  each ended and why, their progress notes, the knowledge entries the task already wrote (to update, not repeat),
+  and for code the branch an earlier run pushed.
+
+### Portal
+
+- A held run's chip on the task page reads "รอรันเนอร์กลับมา · <runner>", with since when the runner has been silent
+  and until when the run waits. PM or admin can press "เลิกรอ ให้รันเนอร์อื่นทำ" to give the task to another runner
+  now (`POST /runs/:id/release-hold`, recorded as `run.released`, reason `hold_released`), or cancel the task.
+- **System settings → Runners** has "how long a run waits for its runner" (`runners.holdHours`).
+
 ## 1.24.1 — 2026-12-02
 
 A runner run whose agent finished is no longer reported failed, and when a run does fail, the runner log and the

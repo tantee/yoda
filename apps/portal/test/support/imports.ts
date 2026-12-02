@@ -25,3 +25,12 @@ export const testRoute = reactive({ path: '/' })
 export function useRoute() {
   return testRoute
 }
+
+/** `useApi` stand-in: records the calls a component makes. */
+export const apiCalls: { url: string; opts?: unknown }[] = []
+export function useApi() {
+  return async (url: string, opts?: unknown) => {
+    apiCalls.push({ url, opts })
+    return undefined
+  }
+}

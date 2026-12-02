@@ -307,6 +307,28 @@ describe('ending runs', () => {
     expect((await runRow(second.runId)).state).toBe('failed')
   })
 
+  it('a held run (its runner silent) neither times out nor counts runner minutes while it waits', async () => {
+    deps = { ...deps, config: { ...deps.config, runnerHoldHours: 24 } }
+    const id = await create({ goal: 'Explore the export', timeoutMinutes: 30 })
+    const { runId, holdUntil } = await claimAgentTask(deps, rc, id)
+    expect(new Date(holdUntil).getTime()).toBe(START.getTime() + 24 * 3_600_000)
+    clock = new Date(START.getTime() + 10 * 60_000)
+    await agentHeartbeat(deps, rc, runId)
+    // Silent for three hours (the lease of 10 minutes passed at +20 min): held, not expired, not timed out.
+    clock = new Date(START.getTime() + 180 * 60_000)
+    await sweepAgentTasks(deps)
+    expect((await runRow(runId)).state).toBe('running')
+    expect((await getAgentTask(deps.db, dev, id))!.run).toMatchObject({ state: 'running', runId })
+    // Back: revived; the 160 held minutes are not counted toward the 30-minute timeout.
+    await agentHeartbeat(deps, rc, runId)
+    expect((await runRow(runId)).heldSeconds).toBe(160 * 60)
+    clock = new Date(START.getTime() + 185 * 60_000)
+    await agentSubmit(deps, rc, { runId, text: 'Report.' })
+    expect((await runRow(runId)).state).toBe('succeeded')
+    // 185 minutes of wall time, 160 of them held: 25 runner minutes.
+    expect((await getAgentTask(deps.db, dev, id))!.minutes).toBe(25)
+  })
+
   it('cancel ends the live run and the next heartbeat stops the runner', async () => {
     const id = await create()
     const { runId } = await claimAgentTask(deps, rc, id)

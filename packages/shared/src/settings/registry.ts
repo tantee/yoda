@@ -219,6 +219,8 @@ const DEFS = [
   // 9.1 Core: general and runners
   def('org.publicUrl', url, { category: 'general', envName: 'PORTAL_URL' }, { default: 'http://localhost:3000' }),
   def('runners.leaseSeconds', int(180, 86400), { category: 'runners', envName: 'RUNNER_LEASE_SECONDS' }, { default: 600 }),
+  // How long a run whose runner went silent (network down, asleep, restarting) is held for that runner; 0: no hold.
+  def('runners.holdHours', int(0, 168), { category: 'runners', envName: 'RUNNER_HOLD_HOURS' }, { default: 24 }),
   // R5: restart mode until the /mcp routes get a per-request guard.
   def('runners.mcpEnabled', bool, { category: 'runners', envName: 'MCP_ENABLED' }, { apply: 'restart', default: true }),
   // Handed to a runner when it pairs; unset: the portal's /api.

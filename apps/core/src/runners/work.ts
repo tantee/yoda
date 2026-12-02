@@ -12,7 +12,7 @@ import type {
   WriteKnowledgeInput,
   KnowledgeSource,
 } from '@yoda/shared'
-import { and, asc, eq, gt, sql } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import { projectContextBlock } from '../ai/project-context.js'
 import { invalidState, notFound } from '../auth/plugin.js'
@@ -40,10 +40,12 @@ import { runWork, recordEvent, type WorkCtx } from '../work/context.js'
 import { lockItem, submitRunnerResult, submitTask, type WorkItemRow } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
 import { templateById } from '../workflow/seed.js'
-import { asOwner, leaseFrom, lockRunTask, nowOf, requireLiveRun, workable, type RunnerCtx, type RunnerDeps } from './claims.js'
+import { asOwner, lockRunTask, nowOf, requireLiveRun, workable, type RunnerCtx, type RunnerDeps } from './claims.js'
 
 export { workable }
 import { endRun } from './records.js'
+import { contactAt, liveAt } from './hold.js'
+import { previousAttempts } from './handover.js'
 import { aiTitleOf } from '../defects/ai-view.js'
 
 export type { RunCode }
@@ -122,11 +124,15 @@ export async function getContextPack(
   const def = (await templateById(deps.db, row.item.templateId)) as WorkflowTemplateDef | null
   const capability =
     def?.steps.find((s) => s.key === row.stepKey)?.tasks.find((t) => t.key === row.templateTaskKey)?.capability ?? null
-  // The code section counts toward the prompt budget.
-  const maxChars = PACK_MAX_CHARS - renderCode(code).length - 1
+  // What earlier runs of this task did (they failed, expired after the hold, or were released), so this one
+  // continues and does not repeat side effects.
+  const handover = await previousAttempts(deps.db, { kind: 'task', taskId: run.taskId, currentRunId: run.id, code: capability === 'code-change' })
+  // The code and handover sections count toward the prompt budget.
+  const maxChars = PACK_MAX_CHARS - renderCode(code).length - 1 - (handover ? handover.length + 1 : 0)
   try {
     const { pack } = await buildContextPack(deps, run.taskId, { me: rc.owner, maxChars })
-    return { text: renderContextPack(pack, code), pack, code, capability }
+    const text = renderContextPack(pack, code)
+    return { text: handover ? `${text}\n${handover}` : text, pack, code, capability }
   } catch (err) {
     if (err instanceof AiRefused && err.reason === 'no_ai') throw invalidState('no_ai')
     throw err
@@ -231,7 +237,7 @@ export async function lockLiveRun(tx: Tx, rc: RunnerCtx, runId: string, now: Dat
   const [run] = await tx
     .select()
     .from(agentRuns)
-    .where(and(eq(agentRuns.id, runId), eq(agentRuns.runnerId, rc.runner.id), eq(agentRuns.state, 'running'), gt(agentRuns.leaseExpiresAt, now)))
+    .where(and(eq(agentRuns.id, runId), eq(agentRuns.runnerId, rc.runner.id), eq(agentRuns.state, 'running'), liveAt(now)))
     .for('update')
   if (!run) throw invalidState('run_not_active')
   return { run, task, item }
@@ -243,7 +249,7 @@ export async function postProgress(deps: RunnerDeps, rc: RunnerCtx, input: Progr
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { run, task, item } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
-    await ctx.tx.update(agentRuns).set({ heartbeatAt: now, leaseExpiresAt: leaseFrom(deps, now) }).where(eq(agentRuns.id, run.id))
+    await ctx.tx.update(agentRuns).set(contactAt(deps, now)).where(eq(agentRuns.id, run.id))
     const entryId = await writeDraft(ctx, rc, task, { type: 'progress', title: 'ความคืบหน้า / Progress', body: input.note })
     await recordEvent(ctx, {
       type: 'run.progress',

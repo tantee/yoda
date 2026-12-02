@@ -1388,6 +1388,11 @@
     "done": "Done",
     "run": {
       "chip": "{state} · {name}",
+      "held": "Waiting for runner · {name}",
+      "heldSince": "Silent since {since} · waiting until {until}",
+      "releaseHold": "Stop waiting, let another runner take it",
+      "holdReleased": "Back in the queue",
+      "releaseHoldFailed": "Could not release it (PM, admin or the runner owner only)",
       "failedReason": "Why it failed: {reason}",
       "showReason": "Why?",
       "hideReason": "Hide reason",
@@ -2365,6 +2370,10 @@
       "runners": {
         "leaseSeconds": {
           "label": "Runner lease (seconds)"
+        },
+        "holdHours": {
+          "label": "Wait for a runner to come back (hours)",
+          "help": "When a runner goes silent (network down, asleep, restarting), its run waits this long for it to come back and continue before the task goes back to the queue. 0: no wait."
         },
         "mcpEnabled": {
           "label": "MCP endpoint enabled"

@@ -1,4 +1,4 @@
-import type { AvailableTask } from '@yoda/shared'
+import type { AvailableTask, MyRun } from '@yoda/shared'
 import { McpToolError } from './core.js'
 import { shortError, workTask, type WorkDeps, type WorkResult } from './work.js'
 
@@ -100,9 +100,17 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
   let exit = 0
 
   const slots = deps.slots
-  const startWork = (task: AvailableTask, claim: { runId: string; leaseExpiresAt: string }) => {
+  const startWork = (
+    task: { taskId: string; capability?: AvailableTask['capability'] },
+    claim: { runId: string; leaseExpiresAt: string; holdUntil?: string },
+    resume = false,
+  ) => {
     const { runId } = claim
-    const p = workTask({ ...deps, log, signal }, { runId, alreadyClaimed: true, capability: task.capability, leaseExpiresAt: claim.leaseExpiresAt })
+    const p = workTask(
+      // The service keeps a run core holds for it when it stops, and continues it after its restart.
+      { ...deps, log, signal, holdOnStop: true },
+      { runId, alreadyClaimed: true, capability: task.capability, leaseExpiresAt: claim.leaseExpiresAt, holdUntil: claim.holdUntil, resume },
+    )
       .then((r) => {
         if (r.status === 'failed' || r.status === 'environment') skipUntil.set(task.taskId, now() + SKIP_MS)
         if (r.status === 'environment' && r.fatal && !fatal.signal.aborted) {
@@ -119,8 +127,35 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
     active.add(p)
   }
 
+  /**
+   * Before the first poll: this runner's own runs that core still holds (the runner restarted, or the machine woke
+   * up), continued from their worktree and agent session, each in a slot; a run without local state is released
+   * (core hands its progress to the next run). An older core without `my_runs` is skipped.
+   */
+  let reclaimed = false
+  const reclaim = async (): Promise<void> => {
+    let runs: MyRun[]
+    try {
+      ;({ runs } = await deps.core.myRuns())
+    } catch (err) {
+      if (err instanceof McpToolError && err.code !== 'unauthorized') {
+        reclaimed = true
+        return
+      }
+      throw err
+    }
+    reclaimed = true
+    for (const run of runs) {
+      if (signal?.aborted || fatal.signal.aborted) break
+      if (slots && !slots.tryTake()) break
+      log(`yoda-runner: run ${run.runId} was held for this runner; continuing it`)
+      startWork({ taskId: run.taskId, capability: run.kind === 'agent' ? 'agent' : undefined }, run, true)
+    }
+  }
+
   /** One poll; returns an exit code to stop with, or null to keep going. */
   const poll = async (): Promise<number | null> => {
+    if (!reclaimed) await reclaim()
     if (active.size >= max || (slots && slots.free <= 0)) return null
     // Agent tasks too (core offers them only to runners with the `agent` capability): with the repos this machine has.
     const { tasks } = await deps.core.listAvailableTasks({ agent: { repos: Object.keys(deps.cfg.repos), unanchored: true, tools: Object.keys(deps.cfg.agentTools ?? {}) } })

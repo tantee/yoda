@@ -325,7 +325,9 @@ the details; in the portal:
 
 ## Runners
 
-**System settings → Runners** holds the runner lease time, the switch for core's MCP endpoint (which runners
+**System settings → Runners** holds the runner lease time, **how long a run waits for its runner** (24 hours by
+default: a run whose runner went offline, asleep or restarted is kept for that runner and continued when it is
+back; 0 turns it off), the switch for core's MCP endpoint (which runners
 use; needs a restart), and **Core URL for runners** (`RUNNER_CORE_URL`): the address a runner is handed when it pairs.
 Leave it empty when runners reach core through the portal (`https://<portal>/api/mcp`); set it when runners use a
 separate core address (e.g. a proxy site serving only `/mcp`, [runbook, section 8](../operations.md#8-runners)).

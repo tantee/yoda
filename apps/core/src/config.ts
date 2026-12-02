@@ -55,6 +55,11 @@ export type Config = {
   portalUrl: string
   /** How long a runner's claim lasts without a heartbeat. */
   runnerLeaseSeconds: number
+  /**
+   * How long a run whose runner went silent is held for that runner (it can come back and continue) before it
+   * expires and the task goes back to the queue; 0: the lease alone decides.
+   */
+  runnerHoldHours: number
   /** Serves the runner MCP endpoint at `/mcp`. */
   mcpEnabled: boolean
   /**
@@ -175,6 +180,7 @@ export const envSchema = z.object({
   GITLAB_WEBHOOK_SECRET: optional(z.string().min(16)),
   PORTAL_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().default('http://localhost:3000')),
   RUNNER_LEASE_SECONDS: emptyUnset(z.coerce.number().int().min(180).max(86400).default(600)),
+  RUNNER_HOLD_HOURS: emptyUnset(z.coerce.number().int().min(0).max(168).default(24)),
   MCP_ENABLED: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['true', 'false']).default('true')),
   RUNNER_CORE_URL: optional(z.string().url()),
   SMTP_HOST: optional(z.string()),
@@ -269,6 +275,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     gitlabWebhookSecret: e.GITLAB_WEBHOOK_SECRET,
     portalUrl: e.PORTAL_URL.replace(/\/+$/, ''),
     runnerLeaseSeconds: e.RUNNER_LEASE_SECONDS,
+    runnerHoldHours: e.RUNNER_HOLD_HOURS,
     mcpEnabled: e.MCP_ENABLED === 'true',
     runnerCoreUrl: e.RUNNER_CORE_URL?.replace(/\/+$/, ''),
     smtpHost: e.SMTP_HOST,

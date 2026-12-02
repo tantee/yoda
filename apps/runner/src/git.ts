@@ -220,6 +220,40 @@ export async function prepareWorkspace(
 }
 
 /**
+ * The worktree a run of this runner left at `<workRoot>/<runId>/<repo-slug>` (it was stopped while held, or the
+ * runner restarted), to continue it as it is: no fetch, no reset, uncommitted changes kept. Null when it is gone
+ * (or is not a worktree of the repo's clone). `cleanup` is `prepareWorkspace`'s.
+ */
+export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: string, opts: { runId: string; detach?: boolean }): Promise<Workspace | null> {
+  if (!/^[A-Za-z0-9-]+$/.test(opts.runId)) throw new Error('invalid run id')
+  const runDir = join(cfg.workRoot, opts.runId)
+  const dir = join(runDir, repoSlug(repo.path))
+  if (!existsSync(join(dir, '.git'))) return null
+  const clone = await ensureClone(cfg, repo).catch(() => null)
+  if (!clone) return null
+  const listed = await worktrees(clone).catch(() => [])
+  if (!listed.some((w) => real(w.path) === real(dir))) return null
+  activeWorktrees.add(dir)
+  const detach = opts.detach ?? false
+  let added = true
+  const cleanup = async () => {
+    activeWorktrees.delete(dir)
+    if (added) await git(clone, ['worktree', 'remove', '--force', dir]).catch(() => undefined)
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    if (existsSync(runDir) && (await readdir(runDir).catch(() => ['?'])).length === 0) await rmdir(runDir).catch(() => undefined)
+    await git(clone, ['worktree', 'prune']).catch(() => undefined)
+    if (added && !detach) await git(clone, ['branch', '-D', branch]).catch(() => undefined)
+    added = false
+  }
+  return { dir, cleanup }
+}
+
+/** Forgets a worktree of this process without removing it (a run kept for its runner to continue later). */
+export function releaseWorktree(ws: Workspace): void {
+  activeWorktrees.delete(ws.dir)
+}
+
+/**
  * Pushes `branch` to origin as `refs/heads/<branch>` (an explicit refspec, so push config cannot redirect it).
  * Refused, before anything is sent, for the default branch, a non-runner branch, a detached HEAD, or a HEAD
  * that is on another branch.

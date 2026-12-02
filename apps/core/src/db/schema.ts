@@ -915,6 +915,14 @@ export const agentRuns = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }).notNull().defaultNow(),
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }).notNull(),
+    /**
+     * Until when the run is held for its runner. Past the lease the runner is silent (network down, asleep,
+     * restarting) and the run waits for it ("held"); past this the run expires. Never before the lease; null
+     * (runs from before 1.22, or no hold): the lease alone.
+     */
+    holdUntil: timestamp('hold_until', { withTimezone: true }),
+    /** Seconds the run spent held (its runner silent): not counted as runner minutes or toward a timeout. */
+    heldSeconds: integer('held_seconds').notNull().default(0),
     endedAt: timestamp('ended_at', { withTimezone: true }),
     branch: text('branch'),
     error: text('error'),

@@ -1,23 +1,25 @@
 import {
   AgentRun,
   AvailableTask,
+  MyRun,
   type ListTasksInput,
   type Me,
   type RunnerCapability,
   type TemplateTask,
   type WorkflowTemplateDef,
 } from '@yoda/shared'
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, discussions, events, projectMembers, projects, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, discussions, events, projectMembers, projects, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
-import { definitionOf, failAiTask, lockItem, type WorkItemRow } from '../work/engine.js'
+import { definitionOf, failAiTask, isPmOrAdmin, lockItem, type WorkItemRow } from '../work/engine.js'
 import { endRun, type RunnerRow } from './records.js'
+import { contactAt, deadAt, holdAt, isHeld, isLive, liveAt } from './hold.js'
 import { checkSafeguards } from './safeguards.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
-import { listAvailableAgentTasks, sweepAgentTasks } from '../agent-tasks/runs.js'
+import { endAgentRun, listAvailableAgentTasks, lockAgentTask, sweepAgentTasks } from '../agent-tasks/runs.js'
 
 /** An authenticated runner and the staff person it acts for. */
 export type RunnerCtx = { runner: RunnerRow; owner: Me }
@@ -147,6 +149,7 @@ function toAgentRun(run: RunRow, runnerName: string): AgentRun {
     startedAt: run.startedAt.toISOString(),
     heartbeatAt: run.heartbeatAt.toISOString(),
     leaseExpiresAt: run.leaseExpiresAt.toISOString(),
+    holdUntil: run.holdUntil?.toISOString() ?? null,
     endedAt: run.endedAt?.toISOString() ?? null,
     branch: run.branch,
     error: run.error,
@@ -224,7 +227,7 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string)
     }
     const [run] = await tx
       .insert(agentRuns)
-      .values({ taskId: task.id, runnerId: runner.id, ownerId: rc.owner.id, heartbeatAt: now, leaseExpiresAt: leaseFrom(deps, now) })
+      .values({ taskId: task.id, runnerId: runner.id, ownerId: rc.owner.id, heartbeatAt: now, leaseExpiresAt: leaseFrom(deps, now), holdUntil: holdAt(deps, now) })
       .returning()
     await recordEvent(ctx, {
       type: 'run.claimed',
@@ -243,12 +246,12 @@ async function gaveUp(tx: Tx, taskId: string): Promise<boolean> {
 }
 
 /**
- * The run (of a workflow task or an agent task), when it is `running`, belongs to this runner and its lease has
- * not passed; else 409 `invalid_state` (`run_not_active`). Takes no lock.
+ * The run (of a workflow task or an agent task), when it is `running`, belongs to this runner and is live (its
+ * lease, or its hold, has not passed: see hold.ts); else 409 `invalid_state` (`run_not_active`). Takes no lock.
  */
 export async function requireAnyLiveRun(tx: Db | Tx, rc: RunnerCtx, runId: string, now: Date = new Date()): Promise<RunRow> {
   const [run] = await tx.select().from(agentRuns).where(eq(agentRuns.id, runId))
-  if (!run || run.runnerId !== rc.runner.id || run.state !== 'running' || run.leaseExpiresAt <= now) {
+  if (!run || run.runnerId !== rc.runner.id || run.state !== 'running' || !isLive(run, now)) {
     throw invalidState('run_not_active')
   }
   return run
@@ -292,11 +295,12 @@ const stillWorkable = (rc: RunnerCtx, item: WorkItemRow | undefined, task: TaskR
 }
 
 /**
- * Extends a live run's lease from now. When its task is no longer workable (cancelled, reassigned, superseded,
+ * Extends a live run's lease and hold from now; a held run (its runner was silent) is revived, the silent time
+ * counted as held. When its task is no longer workable (cancelled, reassigned, superseded,
  * accepted, the work item moved on), the run ends `released` (reason `task_unavailable`) and the heartbeat is
  * refused `run_not_active`, so the runner stops.
  */
-export async function heartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: string): Promise<{ leaseExpiresAt: string }> {
+export async function heartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: string): Promise<{ leaseExpiresAt: string; holdUntil: string }> {
   const now = nowOf(deps)
   const live = await requireLiveRun(deps.db, rc, runId, now)
   const [row] = await deps.db
@@ -314,28 +318,21 @@ export async function heartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: string):
         state: 'released',
         event: 'run.released',
         reason: 'task_unavailable',
-        where: and(eq(agentRuns.runnerId, rc.runner.id), gt(agentRuns.leaseExpiresAt, now)),
+        where: and(eq(agentRuns.runnerId, rc.runner.id), liveAt(now)),
       })
       return !!ended
     })
     if (released) throw invalidState('run_not_active')
   }
-  // One conditional update: a run that expired (or was swept) meanwhile is never revived.
+  // One conditional update: a run that expired (or was swept) meanwhile is never revived; a held one is.
   const [run] = await deps.db
     .update(agentRuns)
-    .set({ heartbeatAt: now, leaseExpiresAt: leaseFrom(deps, now) })
-    .where(
-      and(
-        eq(agentRuns.id, runId),
-        eq(agentRuns.runnerId, rc.runner.id),
-        eq(agentRuns.state, 'running'),
-        gt(agentRuns.leaseExpiresAt, now),
-      ),
-    )
+    .set(contactAt(deps, now))
+    .where(and(eq(agentRuns.id, runId), eq(agentRuns.runnerId, rc.runner.id), eq(agentRuns.state, 'running'), liveAt(now)))
     .returning()
   if (!run?.taskId) throw invalidState('run_not_active')
   await publishHeartbeat(deps, run.id, run.taskId, now)
-  return { leaseExpiresAt: run.leaseExpiresAt.toISOString() }
+  return { leaseExpiresAt: run.leaseExpiresAt.toISOString(), holdUntil: (run.holdUntil ?? run.leaseExpiresAt).toISOString() }
 }
 
 const HEARTBEAT_LIVE_MS = 60_000
@@ -352,6 +349,58 @@ async function publishHeartbeat(deps: RunnerDeps, runId: string, taskId: string,
   if (!t) return
   // Project-addressed: only staff who can see the project receive it (see `deliverable`); never requesters.
   deps.bus.publish({ type: 'run.heartbeat', projectId: t.projectId, workItemId: t.workItemId, taskId, conversationId: null, personId: null })
+}
+
+/** The runner's own live runs (running or held), oldest first: what it may continue after a restart (`my_runs`). */
+export async function myRuns(deps: RunnerDeps, rc: RunnerCtx): Promise<MyRun[]> {
+  const now = nowOf(deps)
+  const rows = await deps.db
+    .select()
+    .from(agentRuns)
+    .where(and(eq(agentRuns.runnerId, rc.runner.id), eq(agentRuns.state, 'running'), liveAt(now)))
+    .orderBy(asc(agentRuns.startedAt), asc(agentRuns.id))
+  return rows.map((r) =>
+    MyRun.parse({
+      runId: r.id,
+      kind: r.taskId ? 'task' : 'agent',
+      taskId: r.taskId ?? r.agentTaskId,
+      startedAt: r.startedAt.toISOString(),
+      leaseExpiresAt: r.leaseExpiresAt.toISOString(),
+      holdUntil: (r.holdUntil ?? r.leaseExpiresAt).toISOString(),
+      held: isHeld(r, now),
+    }),
+  )
+}
+
+/**
+ * A person gives up waiting for a held run's runner: the run ends `released` (reason `hold_released`, not a
+ * strike) and its task goes back to the queue for any runner, which gets this run's progress and knowledge in
+ * its context pack. The project's PM or an admin, or the runner's owner, may; others get 404. A run that is not
+ * held (its runner is in contact, or it already ended) is 409 `invalid_state` (`not_held`).
+ */
+export async function releaseHeldRun(deps: RunnerDeps, me: Me, runId: string): Promise<void> {
+  const now = nowOf(deps)
+  await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const [ref] = await ctx.tx.select().from(agentRuns).where(eq(agentRuns.id, runId))
+    if (!ref) throw notFound()
+    const projectId = ref.taskId
+      ? (await ctx.tx.select({ p: tasks.projectId }).from(tasks).where(eq(tasks.id, ref.taskId)))[0]?.p
+      : (await ctx.tx.select({ p: agentTasks.projectId }).from(agentTasks).where(eq(agentTasks.id, ref.agentTaskId!)))[0]?.p
+    if (!projectId) throw notFound()
+    if (ref.ownerId !== me.id && !(await isPmOrAdmin(ctx.tx, me, projectId))) throw notFound()
+    const note = `released by ${me.username} while waiting for the runner`
+    if (ref.agentTaskId) {
+      const task = await lockAgentTask(ctx.tx, ref.agentTaskId)
+      const [run] = await ctx.tx.select().from(agentRuns).where(eq(agentRuns.id, runId)).for('update')
+      if (!run || !isHeld(run, now)) throw invalidState('not_held')
+      await endAgentRun(ctx, run, task, { state: 'released', reason: 'hold_released', note, now })
+      return
+    }
+    await lockRunTask(ctx.tx, ref.taskId!)
+    const [run] = await ctx.tx.select().from(agentRuns).where(eq(agentRuns.id, runId)).for('update')
+    if (!run || !isHeld(run, now)) throw invalidState('not_held')
+    await endRun(ctx, run.id, { state: 'released', event: 'run.released', reason: 'hold_released', payload: { note } })
+  })
 }
 
 /** Locks the task's project (share), work item and task, in the global order. */
@@ -403,7 +452,7 @@ export async function releaseRun(
       event: input.failed ? 'run.failed' : 'run.released',
       reason: input.failed ? 'runner_failed' : 'runner_released',
       error: input.failed ? input.reason : null,
-      where: and(eq(agentRuns.runnerId, rc.runner.id), gt(agentRuns.leaseExpiresAt, now)),
+      where: and(eq(agentRuns.runnerId, rc.runner.id), liveAt(now)),
       payload: { note: input.reason },
     })
     if (!ended) throw invalidState('run_not_active')
@@ -412,7 +461,8 @@ export async function releaseRun(
 }
 
 /**
- * The `runner-lease-sweep` job: running runs whose lease has passed become `expired`, one transaction each.
+ * The `runner-lease-sweep` job: running runs whose lease and hold have passed become `expired`, one transaction
+ * each (a held run waits for its runner until its hold passes, see hold.ts).
  * Unassigned AI tasks go back to the queue; a task assigned to a person stays with them. Expiries are strikes.
  */
 export async function expireLeases(deps: RunnerDeps): Promise<void> {
@@ -420,7 +470,7 @@ export async function expireLeases(deps: RunnerDeps): Promise<void> {
   const due = await deps.db
     .select({ id: agentRuns.id, taskId: agentRuns.taskId })
     .from(agentRuns)
-    .where(and(eq(agentRuns.state, 'running'), lt(agentRuns.leaseExpiresAt, now), isNotNull(agentRuns.taskId)))
+    .where(and(eq(agentRuns.state, 'running'), deadAt(now), isNotNull(agentRuns.taskId)))
     .orderBy(asc(agentRuns.leaseExpiresAt))
   for (const { id, taskId } of due) {
     const r = { id, taskId: taskId! }
@@ -429,7 +479,7 @@ export async function expireLeases(deps: RunnerDeps): Promise<void> {
       await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
         await lockRunTask(ctx.tx, r.taskId)
         // A heartbeat that landed meanwhile keeps the run alive.
-        const ended = await endRun(ctx, r.id, { state: 'expired', event: 'run.expired', reason: 'lease_expired', where: lt(agentRuns.leaseExpiresAt, now) })
+        const ended = await endRun(ctx, r.id, { state: 'expired', event: 'run.expired', reason: 'lease_expired', where: deadAt(now) })
         if (ended) await applyStrikes(ctx, r.taskId)
       })
     } catch (err) {

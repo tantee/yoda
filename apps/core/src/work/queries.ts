@@ -182,6 +182,9 @@ async function latestRuns(db: Conn, taskIds: string[]): Promise<Map<string, Task
       heartbeatAt: agentRuns.heartbeatAt,
       branch: agentRuns.branch,
       error: agentRuns.error,
+      runId: agentRuns.id,
+      leaseExpiresAt: agentRuns.leaseExpiresAt,
+      holdUntil: agentRuns.holdUntil,
     })
     .from(agentRuns)
     .innerJoin(runners, eq(runners.id, agentRuns.runnerId))
@@ -190,7 +193,12 @@ async function latestRuns(db: Conn, taskIds: string[]): Promise<Map<string, Task
   return new Map(
     rows.map((r) => [
       r.taskId!,
-      { state: r.state as TaskRunSummary['state'], runnerName: r.runnerName, heartbeatAt: r.heartbeatAt.toISOString(), branch: r.branch, error: r.state === 'failed' ? r.error : null },
+      { state: r.state as TaskRunSummary['state'], runnerName: r.runnerName, heartbeatAt: r.heartbeatAt.toISOString(), branch: r.branch,
+        error: r.state === 'failed' ? r.error : null,
+        runId: r.runId,
+        leaseExpiresAt: r.leaseExpiresAt.toISOString(),
+        holdUntil: r.holdUntil?.toISOString() ?? null,
+      },
     ]),
   )
 }

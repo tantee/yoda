@@ -126,6 +126,7 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       'Bash(git reset --hard:*)',
       'Bash(git remote:*)',
       'mcp__yoda__list_available_tasks',
+      'mcp__yoda__my_runs',
       'mcp__yoda__claim_task',
       'mcp__yoda__heartbeat',
       'mcp__yoda__open_merge_request',
@@ -256,6 +257,35 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     writeFileSync(join(out, 'pretty.json'), JSON.stringify([init, claudeResult], null, 2))
     stub('claude', `cat > /dev/null\ncat "$STUB_OUT/pretty.json"`)
     expect(await run()).toMatchObject({ ok: true, summary: 'Fixed the login button.' })
+  })
+
+  it('starts a session with the run id, resumes it on request, and marks network and API outages retryable', async () => {
+    const id = '00000000-0000-4000-8000-00000000abcd'
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    const ex = claudeExecutor(cfg(), { env: env() })
+    const args = () => readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, session: { id, resume: false } })
+    expect(args()[args().indexOf('--session-id') + 1]).toBe(id)
+    expect(args()).not.toContain('--resume')
+    await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, session: { id, resume: true } })
+    expect(args()[args().indexOf('--resume') + 1]).toBe(id)
+    expect(args()).not.toContain('--session-id')
+
+    const run = () => ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000 })
+    // An API outage ends the run with an error result.
+    const apiDown = { ...claudeResult, subtype: 'success', is_error: true, result: 'API Error: 529 Overloaded', api_error_status: 529 }
+    stub('claude', `cat > /dev/null\nprintf '%s\\n' '${JSON.stringify(apiDown)}'\nexit 1`)
+    expect(await run()).toMatchObject({ ok: false, retryable: true })
+    // The machine offline: no result at all, a connection error on stderr.
+    stub('claude', 'cat > /dev/null\necho "API Error: Connection error. (getaddrinfo ENOTFOUND api.anthropic.com)" >&2\nexit 1')
+    expect(await run()).toMatchObject({ ok: false, retryable: true })
+    // A real failure is not retryable.
+    stub('claude', `cat > /dev/null\nprintf '%s\\n' '${JSON.stringify({ ...claudeResult, subtype: 'error_max_turns', is_error: true })}'`)
+    expect((await run()).retryable).toBeFalsy()
+    // The session to resume is gone (another machine, cleaned up): sessionLost, so the runner starts over.
+    const notFound = { type: 'result', subtype: 'error_during_execution', is_error: true, startup_failure_reason: 'resume_target_not_found' }
+    stub('claude', `cat > /dev/null\necho "No conversation found with session ID: ${id}" >&2\nprintf '%s\\n' '${JSON.stringify(notFound)}'\nexit 1`)
+    expect(await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, session: { id, resume: true } })).toMatchObject({ ok: false, sessionLost: true })
   })
 
   it('keeps the newest output when the agent prints more than the cap, so the final result is still read', async () => {

@@ -328,6 +328,8 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
         heartbeatAt: agentRuns.heartbeatAt,
         endedAt: agentRuns.endedAt,
         error: agentRuns.error,
+        leaseExpiresAt: agentRuns.leaseExpiresAt,
+        holdUntil: agentRuns.holdUntil,
       })
       .from(agentRuns)
       .innerJoin(runners, eq(runners.id, agentRuns.runnerId))
@@ -407,6 +409,9 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
             endedAt: run.endedAt?.toISOString() ?? null,
             progress: note && note.runId === run.runId ? note.note : null,
             error: run.error,
+            runId: run.runId,
+            leaseExpiresAt: run.leaseExpiresAt.toISOString(),
+            holdUntil: run.holdUntil?.toISOString() ?? null,
           }
         : null,
       minutes: Number(total?.minutes ?? 0),

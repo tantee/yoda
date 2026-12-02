@@ -149,3 +149,30 @@ describe('RunChip', () => {
     expect(await render(RunChip, { run: { ...run, state: 'expired', error: 'x' } })).not.toContain('run-error-toggle')
   })
 })
+
+describe('RunChip held for its silent runner', () => {
+  const now = Date.now()
+  const iso = (ms: number) => new Date(now + ms).toISOString()
+  const held = {
+    state: 'running' as const,
+    runnerName: 'MacBook Claude',
+    heartbeatAt: iso(-3_600_000),
+    branch: null,
+    runId: '00000000-0000-4000-8000-000000000001',
+    leaseExpiresAt: iso(-3_000_000),
+    holdUntil: iso(20 * 3_600_000),
+  }
+  it('says it waits for the runner, since when and until when, with "stop waiting"', async () => {
+    const html = await render(RunChip, { run: held })
+    expect(html).toContain('runners.run.held(name=MacBook Claude)')
+    expect(html).toContain('data-state="held"')
+    expect(html).toContain('runners.run.heldSince(')
+    expect(html).toContain('data-testid="run-release-hold"')
+    expect(html).not.toContain('data-testid="run-heartbeat"')
+  })
+  it('a running run in contact is not held', async () => {
+    const html = await render(RunChip, { run: { ...held, leaseExpiresAt: iso(300_000) } })
+    expect(html).toContain('runners.run.runningOn(name=MacBook Claude)')
+    expect(html).not.toContain('run-release-hold')
+  })
+})

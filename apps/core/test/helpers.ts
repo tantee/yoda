@@ -114,6 +114,8 @@ export function testConfig(): AppDeps['config'] {
       dailyTaskCap: 8,
       portalUrl: 'http://localhost:3000',
       runnerLeaseSeconds: 600,
+      // No hold by default, so a passed lease expires the run (tests of the hold set it).
+      runnerHoldHours: 0,
       mcpEnabled: true,
       // No SMTP, LINE or Telegram credentials: those channels are not configured unless a test sets them.
       smtpPort: 587,

@@ -563,6 +563,10 @@ export const AgentTaskRun = z.object({
   /** The latest progress note of the run. */
   progress: z.string().nullable(),
   error: z.string().nullable(),
+  /** The hold (core 1.22+), as on a workflow task's run (`TaskRunSummary`). */
+  runId: z.string().uuid().optional(),
+  leaseExpiresAt: z.string().optional(),
+  holdUntil: z.string().nullable().optional(),
 })
 export type AgentTaskRun = z.infer<typeof AgentTaskRun>
 
