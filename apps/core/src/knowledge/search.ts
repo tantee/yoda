@@ -4,6 +4,7 @@ import { AiFailed, AiRefused, type AiGateway } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
 import { knowledgeEntries, people } from '../db/schema.js'
 import { canSeeProject } from '../work/queries.js'
+import { pendingVersion } from './due.js'
 import { entryColumns, notGitLabDraft, toEntry, visibleTo, workItemProject } from './service.js'
 
 /** Reciprocal rank fusion constant. */
@@ -51,6 +52,7 @@ export async function searchKnowledge(
       sql`not exists (select 1 from attachments a where a.id = ${knowledgeEntries.attachmentId} and a.no_ai)`,
       sql`not exists (select 1 from projects p where p.id = ${knowledgeEntries.projectId} and p.no_ai)`,
       notGitLabDraft(),
+      sql`not ${pendingVersion()}`,
     )
   }
   const cand = sql`cand as (

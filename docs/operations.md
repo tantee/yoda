@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.20.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.21.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -415,26 +415,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.20.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.21.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.20.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.21.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.20.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.20.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.20.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.21.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.21.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.21.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.20.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.21.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.20.0 --dir /srv/yoda
+     sh install.sh --version 1.21.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.20.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.21.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -479,7 +479,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.20.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.21.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -995,7 +995,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.20.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.21.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1062,9 +1062,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.20.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.21.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.20.0` pins the release; without it, the latest):
+   (`--version 1.21.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1302,10 +1302,12 @@ Owner checklist, per connection (details in [docs/development.md, "GitLab integr
 - [ ] A **webhook**, preferably once on each group: the connection's **Webhook URL** from the list
       (`https://portal.example.org/api/webhooks/gitlab/<connection id>`; the first connection also keeps
       `https://portal.example.org/api/gitlab/webhook`), secret token = that connection's webhook secret, triggers
-      **Merge request events**, **Pipeline events**, **Comments** and **Deployment events**, SSL verification on.
-      Connections on the same GitLab share webhooks: a delivery through any of them updates repositories linked
-      through all of them. Deployment events keep the environments current for Yoda Tester's URL mapping (an
-      environment with tier `production` counts as a production site); a nightly sync at 03:30 also reads them.
+      **Merge request events**, **Pipeline events**, **Comments**, **Deployment events** and **Push events**, SSL
+      verification on. Connections on the same GitLab share webhooks: a delivery through any of them updates
+      repositories linked through all of them. Deployment events keep the environments current for Yoda Tester's
+      URL mapping (an environment with tier `production` counts as a production site); a nightly sync at 03:30 also
+      reads them. Push events (1.21) mark knowledge that cites a changed file on the default branch "may be out of
+      date" at once; without them such knowledge waits for its review period.
 - [ ] Code hosts shows each connection connected, its bot user, and the time of its last webhook.
 
 Projects link repositories in the project's **Repository** tab: pick the connection (the default is preselected),
@@ -1337,8 +1339,9 @@ have the same path.
       requests read/write; Contents, Commit statuses, Actions and Deployments read) or a classic token with `repo`
       (it reaches every repository the user can, so prefer fine-grained). Then a webhook on the repository or the
       organisation: the connection's Webhook URL as *Payload URL*, content type `application/json`, the connection's
-      webhook secret, and the events Pull requests, Issue comments, Check suites, Check runs, Statuses, Workflow runs
-      and Deployment statuses.
+      webhook secret, and the events Pull requests, Issue comments, Check suites, Check runs, Statuses, Workflow runs,
+      Deployment statuses and Pushes. An App created before 1.21 does not ask for push events: add **Push** under the
+      App's *Permissions & events* on GitHub (no new permission is needed).
 - [ ] **Test** the connection; link repositories from a project's Repository tab (search, or paste
       `https://github.com/<owner>/<repo>`).
 
@@ -1454,6 +1457,22 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   projects it reaches run read-only agents there, and update those runners to 1.18.0 or later (older runners never
   take agent tasks). The agent is read-only (development guide, "Agent tasks"); commands run only from the
   runner's `agentExecTools`. Runner minutes per project this month show on each work item's agent task list.
+- **Runner minutes budget** (1.21.0, D10): each project has a monthly budget of runner minutes for agent tasks
+  (600 to start; an admin changes it, or clears it for no limit, in the project's **AI** tab), and the department
+  has one across all projects (**System settings → AI → Runner minutes**, empty = no limit). At 80% the project's
+  PMs (and, for the department budget, the admins) get one notification a month; at 100% no new agent run starts
+  (claims are refused `budget_exceeded`, queued tasks wait) and a running one is stopped at its next heartbeat (the
+  task fails `budget_exceeded`). Minutes count from each run's start to its end (or last heartbeat), rounded up,
+  per Asia/Bangkok month.
+- **Knowledge refresh** (1.21.0, D7): every day at 02:00 the `knowledge-refresh` job gives each project's knowledge
+  that is due for review (confirmed and not checked for the project's review period, 90 days to start, or citing a
+  file a push to the default branch changed) to a runner agent: one `refresh` task per project, at most 10 entries
+  a day, oldest first, reading every repository of the project (and the web if the project allows it). It is on in
+  `auto-assign` projects unless a PM turns it off, and off in `propose` projects until a PM turns it on (**Members
+  & settings → Knowledge refresh**); never for no-AI projects or over the runner-minutes budget. The agent marks an
+  entry still correct, or proposes a new version that people compare side by side and confirm, keep or edit; it
+  never changes knowledge by itself. Refresh tasks have no work item: only runners 1.21.0 or later take them (older
+  runners never see them). Push events on the code-host webhook (section 7) make cited-file changes count at once.
 - `RUNNER_LEASE_SECONDS` (600) is how long a claim survives without a heartbeat; `MCP_ENABLED=false` turns
   the runner endpoint off.
 
@@ -1473,7 +1492,8 @@ It is **on by default**; set it in **System settings → AI → Web search and p
   (Ollama, vLLM, ...) have no search tool: choose **SearXNG** (your own server's URL; its JSON output must be on)
   or **Brave** / **Tavily** (an API key). Without either, searches say "not available" and page reading still
   works. Backend calls go through the settings' outbound guard; **Price per search** counts their fee toward the AI
-  budget (native searches use `apps/core/src/ai/search-prices.json`).
+  budget. Left empty (1.21.0) each backend uses its list price from `apps/core/src/ai/search-prices.json` (Brave
+  $0.005, Tavily $0.008, SearXNG free), as native searches do for their provider.
 - **Blocked sites** and **Allowed sites only**: domains, subdomains included. Department and project lists both
   apply; a blocklist always wins, and each non-empty allowlist must match.
 
@@ -1495,7 +1515,8 @@ What protects the hospital:
   5 MB and 15 s. HTML is reduced to text in one linear pass over at most 1 MB. With a blocklist set, a bare IP
   address is refused (it could be a blocked site under another name). The AI never gets a browser or the provider's own fetch tool (the runner's `WebFetch` / `WebSearch` stay
   denied).
-- **Limits.** 5 searches and 8 page reads per secretary answer, 10 and 30 per agent run.
+- **Limits.** 5 searches and 8 page reads per secretary answer, 10 and 30 per agent run (counted on the run's row,
+  so parallel tool calls never pass them).
 - **Audit.** Every search and page read is a row in `web_lookups` (kind, query or URL without its query string,
   project, person, agent run, backend, outcome). Search fees are `ai_calls` rows with job `web`.
 

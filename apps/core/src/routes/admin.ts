@@ -3,6 +3,7 @@ import { eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { requireAdmin, requireSignedIn } from '../auth/plugin.js'
 import { departmentMonthUsage } from '../ai/gateway.js'
+import { departmentMinutesBudget, monthMinutes } from '../agent-tasks/budget.js'
 import type { Db } from '../db/client.js'
 import { departmentSettings } from '../db/schema.js'
 
@@ -12,8 +13,13 @@ export async function funMode(db: Db): Promise<boolean> {
 }
 
 async function aiSettings(db: Db): Promise<DepartmentAiSettings> {
-  const usage = await departmentMonthUsage(db)
-  return DepartmentAiSettings.parse({ aiBudgetUsd: usage.budgetUsd, funMode: await funMode(db), usage })
+  const [usage, fun, runnerMinutesBudget, runnerMinutes] = await Promise.all([
+    departmentMonthUsage(db),
+    funMode(db),
+    departmentMinutesBudget(db),
+    monthMinutes(db, null),
+  ])
+  return DepartmentAiSettings.parse({ aiBudgetUsd: usage.budgetUsd, funMode: fun, usage, runnerMinutesBudget, runnerMinutes })
 }
 
 export function adminRoutes(app: FastifyInstance): void {
@@ -28,6 +34,7 @@ export function adminRoutes(app: FastifyInstance): void {
     const values = {
       ...(body.aiBudgetUsd !== undefined && { aiBudgetUsd: body.aiBudgetUsd === null ? null : body.aiBudgetUsd.toFixed(2) }),
       ...(body.funMode !== undefined && { funMode: body.funMode }),
+      ...(body.runnerMinutesBudget !== undefined && { runnerMinutesBudget: body.runnerMinutesBudget }),
       updatedBy: request.me.id,
       updatedAt: sql`now()`,
     }

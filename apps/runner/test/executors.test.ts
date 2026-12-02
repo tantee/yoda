@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync,
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mcpConfigFile, removeMcpConfigFile, RunnerConfig, withMcpConfigFile } from '../src/config.js'
-import { claudeExecutor } from '../src/executors/claude.js'
+import { agentTools, claudeExecutor } from '../src/executors/claude.js'
 import { codexExecutor } from '../src/executors/codex.js'
 import { fakeExecutor } from '../src/executors/fake.js'
 import { childEnv, createExecutor } from '../src/executors/index.js'
@@ -277,6 +277,26 @@ describe('codex agent profile', () => {
     await codexExecutor(cfg({ disallowedTools: ['mcp__yoda__web_search'] }), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false, web: true } })
     const again = readFileSync(join(out, 'codex-args4'), 'utf8').trim().split('\n').find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
     expect(again).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "fetch_url"]')
+  })
+})
+
+describe('agent knowledge tools', () => {
+  it('codex gets core\'s knowledge tools when the task hands back knowledge', async () => {
+    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args5"`)
+    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false, knowledge: true } })
+    const enabled = readFileSync(join(out, 'codex-args5'), 'utf8').trim().split('\n').find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
+    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "write_knowledge", "list_stale_knowledge", "mark_knowledge_checked"]')
+  })
+  it('claude lifts only the fixed agent denials of the knowledge tools, never the operator\'s', () => {
+    const plain = agentTools(cfg(), false)
+    expect(plain.disallowed).toContain('mcp__yoda__write_knowledge')
+    expect(plain.allowed).not.toContain('mcp__yoda__list_stale_knowledge')
+    const k = agentTools(cfg(), false, false, true)
+    expect(k.allowed).toEqual(expect.arrayContaining(['mcp__yoda__write_knowledge', 'mcp__yoda__list_stale_knowledge', 'mcp__yoda__mark_knowledge_checked']))
+    expect(k.disallowed).not.toContain('mcp__yoda__write_knowledge')
+    const denied = agentTools(cfg({ disallowedTools: ['mcp__yoda__write_knowledge'] }), false, false, true)
+    expect(denied.allowed).not.toContain('mcp__yoda__write_knowledge')
+    expect(denied.disallowed).toContain('mcp__yoda__write_knowledge')
   })
 })
 

@@ -4,6 +4,56 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.21.0 — 2026-12-02
+
+Agent tasks, phase 2: knowledge refresh and the runner-minutes budget (decisions D7 and D10 of the
+[proposal](docs/design/agent-tasks-proposal.md)). Knowledge that may be out of date is marked, a runner agent reviews
+it on a schedule and proposes new versions, and people compare and confirm them side by side. Upgrading runs one
+migration (`0037_knowledge_refresh`). Runners need 1.21.0 to take refresh tasks; older runners keep working and
+never see them.
+
+### Knowledge review
+
+- **May be out of date** (อาจล้าสมัย): confirmed knowledge is due for review when nobody has checked it for the
+  project's review period (90 days to start, PMs set 7 to 730 days in **Members & settings**), or when a push to a
+  repository's default branch changes a file it cites. Confirming or editing an entry, or **Still correct**, counts
+  as a check. The chip shows on the knowledge list (with a filter) and in the entry; the AI's context marks such
+  entries too.
+- **Sources.** Entries keep what they rest on: repository files at a commit, web pages, other entries.
+  `write_knowledge` takes `sources`, and with `supersedes` proposes a new version of an existing entry.
+- **Side by side.** A proposed version shows the current and the proposed text with the changes marked:
+  **Confirm the new version** (the next version of the entry, confirmed and checked), **Keep the current version**
+  (the proposal is dropped, the entry counts as checked) or **Edit before confirming**. Proposals are never sent to
+  the AI while they wait.
+- **Push events.** GitLab webhooks need **Push events** and GitHub token webhooks the **Pushes** event (new GitHub
+  Apps ask for it; add it to an existing App) for cited-file changes to count at once.
+
+### Knowledge refresh (ทบทวนความรู้)
+
+- A daily job (02:00) gives each project's due knowledge to a runner agent: one `refresh` task per project, at most
+  10 entries a day, source changes first, then the longest unchecked. On in `auto-assign` projects unless a PM turns
+  it off, opt-in in `propose` projects; never for no-AI projects.
+- The agent reads every repository of the project (and the web if the project allows), then calls
+  `mark_knowledge_checked` for entries still correct or `write_knowledge` with `supersedes` for the others; it never
+  changes knowledge by itself. New MCP tools `list_stale_knowledge` and `mark_knowledge_checked`, open only to
+  agent tasks that hand back knowledge.
+- Refresh tasks have no work item and show at the top of the project's Knowledge tab. Only runners that say they
+  handle such tasks (1.21.0) are offered them.
+
+### Runner-minutes budget (D10)
+
+- Each project has a monthly runner-minutes budget for agent tasks (600 to start, admins change or clear it in the
+  project's **AI** tab) and the department an optional one (**System settings → AI → Runner minutes**). PMs (and
+  admins, for the department) are told at 80%; at 100% no new agent run starts (`budget_exceeded`), queued tasks
+  wait, and a running one stops at its next heartbeat.
+
+### Fixes
+
+- The per-run web limits of agent tasks (10 searches, 30 page reads) are now taken atomically on the run's row, so
+  parallel tool calls can no longer pass them.
+- **Price per search** left empty uses the backend's list price (Brave $0.005, Tavily $0.008, SearXNG free) instead
+  of 0.
+
 ## 1.20.0 — 2026-12-02
 
 Agent tasks, phase 1b: web lookup for staff-facing AI (decision D6 of the

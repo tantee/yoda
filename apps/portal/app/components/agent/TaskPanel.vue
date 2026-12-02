@@ -104,7 +104,7 @@ watch(() => props.workItemId, load)
         @discard="act(x, 'discard')"
       />
       <p class="text-caption text-medium-emphasis px-4 pb-3 mb-0" data-testid="agent-month">
-        {{ t('agentTasks.intro') }} {{ t('agentTasks.monthMinutes', { n: list.monthMinutes }) }}
+        {{ t('agentTasks.intro') }} {{ list.monthBudget == null ? t('agentTasks.monthMinutes', { n: list.monthMinutes }) : t('agentTasks.monthMinutesOf', { n: list.monthMinutes, budget: list.monthBudget }) }}
       </p>
     </v-card>
     <AgentTaskDialog v-model="dialogOpen" :work-item-id="workItemId" :project-id="projectId" :task-id="taskId" @created="created" />

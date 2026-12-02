@@ -33,16 +33,25 @@ export const YODA_TOOLS = [
   'release_task',
   'web_search',
   'fetch_url',
+  'list_stale_knowledge',
+  'mark_knowledge_checked',
 ] as const
 
 /** Core's web tools (1.19+): agent tasks that allow the web only; core refuses them for any other run (`web_off`). */
 export const AGENT_WEB_TOOLS = ['web_search', 'fetch_url'] as const
 
+/**
+ * Core's knowledge tools for agent tasks that hand back knowledge (the `refresh` preset, core 1.21+): proposed new
+ * versions and "still correct" checks. `list_stale_knowledge` and `mark_knowledge_checked` are for agent tasks only.
+ */
+export const AGENT_KNOWLEDGE_TOOLS = ['write_knowledge', 'list_stale_knowledge', 'mark_knowledge_checked'] as const
+const AGENT_ONLY_TOOLS: readonly string[] = [...AGENT_WEB_TOOLS, 'list_stale_knowledge', 'mark_knowledge_checked']
+
 /** The yoda tools an agent may call: those `disallowedTools` does not deny as `mcp__yoda__<tool>` (or `mcp__yoda`). */
 export const agentYodaTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
   cfg.disallowedTools.includes('mcp__yoda')
     ? []
-    : YODA_TOOLS.filter((t) => !(AGENT_WEB_TOOLS as readonly string[]).includes(t) && !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
+    : YODA_TOOLS.filter((t) => !AGENT_ONLY_TOOLS.includes(t) && !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
 
 /** The yoda MCP tools and the git commands an agent needs to commit its work. */
 export const DEFAULT_ALLOWED_TOOLS = [
@@ -115,6 +124,10 @@ export const AGENT_WEB_TOOL_RULES = AGENT_WEB_TOOLS.map((t) => `mcp__yoda__${t}`
 /** The web tools a task may get on this runner: none the operator denied (`mcp__yoda` or `mcp__yoda__<tool>`). */
 export const agentWebTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
   cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_WEB_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
+
+/** The knowledge tools a task that hands back knowledge may get on this runner: none the operator denied. */
+export const agentKnowledgeTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
+  cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_KNOWLEDGE_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
 
 export const RunnerConfig = z.object({
   /** The Yoda instance this config is for (`instances[].name` in the config file). */

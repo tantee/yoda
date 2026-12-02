@@ -182,14 +182,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         return stopped()
       }
       const withPatch = agent.outputs.includes('patch')
+      const knowledge = agent.outputs.includes('knowledge')
       const result: ExecutorResult = await withMcpConfigFile(cfg, (mcpConfigPath) =>
         executor.run({
           dir: runDir,
-          prompt: buildAgentPrompt(pack, runId, { exec: agent.exec, web: agent.web, withPatch, repoDirs }),
+          prompt: buildAgentPrompt(pack, runId, { exec: agent.exec, web: agent.web, withPatch, knowledge, repoDirs }),
           mcpConfigPath,
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
-          agent: { exec: agent.exec, web: agent.web },
+          agent: { exec: agent.exec, web: agent.web, knowledge },
         }),
       )
       if (result.notStarted) throw new EnvironmentError(result.summary, true)

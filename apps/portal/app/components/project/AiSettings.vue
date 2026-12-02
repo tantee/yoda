@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AiUsage, ProjectDetail } from '@yoda/shared'
+import type { AgentTaskList, AiUsage, ProjectDetail } from '@yoda/shared'
 
 const props = defineProps<{ project: ProjectDetail; canManage: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -10,6 +10,30 @@ const api = useApi()
 const usage = ref<AiUsage | null>(null)
 const budget = ref('')
 const error = ref('')
+/** Runner minutes this month against the project's budget (D10). */
+const minutes = ref<{ used: number; budget: number | null } | null>(null)
+const minutesBudget = ref('')
+watch(() => props.project.runnerMinutesBudget, (v) => { minutesBudget.value = v == null ? '' : String(v) }, { immediate: true })
+
+async function loadMinutes() {
+  try {
+    const l = await api<AgentTaskList>(`/projects/${props.project.id}/agent-tasks`, { query: { preset: 'refresh' } })
+    minutes.value = { used: l.monthMinutes, budget: l.monthBudget }
+  } catch {
+    minutes.value = null
+  }
+}
+
+async function saveMinutes() {
+  const raw = minutesBudget.value.trim()
+  const n = raw === '' ? null : Number(raw)
+  if (n !== null && (!Number.isInteger(n) || n < 0 || n > 45000)) {
+    error.value = t('ai.runnerMinutes.invalid')
+    return
+  }
+  await patch({ runnerMinutesBudget: n })
+  await loadMinutes()
+}
 
 const percent = computed(() => usagePercent(usage.value))
 const barColor = computed(() => usageColor(percent.value))
@@ -29,7 +53,7 @@ watch(() => props.project.aiBudgetUsd, (v) => {
   budget.value = v == null ? '' : String(v)
 }, { immediate: true })
 
-async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null }) {
+async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; runnerMinutesBudget?: number | null }) {
   error.value = ''
   try {
     await api(`/projects/${props.project.id}`, { method: 'PATCH', body })
@@ -51,7 +75,10 @@ function saveBudget() {
 
 const money = (n: number) => `$${n.toFixed(2)}`
 
-onMounted(loadUsage)
+onMounted(() => {
+  loadUsage()
+  loadMinutes()
+})
 </script>
 
 <template>
@@ -97,6 +124,30 @@ onMounted(loadUsage)
               @keyup.enter="saveBudget"
             />
             <v-btn v-if="canManage" color="primary" class="mt-1" data-testid="save-budget" @click="saveBudget">{{ t('ai.saveBudget') }}</v-btn>
+          </div>
+
+          <div class="text-body-2 font-weight-medium">{{ t('ai.runnerMinutes.label') }}</div>
+          <div data-testid="runner-minutes">
+            <div class="d-flex flex-wrap ga-3 align-start">
+              <v-text-field
+                v-model="minutesBudget"
+                :label="t('ai.runnerMinutes.label')"
+                :hint="t('ai.runnerMinutes.hint')"
+                persistent-hint
+                type="number"
+                min="0"
+                step="1"
+                :suffix="t('ai.runnerMinutes.unit')"
+                :disabled="!canManage"
+                class="ai-budget-field"
+                data-testid="minutes-input"
+                @keyup.enter="saveMinutes"
+              />
+              <v-btn v-if="canManage" color="primary" class="mt-1" data-testid="save-minutes" @click="saveMinutes">{{ t('ai.saveBudget') }}</v-btn>
+            </div>
+            <p v-if="minutes" class="text-caption text-medium-emphasis mt-2 mb-0 tabular-nums" data-testid="minutes-used">
+              {{ minutes.budget == null ? t('ai.runnerMinutes.usedNoLimit', { n: minutes.used }) : t('ai.runnerMinutes.used', { n: minutes.used, budget: minutes.budget }) }}
+            </p>
           </div>
         </div>
       </div>

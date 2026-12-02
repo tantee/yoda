@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type {
+  KnowledgeAcceptVersion,
   KnowledgeCreate,
   KnowledgeEntry,
+  KnowledgeSource,
   KnowledgeScope,
   KnowledgeStatus,
   KnowledgeType,
@@ -20,6 +22,7 @@ import type { JobRun } from '../jobs/queue.js'
 import { canSeeProject } from '../work/queries.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { chunkText } from './chunk.js'
+import { dueExpr, normPath } from './due.js'
 
 type Conn = Db | Tx
 export type EntryRow = typeof knowledgeEntries.$inferSelect
@@ -29,6 +32,23 @@ export type CreateInput = KnowledgeCreate & {
   sourceKind?: SourceKind
   sourceRef?: string | null
   attachmentId?: string | null
+  sources?: KnowledgeSource[]
+  /** A proposed new version of this live entry (a draft in its own lineage, see `acceptVersion`). */
+  supersedesId?: string | null
+}
+
+/** Sources as stored: paths without a leading `./` or `/`, duplicates dropped. */
+export function cleanSources(sources: KnowledgeSource[] | undefined): KnowledgeSource[] {
+  const seen = new Set<string>()
+  const out: KnowledgeSource[] = []
+  for (const s of sources ?? []) {
+    const v = 'path' in s ? { ...s, path: normPath(s.path) } : s
+    const key = JSON.stringify(v)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(v)
+  }
+  return out
 }
 
 // ---------- reads ----------
@@ -52,6 +72,10 @@ export const entryColumns = {
   createdByName: people.displayName,
   supersededAt: knowledgeEntries.supersededAt,
   createdAt: knowledgeEntries.createdAt,
+  checkedAt: knowledgeEntries.checkedAt,
+  sources: knowledgeEntries.sources,
+  supersedesId: knowledgeEntries.supersedesId,
+  due: dueExpr(),
 }
 
 type EntrySelect = Awaited<ReturnType<typeof selectEntries>>[number]
@@ -65,6 +89,8 @@ export function toEntry(r: EntrySelect): KnowledgeEntry {
     sourceKind: r.sourceKind as SourceKind,
     supersededAt: r.supersededAt?.toISOString() ?? null,
     createdAt: r.createdAt.toISOString(),
+    checkedAt: r.checkedAt?.toISOString() ?? null,
+    due: r.due ?? null,
   }
 }
 
@@ -121,6 +147,8 @@ export interface ListFilter {
   workItemId?: string
   type?: KnowledgeType
   status?: KnowledgeStatus
+  /** Only entries due for review. */
+  due?: boolean
   limit?: number
   offset?: number
 }
@@ -131,6 +159,7 @@ function listConds(me: Me, f: ListFilter): SQL | undefined {
   if (f.workItemId) conds.push(eq(knowledgeEntries.workItemId, f.workItemId))
   if (f.type) conds.push(eq(knowledgeEntries.type, f.type))
   if (f.status) conds.push(eq(knowledgeEntries.status, f.status))
+  if (f.due) conds.push(sql`(${dueExpr()}) is not null`)
   return and(...conds)
 }
 
@@ -173,8 +202,9 @@ async function assertWritable(tx: Tx, me: Me | null, projectId: string | null): 
 
 async function recordKnowledgeEvent(
   ctx: WorkCtx,
-  type: 'knowledge.created' | 'knowledge.updated' | 'knowledge.confirmed',
+  type: 'knowledge.created' | 'knowledge.updated' | 'knowledge.confirmed' | 'knowledge.checked',
   row: EntryRow,
+  extra: Record<string, unknown> = {},
 ): Promise<void> {
   // Department entries record no events: events belong to a project.
   if (!row.projectId) return
@@ -183,7 +213,7 @@ async function recordKnowledgeEvent(
     projectId: row.projectId,
     workItemId: row.workItemId,
     taskId: null,
-    payload: { entryId: row.id, lineageId: row.lineageId, version: row.version, title: row.title },
+    payload: { entryId: row.id, lineageId: row.lineageId, version: row.version, title: row.title, ...extra },
   })
 }
 
@@ -222,6 +252,8 @@ export async function createEntry(ctx: WorkCtx, me: Me | null, input: CreateInpu
       sourceRef: input.sourceRef ?? null,
       noAi: input.noAi ?? false,
       attachmentId: input.attachmentId ?? null,
+      sources: cleanSources(input.sources),
+      supersedesId: input.supersedesId ?? null,
       createdBy: ctx.actorId,
     })
     .returning()
@@ -241,17 +273,32 @@ async function lockCurrent(ctx: WorkCtx, me: Me | null, id: string): Promise<Ent
   return row
 }
 
+type VersionChanges = Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status' | 'sources'>>
+
+/**
+ * The next version of a lineage. A confirmed version written by a person counts as checked (the review period
+ * starts again and a changed source no longer makes it due); an AI version is never checked.
+ */
 async function insertNextVersion(
   ctx: WorkCtx,
   old: EntryRow,
-  changes: Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status'>>,
+  changes: VersionChanges,
   event: 'knowledge.updated' | 'knowledge.confirmed',
 ): Promise<string> {
   await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, old.id))
-  const { id: _id, createdAt: _c, supersededAt: _s, createdBy: _b, ...rest } = old
+  const { id: _id, createdAt: _c, supersededAt: _s, createdBy: _b, checkedAt: _k, dueAt: _d, dueReason: _r, ...rest } = old
+  const byPerson = ctx.actorKind === 'person' && (changes.status ?? old.status) === 'confirmed'
   const [row] = await ctx.tx
     .insert(knowledgeEntries)
-    .values({ ...rest, ...changes, version: old.version + 1, createdBy: ctx.actorId })
+    .values({
+      ...rest,
+      ...changes,
+      version: old.version + 1,
+      createdBy: ctx.actorId,
+      checkedAt: byPerson ? new Date() : null,
+      dueAt: byPerson ? null : old.dueAt,
+      dueReason: byPerson ? null : old.dueReason,
+    })
     .returning()
   await recordKnowledgeEvent(ctx, event, row!)
   ctx.jobs.push({ name: 'embed-entry', id: row!.id })
@@ -265,10 +312,17 @@ async function queueIssueResync(ctx: WorkCtx, row: EntryRow): Promise<void> {
   await queueIssueSync(ctx, row.workItemId, { withIssues: true })
 }
 
-/** New version with the patch applied; a person's edit verifies the entry (status confirmed). */
+/**
+ * New version with the patch applied; a person's edit verifies the entry (status confirmed). A person editing a
+ * proposed new version accepts it with the edits (`acceptVersion`).
+ */
 export async function updateEntry(ctx: WorkCtx, me: Me | null, id: string, patch: KnowledgeUpdate): Promise<string> {
   const old = await lockCurrent(ctx, me, id)
-  const changes: Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status'>> = {}
+  if (me && old.supersedesId && old.status === 'draft') {
+    if (patch.noAi !== undefined && patch.title === undefined && patch.body === undefined) throw invalidState()
+    return acceptLocked(ctx, me, old, { title: patch.title, body: patch.body })
+  }
+  const changes: VersionChanges = {}
   if (patch.title !== undefined) changes.title = patch.title
   if (patch.body !== undefined) changes.body = patch.body
   if (patch.noAi !== undefined) changes.noAi = patch.noAi
@@ -285,11 +339,112 @@ export async function redraftEntry(ctx: WorkCtx, id: string, changes: { title: s
   return insertNextVersion(ctx, old, { ...changes, status: 'draft' }, 'knowledge.updated')
 }
 
-/** draft → confirmed as a new version. */
+/** draft → confirmed as a new version; a proposed new version is accepted into the entry it replaces. */
 export async function confirmEntry(ctx: WorkCtx, me: Me | null, id: string): Promise<string> {
   const old = await lockCurrent(ctx, me, id)
   if (old.status !== 'draft') throw invalidState()
+  if (old.supersedesId) return acceptLocked(ctx, me, old, {})
   return insertNextVersion(ctx, old, { status: 'confirmed' }, 'knowledge.confirmed')
+}
+
+// ---------- review (agent tasks §5.4, §8.4) ----------
+
+/** The live version of the entry a proposal replaces (the entry may have been edited since: its newest version). */
+async function lockTarget(ctx: WorkCtx, me: Me | null, draft: EntryRow): Promise<EntryRow> {
+  const [first] = await ctx.tx.select({ lineageId: knowledgeEntries.lineageId }).from(knowledgeEntries).where(eq(knowledgeEntries.id, draft.supersedesId!))
+  if (!first) throw invalidState()
+  const [live] = await ctx.tx
+    .select()
+    .from(knowledgeEntries)
+    .where(and(eq(knowledgeEntries.lineageId, first.lineageId), isNull(knowledgeEntries.supersededAt)))
+    .for('update')
+  if (!live) throw invalidState()
+  await assertWritable(ctx.tx, me, live.projectId)
+  return live
+}
+
+/** Retires a proposal once decided: it stays in the history (superseded), never listed or searched. */
+async function retireProposal(ctx: WorkCtx, draft: EntryRow): Promise<void> {
+  await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, draft.id))
+}
+
+async function acceptLocked(ctx: WorkCtx, me: Me | null, draft: EntryRow, edits: KnowledgeAcceptVersion): Promise<string> {
+  const target = await lockTarget(ctx, me, draft)
+  const id = await insertNextVersion(
+    ctx,
+    target,
+    { title: edits.title ?? draft.title, body: edits.body ?? draft.body, sources: draft.sources, status: 'confirmed' },
+    'knowledge.confirmed',
+  )
+  await retireProposal(ctx, draft)
+  return id
+}
+
+/**
+ * ยืนยันฉบับใหม่ / แก้ไขก่อนยืนยัน: a proposed new version (`supersedesId`) becomes the next version of the entry it
+ * replaces, confirmed and checked, as written or with the person's edits. Returns the new version's id.
+ */
+export async function acceptVersion(ctx: WorkCtx, me: Me | null, draftId: string, edits: KnowledgeAcceptVersion = {}): Promise<string> {
+  const draft = await lockCurrent(ctx, me, draftId)
+  if (draft.status !== 'draft' || !draft.supersedesId) throw invalidState()
+  return acceptLocked(ctx, me, draft, edits)
+}
+
+/** คงฉบับเดิม: the proposal is dropped and the current entry counts as checked. Returns the current entry's id. */
+export async function keepVersion(ctx: WorkCtx, me: Me | null, draftId: string): Promise<string> {
+  const draft = await lockCurrent(ctx, me, draftId)
+  if (draft.status !== 'draft' || !draft.supersedesId) throw invalidState()
+  const target = await lockTarget(ctx, me, draft)
+  await retireProposal(ctx, draft)
+  await ctx.tx.update(knowledgeEntries).set({ checkedAt: new Date(), dueAt: null, dueReason: null }).where(eq(knowledgeEntries.id, target.id))
+  return target.id
+}
+
+/**
+ * Still correct: a person (or a refresh run, `me` null) checked the live confirmed entry; the review period starts
+ * again. No new version: the text did not change.
+ */
+export async function markChecked(ctx: WorkCtx, me: Me | null, id: string, how: { commit?: string; note?: string } = {}): Promise<void> {
+  const row = await lockCurrent(ctx, me, id)
+  if (row.status !== 'confirmed') throw invalidState()
+  await ctx.tx.update(knowledgeEntries).set({ checkedAt: new Date(), dueAt: null, dueReason: null }).where(eq(knowledgeEntries.id, row.id))
+  await recordKnowledgeEvent(ctx, 'knowledge.checked', row, {
+    ...(how.commit ? { commit: how.commit } : {}),
+    ...(how.note ? { note: how.note.slice(0, 500) } : {}),
+  })
+}
+
+/**
+ * An AI-proposed new version of a live confirmed entry (`write_knowledge` with `supersedes`): a draft next to it
+ * (same scope and type), shown side by side until a person accepts, edits or drops it. A newer proposal for the
+ * same entry replaces an older one still waiting. `projectId`: the run's project, which the entry must belong to.
+ */
+export async function proposeVersion(
+  ctx: WorkCtx,
+  me: Me | null,
+  input: { targetId: string; projectId: string; title: string; body: string; sources?: KnowledgeSource[]; sourceRef: string },
+): Promise<string> {
+  const [target] = await ctx.tx.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, input.targetId)).for('update')
+  if (!target || target.projectId !== input.projectId) throw notFound()
+  if (target.supersededAt || target.status !== 'confirmed' || target.noAi) throw invalidState('not_current')
+  await ctx.tx
+    .update(knowledgeEntries)
+    .set({ supersededAt: new Date() })
+    .where(and(eq(knowledgeEntries.supersedesId, target.id), eq(knowledgeEntries.status, 'draft'), isNull(knowledgeEntries.supersededAt)))
+  return createEntry(ctx, me, {
+    scope: target.scope as KnowledgeScope,
+    projectId: target.projectId ?? undefined,
+    workItemId: target.workItemId ?? undefined,
+    type: target.type as KnowledgeType,
+    title: input.title,
+    body: input.body,
+    noAi: false,
+    status: 'draft',
+    sourceKind: 'ai',
+    sourceRef: input.sourceRef,
+    sources: input.sources,
+    supersedesId: target.id,
+  })
 }
 
 // ---------- attachments ----------

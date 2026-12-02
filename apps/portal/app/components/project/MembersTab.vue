@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { aiIntakeOn, type Person, type ProjectDetail, type ProjectMember, type ProjectRole } from '@yoda/shared'
+import { aiIntakeOn, KNOWLEDGE_REVIEW_DAYS_MAX, KNOWLEDGE_REVIEW_DAYS_MIN, knowledgeRefreshOn, type Person, type ProjectDetail, type ProjectMember, type ProjectRole } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { initials } from '~/utils/nav'
 
@@ -66,6 +66,31 @@ async function patchWeb(body: Record<string, unknown>) {
   }
   emit('changed')
 }
+// Knowledge review (D7): refresh on a schedule (on in auto-assign projects unless turned off, opt-in in propose)
+// and the review period.
+const refreshOn = computed(() => knowledgeRefreshOn(props.project))
+const reviewDays = ref('')
+const reviewError = ref('')
+watch(() => props.project.knowledgeReviewDays, (v) => { reviewDays.value = String(v) }, { immediate: true })
+const reviewDirty = computed(() => reviewDays.value !== String(props.project.knowledgeReviewDays))
+async function patchReview(body: Record<string, unknown>) {
+  reviewError.value = ''
+  try {
+    await api(`/projects/${props.project.id}`, { method: 'PATCH', body })
+  } catch (e) {
+    reviewError.value = t(errorKey(e))
+  }
+  emit('changed')
+}
+function saveReviewDays() {
+  const n = Number(reviewDays.value)
+  if (!Number.isInteger(n) || n < KNOWLEDGE_REVIEW_DAYS_MIN || n > KNOWLEDGE_REVIEW_DAYS_MAX) {
+    reviewError.value = t('projects.refresh.daysInvalid', { min: KNOWLEDGE_REVIEW_DAYS_MIN, max: KNOWLEDGE_REVIEW_DAYS_MAX })
+    return
+  }
+  return patchReview({ knowledgeReviewDays: n })
+}
+
 const domains = (s: string) => s.split(/[\s,]+/).filter(Boolean)
 const saveWebDomains = () => patchWeb({ webBlockedDomains: domains(webBlocked.value), webAllowedDomains: domains(webAllowed.value) })
 
@@ -276,6 +301,42 @@ async function remove() {
             <span class="d-block text-caption text-medium-emphasis">{{ project.noAi ? t('projects.web.noAi') : t('projects.web.help') }}</span>
             <v-alert v-if="webError" type="error" variant="tonal" density="compact" class="mt-2" data-testid="web-error">{{ webError }}</v-alert>
           </div>
+          <div class="text-body-2 font-weight-medium">{{ t('projects.refresh.label') }}</div>
+          <div data-testid="refresh-setting">
+            <template v-if="canManage">
+              <v-switch
+                :model-value="refreshOn"
+                :disabled="project.noAi"
+                :label="t('projects.refresh.switch')"
+                color="primary"
+                density="compact"
+                hide-details
+                inset
+                data-testid="refresh-switch"
+                @update:model-value="(v: boolean | null) => patchReview({ knowledgeRefresh: !!v })"
+              />
+              <div class="d-flex flex-wrap align-start ga-2 mt-2">
+                <v-text-field
+                  v-model="reviewDays"
+                  :label="t('projects.refresh.days')"
+                  type="number"
+                  :min="KNOWLEDGE_REVIEW_DAYS_MIN"
+                  :max="KNOWLEDGE_REVIEW_DAYS_MAX"
+                  density="compact"
+                  hide-details
+                  class="review-days"
+                  data-testid="review-days"
+                  @keyup.enter="saveReviewDays"
+                />
+                <v-btn v-if="reviewDirty" size="small" color="primary" variant="tonal" class="mt-1" data-testid="review-days-save" @click="saveReviewDays">{{ t('common.save') }}</v-btn>
+              </div>
+            </template>
+            <p v-else class="mb-0 text-body-2" data-testid="refresh-label">
+              {{ t('projects.refresh.switch') }}: {{ refreshOn ? t('projects.refresh.on') : t('projects.refresh.off') }} · {{ t('projects.refresh.daysValue', { n: project.knowledgeReviewDays }) }}
+            </p>
+            <span class="d-block text-caption text-medium-emphasis">{{ project.noAi ? t('projects.web.noAi') : t('projects.refresh.help') }}</span>
+            <v-alert v-if="reviewError" type="error" variant="tonal" density="compact" class="mt-2" data-testid="refresh-error">{{ reviewError }}</v-alert>
+          </div>
         </div>
       </div>
     </v-card>
@@ -341,6 +402,7 @@ async function remove() {
 </template>
 
 <style scoped>
+.review-days { flex: 0 1 200px; max-width: 200px; }
 .members-table :deep(th) { white-space: nowrap; }
 .members-avatar { font-size: .75rem; font-weight: 600; color: rgb(var(--v-theme-on-primary-soft)); flex: none; }
 .members-actions { white-space: nowrap; }

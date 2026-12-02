@@ -152,6 +152,16 @@
       "allowedHint": "Empty: every public site the department allows.",
       "on": "On",
       "off": "Off"
+    },
+    "refresh": {
+      "label": "Knowledge refresh",
+      "switch": "Let a runner agent review knowledge that may be out of date",
+      "days": "Review period (days)",
+      "daysInvalid": "Enter a whole number of days from {min} to {max}.",
+      "daysValue": "review every {n} days",
+      "on": "On",
+      "off": "Off",
+      "help": "Knowledge not checked within the review period, or whose cited files changed, is marked \"may be out of date\". On by default in auto-assign projects; off in propose projects until turned on. Up to 10 entries a day; people confirm every change."
     }
   },
   "people": {
@@ -505,7 +515,8 @@
     "knowledge": {
       "created": "Knowledge added",
       "updated": "Knowledge updated",
-      "confirmed": "Knowledge confirmed"
+      "confirmed": "Knowledge confirmed",
+      "checked": "Knowledge checked: still correct"
     },
     "run": {
       "claimed": "AI runner started the task",
@@ -616,7 +627,33 @@
     "bodyEdit": "Write",
     "bodyPreview": "Preview",
     "markdownHint": "Markdown works, e.g. **bold**, - list",
-    "previewEmpty": "Nothing to preview yet"
+    "previewEmpty": "Nothing to preview yet",
+    "review": {
+      "current": "Current version",
+      "proposed": "Proposed version",
+      "same": "The text is the same as the current version.",
+      "unchanged": "{n} unchanged lines (show)",
+      "proposalChip": "Proposed new version",
+      "due": "May be out of date",
+      "dueReason": {
+        "review_period": "Nobody has checked this for longer than the review period. Is it still correct?",
+        "source_changed": "A file this entry cites has changed since it was written. Is it still correct?"
+      },
+      "stillCorrect": "Still correct",
+      "intro": "A runner agent proposes this new version of an entry. Compare it with the current one, then confirm it, keep the current one, or edit it first.",
+      "noCurrent": "The entry this would replace is no longer current.",
+      "sources": "Sources",
+      "otherEntry": "Another knowledge entry",
+      "checkedAt": "Last checked {time}",
+      "keep": "Keep the current version",
+      "edit": "Edit before confirming",
+      "accept": "Confirm the new version",
+      "dueFilter": "May be out of date"
+    },
+    "refresh": {
+      "title": "Knowledge refresh",
+      "intro": "A runner agent reviews knowledge that may be out of date (up to 10 entries a day) and proposes new versions. They show in the list below as proposed versions until someone confirms them."
+    }
   },
   "ai": {
     "title": "AI settings",
@@ -651,7 +688,17 @@
     "funMode": "Playful touches in the portal",
     "funHint": "A small star on the logo, a playful line on empty, loading and error pages, and a hidden keyboard surprise. Never in work data, tables, notifications or email. The sign-in page has its own switch (see the operations guide).",
     "funOn": "Fun touches are on",
-    "funOff": "Fun touches are off"
+    "funOff": "Fun touches are off",
+    "runnerMinutes": {
+      "label": "Runner minutes a month",
+      "hint": "Agent tasks stop at the limit; PMs are told at 80%. Empty = no limit.",
+      "unit": "min",
+      "invalid": "Enter whole minutes from 0 to 45000, or leave empty for no limit.",
+      "used": "{n} of {budget} min used this month",
+      "usedNoLimit": "{n} min used this month (no limit)",
+      "deptCard": "Runner minutes",
+      "deptHint": "Monthly runner time for agent tasks across all projects. Each project also has its own limit (600 min to start). Empty = no limit."
+    }
   },
   "chat": {
     "threads": "Conversations",
@@ -2568,7 +2615,7 @@
         },
         "searchPriceUsd": {
           "label": "Price per search (USD)",
-          "help": "Counted toward the AI budget for SearXNG, Brave or Tavily searches. Native search uses the provider price."
+          "help": "Counted toward the AI budget for SearXNG, Brave or Tavily searches. Empty: the backend's list price (Brave $0.005, Tavily $0.008, SearXNG free). Native search uses the provider price."
         },
         "blockedDomains": {
           "label": "Blocked sites",
@@ -3471,7 +3518,7 @@
       "1": "In GitLab, open Settings → Webhooks of the group (one hook covers every project in it) or the project",
       "2": "Paste the URL above into the URL field",
       "3": "Set the Secret token to this connection’s webhook secret",
-      "4": "Select Merge request, Pipeline, Comments and Deployment events, then save"
+      "4": "Select Merge request, Pipeline, Comments, Deployment and Push events, then save"
     },
     "dialog": {
       "addTitle": "Add a GitLab connection",
@@ -3525,7 +3572,7 @@
       "1": "On GitHub, open Settings → Webhooks of the organisation (covers every repository) or the repository, then Add webhook",
       "2": "Paste the URL above as the Payload URL and choose Content type application/json",
       "3": "Set the Secret to this connection’s webhook secret",
-      "4": "Choose Pull requests, Issue comments, Check suites, Check runs, Statuses, Workflow runs and Deployment statuses, then save"
+      "4": "Choose Pull requests, Issue comments, Check suites, Check runs, Statuses, Workflow runs, Deployment statuses and Pushes, then save"
     },
     "app": {
       "title": "Create a GitHub App",
@@ -3587,7 +3634,8 @@
       "discard": "Discard",
       "cancel": "Cancel",
       "goal": "Goal",
-      "showGoal": "Show goal"
+      "showGoal": "Show goal",
+      "schedule": "Scheduled"
     },
     "confidence": {
       "high": "High confidence",
@@ -3606,8 +3654,12 @@
       "task_not_on_work_item": "That task is not on this work item",
       "repo_not_linked": "A repository is not linked to this project",
       "not_cancellable": "The task has already finished",
-      "not_submitted": "There is no result to decide on yet"
-    }
+      "not_submitted": "There is no result to decide on yet",
+      "budget_exceeded": "This month's runner minutes are used up",
+      "read_only_task": "This task may not write knowledge",
+      "not_in_task": "That entry is not part of this task"
+    },
+    "monthMinutesOf": "Runner time this month: {n} of {budget} min"
   },
   "testEnv": {
     "title": "Test environment",

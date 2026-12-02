@@ -455,7 +455,7 @@ describe('workTask (agent task)', () => {
       { taskId: TASK_ID },
     )
     expect(res).toMatchObject({ status: 'submitted', mrUrl: null })
-    expect(seen!.agent).toEqual({ exec: true, web: false })
+    expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false })
     expect(seen!.files).toEqual(['group-demo'])
     expect(seen!.head).toBe('HEAD')
     expect(seen!.timeoutMs).toBe(5 * 60_000)

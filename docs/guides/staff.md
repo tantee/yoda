@@ -105,6 +105,14 @@ development, testing, close), and each step holds tasks for people and AI.
 ![The AI intake setting under the autonomy setting](../images/staff-project-ai-intake.webp)
 - **Knowledge** holds the project's facts, decisions and documents, shared by people and AI. Facts the AI saves
   from chat stay drafts until a person confirms them.
+- **May be out of date** (1.21): confirmed knowledge nobody has checked for the project's review period (90 days
+  to start), or whose cited file changed in the repository, shows this chip; the AI is told too. Open it and
+  choose **Still correct** if it is. With **Knowledge refresh** on (**Members & settings**: on by default in
+  auto-assign projects, off in propose projects until a PM turns it on), a runner agent reviews up to 10 such
+  entries a day: it marks the ones still correct and proposes new versions of the others. A proposed version
+  shows as **Proposed new version**: open it to see the current and the proposed text side by side, then
+  **Confirm the new version**, **Keep the current version**, or **Edit before confirming**. Nothing changes until
+  a person decides. The refresh runs show at the top of the Knowledge tab.
 
 ## Chat and the AI secretary
 

@@ -2,6 +2,7 @@ import type { MergeRequestState, PipelineStatus } from '@yoda/shared'
 import { timingSafeEqual } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { markSourcesChanged, pushedFiles } from '../knowledge/due.js'
 import type { Tx } from '../db/client.js'
 import { codeHostConnections, events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { createEntry } from '../knowledge/service.js'
@@ -110,6 +111,20 @@ const NoteHook = z.object({
   issue: z.object({ iid: z.number().int() }).nullish(),
 })
 
+const PushCommit = z.object({
+  added: z.array(z.string()).nullish(),
+  modified: z.array(z.string()).nullish(),
+  removed: z.array(z.string()).nullish(),
+})
+
+/** A push (GitLab sends at most 20 commits with their changed files). */
+const PushHook = z.object({
+  object_kind: z.literal('push'),
+  project: Project.extend({ default_branch: z.string().nullish() }),
+  ref: z.string(),
+  commits: z.array(PushCommit).max(1000).default([]),
+})
+
 const DeploymentHook = z.object({
   object_kind: z.literal('deployment'),
   project: Project,
@@ -182,6 +197,9 @@ export async function handleWebhook(
     } else if (kind === 'deployment') {
       const p = DeploymentHook.safeParse(body)
       if (p.success) result = await onDeployment(ctx, p.data, via.scope)
+    } else if (kind === 'push') {
+      const p = PushHook.safeParse(body)
+      if (p.success) result = await onPush(ctx, p.data, via.scope)
     }
     if (via.connectionId) await ctx.tx.update(codeHostConnections).set({ lastWebhookAt: sql`now()` }).where(eq(codeHostConnections.id, via.connectionId))
     // The 1.8.x status (kept for a rollback): the legacy connection's deliveries.
@@ -209,6 +227,22 @@ async function onDeployment(ctx: WorkCtx, hook: z.infer<typeof DeploymentHook>, 
   }
   for (const repo of repos) await upsertDeployment(ctx.tx, repo.id, deployment)
   await queueSweepForRepos(ctx, repos.map((r) => r.id))
+  return OK
+}
+
+/**
+ * A push to a repo's default branch: knowledge that cites a changed file becomes due for review at once (agent
+ * tasks §5.4). Other branches change nothing.
+ */
+async function onPush(ctx: WorkCtx, hook: z.infer<typeof PushHook>, scope: RepoScope): Promise<WebhookResult> {
+  const repos = await reposOf(ctx.tx, hook.project.id, scope)
+  const files = pushedFiles(hook.commits)
+  if (!repos.length || !files.length) return IGNORED
+  for (const repo of repos) {
+    const branch = repo.defaultBranch ?? hook.project.default_branch
+    if (!branch || hook.ref !== `refs/heads/${branch}`) continue
+    await markSourcesChanged(ctx.tx, repo, files)
+  }
   return OK
 }
 

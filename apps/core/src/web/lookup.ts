@@ -3,6 +3,7 @@ import { AiFailed, AiRefused, type AiGateway, type BillingTarget } from '../ai/g
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { webLookups } from '../db/schema.js'
+import searchPrices from '../ai/search-prices.json' with { type: 'json' }
 import type { OutboundPolicy } from '../settings/outbound.js'
 import { FetchRefused, fetchPage } from './fetch.js'
 import { checkQuery, checkUrl, sensitiveTerms, type SensitiveTerms } from './query-filter.js'
@@ -33,6 +34,11 @@ export type WebLookupScope = {
   /** Lookups already made in this run (agent runs span many tool calls) and the run's limits. */
   done?: { searches: number; fetches: number }
   limits?: { searches: number; fetches: number }
+  /**
+   * Takes one lookup from a limit kept outside this object (an agent run's counters, shared by every core instance
+   * and tool call): false when it is used up. Checked atomically, so parallel calls never pass the limit.
+   */
+  reserve?: (kind: 'search' | 'fetch') => Promise<boolean>
   /** URLs earlier searches of this run returned (agent runs make one lookup per tool call); filled as it searches. */
   known?: Set<string>
 }
@@ -66,6 +72,14 @@ export const REFUSAL_TEXT: Record<string, string> = {
 /** What the log keeps of a URL: scheme, host and path (a query string may hold tokens or data). */
 export function redactUrl(url: URL): string {
   return `${url.protocol}//${url.host}${url.pathname}`.slice(0, 500)
+}
+
+/**
+ * What one search of a configured backend costs: the admin's price when set, else the backend's list price
+ * (search-prices.json: Brave $5 and Tavily about $8 per 1000 searches, SearXNG free).
+ */
+export function searchPrice(config: { webSearchPriceUsd?: number | null }, backend: string): number {
+  return config.webSearchPriceUsd ?? (searchPrices as Record<string, number>)[backend] ?? 0
 }
 
 const httpUrl = (u: string) => /^https?:\/\//i.test(u)
@@ -111,6 +125,7 @@ export function createWebLookup(deps: WebLookupDeps, scope: WebLookupScope) {
       await log('search', `[refused: ${bad}]`, false, { reason: bad })
       return { ok: false, refused: bad }
     }
+    if (scope.reserve && !(await scope.reserve('search'))) return { ok: false, refused: 'limit' }
     searches++
     const backend = searchBackend(deps.config)
     try {
@@ -126,7 +141,7 @@ export function createWebLookup(deps: WebLookupDeps, scope: WebLookupScope) {
           await deps.ai.billWebSearch({ billing: scope.billing, provider: backend, costUsd: null, ok: false, error: err instanceof SearchFailed ? err.reason : 'backend_error' })
           throw err
         }
-        await deps.ai.billWebSearch({ billing: scope.billing, provider: backend, costUsd: deps.config.webSearchPriceUsd ?? 0, ok: true })
+        await deps.ai.billWebSearch({ billing: scope.billing, provider: backend, costUsd: searchPrice(deps.config, backend), ok: true })
       }
       // An allowlist drops results outside it; a blocked domain never shows.
       results = results.filter((r) => {
@@ -169,6 +184,7 @@ export function createWebLookup(deps: WebLookupDeps, scope: WebLookupScope) {
         return { ok: false, refused: bad }
       }
     }
+    if (scope.reserve && !(await scope.reserve('fetch'))) return { ok: false, refused: 'limit' }
     fetches++
     try {
       const page = await fetchPage(target, policy, outbound)

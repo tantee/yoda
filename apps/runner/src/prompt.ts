@@ -31,7 +31,7 @@ export function buildPrompt(pack: { text: string; code: RunCode }, runId: string
  * The prompt of an agent task (read-only, report out): fixed rules, core's task text, the rules again. The final
  * message is the report; it ends with a `<!--yoda-result {...}-->` note (see `splitAgentResult`).
  */
-export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: string, opts: { exec: boolean; web?: boolean; withPatch: boolean; repoDirs: { path: string; dir: string }[] }): string {
+export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: string, opts: { exec: boolean; web?: boolean; withPatch: boolean; knowledge?: boolean; repoDirs: { path: string; dir: string }[] }): string {
   const where = opts.repoDirs.length
     ? opts.repoDirs.map((r) => `   - ${r.path}: ./${r.dir}`).join('\n')
     : '   (no repository: work from the task text and the yoda tools)'
@@ -46,6 +46,11 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
       ? '2. You may run the commands this runner allows (for example the test suite) to reproduce or check something. Nothing else.'
       : '2. Do not run commands other than reading files and git history (log, show, grep, blame, diff).',
     `3. Use the \`yoda\` MCP tools with runId "${runId}": project_context and search_knowledge to look things up, post_progress with a short note now and then (it shows on the task card).${opts.web ? ' For outside facts use web_search and fetch_url (public terms only in queries: no patient data, people, internal names or hosts); cite each web page you use as evidence by its URL. Never use your own web tools.' : ' The web is not allowed for this task.'}`,
+    ...(opts.knowledge
+      ? [
+          '3a. This task hands back knowledge: list_stale_knowledge gives the entries to review. For each one, mark_knowledge_checked (with the commit you checked) when it is still correct, or write_knowledge with supersedes set to its id and the full corrected text, plus sources ({repo, path, commit} or {url}) for what you relied on. Never edit files to do this.',
+        ]
+      : []),
     '4. Never ask a person: when something is unclear, take the sensible reading, say so in the report, and say what is left open.',
     '5. Your final message is the report, in Markdown, in the language of the goal (Thai or English). Start with the direct answer. Cite code as `repo/path:line`.',
     opts.withPatch

@@ -29,7 +29,7 @@ interface GroupState {
  * total from `x-total-count`), progress drafts collapsed in their own group; a search shows a flat result list.
  * Uploading is a button; files are listed in a table.
  */
-const props = defineProps<{ projectId: string; isMember?: boolean }>()
+const props = defineProps<{ projectId: string; isMember?: boolean; canManage?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const { t } = useI18n()
@@ -41,6 +41,8 @@ const { width } = useDisplay()
 const q = ref('')
 const type = ref<KnowledgeType | null>(null)
 const status = ref<KnowledgeStatus | null>(null)
+/** Only entries due for review ("may be out of date"). */
+const dueOnly = ref(false)
 const hits = ref<KnowledgeSearchHit[] | null>(null)
 const attachments = ref<Attachment[]>([])
 const error = ref('')
@@ -75,7 +77,7 @@ async function loadGroup(g: Group) {
   s.loading = true
   try {
     const res = await api.raw<KnowledgeEntry[]>('/knowledge', {
-      query: { projectId: props.projectId, type: g.type, status: g.status ?? undefined, limit: PAGE, offset: (s.page - 1) * PAGE },
+      query: { projectId: props.projectId, type: g.type, status: g.status ?? undefined, due: dueOnly.value ? 1 : undefined, limit: PAGE, offset: (s.page - 1) * PAGE },
     })
     if (mine !== seqs[g.key]) return
     s.entries = res._data ?? []
@@ -108,6 +110,7 @@ async function loadSearch(term: string) {
     let list = await api<KnowledgeSearchHit[]>('/knowledge/search', { query: { q: term, projectId: props.projectId } })
     if (type.value) list = list.filter(e => e.type === type.value)
     if (status.value) list = list.filter(e => e.status === status.value)
+    if (dueOnly.value) list = list.filter(e => !!e.due)
     if (mine !== searchSeq) return
     hits.value = list
     error.value = ''
@@ -145,7 +148,7 @@ watch(q, () => {
   if (timer) clearTimeout(timer)
   timer = setTimeout(loadEntries, 300)
 })
-watch([type, status], () => {
+watch([type, status, dueOnly], () => {
   for (const k of Object.keys(state)) state[k]!.page = 1
   loadEntries()
 })
@@ -162,8 +165,10 @@ function open(id: string | null) {
   dialogOpen.value = true
 }
 
+const refresh = ref<{ reload: () => Promise<void> } | null>(null)
+
 async function onSaved() {
-  await loadEntries()
+  await Promise.all([loadEntries(), refresh.value?.reload()])
   emit('changed')
 }
 
@@ -202,10 +207,22 @@ const source = (e: KnowledgeEntry) => t(`knowledge.sources.${e.sourceKind}`)
       <v-text-field v-model="q" :placeholder="t('knowledge.search')" :aria-label="t('knowledge.search')" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" class="knowledge-filters__search" data-testid="knowledge-search" />
       <v-select v-model="type" :items="TYPES.map(x => ({ title: t(`knowledge.types.${x}`), value: x }))" :label="t('knowledge.type')" clearable hide-details density="compact" class="knowledge-filters__select" data-testid="knowledge-type" />
       <v-select v-model="status" :items="STATUSES.map(x => ({ title: t(`knowledge.statuses.${x}`), value: x }))" :label="t('knowledge.status')" clearable hide-details density="compact" class="knowledge-filters__select" data-testid="knowledge-status" />
+      <v-chip
+        :color="dueOnly ? 'warning' : undefined"
+        :variant="dueOnly ? 'tonal' : 'outlined'"
+        prepend-icon="mdi-clock-alert-outline"
+        filter
+        :model-value="dueOnly"
+        :aria-pressed="dueOnly"
+        data-testid="knowledge-due-filter"
+        @click="dueOnly = !dueOnly"
+      >{{ t('knowledge.review.dueFilter') }}</v-chip>
       <v-spacer />
       <v-btn variant="outlined" prepend-icon="mdi-upload-outline" data-testid="upload-open" @click="uploadOpen = true">{{ t('knowledge.uploadFile') }}</v-btn>
       <v-btn color="primary" prepend-icon="mdi-plus" data-testid="add-entry" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
     </div>
+
+    <ProjectKnowledgeRefresh ref="refresh" :project-id="projectId" :can-manage="canManage ?? false" @changed="loadEntries" />
 
     <!-- Search: one flat list of hits. -->
     <template v-if="hits">
@@ -221,6 +238,8 @@ const source = (e: KnowledgeEntry) => t(`knowledge.sources.${e.sourceKind}`)
                 <v-chip size="x-small" variant="outlined">{{ t(`knowledge.types.${e.type}`) }}</v-chip>
                 <StatusChip kind="knowledge" :value="e.status" :label="t(`knowledge.statuses.${e.status}`)" size="x-small" data-testid="status-chip" />
                 <v-chip v-if="e.noAi" size="x-small" color="warning" data-testid="no-ai-chip">{{ t('knowledge.noAi') }}</v-chip>
+                <v-chip v-if="e.due" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-clock-alert-outline" data-testid="due-chip">{{ t('knowledge.review.due') }}</v-chip>
+                <v-chip v-if="e.supersedesId && e.status === 'draft'" size="x-small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="proposal-chip">{{ t('knowledge.review.proposalChip') }}</v-chip>
                 <span>{{ source(e) }}<template v-if="e.createdByName"> · {{ e.createdByName }}</template> · {{ date(e.createdAt) }}</span>
               </span>
             </button>
@@ -264,6 +283,8 @@ const source = (e: KnowledgeEntry) => t(`knowledge.sources.${e.sourceKind}`)
                   <span class="knowledge-row__meta text-caption text-medium-emphasis">
                     <StatusChip kind="knowledge" :value="e.status" :label="t(`knowledge.statuses.${e.status}`)" size="x-small" data-testid="status-chip" />
                     <v-chip v-if="e.noAi" size="x-small" color="warning" data-testid="no-ai-chip">{{ t('knowledge.noAi') }}</v-chip>
+                    <v-chip v-if="e.due" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-clock-alert-outline" data-testid="due-chip">{{ t('knowledge.review.due') }}</v-chip>
+                    <v-chip v-if="e.supersedesId && e.status === 'draft'" size="x-small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="proposal-chip">{{ t('knowledge.review.proposalChip') }}</v-chip>
                     <span>{{ source(e) }}<template v-if="e.createdByName"> · {{ e.createdByName }}</template> · {{ date(e.createdAt) }}</span>
                   </span>
                 </button>

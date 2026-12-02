@@ -27,7 +27,9 @@ import { workItemShortId } from '../gitlab/webhook.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
 import { recordAgentEvent, type AgentTaskRow } from './service.js'
+import { minutesUse, overBudget, warnMinutes } from './budget.js'
 import { webPolicy } from '../web/policy.js'
+import { refreshList } from './knowledge.js'
 import { WEB_RULES } from '../web/tools.js'
 
 type RunRow = typeof agentRuns.$inferSelect
@@ -39,7 +41,7 @@ const LIST_LIMIT = 20
 export const TIMEOUT_GRACE_MINUTES = 10
 const NOTE_EXCERPT = 300
 
-const priorityRank = sql`case ${workItems.priority} when 'urgent' then 0 when 'high' then 1 when 'normal' then 2 else 3 end`
+const priorityRank = sql`case coalesce(${workItems.priority}, 'normal') when 'urgent' then 0 when 'high' then 1 when 'normal' then 2 else 3 end`
 
 /** Is `runId` a run of an agent task (any state)? */
 export async function isAgentRun(deps: Pick<RunnerDeps, 'db'>, runId: string): Promise<boolean> {
@@ -93,42 +95,50 @@ const excerpt = (s: string, n: number) => {
 /**
  * Queued agent tasks a runner may claim, urgent work items first then oldest (at most 20): the runner has the
  * `agent` capability and asked for them with its repo keys; the project is not no-AI and the owner sees it; the
- * work item is active; every repo the task reads is among the runner's keys.
+ * work item is active; every repo the task reads is among the runner's keys; the project's and the department's
+ * runner minutes are not spent (D10). Tasks with no work item (knowledge refresh) only when the runner handles
+ * them (`unanchored`, runner 1.21+): an older runner's tool output check requires a work item id.
  */
-export async function listAvailableAgentTasks(deps: RunnerDeps, rc: RunnerCtx, repoKeys: string[]): Promise<AvailableTask[]> {
+export async function listAvailableAgentTasks(deps: RunnerDeps, rc: RunnerCtx, repoKeys: string[], unanchored = false): Promise<AvailableTask[]> {
   if (!rc.runner.capabilities.includes('agent')) return []
   const keys = new Set(repoKeys.map((k) => k.toLowerCase()))
   const visible = rc.owner.isAdmin
     ? undefined
     : sql`exists (select 1 from ${projectMembers} pm where pm.project_id = ${agentTasks.projectId} and pm.person_id = ${rc.owner.id})`
+  const anchor = unanchored
+    ? sql`(${agentTasks.workItemId} is null or ${workItems.state} = 'active')`
+    : sql`(${agentTasks.workItemId} is not null and ${workItems.state} = 'active')`
   const rows = await deps.db
     .select({ a: agentTasks, w: workItems, projectName: projects.name })
     .from(agentTasks)
     .innerJoin(projects, eq(projects.id, agentTasks.projectId))
-    .innerJoin(workItems, eq(workItems.id, agentTasks.workItemId))
-    .where(and(eq(agentTasks.state, 'queued'), eq(projects.noAi, false), eq(workItems.state, 'active'), visible))
+    .leftJoin(workItems, eq(workItems.id, agentTasks.workItemId))
+    .where(and(eq(agentTasks.state, 'queued'), eq(projects.noAi, false), anchor, visible))
     .orderBy(priorityRank, asc(agentTasks.createdAt), asc(agentTasks.id))
     .limit(100)
   const repos = await reposOf(deps.db, [...new Set(rows.flatMap((r) => r.a.repoIds))])
   const repoOf = new Map(repos.map((r) => [r.id, r]))
-  const hidden = await sensitiveDefectIds(deps.db, rows.map((r) => r.w.id))
+  const hidden = await sensitiveDefectIds(deps.db, rows.flatMap((r) => (r.w ? [r.w.id] : [])))
+  const spent = new Map<string, boolean>()
   const out: AvailableTask[] = []
   for (const { a, w, projectName } of rows) {
     if (out.length >= LIST_LIMIT) break
     const own = a.repoIds.map((id) => repoOf.get(id)).filter((r): r is RepoRow => !!r)
     if (!own.every((r) => reaches(keys, r))) continue
+    if (!spent.has(a.projectId)) spent.set(a.projectId, overBudget(await minutesUse(deps.db, a.projectId)))
+    if (spent.get(a.projectId)) continue
     const preset = AGENT_PRESETS[a.presetKey as keyof typeof AGENT_PRESETS] ?? AGENT_PRESETS.custom
     out.push(
       AvailableTask.parse({
         kind: 'agent',
         taskId: a.id,
         title: { th: `${preset.title.th}: ${excerpt(a.goal, 80)}`, en: `${preset.title.en}: ${excerpt(a.goal, 80)}` },
-        workItemId: w.id,
-        workItemTitle: aiTitle(w, hidden, 'en'),
+        workItemId: w?.id ?? null,
+        workItemTitle: w ? aiTitle(w, hidden, 'en') : '',
         projectName,
         capability: 'agent',
         stepKey: '',
-        priority: w.priority,
+        priority: w?.priority ?? 'normal',
         createdAt: a.createdAt.toISOString(),
       }),
     )
@@ -172,6 +182,8 @@ export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string
     }
     const refusal = await checkSafeguards(tx, { runner, owner: rc.owner }, { unattended: runner.mode === 'unattended', projectId: row.projectId, now })
     if (refusal) throw invalidState(refusal)
+    // D10: no run starts once the project's or the department's runner minutes for the month are spent.
+    if (overBudget(await minutesUse(tx, row.projectId))) throw invalidState('budget_exceeded')
     const [run] = await tx
       .insert(agentRuns)
       .values({ agentTaskId: row.id, runnerId: runner.id, ownerId: rc.owner.id, startedAt: now, heartbeatAt: now, leaseExpiresAt: leaseFrom(deps, now) })
@@ -198,7 +210,7 @@ export async function liveAgentRun(deps: RunnerDeps, rc: RunnerCtx, runId: strin
 }
 
 /** Locks the run's agent task (global order), then the run row, which must still be live. */
-async function lockLiveAgentRun(tx: Tx, rc: RunnerCtx, runId: string, now: Date): Promise<{ run: AgentRunRow; task: AgentTaskRow }> {
+export async function lockLiveAgentRun(tx: Tx, rc: RunnerCtx, runId: string, now: Date): Promise<{ run: AgentRunRow; task: AgentTaskRow }> {
   const ref = await requireAnyLiveRun(tx, rc, runId, now)
   if (!ref.agentTaskId) throw invalidState('run_not_active')
   const task = await lockAgentTask(tx, ref.agentTaskId)
@@ -241,7 +253,8 @@ export async function getAgentContextPack(
   if (!project) throw notFound()
   if (project.noAi) throw invalidState('no_ai')
   const preset = AGENT_PRESETS[a.presetKey as keyof typeof AGENT_PRESETS] ?? AGENT_PRESETS.custom
-  const [requester] = await deps.db.select({ name: people.displayName }).from(people).where(eq(people.id, a.createdBy))
+  const [requester] = a.createdBy ? await deps.db.select({ name: people.displayName }).from(people).where(eq(people.id, a.createdBy)) : []
+  const writesKnowledge = a.outputs.includes('knowledge')
   const repos = await reposOf(deps.db, a.repoIds)
   const code: RunCode = {
     repos: repos.map((r) => ({ repoId: r.id, path: r.path, webUrl: r.webUrl, defaultBranch: r.defaultBranch, issueIid: null, issueUrl: null, host: hostOf(r.webUrl), connection: r.connection })),
@@ -252,7 +265,7 @@ export async function getAgentContextPack(
   const lines = [
     '# Agent task',
     '',
-    `**${preset.title.en}** / ${preset.title.th} (preset \`${preset.key}\`), asked by ${requester?.name ?? 'a staff member'}.`,
+    `**${preset.title.en}** / ${preset.title.th} (preset \`${preset.key}\`), ${a.createdBy ? `asked by ${requester?.name ?? 'a staff member'}` : 'started by the knowledge-refresh schedule'}.`,
     '',
     '## Goal (the person\'s words)',
     '',
@@ -269,7 +282,7 @@ export async function getAgentContextPack(
       ? '- Commands: you may run the commands this runner allows (for example the test suite) inside the repositories; nothing else.'
       : '- Commands: do not run commands other than reading files and git history.',
     `- Time: about ${a.timeoutMinutes} minutes; the run is stopped after that. Cost cap: about $${Number(a.maxCostUsd).toFixed(2)}.`,
-    `- Hand back: a report${withPatch ? ' and, when you have one, a proposed patch as a ```diff block (not applied)' : ''}.`,
+    `- Hand back: a report${withPatch ? ' and, when you have one, a proposed patch as a ```diff block (not applied)' : ''}${writesKnowledge ? '; knowledge goes through the yoda write_knowledge and mark_knowledge_checked tools only (drafts people confirm)' : ''}.`,
     web
       ? '- Web: you may use the yoda web_search and fetch_url tools (never your own web tools). Cite every web page you use as evidence with its URL.'
       : '- Web: not allowed for this task.',
@@ -314,6 +327,13 @@ export async function getAgentContextPack(
       }
     }
   }
+  if (a.presetKey === 'refresh') {
+    const entries = await refreshList(deps.db, a)
+    lines.push('# Knowledge to review', '', 'Read each one with list_stale_knowledge (full text and sources).', '')
+    for (const e of entries) lines.push(`- \`${e.id}\` ${e.title.replace(/\s+/g, ' ')}${e.due === 'source_changed' ? ' (a cited file changed)' : ''}`)
+    if (!entries.length) lines.push('Nothing is left to review: report that and submit.')
+    lines.push('')
+  }
   const block = await projectContextBlock(deps.db, a.projectId, { withPeople: true })
   if (block) lines.push('# What Yoda knows about this project (look here before asking)', '', block, '')
   const hits = await searchKnowledge(deps.db, SYSTEM_ME, { query: a.goal.slice(0, 400), projectId: a.projectId, limit: 6, forAi: true }, deps.ai)
@@ -340,7 +360,9 @@ export async function agentProjectContext(deps: RunnerDeps, rc: RunnerCtx, input
   if (project.noAi) throw invalidState('no_ai')
   const block = await projectContextBlock(deps.db, projectId, { withPeople: true })
   if (block === null) throw invalidState('no_ai')
-  return `${block}\nThis run is an agent task: it is read-only and hands back a report; it does not write knowledge.`
+  return task.outputs.includes('knowledge')
+    ? `${block}\nThis run is an agent task: it does not change code; it hands back a report and proposes knowledge (write_knowledge with supersedes, mark_knowledge_checked) for people to confirm.`
+    : `${block}\nThis run is an agent task: it is read-only and hands back a report; it does not write knowledge.`
 }
 
 /** `search_knowledge` for an agent run: its project and department-wide knowledge, never "do not send to AI". */
@@ -360,6 +382,15 @@ const timedOut = (run: Pick<RunRow, 'startedAt'>, task: Pick<AgentTaskRow, 'time
 export async function agentHeartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: string): Promise<{ leaseExpiresAt: string }> {
   const now = nowOf(deps)
   const { run, task } = await liveAgentRun(deps, rc, runId)
+  // D10: at 100% of the project's or the department's runner minutes the run is stopped (the task fails).
+  if (task.state === 'running' && !timedOut(run, task, now) && overBudget(await minutesUse(deps.db, task.projectId))) {
+    await runWork(deps, asOwner(rc), async (ctx) => {
+      const live = await lockLiveAgentRun(ctx.tx, rc, runId, now).catch(() => null)
+      if (!live) return
+      await endAgentRun(ctx, live.run, live.task, { state: 'released', reason: 'budget_exceeded', error: 'budget_exceeded', failTask: true, now })
+    })
+    throw invalidState('budget_exceeded')
+  }
   if (task.state !== 'running' || timedOut(run, task, now)) {
     await runWork(deps, asOwner(rc), async (ctx) => {
       const live = await lockLiveAgentRun(ctx.tx, rc, runId, now).catch(() => null)
@@ -485,6 +516,7 @@ export async function endAgentRun(
     .where(and(eq(agentRuns.id, run.id), eq(agentRuns.state, 'running'), opts.where))
     .returning()
   if (!ended) return false
+  await warnMinutes(ctx, task.projectId)
   const event = { released: 'run.released', failed: 'run.failed', expired: 'run.expired', succeeded: 'run.succeeded' } as const
   await recordEvent(ctx, {
     type: event[opts.state],

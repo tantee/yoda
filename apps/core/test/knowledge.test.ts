@@ -110,6 +110,44 @@ describe('knowledge API', () => {
     await app.close()
   })
 
+  it('review routes: check an entry, accept a proposed version (edited), keep the old one; due filter', async () => {
+    await setup()
+    const p = await newProject()
+    const v1 = await create(dev, { scope: 'project', projectId: p, type: 'fact', title: 'Potassium range', body: 'Old analyser' })
+    const old = new Date(Date.now() - 120 * 86_400_000)
+    await app.deps.db.update(knowledgeEntries).set({ createdAt: old }).where(eq(knowledgeEntries.id, v1.id))
+    const due = await call(dev, 'GET', `/knowledge?projectId=${p}&due=1`)
+    expect((due.json() as KnowledgeEntry[]).map((e) => [e.id, e.due])).toEqual([[v1.id, 'review_period']])
+    const checked = await call(dev, 'POST', `/knowledge/${v1.id}/check`)
+    expect(checked.statusCode).toBe(200)
+    expect(checked.json()).toMatchObject({ id: v1.id, due: null, checkedAt: expect.any(String) })
+    expect((await call(dev, 'GET', `/knowledge?projectId=${p}&due=1`)).json()).toEqual([])
+    const [ev] = await app.deps.db.select().from(events).where(eq(events.type, 'knowledge.checked'))
+    expect(ev?.payload).toMatchObject({ entryId: v1.id })
+
+    const proposal = async (body: string) => {
+      const [d] = await app.deps.db
+        .insert(knowledgeEntries)
+        .values({ lineageId: crypto.randomUUID(), version: 1, scope: 'project', projectId: p, type: 'fact', title: 'Potassium range', body, status: 'draft', sourceKind: 'ai', supersedesId: v1.id })
+        .returning()
+      return d!.id
+    }
+    const d1 = await proposal('New analyser ABC')
+    // Not a proposal: refused.
+    expect((await call(pm, 'POST', `/knowledge/${v1.id}/accept-version`, {})).statusCode).toBe(409)
+    const acc = await call(pm, 'POST', `/knowledge/${d1}/accept-version`, { body: 'New analyser ABC (2026)' })
+    expect(acc.statusCode).toBe(200)
+    const v2 = acc.json() as KnowledgeEntry
+    expect(v2).toMatchObject({ lineageId: v1.lineageId, version: 2, status: 'confirmed', body: 'New analyser ABC (2026)', supersedesId: null, due: null })
+    const d2 = await proposal('Something else')
+    // A proposal made against v1 is applied to the live version (v2).
+    const kept = await call(pm, 'POST', `/knowledge/${d2}/keep-version`)
+    expect(kept.statusCode).toBe(200)
+    expect(kept.json()).toMatchObject({ id: v2.id, version: 2 })
+    expect((await call(pm, 'POST', `/knowledge/${d2}/keep-version`)).statusCode).toBe(409)
+    expect((await call(outsider, 'POST', `/knowledge/${v2.id}/check`)).statusCode).toBe(404)
+  })
+
   it('versions an entry on update; the superseded version is listed but not searched', async () => {
     await setup()
     const p = await newProject()

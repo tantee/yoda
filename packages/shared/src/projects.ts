@@ -23,9 +23,24 @@ export const Project = z.object({
   webBlockedDomains: z.array(z.string()).default([]),
   /** When set, only these domains are fetched for this project (and search results outside them dropped). */
   webAllowedDomains: z.array(z.string()).default([]),
+  /** Days after which confirmed knowledge is due for review (D7, default 90). */
+  knowledgeReviewDays: z.number().int().default(90),
+  /** Scheduled knowledge refresh by a runner agent (D7): null follows the default, on for `auto-assign` projects. */
+  knowledgeRefresh: z.boolean().nullable().default(null),
+  /** Monthly runner minutes for agent tasks (D10); null = no limit. */
+  runnerMinutesBudget: z.number().int().nullable().default(600),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
+
+/** Whether due knowledge is refreshed on a schedule: on in `auto-assign` projects unless turned off, opt-in in `propose`. */
+export function knowledgeRefreshOn(p: { autonomy: string; knowledgeRefresh: boolean | null; noAi?: boolean }): boolean {
+  if (p.noAi) return false
+  return p.knowledgeRefresh ?? p.autonomy === 'auto-assign'
+}
+
+/** Runner minutes a month: whole minutes, at most a month's worth. */
+export const RunnerMinutesBudget = z.number().int().min(0).max(45_000)
 
 /** Whether the AI may complete intake in this project: `auto-assign` only, on unless turned off. */
 export function aiIntakeOn(p: { autonomy: string; aiIntake: boolean | null }): boolean {
@@ -77,6 +92,9 @@ export const ProjectPatch = z
     webEnabled: z.boolean(),
     webBlockedDomains: WebDomainList,
     webAllowedDomains: WebDomainList,
+    knowledgeReviewDays: z.number().int().min(7).max(730),
+    knowledgeRefresh: z.boolean().nullable(),
+    runnerMinutesBudget: RunnerMinutesBudget.nullable(),
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

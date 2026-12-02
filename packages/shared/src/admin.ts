@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AiUsage } from './knowledge.js'
-import { AiBudgetUsd } from './projects.js'
+import { AiBudgetUsd, RunnerMinutesBudget } from './projects.js'
 
 /**
  * Department-wide settings on the admin AI page: the AI budget (project-less AI calls are billed to it, null = no
@@ -10,6 +10,9 @@ export const DepartmentAiSettings = z.object({
   aiBudgetUsd: z.number().nullable(),
   funMode: z.boolean(),
   usage: AiUsage,
+  /** Runner minutes a month for agent tasks across the department (D10, null = no limit), and this month's use. */
+  runnerMinutesBudget: z.number().int().nullable().default(null),
+  runnerMinutes: z.number().int().default(0),
 })
 export type DepartmentAiSettings = z.infer<typeof DepartmentAiSettings>
 
@@ -18,8 +21,11 @@ export const DepartmentAiSettingsPatch = z
   .object({
     aiBudgetUsd: AiBudgetUsd.nullable().optional(),
     funMode: z.boolean().optional(),
+    runnerMinutesBudget: RunnerMinutesBudget.nullable().optional(),
   })
-  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined, { message: 'empty_patch' })
+  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined || p.runnerMinutesBudget !== undefined, {
+    message: 'empty_patch',
+  })
 export type DepartmentAiSettingsPatch = z.infer<typeof DepartmentAiSettingsPatch>
 
 /** Read-only look-and-feel settings for every signed-in user's portal shell (`GET /ui-config`). */

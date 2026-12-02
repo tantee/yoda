@@ -1,15 +1,18 @@
-import { KnowledgeCreate, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
+import { KnowledgeAcceptVersion, KnowledgeCreate, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { notFound, requireStaff } from '../auth/plugin.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import {
+  acceptVersion,
   confirmEntry,
   countEntries,
   createEntry,
   getEntry,
   listEntries,
   listVersions,
+  keepVersion,
+  markChecked,
   updateEntry,
   workItemProject,
 } from '../knowledge/service.js'
@@ -21,6 +24,8 @@ const ScopeQuery = z.object({ projectId: z.string().uuid().optional(), workItemI
 const ListQuery = ScopeQuery.extend({
   type: KnowledgeType.optional(),
   status: KnowledgeStatus.optional(),
+  /** `due=1`: only entries due for review. */
+  due: z.enum(['1', 'true']).transform(() => true).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
 })
@@ -111,5 +116,33 @@ export function knowledgeRoutes(app: FastifyInstance): void {
     const me = request.me
     const newId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => confirmEntry(ctx, me, id))
     return entryOr404(request, newId)
+  })
+
+  /** A proposed new version (`supersedesId`): accept it into the entry it replaces, as written or edited first. */
+  app.post('/knowledge/:id/accept-version', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const edits = KnowledgeAcceptVersion.parse(request.body ?? {})
+    const me = request.me
+    const newId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => acceptVersion(ctx, me, id, edits))
+    return entryOr404(request, newId)
+  })
+
+  /** Keep the current entry: the proposal is dropped and the entry counts as checked. Returns the current entry. */
+  app.post('/knowledge/:id/keep-version', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    const keptId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => keepVersion(ctx, me, id))
+    return entryOr404(request, keptId)
+  })
+
+  /** Still correct: the review period starts again (no new version). */
+  app.post('/knowledge/:id/check', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => markChecked(ctx, me, id))
+    return entryOr404(request, id)
   })
 }

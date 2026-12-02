@@ -78,7 +78,7 @@ export async function listAvailableTasks(deps: RunnerDeps, rc: RunnerCtx, input:
   // Agent tasks only for runners that ask (older runners cannot parse them) and may take them.
   const wantsAgent = input.agent && (!input.capabilities || input.capabilities.includes('agent'))
   if (!wantsAgent) return workflow
-  const agent = await listAvailableAgentTasks(deps, rc, input.agent!.repos)
+  const agent = await listAvailableAgentTasks(deps, rc, input.agent!.repos, input.agent!.unanchored === true)
   const rank = { urgent: 0, high: 1, normal: 2, low: 3 } as const
   return [...workflow, ...agent]
     .sort((a, b) => rank[a.priority] - rank[b.priority] || a.createdAt.localeCompare(b.createdAt) || a.taskId.localeCompare(b.taskId))

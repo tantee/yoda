@@ -36,6 +36,7 @@ import {
   IssueSyncStatus,
   KnowledgeScope,
   KnowledgeStatus,
+  type KnowledgeSource,
   KnowledgeType,
   MergeRequestState,
   MessageSource,
@@ -106,12 +107,19 @@ export const projects = pgTable(
     webEnabled: boolean('web_enabled').notNull().default(true),
     webBlockedDomains: text('web_blocked_domains').array().notNull().default(sql`'{}'::text[]`),
     webAllowedDomains: text('web_allowed_domains').array().notNull().default(sql`'{}'::text[]`),
+    /** Days after which confirmed knowledge is due for review (D7). */
+    knowledgeReviewDays: integer('knowledge_review_days').notNull().default(90),
+    /** Scheduled knowledge refresh (D7); null = the default (on for auto-assign, off for propose). */
+    knowledgeRefresh: boolean('knowledge_refresh'),
+    /** Monthly runner minutes for agent tasks (D10); null = no limit. */
+    runnerMinutesBudget: integer('runner_minutes_budget').default(600),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check('projects_status_check', sql`${t.status} in ('active', 'archived')`),
     check('projects_autonomy_check', sql`${t.autonomy} in ('propose', 'auto-assign')`),
+    check('projects_knowledge_review_days_check', sql`${t.knowledgeReviewDays} between 7 and 730`),
   ],
 )
 
@@ -427,6 +435,15 @@ export const knowledgeEntries = pgTable(
     createdBy: uuid('created_by').references(() => people.id),
     supersededAt: timestamp('superseded_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When a person confirmed it or a refresh re-checked it; due for review counts from here (else created_at). */
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    /** What it rests on (repo files at a commit, web pages, other entries); a push to a cited file marks it due. */
+    sources: jsonb('sources').$type<KnowledgeSource[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Due for review now, whatever its age (a cited source changed); cleared when checked or replaced. */
+    dueAt: timestamp('due_at', { withTimezone: true }),
+    dueReason: text('due_reason'),
+    /** A proposed new version (a draft in its own lineage): the live entry it would replace once accepted. */
+    supersedesId: uuid('supersedes_id').references((): AnyPgColumn => knowledgeEntries.id, { onDelete: 'set null' }),
   },
   (t) => [
     check('knowledge_entries_scope_check', sql`${t.scope} in (${list(KnowledgeScope.options)})`),
@@ -445,6 +462,7 @@ export const knowledgeEntries = pgTable(
       .where(sql`${t.supersededAt} is null`),
     index('knowledge_entries_title_trgm_idx').using('gin', t.title.op('gin_trgm_ops')),
     index('knowledge_entries_body_trgm_idx').using('gin', t.body.op('gin_trgm_ops')),
+    index('knowledge_entries_supersedes_idx').on(t.supersedesId).where(sql`${t.supersedesId} is not null`),
   ],
 )
 
@@ -495,6 +513,8 @@ export const departmentSettings = pgTable(
     aiBudgetUsd: numeric('ai_budget_usd', { precision: 12, scale: 2 }),
     /** The optional fun touches in the portal (mark, wise-master microcopy, easter egg); cosmetic only. */
     funMode: boolean('fun_mode').notNull().default(true),
+    /** Monthly runner minutes for agent tasks across the department (D10, null = no limit). */
+    runnerMinutesBudget: integer('runner_minutes_budget'),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -768,9 +788,10 @@ export const agentTasks = pgTable(
     result: jsonb('result').$type<AgentResult>(),
     /** Why the task failed, expired or was cancelled. */
     reason: text('reason'),
-    createdBy: uuid('created_by')
-      .notNull()
-      .references(() => people.id),
+    /** Null for a task the knowledge-refresh schedule started. */
+    createdBy: uuid('created_by').references(() => people.id),
+    /** The knowledge entries a `refresh` task reviews. */
+    knowledgeIds: uuid('knowledge_ids').array().notNull().default(sql`'{}'::uuid[]`),
     decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -783,6 +804,7 @@ export const agentTasks = pgTable(
     check('agent_tasks_timeout_check', sql`${t.timeoutMinutes} between 5 and 120`),
     index('agent_tasks_work_item_idx').on(t.workItemId, t.createdAt),
     index('agent_tasks_queued_idx').on(t.createdAt).where(sql`${t.state} = 'queued'`),
+    index('agent_tasks_project_idx').on(t.projectId, t.createdAt),
   ],
 )
 
@@ -807,6 +829,9 @@ export const agentRuns = pgTable(
     branch: text('branch'),
     error: text('error'),
     usage: jsonb('usage').$type<RunUsage>(),
+    /** Web searches and page reads of an agent run, counted as they are reserved (D6 per-run limits). */
+    webSearches: integer('web_searches').notNull().default(0),
+    webFetches: integer('web_fetches').notNull().default(0),
   },
   (t) => [
     check('agent_runs_state_check', sql`${t.state} in (${list(AgentRunState.options)})`),

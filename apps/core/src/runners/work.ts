@@ -10,6 +10,7 @@ import type {
   TemplateTask,
   WorkflowTemplateDef,
   WriteKnowledgeInput,
+  KnowledgeSource,
 } from '@yoda/shared'
 import { and, asc, eq, gt, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -33,7 +34,7 @@ import { raiseFromRunnerTask } from '../discussions/service.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderCode, renderContextPack, type RunCode } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
-import { createEntry } from '../knowledge/service.js'
+import { createEntry, proposeVersion } from '../knowledge/service.js'
 import { notify } from '../notifications/service.js'
 import { runWork, recordEvent, type WorkCtx } from '../work/context.js'
 import { lockItem, submitRunnerResult, submitTask, type WorkItemRow } from '../work/engine.js'
@@ -181,7 +182,7 @@ async function writeDraft(
   ctx: WorkCtx,
   rc: RunnerCtx,
   task: Pick<TaskRow, 'id' | 'projectId' | 'workItemId'>,
-  e: { type: WriteKnowledgeInput['type']; title: string; body: string },
+  e: { type: WriteKnowledgeInput['type']; title: string; body: string; sources?: KnowledgeSource[] },
 ): Promise<string> {
   return createEntry(ctx, rc.owner, {
     scope: 'work_item',
@@ -201,7 +202,10 @@ export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: Wri
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { item, task } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
-    return writeDraft(ctx, rc, task, { type: input.type, title: input.title, body: input.body })
+    if (input.supersedes) {
+      return proposeVersion(ctx, rc.owner, { targetId: input.supersedes, projectId: task.projectId, title: input.title, body: input.body, sources: input.sources, sourceRef: task.id })
+    }
+    return writeDraft(ctx, rc, task, { type: input.type, title: input.title, body: input.body, sources: input.sources })
   })
 }
 

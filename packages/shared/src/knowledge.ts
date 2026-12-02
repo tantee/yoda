@@ -11,6 +11,27 @@ export type KnowledgeScope = z.infer<typeof KnowledgeScope>
 export const SourceKind = z.enum(['person', 'ai', 'upload', 'task', 'gitlab', 'github'])
 export type SourceKind = z.infer<typeof SourceKind>
 
+/**
+ * What a knowledge entry rests on (agent tasks §5.4, phase 2): a file of a linked repository (at a commit), a web
+ * page (when it was read), or another entry. A push that changes a cited file marks the entry due for review.
+ */
+export const KnowledgeSource = z.union([
+  z.object({ repo: z.string().trim().min(1).max(300), path: z.string().trim().min(1).max(1000), commit: z.string().trim().max(64).optional() }),
+  z.object({ url: z.string().trim().url().max(2000), fetchedAt: z.string().max(40).optional() }),
+  z.object({ knowledgeId: uuid }),
+])
+export type KnowledgeSource = z.infer<typeof KnowledgeSource>
+export const KnowledgeSources = z.array(KnowledgeSource).max(30)
+
+/** Why an entry is due for review: older than the review period, or a source it cites changed. */
+export const KnowledgeDueReason = z.enum(['review_period', 'source_changed'])
+export type KnowledgeDueReason = z.infer<typeof KnowledgeDueReason>
+
+/** The review period a project starts with (D7), and its bounds. */
+export const KNOWLEDGE_REVIEW_DAYS = 90
+export const KNOWLEDGE_REVIEW_DAYS_MIN = 7
+export const KNOWLEDGE_REVIEW_DAYS_MAX = 730
+
 export const KnowledgeEntry = z.object({
   id: uuid,
   lineageId: uuid,
@@ -31,8 +52,21 @@ export const KnowledgeEntry = z.object({
   /** Set when a newer version replaced this one; superseded versions are kept but never searched. */
   supersededAt: z.string().nullable(),
   createdAt: z.string(),
+  /** When a person confirmed it or a refresh re-checked it (null: never since it was written). */
+  checkedAt: z.string().nullable().default(null),
+  sources: KnowledgeSources.default([]),
+  /** A proposed new version: the current entry this draft would replace once a person accepts it. */
+  supersedesId: uuid.nullable().default(null),
+  /** Confirmed and due for review ("may be out of date"), and why; null when not due. */
+  due: KnowledgeDueReason.nullable().default(null),
 })
 export type KnowledgeEntry = z.infer<typeof KnowledgeEntry>
+
+/** Accepting a proposed new version (§8.4): as written, or edited first. */
+export const KnowledgeAcceptVersion = z
+  .object({ title: z.string().trim().min(1).max(300), body: z.string().max(200000) })
+  .partial()
+export type KnowledgeAcceptVersion = z.infer<typeof KnowledgeAcceptVersion>
 
 export const KnowledgeCreate = z
   .object({
@@ -105,6 +139,8 @@ export const PackEntry = z.object({
   text: z.string(),
   status: KnowledgeStatus,
   type: KnowledgeType,
+  /** Confirmed but due for review: the AI is told it may be out of date. */
+  due: KnowledgeDueReason.nullable().default(null),
 })
 export type PackEntry = z.infer<typeof PackEntry>
 
