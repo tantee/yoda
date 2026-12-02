@@ -54,6 +54,7 @@ import {
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { blockingDefectCount } from '../test-env/defects.js'
 import { getTestEnvironment, NO_TEST_ENVIRONMENT_RESULT } from '../test-env/service.js'
+import { agentTaskSkipped, queueWorkflowAgentTask, skippedResult } from '../agent-tasks/workflow.js'
 
 const ACTIVE_STATES: readonly TaskState[] = ACTIVE_TASK_STATES
 const isActive = (state: string) => (ACTIVE_STATES as readonly string[]).includes(state)
@@ -308,6 +309,20 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       continue
     }
 
+    // An agent step task whose agent task was skipped (no repository or agent runner, §4) is completed with a note,
+    // so the work never waits on an investigation nobody can run.
+    let skippedAgent = false
+    for (const t of step.tasks) {
+      if (t.capability !== 'agent' || !active.has(t.key)) continue
+      const row = latest.get(t.key)
+      if (!row || row.state !== 'open' || row.assigneeId !== null || row.executor !== 'ai') continue
+      const reason = await agentTaskSkipped(tx, row.id)
+      if (!reason) continue
+      await acceptTask(ctx, item, row, skippedResult(reason), { reason: 'agent_skipped', noKnowledge: true })
+      skippedAgent = true
+    }
+    if (skippedAgent) continue
+
     let openedGate = false
     // A "ready for test" gate in a project without a test environment is skipped at once (whoever opened it:
     // the step, a reopen or a rejection), so the work never waits on it.
@@ -334,9 +349,10 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
         assigneeHint: last?.assigneeId ?? null,
         executor: t.type === 'ai' ? 'ai' : 'human',
       })
-      if (t.gate) openedGate = true
+      if (t.gate || t.capability === 'agent') openedGate = true
     }
-    // A gate just opened: one more pass, which skips it when the project has no test environment.
+    // A gate or an agent task just opened: one more pass, which skips it when the project has no test environment
+    // (no repository or agent runner).
     if (openedGate) continue
     return
   }
@@ -467,7 +483,7 @@ export async function advanceWorkItem(ctx: WorkCtx, me: Me, workItemId: string):
  * `invalid_state`; 409 when the item is no longer active), e.g. after the requester asked for changes on the
  * delivery. Under the work item lock: rejects every active task from `stepKey` on (reason `reopened`),
  * supersedes every attempt of `stepKey` and later steps (they must be done again), moves the item to
- * `stepKey`, and creates new attempts of that step's root tasks (no `dependsOn`) carrying the requester's
+ * `stepKey`, and creates new attempts of that step's root tasks (no `dependsOn`, or only agent tasks) carrying the requester's
  * latest change request as feedback and the previous attempt's assignee as hint. Pending step_advance
  * proposals are superseded.
  */
@@ -531,7 +547,10 @@ export async function reopenWorkItem(ctx: WorkCtx, me: Me, workItemId: string, s
   const comment = change?.result?.text?.trim() ? change.result.text : null
 
   const step = def.steps[target]!
-  for (const t of step.tasks.filter((x) => x.dependsOn.length === 0)) {
+  // Roots, and tasks that wait only on an agent task (investigate before implement): the change request reaches
+  // the people who did the work last time, while the agent task runs again beside them.
+  const agentKeys = new Set(step.tasks.filter((x) => x.capability === 'agent').map((x) => x.key))
+  for (const t of step.tasks.filter((x) => x.dependsOn.every((d) => agentKeys.has(d)))) {
     const [prev] = await tx
       .select()
       .from(tasks)
@@ -637,7 +656,7 @@ async function acceptTask(
   item: WorkItemRow,
   task: TaskRow,
   result: TaskResult,
-  ev: { reason?: string; payload?: Record<string, unknown> } = {},
+  ev: { reason?: string; payload?: Record<string, unknown>; noKnowledge?: boolean } = {},
 ): Promise<void> {
   await ctx.tx.update(tasks).set({ state: 'accepted', result, updatedAt: sql`now()` }).where(eq(tasks.id, task.id))
   await recordEvent(ctx, {
@@ -648,7 +667,7 @@ async function acceptTask(
     reason: ev.reason ?? null,
     payload: ev.payload,
   })
-  await recordAcceptedKnowledge(ctx, item, task, result)
+  if (!ev.noKnowledge) await recordAcceptedKnowledge(ctx, item, task, result)
 }
 
 /**
@@ -1071,6 +1090,10 @@ export async function retryAiTask(ctx: WorkCtx, me: Me, taskId: string): Promise
   if (drafted ? last && last.type !== 'ai.failed' : last?.type !== 'ai.failed') throw invalidState()
   await recordEvent(ctx, { type: 'ai.retried', projectId: task.projectId, workItemId: task.workItemId, taskId })
   if (drafted) ctx.jobs.push({ name: 'draft-task', id: taskId })
+  // An agent step task gets a new agent task (the last one was discarded, failed or expired).
+  if (templateTask.capability === 'agent') {
+    await queueWorkflowAgentTask(ctx, { taskId, workItemId: task.workItemId, projectId: task.projectId, task: templateTask, feedback: null })
+  }
 }
 
 /**

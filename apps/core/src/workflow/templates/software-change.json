@@ -109,6 +109,29 @@
       },
       "tasks": [
         {
+          "key": "explore-existing",
+          "type": "ai",
+          "role": "SA",
+          "title": {
+            "th": "สำรวจระบบเดิม",
+            "en": "Explore the existing system"
+          },
+          "instructions": {
+            "th": "ให้ runner สำรวจโค้ดของระบบเดิมที่เกี่ยวข้องกับข้อกำหนด: ตอนนี้ทำงานอย่างไร อยู่ตรงไหน และการเปลี่ยนแปลงจะกระทบอะไร เพื่อใช้ร่างแบบระบบ",
+            "en": "Have a runner explore the existing code that the requirements touch: how it works today, where it lives and what the change would affect, as input for the design"
+          },
+          "dependsOn": [],
+          "capability": "agent",
+          "agent": {
+            "preset": "explore",
+            "goal": {
+              "th": "สำรวจระบบเดิมสำหรับงานนี้: ส่วนที่ข้อกำหนดที่อนุมัติแล้วเกี่ยวข้องทำงานอย่างไรในตอนนี้ อยู่ในไฟล์ใด และการเปลี่ยนแปลงจะกระทบส่วนใดบ้าง (ข้อมูล, API, หน้าจอ, งานที่ทำตามเวลา)",
+              "en": "Explore the existing system for this work: how the parts the approved requirements touch work today, which files they live in, and what the change would affect (data, APIs, screens, scheduled jobs)"
+            },
+            "web": true
+          }
+        },
+        {
           "key": "draft-design",
           "type": "ai",
           "role": "SA",
@@ -117,10 +140,12 @@
             "en": "Draft design"
           },
           "instructions": {
-            "th": "ร่างแบบระบบจากข้อกำหนดที่อนุมัติแล้ว",
-            "en": "Draft the system design from the approved requirements"
+            "th": "ร่างแบบระบบจากข้อกำหนดที่อนุมัติแล้ว และผลการสำรวจระบบเดิม (ถ้ามี)",
+            "en": "Draft the system design from the approved requirements and the exploration of the existing system (when there is one)"
           },
-          "dependsOn": [],
+          "dependsOn": [
+            "explore-existing"
+          ],
           "capability": "draft-text"
         },
         {

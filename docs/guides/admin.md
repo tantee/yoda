@@ -168,6 +168,17 @@ running one stops. Runner agents also refresh knowledge that may be out of date,
 day, on in auto-assign projects and opt-in in propose projects; people confirm every change. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
+### Agent presets
+
+Since 1.22.0 admins add **department agent presets** in **AI** (below the usage): a task template with a goal that
+uses a few form boxes, instructions for the agent, whether it reads the code, may propose a patch, run commands or
+use the web, a time limit and cost cap, and who may start it (any staff, PMs, developers, the assistant, workflow
+steps). PMs add their project's own in **Members & settings**. A preset never goes beyond a project's settings: a
+project preset that asks for commands or the web the project turned off is refused, and a department preset is
+narrowed per project. PMs can now turn commands off for agent tasks of their project (**Runner commands**). Edits
+make a new version; tasks keep the version they started with. Details:
+[operations guide, section 8](../operations.md#8-runners).
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat

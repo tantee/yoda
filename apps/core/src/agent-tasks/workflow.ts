@@ -1,0 +1,106 @@
+import type { AgentResult, TaskResult, TemplateTask } from '@yoda/shared'
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import type { Tx } from '../db/client.js'
+import { events, people, projectMembers, projects, runners } from '../db/schema.js'
+import { recordEvent, type WorkCtx } from '../work/context.js'
+import { failAiTask, submitAiResult } from '../work/engine.js'
+import { presetByKey } from './presets.js'
+import { insertAgentTask, taskRepos, type AgentTaskRow } from './service.js'
+
+/** The result a workflow step's agent task leaves on its step task when it is skipped (no code to read, no runner). */
+export function skippedResult(reason: string): TaskResult {
+  const why =
+    reason === 'no_repo'
+      ? 'โครงการยังไม่ได้เชื่อม repository'
+      : reason === 'no_agent_runner'
+        ? 'โครงการยังไม่มี runner ที่รับงาน agent'
+        : 'ไม่พบ preset ที่ขั้นตอนนี้ใช้'
+  return { text: `ข้ามการตรวจด้วย runner: ${why} (${reason})`, attachmentIds: [], confidence: 'high', missing: [] }
+}
+
+/** Does the project have a runner that takes agent tasks (`agent`, not revoked, its owner a member or an admin)? */
+async function hasAgentRunner(tx: Tx, projectId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ one: sql<number>`1` })
+    .from(runners)
+    .innerJoin(people, eq(people.id, runners.ownerId))
+    .where(
+      and(
+        sql`'agent' = any(${runners.capabilities})`,
+        isNull(runners.revokedAt),
+        sql`(${people.isAdmin} or exists (select 1 from ${projectMembers} pm where pm.project_id = ${projectId} and pm.person_id = ${runners.ownerId}))`,
+      ),
+    )
+    .limit(1)
+  return !!row
+}
+
+/**
+ * A workflow step opened an AI task with `"capability": "agent"` (§4): queues its agent task, acting as the project
+ * (no starter, D8). Nothing in a "do not send to AI" project (the task waits for a person, as drafts do). When the
+ * task needs the code and the project has no linked repository or no agent runner, or the preset is unknown, it is
+ * recorded `agent_task.skipped`: the work item's progress then completes the step task with a note.
+ */
+export async function queueWorkflowAgentTask(
+  ctx: WorkCtx,
+  input: { taskId: string; workItemId: string; projectId: string; task: TemplateTask; feedback: string | null },
+): Promise<void> {
+  const { tx } = ctx
+  const spec = input.task.agent
+  if (!spec) return
+  const [project] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, input.projectId))
+  if (!project || project.noAi) return
+  const skip = (reason: string) =>
+    recordEvent(ctx, { type: 'agent_task.skipped', projectId: input.projectId, workItemId: input.workItemId, taskId: input.taskId, reason })
+  const preset = await presetByKey(tx, input.projectId, spec.preset)
+  if (!preset || !preset.startableBy.includes('workflow')) return skip('unknown_preset')
+  const repoIds = preset.repos ? await taskRepos(tx, input.projectId, input.workItemId) : []
+  if (preset.repos && !repoIds.length) return skip('no_repo')
+  const light = !repoIds.length && !preset.exec
+  if (!light && !(await hasAgentRunner(tx, input.projectId))) return skip('no_agent_runner')
+  const goal = input.feedback ? `${spec.goal.th}\n\nคำแนะนำจากรอบก่อน: ${input.feedback}` : spec.goal.th
+  await insertAgentTask(ctx, {
+    projectId: input.projectId,
+    workItemId: input.workItemId,
+    taskId: input.taskId,
+    preset,
+    goal: [...goal].slice(0, 4000).join(''),
+    repoIds,
+    web: spec.web,
+    createdBy: null,
+    origin: 'workflow',
+  })
+}
+
+/** Was the step task's latest agent task skipped (not queued since, e.g. by a retry)? Its reason, or null. */
+export async function agentTaskSkipped(tx: Tx, taskId: string): Promise<string | null> {
+  const [ev] = await tx
+    .select({ type: events.type, reason: events.reason })
+    .from(events)
+    .where(and(eq(events.taskId, taskId), inArray(events.type, ['agent_task.skipped', 'ai.retried'])))
+    .orderBy(desc(events.seq))
+    .limit(1)
+  return ev?.type === 'agent_task.skipped' ? (ev.reason ?? 'skipped') : null
+}
+
+/** The text a kept agent result leaves on its step task: the summary, the report, and the proposed patch. */
+export function resultText(r: AgentResult): string {
+  const parts = [r.summary.trim(), r.report.trim()]
+  if (r.patch && !r.report.includes(r.patch.trim())) parts.push(`\`\`\`diff\n${r.patch.trim()}\n\`\`\``)
+  return parts.filter(Boolean).join('\n\n')
+}
+
+/** A person kept a workflow step's agent result: its step task is done (as an AI draft is), and the work item moves on. */
+export async function workflowAgentKept(ctx: WorkCtx, row: AgentTaskRow): Promise<void> {
+  if (!row.taskId || !row.result) return
+  await submitAiResult(ctx, row.taskId, resultText(row.result), {
+    model: row.route === 'gateway' ? 'agent:gateway' : 'agent:runner',
+    confidence: row.result.confidence === 'low' || row.result.partial ? 'low' : 'high',
+  })
+}
+
+/** A workflow step's agent task ended without a kept result: the step task goes back to people (retry or do it by hand). */
+export async function workflowAgentDropped(ctx: WorkCtx, row: AgentTaskRow, why: string): Promise<void> {
+  if (!row.taskId) return
+  await failAiTask(ctx, row.taskId, `agent_${why}`)
+}

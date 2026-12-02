@@ -18,11 +18,13 @@ import { pruneTokens } from '../extension/grants.js'
 import { flushBatch } from '../channel-chat/service.js'
 import { checkWorkItem, sweepProject } from '../test-env/service.js'
 import { scheduleKnowledgeRefresh } from '../agent-tasks/refresh.js'
+import { runLightAgentTask } from '../agent-tasks/light.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
-export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'>): Promise<void> {
+export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
   await deps.jobs.work('embed-entry', (run) => embedEntry(deps, run))
   await deps.jobs.work('draft-task', (run) => runDraft(deps, run.id, run))
+  await deps.jobs.work('agent-light-run', (run) => runLightAgentTask(deps, run.id, run))
   await deps.jobs.work('secretary-chat', (run) => secretaryChat(deps, run))
   await deps.jobs.work('secretary-event', (run) => secretaryEvent(deps, run))
   await deps.jobs.work('secretary-sweep', () => secretarySweep(deps))

@@ -7,8 +7,16 @@ import { agentReasonText, isLiveAgentTask } from '~/utils/agentTasks'
  * One agent task: state, who asked, the goal, the latest progress while it runs, and the result as a draft
  * (summary, full report, evidence, proposed patch) with keep / discard. Every action is the parent's.
  */
-const props = defineProps<{ task: AgentTask; presetTitle?: { th: string; en: string } | null; canDecide: boolean; busy?: boolean; taskTitle?: string | null }>()
-const emit = defineEmits<{ cancel: []; accept: []; discard: [] }>()
+const props = defineProps<{
+  task: AgentTask
+  presetTitle?: { th: string; en: string } | null
+  canDecide: boolean
+  busy?: boolean
+  taskTitle?: string | null
+  /** No runner that can take it is online: offer the built-in AI (D13). */
+  noRunner?: boolean
+}>()
+const emit = defineEmits<{ cancel: []; accept: []; discard: []; confirm: []; edit: []; decline: []; gateway: [] }>()
 
 const { t, te, locale } = useI18n()
 const { relative, dateTime } = useDateFormat()
@@ -16,7 +24,20 @@ const showReport = ref(false)
 const showGoal = ref(false)
 const copied = ref(false)
 
-const title = computed(() => (props.presetTitle ? localized(props.presetTitle, locale.value) : props.task.presetKey))
+const title = computed(() => {
+  const own = props.task.presetTitle ?? props.presetTitle
+  if (own) return localized(own, locale.value)
+  return te(`agentTasks.presets.${props.task.presetKey}`) ? t(`agentTasks.presets.${props.task.presetKey}`) : props.task.presetKey
+})
+/** Who started it, in words: a person, the assistant for a person, a workflow step, the schedule. */
+const startedBy = computed(() => {
+  const x = props.task
+  if (x.origin === 'workflow') return t('agentTasks.card.workflow')
+  if (x.origin === 'schedule' || !x.createdById) return t('agentTasks.card.schedule')
+  return x.origin === 'secretary' ? t('agentTasks.card.secretaryFor', { name: x.createdByName }) : x.createdByName
+})
+/** D13: a runner task still waiting, with no runner online, may run on the built-in AI instead (without the code). */
+const offerGateway = computed(() => props.noRunner && props.task.state === 'queued' && props.task.route === 'runner' && props.task.presetKey !== 'refresh')
 const live = computed(() => isLiveAgentTask(props.task))
 const result = computed(() => props.task.result)
 const why = computed(() => agentReasonText(props.task.reason ?? props.task.run?.error ?? null, t, te))
@@ -44,7 +65,7 @@ async function copyPatch() {
         <StatusChip kind="agentTask" :value="task.state" size="x-small" data-testid="agent-state" />
       </div>
       <div class="text-caption text-medium-emphasis" :title="dateTime(task.createdAt)">
-        {{ t('agentTasks.card.by', { name: task.createdById ? task.createdByName : t('agentTasks.card.schedule'), time: relative(task.createdAt) }) }}
+        {{ t('agentTasks.card.by', { name: startedBy, time: relative(task.createdAt) }) }}
         <template v-if="task.minutes"> · <span class="tabular-nums" data-testid="agent-minutes">{{ t('agentTasks.card.minutes', { n: task.minutes }) }}</span></template>
         <template v-if="task.costUsd"> · <span class="tabular-nums">{{ t('agentTasks.card.cost', { n: task.costUsd.toFixed(2) }) }}</span></template>
       </div>
@@ -53,6 +74,12 @@ async function copyPatch() {
     <p v-if="taskTitle" class="text-caption text-medium-emphasis mb-1">{{ t('agentTasks.forTask', { title: taskTitle }) }}</p>
     <p v-if="!longGoal || showGoal" class="agent-card__goal text-body-2" data-testid="agent-goal-text">{{ task.goal }}</p>
     <v-btn v-else variant="text" size="small" color="primary" class="px-0 mb-1" @click="showGoal = true">{{ t('agentTasks.card.showGoal') }}</v-btn>
+    <p v-if="task.why" class="text-caption text-medium-emphasis mb-1" data-testid="agent-why">
+      <v-icon icon="mdi-lightbulb-on-outline" size="14" aria-hidden="true" /> {{ t('agentTasks.card.why', { why: task.why }) }}
+    </p>
+    <p v-if="task.route === 'gateway'" class="text-caption text-medium-emphasis mb-1" data-testid="agent-gateway">
+      <v-icon icon="mdi-creation-outline" size="14" aria-hidden="true" /> {{ t('agentTasks.card.gatewayRoute') }}
+    </p>
     <p v-if="task.repos.length" class="text-caption text-medium-emphasis mb-2">
       <v-icon icon="mdi-source-branch" size="14" aria-hidden="true" />
       <code v-for="(r, i) in task.repos" :key="r.id">{{ i ? ', ' : ' ' }}{{ r.path }}</code>
@@ -100,7 +127,17 @@ async function copyPatch() {
       {{ t('agentTasks.card.decided', { name: task.decidedByName, time: relative(task.decidedAt) }) }}
     </p>
 
+    <div v-if="task.state === 'proposed'" class="agent-card__proposed text-body-2" data-testid="agent-proposed">
+      {{ t('agentTasks.card.proposedNote') }}
+      <span class="text-medium-emphasis">{{ t('agentTasks.card.limits', { exec: task.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), web: task.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), minutes: task.timeoutMinutes, cost: task.maxCostUsd.toFixed(2) }) }}</span>
+    </div>
+    <div v-if="canDecide && task.state === 'proposed'" class="agent-card__actions">
+      <v-btn variant="text" size="small" :disabled="busy" data-testid="agent-decline" @click="emit('decline')">{{ t('agentTasks.card.decline') }}</v-btn>
+      <v-btn variant="text" size="small" color="primary" :disabled="busy" data-testid="agent-edit" @click="emit('edit')">{{ t('agentTasks.card.edit') }}</v-btn>
+      <v-btn variant="flat" size="small" color="primary" :loading="busy" data-testid="agent-confirm" @click="emit('confirm')">{{ t('agentTasks.card.confirm') }}</v-btn>
+    </div>
     <div v-if="canDecide && (live || task.state === 'submitted')" class="agent-card__actions">
+      <v-btn v-if="offerGateway" variant="text" size="small" color="primary" :disabled="busy" data-testid="agent-gateway-run" @click="emit('gateway')">{{ t('agentTasks.card.tryGateway') }}</v-btn>
       <v-btn v-if="live" variant="text" size="small" color="error" :loading="busy" data-testid="agent-cancel" @click="emit('cancel')">{{ t('agentTasks.card.cancel') }}</v-btn>
       <template v-if="task.state === 'submitted'">
         <v-btn variant="text" size="small" :disabled="busy" data-testid="agent-discard" @click="emit('discard')">{{ t('agentTasks.card.discard') }}</v-btn>
@@ -124,5 +161,6 @@ async function copyPatch() {
 .agent-card__evidence { padding-left: 1.25rem; font-size: .875rem; }
 .agent-card__evidence code { overflow-wrap: anywhere; }
 .agent-card__patch { max-height: 360px; overflow: auto; padding: 8px; font-size: .8125rem; background: rgba(128, 128, 128, 0.12); border-radius: 4px; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
-.agent-card__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.agent-card__proposed { padding: 8px 12px; background: rgba(var(--v-theme-warning), 0.08); border-radius: 4px; }
+.agent-card__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 </style>

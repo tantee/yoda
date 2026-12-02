@@ -60,6 +60,8 @@ const LOOKS = {
     released: icon('neutral', 'mdi-undo'),
   },
   agentTask: {
+    proposed: icon('warning', 'mdi-hand-back-right-outline'),
+    declined: icon('neutral', 'mdi-close'),
     queued: icon('neutral', 'mdi-tray-full'),
     running: spin('info'),
     submitted: icon('warning', 'mdi-file-eye-outline'),

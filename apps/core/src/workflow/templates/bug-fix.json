@@ -36,6 +36,29 @@
       },
       "tasks": [
         {
+          "key": "investigate",
+          "type": "ai",
+          "role": "DEV",
+          "title": {
+            "th": "ตรวจหาสาเหตุก่อนแก้",
+            "en": "Investigate before implementing"
+          },
+          "instructions": {
+            "th": "ให้ runner ตรวจหาสาเหตุของปัญหาจากโค้ด ล็อก และผลทดสอบ แล้วเสนอวิธีแก้ ก่อนเริ่มพัฒนา",
+            "en": "Have a runner find the root cause from the code, logs and tests, and propose a fix, before the change is implemented"
+          },
+          "dependsOn": [],
+          "capability": "agent",
+          "agent": {
+            "preset": "investigate",
+            "goal": {
+              "th": "ตรวจหาสาเหตุของข้อผิดพลาดที่รายงานไว้ในงานนี้ ยืนยันด้วยหลักฐานจากโค้ด และเสนอวิธีแก้เป็นแพตช์",
+              "en": "Find the root cause of the bug reported on this work item, with evidence from the code, and propose a fix as a patch"
+            },
+            "web": true
+          }
+        },
+        {
           "key": "implement",
           "type": "ai",
           "role": "DEV",
@@ -44,10 +67,12 @@
             "en": "Implement the change"
           },
           "instructions": {
-            "th": "เขียนโค้ดแก้ไขข้อผิดพลาดตามรายงานบนงาน",
-            "en": "Write the code that fixes the bug described in the bug report on the work item"
+            "th": "เขียนโค้ดแก้ไขข้อผิดพลาดตามรายงานบนงาน โดยใช้ผลการตรวจหาสาเหตุ (ถ้ามี)",
+            "en": "Write the code that fixes the bug described in the bug report on the work item, using the investigation's findings (when there are any)"
           },
-          "dependsOn": [],
+          "dependsOn": [
+            "investigate"
+          ],
           "capability": "code-change"
         },
         {

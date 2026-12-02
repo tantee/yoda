@@ -23,8 +23,12 @@ import {
 import {
   AccountType,
   ActorKind,
+  AgentOrigin,
   AgentOutput,
+  type AgentPresetField,
   AgentPresetKey,
+  AgentPresetStarter,
+  AgentRoute,
   AgentRunState,
   AgentTaskState,
   type AgentResult,
@@ -113,6 +117,8 @@ export const projects = pgTable(
     knowledgeRefresh: boolean('knowledge_refresh'),
     /** Monthly runner minutes for agent tasks (D10); null = no limit. */
     runnerMinutesBudget: integer('runner_minutes_budget').default(600),
+    /** May agent tasks run commands on the runner (D5); the ceiling for every preset (D3). */
+    agentExec: boolean('agent_exec').notNull().default(true),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -764,6 +770,47 @@ export const runnerSettings = pgTable(
 
 /** One runner's attempt at one task, held by a lease that heartbeats extend. */
 /**
+ * Department (`project_id` null, admins) and project (its PMs) agent presets (agent tasks §3, D3), edited in a form.
+ * One row per preset: an edit bumps `version` (tasks keep the version, title and instructions they started with);
+ * archiving hides it and frees its key.
+ */
+export const agentPresets = pgTable(
+  'agent_presets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    version: integer('version').notNull().default(1),
+    title: jsonb('title').$type<{ th: string; en: string }>().notNull(),
+    description: jsonb('description').$type<{ th: string; en: string }>().notNull(),
+    goalTemplate: text('goal_template').notNull().default(''),
+    instructions: text('instructions').notNull(),
+    fields: jsonb('fields').$type<AgentPresetField[]>().notNull().default(sql`'[]'::jsonb`),
+    outputs: text('outputs').array().notNull(),
+    repos: boolean('repos').notNull().default(true),
+    exec: boolean('exec').notNull().default(false),
+    web: boolean('web').notNull().default(true),
+    timeoutMinutes: integer('timeout_minutes').notNull(),
+    maxCostUsd: numeric('max_cost_usd', { precision: 8, scale: 2 }).notNull(),
+    startableBy: text('startable_by').array().notNull(),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('agent_presets_outputs_check', sql`${t.outputs} <@ array['report', 'patch']::text[] and 'report' = any(${t.outputs})`),
+    check('agent_presets_starters_check', sql`${t.startableBy} <@ array[${list(AgentPresetStarter.options)}]::text[]`),
+    check('agent_presets_timeout_check', sql`${t.timeoutMinutes} between 5 and 120`),
+    uniqueIndex('agent_presets_live_key')
+      .on(sql`coalesce(${t.projectId}, '00000000-0000-0000-0000-000000000000'::uuid)`, t.key)
+      .where(sql`${t.archivedAt} is null`),
+    index('agent_presets_project_idx').on(t.projectId),
+  ],
+)
+
+/**
  * Agent tasks (docs/design/agent-tasks-proposal.md): a free-form request for a runner agent. Phase 1: read-only,
  * report out, anchored on a work item (and optionally one of its tasks), started by a staff member.
  */
@@ -794,6 +841,20 @@ export const agentTasks = pgTable(
     createdBy: uuid('created_by').references(() => people.id),
     /** The knowledge entries a `refresh` task reviews. */
     knowledgeIds: uuid('knowledge_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** A department or project preset it started from, with the version, title and instructions it used then. */
+    presetId: uuid('preset_id').references(() => agentPresets.id, { onDelete: 'set null' }),
+    presetVersion: integer('preset_version'),
+    presetTitle: jsonb('preset_title').$type<{ th: string; en: string }>(),
+    instructions: text('instructions'),
+    origin: text('origin').notNull().default('person'),
+    /** `gateway`: a light run on core's AI gateway (§5.1); `runner`: listed to runners. */
+    route: text('route').notNull().default('runner'),
+    /** Why the secretary proposed it. */
+    why: text('why'),
+    /** The secretary started it without a click (`auto-assign`, D12): counts toward its daily caps. */
+    autoStarted: boolean('auto_started').notNull().default(false),
+    /** The chat conversation it was started from (its card shows there). */
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
     decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -804,6 +865,10 @@ export const agentTasks = pgTable(
     check('agent_tasks_preset_check', sql`${t.presetKey} in (${list(AgentPresetKey.options)})`),
     check('agent_tasks_outputs_check', sql`${t.outputs} <@ array[${list(AgentOutput.options)}]::text[]`),
     check('agent_tasks_timeout_check', sql`${t.timeoutMinutes} between 5 and 120`),
+    check('agent_tasks_origin_check', sql`${t.origin} in (${list(AgentOrigin.options)})`),
+    check('agent_tasks_route_check', sql`${t.route} in (${list(AgentRoute.options)})`),
+    index('agent_tasks_conversation_idx').on(t.conversationId).where(sql`${t.conversationId} is not null`),
+    index('agent_tasks_task_idx').on(t.taskId).where(sql`${t.taskId} is not null`),
     index('agent_tasks_work_item_idx').on(t.workItemId, t.createdAt),
     index('agent_tasks_queued_idx').on(t.createdAt).where(sql`${t.state} = 'queued'`),
     index('agent_tasks_project_idx').on(t.projectId, t.createdAt),

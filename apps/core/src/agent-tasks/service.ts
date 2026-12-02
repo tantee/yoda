@@ -1,9 +1,11 @@
 import {
-  AGENT_PRESETS,
-  STAFF_AGENT_PRESETS,
+  AGENT_MAX_TIMEOUT_MINUTES,
   AgentTask,
+  AgentTaskConfirm,
   AgentTaskCreate,
-  type AgentPresetView,
+  lightRunnable,
+  ProjectAgentTaskCreate,
+  type AgentOrigin,
   type AgentResult,
   type AgentTaskList,
   type Me,
@@ -11,30 +13,20 @@ import {
 import { and, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, agentTasks, events, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, conversations, events, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { monthMinutes, runMinutes } from './budget.js'
 import { canSeeProject } from '../work/queries.js'
+import { postMessage } from '../chat/service.js'
+import { workflowAgentDropped, workflowAgentKept } from './workflow.js'
+import { builtIn, personMayStart, presetById, rolesOf, type ResolvedPreset } from './presets.js'
 
 type Conn = Db | Tx
 export type AgentTaskRow = typeof agentTasks.$inferSelect
 
 /** Runners seen within this long count as online. */
 const ONLINE_MS = 10 * 60_000
-
-/** The presets staff start by hand (`refresh` runs on the knowledge-refresh schedule). */
-export function listPresets(): AgentPresetView[] {
-  return STAFF_AGENT_PRESETS.map((k) => AGENT_PRESETS[k]).map(({ key, title, description, outputs, exec, timeoutMinutes, maxCostUsd }) => ({
-    key,
-    title,
-    description,
-    outputs,
-    exec,
-    timeoutMinutes,
-    maxCostUsd,
-  }))
-}
 
 async function isPm(db: Conn, me: Me, projectId: string): Promise<boolean> {
   if (me.isAdmin) return true
@@ -47,16 +39,127 @@ async function isPm(db: Conn, me: Me, projectId: string): Promise<boolean> {
 
 const unprocessable = (reason: string) => new HttpError(422, { error: 'bad_request', reason })
 
+/** What a new agent task is: the preset (its ceiling), the request, and who or what started it. */
+export type AgentTaskSpec = {
+  projectId: string
+  workItemId: string | null
+  /** A workflow task the result belongs to (or, for a person, the task to show it on). */
+  taskId: string | null
+  conversationId?: string | null
+  preset: ResolvedPreset
+  goal: string
+  repoIds: string[]
+  exec?: boolean
+  web?: boolean
+  timeoutMinutes?: number
+  createdBy: string | null
+  origin: AgentOrigin
+  /** `proposed`: a card a person confirms first (the secretary, D12). */
+  state?: 'queued' | 'proposed'
+  why?: string | null
+  /** The secretary started it without a click (D12 caps). */
+  autoStarted?: boolean
+}
+
+/**
+ * Inserts an agent task with its effective permissions (§6.1): what was asked, within the preset's ceiling and the
+ * project policy (commands only where the project allows them, D3, D5; the web switches apply when the run reads
+ * them). Routes it (§5.1): no repositories, commands or patch → a light run on the gateway, queued as a job once
+ * the task is queued. Records `agent_task.created` (or `.proposed`). Call with the project locked.
+ */
+export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promise<string> {
+  const { tx } = ctx
+  const [project] = await tx.select({ noAi: projects.noAi, agentExec: projects.agentExec }).from(projects).where(eq(projects.id, spec.projectId))
+  if (!project) throw notFound()
+  if (project.noAi) throw invalidState('no_ai')
+  const p = spec.preset
+  const repoIds = p.repos ? spec.repoIds : []
+  const exec = (spec.exec ?? p.exec) && p.exec && project.agentExec
+  const web = (spec.web ?? p.web) && p.web
+  const outputs = repoIds.length ? p.outputs : p.outputs.filter((o) => o !== 'patch')
+  const route = lightRunnable({ repoIds, exec, outputs }) ? 'gateway' : 'runner'
+  const state = spec.state ?? 'queued'
+  const timeoutMinutes = Math.min(spec.timeoutMinutes ?? p.timeoutMinutes, AGENT_MAX_TIMEOUT_MINUTES)
+  const [row] = await tx
+    .insert(agentTasks)
+    .values({
+      projectId: spec.projectId,
+      workItemId: spec.workItemId,
+      taskId: spec.taskId,
+      conversationId: spec.conversationId ?? null,
+      presetKey: p.presetKey,
+      presetId: p.id,
+      presetVersion: p.version,
+      presetTitle: p.id ? p.title : null,
+      instructions: p.instructions,
+      goal: spec.goal,
+      repoIds,
+      outputs,
+      exec,
+      web,
+      timeoutMinutes,
+      maxCostUsd: p.maxCostUsd.toFixed(2),
+      createdBy: spec.createdBy,
+      origin: spec.origin,
+      route,
+      state,
+      why: spec.why ?? null,
+      autoStarted: spec.autoStarted ?? false,
+    })
+    .returning({ id: agentTasks.id })
+  const id = row!.id
+  await recordEvent(ctx, {
+    type: state === 'proposed' ? 'agent_task.proposed' : 'agent_task.created',
+    projectId: spec.projectId,
+    workItemId: spec.workItemId,
+    taskId: null,
+    payload: {
+      agentTaskId: id,
+      presetKey: p.presetKey,
+      ...(p.id && { presetId: p.id, presetVersion: p.version }),
+      origin: spec.origin,
+      route,
+      anchorTaskId: spec.taskId,
+      repos: repoIds.length,
+      exec,
+      web,
+      ...(spec.why && { why: spec.why }),
+      ...(spec.autoStarted && { autoStarted: true }),
+    },
+  })
+  if (state === 'queued' && route === 'gateway') ctx.jobs.push({ name: 'agent-light-run', id })
+  return id
+}
+
+/** The repositories a task reads: those asked for (all linked to the project), else the work item's, else every repo of the project. */
+export async function taskRepos(tx: Conn, projectId: string, workItemId: string | null, requested?: string[]): Promise<string[]> {
+  const linked = await tx.select({ id: projectRepos.id }).from(projectRepos).where(eq(projectRepos.projectId, projectId)).orderBy(projectRepos.pathWithNamespace)
+  const linkedIds = new Set(linked.map((r) => r.id))
+  if (requested) {
+    const ids = [...new Set(requested)]
+    if (ids.some((id) => !linkedIds.has(id))) throw unprocessable('repo_not_linked')
+    return ids
+  }
+  const own = workItemId ? await tx.select({ id: workItemRepos.repoId }).from(workItemRepos).where(eq(workItemRepos.workItemId, workItemId)) : []
+  return (own.length ? own.map((r) => r.id) : [...linkedIds]).filter((id) => linkedIds.has(id)).slice(0, 10)
+}
+
+/** The preset a person asked for: a built-in staff preset, or a department / project preset they may start (D3). */
+async function personPreset(tx: Tx, me: Me, projectId: string, body: { presetKey: AgentTaskCreate['presetKey']; presetId?: string }): Promise<ResolvedPreset> {
+  if (!body.presetId) return builtIn(body.presetKey ?? 'custom')
+  const p = await presetById(tx, projectId, body.presetId)
+  if (!personMayStart(p, await rolesOf(tx, me, projectId))) throw forbidden()
+  return p
+}
+
 /**
  * Creates an agent task on a work item (and optionally one of its tasks): staff who see the project, an active
  * work item, a project not marked "do not send to AI". Repos must be linked to the project; by default the work
- * item's, else every repo of the project. Read-only and report-out in phase 1; it queues at once (D12 applies to
- * the secretary only). Returns the new id.
+ * item's, else every repo of the project. Queues at once (D12 applies to the secretary only). Returns the new id.
  */
 export async function createAgentTask(deps: WorkDeps, me: Me, workItemId: string, input: AgentTaskCreate): Promise<string> {
   if (!me.isStaff) throw forbidden()
   const body = AgentTaskCreate.parse(input)
-  const preset = AGENT_PRESETS[body.presetKey]
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const { tx } = ctx
     const [ref] = await tx.select({ projectId: workItems.projectId }).from(workItems).where(eq(workItems.id, workItemId))
@@ -71,44 +174,71 @@ export async function createAgentTask(deps: WorkDeps, me: Me, workItemId: string
       const [t] = await tx.select({ workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, body.taskId))
       if (t?.workItemId !== workItemId) throw unprocessable('task_not_on_work_item')
     }
-    const linked = await tx
-      .select({ id: projectRepos.id })
-      .from(projectRepos)
-      .where(eq(projectRepos.projectId, ref.projectId))
-    const linkedIds = new Set(linked.map((r) => r.id))
-    let repoIds: string[]
-    if (body.repoIds) {
-      repoIds = [...new Set(body.repoIds)]
-      if (repoIds.some((id) => !linkedIds.has(id))) throw unprocessable('repo_not_linked')
-    } else {
-      const own = await tx.select({ id: workItemRepos.repoId }).from(workItemRepos).where(eq(workItemRepos.workItemId, workItemId))
-      repoIds = (own.length ? own.map((r) => r.id) : [...linkedIds]).filter((id) => linkedIds.has(id)).slice(0, 10)
-    }
-    const [row] = await tx
-      .insert(agentTasks)
-      .values({
-        projectId: ref.projectId,
-        workItemId,
-        taskId: body.taskId ?? null,
-        presetKey: body.presetKey,
-        goal: body.goal,
-        repoIds,
-        outputs: preset.outputs,
-        exec: body.exec ?? preset.exec,
-        web: body.web ?? true,
-        timeoutMinutes: body.timeoutMinutes ?? preset.timeoutMinutes,
-        maxCostUsd: preset.maxCostUsd.toFixed(2),
-        createdBy: me.id,
-      })
-      .returning({ id: agentTasks.id })
-    await recordEvent(ctx, {
-      type: 'agent_task.created',
+    const preset = await personPreset(tx, me, ref.projectId, body)
+    return insertAgentTask(ctx, {
       projectId: ref.projectId,
       workItemId,
-      taskId: null,
-      payload: { agentTaskId: row!.id, presetKey: body.presetKey, anchorTaskId: body.taskId ?? null, repos: repoIds.length, exec: body.exec ?? preset.exec, web: body.web ?? true },
+      taskId: body.taskId ?? null,
+      preset,
+      goal: body.goal,
+      repoIds: await taskRepos(tx, ref.projectId, workItemId, body.repoIds),
+      exec: body.exec,
+      web: body.web ?? true,
+      timeoutMinutes: body.timeoutMinutes,
+      createdBy: me.id,
+      origin: 'person',
     })
-    return row!.id
+  })
+}
+
+/**
+ * Creates an agent task on a project, not a work item (§4 "in chat"): staff who see the project. From a chat
+ * (`conversationId`): the person's own conversation or a project thread of this project (never a work item's thread,
+ * which a requester may read, D9); a message with the task's card is posted there.
+ */
+export async function createProjectAgentTask(deps: WorkDeps, me: Me, projectId: string, input: ProjectAgentTaskCreate): Promise<string> {
+  if (!me.isStaff) throw forbidden()
+  const body = ProjectAgentTaskCreate.parse(input)
+  return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const { tx } = ctx
+    if (!(await canSeeProject(tx, me, projectId))) throw notFound()
+    await lockProject(tx, projectId, 'share')
+    const [project] = await tx.select({ noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, projectId))
+    if (!project) throw notFound()
+    if (project.noAi) throw invalidState('no_ai')
+    if (project.status !== 'active') throw invalidState('project_archived')
+    if (body.conversationId) {
+      const [c] = await tx.select().from(conversations).where(eq(conversations.id, body.conversationId))
+      const own = c && c.ownerId === me.id && (c.kind === 'personal' || c.kind === 'intake')
+      const thread = c && c.kind === 'project' && c.projectId === projectId
+      if (!own && !thread) throw notFound()
+    }
+    const preset = await personPreset(tx, me, projectId, body)
+    const id = await insertAgentTask(ctx, {
+      projectId,
+      workItemId: null,
+      taskId: null,
+      conversationId: body.conversationId ?? null,
+      preset,
+      goal: body.goal,
+      repoIds: await taskRepos(tx, projectId, null, body.repoIds),
+      exec: body.exec,
+      web: body.web ?? true,
+      timeoutMinutes: body.timeoutMinutes,
+      createdBy: me.id,
+      origin: 'person',
+    })
+    if (body.conversationId) {
+      await postMessage(ctx, {
+        conversationId: body.conversationId,
+        authorKind: 'person',
+        authorId: me.id,
+        text: `ให้ runner ช่วย: ${body.goal}`,
+        actions: [{ type: 'agent_task', agentTaskId: id }],
+        answer: false,
+      })
+    }
+    return id
   })
 }
 
@@ -172,6 +302,12 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       workItemId: r.workItemId,
       taskId: r.taskId,
       presetKey: r.presetKey,
+      presetId: r.presetId,
+      presetTitle: r.presetTitle ?? null,
+      origin: r.origin,
+      route: r.route,
+      why: r.why,
+      conversationId: r.conversationId,
       goal: r.goal,
       repos: r.repoIds.flatMap((id) => (pathOf.has(id) ? [{ id, path: pathOf.get(id)! }] : [])),
       outputs: r.outputs,
@@ -283,17 +419,40 @@ async function lockForPerson(tx: Tx, me: Me, id: string): Promise<AgentTaskRow> 
   return row
 }
 
-/** Who may cancel, keep or discard: the person who asked, the project's PMs, admins. */
+/**
+ * Who may confirm, cancel, keep or discard: the person who asked (or for whom the secretary proposed it), the
+ * project's PMs, admins; for a workflow step's task also the project's members in that task's role.
+ */
 async function requireDecider(tx: Tx, me: Me, row: AgentTaskRow): Promise<void> {
   if (!me.isStaff) throw forbidden()
   if (row.createdBy && row.createdBy === me.id) return
-  if (!(await isPm(tx, me, row.projectId))) throw forbidden()
+  if (await isPm(tx, me, row.projectId)) return
+  if (row.origin === 'workflow' && row.taskId) {
+    const [t] = await tx.select({ role: tasks.role }).from(tasks).where(eq(tasks.id, row.taskId))
+    if (t && (await rolesOf(tx, me, row.projectId)).includes(t.role)) return
+  }
+  throw forbidden()
 }
 
+export type AgentEventType =
+  | 'agent_task.cancelled'
+  | 'agent_task.submitted'
+  | 'agent_task.accepted'
+  | 'agent_task.discarded'
+  | 'agent_task.failed'
+  | 'agent_task.expired'
+  | 'agent_task.confirmed'
+  | 'agent_task.declined'
+  | 'agent_task.rerouted'
+
+/**
+ * Records an agent task event. A workflow step's task that ends follows through to its step task: a kept result
+ * completes it; discarded, cancelled, failed or expired hands it back to people (`ai.failed`).
+ */
 export async function recordAgentEvent(
   ctx: WorkCtx,
-  row: Pick<AgentTaskRow, 'id' | 'projectId' | 'workItemId'>,
-  type: 'agent_task.cancelled' | 'agent_task.submitted' | 'agent_task.accepted' | 'agent_task.discarded' | 'agent_task.failed' | 'agent_task.expired',
+  row: AgentTaskRow,
+  type: AgentEventType,
   extra: { reason?: string | null; payload?: Record<string, unknown> } = {},
 ): Promise<void> {
   await recordEvent(ctx, {
@@ -304,6 +463,12 @@ export async function recordAgentEvent(
     reason: extra.reason ?? null,
     payload: { agentTaskId: row.id, ...extra.payload },
   })
+  if (row.origin === 'workflow' && row.taskId) {
+    if (type === 'agent_task.accepted') await workflowAgentKept(ctx, row)
+    else if (type === 'agent_task.discarded' || type === 'agent_task.cancelled' || type === 'agent_task.failed' || type === 'agent_task.expired') {
+      await workflowAgentDropped(ctx, row, type.slice('agent_task.'.length))
+    }
+  }
 }
 
 /**
@@ -314,6 +479,7 @@ export async function cancelAgentTask(deps: WorkDeps, me: Me, id: string): Promi
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
+    if (row.state === 'proposed') throw invalidState('not_cancellable')
     if (row.state !== 'queued' && row.state !== 'running') throw invalidState('not_cancellable')
     const ended = await ctx.tx
       .update(agentRuns)
@@ -348,4 +514,86 @@ export async function decideAgentTask(deps: WorkDeps, me: Me, id: string, decisi
       .where(eq(agentTasks.id, id))
     await recordAgentEvent(ctx, row, decision === 'accept' ? 'agent_task.accepted' : 'agent_task.discarded')
   })
+}
+
+/**
+ * Starts a task the secretary proposed (D12: the card's "ยืนยัน"): the person it was proposed for, a PM, an admin.
+ * They may reword the goal and narrow it (fewer repositories, no commands, no web). Records `.confirmed`.
+ */
+export async function confirmAgentTask(deps: WorkDeps, me: Me, id: string, input: AgentTaskConfirm = {}): Promise<void> {
+  const body = AgentTaskConfirm.parse(input)
+  await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const row = await lockForPerson(ctx.tx, me, id)
+    await requireDecider(ctx.tx, me, row)
+    if (row.state !== 'proposed') throw invalidState('not_proposed')
+    const [project] = await ctx.tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, row.projectId))
+    if (!project || project.noAi) throw invalidState('no_ai')
+    if (row.workItemId) {
+      const [item] = await ctx.tx.select({ state: workItems.state }).from(workItems).where(eq(workItems.id, row.workItemId))
+      if (item?.state !== 'active') throw invalidState('work_item_not_active')
+    }
+    if (body.repoIds && body.repoIds.some((r) => !row.repoIds.includes(r))) throw unprocessable('repo_not_in_task')
+    const repoIds = body.repoIds ? [...new Set(body.repoIds)] : row.repoIds
+    const exec = body.exec === false ? false : row.exec
+    const outputs = repoIds.length ? row.outputs : row.outputs.filter((o) => o !== 'patch')
+    const route = lightRunnable({ repoIds, exec, outputs }) ? 'gateway' : 'runner'
+    await ctx.tx
+      .update(agentTasks)
+      .set({
+        state: 'queued',
+        goal: body.goal ?? row.goal,
+        repoIds,
+        exec,
+        web: body.web === false ? false : row.web,
+        outputs,
+        route,
+        // The person who confirms owns the task from here (visibility, D8; cancel and keep).
+        createdBy: row.createdBy ?? me.id,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(agentTasks.id, id))
+    await recordAgentEvent(ctx, row, 'agent_task.confirmed', { payload: { route, narrowed: Object.keys(body).length > 0 } })
+    if (route === 'gateway') ctx.jobs.push({ name: 'agent-light-run', id })
+  })
+}
+
+/** Declines a proposed task (the card's "ไม่ต้อง"): nothing runs. */
+export async function declineAgentTask(deps: WorkDeps, me: Me, id: string): Promise<void> {
+  await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const row = await lockForPerson(ctx.tx, me, id)
+    await requireDecider(ctx.tx, me, row)
+    if (row.state !== 'proposed') throw invalidState('not_proposed')
+    await ctx.tx
+      .update(agentTasks)
+      .set({ state: 'declined', decidedBy: me.id, decidedAt: sql`now()`, updatedAt: sql`now()` })
+      .where(eq(agentTasks.id, id))
+    await recordAgentEvent(ctx, row, 'agent_task.declined')
+  })
+}
+
+/**
+ * D13 "ลองด้วย AI ในระบบ": a queued task no runner took runs on the gateway instead, without the code (no
+ * repositories, commands or patch; the card says so). Not for knowledge refresh, which needs the code.
+ */
+export async function runOnGateway(deps: WorkDeps, me: Me, id: string): Promise<void> {
+  await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const row = await lockForPerson(ctx.tx, me, id)
+    await requireDecider(ctx.tx, me, row)
+    if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh') throw invalidState('not_reroutable')
+    await ctx.tx
+      .update(agentTasks)
+      .set({ route: 'gateway', repoIds: [], exec: false, outputs: row.outputs.filter((o) => o !== 'patch'), updatedAt: sql`now()` })
+      .where(eq(agentTasks.id, id))
+    await recordAgentEvent(ctx, row, 'agent_task.rerouted', { payload: { route: 'gateway', repos: row.repoIds.length } })
+    ctx.jobs.push({ name: 'agent-light-run', id })
+  })
+}
+
+/** `GET /conversations/:id/agent-tasks`-like lookup for chat cards: the tasks by id that `me` may see. */
+export async function agentTasksByIds(db: Conn, me: Me, ids: string[]): Promise<AgentTask[]> {
+  if (!me.isStaff || !ids.length) return []
+  const rows = await db.select().from(agentTasks).where(inArray(agentTasks.id, [...new Set(ids)].slice(0, 50)))
+  const seen: AgentTaskRow[] = []
+  for (const r of rows) if (await canSeeProject(db, me, r.projectId)) seen.push(r)
+  return toViews(db, seen)
 }

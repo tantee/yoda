@@ -29,6 +29,8 @@ export const ActionCard = z.discriminatedUnion('type', [
   z.object({ type: z.literal('proposal'), proposalId: uuid }),
   z.object({ type: z.literal('knowledge_saved'), entryId: uuid, title: z.string() }),
   z.object({ type: z.literal('link'), label: z.string(), to: z.string() }),
+  /** An agent task started or proposed from the chat (its live card: confirm, progress, result). */
+  z.object({ type: z.literal('agent_task'), agentTaskId: uuid }),
   IntakeQuestionCard,
   IntakeSummaryCard,
 ])

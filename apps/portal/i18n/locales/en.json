@@ -162,6 +162,11 @@
       "on": "On",
       "off": "Off",
       "help": "Knowledge not checked within the review period, or whose cited files changed, is marked \"may be out of date\". On by default in auto-assign projects; off in propose projects until turned on. Up to 10 entries a day; people confirm every change."
+    },
+    "agentExec": {
+      "label": "Runner commands",
+      "switch": "Agent tasks may run commands (tests, scripts)",
+      "help": "Inside the task's worktree on the runner only. Off: no preset or task in this project runs commands."
     }
   },
   "people": {
@@ -562,7 +567,16 @@
       "accepted": "Runner task result kept",
       "discarded": "Runner task result discarded",
       "failed": "Runner task failed",
-      "expired": "Runner task expired"
+      "expired": "Runner task expired",
+      "proposed": "The assistant proposed a runner task",
+      "confirmed": "Runner task confirmed",
+      "declined": "Runner task declined",
+      "skipped": "Runner check skipped",
+      "rerouted": "Runner task moved to the built-in AI"
+    },
+    "agent_preset": {
+      "saved": "Agent preset saved",
+      "archived": "Agent preset archived"
     }
   },
   "knowledge": {
@@ -1657,7 +1671,9 @@
       "discarded": "Discarded",
       "cancelled": "Cancelled",
       "failed": "Failed",
-      "expired": "Expired"
+      "expired": "Expired",
+      "proposed": "Awaiting confirmation",
+      "declined": "Declined"
     },
     "testEnv": {
       "waiting": "Not deployed yet",
@@ -3622,7 +3638,14 @@
       "readOnly": "Read-only: the runner never edits files, pushes, or opens a merge request. A patch, if any, is only shown to you.",
       "submit": "Send to runner",
       "goalMissing": "Write a goal of at least 3 characters.",
-      "web": "Allow web search and page reading (public terms only, logged)"
+      "web": "Allow web search and page reading (public terms only, logged)",
+      "project": "Project",
+      "fieldMissing": "Required",
+      "noCode": "This preset does not read the code: it runs on Yoda's built-in AI.",
+      "scope": {
+        "department": "Department preset",
+        "project": "Project preset"
+      }
     },
     "card": {
       "by": "{name} · {time}",
@@ -3641,7 +3664,21 @@
       "cancel": "Cancel",
       "goal": "Goal",
       "showGoal": "Show goal",
-      "schedule": "Scheduled"
+      "schedule": "Scheduled",
+      "workflow": "a workflow step",
+      "secretaryFor": "the assistant for {name}",
+      "why": "Why: {why}",
+      "gatewayRoute": "Runs on Yoda's built-in AI, without the code",
+      "proposedNote": "The assistant suggests handing this to a runner. Nothing runs until you confirm.",
+      "limits": "{exec} · {web} · up to {minutes} min / ${cost}",
+      "execYes": "may run commands",
+      "execNo": "no commands",
+      "webYes": "may use the web",
+      "webNo": "no web",
+      "confirm": "Start",
+      "edit": "Edit first",
+      "decline": "No thanks",
+      "tryGateway": "Try the built-in AI (no code)"
     },
     "confidence": {
       "high": "High confidence",
@@ -3663,9 +3700,30 @@
       "not_submitted": "There is no result to decide on yet",
       "budget_exceeded": "This month's runner minutes are used up",
       "read_only_task": "This task may not write knowledge",
-      "not_in_task": "That entry is not part of this task"
+      "not_in_task": "That entry is not part of this task",
+      "not_proposed": "This task is no longer waiting for confirmation.",
+      "repo_not_in_task": "Only repositories already in the task can be kept.",
+      "not_reroutable": "This task can no longer move to the built-in AI.",
+      "not_confirmed": "Nobody confirmed it within 7 days.",
+      "unknown_preset": "That preset is no longer available.",
+      "above_project_policy": "The project does not allow this (commands or the web are off for it).",
+      "duplicate_key": "A preset with this key already exists.",
+      "project_archived": "The project is archived.",
+      "ai_failed": "The built-in AI could not finish it.",
+      "ai_unavailable": "The built-in AI is not configured.",
+      "agent_discarded": "The runner result was discarded."
     },
-    "monthMinutesOf": "Runner time this month: {n} of {budget} min"
+    "monthMinutesOf": "Runner time this month: {n} of {budget} min",
+    "presets": {
+      "explore": "Explore code",
+      "investigate": "Investigate a bug",
+      "custom": "Other (free-form)",
+      "refresh": "Refresh knowledge"
+    },
+    "confirm": {
+      "title": "Edit before starting",
+      "narrowOnly": "You can reword the goal and take permissions away, never add them."
+    }
   },
   "testEnv": {
     "title": "Test environment",
@@ -3701,5 +3759,48 @@
       "empty": "No test environment. Work items skip the \"Ready on the test environment\" step.",
       "invalid": "Enter an http(s) address without a user name or password."
     }
+  },
+  "agentPresets": {
+    "departmentTitle": "Department agent presets",
+    "projectTitle": "Project agent presets",
+    "departmentHelp": "Task templates every project can use for \"Ask a runner\", the assistant and workflow steps. They never go beyond a project's own settings.",
+    "projectHelp": "Task templates for this project. They can never ask for more than this project allows.",
+    "add": "Add preset",
+    "addTitle": "New agent preset",
+    "editTitle": "Edit agent preset",
+    "edit": "Edit",
+    "archive": "Archive",
+    "empty": "No presets yet.",
+    "key": "Key",
+    "keyHint": "lowercase letters, digits and dashes, e.g. db-review",
+    "titleTh": "Name (Thai)",
+    "titleEn": "Name (English)",
+    "description": "Description",
+    "goalTemplate": "Goal template",
+    "goalTemplateHint": "Use {example} for a form answer, e.g. Review the tables of {example}",
+    "fields": "Form fields",
+    "fieldKey": "Key",
+    "fieldLabel": "Label",
+    "required": "Required",
+    "multiline": "Long text",
+    "addField": "Add field",
+    "removeField": "Remove field",
+    "instructions": "Instructions for the agent",
+    "instructionsHint": "How to work and what a good result looks like.",
+    "permissions": "Hands back and may do",
+    "repos": "Reads the project's repositories",
+    "patch": "May propose a patch",
+    "maxCost": "Cost cap (USD)",
+    "startableBy": "Who may start it",
+    "starter": {
+      "staff": "Any staff member",
+      "PM": "PMs",
+      "DEV": "Developers",
+      "secretary": "The assistant",
+      "workflow": "Workflow steps"
+    },
+    "ceiling": "These are the most a task from this preset may do; the person starting it can narrow them.",
+    "reads": "reads the code",
+    "noRepos": "no code"
   }
 }

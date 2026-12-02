@@ -274,6 +274,13 @@
       "when": 1796196391757,
       "tag": "0038_runner_version",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796200175506,
+      "tag": "0039_agent_presets",
+      "breakpoints": true
     }
   ]
 }
