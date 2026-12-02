@@ -6,6 +6,7 @@ import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorResult } from './executors/index.js'
 import { commitLeftovers, EnvironmentError, hasNewCommits, prepareWorkspace, pushBranch, scrub, type Workspace } from './git.js'
 import { buildAgentPrompt, buildPrompt } from './prompt.js'
+import { SessionSink, type SinkOptions } from './session.js'
 
 export type WorkDeps = {
   cfg: RunnerConfig
@@ -14,6 +15,8 @@ export type WorkDeps = {
   log?: (line: string) => void
   /** Aborted when the runner stops: the executor is aborted and the run released (`failed: false`). */
   signal?: AbortSignal
+  /** Options for sending the agent's steps to core (tests inject `fetch`); `false` sends none. */
+  session?: Partial<SinkOptions> | false
 }
 
 /** A task to claim, or a run the loop already claimed. `capability` (from the task list) is a fallback for the pack's. */
@@ -129,6 +132,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     })
   }, heartbeatInterval(claimed.leaseExpiresAt))
 
+  // The agent's steps for the task page; sending never fails or holds up the run (see SessionSink).
+  const session = deps.session === false ? null : new SessionSink({ coreUrl: cfg.coreUrl, token: cfg.token, runId, log, ...deps.session })
   let workspace: Workspace | undefined
   let scratch: string | undefined
   /** An agent task's worktrees (one per repository) and its run folder. */
@@ -185,6 +190,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const knowledge = agent.outputs.includes('knowledge')
       const result: ExecutorResult = await withMcpConfigFile(cfg, (mcpConfigPath) =>
         executor.run({
+          onSession: session?.push,
           dir: runDir,
           prompt: buildAgentPrompt(pack, runId, { exec: agent.exec, web: agent.web, withPatch, knowledge, repoDirs }),
           mcpConfigPath,
@@ -193,6 +199,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           agent: { exec: agent.exec, web: agent.web, knowledge },
         }),
       )
+      await session?.close()
       if (result.notStarted) throw new EnvironmentError(result.summary, true)
       if (ended.signal.aborted) {
         log(`run ${runId}: no longer active in core (cancelled or expired); stopping`)
@@ -241,8 +248,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     }
 
     const result: ExecutorResult = await withMcpConfigFile(cfg, (mcpConfigPath) =>
-      executor.run({ dir, prompt: buildPrompt(pack, runId), mcpConfigPath, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal }),
+      executor.run({ dir, prompt: buildPrompt(pack, runId), mcpConfigPath, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, onSession: session?.push }),
     )
+    await session?.close()
     if (result.notStarted) throw new EnvironmentError(result.summary, true)
     if (ended.signal.aborted || result.needsHuman) {
       log(`run ${runId}: waiting for a person`)
@@ -306,6 +314,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     return { status: 'failed', runId, error }
   } finally {
     clearInterval(heartbeat)
+    await session?.close(0)
     if (workspace) {
       const ws = workspace
       await withRepoLock(lockKey, () => ws.cleanup())

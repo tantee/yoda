@@ -1415,6 +1415,30 @@
       "installed": "The runner is already installed:",
       "after": "Setup then asks for the coding agent and the repositories, and offers to run in the background. Check with yoda-runner doctor.",
       "replaces": "Pairing replaces this runner's token: a machine still using the old one stops working."
+    },
+    "session": {
+      "open": "Agent session",
+      "title": "Agent session",
+      "runs": "Runs",
+      "runLabel": "{time} · {name}",
+      "live": "Live",
+      "steps": "{n} steps",
+      "pause": "Pause auto-scroll",
+      "resume": "Resume auto-scroll",
+      "jumpLatest": "Jump to latest",
+      "empty": "No steps yet",
+      "olderRunner": "No step details for this run (runners before 1.23 do not send them). Progress notes are below and in the item's timeline.",
+      "noRuns": "No runner has worked on this task yet",
+      "progress": "Progress",
+      "result": "Result",
+      "error": "Error",
+      "toolRunning": "Running",
+      "toolOk": "Done",
+      "toolFailed": "Failed",
+      "full": "This run's session reached its size limit; later steps were not kept.",
+      "filtered": "The runner masks passwords, tokens, keys and patient identifiers before sending, and never sends file contents.",
+      "loadFailed": "Could not load the agent session",
+      "retry": "Retry"
     }
   },
   "status": {

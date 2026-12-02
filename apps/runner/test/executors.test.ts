@@ -106,7 +106,8 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(args).toEqual([
       '-p',
       '--output-format',
-      'json',
+      'stream-json',
+      '--verbose',
       '--mcp-config',
       mcp,
       '--strict-mcp-config',
@@ -141,12 +142,46 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(readFileSync(join(out, 'claude-token-env'), 'utf8')).toBe('unset')
   })
 
+  it('reads the stream-json events as session steps, skips malformed lines and takes the final result', async () => {
+    const lines = [
+      { type: 'system', subtype: 'init', session_id: 's' },
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'Looking at the login form.' }, { type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: 'src/login.ts' } }] } },
+      'not json at all',
+      '{"type":"assistant","message":{"content":[{"type":"text","text":"broken',
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'line1\nline2\nconst password = "hunter22"' }] } },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu2', name: 'Bash', input: { command: 'npm test' } }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu2', is_error: true, content: [{ type: 'text', text: 'FAIL token=abc123secret' }] }] } },
+      claudeResult,
+    ]
+    const file = join(out, 'claude-stream.jsonl')
+    writeFileSync(file, lines.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + '\n')
+    stub('claude', `cat > /dev/null\ncat "${file}"`)
+    const steps: unknown[] = []
+    const r = await claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, onSession: (s) => steps.push(s) })
+    expect(r).toMatchObject({ ok: true, summary: 'Fixed the login button.', usage: { model: 'claude-main-x', costUsd: 0.42 } })
+    expect(steps).toEqual([
+      { kind: 'text', text: 'Looking at the login form.' },
+      { kind: 'tool_call', tool: 'Read', text: 'src/login.ts' },
+      // A file read shows its size only, never its contents.
+      { kind: 'tool_result', tool: 'Read', ok: true, text: '3 lines read' },
+      { kind: 'tool_call', tool: 'Bash', text: 'npm test' },
+      { kind: 'tool_result', tool: 'Bash', ok: false, text: 'FAIL token=abc123secret' },
+      { kind: 'result', text: 'Fixed the login button.', ok: true },
+    ])
+  })
+
+  it('still reads the result when the stream holds only the result line (or a json-format object)', async () => {
+    stub('claude', `cat > /dev/null\nprintf '%s' '${JSON.stringify(claudeResult)}'`)
+    const r = await claudeExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000 })
+    expect(r).toMatchObject({ ok: true, summary: 'Fixed the login button.' })
+  })
+
   it('takes the tool lists from config, and leaves out an empty list', async () => {
     stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
     const ex = claudeExecutor(cfg({ allowedTools: ['mcp__yoda', 'Read'], disallowedTools: [] }), { env: env() })
     await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000 })
     const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
-    expect(args.slice(6, 10)).toEqual(['--allowedTools', 'mcp__yoda', 'Read', '--permission-mode'])
+    expect(args.slice(7, 11)).toEqual(['--allowedTools', 'mcp__yoda', 'Read', '--permission-mode'])
     expect(args).not.toContain('--disallowedTools')
   })
 
@@ -342,6 +377,39 @@ echo '{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":0
     expect(args.join(' ')).not.toContain(TOKEN)
     expect(readFileSync(join(out, 'codex-stdin'), 'utf8')).toBe('do it')
     expect(readFileSync(join(out, 'codex-token-env'), 'utf8')).toBe(TOKEN)
+  })
+})
+
+describe('codex session steps', () => {
+  it('turns codex exec --json item events into steps and ends with the last message', async () => {
+    const events = [
+      { type: 'thread.started', thread_id: 't' },
+      { type: 'item.completed', item: { id: 'i0', type: 'agent_message', text: 'I will run the tests.' } },
+      { type: 'item.started', item: { id: 'i1', type: 'command_execution', command: 'bash -lc "npm test"', status: 'in_progress' } },
+      { type: 'item.completed', item: { id: 'i1', type: 'command_execution', command: 'bash -lc "npm test"', aggregated_output: 'ok 3 tests', exit_code: 0, status: 'completed' } },
+      { type: 'item.completed', item: { id: 'i2', type: 'file_change', changes: [{ path: 'src/a.ts', kind: 'update' }], status: 'completed' } },
+      { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } },
+    ]
+    const file = join(out, 'codex-stream.jsonl')
+    writeFileSync(file, events.map((e) => JSON.stringify(e)).join('\n') + '\n{oops\n')
+    stub(
+      'codex',
+      `cat > /dev/null
+last=""; prev=""
+for a in "$@"; do if [ "$prev" = "--output-last-message" ]; then last="$a"; fi; prev="$a"; done
+printf 'All green.' > "$last"
+cat "${file}"`,
+    )
+    const steps: unknown[] = []
+    const r = await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, onSession: (s) => steps.push(s) })
+    expect(r).toMatchObject({ ok: true, summary: 'All green.' })
+    expect(steps).toEqual([
+      { kind: 'text', text: 'I will run the tests.' },
+      { kind: 'tool_call', tool: 'shell', text: 'bash -lc "npm test"' },
+      { kind: 'tool_result', tool: 'shell', ok: true, text: 'exit 0\nok 3 tests' },
+      { kind: 'tool_call', tool: 'file_change', text: 'update src/a.ts' },
+      { kind: 'result', text: 'All green.', ok: true },
+    ])
   })
 })
 

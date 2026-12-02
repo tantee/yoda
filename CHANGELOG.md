@@ -4,6 +4,36 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.23.0 — 2026-12-02
+
+Watch what a runner's agent does from the task page. Nothing to do before upgrading from 1.22.0; update runners to
+1.23.0 to see their steps (older runners keep working and show their progress notes only). Where runners use their
+own core host (`RUNNER_CORE_URL`, a `proxy/sites` file), route `/runner/*` instead of `/runner/info` alone
+([runbook, section 4b](docs/operations.md)).
+
+### Agent session ("การทำงานของ agent")
+
+- **New:** on a work item, a task with a runner run has **Agent session**, and so has each runner agent task. It
+  shows the agent's session step by step: what it says, each tool it calls with a short summary of the arguments
+  (collapsed; open one for its status and a short excerpt of the result), errors, progress notes and the final
+  result. Live while the run works (a stream of its own, following the newest step with a pause), the full history
+  afterwards, one run at a time for a task worked more than once. Staff who see the task only, like the run itself.
+- **Runner:** Claude Code now runs with `--output-format stream-json --verbose`; the final `result` event still
+  gives the summary, usage and cost. Codex's `codex exec --json` events become steps too. Steps go to core in
+  batches (`POST /runner/runs/<id>/session`, the runner token); sending never fails or slows a run (a small buffer,
+  two retries, then dropped; a core without the endpoint turns it off for the run).
+- **Filtering before anything leaves the runner:** text is cut (1,500 characters, tool arguments 240, results
+  400), file contents are never sent (a read shows its size, a write or edit its path), and secrets and personal
+  identifiers are masked: private keys, `Authorization` headers and bearer tokens, GitLab / GitHub / OpenAI /
+  Anthropic / Slack / AWS / Google tokens, JWTs, runner tokens, credentials in URLs, `.env`-style `PASSWORD=…` /
+  `API_KEY=…` values, Thai ID and HN numbers. Core masks and cuts again before storing.
+- **Core:** `run_session_events` (migration `0040`), at most 2,000 steps per run, removed 90 days after the run
+  ended by the nightly sweep. `GET /tasks/:id/runs`, `GET /agent-tasks/:id/runs`, `GET /runs/:id/session` and
+  `GET /runs/:id/session/stream` for staff who see the project; a run's steps never go out on `/stream`.
+- Tests: the runner's stream parsing (Claude and Codex, the final result, malformed lines), the redaction and the
+  sender (batching, retries, giving up, deadline); core's storage, cap, late steps, access and live stream; the
+  portal's session rows and timeline.
+
 ## 1.22.0 — 2026-12-02
 
 Agent tasks, phase 3: presets for everyone, the assistant and workflow steps (decisions D3, D12 and D13 of the

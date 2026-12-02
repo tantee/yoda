@@ -71,6 +71,8 @@ export function streamRoutes(app: FastifyInstance): void {
  * A department discussion's events (no project) go to all staff.
  */
 export async function deliverable(db: Db, me: Me, e: LiveEvent): Promise<boolean> {
+  // A run's session steps go to its own stream only (routes/run-sessions.ts): too frequent for every page.
+  if (e.type === 'run.session') return false
   if (e.conversationId) return canSeeConversation(db, me, e.conversationId)
   if (e.personId) return e.personId === me.id
   if (e.projectId) return me.isStaff && canSeeProject(db, me, e.projectId)

@@ -84,6 +84,11 @@ development, testing, close), and each step holds tasks for people and AI.
 - The bar at the top shows the steps; the current one is outlined.
 - A yellow banner means the work item waits on an open discussion and cannot move on until it is decided.
 - **Tasks** lists each step and its tasks. An AI task in development shows the runner working on it.
+- **Agent session** next to a runner's run shows what the runner's agent does, step by step: what it says, the
+  tools it calls (tap one to see its short result) and the final result. While the run works the list follows the
+  newest step; scroll up or press **Pause auto-scroll** to read, **Jump to latest** to follow again. A task run
+  more than once lists its runs, newest first. Passwords, tokens, keys and patient identifiers are masked by the
+  runner, and file contents are never sent. Runs of runners older than 1.23.0 show their progress notes only.
 - **Code** (right) shows the linked GitLab repositories, issues and merge requests. Write `Closes #41` in a merge
   request description to link it.
 - **Timeline** shows the key events, or everything.
@@ -313,7 +318,7 @@ pushes, or opens a merge request.
 The request shows under **Runner agent tasks** while it waits and runs (with the agent's latest progress), then
 with its result: a short summary with the agent's confidence, the full report with evidence, and, for an
 investigation, a proposed patch you can copy. Choose **Keep** or **Discard**; **Cancel** stops one still waiting or
-running. If no runner that takes agent tasks is online, the request waits up to 7 days. Projects marked "Do not
+running, and **Agent session** shows what the agent is doing, live while it runs. If no runner that takes agent tasks is online, the request waits up to 7 days. Projects marked "Do not
 send to AI" have no agent tasks. A runner takes them only when its owner gave it the *Agent tasks* capability.
 
 Since 1.22.0 the list also offers your department's and your project's own **presets** (task templates an admin or a

@@ -1,19 +1,15 @@
 import { RunUsage } from '@yoda/shared'
 import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, agentKnowledgeTools, agentWebTools, type RunnerConfig } from '../config.js'
+import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { runProcess } from './process.js'
 import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
-type ClaudeResult = {
-  type?: string
-  subtype?: string
-  is_error?: boolean
-  result?: string
-  total_cost_usd?: number
-  usage?: { input_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number; output_tokens?: number }
-  modelUsage?: Record<string, { costUSD?: number; outputTokens?: number }>
-}
+type ClaudeResult = ClaudeResultEvent
 
-/** `--output-format json` prints one JSON object; take the last line that parses as one. */
+/**
+ * The final `result` event of the output: one JSON object (`--output-format json`) or the last of the
+ * `stream-json` lines. Takes the last line that parses as one.
+ */
 function parseResult(stdout: string): ClaudeResult | null {
   const whole = stdout.trim()
   for (const candidate of [whole, ...whole.split('\n').reverse()]) {
@@ -63,10 +59,11 @@ export function agentTools(
 }
 
 /**
- * Claude Code, headless: `claude -p --output-format json --mcp-config <file> --strict-mcp-config
+ * Claude Code, headless: `claude -p --output-format stream-json --verbose --mcp-config <file> --strict-mcp-config
  * --allowedTools <...> --disallowedTools <...> --permission-mode <mode> ...extraArgs`, cwd = the worktree. Each
  * tool rule is its own argument (the flags are variadic; a flag ends the list). The prompt goes on stdin (a context pack can be
- * larger than one command-line argument may be).
+ * larger than one command-line argument may be). The stream's events become session steps (`input.onSession`);
+ * its final `result` event is the run's result.
  */
 export function claudeExecutor(
   cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools'>>,
@@ -79,7 +76,8 @@ export function claudeExecutor(
       const args = [
         '-p',
         '--output-format',
-        'json',
+        'stream-json',
+        '--verbose',
         '--mcp-config',
         input.mcpConfigPath,
         '--strict-mcp-config',
@@ -89,6 +87,7 @@ export function claudeExecutor(
         tools.mode,
         ...cfg.extraArgs,
       ]
+      const stream = claudeStream(input.onSession)
       const p = await runProcess('claude', args, {
         cwd: input.dir,
         env: childEnv(opts.env ?? process.env),
@@ -96,11 +95,12 @@ export function claudeExecutor(
         timeoutMs: input.timeoutMs,
         signal: input.signal,
         killGraceMs: opts.killGraceMs,
+        onStdoutLine: stream.line,
       })
       if (p.spawnError) return notStarted('claude', p.spawnError)
       if (p.timedOut) return { ok: false, summary: `claude timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
       if (p.aborted) return { ok: false, summary: 'claude was stopped', needsHuman: false }
-      const r = parseResult(p.stdout)
+      const r = stream.result ?? parseResult(p.stdout)
       if (!r) {
         const why = p.code === 0 ? 'claude printed no JSON result' : `claude exited with ${p.code ?? p.signal}`
         return { ok: false, summary: `${why}: ${tail(p.stderr) || tail(p.stdout)}`, needsHuman: false }

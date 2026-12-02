@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { RunUsage } from '@yoda/shared'
 import { AGENT_YODA_TOOLS, agentKnowledgeTools, agentWebTools, agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
+import { codexStream } from '../session.js'
 import { runProcess } from './process.js'
 import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -97,6 +98,8 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           timeoutMs: input.timeoutMs,
           signal: input.signal,
           killGraceMs: opts.killGraceMs,
+          // `--json` events as they come: the session view's steps.
+          onStdoutLine: codexStream(input.onSession).line,
         })
         if (p.spawnError) return notStarted('codex', p.spawnError)
         if (p.timedOut) return { ok: false, summary: `codex timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
@@ -110,6 +113,7 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           outputTokens: events.outputTokens,
         })
         const ok = p.code === 0 && !events.failed && summary.length > 0
+        input.onSession?.(ok ? { kind: 'result', text: summary, ok } : { kind: 'error', text: events.failed ?? `codex exited with ${p.code ?? p.signal}`, ok })
         return {
           ok,
           summary: ok ? summary : `codex failed (${events.failed ?? `exit ${p.code ?? p.signal}`}): ${summary || tail(p.stderr)}`,

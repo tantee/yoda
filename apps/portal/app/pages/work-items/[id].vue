@@ -39,6 +39,13 @@ const discussions = ref<Discussion[]>([])
 const codePanel = ref<{ reload: () => Promise<void> } | null>(null)
 const agentPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const expanded = ref<Record<string, boolean>>({})
+/** The task whose runner session is open ("การทำงานของ agent"). */
+const sessionTask = ref<Task | null>(null)
+const sessionOpen = ref(false)
+function openSession(x: Task) {
+  sessionTask.value = x
+  sessionOpen.value = true
+}
 
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
 const canManage = computed(() => !!me.value?.isAdmin || isPm.value)
@@ -357,6 +364,15 @@ useLiveEvents((e) => {
                           </span>
                           <span v-if="task.state === 'proposed' && task.proposedAssigneeName">{{ t('task.proposedAssignee') }}: {{ task.proposedAssigneeName }}</span>
                           <RunnerRunChip v-if="task.run" :run="task.run" />
+                          <v-btn
+                            v-if="task.run"
+                            size="x-small"
+                            variant="text"
+                            color="primary"
+                            prepend-icon="mdi-text-box-search-outline"
+                            data-testid="open-session"
+                            @click="openSession(task)"
+                          >{{ t('runners.session.open') }}</v-btn>
                           <StatusChip v-if="waitingFor(task) === 'runner'" kind="waiting" value="runner" size="x-small" data-testid="waiting-runner" />
                           <StatusChip v-else-if="waitingFor(task) === 'ai'" kind="waiting" value="ai" size="x-small" data-testid="waiting-ai" />
                           <AiStatus v-if="task.aiStatus" :task="task" :can-retry="canManage && isActive" @retried="load" />
@@ -504,6 +520,12 @@ useLiveEvents((e) => {
         :task="assignTask"
         :members="project.members"
         @assigned="load"
+      />
+
+      <RunnerSessionDialog
+        v-model="sessionOpen"
+        :source="sessionTask ? { kind: 'task', id: sessionTask.id } : null"
+        :subtitle="sessionTask ? localized(sessionTask.title, locale) : null"
       />
 
       <AppDialog v-model="reopenOpen" :title="t('workItems.reopenTitle')" size="confirm" :busy="busy" data-testid="reopen-dialog">

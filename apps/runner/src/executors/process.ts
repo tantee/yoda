@@ -12,6 +12,8 @@ export type ProcessResult = {
 }
 
 const MAX_OUTPUT = 16 * 1024 * 1024
+/** The longest stdout line handed to `onStdoutLine` (a final result is far smaller). */
+const MAX_LINE = 4 * 1024 * 1024
 
 function killGroup(pid: number, sig: NodeJS.Signals): void {
   try {
@@ -29,7 +31,16 @@ function killGroup(pid: number, sig: NodeJS.Signals): void {
 export function runProcess(
   cmd: string,
   args: string[],
-  opts: { cwd: string; env: NodeJS.ProcessEnv; stdin: string; timeoutMs: number; signal?: AbortSignal; killGraceMs?: number },
+  opts: {
+    cwd: string
+    env: NodeJS.ProcessEnv
+    stdin: string
+    timeoutMs: number
+    signal?: AbortSignal
+    killGraceMs?: number
+    /** Each complete stdout line as it arrives (an event stream); errors it throws are ignored. */
+    onStdoutLine?: (line: string) => void
+  },
 ): Promise<ProcessResult> {
   const grace = opts.killGraceMs ?? 5000
   return new Promise((resolve) => {
@@ -61,9 +72,19 @@ export function runProcess(
     if (opts.signal?.aborted) onAbort()
     else opts.signal?.addEventListener('abort', onAbort, { once: true })
 
+    let partial = ''
+    const emitLine = (line: string) => {
+      try {
+        opts.onStdoutLine?.(line)
+      } catch {
+        // A listener's failure never affects the run.
+      }
+    }
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return
       settled = true
+      if (partial) emitLine(partial)
+      partial = ''
       clearTimeout(timer)
       if (killTimer) clearTimeout(killTimer)
       opts.signal?.removeEventListener('abort', onAbort)
@@ -72,6 +93,12 @@ export function runProcess(
 
     child.stdout.setEncoding('utf8').on('data', (d: string) => {
       if (stdout.length < MAX_OUTPUT) stdout += d
+      if (!opts.onStdoutLine) return
+      const parts = (partial + d).split('\n')
+      partial = parts.pop() ?? ''
+      // One line longer than the cap is not an event worth reading whole: keep its start only.
+      if (partial.length > MAX_LINE) partial = partial.slice(0, MAX_LINE)
+      for (const line of parts) emitLine(line)
     })
     child.stderr.setEncoding('utf8').on('data', (d: string) => {
       stderr = (stderr + d).slice(-64 * 1024)
