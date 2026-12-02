@@ -1,6 +1,8 @@
 # Agent tasks: runners for any work, in any step (proposal)
 
-Status: **draft for the owner's decision** (§11, D1–D16). Design only; no code in this change.
+Status: **approved 2026-12-02**: every §11 recommendation stands except **D6**, which the owner changed: web search
+and page fetch are on by default for staff-facing AI, the built-in AI included (§6.4). Implementation plan:
+`docs/superpowers/plans/2026-12-02-agent-tasks-phase-1.md` (phase 1 and phase 1b).
 
 Owner request: today the built-in AI (core's AI gateway, provider API) drafts intake, the BA/SA/QC texts, the
 secretary's answers and briefs, and runners (Claude Code or Codex on a machine, through the `yoda-core` MCP server)
@@ -83,7 +85,7 @@ AgentTask = {
   permissions: {
     repos: { repo: string; access: 'read' | 'write' }[]   // write = push a yoda/agent-* branch + open an MR
     exec: 'none' | 'sandboxed'          // run commands (tests, scripts, converters) in the worktree / scratch dir
-    web: 'off' | 'allowlist'            // fetch only; domains from project + department lists
+    web: boolean                        // web search + page fetch, within the web policy (§6.4); on by default
     needs: string[]                     // runner tool tags the task needs: office, browser, python, db-readonly, ...
   }
 
@@ -175,7 +177,7 @@ to the request.
 Routing is decided from the task's **needs**, not its kind. Core runs the task on the gateway itself (a "light"
 run: one model call with tool access to Yoda only) when all of these hold:
 
-- no repo access, no `exec`, no web, no `needs` tags;
+- no repo access, no `exec`, no `needs` tags (web lookup is fine: the gateway has it, §6.4);
 - outputs are report, knowledge, data, proposals or a text artifact (md);
 - the inputs fit the gateway's context budget (about 30k tokens after the no-AI filter).
 
@@ -226,8 +228,8 @@ effective = requested ∩ preset ceiling ∩ project policy ∩ starter's rights
 ```
 
 - **Project policy** (PM, per project): which repos agent tasks may read, which they may write, whether `exec` and
-  web are allowed, and the web allowlist (added to the department's). Default: read all linked repos, write none,
-  `exec` allowed, web off.
+  web are allowed, and the web block/allow lists (added to the department's). Default: read all linked repos, write
+  none, `exec` allowed, web on.
 - **Starter's rights:** any staff member of the project may start read-only tasks. Repo write needs a DEV or PM on
   that project to start it or approve it; the secretary, schedules and presets alone can never grant write.
 - **Write means review:** a write task pushes only a `yoda/agent-<id>-<slug>` branch and opens a merge request
@@ -263,8 +265,32 @@ effective = requested ∩ preset ceiling ∩ project policy ∩ starter's rights
 
 ### 6.4 Web
 
-Fetch only, `GET` only, to the project's plus the department's allowlist. Nothing from Yoda (code, knowledge,
-questions) is sent to the web. With `fetch_url` (D6) core does the fetching through its proxy and logs each URL.
+Web lookup is **on by default for staff-facing AI**: the built-in AI (secretary, planning, intake, drafts) and runner
+agent tasks may search the web and read pages when the answer needs fresher or outside facts (D6, as changed by the
+owner).
+
+- **Search.** The provider's native web search tool when the configured provider has one (Anthropic's web search;
+  OpenAI's web search on the Responses API; OpenRouter's web plugin, which covers Gemini and others where
+  supported). Optionally an admin-configured search backend instead: self-hosted SearXNG (a URL), or Brave or Tavily
+  (an API key, stored encrypted like the other secrets). Runner agents search through core's `web_search` MCP tool,
+  which uses the backend, or a small gateway call with the native tool when no backend is set.
+- **Fetch.** Always through core's `fetch_url` (built-in AI tool and MCP tool): `GET` only, `http(s)` only, the
+  SSRF guard (no private, loopback, link-local or internal addresses, checked after DNS resolution and on every
+  redirect), a size and time cap, HTML reduced to text, every URL logged as an event.
+- **Never send project data out.** Queries are written by the AI from public terms only. The prompt rule forbids
+  patient data, HN (hospital numbers), people's names, internal system, server or project names and anything from
+  Yoda's knowledge or code in a query; a simple filter refuses queries with an HN-like or ID-card-like number,
+  an email address, an internal host or a private address, or the name of a project member. A refused query is
+  logged and the AI is told why.
+- **Where it is off.** "Do not send to AI" projects, requester chats and requester-visible threads (requester scope)
+  never get web tools. An admin turns web access off for the whole department (global switch), a PM per project.
+  Both can set a domain blocklist and an optional allowlist (when an allowlist is set, only those domains are
+  fetched; search results outside it are dropped).
+- **Citations.** Answers that used the web list their sources (title, URL, fetch date) under the reply; knowledge
+  drafts record them in `sources`; agent task results carry them as `url` evidence.
+- **Budget.** Native search calls and backend searches count toward the AI budget of the project (or the department
+  for project-less chats): provider search fees are priced per search in `prices.json`, a backend search at a
+  configurable price per call (default 0).
 
 ### 6.5 Drafts and audit
 
@@ -289,7 +315,7 @@ All take the `runId`, act inside the run's effective scope, and refuse "do not s
 | `list_stale_knowledge` / `mark_knowledge_checked` | Due entries with why; "still correct as of commit X" without a new version. |
 | `attach_artifact` | Upload a file (≤ 20 MB; pre-signed URL for large ones) with title, format and an optional `previewOf` (a PDF render of a pptx/docx). Lands as a draft on the anchor. |
 | `get_artifact_template` | The Yoda template files for a format (§9). |
-| `fetch_url` | Core-side fetch within the web policy (D6). |
+| `web_search` / `fetch_url` | Search and page fetch through core, within the web policy (§6.4, D6). |
 | `submit_result` (extended) | The structured `AgentResult`. |
 | `request_more_time` | Extend the soft timeout once by up to 50%, within the hard ceiling and cost cap. |
 
@@ -379,12 +405,17 @@ workflow templates (first uses: SA design on existing systems, bug-fix "investig
 previews; agenda and minutes first, then HTML decks, then pptx/docx/xlsx and PDF on `office` runners; the meeting,
 deck, report, translate, document-review and data-analysis presets.
 
-**Phase 5 — Write access and web.** Project policy for repo write and web; the approval step for write; `merge_request`
-outputs (Write tests preset); `fetch_url`, allowlists and the Research preset.
+**Phase 1b — Web lookup (D6).** Native web search for the built-in AI (secretary and drafts) where the provider has
+it, `fetch_url` with the SSRF guard, the query filter, the department and project switches with block/allow lists,
+the optional SearXNG / Brave / Tavily backend, citations, search costs in the budget, and `web_search` / `fetch_url`
+for runner agent tasks. Released separately from phase 1 to keep each pull request small.
 
-## 11. Decisions for the owner
+**Phase 5 — Write access.** Project policy for repo write; the approval step for write; `merge_request` outputs
+(Write tests preset); the Research preset.
 
-Approve "all recommended", or pick per line.
+## 11. Decisions
+
+Approved 2026-12-02: every recommendation (a), except D6 as changed by the owner.
 
 - **D1. One general model.** (a) Agent tasks are free-form (goal, inputs, outputs, permissions); kinds exist only
   as optional presets; (b) a fixed list of task kinds. **Recommended: (a)** (the owner's direction).
@@ -398,8 +429,12 @@ Approve "all recommended", or pick per line.
 - **D5. Running commands (`exec`).** (a) Allowed by default inside the worktree and a scratch folder, on runners
   tagged `exec`, PM can turn it off per project; (b) off by default. **Recommended: (a)**: tests, scripts and
   converters are most of what makes a runner better than the gateway.
-- **D6. Web access.** (a) Off by default; per-project plus department domain allowlists; fetch only, through core's
-  `fetch_url`, logged; (b) the agent's own web tools on allowlisted domains; (c) no web. **Recommended: (a).**
+- **D6. Web access.** ~~(a) Off by default; per-project plus department domain allowlists; fetch only, through
+  core's `fetch_url`, logged.~~ **Owner's decision:** on by default for staff-facing AI, the built-in AI and runner
+  agent tasks alike; the provider's native search, or an optional SearXNG / Brave / Tavily backend; fetch through
+  core's `fetch_url` with the SSRF guard and logging; queries from public terms only, with a prompt rule and a
+  filter; no web in no-AI projects or requester scope; admin switch for the department, PM switch per project, with
+  optional block and allow lists; citations in answers and knowledge drafts; counts toward the AI budget (§6.4).
 - **D7. Scheduled knowledge refresh.** (a) On by default in `auto-assign` projects, opt-in in `propose` projects,
   at most 10 entries per project per day, review period 90 days; (b) manual only. **Recommended: (a).**
 - **D8. Whose visibility a run uses.** (a) The starter's, intersected with the runner owner's; scheduled and
