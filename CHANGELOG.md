@@ -4,6 +4,39 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.17.0 — 2026-12-02
+
+Telegram works where its webhook cannot reach Yoda: on a hospital LAN with no public address or trusted
+certificate, Yoda now long-polls Telegram over an outbound connection. Nothing changes on upgrade: installs keep the
+webhook until an admin switches. The upgrade adds two tables (migration 0033).
+
+### Telegram
+
+- The Telegram card (System settings and the setup wizard) has **How messages arrive**: **Webhook** (as before) or
+  **Long polling** (`getUpdates`). It suggests long polling when the public URL is not https or points to an
+  internal address. **Switch to long polling** calls `deleteWebhook` first (Telegram refuses `getUpdates` while a
+  webhook is set) and then saves the mode; **Register webhook** registers the webhook as before and switches back.
+  Long polling needs no webhook secret, and `/api/webhooks/telegram` answers 404 meanwhile.
+- One core instance polls at a time (a Postgres advisory lock); another takes over when it stops. Each request
+  waits up to 50 seconds. The next offset is saved after each update, so a restart neither replays nor drops a
+  message, and the offset belongs to the bot (a new bot starts afresh).
+- Polled updates go through the webhook's own pipeline: linking, the debounced chat batches and the decide buttons
+  (`callback_query`). Each `update_id` is now taken in once per bot in either mode, so a redelivered webhook or an
+  update fetched again after a crash is skipped.
+- The card shows the mode in effect, when the last message arrived, whether polling runs and the poller's last
+  error with what to do: a conflict (a webhook set again, or another program polling the same bot), a rejected
+  token, or Telegram unreachable. Errors back off from 1 second to a minute (5 minutes on a rejected token).
+- The Telegram **Test** in polling mode checks that no webhook is set. Rotating the webhook secret while polling
+  no longer registers a webhook.
+- `TELEGRAM_DELIVERY_MODE` (`webhook` or `polling`) sets the mode from `.env` (then the card cannot switch it).
+- An outbound HTTP proxy for core: `HTTPS_PROXY`, `NO_PROXY` and `NODE_USE_ENV_PROXY=1` in `.env` are passed to
+  core, whose fetch then uses the proxy (Telegram, LINE, AI providers). See docs/operations.md, section 9.3.
+
+### Documentation
+
+- docs/operations.md 9.2 and 9.3, and the admin guide: long polling, the outbound connection and proxy, the card's
+  errors, and that **LINE has no polling API**: LINE still needs a public HTTPS webhook (or a relay).
+
 ## 1.16.1 — 2026-12-02
 
 Runner agents can look up the project context themselves during a run. Nothing to do before or after upgrading

@@ -99,8 +99,10 @@ function tgWebhook(update: unknown, secret: string | null = CREDS.telegramWebhoo
     payload: update as object,
   })
 }
+// Telegram never reuses an update_id (a repeated one is a redelivery, skipped).
+let nextUpdateId = 1
 const tgStart = (arg: string, chatId = 777001) => ({
-  update_id: 1,
+  update_id: nextUpdateId++,
   message: { message_id: 1, chat: { id: chatId, type: 'private' }, from: { id: chatId }, text: `/start ${arg}` },
 })
 
@@ -346,7 +348,7 @@ describe('Telegram webhook', () => {
     const { code } = await newCode(dev, 'telegram')
     await tgWebhook(tgStart(code))
     const res = await tgWebhook({
-      update_id: 2,
+      update_id: nextUpdateId++,
       my_chat_member: { chat: { id: 777001, type: 'private' }, new_chat_member: { status: 'kicked', user: { id: 1 } } },
     })
     expect(res.statusCode).toBe(200)

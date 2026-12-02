@@ -100,6 +100,9 @@ export const PROXY_PEM_MAX = 65_536
 export const ChatAudience = z.enum(['staff', 'requesters', 'both'])
 export type ChatAudience = z.infer<typeof ChatAudience>
 const chatAudience = ChatAudience
+/** How Telegram updates reach core: its webhook, or long polling (`getUpdates`). */
+export const TelegramDeliveryMode = z.enum(['webhook', 'polling'])
+export type TelegramDeliveryMode = z.infer<typeof TelegramDeliveryMode>
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM')
 
 type Base = Omit<SettingDef, 'schema' | 'default' | 'uiEditable' | 'bootstrapOnly' | 'secret' | 'scope' | 'apply'>
@@ -242,6 +245,10 @@ const DEFS = [
     { secret: true },
   ),
   def('telegram.apiUrl', url, { category: 'telegram', envName: 'TELEGRAM_API_URL' }, { ...boot, apply: 'reconnect', default: 'https://api.telegram.org' }),
+  // How updates arrive: Telegram calls the webhook (needs a public HTTPS URL), or core long-polls getUpdates (an
+  // outbound connection only). Read-only in the form: the Telegram card switches it, calling deleteWebhook or
+  // setWebhook first (`POST /admin/settings/telegram/delivery`, `.../webhook`).
+  def('telegram.deliveryMode', TelegramDeliveryMode, { category: 'telegram', envName: 'TELEGRAM_DELIVERY_MODE' }, { uiEditable: false, default: 'webhook' }),
 
   // Chat with the secretary from LINE / Telegram (on top of notifications): who may chat, and how long incoming
   // messages are collected into one turn (seconds after the last message, and at most since the first).

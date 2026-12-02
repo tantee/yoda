@@ -1870,7 +1870,8 @@
         "webhook_last_error": "ลงทะเบียนแล้ว แต่การส่งครั้งล่าสุดไม่สำเร็จ",
         "webhook_failed": "การทดสอบส่งไปที่ webhook ไม่สำเร็จ",
         "webhook_inactive": "ส่งถึงแล้ว แต่ “Use webhook” ยังปิดอยู่",
-        "expires_soon": "token จะหมดอายุภายใน 30 วัน: สร้างใหม่ใน GitLab แล้วบันทึกที่นี่"
+        "expires_soon": "token จะหมดอายุภายใน 30 วัน: สร้างใหม่ใน GitLab แล้วบันทึกที่นี่",
+        "webhook_still_set": "ยังมี webhook ค้างอยู่: Telegram ไม่ให้ใช้ long polling จนกว่าจะลบ (กดเปลี่ยนเป็น long polling อีกครั้ง)"
       },
       "check": {
         "discovery": "ค้นหา issuer",
@@ -1904,7 +1905,8 @@
         "completion": "ลองถามโมเดล",
         "embedding": "ลองทำ embedding",
         "realm": "Realm ของ Keycloak",
-        "register": "ลงทะเบียน webhook"
+        "register": "ลงทะเบียน webhook",
+        "delete_webhook": "ลบ webhook"
       },
       "platformError": "ข้อผิดพลาดที่แจ้งมา: {message}",
       "hint": {
@@ -1962,7 +1964,42 @@
       "dropPending": "ทิ้งข้อความที่ค้างอยู่",
       "dropTitle": "ทิ้งข้อความที่ค้างอยู่ใน Telegram?",
       "dropText": "ข้อความที่ส่งถึงบอทแต่ยังไม่ได้ส่งต่อมาจะหายไป เช่น รหัสเชื่อมบัญชีที่เพิ่งส่ง",
-      "dropConfirm": "ทิ้งแล้วลงทะเบียน"
+      "dropConfirm": "ทิ้งแล้วลงทะเบียน",
+      "delivery": {
+        "title": "วิธีรับข้อความ",
+        "webhook": "Webhook",
+        "polling": "Long polling",
+        "webhookHelp": "Telegram เรียก Yoda ที่ที่อยู่ด้านล่าง ต้องเป็นที่อยู่ HTTPS สาธารณะที่มีใบรับรองที่เชื่อถือได้",
+        "pollingHelp": "Yoda ถามหาข้อความใหม่จาก Telegram เอง (getUpdates) ผ่านการเชื่อมต่อขาออกไปยัง api.telegram.org ใช้ได้ในเครือข่ายภายในโรงพยาบาลที่ไม่มีที่อยู่สาธารณะหรือใบรับรองที่เชื่อถือได้",
+        "current": "ตอนนี้: {mode}",
+        "locked": "กำหนดโดย environment: {env}",
+        "suggestPolling": "แนะนำ: long polling {reason}",
+        "reason": {
+          "not_https": "URL สาธารณะไม่ใช่ https Telegram จึงเรียกไม่ได้",
+          "private_host": "URL สาธารณะชี้ไปที่อยู่ภายในที่ Telegram เข้าไม่ถึง",
+          "unresolved": "ค้นหาชื่อโฮสต์ของ URL สาธารณะจากที่นี่ไม่พบ Telegram จึงน่าจะเข้าไม่ถึง"
+        },
+        "switch": "เปลี่ยนเป็น long polling",
+        "restart": "ลบ webhook อีกครั้ง",
+        "switchHint": "ลบ webhook ที่ Telegram ก่อน (Telegram ไม่ให้ใช้ long polling ระหว่างที่มี webhook) แล้วเริ่มรับข้อความภายในไม่กี่วินาที กดลงทะเบียน webhook เพื่อเปลี่ยนกลับ",
+        "running": "Polling: ทำงานอยู่",
+        "notRunning": "Polling: ยังไม่ได้คำตอบจาก Telegram",
+        "lastUpdate": "ได้รับข้อความล่าสุด: {at}",
+        "noUpdate": "ยังไม่ได้รับข้อความ",
+        "lastPoll": "ถามล่าสุด: {at}",
+        "lastError": "ข้อผิดพลาดล่าสุด ({at}): {message}",
+        "resolved": "แก้ไขแล้ว",
+        "dropConfirm": "ทิ้งแล้วเปลี่ยน",
+        "error": {
+          "telegram_conflict_webhook": "ยังมี webhook ตั้งไว้ที่ Telegram จึงใช้ long polling ไม่ได้ กดเปลี่ยนเป็น long polling อีกครั้งเพื่อลบ",
+          "telegram_conflict_poller": "มีระบบอื่นกำลังดึงข้อความของบอทนี้อยู่ (Yoda อีกชุดหรือสคริปต์ที่ใช้ token เดียวกัน) ดึงได้ทีละที่เท่านั้น",
+          "telegram_unauthorized": "Telegram ไม่รับ bot token ตรวจสอบค่าด้านบน",
+          "telegram_unreachable": "เชื่อมต่อ api.telegram.org ไม่ได้ ตรวจสอบการเชื่อมต่อขาออก (firewall หรือ proxy)",
+          "telegram_timeout": "Telegram ไม่ตอบภายในเวลาที่กำหนด",
+          "telegram_429": "Telegram ขอให้ Yoda ชะลอ จะกลับมาดึงข้อความในไม่ช้า",
+          "other": "Telegram ตอบกลับเป็นข้อผิดพลาด ({code})"
+        }
+      }
     },
     "webhook": {
       "register": "ลงทะเบียน webhook",
@@ -2273,6 +2310,10 @@
         "chatMaxWaitSeconds": {
           "label": "รอนานที่สุด (วินาที)",
           "help": "ตอบไม่เกินเวลานี้นับจากข้อความแรก แม้ผู้ใช้ยังพิมพ์ต่อ 5 ถึง 120 ค่าเริ่มต้น 20"
+        },
+        "deliveryMode": {
+          "label": "วิธีรับข้อความ",
+          "help": "วิธีที่ข้อความจาก Telegram มาถึง Yoda เปลี่ยนได้ในการ์ดนี้"
         }
       },
       "portal": {

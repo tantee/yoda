@@ -239,8 +239,23 @@ async function telegram(ctx: TestContext): Promise<SettingsTestCheck[]> {
     }),
   ]
   if (!checks[0]!.ok) return checks
-  checks.push(await telegramWebhookCheck(ctx, api, Date.now() - RECENT_ERROR_MS))
+  // Long polling: no webhook may be set (Telegram would refuse getUpdates); the card shows the poller's own status.
+  if (ctx.get('telegram.deliveryMode') === 'polling') checks.push(await telegramNoWebhookCheck(ctx, api))
+  else checks.push(await telegramWebhookCheck(ctx, api, Date.now() - RECENT_ERROR_MS))
   return checks
+}
+
+/** Long polling: `getWebhookInfo` shows no webhook URL, else getUpdates fails with 409 until it is deleted. */
+async function telegramNoWebhookCheck(ctx: TestContext, api: string): Promise<SettingsTestCheck> {
+  return check('webhook', async () => {
+    const res = await safeFetch(`${api}/getWebhookInfo`, { policy: ctx.policy })
+    expectOk(res)
+    const info = (json(res) as { result?: { url?: unknown; pending_update_count?: unknown } } | null)?.result
+    const url = clip(info?.url)
+    const detail = { polling: true, url, pending: typeof info?.pending_update_count === 'number' ? info.pending_update_count : null }
+    if (url) return { ok: false, code: 'webhook_still_set', detail }
+    return { ok: true, detail }
+  })
 }
 
 // --- Webhooks (Telegram, LINE) ------------------------------------------------------------------------------------

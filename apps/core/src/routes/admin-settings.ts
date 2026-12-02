@@ -10,6 +10,8 @@ import {
   SettingsPutBody,
   SettingsTestBody,
   TelegramWebhookBody,
+  TelegramPollingBody,
+  type TelegramDeliveryView,
   isSettingKey,
   publicUrlIssue,
   settingDef,
@@ -52,6 +54,8 @@ import {
   type SettingInfo,
   type SettingsStore,
 } from '../settings/store.js'
+import { deliveryLocked, useTelegramPolling, useTelegramWebhook } from '../settings/telegram-delivery.js'
+import { telegramDeliveryView } from '../channel-chat/telegram-poller.js'
 import { registerLineWebhook, registerTelegramWebhook, runSettingsTest, type TestContext } from '../settings/tests.js'
 
 /**
@@ -574,8 +578,34 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     limit(testLimit, request, reply)
     if (category === 'telegram' && !recentlyAuthenticated(request)) throw reauthRequired()
     const ctx = testContext(s, new Map(), request)
-    const checks = category === 'telegram' ? await registerTelegramWebhook(ctx, { dropPending: body.dropPending }) : await registerLineWebhook(ctx)
+    // Telegram: registering the webhook is also the switch back from long polling.
+    const checks =
+      category === 'telegram'
+        ? await useTelegramWebhook(s, app.deps, ctx, { dropPending: body.dropPending, actor: actorOf(request) })
+        : await registerLineWebhook(ctx)
     return recordWebhook(s, category, checks, actorOf(request))
+  })
+
+  /** How Telegram updates arrive (webhook or long polling) and how it is going: the Telegram card's status. */
+  app.get('/admin/settings/telegram/delivery', async (request): Promise<TelegramDeliveryView> => {
+    requireAdmin(request)
+    const s = store()
+    return telegramDeliveryView(app.deps, { mode: s.get('telegram.deliveryMode') ?? 'webhook', locked: deliveryLocked(s), publicUrl: s.get('org.publicUrl') ?? app.deps.config.portalUrl })
+  })
+
+  /**
+   * Switches Telegram to long polling: `deleteWebhook` first (Telegram refuses getUpdates while a webhook is set),
+   * then the mode. Back to the webhook is `POST .../telegram/webhook`. No secret is sent, so no recent sign-in.
+   */
+  app.post('/admin/settings/telegram/delivery', async (request, reply): Promise<SettingsTestResult> => {
+    requireAdmin(request)
+    const s = store()
+    const body = TelegramPollingBody.parse(request.body ?? {})
+    limit(testLimit, request, reply)
+    const checks = await useTelegramPolling(s, app.deps, { dropPending: body.dropPending, actor: actorOf(request) })
+    const ok = checks.every((c) => c.ok)
+    await s.recordTest('telegram', 'telegram.polling', ok ? 'ok' : (checks.find((c) => !c.ok)?.code ?? 'failed'), actorOf(request))
+    return { action: 'telegram', ok, checks }
   })
 
   /** Generates a webhook secret, stores it and returns it this once (it is pasted into GitLab's webhook form). */
@@ -602,7 +632,7 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
     reply.header('cache-control', 'no-store')
     const out: GeneratedSecret & { webhook?: SettingsTestResult } = { key, value, version: s.info(key).version ?? 0 }
     // Rotating the Telegram secret re-registers the webhook with it (§9.1), when the bot token is set.
-    if (key === 'telegram.webhookSecret' && safeGet(s, 'telegram.botToken')) {
+    if (key === 'telegram.webhookSecret' && safeGet(s, 'telegram.botToken') && s.get('telegram.deliveryMode') !== 'polling') {
       const checks = await registerTelegramWebhook(testContext(s, new Map(), request), { dropPending: false })
       out.webhook = await recordWebhook(s, 'telegram', checks, actorOf(request))
     }
