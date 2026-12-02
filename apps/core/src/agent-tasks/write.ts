@@ -44,6 +44,12 @@ export async function writeAllowed(db: Conn, projectId: string, repoId: string):
   return !!row
 }
 
+/**
+ * May this runner's owner have write tasks of the project run on their machine: a DEV or PM of it (admins count as
+ * PM). The runner pushes with its owner's credentials, so only someone who may grant write may push them.
+ */
+export const ownerMayWrite = (db: Conn, owner: Me, projectId: string) => canGrantWrite(db, owner, projectId)
+
 /** May this runner work write tasks: the `agent-write` capability and a runner new enough to push and open the MR. */
 export function writeRunner(runner: { capabilities: string[]; version: string | null }): boolean {
   return runner.capabilities.includes('agent-write') && !!runner.version && !olderVersion(runner.version, WRITE_RUNNER_VERSION)
@@ -195,6 +201,10 @@ export async function agentOpenMergeRequest(deps: MrDeps, rc: RunnerCtx, input: 
     if (mr && mr.branch === input.sourceBranch) return { done: { mrIid: mr.iid, url: mr.url } }
     const [repo] = await ctx.tx.select().from(projectRepos).where(eq(projectRepos.id, input.repoId))
     if (!repo) return { refused: 'read_only_task', task }
+    // The push itself, recorded before the merge request is asked for: a push whose MR then fails stays visible.
+    await recordAgentEvent(ctx, task, 'agent_task.pushed', {
+      payload: { runId: input.runId, runnerId: rc.runner.id, repoId: repo.id, path: repo.pathWithNamespace, branch: input.sourceBranch, commit: input.commit ?? null },
+    })
     return { task, repo }
   })
   if ('done' in read) return read.done!

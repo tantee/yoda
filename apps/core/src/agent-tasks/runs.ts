@@ -36,7 +36,7 @@ import { refreshList } from './knowledge.js'
 import { WEB_RULES } from '../web/tools.js'
 import { personAsMe } from '../proposals/service.js'
 import { inputFiles, meetingText } from './artifacts.js'
-import { recordWriteRefused, writeAllowed, writeRunner } from './write.js'
+import { ownerMayWrite, recordWriteRefused, writeAllowed, writeRunner } from './write.js'
 import type { Me } from '@yoda/shared'
 
 type RunRow = typeof agentRuns.$inferSelect
@@ -113,7 +113,7 @@ export async function listAvailableAgentTasks(
   unanchored = false,
   /** The runner's tool tags (runner 1.24+); undefined from older runners, which never get files in or out. */
   tools?: string[],
-  /** The runner works write tasks (runner 1.26+, `agent.write`). */
+  /** The runner works write tasks (runner 1.27+, `agent.write`). */
   write = false,
 ): Promise<AvailableTask[]> {
   if (!rc.runner.capabilities.includes('agent')) return []
@@ -138,12 +138,16 @@ export async function listAvailableAgentTasks(
   const repoOf = new Map(repos.map((r) => [r.id, r]))
   const hidden = await sensitiveDefectIds(deps.db, rows.flatMap((r) => (r.w ? [r.w.id] : [])))
   const spent = new Map<string, boolean>()
+  const ownerWrites = new Map<string, boolean>()
   const out: AvailableTask[] = []
   for (const { a, w, projectName, writeRepos } of rows) {
     if (out.length >= LIST_LIMIT) break
     // A write task: granted, its repo still on the project's write list, and a runner that may write.
+    // The runner pushes with its owner's credentials: only a DEV or PM of the project may run its write tasks.
     if (a.writeRepoId || a.outputs.includes('merge_request')) {
       if (!writes || !a.writeRepoId || !a.writeApprovedBy || !writeRepos.includes(a.writeRepoId)) continue
+      if (!ownerWrites.has(a.projectId)) ownerWrites.set(a.projectId, await ownerMayWrite(deps.db, rc.owner, a.projectId))
+      if (!ownerWrites.get(a.projectId)) continue
     }
     const own = a.repoIds.map((id) => repoOf.get(id)).filter((r): r is RepoRow => !!r)
     if (!own.every((r) => reaches(keys, r))) continue
@@ -210,6 +214,7 @@ export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string
     if (row.writeRepoId || row.outputs.includes('merge_request')) {
       if (!writeRunner(runner) || !row.writeRepoId || !row.writeApprovedBy) throw invalidState('task_unavailable')
       if (!(await writeAllowed(tx, row.projectId, row.writeRepoId))) throw invalidState('repo_write_not_allowed')
+      if (!(await ownerMayWrite(tx, rc.owner, row.projectId))) throw invalidState('owner_cannot_write')
     }
     const refusal = await checkSafeguards(tx, { runner, owner: rc.owner }, { unattended: runner.mode === 'unattended', projectId: row.projectId, now })
     if (refusal) throw invalidState(refusal)

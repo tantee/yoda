@@ -223,7 +223,7 @@ describe('starting a write task (§6.1, D4)', () => {
 })
 
 describe('runners and core enforcement', () => {
-  it('listed and claimed only by an agent-write runner (1.26+) that works write tasks, while the repo stays allowed', async () => {
+  it('listed and claimed only by an agent-write runner (1.27+) of a DEV or PM that works write tasks, while the repo stays allowed', async () => {
     await allowWrite([repoId])
     const id = await writeTask(dev)
     const keys = ['lab/report', 'lab/other']
@@ -240,6 +240,11 @@ describe('runners and core enforcement', () => {
     expect(await listAvailableAgentTasks(deps, good, keys, false, [], true)).toEqual([])
     await expect(claimAgentTask(deps, good, id)).rejects.toMatchObject({ body: { reason: 'repo_write_not_allowed' } })
     await allowWrite([repoId])
+    // The runner pushes with its owner's credentials: a runner of someone who is not a DEV or PM of the project never
+    // gets the task.
+    const qcRunner = await runner(qc)
+    expect(await listAvailableAgentTasks(deps, qcRunner, keys, false, [], true)).toEqual([])
+    await expect(claimAgentTask(deps, qcRunner, id)).rejects.toMatchObject({ body: { reason: 'owner_cannot_write' } })
     const { runId } = await claimAgentTask(deps, good, id)
     const pack = await getAgentContextPack(deps, good, runId)
     expect(pack.agent.write).toEqual({ repoId, path: 'lab/report', branch: (await row(id)).writeBranch })
@@ -252,6 +257,13 @@ describe('runners and core enforcement', () => {
     const rc = await runner(dev)
     const { runId } = await claimAgentTask(deps, rc, id)
     const branch = (await row(id)).writeBranch!
+    const commit = 'a'.repeat(40)
+    // The push is recorded before the MR is asked for: an MR the code host refuses leaves the push visible.
+    await expect(openMergeRequest(deps, rc, { runId, repoId, sourceBranch: branch, commit, title: 'Tests', description: 'x' })).rejects.toMatchObject({ statusCode: 422 })
+    expect((await eventsOf('agent_task.pushed')).map((e) => e.payload)).toEqual([
+      expect.objectContaining({ runId, repoId, path: 'lab/report', branch, commit, runnerId: rc.runner.id }),
+    ])
+    expect(await eventsOf('agent_task.merge_request')).toEqual([])
     fake.pushBranch(GL_PROJECT, branch)
     await expect(openMergeRequest(deps, rc, { runId, repoId, sourceBranch: 'yoda/agent-00000000-other', title: 'Tests', description: 'x' })).rejects.toMatchObject({
       statusCode: 422,
@@ -259,7 +271,7 @@ describe('runners and core enforcement', () => {
     await expect(openMergeRequest(deps, rc, { runId, repoId: otherRepoId, sourceBranch: branch, title: 'Tests', description: 'x' })).rejects.toMatchObject({
       body: { reason: 'read_only_task' },
     })
-    const out = await openMergeRequest(deps, rc, { runId, repoId, sourceBranch: branch, title: 'Add parser tests', description: 'Fixes #3' })
+    const out = await openMergeRequest(deps, rc, { runId, repoId, sourceBranch: branch, commit, title: 'Add parser tests', description: 'Fixes #3' })
     const [mr] = fake.mergeRequests.get(GL_PROJECT)!
     expect(mr).toMatchObject({ source_branch: branch, target_branch: 'main', title: 'Add parser tests' })
     expect(mr!.description).toContain('Refs #3')
@@ -270,6 +282,8 @@ describe('runners and core enforcement', () => {
     expect(await deps.db.select().from(mergeRequests)).toEqual([])
     expect((await row(id)).mergeRequest).toMatchObject({ repoId, iid: mr!.iid, url: mr!.web_url, branch })
     expect(await eventsOf('agent_task.merge_request')).toHaveLength(1)
+    // One push event per attempt that reached the code host; the repeat call (MR already open) adds none.
+    expect(await eventsOf('agent_task.pushed')).toHaveLength(2)
     const refused = await eventsOf('agent_task.write_refused')
     expect(refused.map((e) => e.reason).sort()).toEqual(['invalid_branch', 'read_only_task'])
 
@@ -323,6 +337,10 @@ describe('project policy', () => {
       const res = await app.inject({ method: 'DELETE', url: `/projects/${projectId}/repos/${repoId}`, headers: auth(pmTok) })
       expect(res.statusCode).toBe(204)
       expect((await deps.db.select().from(projects).where(eq(projects.id, projectId)))[0]?.agentWriteRepoIds).toEqual([])
+      // Unlinking took the repo off the write list: recorded as a policy change too.
+      const after = await eventsOf('project.agent_write_changed')
+      expect(after).toHaveLength(2)
+      expect(after.find((e) => (e.payload as { unlinked?: boolean }).unlinked)?.payload).toMatchObject({ repoIds: [], added: [], removed: [repoId] })
     } finally {
       await app.close()
     }

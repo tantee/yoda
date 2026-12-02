@@ -311,6 +311,20 @@ nothing), `--setup` (run setup again on a configured runner), `--no-setup`, `--n
 is missing only), `--version`, `--base-url` (an internal mirror's release directory). One runner can work for several
 Yoda instances: `yoda-runner instance add` (pairs another), `instance list`, `instance remove <name>`.
 
+### A runner that changes code (1.27.0)
+
+A runner takes agent tasks that change code (the *Write tests* preset) only with `"agentWrite": true` in its config
+and the *Agent tasks that change code* capability in the portal, and only from projects where its owner is a DEV or
+PM. **Before you turn it on, protect the branches on the code host.** In GitLab (protected branches, and a push rule
+or the runner account's role) or GitHub (branch protection or rulesets): the default branch and release branches
+accept pushes and merges from maintainers only, and the account the runner pushes with may push `yoda/*` branches
+only. Yoda's own checks cover what the runner pushes: only the task's `yoda/agent-…` branch, with an explicit git dir
+and no hooks, so nothing the agent writes in the worktree runs in the runner's git. But a task that runs commands
+(tests) runs code the agent wrote, on this machine and as this user; the runner removes the SSH agent, askpass
+programs, credential helpers and code-host tokens from the agent's environment, yet such code could still reach git
+credentials the machine keeps elsewhere. The code host's protection is what stops a push to any other branch. Use
+a runner account with the least access it needs, ideally a machine of its own.
+
 ### Upgrade a runner
 
 Upgrades happen in place, and the config is kept. On the machine, as the runner's user, run `yoda-runner upgrade`

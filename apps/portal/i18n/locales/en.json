@@ -172,7 +172,8 @@
       "label": "Runner code changes",
       "select": "Repositories agent tasks may change",
       "help": "Tasks such as Write tests push a yoda/agent-… branch and open a merge request for review, never the default branch. A DEV or PM starts or approves each one. None by default.",
-      "none": "None"
+      "none": "None",
+      "protect": "Before you allow a repository, protect its default and release branches in GitLab or GitHub (only maintainers may push or merge) and let runner accounts push only yoda/* branches. Yoda checks every push it makes, but the commands a task runs (its tests) run on the runner’s machine and could use that machine’s own git access."
     }
   },
   "people": {
@@ -588,7 +589,8 @@
       "write_approved": "Runner code change approved",
       "write_declined": "Runner code change declined",
       "merge_request": "Runner task opened a merge request",
-      "write_refused": "Core refused a runner write"
+      "write_refused": "Core refused a runner write",
+      "pushed": "Runner pushed a branch"
     },
     "agent_preset": {
       "saved": "Agent preset saved",

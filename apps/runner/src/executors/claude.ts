@@ -1,8 +1,8 @@
 import { RunUsage } from '@yoda/shared'
-import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_OUT_RULES, agentFileTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_OUT_RULES, agentFileTools, agentGitDenials, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { runProcess } from './process.js'
-import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
+import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
 type ClaudeResult = ClaudeResultEvent & {
   /** The HTTP status of the API error that ended the session, when one did (Claude Code 2.1+). */
@@ -105,7 +105,7 @@ export function agentTools(
   const lifted = new Set([...webRules, ...(files || write ? ['Write', 'Edit', 'MultiEdit'] : [])])
   const allowed = [...AGENT_ALLOWED_TOOLS, ...(exec ? (cfg.agentExecTools ?? []) : []), ...toolRules, ...webRules, ...writeRules]
   // Claude Code's own WebSearch / WebFetch stay denied: the web goes through core (filter, guard, log).
-  const disallowed = [...new Set([...AGENT_DISALLOWED_TOOLS.filter((t) => !lifted.has(t)), ...cfg.disallowedTools])]
+  const disallowed = [...new Set([...AGENT_DISALLOWED_TOOLS.filter((t) => !lifted.has(t)), ...(write ? agentGitDenials(write) : []), ...cfg.disallowedTools])]
   return { allowed, disallowed, mode: 'dontAsk' }
 }
 
@@ -146,7 +146,7 @@ export function claudeExecutor(
       const stream = claudeStream(input.onSession)
       const p = await runProcess('claude', args, {
         cwd: input.dir,
-        env: childEnv(opts.env ?? process.env),
+        env: input.agent ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env),
         stdin: input.prompt,
         timeoutMs: input.timeoutMs,
         signal: input.signal,

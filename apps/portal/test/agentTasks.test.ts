@@ -88,7 +88,7 @@ describe('agent task wording', () => {
         expect(typeof lookup(l, `agentTasks.reason.${r}`), `${name}: ${r}`).toBe('string')
       }
       expect(ClaimRefusal.options).toContain('repo_write_not_allowed')
-      for (const k of ['agentTasks.dialog.needsApproval', 'agentTasks.dialog.writeRepo', 'agentTasks.card.approveWrite', 'agentTasks.card.mergeRequest', 'projects.agentWrite.label', 'projects.agentWrite.help']) {
+      for (const k of ['agentTasks.dialog.needsApproval', 'agentTasks.dialog.writeRepo', 'agentTasks.card.approveWrite', 'agentTasks.card.mergeRequest', 'projects.agentWrite.label', 'projects.agentWrite.help', 'projects.agentWrite.protect']) {
         expect(typeof lookup(l, k), `${name}: ${k}`).toBe('string')
       }
       for (const k of ['todo.kind.recordDecision', 'todo.verb.record', 'discussions.proposal.decision']) expect(typeof lookup(l, k), `${name}: ${k}`).toBe('string')

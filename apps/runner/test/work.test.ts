@@ -584,7 +584,12 @@ describe('workTask (agent task)', () => {
     expect(seen!.prompt).toContain('This task changes ONE repository: group/demo')
     expect(git(origin, 'show', `${write.branch}:parser.test.ts`)).toBe('test()')
     expect(git(origin, 'log', '-1', '--format=%s', write.branch)).toBe('yoda: Added parser tests')
-    expect(fake.named('open_merge_request')[0]!.args).toMatchObject({ repoId: REPO_ID, sourceBranch: write.branch, title: 'Added parser tests' })
+    expect(fake.named('open_merge_request')[0]!.args).toMatchObject({
+      repoId: REPO_ID,
+      sourceBranch: write.branch,
+      title: 'Added parser tests',
+      commit: git(origin, 'rev-parse', write.branch),
+    })
     const submit = fake.named('submit_result')[0]!.args as { branch?: string; agent: { report: string } }
     expect(submit.branch).toBe(write.branch)
     expect(submit.agent.report).toContain('Merge request: https://gitlab.example.invalid/group/demo/-/merge_requests/7')

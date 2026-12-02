@@ -4,7 +4,7 @@ import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { commitLeftovers, EnvironmentError, hasNewCommits, prepareWorkspace, pushBranch, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { commitLeftovers, EnvironmentError, hasNewCommits, headCommit, prepareWorkspace, pushBranch, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
 import { buildAgentPrompt, buildPrompt } from './prompt.js'
@@ -482,16 +482,18 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       let pushed: string | undefined
       if (write && writable) {
         const { repo, ws } = writable
-        await commitLeftovers(ws.dir, `yoda: ${[...structured.summary.replace(/\s+/g, ' ')].slice(0, 66).join('')}`)
-        if (await hasNewCommits(ws.dir, `origin/${repo.defaultBranch}`)) {
-          await withRepoLock(repo.path, () => pushBranch(ws.dir, write.branch, repo.defaultBranch!))
+        await commitLeftovers(ws, `yoda: ${[...structured.summary.replace(/\s+/g, ' ')].slice(0, 66).join('')}`)
+        if (await hasNewCommits(ws, `origin/${repo.defaultBranch}`)) {
+          await withRepoLock(repo.path, () => pushBranch(ws, write.branch, repo.defaultBranch!))
           pushed = write.branch
-          log(`run ${runId}: pushed ${write.branch}`)
+          const commit = await headCommit(ws)
+          log(`run ${runId}: pushed ${write.branch} at ${commit.slice(0, 12)}`)
           const mr = await onRun(() =>
             core.openMergeRequest({
               runId,
               repoId: repo.repoId,
               sourceBranch: write.branch,
+              commit,
               title: [...structured.summary.split('\n')[0]!].slice(0, 200).join('') || write.branch,
               description: [...structured.report].slice(0, 20000).join(''),
             }),
@@ -564,10 +566,10 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if (code && repo && workspace) {
       const ws = workspace
       const base = `origin/${repo.defaultBranch}`
-      await commitLeftovers(ws.dir, LEFTOVERS_MESSAGE)
-      if (await hasNewCommits(ws.dir, base)) {
+      await commitLeftovers(ws, LEFTOVERS_MESSAGE)
+      if (await hasNewCommits(ws, base)) {
         // A push that fails on the network is retried like a core call (pushing the same commits again is harmless).
-        await retry(() => withRepoLock(lockKey, () => pushBranch(ws.dir, pack.code.branch, repo.defaultBranch!)))
+        await retry(() => withRepoLock(lockKey, () => pushBranch(ws, pack.code.branch, repo.defaultBranch!)))
         log(`run ${runId}: pushed ${pack.code.branch}`)
         const mr = await onRun(() =>
           core.openMergeRequest({

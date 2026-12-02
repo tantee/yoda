@@ -187,6 +187,8 @@ export const ClaimRefusal = z.enum([
   'read_only_task',
   /** A write agent task's repository is no longer among those the project lets agent tasks write (§6.1). */
   'repo_write_not_allowed',
+  /** A write agent task, and the runner's owner is not a DEV or PM of its project (§6.1). */
+  'owner_cannot_write',
   'web_off',
   /** `attach_artifact` on a task that hands back no file, a file over 20 MB or beyond 10 per task, a bad file. */
   'no_artifact_output',
@@ -368,6 +370,11 @@ export const OpenMrInput = RunRef.extend({
   sourceBranch: z.string().min(1),
   title: z.string().min(1).max(200),
   description: z.string().max(20000),
+  /** The commit the runner pushed (runner 1.27+): an agent write task records the push with it (`agent_task.pushed`). */
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/)
+    .optional(),
 })
 export type OpenMrInput = z.infer<typeof OpenMrInput>
 
@@ -377,7 +384,7 @@ export const SubmitInput = RunRef.extend({
   /** An agent task's structured result (core derives one from `text` when absent). */
   agent: AgentResult.optional(),
   /**
-   * The branch the runner pushed for an agent task (runner 1.26+). Only a task with repo write may push, and only its
+   * The branch the runner pushed for an agent task (runner 1.27+). Only a task with repo write may push, and only its
    * own `yoda/agent-*` branch: any other run that reports one fails and is logged (§6.1).
    */
   branch: z.string().min(1).max(200).optional(),

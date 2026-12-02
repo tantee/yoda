@@ -386,6 +386,9 @@ async function remove() {
             />
             <p v-else class="mb-0 text-body-2">{{ t('projects.agentWrite.select') }}: {{ writeNames.length ? writeNames.join(', ') : t('projects.agentWrite.none') }}</p>
             <span class="d-block text-caption text-medium-emphasis">{{ t('projects.agentWrite.help') }}</span>
+            <v-alert v-if="canManage" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="agent-write-protect">
+              {{ t('projects.agentWrite.protect') }}
+            </v-alert>
           </div>
         </div>
       </div>

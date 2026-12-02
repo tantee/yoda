@@ -151,6 +151,15 @@ export const agentWriteRules = (dir: string): string[] => {
   return [`Write(${d})`, `Edit(${d})`, `MultiEdit(${d})`]
 }
 
+/**
+ * What a write task's agent may never change in its repository: `.git` (the file git made, or any nested one). The
+ * runner's own git ignores it anyway (explicit `--git-dir`, `.git` restored first), but the agent has no reason to.
+ */
+export const agentGitDenials = (dir: string): string[] => {
+  const d = `./${dir.replace(/^\.\//, '').replace(/\/+$/, '')}`
+  return ['Write', 'Edit', 'MultiEdit'].flatMap((t) => [`${t}(${d}/.git)`, `${t}(${d}/.git/**)`, `${t}(${d}/**/.git)`, `${t}(${d}/**/.git/**)`])
+}
+
 /** The knowledge tools a task that hands back knowledge may get on this runner: none the operator denied. */
 export const agentKnowledgeTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
   cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_KNOWLEDGE_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))

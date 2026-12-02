@@ -172,7 +172,8 @@
       "label": "การแก้โค้ดของ runner",
       "select": "repository ที่งานของ agent แก้ได้",
       "help": "งานเช่น เขียนชุดทดสอบ จะ push branch yoda/agent-… และเปิด merge request ให้ทีมตรวจ ไม่แตะ branch หลัก ทุกงานต้องเริ่มหรืออนุมัติโดย DEV หรือ PM ค่าเริ่มต้น: ไม่มี",
-      "none": "ไม่มี"
+      "none": "ไม่มี",
+      "protect": "ก่อนอนุญาต repository ใด ให้ตั้ง protected branch ใน GitLab หรือ GitHub สำหรับ branch หลักและ branch release (ให้ push และ merge ได้เฉพาะ maintainer) และให้บัญชีของ runner push ได้เฉพาะ branch yoda/* เท่านั้น Yoda ตรวจทุกการ push ที่ตัวเองทำ แต่คำสั่งที่งานรัน (เช่นเทสต์) ทำงานบนเครื่องของ runner และอาจใช้สิทธิ์ git ของเครื่องนั้นได้"
     }
   },
   "people": {
@@ -588,7 +589,8 @@
       "write_approved": "อนุมัติให้ runner แก้โค้ด",
       "write_declined": "ไม่อนุมัติให้ runner แก้โค้ด",
       "merge_request": "runner เปิด merge request",
-      "write_refused": "ระบบปฏิเสธการเขียนของ runner"
+      "write_refused": "ระบบปฏิเสธการเขียนของ runner",
+      "pushed": "runner push branch"
     },
     "agent_preset": {
       "saved": "บันทึก preset งานของ agent",

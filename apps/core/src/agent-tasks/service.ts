@@ -606,6 +606,7 @@ export type AgentEventType =
   | 'agent_task.write_approved'
   | 'agent_task.write_declined'
   | 'agent_task.merge_request'
+  | 'agent_task.pushed'
 
 /**
  * Records an agent task event. A workflow step's task that ends follows through to its step task: a kept result

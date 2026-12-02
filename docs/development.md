@@ -434,8 +434,18 @@ The context pack's `agent.write` names the repository and its branch (`yoda/agen
 that repository out on that branch (the others stay detached), and lets the agent edit files there only (Claude:
 `Write` / `Edit` / `MultiEdit` limited to that folder, `git commit` and `git push` still denied; Codex:
 `workspace-write`, which has no network). After a successful run the runner commits what changed, pushes the branch, calls
-`open_merge_request` and submits the result with `branch`. With no change it submits a partial result and opens
-nothing. A runner without `agentWrite` that gets a write task gives it back.
+`open_merge_request` (with the pushed `commit`, recorded as `agent_task.pushed`) and submits the result with
+`branch`. With no change it submits a partial result and opens nothing. A runner without `agentWrite` that gets a
+write task gives it back. Core lists and gives write tasks only to runners whose owner is a DEV or PM of the project.
+
+Nothing the agent writes in the worktree runs in the runner's git: Claude may not write `.git` (or a nested one);
+before its own git the runner restores the worktree's `.git` file and runs git with `--git-dir` (the worktree's git
+dir in the clone, found from the clone) and `--work-tree`, `-c core.fsmonitor=false -c core.hooksPath=/dev/null`,
+and `--no-verify`; only clone, fetch and push see the runner's environment, other commands get a minimal one
+(`localGitEnv`). Every agent task runs without the SSH agent, askpass programs, `GIT_SSH*`, `GIT_CONFIG_*` and
+code-host tokens, with `GIT_CONFIG_*` set to no credential helper, `core.askPass=false`, `core.sshCommand=false`.
+Code the agent wrote and a task runs (tests) still runs as the runner's user, so branch protection on the code host
+is required before a project allows write (install guide, *A runner that changes code*).
 
 **The agent can read the runner's secrets.** The agent runs as the same OS user as the runner, so it
 can read anything that user can: the MCP config file the runner writes for it, the runner config (with

@@ -1547,8 +1547,19 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   pushes the task's branch and calls `open_merge_request`; core opens the merge request (it never merges) and keeps
   it on the task (`agent_tasks.merge_request`). `open_merge_request` from a run without write answers
   `read_only_task`; a run that reports a pushed branch on a read-only task, or a branch other than its own, fails
-  (`push_refused`). Events `agent_task.write_requested`, `write_approved`, `write_declined`, `merge_request` and
-  `write_refused`.
+  (`push_refused`). Events `agent_task.write_requested`, `write_approved`, `write_declined`, `merge_request`,
+  `write_refused` and `agent_task.pushed` (branch and commit, recorded when the runner asks for the MR, before the
+  code host is called, so a push whose MR fails is still visible). A runner takes write tasks only when its owner
+  is a DEV or PM of the project (admins count), since it pushes with its owner's credentials (`owner_cannot_write`).
+  - *Required before allowing write*: protected branches and push rules on the code host. The default and release
+    branches accept pushes and merges from maintainers only; runner accounts may push `yoda/*` branches only. Core
+    sees only what the runner reports: a command the task runs (tests, with code the agent wrote) runs as the
+    runner's user and could use git credentials the machine keeps, so only the code host can stop a push elsewhere.
+  - *Runner hardening*: the runner's own git runs with an explicit `--git-dir` in the clone and `--work-tree`, with
+    `core.fsmonitor=false` and `core.hooksPath=/dev/null`, after putting the worktree's `.git` back as git made it;
+    only clone, fetch and push get the runner's environment (credentials), other git commands a minimal one. The
+    agent (Claude) may not write `.git`; every agent task runs without `SSH_AUTH_SOCK`, askpass programs, `GIT_SSH*`,
+    code-host tokens, with git configured for no credential helper, no askpass and no ssh.
 - `RUNNER_LEASE_SECONDS` (600) is how long a claim survives without a heartbeat; `MCP_ENABLED=false` turns
   the runner endpoint off.
 - **Held runs** (1.25): past the lease, a run is held for its runner for `RUNNER_HOLD_HOURS` (24) from its last

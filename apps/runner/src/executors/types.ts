@@ -88,6 +88,34 @@ export function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out
 }
 
+/** Variables that would let an agent's git (or a script it wrote) reach the owner's credentials. */
+const AGENT_CREDENTIAL_ENV = /^(SSH_AUTH_SOCK|SSH_AGENT_PID|SSH_ASKPASS|SSH_ASKPASS_REQUIRE|GIT_ASKPASS|GIT_SSH|GIT_SSH_COMMAND|GIT_SSH_VARIANT|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_CREDENTIAL_[A-Z_]+|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GITLAB_TOKEN|GL_TOKEN|GITLAB_PRIVATE_TOKEN|CI_JOB_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN)$/
+
+/**
+ * The environment of an agent task's agent (and every command it runs): `childEnv`, without the owner's SSH agent,
+ * askpass programs, credential variables and code-host tokens, and with git told to use no credential helper, no
+ * askpass and no ssh (`GIT_CONFIG_*`, the highest-priority config). An agent task never pushes: the runner does, with
+ * its own environment. A script the agent wrote can still undo this (it runs as the runner's user), which is why the
+ * code host must protect its branches (operations guide, section 8).
+ */
+export function agentEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out = childEnv(env)
+  for (const k of Object.keys(out)) if (AGENT_CREDENTIAL_ENV.test(k)) delete out[k]
+  const config: [string, string][] = [
+    ['credential.helper', ''],
+    ['core.askPass', 'false'],
+    ['core.sshCommand', 'false'],
+    ['core.hooksPath', '/dev/null'],
+  ]
+  out.GIT_CONFIG_COUNT = String(config.length)
+  config.forEach(([k, v], i) => {
+    out[`GIT_CONFIG_KEY_${i}`] = k
+    out[`GIT_CONFIG_VALUE_${i}`] = v
+  })
+  out.GIT_TERMINAL_PROMPT = '0'
+  return out
+}
+
 /** The result when the executor's command could not be started (`spawnError` from `runProcess`). */
 export const notStarted = (cmd: string, code: string): ExecutorResult => ({
   ok: false,

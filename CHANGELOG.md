@@ -26,9 +26,17 @@ capability; other runners keep working as before and never see write tasks.
   agent. A run that reports a pushed branch on a read-only task (or another branch) fails and is logged;
   `open_merge_request` refuses runs without write (`read_only_task`).
 - **Runners.** Write tasks are listed only to runners with the `agent-write` capability, 1.27.0 or later, that send
-  `agent.write: true` (config `agentWrite`). The agent may edit files in that repository's worktree only.
-- **Audit.** Events `agent_task.write_requested`, `write_approved`, `write_declined`, `merge_request`,
-  `write_refused` (a refused merge request or pushed branch) and `project.agent_write_changed`.
+  `agent.write: true` (config `agentWrite`), and whose owner is a DEV or PM of the project. The agent may edit
+  files in that repository's worktree only, never its `.git`.
+- **Before allowing write, protect branches on the code host**: default and release branches for maintainers only,
+  runner accounts pushing `yoda/*` only. Commands a task runs (its tests) run code the agent wrote on the runner's
+  machine; the project setting shows this warning. Details: install guide, *A runner that changes code*.
+- **Runner git hardening** (every run): the runner's git uses an explicit git dir and work tree with no fsmonitor
+  and no hooks, restores the worktree's `.git` first, and gives credentials only to clone, fetch and push. Agent
+  tasks run without the SSH agent, askpass programs, credential helpers and code-host tokens.
+- **Audit.** Events `agent_task.write_requested`, `write_approved`, `write_declined`, `merge_request`, `pushed`
+  (branch and commit), `write_refused` (a refused merge request or pushed branch) and `project.agent_write_changed`
+  (also when unlinking a repository takes it off the list).
 
 ### Presets
 

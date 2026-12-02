@@ -195,7 +195,11 @@ settings → Runner code changes** (none by default). Such a task (the **Write t
 `yoda/agent-…` branch and opens a merge request; nothing is merged by Yoda. A DEV or PM of the project starts or
 approves each one; the assistant, schedules and workflow steps cannot. On **Runners**, give the *Agent tasks that
 change code* capability only to runners whose owner set `"agentWrite": true` in the runner config and that may
-push to those repositories. Details: [operations guide, section 8](../operations.md#8-runners).
+push to those repositories; a runner takes write tasks only from projects where its owner is a DEV or PM. **Before
+allowing a repository, protect its branches on the code host** (default and release branches: maintainers only;
+runner accounts: `yoda/*` branches only): the commands a task runs (its tests) run on the runner's machine, and
+only the code host can stop them pushing elsewhere. Details: [operations guide, section 8](../operations.md#8-runners)
+and [install guide, A runner that changes code](install.md#a-runner-that-changes-code-1270).
 
 ### Images in the chat
 

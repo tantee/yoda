@@ -399,8 +399,34 @@ describe('agent write tasks (phase 5)', () => {
     expect(w.allowed).not.toContain('Write(./out/**)')
     expect(w.disallowed).not.toContain('Edit')
     expect(w.disallowed).toEqual(expect.arrayContaining(['Bash(git commit:*)', 'Bash(git push:*)', 'Bash(git checkout:*)', 'Bash(git branch:*)', 'mcp__yoda__open_merge_request']))
+    // Never its .git (the file git made, a nested one), even inside the folder it may change.
+    expect(w.disallowed).toEqual(
+      expect.arrayContaining(['Write(./lab-report/.git)', 'Write(./lab-report/.git/**)', 'Edit(./lab-report/.git/**)', 'MultiEdit(./lab-report/**/.git/**)']),
+    )
     const ro = agentTools(cfg(), true)
     expect(ro.disallowed).toEqual(expect.arrayContaining(['Edit', 'Write', 'MultiEdit']))
+  })
+  it('an agent task runs with no SSH agent, askpass, credential helper or code-host token', async () => {
+    stub('codex', `env > "$STUB_OUT/codex-env"`)
+    const withCreds = { ...env(), SSH_AUTH_SOCK: '/tmp/agent.sock', GIT_ASKPASS: '/usr/local/bin/yoda-git-askpass', GITLAB_TOKEN: 'glpat', GIT_SSH_COMMAND: 'ssh -i key' }
+    await codexExecutor(cfg(), { env: withCreds }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: true, write: 'lab-report' } })
+    const seen = Object.fromEntries(
+      readFileSync(join(out, 'codex-env'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
+    )
+    for (const k of ['SSH_AUTH_SOCK', 'GIT_ASKPASS', 'GITLAB_TOKEN', 'GIT_SSH_COMMAND']) expect(seen[k], k).toBeUndefined()
+    expect(seen).toMatchObject({
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_CONFIG_KEY_0: 'credential.helper',
+      GIT_CONFIG_VALUE_0: '',
+      GIT_CONFIG_KEY_1: 'core.askPass',
+      GIT_CONFIG_KEY_2: 'core.sshCommand',
+      GIT_CONFIG_VALUE_2: 'false',
+    })
+    // The MCP token is the one exception: codex reads it from its own variable.
+    expect(seen.YODA_RUNNER_TOKEN).toBe(TOKEN)
   })
   it('codex works a write task in workspace-write', async () => {
     stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args-w"`)
