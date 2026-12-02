@@ -31,8 +31,12 @@ import { secretarySystemPrompt } from './prompt.js'
 import { projectContextBlock } from '../ai/project-context.js'
 import { logLine, secretaryTools, type PendingAction } from './tools.js'
 import { aiTitle, aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
+import { sourcesBlock } from '@yoda/shared'
+import { createWebLookup, type WebLookup } from '../web/lookup.js'
+import { webPolicy } from '../web/policy.js'
+import { webTools } from '../web/tools.js'
 
-export type SecretaryDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'storage'>
+export type SecretaryDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'storage'> & Pick<Partial<AppDeps>, 'outbound'>
 
 /** Messages of the conversation the model sees (newest last). */
 export const HISTORY_LIMIT = 30
@@ -150,6 +154,26 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
     const thread = await threadContext(db, me, conversation)
     // Images go to the model when its provider reads them; a provider error with images is retried once
     // without them (a model that cannot read images), the images then named instead.
+    // Web lookup (D6): staff only, never in a thread a requester reads; the project's and department's switches.
+    const policy = await webPolicy(db, deps.config, { projectId: conversation.projectId, requester: !me.isStaff || audience.requesterVisible })
+    // One lookup for the whole answer (its limits hold across the retry without images).
+    const web: WebLookup | null = policy.enabled
+      ? createWebLookup(
+          { db, ai: deps.ai, config: deps.config, outbound: deps.outbound },
+          { policy, billing, projectId: conversation.projectId, personId: me.id, via: 'secretary', signal },
+        )
+      : null
+    // Projects whose data reaches the model (the focus project, what tools return): their web switch and site lists
+    // apply from then on (D6), so a personal chat follows each project's rules too.
+    const touched = new Set<string>(conversation.projectId ? [conversation.projectId] : [])
+    const touchProjects = async (ids: string[]) => {
+      if (!web) return
+      for (const id of ids) {
+        if (touched.has(id)) continue
+        touched.add(id)
+        web.restrict(await webPolicy(db, deps.config, { projectId: id }))
+      }
+    }
     const tryImages = deps.ai.acceptsImages('fast')
     let attempt!: Awaited<ReturnType<typeof modelTurn>>
     for (const images of tryImages ? [true, false] : [false]) {
@@ -164,16 +188,21 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
     }
     const { out, pending } = attempt
 
+
     async function modelTurn(images: boolean) {
       // The person's own conversation: new requests go through the intake (its state carries across turns).
       const turn = team ? null : await intakeTurn(db, me!, conversation!.id, trigger.seq, m!.text)
+      const focus = await focusContext(db, me!, person.projects, audience, turn?.turn.draft ?? null)
+      if (focus) await touchProjects([focus.projectId])
+      const withWeb = !!web?.enabled
       const system = secretarySystemPrompt({
         ...person,
         thread,
-        projectContext: await focusContext(db, me!, person.projects, audience, turn?.turn.draft ?? null),
+        projectContext: focus?.text ?? null,
         visibleToRequester: audience.hideStaffNames,
         today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }),
         intake: turn ? intakeContext(turn.status, turn.turn.draft, turn.turn.projects, turn.turn.catalog) : null,
+        web: withWeb,
       })
       const { messages: history, lastPersonId, sentImages } = await loadHistory(deps, me!, conversation!, audience, trigger, { images })
       if (!team && lastPersonId) replyToId = lastPersonId
@@ -183,8 +212,11 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
         workItemId: audience.workItemId,
         hideStaffNames: audience.hideStaffNames,
         requesterVisible: audience.requesterVisible,
+        webSources: () => web?.used() ?? [],
+        touchProjects,
       })
       if (turn) Object.assign(tools, intakeTools(db, me!, pending, turn.turn))
+      if (web && withWeb) Object.assign(tools, webTools(web))
       attempt = { out: null as never, pending, sentImages }
       const out = await deps.ai.chat({
         job: 'fast',
@@ -202,7 +234,10 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
     await runWork(deps, { id: me.id, kind: 'ai' }, async (ctx) => {
       if (await lockAndCheck(ctx.tx, trigger)) return
       const { actions, failed } = await applyActions(ctx, pending)
-      const text = failed ? `${out.text.trim()}\n\n${actionsFailedNote(out.text, failed)}` : out.text.trim()
+      const reply = failed ? `${out.text.trim()}\n\n${actionsFailedNote(out.text, failed)}` : out.text.trim()
+      // The web sources the answer used, under the reply (D6).
+      const sources = sourcesBlock(web?.used() ?? [], /[\u0E00-\u0E7F]/.test(out.text))
+      const text = sources ? `${reply}\n\n${sources}` : reply
       await postMessage(ctx, { conversationId: trigger.conversationId, authorKind: 'ai', authorId: null, text, actions, replyToId })
     })
   } catch (err) {
@@ -328,12 +363,13 @@ async function focusContext(
   visible: { id: string }[],
   audience: ThreadAudience,
   draft: { projectId: string | null } | null,
-): Promise<string | null> {
+): Promise<{ projectId: string; text: string } | null> {
   if (!me.isStaff || audience.hideStaffNames || audience.requesterVisible) return null
   const projectId = audience.projectId ?? draft?.projectId ?? (visible.length === 1 ? visible[0]!.id : null)
   if (!projectId) return null
   if (audience.projectId ? !(await canSeeProject(db, me, projectId)) : !visible.some((p) => p.id === projectId)) return null
-  return projectContextBlock(db, projectId, { withPeople: true })
+  const text = await projectContextBlock(db, projectId, { withPeople: true })
+  return text ? { projectId, text } : null
 }
 
 /** Short context for project / work_item threads (the project is not noAi: checked before). */

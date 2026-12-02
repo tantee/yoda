@@ -102,6 +102,10 @@ export const projects = pgTable(
     aiBudgetUsd: numeric('ai_budget_usd', { precision: 12, scale: 2 }),
     /** May the AI complete intake from a confirmed chat summary; null = the default (on for auto-assign). */
     aiIntake: boolean('ai_intake'),
+    /** Web lookup for the project's AI (D6): on unless the PM turns it off; the domain lists add to the department's. */
+    webEnabled: boolean('web_enabled').notNull().default(true),
+    webBlockedDomains: text('web_blocked_domains').array().notNull().default(sql`'{}'::text[]`),
+    webAllowedDomains: text('web_allowed_domains').array().notNull().default(sql`'{}'::text[]`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -756,6 +760,8 @@ export const agentTasks = pgTable(
     repoIds: uuid('repo_ids').array().notNull().default(sql`'{}'::uuid[]`),
     outputs: text('outputs').array().notNull(),
     exec: boolean('exec').notNull().default(false),
+    /** May the agent use core's web_search / fetch_url (D6). */
+    web: boolean('web').notNull().default(false),
     timeoutMinutes: integer('timeout_minutes').notNull(),
     maxCostUsd: numeric('max_cost_usd', { precision: 8, scale: 2 }).notNull(),
     state: text('state').notNull().default('queued'),
@@ -1433,4 +1439,37 @@ export const deployEnvironments = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.repoId, t.name] })],
+)
+
+/**
+ * Every web search and page fetch the AI made (D6): what was asked (the query or the URL), for whom, and the
+ * outcome. A refused query or URL is kept too (`ok` false, `reason`), so admins can see what the filter stopped.
+ */
+export const webLookups = pgTable(
+  'web_lookups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').notNull(),
+    /** The search query or the URL (clipped to 2000 characters). */
+    target: text('target').notNull(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id').references(() => people.id, { onDelete: 'set null' }),
+    agentRunId: uuid('agent_run_id').references(() => agentRuns.id, { onDelete: 'set null' }),
+    /** `secretary` or `agent`. */
+    via: text('via').notNull(),
+    /** The search backend or provider; null for fetches. */
+    backend: text('backend'),
+    ok: boolean('ok').notNull(),
+    reason: text('reason'),
+    /** Results returned (search) or bytes read (fetch). */
+    size: integer('size'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('web_lookups_kind_check', sql`${t.kind} in ('search', 'fetch')`),
+    check('web_lookups_via_check', sql`${t.via} in ('secretary', 'agent')`),
+    index('web_lookups_created_idx').on(t.createdAt),
+    index('web_lookups_project_created_idx').on(t.projectId, t.createdAt),
+    index('web_lookups_agent_run_idx').on(t.agentRunId),
+  ],
 )

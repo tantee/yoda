@@ -52,6 +52,11 @@ export type OutboundPolicy = {
    * at boot (`internalAddresses`). Best effort: a container that restarts later may get another address.
    */
   blockedAddresses?: ReadonlySet<string>
+  /**
+   * Public addresses only (the AI's `fetch_url`, D6): the private ranges a hospital runs its own systems on
+   * (10/8, 172.16/12, 192.168/16, fc00::/7) are refused too.
+   */
+  publicOnly?: boolean
   /** Replaces the DNS lookup (tests). */
   lookup?: (host: string) => Promise<{ address: string; family: number }[]>
 }
@@ -167,6 +172,44 @@ export function isInternalAddress(ip: string): boolean {
   return (g[0]! & 0xfe00) === 0xfc00
 }
 
+/** IPv4 that is global unicast: none of the IANA special-purpose ranges a public web site never uses. */
+function v4Global(ip: string): boolean {
+  const [a, b, c] = v4Octets(ip) as [number, number, number, number]
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false
+  if (a === 100 && b >= 64 && b <= 127) return false // 100.64.0.0/10 shared address space (CGNAT, overlays)
+  if (a === 169 && b === 254) return false
+  if (a === 172 && b >= 16 && b <= 31) return false
+  if (a === 192 && b === 168) return false
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false // 192.0.0.0/24 protocol assignments, TEST-NET-1
+  if (a === 192 && b === 88 && c === 99) return false // 6to4 relay anycast
+  if (a === 198 && (b === 18 || b === 19)) return false // 198.18.0.0/15 benchmarking
+  if (a === 198 && b === 51 && c === 100) return false // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return false // TEST-NET-3
+  return true
+}
+
+/**
+ * Global unicast only (`publicOnly`, the AI's fetch_url): every special-purpose range is refused, and an IPv4 inside
+ * IPv6 (mapped, NAT64 64:ff9b::/96, 6to4) is judged as that IPv4; IPv4-compatible, Teredo and the other IPv6
+ * special ranges are refused.
+ */
+export function isPublicAddress(ip: string): boolean {
+  if (isIPv4(ip)) return v4Global(ip)
+  const g = v6Groups(ip)
+  if (!g) return false
+  const zeroTo = (k: number) => g.slice(0, k).every((x) => x === 0)
+  if (zeroTo(5) && g[5] === 0xffff) return v4Global(v4Of(g[6]!, g[7]!))
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return v4Global(v4Of(g[6]!, g[7]!))
+  if (g[0] === 0x2002) return v4Global(v4Of(g[1]!, g[2]!))
+  // 2000::/3 is the global unicast space; inside it 2001::/23 (Teredo, ORCHID, benchmarking ...), 2001:db8::/32 and
+  // 3fff::/20 (documentation) are not public.
+  if ((g[0]! & 0xe000) !== 0x2000) return false
+  if (g[0] === 0x2001 && g[1]! < 0x200) return false
+  if (g[0] === 0x2001 && g[1] === 0xdb8) return false
+  if ((g[0]! & 0xfff0) === 0x3ff0) return false
+  return true
+}
+
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout
   return Promise.race([
@@ -215,6 +258,10 @@ export async function resolveOutbound(rawHost: string, policy: OutboundPolicy = 
     if (!addrs.length) throw new OutboundError('dns_failed')
   }
   if (addrs.some((a) => addressBlocked(a.address, policy) !== null)) throw new OutboundError('blocked_address')
+  // Loopback stays possible only where the policy allows it at all (dev, tests).
+  if (policy.publicOnly && addrs.some((a) => !isPublicAddress(a.address) && !(policy.allowLoopback && isLoopback(a.address)))) {
+    throw new OutboundError('blocked_address')
+  }
   const first = addrs[0]!
   return {
     address: first.address,

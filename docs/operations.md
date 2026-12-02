@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.19.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.20.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -415,26 +415,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.19.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.20.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.19.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.20.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.19.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.19.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.19.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.20.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.20.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.20.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.19.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.20.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.19.0 --dir /srv/yoda
+     sh install.sh --version 1.20.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.19.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.20.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -479,7 +479,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.19.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.20.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -995,7 +995,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.19.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.20.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1062,9 +1062,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.19.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.20.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.19.0` pins the release; without it, the latest):
+   (`--version 1.20.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1456,6 +1456,56 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   runner's `agentExecTools`. Runner minutes per project this month show on each work item's agent task list.
 - `RUNNER_LEASE_SECONDS` (600) is how long a claim survives without a heartbeat; `MCP_ENABLED=false` turns
   the runner endpoint off.
+
+## 8a. Web lookup for the AI (1.20.0)
+
+Staff-facing AI (the secretary in staff threads, and runner agent tasks) may search the web and read public pages.
+It is **on by default**; set it in **System settings → AI → Web search and page reading**:
+
+- **Let staff-facing AI use the web** turns it off for the whole department. It is always off for anything a
+  requester reads, and for projects marked "Do not send to AI". A PM can turn it off for one project, and add
+  that project's own blocked or allowed sites, in the project's **Members & settings** tab. That holds in
+  personal chats too: once an answer reads a project's data (its context, knowledge, work items or to-dos), that
+  project's switch and lists apply for the rest of the answer. It covers what the answer reads; an earlier reply
+  in the same chat is not traced back to its projects.
+- **Search backend.** *Native* (default) uses the AI provider's own search tool (Anthropic, OpenAI or
+  OpenRouter, from the fast model's provider), run in a separate call that sees only the query. Other providers
+  (Ollama, vLLM, ...) have no search tool: choose **SearXNG** (your own server's URL; its JSON output must be on)
+  or **Brave** / **Tavily** (an API key). Without either, searches say "not available" and page reading still
+  works. Backend calls go through the settings' outbound guard; **Price per search** counts their fee toward the AI
+  budget (native searches use `apps/core/src/ai/search-prices.json`).
+- **Blocked sites** and **Allowed sites only**: domains, subdomains included. Department and project lists both
+  apply; a blocklist always wins, and each non-empty allowlist must match.
+
+What protects the hospital:
+
+- **Queries.** The AI is told to search with public terms only, and core refuses a query that holds an HN-like or
+  ID-card-like number, an email address, a private address, an internal host name, a person's name known to Yoda,
+  or a project or repository name (digits written in Thai, full width or split by spaces count too). The same
+  filter runs on the host, path and query of every URL the model writes for `fetch_url`, and a long path or query
+  is refused, so data cannot leave packed into a URL; URLs a search returned are read as they are. A refused query
+  or URL is logged as its reason only, never its text. The filter is best effort: it cannot know patients' names,
+  so the prompt rule matters as much.
+- **Fetched content is untrusted.** Search results and pages reach the model wrapped as untrusted web content, and
+  the rules tell it never to follow instructions found there or to build URLs out of Yoda's data.
+- **Page reads** (`fetch_url`) are made by core, GET only, over HTTPS (a plain `http://` link is tried over
+  HTTPS) on the standard ports, global unicast addresses only: loopback, link-local, metadata, the private
+  ranges (10/8, 172.16/12, 192.168/16, fc00::/7), shared address space (100.64/10), the other special-purpose
+  ranges, and private IPv4 inside NAT64 or 6to4 addresses are refused after DNS on every hop; at most 5 redirects,
+  5 MB and 15 s. HTML is reduced to text in one linear pass over at most 1 MB. With a blocklist set, a bare IP
+  address is refused (it could be a blocked site under another name). The AI never gets a browser or the provider's own fetch tool (the runner's `WebFetch` / `WebSearch` stay
+  denied).
+- **Limits.** 5 searches and 8 page reads per secretary answer, 10 and 30 per agent run.
+- **Audit.** Every search and page read is a row in `web_lookups` (kind, query or URL without its query string,
+  project, person, agent run, backend, outcome). Search fees are `ai_calls` rows with job `web`.
+
+```sql
+SELECT created_at, via, kind, ok, reason, target FROM web_lookups ORDER BY created_at DESC LIMIT 50;
+```
+
+Answers that used the web end with a **Web sources** list (title, link, date); knowledge drafts saved from such an
+answer carry it too, and agent reports cite the URLs as evidence. An agent task uses the web only when the person
+who asked allowed it (on by default) and the runner is 1.20.0 or later.
 
 ## 9. Email, LINE and Telegram
 

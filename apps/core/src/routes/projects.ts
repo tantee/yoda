@@ -24,6 +24,9 @@ const toProject = (row: ProjectRow): Project =>
     autonomy: row.autonomy,
     aiBudgetUsd: row.aiBudgetUsd === null ? null : Number(row.aiBudgetUsd),
     aiIntake: row.aiIntake,
+    webEnabled: row.webEnabled,
+    webBlockedDomains: row.webBlockedDomains,
+    webAllowedDomains: row.webAllowedDomains,
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -239,6 +242,10 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.autonomy !== undefined) set.autonomy = patch.autonomy
       if (patch.aiIntake !== undefined) set.aiIntake = patch.aiIntake
       if (patch.noAi !== undefined) set.noAi = patch.noAi
+      // Web lookup (D6): the PM or an admin.
+      if (patch.webEnabled !== undefined) set.webEnabled = patch.webEnabled
+      if (patch.webBlockedDomains !== undefined) set.webBlockedDomains = patch.webBlockedDomains
+      if (patch.webAllowedDomains !== undefined) set.webAllowedDomains = patch.webAllowedDomains
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)
       }

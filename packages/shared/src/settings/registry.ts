@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { isExtensionId, storeListingId } from '../extension-id.js'
 import { AiPresetId } from './ai-presets.js'
 import { AiProviderList } from './ai-providers.js'
+import { WebDomainList, WebSearchBackend } from '../web.js'
 
 /**
  * The settings registry (installer proposal §5.1, inventory §9): one declaration per setting, shared by core and
@@ -13,6 +14,7 @@ export const SettingCategory = z.enum([
   'general',
   'signin',
   'ai',
+  'web',
   'gitlab',
   'email',
   'line',
@@ -192,6 +194,16 @@ const DEFS = [
   def('ai.embeddingModel', modelId, { category: 'ai', envName: 'AI_EMBEDDING_MODEL', test: 'ai' }, { apply: 'reconnect' }),
   def('ai.workers', int(1, 32), { category: 'ai', envName: 'AI_WORKERS' }, { apply: 'restart', default: 2 }),
   def('work.dailyTaskCap', int(1, 1000), { category: 'general', envName: 'DAILY_TASK_CAP' }, { default: 8 }),
+
+  // Web lookup for staff-facing AI (agent tasks D6, 1.20.0): on by default for the whole department; searches go
+  // through the AI provider's own search tool (`native`) or a configured backend; pages are always fetched by core.
+  def('web.enabled', bool, { category: 'web' }, { default: true }),
+  def('web.searchBackend', WebSearchBackend, { category: 'web' }, { default: 'native' }),
+  def('web.searxngUrl', url, { category: 'web' }),
+  def('web.searchApiKey', text, { category: 'web' }, { secret: true }),
+  def('web.searchPriceUsd', z.coerce.number().min(0).max(1), { category: 'web' }, { default: 0 }),
+  def('web.blockedDomains', WebDomainList, { category: 'web' }, { default: [] }),
+  def('web.allowedDomains', WebDomainList, { category: 'web' }, { default: [] }),
 
   // 9.1 Core: GitLab
   def('gitlab.url', url, { category: 'gitlab', envName: 'GITLAB_URL', test: 'gitlab' }, { apply: 'reconnect' }),

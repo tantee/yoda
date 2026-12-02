@@ -12,6 +12,8 @@ import {
   RunRef,
   SearchInput,
   SubmitInput,
+  FetchUrlInput,
+  WebSearchInput,
   WriteKnowledgeInput,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
@@ -21,6 +23,7 @@ import { HttpError } from '../auth/plugin.js'
 import { claimTask, heartbeat, listAvailableTasks, releaseRun, type RunnerCtx } from '../runners/claims.js'
 import { openMergeRequest } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
+import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
 import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
@@ -87,6 +90,24 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: SearchInput,
       run: async (i) => ({ hits: await byRun(i.runId, () => agentSearch(deps, rc, i), () => searchForRunner(deps, rc, i)) }),
     }),
+    web_search: tool({
+      description:
+        'Search the public web (agent tasks that allow the web only). Public terms only: never patient data, HN or ID numbers, names of people, internal hosts, projects or repositories, or text from Yoda or the code; core refuses such queries. Takes the runId. Returns { results } or { refused, why }.',
+      input: WebSearchInput,
+      run: async (i) => {
+        if (!(await isAgentRun(deps, i.runId))) throw new HttpError(409, { error: 'invalid_state', reason: 'web_off' })
+        return agentWebSearch(deps, rc, i)
+      },
+    }),
+    fetch_url: tool({
+      description:
+        'Read a public web page (http or https) as text through core (agent tasks that allow the web only): internal addresses and blocked sites are refused. Cite what you use as evidence (the URL). Takes the runId. Returns { url, title, text, truncated } or { refused, why }.',
+      input: FetchUrlInput,
+      run: async (i) => {
+        if (!(await isAgentRun(deps, i.runId))) throw new HttpError(409, { error: 'invalid_state', reason: 'web_off' })
+        return agentFetchUrl(deps, rc, i)
+      },
+    }),
     write_knowledge: tool({
       description:
         'Save a fact, memory, document or progress note on the run\'s work item, as a draft for people to confirm. Returns { entryId }.',
@@ -148,7 +169,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.19.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.20.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

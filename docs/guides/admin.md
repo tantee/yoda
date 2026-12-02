@@ -149,6 +149,16 @@ up its budget stops getting AI drafts until next month (people can still do the 
 **AI budget alerts** are notified. A model missing from the price list is refused for projects with a budget. Set
 a spending limit in the provider's console as well.
 
+### Web search and page reading
+
+Since 1.20.0 the secretary (in staff threads) and runner agent tasks may search the web and read public pages, and
+list the pages they used under the answer. It is on by default. In **System settings → AI → Web search and page
+reading** you can turn it off for the department, choose the search backend (the AI provider's own search, or a
+SearXNG server, Brave or Tavily), and block or allow sites. It is never used for requesters or for projects marked
+"Do not send to AI", and PMs can turn it off for their project. Queries may hold public terms only: Yoda refuses
+one with patient numbers, email addresses, people's or project names, or internal hosts. Every lookup is logged and
+searches count toward the AI budget. Details: [operations guide, section 8a](../operations.md#8a-web-lookup-for-the-ai-1200).
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat

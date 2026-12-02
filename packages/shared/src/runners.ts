@@ -171,6 +171,7 @@ export const ClaimRefusal = z.enum([
   'not_code_change',
   /** An agent task's run may not open merge requests, ask people or write knowledge (phase 1: read-only, report out). */
   'read_only_task',
+  'web_off',
 ])
 export type ClaimRefusal = z.infer<typeof ClaimRefusal>
 
@@ -225,6 +226,14 @@ export const SearchInput = RunRef.extend({
   limit: z.number().int().min(1).max(20).optional(),
 })
 export type SearchInput = z.infer<typeof SearchInput>
+
+/** `web_search` (agent runs whose task allows the web, D6): public terms only; core filters and logs the query. */
+export const WebSearchInput = RunRef.extend({ query: z.string().trim().min(2).max(400) })
+export type WebSearchInput = z.infer<typeof WebSearchInput>
+
+/** `fetch_url` (agent runs whose task allows the web): a public http(s) page, read by core as text. */
+export const FetchUrlInput = RunRef.extend({ url: z.string().trim().url().max(2000) })
+export type FetchUrlInput = z.infer<typeof FetchUrlInput>
 
 export const WriteKnowledgeInput = RunRef.extend({
   type: KnowledgeType.extract(['fact', 'memory', 'document', 'progress']),

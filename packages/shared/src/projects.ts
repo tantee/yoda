@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { WebDomainList } from './web.js'
 
 export const ProjectRole = z.enum(['PM', 'BA', 'SA', 'DEV', 'QC'])
 export type ProjectRole = z.infer<typeof ProjectRole>
@@ -16,6 +17,12 @@ export const Project = z.object({
    * default: on for `auto-assign` projects. `propose` projects never skip intake (the PM confirms it).
    */
   aiIntake: z.boolean().nullable().default(null),
+  /** May the project's AI (secretary, agent tasks) search the web and read pages (D6)? On by default. */
+  webEnabled: z.boolean().default(true),
+  /** Domains never fetched for this project, on top of the department's list. */
+  webBlockedDomains: z.array(z.string()).default([]),
+  /** When set, only these domains are fetched for this project (and search results outside them dropped). */
+  webAllowedDomains: z.array(z.string()).default([]),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
@@ -67,6 +74,9 @@ export const ProjectPatch = z
     noAi: z.boolean(),
     aiBudgetUsd: AiBudgetUsd.nullable(),
     aiIntake: z.boolean().nullable(),
+    webEnabled: z.boolean(),
+    webBlockedDomains: WebDomainList,
+    webAllowedDomains: WebDomainList,
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

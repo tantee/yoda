@@ -29,7 +29,7 @@ describe('settings registry', () => {
   it('marks the inventory secrets secret', () => {
     const secrets = SETTING_KEYS.map(settingDef).filter((d) => d.secret && !d.bootstrapOnly).map((d) => d.key)
     expect(secrets.sort()).toEqual(
-      ['ai.anthropicApiKey', 'ai.openaiApiKey', 'ai.customApiKey', 'ai.providerKeys', 'gitlab.token', 'gitlab.webhookSecret', 'smtp.password', 'line.accessToken', 'line.channelSecret', 'telegram.botToken', 'telegram.webhookSecret', 'proxy.keyPem'].sort(),
+      ['ai.anthropicApiKey', 'ai.openaiApiKey', 'ai.customApiKey', 'ai.providerKeys', 'gitlab.token', 'gitlab.webhookSecret', 'smtp.password', 'line.accessToken', 'line.channelSecret', 'telegram.botToken', 'telegram.webhookSecret', 'proxy.keyPem', 'web.searchApiKey'].sort(),
     )
     expect(settingDef('smtp.password').boundTo).toEqual(['smtp.host', 'smtp.port', 'smtp.secure'])
     expect(settingDef('gitlab.token').boundTo).toEqual(['gitlab.url'])
@@ -37,6 +37,14 @@ describe('settings registry', () => {
     expect(settingDef('ai.customApiKey').boundTo).toEqual(['ai.customBaseUrl'])
     // 1.8.0: the provider list's keys, one JSON map: never a hint (its last characters would be JSON and key).
     expect(settingDef('ai.providerKeys').hintless).toBe(true)
+  })
+
+  it('has the web lookup settings (1.20.0): on by default, native search, domain lists normalized', () => {
+    expect(settingDef('web.enabled').default).toBe(true)
+    expect(settingDef('web.searchBackend').default).toBe('native')
+    expect(SETTINGS['web.blockedDomains'].schema.parse('https://Ads.Example/x, tracker.example')).toEqual(['ads.example', 'tracker.example'])
+    expect(SETTINGS['web.allowedDomains'].schema.safeParse(['not a domain']).success).toBe(false)
+    expect(SETTINGS['web.searchPriceUsd'].schema.parse('0.005')).toBe(0.005)
   })
 
   it('uses the apply modes of the inventory and R5', () => {

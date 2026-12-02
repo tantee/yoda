@@ -164,7 +164,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const pack = await onRun(() => core.getContextPack({ runId }))
     if ((pack.capability ?? target.capability) === 'agent') {
       // An agent task: read-only worktrees of every repository, the agent profile, a report back. Nothing is pushed.
-      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, timeoutMinutes: 30, maxCostUsd: 2 }
+      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2 }
       const runDir = join(cfg.workRoot, runId)
       agentRunDir = runDir
       const repoDirs: { path: string; dir: string }[] = []
@@ -185,11 +185,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const result: ExecutorResult = await withMcpConfigFile(cfg, (mcpConfigPath) =>
         executor.run({
           dir: runDir,
-          prompt: buildAgentPrompt(pack, runId, { exec: agent.exec, withPatch, repoDirs }),
+          prompt: buildAgentPrompt(pack, runId, { exec: agent.exec, web: agent.web, withPatch, repoDirs }),
           mcpConfigPath,
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
-          agent: { exec: agent.exec },
+          agent: { exec: agent.exec, web: agent.web },
         }),
       )
       if (result.notStarted) throw new EnvironmentError(result.summary, true)

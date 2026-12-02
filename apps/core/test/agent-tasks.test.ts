@@ -1,3 +1,5 @@
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { Me } from '@yoda/shared'
@@ -16,9 +18,10 @@ import {
   sweepAgentTasks,
   TIMEOUT_GRACE_MINUTES,
 } from '../src/agent-tasks/runs.js'
+import { agentFetchUrl, agentWebSearch } from '../src/agent-tasks/web.js'
 import { cancelAgentTask, createAgentTask, decideAgentTask, getAgentTask, listAgentTasks } from '../src/agent-tasks/service.js'
 import { monthUsage } from '../src/ai/gateway.js'
-import { agentRuns, agentTasks, events, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../src/db/schema.js'
+import { agentRuns, agentTasks, events, people, projectMembers, projectRepos, projects, runners, tasks, webLookups, workItemRepos, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { createMcpServer } from '../src/mcp/server.js'
 import { listAvailableTasks, type RunnerCtx } from '../src/runners/claims.js'
@@ -222,6 +225,48 @@ describe('the runner protocol', () => {
     expect(await call('submit_result', { runId, text: 'It is built in LabReportService.' })).toEqual({ isError: false, body: { outcome: 'accepted' } })
     expect((await row(id)).result).toMatchObject({ summary: 'It is built in LabReportService.', patch: null })
     await client.close()
+  })
+})
+
+describe('web lookup (D6)', () => {
+  it('allows web_search and fetch_url only when the task allows the web and the project has it on', async () => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<title>Docs</title><p>LabReportService builds it.</p>')
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const page = `http://docs.example:${(server.address() as AddressInfo).port}/x`
+    try {
+      deps = { ...deps, outbound: { allowLoopback: true, lookup: async () => [{ address: '127.0.0.1', family: 4 }] } }
+      const off = await create({ presetKey: 'explore', goal: 'How is the lab report built?', web: false })
+      expect((await getAgentTask(deps.db, dev, off)).web).toBe(false)
+      const offRun = (await claimAgentTask(deps, rc, off)).runId
+      expect((await getAgentContextPack(deps, rc, offRun)).agent).toMatchObject({ web: false })
+      await refused(agentFetchUrl(deps, rc, { runId: offRun, url: page }), 'web_off')
+      await cancelAgentTask(deps, dev, off)
+
+      const on = await create()
+      expect((await getAgentTask(deps.db, dev, on)).web).toBe(true)
+      const { runId } = await claimAgentTask(deps, rc, on)
+      const pack = await getAgentContextPack(deps, rc, runId)
+      expect(pack.agent).toMatchObject({ web: true })
+      expect(JSON.stringify(pack)).toContain('A search query leaves the hospital')
+      expect(await agentFetchUrl(deps, rc, { runId, url: page })).toMatchObject({ untrusted_web_content: { title: 'Docs', text: 'LabReportService builds it.' } })
+      // The query filter knows the project's own names.
+      expect(await agentWebSearch(deps, rc, { runId, query: 'lab/report duplicates' })).toMatchObject({ refused: 'internal_name' })
+      const logged = await deps.db.select().from(webLookups).where(eq(webLookups.agentRunId, runId))
+      expect(logged.map((r) => [r.kind, r.ok, r.via, r.projectId])).toEqual(
+        expect.arrayContaining([
+          ['fetch', true, 'agent', projectId],
+          ['search', false, 'agent', projectId],
+        ]),
+      )
+      // The PM turns the web off for the project: the next lookup is refused.
+      await deps.db.update(projects).set({ webEnabled: false }).where(eq(projects.id, projectId))
+      await refused(agentFetchUrl(deps, rc, { runId, url: page }), 'web_off')
+    } finally {
+      await new Promise((r) => server.close(r))
+    }
   })
 })
 

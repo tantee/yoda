@@ -27,6 +27,8 @@ import { workItemShortId } from '../gitlab/webhook.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
 import { recordAgentEvent, type AgentTaskRow } from './service.js'
+import { webPolicy } from '../web/policy.js'
+import { WEB_RULES } from '../web/tools.js'
 
 type RunRow = typeof agentRuns.$inferSelect
 /** A run of an agent task. */
@@ -187,7 +189,7 @@ export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string
 }
 
 /** A live run of an agent task, and its task (unlocked reads). */
-async function liveAgentRun(deps: RunnerDeps, rc: RunnerCtx, runId: string): Promise<{ run: AgentRunRow; task: AgentTaskRow }> {
+export async function liveAgentRun(deps: RunnerDeps, rc: RunnerCtx, runId: string): Promise<{ run: AgentRunRow; task: AgentTaskRow }> {
   const run = await requireAnyLiveRun(deps.db, rc, runId, nowOf(deps))
   if (!run.agentTaskId) throw invalidState('run_not_active')
   const [task] = await deps.db.select().from(agentTasks).where(eq(agentTasks.id, run.agentTaskId))
@@ -216,6 +218,8 @@ export type AgentPackInfo = {
   presetKey: string
   outputs: string[]
   exec: boolean
+  /** The agent may use core's web_search / fetch_url (the task allows it and the switches are on). */
+  web: boolean
   timeoutMinutes: number
   maxCostUsd: number
 }
@@ -244,6 +248,7 @@ export async function getAgentContextPack(
     branch: agentBranch(a.id),
   }
   const withPatch = a.outputs.includes('patch')
+  const web = a.web && (await webPolicy(deps.db, deps.config, { projectId: a.projectId })).enabled
   const lines = [
     '# Agent task',
     '',
@@ -265,6 +270,10 @@ export async function getAgentContextPack(
       : '- Commands: do not run commands other than reading files and git history.',
     `- Time: about ${a.timeoutMinutes} minutes; the run is stopped after that. Cost cap: about $${Number(a.maxCostUsd).toFixed(2)}.`,
     `- Hand back: a report${withPatch ? ' and, when you have one, a proposed patch as a ```diff block (not applied)' : ''}.`,
+    web
+      ? '- Web: you may use the yoda web_search and fetch_url tools (never your own web tools). Cite every web page you use as evidence with its URL.'
+      : '- Web: not allowed for this task.',
+    ...(web ? ['', ...WEB_RULES.map((r) => `- ${r}`)] : []),
     '',
     '## Repositories (read-only, on their default branch)',
     '',
@@ -317,7 +326,7 @@ export async function getAgentContextPack(
     text,
     code,
     capability: 'agent',
-    agent: { presetKey: a.presetKey, outputs: a.outputs, exec: a.exec, timeoutMinutes: a.timeoutMinutes, maxCostUsd: Number(a.maxCostUsd) },
+    agent: { presetKey: a.presetKey, outputs: a.outputs, exec: a.exec, web, timeoutMinutes: a.timeoutMinutes, maxCostUsd: Number(a.maxCostUsd) },
   }
 }
 
