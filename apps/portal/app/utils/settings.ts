@@ -123,6 +123,8 @@ export function visibleSettings(category: SettingCategory, views: SettingView[])
     if (isSettingKey(v.key) && SETTINGS[v.key].bootstrapOnly) return false
     // Deprecated (§6.6): only shown while env still sets it.
     if (v.key === 'oidc.bootstrapAdmins') return v.source === 'env'
+    // Switched on the Telegram card (it calls deleteWebhook / setWebhook first), not in the form.
+    if (v.key === 'telegram.deliveryMode') return false
     return true
   })
   if (category !== 'general') return shown
@@ -449,6 +451,17 @@ export const REAUTH_STASH_MAX_MS = 10 * 60 * 1000
  * with why: a field is invalid, or the save failed and the card says why), start a re-authentication that comes
  * back to register, and `resume` once it has (the button then calls `resumed`).
  */
+/** The i18n key and values for the Telegram poller's last error on the card. */
+export function pollErrorText(code: string): { key: string; named?: Record<string, string> } {
+  const known = ['telegram_conflict_webhook', 'telegram_conflict_poller', 'telegram_unauthorized', 'telegram_unreachable', 'telegram_timeout', 'telegram_429']
+  return known.includes(code) ? { key: `settings.telegram.delivery.error.${code}` } : { key: 'settings.telegram.delivery.error.other', named: { code } }
+}
+
+/** The error is older than the last good poll: shown as history, not as a warning. */
+export function pollErrorResolved(view: { lastError: { at: string } | null; lastPollAt: string | null }): boolean {
+  return !!view.lastError && !!view.lastPollAt && view.lastPollAt > view.lastError.at
+}
+
 export type WebhookCard = {
   saveFirst: () => Promise<{ ok: boolean; reason?: 'invalid' | 'failed' }>
   reauth: () => void
@@ -580,7 +593,7 @@ export function checkMessage(c: Pick<SettingsTestCheck, 'code' | 'detail'>, t: (
   return t(m.key, m.named ?? {})
 }
 
-const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'register', 'user', 'scopes', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
+const KNOWN_CHECKS = new Set(['discovery', 'jwks', 'client', 'connect', 'send', 'bot', 'webhook', 'register', 'delete_webhook', 'user', 'scopes', 'models', 'completion', 'embedding', 'model_draft', 'model_fast', 'model_embed', 'config', 'bucket', 'state', 'token', 'id_token', 'access_token', 'admin', 'staff', 'db', 'pgvector', 'queue', 'realm'])
 
 /** A check id (`model.draft`) as the i18n key of its label. */
 export function checkLabelKey(id: string): string {

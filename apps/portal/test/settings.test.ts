@@ -52,6 +52,8 @@ import {
   fieldErrorMessage,
   visibleSettings,
   webhookUrl,
+  pollErrorResolved,
+  pollErrorText,
 } from '../app/utils/settings'
 import { render } from './support/render'
 
@@ -713,5 +715,27 @@ describe('TestResult, ApplyHint, RestartBanner', () => {
     expect(await render(ApplyHint, { mode: 'minute' })).toContain('settings.apply.minute')
     expect(await render(RestartBanner, { keys: ['ai.workers'] })).toContain('settings.restart.text(keys=settings.field.ai.workers.label)')
     expect(await render(RestartBanner, { keys: [] })).not.toContain('restart-banner')
+  })
+})
+
+describe('Telegram delivery mode on the card', () => {
+  it('the mode is not a form field (the card switches it)', () => {
+    const views = [
+      { key: 'telegram.botToken', source: 'db' },
+      { key: 'telegram.deliveryMode', source: 'default' },
+    ] as unknown as Parameters<typeof visibleSettings>[1]
+    expect(visibleSettings('telegram', views).map((v) => v.key)).toEqual(['telegram.botToken'])
+  })
+
+  it("the poller's errors have their own words; unknown codes say the code", () => {
+    expect(pollErrorText('telegram_conflict_webhook')).toEqual({ key: 'settings.telegram.delivery.error.telegram_conflict_webhook' })
+    expect(pollErrorText('telegram_502')).toEqual({ key: 'settings.telegram.delivery.error.other', named: { code: 'telegram_502' } })
+  })
+
+  it('an error older than the last good poll is history', () => {
+    const err = { code: 'telegram_unreachable', at: '2026-12-01T10:00:00.000Z' }
+    expect(pollErrorResolved({ lastError: err, lastPollAt: '2026-12-01T10:05:00.000Z' })).toBe(true)
+    expect(pollErrorResolved({ lastError: err, lastPollAt: '2026-12-01T09:00:00.000Z' })).toBe(false)
+    expect(pollErrorResolved({ lastError: null, lastPollAt: null })).toBe(false)
   })
 })

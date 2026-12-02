@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.16.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.17.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -384,6 +384,10 @@ Notifications (section 9):
 | `TELEGRAM_BOT_USERNAME` | Bot username, without `@` | read-only (Telegram) | live | for Telegram | `example_yoda_bot` |
 | `TELEGRAM_WEBHOOK_SECRET` | Webhook secret token, 16-256 of `A-Z a-z 0-9 _ -` | Telegram | live | for Telegram | `<random 48 chars>` |
 | `TELEGRAM_API_URL` | Bot API base URL | — (bootstrap) | restart | optional (`https://api.telegram.org`) | `https://api.telegram.org` |
+| `TELEGRAM_DELIVERY_MODE` | `webhook` (Telegram calls the public URL) or `polling` (core long-polls `getUpdates`; outbound only, no webhook secret needed). Set here, the card cannot switch it | read-only (Telegram card) | live | optional (`webhook`) | `polling` |
+| `HTTPS_PROXY` | Outbound HTTP proxy for core's own connections (Telegram, LINE, AI providers), used only with `NODE_USE_ENV_PROXY=1` | — (bootstrap) | restart | optional | `http://proxy.example.org:3128` |
+| `NO_PROXY` | Hosts core reaches directly, not through `HTTPS_PROXY` (comma-separated; `.example.org` covers a domain) | — (bootstrap) | restart | optional | `localhost,127.0.0.1,postgres,rustfs,keycloak,.example.org` |
+| `NODE_USE_ENV_PROXY` | `1` = Node's fetch in core honours `HTTPS_PROXY` / `NO_PROXY` | — (bootstrap) | restart | optional | `1` |
 
 Generate random values with `openssl rand -hex 24` (hex suits every field above, including the Telegram
 secret). Only the server runner variables are passed to the `runner` container; core never sees them.
@@ -411,26 +415,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.16.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.17.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.16.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.17.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.16.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.16.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.16.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.17.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.17.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.17.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.16.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.17.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.16.1 --dir /srv/yoda
+     sh install.sh --version 1.17.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.16.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.17.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -475,7 +479,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.16.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.17.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -991,7 +995,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.16.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.17.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1058,9 +1062,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.16.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.17.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.16.1` pins the release; without it, the latest):
+   (`--version 1.17.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1480,6 +1484,10 @@ stored encrypted with the master key, never logged, and never returned by the AP
       press **Test**.
 - [ ] Messaging API tab → Webhook settings: **Webhook URL** `https://portal.example.org/api/webhooks/line`,
       press **Verify** (expects 200), and turn **Use webhook** on.
+- [ ] LINE has **no polling API**: it only delivers to a webhook, so LINE needs `https://portal.example.org` to be
+      reachable from the internet with a publicly trusted certificate, or a relay outside the LAN that forwards
+      `POST /api/webhooks/line` (body and `X-Line-Signature` unchanged) to Yoda. Without it people cannot link
+      (the link code arrives through the webhook). On a closed LAN use Telegram with long polling (9.3).
 - [ ] LINE Official Account Manager → Response settings: turn **auto-reply messages off** (and greeting
       messages off, or reword them), so people see Yoda's own linking replies only. Chat mode off.
 - [ ] Copy the account's add-friend link (`https://line.me/R/ti/p/@<id>`) into System settings → LINE
@@ -1492,7 +1500,10 @@ stored encrypted with the master key, never logged, and never returned by the AP
 - [ ] In Telegram, talk to **@BotFather**: `/newbot`, choose a name and a username ending in `bot`. The token it
       returns goes in System settings → Telegram (`TELEGRAM_BOT_TOKEN`); core reads the bot's
       username from Telegram.
-- [ ] Generate the webhook secret there (or set `TELEGRAM_WEBHOOK_SECRET`, `openssl rand -hex 24`), then press
+- [ ] Choose **How messages arrive** on the Telegram card: **Webhook** when Telegram can reach
+      `https://portal.example.org` (public address, publicly trusted certificate), else **Long polling** (below).
+      The card suggests long polling when the public URL is not https or resolves to an internal address.
+- [ ] Webhook: generate the webhook secret there (or set `TELEGRAM_WEBHOOK_SECRET`, `openssl rand -hex 24`), then press
       **Register webhook**: core calls `setWebhook` with `https://portal.example.org/api/webhooks/telegram` and the
       secret.
 - [ ] Fallback, when the button cannot be used (values in `.env`): register the webhook from `DEPLOY_PATH` on the
@@ -1512,6 +1523,29 @@ stored encrypted with the master key, never logged, and never returned by the AP
       ```
 
       Expect `{"ok":true,...}`. Check later with `.../getWebhookInfo` (look at `last_error_message`).
+- [ ] Long polling (a hospital LAN, no public HTTPS address): press **Switch to long polling**. Core calls
+      `deleteWebhook` first (Telegram refuses `getUpdates` while a webhook is set), saves the mode, and one core
+      instance starts polling within seconds (a Postgres advisory lock; another instance takes over if it stops).
+      No webhook secret is needed and `/api/webhooks/telegram` answers 404. **Register webhook** switches back
+      (it calls `setWebhook`, then polling stops). With values in `.env`, set `TELEGRAM_DELIVERY_MODE=polling`
+      instead (then the card cannot switch it) and press **Switch to long polling** once, or delete the webhook by
+      hand with the snippet above using `deleteWebhook` in place of `setWebhook`.
+  - Only an **outbound** HTTPS connection from core to `api.telegram.org:443` is needed. Each request waits up to
+    50 seconds for news (`getUpdates` timeout), so a firewall or proxy must allow requests that long.
+  - Through an outbound proxy: Yoda has no proxy setting of its own; set `HTTPS_PROXY`, `NO_PROXY` and
+    `NODE_USE_ENV_PROXY=1` in `.env` (passed to core only). Node's fetch then sends core's outside calls through
+    the proxy, so list everything core reaches directly in `NO_PROXY` (`localhost,127.0.0.1,postgres,rustfs,
+    keycloak` and the hospital's own domains: GitLab, SMTP, Keycloak, an internal LLM gateway). The System
+    settings **Test** buttons connect to the address they resolve themselves and may fail through a proxy-only
+    network; the card's poll status is the check that counts there.
+  - The offset (the next update to fetch) is stored in the database after each update, so a restart neither
+    replays nor drops messages; each `update_id` is taken in once in either mode.
+  - The card shows the mode, when the last message arrived, whether polling runs, and the last error:
+    `telegram_conflict_webhook` (a webhook is set again: press **Switch to long polling**),
+    `telegram_conflict_poller` (another program polls the same bot: a second Yoda or a script with the same token;
+    stop it or give one of them its own bot), `telegram_unauthorized` (the token is wrong or revoked),
+    `telegram_unreachable` / `telegram_timeout` (firewall, proxy or DNS). Errors back off from 1 second up to a
+    minute (5 minutes on a rejected token) and recover by themselves once fixed.
 - [ ] Enable Telegram in System settings → Notification channels. A person links from Settings with the
       `t.me/<bot>?start=<code>` link; blocking the bot unlinks them.
 

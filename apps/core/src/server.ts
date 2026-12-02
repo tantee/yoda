@@ -23,6 +23,7 @@ import { tlsProbe } from './proxy-status.js'
 import { setupState } from './setup-state.js'
 import { KeycloakSync } from './keycloak/sync.js'
 import { funMode } from './routes/admin.js'
+import { TelegramPoller } from './channel-chat/telegram-poller.js'
 
 // The bundled stack's DATABASE_URL and S3 keys come from the bootstrap volume (the `init` service) when env leaves
 // them empty; env always wins.
@@ -95,6 +96,9 @@ const deps = live.attach({ db, bus, storage, ai, jobs, settings, outbound, setup
 await ensureLegacyConnection(deps)
 const app = await buildApp(deps)
 await registerJobHandlers(app.deps)
+// Telegram long polling (System settings → Telegram): idle unless the mode is polling; one instance polls at a time.
+const telegramPoller = new TelegramPoller(app.deps)
+telegramPoller.start()
 
 let stopping = false
 async function shutdown(signal: string) {
@@ -102,6 +106,7 @@ async function shutdown(signal: string) {
   stopping = true
   app.log.info({ signal }, 'shutting down')
   try {
+    await telegramPoller.stop()
     await app.close()
     keycloak?.stop()
     await live.close()

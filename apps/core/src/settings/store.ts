@@ -142,6 +142,8 @@ const DERIVED_KEYS = new Set<SettingKey>(['telegram.botUsername'])
 const RECOVERY_KEYS = new Set<SettingKey>(['oidc.bootstrapAdmins'])
 /** The organisation's certificate and key: written by the proxy apply route only (it validates them first). */
 const PROXY_KEYS = new Set<SettingKey>(['proxy.certPem', 'proxy.keyPem'])
+/** Written by the Telegram card's switch only (it calls deleteWebhook / setWebhook first), audited as the admin. */
+const DELIVERY_KEYS = new Set<SettingKey>(['telegram.deliveryMode'])
 
 type Stored = {
   value?: unknown
@@ -460,10 +462,11 @@ export class SettingsStore {
   async apply(
     changes: SettingChange[],
     actor: SettingActor,
-    opts: { derived?: boolean; recovery?: boolean; proxy?: boolean } = {},
+    opts: { derived?: boolean; recovery?: boolean; proxy?: boolean; delivery?: boolean } = {},
   ): Promise<{ changed: SettingKey[]; cleared: SettingKey[] }> {
+    const internal = opts.derived ? DERIVED_KEYS : opts.recovery ? RECOVERY_KEYS : opts.proxy ? PROXY_KEYS : opts.delivery ? DELIVERY_KEYS : null
     const plan = changes.map((c) => {
-      const d = this.writable(c.key, opts.derived ? DERIVED_KEYS : opts.recovery ? RECOVERY_KEYS : opts.proxy ? PROXY_KEYS : null)
+      const d = this.writable(c.key, internal)
       if (c.value === null) return { d, c, value: null }
       // Every secret schema is a string schema, so a non-string secret is a ZodError (400) here.
       const value: unknown = d.schema.parse(c.value)

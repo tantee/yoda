@@ -7,9 +7,12 @@ import { ChannelError, renderFitted, type Channel, type ChannelDeps } from './in
 /** Telegram's limit for one message's text. */
 export const TELEGRAM_MAX_TEXT = 4096
 
-/** Telegram is configured when the bot token, its username (for the link) and the webhook secret are set. */
+/**
+ * Telegram is configured when the bot token and its username (for the link) are set, and, for webhook delivery,
+ * the webhook secret. Long polling needs no secret: nothing calls in.
+ */
 export function telegramConfigured(config: Config): boolean {
-  return Boolean(config.telegramBotToken && config.telegramBotUsername && config.telegramWebhookSecret)
+  return Boolean(config.telegramBotToken && config.telegramBotUsername && (config.telegramDeliveryMode === 'polling' || config.telegramWebhookSecret))
 }
 
 /**

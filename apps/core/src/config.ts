@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { AI_MODEL_SPEC_RE, AiPresetId, SETTINGS, type AiProviderEntry, type ChatAudience } from '@yoda/shared'
+import { AI_MODEL_SPEC_RE, AiPresetId, SETTINGS, type AiProviderEntry, type ChatAudience, type TelegramDeliveryMode } from '@yoda/shared'
 import { z } from 'zod'
 
 export type Config = {
@@ -76,6 +76,8 @@ export type Config = {
   telegramWebhookSecret?: string
   /** Telegram Bot API base URL (no trailing slash); a fake in dev and tests. */
   telegramApiUrl: string
+  /** How updates arrive: Telegram calls the webhook, or core long-polls `getUpdates` (no public URL needed). */
+  telegramDeliveryMode: TelegramDeliveryMode
   /** Chat with the secretary from LINE / Telegram (settings `line.chat*` / `telegram.chat*`; no env variables). */
   lineChatEnabled: boolean
   lineChatAudience: ChatAudience
@@ -180,6 +182,7 @@ export const envSchema = z.object({
   TELEGRAM_BOT_USERNAME: optional(z.string().regex(/^@?[A-Za-z0-9_]{5,32}$/, 'must be the bot username')),
   TELEGRAM_WEBHOOK_SECRET: optional(z.string().regex(/^[A-Za-z0-9_-]{16,256}$/, 'must be 16-256 characters of A-Z, a-z, 0-9, _ and -')),
   TELEGRAM_API_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().default('https://api.telegram.org')),
+  TELEGRAM_DELIVERY_MODE: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['webhook', 'polling']).default('webhook')),
   // Read by the settings store (src/settings), not mapped into Config: the master key never sits in Config. A bad
   // key does not stop core; it starts in the recovery state instead.
   YODA_MASTER_KEY: optional(z.string()),
@@ -273,6 +276,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     telegramBotUsername: e.TELEGRAM_BOT_USERNAME?.replace(/^@/, ''),
     telegramWebhookSecret: e.TELEGRAM_WEBHOOK_SECRET,
     telegramApiUrl: e.TELEGRAM_API_URL.replace(/\/+$/, ''),
+    telegramDeliveryMode: e.TELEGRAM_DELIVERY_MODE,
     ...CHAT_DEFAULTS,
     devSkipSetup: e.YODA_DEV_SKIP_SETUP === 'true',
     trustedProxyHops: e.YODA_TRUSTED_PROXY_HOPS,

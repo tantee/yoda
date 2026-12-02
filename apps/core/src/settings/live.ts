@@ -64,6 +64,7 @@ const FIELD_KEYS = {
   telegramBotToken: 'telegram.botToken',
   telegramBotUsername: 'telegram.botUsername',
   telegramWebhookSecret: 'telegram.webhookSecret',
+  telegramDeliveryMode: 'telegram.deliveryMode',
   lineChatEnabled: 'line.chatEnabled',
   lineChatAudience: 'line.chatAudience',
   lineChatDebounceSeconds: 'line.chatDebounceSeconds',

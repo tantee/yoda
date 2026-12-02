@@ -232,6 +232,13 @@
       "when": 1796128274317,
       "tag": "0032_code_hosts_github",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796177223424,
+      "tag": "0033_telegram_long_polling",
+      "breakpoints": true
     }
   ]
 }
