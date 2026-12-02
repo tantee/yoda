@@ -2,7 +2,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import type { Me } from '@yoda/shared'
+import { STAFF_AGENT_PRESETS, type Me } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -344,7 +344,7 @@ describe('routes', () => {
       const nurse = await login(app, 'nurse2')
       await deps.db.insert(projectMembers).values({ projectId, personId: staff.id, roles: ['PM'] })
       const presets = await app.inject({ url: '/agent-presets', headers: auth(staff) })
-      expect(presets.json().map((p: { key: string }) => p.key)).toEqual(['explore', 'investigate', 'custom'])
+      expect(presets.json().map((p: { key: string }) => p.key)).toEqual([...STAFF_AGENT_PRESETS])
       expect((await app.inject({ url: '/agent-presets', headers: auth(nurse) })).statusCode).toBe(403)
       const created = await app.inject({ method: 'POST', url: `/work-items/${itemId}/agent-tasks`, headers: auth(staff), payload: { presetKey: 'custom', goal: 'Summarise the export module' } })
       expect(created.statusCode).toBe(201)

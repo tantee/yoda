@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { AGENT_MAX_COST_USD, AGENT_MAX_TIMEOUT_MINUTES, AGENT_MIN_TIMEOUT_MINUTES, AgentPresetStarter, type AgentPresetField, type AgentPresetView } from '@yoda/shared'
+import { AGENT_MAX_COST_USD, AGENT_MAX_TIMEOUT_MINUTES, AGENT_MIN_TIMEOUT_MINUTES, AgentPresetStarter, ArtifactFormat, type AgentPresetField, type AgentPresetView } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { agentErrorText } from '~/utils/agentTasks'
 
 /**
  * Agent presets (agent tasks §3, D3) in a simple form: the department's (admins, `projectId` null) or a project's
  * (its PMs). A preset is a goal template with a few boxes, instructions for the agent, what it hands back and what it
- * may do. The server refuses a project preset above the project policy (`above_project_policy`).
+ * may do; a preset may hand back a file in the formats it offers (the first is the default). The server refuses a project preset above the project policy (`above_project_policy`).
  */
 const props = defineProps<{ projectId?: string | null }>()
 const { t, te, locale } = useI18n()
@@ -32,6 +32,7 @@ type Form = {
   timeoutMinutes: number
   maxCostUsd: number
   startableBy: AgentPresetStarter[]
+  formats: ArtifactFormat[]
 }
 const blank = (): Form => ({
   key: '',
@@ -49,6 +50,7 @@ const blank = (): Form => ({
   timeoutMinutes: 30,
   maxCostUsd: 2,
   startableBy: ['staff', 'secretary', 'workflow'],
+  formats: [],
 })
 const open = ref(false)
 const editingId = ref<string | null>(null)
@@ -56,6 +58,7 @@ const form = ref<Form>(blank())
 const busy = ref(false)
 const formError = ref('')
 const starters = AgentPresetStarter.options
+const formatItems = computed(() => ArtifactFormat.options.map(f => ({ value: f, title: t(`agentTasks.format.${f}`) })))
 
 async function load() {
   try {
@@ -88,6 +91,7 @@ function edit(p: AgentPresetView | null) {
         timeoutMinutes: p.timeoutMinutes,
         maxCostUsd: p.maxCostUsd,
         startableBy: [...p.startableBy],
+        formats: [...p.formats],
       }
     : blank()
   open.value = true
@@ -108,7 +112,8 @@ async function save() {
     goalTemplate: f.goalTemplate.trim(),
     instructions: f.instructions.trim(),
     fields: f.fields.map(x => ({ ...x, label: { th: x.label.th.trim(), en: x.label.en.trim() || x.label.th.trim() } })),
-    outputs: f.patch && f.repos ? ['report', 'patch'] : ['report'],
+    outputs: [...(f.patch && f.repos ? ['report', 'patch'] : ['report']), ...(f.formats.length ? ['artifact'] : [])],
+    formats: f.formats,
     repos: f.repos,
     exec: f.exec,
     web: f.web,
@@ -186,6 +191,18 @@ onMounted(load)
       <h3 class="text-subtitle-2 mt-2">{{ t('agentPresets.permissions') }}</h3>
       <v-checkbox v-model="form.repos" :label="t('agentPresets.repos')" density="compact" hide-details />
       <v-checkbox v-model="form.patch" :disabled="!form.repos" :label="t('agentPresets.patch')" density="compact" hide-details />
+      <v-select
+        v-model="form.formats"
+        :items="formatItems"
+        multiple
+        chips
+        closable-chips
+        :label="t('agentPresets.formats')"
+        :hint="t('agentPresets.formatsHint')"
+        persistent-hint
+        class="mt-2 mb-2"
+        data-testid="preset-formats"
+      />
       <v-checkbox v-model="form.exec" :label="t('agentTasks.dialog.exec')" density="compact" hide-details />
       <v-checkbox v-model="form.web" :label="t('agentTasks.dialog.web')" density="compact" hide-details />
       <div class="d-flex flex-wrap ga-2 mt-2">

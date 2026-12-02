@@ -15,7 +15,11 @@ export type ExecutorInput = {
    * profile; `exec` adds the runner's `agentExecTools` (commands the agent may run).
    */
   /** `knowledge`: the task hands back knowledge (core 1.21+ `refresh`): the yoda knowledge tools are allowed. */
-  agent?: { exec: boolean; web?: boolean; knowledge?: boolean }
+  /**
+   * `files`: the task hands back files (written in `out/`) or reads a meeting or input files: the yoda file tools are
+   * allowed, and writes under `out/` only. `toolRules`: the commands of the tool tags the task needs (`agentTools`).
+   */
+  agent?: { exec: boolean; web?: boolean; knowledge?: boolean; files?: boolean; toolRules?: string[] }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
 }

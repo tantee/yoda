@@ -4,6 +4,36 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.24.0 — 2026-12-02
+
+Agent tasks, phase 4: runners hand back files (meeting agendas and minutes, slide decks, reports and diagrams,
+translations, document reviews, data analyses), with results back in Yoda (decisions D9 and D14 of the
+[proposal](docs/design/agent-tasks-proposal.md)). Upgrading runs one migration (`0041_agent_artifacts`). Tasks that
+hand back files, read input files or a meeting go only to runners 1.24.0 or later; older runners keep taking the
+other tasks.
+
+### Files from runners
+
+- **Seven new presets**: Meeting agenda, Meeting minutes, Slide deck, Report / diagram, Translate, Review a document
+  and Data analysis. A preset offers file formats (Markdown, HTML, SVG, Mermaid, CSV, PDF, Word, PowerPoint, Excel);
+  department and project presets may offer them too.
+- **Drafts until kept**: files appear on the task card as drafts, with a preview (Markdown, an HTML deck or document
+  in a sandboxed frame, SVG, PDF; an office file through its PDF render) and a download. Keeping the result makes
+  them files of the work item or project; discarding removes them. Requesters never see them.
+- **The Yoda look**: a style guide and starting templates for every format, and HTML with the IBM Plex Sans Thai
+  fonts embedded so a deck opens offline.
+- **Input files**: translate, review and analysis work from files of the project (never those marked not for AI).
+- **Meetings**: **Ask a runner** on an agenda. The agenda preset writes the agenda from its items and briefs; the
+  minutes preset writes the minutes from the agenda and attached notes or a transcript. Minutes never record a
+  decision (D14): keeping them proposes each decision on its discussion, and a PM records it.
+- **Light runs**: an agenda, minutes or report in Markdown without code runs on the built-in AI.
+
+### Runners
+
+- **Tool tags** (`agentTools` in the runner config): `office` for Word, PowerPoint, Excel and PDF, `python` for data
+  analysis, each with the commands it allows. Tasks that need a tag go only to runners that have it.
+- The agent writes its files in `out/` only (and reads inputs from `in/`); the runner uploads them when it finishes.
+
 ## 1.23.0 — 2026-12-02
 
 Watch what a runner's agent does from the task page. Nothing to do before upgrading from 1.22.0; update runners to

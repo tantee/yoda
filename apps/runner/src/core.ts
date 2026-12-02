@@ -7,6 +7,8 @@ import {
   RunnerCapability,
   StaleKnowledge,
   type AskHumanInput,
+  type AttachArtifactInput,
+  type ReadAttachmentInput,
   type ClaimInput,
   type ListStaleInput,
   type ListTasksInput,
@@ -65,6 +67,11 @@ const Outputs = {
         web: z.boolean().default(false),
         timeoutMinutes: z.number().int().positive(),
         maxCostUsd: z.number(),
+        /** Files (core 1.24+): the format to hand back, the tool tags it needs, its input files, its meeting. */
+        artifactFormat: z.string().nullable().default(null),
+        needs: z.array(z.string()).default([]),
+        inputs: z.array(z.object({ id: z.string(), fileName: z.string() })).default([]),
+        agendaId: z.string().nullable().default(null),
       })
       .optional(),
   }),
@@ -77,6 +84,14 @@ const Outputs = {
   submit_result: z.object({ outcome: z.enum(['accepted', 'already_done', 'task_unavailable']) }),
   ask_human: z.object({ discussionId: z.string() }),
   release_task: z.object({ released: z.literal(true) }),
+  attach_artifact: z.object({ attachmentId: z.string() }),
+  read_attachment: z.object({
+    fileName: z.string(),
+    contentType: z.string(),
+    sizeBytes: z.number(),
+    text: z.string().nullable(),
+    contentBase64: z.string().optional(),
+  }),
 }
 type ToolName = keyof typeof Outputs
 type Output<N extends ToolName> = z.infer<(typeof Outputs)[N]>
@@ -158,6 +173,8 @@ export class CoreClient {
   submitResult = (input: SubmitInput) => this.call('submit_result', input)
   askHuman = (input: AskHumanInput) => this.call('ask_human', input)
   releaseTask = (input: ReleaseInput) => this.call('release_task', input)
+  attachArtifact = (input: AttachArtifactInput) => this.call('attach_artifact', input)
+  readAttachment = (input: ReadAttachmentInput) => this.call('read_attachment', input)
 }
 
 /** Connects to `<coreUrl>/mcp` with the runner token as a bearer header. */

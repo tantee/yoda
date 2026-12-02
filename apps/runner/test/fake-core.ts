@@ -37,7 +37,21 @@ export class FakeCore {
   /** The template task's capability, as get_context_pack returns it. */
   capability: string | null = 'code-change'
   /** An agent task's settings, as get_context_pack returns them (capability `agent`). */
-  agent: { presetKey: string; outputs: string[]; exec: boolean; timeoutMinutes: number; maxCostUsd: number } | undefined = undefined
+  agent:
+    | {
+        presetKey: string
+        outputs: string[]
+        exec: boolean
+        timeoutMinutes: number
+        maxCostUsd: number
+        artifactFormat?: string | null
+        needs?: string[]
+        inputs?: { id: string; fileName: string }[]
+        agendaId?: string | null
+      }
+    | undefined = undefined
+  /** Input files read_attachment serves (by id). */
+  files = new Map<string, { fileName: string; bytes: Buffer }>()
   code: RunCode = {
     repos: [
       {
@@ -113,6 +127,14 @@ export class FakeCore {
         if (!run) return inactive
         run.state = 'parked'
         return { body: { discussionId: '00000000-0000-4000-8000-0000000000d1' } }
+      }
+      case 'attach_artifact':
+        return this.live(args) ? { body: { attachmentId: `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}` } } : inactive
+      case 'read_attachment': {
+        if (!this.live(args)) return inactive
+        const f = this.files.get(String(args.attachmentId))
+        if (!f) return { error: { code: 'invalid_state', reason: 'not_an_input' } }
+        return { body: { fileName: f.fileName, contentType: 'text/plain', sizeBytes: f.bytes.length, text: f.bytes.toString('utf8'), ...(args.binary ? { contentBase64: f.bytes.toString('base64') } : {}) } }
       }
       case 'release_task': {
         const run = this.live(args)

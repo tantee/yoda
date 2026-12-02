@@ -334,3 +334,16 @@ Some workflow steps now start a runner task themselves: a bug fix is investigate
 software change's system design starts from an exploration of the existing code. The step's task is done when its
 owner (or a PM) keeps the result; **Discard** hands it back to people. A project with no linked repository or no
 runner that takes agent tasks skips these checks with a note.
+
+Since 1.24.0 a runner can also hand back **files**: a meeting agenda or minutes, a slide deck, a report or a diagram,
+a translation, a review of a document, a data analysis. Pick the kind of work, then the file you want (Markdown, an
+HTML deck, Word, PowerPoint, Excel, PDF; office files need a runner with office tools). Translate and review work
+from files of the project: choose them under **Files to work from**. The files appear on the card as **Draft**:
+open one to preview it (a deck or document opens in the page, a PDF in the browser's viewer) or download it. They
+become files of the work item or project when you **Keep** the result; **Discard** removes them. Check what a runner
+made before you share it; requesters never see these files.
+
+For a meeting, open the agenda and use **Ask a runner** there: the agenda preset writes the agenda from its items
+and briefs, and the minutes preset writes the minutes from the agenda and the notes or transcript you attach. The
+minutes never record a decision: when you keep them, each decision they found becomes a proposal on its
+discussion, and a PM records it from there.

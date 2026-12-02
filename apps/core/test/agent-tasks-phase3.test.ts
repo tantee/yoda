@@ -1,4 +1,4 @@
-import type { Me } from '@yoda/shared'
+import { STAFF_AGENT_PRESETS, type Me } from '@yoda/shared'
 import { and, asc, desc, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
@@ -112,7 +112,7 @@ describe('department and project presets (D3)', () => {
     expect(edited.version).toBe(2)
     expect((await listEditablePresets(deps.db, pm, projectId)).map((p) => p.key)).toEqual(['slow-query'])
     const keys = (await listPresets(deps.db, dev, projectId)).map((p) => p.key)
-    expect(keys).toEqual(['explore', 'investigate', 'custom', 'db-review', 'slow-query'])
+    expect(keys).toEqual([...STAFF_AGENT_PRESETS, 'db-review', 'slow-query'])
     await archivePreset(deps, pm, projectId, proj.id!)
     expect((await listPresets(deps.db, dev, projectId)).map((p) => p.key)).not.toContain('slow-query')
   })
@@ -248,7 +248,7 @@ describe('workflow steps with "capability": "agent"', () => {
     expect(await latest(wi, 'implement')).toBeUndefined()
     const [a] = await deps.db.select().from(agentTasks).where(eq(agentTasks.taskId, inv.id))
     expect(a).toMatchObject({ origin: 'workflow', presetKey: 'investigate', createdBy: null, state: 'queued', repoIds: [repoId], route: 'runner' })
-    await deps.db.update(agentTasks).set({ state: 'submitted', result: { summary: 'Missing distinct', report: 'The query lacks distinct.', confidence: 'high', evidence: [], patch: null, partial: null } }).where(eq(agentTasks.id, a!.id))
+    await deps.db.update(agentTasks).set({ state: 'submitted', result: { summary: 'Missing distinct', report: 'The query lacks distinct.', confidence: 'high', evidence: [], patch: null, partial: null, decisions: [] } }).where(eq(agentTasks.id, a!.id))
     await expect(decideAgentTask(deps, other, a!.id, 'accept')).rejects.toMatchObject({ statusCode: 404 })
     await decideAgentTask(deps, dev, a!.id, 'accept')
     expect((await latest(wi, 'investigate'))!.state).toBe('accepted')
@@ -261,7 +261,7 @@ describe('workflow steps with "capability": "agent"', () => {
     const wi = await toDev()
     const inv = (await latest(wi, 'investigate'))!
     const [a] = await deps.db.select().from(agentTasks).where(eq(agentTasks.taskId, inv.id))
-    await deps.db.update(agentTasks).set({ state: 'submitted', result: { summary: 's', report: 'r', confidence: 'low', evidence: [], patch: null, partial: null } }).where(eq(agentTasks.id, a!.id))
+    await deps.db.update(agentTasks).set({ state: 'submitted', result: { summary: 's', report: 'r', confidence: 'low', evidence: [], patch: null, partial: null, decisions: [] } }).where(eq(agentTasks.id, a!.id))
     await decideAgentTask(deps, pm, a!.id, 'discard')
     const [failed] = await deps.db.select().from(events).where(and(eq(events.taskId, inv.id), eq(events.type, 'ai.failed')))
     expect(failed?.reason).toBe('agent_discarded')

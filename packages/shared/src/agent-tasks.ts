@@ -27,9 +27,68 @@ export type AgentOrigin = z.infer<typeof AgentOrigin>
 export const AgentRoute = z.enum(['runner', 'gateway'])
 export type AgentRoute = z.infer<typeof AgentRoute>
 
-/** Can a task with these needs run on the gateway (§5.1)? No repositories, no commands, no patch. */
-export function lightRunnable(t: { repoIds: readonly unknown[]; exec: boolean; outputs: readonly string[] }): boolean {
-  return t.repoIds.length === 0 && !t.exec && !t.outputs.includes('patch')
+/**
+ * Files an agent task may hand back (§9, phase 4): text formats any runner (and, for Markdown, the gateway) can
+ * write; office formats and PDF renders need a runner with the `office` tool tag (LibreOffice or similar).
+ */
+export const ArtifactFormat = z.enum(['md', 'html', 'svg', 'mermaid', 'csv', 'pdf', 'docx', 'pptx', 'xlsx'])
+export type ArtifactFormat = z.infer<typeof ArtifactFormat>
+export const OFFICE_ARTIFACT_FORMATS = ['pdf', 'docx', 'pptx', 'xlsx'] as const satisfies readonly ArtifactFormat[]
+/** The content type an artifact of each format is stored with. */
+export const ARTIFACT_CONTENT_TYPES: Record<ArtifactFormat, string> = {
+  md: 'text/markdown',
+  html: 'text/html',
+  svg: 'image/svg+xml',
+  mermaid: 'text/plain',
+  csv: 'text/csv',
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+}
+/** The format a file name's extension stands for (`.mmd` / `.mermaid` → mermaid, `.markdown` → md); null when none. */
+export function artifactFormatOf(fileName: string): ArtifactFormat | null {
+  const ext = /\.([a-z0-9]+)$/i.exec(fileName)?.[1]?.toLowerCase() ?? ''
+  const alias: Record<string, ArtifactFormat> = { markdown: 'md', htm: 'html', mmd: 'mermaid' }
+  const f = alias[ext] ?? ext
+  return ArtifactFormat.safeParse(f).success ? (f as ArtifactFormat) : null
+}
+/** One artifact file: at most 20 MB (§7); at most this many files per task. */
+export const ARTIFACT_MAX_BYTES = 20 * 1024 * 1024
+export const ARTIFACT_MAX_FILES = 10
+
+/**
+ * Runner tool tags (§5.2): what the agent can use on a runner, as its operator declares them (`agentTools` in the
+ * runner config). A task that needs a tag is offered only to runners that have it (plain set inclusion).
+ */
+export const RunnerToolTag = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)
+export const KNOWN_RUNNER_TOOLS = ['office', 'python', 'browser', 'node', 'db-readonly'] as const
+
+/** The tool tags a task needs for its artifact format and preset (office formats need `office`). */
+export function artifactNeeds(format: ArtifactFormat | null | undefined, presetNeeds: readonly string[] = []): string[] {
+  const out = new Set(presetNeeds)
+  if (format && (OFFICE_ARTIFACT_FORMATS as readonly string[]).includes(format)) out.add('office')
+  return [...out].sort()
+}
+
+/**
+ * Can a task with these needs run on the gateway (§5.1)? No repositories, no commands, no patch, no runner tools,
+ * no input files to read as files, and a file out only as Markdown.
+ */
+export function lightRunnable(t: {
+  repoIds: readonly unknown[]
+  exec: boolean
+  outputs: readonly string[]
+  needs?: readonly string[]
+  artifactFormat?: string | null
+}): boolean {
+  return (
+    t.repoIds.length === 0 &&
+    !t.exec &&
+    !t.outputs.includes('patch') &&
+    !(t.needs?.length ?? 0) &&
+    (!t.outputs.includes('artifact') || !t.artifactFormat || t.artifactFormat === 'md')
+  )
 }
 
 /** A light run's context is cut to about this many characters (about 30k tokens, §5.1). */
@@ -39,18 +98,46 @@ export const LIGHT_CONTEXT_CHARS = 90_000
 export const SECRETARY_AGENT_DAILY_PROJECT = 5
 export const SECRETARY_AGENT_DAILY_PERSON = 3
 
-export const AgentPresetKey = z.enum(['explore', 'investigate', 'custom', 'refresh'])
+export const AgentPresetKey = z.enum([
+  'explore',
+  'investigate',
+  'custom',
+  'refresh',
+  'agenda',
+  'minutes',
+  'deck',
+  'report',
+  'translate',
+  'review',
+  'analysis',
+])
 export type AgentPresetKey = z.infer<typeof AgentPresetKey>
 
 /**
- * What the task hands back: a report (always), a proposed patch (never pushed) and, for `refresh`, knowledge
- * (new draft versions of the entries it reviews, through `write_knowledge`).
+ * What the task hands back: a report (always), a proposed patch (never pushed), for `refresh` knowledge (new draft
+ * versions of the entries it reviews, through `write_knowledge`), and files (`artifact`, phase 4: meeting notes,
+ * decks, reports, diagrams), each a draft until a person keeps it.
  */
-export const AgentOutput = z.enum(['report', 'patch', 'knowledge'])
+export const AgentOutput = z.enum(['report', 'patch', 'knowledge', 'artifact'])
 export type AgentOutput = z.infer<typeof AgentOutput>
 
 /** Presets staff start by hand; `refresh` is started by the knowledge-refresh schedule (D7). */
-export const STAFF_AGENT_PRESETS = ['explore', 'investigate', 'custom'] as const satisfies readonly AgentPresetKey[]
+export const STAFF_AGENT_PRESETS = [
+  'explore',
+  'investigate',
+  'custom',
+  'agenda',
+  'minutes',
+  'deck',
+  'report',
+  'translate',
+  'review',
+  'analysis',
+] as const satisfies readonly AgentPresetKey[]
+/** Presets built from a meeting (an agenda): started from the agenda page, the agenda goes into the brief. */
+export const MEETING_AGENT_PRESETS = ['agenda', 'minutes'] as const satisfies readonly AgentPresetKey[]
+/** Presets that work on files people give them (an input file is required). */
+export const FILE_INPUT_AGENT_PRESETS = ['translate', 'review'] as const satisfies readonly AgentPresetKey[]
 /** At most this many entries are given to refresh runs per project per day (D7). */
 export const KNOWLEDGE_REFRESH_DAILY_MAX = 10
 /** A project's monthly runner-minute budget to start with (D10), and the share at which its owners are warned. */
@@ -80,7 +167,18 @@ export type AgentPreset = {
   repos: boolean
   timeoutMinutes: number
   maxCostUsd: number
+  /** The file formats it may hand back (the first is the default); empty: no file. */
+  formats?: ArtifactFormat[]
+  /** Runner tool tags it always needs (e.g. `python` for data analysis). */
+  needs?: string[]
 }
+
+/** Thai first, the portal's look: told to every agent that builds a file (§9). Details come from `get_artifact_template`. */
+const ARTIFACT_RULES = [
+  'Build the file with the Yoda template for its format: call get_artifact_template first and follow its style guide (colours, fonts, Thai dates, layouts).',
+  'Thai first: Thai titles and body, English terms in parentheses where the team uses them; Thai dates (2 ธ.ค. 2569) in Thai documents.',
+  'The file is a draft people keep or discard: do not invent facts, names, numbers or decisions; mark anything you are unsure of.',
+].join('\n')
 
 /** Built-in presets (§3). Free-form (`custom`) is always offered next to them. */
 export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
@@ -155,7 +253,144 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     timeoutMinutes: 30,
     maxCostUsd: 2,
   },
+  agenda: {
+    key: 'agenda',
+    title: { th: 'วาระการประชุม', en: 'Meeting agenda' },
+    description: {
+      th: 'จัดทำวาระการประชุมจากหัวข้อในวาระและสรุปประเด็น พร้อมเวลาต่อหัวข้อและสิ่งที่ต้องตัดสินใจ',
+      en: 'Write the meeting agenda from its items and briefs, with time per item and the decision each needs.',
+    },
+    instructions: [
+      'Write the agenda of the meeting in the brief (its discussions, briefs and what each needs).',
+      'For each item: the question, a one-line background, the options when there are any, the decision needed, the owner and a suggested time. Order them as the agenda does; put the total time at the top.',
+      ARTIFACT_RULES,
+    ].join('\n'),
+    outputs: ['report', 'artifact'],
+    exec: false,
+    repos: false,
+    timeoutMinutes: 20,
+    maxCostUsd: 1,
+    formats: ['md', 'pdf', 'docx'],
+  },
+  minutes: {
+    key: 'minutes',
+    title: { th: 'บันทึกการประชุม', en: 'Meeting minutes' },
+    description: {
+      th: 'เขียนบันทึกการประชุมจากวาระ มติที่บันทึกแล้ว และบันทึกหรือถอดเสียงที่แนบ มติที่พบจะถูกเสนอให้คนบันทึกเอง',
+      en: 'Write the minutes from the agenda, the recorded decisions and an attached transcript or notes; decisions found are proposed for people to record.',
+    },
+    instructions: [
+      'Write the minutes of the meeting in the brief: attendees when known, each agenda item with the discussion in short, the decision (as recorded, or as stated in the notes) and the follow-up actions with owners and dates.',
+      'Read the attached transcript or scribe notes (input files) when there are any. Never record a decision yourself: for each decision the notes show for an undecided discussion, add it to the result note as {"discussionId": "...", "text": "the decision in one or two sentences"} under "decisions"; people confirm each one on its discussion.',
+      ARTIFACT_RULES,
+    ].join('\n'),
+    outputs: ['report', 'artifact'],
+    exec: false,
+    repos: false,
+    timeoutMinutes: 20,
+    maxCostUsd: 1,
+    formats: ['md', 'docx', 'pdf'],
+  },
+  deck: {
+    key: 'deck',
+    title: { th: 'สไลด์นำเสนอ', en: 'Slide deck' },
+    description: {
+      th: 'ทำสไลด์นำเสนอจากงาน สถานะโครงการ และความรู้ เป็น HTML ในตัว (หรือ pptx / PDF บน runner ที่มี office)',
+      en: 'Build a slide deck from the work, the project status and knowledge: self-contained HTML (or pptx / PDF on runners with office).',
+    },
+    instructions: [
+      'Build a short slide deck (usually 6 to 12 slides) for the goal: title, agenda, the sections, a decision-needed slide when something must be decided, and a summary.',
+      'One idea per slide, few words, numbers with their source. Use the deck layouts of the template.',
+      'For pptx or PDF: build it from the HTML deck or with the office tools on this machine, and also hand back a PDF render of a pptx (as its preview).',
+      ARTIFACT_RULES,
+    ].join('\n'),
+    outputs: ['report', 'artifact'],
+    exec: false,
+    repos: false,
+    timeoutMinutes: 30,
+    maxCostUsd: 2,
+    formats: ['html', 'pptx', 'pdf'],
+  },
+  report: {
+    key: 'report',
+    title: { th: 'รายงาน / แผนภาพ', en: 'Report / diagram' },
+    description: {
+      th: 'เขียนรายงาน (สถานะ ผลการตรวจ สรุปประจำสัปดาห์) หรือแผนภาพสถาปัตยกรรม การไหลของข้อมูล จากโค้ดและความรู้',
+      en: 'Write a report (status, findings, weekly summary) or a diagram (architecture, data flow, sequence) from the code and knowledge.',
+    },
+    instructions: [
+      'Write the report or diagram the goal asks for. Read the repositories when the subject is the system itself, and cite evidence as `repo/path:line`.',
+      'A diagram: Mermaid source (format mermaid), and an SVG render too when you can produce one.',
+      ARTIFACT_RULES,
+    ].join('\n'),
+    outputs: ['report', 'artifact'],
+    exec: false,
+    repos: true,
+    timeoutMinutes: 30,
+    maxCostUsd: 2,
+    formats: ['md', 'mermaid', 'svg', 'pdf', 'docx'],
+  },
+  translate: {
+    key: 'translate',
+    title: { th: 'แปลเอกสาร', en: 'Translate' },
+    description: {
+      th: 'แปลเอกสารที่แนบ (ไทย ↔ อังกฤษ) โดยคงโครงสร้างและศัพท์เฉพาะของทีม',
+      en: 'Translate the attached document (Thai ↔ English), keeping its structure and the team\'s terms.',
+    },
+    instructions: [
+      'Translate the input file(s) as the goal says (Thai to English unless it says otherwise). Keep headings, lists, tables and numbering; keep code, identifiers and product names as they are.',
+      'Use the terms the project\'s knowledge uses; list any term you were unsure of at the end of the report.',
+      'Hand back the translation in the format asked for (the same format as the input when you can).',
+    ].join('\n'),
+    outputs: ['report', 'artifact'],
+    exec: false,
+    repos: false,
+    timeoutMinutes: 20,
+    maxCostUsd: 1,
+    formats: ['md', 'docx', 'html'],
+  },
+  review: {
+    key: 'review',
+    title: { th: 'ตรวจทานเอกสาร', en: 'Document review' },
+    description: {
+      th: 'ตรวจทานเอกสารที่แนบ ให้ความเห็นแยกตามหัวข้อ: ความถูกต้อง ความครบถ้วน ความชัดเจน และความเสี่ยง',
+      en: 'Review the attached document: comments by section on correctness, completeness, clarity and risk.',
+    },
+    instructions: [
+      'Review the input file(s) for the goal. Comment section by section: what is wrong, missing, unclear or risky, and a suggested wording or fix for each.',
+      'Check claims against the project\'s knowledge and decisions; quote the passage each comment is about.',
+      'Start the report with the three most important findings.',
+    ].join('\n'),
+    outputs: ['report'],
+    exec: false,
+    repos: false,
+    timeoutMinutes: 20,
+    maxCostUsd: 1,
+  },
+  analysis: {
+    key: 'analysis',
+    title: { th: 'วิเคราะห์ข้อมูล', en: 'Data analysis' },
+    description: {
+      th: 'วิเคราะห์ข้อมูลจากไฟล์ที่แนบ (csv / xlsx) ด้วยสคริปต์บน runner ที่มี python แล้วส่งผลและตารางกลับ',
+      en: 'Analyse the attached data (csv / xlsx) with scripts on a runner with python, and hand back the findings and tables.',
+    },
+    instructions: [
+      'Analyse the input data for the goal with small scripts (python). Check the data first: rows, columns, missing values, odd values.',
+      'Report the findings with the numbers that support them and how you computed them; hand back the result tables as a file.',
+      'Never send the data anywhere: no web lookups with values from it.',
+    ].join('\n'),
+    outputs: ['report', 'artifact'],
+    exec: true,
+    repos: false,
+    timeoutMinutes: 30,
+    maxCostUsd: 2,
+    formats: ['csv', 'xlsx', 'md'],
+    needs: ['python'],
+  },
 }
+
+/** The formats a built-in preset may hand back (the first is its default). */
+export const presetFormats = (key: AgentPresetKey): ArtifactFormat[] => AGENT_PRESETS[key].formats ?? []
 
 /** `POST /work-items/:id/agent-tasks`: staff of the project, on an active work item that is not no-AI. */
 export const AgentTaskCreate = z.object({
@@ -172,6 +407,12 @@ export const AgentTaskCreate = z.object({
   timeoutMinutes: z.number().int().min(AGENT_MIN_TIMEOUT_MINUTES).max(AGENT_MAX_TIMEOUT_MINUTES).optional(),
   /** May the agent search the web and read pages through core (D6); default on. The project and department switches still apply. */
   web: z.boolean().optional(),
+  /** The file format to hand back, one of the preset's (default: its first). */
+  artifactFormat: ArtifactFormat.optional(),
+  /** Files of the project the agent reads (inputs: a transcript, a document to translate or review, data). */
+  attachmentIds: z.array(uuid).max(10).optional(),
+  /** The meeting it is about (agenda and minutes presets): its discussions, briefs and decisions go into the brief. */
+  agendaId: uuid.optional(),
 })
 export type AgentTaskCreate = z.input<typeof AgentTaskCreate>
 
@@ -216,8 +457,8 @@ export const AgentPresetField = z.object({
 })
 export type AgentPresetField = z.infer<typeof AgentPresetField>
 
-/** Outputs a department or project preset may ask for (knowledge is the refresh schedule's; artifacts are phase 4). */
-export const AgentPresetOutput = z.enum(['report', 'patch'])
+/** Outputs a department or project preset may ask for (knowledge is the refresh schedule's). */
+export const AgentPresetOutput = z.enum(['report', 'patch', 'artifact'])
 
 /**
  * A department preset (admins) or a project preset (its PMs), edited in a form (D3). Its permissions are a ceiling
@@ -243,10 +484,14 @@ export const AgentPresetInput = z
     timeoutMinutes: z.number().int().min(AGENT_MIN_TIMEOUT_MINUTES).max(AGENT_MAX_TIMEOUT_MINUTES).default(30),
     maxCostUsd: z.number().min(0.1).max(AGENT_MAX_COST_USD).multipleOf(0.01).default(2),
     startableBy: z.array(AgentPresetStarter).min(1).default(['staff', 'secretary', 'workflow']),
+    /** With the `artifact` output: the formats it hands back, the first being the default. */
+    formats: z.array(ArtifactFormat).max(5).default([]),
   })
   .superRefine((v, ctx) => {
     const bad = (message: string, path: (string | number)[]) => ctx.addIssue({ code: z.ZodIssueCode.custom, message, path })
     if (!v.outputs.includes('report')) bad('every preset hands back a report', ['outputs'])
+    if (v.outputs.includes('artifact') !== v.formats.length > 0) bad('a file output needs its formats (and formats need the file output)', ['formats'])
+    if (new Set(v.formats).size !== v.formats.length) bad('formats must be unique', ['formats'])
     if (v.outputs.includes('patch') && !v.repos) bad('a patch needs the repositories', ['outputs'])
     const keys = v.fields.map((f) => f.key)
     if (new Set(keys).size !== keys.length) bad('field keys must be unique', ['fields'])
@@ -271,6 +516,10 @@ export const AgentEvidence = z.object({
 })
 export type AgentEvidence = z.infer<typeof AgentEvidence>
 
+/** A decision the minutes found for one discussion (D14). */
+export const AgentDecision = z.object({ discussionId: uuid, text: z.string().trim().min(1).max(2000) })
+export type AgentDecision = z.infer<typeof AgentDecision>
+
 /** What a run hands back (§2.3, phase 1 subset). Every part is shown to people as a draft. */
 export const AgentResult = z.object({
   summary: z.string().trim().min(1).max(2000),
@@ -280,8 +529,29 @@ export const AgentResult = z.object({
   patch: z.string().max(50000).nullable().default(null),
   /** Set when the run stopped before it was done (timeout, cap, blocked). */
   partial: z.string().max(500).nullable().default(null),
+  /**
+   * Decisions the minutes found for undecided discussions of the meeting (D14): when the result is kept, each becomes
+   * a proposal a person records on its discussion; never recorded directly.
+   */
+  decisions: z.array(AgentDecision).max(20).default([]),
 })
 export type AgentResult = z.infer<typeof AgentResult>
+
+/** A file an agent task handed back (an attachment of the project), as staff see it on the card. */
+export const AgentArtifact = z.object({
+  id: uuid,
+  title: z.string(),
+  fileName: z.string(),
+  format: ArtifactFormat,
+  contentType: z.string(),
+  sizeBytes: z.number().int(),
+  /** Still a draft ("ร่าง"): the result was not kept yet. */
+  draft: z.boolean(),
+  /** A PDF render of this file (pptx / docx / xlsx) that the portal previews instead. */
+  previewId: uuid.nullable(),
+  createdAt: z.string(),
+})
+export type AgentArtifact = z.infer<typeof AgentArtifact>
 
 /** The latest run of an agent task, as staff see it. */
 export const AgentTaskRun = z.object({
@@ -324,6 +594,15 @@ export const AgentTask = z.object({
   createdByName: z.string(),
   /** The knowledge entries a `refresh` task reviews. */
   knowledgeIds: z.array(uuid).default([]),
+  /** The file format it hands back (null: no file). */
+  artifactFormat: ArtifactFormat.nullable().default(null),
+  /** Runner tool tags it needs (`office`, `python`, …); a task waits for a runner that has them. */
+  needs: z.array(z.string()).default([]),
+  /** Its input files and the meeting it is about. */
+  attachments: z.array(z.object({ id: uuid, fileName: z.string() })).default([]),
+  agendaId: uuid.nullable().default(null),
+  /** The files it handed back (drafts until the result is kept). */
+  artifacts: z.array(AgentArtifact).default([]),
   decidedByName: z.string().nullable(),
   decidedAt: z.string().nullable(),
   /** Why the task failed, expired or was cancelled (a reason code or a short runner error). */
@@ -369,6 +648,10 @@ export const AgentPresetView = z.object({
   timeoutMinutes: z.number().int(),
   maxCostUsd: z.number(),
   startableBy: z.array(AgentPresetStarter).default(['staff', 'secretary', 'workflow']),
+  /** The file formats it hands back (first = default); empty: no file. */
+  formats: z.array(ArtifactFormat).default([]),
+  /** Runner tool tags it always needs. */
+  needs: z.array(z.string()).default([]),
   updatedAt: z.string().nullable().default(null),
 })
 export type AgentPresetView = z.infer<typeof AgentPresetView>
@@ -412,6 +695,14 @@ export function splitAgentResult(message: string, opts: { withPatch?: boolean } 
       }).slice(0, 30)
     : []
   const confidence = AgentConfidence.safeParse(meta.confidence)
+  const decisions = Array.isArray(meta.decisions)
+    ? meta.decisions
+        .flatMap((d) => {
+          const p = AgentDecision.safeParse(d)
+          return p.success ? [p.data] : []
+        })
+        .slice(0, 20)
+    : []
   const summaryRaw = typeof meta.summary === 'string' && meta.summary.trim() ? meta.summary.trim() : firstParagraph(report)
   return AgentResult.parse({
     summary: [...(summaryRaw || 'Done.')].slice(0, 2000).join(''),
@@ -420,5 +711,31 @@ export function splitAgentResult(message: string, opts: { withPatch?: boolean } 
     evidence,
     patch: patch ? [...patch].slice(0, 50000).join('') : null,
     partial: typeof meta.partial === 'string' && meta.partial.trim() ? meta.partial.trim().slice(0, 500) : null,
+    decisions,
   })
+}
+
+/** One file the agent describes in its result note (`"artifacts": [{"file", "title", "previewOf"}]`). */
+export const ArtifactNote = z.object({
+  file: z.string().trim().min(1).max(300),
+  title: z.string().trim().max(200).optional(),
+  /** The file this one is a PDF render of (a pptx / docx / xlsx). */
+  previewOf: z.string().trim().max(300).optional(),
+})
+export type ArtifactNote = z.infer<typeof ArtifactNote>
+
+/** The `artifacts` list of the last result note in an agent's final message (malformed entries skipped). */
+export function artifactNotes(message: string): ArtifactNote[] {
+  const last = [...message.matchAll(META_RE)].at(-1)
+  if (!last) return []
+  try {
+    const v = JSON.parse(last[1]!.trim()) as { artifacts?: unknown }
+    if (!Array.isArray(v?.artifacts)) return []
+    return v.artifacts.flatMap((a) => {
+      const p = ArtifactNote.safeParse(a)
+      return p.success ? [p.data] : []
+    }).slice(0, 20)
+  } catch {
+    return []
+  }
 }

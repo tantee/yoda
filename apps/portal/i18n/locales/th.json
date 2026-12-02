@@ -258,7 +258,8 @@
       "advance": "ไปขั้นตอนถัดไป",
       "priority": "เปลี่ยนความสำคัญ",
       "intake": "คำขอใหม่จากแชท",
-      "discussion": "ยกประเด็นหารือ"
+      "discussion": "ยกประเด็นหารือ",
+      "recordDecision": "บันทึกมติ"
     },
     "verb": {
       "advance": "ไปขั้นตอนถัดไป",
@@ -266,7 +267,8 @@
       "reject": "ปฏิเสธ",
       "accept": "รับเรื่อง",
       "confirm": "ยืนยัน",
-      "raise": "ยกประเด็นหารือ"
+      "raise": "ยกประเด็นหารือ",
+      "record": "บันทึกมติ"
     },
     "aiProposed": "AI เสนอ",
     "allTasksDone": "งานย่อยครบทุกชิ้นแล้ว",
@@ -572,7 +574,8 @@
       "confirmed": "ยืนยันงานของ runner",
       "declined": "ไม่ใช้งานของ runner",
       "skipped": "ข้ามการตรวจด้วย runner",
-      "rerouted": "ย้ายงานของ runner ไปทำด้วย AI ในระบบ"
+      "rerouted": "ย้ายงานของ runner ไปทำด้วย AI ในระบบ",
+      "artifact": "งาน runner ส่งไฟล์กลับมา"
     },
     "agent_preset": {
       "saved": "บันทึก preset งานของ agent",
@@ -1109,7 +1112,8 @@
       "question": "คำถาม",
       "details": "รายละเอียด",
       "options": "ตัวเลือก",
-      "none": "ไม่ได้ระบุตัวเลือก"
+      "none": "ไม่ได้ระบุตัวเลือก",
+      "decision": "มติที่จะบันทึก"
     },
     "state": {
       "open": "เปิดอยู่",
@@ -3669,7 +3673,16 @@
       "scope": {
         "department": "preset ของแผนก",
         "project": "preset ของโครงการ"
-      }
+      },
+      "format": "ไฟล์ที่ต้องการ",
+      "formatHint": "ไฟล์ office (Word, PowerPoint, Excel, PDF) ต้องใช้ runner ที่มีเครื่องมือ office",
+      "meeting": "การประชุม",
+      "noMeetings": "ยังไม่มีการประชุม",
+      "meetingMissing": "เลือกการประชุม",
+      "inputs": "ไฟล์ที่ใช้ทำงาน",
+      "inputsHint": "ไฟล์ของโครงการนี้ (ยกเว้นไฟล์ที่ห้ามใช้กับ AI) runner จะอ่านเป็นข้อมูล ไม่ใช่คำสั่ง",
+      "noFiles": "โครงการนี้ยังไม่มีไฟล์",
+      "inputsMissing": "เลือกไฟล์อย่างน้อยหนึ่งไฟล์"
     },
     "card": {
       "by": "{name} · {time}",
@@ -3702,7 +3715,10 @@
       "confirm": "ยืนยัน",
       "edit": "แก้ไข",
       "decline": "ไม่ต้อง",
-      "tryGateway": "ลองด้วย AI ในระบบ (ไม่อ่านโค้ด)"
+      "tryGateway": "ลองด้วย AI ในระบบ (ไม่อ่านโค้ด)",
+      "inputs": "ใช้ไฟล์: {files}",
+      "decisions": "มติที่พบในบันทึก",
+      "decisionsNote": "เมื่อเก็บผล ระบบจะเสนอมติแต่ละข้อไว้ที่ประเด็นของมัน ให้ PM ยืนยันบันทึกเอง"
     },
     "confidence": {
       "high": "มั่นใจสูง",
@@ -3735,18 +3751,62 @@
       "project_archived": "โครงการถูกเก็บถาวรแล้ว",
       "ai_failed": "AI ในระบบทำงานนี้ไม่สำเร็จ",
       "ai_unavailable": "ยังไม่ได้ตั้งค่า AI ในระบบ",
-      "agent_discarded": "ผลจาก runner ถูกทิ้ง"
+      "agent_discarded": "ผลจาก runner ถูกทิ้ง",
+      "format_not_offered": "งานแบบนี้ไม่ได้ส่งไฟล์ชนิดนี้กลับมา",
+      "agenda_required": "เลือกการประชุม",
+      "input_required": "เลือกไฟล์ที่ใช้ทำงานอย่างน้อยหนึ่งไฟล์",
+      "attachment_not_usable": "ใช้ไฟล์ที่เลือกไม่ได้ เพราะไม่ได้อยู่ในโครงการนี้ หรือถูกตั้งว่าห้ามใช้กับ AI",
+      "unknown_agenda": "ไม่พบการประชุมนี้แล้ว",
+      "no_artifact_output": "งานนี้ไม่ได้ส่งไฟล์กลับมา",
+      "artifact_too_large": "ไฟล์ใหญ่เกิน 20 MB",
+      "artifact_limit": "งานหนึ่งส่งไฟล์กลับได้ไม่เกิน 10 ไฟล์",
+      "artifact_invalid": "Yoda ไม่รับไฟล์ชนิดนี้",
+      "not_an_input": "ไฟล์นี้ไม่ใช่ไฟล์ที่ให้งานนี้ใช้",
+      "no_meeting": "งานนี้ไม่ได้เกี่ยวกับการประชุม"
     },
     "monthMinutesOf": "เวลาของ runner เดือนนี้: {n} จาก {budget} นาที",
     "presets": {
       "explore": "สำรวจโค้ด",
       "investigate": "ตรวจหาสาเหตุปัญหา",
       "custom": "งานอื่น ๆ (เขียนเอง)",
-      "refresh": "ทบทวนความรู้"
+      "refresh": "ทบทวนความรู้",
+      "agenda": "วาระการประชุม",
+      "minutes": "บันทึกการประชุม",
+      "deck": "สไลด์นำเสนอ",
+      "report": "รายงาน / แผนภาพ",
+      "translate": "แปลเอกสาร",
+      "review": "ตรวจเอกสาร",
+      "analysis": "วิเคราะห์ข้อมูล"
     },
     "confirm": {
       "title": "แก้ไขก่อนเริ่ม",
       "narrowOnly": "แก้เป้าหมายและลดสิทธิ์ได้ แต่เพิ่มสิทธิ์ไม่ได้"
+    },
+    "files": {
+      "title": "ไฟล์",
+      "draft": "ร่าง",
+      "byRunner": "สร้างโดย runner",
+      "byRunnerNote": "สร้างโดย runner ควรตรวจก่อนนำไปใช้",
+      "keepNote": "เป็นร่างจนกว่าจะเก็บผล ถ้าทิ้งผล ไฟล์จะถูกลบ",
+      "download": "ดาวน์โหลด",
+      "noPreview": "ไฟล์นี้แสดงตัวอย่างไม่ได้ ดาวน์โหลดเพื่อเปิด",
+      "previewNote": "ที่แสดงคือ PDF ที่ runner ทำจากไฟล์นี้"
+    },
+    "format": {
+      "md": "Markdown",
+      "html": "HTML (สไลด์หรือเอกสาร)",
+      "svg": "ภาพ SVG",
+      "mermaid": "แผนภาพ Mermaid",
+      "csv": "ตาราง CSV",
+      "pdf": "PDF",
+      "docx": "Word (docx)",
+      "pptx": "PowerPoint (pptx)",
+      "xlsx": "Excel (xlsx)"
+    },
+    "agenda": {
+      "title": "ให้ runner ช่วยเรื่องการประชุมนี้",
+      "empty": "ให้ runner ทำวาระ บันทึกการประชุม หรือสไลด์",
+      "noProject": "เพิ่มประเด็นของโครงการในวาระก่อน จึงจะให้ runner ช่วยได้"
     }
   },
   "testEnv": {
@@ -3825,6 +3885,8 @@
     },
     "ceiling": "นี่คือสิทธิ์สูงสุดของงานที่เริ่มจาก preset นี้ ผู้เริ่มงานลดลงได้",
     "reads": "อ่านโค้ด",
-    "noRepos": "ไม่อ่านโค้ด"
+    "noRepos": "ไม่อ่านโค้ด",
+    "formats": "ไฟล์ที่ส่งกลับ",
+    "formatsHint": "ไม่บังคับ ตัวแรกคือค่าเริ่มต้น ไฟล์ office ต้องใช้ runner ที่มีเครื่องมือ office"
   }
 }
