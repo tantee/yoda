@@ -5,7 +5,24 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
 import type { RunCode } from '../src/core.js'
-import { commitLeftovers, credentialedGitEnv, hasNewCommits, localGitEnv, parseConfigList, remoteGitEnv, trustedGitConfig, prepareWorkspace, pushBranch, PushRefused, repoSource, reuseWorkspace } from '../src/git.js'
+import {
+  commitLeftovers,
+  credentialedGitEnv,
+  credentialHint,
+  EnvironmentError,
+  hasNewCommits,
+  localGitEnv,
+  machineConfig,
+  parseConfigList,
+  remoteGitEnv,
+  resetTrustedGitConfig,
+  trustedGitConfig,
+  prepareWorkspace,
+  pushBranch,
+  PushRefused,
+  repoSource,
+  reuseWorkspace,
+} from '../src/git.js'
 import { git, isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
 const BRANCH = 'yoda/abcd1234-x'
@@ -332,6 +349,98 @@ describe('config a task planted never reaches a git command that holds credentia
       GIT_CONFIG_KEY_1: 'http.sslCAInfo',
       GIT_CONFIG_VALUE_1: '/etc/ca.pem',
     })
+  })
+})
+
+describe('the operator\'s git config, as credentialed commands get it', () => {
+  it('carries what git reads besides the system and global files (Apple git\'s "unknown" scope: osxkeychain), never a repository\'s or the environment\'s', () => {
+    const listed = [
+      'unknown\0credential.helper\nosxkeychain',
+      'system\0http.sslCAInfo\n/etc/ca.pem',
+      'global\0user.name\nA B',
+      'global\0core.bare',
+      'local\0core.sshCommand\n/evil',
+      'worktree\0credential.helper\n!/evil',
+      'command\0url.ssh://evil.invalid/.insteadOf\nhttps://git.invalid/',
+      '',
+    ].join('\0')
+    const config = machineConfig(listed)
+    expect(config).toEqual([
+      ['credential.helper', 'osxkeychain'],
+      ['http.sslCAInfo', '/etc/ca.pem'],
+      ['user.name', 'A B'],
+      ['core.bare', 'true'],
+    ])
+    const env = credentialedGitEnv(config, { PATH: '/bin' })
+    expect([env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_VALUE_0]).toEqual(['credential.helper', 'osxkeychain'])
+    expect(env.GIT_CONFIG_NOSYSTEM).toBe('1')
+  })
+
+  it('reads the system file with the global one (includes resolved, include keys dropped), and keeps the global one when the system file is missing or broken', async () => {
+    const saved = { NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM, SYSTEM: process.env.GIT_CONFIG_SYSTEM, GLOBAL: process.env.GIT_CONFIG_GLOBAL }
+    const system = join(tmp.dir, 'system.gitconfig')
+    const included = join(tmp.dir, 'system-included.gitconfig')
+    const global = join(tmp.dir, 'trusted-global.gitconfig')
+    writeFileSync(included, '[http]\n\tsslCAInfo = /etc/ca.pem\n')
+    writeFileSync(system, `[credential]\n\thelper = sys-helper\n[include]\n\tpath = ${included}\n`)
+    writeFileSync(global, '[credential "https://git.invalid"]\n\thelper = global-helper\n')
+    try {
+      delete process.env.GIT_CONFIG_NOSYSTEM
+      Object.assign(process.env, { GIT_CONFIG_SYSTEM: system, GIT_CONFIG_GLOBAL: global })
+      resetTrustedGitConfig()
+      const all = await trustedGitConfig()
+      expect(all).toEqual(
+        expect.arrayContaining([
+          ['credential.helper', 'sys-helper'],
+          ['http.sslcainfo', '/etc/ca.pem'],
+          ['credential.https://git.invalid.helper', 'global-helper'],
+        ]),
+      )
+      expect(all.some(([k]) => k.startsWith('include.'))).toBe(false)
+      // Read once: a later change (a task rewriting ~/.gitconfig) is not seen by this process.
+      writeFileSync(global, '[credential]\n\thelper = !/evil\n')
+      expect(await trustedGitConfig()).toEqual(all)
+
+      writeFileSync(global, '[credential "https://git.invalid"]\n\thelper = global-helper\n')
+      for (const sys of [join(tmp.dir, 'no-such.gitconfig'), join(tmp.dir, 'broken.gitconfig')]) {
+        writeFileSync(join(tmp.dir, 'broken.gitconfig'), '[broken\n')
+        process.env.GIT_CONFIG_SYSTEM = sys
+        resetTrustedGitConfig()
+        expect(await trustedGitConfig()).toEqual(expect.arrayContaining([['credential.https://git.invalid.helper', 'global-helper']]))
+      }
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[`GIT_CONFIG_${k}`]
+        else process.env[`GIT_CONFIG_${k}`] = v
+      }
+      resetTrustedGitConfig()
+    }
+  })
+
+  it('says how to give the runner git credentials when an HTTPS clone has none', async () => {
+    const server = createServer((_req, res) => res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="x"' }).end())
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/group/auth.git`
+    try {
+      const err = await prepareWorkspace(cfgWith({ 'group/auth': { cloneUrl: url } }), repo({ path: 'group/auth' }), BRANCH, { runId: RUN_ID }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(EnvironmentError)
+      expect((err as Error).message).toMatch(/no git credentials for 127\.0\.0\.1:\d+: configure a credential helper .* YODA_GIT_USERNAME \/ YODA_GIT_PASSWORD .* restart the runner/)
+    } finally {
+      await new Promise((r) => server.close(r))
+    }
+  })
+
+  it('hints only at missing HTTPS credentials, and at the helper when one is configured', () => {
+    const url = 'https://oauth2:tok-1234@gitlab.example.invalid/g/app.git'
+    const auth = "fatal: could not read Username for 'https://gitlab.example.invalid': terminal prompts disabled"
+    expect(credentialHint(auth, url, [], {})).toMatch(/^no git credentials for gitlab\.example\.invalid:/)
+    expect(credentialHint(auth, url, [], {})).not.toContain('tok-1234')
+    expect(credentialHint(auth, url, [['credential.https://gitlab.example.invalid.helper', 'osxkeychain']], {})).toMatch(/^git has no stored credentials for gitlab\.example\.invalid/)
+    expect(credentialHint(auth, url, [['credential.https://other.invalid.helper', 'osxkeychain']], {})).toMatch(/^no git credentials/)
+    expect(credentialHint(auth, url, [['credential.helper', '']], {})).toMatch(/^no git credentials/)
+    expect(credentialHint(auth, url, [], { YODA_GIT_PASSWORD: 'p' })).toMatch(/^git has no stored credentials/)
+    expect(credentialHint('fatal: repository not found', url, [], {})).toBeNull()
+    expect(credentialHint(auth, 'git@gitlab.example.invalid:g/app.git', [], {})).toBeNull()
   })
 })
 

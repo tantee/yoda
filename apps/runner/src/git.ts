@@ -88,30 +88,117 @@ export function parseConfigList(out: string): [string, string][] {
     })
 }
 
+/** `git config --list --show-scope -z` output: `scope\0key\nvalue` entries, NUL-separated. */
+export function parseScopedConfigList(out: string): [scope: string, key: string, value: string][] {
+  const parts = out.split('\0')
+  const entries: [string, string, string][] = []
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const [scope, entry] = [parts[i]!, parts[i + 1]!]
+    if (!scope || !entry) continue
+    const [kv] = parseConfigList(entry)
+    if (kv) entries.push([scope, ...kv])
+  }
+  return entries
+}
+
+/**
+ * Scopes git reads outside any repository that are the machine's or the operator's, not a repository's: `system`,
+ * `global`, and the files git reads besides them with scope `unknown` (Apple's git: the Xcode / Command Line Tools
+ * `gitconfig` with `credential.helper=osxkeychain`; Git for Windows: the program-data config). Never `local`,
+ * `worktree` (a repository's, which a task can edit) or `command` (`GIT_CONFIG_*`, added from the environment).
+ */
+const UNTRUSTED_SCOPES = new Set(['local', 'worktree', 'command'])
+
+/** The trusted entries of `git config --list --show-scope -z` output (no `local`, `worktree` or `command` scope). */
+export function machineConfig(scopedList: string): [string, string][] {
+  return parseScopedConfigList(scopedList)
+    .filter(([scope]) => !UNTRUSTED_SCOPES.has(scope))
+    .map(([, k, v]) => [k, v])
+}
+
+/** Reads the config git sees outside any repository, in an empty scratch dir (no repository found above it either). */
+async function readMachineGitConfig(): Promise<[string, string][]> {
+  const dir = await mkdtemp(join(tmpdir(), 'yoda-runner-gitcfg-'))
+  const run = (args: string[], extra: NodeJS.ProcessEnv = {}) =>
+    new Promise<string>((resolve, reject) => {
+      const env = { ...localGitEnv(), GIT_CEILING_DIRECTORIES: dirname(dir), ...extra }
+      execFile('git', args, { cwd: dir, env, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))))
+    })
+  try {
+    try {
+      return machineConfig(await run(['config', '--list', '--includes', '--show-scope', '-z']))
+    } catch {
+      // A git before 2.26 (no --show-scope), or a system file git cannot parse (git then fails every command): the
+      // system and global files on their own, the global one without the system one, so it is not lost with it.
+      const system = process.env.GIT_CONFIG_NOSYSTEM ? '' : await run(['config', '--system', '--list', '--includes', '-z']).catch(() => '')
+      const global = await run(['config', '--global', '--list', '--includes', '-z'], { GIT_CONFIG_NOSYSTEM: '1' }).catch(() => '')
+      return [...parseConfigList(system), ...parseConfigList(global)]
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 let trusted: Promise<[string, string][]> | undefined
 
 /**
- * The operator's git config (system and global files, includes resolved) as this runner process first saw it, before
- * any agent ran. Credentialed commands use this copy instead of the files: a task that runs commands runs them as the
- * runner's user and could rewrite `~/.gitconfig` (a credential helper, `core.sshCommand`, `url.<x>.insteadOf`) to get
- * the runner's credentials on its next push.
+ * The operator's git config (what git reads outside a repository: the system and global files, the extra files of
+ * Apple's git and Git for Windows; includes resolved) as this runner process first saw it, before any agent ran.
+ * Credentialed commands use this copy instead of the files: a task that runs commands runs them as the runner's user
+ * and could rewrite `~/.gitconfig` (a credential helper, `core.sshCommand`, `url.<x>.insteadOf`) to get the runner's
+ * credentials on its next push.
  */
 export function trustedGitConfig(): Promise<[string, string][]> {
-  trusted ??= (async () => {
-    const read = async (scope: '--system' | '--global') => {
-      if (scope === '--system' && process.env.GIT_CONFIG_NOSYSTEM) return []
-      const out = await git(tmpdir(), ['config', scope, '--list', '--includes', '-z']).catch(() => '')
-      return parseConfigList(out)
-    }
-    const all = [...(await read('--system')), ...(await read('--global'))]
-    return all.filter(([k]) => !/^include(if)?\./i.test(k))
-  })()
+  trusted ??= readMachineGitConfig().then((all) => all.filter(([k]) => !/^include(if)?\./i.test(k)))
   return trusted
 }
 
 /** Forgets the copy of the operator's git config (tests; a new process reads it again anyway). */
 export function resetTrustedGitConfig(): void {
   trusted = undefined
+}
+
+/** A git error that means the server asked for credentials and git had none to give (prompts are off). */
+const NO_CREDENTIALS = /could not read (Username|Password)|terminal prompts disabled|Authentication failed|HTTP Basic: Access denied|returned error: 401/i
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+/** Whether the config has a credential helper git would ask for `url` (`credential.helper` or `credential.<url>.helper`). */
+export function hasCredentialHelper(config: [string, string][], url: string): boolean {
+  const host = hostOf(url)
+  return config.some(([k, v]) => {
+    const m = /^credential\.(?:(.+)\.)?helper$/i.exec(k)
+    if (!m || !v.trim()) return false
+    return !m[1] || url.startsWith(m[1]) || (host !== null && hostOf(m[1]) === host)
+  })
+}
+
+/**
+ * What to do when a credentialed git command over HTTPS failed for want of credentials, or null when the error is
+ * another one (or the URL is not HTTP). Docs: operations.md, "Runner git credentials".
+ */
+export function credentialHint(message: string, url: string, config: [string, string][], env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!NO_CREDENTIALS.test(message) || !/^https?:\/\//i.test(url)) return null
+  const host = hostOf(url) ?? url
+  const restart = 'then restart the runner (it reads its git setup once, at start)'
+  if (hasCredentialHelper(config, url) || env.GIT_ASKPASS || env.YODA_GIT_PASSWORD) {
+    return `git has no stored credentials for ${host} that it accepts: sign in once as the runner's user (git ls-remote ${scrub(url)}) or renew the token in the credential helper, ${restart}`
+  }
+  return `no git credentials for ${host}: configure a credential helper as the runner's user (git config --global credential.helper osxkeychain on macOS, manager on Windows, store or libsecret on Linux, then sign in once with git ls-remote ${scrub(url)}), or set YODA_GIT_USERNAME / YODA_GIT_PASSWORD with an askpass (server image), ${restart}`
+}
+
+/** `err` with `credentialHint` appended to its message when it applies (same class, so callers treat it the same). */
+async function withCredentialHint(err: unknown, url: string): Promise<unknown> {
+  if (!(err instanceof Error)) return err
+  const hint = credentialHint(err.message, url, await trustedGitConfig())
+  if (!hint) return err
+  return err instanceof EnvironmentError ? new EnvironmentError(`${err.message} (${hint})`, err.fatal) : new GitError(`${err.message} (${hint})`)
 }
 
 /**
@@ -261,7 +348,9 @@ async function ensureClone(cfg: RunnerConfig, repo: Pick<Repo, 'path' | 'host'>)
   const dir = join(cfg.workRoot, 'clones', ...segments)
   if (!existsSync(join(dir, '.git'))) {
     await mkdir(dirname(dir), { recursive: true })
-    await git(dirname(dir), ['clone', '--quiet', '--', source.cloneUrl, dir], { remote: true })
+    await git(dirname(dir), ['clone', '--quiet', '--', source.cloneUrl, dir], { remote: true }).catch(async (err: unknown) => {
+      throw await withCredentialHint(err, source.cloneUrl)
+    })
   }
   return dir
 }
@@ -395,7 +484,11 @@ export async function prepareWorkspace(
     })
   const clone = await env(ensureClone(cfg, repo))
   const url = await env(originUrl(cfg, repo, clone))
-  await env(fetchOrigin(clone, url))
+  await env(
+    fetchOrigin(clone, url).catch(async (err: unknown) => {
+      throw await withCredentialHint(err, url)
+    }),
+  )
   await env(git(clone, ['worktree', 'prune']))
   const defaultBase = `refs/remotes/origin/${repo.defaultBranch}`
   await git(clone, ['rev-parse', '--verify', '--quiet', `${defaultBase}^{commit}`]).catch(() => {
@@ -496,7 +589,9 @@ export async function pushBranch(ws: Pick<Workspace, 'dir' | 'gitDir' | 'clone' 
   // From a scratch git dir to the runner's own URL: the clone's config (which a task's commands could edit) is not read.
   await withScratchGitDir(ws.clone, (gitDir, cwd) =>
     git(cwd, ['--git-dir', gitDir, 'push', '--quiet', '--no-verify', '--', ws.remoteUrl, `${sha}:refs/heads/${branch}`], { remote: true }),
-  )
+  ).catch(async (err: unknown) => {
+    throw await withCredentialHint(err, ws.remoteUrl)
+  })
 }
 
 /** Whether HEAD has commits that `base` (e.g. `origin/main`) does not. */
