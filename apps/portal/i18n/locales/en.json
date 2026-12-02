@@ -1388,6 +1388,9 @@
     "done": "Done",
     "run": {
       "chip": "{state} · {name}",
+      "failedReason": "Why it failed: {reason}",
+      "showReason": "Why?",
+      "hideReason": "Hide reason",
       "runningOn": "Running on {name}",
       "heartbeat": "Heartbeat {n} min ago",
       "branch": "Branch {branch}"

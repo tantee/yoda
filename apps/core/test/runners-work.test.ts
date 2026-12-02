@@ -1,5 +1,5 @@
 import type { Me } from '@yoda/shared'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { monthUsage } from '../src/ai/gateway.js'
@@ -21,9 +21,9 @@ import {
 } from '../src/db/schema.js'
 import { decideDiscussion, withdrawDiscussion } from '../src/discussions/service.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
-import { getEntry, listEntries } from '../src/knowledge/service.js'
+import { confirmEntry, getEntry, listEntries } from '../src/knowledge/service.js'
 import { searchKnowledge } from '../src/knowledge/search.js'
-import { claimTask, listAvailableTasks, type RunnerCtx } from '../src/runners/claims.js'
+import { claimTask, listAvailableTasks, releaseRun, type RunnerCtx } from '../src/runners/claims.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { askHuman, branchFor, getContextPack, postProgress, searchForRunner, submitResult, writeKnowledge } from '../src/runners/work.js'
@@ -217,6 +217,30 @@ describe('knowledge', () => {
     expect(row).toMatchObject({ status: 'draft', sourceKind: 'ai', createdBy: owner.id, workItemId: itemId, projectId, type: 'fact' })
     const [ev] = await db.select().from(events).where(and(eq(events.type, 'knowledge.created'), eq(events.workItemId, itemId)))
     expect(ev).toMatchObject({ actorId: owner.id, actorKind: 'ai', payload: expect.objectContaining({ onBehalfOf: owner.id }) })
+  })
+
+  it('a retried run writing the same entry updates its draft instead of posting a duplicate', async () => {
+    const db = await testDb()
+    const live = () => db.select().from(knowledgeEntries).where(and(eq(knowledgeEntries.workItemId, itemId), eq(knowledgeEntries.type, 'fact'), isNull(knowledgeEntries.supersededAt)))
+    const first = await claim()
+    const a = await writeKnowledge(deps, rc, { runId: first, type: 'fact', title: 'N-01 overview', body: 'v1' })
+    const b = await writeKnowledge(deps, rc, { runId: first, type: 'fact', title: 'N-02 modules', body: 'modules' })
+    // The run is released as failed (a strike) and the task claimed again: the retry repeats its writes.
+    await releaseRun(deps, rc, { runId: first, failed: true, reason: 'claude printed no JSON result' })
+    const second = await claim()
+    expect(await writeKnowledge(deps, rc, { runId: second, type: 'fact', title: 'N-01 overview', body: 'v1' })).toBe(a)
+    const a2 = await writeKnowledge(deps, rc, { runId: second, type: 'fact', title: 'N-02 modules', body: 'modules, corrected' })
+    expect(a2).not.toBe(b)
+    const rows = await live()
+    expect(rows.map((r) => r.title).sort()).toEqual(['N-01 overview', 'N-02 modules'])
+    expect(rows.find((r) => r.id === a2)).toMatchObject({ status: 'draft', body: 'modules, corrected', version: 2 })
+    // A person confirmed N-01 meanwhile: a later write of the same title leaves it alone.
+    const confirmed = await runWork(deps, { id: owner.id, kind: 'person' }, (ctx) => confirmEntry(ctx, owner, a))
+    expect(await writeKnowledge(deps, rc, { runId: second, type: 'fact', title: 'N-01 overview', body: 'AI rewrite' })).toBe(confirmed)
+    expect((await live()).find((r) => r.title === 'N-01 overview')).toMatchObject({ status: 'confirmed', body: 'v1' })
+    // Another title, or another type, is a new entry.
+    await writeKnowledge(deps, rc, { runId: second, type: 'fact', title: 'N-03 data', body: 'x' })
+    expect(await live()).toHaveLength(3)
   })
 
   it('searchForRunner searches as the owner, for the AI, in the run\'s project and department knowledge only', async () => {

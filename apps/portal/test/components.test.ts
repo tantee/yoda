@@ -6,6 +6,7 @@ import PageHeader from '../app/components/PageHeader.vue'
 import PriorityMark from '../app/components/PriorityMark.vue'
 import StatusChip from '../app/components/StatusChip.vue'
 import StepTrack from '../app/components/StepTrack.vue'
+import RunChip from '../app/components/runner/RunChip.vue'
 import { errorKind } from '../app/utils/stateView'
 import { stepProgress } from '../app/utils/steps'
 import { render } from './support/render'
@@ -132,5 +133,19 @@ describe('PageHeader', () => {
     const html = await render(PageHeader, { title: 'แจ้งเตือนนัดผ่าน SMS' }, { meta: 'META', actions: 'ACTIONS', tabs: 'TABS', context: 'CTX' })
     expect(html).toMatch(/<h1[^>]*>\s*แจ้งเตือนนัดผ่าน SMS/)
     for (const s of ['META', 'ACTIONS', 'TABS', 'CTX']) expect(html).toContain(s)
+  })
+})
+
+describe('RunChip', () => {
+  const run = { state: 'failed' as const, runnerName: 'MacBook Claude', heartbeatAt: '2026-12-02T07:37:00Z', branch: null }
+  it('offers the reason a failed run gave, Thai-first, behind a toggle and in a tooltip', async () => {
+    const html = await render(RunChip, { run: { ...run, error: 'claude printed no JSON result' } })
+    expect(html).toContain('runners.run.chip(state=runners.state.failed,name=MacBook Claude)')
+    expect(html).toContain('data-testid="run-error-toggle"')
+    expect(html).toContain('runners.run.showReason')
+  })
+  it('shows no reason control without an error or for other states', async () => {
+    expect(await render(RunChip, { run })).not.toContain('run-error-toggle')
+    expect(await render(RunChip, { run: { ...run, state: 'expired', error: 'x' } })).not.toContain('run-error-toggle')
   })
 })

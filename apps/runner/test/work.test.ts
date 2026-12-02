@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
 import { McpToolError, type CoreClient } from '../src/core.js'
 import { fakeExecutor, type FakeRun } from '../src/executors/index.js'
-import { heartbeatInterval, workTask } from '../src/work.js'
+import { heartbeatInterval, NO_CODE_CHANGES, workTask } from '../src/work.js'
 import { BRANCH, FakeCore, REPO_ID } from './fake-core.js'
 import { git, isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
@@ -113,6 +113,13 @@ describe('workTask', () => {
     expect(fake.named('open_merge_request')).toHaveLength(0)
     expect(originBranches()).not.toContain(`refs/heads/${BRANCH}`)
     expect(fake.named('submit_result')[0]!.args.text).toContain('Nothing to change.')
+    expect(fake.named('submit_result')[0]!.args.text).toContain(NO_CODE_CHANGES)
+    expect(fake.named('release_task')).toHaveLength(0)
+  })
+
+  it('does not add the no-code-changes note to a run that pushed, nor to a non-code run', async () => {
+    await workTask({ cfg: cfg(), core, executor: fakeExecutor(commitFile) }, { taskId: TASK_ID })
+    expect(fake.named('submit_result')[0]!.args.text).not.toContain(NO_CODE_CHANGES)
   })
 
   it('skips push and MR for a non-code capability from the context pack, even with commits', async () => {
@@ -203,9 +210,10 @@ describe('workTask', () => {
     expect(runDirs()).toEqual([])
   })
 
-  it('releases as failed with a short, credential-free error when the executor fails', async () => {
+  it('releases as failed with a short, credential-free error when the executor fails, and logs it', async () => {
+    const lines: string[] = []
     const res = await workTask(
-      { cfg: cfg(), core, executor: fakeExecutor(() => ({ ok: false, summary: `boom https://user:secret@host/x ${TOKEN} ${'y'.repeat(2000)}`, needsHuman: false })) },
+      { cfg: cfg(), core, log: (l) => lines.push(l), executor: fakeExecutor(() => ({ ok: false, summary: `boom https://user:secret@host/x ${TOKEN} ${'y'.repeat(2000)}`, needsHuman: false })) },
       { taskId: TASK_ID },
     )
     expect(res.status).toBe('failed')
@@ -214,6 +222,8 @@ describe('workTask', () => {
     expect(reason).not.toContain('secret')
     expect(reason).not.toContain(TOKEN)
     expect(fake.named('release_task')[0]!.args.failed).toBe(true)
+    // The runner log says why, the same text core records (it used to be silent here).
+    expect(lines).toContain(`run ${res.runId}: failed: ${reason}`)
   })
 
   it('releases without a strike (runner_environment) when the repo has no local clone configured', async () => {
