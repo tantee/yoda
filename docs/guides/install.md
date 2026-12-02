@@ -58,7 +58,7 @@ directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.26.0 --dir /srv/yoda
+  sh -s -- --version 1.27.0 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -106,22 +106,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.26.0` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.27.0` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.26.0/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.26.0/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.26.0/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.27.0/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.27.0/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.27.0/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.26.0' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.27.0' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.26.0 --dir /srv/yoda
+  sh install.sh --version 1.27.0 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.26.0`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.27.0`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -175,7 +175,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.26.0`: a mirror has no "latest")
+`--version 1.27.0`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -311,6 +311,20 @@ nothing), `--setup` (run setup again on a configured runner), `--no-setup`, `--n
 is missing only), `--version`, `--base-url` (an internal mirror's release directory). One runner can work for several
 Yoda instances: `yoda-runner instance add` (pairs another), `instance list`, `instance remove <name>`.
 
+### A runner that changes code (1.27.0)
+
+A runner takes agent tasks that change code (the *Write tests* preset) only with `"agentWrite": true` in its config
+and the *Agent tasks that change code* capability in the portal, and only from projects where its owner is a DEV or
+PM. **Before you turn it on, protect the branches on the code host.** In GitLab (protected branches, and a push rule
+or the runner account's role) or GitHub (branch protection or rulesets): the default branch and release branches
+accept pushes and merges from maintainers only, and the account the runner pushes with may push `yoda/*` branches
+only. Yoda's own checks cover what the runner pushes: only the task's `yoda/agent-…` branch, with an explicit git dir
+and no hooks, so nothing the agent writes in the worktree runs in the runner's git. But a task that runs commands
+(tests) runs code the agent wrote, on this machine and as this user; the runner removes the SSH agent, askpass
+programs, credential helpers and code-host tokens from the agent's environment, yet such code could still reach git
+credentials the machine keeps elsewhere. The code host's protection is what stops a push to any other branch. Use
+a runner account with the least access it needs, ideally a machine of its own.
+
 ### Upgrade a runner
 
 Upgrades happen in place, and the config is kept. On the machine, as the runner's user, run `yoda-runner upgrade`
@@ -382,7 +396,7 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
 3. On the host, as the deploy user, run the install one-liner with the install's directory. It finds the install
-   there and upgrades it to the latest release (add `--version 1.26.0` to pin one):
+   there and upgrades it to the latest release (add `--version 1.27.0` to pin one):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |

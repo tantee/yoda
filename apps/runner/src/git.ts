@@ -1,15 +1,18 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
-import { mkdir, readdir, rm, rmdir } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { RunnerConfig } from './config.js'
 import type { RunCode } from './core.js'
 
 type Repo = RunCode['repos'][number]
 
-/** The branches a runner may create and push: `yoda/<8 hex>-<slug>` (core: runners/merge-requests.ts). */
-export const RUNNER_BRANCH = /^yoda\/[0-9a-f]{8}-[a-z0-9-]{1,60}$/
+/**
+ * The branches a runner may create and push: `yoda/<8 hex>-<slug>` (core: runners/merge-requests.ts), and a write
+ * agent task's `yoda/agent-<8 hex>-<slug>` (core: agent-tasks/write.ts).
+ */
+export const RUNNER_BRANCH = /^yoda\/(?:agent-)?[0-9a-f]{8}-[a-z0-9-]{1,60}$/
 
 export type PushRefusal = 'default_branch' | 'not_runner_branch' | 'detached_head' | 'head_not_on_branch'
 
@@ -47,10 +50,43 @@ export class EnvironmentError extends Error {
   }
 }
 
-function git(cwd: string, args: string[]): Promise<string> {
+/**
+ * Settings every git command of the runner runs with, whatever a repository's config says: no fsmonitor command, no
+ * hooks. Together with an explicit `--git-dir` (worktree commands, `inWorktree`) nothing an agent can write in a
+ * worktree makes the runner's own git run a command.
+ */
+export const SAFE_GIT_CONFIG = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
+
+/** Variables a local git command needs (identity, locale, paths, the operator's config files); never credentials, tokens or agent sockets. */
+const LOCAL_GIT_ENV = /^(PATH|HOME|USER|LOGNAME|LANG|LANGUAGE|LC_[A-Z]+|TZ|TMPDIR|TEMP|TMP|SystemRoot|XDG_CONFIG_HOME|GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)|GIT_CONFIG_(GLOBAL|SYSTEM|NOSYSTEM))$/
+
+/** The environment of a git command that talks to no remote: the few variables it needs, no secrets. */
+export function localGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {}
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && LOCAL_GIT_ENV.test(k)) out[k] = v
+  out.GIT_TERMINAL_PROMPT = '0'
+  return out
+}
+
+/** The environment of clone, fetch and push: the runner's, for git's credentials, without its core token and config. */
+export function remoteGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env, GIT_TERMINAL_PROMPT: '0' }
+  delete out.YODA_RUNNER_TOKEN
+  delete out.YODA_RUNNER_CONFIG
+  return out
+}
+
+/**
+ * Runs git. Only commands that talk to the remote (`remote: true`: clone, fetch, push) get the runner's environment,
+ * with the push credentials (`YODA_GIT_*` and its askpass, a credential helper, the SSH agent); the rest run with
+ * `localGitEnv`.
+ */
+function git(cwd: string, args: string[], opts: { remote?: boolean } = {}): Promise<string> {
+  const env = opts.remote ? remoteGitEnv() : localGitEnv()
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
-      if (err) reject(new GitError(scrub(`git ${args[0]} failed: ${String(stderr).trim() || err.message}`)))
+    execFile('git', [...SAFE_GIT_CONFIG, ...args], { cwd, maxBuffer: 16 * 1024 * 1024, env }, (err, stdout, stderr) => {
+      const name = args.find((a) => !a.startsWith('-') && !a.includes('=') && !a.startsWith('/')) ?? args[0]
+      if (err) reject(new GitError(scrub(`git ${name} failed: ${String(stderr).trim() || err.message}`)))
       else resolve(String(stdout).trim())
     })
   })
@@ -91,12 +127,16 @@ async function ensureClone(cfg: RunnerConfig, repo: Pick<Repo, 'path' | 'host'>)
   const dir = join(cfg.workRoot, 'clones', ...segments)
   if (!existsSync(join(dir, '.git'))) {
     await mkdir(dirname(dir), { recursive: true })
-    await git(dirname(dir), ['clone', '--quiet', '--', source.cloneUrl, dir])
+    await git(dirname(dir), ['clone', '--quiet', '--', source.cloneUrl, dir], { remote: true })
   }
   return dir
 }
 
-export type Workspace = { dir: string; cleanup(): Promise<void> }
+/**
+ * A worktree of a run. `gitDir` is its git dir inside the clone (`<clone>/.git/worktrees/<name>`), found by the
+ * runner from the clone, never from the worktree's `.git` file, which the agent could rewrite.
+ */
+export type Workspace = { dir: string; gitDir: string; cleanup(): Promise<void> }
 
 /** Worktree dirs of runs this process is working now; any other worktree under workRoot is left over. */
 const activeWorktrees = new Set<string>()
@@ -125,6 +165,43 @@ async function worktrees(clone: string): Promise<{ path: string; branch: string 
       return path ? { path, branch } : null
     })
     .filter((w): w is { path: string; branch: string | null } => w !== null)
+}
+
+/** The git dir the clone keeps for the worktree at `dir` (`<common dir>/worktrees/<name>`), or null. */
+async function worktreeGitDir(clone: string, dir: string): Promise<string | null> {
+  const out = await git(clone, ['rev-parse', '--git-common-dir'])
+  const root = join(isAbsolute(out) ? out : join(clone, out), 'worktrees')
+  for (const name of await readdir(root).catch(() => [] as string[])) {
+    const back = (await readFile(join(root, name, 'gitdir'), 'utf8').catch(() => '')).trim()
+    if (back && real(dirname(back)) === real(dir)) return join(root, name)
+  }
+  return null
+}
+
+/**
+ * Puts the worktree's `.git` back as git made it (a file `gitdir: <gitDir>`), whatever the agent did to it: rewritten
+ * to point elsewhere, replaced by a folder or a link. The runner's own git uses `--git-dir` anyway (`inWorktree`).
+ */
+export async function restoreDotGit(ws: Pick<Workspace, 'dir' | 'gitDir'>): Promise<boolean> {
+  const dotGit = join(ws.dir, '.git')
+  const st = await lstat(dotGit).catch(() => null)
+  if (st?.isFile()) {
+    const text = (await readFile(dotGit, 'utf8').catch(() => '')).trim()
+    if (text.startsWith('gitdir: ') && real(text.slice('gitdir: '.length).trim()) === real(ws.gitDir)) return false
+  }
+  await rm(dotGit, { recursive: true, force: true })
+  await writeFile(dotGit, `gitdir: ${ws.gitDir}\n`)
+  return true
+}
+
+/**
+ * Runs the runner's git in a worktree the agent worked in: `.git` restored first, then git with the runner-owned git
+ * dir and work tree named explicitly (repository discovery never reads the worktree's `.git`), the safe settings and
+ * no secrets in its environment unless it talks to the remote.
+ */
+async function inWorktree(ws: Pick<Workspace, 'dir' | 'gitDir'>, args: string[], opts: { remote?: boolean } = {}): Promise<string> {
+  await restoreDotGit(ws)
+  return git(ws.dir, ['--git-dir', ws.gitDir, '--work-tree', ws.dir, ...args], opts)
 }
 
 /**
@@ -176,7 +253,7 @@ export async function prepareWorkspace(
       throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
     })
   const clone = await env(ensureClone(cfg, repo))
-  await env(git(clone, ['fetch', '--quiet', '--prune', 'origin']))
+  await env(git(clone, ['fetch', '--quiet', '--prune', 'origin'], { remote: true }))
   await env(git(clone, ['worktree', 'prune']))
   const defaultBase = `refs/remotes/origin/${repo.defaultBranch}`
   await git(clone, ['rev-parse', '--verify', '--quiet', `${defaultBase}^{commit}`]).catch(() => {
@@ -197,8 +274,10 @@ export async function prepareWorkspace(
   const runDir = join(cfg.workRoot, runId)
   const dir = join(runDir, repoSlug(repo.path))
   let added = false
+  let gitDir = ''
   const cleanup = async () => {
     activeWorktrees.delete(dir)
+    if (added && gitDir) await restoreDotGit({ dir, gitDir }).catch(() => undefined)
     if (added) await git(clone, ['worktree', 'remove', '--force', dir]).catch(() => undefined)
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
     if (existsSync(runDir) && (await readdir(runDir).catch(() => ['?'])).length === 0) await rmdir(runDir).catch(() => undefined)
@@ -212,11 +291,13 @@ export async function prepareWorkspace(
     await git(clone, ['worktree', 'add', '--quiet', ...args])
     added = true
     activeWorktrees.add(dir)
+    gitDir = (await worktreeGitDir(clone, dir)) ?? ''
+    if (!gitDir) throw new EnvironmentError(`the git dir of the worktree ${dir} was not found in the clone`)
   } catch (err) {
     await cleanup()
     throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
   }
-  return { dir, cleanup }
+  return { dir, gitDir, cleanup }
 }
 
 /**
@@ -233,11 +314,15 @@ export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: stri
   if (!clone) return null
   const listed = await worktrees(clone).catch(() => [])
   if (!listed.some((w) => real(w.path) === real(dir))) return null
+  // From the clone, never from the worktree's `.git` (the agent of the earlier attempt could have rewritten it).
+  const gitDir = await worktreeGitDir(clone, dir).catch(() => null)
+  if (!gitDir) return null
   activeWorktrees.add(dir)
   const detach = opts.detach ?? false
   let added = true
   const cleanup = async () => {
     activeWorktrees.delete(dir)
+    if (added && gitDir) await restoreDotGit({ dir, gitDir }).catch(() => undefined)
     if (added) await git(clone, ['worktree', 'remove', '--force', dir]).catch(() => undefined)
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
     if (existsSync(runDir) && (await readdir(runDir).catch(() => ['?'])).length === 0) await rmdir(runDir).catch(() => undefined)
@@ -245,7 +330,7 @@ export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: stri
     if (added && !detach) await git(clone, ['branch', '-D', branch]).catch(() => undefined)
     added = false
   }
-  return { dir, cleanup }
+  return { dir, gitDir, cleanup }
 }
 
 /** Forgets a worktree of this process without removing it (a run kept for its runner to continue later). */
@@ -258,27 +343,32 @@ export function releaseWorktree(ws: Workspace): void {
  * Refused, before anything is sent, for the default branch, a non-runner branch, a detached HEAD, or a HEAD
  * that is on another branch.
  */
-export async function pushBranch(dir: string, branch: string, defaultBranch: string): Promise<void> {
+export async function pushBranch(ws: Pick<Workspace, 'dir' | 'gitDir'>, branch: string, defaultBranch: string): Promise<void> {
   checkRunnerBranch(branch, defaultBranch)
-  const head = await git(dir, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => null)
+  const head = await inWorktree(ws, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => null)
   if (head === null) throw new PushRefused('detached_head')
   if (head !== `refs/heads/${branch}`) throw new PushRefused('head_not_on_branch', head)
   const ref = `refs/heads/${branch}`
-  await git(dir, ['push', '--quiet', '--set-upstream', 'origin', `${ref}:${ref}`])
+  await inWorktree(ws, ['push', '--quiet', '--no-verify', '--set-upstream', 'origin', `${ref}:${ref}`], { remote: true })
 }
 
 /** Whether HEAD has commits that `base` (e.g. `origin/main`) does not. */
-export async function hasNewCommits(dir: string, base: string): Promise<boolean> {
-  return Number(await git(dir, ['rev-list', '--count', `${base}..HEAD`])) > 0
+export async function hasNewCommits(ws: Pick<Workspace, 'dir' | 'gitDir'>, base: string): Promise<boolean> {
+  return Number(await inWorktree(ws, ['rev-list', '--count', `${base}..HEAD`])) > 0
+}
+
+/** The commit HEAD is on (the one a push sends). */
+export async function headCommit(ws: Pick<Workspace, 'dir' | 'gitDir'>): Promise<string> {
+  return inWorktree(ws, ['rev-parse', 'HEAD'])
 }
 
 /**
  * Commits whatever the agent left uncommitted (`git add -A`, so .gitignore applies) on the current branch.
  * Returns whether it made a commit. The push guard still checks the branch afterwards.
  */
-export async function commitLeftovers(dir: string, message: string): Promise<boolean> {
-  if (!(await git(dir, ['status', '--porcelain']))) return false
-  await git(dir, ['add', '-A'])
-  await git(dir, ['commit', '--quiet', '-m', message])
+export async function commitLeftovers(ws: Pick<Workspace, 'dir' | 'gitDir'>, message: string): Promise<boolean> {
+  if (!(await inWorktree(ws, ['status', '--porcelain']))) return false
+  await inWorktree(ws, ['add', '-A'])
+  await inWorktree(ws, ['commit', '--quiet', '--no-verify', '-m', message])
   return true
 }

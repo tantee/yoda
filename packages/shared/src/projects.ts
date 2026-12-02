@@ -31,6 +31,11 @@ export const Project = z.object({
   runnerMinutesBudget: z.number().int().nullable().default(600),
   /** May agent tasks run commands (tests, scripts) on the runner (D5)? On by default; the ceiling for every preset (D3). */
   agentExec: z.boolean().default(true),
+  /**
+   * Linked repositories agent tasks may write (phase 5, §6.1): a `yoda/agent-*` branch and a merge request, never the
+   * default branch. Set by the PM or an admin; none by default.
+   */
+  agentWriteRepoIds: z.array(z.string().uuid()).default([]),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
@@ -98,6 +103,7 @@ export const ProjectPatch = z
     knowledgeRefresh: z.boolean().nullable(),
     runnerMinutesBudget: RunnerMinutesBudget.nullable(),
     agentExec: z.boolean(),
+    agentWriteRepoIds: z.array(z.string().uuid()).max(20),
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

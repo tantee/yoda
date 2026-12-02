@@ -27,6 +27,20 @@ export function canDecideAgentTask(task: Pick<AgentTask, 'createdById'>, me: { i
   return !!me && (canManage || !!me.isAdmin || task.createdById === me.id)
 }
 
+/**
+ * May this person grant repo write to agent tasks of the project (phase 5): a DEV or PM of it, or an admin (who counts
+ * as PM). The server decides; this only words the dialog and shows the approve buttons.
+ */
+export function canGrantAgentWrite(
+  project: { members: { personId: string; roles: string[] }[] } | null | undefined,
+  me: { id: string; isAdmin?: boolean } | null | undefined,
+): boolean {
+  if (!me) return false
+  if (me.isAdmin) return true
+  const roles = project?.members.find(m => m.personId === me.id)?.roles ?? []
+  return roles.includes('DEV') || roles.includes('PM')
+}
+
 export const isLiveAgentTask = (task: Pick<AgentTask, 'state'>) => task.state === 'queued' || task.state === 'running'
 
 /** The tasks to show: all of the work item's, or only those for one of its tasks. */

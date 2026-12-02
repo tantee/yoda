@@ -75,6 +75,8 @@ const Outputs = {
         needs: z.array(z.string()).default([]),
         inputs: z.array(z.object({ id: z.string(), fileName: z.string() })).default([]),
         agendaId: z.string().nullable().default(null),
+        /** Repo write (core 1.26+): the one repository the agent may change and the branch the runner pushes. */
+        write: z.object({ repoId: z.string(), path: z.string(), branch: z.string() }).nullable().default(null),
       })
       .optional(),
   }),

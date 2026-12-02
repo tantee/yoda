@@ -8,8 +8,12 @@ const Localized = z.object({ th: z.string(), en: z.string() })
  * inputs it may read, what it hands back and what it may do. Phase 1: read-only, report out, anchored on a work
  * item (optionally one of its tasks), started by staff.
  */
-export const AgentTaskState = z.enum(['proposed', 'queued', 'running', 'submitted', 'accepted', 'discarded', 'cancelled', 'failed', 'expired', 'declined'])
+export const AgentTaskState = z.enum(['proposed', 'approval', 'queued', 'running', 'submitted', 'accepted', 'discarded', 'cancelled', 'failed', 'expired', 'declined'])
 export type AgentTaskState = z.infer<typeof AgentTaskState>
+/**
+ * `approval` (phase 5): a task that writes to a repository, started by someone who cannot grant that (§6.1), waits for
+ * a DEV or PM of the project to approve it.
+ */
 /** States in which the task still waits for, or is worked by, a runner. */
 export const LIVE_AGENT_TASK_STATES = ['queued', 'running'] as const satisfies readonly AgentTaskState[]
 
@@ -86,6 +90,7 @@ export function lightRunnable(t: {
     t.repoIds.length === 0 &&
     !t.exec &&
     !t.outputs.includes('patch') &&
+    !t.outputs.includes('merge_request') &&
     !(t.needs?.length ?? 0) &&
     (!t.outputs.includes('artifact') || !t.artifactFormat || t.artifactFormat === 'md')
   )
@@ -110,15 +115,18 @@ export const AgentPresetKey = z.enum([
   'translate',
   'review',
   'analysis',
+  'tests',
+  'research',
 ])
 export type AgentPresetKey = z.infer<typeof AgentPresetKey>
 
 /**
- * What the task hands back: a report (always), a proposed patch (never pushed), for `refresh` knowledge (new draft
- * versions of the entries it reviews, through `write_knowledge`), and files (`artifact`, phase 4: meeting notes,
- * decks, reports, diagrams), each a draft until a person keeps it.
+ * What the task hands back: a report (always), a proposed patch (never pushed), knowledge (draft entries through
+ * `write_knowledge`; for `refresh` new draft versions of the entries it reviews), files (`artifact`, phase 4: meeting
+ * notes, decks, reports, diagrams), and a merge request (`merge_request`, phase 5: one repository the task may write,
+ * a `yoda/agent-*` branch reviewed in the code host), each a draft until a person keeps it.
  */
-export const AgentOutput = z.enum(['report', 'patch', 'knowledge', 'artifact'])
+export const AgentOutput = z.enum(['report', 'patch', 'knowledge', 'artifact', 'merge_request'])
 export type AgentOutput = z.infer<typeof AgentOutput>
 
 /** Presets staff start by hand; `refresh` is started by the knowledge-refresh schedule (D7). */
@@ -133,7 +141,17 @@ export const STAFF_AGENT_PRESETS = [
   'translate',
   'review',
   'analysis',
+  'tests',
+  'research',
 ] as const satisfies readonly AgentPresetKey[]
+/**
+ * Presets that write to a repository (phase 5, D4): a `yoda/agent-*` branch and a merge request in one repository
+ * the project lets agent tasks write. Only a person starts them, and only a DEV or PM of the project grants the write
+ * (starting it, or approving it); never the secretary, a workflow step or a schedule.
+ */
+export const WRITE_AGENT_PRESETS = ['tests'] as const satisfies readonly AgentPresetKey[]
+/** The roles of a project that may grant repo write to an agent task (§6.1). */
+export const WRITE_GRANT_ROLES = ['DEV', 'PM'] as const
 /** Presets built from a meeting (an agenda): started from the agenda page, the agenda goes into the brief. */
 export const MEETING_AGENT_PRESETS = ['agenda', 'minutes'] as const satisfies readonly AgentPresetKey[]
 /** Presets that work on files people give them (an input file is required). */
@@ -171,6 +189,8 @@ export type AgentPreset = {
   formats?: ArtifactFormat[]
   /** Runner tool tags it always needs (e.g. `python` for data analysis). */
   needs?: string[]
+  /** Writes to one repository (a `yoda/agent-*` branch and a merge request): see `WRITE_AGENT_PRESETS`. */
+  write?: boolean
 }
 
 /** Thai first, the portal's look: told to every agent that builds a file (§9). Details come from `get_artifact_template`. */
@@ -387,7 +407,68 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     formats: ['csv', 'xlsx', 'md'],
     needs: ['python'],
   },
+  tests: {
+    key: 'tests',
+    title: { th: 'เขียนชุดทดสอบ', en: 'Write tests' },
+    description: {
+      th: 'เขียนชุดทดสอบให้โค้ดส่วนที่ระบุใน repo ที่โครงการอนุญาตให้แก้ แล้วเปิด merge request ให้ทีมตรวจ (ต้องให้ DEV หรือ PM อนุมัติการแก้โค้ด)',
+      en: 'Write tests for the code the goal names, in a repository the project lets agent tasks change, and open a merge request for the team to review (a DEV or PM approves the code change).',
+    },
+    instructions: [
+      'Write automated tests for the code the goal names, in the repository you may change, following the test framework, folder layout and naming the repository already uses.',
+      'Read the code under test first; cover the main behaviour, the edge cases and any bug the goal mentions. Do not change the code under test: when a test shows a bug, keep the test, mark it the way the framework skips or expects failures, and explain it in the report.',
+      'Run the tests you wrote (and the suite around them) when commands are allowed, and say in the report which pass.',
+      'Change files only in the repository you may write; the runner commits your changes, pushes the branch and Yoda opens the merge request. Never push, commit to another branch or touch the default branch.',
+      'Report: what you tested and why, the files you added or changed, the test results, and what is left untested.',
+    ].join('\n'),
+    outputs: ['report', 'merge_request'],
+    exec: true,
+    repos: true,
+    timeoutMinutes: 45,
+    maxCostUsd: 3,
+    write: true,
+  },
+  research: {
+    key: 'research',
+    title: { th: 'ค้นคว้าข้อมูล', en: 'Research' },
+    description: {
+      th: 'ค้นคว้าข้อมูลจากความรู้ของโครงการและเว็บ (ตามที่โครงการอนุญาต) แล้วสรุปพร้อมแหล่งอ้างอิง และเสนอความรู้ใหม่เป็นร่างให้ทีมยืนยัน',
+      en: 'Research a question from the project\'s knowledge and the web (as the project allows), report with sources, and propose new knowledge as drafts for the team to confirm.',
+    },
+    instructions: [
+      'Research the question in the goal. Look in Yoda\'s knowledge first, then the web when it is allowed (public terms only in queries).',
+      'Answer directly first, then explain. Cite every source: a knowledge title or the URL of each web page you used, with what it shows. Say how current each source is and where sources disagree.',
+      'For facts the team will need again, propose knowledge with write_knowledge (type fact or document, with sources): drafts people confirm. At most five entries; never copy a whole page.',
+    ].join('\n'),
+    outputs: ['report', 'knowledge'],
+    exec: false,
+    repos: false,
+    timeoutMinutes: 30,
+    maxCostUsd: 2,
+  },
 }
+
+/** Does the preset write to a repository (phase 5)? */
+export const presetWrites = (outputs: readonly string[]): boolean => outputs.includes('merge_request')
+
+/**
+ * The branch a write task pushes (§6.1): `yoda/agent-<first 8 hex of the task id>-<slug>`, the slug from the goal's
+ * ASCII words (else the preset key), at most 40 characters.
+ */
+export function agentWriteBranch(taskId: string, goal: string, presetKey: string): string {
+  const hex = taskId.replace(/-/g, '').slice(0, 8).toLowerCase()
+  const words = goal
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '')
+  const slug = words.length >= 3 ? words : presetKey.replace(/[^a-z0-9-]/g, '') || 'change'
+  return `yoda/agent-${hex}-${slug}`
+}
+/** The branches a write task may push: `yoda/agent-<8 hex>-<slug>` (core and the runner check it). */
+export const AGENT_WRITE_BRANCH = /^yoda\/agent-[0-9a-f]{8}-[a-z0-9-]{1,60}$/
 
 /** The formats a built-in preset may hand back (the first is its default). */
 export const presetFormats = (key: AgentPresetKey): ArtifactFormat[] => AGENT_PRESETS[key].formats ?? []
@@ -413,6 +494,11 @@ export const AgentTaskCreate = z.object({
   attachmentIds: z.array(uuid).max(10).optional(),
   /** The meeting it is about (agenda and minutes presets): its discussions, briefs and decisions go into the brief. */
   agendaId: uuid.optional(),
+  /**
+   * The repository a write preset (Write tests) changes (phase 5): one the project lets agent tasks write. Started by
+   * a DEV or PM of the project it queues at once; by anyone else it waits for one to approve it.
+   */
+  writeRepoId: uuid.optional(),
 })
 export type AgentTaskCreate = z.input<typeof AgentTaskCreate>
 
@@ -570,6 +656,28 @@ export const AgentTaskRun = z.object({
 })
 export type AgentTaskRun = z.infer<typeof AgentTaskRun>
 
+/** What a write task may change (phase 5): its repository and branch, and who granted the write. */
+export const AgentTaskWrite = z.object({
+  repoId: uuid,
+  path: z.string(),
+  branch: z.string(),
+  /** Null while the task waits for a DEV or PM to approve it. */
+  approvedByName: z.string().nullable(),
+  approvedAt: z.string().nullable(),
+})
+export type AgentTaskWrite = z.infer<typeof AgentTaskWrite>
+
+/** The merge request a write task opened (reviewed and merged in the code host, never by Yoda). */
+export const AgentTaskMergeRequest = z.object({
+  repoId: uuid,
+  path: z.string(),
+  iid: z.number().int(),
+  url: z.string(),
+  branch: z.string(),
+  openedAt: z.string(),
+})
+export type AgentTaskMergeRequest = z.infer<typeof AgentTaskMergeRequest>
+
 /** One thing shared from a kept agent task with the requester of its request (D9). */
 export const AgentTaskShare = z.object({
   id: uuid,
@@ -634,6 +742,11 @@ export const AgentTask = z.object({
   toRequest: z.boolean().default(false),
   /** What was shared with the requester (D9). */
   shares: z.array(AgentTaskShare).default([]),
+  /** Repo write (phase 5): the repository and branch it may change, and who granted it; null: read-only. */
+  write: AgentTaskWrite.nullable().default(null),
+  /** The merge request it opened (phase 5). */
+  mergeRequest: AgentTaskMergeRequest.nullable().default(null),
+
   decidedByName: z.string().nullable(),
   decidedAt: z.string().nullable(),
   /** Why the task failed, expired or was cancelled (a reason code or a short runner error). */
@@ -656,6 +769,8 @@ export const AgentTaskList = z.object({
   monthBudget: z.number().int().nullable().default(null),
   /** Runners with the `agent` capability, not paused or revoked, seen in the last 10 minutes. */
   runnersOnline: z.number().int(),
+  /** The caller may grant repo write (a DEV or PM of the project, phase 5): start write tasks at once, approve others. */
+  canGrantWrite: z.boolean().default(false),
 })
 export type AgentTaskList = z.infer<typeof AgentTaskList>
 

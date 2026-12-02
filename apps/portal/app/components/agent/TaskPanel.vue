@@ -55,7 +55,7 @@ async function load() {
   }
 }
 
-async function act(x: AgentTask, what: 'cancel' | 'accept' | 'discard' | 'confirm' | 'decline' | 'gateway', body: Record<string, unknown> = {}) {
+async function act(x: AgentTask, what: 'cancel' | 'accept' | 'discard' | 'confirm' | 'decline' | 'gateway' | 'approve-write' | 'decline-write', body: Record<string, unknown> = {}) {
   busyId.value = x.id
   error.value = ''
   try {
@@ -107,6 +107,9 @@ watch(() => props.workItemId, load)
         @confirm="act(x, 'confirm')"
         @decline="act(x, 'decline')"
         @gateway="act(x, 'gateway')"
+        @approve-write="act(x, 'approve-write')"
+        @decline-write="act(x, 'decline-write')"
+        :can-grant-write="list.canGrantWrite"
         @edit="editing = x"
         @changed="load"
         :no-runner="!list.runnersOnline"

@@ -1,9 +1,9 @@
 import { GitLabStatus, IssueImport, RepoLink, WorkItemCreate, WorkItemReposPut } from '@yoda/shared'
-import { and, eq, inArray, isNotNull, notInArray } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, gitlabNotConnected, HttpError, invalidState, issueNotFound, notFound, repoNotFound, requireAdmin, requireStaff } from '../auth/plugin.js'
-import { codeHostConnections, gitlabSettings, projectRepos, workItemRepos, workItems } from '../db/schema.js'
+import { codeHostConnections, gitlabSettings, projectRepos, projects, workItemRepos, workItems } from '../db/schema.js'
 import { HostError } from '../code-hosts/host.js'
 import { latestMergedMrs } from '../gitlab/effects.js'
 import { importedText } from '../gitlab/import.js'
@@ -29,7 +29,7 @@ import {
   rememberBotUser,
   type ResolvedConnection,
 } from '../code-hosts/connections.js'
-import { runWork } from '../work/context.js'
+import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject, getWorkItemDetail } from '../work/queries.js'
 import { createWorkItem, isPmOrAdmin, lockItem } from '../work/engine.js'
 import { canManageProject } from '../projects/access.js'
@@ -210,13 +210,27 @@ export function gitlabRoutes(app: FastifyInstance): void {
     const me = request.me
     if (!(await canSeeProject(db(), me, id))) throw notFound()
     if (!(await canManageProject(db(), me, id))) throw forbidden()
-    const effects = await db().transaction(async (tx) => {
+    const effects = await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      const { tx } = ctx
       await lockProject(tx, id)
       const [repo] = await tx.select({ id: projectRepos.id }).from(projectRepos).where(and(eq(projectRepos.id, repoId), eq(projectRepos.projectId, id)))
       if (!repo) throw notFound()
       if (await repoHasIssues(tx, repoId)) throw invalidState()
       const linked = await tx.select({ id: workItemRepos.workItemId }).from(workItemRepos).where(eq(workItemRepos.repoId, repoId))
       await tx.delete(projectRepos).where(eq(projectRepos.id, repoId))
+      // Agent tasks may no longer write a repo that is not linked (phase 5); the change of policy is recorded.
+      const [cur] = await tx.select({ ids: projects.agentWriteRepoIds }).from(projects).where(eq(projects.id, id))
+      if (cur?.ids.includes(repoId)) {
+        const after = cur.ids.filter((r) => r !== repoId)
+        await tx.update(projects).set({ agentWriteRepoIds: after }).where(eq(projects.id, id))
+        await recordEvent(ctx, {
+          type: 'project.agent_write_changed',
+          projectId: id,
+          workItemId: null,
+          taskId: null,
+          payload: { repoIds: [...after].sort(), added: [], removed: [repoId], unlinked: true },
+        })
+      }
       return latestMergedMrs(tx, linked.map((l) => l.id))
     })
     await queueMrEffects(effects)

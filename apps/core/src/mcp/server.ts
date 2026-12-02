@@ -188,13 +188,13 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     open_merge_request: tool({
       description:
-        'After pushing your branch (never the default branch), ask core to open the merge request into the repo\'s default branch. Returns { mrIid, url }.',
+        'After pushing your branch (never the default branch), ask core to open the merge request into the repo\'s default branch. Returns { mrIid, url }. An agent task may only when it has repo write on that repo, from its own yoda/agent-* branch; any other agent run is refused (read_only_task) and logged.',
       input: OpenMrInput,
       run: (i) => openMergeRequest(deps, rc, i),
     }),
     submit_result: tool({
       description:
-        'Finish the run with your result: what you did, and the merge request when there is one (an agent task: the report, with an optional structured agent part). Report model usage when known. Returns { outcome }.',
+        'Finish the run with your result: what you did, and the merge request when there is one (an agent task: the report, with an optional structured agent part, and the branch the runner pushed for a write task). Report model usage when known. Returns { outcome }.',
       input: SubmitInput,
       run: (i) => byRun(i.runId, () => agentSubmit(deps, rc, i), () => submitResult(deps, rc, i)),
     }),
@@ -235,7 +235,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.26.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.27.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

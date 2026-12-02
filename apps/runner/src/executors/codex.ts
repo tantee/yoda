@@ -6,7 +6,7 @@ import { RunUsage } from '@yoda/shared'
 import { AGENT_YODA_TOOLS, agentFileTools, agentKnowledgeTools, agentWebTools, agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
 import { codexStream } from '../session.js'
 import { runProcess } from './process.js'
-import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
+import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
 /** The env var codex reads the bearer token from (`bearer_token_env_var`), so it never appears in argv. */
 const TOKEN_ENV = 'YODA_RUNNER_TOKEN'
@@ -74,8 +74,11 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           '--cd',
           input.dir,
           '--sandbox',
-          // A task with files writes them in out/ of its run folder (its worktrees are thrown away after the run).
-          input.agent && !input.agent.files ? 'read-only' : 'workspace-write',
+          // A task with files writes them in out/ of its run folder (its worktrees are thrown away after the run); a write
+          // task changes its one repository's worktree (the runner commits and pushes it). Codex has no rule to keep the
+          // agent off that worktree's `.git` file: the runner restores it and runs its own git with an explicit
+          // `--git-dir` in the clone, which the sandbox does not let the agent write (no writable root for agent tasks).
+          input.agent && !input.agent.files && !input.agent.write ? 'read-only' : 'workspace-write',
           // An agent task's folder holds one worktree per repository; it is not itself a repository.
           ...(input.agent ? ['--skip-git-repo-check'] : []),
           '--output-last-message',
@@ -94,7 +97,7 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
         ]
         const p = await runProcess('codex', args, {
           cwd: input.dir,
-          env: { ...childEnv(opts.env ?? process.env), [TOKEN_ENV]: cfg.token },
+          env: { ...(input.agent ? agentEnv(opts.env ?? process.env) : childEnv(opts.env ?? process.env)), [TOKEN_ENV]: cfg.token },
           stdin: input.prompt,
           timeoutMs: input.timeoutMs,
           signal: input.signal,

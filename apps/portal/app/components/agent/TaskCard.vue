@@ -17,8 +17,10 @@ const props = defineProps<{
   taskTitle?: string | null
   /** No runner that can take it is online: offer the built-in AI (D13). */
   noRunner?: boolean
+  /** The viewer is a DEV or PM of the project: may approve a write task waiting for approval (phase 5). */
+  canGrantWrite?: boolean
 }>()
-const emit = defineEmits<{ cancel: []; accept: []; discard: []; confirm: []; edit: []; decline: []; gateway: []; changed: [] }>()
+const emit = defineEmits<{ cancel: []; accept: []; discard: []; confirm: []; edit: []; decline: []; gateway: []; changed: []; approveWrite: []; declineWrite: [] }>()
 
 const { t, te, locale } = useI18n()
 const api = useApi()
@@ -69,7 +71,7 @@ const startedBy = computed(() => {
   return x.origin === 'secretary' ? t('agentTasks.card.secretaryFor', { name: x.createdByName }) : x.createdByName
 })
 /** D13: a runner task still waiting, with no runner online, may run on the built-in AI instead (without the code). */
-const offerGateway = computed(() => props.noRunner && props.task.state === 'queued' && props.task.route === 'runner' && props.task.presetKey !== 'refresh')
+const offerGateway = computed(() => props.noRunner && props.task.state === 'queued' && props.task.route === 'runner' && props.task.presetKey !== 'refresh' && !props.task.write)
 const live = computed(() => isLiveAgentTask(props.task))
 const result = computed(() => props.task.result)
 const why = computed(() => agentReasonText(props.task.reason ?? props.task.run?.error ?? null, t, te))
@@ -119,6 +121,17 @@ async function copyPatch() {
       <v-icon icon="mdi-source-branch" size="14" aria-hidden="true" />
       <code v-for="(r, i) in task.repos" :key="r.id">{{ i ? ', ' : ' ' }}{{ r.path }}</code>
     </p>
+    <p v-if="task.write" class="text-caption mb-2 agent-card__write" data-testid="agent-write">
+      <v-icon icon="mdi-source-merge" size="14" aria-hidden="true" />
+      {{ t('agentTasks.card.writeRepo', { path: task.write.path, branch: task.write.branch }) }}
+      <template v-if="task.write.approvedByName"> · {{ t('agentTasks.card.writeApproved', { name: task.write.approvedByName }) }}</template>
+    </p>
+    <div v-if="task.mergeRequest" class="agent-card__mr text-body-2 mb-2" data-testid="agent-merge-request">
+      <v-btn :href="task.mergeRequest.url" target="_blank" rel="noopener" variant="tonal" size="small" color="primary" prepend-icon="mdi-source-pull" append-icon="mdi-open-in-new" class="text-none">
+        {{ t('agentTasks.card.mergeRequest', { iid: task.mergeRequest.iid }) }}
+      </v-btn>
+      <span class="text-caption text-medium-emphasis">{{ t('agentTasks.card.mergeRequestNote') }}</span>
+    </div>
 
     <div v-if="live && task.run" class="agent-card__progress text-body-2" data-testid="agent-progress">
       <RunnerRunChip :run="{ ...task.run, branch: null }" />
@@ -213,6 +226,17 @@ async function copyPatch() {
       {{ t('agentTasks.card.proposedNote') }}
       <span class="text-medium-emphasis">{{ t('agentTasks.card.limits', { exec: task.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), web: task.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), minutes: task.timeoutMinutes, cost: task.maxCostUsd.toFixed(2) }) }}</span>
     </div>
+    <div v-if="task.state === 'approval'" class="agent-card__proposed text-body-2" data-testid="agent-approval">
+      {{ t('agentTasks.card.approvalNote') }}
+      <span class="text-medium-emphasis">{{ t('agentTasks.card.limits', { exec: task.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), web: task.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), minutes: task.timeoutMinutes, cost: task.maxCostUsd.toFixed(2) }) }}</span>
+    </div>
+    <div v-if="task.state === 'approval' && (canGrantWrite || canDecide)" class="agent-card__actions">
+      <v-btn v-if="canDecide && !canGrantWrite" variant="text" size="small" color="error" :loading="busy" data-testid="agent-cancel" @click="emit('cancel')">{{ t('agentTasks.card.cancel') }}</v-btn>
+      <template v-if="canGrantWrite">
+        <v-btn variant="text" size="small" :disabled="busy" data-testid="agent-decline-write" @click="emit('declineWrite')">{{ t('agentTasks.card.declineWrite') }}</v-btn>
+        <v-btn variant="flat" size="small" color="primary" :loading="busy" data-testid="agent-approve-write" @click="emit('approveWrite')">{{ t('agentTasks.card.approveWrite') }}</v-btn>
+      </template>
+    </div>
     <div v-if="canDecide && task.state === 'proposed'" class="agent-card__actions">
       <v-btn variant="text" size="small" :disabled="busy" data-testid="agent-decline" @click="emit('decline')">{{ t('agentTasks.card.decline') }}</v-btn>
       <v-btn variant="text" size="small" color="primary" :disabled="busy" data-testid="agent-edit" @click="emit('edit')">{{ t('agentTasks.card.edit') }}</v-btn>
@@ -251,5 +275,7 @@ async function copyPatch() {
 .agent-card__shares { margin-top: 8px; }
 .agent-card__share-text { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .agent-card__proposed { padding: 8px 12px; background: rgba(var(--v-theme-warning), 0.08); border-radius: 4px; }
+.agent-card__write code, .agent-card__write { overflow-wrap: anywhere; }
+.agent-card__mr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .agent-card__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 </style>

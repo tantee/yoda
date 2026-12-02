@@ -14,6 +14,8 @@ import type { OutboundPolicy } from '../settings/outbound.js'
 import { definitionOf } from '../work/engine.js'
 import { asOwner, lockRunTask, nowOf, type RunnerCtx, type RunnerDeps } from './claims.js'
 import { lockLiveRun, workable } from './work.js'
+import { isAgentRun } from '../agent-tasks/runs.js'
+import { agentOpenMergeRequest } from '../agent-tasks/write.js'
 
 export type MrDeps = RunnerDeps & { gitlab: GitLabClient | null; settings?: SettingsStore; outbound?: OutboundPolicy }
 
@@ -62,6 +64,8 @@ async function alreadyOpened(tx: Tx, rc: RunnerCtx, input: OpenMrInput): Promise
  * GitLab's 409 while the run is live; from the stored row once the MR effect has ended the run).
  */
 export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenMrInput): Promise<{ mrIid: number; url: string }> {
+  // An agent task's run (phase 5): only a write task's, for its own repo and branch; refused and logged otherwise.
+  if (await isAgentRun(deps, input.runId)) return agentOpenMergeRequest(deps, rc, input)
   const now = nowOf(deps)
   const read = await runWork(deps, asOwner(rc), async (ctx) => {
     let live: Awaited<ReturnType<typeof lockLiveRun>>

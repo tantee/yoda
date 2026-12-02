@@ -17,6 +17,7 @@ import {
   runOnGateway,
 } from '../agent-tasks/service.js'
 import { shareAgentTask, withdrawShare } from '../agent-tasks/shares.js'
+import { approveWrite, declineWrite } from '../agent-tasks/write.js'
 import { archivePreset, listEditablePresets, listPresets, savePreset } from '../agent-tasks/presets.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -128,6 +129,20 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     await cancelAgentTask(app.deps, request.me, id)
+    return getAgentTask(app.deps.db, request.me, id)
+  })
+
+  /** Repo write (phase 5): a DEV or PM of the project approves or declines a write task waiting for approval. */
+  app.post('/agent-tasks/:id/approve-write', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await approveWrite(app.deps, request.me, id)
+    return getAgentTask(app.deps.db, request.me, id)
+  })
+  app.post('/agent-tasks/:id/decline-write', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await declineWrite(app.deps, request.me, id)
     return getAgentTask(app.deps.db, request.me, id)
   })
 

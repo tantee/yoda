@@ -167,6 +167,13 @@
       "label": "คำสั่งของ runner",
       "switch": "งานของ agent รันคำสั่งได้ (ชุดทดสอบ, สคริปต์)",
       "help": "เฉพาะใน worktree ของงานบนเครื่อง runner ถ้าปิด จะไม่มี preset หรืองานใดในโครงการนี้รันคำสั่ง"
+    },
+    "agentWrite": {
+      "label": "การแก้โค้ดของ runner",
+      "select": "repository ที่งานของ agent แก้ได้",
+      "help": "งานเช่น เขียนชุดทดสอบ จะ push branch yoda/agent-… และเปิด merge request ให้ทีมตรวจ ไม่แตะ branch หลัก ทุกงานต้องเริ่มหรืออนุมัติโดย DEV หรือ PM ค่าเริ่มต้น: ไม่มี",
+      "none": "ไม่มี",
+      "protect": "ก่อนอนุญาต repository ใด ให้ตั้ง protected branch ใน GitLab หรือ GitHub สำหรับ branch หลักและ branch release (ให้ push และ merge ได้เฉพาะ maintainer) และให้บัญชีของ runner push ได้เฉพาะ branch yoda/* เท่านั้น Yoda ตรวจทุกการ push ที่ตัวเองทำ แต่คำสั่งที่งานรัน (เช่นเทสต์) ทำงานบนเครื่องของ runner และอาจใช้สิทธิ์ git ของเครื่องนั้นได้"
     }
   },
   "people": {
@@ -577,11 +584,20 @@
       "rerouted": "ย้ายงานของ runner ไปทำด้วย AI ในระบบ",
       "artifact": "งาน runner ส่งไฟล์กลับมา",
       "shared": "แชร์ผลงาน runner ให้ผู้ขอ",
-      "share_withdrawn": "ยกเลิกการแชร์ให้ผู้ขอ"
+      "share_withdrawn": "ยกเลิกการแชร์ให้ผู้ขอ",
+      "write_requested": "ขอให้ runner แก้โค้ด",
+      "write_approved": "อนุมัติให้ runner แก้โค้ด",
+      "write_declined": "ไม่อนุมัติให้ runner แก้โค้ด",
+      "merge_request": "runner เปิด merge request",
+      "write_refused": "ระบบปฏิเสธการเขียนของ runner",
+      "pushed": "runner push branch"
     },
     "agent_preset": {
       "saved": "บันทึก preset งานของ agent",
       "archived": "เก็บถาวร preset งานของ agent"
+    },
+    "project": {
+      "agent_write_changed": "เปลี่ยน repository ที่งานของ runner แก้ได้"
     }
   },
   "knowledge": {
@@ -1357,7 +1373,8 @@
       "analyze-repo": "วิเคราะห์ repo",
       "code-change": "แก้โค้ด",
       "run-tests": "รันเทสต์",
-      "agent": "งาน agent (อ่านอย่างเดียว)"
+      "agent": "งาน agent (อ่านอย่างเดียว)",
+      "agent-write": "งานของ agent ที่แก้โค้ด"
     },
     "dialog": {
       "title": "เพิ่มรันเนอร์",
@@ -1714,7 +1731,8 @@
       "failed": "ไม่สำเร็จ",
       "expired": "หมดเวลา",
       "proposed": "รอยืนยัน",
-      "declined": "ไม่ใช้"
+      "declined": "ไม่ใช้",
+      "approval": "รออนุมัติ"
     },
     "testEnv": {
       "waiting": "ยังไม่ขึ้นระบบทดสอบ",
@@ -3699,7 +3717,13 @@
       "inputs": "ไฟล์ที่ใช้ทำงาน",
       "inputsHint": "ไฟล์ของโครงการนี้ (ยกเว้นไฟล์ที่ห้ามใช้กับ AI) runner จะอ่านเป็นข้อมูล ไม่ใช่คำสั่ง",
       "noFiles": "โครงการนี้ยังไม่มีไฟล์",
-      "inputsMissing": "เลือกไฟล์อย่างน้อยหนึ่งไฟล์"
+      "inputsMissing": "เลือกไฟล์อย่างน้อยหนึ่งไฟล์",
+      "writeRepo": "repository ที่ให้แก้",
+      "writeRepoHint": "runner จะ push branch yoda/agent-… และเปิด merge request ให้ทีมตรวจ ไม่แตะ branch หลัก",
+      "writeRepoMissing": "เลือก repository ที่ให้แก้",
+      "noWriteRepo": "โครงการนี้ยังไม่อนุญาตให้งานของ agent แก้ repository ใด PM เปิดได้ที่การตั้งค่า “การแก้โค้ดของ runner” ของโครงการ",
+      "needsApproval": "ต้องให้ DEV หรือ PM อนุมัติการแก้โค้ด",
+      "writeNote": "แก้ได้เพียง repository เดียว: branch yoda/agent-… และ merge request ที่ทีมตรวจใน GitLab หรือ GitHub repository อื่นอ่านอย่างเดียว"
     },
     "card": {
       "by": "{name} · {time}",
@@ -3735,7 +3759,14 @@
       "tryGateway": "ลองด้วย AI ในระบบ (ไม่อ่านโค้ด)",
       "inputs": "ใช้ไฟล์: {files}",
       "decisions": "มติที่พบในบันทึก",
-      "decisionsNote": "เมื่อเก็บผล ระบบจะเสนอมติแต่ละข้อไว้ที่ประเด็นของมัน ให้ PM ยืนยันบันทึกเอง"
+      "decisionsNote": "เมื่อเก็บผล ระบบจะเสนอมติแต่ละข้อไว้ที่ประเด็นของมัน ให้ PM ยืนยันบันทึกเอง",
+      "writeRepo": "แก้ {path} บน {branch}",
+      "writeApproved": "อนุมัติการแก้โค้ดโดย {name}",
+      "approvalNote": "งานนี้แก้โค้ด: รอ DEV หรือ PM ของโครงการอนุมัติก่อนจึงจะเริ่ม",
+      "approveWrite": "อนุมัติการแก้โค้ด",
+      "declineWrite": "ไม่อนุมัติ",
+      "mergeRequest": "merge request !{iid}",
+      "mergeRequestNote": "ตรวจและ merge ใน GitLab / GitHub การกดเก็บผลที่นี่ไม่ได้ merge ให้"
     },
     "confidence": {
       "high": "มั่นใจสูง",
@@ -3756,7 +3787,7 @@
       "not_cancellable": "งานนี้จบไปแล้ว",
       "not_submitted": "ยังไม่มีผลให้ตัดสิน",
       "budget_exceeded": "นาทีของ runner เดือนนี้หมดแล้ว",
-      "read_only_task": "งานนี้เขียนความรู้ไม่ได้",
+      "read_only_task": "งานนี้ไม่ได้รับอนุญาตให้เขียน (ความรู้หรือโค้ด)",
       "not_in_task": "ความรู้นี้ไม่ได้อยู่ในงานนี้",
       "not_proposed": "งานนี้ไม่ได้รอการยืนยันแล้ว",
       "repo_not_in_task": "เลือกได้เฉพาะ repository ที่อยู่ในงานแล้ว",
@@ -3782,7 +3813,16 @@
       "no_meeting": "งานนี้ไม่ได้เกี่ยวกับการประชุม",
       "not_kept": "กดเก็บผลก่อนจึงจะแชร์ได้",
       "not_a_request": "งานนี้ไม่มีผู้ขอให้แชร์",
-      "not_a_kept_file": "แชร์ได้เฉพาะไฟล์ที่เก็บไว้ของงานนี้"
+      "not_a_kept_file": "แชร์ได้เฉพาะไฟล์ที่เก็บไว้ของงานนี้",
+      "write_repo_required": "เลือก repository ที่ให้แก้",
+      "write_not_offered": "งานแบบนี้ไม่แก้โค้ด",
+      "repo_write_not_allowed": "โครงการไม่อนุญาตให้งานของ agent แก้ repository นี้",
+      "write_needs_person": "งานที่แก้โค้ดต้องเริ่มโดยคนเท่านั้น",
+      "not_awaiting_approval": "งานนี้ไม่ได้รออนุมัติแล้ว",
+      "push_refused": "runner push branch ที่งานนี้ไม่ได้รับอนุญาต",
+      "not_approved": "ไม่มีใครอนุมัติการแก้โค้ดภายใน 7 วัน",
+      "write_declined": "ไม่อนุมัติการแก้โค้ด",
+      "approval_needs_work_item": "ต้องให้ DEV หรือ PM อนุมัติการแก้โค้ด: สั่งจากหน้างาน (work item) เพื่อให้ DEV หรือ PM อนุมัติได้"
     },
     "monthMinutesOf": "เวลาของ runner เดือนนี้: {n} จาก {budget} นาที",
     "presets": {
@@ -3796,7 +3836,9 @@
       "report": "รายงาน / แผนภาพ",
       "translate": "แปลเอกสาร",
       "review": "ตรวจเอกสาร",
-      "analysis": "วิเคราะห์ข้อมูล"
+      "analysis": "วิเคราะห์ข้อมูล",
+      "tests": "เขียนชุดทดสอบ",
+      "research": "ค้นคว้าข้อมูล"
     },
     "confirm": {
       "title": "แก้ไขก่อนเริ่ม",

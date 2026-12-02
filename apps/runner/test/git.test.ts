@@ -1,9 +1,9 @@
-import { existsSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
 import type { RunCode } from '../src/core.js'
-import { commitLeftovers, hasNewCommits, prepareWorkspace, pushBranch, PushRefused, repoSource } from '../src/git.js'
+import { commitLeftovers, hasNewCommits, localGitEnv, remoteGitEnv, prepareWorkspace, pushBranch, PushRefused, repoSource, reuseWorkspace } from '../src/git.js'
 import { git, isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
 const BRANCH = 'yoda/abcd1234-x'
@@ -51,9 +51,9 @@ describe('prepareWorkspace', () => {
     expect(git(ws.dir, 'symbolic-ref', '--short', 'HEAD')).toBe(BRANCH)
     expect(git(ws.dir, 'rev-parse', 'HEAD')).toBe(git(origin, 'rev-parse', 'main'))
     expect(existsSync(join(ws.dir, 'later.txt'))).toBe(true)
-    expect(await hasNewCommits(ws.dir, 'origin/main')).toBe(false)
+    expect(await hasNewCommits(ws, 'origin/main')).toBe(false)
     commitFile(ws.dir, 'change.txt')
-    expect(await hasNewCommits(ws.dir, 'origin/main')).toBe(true)
+    expect(await hasNewCommits(ws, 'origin/main')).toBe(true)
 
     await ws.cleanup()
     expect(existsSync(ws.dir)).toBe(false)
@@ -89,7 +89,7 @@ describe('pushBranch', () => {
       commitFile(ws.dir, 'pushed.txt')
       // A push config that would send the branch somewhere else is overridden by the explicit refspec.
       git(ws.dir, 'config', 'remote.origin.push', `refs/heads/${BRANCH}:refs/heads/main`)
-      await pushBranch(ws.dir, BRANCH, 'main')
+      await pushBranch(ws, BRANCH, 'main')
       expect(git(origin, 'rev-parse', `refs/heads/${BRANCH}`)).toBe(git(ws.dir, 'rev-parse', 'HEAD'))
       expect(git(origin, 'rev-parse', 'main')).not.toBe(git(ws.dir, 'rev-parse', 'HEAD'))
     } finally {
@@ -102,19 +102,19 @@ describe('pushBranch', () => {
     const ws = await prepareWorkspace(cfgWith({ 'group/demo': { clonePath: clone } }), repo(), BRANCH)
     const before = git(origin, 'for-each-ref')
     try {
-      await expect(pushBranch(ws.dir, 'main', 'main')).rejects.toMatchObject({ reason: 'default_branch' })
-      await expect(pushBranch(ws.dir, 'yoda/abcd1234-x', 'yoda/abcd1234-x')).rejects.toMatchObject({ reason: 'default_branch' })
-      await expect(pushBranch(ws.dir, 'feature/x', 'main')).rejects.toMatchObject({ reason: 'not_runner_branch' })
-      await expect(pushBranch(ws.dir, 'yoda/abcd1234-x:main', 'main')).rejects.toMatchObject({ reason: 'not_runner_branch' })
+      await expect(pushBranch(ws, 'main', 'main')).rejects.toMatchObject({ reason: 'default_branch' })
+      await expect(pushBranch(ws, 'yoda/abcd1234-x', 'yoda/abcd1234-x')).rejects.toMatchObject({ reason: 'default_branch' })
+      await expect(pushBranch(ws, 'feature/x', 'main')).rejects.toMatchObject({ reason: 'not_runner_branch' })
+      await expect(pushBranch(ws, 'yoda/abcd1234-x:main', 'main')).rejects.toMatchObject({ reason: 'not_runner_branch' })
 
       // The agent switched to main and committed there.
       git(ws.dir, 'checkout', '-q', '-B', 'main-local', 'origin/main')
       commitFile(ws.dir, 'sneaky.txt')
-      await expect(pushBranch(ws.dir, BRANCH, 'main')).rejects.toMatchObject({ reason: 'head_not_on_branch' })
+      await expect(pushBranch(ws, BRANCH, 'main')).rejects.toMatchObject({ reason: 'head_not_on_branch' })
 
       git(ws.dir, 'checkout', '-q', '--detach')
-      await expect(pushBranch(ws.dir, BRANCH, 'main')).rejects.toMatchObject({ reason: 'detached_head' })
-      await expect(pushBranch(ws.dir, BRANCH, 'main')).rejects.toBeInstanceOf(PushRefused)
+      await expect(pushBranch(ws, BRANCH, 'main')).rejects.toMatchObject({ reason: 'detached_head' })
+      await expect(pushBranch(ws, BRANCH, 'main')).rejects.toBeInstanceOf(PushRefused)
       expect(git(origin, 'for-each-ref')).toBe(before)
     } finally {
       await ws.cleanup()
@@ -128,11 +128,11 @@ describe('commitLeftovers', () => {
     const branch = 'yoda/abcd1234-leftovers'
     const ws = await prepareWorkspace(cfgWith({ 'group/demo': { clonePath: clone } }), repo(), branch)
     try {
-      expect(await commitLeftovers(ws.dir, 'yoda: uncommitted changes from agent run')).toBe(false)
-      expect(await hasNewCommits(ws.dir, 'origin/main')).toBe(false)
+      expect(await commitLeftovers(ws, 'yoda: uncommitted changes from agent run')).toBe(false)
+      expect(await hasNewCommits(ws, 'origin/main')).toBe(false)
       writeFileSync(join(ws.dir, 'new.txt'), 'new\n')
       writeFileSync(join(ws.dir, 'README.md'), '# Changed\n')
-      expect(await commitLeftovers(ws.dir, 'yoda: uncommitted changes from agent run')).toBe(true)
+      expect(await commitLeftovers(ws, 'yoda: uncommitted changes from agent run')).toBe(true)
       expect(git(ws.dir, 'status', '--porcelain')).toBe('')
       expect(git(ws.dir, 'log', '-1', '--format=%s')).toBe('yoda: uncommitted changes from agent run')
       expect(git(ws.dir, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual(['README.md', 'new.txt'])
@@ -143,6 +143,103 @@ describe('commitLeftovers', () => {
   })
 })
 
+describe('what an agent plants in its worktree never runs in the runner\'s git', () => {
+  /** A script that records that it ran (it must not). */
+  const trap = (name: string) => {
+    const marker = join(tmp.dir, `ran-${name}`)
+    const script = join(tmp.dir, `trap-${name}.sh`)
+    writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\nexit 0\n`)
+    chmodSync(script, 0o755)
+    return { script, marker }
+  }
+
+  it('a .git rewritten to another git dir with core.fsmonitor and hooks, hooks in the clone: nothing runs, .git is restored, the push goes to origin', async () => {
+    const branch = 'yoda/agent-abcd1234-planted'
+    const ws = await prepareWorkspace(cfgWith({ 'group/demo': { clonePath: clone } }), repo(), branch, { runId: '00000000-0000-4000-8000-0000000000c1' })
+    const fsmonitor = trap('fsmonitor')
+    const hook = trap('hook')
+    const cloneHook = trap('clone-hook')
+    const clonePreCommit = join(clone, '.git', 'hooks', 'pre-commit')
+    try {
+      // The agent makes its own git dir (outside the runner's clone) whose config runs commands, and points .git at it.
+      const evil = join(tmp.dir, 'evil')
+      git(tmp.dir, 'init', '-q', evil)
+      git(evil, 'config', 'core.fsmonitor', fsmonitor.script)
+      for (const h of ['pre-commit', 'commit-msg', 'post-commit', 'pre-push', 'reference-transaction']) {
+        writeFileSync(join(evil, '.git', 'hooks', h), readFileSync(hook.script))
+        chmodSync(join(evil, '.git', 'hooks', h), 0o755)
+      }
+      writeFileSync(join(ws.dir, '.git'), `gitdir: ${join(evil, '.git')}\n`)
+      // A hook in the runner's own clone (e.g. a person's checkout used as clonePath) does not run either.
+      mkdirSync(join(clone, '.git', 'hooks'), { recursive: true })
+      writeFileSync(clonePreCommit, readFileSync(cloneHook.script))
+      chmodSync(clonePreCommit, 0o755)
+      writeFileSync(join(ws.dir, 'tests.txt'), 'tests\n')
+
+      expect(await commitLeftovers(ws, 'yoda: tests')).toBe(true)
+      expect(await hasNewCommits(ws, 'origin/main')).toBe(true)
+      await pushBranch(ws, branch, 'main')
+
+      for (const t of [fsmonitor, hook, cloneHook]) expect(existsSync(t.marker), t.marker).toBe(false)
+      expect(readFileSync(join(ws.dir, '.git'), 'utf8').trim()).toBe(`gitdir: ${ws.gitDir}`)
+      expect(git(origin, 'show', '--name-only', '--format=%s', branch).split('\n')).toEqual(['yoda: tests', '', 'tests.txt'])
+      // The evil git dir got nothing.
+      expect(() => git(evil, 'rev-parse', '--verify', '--quiet', 'HEAD')).toThrow()
+    } finally {
+      rmSync(clonePreCommit, { force: true })
+      await ws.cleanup()
+      git(origin, 'branch', '-D', branch)
+    }
+  })
+
+  it('.git replaced by a folder, and a resumed worktree: the runner finds its git dir in the clone', async () => {
+    const branch = 'yoda/agent-abcd1234-folder'
+    const runId = '00000000-0000-4000-8000-0000000000c2'
+    const c = cfgWith({ 'group/demo': { clonePath: clone } })
+    const first = await prepareWorkspace(c, repo(), branch, { runId })
+    const hook = trap('folder-hook')
+    try {
+      const gitDir = first.gitDir
+      // The agent swaps the .git file for a folder of its own, with a hook.
+      rmSync(join(first.dir, '.git'))
+      mkdirSync(join(first.dir, '.git', 'hooks'), { recursive: true })
+      writeFileSync(join(first.dir, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+      writeFileSync(join(first.dir, '.git', 'hooks', 'pre-commit'), readFileSync(hook.script))
+      chmodSync(join(first.dir, '.git', 'hooks', 'pre-commit'), 0o755)
+      const again = await reuseWorkspace(c, repo(), branch, { runId })
+      expect(again?.gitDir).toBe(gitDir)
+      writeFileSync(join(first.dir, 'x.txt'), 'x\n')
+      expect(await commitLeftovers(again!, 'yoda: x')).toBe(true)
+      expect(existsSync(hook.marker)).toBe(false)
+      expect(readFileSync(join(first.dir, '.git'), 'utf8').trim()).toBe(`gitdir: ${gitDir}`)
+      expect(git(first.dir, 'symbolic-ref', '--short', 'HEAD')).toBe(branch)
+    } finally {
+      await first.cleanup()
+    }
+  })
+
+  it('local git commands get no credentials (no YODA_*, tokens, SSH agent or askpass); remote ones no core token', () => {
+    const env = localGitEnv({
+      PATH: '/bin',
+      HOME: '/home/r',
+      YODA_RUNNER_TOKEN: 'x',
+      YODA_GIT_PASSWORD: 'p',
+      GIT_ASKPASS: '/usr/local/bin/yoda-git-askpass',
+      SSH_AUTH_SOCK: '/tmp/agent.sock',
+      GITLAB_TOKEN: 't',
+      GIT_CONFIG_GLOBAL: '/home/r/.gitconfig',
+    })
+    expect(env).toEqual({ PATH: '/bin', HOME: '/home/r', GIT_CONFIG_GLOBAL: '/home/r/.gitconfig', GIT_TERMINAL_PROMPT: '0' })
+    // Clone, fetch and push keep git's credentials (the server image's askpass reads YODA_GIT_*), never the core token.
+    expect(remoteGitEnv({ PATH: '/bin', YODA_RUNNER_TOKEN: 'x', YODA_RUNNER_CONFIG: 'c', YODA_GIT_PASSWORD: 'p', GIT_ASKPASS: '/a' })).toEqual({
+      PATH: '/bin',
+      YODA_GIT_PASSWORD: 'p',
+      GIT_ASKPASS: '/a',
+      GIT_TERMINAL_PROMPT: '0',
+    })
+  })
+})
+
 describe('continuing a pushed branch', () => {
   it('bases the worktree on origin/<branch> when origin has it, so the next push fast-forwards', async () => {
     const branch = 'yoda/abcd1234-continue'
@@ -150,8 +247,8 @@ describe('continuing a pushed branch', () => {
     const first = await prepareWorkspace(c, repo(), branch)
     try {
       writeFileSync(join(first.dir, 'one.txt'), '1\n')
-      await commitLeftovers(first.dir, 'one')
-      await pushBranch(first.dir, branch, 'main')
+      await commitLeftovers(first, 'one')
+      await pushBranch(first, branch, 'main')
     } finally {
       await first.cleanup()
     }
@@ -160,8 +257,8 @@ describe('continuing a pushed branch', () => {
     try {
       expect(git(second.dir, 'rev-parse', 'HEAD')).toBe(pushed)
       writeFileSync(join(second.dir, 'two.txt'), '2\n')
-      await commitLeftovers(second.dir, 'two')
-      await pushBranch(second.dir, branch, 'main')
+      await commitLeftovers(second, 'two')
+      await pushBranch(second, branch, 'main')
       expect(git(origin, 'rev-parse', `${branch}~1`)).toBe(pushed)
     } finally {
       await second.cleanup()

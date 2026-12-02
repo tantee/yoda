@@ -4,7 +4,7 @@ import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { commitLeftovers, EnvironmentError, hasNewCommits, prepareWorkspace, pushBranch, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { commitLeftovers, EnvironmentError, hasNewCommits, headCommit, prepareWorkspace, pushBranch, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
 import { buildAgentPrompt, buildPrompt } from './prompt.js'
@@ -390,19 +390,27 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const pack = await onRun(() => core.getContextPack({ runId }))
     if ((pack.capability ?? target.capability) === 'agent') {
       // An agent task: read-only worktrees of every repository, the agent profile, a report back. Nothing is pushed.
-      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: null, needs: [] as string[], inputs: [] as { id: string; fileName: string }[], agendaId: null }
+      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: null, needs: [] as string[], inputs: [] as { id: string; fileName: string }[], agendaId: null, write: null }
       const runDir = join(cfg.workRoot, runId)
       agentRunDir = runDir
+      // A write task (phase 5): this runner must have opted in; its one repository gets a worktree on the task's branch.
+      const write = agent.write ?? null
+      if (write && !cfg.agentWrite) throw new EnvironmentError('this runner does not take write tasks (agentWrite is off in its config)')
       const repoDirs: { path: string; dir: string }[] = []
+      let writable: { repo: RunCode['repos'][number]; ws: Workspace; dir: string } | undefined
       for (const r of pack.code.repos) {
         if (!r.defaultBranch) continue
+        const own = !!write && r.repoId === write.repoId
+        const branch = own ? write!.branch : pack.code.branch
         const ws = resuming
-          ? await reuseWorkspace(cfg, r, pack.code.branch, { runId, detach: true })
-          : await withRepoLock(r.path, () => prepareWorkspace(cfg, r, pack.code.branch, { runId, detach: true }))
+          ? await reuseWorkspace(cfg, r, branch, { runId, detach: !own })
+          : await withRepoLock(r.path, () => prepareWorkspace(cfg, r, branch, { runId, detach: !own }))
         if (!ws) return await lost(`the worktree of ${r.path} is gone`)
         agentSpaces.push({ key: r.path, ws })
         repoDirs.push({ path: r.path, dir: relative(runDir, ws.dir) })
+        if (own) writable = { repo: r, ws, dir: relative(runDir, ws.dir) }
       }
+      if (write && !writable) throw new Error(`the repository to change (${write.path}) has no default branch`)
       await mkdir(runDir, { recursive: true }).catch((err: unknown) => {
         throw new EnvironmentError(`cannot create ${runDir}: ${err instanceof Error ? err.message : String(err)}`)
       })
@@ -436,10 +444,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             files: withFiles ? (agent.artifactFormat ?? 'md') : null,
             inputs: inputs.map((f) => safeName(f.fileName)),
             meeting: !!agent.agendaId,
+            write: write && writable ? { path: write.path, dir: writable.dir, branch: write.branch } : null,
           }),
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
-          agent: { exec: agent.exec, web: agent.web, knowledge, files: withFiles || inputs.length > 0 || !!agent.agendaId, toolRules },
+          agent: { exec: agent.exec, web: agent.web, knowledge, files: withFiles || inputs.length > 0 || !!agent.agendaId, toolRules, write: writable?.dir ?? null },
         },
         !!state?.sessionStarted,
       )
@@ -468,11 +477,41 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         }
         if (!attached.length) structured.partial = structured.partial ?? 'No file was handed back (nothing usable in out/).'
       }
+      // A write task: commit what the agent changed, push the task's branch, open the merge request through core.
+      let mrUrl: string | null = null
+      let pushed: string | undefined
+      if (write && writable) {
+        const { repo, ws } = writable
+        await commitLeftovers(ws, `yoda: ${[...structured.summary.replace(/\s+/g, ' ')].slice(0, 66).join('')}`)
+        if (await hasNewCommits(ws, `origin/${repo.defaultBranch}`)) {
+          await withRepoLock(repo.path, () => pushBranch(ws, write.branch, repo.defaultBranch!))
+          pushed = write.branch
+          const commit = await headCommit(ws)
+          log(`run ${runId}: pushed ${write.branch} at ${commit.slice(0, 12)}`)
+          const mr = await onRun(() =>
+            core.openMergeRequest({
+              runId,
+              repoId: repo.repoId,
+              sourceBranch: write.branch,
+              commit,
+              title: [...structured.summary.split('\n')[0]!].slice(0, 200).join('') || write.branch,
+              description: [...structured.report].slice(0, 20000).join(''),
+            }),
+          )
+          mrUrl = mr.url
+          log(`run ${runId}: merge request ${mr.url}`)
+          const note = `\n\nMerge request: ${mr.url}`
+          report += note
+          structured.report = [...(structured.report + note)].slice(0, 50000).join('')
+        } else {
+          structured.partial = structured.partial ?? 'No file was changed, so no merge request was opened.'
+        }
+      }
       const { outcome } = await onRun(() =>
-        core.submitResult({ runId, text: report.slice(0, 50000), agent: structured, ...(usage ? { usage } : {}) }),
+        core.submitResult({ runId, text: report.slice(0, 50000), agent: structured, ...(usage ? { usage } : {}), ...(pushed ? { branch: pushed } : {}) }),
       )
       log(`run ${runId}: report submitted (${outcome})`)
-      return { status: 'submitted', runId, outcome, mrUrl: null }
+      return { status: 'submitted', runId, outcome, mrUrl }
     }
     const { repo, note } = pickRepo(pack.code)
     // The pack's capability is core's word for it; without one (an older core), a run with a repo is code.
@@ -527,10 +566,10 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if (code && repo && workspace) {
       const ws = workspace
       const base = `origin/${repo.defaultBranch}`
-      await commitLeftovers(ws.dir, LEFTOVERS_MESSAGE)
-      if (await hasNewCommits(ws.dir, base)) {
+      await commitLeftovers(ws, LEFTOVERS_MESSAGE)
+      if (await hasNewCommits(ws, base)) {
         // A push that fails on the network is retried like a core call (pushing the same commits again is harmless).
-        await retry(() => withRepoLock(lockKey, () => pushBranch(ws.dir, pack.code.branch, repo.defaultBranch!)))
+        await retry(() => withRepoLock(lockKey, () => pushBranch(ws, pack.code.branch, repo.defaultBranch!)))
         log(`run ${runId}: pushed ${pack.code.branch}`)
         const mr = await onRun(() =>
           core.openMergeRequest({

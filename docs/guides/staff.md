@@ -358,3 +358,11 @@ write a short summary in plain words (it starts from the runner's summary; take 
 about patients). The requester sees them on their request page under **Shared with you** and gets a notification;
 the runner's full report is never shared. **Withdraw** removes something you shared. The person who asked, the
 project's PMs and admins can share.
+
+Since 1.27.0 a runner can also **change code**, in repositories a PM allowed for it. Pick **Write tests** and the
+repository to change: the runner works on its own branch (`yoda/agent-…`), pushes it and opens a merge request
+that you review and merge in GitLab or GitHub; Yoda never merges it, and the other repositories stay read-only.
+Each such task needs a DEV or PM of the project: started by one, it begins at once; otherwise the card waits with
+**Approve the code change** and **Decline** for them (they are notified; after 7 days it expires). The card shows
+the branch, who approved, and a link to the merge request. **Research** looks things up on the web and in the
+project's knowledge and writes a report, plus draft knowledge entries for people to confirm.
