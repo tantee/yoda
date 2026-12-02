@@ -9,9 +9,9 @@ default for staff-facing AI, §6.4).
 
 Two pull requests, each releasable alone:
 
-- **Phase 1 — "Ask a runner"** (D16), release **1.17.0**: read-only, report-out agent tasks; free-form plus the
+- **Phase 1 — "Ask a runner"** (D16), release **1.18.0**: read-only, report-out agent tasks; free-form plus the
   built-in presets Explore code and Investigate a bug; started by staff from a work item or one of its tasks.
-- **Phase 1b — Web lookup for the built-in AI** (D6), release **1.18.0**: provider-native web search, `fetch_url`
+- **Phase 1b — Web lookup for the built-in AI** (D6), release **1.19.0**: provider-native web search, `fetch_url`
   with the SSRF guard, the query filter, switches and lists, citations, cost in the budget; `web_search` /
   `fetch_url` MCP tools for agent tasks.
 
@@ -45,7 +45,7 @@ a ref other than the default branch, chat entry.
   Investigate, free-form), create / view / result schemas, `splitAgentResult`. `RunnerCapability` gains `agent`;
   `AvailableTask` gains `kind`; `ListTasksInput` gains `agent`; `SubmitInput` gains `agent`; new event types and
   the `read_only_task` refusal. Unit tests for the schemas and the parser.
-- [ ] **2. Migration 0033**: `agent_tasks`; `agent_runs.task_id` nullable, `agent_task_id`, the one-of check and the
+- [ ] **2. Migration 0034**: `agent_tasks`; `agent_runs.task_id` nullable, `agent_task_id`, the one-of check and the
   one-running index; the runner capability check with `agent`.
 - [ ] **3. Core service** (`apps/core/src/agent-tasks/`): create (staff member of the project, not no-AI, active work
   item, repos linked to the project), list for a work item (with the latest run and this month's runner minutes),
@@ -60,7 +60,7 @@ a ref other than the default branch, chat entry.
   goal, repos, commands on/off, timeout); the section with result cards (summary, report, evidence, patch,
   progress, elapsed time, cancel, keep / discard); live refresh; the runner dialog's `agent` capability; th / en.
 - [ ] **7. Docs and release**: operations runbook and development guide (runner `agent` capability, the profile,
-  `agentExecTools`), staff guides (th / en), `CHANGELOG.md` 1.17.0, versions 1.17.0, MCP server version.
+  `agentExecTools`), staff guides (th / en), `CHANGELOG.md` 1.18.0, versions 1.18.0, MCP server version.
 
 ## Phase 1b
 
@@ -76,4 +76,4 @@ a ref other than the default branch, chat entry.
   chats or requester-visible threads; citations under answers and in knowledge drafts; search fees in `ai_calls`.
 - [ ] **5. Runners**: `web_search` / `fetch_url` MCP tools for agent tasks with `web` on; the agent's own web tools
   stay denied.
-- [ ] **6. Docs and release** 1.18.0.
+- [ ] **6. Docs and release** 1.19.0.
