@@ -5,7 +5,8 @@
 //
 //   node runner-stub-core.mjs <port> <release root> <state file> <repo clone URL>
 //
-// The state file gets one line per tool call ("tool <name>") and per pairing ("paired"), for the script to check.
+// The state file gets one line per tool call ("tool <name>"), per pairing ("paired") and per MCP request refused for
+// its Accept header ("not acceptable <accept>"), for the script to check.
 import { appendFileSync, createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join, normalize } from 'node:path'
@@ -88,6 +89,12 @@ createServer(async (req, res) => {
   if (url.pathname === '/api/mcp') {
     if (req.method !== 'POST') return send(res, 405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null }, { allow: 'POST' })
     if (!authed) return send(res, 401, { jsonrpc: '2.0', error: { code: -32000, message: 'Unauthorized' }, id: null })
+    // As core's transport (the SDK's Streamable HTTP server) checks it: a client must accept both.
+    const accept = req.headers.accept ?? ''
+    if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
+      record(`not acceptable ${accept}`)
+      return send(res, 406, { jsonrpc: '2.0', error: { code: -32000, message: 'Not Acceptable: Client must accept both application/json and text/event-stream' }, id: null })
+    }
     const msg = JSON.parse(await readBody(req))
     const out = Array.isArray(msg) ? msg.map(mcp).filter(Boolean) : mcp(msg)
     if (out === undefined || (Array.isArray(out) && out.length === 0)) return send(res, 202)
