@@ -4,6 +4,45 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.19.0 — 2026-12-02
+
+Test environments, phase 1: a project's CI deploys a shared test environment, Yoda tracks it and opens testing
+once a work item's change is deployed there ([proposal](docs/design/test-environments-proposal.md),
+[plan](docs/superpowers/plans/2026-12-02-test-environments-phase-1.md)). Yoda deploys nothing itself. Upgrading runs
+one migration (`0035_test_environments`). It reads the deployment events the webhooks already carry: GitLab
+**Deployment events** and GitHub **Deployment statuses**.
+
+### Test environments
+
+- **Test environment** per project (App URLs tab, PM or admin): one http(s) address. An address that matches one of
+  the project's production URLs or production-tier environments is refused. API: `GET` / `PUT
+  /projects/:id/test-environment`.
+- Merge requests now record the commit that landed (GitLab merge or squash commit, GitHub `merge_commit_sha`). A
+  work item is **ready** when the deployment at the test address (a GitLab environment or GitHub deployment with the
+  same origin, not production) contains each of its merged changes, checked with GitLab `repository/merge_base` or
+  GitHub `compare`. Deployment webhooks, the nightly environment sync and a change of address re-check the items.
+- **Ready on the test environment** (ขึ้นระบบทดสอบ, DEV): a new first task of the testing step in Software change and
+  Bug fix; **Verify** waits for it. Yoda completes it when the item is ready, and skips it at once when the project
+  has no test environment, so existing projects work as before. A DEV may complete it by hand. Items already
+  started keep their template version and do not get it.
+- The work item and its testing tasks show a **Test environment** panel: the address, **Open the test site**, the
+  state, the deployed commit per repository, the pipeline, and the defects found while testing. API: `GET
+  /work-items/:id/test-environment`. The tester's assignment notification for **Verify** names the test address.
+
+### Yoda Tester
+
+- The test address maps to its project, with the work items on test (`MappingRule.workItems`, ignored by older
+  extensions). The report form offers **Testing work item** and **Blocks the release**; the report sends
+  `testingWorkItemId` and `blocksRelease`, and core keeps the item only when it is in the same project.
+- The tested work item's timeline records **Defect found while testing** (`defect.found`), and the defect card
+  links back to it.
+
+### Release hold (D9)
+
+- **Approve release** is refused (409 `invalid_state`, reason `blocking_defects`) while a defect found on that
+  work item is still active and is blocker or critical, or was marked as blocking the release. Asking for changes
+  still works. Template approval tasks opt in with `heldByBlockingDefects`.
+
 ## 1.18.0 — 2026-12-02
 
 Agent tasks, phase 1: staff can ask a runner agent for read-only help from any work item or task, not only

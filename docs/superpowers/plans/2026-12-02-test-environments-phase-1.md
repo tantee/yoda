@@ -57,7 +57,7 @@ These are phases 2–4 of the proposal.
 
 ## Data
 
-Migration `0034_test_environments`:
+Migration `0035_test_environments` (0034 is agent tasks, 1.18.0):
 - `project_test_environments (project_id pk, url, updated_by, updated_at)`
 - `work_item_test_status (work_item_id pk, state, details jsonb, checked_at, ready_at)`
 - `merge_requests.merge_commit_sha`
@@ -67,5 +67,5 @@ Work items keep the template version they started with, so only new items get th
 
 ## Release
 
-Next minor after main, with the changelog, docs (admin and staff guides, the extension guide), and version bumps
+1.19.0, the next minor after main (1.18.0, agent tasks), with the changelog, docs (admin and staff guides, the extension guide), and version bumps
 in every package.

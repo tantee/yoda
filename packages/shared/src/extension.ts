@@ -205,7 +205,7 @@ export const MappingRule = z.object({
   build: z.object({ repo: z.string(), ref: z.string().nullable(), sha: z.string().nullable(), deployedAt: z.string().nullable() }).nullable(),
   /**
    * Test environments: the project's work items on this test site, ready ones first (the report form's "Testing
-   * work item" choices). Optional, so extensions from before 1.18 ignore it.
+   * work item" choices). Optional, so extensions from before 1.19 ignore it.
    */
   workItems: z.array(MappingWorkItem).max(50).optional(),
 })
