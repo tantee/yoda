@@ -4,10 +4,14 @@ import { forwardedHeaders, trustedHops } from '../../utils/forwarded'
 // client's address, scheme and host from the X-Forwarded-* headers set here (server/utils/forwarded.ts): with
 // YODA_TRUSTED_PROXY_HOPS = 1 the host is the portal's own Host and an incoming https is honoured (upgrade only);
 // with more, the reverse proxy's scheme and host are passed on.
+//
+// Accept is passed on explicitly: h3's proxyRequest leaves it out of the headers it copies (its ignoredHeaders),
+// and fetch then sends `*/*`. Core's MCP endpoint (/api/mcp, the runners' default) refuses a POST whose Accept
+// lacks application/json or text/event-stream (406 "Not Acceptable"), so without it no runner could connect here.
 export default defineEventHandler((event) => {
   const { coreUrl } = useRuntimeConfig(event)
   const path = event.path.replace(/^\/api/, '') || '/'
-  const headers = forwardedHeaders({
+  const headers: Record<string, string> = forwardedHeaders({
     peer: event.node.req.socket.remoteAddress ?? '',
     encrypted: (event.node.req.socket as { encrypted?: boolean }).encrypted === true,
     headers: {
@@ -18,5 +22,7 @@ export default defineEventHandler((event) => {
     },
     hops: trustedHops(process.env.YODA_TRUSTED_PROXY_HOPS),
   })
+  const accept = getRequestHeader(event, 'accept')
+  if (accept) headers.accept = accept
   return proxyRequest(event, `${String(coreUrl).replace(/\/+$/, '')}${path}`, { headers })
 })

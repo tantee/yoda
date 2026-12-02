@@ -4,16 +4,19 @@
 //                                runner image); @yoda/shared ships TypeScript source, so it is inlined.
 //   node build.mjs --standalone  dist/yoda-runner.mjs: everything inlined, one file that needs only Node 22+ (the
 //                                release asset install-runner.sh installs).
+//   --outdir <dir>               another directory than dist (test/bundle.test.ts builds into a temp directory).
 import { readFileSync } from 'node:fs'
 import { build } from 'esbuild'
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const standalone = process.argv.includes('--standalone')
+const outAt = process.argv.indexOf('--outdir')
+const outdir = outAt > 0 && process.argv[outAt + 1] ? process.argv[outAt + 1] : 'dist'
 const external = standalone ? [] : Object.keys(pkg.dependencies).filter((d) => d !== '@yoda/shared')
 
 await build({
   entryPoints: { [standalone ? 'yoda-runner' : 'cli']: 'src/cli.ts' },
-  outdir: 'dist',
+  outdir,
   outExtension: standalone ? { '.js': '.mjs' } : undefined,
   bundle: true,
   platform: 'node',

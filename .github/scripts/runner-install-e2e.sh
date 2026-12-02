@@ -120,4 +120,5 @@ docker exec "$name" cat /tmp/runner.log || :
 grep -qx 'tool claim_task' "$work/state" || fail 'the runner claimed no task'
 grep -qx 'tool get_context_pack' "$work/state" || fail 'the runner did not read the context pack'
 grep -qx 'tool submit_result' "$work/state" || fail 'the runner did not submit the stub task'
+! grep -q '^not acceptable' "$work/state" || fail 'the runner sent an MCP request without Accept: application/json, text/event-stream'
 say 'runner-install: OK'

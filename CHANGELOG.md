@@ -4,6 +4,24 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.21.1 — 2026-12-02
+
+Runners connect through the portal again. Nothing to do before or after upgrading from 1.21.0; runners need no
+update (the fix is in the portal).
+
+### Runners
+
+- **Fixed:** a runner paired to the portal (core URL `https://<portal>/api`, the default when `RUNNER_CORE_URL` is
+  not set) could not connect: `yoda-runner start` kept saying `cannot reach https://<portal>/api (Streamable HTTP
+  error: … Not Acceptable: Client must accept both application/json and text/event-stream)`, while
+  `yoda-runner doctor` passed. The portal's `/api` proxy (h3's `proxyRequest`) never passes the `Accept` header
+  on, so core's MCP endpoint got `Accept: */*` and refused every call. The portal now passes `Accept` on to core.
+  Runners with their own core host (`RUNNER_CORE_URL`, a `proxy/sites` file) were not affected.
+- Tests: the portal's `/api` proxy, with the h3 that Nuxt ships, must pass `Accept` on to a stand-in for core that
+  checks it like core's MCP endpoint; the standalone `yoda-runner.mjs` bundle must connect to the MCP SDK's own
+  Streamable HTTP server and poll; the stub core of the runner install end to end refuses an MCP request without
+  that `Accept`, as core does.
+
 ## 1.21.0 — 2026-12-02
 
 Agent tasks, phase 2: knowledge refresh and the runner-minutes budget (decisions D7 and D10 of the
