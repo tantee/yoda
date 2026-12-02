@@ -79,6 +79,10 @@ export class GitLabHost implements CodeHost {
     return { number: mr.iid, url: mr.webUrl, state: mr.state, headSha: null }
   }
 
+  async approveChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<void> {
+    await this.client.approveMergeRequest(repo.externalId, n, sha)
+  }
+
   async listEnvironments(repo: HostRepoRef): Promise<HostEnvironment[] | null> {
     const envs = await this.client.listEnvironments(repo.externalId)
     return envs === null ? null : envs.map((e) => ({ key: String(e.id), name: e.name, externalUrl: e.external_url ?? null, tier: e.tier ?? null }))

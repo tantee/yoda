@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { markSourcesChanged, pushedFiles } from '../knowledge/due.js'
+import { infraMrMerged, infraPipelineResult } from '../infra/changes.js'
 import { markInfraSourcesChanged } from '../infra/collect.js'
 import type { Tx } from '../db/client.js'
 import { codeHostConnections, events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
@@ -295,6 +296,8 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope:
     // The commit on the target branch: the merge commit, the squash commit, or (a fast-forward merge) the head.
     mergeCommitSha: a.state === 'merged' ? (a.merge_commit_sha ?? a.squash_commit_sha ?? a.last_commit?.id ?? null) : null,
   })
+  // An approved infra change as code was merged: its pipeline now applies it (infra assets §6.1).
+  if (a.state === 'merged') for (const repo of await reposOf(ctx.tx, hook.project.id, scope)) await infraMrMerged(ctx, repo.id, a.iid)
   return linked === null ? IGNORED : OK
 }
 
@@ -494,6 +497,10 @@ async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scop
   if (!repos.length) return IGNORED
   const pipelineId = hook.object_attributes.id
   const ref = hook.object_attributes.ref ?? null
+  // The default branch's pipeline after an infra change as code merged: its result is the apply (§6.1).
+  if (!hook.merge_request && ref && (status === 'success' || status === 'failed')) {
+    for (const repo of repos) await infraPipelineResult(ctx, repo.id, ref, status === 'success', `pipeline ${pipelineId} ${status}`)
+  }
   let matched = false
   for (const repo of repos) {
     const which = hook.merge_request

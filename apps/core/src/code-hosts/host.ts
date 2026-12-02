@@ -84,6 +84,12 @@ export interface CodeHost {
   checksStatus?(repo: HostRepoRef, sha: string): Promise<PipelineStatus>
   /** A change request's current state (the reconcile of known GitHub pull requests). */
   getChangeRequest?(repo: HostRepoRef, n: number): Promise<HostChangeRequest>
+  /**
+   * Approves a change request as the connection's account (infra changes §6.3: approving a plan in Yoda approves its
+   * MR, at the planned commit when given). The host's own rules still apply: it may refuse (an author approving
+   * their own MR), and callers record that instead of failing.
+   */
+  approveChangeRequest?(repo: HostRepoRef, n: number, sha: string | null): Promise<void>
 
   /** Every available environment, or null when the list was cut off (then nothing may be pruned). */
   listEnvironments(repo: HostRepoRef): Promise<HostEnvironment[] | null>

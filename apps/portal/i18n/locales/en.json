@@ -599,7 +599,25 @@
       "archived": "Agent preset archived"
     },
     "project": {
-      "agent_write_changed": "Repositories runner tasks may change were updated"
+      "agent_write_changed": "Repositories runner tasks may change were updated",
+      "infra_policy_changed": "Infrastructure change policy changed"
+    },
+    "infra": {
+      "change": {
+        "requested": "Infrastructure change requested",
+        "planned": "Change planned",
+        "approved": "Change approved",
+        "rejected": "Change rejected",
+        "applied": "Change applied",
+        "verified": "Change verified",
+        "rolled_back": "Change rolled back",
+        "failed": "Change failed",
+        "cancelled": "Change cancelled",
+        "refused": "Out-of-scope plan refused"
+      },
+      "emergency": {
+        "recorded": "Emergency change recorded"
+      }
     }
   },
   "knowledge": {
@@ -1385,7 +1403,8 @@
       "run-tests": "Run tests",
       "agent": "Agent tasks (read-only)",
       "agent-write": "Agent tasks that change code",
-      "infra": "Collect infrastructure (read only)"
+      "infra": "Collect infrastructure (read only)",
+      "infra-apply": "Apply approved changes to test environments"
     },
     "dialog": {
       "title": "Add runner",
@@ -1767,6 +1786,21 @@
       "ok": "OK",
       "failed": "Failed",
       "never": "Never"
+    },
+    "infraChange": {
+      "planning": "Planning",
+      "dry_run": "Dry run",
+      "awaiting_approval": "Awaiting approval",
+      "approved": "Approved",
+      "applying": "Applying",
+      "verifying": "Verifying",
+      "done": "Done",
+      "failed": "Failed",
+      "rolled_back": "Rolled back",
+      "rejected": "Rejected",
+      "expired": "Expired",
+      "cancelled": "Cancelled",
+      "recorded": "Emergency record"
     }
   },
   "stateView": {
@@ -3866,7 +3900,8 @@
       "review": "Review a document",
       "analysis": "Data analysis",
       "tests": "Write tests",
-      "research": "Research"
+      "research": "Research",
+      "infra-change": "Infrastructure change"
     },
     "confirm": {
       "title": "Edit before starting",
@@ -4148,7 +4183,8 @@
       "adopt": "Adopt",
       "change": "Request a change",
       "recollect": "Collect again",
-      "retire": "Retire"
+      "retire": "Retire",
+      "edit": "Edit record"
     },
     "meta": {
       "source": "Source: {source}",
@@ -4262,9 +4298,165 @@
         "host": "Machine the panel manages",
         "names": "DNS names",
         "endpoints": "Addresses (host:port)",
-        "fromInventory": "When none are listed, use this project's records"
+        "fromInventory": "When none are listed, use this project's records",
+        "ciCredential": "CI credential name for changes (optional)",
+        "syntheticDataOnly": "This host holds synthetic data only (SYNTHETIC_DATA_ONLY)"
       },
-      "fromInventoryHint": "Off by default: the runner checks only what is listed. On: with nothing listed, the DNS records, certificates and HTTPS endpoints recorded for this source's project (never other projects)."
+      "fromInventoryHint": "Off by default: the runner checks only what is listed. On: with nothing listed, the DNS records, certificates and HTTPS endpoints recorded for this source's project (never other projects).",
+      "syntheticHint": "Turn on only when the panel runs with SYNTHETIC_DATA_ONLY=true; only then may AI changes go through it directly",
+      "ciCredentialHint": "The CI token's name in the runner config (infra.credentials), never the token; empty: no changes through this panel"
+    },
+    "changes": {
+      "dialog": {
+        "title": "Request an infrastructure change",
+        "intro": "The AI plans it and runs a dry run first; nothing changes until people approve the plan. Test, preview and dev environments only.",
+        "goal": "What should change",
+        "goalHint": "For example: raise appt-api test memory to 2 GB, or reseed the test data",
+        "goalMissing": "Say what should change",
+        "environment": "Environment",
+        "noProd": "Production cannot be changed here",
+        "assets": "Assets the plan may touch (scope)",
+        "assetsHint": "A plan touching anything else is refused",
+        "assetsMissing": "Choose at least one asset",
+        "tooMany": "At most {n} assets: split the change",
+        "level": "How",
+        "panelHint": "After approval, the infra runner calls infra-control-panel's CI API (synthetic-data hosts only)",
+        "codeHint": "The AI changes files in a repository and opens an MR; after approval and merge, the pipeline applies it",
+        "repo": "Repository to change",
+        "noRepo": "The project lets AI change no repository yet",
+        "repoMissing": "Choose a repository",
+        "patient": "An asset holds patient data: its owner must approve, and it cannot be changed directly",
+        "submit": "Let the AI plan it"
+      },
+      "level": {
+        "panel": "Directly through the panel (test-like only)",
+        "code": "As code (merge request)"
+      },
+      "reason": {
+        "asset_not_in_project": "An asset is not in this project (or is retired)",
+        "level_not_allowed": "The project's policy does not allow this kind of change in this environment",
+        "asset_no_ai": "An asset is marked not for AI",
+        "asset_environment": "Every asset must be in the chosen environment",
+        "patient_data": "Assets holding patient data cannot be changed directly through the panel: use a change as code (MR), approved by the owner",
+        "no_panel_target": "No infra-control-panel instance can be changed directly (it needs a synthetic-data-only host and a CI credential)",
+        "repo_write_not_allowed": "This repository is not one the project lets AI change",
+        "change_in_flight": "Wait for the previous change in this environment to finish",
+        "no_ai": "This project does not use AI",
+        "not_awaiting_approval": "This plan no longer waits for approval",
+        "plan_changed": "The plan changed after you opened it: reload and check again",
+        "plan_expired": "The plan is older than 24 hours: plan again",
+        "owner_approval_needed": "An asset holds patient data: its owner must approve",
+        "not_cancellable": "It can no longer be cancelled: the change has started",
+        "not_applying": "This change is not waiting for a pipeline",
+        "secret_value": "The text holds something that looks like a password or token: name where the secret lives instead",
+        "no_plan": "The AI did not hand back a plan",
+        "no_merge_request": "The plan has no merge request (no file changed)",
+        "dry_run_failed": "The panel's dry run failed",
+        "base_changed": "The current state changed since the plan was made, so nothing was applied: plan again",
+        "apply_failed": "The change failed; rolling back",
+        "verify_failed": "Verification failed; rolling back",
+        "rollback_failed": "Rollback failed: people must check now",
+        "rollback_not_possible": "No automatic rollback possible: people must check",
+        "rollback_not_planned": "The rollback could not be planned: people must roll back",
+        "pipeline_failed": "The pipeline failed; a rollback plan (revert the MR) is being prepared",
+        "step_timed_out": "A step was held over 30 minutes: people must check",
+        "plan_failed": "The plan run failed",
+        "no_infra_runner": "No infra runner took the dry run within a day",
+        "revision_requested": "Changes requested (a new plan was made)",
+        "rejected": "Rejected",
+        "cancelled": "Cancelled",
+        "merged_without_yoda_approval": "The MR was merged before it was approved in Yoda",
+        "out_of_scope": "The plan touched assets outside the scope",
+        "panel_target": "The plan acts on an instance outside the scope",
+        "drift_not_auto_fixed": "Drift is never fixed automatically"
+      },
+      "card": {
+        "title": "Change plan",
+        "goal": "Goal",
+        "what": "What changes",
+        "affects": "Affects",
+        "downtime": "downtime {text}",
+        "patient": "holds patient data",
+        "dryRun": "Dry run",
+        "rollback": "Rollback",
+        "reason": "Reason",
+        "approvedBy": "Approved by",
+        "auto": "Auto-approved (routine)",
+        "prefilled": "from the original approval",
+        "hostNotApproved": "not approved in GitLab/GitHub",
+        "apply": "Apply",
+        "verify": "Verify",
+        "rolledBack": "Rollback",
+        "why": "Why",
+        "validUntil": "This plan is valid until {when}",
+        "mergeHint": "Approved: merge the MR in GitLab/GitHub and the pipeline applies it",
+        "rollbackOf": "The change this rolls back",
+        "rolledBackBy": "See the rollback",
+        "full": "Full plan",
+        "mr": "MR !{iid}",
+        "cancel": "Cancel",
+        "pipeline": "Record pipeline result",
+        "reject": "Reject",
+        "revise": "Request changes",
+        "approve": "Approve",
+        "panelAction": "Panel action",
+        "panelDryRun": "Panel dry run",
+        "checks": "Checks after the change",
+        "hash": "Plan hash",
+        "rejectReason": "Reason (optional)",
+        "reviseHint": "This plan is rejected and the AI plans again with your note",
+        "reviseNote": "What should change in the plan",
+        "pipelineOk": "Pipeline passed",
+        "pipelineFailed": "Pipeline failed",
+        "pipelineNote": "Note (optional)"
+      },
+      "dry": {
+        "pending": "Waiting",
+        "passed": "Passed",
+        "failed": "Failed"
+      },
+      "result": {
+        "ok": "Succeeded",
+        "failed": "Failed"
+      },
+      "history": {
+        "title": "Change history",
+        "empty": "No changes yet",
+        "emptyHint": "Press Request a change to have the AI plan a change to a test environment"
+      },
+      "page": {
+        "by": "asked by {name}",
+        "task": "The AI's report is in the project's runner tasks"
+      },
+      "policy": {
+        "title": "Change policy",
+        "intro": "How far the AI may change each environment. Production is never changed directly.",
+        "level": {
+          "read": "Read only",
+          "code": "As code (MR) only",
+          "panel": "As code, or directly through the panel"
+        },
+        "prodHint": "AI changes to production are not enabled in this phase",
+        "autoApprove": "Routine actions auto-approved (dev and preview only)",
+        "autoApproveHint": "Never for changes the system starts, nor for patient-data assets",
+        "adminOnly": "Only admins change this list"
+      },
+      "routine": {
+        "reseed": "Reseed test data",
+        "update-image": "Update a service image",
+        "extend-preview": "Extend a preview",
+        "renew-certificate": "Renew a certificate",
+        "restart": "Restart"
+      },
+      "emergency": {
+        "button": "Record an emergency change",
+        "title": "Record an emergency change",
+        "intro": "When someone changed the infrastructure directly, outside Yoda: record it so the history is complete. Nothing runs.",
+        "summary": "What was changed",
+        "reason": "Why it could not wait",
+        "when": "When",
+        "save": "Record"
+      }
     }
   }
 }

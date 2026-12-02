@@ -373,6 +373,21 @@ New things a collector finds show as **ไม่มีที่มา** (unmanag
 adopt them (the asset's page, **รับเป็นของโครงการ**) or retire them. Setting up the infra runner, its credentials
 and the Proxmox token: [runbook, section 8b](../operations.md#8b-infrastructure-assets-1280).
 
+### Infrastructure changes
+
+From 1.29.0 the AI can plan changes to test, preview and dev environments that people approve before they apply
+([runbook, section 8c](../operations.md#8c-infrastructure-changes-1290)). Admins:
+
+- **Direct changes through infra-control-panel**: edit its source and set **CI credential name** (a CI-scoped
+  token's name in the infra runner's config) and **This host holds synthetic data only**, only once the panel runs
+  with `SYNTHETIC_DATA_ONLY=true`. Give the infra runner **Apply approved changes to test environments**
+  (`infra-apply`) on the Runners page and `"apply": true` in its config. Without these, only changes as code (MRs)
+  are offered.
+- **Change policy** (the project's Infrastructure tab): a project's PM sets how far each environment may be changed
+  (read only, as code, or also directly); only an admin lists the routine actions approved automatically on dev and
+  preview (reseed, update an image, extend a preview, renew a certificate, restart). Test always waits for a person,
+  and production is never changed here.
+
 ## Fun touches (the "Jedi" switch)
 
 The portal has a few light, original touches that fit the name: a light-blade "Y" mark with a star, an extra line

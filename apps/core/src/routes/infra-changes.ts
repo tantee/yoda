@@ -1,0 +1,143 @@
+import { InfraChangeApprove, InfraChangePipeline, InfraChangeReject, InfraChangeRequest, InfraChangeRevise, InfraEmergencyRecord, InfraPolicy } from '@yoda/shared'
+import { eq } from 'drizzle-orm'
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { forbidden, notFound, requireStaff } from '../auth/plugin.js'
+import { projects } from '../db/schema.js'
+import { rolesOf } from '../agent-tasks/presets.js'
+import {
+  approveInfraChange,
+  cancelInfraChange,
+  getInfraChange,
+  listAssetChanges,
+  listProjectChanges,
+  policyOf,
+  recordEmergencyChange,
+  recordInfraPipeline,
+  rejectInfraChange,
+  requestInfraChange,
+  reviseInfraChange,
+} from '../infra/changes.js'
+import { lockProject } from '../projects/access.js'
+import { recordEvent, runWork } from '../work/context.js'
+import { canSeeProject } from '../work/queries.js'
+
+const IdParams = z.object({ id: z.string().uuid() })
+const ListQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) })
+
+/**
+ * Infra changes (docs/design/infra-assets-proposal.md §6, phase C): the plan card, its approval, and the change history
+ * of a project and of an asset. Staff of the project read them; a DEV or PM asks for a change; who may approve
+ * depends on the environment (§6.3). The project's infra policy: its PM lowers the levels, an admin sets the routine
+ * actions auto-approved on dev and preview.
+ */
+export function infraChangeRoutes(app: FastifyInstance): void {
+  const db = () => app.deps.db
+
+  app.get('/projects/:id/infra-changes', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { limit } = ListQuery.parse(request.query)
+    return listProjectChanges(db(), request.me, id, limit)
+  })
+
+  app.post('/projects/:id/infra-changes', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const input = InfraChangeRequest.parse(request.body)
+    const changeId = await requestInfraChange(app.deps, request.me, id, input)
+    return reply.status(201).send(await getInfraChange(db(), request.me, changeId))
+  })
+
+  /** Break-glass (D12): a change people made outside Yoda, recorded afterwards. */
+  app.post('/projects/:id/infra-changes/emergency', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const input = InfraEmergencyRecord.parse(request.body)
+    const changeId = await recordEmergencyChange(app.deps, request.me, id, input)
+    return reply.status(201).send(await getInfraChange(db(), request.me, changeId))
+  })
+
+  app.get('/infra/assets/:id/changes', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return listAssetChanges(db(), request.me, id)
+  })
+
+  app.get('/infra-changes/:id', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return getInfraChange(db(), request.me, id)
+  })
+
+  app.post('/infra-changes/:id/approve', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { planHash } = InfraChangeApprove.parse(request.body)
+    await approveInfraChange(app.deps, request.me, id, planHash)
+    return getInfraChange(db(), request.me, id)
+  })
+
+  app.post('/infra-changes/:id/reject', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { reason } = InfraChangeReject.parse(request.body ?? {})
+    await rejectInfraChange(app.deps, request.me, id, reason)
+    return getInfraChange(db(), request.me, id)
+  })
+
+  /** ขอแก้ไข: this plan is rejected and a new one is planned with the note; answers the new change. */
+  app.post('/infra-changes/:id/revise', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { note } = InfraChangeRevise.parse(request.body)
+    const next = await reviseInfraChange(app.deps, request.me, id, note)
+    return reply.status(201).send(await getInfraChange(db(), request.me, next))
+  })
+
+  app.post('/infra-changes/:id/cancel', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await cancelInfraChange(app.deps, request.me, id)
+    return getInfraChange(db(), request.me, id)
+  })
+
+  /** A change as code on a host without pipeline webhooks: a DEV or PM records what the pipeline did. */
+  app.post('/infra-changes/:id/pipeline', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { ok, note } = InfraChangePipeline.parse(request.body)
+    await recordInfraPipeline(app.deps, request.me, id, ok, note)
+    return getInfraChange(db(), request.me, id)
+  })
+
+  app.get('/projects/:id/infra-policy', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    return policyOf(db(), id)
+  })
+
+  /**
+   * The project's infra policy (§6.5): its PM (or an admin) sets the level per environment, never above the ceiling
+   * (the schema's: direct on test-like environments, as code on production); only an admin changes the routine
+   * actions auto-approved on dev and preview (D8).
+   */
+  app.put('/projects/:id/infra-policy', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    if (!(await canSeeProject(db(), me, id))) throw notFound()
+    if (!me.isAdmin && !(await rolesOf(db(), me, id)).includes('PM')) throw forbidden()
+    const next = InfraPolicy.parse(request.body)
+    return runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      await lockProject(ctx.tx, id)
+      const current = await policyOf(ctx.tx, id)
+      const sameList = [...current.autoApprove].sort().join(',') === [...next.autoApprove].sort().join(',')
+      if (!sameList && !me.isAdmin) throw forbidden()
+      await ctx.tx.update(projects).set({ infraPolicy: next }).where(eq(projects.id, id))
+      await recordEvent(ctx, { type: 'project.infra_policy_changed', projectId: id, workItemId: null, taskId: null, payload: { infraPolicy: next } })
+      return next
+    })
+  })
+}

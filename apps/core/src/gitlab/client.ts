@@ -239,6 +239,11 @@ export class GitLabClient {
     return this.request('GET', `/projects/${this.proj(projectId)}/issues/${iid}`)
   }
 
+  /** Approves a merge request (at `sha` when given: GitLab refuses if the head moved). */
+  async approveMergeRequest(projectId: number, iid: number, sha: string | null): Promise<void> {
+    await this.request('POST', `/projects/${this.proj(projectId)}/merge_requests/${iid}/approve`, sha ? { sha } : {})
+  }
+
   async updateIssue(projectId: number, iid: number, input: { description: string }): Promise<void> {
     await this.request('PUT', `/projects/${this.proj(projectId)}/issues/${iid}`, input)
   }

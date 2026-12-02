@@ -4,7 +4,8 @@ import { KIND_ICONS } from '~/utils/infra'
 
 /**
  * One infrastructure asset (infra assets §10): facts, owners, links, secret references, source and times, drift,
- * history, and ความเชื่อมโยง. Buttons: ยืนยันว่าถูกต้อง, ขอเปลี่ยนแปลง, สำรวจใหม่, ปลดระวาง.
+ * history, ความเชื่อมโยง and ประวัติการเปลี่ยนแปลง. Buttons: ยืนยันว่าถูกต้อง, ขอเปลี่ยนแปลง (an AI-planned change,
+ * phase C), แก้ไขข้อมูล, สำรวจใหม่, ปลดระวาง.
  */
 const { t } = useI18n()
 const { dateTime, relative } = useDateFormat()
@@ -19,7 +20,12 @@ const retireOpen = ref(false)
 const linkOpen = ref(false)
 const busy = ref(false)
 const actionError = ref('')
-const tab = ref<'facts' | 'graph' | 'history'>('facts')
+const tab = ref<'facts' | 'graph' | 'history' | 'changes'>('facts')
+const router = useRouter()
+const changeOpen = ref(false)
+// ขอเปลี่ยนแปลง (phase C): an active asset of a test-like environment, in a project the person may ask changes for.
+const changeProject = computed(() => asset.value?.projects.find((p) => p.relation === 'owns')?.projectId ?? asset.value?.projects[0]?.projectId ?? null)
+const canRequestChange = computed(() => !!asset.value && asset.value.canEdit && asset.value.state === 'active' && !asset.value.noAi && ['test', 'preview', 'dev'].includes(asset.value.environment) && !!changeProject.value)
 useBreadcrumb(() => (asset.value ? [{ label: asset.value.name }] : []))
 
 async function load() {
@@ -137,7 +143,8 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
           <v-btn v-if="asset.canEdit && asset.state === 'active' && (asset.sourceKind === 'manual' || asset.drift === 'unmanaged')" color="primary" variant="flat" prepend-icon="mdi-check" :loading="busy" data-testid="infra-confirm" @click="confirm">
             {{ asset.drift === 'unmanaged' ? t('infra.actions.adopt') : t('infra.actions.confirm') }}
           </v-btn>
-          <v-btn v-if="asset.canEdit && asset.state === 'active'" variant="tonal" prepend-icon="mdi-pencil-outline" data-testid="infra-edit" @click="editOpen = true">{{ t('infra.actions.change') }}</v-btn>
+          <v-btn v-if="canRequestChange" variant="tonal" prepend-icon="mdi-robot-outline" data-testid="infra-request-change" @click="changeOpen = true">{{ t('infra.actions.change') }}</v-btn>
+          <v-btn v-if="asset.canEdit && asset.state === 'active'" variant="text" prepend-icon="mdi-pencil-outline" data-testid="infra-edit" @click="editOpen = true">{{ t('infra.actions.edit') }}</v-btn>
           <v-btn v-if="asset.sourceId && asset.sourceKind !== 'manual'" variant="text" prepend-icon="mdi-refresh" :disabled="busy || recollectAsked" data-testid="infra-recollect" @click="recollect">
             {{ recollectAsked ? t('infra.sources.requested') : t('infra.actions.recollect') }}
           </v-btn>
@@ -154,6 +161,7 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
             <v-tab value="facts">{{ t('infra.tabs.facts') }}</v-tab>
             <v-tab value="graph" data-testid="infra-tab-graph">{{ t('infra.tabs.graph') }}</v-tab>
             <v-tab value="history">{{ t('infra.tabs.history') }}</v-tab>
+            <v-tab value="changes" data-testid="infra-tab-changes">{{ t('infra.changes.history.title') }}</v-tab>
           </v-tabs>
         </template>
       </PageHeader>
@@ -240,6 +248,10 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
           <v-card><div class="card-body"><InfraGraph v-if="tab === 'graph'" :asset-id="asset.id" /></div></v-card>
         </v-window-item>
 
+        <v-window-item value="changes">
+          <InfraChangeHistory v-if="tab === 'changes'" :asset-id="asset.id" />
+        </v-window-item>
+
         <v-window-item value="history">
           <v-card>
             <ul class="plain-list card-body" data-testid="infra-history">
@@ -253,6 +265,7 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
         </v-window-item>
       </v-window>
 
+      <InfraChangeDialog v-if="asset.projects[0]" v-model="changeOpen" :project-id="changeProject!" :asset-ids="[asset.id]" :environment="asset.environment" @created="(v) => router.push(`/infra/changes/${v.id}`)" />
       <InfraAssetDialog v-model="editOpen" :project-id="asset.projects[0]?.projectId ?? null" :asset="asset" :people="people" @saved="load" />
       <ConfirmDialog v-model="retireOpen" :title="t('infra.retire.title', { name: asset.name })" :text="t('infra.retire.text')" :confirm-label="t('infra.actions.retire')" destructive :busy="busy" :error="actionError" @confirm="retire" />
       <AppDialog v-model="linkOpen" :title="t('infra.links.add')" size="form" :busy="busy">

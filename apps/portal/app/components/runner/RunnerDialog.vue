@@ -44,12 +44,14 @@ const opts = <T extends string>(values: readonly T[], prefix: string) => values.
 const kindItems = computed(() => opts(RunnerKind.options, 'runners.kind'))
 const accountItems = computed(() => opts(AccountType.options, 'runners.accountType'))
 // An infra runner collects infrastructure facts only (infra assets §6.5); other runners never get that capability.
-const capabilityItems = computed(() => opts(RunnerCapability.options.filter(c => (kind.value === 'infra') === (c === 'infra')), 'runners.capability'))
+// With `infra-apply` (phase C) it also runs approved infra changes on test-like environments.
+const infraCap = (c: string) => c === 'infra' || c === 'infra-apply'
+const capabilityItems = computed(() => opts(RunnerCapability.options.filter(c => (kind.value === 'infra') === infraCap(c)), 'runners.capability'))
 watch(kind, (k) => {
   if (k === 'infra') {
     capabilities.value = ['infra']
     mode.value = 'unattended'
-  } else if (capabilities.value.includes('infra')) capabilities.value = ['code-change']
+  } else if (capabilities.value.some(infraCap)) capabilities.value = ['code-change']
 })
 const modeItems = computed(() => opts(RunnerMode.options, 'runners.mode'))
 const ownerItems = computed(() => staff.value.filter(p => p.isStaff).map(p => ({ title: p.displayName, subtitle: p.username, value: p.id })))

@@ -4,6 +4,7 @@ import {
   AgentTaskState,
   DiscussionState,
   Health,
+  InfraChangeState,
   IssueSyncStatus,
   KnowledgeStatus,
   MasterKeyView,
@@ -48,6 +49,7 @@ const DOMAINS: Record<StatusKind, readonly string[]> = {
   grant: ['active', 'idle', 'revoked'],
   infra: ['retired', 'drifted', 'missing', 'unmanaged', 'due', 'certExpired', 'certUrgent', 'certSoon', 'patientData', 'noAi'],
   infraSource: ['ok', 'failed', 'never'],
+  infraChange: InfraChangeState.options,
   severity: ['blocker', 'critical', 'major', 'minor', 'trivial'],
   masterKey: MasterKeyView.shape.status.options,
 }

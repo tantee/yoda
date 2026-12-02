@@ -27,6 +27,8 @@ export type ExecutorInput = {
     toolRules?: string[]
     /** A write task (phase 5): the folder (relative to the cwd) of the one repository the agent may change. */
     write?: string | null
+    /** An infra change task (core 1.29+): the agent may record its plan (`propose_infra_change`). */
+    infraChange?: boolean
   }
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener

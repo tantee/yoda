@@ -40,7 +40,7 @@ const FIELDS: Record<ConfiguredSourceKind, { key: string; type?: 'bool' | 'list'
   compose: [{ key: 'repo' }, { key: 'path' }, { key: 'environment' }],
   'code-host-env': [],
   proxmox: [{ key: 'url' }, { key: 'credential' }, { key: 'verifyTls', type: 'bool' }],
-  'infra-panel': [{ key: 'appctlUrl' }, { key: 'infractlUrl' }, { key: 'credential' }, { key: 'host' }],
+  'infra-panel': [{ key: 'appctlUrl' }, { key: 'infractlUrl' }, { key: 'credential' }, { key: 'host' }, { key: 'ciCredential' }, { key: 'syntheticDataOnly', type: 'bool', off: true }],
   dns: [{ key: 'names', type: 'list' }, { key: 'fromInventory', type: 'bool', off: true }],
   tls: [{ key: 'endpoints', type: 'list' }, { key: 'fromInventory', type: 'bool', off: true }],
 }
@@ -81,7 +81,7 @@ function settings(): Record<string, unknown> {
     if (f.type === 'bool') out[f.key] = f.off ? v === true : v !== false
     else if (f.type === 'list') out[f.key] = String(v ?? '').split(/[\n,]+/).map((x) => x.trim()).filter(Boolean)
     else if (typeof v === 'string' && v.trim()) out[f.key] = v.trim()
-    else if (f.key === 'appctlUrl' || f.key === 'infractlUrl' || f.key === 'host') out[f.key] = null
+    else if (f.key === 'appctlUrl' || f.key === 'infractlUrl' || f.key === 'host' || f.key === 'ciCredential') out[f.key] = null
   }
   return out
 }
@@ -185,14 +185,14 @@ async function remove() {
           :model-value="f.off ? s[f.key] === true : s[f.key] !== false"
           color="primary"
           inset
-          :hide-details="f.key !== 'fromInventory'"
-          :hint="f.key === 'fromInventory' ? t('infra.sources.fromInventoryHint') : ''"
+          :hide-details="f.key !== 'fromInventory' && f.key !== 'syntheticDataOnly'"
+          :hint="f.key === 'fromInventory' ? t('infra.sources.fromInventoryHint') : f.key === 'syntheticDataOnly' ? t('infra.sources.syntheticHint') : ''"
           persistent-hint
           :label="t(`infra.sources.field.${f.key}`)"
           @update:model-value="(v) => (s[f.key] = !!v)"
         />
         <v-textarea v-else-if="f.type === 'list'" v-model="s[f.key] as string" :label="t(`infra.sources.field.${f.key}`)" :hint="t('infra.sources.listHint')" persistent-hint rows="3" auto-grow spellcheck="false" />
-        <v-text-field v-else v-model="s[f.key] as string" :label="t(`infra.sources.field.${f.key}`)" :hint="f.key === 'credential' ? t('infra.sources.credentialHint') : ''" persistent-hint spellcheck="false" autocapitalize="off" />
+        <v-text-field v-else v-model="s[f.key] as string" :label="t(`infra.sources.field.${f.key}`)" :hint="f.key === 'credential' ? t('infra.sources.credentialHint') : f.key === 'ciCredential' ? t('infra.sources.ciCredentialHint') : ''" persistent-hint spellcheck="false" autocapitalize="off" />
       </template>
       <div class="d-flex flex-wrap ga-4 align-center mt-2">
         <v-text-field v-model.number="intervalHours" type="number" min="1" max="168" :label="t('infra.sources.interval')" :suffix="t('infra.sources.hours')" class="interval" />

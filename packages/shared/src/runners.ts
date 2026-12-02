@@ -16,7 +16,7 @@ export type AccountType = z.infer<typeof AccountType>
  * runner takes agent tasks (docs/design/agent-tasks-proposal.md) when it also asks for them; `agent-write` (§5.2,
  * phase 5): it may also take agent tasks that write to a repository (a `yoda/agent-*` branch and a merge request).
  */
-export const RunnerCapability = z.enum(['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write', 'infra'])
+export const RunnerCapability = z.enum(['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write', 'infra', 'infra-apply'])
 export type RunnerCapability = z.infer<typeof RunnerCapability>
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)

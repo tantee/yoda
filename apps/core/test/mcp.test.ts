@@ -29,6 +29,7 @@ const TOOLS = [
   'open_merge_request',
   'submit_result',
   'ask_human',
+  'propose_infra_change',
   'release_task',
   'web_search',
   'fetch_url',
@@ -148,13 +149,16 @@ describe('MCP server', () => {
     expect(row!.version).toBe('1.20.1')
   })
 
-  it('gives an infra runner the collector tools only, and other runners none of them', async () => {
+  it('gives an infra runner the collector and change-step tools only, and other runners none of them', async () => {
     const infra = await connect((await addRunner('collector', 'infra')).token)
-    expect((await infra.listTools()).tools.map((t) => t.name).sort()).toEqual(['infra_list_sources', 'report_infra_snapshot'])
+    expect((await infra.listTools()).tools.map((t) => t.name).sort()).toEqual(['infra_claim_step', 'infra_list_sources', 'record_infra_verification', 'report_infra_snapshot', 'report_infra_step'])
     expect(await ok(infra, 'infra_list_sources', {})).toEqual({ sources: [] })
+    // Without infra-apply (and 1.29+), no change step is ever handed out.
+    expect(await ok(infra, 'infra_claim_step', {})).toEqual({ step: null })
     const normal = await connect((await addRunner('r1')).token)
     const names = (await normal.listTools()).tools.map((t) => t.name)
     expect(names).not.toContain('report_infra_snapshot')
+    expect(names).not.toContain('infra_claim_step')
     expect(names).toContain('infra_context')
   })
 

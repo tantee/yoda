@@ -172,7 +172,7 @@ act for their owner: results and notes show as "AI on behalf of <owner>".
 
 **Add a runner.** In the portal's **Runners** page, staff add runners for their own machines; admins add
 server runners and choose the staff owner. Pick the account type, capabilities (`code-change`, `analyze-repo`,
-`run-tests`, `agent`; an **infra** runner has `infra` only, see [Infrastructure assets](#infrastructure-assets)), mode (on demand or unattended), max concurrency and optional working hours. The dialog then shows a
+`run-tests`, `agent`; an **infra** runner has `infra`, and optionally `infra-apply`, see [Infrastructure assets](#infrastructure-assets)), mode (on demand or unattended), max concurrency and optional working hours. The dialog then shows a
 **one-time pairing code** (`ABCD-2345`, 15 minutes, once) and the command that installs and pairs the runner on the
 machine; the machine trades the code for its token (`POST /runner-pairing`), so the token is never shown or copied.
 **Pair a machine…** on an existing runner makes a new code; redeeming it replaces the runner's token. With **Show
@@ -533,6 +533,37 @@ on, imported or collected facts, and read access for the AI. Operating it: [runb
   `aiScope` drops noAi assets; a *masked* asset (patient data, or every asset in `summary` mode) gets an alias, loses
   its title, notes, id and locating attributes, and cannot be looked up by its real name (`masked`, `lookupMatches`).
 - **Portal**: the project tab (`components/infra/Tab.vue`), `/infra`, `/infra/assets/:id`, `/infra/sources`.
+
+### Infrastructure changes (phase C)
+
+Phase C of the proposal: AI changes to test, preview and dev environments, approved by people. Operating it:
+[runbook, section 8c](operations.md#8c-infrastructure-changes-1290).
+
+- **Data** (migration `0046_infra_changes`): `infra_changes` (environment, level `code` | `panel`, state, origin
+  `person` | `auto` | `rollback` | `emergency`, scope `asset_ids`, the plan and its hash, the MR, approvals, the
+  step an infra runner holds, `before`, apply / verify / rollback results, `rollback_of`), one live change per
+  project and environment (a unique partial index), never deleted (trigger `infra_changes_keep`);
+  `projects.infra_policy`.
+- **Service** (`apps/core/src/infra/changes.ts`): a request inserts an `infra-change` agent task (preset in
+  `packages/shared/src/agent-tasks.ts`; write branch `yoda/infra-<8 hex>-<slug>` for a change as code, the phase 5
+  write machinery). The run calls `propose_infra_change` (MCP; refused outside the scope, for another panel
+  instance or with a secret, logged as `infra.change.refused`); `infraPlanSubmitted` moves it on when the run
+  submits. `planHashOf` is what approvers sign; `approvalRight` is D8 and D14; `autoApproval` handles the admin's
+  routine list and rollbacks (pre-filled). Level C: `infraMrMerged` and `infraPipelineResult` from the GitLab and
+  GitHub webhooks (or `POST /infra-changes/:id/pipeline`), `startCodeRollback` on failure. Level T: `claimInfraStep`,
+  `reportInfraStep`, `recordInfraVerification` for infra runners with `infra-apply` (1.29+), `startPanelRollback`.
+  `sweepInfraChanges` runs with the lease sweep (plan failed, plan expired, no infra runner, step timed out).
+- **API** (`apps/core/src/routes/infra-changes.ts`): `GET/POST /projects/:id/infra-changes`,
+  `POST /projects/:id/infra-changes/emergency`, `GET /infra/assets/:id/changes`, `GET /infra-changes/:id`,
+  `POST /infra-changes/:id/approve|reject|revise|cancel|pipeline`, `GET/PUT /projects/:id/infra-policy`.
+- **Runner** (`apps/runner/src/infra/apply.ts`): with `infra.apply` the infra loop also asks for steps every
+  `stepSeconds`; dry run, apply (`base_changed` when the panel's fresh dry run differs from the approved one),
+  verify (instance, job, the panel's audit) and rollback, over HTTPS with the CI credential pinned to the panel's
+  host. Agents get `propose_infra_change` only on an `infra-change` task (`agentInfraChangeTools`).
+- **Portal**: `components/infra/ChangeDialog.vue` (ขอเปลี่ยนแปลง), `ChangeCard.vue` (the plan card),
+  `ChangeHistory.vue`, `PolicyDialog.vue`, `EmergencyDialog.vue`, `/infra/changes/:id`.
+- **Tests**: `apps/core/test/infra-changes.test.ts`, `apps/runner/test/infraApply.test.ts` (fake panel),
+  `apps/portal/test/infraChanges.test.ts`.
 
 ## Yoda Tester by hand (DEV ONLY)
 

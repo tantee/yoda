@@ -244,6 +244,11 @@ export class GitHubHost implements CodeHost {
     return changeRequestOf((await this.client.request<GhPull>('GET', `/repos/${enc(repo.path)}/pulls/${n}`, undefined, { as: this.as(repo) })).data)
   }
 
+  /** An approving review (at `sha` when given). GitHub refuses one on the account's own pull request. */
+  async approveChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<void> {
+    await this.client.request('POST', `/repos/${enc(repo.path)}/pulls/${n}/reviews`, { event: 'APPROVE', ...(sha ? { commit_id: sha } : {}), body: 'Approved in Yoda (infra change plan).' }, { as: this.as(repo) })
+  }
+
   /** Opens the pull request; GitHub's 422 "already exists" returns the open one for that branch (idempotent). */
   async openChangeRequest(repo: HostRepoRef, input: OpenChangeRequest) {
     const base = `/repos/${enc(repo.path)}/pulls`

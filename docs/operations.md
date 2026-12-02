@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.28.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.29.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -416,26 +416,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.28.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.29.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.28.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.29.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.28.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.28.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.28.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.29.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.29.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.29.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.28.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.29.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.28.1 --dir /srv/yoda
+     sh install.sh --version 1.29.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.28.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.29.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -480,7 +480,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.28.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.29.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -996,7 +996,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.28.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.29.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1063,9 +1063,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.28.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.29.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.28.1` pins the release; without it, the latest):
+   (`--version 1.29.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1589,7 +1589,9 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
     `yoda-runner doctor`
 - **Infra runners** (1.28.0): a runner of kind **infra** (capability `infra` only) works no tasks; it collects
   infrastructure facts for the inventory (section 8b). Give it its own machine or container with network reach to
-  Proxmox, the infra-control-panel and the DNS and TLS endpoints, and read-only credentials only.
+  Proxmox, the infra-control-panel and the DNS and TLS endpoints, and read-only credentials only. From 1.29.0 an
+  admin may also give it `infra-apply`: it then runs approved direct changes on test-like environments through the
+  panel's CI API (section 8c), with a CI-scoped token and `infra.apply: true` in its config.
 - `RUNNER_LEASE_SECONDS` (600) is how long a claim survives without a heartbeat; `MCP_ENABLED=false` turns
   the runner endpoint off.
 - **Held runs** (1.25): past the lease, a run is held for its runner for `RUNNER_HOLD_HOURS` (24) from its last
@@ -1725,6 +1727,95 @@ names and addresses join the web query filter's block list.
 expiring within 30 and 7 days (and expired ones), and about databases whose `lastBackupAt` is older than
 `backupMaxAgeHours` (default 26). Hand-entered assets nobody confirmed within the project's review period show
 **อาจล้าสมัย** (possibly outdated) until an owner presses **ยืนยันว่าถูกต้อง** (still correct).
+
+## 8c. Infrastructure changes (1.29.0)
+
+The AI can plan changes to **test, preview and dev** environments, and people approve them before anything is
+applied (phase C of the [infra assets proposal](design/infra-assets-proposal.md): D5, D8, D9, D11, D13, D14,
+D15). Production and shared hosts are never changed here. Every change follows the same path:
+
+**plan (AI) → dry run → people approve → apply (pipeline or panel) → verify → roll back on failure**
+
+A DEV or PM opens an asset or the project's **Infrastructure** tab and presses **ขอเปลี่ยนแปลง** (request a change).
+They give the goal, the environment and the assets the plan may touch (its scope, at most 20), and choose how the
+change is made:
+
+| Level | Who applies it | Needs |
+|---|---|---|
+| **As code** (merge request) | the repository's pipeline, after people approve in Yoda and merge in GitLab/GitHub (Yoda never merges) | a repository the project lets agent tasks write (**AI → Repositories agent tasks may change**) and a runner with `agent-write` at 1.29.0 or later |
+| **Directly through the panel** (test-like environments only) | the infra runner, through infra-control-panel's CI API | a panel stack in the scope, its source marked synthetic-data-only with a CI credential, and an infra runner with `infra-apply` at 1.29.0 or later |
+
+**The plan.** An `infra-change` agent task (on a runner, never the gateway) reads the inventory and calls
+`propose_infra_change` with what will change (each field from → to), the affected assets, its dry run
+(`docker compose config`, `tofu plan`, `ansible --check`), the expected downtime, how to roll back, what to verify
+and, for the panel, the exact action. As code, it pushes the change to its own branch (`yoda/infra-<8 hex>-<slug>`)
+and opens an MR, with the 1.27.1 git isolation and branch-only pushes. Core refuses a plan that names an asset
+outside the scope, acts on another panel instance, or holds anything that looks like a secret; each refusal is logged
+(`infra.change.refused`). For the panel, the infra runner then asks the panel for its own dry run (`dryRun: true`,
+nothing changes) and that answer is what people approve.
+
+**Approval** (the plan card: **อนุมัติ**, **ขอแก้ไข**, **ไม่อนุมัติ**). Approvers sign the plan's hash: a plan that
+changed after they opened it, or an MR whose head moved off the planned commit, is refused (`plan_changed`). A plan is
+valid for 24 hours. On dev and preview, a DEV or PM of the project approves; on test, an owner of an affected asset may
+too. A patient-data asset also needs its owner (or an admin), and is never changed directly through the panel. As code,
+the approval is also given in GitLab/GitHub (best effort; the host's own rules stay in charge).
+
+**Auto-approval** (admins only: **Infrastructure → Change policy**): routine actions (reseed, update an image, extend
+a preview, renew a certificate, restart) the admin lists are approved without a person, on **dev and preview only**,
+when the person who asked is a person (never auto mode), the dry run passed and no asset holds patient data. A change
+the system starts (auto mode) may be planned, but it is never applied until a person approves it (D9). Drift is never
+fixed automatically (D11).
+
+**Applying.**
+- *As code*: after the merge, the default branch's pipeline applies it. GitLab pipeline webhooks record the result;
+  on GitHub (or without webhooks) a DEV or PM presses **บันทึกผล pipeline** on the plan card. Success asks the
+  affected assets' sources to collect again (drift alerts follow if the facts differ). A failed pipeline fails the change
+  and starts a rollback plan (revert the MR) with the approval pre-filled.
+- *Directly*: the infra runner runs the panel's dry run again and stops if it now differs from the approved one
+  (`base_changed`: nothing applied). Then it reads the instance as it is (for rollback), applies it (`PUT …?wait`), and
+  verifies: the instance runs, its deployment job succeeded, and the panel's audit (`/api/inventory/audit`) shows the
+  call. A failed apply or verify creates a rollback change that restores the instance as it was (or removes one the
+  change created), approved in advance by the change's approver; the same runner runs it at once.
+
+**Limits** (D15): 20 assets per change, one change in flight per project and environment (`change_in_flight`), plans
+valid 24 hours, plan runs 30 minutes (one hour at most), and a step held over 30 minutes fails (`step_timed_out`)
+for people to check. Change rows are never deleted (a database trigger refuses it). **บันทึกการแก้ไขฉุกเฉิน**
+(record an emergency change) lets project staff record a change made outside Yoda, so the history stays complete.
+
+**Policy per project** (its PM, or an admin; **Infrastructure → Change policy**): the most each environment allows:
+read only, as code only, or as code and directly (dev, preview and test default to both; production is at most "as
+code", and this release never changes production).
+
+**Set up direct changes on an infra runner.**
+
+1. On infra-control-panel, run with `SYNTHETIC_DATA_ONLY=true` and create a **CI-scoped** token for Yoda. The
+   panel's dry run and audit (its MR !84) are needed; a panel without the audit API still applies, and verify then
+   skips the audit check.
+2. On the infra runner's machine, add the CI token as a named credential pinned to the panel's host, and turn on
+   apply (it is off by default):
+
+   ```json
+   "infra": {
+     "credentials": {
+       "panel-inventory": { "file": "~/.config/yoda-runner/panel-inventory.token", "hosts": ["appctl.example.org"] },
+       "panel-ci": { "file": "~/.config/yoda-runner/panel-ci.token", "hosts": ["appctl.example.org"] }
+     },
+     "apply": true,
+     "stepSeconds": 30
+   }
+   ```
+
+   `stepSeconds` is how often the runner asks core for a change step while apply is on (collecting still follows
+   `pollMinutes`). The runner holds no database credential and no patient data (D14).
+3. Portal → **Runners**: give the infra runner the capability **Apply approved changes to test environments**
+   (`infra-apply`).
+4. In `/infra/sources`, edit the infra-control-panel source: set **CI credential name** (`panel-ci`) and turn on
+   **This host holds synthetic data only** once the panel really runs with `SYNTHETIC_DATA_ONLY=true`. Without both,
+   no direct change is offered for its stacks.
+
+Events (project timeline and audit): `infra.change.requested`, `planned`, `approved`, `rejected`, `applied`,
+`verified`, `rolled_back`, `failed`, `cancelled`, `refused`, `infra.emergency.recorded` and
+`project.infra_policy_changed`. Failures notify the person who asked and the approvers (`infra_alert`).
 
 ## 9. Email, LINE and Telegram
 

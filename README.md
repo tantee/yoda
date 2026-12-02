@@ -7,7 +7,7 @@
 **The AI work portal for an IT department: AI drafts every step, people review, decide and approve.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/tantee/yoda/ci.yml?branch=main&label=CI)](https://github.com/tantee/yoda/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-1.28.1-1F5FBF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.29.0-1F5FBF)](CHANGELOG.md)
 [![UI: ไทย | English](https://img.shields.io/badge/UI-%E0%B9%84%E0%B8%97%E0%B8%A2%20%7C%20English-1F5FBF)](docs/README.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1F5FBF)](LICENSE)
 
@@ -55,7 +55,7 @@ its HTTPS:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.28.1 --dir /srv/yoda
+  sh -s -- --version 1.29.0 --dir /srv/yoda
 ```
 
 No Keycloak yet? `--with-keycloak` adds a built-in one, so Yoda signs people in on its own at
@@ -89,17 +89,17 @@ mismatch stops it before anything is unpacked.
 Download `install.sh` with the release's checksums, check the signature, then run it:
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.28.1/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.28.1/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.28.1/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.29.0/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.29.0/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.29.0/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.28.1' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.29.0' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.28.1 --dir /srv/yoda
+  sh install.sh --version 1.29.0 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
-exit status), `grep` that the signed trusted comment names this release (`Trusted comment: yoda release 1.28.1`;
+exit status), `grep` that the signed trusted comment names this release (`Trusted comment: yoda release 1.29.0`;
 a different version means you downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing
 runs if any of them fails. Use the latest release from [GitHub Releases](https://github.com/tantee/yoda/releases);
 for another release, change the version in the URLs, the `grep` and `--version`.
@@ -127,7 +127,7 @@ curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
 It checks the new release's signed bundle the same way as an install. It copies the files it will replace to
 `/srv/yoda/.upgrade-backup/<old version>-<time>/`, unpacks the new compose files, Caddyfile and `deploy.sh`, and
 runs the new `deploy.sh`. It never changes `.env` or the data volumes. It refuses to go to an older release unless
-you pass `--force`. Add `--version 1.28.1` to pin the release. This works from any install, 1.2.0 and 1.3.0
+you pass `--force`. Add `--version 1.29.0` to pin the release. This works from any install, 1.2.0 and 1.3.0
 included. Before 1.4.1, `YODA_VERSION=<version> sh ops/deploy/deploy.sh` replaced only the images, so do not use
 it to upgrade an older install ([install guide, upgrading](docs/guides/install.md#upgrading)).
 

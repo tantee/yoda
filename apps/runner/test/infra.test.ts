@@ -284,6 +284,8 @@ describe('agent tool lists', () => {
       credentials: { 'pve-ro': { env: 'PVE_TOKEN', hosts: ['pve.example.org:8006'] } },
       pollMinutes: 15,
       timeoutSeconds: 30,
+      apply: false,
+      stepSeconds: 30,
     })
     // Every credential lists where it may be sent.
     expect(RunnerConfig.safeParse({ ...base, infra: { credentials: { 'pve-ro': { env: 'PVE_TOKEN' } } } }).success).toBe(false)

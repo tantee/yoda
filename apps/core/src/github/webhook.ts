@@ -6,6 +6,7 @@ import type { Tx } from '../db/client.js'
 import { codeHostConnections, codeHostInstallations, gitlabDeliveries, mergeRequests, projectRepos } from '../db/schema.js'
 import { upsertDeployment } from '../gitlab/environments.js'
 import { markSourcesChanged, pushedFiles } from '../knowledge/due.js'
+import { infraMrMerged } from '../infra/changes.js'
 import { markInfraSourcesChanged } from '../infra/collect.js'
 import { queueSweepForRepos } from '../test-env/service.js'
 import { recordIssueNote, upsertMergeRequest, type WebhookResult } from '../gitlab/webhook.js'
@@ -136,6 +137,8 @@ async function onPullRequest(ctx: WorkCtx, e: z.infer<typeof PullEvent>, scope: 
     mergeCommitSha: cr.mergeCommitSha ?? null,
     draft: cr.draft,
   })
+  // An approved infra change as code was merged: its pipeline now applies it; a person records the result (§6.1).
+  if (cr.state === 'merged') for (const repo of await reposOf(ctx.tx, e.repository.id, scope)) await infraMrMerged(ctx, repo.id, cr.number)
   if (rows === null) return IGNORED
   // New commits: the earlier checks no longer apply until the new ones report.
   if (e.action === 'synchronize') ctx.jobs.push(...rows.map((id) => ({ name: 'code-checks-refresh' as const, id })))

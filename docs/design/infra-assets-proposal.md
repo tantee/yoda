@@ -1,6 +1,8 @@
 # Infrastructure assets: an inventory Yoda's AI can read and change (proposal)
 
 Status: **approved 2026-12-02**: the owner approved every §12 recommendation (D1–D16) as written.
+Phases A and B shipped in 1.28.0; phase C (changes to test, preview and dev through approved plans) in 1.29.0
+([runbook, section 8c](../operations.md#8c-infrastructure-changes-1290)).
 
 Owner request: "Can we make Yoda store infrastructure assets, which we may ask AI to manipulate?" The team wants
 Yoda to know each project's infrastructure (servers, containers, databases, DNS, certificates, environments) and to

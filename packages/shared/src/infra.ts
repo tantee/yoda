@@ -345,6 +345,13 @@ const SourceSettings = {
     infractlUrl: z.string().trim().url().max(300).nullable().default(null),
     credential: z.string().trim().min(1).max(80),
     host: z.string().trim().max(200).nullable().default(null),
+    /**
+     * Infra changes (phase C, level T): the runner credential holding the panel's CI-scoped token, by name; none: no
+     * direct changes through this panel. Only on a panel the admin marks `syntheticDataOnly` (its host runs with
+     * `SYNTHETIC_DATA_ONLY=true`, so no real data can be imported).
+     */
+    ciCredential: z.string().trim().min(1).max(80).nullable().default(null),
+    syntheticDataOnly: z.boolean().default(false),
   }),
   /**
    * DNS and TLS sources check the listed names / `host:port` addresses. With none listed and `fromInventory` on

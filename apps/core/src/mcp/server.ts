@@ -26,6 +26,9 @@ import {
   InfraContextInput,
   InfraGraphInput,
   ListSourcesInput,
+  ProposeInfraChangeInput,
+  RecordInfraVerificationInput,
+  ReportInfraStepInput,
   ReportSnapshotInput,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
@@ -40,6 +43,7 @@ import { agentArtifactTemplate, agentAttachArtifact, agentReadAttachment, agentR
 import { agentListStale, agentMarkChecked, agentWriteKnowledge } from '../agent-tasks/knowledge.js'
 import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
+import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
 import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
@@ -229,6 +233,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: InfraGraphInput,
       run: (i) => infraGraphForRun(deps, rc, i),
     }),
+    propose_infra_change: tool({
+      description:
+        "Infra change tasks only: record the plan of the change you prepared (you never apply it). Give a one-line summary (Thai first), each field from → to, every affected asset (kind and the name infra_context shows: only the change's scope), the dry run you ran with its output, the expected downtime, how to roll it back, the checks that prove it worked, the routine action it is if any, and for a direct test-environment change the infra-control-panel action (instance, templateId, images, reseed). Never a secret value. Call again to replace the plan. People approve it before anything is applied. Returns { changeId, affectedAssets }.",
+      input: ProposeInfraChangeInput,
+      run: (i) => proposeInfraChange(deps, rc, i),
+    }),
     release_task: tool({
       description:
         'Give the task back without a result. Set failed: true when you tried and could not do it. Ends the run. Returns { released: true }.',
@@ -251,6 +261,24 @@ function infraRunnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<
       description: 'The infrastructure sources this infra runner collects (Proxmox, infra-control-panel, DNS, TLS), with what to read and the name of the local credential. dueOnly (default true): only those due now. Returns { sources }.',
       input: ListSourcesInput,
       run: async (i) => ({ sources: await collectorSources(deps.db, rc, i.dueOnly) }),
+    }),
+    infra_claim_step: tool({
+      description:
+        'Runners with infra-apply only: the next step of an infra change this runner runs on a test-like environment (dry_run, apply, verify or rollback), with the panel address, the names of the local credentials to call it with, the approved action and dry run, and what the instance was before apply. Returns { step } (null when there is nothing to do).',
+      input: z.object({}),
+      run: async () => ({ step: await claimInfraStep(deps, rc) }),
+    }),
+    report_infra_step: tool({
+      description:
+        'Report a dry run (the panel\'s answer), an apply (ok, or the error: base_changed when the fresh dry run differs from the approved one; the instance before apply; the panel status and job status) or a rollback. Never include tokens, environment variables or container output. Returns { state }.',
+      input: ReportInfraStepInput,
+      run: (i) => reportInfraStep(deps, rc, i),
+    }),
+    record_infra_verification: tool({
+      description:
+        'Report the checks after an apply (the instance is running, its deployment job succeeded, the panel audit shows the call). ok false starts the rollback. Returns { state }.',
+      input: RecordInfraVerificationInput,
+      run: (i) => recordInfraVerification(deps, rc, i),
     }),
     report_infra_snapshot: tool({
       description:
@@ -280,7 +308,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.28.1' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.29.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

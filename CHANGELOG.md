@@ -4,6 +4,53 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.29.0 — 2026-12-03
+
+Infrastructure changes, phase C: the AI plans changes to **test, preview and dev** environments, and people approve
+them before anything is applied ([proposal](docs/design/infra-assets-proposal.md): D5, D8, D9, D11, D13, D14, D15).
+Production and shared hosts are never changed. Upgrading runs one migration (`0046_infra_changes`). Runners need no
+update to keep working; planning a change needs an agent runner at 1.29.0, and direct changes an **infra runner** at
+1.29.0 with `infra-apply`. Setup: [runbook, section 8c](docs/operations.md#8c-infrastructure-changes-1290).
+
+### Plan, approve, apply, verify, roll back
+
+- **ขอเปลี่ยนแปลง** (request a change) on an asset's page or the project's Infrastructure tab (DEVs and PMs): the
+  goal, the environment, the assets the plan may touch (at most 20) and how: **as code** (the AI changes a repository
+  on its own `yoda/infra-…` branch and opens an MR; the pipeline applies it after approval and merge; Yoda never
+  merges) or **directly through infra-control-panel** (test-like hosts with synthetic data only).
+- The plan run (an `infra-change` agent task, runner only) hands back its plan with `propose_infra_change`: each value
+  from → to, the affected assets, its dry run, the expected downtime, the rollback and the checks. Core refuses a plan
+  that reaches outside the scope, acts on another panel instance or holds a secret, and logs it. For a direct change
+  the infra runner also asks the panel for its own dry run.
+- **The plan card** (แผนการเปลี่ยนแปลง): **อนุมัติ**, **ขอแก้ไข** (plan again with a note) or **ไม่อนุมัติ**. A DEV or
+  PM approves (on test, also an owner of an affected asset); a patient-data asset also needs its owner. Approvals sign
+  the plan's hash, so a plan that changed (or an MR whose head moved) is refused; plans are valid 24 hours. As code,
+  the approval is also given in GitLab/GitHub.
+- **Applying**: after the merge, the pipeline (GitLab webhooks record it; on GitHub, **บันทึกผล pipeline**); directly,
+  the infra runner re-runs the panel's dry run (a different answer stops it: `base_changed`), applies, and verifies the
+  instance, its deployment job and the panel's audit. A failed apply, verify or pipeline rolls back: the instance as
+  it was, or a revert MR, with the approval pre-filled.
+- **Auto-approval** for routine actions an admin lists (reseed, update an image, extend a preview, renew a
+  certificate, restart), on dev and preview only. Auto mode may plan but never applies without a person (D9); drift
+  is never fixed automatically (D11).
+- **Limits**: one change in flight per project and environment, 30-minute plan runs and steps, 24-hour plans; change
+  records are never deleted. **บันทึกการแก้ไขฉุกเฉิน** records a change made outside Yoda. **ประวัติการเปลี่ยนแปลง**
+  on each asset.
+- **Change policy** per project (its PM): read only, as code, or also directly, per environment; production at
+  most as code (not used in this release).
+
+### Runner 1.29.0
+
+- Infra runners: `infra.apply: true` and the `infra-apply` capability run approved direct changes through the panel's
+  CI API with a CI-scoped token, pinned by host and sent over HTTPS only; `infra.stepSeconds` (30) sets how often they
+  ask for a step. No database credential and no patient data on the infra runner (D14).
+- Agent runners allow `propose_infra_change` on `infra-change` tasks only.
+
+### Also
+
+- The asset page's edit button is now **แก้ไขข้อมูล** (edit record); **ขอเปลี่ยนแปลง** requests a change.
+- infra-control-panel sources: **CI credential name** and **This host holds synthetic data only** (admins).
+
 ## 1.28.1 — 2026-12-03
 
 A fix for runners on macOS (and other gits that read an extra config file), broken since 1.27.1. Update runners to

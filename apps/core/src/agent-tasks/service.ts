@@ -112,7 +112,8 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
   if (outputs.includes('artifact') && (!artifactFormat || !p.formats.includes(artifactFormat))) throw unprocessable('format_not_offered')
   if (!outputs.includes('artifact') && spec.artifactFormat) throw unprocessable('format_not_offered')
   const needs = artifactNeeds(artifactFormat, p.needs)
-  const route = lightRunnable({ repoIds, exec, outputs, needs, artifactFormat }) ? 'gateway' : 'runner'
+  // An infra change's plan (infra assets §6.1) always runs on a runner: it proposes the plan through the runner's MCP tools.
+  const route = p.presetKey !== 'infra-change' && lightRunnable({ repoIds, exec, outputs, needs, artifactFormat }) ? 'gateway' : 'runner'
   const granted = writeRepoId ? (spec.writeGrantedBy ?? null) : null
   const state = writeRepoId && !granted ? 'approval' : (spec.state ?? 'queued')
   const id = randomUUID()
