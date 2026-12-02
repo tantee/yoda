@@ -13,7 +13,7 @@ export type ExecutorInput = {
    * An agent task (read-only, report out): the executor uses the read-only agent profile instead of the code
    * profile; `exec` adds the runner's `agentExecTools` (commands the agent may run).
    */
-  agent?: { exec: boolean }
+  agent?: { exec: boolean; web?: boolean }
 }
 
 export type ExecutorResult = {

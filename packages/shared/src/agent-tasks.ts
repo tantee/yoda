@@ -105,6 +105,8 @@ export const AgentTaskCreate = z.object({
   /** Run commands from the runner's allowed list; default: the preset's. */
   exec: z.boolean().optional(),
   timeoutMinutes: z.number().int().min(AGENT_MIN_TIMEOUT_MINUTES).max(AGENT_MAX_TIMEOUT_MINUTES).optional(),
+  /** May the agent search the web and read pages through core (D6); default on. The project and department switches still apply. */
+  web: z.boolean().optional(),
 })
 export type AgentTaskCreate = z.input<typeof AgentTaskCreate>
 
@@ -153,6 +155,7 @@ export const AgentTask = z.object({
   repos: z.array(z.object({ id: uuid, path: z.string() })),
   outputs: z.array(AgentOutput),
   exec: z.boolean(),
+  web: z.boolean().default(false),
   timeoutMinutes: z.number().int(),
   maxCostUsd: z.number(),
   state: AgentTaskState,

@@ -4,6 +4,34 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.20.0 — 2026-12-02
+
+Agent tasks, phase 1b: web lookup for staff-facing AI (decision D6 of the
+[proposal](docs/design/agent-tasks-proposal.md)). The secretary in staff threads and runner agent tasks may search
+the web and read public pages, and cite what they used. On by default; upgrading runs one migration
+(`0036_web_lookup`). Runners need 1.20.0 for agent tasks to use the web; older runners keep working without it.
+
+### Web lookup
+
+- **Search** uses the AI provider's own search tool (Anthropic, OpenAI, OpenRouter), in a separate call that sees
+  only the query, or a configured **SearXNG** server, **Brave** or **Tavily** backend (System settings → AI → Web
+  search and page reading).
+- **Page reading** (`fetch_url`) is done by core: HTTPS, public addresses only (private ranges, loopback,
+  link-local and metadata refused after DNS on every hop), at most 5 redirects, 5 MB and 15 s, HTML reduced to text.
+- **No project data in queries.** A prompt rule, and a filter that refuses queries with HN-like or ID-card-like
+  numbers, email addresses, private addresses, internal hosts, people's names, or project and repository names. A
+  refused query is logged by its reason only.
+- **Switches.** Admins turn it off for the department and set blocked or allowed sites; PMs turn it off per
+  project and add the project's own lists (project **Members & settings**). Always off for requesters and for
+  "Do not send to AI" projects. **Ask a runner** has an *Allow web search* box (on by default).
+- **Citations.** Answers end with a **Web sources** list (title, link, date); knowledge drafts saved from them keep
+  it; agent reports cite URLs as evidence.
+- **Audit and budget.** Every search and page read is a `web_lookups` row; search fees are `ai_calls` rows (job
+  `web`) and count toward the AI budget. Limits: 5 searches and 8 page reads per secretary answer, 10 and 30 per
+  agent run.
+- **Runner.** The yoda MCP tools `web_search` and `fetch_url` (refused `web_off` unless the task, project and
+  department allow the web); the agent's own WebSearch and WebFetch stay denied.
+
 ## 1.19.0 — 2026-12-02
 
 Test environments, phase 1: a project's CI deploys a shared test environment, Yoda tracks it and opens testing

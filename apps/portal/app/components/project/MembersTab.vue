@@ -48,6 +48,27 @@ async function setAiIntake(v: boolean | null) {
   emit('changed')
 }
 
+// Web lookup (D6): the PM turns the AI's web search and page reading off for the project, or limits its sites.
+const webError = ref('')
+const webBlocked = ref('')
+const webAllowed = ref('')
+const webDirty = computed(() => webBlocked.value !== props.project.webBlockedDomains.join(', ') || webAllowed.value !== props.project.webAllowedDomains.join(', '))
+watch(() => [props.project.webBlockedDomains, props.project.webAllowedDomains], () => {
+  webBlocked.value = props.project.webBlockedDomains.join(', ')
+  webAllowed.value = props.project.webAllowedDomains.join(', ')
+}, { immediate: true })
+async function patchWeb(body: Record<string, unknown>) {
+  webError.value = ''
+  try {
+    await api(`/projects/${props.project.id}`, { method: 'PATCH', body })
+  } catch (e) {
+    webError.value = t(errorKey(e))
+  }
+  emit('changed')
+}
+const domains = (s: string) => s.split(/[\s,]+/).filter(Boolean)
+const saveWebDomains = () => patchWeb({ webBlockedDomains: domains(webBlocked.value), webAllowedDomains: domains(webAllowed.value) })
+
 // Add / edit roles: one dialog. `editing` null = add.
 const rolesOpen = ref(false)
 const editing = ref<ProjectMember | null>(null)
@@ -230,6 +251,30 @@ async function remove() {
             <p v-else class="mb-0 text-body-2" data-testid="ai-intake-label">{{ t('projects.aiIntake.switch') }}: {{ aiIntake ? t('projects.aiIntake.on') : t('projects.aiIntake.off') }}</p>
             <span class="d-block text-caption text-medium-emphasis">{{ autoProject ? t('projects.aiIntake.help') : t('projects.aiIntake.proposeOnly') }}</span>
             <v-alert v-if="aiIntakeError" type="error" variant="tonal" density="compact" class="mt-2">{{ aiIntakeError }}</v-alert>
+          </div>
+          <div class="text-body-2 font-weight-medium">{{ t('projects.web.label') }}</div>
+          <div data-testid="web-setting">
+            <template v-if="canManage">
+              <v-switch
+                :model-value="project.webEnabled"
+                :disabled="project.noAi"
+                :label="t('projects.web.switch')"
+                color="primary"
+                density="compact"
+                hide-details
+                inset
+                data-testid="web-switch"
+                @update:model-value="(v: boolean | null) => patchWeb({ webEnabled: !!v })"
+              />
+              <template v-if="project.webEnabled && !project.noAi">
+                <v-text-field v-model="webBlocked" :label="t('projects.web.blocked')" :hint="t('projects.web.domainsHint')" persistent-hint density="compact" class="mt-2" data-testid="web-blocked" />
+                <v-text-field v-model="webAllowed" :label="t('projects.web.allowed')" :hint="t('projects.web.allowedHint')" persistent-hint density="compact" class="mt-2" data-testid="web-allowed" />
+                <v-btn v-if="webDirty" size="small" color="primary" variant="tonal" class="mt-2" data-testid="web-save" @click="saveWebDomains">{{ t('common.save') }}</v-btn>
+              </template>
+            </template>
+            <p v-else class="mb-0 text-body-2" data-testid="web-label">{{ t('projects.web.switch') }}: {{ project.webEnabled && !project.noAi ? t('projects.web.on') : t('projects.web.off') }}</p>
+            <span class="d-block text-caption text-medium-emphasis">{{ project.noAi ? t('projects.web.noAi') : t('projects.web.help') }}</span>
+            <v-alert v-if="webError" type="error" variant="tonal" density="compact" class="mt-2" data-testid="web-error">{{ webError }}</v-alert>
           </div>
         </div>
       </div>

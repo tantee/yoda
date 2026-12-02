@@ -1,5 +1,5 @@
 import { embedMany, isStepCount, Output, streamText, type ModelMessage, type ToolSet } from 'ai'
-import type { AiUsage } from '@yoda/shared'
+import type { AiUsage, WebSearchResult } from '@yoda/shared'
 import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
 import type { Config } from '../config.js'
@@ -11,6 +11,7 @@ import { notify } from '../notifications/service.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { EMBEDDING_DIMENSIONS, parseModelId, type AiJob, type ModelJob, type ModelSet } from './models.js'
 import prices from './prices.json' with { type: 'json' }
+import searchPrices from './search-prices.json' with { type: 'json' }
 
 export class AiRefused extends Error {
   constructor(public reason: 'no_ai' | 'budget_exceeded' | 'unpriced_model') {
@@ -365,6 +366,85 @@ export class AiGateway {
     return { text, steps: stepCount, toolCalls, model }
   }
 
+  /** The fast job's provider has its own web search tool (Anthropic, OpenAI, OpenRouter). */
+  hasNativeWebSearch(): boolean {
+    return !!this.deps.models.webSearch
+  }
+
+  /** Refuses a web search the budget no longer covers (noAi projects too), like any AI call. */
+  async guardWeb(billing: BillingTarget): Promise<void> {
+    await this.guard(billedProject(billing), null, null, 'fast')
+  }
+
+  /** Records a web search fee (backend or provider) as an `ai_calls` row with job `web`; counts toward the budget. */
+  async billWebSearch(input: { billing: BillingTarget; provider: string; costUsd: number | null; ok: boolean; error?: string | null }): Promise<void> {
+    const projectId = billedProject(input.billing)
+    await this.deps.db.insert(aiCalls).values({
+      projectId,
+      taskId: null,
+      job: 'web',
+      provider: input.provider,
+      model: 'web-search',
+      inputTokens: null,
+      outputTokens: null,
+      costUsd: input.costUsd === null ? null : input.costUsd.toFixed(6),
+      ok: input.ok,
+      error: input.error ?? null,
+    })
+    if (input.ok) await this.warnIfNeeded(projectId, null)
+  }
+
+  /**
+   * One provider-native web search (D6) in a call of its own: the model sees only `query` (already filtered),
+   * searches once and lists what it found. Billed as the fast job's tokens plus the provider's per-search fee.
+   */
+  async nativeWebSearch(input: { billing: BillingTarget; query: string; signal?: AbortSignal }): Promise<WebSearchResult[]> {
+    const native = this.deps.models.webSearch
+    if (!native) throw new AiFailed('not_configured')
+    const { provider, model } = parseModelId(native.id)
+    const projectId = billedProject(input.billing)
+    await this.guard(projectId, null, model, 'fast')
+    const logInput = { job: 'fast' as const, projectId, taskId: null }
+    const fee = (searchPrices as Record<string, number>)[native.kind] ?? null
+    let text = ''
+    const found: WebSearchResult[] = []
+    try {
+      const result = streamText({
+        model: native.model,
+        system:
+          'You run one web search for the query you are given, exactly as written, then list the results: one line per result, "title | url | one-sentence summary". Nothing else.',
+        prompt: input.query,
+        tools: native.tools,
+        stopWhen: isStepCount(2),
+        maxOutputTokens: 1200,
+        maxRetries: 1,
+        abortSignal: input.signal,
+      })
+      text = await result.text
+      const usage = await result.totalUsage
+      for (const s of await result.sources) {
+        if (s.sourceType === 'url') found.push({ title: s.title ?? s.url, url: s.url, snippet: '' })
+      }
+      for (const step of await result.steps) {
+        for (const part of step.content) {
+          if (part.type !== 'tool-result' || !Array.isArray(part.output)) continue
+          for (const r of part.output as { url?: unknown; title?: unknown }[]) {
+            if (typeof r?.url === 'string') found.push({ title: typeof r.title === 'string' ? r.title : r.url, url: r.url, snippet: '' })
+          }
+        }
+      }
+      await this.log(logInput, provider, model, usage.inputTokens ?? 0, usage.outputTokens ?? 0, true, null)
+    } catch (err) {
+      if (input.signal?.aborted) return this.abort(logInput, provider, model, null, null)
+      const message = err instanceof Error ? err.message : String(err)
+      await this.log(logInput, provider, model, null, null, false, message)
+      await this.billWebSearch({ billing: input.billing, provider: native.kind, costUsd: null, ok: false, error: 'provider_error' })
+      throw new AiFailed('provider_error', message)
+    }
+    await this.billWebSearch({ billing: input.billing, provider: native.kind, costUsd: fee, ok: true })
+    return mergeResults(found, parseResultLines(text))
+  }
+
   /** Whether the job's model may be sent images (its provider's chat models read them). */
   acceptsImages(job: 'fast' | 'draft'): boolean {
     return !!this.deps.models.images?.[job] && !!this.deps.models[job]
@@ -438,7 +518,7 @@ export class AiGateway {
       costUsd:
         inputTokens === null
           ? null
-          : input.job !== 'runner' && this.deps.models.free?.[input.job]
+          : input.job !== 'runner' && input.job !== 'web' && this.deps.models.free?.[input.job]
             ? (0).toFixed(6)
             : costOf(model, inputTokens, outputTokens ?? 0),
       ok,
@@ -451,9 +531,10 @@ export class AiGateway {
    * unpriced models: their calls cost null, which would silently disable the hard stop. Project-less calls are
    * billed to the department budget under the same rules.
    */
-  private async guard(projectId: string | null, taskId: string | null, model: string, job: ModelJob): Promise<void> {
-    // A self-hosted model (Ollama, vLLM) costs nothing: it counts as priced at 0.
-    const priced = !!this.deps.models.free?.[job] || isPriced(model)
+  private async guard(projectId: string | null, taskId: string | null, model: string | null, job: ModelJob): Promise<void> {
+    // A self-hosted model (Ollama, vLLM) costs nothing: it counts as priced at 0. A web search (model null) has a
+    // fixed fee per call, so it is priced.
+    const priced = model === null || !!this.deps.models.free?.[job] || isPriced(model)
     if (!projectId) return this.guardDepartment(priced)
     const [p] = await this.deps.db
       .select({ noAi: projects.noAi, budget: projects.aiBudgetUsd })
@@ -541,4 +622,28 @@ export class AiGateway {
       })
     })
   }
+}
+
+/** `title | url | summary` lines of a native search answer (what the model listed). */
+export function parseResultLines(text: string): WebSearchResult[] {
+  const out: WebSearchResult[] = []
+  for (const line of text.split('\n')) {
+    const parts = line.replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').split('|').map((p) => p.trim())
+    const url = parts.find((p) => /^https?:\/\/\S+$/.test(p))
+    if (!url) continue
+    const rest = parts.filter((p) => p !== url)
+    out.push({ title: rest[0] || url, url, snippet: rest.slice(1).join(' ').slice(0, 500) })
+  }
+  return out
+}
+
+/** Results by URL, first title and longest snippet kept, at most 10. */
+export function mergeResults(...lists: WebSearchResult[][]): WebSearchResult[] {
+  const byUrl = new Map<string, WebSearchResult>()
+  for (const r of lists.flat()) {
+    const known = byUrl.get(r.url)
+    if (!known) byUrl.set(r.url, { ...r })
+    else if (r.snippet.length > known.snippet.length) known.snippet = r.snippet
+  }
+  return [...byUrl.values()].slice(0, 10)
 }

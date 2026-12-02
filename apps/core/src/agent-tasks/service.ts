@@ -96,6 +96,7 @@ export async function createAgentTask(deps: WorkDeps, me: Me, workItemId: string
         repoIds,
         outputs: preset.outputs,
         exec: body.exec ?? preset.exec,
+        web: body.web ?? true,
         timeoutMinutes: body.timeoutMinutes ?? preset.timeoutMinutes,
         maxCostUsd: preset.maxCostUsd.toFixed(2),
         createdBy: me.id,
@@ -106,7 +107,7 @@ export async function createAgentTask(deps: WorkDeps, me: Me, workItemId: string
       projectId: ref.projectId,
       workItemId,
       taskId: null,
-      payload: { agentTaskId: row!.id, presetKey: body.presetKey, anchorTaskId: body.taskId ?? null, repos: repoIds.length, exec: body.exec ?? preset.exec },
+      payload: { agentTaskId: row!.id, presetKey: body.presetKey, anchorTaskId: body.taskId ?? null, repos: repoIds.length, exec: body.exec ?? preset.exec, web: body.web ?? true },
     })
     return row!.id
   })
@@ -176,6 +177,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       repos: r.repoIds.flatMap((id) => (pathOf.has(id) ? [{ id, path: pathOf.get(id)! }] : [])),
       outputs: r.outputs,
       exec: r.exec,
+      web: r.web,
       timeoutMinutes: r.timeoutMinutes,
       maxCostUsd: Number(r.maxCostUsd),
       state: r.state,

@@ -57,6 +57,8 @@ const Outputs = {
         presetKey: z.string(),
         outputs: z.array(z.string()),
         exec: z.boolean(),
+        /** Core's web_search / fetch_url are allowed (core 1.19+). */
+        web: z.boolean().default(false),
         timeoutMinutes: z.number().int().positive(),
         maxCostUsd: z.number(),
       })

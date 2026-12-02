@@ -9,13 +9,13 @@ import {
   splitModelId,
   type ResolvedAiProvider,
 } from '@yoda/shared'
-import type { EmbeddingModel, LanguageModel } from 'ai'
+import type { EmbeddingModel, LanguageModel, ToolSet } from 'ai'
 import type { Config } from '../config.js'
 
 /** Jobs core runs on its own models. */
 export type ModelJob = 'draft' | 'fast' | 'embed'
-/** The `ai_calls.job` of a call: core's own jobs, or usage a runner reported with its result. */
-export type AiJob = ModelJob | 'runner'
+/** The `ai_calls.job` of a call: core's own jobs, usage a runner reported with its result, or a web search fee. */
+export type AiJob = ModelJob | 'runner' | 'web'
 export const EMBEDDING_DIMENSIONS = AI_EMBEDDING_DIMENSIONS
 
 export type ModelSet = {
@@ -30,6 +30,22 @@ export type ModelSet = {
   images?: Partial<Record<ModelJob, boolean>>
   /** False when the embedding provider must not be sent `dimensions` (vLLM refuses it); default true. */
   embedDimensions?: boolean
+  /**
+   * The fast job's provider-native web search (D6), when its provider has one: Anthropic's web search tool, OpenAI's
+   * on the Responses API, OpenRouter's web plugin (`:online`). Used by core's `web_search` in a call of its own
+   * that sees only the (filtered) query.
+   */
+  webSearch?: NativeWebSearch | null
+}
+
+export type NativeWebSearch = {
+  /** `anthropic`, `openai` or `openrouter`: also the key of the per-search fee. */
+  kind: 'anthropic' | 'openai' | 'openrouter'
+  model: LanguageModel
+  /** The provider tool to pass (none for OpenRouter: the `:online` model searches by itself). */
+  tools: ToolSet
+  /** `provider:model` of the fast job (logged on the ai_calls row). */
+  id: string
 }
 
 type Warn = (msg: string) => void
@@ -73,7 +89,11 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     warned.add(id)
     warn(`AI provider "${id}" is not usable (${problem}): AI jobs configured for it are unavailable`)
   }
-  type Client = { chat(model: string): LanguageModel; embedding?(model: string): EmbeddingModel }
+  type Client = {
+    chat(model: string): LanguageModel
+    embedding?(model: string): EmbeddingModel
+    search?(model: string): Omit<NativeWebSearch, 'id'> | null
+  }
   const clients = new Map<string, Client>()
   const clientOf = (p: ResolvedAiProvider): Client => {
     const known = clients.get(p.id)
@@ -81,11 +101,24 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     let c: Client
     if (providerSpec(p.type).api === 'anthropic') {
       const a = createAnthropic({ apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: `${p.baseUrl}/v1` } : {}) })
-      c = { chat: (m) => a(m) }
+      c = {
+        chat: (m) => a(m),
+        // One search per call: core asks once per query and filters the query first.
+        search: (m) => ({ kind: 'anthropic', model: a(m), tools: { web_search: a.tools.webSearch_20250305({ maxUses: 1 }) } }),
+      }
     } else {
       // A keyless server (Ollama) ignores the header, but the SDK needs a value (else it reads OPENAI_API_KEY).
       const o = createOpenAI({ apiKey: p.apiKey || 'none', baseURL: p.url ?? undefined })
-      c = { chat: (m) => o.chat(m), embedding: (m) => o.embedding(m) }
+      c = {
+        chat: (m) => o.chat(m),
+        embedding: (m) => o.embedding(m),
+        search: (m): Omit<NativeWebSearch, 'id'> | null =>
+          p.type === 'openai'
+            ? { kind: 'openai', model: o.responses(m), tools: { web_search: o.tools.webSearch({}) } }
+            : p.type === 'openrouter'
+              ? { kind: 'openrouter', model: o.chat(m.endsWith(':online') ? m : `${m}:online`), tools: {} as ToolSet }
+              : null,
+      }
     }
     clients.set(p.id, c)
     return c
@@ -109,6 +142,11 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     warn('AI_EMBEDDING_MODEL: Anthropic has no embedding models; embeddings are disabled')
     return null
   })
+  let webSearch: NativeWebSearch | null = null
+  if (fast.provider && fast.id) {
+    const native = clientOf(fast.provider).search?.(parseModelId(fast.id).model) ?? null
+    if (native) webSearch = { ...native, id: fast.id }
+  }
   const isFree = (p: ResolvedAiProvider | null) => (p ? providerSpec(p.type).selfHosted : false)
   return {
     draft: draft.model,
@@ -118,5 +156,6 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     free: { draft: isFree(draft.provider), fast: isFree(fast.provider), embed: isFree(embed.provider) },
     images: { draft: !!draft.provider && providerSpec(draft.provider.type).images, fast: !!fast.provider && providerSpec(fast.provider.type).images },
     embedDimensions: embed.provider ? providerSpec(embed.provider.type).sendsDimensions : true,
+    webSearch,
   }
 }

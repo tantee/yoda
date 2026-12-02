@@ -27,6 +27,14 @@ export type Config = {
   aiProviders?: AiProviderEntry[]
   /** The listed providers' keys: the JSON map `id → key` (`ai.providerKeys`). */
   aiProviderKeys?: string
+  /** Web lookup (D6), set in System settings → Web (no env variables); unset reads as the registry default. */
+  webEnabled?: boolean
+  webSearchBackend?: 'native' | 'searxng' | 'brave' | 'tavily'
+  webSearxngUrl?: string
+  webSearchApiKey?: string
+  webSearchPriceUsd?: number
+  webBlockedDomains?: string[]
+  webAllowedDomains?: string[]
   aiModelDraft: string
   aiModelFast: string
   aiEmbeddingModel?: string
@@ -278,6 +286,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     telegramApiUrl: e.TELEGRAM_API_URL.replace(/\/+$/, ''),
     telegramDeliveryMode: e.TELEGRAM_DELIVERY_MODE,
     ...CHAT_DEFAULTS,
+    ...WEB_DEFAULTS,
     devSkipSetup: e.YODA_DEV_SKIP_SETUP === 'true',
     trustedProxyHops: e.YODA_TRUSTED_PROXY_HOPS,
     extensionDirs: e.YODA_EXTENSION_DIRS.split(',').map((s) => s.trim()).filter(Boolean),
@@ -286,6 +295,15 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       ? { keycloak: { url: e.YODA_KEYCLOAK_URL.replace(/\/+$/, ''), clientSecretFile: e.YODA_KEYCLOAK_CLIENT_SECRET_FILE } }
       : {}),
   }
+}
+
+/** The web lookup settings' registry defaults (D6, 1.20.0): no env variable either. */
+export const WEB_DEFAULTS = {
+  webEnabled: SETTINGS['web.enabled'].default!,
+  webSearchBackend: SETTINGS['web.searchBackend'].default!,
+  webSearchPriceUsd: SETTINGS['web.searchPriceUsd'].default!,
+  webBlockedDomains: SETTINGS['web.blockedDomains'].default!,
+  webAllowedDomains: SETTINGS['web.allowedDomains'].default!,
 }
 
 /** The chat settings' registry defaults: they have no env variable, so an env-only Config starts from these. */

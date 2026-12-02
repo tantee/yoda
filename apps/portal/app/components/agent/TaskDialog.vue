@@ -19,6 +19,7 @@ const presetKey = ref<AgentPresetKey>('explore')
 const goal = ref('')
 const repoIds = ref<string[]>([])
 const exec = ref(false)
+const web = ref(true)
 const timeout = ref(20)
 const busy = ref(false)
 const tried = ref(false)
@@ -43,6 +44,7 @@ async function prepare() {
   tried.value = false
   goal.value = ''
   repoIds.value = []
+  web.value = true
   try {
     const [ps, rs] = await Promise.all([
       presets.value.length ? Promise.resolve(presets.value) : api<AgentPresetView[]>('/agent-presets'),
@@ -78,6 +80,7 @@ async function submit() {
         ...(props.taskId ? { taskId: props.taskId } : {}),
         ...(repoIds.value.length ? { repoIds: repoIds.value } : {}),
         exec: exec.value,
+        web: web.value,
         timeoutMinutes: timeout.value,
       },
     })
@@ -147,6 +150,7 @@ async function submit() {
     <p v-else class="text-body-2 text-medium-emphasis mb-3" data-testid="agent-no-repos">{{ t('agentTasks.dialog.noRepos') }}</p>
     <v-select v-model="timeout" :items="timeoutItems" :label="t('agentTasks.dialog.timeout')" class="agent-timeout mb-1" data-testid="agent-timeout" />
     <v-checkbox v-model="exec" :label="t('agentTasks.dialog.exec')" hide-details class="mb-2" data-testid="agent-exec" />
+    <v-checkbox v-model="web" :label="t('agentTasks.dialog.web')" hide-details class="mb-2" data-testid="agent-web" />
     <p class="text-caption text-medium-emphasis d-flex ga-1 mb-0">
       <v-icon icon="mdi-shield-lock-outline" size="16" aria-hidden="true" />{{ t('agentTasks.dialog.readOnly') }}
     </p>

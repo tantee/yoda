@@ -311,7 +311,11 @@ branch) under `<workRoot>/<runId>/`, starts the agent there, and removes it afte
 The agent runs with a fixed **read-only profile**, whatever `permissionMode` / `allowedTools` say: Claude Code
 with `--permission-mode dontAsk`, only `Read` / `Grep` / `Glob`, `git log` / `show` / `grep` / `blame` / `diff` /
 `status` and the yoda tools `get_context_pack`, `project_context`, `search_knowledge` and `post_progress`; edits,
-web tools, other git commands and every other yoda tool are denied. Codex runs with `--sandbox read-only`. Core
+the agent's own web tools, other git commands and every other yoda tool are denied. When the task allows the web
+(1.20.0, on by default, and on for the project and department) the agent also gets the yoda `web_search` and
+`fetch_url` tools: core runs them with the query filter, the address guard and the domain lists, logs each one in
+`web_lookups` and bills searches to the project (operations guide, section 8a); otherwise they answer
+`invalid_state` `web_off`. Codex runs with `--sandbox read-only`. Core
 refuses the write tools for an agent run too (`open_merge_request`, `ask_human`, `write_knowledge`:
 `invalid_state` `read_only_task`). When the task allows commands (Investigate does by default), the agent may also
 run the commands in `agentExecTools`, empty unless you set it, e.g.:

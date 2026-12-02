@@ -1,4 +1,4 @@
-import { DiscussionCreate, DiscussionOption, isExtensionOnlyTemplate, KnowledgeCreate, Priority, WorkItemCreate, type ActionCard, type Me } from '@yoda/shared'
+import { sourcesBlock, type WebSource, DiscussionCreate, DiscussionOption, isExtensionOnlyTemplate, KnowledgeCreate, Priority, WorkItemCreate, type ActionCard, type Me } from '@yoda/shared'
 import { tool, type ToolSet } from 'ai'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -55,6 +55,8 @@ export type ToolScope = {
   workItemId: string | null
   hideStaffNames: boolean
   requesterVisible: boolean
+  /** The web sources this turn used so far (D6), recorded with a saved note. */
+  webSources?: () => WebSource[]
 }
 const PERSONAL: ToolScope = { projectId: null, workItemId: null, hideStaffNames: false, requesterVisible: false }
 
@@ -423,7 +425,10 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
           body: input.body,
         })
         pending.push(async (ctx) => {
-          const entryId = await createEntry(ctx, me, { ...create, status: 'draft', sourceKind: 'ai' })
+          // Read when the reply is sent: every web source of the turn is recorded with the draft.
+          const sources = sourcesBlock(scope.webSources?.() ?? [], /[\u0E00-\u0E7F]/.test(create.body))
+          const body = sources ? `${create.body.trimEnd()}\n\n${sources}` : create.body
+          const entryId = await createEntry(ctx, me, { ...create, body, status: 'draft', sourceKind: 'ai' })
           return { type: 'knowledge_saved', entryId, title: input.title }
         })
         return { status: 'prepared', note: 'The note will be saved as an unverified draft when your reply is sent.' }

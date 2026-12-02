@@ -129,6 +129,11 @@ have their own threads too.
 
   ![The send button becomes stop while the secretary answers](../images/chat-composer-stop.webp)
 - A thread that a requester can see says so at the top. Do not post internal notes there.
+- **Web lookup.** In your own and team threads the secretary may search the web and read public pages when the
+  answer needs outside facts (a library, a standard, an error message); the pages it used are listed under the
+  answer as **Web sources**. It searches with public terms only and never for patient data, people or internal
+  names. A PM can turn this off for a project (project **Members & settings** tab), and it is never used in
+  threads a requester reads or in projects marked "Do not send to AI".
 
 ### New requests: one question at a time
 
@@ -293,7 +298,8 @@ marked as AI work done for you, and every code change arrives as a GitLab merge 
 On a work item, or on one of its tasks, **Ask a runner** sends a request to a runner agent: pick **Explore code**
 (how something works, where it is, what a change would affect), **Investigate a bug** (the root cause and a
 proposed fix), or **Other** and write your own goal. Choose the repositories to read (default: the work item's),
-whether the agent may run commands such as tests, and a time limit. The agent only reads: it never edits files,
+whether the agent may run commands such as tests, whether it may search the web and read public pages (on by
+default; public terms only, every lookup logged), and a time limit. The agent only reads: it never edits files,
 pushes, or opens a merge request.
 
 The request shows under **Runner agent tasks** while it waits and runs (with the agent's latest progress), then

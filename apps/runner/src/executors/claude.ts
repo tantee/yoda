@@ -1,5 +1,5 @@
 import { RunUsage } from '@yoda/shared'
-import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, type RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_WEB_TOOL_RULES, type RunnerConfig } from '../config.js'
 import { runProcess } from './process.js'
 import { childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
 
@@ -50,9 +50,11 @@ function usageOf(r: ClaudeResult): RunUsage | undefined {
 export function agentTools(
   cfg: Pick<RunnerConfig, 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools'>>,
   exec: boolean,
+  web = false,
 ): { allowed: string[]; disallowed: string[]; mode: 'dontAsk' } {
-  const allowed = [...AGENT_ALLOWED_TOOLS, ...(exec ? (cfg.agentExecTools ?? []) : [])]
-  const disallowed = [...new Set([...AGENT_DISALLOWED_TOOLS, ...cfg.disallowedTools])]
+  const allowed = [...AGENT_ALLOWED_TOOLS, ...(exec ? (cfg.agentExecTools ?? []) : []), ...(web ? AGENT_WEB_TOOL_RULES : [])]
+  // Claude Code's own WebSearch / WebFetch stay denied: the web goes through core (filter, guard, log).
+  const disallowed = [...new Set([...AGENT_DISALLOWED_TOOLS, ...cfg.disallowedTools])].filter((t) => !(web && AGENT_WEB_TOOL_RULES.includes(t)))
   return { allowed, disallowed, mode: 'dontAsk' }
 }
 
@@ -69,7 +71,7 @@ export function claudeExecutor(
   return {
     name: 'claude',
     async run(input) {
-      const tools = input.agent ? agentTools(cfg, input.agent.exec) : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
+      const tools = input.agent ? agentTools(cfg, input.agent.exec, input.agent.web) : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       const args = [
         '-p',
         '--output-format',

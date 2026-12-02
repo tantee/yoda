@@ -1,5 +1,6 @@
 import { LOOKUP_FIRST_RULES } from '../ai/project-context.js'
 import { INTAKE_RULES } from './intake.js'
+import { WEB_RULES } from '../web/tools.js'
 
 /** Who the secretary is talking to, and (for team threads) what the thread is about. All AI-safe content. */
 export type PromptInput = {
@@ -23,6 +24,8 @@ export type PromptInput = {
   today: string
   /** The person's own conversation: the intake state (request types, projects, the open intake). */
   intake?: string | null
+  /** Web tools are on for this turn (D6): the query and citation rules are added. */
+  web?: boolean
 }
 
 const RULES = [
@@ -79,6 +82,7 @@ export function secretarySystemPrompt(input: PromptInput): string {
       input.thread,
     )
   }
+  if (input.web) lines.push('', ...WEB_RULES)
   if (input.intake) lines.push(...INTAKE_RULES, input.intake)
   if (input.visibleToRequester) {
     lines.push("This reply is visible to the requester; don't include staff names, internal notes or anything not meant for them.")

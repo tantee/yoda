@@ -52,6 +52,11 @@ export type OutboundPolicy = {
    * at boot (`internalAddresses`). Best effort: a container that restarts later may get another address.
    */
   blockedAddresses?: ReadonlySet<string>
+  /**
+   * Public addresses only (the AI's `fetch_url`, D6): the private ranges a hospital runs its own systems on
+   * (10/8, 172.16/12, 192.168/16, fc00::/7) are refused too.
+   */
+  publicOnly?: boolean
   /** Replaces the DNS lookup (tests). */
   lookup?: (host: string) => Promise<{ address: string; family: number }[]>
 }
@@ -215,6 +220,10 @@ export async function resolveOutbound(rawHost: string, policy: OutboundPolicy = 
     if (!addrs.length) throw new OutboundError('dns_failed')
   }
   if (addrs.some((a) => addressBlocked(a.address, policy) !== null)) throw new OutboundError('blocked_address')
+  // Loopback stays possible only where the policy allows it at all (dev, tests).
+  if (policy.publicOnly && addrs.some((a) => isInternalAddress(a.address) && !(policy.allowLoopback && isLoopback(a.address)))) {
+    throw new OutboundError('blocked_address')
+  }
   const first = addrs[0]!
   return {
     address: first.address,

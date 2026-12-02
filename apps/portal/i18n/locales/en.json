@@ -140,6 +140,18 @@
       "proposeOnly": "Only in auto-assign projects: in propose projects the PM always confirms intake.",
       "on": "On",
       "off": "Off"
+    },
+    "web": {
+      "label": "Web lookup",
+      "switch": "Let AI search the web and read pages",
+      "help": "The secretary and runner agents may search the web with public terms only and cite the pages they use. Admins can also turn it off for the whole department.",
+      "noAi": "Off: this project is not sent to AI.",
+      "blocked": "Blocked sites",
+      "allowed": "Allowed sites only",
+      "domainsHint": "Domains, separated by commas (subdomains included).",
+      "allowedHint": "Empty: every public site the department allows.",
+      "on": "On",
+      "off": "Off"
     }
   },
   "people": {
@@ -1744,7 +1756,8 @@
       "storage": "Storage and database",
       "security": "Security",
       "extension": "@:{'tester.name'} (browser extension)",
-      "network": "Network / HTTPS (built-in proxy)"
+      "network": "Network / HTTPS (built-in proxy)",
+      "web": "Web search and page reading"
     },
     "apply": {
       "live": "Applies at once",
@@ -1798,7 +1811,11 @@
       "en": "English",
       "staff": "Staff only",
       "requesters": "Requesters only",
-      "both": "Staff and requesters"
+      "both": "Staff and requesters",
+      "native": "AI provider's search",
+      "searxng": "SearXNG",
+      "brave": "Brave Search",
+      "tavily": "Tavily"
     },
     "listHint": "Separate values with commas",
     "boundNote": "Saving clears the stored {secrets}. Enter it again in the same save.",
@@ -2531,6 +2548,35 @@
         },
         "themeRev": {
           "label": "Built-in Keycloak theme revision"
+        }
+      },
+      "web": {
+        "enabled": {
+          "label": "Let staff-facing AI use the web",
+          "help": "The secretary and runner agent tasks may search the web and read public pages. Never for requesters or no-AI projects. Queries never hold project data: a prompt rule and a query filter."
+        },
+        "searchBackend": {
+          "label": "Search backend",
+          "help": "Native: the AI provider's own search tool (Anthropic, OpenAI, OpenRouter). Or a SearXNG server, Brave or Tavily."
+        },
+        "searxngUrl": {
+          "label": "SearXNG URL",
+          "help": "For the SearXNG backend: the server root (JSON output must be on)."
+        },
+        "searchApiKey": {
+          "label": "Brave or Tavily API key"
+        },
+        "searchPriceUsd": {
+          "label": "Price per search (USD)",
+          "help": "Counted toward the AI budget for SearXNG, Brave or Tavily searches. Native search uses the provider price."
+        },
+        "blockedDomains": {
+          "label": "Blocked sites",
+          "help": "Domains the AI never reads or cites (subdomains included), separated by commas."
+        },
+        "allowedDomains": {
+          "label": "Allowed sites only",
+          "help": "If set, the AI reads and cites only these domains. Empty: every public site."
         }
       }
     },
@@ -3522,7 +3568,8 @@
       "minutes": "{n} min",
       "readOnly": "Read-only: the runner never edits files, pushes, or opens a merge request. A patch, if any, is only shown to you.",
       "submit": "Send to runner",
-      "goalMissing": "Write a goal of at least 3 characters."
+      "goalMissing": "Write a goal of at least 3 characters.",
+      "web": "Allow web search and page reading (public terms only, logged)"
     },
     "card": {
       "by": "{name} · {time}",
