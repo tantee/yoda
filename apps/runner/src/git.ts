@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
-import { lstat, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { RunnerConfig } from './config.js'
 import type { RunCode } from './core.js'
@@ -76,19 +77,152 @@ export function remoteGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proce
   return out
 }
 
+/** `git config --list -z` output: `key\nvalue` entries (a key alone for a value-less boolean), NUL-separated. */
+export function parseConfigList(out: string): [string, string][] {
+  return out
+    .split('\0')
+    .filter(Boolean)
+    .map((e) => {
+      const nl = e.indexOf('\n')
+      return nl < 0 ? ([e, 'true'] as [string, string]) : ([e.slice(0, nl), e.slice(nl + 1)] as [string, string])
+    })
+}
+
+let trusted: Promise<[string, string][]> | undefined
+
 /**
- * Runs git. Only commands that talk to the remote (`remote: true`: clone, fetch, push) get the runner's environment,
- * with the push credentials (`YODA_GIT_*` and its askpass, a credential helper, the SSH agent); the rest run with
- * `localGitEnv`.
+ * The operator's git config (system and global files, includes resolved) as this runner process first saw it, before
+ * any agent ran. Credentialed commands use this copy instead of the files: a task that runs commands runs them as the
+ * runner's user and could rewrite `~/.gitconfig` (a credential helper, `core.sshCommand`, `url.<x>.insteadOf`) to get
+ * the runner's credentials on its next push.
  */
-function git(cwd: string, args: string[], opts: { remote?: boolean } = {}): Promise<string> {
-  const env = opts.remote ? remoteGitEnv() : localGitEnv()
+export function trustedGitConfig(): Promise<[string, string][]> {
+  trusted ??= (async () => {
+    const read = async (scope: '--system' | '--global') => {
+      if (scope === '--system' && process.env.GIT_CONFIG_NOSYSTEM) return []
+      const out = await git(tmpdir(), ['config', scope, '--list', '--includes', '-z']).catch(() => '')
+      return parseConfigList(out)
+    }
+    const all = [...(await read('--system')), ...(await read('--global'))]
+    return all.filter(([k]) => !/^include(if)?\./i.test(k))
+  })()
+  return trusted
+}
+
+/** Forgets the copy of the operator's git config (tests; a new process reads it again anyway). */
+export function resetTrustedGitConfig(): void {
+  trusted = undefined
+}
+
+/**
+ * The environment of a credentialed git command (clone, fetch, push): `remoteGitEnv`, git's own config files ignored
+ * (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL=/dev/null`) and the copy `trustedGitConfig` made passed as `GIT_CONFIG_*`
+ * instead (after the operator's own `GIT_CONFIG_*`, which come from the runner's environment). The repository's own
+ * config is never read: these commands run in a scratch git dir the runner makes (`withScratchGitDir`).
+ */
+export function credentialedGitEnv(config: [string, string][], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out = remoteGitEnv(env)
+  const pairs: [string, string][] = [...config]
+  const n = Number(env.GIT_CONFIG_COUNT ?? 0)
+  for (let i = 0; i < n; i++) {
+    const k = env[`GIT_CONFIG_KEY_${i}`]
+    if (k) pairs.push([k, env[`GIT_CONFIG_VALUE_${i}`] ?? ''])
+  }
+  for (const k of Object.keys(out)) if (/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/.test(k)) delete out[k]
+  out.GIT_CONFIG_NOSYSTEM = '1'
+  out.GIT_CONFIG_GLOBAL = '/dev/null'
+  out.GIT_CONFIG_COUNT = String(pairs.length)
+  pairs.forEach(([k, v], i) => {
+    out[`GIT_CONFIG_KEY_${i}`] = k
+    out[`GIT_CONFIG_VALUE_${i}`] = v
+  })
+  return out
+}
+
+/**
+ * Runs git. Only credentialed commands (`remote: true`: clone, fetch, push) get the runner's environment, with the
+ * push credentials (`YODA_GIT_*` and its askpass, the SSH agent), and the operator's git config as first seen
+ * (`credentialedGitEnv`); the rest run with `localGitEnv`.
+ */
+async function git(cwd: string, args: string[], opts: { remote?: boolean; input?: string } = {}): Promise<string> {
+  const env = opts.remote ? credentialedGitEnv(await trustedGitConfig()) : localGitEnv()
   return new Promise((resolve, reject) => {
-    execFile('git', [...SAFE_GIT_CONFIG, ...args], { cwd, maxBuffer: 16 * 1024 * 1024, env }, (err, stdout, stderr) => {
+    const child = execFile('git', [...SAFE_GIT_CONFIG, ...args], { cwd, maxBuffer: 16 * 1024 * 1024, env }, (err, stdout, stderr) => {
       const name = args.find((a) => !a.startsWith('-') && !a.includes('=') && !a.startsWith('/')) ?? args[0]
       if (err) reject(new GitError(scrub(`git ${name} failed: ${String(stderr).trim() || err.message}`)))
       else resolve(String(stdout).trim())
     })
+    if (opts.input !== undefined) child.stdin?.end(opts.input)
+  })
+}
+
+/** The clone's common git dir (`<clone>/.git` for a normal clone), absolute. */
+async function commonDir(clone: string): Promise<string> {
+  const out = await git(clone, ['rev-parse', '--git-common-dir'])
+  return isAbsolute(out) ? out : join(clone, out)
+}
+
+/**
+ * Runs `fn` with a scratch bare repository that borrows the clone's objects (`objects/info/alternates`) and has only
+ * the config `git init` writes. Credentialed commands run there, so nothing in the clone's config (which a task that
+ * runs commands can edit: `core.sshCommand`, `credential.helper`, `url.<x>.insteadOf`, `http.proxy`, `remote.*.url`
+ * or `pushurl`, `include.path`) is read by a git command holding the runner's credentials.
+ */
+async function withScratchGitDir<T>(clone: string, fn: (gitDir: string, cwd: string) => Promise<T>): Promise<T> {
+  const base = await mkdtemp(join(tmpdir(), 'yoda-runner-git-'))
+  try {
+    const gitDir = join(base, 'repo.git')
+    await git(base, ['init', '--quiet', '--bare', '--template=', gitDir])
+    await mkdir(join(gitDir, 'objects', 'info'), { recursive: true })
+    await writeFile(join(gitDir, 'objects', 'info', 'alternates'), `${join(await commonDir(clone), 'objects')}\n`)
+    return await fn(gitDir, base)
+  } finally {
+    await rm(base, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+/** The origin URL a repo's clone was first seen with in this process (clonePath repos). */
+const originUrls = new Map<string, string>()
+
+/**
+ * The URL the runner fetches from and pushes to, never read from the clone while a task may have changed it: the
+ * runner config's `cloneUrl`, or for a `clonePath` the clone's `remote.origin.url` as this process first read it.
+ */
+async function originUrl(cfg: RunnerConfig, repo: Pick<Repo, 'path' | 'host'>, clone: string): Promise<string> {
+  const source = repoSource(cfg, repo)?.source
+  if (source && 'cloneUrl' in source) return source.cloneUrl
+  const key = real(clone)
+  const known = originUrls.get(key)
+  if (known) return known
+  const url = await git(clone, ['config', '--local', '--get', 'remote.origin.url']).catch(() => '')
+  if (!url) throw new EnvironmentError(`the clone of ${repo.path} has no origin remote`)
+  originUrls.set(key, url)
+  return url
+}
+
+/**
+ * Fetches the origin's branches into the clone's `refs/remotes/origin/*`: the network fetch runs in a scratch git dir
+ * (with the clone's remote-tracking branches as a start, so only new objects come), then that scratch dir pushes them
+ * into the clone, with no credentials.
+ */
+async function fetchOrigin(clone: string, url: string): Promise<void> {
+  await withScratchGitDir(clone, async (gitDir, cwd) => {
+    const refs = await git(clone, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes/origin/'])
+    const known = refs
+      .split('\n')
+      .map((l) => l.split(' '))
+      .filter(([sha, ref]) => sha && ref && ref !== 'refs/remotes/origin/HEAD')
+      .map(([sha, ref]) => [sha!, ref!.slice('refs/remotes/origin/'.length)] as const)
+    const tracked = known.map(([, b]) => b)
+    const lines = known.map(([sha, b]) => `create refs/heads/${b} ${sha}`)
+    if (lines.length) await git(cwd, ['--git-dir', gitDir, 'update-ref', '--stdin'], { input: `${lines.join('\n')}\n` })
+    await git(cwd, ['--git-dir', gitDir, 'fetch', '--quiet', '--prune', '--no-tags', '--', url, '+refs/heads/*:refs/heads/*'], { remote: true })
+    // Into the clone from the scratch side (whose config is git's own), so no `url.<x>.insteadOf` of the clone applies.
+    await git(cwd, ['--git-dir', gitDir, 'push', '--quiet', '--no-verify', '--', await commonDir(clone), '+refs/heads/*:refs/remotes/origin/*'])
+    // Branches deleted on the origin (`--prune` would also take `origin/HEAD`, a symref, and is refused).
+    const kept = new Set((await git(cwd, ['--git-dir', gitDir, 'for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads/'])).split('\n').filter(Boolean))
+    const gone = tracked.filter((b) => !kept.has(b)).map((b) => `delete refs/remotes/origin/${b}`)
+    if (gone.length) await git(clone, ['update-ref', '--stdin'], { input: `${gone.join('\n')}\n` })
   })
 }
 
@@ -136,7 +270,14 @@ async function ensureClone(cfg: RunnerConfig, repo: Pick<Repo, 'path' | 'host'>)
  * A worktree of a run. `gitDir` is its git dir inside the clone (`<clone>/.git/worktrees/<name>`), found by the
  * runner from the clone, never from the worktree's `.git` file, which the agent could rewrite.
  */
-export type Workspace = { dir: string; gitDir: string; cleanup(): Promise<void> }
+export type Workspace = {
+  dir: string
+  gitDir: string
+  /** The repo's clone and the URL the runner pushes to (`originUrl`), never the clone's `origin` as it is now. */
+  clone: string
+  remoteUrl: string
+  cleanup(): Promise<void>
+}
 
 /** Worktree dirs of runs this process is working now; any other worktree under workRoot is left over. */
 const activeWorktrees = new Set<string>()
@@ -253,7 +394,8 @@ export async function prepareWorkspace(
       throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
     })
   const clone = await env(ensureClone(cfg, repo))
-  await env(git(clone, ['fetch', '--quiet', '--prune', 'origin'], { remote: true }))
+  const url = await env(originUrl(cfg, repo, clone))
+  await env(fetchOrigin(clone, url))
   await env(git(clone, ['worktree', 'prune']))
   const defaultBase = `refs/remotes/origin/${repo.defaultBranch}`
   await git(clone, ['rev-parse', '--verify', '--quiet', `${defaultBase}^{commit}`]).catch(() => {
@@ -297,7 +439,7 @@ export async function prepareWorkspace(
     await cleanup()
     throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
   }
-  return { dir, gitDir, cleanup }
+  return { dir, gitDir, clone, remoteUrl: url, cleanup }
 }
 
 /**
@@ -317,6 +459,8 @@ export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: stri
   // From the clone, never from the worktree's `.git` (the agent of the earlier attempt could have rewritten it).
   const gitDir = await worktreeGitDir(clone, dir).catch(() => null)
   if (!gitDir) return null
+  const remoteUrl = await originUrl(cfg, repo, clone).catch(() => null)
+  if (!remoteUrl) return null
   activeWorktrees.add(dir)
   const detach = opts.detach ?? false
   let added = true
@@ -330,7 +474,7 @@ export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: stri
     if (added && !detach) await git(clone, ['branch', '-D', branch]).catch(() => undefined)
     added = false
   }
-  return { dir, gitDir, cleanup }
+  return { dir, gitDir, clone, remoteUrl, cleanup }
 }
 
 /** Forgets a worktree of this process without removing it (a run kept for its runner to continue later). */
@@ -343,13 +487,16 @@ export function releaseWorktree(ws: Workspace): void {
  * Refused, before anything is sent, for the default branch, a non-runner branch, a detached HEAD, or a HEAD
  * that is on another branch.
  */
-export async function pushBranch(ws: Pick<Workspace, 'dir' | 'gitDir'>, branch: string, defaultBranch: string): Promise<void> {
+export async function pushBranch(ws: Pick<Workspace, 'dir' | 'gitDir' | 'clone' | 'remoteUrl'>, branch: string, defaultBranch: string): Promise<void> {
   checkRunnerBranch(branch, defaultBranch)
   const head = await inWorktree(ws, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => null)
   if (head === null) throw new PushRefused('detached_head')
   if (head !== `refs/heads/${branch}`) throw new PushRefused('head_not_on_branch', head)
-  const ref = `refs/heads/${branch}`
-  await inWorktree(ws, ['push', '--quiet', '--no-verify', '--set-upstream', 'origin', `${ref}:${ref}`], { remote: true })
+  const sha = await inWorktree(ws, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  // From a scratch git dir to the runner's own URL: the clone's config (which a task's commands could edit) is not read.
+  await withScratchGitDir(ws.clone, (gitDir, cwd) =>
+    git(cwd, ['--git-dir', gitDir, 'push', '--quiet', '--no-verify', '--', ws.remoteUrl, `${sha}:refs/heads/${branch}`], { remote: true }),
+  )
 }
 
 /** Whether HEAD has commits that `base` (e.g. `origin/main`) does not. */

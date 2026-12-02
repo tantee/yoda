@@ -444,8 +444,14 @@ dir in the clone, found from the clone) and `--work-tree`, `-c core.fsmonitor=fa
 and `--no-verify`; only clone, fetch and push see the runner's environment, other commands get a minimal one
 (`localGitEnv`). Every agent task runs without the SSH agent, askpass programs, `GIT_SSH*`, `GIT_CONFIG_*` and
 code-host tokens, with `GIT_CONFIG_*` set to no credential helper, `core.askPass=false`, `core.sshCommand=false`.
-Code the agent wrote and a task runs (tests) still runs as the runner's user, so branch protection on the code host
-is required before a project allows write (install guide, *A runner that changes code*).
+Since 1.27.1 the runner's credentialed git (clone, fetch, push) never reads the clone's config or git's config files:
+it runs in a scratch bare repository borrowing the clone's objects (`objects/info/alternates`), against the runner's
+own URL (`cloneUrl`, or a `clonePath` clone's origin URL as the process first read it), with `GIT_CONFIG_NOSYSTEM=1`,
+`GIT_CONFIG_GLOBAL=/dev/null` and the operator's system and global config as first read passed as `GIT_CONFIG_*`
+(`trustedGitConfig`, `credentialedGitEnv`). The fetched branches go into the clone by a push from that scratch dir
+with no credentials. Code the agent wrote and a task runs (tests) still runs as the runner's user, so branch
+protection on the code host is required before a project allows write (install guide, *A runner that changes
+code*).
 
 **The agent can read the runner's secrets.** The agent runs as the same OS user as the runner, so it
 can read anything that user can: the MCP config file the runner writes for it, the runner config (with
