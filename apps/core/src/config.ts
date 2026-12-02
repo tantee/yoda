@@ -301,7 +301,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
 export const WEB_DEFAULTS = {
   webEnabled: SETTINGS['web.enabled'].default!,
   webSearchBackend: SETTINGS['web.searchBackend'].default!,
-  webSearchPriceUsd: SETTINGS['web.searchPriceUsd'].default!,
   webBlockedDomains: SETTINGS['web.blockedDomains'].default!,
   webAllowedDomains: SETTINGS['web.allowedDomains'].default!,
 }

@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -22,6 +22,7 @@ export const JOB_NAMES: readonly JobName[] = [
   'channel-chat-flush',
   'test-env-check',
   'test-env-sweep',
+  'knowledge-refresh',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -34,6 +35,8 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   // Yoda Reporter files: retention after the item closes, then objects a crashed upload left behind.
   'defect-retention': '0 3 * * *',
   'defect-orphan-sweep': '15 3 * * *',
+  // Knowledge due for review goes to runner agents (agent tasks D7): at most 10 entries per project a day.
+  'knowledge-refresh': '0 2 * * *',
 }
 
 /** `attempt` starts at 1; with RETRY_LIMIT 2 the 3rd attempt is final (`retryLimit(name)` per queue). */
@@ -88,6 +91,7 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   // Test environments: one check per work item and one sweep per project running, one more queued behind it.
   'test-env-check': 'stately',
   'test-env-sweep': 'stately',
+  'knowledge-refresh': 'exclusive',
 }
 export const SINGLETON: readonly JobName[] = ['draft-task', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep']
 

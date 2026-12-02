@@ -159,6 +159,15 @@ SearXNG server, Brave or Tavily), and block or allow sites. It is never used for
 one with patient numbers, email addresses, people's or project names, or internal hosts. Every lookup is logged and
 searches count toward the AI budget. Details: [operations guide, section 8a](../operations.md#8a-web-lookup-for-the-ai-1200).
 
+### Runner minutes and knowledge refresh
+
+Since 1.21.0 runner agent tasks have a monthly budget of runner minutes: 600 per project to start (change it, or
+clear it for no limit, in the project's **AI** tab) and an optional department-wide one in **System settings → AI
+→ Runner minutes**. PMs (and admins, for the department) are told at 80%; at 100% no new agent run starts and a
+running one stops. Runner agents also refresh knowledge that may be out of date, up to 10 entries per project a
+day, on in auto-assign projects and opt-in in propose projects; people confirm every change. Details:
+[operations guide, section 8](../operations.md#8-runners).
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat
@@ -260,7 +269,8 @@ secrets are stored encrypted and never shown again. The first GitLab, from befor
 webhook secret in the GitLab settings card under the list.
 
 In GitLab, add a webhook on each group (or project) with the connection's **Webhook URL**, its webhook secret as
-*Secret token*, and the **Merge request**, **Pipeline**, **Comments** and **Deployment** events. Projects link
+*Secret token*, and the **Merge request**, **Pipeline**, **Comments**, **Deployment** and **Push** events (push
+events, 1.21, mark knowledge that cites a changed file "may be out of date"). Projects link
 their repositories on their **Repository** tab: pick the connection, then search, type a path or paste the
 repository's URL.
 

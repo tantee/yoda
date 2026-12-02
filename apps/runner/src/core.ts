@@ -5,9 +5,12 @@ import {
   AvailableTask,
   KnowledgeSearchHit,
   RunnerCapability,
+  StaleKnowledge,
   type AskHumanInput,
   type ClaimInput,
+  type ListStaleInput,
   type ListTasksInput,
+  type MarkCheckedInput,
   type OpenMrInput,
   type ProgressInput,
   type ReleaseInput,
@@ -66,6 +69,8 @@ const Outputs = {
   }),
   search_knowledge: z.object({ hits: z.array(KnowledgeSearchHit) }),
   write_knowledge: Entry,
+  list_stale_knowledge: z.object({ entries: z.array(StaleKnowledge) }),
+  mark_knowledge_checked: z.object({ checked: z.literal(true) }),
   post_progress: Entry,
   open_merge_request: z.object({ mrIid: z.number().int(), url: z.string() }),
   submit_result: z.object({ outcome: z.enum(['accepted', 'already_done', 'task_unavailable']) }),
@@ -145,6 +150,8 @@ export class CoreClient {
   getContextPack = (input: RunRef) => this.call('get_context_pack', input)
   searchKnowledge = (input: SearchInput) => this.call('search_knowledge', input)
   writeKnowledge = (input: WriteKnowledgeInput) => this.call('write_knowledge', input)
+  listStaleKnowledge = (input: ListStaleInput) => this.call('list_stale_knowledge', input)
+  markKnowledgeChecked = (input: MarkCheckedInput) => this.call('mark_knowledge_checked', input)
   postProgress = (input: ProgressInput) => this.call('post_progress', input)
   openMergeRequest = (input: OpenMrInput) => this.call('open_merge_request', input)
   submitResult = (input: SubmitInput) => this.call('submit_result', input)

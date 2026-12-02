@@ -31,6 +31,8 @@ const TOOLS = [
   'release_task',
   'web_search',
   'fetch_url',
+  'list_stale_knowledge',
+  'mark_knowledge_checked',
 ]
 
 let app: FastifyInstance
@@ -120,7 +122,7 @@ afterEach(async () => {
 })
 
 describe('MCP server', () => {
-  it('lists exactly the 14 runner tools, with input schemas', async () => {
+  it('lists exactly the 16 runner tools, with input schemas', async () => {
     const client = await connect((await addRunner('r1')).token)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort())
@@ -227,7 +229,7 @@ describe('MCP server', () => {
     expect(out).toEqual({ isError: true, body: { code: 'validation', reason: expect.stringContaining('taskId') } })
     expect(await call(client, 'heartbeat', {})).toEqual({ isError: true, body: { code: 'validation', reason: expect.stringContaining('runId') } })
     // The server is still fine.
-    expect((await client.listTools()).tools).toHaveLength(14)
+    expect((await client.listTools()).tools).toHaveLength(16)
   })
 
   it('maps HTTP errors to tool errors with code and reason', async () => {

@@ -104,6 +104,7 @@ const toPackEntry = (r: { id: string; title: string; body: string; status: strin
   text: r.body,
   status: r.status as PackEntry['status'],
   type: r.type as PackEntry['type'],
+  due: null,
 })
 
 /**

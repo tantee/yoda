@@ -4,7 +4,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, typ
 import {
   AskHumanInput,
   ClaimInput,
+  ListStaleInput,
   ListTasksInput,
+  MarkCheckedInput,
   OpenMrInput,
   ProgressInput,
   ProjectContextInput,
@@ -24,6 +26,7 @@ import { claimTask, heartbeat, listAvailableTasks, releaseRun, type RunnerCtx } 
 import { openMergeRequest } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
+import { agentListStale, agentMarkChecked, agentWriteKnowledge } from '../agent-tasks/knowledge.js'
 import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
@@ -110,9 +113,24 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     write_knowledge: tool({
       description:
-        'Save a fact, memory, document or progress note on the run\'s work item, as a draft for people to confirm. Returns { entryId }.',
+        'Save a fact, memory, document or progress note on the run\'s work item (or project), as a draft for people to confirm. Give sources for what it rests on: { repo, path, commit } for files of a linked repository, { url } for web pages, { knowledgeId } for other entries; a push that changes a cited file marks it for review. With supersedes (the id of a current entry) it is a proposed new version of that entry: the full corrected text, which people compare side by side and confirm. Agent tasks may write only when they hand back knowledge (refresh). Returns { entryId }.',
       input: WriteKnowledgeInput,
-      run: async (i) => ({ entryId: await writeKnowledge(deps, rc, i) }),
+      run: async (i) => ({ entryId: await byRun(i.runId, () => agentWriteKnowledge(deps, rc, i), () => writeKnowledge(deps, rc, i)) }),
+    }),
+    list_stale_knowledge: tool({
+      description:
+        'The knowledge entries this refresh run reviews (agent tasks that hand back knowledge): id, type, title, full body, sources, why it is due (review_period or source_changed) and when it was last checked. Returns { entries }.',
+      input: ListStaleInput,
+      run: async (i) => ({ entries: await agentListStale(deps, rc, i) }),
+    }),
+    mark_knowledge_checked: tool({
+      description:
+        'Record that one of the entries under review is still correct, as of a commit you checked against (optional note, one line). Its review period starts again; no new version. Returns { checked: true }.',
+      input: MarkCheckedInput,
+      run: async (i) => {
+        await agentMarkChecked(deps, rc, i)
+        return { checked: true }
+      },
     }),
     post_progress: tool({
       description: 'Post a short progress note on the run (also extends its lease). Returns { entryId }.',
@@ -169,7 +187,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.20.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.21.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

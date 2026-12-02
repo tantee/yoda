@@ -13,7 +13,8 @@ export type ExecutorInput = {
    * An agent task (read-only, report out): the executor uses the read-only agent profile instead of the code
    * profile; `exec` adds the runner's `agentExecTools` (commands the agent may run).
    */
-  agent?: { exec: boolean; web?: boolean }
+  /** `knowledge`: the task hands back knowledge (core 1.21+ `refresh`): the yoda knowledge tools are allowed. */
+  agent?: { exec: boolean; web?: boolean; knowledge?: boolean }
 }
 
 export type ExecutorResult = {

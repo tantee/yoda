@@ -219,7 +219,8 @@ export function codeHostRoutes(app: FastifyInstance): void {
     actions: 'read',
     deployments: 'read',
   }
-  const APP_EVENTS = ['pull_request', 'issue_comment', 'check_suite', 'check_run', 'status', 'workflow_run', 'deployment_status']
+  // `push`: knowledge citing a changed file becomes due for review (1.21.0); an App made earlier asks for it once an admin adds the event.
+  const APP_EVENTS = ['pull_request', 'issue_comment', 'check_suite', 'check_run', 'status', 'workflow_run', 'deployment_status', 'push']
 
   app.post('/admin/code-hosts/github/manifest', async (request, reply): Promise<GitHubManifestForm> => {
     requireAdmin(request)

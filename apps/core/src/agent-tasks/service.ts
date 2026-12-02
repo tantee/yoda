@@ -1,5 +1,6 @@
 import {
   AGENT_PRESETS,
+  STAFF_AGENT_PRESETS,
   AgentTask,
   AgentTaskCreate,
   type AgentPresetView,
@@ -13,6 +14,7 @@ import type { Db, Tx } from '../db/client.js'
 import { agentRuns, agentTasks, events, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
+import { monthMinutes, runMinutes } from './budget.js'
 import { canSeeProject } from '../work/queries.js'
 
 type Conn = Db | Tx
@@ -20,13 +22,10 @@ export type AgentTaskRow = typeof agentTasks.$inferSelect
 
 /** Runners seen within this long count as online. */
 const ONLINE_MS = 10 * 60_000
-const MONTH_START = sql`date_trunc('month', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'`
 
-/** Minutes a run took (to its end, or its last heartbeat while running), rounded up. */
-const runMinutes = sql<number>`greatest(0, ceil(extract(epoch from (coalesce(${agentRuns.endedAt}, ${agentRuns.heartbeatAt}) - ${agentRuns.startedAt})) / 60.0))`
-
+/** The presets staff start by hand (`refresh` runs on the knowledge-refresh schedule). */
 export function listPresets(): AgentPresetView[] {
-  return Object.values(AGENT_PRESETS).map(({ key, title, description, outputs, exec, timeoutMinutes, maxCostUsd }) => ({
+  return STAFF_AGENT_PRESETS.map((k) => AGENT_PRESETS[k]).map(({ key, title, description, outputs, exec, timeoutMinutes, maxCostUsd }) => ({
     key,
     title,
     description,
@@ -182,7 +181,8 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       maxCostUsd: Number(r.maxCostUsd),
       state: r.state,
       createdById: r.createdBy,
-      createdByName: nameOf.get(r.createdBy) ?? '',
+      createdByName: r.createdBy ? (nameOf.get(r.createdBy) ?? '') : '',
+      knowledgeIds: r.knowledgeIds,
       decidedByName: r.decidedBy ? (nameOf.get(r.decidedBy) ?? null) : null,
       decidedAt: r.decidedAt?.toISOString() ?? null,
       reason: r.reason,
@@ -207,14 +207,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
 }
 
 /** Runner minutes spent on the project's agent tasks this Asia/Bangkok month. */
-export async function projectMonthMinutes(db: Conn, projectId: string): Promise<number> {
-  const [row] = await db
-    .select({ minutes: sql<number>`coalesce(sum(${runMinutes}), 0)::int` })
-    .from(agentRuns)
-    .innerJoin(agentTasks, eq(agentTasks.id, agentRuns.agentTaskId))
-    .where(and(eq(agentTasks.projectId, projectId), gt(agentRuns.startedAt, MONTH_START)))
-  return Number(row?.minutes ?? 0)
-}
+export const projectMonthMinutes = (db: Conn, projectId: string): Promise<number> => monthMinutes(db, projectId)
 
 /** Runners that can take agent tasks of the project now: `agent` capability, live, seen lately, owner sees it. */
 async function runnersOnline(db: Conn, projectId: string): Promise<number> {
@@ -246,8 +239,30 @@ export async function listAgentTasks(db: Conn, me: Me, workItemId: string): Prom
     .where(eq(agentTasks.workItemId, workItemId))
     .orderBy(desc(agentTasks.createdAt), desc(agentTasks.id))
     .limit(50)
-  const [tasksView, monthMinutes, online] = await Promise.all([toViews(db, rows), projectMonthMinutes(db, item.projectId), runnersOnline(db, item.projectId)])
-  return { tasks: tasksView, monthMinutes, runnersOnline: online }
+  return listView(db, item.projectId, rows)
+}
+
+async function listView(db: Conn, projectId: string, rows: AgentTaskRow[]): Promise<AgentTaskList> {
+  const [tasksView, minutes, online, [p]] = await Promise.all([
+    toViews(db, rows),
+    projectMonthMinutes(db, projectId),
+    runnersOnline(db, projectId),
+    db.select({ budget: projects.runnerMinutesBudget }).from(projects).where(eq(projects.id, projectId)),
+  ])
+  return { tasks: tasksView, monthMinutes: minutes, monthBudget: p?.budget ?? null, runnersOnline: online }
+}
+
+/** `GET /projects/:id/agent-tasks?preset=refresh`: a project's agent tasks (all, or one preset's), newest first. */
+export async function listProjectAgentTasks(db: Conn, me: Me, projectId: string, presetKey?: string): Promise<AgentTaskList> {
+  if (!me.isStaff) throw forbidden()
+  if (!(await canSeeProject(db, me, projectId))) throw notFound()
+  const rows = await db
+    .select()
+    .from(agentTasks)
+    .where(and(eq(agentTasks.projectId, projectId), presetKey ? eq(agentTasks.presetKey, presetKey) : undefined))
+    .orderBy(desc(agentTasks.createdAt), desc(agentTasks.id))
+    .limit(50)
+  return listView(db, projectId, rows)
 }
 
 /** One agent task for staff who see its project. */
@@ -271,7 +286,7 @@ async function lockForPerson(tx: Tx, me: Me, id: string): Promise<AgentTaskRow> 
 /** Who may cancel, keep or discard: the person who asked, the project's PMs, admins. */
 async function requireDecider(tx: Tx, me: Me, row: AgentTaskRow): Promise<void> {
   if (!me.isStaff) throw forbidden()
-  if (row.createdBy === me.id) return
+  if (row.createdBy && row.createdBy === me.id) return
   if (!(await isPm(tx, me, row.projectId))) throw forbidden()
 }
 

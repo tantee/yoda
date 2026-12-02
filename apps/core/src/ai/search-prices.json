@@ -1,5 +1,8 @@
 {
   "anthropic": 0.01,
   "openai": 0.01,
-  "openrouter": 0.02
+  "openrouter": 0.02,
+  "brave": 0.005,
+  "tavily": 0.008,
+  "searxng": 0
 }

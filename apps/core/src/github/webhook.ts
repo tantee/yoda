@@ -5,6 +5,7 @@ import { inScope, type RepoScope } from '../code-hosts/connections.js'
 import type { Tx } from '../db/client.js'
 import { codeHostConnections, codeHostInstallations, gitlabDeliveries, mergeRequests, projectRepos } from '../db/schema.js'
 import { upsertDeployment } from '../gitlab/environments.js'
+import { markSourcesChanged, pushedFiles } from '../knowledge/due.js'
 import { queueSweepForRepos } from '../test-env/service.js'
 import { recordIssueNote, upsertMergeRequest, type WebhookResult } from '../gitlab/webhook.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
@@ -72,6 +73,15 @@ const DeploymentStatusEvent = z.object({
   deployment: z.object({ ref: z.string(), sha: z.string(), environment: z.string().min(1).max(255), production_environment: z.boolean().nullish() }),
 })
 
+const PushEvent = z.object({
+  ref: z.string(),
+  repository: Repo.extend({ default_branch: z.string().nullish() }),
+  commits: z
+    .array(z.object({ added: z.array(z.string()).nullish(), modified: z.array(z.string()).nullish(), removed: z.array(z.string()).nullish() }))
+    .max(1000)
+    .default([]),
+})
+
 const Installation = z.object({
   id: z.number().int(),
   account: z.object({ login: z.string().max(255), type: z.string().max(40) }),
@@ -84,6 +94,19 @@ export type GitHubVia = { connectionId: string; scope: RepoScope }
 
 const reposOf = (tx: Tx, externalId: number, scope: RepoScope) =>
   tx.select().from(projectRepos).where(and(eq(projectRepos.externalId, externalId), inScope(scope)))
+
+/** A push to a repo's default branch marks knowledge citing a changed file due for review (agent tasks §5.4). */
+async function onPush(ctx: WorkCtx, e: z.infer<typeof PushEvent>, scope: RepoScope): Promise<WebhookResult> {
+  const repos = await reposOf(ctx.tx, e.repository.id, scope)
+  const files = pushedFiles(e.commits)
+  if (!repos.length || !files.length) return IGNORED
+  for (const repo of repos) {
+    const branch = repo.defaultBranch ?? e.repository.default_branch
+    if (!branch || e.ref !== `refs/heads/${branch}`) continue
+    await markSourcesChanged(ctx.tx, repo, files)
+  }
+  return OK
+}
 
 /** A renamed or transferred repo: its path and web URL follow (matching is by id). */
 async function followRename(tx: Tx, repo: z.infer<typeof Repo>, scope: RepoScope): Promise<void> {
@@ -215,6 +238,9 @@ export async function handleGitHubWebhook(
     } else if (event === 'deployment_status') {
       const p = DeploymentStatusEvent.safeParse(body)
       if (p.success) result = await onDeploymentStatus(ctx, p.data, via.scope)
+    } else if (event === 'push') {
+      const p = PushEvent.safeParse(body)
+      if (p.success) result = await onPush(ctx, p.data, via.scope)
     } else if (event === 'installation') {
       const p = InstallationEvent.safeParse(body)
       if (p.success) result = await onInstallation(ctx, via.connectionId, p.data)

@@ -1,11 +1,12 @@
 import { ContextPack, type Me, type PackEntry } from '@yoda/shared'
-import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
 import { attachments, knowledgeEntries, projects, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { tasksWithContext } from '../work/queries.js'
 import { searchKnowledge } from './search.js'
 import { notGitLabDraft } from './service.js'
+import { dueExpr, pendingVersion } from './due.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { projectContextBlock } from '../ai/project-context.js'
 
@@ -27,6 +28,7 @@ export const SYSTEM_ME: Me = { id: '00000000-0000-0000-0000-000000000000', usern
  * still be loading when this module is first imported through the runner modules). */
 const sendable = (): SQL[] => [
   notGitLabDraft(),
+  sql`not ${pendingVersion()}`,
   sql`not ${knowledgeEntries.noAi}`,
   sql`not exists (select 1 from attachments a where a.id = ${knowledgeEntries.attachmentId} and a.no_ai)`,
   sql`not exists (select 1 from projects p where p.id = ${knowledgeEntries.projectId} and p.no_ai)`,
@@ -34,12 +36,13 @@ const sendable = (): SQL[] => [
 
 type Row = typeof knowledgeEntries.$inferSelect
 
-const toPackEntry = (r: Pick<Row, 'id' | 'title' | 'body' | 'status' | 'type'>): PackEntry => ({
+const toPackEntry = (r: Pick<Row, 'id' | 'title' | 'body' | 'status' | 'type'> & { due?: PackEntry['due'] }): PackEntry => ({
   id: r.id,
   title: r.title,
   text: r.body,
   status: r.status as PackEntry['status'],
   type: r.type as PackEntry['type'],
+  due: r.due ?? null,
 })
 
 /** Current entries of a type: work item first, then project, then department, newest first inside each. */
@@ -63,7 +66,7 @@ export async function currentEntries(
   ]
   const rank = sql`case when ${knowledgeEntries.workItemId} is not null then 0 when ${knowledgeEntries.projectId} is not null then 1 else 2 end`
   const q = db
-    .select()
+    .select({ ...getTableColumns(knowledgeEntries), due: dueExpr() })
     .from(knowledgeEntries)
     .where(and(...conds))
     .orderBy(rank, desc(knowledgeEntries.createdAt), desc(knowledgeEntries.id))
@@ -215,7 +218,7 @@ function fit(pack: ContextPack, maxChars: number): { pack: ContextPack; overBudg
   return { pack, overBudget: real() > 0 }
 }
 
-const draft = (e: PackEntry) => (e.status === 'draft' ? '[UNVERIFIED DRAFT] ' : '')
+const draft = (e: PackEntry) => (e.status === 'draft' ? '[UNVERIFIED DRAFT] ' : e.due ? '[MAY BE OUT OF DATE] ' : '')
 
 function section(heading: string, entries: PackEntry[]): string[] {
   if (!entries.length) return []

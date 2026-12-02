@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { KnowledgeType } from './knowledge.js'
+import { KnowledgeDueReason, KnowledgeSources, KnowledgeType } from './knowledge.js'
 import { AgentResult } from './agent-tasks.js'
 
 const uuid = z.string().uuid()
@@ -169,9 +169,11 @@ export const ClaimRefusal = z.enum([
   'needs_decision',
   'on_demand_runner',
   'not_code_change',
-  /** An agent task's run may not open merge requests, ask people or write knowledge (phase 1: read-only, report out). */
+  /** An agent task's run may not open merge requests or ask people, nor write knowledge unless its outputs include it. */
   'read_only_task',
   'web_off',
+  /** The project's (or the department's) runner minutes for the month are spent (D10). */
+  'budget_exceeded',
 ])
 export type ClaimRefusal = z.infer<typeof ClaimRefusal>
 
@@ -184,7 +186,8 @@ export const AvailableTask = z.object({
   kind: z.enum(['task', 'agent']).default('task'),
   taskId: uuid,
   title: TaskTitle,
-  workItemId: uuid,
+  /** Null for an agent task with no work item (knowledge refresh); listed only to runners that send `agent.unanchored`. */
+  workItemId: uuid.nullable(),
   workItemTitle: z.string(),
   projectName: z.string(),
   capability: RunnerCapability,
@@ -202,7 +205,13 @@ export const ListTasksInput = z.object({
    * Also list agent tasks (runners with the `agent` capability): `repos` are the runner's configured repo keys
    * (`host/path` or `path`); an agent task is listed only when every repo it reads is among them.
    */
-  agent: z.object({ repos: z.array(z.string().max(300)).max(500) }).optional(),
+  agent: z
+    .object({
+      repos: z.array(z.string().max(300)).max(500),
+      /** The runner handles agent tasks with no work item (runner 1.21+); older runners are never offered them. */
+      unanchored: z.boolean().optional(),
+    })
+    .optional(),
 })
 export type ListTasksInput = z.infer<typeof ListTasksInput>
 
@@ -239,8 +248,37 @@ export const WriteKnowledgeInput = RunRef.extend({
   type: KnowledgeType.extract(['fact', 'memory', 'document', 'progress']),
   title: z.string().min(1).max(200),
   body: z.string().min(1).max(20000),
+  /** What the text rests on: repo files (at a commit), web pages, other entries. */
+  sources: KnowledgeSources.optional(),
+  /** A confirmed entry this draft would replace: people see both side by side and confirm the new version. */
+  supersedes: uuid.optional(),
 })
 export type WriteKnowledgeInput = z.infer<typeof WriteKnowledgeInput>
+
+/** `list_stale_knowledge`: the entries a refresh run reviews (agent runs whose task outputs knowledge). */
+export const ListStaleInput = RunRef.extend({ limit: z.number().int().min(1).max(20).optional() })
+export type ListStaleInput = z.infer<typeof ListStaleInput>
+
+/** One entry due for review, as `list_stale_knowledge` returns it. */
+export const StaleKnowledge = z.object({
+  id: uuid,
+  type: KnowledgeType,
+  title: z.string(),
+  body: z.string(),
+  sources: KnowledgeSources,
+  due: KnowledgeDueReason.nullable(),
+  checkedAt: z.string().nullable(),
+  createdAt: z.string(),
+})
+export type StaleKnowledge = z.infer<typeof StaleKnowledge>
+
+/** `mark_knowledge_checked`: the entry is still correct ("as of commit X"). */
+export const MarkCheckedInput = RunRef.extend({
+  knowledgeId: uuid,
+  commit: z.string().trim().max(64).optional(),
+  note: z.string().trim().max(500).optional(),
+})
+export type MarkCheckedInput = z.infer<typeof MarkCheckedInput>
 
 export const ProgressInput = RunRef.extend({ note: z.string().min(1).max(4000) })
 export type ProgressInput = z.infer<typeof ProgressInput>

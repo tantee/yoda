@@ -27,6 +27,9 @@ const toProject = (row: ProjectRow): Project =>
     webEnabled: row.webEnabled,
     webBlockedDomains: row.webBlockedDomains,
     webAllowedDomains: row.webAllowedDomains,
+    knowledgeReviewDays: row.knowledgeReviewDays,
+    knowledgeRefresh: row.knowledgeRefresh,
+    runnerMinutesBudget: row.runnerMinutesBudget,
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -229,8 +232,9 @@ export function projectRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = ProjectParams.parse(request.params)
     const patch = ProjectPatch.parse(request.body)
-    // noAi and the AI budget are admin-only; autonomy and AI intake stay PM/admin. Checked before any write.
-    if (patch.noAi !== undefined || patch.aiBudgetUsd !== undefined) requireAdmin(request)
+    // noAi and the AI and runner-minute budgets are admin-only; autonomy, AI intake, web and knowledge refresh stay
+    // PM/admin. Checked before any write.
+    if (patch.noAi !== undefined || patch.aiBudgetUsd !== undefined || patch.runnerMinutesBudget !== undefined) requireAdmin(request)
     await requireManage(request, id)
     // runWork so jobs queued when AI is switched back on are sent after commit.
     return runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
@@ -246,6 +250,10 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.webEnabled !== undefined) set.webEnabled = patch.webEnabled
       if (patch.webBlockedDomains !== undefined) set.webBlockedDomains = patch.webBlockedDomains
       if (patch.webAllowedDomains !== undefined) set.webAllowedDomains = patch.webAllowedDomains
+      // Knowledge review (D7): the PM or an admin; runner minutes (D10): admins.
+      if (patch.knowledgeReviewDays !== undefined) set.knowledgeReviewDays = patch.knowledgeReviewDays
+      if (patch.knowledgeRefresh !== undefined) set.knowledgeRefresh = patch.knowledgeRefresh
+      if (patch.runnerMinutesBudget !== undefined) set.runnerMinutesBudget = patch.runnerMinutesBudget
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)
       }

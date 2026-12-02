@@ -316,8 +316,20 @@ the agent's own web tools, other git commands and every other yoda tool are deni
 `fetch_url` tools: core runs them with the query filter, the address guard and the domain lists, logs each one in
 `web_lookups` and bills searches to the project (operations guide, section 8a); otherwise they answer
 `invalid_state` `web_off`. Codex runs with `--sandbox read-only`. Core
-refuses the write tools for an agent run too (`open_merge_request`, `ask_human`, `write_knowledge`:
-`invalid_state` `read_only_task`). When the task allows commands (Investigate does by default), the agent may also
+refuses the write tools for an agent run too (`open_merge_request`, `ask_human`, and `write_knowledge` unless the
+task hands back knowledge: `invalid_state` `read_only_task`).
+
+**Knowledge refresh (1.21.0).** The `refresh` preset (*ทบทวนความรู้*) is started by core's daily `knowledge-refresh`
+job, never by staff: one task per project with knowledge due for review (at most 10 entries a day), with no work
+item, reading every repository of the project. Its outputs include `knowledge`, so the runner also gives the agent
+`write_knowledge`, `list_stale_knowledge` and `mark_knowledge_checked` (unless the operator denies them in
+`disallowedTools`): `list_stale_knowledge` returns the entries to review with their `sources`;
+`mark_knowledge_checked({ knowledgeId, commit })` says one is still correct; `write_knowledge` with `supersedes`
+(the entry id) and `sources` (`{ repo, path, commit }`, `{ url }`, `{ knowledgeId }`) proposes a new version that
+people compare side by side and confirm. Tasks without a work item are listed only to runners that send
+`agent: { repos, unanchored: true }` (1.21.0 and later). Workflow runs may pass `sources` (and `supersedes`, an
+entry of the run's project) to `write_knowledge` too. A runner-minutes budget per project and for the department
+(operations guide, section 8) stops claims and running runs once spent (`budget_exceeded`). When the task allows commands (Investigate does by default), the agent may also
 run the commands in `agentExecTools`, empty unless you set it, e.g.:
 
 ```json

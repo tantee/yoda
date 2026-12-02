@@ -201,7 +201,8 @@ const DEFS = [
   def('web.searchBackend', WebSearchBackend, { category: 'web' }, { default: 'native' }),
   def('web.searxngUrl', url, { category: 'web' }),
   def('web.searchApiKey', text, { category: 'web' }, { secret: true }),
-  def('web.searchPriceUsd', z.coerce.number().min(0).max(1), { category: 'web' }, { default: 0 }),
+  // Unset: the backend's list price (apps/core/src/ai/search-prices.json).
+  def('web.searchPriceUsd', z.coerce.number().min(0).max(1), { category: 'web' }),
   def('web.blockedDomains', WebDomainList, { category: 'web' }, { default: [] }),
   def('web.allowedDomains', WebDomainList, { category: 'web' }, { default: [] }),
 

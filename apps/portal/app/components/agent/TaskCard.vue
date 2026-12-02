@@ -44,7 +44,7 @@ async function copyPatch() {
         <StatusChip kind="agentTask" :value="task.state" size="x-small" data-testid="agent-state" />
       </div>
       <div class="text-caption text-medium-emphasis" :title="dateTime(task.createdAt)">
-        {{ t('agentTasks.card.by', { name: task.createdByName, time: relative(task.createdAt) }) }}
+        {{ t('agentTasks.card.by', { name: task.createdById ? task.createdByName : t('agentTasks.card.schedule'), time: relative(task.createdAt) }) }}
         <template v-if="task.minutes"> · <span class="tabular-nums" data-testid="agent-minutes">{{ t('agentTasks.card.minutes', { n: task.minutes }) }}</span></template>
         <template v-if="task.costUsd"> · <span class="tabular-nums">{{ t('agentTasks.card.cost', { n: task.costUsd.toFixed(2) }) }}</span></template>
       </div>

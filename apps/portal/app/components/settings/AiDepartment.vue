@@ -17,6 +17,11 @@ const funBusy = ref(false)
 const funError = ref('')
 const funSaved = ref(false)
 const { set: setFunMode } = useFunMode()
+const minutes = ref('')
+const minutesError = ref('')
+const minutesSaved = ref(false)
+const minutesBusy = ref(false)
+const minutesDirty = computed(() => minutes.value !== (settings.value?.runnerMinutesBudget == null ? '' : String(settings.value.runnerMinutesBudget)))
 const dirty = computed(() => budget.value !== (settings.value?.aiBudgetUsd == null ? '' : String(settings.value.aiBudgetUsd)))
 
 async function load() {
@@ -24,6 +29,7 @@ async function load() {
     const s = await api<DepartmentAiSettings>('/admin/ai-settings')
     settings.value = s
     budget.value = s.aiBudgetUsd == null ? '' : String(s.aiBudgetUsd)
+    minutes.value = s.runnerMinutesBudget == null ? '' : String(s.runnerMinutesBudget)
     failure.value = null
   } catch (e) {
     failure.value = e
@@ -49,6 +55,30 @@ async function save() {
     budgetError.value = t(errorKey(e))
   } finally {
     busy.value = false
+  }
+}
+
+/** The department's monthly runner minutes for agent tasks (D10); empty = no limit. */
+async function saveMinutes() {
+  minutesError.value = ''
+  minutesSaved.value = false
+  const raw = minutes.value.trim()
+  const n = raw === '' ? null : Number(raw)
+  if (n !== null && (!Number.isInteger(n) || n < 0 || n > 45000)) {
+    minutesError.value = t('ai.runnerMinutes.invalid')
+    return
+  }
+  minutesBusy.value = true
+  try {
+    const body: DepartmentAiSettingsPatch = { runnerMinutesBudget: n }
+    const s = await api<DepartmentAiSettings>('/admin/ai-settings', { method: 'PATCH', body })
+    settings.value = s
+    minutes.value = s.runnerMinutesBudget == null ? '' : String(s.runnerMinutesBudget)
+    minutesSaved.value = true
+  } catch (e) {
+    minutesError.value = t(errorKey(e))
+  } finally {
+    minutesBusy.value = false
   }
 }
 
@@ -104,6 +134,37 @@ onMounted(load)
         <p class="setting-meta">{{ t('ai.deptHint') }}</p>
         <p v-if="saved" class="text-caption text-success d-flex align-center ga-1 mt-1 mb-0" data-testid="ai-saved"><v-icon icon="mdi-check" size="14" aria-hidden="true" />{{ t('ai.saved') }}</p>
         <p class="setting-meta"><NuxtLink to="/admin/ai" class="text-primary">{{ t('settings.ai.usageLink') }}</NuxtLink></p>
+      </div>
+    </v-card>
+
+    <v-card class="mt-4" data-testid="runner-minutes-card">
+      <div class="card-head">
+        <h2>{{ t('ai.runnerMinutes.deptCard') }}</h2>
+        <span class="apply-live text-caption text-medium-emphasis"><v-icon icon="mdi-flash-outline" size="14" aria-hidden="true" />{{ t('settings.apply.live') }}</span>
+      </div>
+      <div class="card-body">
+        <label for="dept-minutes" class="setting-label">{{ t('ai.runnerMinutes.label') }}</label>
+        <div class="d-flex flex-wrap ga-3 align-start">
+          <v-text-field
+            id="dept-minutes"
+            v-model="minutes"
+            :error-messages="minutesError ? [minutesError] : []"
+            type="number"
+            min="0"
+            step="1"
+            :suffix="t('ai.runnerMinutes.unit')"
+            hide-details="auto"
+            class="dept-budget"
+            data-testid="dept-minutes-input"
+            @keyup.enter="saveMinutes"
+          />
+          <v-btn color="primary" class="mt-1" :loading="minutesBusy" :disabled="!minutesDirty" data-testid="save-dept-minutes" @click="saveMinutes">{{ t('ai.saveBudget') }}</v-btn>
+        </div>
+        <p class="setting-meta">{{ t('ai.runnerMinutes.deptHint') }}</p>
+        <p class="setting-meta tabular-nums" data-testid="dept-minutes-used">
+          {{ settings.runnerMinutesBudget == null ? t('ai.runnerMinutes.usedNoLimit', { n: settings.runnerMinutes }) : t('ai.runnerMinutes.used', { n: settings.runnerMinutes, budget: settings.runnerMinutesBudget }) }}
+        </p>
+        <p v-if="minutesSaved" class="text-caption text-success d-flex align-center ga-1 mt-1 mb-0"><v-icon icon="mdi-check" size="14" aria-hidden="true" />{{ t('ai.saved') }}</p>
       </div>
     </v-card>
 
