@@ -34,13 +34,14 @@ function sign(dir: string, file: string, comment: string, legacy = false) {
 const sha = (file: string) => spawnSync('sh', ['-c', `(sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1`, 'sh', file], { encoding: 'utf8' }).stdout.trim()
 
 /** A release directory: the runner bundle (a tiny stand-in), SHA256SUMS listing it, signed for `comment`. */
-function release(name: string, opts: { comment?: string; key?: string; tamper?: boolean; legacy?: boolean } = {}): string {
+function release(name: string, opts: { comment?: string; key?: string; tamper?: boolean; legacy?: boolean; version?: string; body?: string } = {}): string {
+  const v = opts.version ?? VERSION
   const dir = join(tmp.dir, 'rel', name)
   mkdirSync(dir, { recursive: true })
-  const mjs = join(dir, `yoda-runner-${VERSION}.mjs`)
-  writeFileSync(mjs, `#!/usr/bin/env node\nif (process.argv[2] === 'version') console.log('${VERSION}')\nelse console.log('runner ' + process.argv.slice(2).join(' '))\n`)
-  writeFileSync(join(dir, 'SHA256SUMS'), `${sha(mjs)}  yoda-runner-${VERSION}.mjs\n`)
-  sign(opts.key ?? keyDir, join(dir, 'SHA256SUMS'), opts.comment ?? `yoda release ${VERSION}`, opts.legacy)
+  const mjs = join(dir, `yoda-runner-${v}.mjs`)
+  writeFileSync(mjs, opts.body ?? `#!/usr/bin/env node\nif (process.argv[2] === 'version') console.log('${v}')\nelse console.log('runner ' + process.argv.slice(2).join(' '))\n`)
+  writeFileSync(join(dir, 'SHA256SUMS'), `${sha(mjs)}  yoda-runner-${v}.mjs\n`)
+  sign(opts.key ?? keyDir, join(dir, 'SHA256SUMS'), opts.comment ?? `yoda release ${v}`, opts.legacy)
   if (opts.tamper) writeFileSync(mjs, '#!/usr/bin/env node\nconsole.log("evil")\n')
   return dir
 }
@@ -162,5 +163,101 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
     expect(r.out).toContain('runner pair https://yoda.example.invalid ABCD-2345 --yes')
     const s = await run(['--no-service', '--base-url', base(release('nosetup')), '--version', VERSION], sb.env)
     expect(s.out).toContain('no terminal: run')
+  })
+
+  describe('a rerun on a configured runner upgrades in place', () => {
+    const OLD = '9.8.6'
+    /** A sandbox with OLD installed and a config with one instance. */
+    async function installed(config = { version: 2, instances: [{ name: 'default', coreUrl: 'https://yoda.example.invalid', token: 'x' }] }) {
+      const sb = sandbox({ claude: 'echo 2.1.332' })
+      const first = await run(['--no-setup', '--base-url', base(release(`old-${Math.random()}`, { version: OLD })), '--version', OLD], sb.env)
+      expect(first.code, first.out).toBe(0)
+      const cfgDir = join(sb.dir, '.config/yoda-runner')
+      mkdirSync(cfgDir, { recursive: true })
+      const cfg = join(cfgDir, 'config.json')
+      writeFileSync(cfg, JSON.stringify(config))
+      return { ...sb, cfg }
+    }
+
+    it('installs the new version only: no setup, no pairing, no questions, the config untouched', async () => {
+      const sb = await installed()
+      const before = readFileSync(sb.cfg, 'utf8')
+      // No terminal, no --yes, and no agent CLI on PATH: a fresh install would stop to ask; an upgrade does not.
+      spawnSync('rm', [join(sb.dir, 'bin', 'claude')])
+      const r = await run(['--base-url', base(release(`new-${Math.random()}`)), '--version', VERSION], sb.env)
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('upgrading in place')
+      expect(r.out).toContain(`upgraded yoda-runner ${OLD} → ${VERSION}`)
+      expect(r.out).toContain('runner instance list')
+      expect(r.out).toContain('runner doctor')
+      expect(r.out).not.toMatch(/\[y\/N\]|no terminal|runner setup|runner pair|claude: not found|background service/)
+      expect(readFileSync(sb.cfg, 'utf8')).toBe(before)
+      expect(spawnSync(join(sb.dir, '.local/bin/yoda-runner'), ['version'], { encoding: 'utf8', env: sb.env }).stdout.trim()).toBe(VERSION)
+    })
+
+    it('says so when --version installs an older release', async () => {
+      const sb = await installed()
+      const r = await run(['--base-url', base(release(`down-${Math.random()}`, { version: '9.8.5' })), '--version', '9.8.5'], sb.env)
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain(`downgraded yoda-runner ${OLD} → 9.8.5`)
+    })
+
+    it('restarts the background service when one is installed (never offers one)', async () => {
+      const sb = await installed()
+      const unit = join(sb.dir, '.config/systemd/user')
+      mkdirSync(unit, { recursive: true })
+      writeFileSync(join(unit, 'yoda-runner.service'), '')
+      const r = await run(['--base-url', base(release(`svc-${Math.random()}`)), '--version', VERSION], { ...sb.env, YODA_UNAME_S: 'Linux' })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('runner service restart')
+      expect(r.out).toContain('the background service was restarted')
+    })
+
+    it('a version 1 config counts as configured; an empty one does not', async () => {
+      const v1 = await installed({ coreUrl: 'https://yoda.example.invalid', token: 'x' } as never)
+      const r = await run(['--base-url', base(release(`v1-${Math.random()}`)), '--version', VERSION], v1.env)
+      expect(r.out).toContain(`upgraded yoda-runner ${OLD} → ${VERSION}`)
+      const empty = await installed({ version: 2, instances: [] })
+      const e = await run(['--no-service', '--base-url', base(release(`empty-${Math.random()}`)), '--version', VERSION], empty.env)
+      expect(e.out).not.toContain('upgraded')
+      expect(e.out).toContain('no terminal: run')
+    })
+
+    it('--setup and --pair still run setup and pairing on purpose', async () => {
+      const sb = await installed()
+      const s = await run(['--setup', '--yes', '--no-service', '--base-url', base(release(`setup-${Math.random()}`)), '--version', VERSION], sb.env)
+      expect(s.code, s.out).toBe(0)
+      expect(s.out).not.toContain('upgraded')
+      // No terminal here: it says to run setup (a fresh install's path), instead of upgrading.
+      expect(s.out).toContain('no terminal: run')
+      const p = await run(['--yes', '--no-service', '--pair', 'https://yoda.example.invalid', 'ABCD-2345', '--base-url', base(release(`repair-${Math.random()}`)), '--version', VERSION], sb.env)
+      expect(p.code, p.out).toBe(0)
+      expect(p.out).toContain('runner pair https://yoda.example.invalid ABCD-2345 --yes')
+    })
+
+    it('--upgrade refuses a runner that is not configured, and --pair or --setup with it', async () => {
+      const sb = sandbox({ claude: 'echo 2.1.332' })
+      const r = await run(['--upgrade', '--base-url', base(release(`up-${Math.random()}`)), '--version', VERSION], sb.env)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('--upgrade: no configured runner here')
+      const s = await run(['--upgrade', '--setup', '--version', VERSION], sb.env)
+      expect(s.out).toContain('--upgrade does not go with --pair or --setup')
+    })
+
+    it('keeps the old runner when the new one does not start with this Node.js', async () => {
+      const sb = await installed()
+      const body = `#!/usr/bin/env node\nconsole.error('yoda-runner: needs Node.js 99 or later'); process.exit(1)\n`
+      const r = await run(['--base-url', base(release(`node-${Math.random()}`, { body })), '--version', VERSION], sb.env)
+      expect(r.code).toBe(1)
+      expect(r.out).toMatch(/does not start with Node\.js .*nothing was replaced \(yoda-runner: needs Node\.js 99/)
+      expect(spawnSync(join(sb.dir, '.local/bin/yoda-runner'), ['version'], { encoding: 'utf8', env: sb.env }).stdout.trim()).toBe(OLD)
+    })
+
+    it('remembers a mirror for yoda-runner upgrade', async () => {
+      const sb = await installed()
+      const dir = release(`mirror-${Math.random()}`)
+      await run(['--base-url', base(dir), '--version', VERSION], sb.env)
+      expect(readFileSync(join(sb.dir, '.local/lib/yoda-runner/release-base-url'), 'utf8').trim()).toBe(base(dir))
+    })
   })
 })

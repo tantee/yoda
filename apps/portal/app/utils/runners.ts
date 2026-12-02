@@ -1,4 +1,4 @@
-import { RunnerCapability, type Runner, type Task, type WorkingHours } from '@yoda/shared'
+import { olderVersion, RunnerCapability, type Runner, type Task, type WorkingHours } from '@yoda/shared'
 
 /** Bangkok has no daylight saving: UTC+7 all year. */
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000
@@ -61,4 +61,17 @@ export function pairCommands(origin: string, code: string): { install: string; p
     install: `curl -fsSL ${RUNNER_INSTALL_URL} | sh -s -- --pair ${origin} ${code}`,
     pair: `yoda-runner pair ${origin} ${code}`,
   }
+}
+
+/** Upgrades a runner in place (the config is kept; rerunning the install one-liner does the same). */
+export const RUNNER_UPGRADE_COMMAND = 'yoda-runner upgrade'
+
+/**
+ * Whether the portal suggests upgrading a runner: it reports a release older than core's, or it was seen but reports
+ * no version (runners before 1.21.2). Never for a revoked runner, a runner never seen, a dev build, or a dev core.
+ */
+export function runnerOutdated(r: Pick<Runner, 'version' | 'lastSeenAt' | 'revokedAt'>, coreVersion: string | null | undefined): boolean {
+  if (r.revokedAt || !r.lastSeenAt || !coreVersion || !/^\d+\.\d+\.\d+/.test(coreVersion)) return false
+  if (r.version === null) return true
+  return olderVersion(r.version, coreVersion)
 }

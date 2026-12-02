@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import type { Runner, RunnerPairing, RunnerSettings } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
-import { runnerStatus, sortRunners, withinHours } from '~/utils/runners'
+import { runnerOutdated, runnerStatus, sortRunners, withinHours } from '~/utils/runners'
 
 const { t } = useI18n()
 const { me } = useMe()
 const api = useApi()
-const docsUrl = usePublicConfig().values().runnerDocsUrl
+const publicConfig = usePublicConfig()
+const docsUrl = publicConfig.values().runnerDocsUrl
+/** Core's version: a runner that reports an older one gets the upgrade hint. */
+const coreVersion = computed(() => publicConfig.config.value?.version ?? '')
+const outdated = (r: Runner) => runnerOutdated(r, coreVersion.value)
 const { width } = useDisplay()
 const stacked = computed(() => width.value < 1024)
 
@@ -226,6 +230,10 @@ useLiveEvents((e) => {
               <td class="text-body-2 text-medium-emphasis text-no-wrap">
                 <span v-if="r.lastSeenAt" :title="fmt(r.lastSeenAt)">{{ relative(r.lastSeenAt) }}</span>
                 <span v-else>{{ t('runners.never') }}</span>
+                <div v-if="r.version || outdated(r)" class="d-flex align-center ga-1 mt-1">
+                  <span v-if="r.version" class="text-caption" data-testid="runner-version">v{{ r.version }}</span>
+                  <RunnerUpgradeHint v-if="outdated(r)" :version="r.version" :core-version="coreVersion" />
+                </div>
               </td>
               <td class="text-right" data-testid="runner-active-runs">{{ r.activeRuns }}</td>
               <td data-testid="runner-status">
@@ -271,6 +279,8 @@ useLiveEvents((e) => {
               <span>{{ r.lastSeenAt ? relative(r.lastSeenAt) : t('runners.never') }}</span>
               <span>{{ t('runners.col.activeRuns') }} <span data-testid="runner-active-runs">{{ r.activeRuns }}</span></span>
               <span v-if="!r.revokedAt && outsideHours(r)" data-testid="runner-outside-hours">{{ t('runners.outsideHours') }}</span>
+              <span v-if="r.version" data-testid="runner-version">v{{ r.version }}</span>
+              <RunnerUpgradeHint v-if="outdated(r)" :version="r.version" :core-version="coreVersion" />
             </div>
             <div v-if="!r.revokedAt" class="runners-stack__actions">
               <v-btn size="small" variant="outlined" :data-testid="r.paused ? 'runner-resume' : 'runner-pause'" @click="ask(r, r.paused ? 'resume' : 'pause')">{{ r.paused ? t('runners.resume') : t('runners.pause') }}</v-btn>

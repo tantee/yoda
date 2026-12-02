@@ -63,9 +63,9 @@ async function addRunner(name: string): Promise<{ id: string; token: string }> {
   return { id: r!.id, token }
 }
 
-async function connect(token?: string): Promise<Client> {
+async function connect(token?: string, headers: Record<string, string> = {}): Promise<Client> {
   const transport = new StreamableHTTPClientTransport(url, {
-    requestInit: token ? { headers: { authorization: `Bearer ${token}` } } : {},
+    requestInit: token ? { headers: { authorization: `Bearer ${token}`, ...headers } } : {},
   })
   const client = new Client({ name: 'mcp-test', version: '0.0.0' })
   clients.push(client)
@@ -130,6 +130,14 @@ describe('MCP server', () => {
     expect(claim.inputSchema).toMatchObject({ type: 'object', properties: { taskId: { type: 'string', format: 'uuid' } }, required: ['taskId'] })
     expect(tools.find((t) => t.name === 'get_context_pack')!.description).toMatch(/post_progress[\s\S]*submit_result/)
     for (const t of tools) expect(t.description?.length).toBeGreaterThan(10)
+  })
+
+  it('records the version the runner reports (x-yoda-runner-version) for the portal', async () => {
+    const r = await addRunner('r1')
+    const client = await connect(r.token, { 'x-yoda-runner-version': '1.20.1' })
+    await client.listTools()
+    const [row] = await (await testDb()).select().from(runners).where(eq(runners.id, r.id))
+    expect(row!.version).toBe('1.20.1')
   })
 
   it('works a task end to end: list, claim, context pack, progress, submit', async () => {

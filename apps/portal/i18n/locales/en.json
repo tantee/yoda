@@ -1291,6 +1291,12 @@
     "paused": "Paused",
     "revoked": "Revoked",
     "outsideHours": "Outside working hours",
+    "upgrade": {
+      "chip": "Update available",
+      "older": "This runner is {version}; Yoda is {core}. On that machine, run:",
+      "unknown": "This runner is older than Yoda {core} (it reports no version). On that machine, run:",
+      "hint": "It installs the new version in place (signature checked) and keeps the config; a background service is restarted. Rerunning the install one-liner does the same."
+    },
     "pause": "Pause",
     "resume": "Resume",
     "revoke": "Revoke",

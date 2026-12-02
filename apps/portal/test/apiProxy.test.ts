@@ -57,7 +57,7 @@ describe('portal /api proxy to core', () => {
     seen.length = 0
     const res = await fetch(`${base}/api/mcp`, {
       method: 'POST',
-      headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: 'Bearer t' },
+      headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: 'Bearer t', 'x-yoda-runner-version': '1.21.2' },
       body: JSON.stringify(initialize),
     })
     expect(res.status).toBe(200)
@@ -65,6 +65,8 @@ describe('portal /api proxy to core', () => {
     expect(seen[0]).toMatchObject({ method: 'POST', url: '/mcp' })
     expect(seen[0]!.headers.accept).toBe('application/json, text/event-stream')
     expect(seen[0]!.headers.authorization).toBe('Bearer t')
+    // The runner's version reaches core (the Runners page's upgrade hint).
+    expect(seen[0]!.headers['x-yoda-runner-version']).toBe('1.21.2')
     expect(seen[0]!.headers['x-forwarded-for']).toBe('127.0.0.1')
   })
 

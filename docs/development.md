@@ -195,7 +195,9 @@ curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runne
 `install-runner.sh` checks Node.js 22+, git and the agent CLI and installs what is missing (asked first), verifies
 the release signature (the minisign release key, checked with Node) and the checksum of `yoda-runner-<version>.mjs`
 (the runner and its dependencies in one file), installs `yoda-runner` in `~/.local/bin`, then runs `yoda-runner pair`
-(or `setup`) and offers the background service. Step by step: [install guide, Install a runner](guides/install.md#install-a-runner).
+(or `setup`) and offers the background service. On a runner that is already configured, running it again is an
+upgrade in place: no setup, pairing or questions, the config kept, the service restarted (`--setup` or `--pair` to
+run those on purpose). Step by step: [install guide, Install a runner](guides/install.md#install-a-runner).
 From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `node apps/runner/dist/yoda-runner.mjs …`.
 
 **Commands.**
@@ -211,6 +213,11 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
   (Linux; `loginctl enable-linger` keeps it running after logout) or a launchd agent (macOS, log in
   `~/Library/Logs/yoda-runner.log`) running `yoda-runner start`. It restarts after a failure, but not after exit 1
   (rejected token, bad config) or 2 (on-demand runner, personal subscription unattended).
+- `yoda-runner upgrade [--version X.Y.Z]`: downloads the release's signed `SHA256SUMS`, checks `install-runner.sh`
+  against it and runs it with `--upgrade`, which checks the runner bundle again, checks that it starts with this
+  Node.js, replaces it and restarts the service. It asks nothing, and it uses the mirror the runner was installed from
+  (`--base-url`, remembered in `~/.local/lib/yoda-runner/release-base-url`). The runner sends its version to core
+  (`x-yoda-runner-version`), and the portal marks a runner older than core.
 - `yoda-runner config show` (tokens masked), `mcp-config`, `version`.
 
 **The config** lives in `~/.config/yoda-runner/config.json` (0600, or the path in `YODA_RUNNER_CONFIG`). Setup

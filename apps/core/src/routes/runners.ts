@@ -6,7 +6,7 @@ import { emptyPatch, forbidden, HttpError, invalidState, notFound, notStaff, req
 import { people, runners, runnerSettings } from '../db/schema.js'
 import { nowOf, takeLimit } from '../local/http.js'
 import { createPairing, redeemPairing, runnerRepos, runnerSelf } from '../runners/pairing.js'
-import { authenticateRunner, getRunner, listRunners, meFromPerson, revokeRunner, type RunnerRow } from '../runners/records.js'
+import { authenticateRunner, getRunner, listRunners, meFromPerson, revokeRunner, RUNNER_VERSION_HEADER, type RunnerRow } from '../runners/records.js'
 import { newRunnerToken } from '../runners/tokens.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 
@@ -115,7 +115,7 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
   // For `yoda-runner setup` and `doctor`: authenticated by the runner token (like /mcp), never a Keycloak token.
   app.get('/runner/info', { config: { public: true } }, async (request) => {
     if (!app.deps.config.mcpEnabled) throw notFound()
-    const rc = await authenticateRunner(db(), request.headers.authorization)
+    const rc = await authenticateRunner(db(), request.headers.authorization, request.headers[RUNNER_VERSION_HEADER])
     if (!rc) throw new HttpError(401, { error: 'unauthorized' })
     return {
       runner: runnerSelf(rc.runner),

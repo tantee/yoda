@@ -21,6 +21,7 @@ import {
 } from '@yoda/shared'
 import { z } from 'zod'
 import { mcpUrl, type RunnerConfig } from './config.js'
+import { RUNNER_VERSION, RUNNER_VERSION_HEADER } from './version.js'
 
 /** Repositories and the branch of a run, as `get_context_pack` returns them (core: knowledge/context-pack.ts). */
 export const RunCode = z.object({
@@ -107,7 +108,7 @@ export class CoreClient {
 
   /** Connects over an existing transport (tests use the SDK's in-memory pair). */
   static async over(transport: Transport): Promise<CoreClient> {
-    const client = new Client({ name: 'yoda-runner', version: '0.0.0' })
+    const client = new Client({ name: 'yoda-runner', version: RUNNER_VERSION })
     try {
       await client.connect(transport)
     } catch (err) {
@@ -162,7 +163,7 @@ export class CoreClient {
 /** Connects to `<coreUrl>/mcp` with the runner token as a bearer header. */
 export function connectCore(cfg: Pick<RunnerConfig, 'coreUrl' | 'token'>): Promise<CoreClient> {
   const transport = new StreamableHTTPClientTransport(new URL(mcpUrl(cfg)), {
-    requestInit: { headers: { Authorization: `Bearer ${cfg.token}` } },
+    requestInit: { headers: { Authorization: `Bearer ${cfg.token}`, [RUNNER_VERSION_HEADER]: RUNNER_VERSION } },
   })
   return CoreClient.over(transport)
 }

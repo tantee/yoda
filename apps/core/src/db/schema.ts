@@ -709,6 +709,8 @@ export const runners = pgTable(
     tokenPrefix: text('token_prefix').notNull(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    /** The version the runner last reported (its x-yoda-runner-version header); null before 1.21.2. */
+    version: text('version'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => people.id),

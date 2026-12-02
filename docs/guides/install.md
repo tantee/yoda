@@ -58,7 +58,7 @@ directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.21.1 --dir /srv/yoda
+  sh -s -- --version 1.21.2 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -106,22 +106,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.21.1` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.21.2` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.21.1/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.21.1/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.21.1/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.21.2/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.21.2/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.21.2/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.21.1' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.21.2' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.21.1 --dir /srv/yoda
+  sh install.sh --version 1.21.2 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.21.1`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.21.2`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -175,7 +175,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.21.1`: a mirror has no "latest")
+`--version 1.21.2`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -307,9 +307,32 @@ curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runne
 Then sign the agent in once (`claude`, or `codex login`) and run `yoda-runner doctor`: it checks the config, each
 instance's token and clock, the agent CLI and its login, and git access to each repository. Without a code,
 `… | sh` runs `yoda-runner setup`, which asks for the Yoda address and a code (or a token). Options: `--yes` (ask
-nothing), `--no-setup`, `--no-service`, `--check` (report what is missing only), `--version`, `--base-url` (an
-internal mirror's release directory). Run the one-liner again to upgrade; the config is kept. One runner can work
-for several Yoda instances: `yoda-runner instance add` (pairs another), `instance list`, `instance remove <name>`.
+nothing), `--setup` (run setup again on a configured runner), `--no-setup`, `--no-service`, `--check` (report what
+is missing only), `--version`, `--base-url` (an internal mirror's release directory). One runner can work for several
+Yoda instances: `yoda-runner instance add` (pairs another), `instance list`, `instance remove <name>`.
+
+### Upgrade a runner
+
+Upgrades happen in place, and the config is kept. On the machine, as the runner's user, run `yoda-runner upgrade`
+(the latest release; `--version X.Y.Z` for another one), or the install one-liner again without `--pair`:
+
+```sh
+yoda-runner upgrade
+curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh
+```
+
+When `~/.config/yoda-runner/config.json` already has an instance, the installer treats the run as an upgrade. It
+checks the new version's signature and checksum, and checks that it starts with the machine's Node.js. Only then
+does it replace the old version, so a failed check leaves the old one in place. It does not run setup or pairing,
+and asks nothing: not about the service, not about the agent CLI. If the background service is installed, it is
+restarted. At the end it prints `upgraded yoda-runner X → Y`, the instances it serves and a short `yoda-runner
+doctor`. To run setup or pairing again on purpose, pass `--setup` or `--pair <url> <code>`. `yoda-runner upgrade`
+runs the same path: it checks the release's `install-runner.sh` against the signed `SHA256SUMS`, then runs it with
+`--upgrade`. A runner installed from an internal mirror (`--base-url`) upgrades from that mirror, and needs
+`--version` because a mirror has no "latest".
+
+The portal's **Runners** page marks a runner older than Yoda with **Update available** and shows the command.
+Runners before 1.21.2 report no version, so a runner seen without one is marked too.
 
 ## Recovery
 
@@ -359,7 +382,7 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
 3. On the host, as the deploy user, run the install one-liner with the install's directory. It finds the install
-   there and upgrades it to the latest release (add `--version 1.21.1` to pin one):
+   there and upgrades it to the latest release (add `--version 1.21.2` to pin one):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |

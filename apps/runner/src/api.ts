@@ -1,4 +1,5 @@
 import { RunnerInfo, RunnerPaired } from '@yoda/shared'
+import { RUNNER_VERSION, RUNNER_VERSION_HEADER } from './version.js'
 
 /** A failed call to core's REST API: `code` is core's `error` (or `http_<status>`, `unreachable`, `bad_response`). */
 export class ApiError extends Error {
@@ -83,7 +84,7 @@ export async function pairRunner(
 export async function runnerInfo(cfg: { coreUrl: string; token: string }, f: Fetch = fetch): Promise<RunnerInfo & { receivedAt: number; sentAt: number }> {
   const sentAt = Date.now()
   const { status, body } = await call(f, `${cfg.coreUrl.replace(/\/+$/, '')}/runner/info`, {
-    headers: { authorization: `Bearer ${cfg.token}`, accept: 'application/json' },
+    headers: { authorization: `Bearer ${cfg.token}`, accept: 'application/json', [RUNNER_VERSION_HEADER]: RUNNER_VERSION },
   })
   const receivedAt = Date.now()
   if (status === 401) throw new ApiError('unauthorized', 'core rejected the runner token (revoked, replaced by a new pairing, or wrong)', 401)

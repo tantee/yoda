@@ -43,6 +43,8 @@ export const Runner = z.object({
   paused: z.boolean(),
   revokedAt: z.string().nullable(),
   lastSeenAt: z.string().nullable(),
+  /** The version the runner last reported; null for a runner older than 1.21.2 (it reports none). */
+  version: z.string().nullable(),
   activeRuns: z.number().int(),
   createdAt: z.string(),
 })
@@ -311,3 +313,19 @@ export const ReleaseInput = RunRef.extend({
   failed: z.boolean(),
 })
 export type ReleaseInput = z.infer<typeof ReleaseInput>
+
+/**
+ * Whether release `a` is older than release `b` (x.y.z; a pre-release is older than its release). Anything that is
+ * not a release (`dev`, a typo) compares as not older.
+ */
+export function olderVersion(a: string, b: string): boolean {
+  const parse = (v: string) => {
+    const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v)
+    return m ? { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] } : null
+  }
+  const x = parse(a)
+  const y = parse(b)
+  if (!x || !y) return false
+  for (let i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return x.n[i]! < y.n[i]!
+  return x.pre !== undefined && y.pre === undefined
+}
