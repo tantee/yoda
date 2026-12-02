@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
+import { sharedFileOf } from '../agent-tasks/shares.js'
 import { forbidden, HttpError, invalidState, notFound, requireSignedIn, requireStaff, tooLarge, unsupportedType } from '../auth/plugin.js'
 import { attachmentInConversation, requireConversation } from '../chat/service.js'
 import { extractText } from '../attachments/extract.js'
@@ -160,6 +161,13 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
     const [row] = await db().select().from(attachments).where(eq(attachments.id, id))
     if (!row) throw notFound()
     return sendFile(reply, row)
+  })
+
+  /** D9: a file staff shared with the requester of a request; only its requester (404 for anyone else, staff too). */
+  app.get('/me/requests/:id/shared/:shareId/download', async (request, reply) => {
+    requireSignedIn(request)
+    const { id, shareId } = z.object({ id: z.string().uuid(), shareId: z.string().uuid() }).parse(request.params)
+    return sendFile(reply, await sharedFileOf(db(), request.me, id, shareId))
   })
 
   app.get('/projects/:id/attachments', async (request) => {

@@ -27,6 +27,7 @@ import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'driz
 import { alias } from 'drizzle-orm/pg-core'
 import { forbidden, notFound } from '../auth/plugin.js'
 import { attachmentsByTask } from '../attachments/service.js'
+import { requestSharesFor } from '../agent-tasks/shares.js'
 import type { Db, Tx } from '../db/client.js'
 import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
@@ -767,7 +768,7 @@ async function myRequestRows(db: Conn, me: Me, where: SQL): Promise<MyRequest[]>
 /** Work item events a requester may see on their own request; task events only for their own REQUESTER tasks. */
 const REQUEST_ITEM_EVENTS = [
   'work_item.created', 'work_item.step_advanced', 'work_item.reopened', 'work_item.target_date_changed',
-  'work_item.done', 'work_item.cancelled',
+  'work_item.done', 'work_item.cancelled', 'agent_task.shared',
 ] as const
 const REQUEST_TASK_EVENTS = ['task.created', 'task.accepted', 'task.rejected'] as const
 
@@ -813,6 +814,9 @@ export async function getMyRequestDetail(db: Conn, me: Me, id: string): Promise<
       .limit(1)
     if (created) rows.splice(rows.length - 1, 1, created)
   }
+  // D9: what staff shared, newest first; a share they withdrew leaves no trace in the timeline.
+  const shared = await requestSharesFor(db, id)
+  const liveShares = new Set(shared.map((x) => x.id))
   const timeline: RequestEvent[] = []
   for (const { e, taskType } of rows) {
     const payload = (e.payload ?? {}) as Record<string, unknown>
@@ -836,6 +840,9 @@ export async function getMyRequestDetail(db: Conn, me: Me, id: string): Promise<
         break
       case 'work_item.done': kind = 'done'; break
       case 'work_item.cancelled': kind = 'cancelled'; break
+      case 'agent_task.shared':
+        kind = Array.isArray(payload.shareIds) && payload.shareIds.some((x) => liveShares.has(String(x))) ? 'shared' : null
+        break
       case 'task.created': kind = approval ? 'delivery' : 'question'; break
       case 'task.accepted': kind = approval ? 'accepted' : 'answered'; break
       // Only the requester's own "changes" decision; a task closed by a step reopen is not theirs.
@@ -846,7 +853,7 @@ export async function getMyRequestDetail(db: Conn, me: Me, id: string): Promise<
       RequestEvent.parse({ kind, at: e.createdAt.toISOString(), stepKey, stepName: stepKey ? stepName(stepKey) : null, date, byYou }),
     )
   }
-  return MyRequestDetail.parse({ ...request, timeline, delivered: await deliveredText(db, me, id, def) })
+  return MyRequestDetail.parse({ ...request, timeline, delivered: await deliveredText(db, me, id, def), shared })
 }
 
 /**

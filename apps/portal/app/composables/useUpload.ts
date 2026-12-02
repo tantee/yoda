@@ -84,5 +84,19 @@ export function useUpload() {
     return res.blob()
   }
 
-  return { upload, uploadToConversation, download, fetchBlob }
+  /** A file staff shared with the requester on their own request (D9). */
+  async function downloadShared(workItemId: string, shareId: string, fileName: string): Promise<void> {
+    const res = await fetch(`/api/me/requests/${workItemId}/shared/${shareId}/download`, { headers: await authHeaders() })
+    if (!res.ok) throw new UploadError(res.status === 404 ? 'errors.notFound' : 'errors.generic')
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  }
+
+  return { upload, uploadToConversation, download, downloadShared, fetchBlob }
 }

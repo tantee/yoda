@@ -352,3 +352,9 @@ For a meeting, open the agenda and use **Ask a runner** there: the agenda preset
 and briefs, and the minutes preset writes the minutes from the agenda and the notes or transcript you attach. The
 minutes never record a decision: when you keep them, each decision they found becomes a proposal on its
 discussion, and a PM records it from there.
+
+Since 1.26.0, on a request, you can **Share with the requester** once you keep a result: tick the kept files and/or
+write a short summary in plain words (it starts from the runner's summary; take out code, server names and anything
+about patients). The requester sees them on their request page under **Shared with you** and gets a notification;
+the runner's full report is never shared. **Withdraw** removes something you shared. The person who asked, the
+project's PMs and admins can share.

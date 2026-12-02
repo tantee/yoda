@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { AgentArtifact, AgentTask } from '@yoda/shared'
 import { localized } from '~/utils/localized'
-import { agentReasonText, artifactPreview, fileSize, isLiveAgentTask, listedArtifacts } from '~/utils/agentTasks'
+import { agentErrorText, agentReasonText, artifactPreview, fileSize, isLiveAgentTask, listedArtifacts } from '~/utils/agentTasks'
 
 /**
  * One agent task: state, who asked, the goal, the latest progress while it runs, and the result as a draft
@@ -18,14 +18,33 @@ const props = defineProps<{
   /** No runner that can take it is online: offer the built-in AI (D13). */
   noRunner?: boolean
 }>()
-const emit = defineEmits<{ cancel: []; accept: []; discard: []; confirm: []; edit: []; decline: []; gateway: [] }>()
+const emit = defineEmits<{ cancel: []; accept: []; discard: []; confirm: []; edit: []; decline: []; gateway: []; changed: [] }>()
 
 const { t, te, locale } = useI18n()
+const api = useApi()
 const { relative, dateTime } = useDateFormat()
 const showReport = ref(false)
 const showGoal = ref(false)
 const copied = ref(false)
 const sessionOpen = ref(false)
+const shareOpen = ref(false)
+const withdrawing = ref<string | null>(null)
+const shareError = ref('')
+/** D9: a kept result on a request may be shared with its requester by those who may decide it. */
+const canShare = computed(() => props.canDecide && props.task.state === 'accepted' && props.task.toRequest)
+const fileTitle = (attachmentId: string | null) => props.task.artifacts.find(a => a.id === attachmentId)?.title ?? ''
+async function withdraw(shareId: string) {
+  withdrawing.value = shareId
+  shareError.value = ''
+  try {
+    await api(`/request-shares/${shareId}`, { method: 'DELETE' })
+    emit('changed')
+  } catch (e) {
+    shareError.value = agentErrorText(e, t, te)
+  } finally {
+    withdrawing.value = null
+  }
+}
 const previewing = ref<AgentArtifact | null>(null)
 const showPreview = ref(false)
 /** The files to list: originals, each with its PDF preview (a preview is not listed on its own). */
@@ -173,6 +192,23 @@ async function copyPatch() {
       {{ t('agentTasks.card.decided', { name: task.decidedByName, time: relative(task.decidedAt) }) }}
     </p>
 
+    <div v-if="task.shares.length || canShare" class="agent-card__shares" data-testid="agent-shares">
+      <h3 class="agent-card__label">{{ t('agentTasks.share.sharedTitle') }}</h3>
+      <v-alert v-if="shareError" type="error" variant="tonal" density="compact" class="mb-2">{{ shareError }}</v-alert>
+      <p v-if="!task.shares.length" class="text-caption text-medium-emphasis mb-1">{{ t('agentTasks.share.none') }}</p>
+      <ul v-else class="agent-card__files">
+        <li v-for="sh in task.shares" :key="sh.id" data-testid="agent-share">
+          <v-icon :icon="sh.kind === 'summary' ? 'mdi-text-short' : 'mdi-file-outline'" size="16" aria-hidden="true" />
+          <span class="text-body-2 agent-card__share-text">{{ sh.kind === 'summary' ? sh.text : fileTitle(sh.attachmentId) }}</span>
+          <span class="text-caption text-medium-emphasis">{{ t('agentTasks.share.by', { name: sh.sharedByName, time: relative(sh.sharedAt) }) }}</span>
+          <v-btn v-if="canDecide" variant="text" size="x-small" color="error" :loading="withdrawing === sh.id" data-testid="agent-share-withdraw" @click="withdraw(sh.id)">{{ t('agentTasks.share.withdraw') }}</v-btn>
+        </li>
+      </ul>
+      <v-btn v-if="canShare" variant="outlined" size="small" color="primary" prepend-icon="mdi-share-variant-outline" class="mt-1" data-testid="agent-share-open" @click="shareOpen = true">
+        {{ t('agentTasks.share.open') }}
+      </v-btn>
+    </div>
+
     <div v-if="task.state === 'proposed'" class="agent-card__proposed text-body-2" data-testid="agent-proposed">
       {{ t('agentTasks.card.proposedNote') }}
       <span class="text-medium-emphasis">{{ t('agentTasks.card.limits', { exec: task.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), web: task.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), minutes: task.timeoutMinutes, cost: task.maxCostUsd.toFixed(2) }) }}</span>
@@ -191,6 +227,7 @@ async function copyPatch() {
       </template>
     </div>
     <RunnerSessionDialog v-model="sessionOpen" :source="{ kind: 'agentTask', id: task.id }" :subtitle="title" />
+    <AgentShareDialog v-if="canShare" v-model="shareOpen" :task="task" @shared="emit('changed')" />
     <AgentArtifactPreview v-model="showPreview" :artifact="previewing" :preview="previewOf(previewing)" />
   </article>
 </template>
@@ -211,6 +248,8 @@ async function copyPatch() {
 .agent-card__patch { max-height: 360px; overflow: auto; padding: 8px; font-size: .8125rem; background: rgba(128, 128, 128, 0.12); border-radius: 4px; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
 .agent-card__files { list-style: none; padding: 0; margin: 0 0 4px; }
 .agent-card__files li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.agent-card__shares { margin-top: 8px; }
+.agent-card__share-text { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .agent-card__proposed { padding: 8px 12px; background: rgba(var(--v-theme-warning), 0.08); border-radius: 4px; }
 .agent-card__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 </style>
