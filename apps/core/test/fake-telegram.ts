@@ -18,6 +18,15 @@ export class FakeTelegram {
   webhookInfo: Record<string, unknown> = {}
   /** `setWebhook` answers 400 with this description (as Telegram refuses a reserved address). */
   rejectWebhook: string | null = null
+  /** Updates Telegram holds for `getUpdates` (an offset confirms and drops the ones before it). */
+  pending: Record<string, unknown>[] = []
+  private nextUpdateId = 100
+  /** Queues an update for `getUpdates` with the next `update_id`; returns that id. */
+  queueUpdate(update: Record<string, unknown>): number {
+    const id = this.nextUpdateId++
+    this.pending.push({ update_id: id, ...update })
+    return id
+  }
 
   /** Messages sent through `sendMessage`: `{ chatId, text }`. */
   get messages(): { chatId: string; text: string; parseMode?: string }[] {
@@ -87,6 +96,17 @@ export class FakeTelegram {
           if (this.rejectWebhook) return send(400, { ok: false, error_code: 400, description: this.rejectWebhook })
           this.webhook = body as NonNullable<FakeTelegram['webhook']>
           return send(200, { ok: true, result: true, description: 'Webhook was set' })
+        }
+        if (m[2] === 'deleteWebhook' && req.method === 'POST') {
+          this.webhook = null
+          if ((body as { drop_pending_updates?: boolean } | undefined)?.drop_pending_updates) this.pending = []
+          return send(200, { ok: true, result: true, description: 'Webhook was deleted' })
+        }
+        if (m[2] === 'getUpdates') {
+          if (this.webhook) return send(409, { ok: false, error_code: 409, description: "Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first" })
+          const offset = (body as { offset?: number } | undefined)?.offset
+          if (typeof offset === 'number') this.pending = this.pending.filter((u) => (u.update_id as number) >= offset)
+          return send(200, { ok: true, result: this.pending })
         }
         if (m[2] === 'sendChatAction' || m[2] === 'answerCallbackQuery') return send(200, { ok: true, result: true })
         if (m[2] === 'getFile') {

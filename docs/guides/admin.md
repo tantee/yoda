@@ -168,9 +168,24 @@ test passes; people then link their own accounts in their notification settings.
   me**.
 - **LINE Official Account**: the channel access token and channel secret from LINE Developers, and the add-friend
   link shown to people when they link. Copy the **Webhook URL** into LINE Developers.
-- **Telegram**: the bot token from BotFather (the bot's name fills in by itself) and a webhook secret
-  (**Generate**). **Register webhook** points Telegram at Yoda; tick **Drop pending updates** to discard what
-  queued while it was off.
+- **Telegram**: the bot token from BotFather (the bot's name fills in by itself), then choose **How messages
+  arrive**:
+  - **Webhook** (the default): Telegram calls Yoda. It needs a public HTTPS address with a trusted certificate.
+    Generate a webhook secret (**Generate**), then **Register webhook** points Telegram at Yoda.
+  - **Long polling**: Yoda asks Telegram for new messages itself, over an outbound connection to
+    `api.telegram.org`. Use it when Yoda runs on a hospital LAN that Telegram cannot reach, or has no trusted
+    certificate. **Switch to long polling** deletes the webhook at Telegram first (Telegram refuses long polling
+    while one is set) and Yoda starts polling within seconds; no webhook secret is needed. **Register webhook**
+    switches back.
+
+  The card suggests long polling when the public URL is not https or points to an internal address. It shows the
+  mode in effect, when the last message arrived, whether polling is running and the poller's last error: a
+  *conflict* means a webhook is still set (switch to long polling again) or something else polls the same bot
+  (another Yoda or a script with the same token; only one may); a rejected token means the token above is wrong.
+  Tick **Drop pending updates** with either button to discard what queued at Telegram meanwhile.
+- **LINE has no polling**: LINE only delivers to a webhook, so it always needs a public HTTPS address (or a relay
+  that forwards LINE's calls to Yoda). Without one, people cannot link their LINE accounts (the link code arrives
+  through the webhook), so on a closed LAN use Telegram with long polling instead.
 
 Step-by-step provider setup is in the [runbook, section 9](../operations.md#9-email-line-and-telegram).
 

@@ -830,6 +830,40 @@ export const channelChatBatches = pgTable(
 )
 
 /**
+ * Telegram long polling (`getUpdates`), one row: the next offset for the bot it belongs to (`bot_key`, a hash of
+ * the token's bot id part, never the token), and what the card shows: the last poll, the last update received
+ * (either mode) and the last error. The offset is saved after each update, so a restart neither replays nor drops.
+ */
+export const telegramPollState = pgTable(
+  'telegram_poll_state',
+  {
+    id: integer('id').primaryKey().default(1),
+    botKey: text('bot_key'),
+    nextOffset: bigint('next_offset', { mode: 'number' }),
+    lastPollAt: timestamp('last_poll_at', { withTimezone: true }),
+    lastUpdateAt: timestamp('last_update_at', { withTimezone: true }),
+    lastErrorCode: text('last_error_code'),
+    lastErrorMessage: text('last_error_message'),
+    lastErrorAt: timestamp('last_error_at', { withTimezone: true }),
+  },
+  (t) => [check('telegram_poll_state_single_row', sql`${t.id} = 1`)],
+)
+
+/**
+ * Telegram updates already taken in (webhook or polling), by `update_id` per bot: a redelivered webhook or an
+ * update fetched again after a crash is skipped. Kept a week (Telegram holds an update 24 hours at most).
+ */
+export const telegramUpdatesSeen = pgTable(
+  'telegram_updates_seen',
+  {
+    botKey: text('bot_key').notNull(),
+    updateId: bigint('update_id', { mode: 'number' }).notNull(),
+    seenAt: timestamp('seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.botKey, t.updateId] }), index('telegram_updates_seen_seen_at_idx').on(t.seenAt)],
+)
+
+/**
  * The secretary's intake of one new request in a person's own conversation (web, LINE and Telegram share it):
  * what is known so far, the questions asked, and the summary waiting for the person's confirmation. At most one
  * open (collecting / summarised) intake per conversation.

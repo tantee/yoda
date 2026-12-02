@@ -173,6 +173,12 @@ services:
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       TELEGRAM_API_URL: ${TELEGRAM_API_URL:-https://api.telegram.org}
+      TELEGRAM_DELIVERY_MODE: ${TELEGRAM_DELIVERY_MODE:-}
+      # An outbound HTTP proxy for core's own connections (Telegram long polling, LINE, Telegram, AI providers):
+      # Node's fetch honours HTTPS_PROXY / NO_PROXY when NODE_USE_ENV_PROXY=1 (docs/operations.md, section 9.3).
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
+      NODE_USE_ENV_PROXY: ${NODE_USE_ENV_PROXY:-}
       # The portal settings core serves on /public-config (env locks them in the UI), and the deprecated Keycloak
       # overrides, which core checks against OIDC_ISSUER at boot (a mismatch is logged loudly, §6.4).
       NUXT_PUBLIC_ORG_LINE: ${NUXT_PUBLIC_ORG_LINE:-}

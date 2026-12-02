@@ -1870,7 +1870,8 @@
         "webhook_last_error": "Registered, but the last delivery failed",
         "webhook_failed": "The test delivery to the webhook failed",
         "webhook_inactive": "Delivered, but “Use webhook” is off",
-        "expires_soon": "The token expires within 30 days: make a new one in GitLab and save it here"
+        "expires_soon": "The token expires within 30 days: make a new one in GitLab and save it here",
+        "webhook_still_set": "A webhook is still set: Telegram refuses long polling until it is deleted (switch to long polling again)"
       },
       "check": {
         "discovery": "Issuer discovery",
@@ -1904,7 +1905,8 @@
         "completion": "Tiny completion",
         "embedding": "Test embedding",
         "realm": "Keycloak realm",
-        "register": "Register webhook"
+        "register": "Register webhook",
+        "delete_webhook": "Delete webhook"
       },
       "platformError": "Reported error: {message}",
       "hint": {
@@ -1962,7 +1964,42 @@
       "dropPending": "Drop pending updates",
       "dropTitle": "Drop the updates Telegram holds?",
       "dropText": "Messages sent to the bot but not delivered yet are lost, such as a link code just sent.",
-      "dropConfirm": "Drop and register"
+      "dropConfirm": "Drop and register",
+      "delivery": {
+        "title": "How messages arrive",
+        "webhook": "Webhook",
+        "polling": "Long polling",
+        "webhookHelp": "Telegram calls Yoda at the address below. Needs a public HTTPS address with a trusted certificate.",
+        "pollingHelp": "Yoda asks Telegram for new messages (getUpdates) over an outbound connection to api.telegram.org. Works on a hospital LAN with no public address or trusted certificate.",
+        "current": "Now: {mode}",
+        "locked": "Set by environment: {env}",
+        "suggestPolling": "Suggested: long polling. {reason}",
+        "reason": {
+          "not_https": "The public URL is not https, so Telegram cannot call it.",
+          "private_host": "The public URL points to a private (internal) address that Telegram cannot reach.",
+          "unresolved": "The public URL’s host name does not resolve from here, so Telegram likely cannot reach it."
+        },
+        "switch": "Switch to long polling",
+        "restart": "Delete the webhook again",
+        "switchHint": "Deletes the webhook at Telegram first (Telegram refuses long polling while one is set), then starts polling within seconds. Register webhook switches back.",
+        "running": "Polling: running",
+        "notRunning": "Polling: no answer from Telegram yet",
+        "lastUpdate": "Last update received: {at}",
+        "noUpdate": "No update received yet",
+        "lastPoll": "Last poll: {at}",
+        "lastError": "Last error ({at}): {message}",
+        "resolved": "resolved since",
+        "dropConfirm": "Drop and switch",
+        "error": {
+          "telegram_conflict_webhook": "A webhook is still set at Telegram, so it refuses long polling. Switch to long polling again to delete it.",
+          "telegram_conflict_poller": "Something else is polling this bot (another Yoda install or a script using the same token). Only one may poll at a time.",
+          "telegram_unauthorized": "Telegram rejected the bot token. Check it above.",
+          "telegram_unreachable": "Could not reach api.telegram.org. Check the outbound connection (firewall or proxy).",
+          "telegram_timeout": "Telegram did not answer in time.",
+          "telegram_429": "Telegram asked Yoda to slow down; polling resumes shortly.",
+          "other": "Telegram answered with an error ({code})."
+        }
+      }
     },
     "webhook": {
       "register": "Register webhook",
@@ -2273,6 +2310,10 @@
         "chatMaxWaitSeconds": {
           "label": "Longest wait (seconds)",
           "help": "Answer at the latest this long after the first message, even if the person keeps writing. 5 to 120, default 20."
+        },
+        "deliveryMode": {
+          "label": "Delivery mode",
+          "help": "How Telegram updates reach Yoda; switched on this card"
         }
       },
       "portal": {

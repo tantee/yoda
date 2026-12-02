@@ -8,6 +8,8 @@ import {
   SettingsTestBody,
   SetupStepBody,
   TelegramWebhookBody,
+  TelegramPollingBody,
+  type TelegramDeliveryView,
   isSettingKey,
   publicUrlIssue,
   settingDef,
@@ -46,6 +48,8 @@ import { builtinActive } from '../keycloak/sync.js'
 import { readiness } from '../readiness.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import type { SettingActor, SettingsStore } from '../settings/store.js'
+import { deliveryLocked, useTelegramPolling, useTelegramWebhook } from '../settings/telegram-delivery.js'
+import { telegramDeliveryView } from '../channel-chat/telegram-poller.js'
 import { registerLineWebhook, registerTelegramWebhook, runSettingsTest } from '../settings/tests.js'
 import { setupState as setupMode } from '../setup-state.js'
 import { proxyApply, proxyTest, statusOf } from './proxy.js'
@@ -323,8 +327,26 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     const body = TelegramWebhookBody.parse(request.body ?? {})
     takeLimit(testLimit, request.ip, reply)
     const ctx = settingsTestContext(app.deps, s, new Map(), { source: 'setup', ip: request.ip, requestId: String(request.id) })
-    const checks = category === 'telegram' ? await registerTelegramWebhook(ctx, { dropPending: body.dropPending }) : await registerLineWebhook(ctx)
+    const checks =
+      category === 'telegram'
+        ? await useTelegramWebhook(s, app.deps, ctx, { dropPending: body.dropPending, actor: actorOf(request) })
+        : await registerLineWebhook(ctx)
     return recordWebhook(s, category, checks, actorOf(request))
+  })
+
+  /** The Telegram delivery status and the switch to long polling, as in System settings. */
+  app.get('/setup/settings/telegram/delivery', SETUP, async (request): Promise<TelegramDeliveryView> => {
+    const { s } = await signed(request)
+    return telegramDeliveryView(app.deps, { mode: s.get('telegram.deliveryMode') ?? 'webhook', locked: deliveryLocked(s), publicUrl: s.get('org.publicUrl') ?? app.deps.config.portalUrl })
+  })
+  app.post('/setup/settings/telegram/delivery', SETUP, async (request, reply): Promise<SettingsTestResult> => {
+    const { s } = await signed(request)
+    const body = TelegramPollingBody.parse(request.body ?? {})
+    takeLimit(testLimit, request.ip, reply)
+    const checks = await useTelegramPolling(s, app.deps, { dropPending: body.dropPending, actor: actorOf(request) })
+    const ok = checks.every((c) => c.ok)
+    await s.recordTest('telegram', 'telegram.polling', ok ? 'ok' : (checks.find((c) => !c.ok)?.code ?? 'failed'), actorOf(request))
+    return { action: 'telegram', ok, checks }
   })
 
   /** Generates a webhook secret (GitLab, Telegram), stores it and returns it this once. */
@@ -345,7 +367,7 @@ export function setupWizardRoutes(app: FastifyInstance): void {
     }
     reply.header('cache-control', 'no-store')
     const out: GeneratedSecret & { webhook?: SettingsTestResult } = { key, value, version: s.info(key).version ?? 0 }
-    if (key === 'telegram.webhookSecret' && safeGet(s, 'telegram.botToken')) {
+    if (key === 'telegram.webhookSecret' && safeGet(s, 'telegram.botToken') && s.get('telegram.deliveryMode') !== 'polling') {
       const ctx = settingsTestContext(app.deps, s, new Map(), { source: 'setup', ip: request.ip, requestId: String(request.id) })
       out.webhook = await recordWebhook(s, 'telegram', await registerTelegramWebhook(ctx, { dropPending: false }), actorOf(request))
     }

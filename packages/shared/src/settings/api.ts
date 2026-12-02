@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AiProviderType } from './ai-providers.js'
-import { SettingCategory, SettingWriteSource } from './registry.js'
+import { SettingCategory, SettingWriteSource, TelegramDeliveryMode } from './registry.js'
 
 /**
  * The admin settings API (installer proposal §5.2, §11): what `GET /admin/settings` shows, what
@@ -216,6 +216,29 @@ export type SettingsAuditPage = z.infer<typeof SettingsAuditPage>
 export const TelegramWebhookBody = z.object({ dropPending: z.boolean().default(false) })
 export type TelegramWebhookBody = z.infer<typeof TelegramWebhookBody>
 
+/** `POST /admin/settings/telegram/delivery`: switch to long polling (deleteWebhook first). Webhook mode is `.../webhook`. */
+export const TelegramPollingBody = z.object({ dropPending: z.boolean().default(false) })
+export type TelegramPollingBody = z.infer<typeof TelegramPollingBody>
+
+/**
+ * `GET /admin/settings/telegram/delivery`: how updates arrive and how it is going. `suggested` is what the public
+ * URL allows (webhook: https on a host that resolves to public addresses), with the reason when it is polling.
+ * `lastUpdateAt` counts both modes; `lastPollAt` and `lastError` are the poller's (any instance).
+ */
+export const TelegramDeliveryView = z.object({
+  mode: TelegramDeliveryMode,
+  /** Set in env (`TELEGRAM_DELIVERY_MODE`): the card cannot switch it. */
+  locked: z.boolean(),
+  suggested: TelegramDeliveryMode,
+  suggestReason: z.enum(['not_https', 'private_host', 'unresolved']).nullable(),
+  /** A poller answered within the last two minutes. */
+  polling: z.boolean(),
+  lastPollAt: z.string().nullable(),
+  lastUpdateAt: z.string().nullable(),
+  lastError: z.object({ code: z.string(), message: z.string().nullable(), at: z.string() }).nullable(),
+})
+export type TelegramDeliveryView = z.infer<typeof TelegramDeliveryView>
+
 /** `POST /admin/settings/:category/generate/:key`: the generated secret, shown this once. */
 export const GeneratedSecret = z.object({ key: z.string(), value: z.string(), version: z.number() })
 export type GeneratedSecret = z.infer<typeof GeneratedSecret>
@@ -232,7 +255,7 @@ export const SETTINGS_TEST_CODES = [
   'invalid_url', 'scheme_not_allowed', 'https_required', 'blocked_host', 'blocked_address', 'blocked_port', 'dns_failed',
   'connect_failed', 'timeout', 'tls_failed', 'too_large',
   // per action
-  'issuer_mismatch', 'no_keys', 'client_rejected', 'smtp_error', 'no_address', 'no_sender', 'webhook_not_registered', 'webhook_last_error', 'webhook_failed', 'webhook_inactive',
+  'issuer_mismatch', 'no_keys', 'client_rejected', 'smtp_error', 'no_address', 'no_sender', 'webhook_not_registered', 'webhook_last_error', 'webhook_failed', 'webhook_inactive', 'webhook_still_set',
   'missing_scope', 'expires_soon', 'provider_in_use', 'unknown_provider', 'provider_disabled', 'model_not_found', 'models_unlisted', 'model_not_listed', 'provider_unavailable', 'no_embeddings', 'bad_dimensions', 'empty_output', 'no_model',
   // the /recovery test sign-in of a pending OIDC change (core local/oidc-change.ts)
   'state_mismatch', 'expired', 'pending_changed', 'code_rejected', 'token_invalid', 'nonce_mismatch', 'azp_mismatch',
