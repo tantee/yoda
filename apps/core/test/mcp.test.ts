@@ -7,7 +7,7 @@ import { request } from 'node:http'
 import { Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp, LOGGER_OPTIONS, type AppDeps } from '../src/app.js'
-import { people, projectMembers, projects, runners, tasks, workItems } from '../src/db/schema.js'
+import { knowledgeEntries, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { createMcpServer } from '../src/mcp/server.js'
 import { meFromPerson } from '../src/runners/records.js'
@@ -21,6 +21,7 @@ const TOOLS = [
   'claim_task',
   'heartbeat',
   'get_context_pack',
+  'project_context',
   'search_knowledge',
   'write_knowledge',
   'post_progress',
@@ -34,6 +35,7 @@ let app: FastifyInstance
 let url: URL
 let ownerId: string
 let taskId: string
+let projectId: string
 const clients: Client[] = []
 
 async function addRunner(name: string): Promise<{ id: string; token: string }> {
@@ -92,6 +94,7 @@ beforeEach(async () => {
     .returning()
   ownerId = owner!.id
   const [p] = await db.insert(projects).values({ name: 'Lab', autonomy: 'auto-assign' }).returning()
+  projectId = p!.id
   await db.insert(projectMembers).values({ projectId: p!.id, personId: ownerId, roles: ['DEV'] })
   const templateId = (await latestTemplate(db, 'bug-fix'))!.id
   const [w] = await db
@@ -115,7 +118,7 @@ afterEach(async () => {
 })
 
 describe('MCP server', () => {
-  it('lists exactly the 11 runner tools, with input schemas', async () => {
+  it('lists exactly the 12 runner tools, with input schemas', async () => {
     const client = await connect((await addRunner('r1')).token)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort())
@@ -150,6 +153,62 @@ describe('MCP server', () => {
     expect(await call(client, 'heartbeat', { runId })).toEqual({ isError: true, body: { code: 'invalid_state', reason: 'run_not_active' } })
   })
 
+  describe('project_context', () => {
+    const entry = (project: string, title: string, noAi = false) => ({
+      lineageId: crypto.randomUUID(),
+      version: 1,
+      scope: 'project' as const,
+      projectId: project,
+      type: 'fact' as const,
+      title,
+      status: 'confirmed' as const,
+      sourceKind: 'person' as const,
+      noAi,
+    })
+
+    it('returns the run\'s own project by default: repos, members, approvals, knowledge, without noAi entries', async () => {
+      const db = await testDb()
+      await db.insert(projectRepos).values({ projectId, externalId: 7, pathWithNamespace: 'lab/lab-api', webUrl: 'https://git.example.org/lab/lab-api', defaultBranch: 'main' })
+      await db.insert(knowledgeEntries).values([entry(projectId, 'How lab reports print'), entry(projectId, 'SECRET-TITLE', true)])
+      const client = await connect((await addRunner('r1')).token)
+      const { runId } = (await ok(client, 'claim_task', { taskId })) as { runId: string }
+      const { projectContext } = (await ok(client, 'project_context', { runId })) as { projectContext: string }
+      expect(projectContext).toContain('Project "Lab"')
+      expect(projectContext).toContain('- lab/lab-api: https://git.example.org/lab/lab-api, host git.example.org, default branch main, no connection')
+      expect(projectContext).toContain('Members: dev (DEV).')
+      expect(projectContext).toMatch(/Who approves, reviews and verifies/)
+      expect(projectContext).toContain('"How lab reports print" (fact)')
+      expect(projectContext).toContain('write_knowledge')
+      expect(projectContext).not.toContain('SECRET-TITLE')
+      expect(await call(client, 'project_context', {})).toMatchObject({ isError: true, body: { code: 'validation' } })
+    })
+
+    it('another project only when the run\'s owner sees it', async () => {
+      const db = await testDb()
+      const [other] = await db.insert(projects).values({ name: 'Pharmacy', autonomy: 'propose' }).returning()
+      const client = await connect((await addRunner('r1')).token)
+      const { runId } = (await ok(client, 'claim_task', { taskId })) as { runId: string }
+      // Not a member, not an admin: refused like an unknown project.
+      expect(await call(client, 'project_context', { runId, projectId: other!.id })).toEqual({ isError: true, body: { code: 'not_found' } })
+      expect(await call(client, 'project_context', { runId, projectId: crypto.randomUUID() })).toEqual({ isError: true, body: { code: 'not_found' } })
+      await db.insert(projectMembers).values({ projectId: other!.id, personId: ownerId, roles: ['DEV'] })
+      const { projectContext } = (await ok(client, 'project_context', { runId, projectId: other!.id })) as { projectContext: string }
+      expect(projectContext).toContain('Project "Pharmacy"')
+    })
+
+    it('refuses a project marked "do not send to AI"', async () => {
+      const db = await testDb()
+      const [other] = await db.insert(projects).values({ name: 'Secret ward', autonomy: 'propose', noAi: true }).returning()
+      await db.insert(projectMembers).values({ projectId: other!.id, personId: ownerId, roles: ['DEV'] })
+      const client = await connect((await addRunner('r1')).token)
+      const { runId } = (await ok(client, 'claim_task', { taskId })) as { runId: string }
+      const refused = { isError: true, body: { code: 'invalid_state', reason: 'no_ai' } }
+      expect(await call(client, 'project_context', { runId, projectId: other!.id })).toEqual(refused)
+      await db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+      expect(await call(client, 'project_context', { runId })).toEqual(refused)
+    })
+  })
+
   it('release_task gives the task back to the queue', async () => {
     const client = await connect((await addRunner('r1')).token)
     const { runId } = (await ok(client, 'claim_task', { taskId })) as { runId: string }
@@ -164,7 +223,7 @@ describe('MCP server', () => {
     expect(out).toEqual({ isError: true, body: { code: 'validation', reason: expect.stringContaining('taskId') } })
     expect(await call(client, 'heartbeat', {})).toEqual({ isError: true, body: { code: 'validation', reason: expect.stringContaining('runId') } })
     // The server is still fine.
-    expect((await client.listTools()).tools).toHaveLength(11)
+    expect((await client.listTools()).tools).toHaveLength(12)
   })
 
   it('maps HTTP errors to tool errors with code and reason', async () => {

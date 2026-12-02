@@ -259,7 +259,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":0
     expect(args).toContain('mcp_servers.yoda.url="http://core.invalid/base/mcp"')
     expect(args).toContain('mcp_servers.yoda.bearer_token_env_var="YODA_RUNNER_TOKEN"')
     expect(args).toContain(
-      'mcp_servers.yoda.enabled_tools=["get_context_pack", "search_knowledge", "write_knowledge", "post_progress", "ask_human"]',
+      'mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "write_knowledge", "post_progress", "ask_human"]',
     )
     expect(args.at(-1)).toBe('-')
     expect(args.join(' ')).not.toContain(TOKEN)

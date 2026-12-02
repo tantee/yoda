@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.16.1 — 2026-12-02
+
+Runner agents can look up the project context themselves during a run. Nothing to do before or after upgrading
+from 1.16.0; update runners to 1.16.1 so a Codex agent is allowed the new tool (Claude Code agents allow every
+yoda tool already).
+
+### Runners
+
+- New **`project_context`** tool on core's MCP server: the same project context 1.16.0 added to the context pack
+  and the secretary (linked repositories with host, web address, default branch and connection; the runners that
+  can reach them; members and roles; who approves, reviews and verifies in the workflow; how knowledge is stored,
+  posted with `write_knowledge` and verified; the project mode and AI intake; existing knowledge titles; setup
+  warnings). It takes the `runId` and answers for the run's own project; an optional `projectId` names another
+  project, allowed only when the runner's owner sees it (an administrator or a member), `not_found` otherwise. A
+  project marked "do not send to AI" is refused (`invalid_state`, `no_ai`), and entries and files so marked are
+  never listed.
+- The runner's prompt tells the agent to call `project_context` before asking anyone about repositories, people,
+  conventions or the knowledge format. The MCP server reports version 1.16.1.
+
 ## 1.16.0 — 2026-12-02
 
 The AI stops asking what Yoda already knows. Asked to "write knowledge from the repos, one topic at a time" in a

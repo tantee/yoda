@@ -23,6 +23,7 @@ export const YODA_TOOLS = [
   'claim_task',
   'heartbeat',
   'get_context_pack',
+  'project_context',
   'search_knowledge',
   'write_knowledge',
   'post_progress',
