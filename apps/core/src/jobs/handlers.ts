@@ -15,6 +15,7 @@ import { fanOutWeeklySummaries, weeklySummaryJob } from '../status/weekly.js'
 import { syncEnvironmentsJob } from '../gitlab/environments.js'
 import { purgeExpired, sweepOrphans } from '../defects/retention.js'
 import { pruneTokens } from '../extension/grants.js'
+import { pruneSessions } from '../runners/session.js'
 import { flushBatch } from '../channel-chat/service.js'
 import { checkWorkItem, sweepProject } from '../test-env/service.js'
 import { scheduleKnowledgeRefresh } from '../agent-tasks/refresh.js'
@@ -50,6 +51,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     if (r.media || r.logs) console.info(`defect-retention: purged ${r.media} media and ${r.logs} log files`)
   })
   await deps.jobs.work('defect-orphan-sweep', async () => {
+    // Agent sessions of runs that ended long ago (the task page's "การทำงานของ agent") go first: an orphan
+    // sweep that fails must not keep them.
+    const steps = await pruneSessions(deps.db, new Date())
+    if (steps) console.info(`defect-orphan-sweep: removed ${steps} old run session steps`)
     const n = await sweepOrphans(deps, new Date())
     if (n) console.info(`defect-orphan-sweep: removed ${n} orphaned objects`)
     // Yoda Reporter token rows nothing needs any more ride along with the nightly sweep.

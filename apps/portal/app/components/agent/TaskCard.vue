@@ -23,6 +23,7 @@ const { relative, dateTime } = useDateFormat()
 const showReport = ref(false)
 const showGoal = ref(false)
 const copied = ref(false)
+const sessionOpen = ref(false)
 
 const title = computed(() => {
   const own = props.task.presetTitle ?? props.presetTitle
@@ -87,6 +88,7 @@ async function copyPatch() {
 
     <div v-if="live && task.run" class="agent-card__progress text-body-2" data-testid="agent-progress">
       <RunnerRunChip :run="{ ...task.run, branch: null }" />
+      <v-btn size="x-small" variant="text" color="primary" prepend-icon="mdi-text-box-search-outline" data-testid="agent-open-session" @click="sessionOpen = true">{{ t('runners.session.open') }}</v-btn>
       <span v-if="task.run.progress" class="text-medium-emphasis">{{ t('agentTasks.card.progress', { text: task.run.progress }) }}</span>
     </div>
 
@@ -123,6 +125,17 @@ async function copyPatch() {
       </template>
     </template>
 
+    <v-btn
+      v-if="!live && task.run"
+      variant="text"
+      size="small"
+      color="primary"
+      class="px-1 mt-1"
+      prepend-icon="mdi-text-box-search-outline"
+      data-testid="agent-open-session"
+      @click="sessionOpen = true"
+    >{{ t('runners.session.open') }}</v-btn>
+
     <p v-if="task.decidedByName && task.decidedAt && (task.state === 'accepted' || task.state === 'discarded' || task.state === 'cancelled')" class="text-caption text-medium-emphasis mt-2 mb-0">
       {{ t('agentTasks.card.decided', { name: task.decidedByName, time: relative(task.decidedAt) }) }}
     </p>
@@ -144,6 +157,7 @@ async function copyPatch() {
         <v-btn variant="flat" size="small" color="primary" :loading="busy" data-testid="agent-accept" @click="emit('accept')">{{ t('agentTasks.card.keep') }}</v-btn>
       </template>
     </div>
+    <RunnerSessionDialog v-model="sessionOpen" :source="{ kind: 'agentTask', id: task.id }" :subtitle="title" />
   </article>
 </template>
 

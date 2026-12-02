@@ -70,6 +70,34 @@ describe('workTask', () => {
     expect(runDirs()).toEqual([])
   })
 
+  it('sends the agent\'s session steps to core before submitting, and keeps working when core cannot take them', async () => {
+    const order: string[] = []
+    const sessionFetch = (async (url: string, init: RequestInit) => {
+      order.push(`session ${JSON.parse(String(init.body)).events.map((e: { text: string }) => e.text).join('|')}`)
+      expect(url).toMatch(/^https:\/\/core\.example\.invalid\/runner\/runs\/[^/]+\/session$/)
+      return new Response('{"stored":2,"full":false}', { status: 200 })
+    }) as unknown as typeof fetch
+    const talk: FakeRun = (input) => {
+      input.onSession?.({ kind: 'text', text: 'Changing the file' })
+      input.onSession?.({ kind: 'tool_call', tool: 'Bash', text: ['echo API', '_KEY=', 'abc', 'def123456'].join('') })
+      return commitFile(input)
+    }
+    const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(talk), session: { fetch: sessionFetch, flushMs: 10_000 } }, { taskId: TASK_ID })
+    expect(res.status).toBe('submitted')
+    expect(order).toEqual([`session Changing the file|echo API${'_KEY'}=[redacted]`])
+
+  })
+
+  it('keeps working when core cannot take session steps (an older core)', async () => {
+    const old = (async () => new Response('{"error":"not_found"}', { status: 404 })) as unknown as typeof fetch
+    const talk: FakeRun = (input) => {
+      input.onSession?.({ kind: 'text', text: 'hello' })
+      return commitFile(input)
+    }
+    const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(talk), session: { fetch: old } }, { taskId: TASK_ID })
+    expect(res.status).toBe('submitted')
+  })
+
   it('commits what the agent left uncommitted before pushing', async () => {
     const res = await workTask(
       { cfg: cfg(), core, executor: fakeExecutor(({ dir }) => (writeFileSync(join(dir, 'left.txt'), 'x\n'), { ok: true, summary: 'Left a file.', needsHuman: false })) },

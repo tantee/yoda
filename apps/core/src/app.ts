@@ -36,6 +36,7 @@ import { adminRoutes } from './routes/admin.js'
 import { adminSettingsRoutes } from './routes/admin-settings.js'
 import { gitlabRoutes } from './routes/gitlab.js'
 import { runnerRoutes } from './routes/runners.js'
+import { runSessionRoutes } from './routes/run-sessions.js'
 import { statusRoutes } from './routes/status.js'
 import { shellRoutes } from './routes/shell.js'
 import { mcpRoutes } from './routes/mcp.js'
@@ -225,6 +226,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   codeHostRoutes(app)
   await githubRoutes(app)
   runnerRoutes(app)
+  runSessionRoutes(app)
   statusRoutes(app)
   shellRoutes(app)
   if (deps.config.mcpEnabled) mcpRoutes(app)

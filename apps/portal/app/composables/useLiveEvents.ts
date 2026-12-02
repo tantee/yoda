@@ -2,16 +2,20 @@ import { LiveEvent } from '@yoda/shared'
 import type Keycloak from 'keycloak-js'
 import { loginLocale } from '~/utils/loginLocale'
 import { requireKeycloak, sessionEnded } from '~/utils/session'
-import { parseSse, streamStep } from '~/utils/sse'
+import { parseSse, streamStep, type SseEvent } from '~/utils/sse'
+
+export type SseConnection = { start: () => void; stop: () => void }
 
 /**
- * Streams /api/stream with fetch (EventSource cannot send Authorization). Reconnects with backoff; only when the
- * session really ended (the refresh token is gone or expired, or a 401 survives one forced refresh while online)
- * does it send the user to sign in again. A refresh that fails while offline just waits for the next reconnect.
+ * Streams a core SSE endpoint (`/api/...`) with fetch (EventSource cannot send Authorization). Reconnects with
+ * backoff; only when the session really ended (the refresh token is gone or expired, or a 401 survives one forced
+ * refresh while online) does it send the user to sign in again. A refresh that fails while offline just waits for
+ * the next reconnect. `onReconnect` runs after every reconnect (not the first connect), to catch up on what was
+ * missed. Call `start` / `stop` yourself (or use `useLiveEvents`, which ties them to the component).
  */
-export function useLiveEvents(onEvent: (e: LiveEvent) => void, onReconnect?: () => void): void {
+export function sseConnection(path: string, onEvent: (e: SseEvent) => void, onReconnect?: () => void): SseConnection {
   const $keycloak = requireKeycloak(useNuxtApp().$keycloak as Keycloak | null)
-  let stopped = false
+  let stopped = true
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let delay = 1000
@@ -40,11 +44,12 @@ export function useLiveEvents(onEvent: (e: LiveEvent) => void, onReconnect?: () 
       const step = streamStep({ tokenOk, sessionEnded: sessionEnded($keycloak), retriedAuth })
       return step === 'login' ? signIn() : reconnectLater()
     }
-    controller = new AbortController()
+    const mine = new AbortController()
+    controller = mine
     try {
-      const res = await fetch('/api/stream', {
+      const res = await fetch(path, {
         headers: { Authorization: `Bearer ${$keycloak.token}`, Accept: 'text/event-stream' },
-        signal: controller.signal,
+        signal: mine.signal,
       })
       const step = streamStep({ tokenOk, status: res.status, retriedAuth, online: navigator.onLine })
       if (step === 'refresh-retry') return connect(true)
@@ -62,26 +67,47 @@ export function useLiveEvents(onEvent: (e: LiveEvent) => void, onReconnect?: () 
         buffer += decoder.decode(value, { stream: true })
         const parsed = parseSse(buffer)
         buffer = parsed.rest
-        for (const ev of parsed.events) {
-          if (ev.event !== 'live') continue
-          try {
-            const r = LiveEvent.safeParse(JSON.parse(ev.data))
-            if (r.success) onEvent(r.data)
-          } catch {
-            // ignore malformed payloads
-          }
-        }
+        for (const ev of parsed.events) onEvent(ev)
       }
     } catch {
       // fall through to reconnect
     }
-    reconnectLater()
+    if (controller === mine) reconnectLater()
   }
 
-  onMounted(() => void connect())
-  onBeforeUnmount(() => {
-    stopped = true
-    if (timer) clearTimeout(timer)
-    controller?.abort()
-  })
+  return {
+    start() {
+      if (!stopped) return
+      stopped = false
+      connectedBefore = false
+      delay = 1000
+      void connect()
+    },
+    stop() {
+      stopped = true
+      if (timer) clearTimeout(timer)
+      timer = null
+      controller?.abort()
+      controller = null
+    },
+  }
+}
+
+/** Streams /api/stream for the component's lifetime (see `sseConnection`). */
+export function useLiveEvents(onEvent: (e: LiveEvent) => void, onReconnect?: () => void): void {
+  const conn = sseConnection(
+    '/api/stream',
+    (ev) => {
+      if (ev.event !== 'live') return
+      try {
+        const r = LiveEvent.safeParse(JSON.parse(ev.data))
+        if (r.success) onEvent(r.data)
+      } catch {
+        // ignore malformed payloads
+      }
+    },
+    onReconnect,
+  )
+  onMounted(() => conn.start())
+  onBeforeUnmount(() => conn.stop())
 }

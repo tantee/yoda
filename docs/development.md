@@ -356,6 +356,22 @@ result card. Workflow templates may use `"capability": "agent"` with an `agent: 
 assistant's `propose_agent_task` tool always leaves a card in propose mode; in auto-assign a read-only task without the web
 starts at once, at most 5 a day per project and 3 per person.
 
+**The agent's session (1.23.0).** Staff watch what the agent does from the task page (**Agent session**,
+*การทำงานของ agent*, on a task with a run and on each agent task): live while it runs, and afterwards. Claude Code
+runs with `--output-format stream-json --verbose` (the final `result` event still gives the summary, usage and
+cost); Codex with `codex exec --json`. The runner turns the stream into short steps (the agent's text, each tool
+call with a short argument summary, each tool result with its status and a short excerpt, errors, the final
+result) and posts them in batches to `POST <core>/runner/runs/<runId>/session` with its token. Before a step leaves
+the machine the runner cuts it (text 1,500 characters, arguments 240, results 400), never sends file contents (a
+`Read` shows only its size, `Write` / `Edit` only the path) and masks secrets and personal identifiers: private
+keys, `Authorization` headers and bearer tokens, known token shapes (GitLab, GitHub, OpenAI / Anthropic, Slack,
+AWS, Google, JWTs, `yoda_rt_…`), credentials in URLs, `.env`-style `PASSWORD=…` / `API_KEY=…` / `"secret": "…"`
+values, Thai ID numbers and HN numbers (`redactSecrets` in `packages/shared`; core applies it again). Sending never
+fails or slows a run: steps are buffered (500 at most), each batch is retried twice and then dropped, and after
+three lost batches, a refused token or a core without the endpoint (older than 1.23.0) the runner stops sending for
+that run. Core keeps at most 2,000 steps per run and removes them 90 days after the run ended. A runner older than
+1.23.0 keeps working; its runs show the progress notes only.
+
 **The agent can read the runner's secrets.** The agent runs as the same OS user as the runner, so it
 can read anything that user can: the MCP config file the runner writes for it, the runner config (with
 its token), the runner's environment (e.g. via `/proc`) and any credentials in that user's home. Use

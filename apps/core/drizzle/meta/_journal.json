@@ -281,6 +281,13 @@
       "when": 1796200175506,
       "tag": "0039_agent_presets",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796201694815,
+      "tag": "0040_run_session_events",
+      "breakpoints": true
     }
   ]
 }

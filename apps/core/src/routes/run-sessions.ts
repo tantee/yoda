@@ -1,0 +1,89 @@
+import { RunSessionPost, type LiveEvent } from '@yoda/shared'
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { HttpError, notFound, requireStaff } from '../auth/plugin.js'
+import { authenticateRunner } from '../runners/records.js'
+import { getRunSession, listAgentTaskRuns, listTaskRuns, storeSessionSteps, visibleRun } from '../runners/session.js'
+
+const IdParams = z.object({ id: z.string().uuid() })
+const AfterQuery = z.object({ after: z.coerce.number().int().min(0).default(0) })
+const PING_MS = 25_000
+/** A batch of at most 100 steps of at most 4000 characters (UTF-8, plus JSON escapes). */
+const BODY_LIMIT = 2 * 1024 * 1024
+
+/**
+ * A run's session ("การทำงานของ agent"): the runner posts steps with its token; staff who see the task read them
+ * and follow them live on a stream of their own (never `/stream`: steps come every few seconds).
+ */
+export function runSessionRoutes(app: FastifyInstance): void {
+  const open = new Set<() => void>()
+  app.addHook('preClose', async () => {
+    for (const cleanup of [...open]) cleanup()
+  })
+
+  // Runner token (like /runner/info and /mcp), never a Keycloak token.
+  app.post('/runner/runs/:id/session', { config: { public: true }, bodyLimit: BODY_LIMIT }, async (request) => {
+    if (!app.deps.config.mcpEnabled) throw notFound()
+    const rc = await authenticateRunner(app.deps.db, request.headers.authorization)
+    if (!rc) throw new HttpError(401, { error: 'unauthorized' })
+    const { id } = IdParams.parse(request.params)
+    return storeSessionSteps(app.deps, rc, id, RunSessionPost.parse(request.body))
+  })
+
+  app.get('/tasks/:id/runs', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return listTaskRuns(app.deps.db, request.me, id)
+  })
+
+  app.get('/agent-tasks/:id/runs', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return listAgentTaskRuns(app.deps.db, request.me, id)
+  })
+
+  app.get('/runs/:id/session', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { after } = AfterQuery.parse(request.query)
+    return getRunSession(app.deps.db, request.me, id, after)
+  })
+
+  /** Server-sent events: `event: session` with `{ runId, events }` for each batch the runner sends. */
+  app.get('/runs/:id/session/stream', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await visibleRun(app.deps.db, request.me, id)
+    const raw = reply.raw
+    reply.hijack()
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    })
+    raw.write(': connected\n\n')
+    let closed = false
+    const writable = () => !closed && !raw.writableEnded && !raw.destroyed
+    const unsubscribe = app.deps.bus.subscribe((e: LiveEvent) => {
+      if (e.type !== 'run.session' || (e.payload as { runId?: unknown } | undefined)?.runId !== id) return
+      if (writable()) raw.write(`event: session\ndata: ${JSON.stringify(e.payload)}\n\n`)
+    })
+    const ping = setInterval(() => {
+      if (writable()) raw.write(': ping\n\n')
+    }, PING_MS)
+    const expiry = setTimeout(() => cleanup(), Math.min(2 ** 31 - 1, Math.max(0, request.tokenExp - Date.now())))
+    function cleanup() {
+      closed = true
+      unsubscribe()
+      clearInterval(ping)
+      clearTimeout(expiry)
+      open.delete(cleanup)
+      if (!raw.writableEnded && !raw.destroyed) raw.end()
+    }
+    open.add(cleanup)
+    raw.on('close', cleanup)
+    raw.on('error', cleanup)
+    request.raw.on('close', cleanup)
+  })
+}

@@ -30,6 +30,7 @@ import {
   AgentPresetStarter,
   AgentRoute,
   AgentRunState,
+  RunSessionEventKind,
   AgentTaskState,
   type AgentResult,
   AuthorKind,
@@ -910,6 +911,32 @@ export const agentRuns = pgTable(
       .where(sql`${t.state} = 'running'`),
     check('agent_runs_one_target_check', sql`(${t.taskId} is null) <> (${t.agentTaskId} is null)`),
     index('agent_runs_runner_state_idx').on(t.runnerId, t.state),
+  ],
+)
+
+/**
+ * A run's session, step by step (the task page's "การทำงานของ agent"): what the runner's agent said and which
+ * tools it called, as the runner sent them (already redacted and cut; core redacts and cuts again). Capped per
+ * run (`SESSION_STEPS_MAX`) and removed some time after the run ended (`RUN_SESSION_RETENTION_DAYS`).
+ */
+export const runSessionEvents = pgTable(
+  'run_session_events',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull(),
+    kind: text('kind').notNull(),
+    text: text('text').notNull().default(''),
+    tool: text('tool'),
+    ok: boolean('ok'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('run_session_events_run_seq').on(t.runId, t.seq),
+    check('run_session_events_kind_check', sql`${t.kind} in (${list(RunSessionEventKind.options)})`),
   ],
 )
 

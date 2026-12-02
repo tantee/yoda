@@ -1,4 +1,5 @@
 import type { RunUsage } from '@yoda/shared'
+import type { SessionListener } from '../session.js'
 
 export type ExecutorInput = {
   /** The worktree the agent works in (its cwd). */
@@ -15,6 +16,8 @@ export type ExecutorInput = {
    */
   /** `knowledge`: the task hands back knowledge (core 1.21+ `refresh`): the yoda knowledge tools are allowed. */
   agent?: { exec: boolean; web?: boolean; knowledge?: boolean }
+  /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
+  onSession?: SessionListener
 }
 
 export type ExecutorResult = {
