@@ -275,7 +275,7 @@ export const workItems = pgTable(
      * Workflow customization §8.2: steps added from the library and optional steps agreed to be skipped, for this
      * item only (adaptDefinition); cleared when the item switches workflow.
      */
-    adaptations: jsonb('adaptations').$type<ItemAdaptations>().notNull().default(sql`'{"added":[],"skipped":[]}'::jsonb`),
+    adaptations: jsonb('adaptations').$type<ItemAdaptations>().notNull().default(sql`'{"added":[],"skipped":[],"autoSkipped":[]}'::jsonb`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2214,8 +2214,9 @@ export const stepSuggestions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('step_suggestions_action_check', sql`${t.action} in ('skip', 'add')`),
-    check('step_suggestions_outcome_check', sql`${t.outcome} in ('applied', 'proposed', 'accepted', 'rejected', 'superseded')`),
+    // `none`: the AI saw nothing to change (recorded so the same step entry is never asked twice).
+    check('step_suggestions_action_check', sql`${t.action} in ('skip', 'add', 'none')`),
+    check('step_suggestions_outcome_check', sql`${t.outcome} in ('applied', 'proposed', 'accepted', 'rejected', 'superseded', 'none')`),
     check('step_suggestions_confidence_check', sql`${t.confidence} in ('high', 'medium', 'low')`),
     uniqueIndex('step_suggestions_item_step_idx').on(t.workItemId, t.stepKey),
     index('step_suggestions_project_created_idx').on(t.projectId, t.createdAt),

@@ -186,7 +186,7 @@ export async function workflowReport(db: Db, me: Me, q: { projectId?: string | n
     .where(and(inArray(stepSuggestions.projectId, ids), gte(stepSuggestions.createdAt, since)))
     .groupBy(stepSuggestions.action, stepSuggestions.outcome)
   const stepSugg: WorkflowReport['stepSuggestions'] = { skip: {}, add: {} }
-  for (const r of sugg) stepSugg[r.action as 'skip' | 'add'][r.outcome] = r.n
+  for (const r of sugg) if (r.action === 'skip' || r.action === 'add') stepSugg[r.action][r.outcome] = r.n
 
   const used = new Set(items.map((i) => i.key))
   const unused = [...live.entries()].filter(([k]) => !used.has(k)).map(([key, def]) => ({ key, name: def.name })).sort((x, y) => x.key.localeCompare(y.key))

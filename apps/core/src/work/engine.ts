@@ -10,6 +10,8 @@ import {
   type WorkItemPatch,
   type WorkItemIntake,
   adaptDefinition,
+  ItemAdaptations,
+  NO_ADAPTATIONS,
   floorApprovalKeys,
   isExtensionOnlyTemplate,
 } from '@yoda/shared'
@@ -47,7 +49,7 @@ import { lockProject } from '../projects/access.js'
 import { latestTemplate, templateById } from '../workflow/seed.js'
 import { holdingRule, skipFacts, skipRuleText, type SkipFacts } from '../workflow/skip.js'
 import { floorGaps, requiredTags } from '../workflow/policy.js'
-import { projectWorkflows, settleSuggestion } from '../workflow/select.js'
+import { calibrationOf, projectWorkflows, settleSuggestion } from '../workflow/select.js'
 import { recordEvent, type WorkCtx } from './context.js'
 import { checkAdvanceGuards, guardText, type GuardTrip } from './guards.js'
 import { ownerFloorBarred } from './assign.js'
@@ -347,18 +349,29 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
     // A step holding a task a policy floor rests on is never skipped, whatever its definition says.
     const floorKeys = floorApprovalKeys(status.def)
     const untouched = step.tasks.every((t) => !lastAttempt.has(t.key) && !floorKeys.has(t.key))
-    // A skip a PM accepted (or auto-assign applied) from an AI suggestion: the same conditions, without a rule.
-    if (step.optional && next && untouched && item.adaptations?.skipped?.includes(step.key)) {
-      await recordEvent(ctx, {
-        type: 'work_item.step_skipped',
-        projectId: item.projectId,
-        workItemId: item.id,
-        taskId: null,
-        reason: 'suggestion',
-        payload: { step: step.key, to: next.key, by: 'suggestion' },
-      })
-      await tx.update(workItems).set({ currentStepKey: next.key, updatedAt: sql`now()` }).where(eq(workItems.id, item.id))
-      continue
+    // A skip agreed from an AI suggestion, under the same conditions. A PM's decision stands; one auto-assign applied
+    // without a person is re-checked now (its rule still holds, the project's calibration does not hold auto-apply),
+    // since the facts may have changed since it was suggested.
+    if (step.optional && next && untouched) {
+      const adapt = ItemAdaptations.parse(item.adaptations ?? NO_ADAPTATIONS)
+      let by: 'pm' | 'auto-assign' | null = adapt.skipped.includes(step.key) ? 'pm' : null
+      let rule: SkipRule | null = null
+      if (!by && adapt.autoSkipped.includes(step.key)) {
+        rule = holdingRule(step.skipWhen, await skipFacts(tx, item))
+        if (rule && !(await calibrationOf(tx, item.projectId)).held) by = 'auto-assign'
+      }
+      if (by) {
+        await recordEvent(ctx, {
+          type: 'work_item.step_skipped',
+          projectId: item.projectId,
+          workItemId: item.id,
+          taskId: null,
+          reason: 'suggestion',
+          payload: { step: step.key, to: next.key, by, ...(rule ? { rule } : {}) },
+        })
+        await tx.update(workItems).set({ currentStepKey: next.key, updatedAt: sql`now()` }).where(eq(workItems.id, item.id))
+        continue
+      }
     }
     if (step.optional && step.skipWhen?.length && next && untouched) {
       const rule = holdingRule(step.skipWhen, await skipFacts(tx, item))

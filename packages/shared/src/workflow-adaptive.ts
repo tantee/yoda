@@ -109,11 +109,19 @@ export function findTemplateTask(def: WorkflowTemplateDef | undefined, stepKey: 
 export const ItemAdaptations = z.object({
   /** Steps added from the library, after `after` (the step the item stood in when it was suggested). */
   added: z.array(z.object({ after: z.string(), library: LibraryStepKey, step: TemplateStep })).max(10).default([]),
-  /** Optional steps agreed to be skipped (the engine skips each as the item reaches it). */
+  /** Optional steps a PM agreed to skip (the engine skips each as the item reaches it). */
   skipped: z.array(z.string()).max(20).default([]),
+  /**
+   * Optional steps auto-assign agreed to skip without a person: skipped only if the step's skip rule still holds and
+   * the project's calibration does not hold auto-apply when the item reaches it (facts may change meanwhile).
+   */
+  autoSkipped: z.array(z.string()).max(20).default([]),
 })
 export type ItemAdaptations = z.infer<typeof ItemAdaptations>
-export const NO_ADAPTATIONS: ItemAdaptations = { added: [], skipped: [] }
+export const NO_ADAPTATIONS: ItemAdaptations = { added: [], skipped: [], autoSkipped: [] }
+
+/** Steps already agreed to be skipped, by a PM or by auto-assign. */
+export const skipAgreed = (a: ItemAdaptations): string[] => [...a.skipped, ...a.autoSkipped]
 
 /** The definition an item runs: its workflow version with the steps added to it, each right after its anchor. */
 export function adaptDefinition(def: WorkflowTemplateDef, a: ItemAdaptations | null | undefined): WorkflowTemplateDef {
@@ -161,6 +169,9 @@ export type StepSuggestionAction = z.infer<typeof StepSuggestionAction>
  * proposal waits for the PM; `accepted` / `rejected` by the PM; `superseded`: the item moved on first.
  */
 export const StepSuggestionOutcome = z.enum(['applied', 'proposed', 'accepted', 'rejected', 'superseded'])
+/** How the engine passed a step an AI suggestion skipped: a PM accepted it, or auto-assign applied it. */
+export const SuggestedSkipBy = z.enum(['pm', 'auto-assign'])
+export type SuggestedSkipBy = z.infer<typeof SuggestedSkipBy>
 export type StepSuggestionOutcome = z.infer<typeof StepSuggestionOutcome>
 
 export const StepSuggestionView = z.object({
