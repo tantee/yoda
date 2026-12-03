@@ -83,11 +83,46 @@ export const InfraPolicy = z.object({
     })
     .default({}),
   autoApprove: z.array(RoutineInfraAction).max(RoutineInfraAction.options.length).default([]),
+  /**
+   * Changes as code (an admin's list): the files a change of a repository may touch per environment, as globs (`*`
+   * within a folder, `**` across folders). A change as code needs an entry for its repository and environment, and its
+   * MR is refused when it touches any other file (`paths_out_of_scope`): production files are never listed here.
+   */
+  codePaths: z
+    .array(
+      z.object({
+        repoId: z.string().uuid(),
+        environment: z.enum(['test', 'preview', 'dev']),
+        paths: z.array(z.string().trim().min(1).max(200).regex(/^\S+$/, 'a path glob without spaces').refine((g) => !g.startsWith('/') && !g.split('/').includes('..'), 'a relative path')).min(1).max(20),
+      }),
+    )
+    .max(50)
+    .default([]),
 })
 export type InfraPolicy = z.infer<typeof InfraPolicy>
 export const DEFAULT_INFRA_POLICY: InfraPolicy = InfraPolicy.parse({})
 
 const LEVEL_RANK: Record<InfraLevelCeiling, number> = { read: 0, code: 1, panel: 2 }
+/** Does `path` match the glob (`*`: any characters but `/`; `**`: any, `/` included; `?`: one character)? */
+export function pathGlobMatches(glob: string, path: string): boolean {
+  let re = ''
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i]!
+    if (ch === '*' && glob[i + 1] === '*') {
+      re += glob[i + 2] === '/' ? '(?:.*/)?' : '.*'
+      i += glob[i + 2] === '/' ? 2 : 1
+    } else if (ch === '*') re += '[^/]*'
+    else if (ch === '?') re += '[^/]'
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(`^${re}$`).test(path)
+}
+
+/** The globs a change as code of `repoId` in `environment` may touch (empty: none, the change is refused). */
+export function codePathsFor(policy: InfraPolicy, repoId: string, environment: string): string[] {
+  return policy.codePaths.filter((c) => c.repoId === repoId && c.environment === environment).flatMap((c) => c.paths)
+}
+
 /** Does the policy allow a change at `level` in `environment`? */
 export function infraLevelAllowed(policy: InfraPolicy, environment: InfraChangeEnvironment, level: InfraChangeLevel): boolean {
   return LEVEL_RANK[policy.levels[environment]] >= LEVEL_RANK[level]
@@ -200,7 +235,6 @@ export const InfraChangeApprove = z.object({ planHash: z.string().regex(/^[0-9a-
 export const InfraChangeReject = z.object({ reason: z.string().trim().max(500).default('') })
 export const InfraChangeRevise = z.object({ note: z.string().trim().min(3).max(2000) })
 /** `POST /infra-changes/:id/pipeline` (level C, a host without webhooks): a person records what the pipeline did. */
-export const InfraChangePipeline = z.object({ ok: z.boolean(), note: z.string().trim().max(500).default('') })
 
 /**
  * `POST /projects/:id/infra-changes/emergency` (D12 break-glass): people changed something directly, outside Yoda,
@@ -224,8 +258,10 @@ export const InfraChangeApproval = z.object({
   auto: z.boolean(),
   /** Pre-filled from the change it rolls back (§6.1). */
   prefilled: z.boolean().default(false),
-  /** Did the code host take the approval (level C)? null: not asked. */
-  codeHost: z.enum(['approved', 'failed']).nullable().default(null),
+  /** Did the code host take the approval (level C)? null: not asked; `skipped`: the approver asked or ran the plan. */
+  codeHost: z.enum(['approved', 'failed', 'skipped']).nullable().default(null),
+  /** Level C: the MR head commit approved (the merge must land exactly this commit). */
+  commit: z.string().max(64).nullable().default(null),
 })
 export type InfraChangeApproval = z.infer<typeof InfraChangeApproval>
 
@@ -255,7 +291,7 @@ export const InfraChangeView = z.object({
   planHash: z.string().nullable(),
   plannedAt: z.string().nullable(),
   planExpiresAt: z.string().nullable(),
-  mergeRequest: z.object({ url: z.string(), iid: z.number().int(), path: z.string(), commit: z.string().nullable() }).nullable(),
+  mergeRequest: z.object({ url: z.string(), iid: z.number().int(), path: z.string(), commit: z.string().nullable(), mergeCommit: z.string().nullable().optional() }).nullable(),
   approvals: z.array(InfraChangeApproval),
   apply: InfraStepResult.nullable(),
   verify: InfraStepResult.nullable(),
@@ -266,7 +302,7 @@ export const InfraChangeView = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   /** What the viewer may do on the plan card. */
-  can: z.object({ approve: z.boolean(), reject: z.boolean(), cancel: z.boolean(), pipeline: z.boolean() }),
+  can: z.object({ approve: z.boolean(), reject: z.boolean(), cancel: z.boolean() }),
   /** Why approval is still blocked for everyone (a patient-data asset needs its owner, …), as text keys. */
   needs: z.array(z.string()),
 })

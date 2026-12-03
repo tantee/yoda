@@ -1877,7 +1877,7 @@ export const infraChanges = pgTable(
     plan: jsonb('plan').$type<InfraPlan>(),
     planHash: text('plan_hash'),
     plannedAt: timestamp('planned_at', { withTimezone: true }),
-    mergeRequest: jsonb('merge_request').$type<{ url: string; iid: number; path: string; commit: string | null }>(),
+    mergeRequest: jsonb('merge_request').$type<{ url: string; iid: number; path: string; commit: string | null; mergeCommit?: string | null }>(),
     approvals: jsonb('approvals').$type<InfraChangeApproval[]>().notNull().default(sql`'[]'::jsonb`),
     /** Level T: the infra runner's next step, who claimed it and when (30 minutes each, D15). */
     step: text('step'),
@@ -1901,6 +1901,8 @@ export const infraChanges = pgTable(
     check('infra_changes_origin_check', sql`${t.origin} in ('person', 'auto', 'rollback', 'emergency')`),
     check('infra_changes_environment_check', sql`${t.environment} in (${list(AssetEnvironment.options)})`),
     check('infra_changes_assets_check', sql`cardinality(${t.assetIds}) between 1 and 20`),
+    // D5: only a record of an emergency change made outside Yoda names production or a shared host.
+    check('infra_changes_test_like_check', sql`${t.origin} = 'emergency' or ${t.environment} in ('test', 'preview', 'dev')`),
     uniqueIndex('infra_changes_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
     index('infra_changes_project_idx').on(t.projectId, t.createdAt),
     index('infra_changes_assets_idx').using('gin', t.assetIds),

@@ -1757,40 +1757,74 @@ nothing changes) and that answer is what people approve.
 **Approval** (the plan card: **อนุมัติ**, **ขอแก้ไข**, **ไม่อนุมัติ**). Approvers sign the plan's hash: a plan that
 changed after they opened it, or an MR whose head moved off the planned commit, is refused (`plan_changed`). A plan is
 valid for 24 hours. On dev and preview, a DEV or PM of the project approves; on test, an owner of an affected asset may
-too. A patient-data asset also needs its owner (or an admin), and is never changed directly through the panel. As code,
-the approval is also given in GitLab/GitHub (best effort; the host's own rules stay in charge).
+too. A patient-data asset also needs its owner (or an admin), and is never changed directly through the panel. The hash
+also covers each affected asset's environment, patient-data and not-for-AI flags and owners, so editing an asset after
+the plan was made voids its approval, and the infra runner's apply is refused (the change fails) if an asset was
+marked as holding patient data or not for AI in the meantime.
 
-**Auto-approval** (admins only: **Infrastructure → Change policy**): routine actions (reseed, update an image, extend
-a preview, renew a certificate, restart) the admin lists are approved without a person, on **dev and preview only**,
-when the person who asked is a person (never auto mode), the dry run passed and no asset holds patient data. A change
+Only an asset's owner or an admin may change its owners or turn its patient-data flag off (`owner_or_admin_only`);
+anyone who may edit it can turn the flag on. Each such change is an audit entry (`protection_changed`).
+
+*As code*, approving reads the MR's head commit from GitLab/GitHub (`head_unknown` when it cannot) and binds the
+approval to it: the head must be the planned commit, and every file the MR changes must match the paths the admin
+allowed for that repository and environment (**Change policy → Files a change as code may touch**, glob patterns
+such as `envs/test/**`). An MR touching any other file (another environment, the CI file) is refused
+(`paths_out_of_scope`, logged as `infra.change.refused`), and a change as code cannot be requested at all where no
+paths are set (`no_code_paths`). The approval is then also given in GitLab/GitHub at that commit, **except** when the
+approver is the person who asked or owns the runner that planned it (shown as "the requester's own approval"), so one
+person never satisfies the host's approval rule alone. The host's own rules stay in charge, and **a pipeline job that
+deploys production must require its own protected approval** (a protected environment or deployment rule): Yoda's
+approval of a test-environment MR must never be enough to reach production.
+
+**Auto-approval** (admins only: **Infrastructure → Change policy**): routine actions the admin lists are approved
+without a person, on **dev and preview only**, directly through the panel only, when the person who asked is a person
+(never auto mode), the panel's dry run passed, no asset holds patient data, and the dry run shows nothing but what the
+routine does (anything else waits for a person, and a dry run that creates an instance always does):
+
+| Routine | Auto-approved only when |
+|---|---|
+| restart | no image, seed or template change; the dry run changes at most the status |
+| update an image | only images change, each in the same image repository (a new tag or digest, never another image) |
+| reseed | the seed command is exactly one people approved before for that instance; nothing else but the seed and status changes |
+| extend a preview, renew a certificate | never auto-approved (a person approves) |
+ A change
 the system starts (auto mode) may be planned, but it is never applied until a person approves it (D9). Drift is never
 fixed automatically (D11).
 
 **Applying.**
-- *As code*: after the merge, the default branch's pipeline applies it. GitLab pipeline webhooks record the result;
-  on GitHub (or without webhooks) a DEV or PM presses **บันทึกผล pipeline** on the plan card. Success asks the
-  affected assets' sources to collect again (drift alerts follow if the facts differ). A failed pipeline fails the change
-  and starts a rollback plan (revert the MR) with the approval pre-filled.
-- *Directly*: the infra runner runs the panel's dry run again and stops if it now differs from the approved one
+- *As code*: after the merge, the default branch's pipeline applies it. Yoda records the merge commit; a merge
+  before approval in Yoda (`merged_without_yoda_approval`) or of a head other than the approved commit
+  (`merged_commit_differs`) is an audit event (`infra.change.merged_unapproved`) and is told to the approvers. Only
+  the code host's webhook decides the result, and only for a pipeline of that merge commit: GitLab's pipeline event,
+  or on GitHub a completed `workflow_run` (with several workflows on the default branch, the first to finish on
+  that commit decides, so keep the apply in one workflow). Nobody records a result by hand. Success asks the
+  affected assets' sources to collect again (drift alerts follow if the facts differ). A failed pipeline fails the
+  change and starts a revert plan, which people approve again like any plan (never pre-filled). With no result
+  within 24 hours the change fails (`pipeline_unknown`) for people to check.
+- *Directly*: the infra runner first checks that the panel supports dry runs and its audit API
+  (`panel_unsupported` otherwise: nothing is sent), and refuses a dry-run answer the panel did not mark as a dry
+  run. A passed dry run is an audit event (`infra.change.dry_run`). It then runs the panel's dry run again and stops if it now differs from the approved one
   (`base_changed`: nothing applied). Then it reads the instance as it is (for rollback), applies it (`PUT …?wait`), and
   verifies: the instance runs, its deployment job succeeded, and the panel's audit (`/api/inventory/audit`) shows the
-  call. A failed apply or verify creates a rollback change that restores the instance as it was (or removes one the
+  call (an audit it cannot read fails verify). A failed apply or verify creates a rollback change that restores the instance as it was (or removes one the
   change created), approved in advance by the change's approver; the same runner runs it at once.
 
-**Limits** (D15): 20 assets per change, one change in flight per project and environment (`change_in_flight`), plans
-valid 24 hours, plan runs 30 minutes (one hour at most), and a step held over 30 minutes fails (`step_timed_out`)
-for people to check. Change rows are never deleted (a database trigger refuses it). **บันทึกการแก้ไขฉุกเฉิน**
+**Limits** (D15): 20 assets per change, one change in flight per project and environment and per asset across
+projects (`change_in_flight`), plans valid 24 hours, an approved change not applied within 24 hours expires (as
+code: `not_merged`; directly: `no_infra_runner`), plan runs 30 minutes (one hour at most), and a step held over 30
+minutes fails (`step_timed_out`) for people to check. Change rows are never deleted (a database trigger refuses it),
+and the database refuses any change row for production or a shared host other than an emergency record. **บันทึกการแก้ไขฉุกเฉิน**
 (record an emergency change) lets project staff record a change made outside Yoda, so the history stays complete.
 
 **Policy per project** (its PM, or an admin; **Infrastructure → Change policy**): the most each environment allows:
 read only, as code only, or as code and directly (dev, preview and test default to both; production is at most "as
-code", and this release never changes production).
+code", and this release never changes production). The auto-approved routines and the files a change as code may
+touch (per repository linked to the project and per test-like environment) are set by admins only.
 
 **Set up direct changes on an infra runner.**
 
 1. On infra-control-panel, run with `SYNTHETIC_DATA_ONLY=true` and create a **CI-scoped** token for Yoda. The
-   panel's dry run and audit (its MR !84) are needed; a panel without the audit API still applies, and verify then
-   skips the audit check.
+   panel's dry run and audit (its MR !84) are needed: the infra runner refuses to change a panel without them.
 2. On the infra runner's machine, add the CI token as a named credential pinned to the panel's host, and turn on
    apply (it is off by default):
 
@@ -1814,7 +1848,8 @@ code", and this release never changes production).
    no direct change is offered for its stacks.
 
 Events (project timeline and audit): `infra.change.requested`, `planned`, `approved`, `rejected`, `applied`,
-`verified`, `rolled_back`, `failed`, `cancelled`, `refused`, `infra.emergency.recorded` and
+`verified`, `rolled_back`, `failed`, `cancelled`, `refused`, `dry_run`, `merged_unapproved`,
+`infra.emergency.recorded`, the asset audit's `protection_changed` and
 `project.infra_policy_changed`. Failures notify the person who asked and the approvers (`infra_alert`).
 
 ## 9. Email, LINE and Telegram

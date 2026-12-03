@@ -65,8 +65,11 @@ describe('infra change steps on the panel', () => {
     const p = fakePanel({})
     const c = fakeCore()
     await runStep(c.core, claim({ step: 'dry_run', approvedDryRun: null }), deps(p.http), log)
-    expect(p.calls).toHaveLength(1)
-    expect(p.calls[0]).toMatchObject({ method: 'PUT', url: INSTANCE_URL, token: 'tok-panel-ci', body: { templateId: 'appt', images: { api: 'api:2' }, reseed: false, dryRun: true, wait: false } })
+    expect(p.calls).toHaveLength(2)
+    // First the capability probe (the audit API, with the inventory token), then the dry run.
+    expect(p.calls[0]).toMatchObject({ method: 'GET', token: 'tok-panel-ro' })
+    expect(p.calls[0]!.url).toContain('/api/inventory/audit?')
+    expect(p.calls[1]).toMatchObject({ method: 'PUT', url: INSTANCE_URL, token: 'tok-panel-ci', body: { templateId: 'appt', images: { api: 'api:2' }, reseed: false, dryRun: true, wait: false } })
     expect(c.reports[0]).toMatchObject({ step: 'dry_run', ok: true, dryRun: DRY, called: false })
   })
 
@@ -82,9 +85,9 @@ describe('infra change steps on the panel', () => {
     const p = fakePanel({})
     const c = fakeCore()
     await runStep(c.core, claim(), deps(p.http), log)
-    expect(p.calls.map((x) => x.method)).toEqual(['PUT', 'GET', 'PUT'])
-    expect(p.calls[2]!.body).toMatchObject({ wait: true })
-    expect(p.calls[2]!.body).not.toHaveProperty('dryRun')
+    expect(p.calls.map((x) => x.method)).toEqual(['GET', 'PUT', 'GET', 'PUT'])
+    expect(p.calls[3]!.body).toMatchObject({ wait: true })
+    expect(p.calls[3]!.body).not.toHaveProperty('dryRun')
     expect(c.reports[0]).toMatchObject({ step: 'apply', ok: true, called: true, status: 'running', jobStatus: 'succeeded', before: { templateId: 'appt', infraInstanceId: null, images: { api: 'api:1' } } })
   })
 
@@ -92,7 +95,7 @@ describe('infra change steps on the panel', () => {
     const p = fakePanel({ dry: { dryRun: true, action: 'update', changes: [{ field: 'image', service: 'api', from: 'api:9', to: 'api:2' }] } })
     const c = fakeCore()
     await runStep(c.core, claim(), deps(p.http), log)
-    expect(p.calls.map((x) => x.method)).toEqual(['PUT'])
+    expect(p.calls.map((x) => x.method)).toEqual(['GET', 'PUT'])
     expect(c.reports[0]).toMatchObject({ ok: false, error: 'base_changed', called: false })
   })
 
@@ -101,7 +104,7 @@ describe('infra change steps on the panel', () => {
     // GET after the 202 answers with the finished job.
     let gets = 0
     const http: PanelHttp = async (m, u, o) => {
-      if (m === 'GET') {
+      if (m === 'GET' && !u.includes('/api/inventory/audit')) {
         gets++
         return gets === 1 ? { status: 404, body: null } : { status: 200, body: { status: 'running', job: { status: 'succeeded' } } }
       }
@@ -131,12 +134,12 @@ describe('infra change steps on the panel', () => {
     expect(c.verifications[0]).toMatchObject({ ok: true })
   })
 
-  it('verify: no real call in the audit fails; a panel without the audit API does not', async () => {
+  it('verify: no real call in the audit fails, and so does a panel without the audit API', async () => {
     const c = fakeCore()
     await runStep(c.core, claim({ step: 'verify' }), deps(fakePanel({ audit: { entries: [{ action: 'update', dryRun: true, outcome: 'ok' }] } }).http), log)
     await runStep(c.core, claim({ step: 'verify' }), deps(fakePanel({ auditStatus: 404 }).http), log)
     await runStep(c.core, claim({ step: 'verify' }), deps(fakePanel({ get: [{ status: 'stopped', job: { status: 'failed' } }] }).http), log)
-    expect(c.verifications.map((v) => (v as { ok: boolean }).ok)).toEqual([false, true, false])
+    expect(c.verifications.map((v) => (v as { ok: boolean }).ok)).toEqual([false, false, false])
   })
 
   it('rollback: restores what was there, or deletes what apply created', async () => {
@@ -167,6 +170,22 @@ describe('infra change steps on the panel', () => {
     c.queue.push(claim({ step: 'dry_run' }), claim({ step: 'dry_run' }))
     expect(await stepOnce(c.core, deps(fakePanel({}).http), log)).toBe(2)
     expect(c.reports).toHaveLength(2)
+  })
+
+  it('a panel without the dry run and audit API is never sent a PUT (it would apply it)', async () => {
+    for (const step of ['dry_run', 'apply'] as const) {
+      const p = fakePanel({ auditStatus: 404 })
+      const c = fakeCore()
+      await runStep(c.core, claim({ step }), deps(p.http), log)
+      expect(p.calls.map((x) => x.method)).toEqual(['GET'])
+      expect(c.reports[0]).toMatchObject({ ok: false, called: false })
+      expect(c.reports[0]!.error).toContain('panel_unsupported')
+    }
+    // A panel that answers a "dry run" without saying so is refused too.
+    const p = fakePanel({ dry: { action: 'update', changes: [], warnings: [] } })
+    const c = fakeCore()
+    await runStep(c.core, claim({ step: 'dry_run' }), deps(p.http), log)
+    expect(c.reports[0]).toMatchObject({ ok: false, error: 'panel_unsupported: the panel did not answer a dry run' })
   })
 
   it('compares dry runs by what they change, not by order', () => {

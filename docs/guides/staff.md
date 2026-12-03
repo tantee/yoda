@@ -292,7 +292,10 @@ DEVs and PMs can have the AI plan a change to a **test, preview or dev** environ
    plans again with your note) or **ไม่อนุมัติ**. An asset with patient data also needs its owner. A plan is good for
    24 hours, and approving a plan that changed since you opened it is refused: reload and check again.
 4. Nothing changes before that approval. Then the pipeline (after you merge the MR) or the infra runner applies
-   it, and Yoda checks the result. If applying or checking fails, it rolls back on its own and tells you.
+   it, and Yoda checks the result. If applying or checking fails, it rolls back on its own and tells you (as code,
+   it prepares a revert MR for you to approve). Merge exactly the commit you approved: a merge before approval or
+   with other commits is recorded and reported. An MR may only change the files the admin allowed for that
+   environment.
 
 One change at a time per environment. The **ประวัติการเปลี่ยนแปลง** tab of an asset and the project's change list
 keep every change; **บันทึกการแก้ไขฉุกเฉิน** records a fix someone made directly, outside Yoda.

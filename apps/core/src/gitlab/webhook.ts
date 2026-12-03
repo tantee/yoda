@@ -101,7 +101,7 @@ const MrHook = z.object({
 const PipelineHook = z.object({
   object_kind: z.literal('pipeline'),
   project: Project,
-  object_attributes: z.object({ id: z.number().int(), status: z.string(), ref: z.string().nullish() }),
+  object_attributes: z.object({ id: z.number().int(), status: z.string(), ref: z.string().nullish(), sha: z.string().nullish() }),
   merge_request: z.object({ iid: z.number().int() }).nullish(),
 })
 
@@ -296,8 +296,11 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope:
     // The commit on the target branch: the merge commit, the squash commit, or (a fast-forward merge) the head.
     mergeCommitSha: a.state === 'merged' ? (a.merge_commit_sha ?? a.squash_commit_sha ?? a.last_commit?.id ?? null) : null,
   })
-  // An approved infra change as code was merged: its pipeline now applies it (infra assets §6.1).
-  if (a.state === 'merged') for (const repo of await reposOf(ctx.tx, hook.project.id, scope)) await infraMrMerged(ctx, repo.id, a.iid)
+  // An infra change as code was merged: its pipeline now applies it; the merge must land the approved head (§6.1).
+  if (a.state === 'merged') {
+    const shas = { head: a.last_commit?.id ?? null, merge: a.merge_commit_sha ?? a.squash_commit_sha ?? a.last_commit?.id ?? null }
+    for (const repo of await reposOf(ctx.tx, hook.project.id, scope)) await infraMrMerged(ctx, repo.id, a.iid, shas)
+  }
   return linked === null ? IGNORED : OK
 }
 
@@ -498,8 +501,9 @@ async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scop
   const pipelineId = hook.object_attributes.id
   const ref = hook.object_attributes.ref ?? null
   // The default branch's pipeline after an infra change as code merged: its result is the apply (§6.1).
-  if (!hook.merge_request && ref && (status === 'success' || status === 'failed')) {
-    for (const repo of repos) await infraPipelineResult(ctx, repo.id, ref, status === 'success', `pipeline ${pipelineId} ${status}`)
+  const sha = hook.object_attributes.sha ?? null
+  if (!hook.merge_request && ref && sha && (status === 'success' || status === 'failed')) {
+    for (const repo of repos) await infraPipelineResult(ctx, repo.id, ref, sha, status === 'success', `pipeline ${pipelineId} ${status}`)
   }
   let matched = false
   for (const repo of repos) {

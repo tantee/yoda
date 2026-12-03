@@ -90,6 +90,12 @@ export interface CodeHost {
    * their own MR), and callers record that instead of failing.
    */
   approveChangeRequest?(repo: HostRepoRef, n: number, sha: string | null): Promise<void>
+  /**
+   * A change request's head commit and every path it changes (old and new names of a rename). Infra changes as code
+   * bind an approval to that head and refuse files outside the paths the policy maps to the environment. More than
+   * `max` files is refused (`bad_request`): such a change is never a routine infra change.
+   */
+  changeRequestFiles?(repo: HostRepoRef, n: number, max?: number): Promise<{ headSha: string; files: string[] }>
 
   /** Every available environment, or null when the list was cut off (then nothing may be pruned). */
   listEnvironments(repo: HostRepoRef): Promise<HostEnvironment[] | null>

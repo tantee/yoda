@@ -411,7 +411,7 @@ export const EventType = z.enum([
    * scope; and an emergency change people recorded afterwards (D12).
    */
   'infra.change.requested', 'infra.change.planned', 'infra.change.approved', 'infra.change.rejected', 'infra.change.applied',
-  'infra.change.verified', 'infra.change.rolled_back', 'infra.change.failed', 'infra.change.cancelled', 'infra.change.refused',
+  'infra.change.verified', 'infra.change.rolled_back', 'infra.change.failed', 'infra.change.cancelled', 'infra.change.refused', 'infra.change.dry_run', 'infra.change.merged_unapproved',
   'infra.emergency.recorded',
 ])
 export type EventType = z.infer<typeof EventType>

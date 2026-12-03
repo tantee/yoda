@@ -385,8 +385,15 @@ From 1.29.0 the AI can plan changes to test, preview and dev environments that p
   are offered.
 - **Change policy** (the project's Infrastructure tab): a project's PM sets how far each environment may be changed
   (read only, as code, or also directly); only an admin lists the routine actions approved automatically on dev and
-  preview (reseed, update an image, extend a preview, renew a certificate, restart). Test always waits for a person,
-  and production is never changed here.
+  preview (restart, update an image, reseed; each only when the panel's dry run shows nothing else, and extending a
+  preview or renewing a certificate always waits for a person). Test always waits for a person, and production is
+  never changed here.
+- **Files a change as code may touch** (same dialog, admins only): glob patterns per linked repository and test-like
+  environment, such as `envs/test/**`. A change as code needs them, and an MR that touches any other file cannot be
+  approved. Keep the CI file and production paths out, and give production deploy jobs their own protected approval
+  in GitLab/GitHub, since Yoda's approval of an MR may also be given there.
+- **Asset owners and the patient-data flag**: only an asset's owner or an admin changes its owners or turns the flag
+  off; each change is in the asset's audit.
 
 ## Fun touches (the "Jedi" switch)
 

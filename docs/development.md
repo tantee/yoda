@@ -548,14 +548,17 @@ Phase C of the proposal: AI changes to test, preview and dev environments, appro
   `packages/shared/src/agent-tasks.ts`; write branch `yoda/infra-<8 hex>-<slug>` for a change as code, the phase 5
   write machinery). The run calls `propose_infra_change` (MCP; refused outside the scope, for another panel
   instance or with a secret, logged as `infra.change.refused`); `infraPlanSubmitted` moves it on when the run
-  submits. `planHashOf` is what approvers sign; `approvalRight` is D8 and D14; `autoApproval` handles the admin's
-  routine list and rollbacks (pre-filled). Level C: `infraMrMerged` and `infraPipelineResult` from the GitLab and
-  GitHub webhooks (or `POST /infra-changes/:id/pipeline`), `startCodeRollback` on failure. Level T: `claimInfraStep`,
+  submits. `planHashOf` is what approvers sign (the plan, the MR and each asset's environment, flags and owners);
+  `approvalRight` is D8 and D14; `autoApproval` checks the admin's routine list against the panel dry run
+  (`routineAllowed`, an allow-list per routine). Level C: approval reads the MR head and files
+  (`CodeHost.changeRequestFiles`) and checks them against `InfraPolicy.codePaths`; `infraMrMerged` records the merge
+  commit and `infraPipelineResult` accepts only a pipeline of that commit, both from the GitLab and GitHub webhooks;
+  `startCodeRollback` on failure (a new plan people approve). Level T: `claimInfraStep`,
   `reportInfraStep`, `recordInfraVerification` for infra runners with `infra-apply` (1.29+), `startPanelRollback`.
   `sweepInfraChanges` runs with the lease sweep (plan failed, plan expired, no infra runner, step timed out).
 - **API** (`apps/core/src/routes/infra-changes.ts`): `GET/POST /projects/:id/infra-changes`,
   `POST /projects/:id/infra-changes/emergency`, `GET /infra/assets/:id/changes`, `GET /infra-changes/:id`,
-  `POST /infra-changes/:id/approve|reject|revise|cancel|pipeline`, `GET/PUT /projects/:id/infra-policy`.
+  `POST /infra-changes/:id/approve|reject|revise|cancel`, `GET/PUT /projects/:id/infra-policy`.
 - **Runner** (`apps/runner/src/infra/apply.ts`): with `infra.apply` the infra loop also asks for steps every
   `stepSeconds`; dry run, apply (`base_changed` when the panel's fresh dry run differs from the approved one),
   verify (instance, job, the panel's audit) and rollback, over HTTPS with the CI credential pinned to the panel's

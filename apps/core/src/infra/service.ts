@@ -249,6 +249,22 @@ async function assertCanEdit(db: Conn, me: Me, row: AssetRow): Promise<void> {
   if (!linked.some((l) => mine!.has(l.projectId))) throw forbidden()
 }
 
+const ownerIds = (owners: { personId?: string | null; team?: string | null }[]) =>
+  owners.map((o) => `${o.personId ?? ''}|${o.team ?? ''}`).sort().join(',')
+
+/**
+ * D14: the patient-data flag and the owners decide who must approve an infrastructure change and whether it may be
+ * made directly. Only an admin or an existing owner changes the owners or turns the flag off (turning it on is
+ * always allowed: it only adds protection). Returns what changes, for the audit line; 403 `owner_or_admin_only`.
+ */
+function protectedChanges(me: Me, row: AssetRow, next: { owners?: { personId?: string | null; team?: string | null }[]; holdsPatientData?: boolean }): string[] {
+  const changed: string[] = []
+  if (next.owners && ownerIds(next.owners) !== ownerIds(row.owners)) changed.push(`owners: ${ownerIds(row.owners) || 'none'} → ${ownerIds(next.owners) || 'none'}`)
+  if (next.holdsPatientData === false && row.holdsPatientData) changed.push('holdsPatientData: yes → no')
+  if (changed.length && !me.isAdmin && !row.owners.some((o) => o.personId === me.id)) throw new HttpError(403, { error: 'forbidden', reason: 'owner_or_admin_only' })
+  return changed
+}
+
 /** Linking an asset to projects: each must exist, and `me` must be a PM or DEV there (or an admin). */
 async function assertProjects(db: Conn, me: Me, ids: string[]): Promise<void> {
   const unique = [...new Set(ids)]
@@ -326,6 +342,8 @@ export async function updateAsset(ctx: WorkCtx, me: Me, id: string, patch: Infra
   assertNoSecrets(patch)
   if (patch.projects) await assertProjects(ctx.tx, me, patch.projects.map((p) => p.projectId))
   if (patch.owners) await assertOwners(ctx.tx, patch.owners)
+  const guarded = protectedChanges(me, row, patch)
+  if (patch.holdsPatientData === true && !row.holdsPatientData) guarded.push('holdsPatientData: no → yes')
   if (patch.name && patch.name.toLowerCase() !== row.name.toLowerCase()) await assertNameFree(ctx.tx, row.kind, patch.name, id)
   const { projects: links, ...fields } = patch
   const set: Partial<typeof infraAssets.$inferInsert> = { ...fields, updatedAt: new Date() }
@@ -341,6 +359,9 @@ export async function updateAsset(ctx: WorkCtx, me: Me, id: string, patch: Infra
   await ctx.tx.update(infraAssets).set(set).where(eq(infraAssets.id, id))
   if (links) await setProjects(ctx.tx, id, links)
   await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'updated', summary: `changed ${changedFields(patch)}` })
+  if (guarded.length) {
+    await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'protection_changed', summary: guarded.join('; ').slice(0, 500), payload: { changes: guarded } })
+  }
 }
 
 /**
@@ -462,6 +483,15 @@ export async function importAssets(ctx: WorkCtx, me: Me, input: InfraImport): Pr
         continue
       }
       const { relation, ...fields } = a
+      // D14: an import by someone who is neither an owner nor an admin keeps the owners and the patient-data flag.
+      try {
+        const guarded = protectedChanges(me, hit, fields)
+        if (guarded.length) await writeAudit(ctx.tx, { assetId: hit.id, ...actorOf(ctx), action: 'protection_changed', summary: guarded.join('; ').slice(0, 500), payload: { changes: guarded } })
+      } catch {
+        fields.owners = hit.owners
+        fields.holdsPatientData = hit.holdsPatientData || fields.holdsPatientData
+        skipped.push(`${a.kind} ${a.name}: owners and patient-data flag kept (only an owner or an admin changes them)`)
+      }
       await ctx.tx.update(infraAssets).set({ ...fields, checkedAt: new Date(), updatedAt: new Date() }).where(eq(infraAssets.id, hit.id))
       await ctx.tx
         .insert(infraAssetProjects)

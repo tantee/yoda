@@ -4720,6 +4720,10 @@
         "infra_changes_assets_check": {
           "name": "infra_changes_assets_check",
           "value": "cardinality(\"infra_changes\".\"asset_ids\") between 1 and 20"
+        },
+        "infra_changes_test_like_check": {
+          "name": "infra_changes_test_like_check",
+          "value": "\"infra_changes\".\"origin\" = 'emergency' or \"infra_changes\".\"environment\" in ('test', 'preview', 'dev')"
         }
       },
       "isRLSEnabled": false

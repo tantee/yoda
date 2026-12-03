@@ -32,7 +32,8 @@ CREATE TABLE "infra_changes" (
 	CONSTRAINT "infra_changes_step_check" CHECK ("infra_changes"."step" is null or "infra_changes"."step" in ('dry_run', 'apply', 'verify', 'rollback')),
 	CONSTRAINT "infra_changes_origin_check" CHECK ("infra_changes"."origin" in ('person', 'auto', 'rollback', 'emergency')),
 	CONSTRAINT "infra_changes_environment_check" CHECK ("infra_changes"."environment" in ('prod', 'test', 'preview', 'dev', 'shared')),
-	CONSTRAINT "infra_changes_assets_check" CHECK (cardinality("infra_changes"."asset_ids") between 1 and 20)
+	CONSTRAINT "infra_changes_assets_check" CHECK (cardinality("infra_changes"."asset_ids") between 1 and 20),
+	CONSTRAINT "infra_changes_test_like_check" CHECK ("infra_changes"."origin" = 'emergency' or "infra_changes"."environment" in ('test', 'preview', 'dev'))
 );
 --> statement-breakpoint
 ALTER TABLE "agent_tasks" DROP CONSTRAINT "agent_tasks_preset_check";--> statement-breakpoint

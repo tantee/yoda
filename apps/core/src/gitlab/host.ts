@@ -79,6 +79,10 @@ export class GitLabHost implements CodeHost {
     return { number: mr.iid, url: mr.webUrl, state: mr.state, headSha: null }
   }
 
+  async changeRequestFiles(repo: HostRepoRef, n: number, max = 300): Promise<{ headSha: string; files: string[] }> {
+    return this.client.mergeRequestFiles(repo.externalId, n, max)
+  }
+
   async approveChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<void> {
     await this.client.approveMergeRequest(repo.externalId, n, sha)
   }

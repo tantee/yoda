@@ -10,10 +10,13 @@ import { CollectError, short } from './http.js'
  * (`infra.credentials`, pinned to the panel's host, HTTPS only). Core hands it the exact approved action; nothing
  * here comes from an AI model, and nothing it reads (tokens, container output) goes back to core.
  *
- * - dry run: `PUT …/api/ci/instances/<id>` with `"dryRun": true`; the panel's answer is the plan's dry run.
+ * - before any `PUT`: the panel must have the inventory audit API (it came with `dryRun`, panel MR !84); an older
+ *   panel would treat a dry run as a real call, so it is refused (`panel_unsupported`) and nothing is sent.
+ * - dry run: `PUT …/api/ci/instances/<id>` with `"dryRun": true`; the panel's answer (which must say `dryRun: true`)
+ *   is the plan's dry run.
  * - apply: the dry run again (refused as `base_changed` when it differs from the approved one), the instance as it
  *   is (`GET`, for rollback), then the real `PUT` (waiting for the deployment).
- * - verify: the instance runs, its deployment job succeeded, and the panel's audit shows the call.
+ * - verify: the instance runs, its deployment job succeeded, and the panel's audit shows the call (no audit: failed).
  * - rollback: `PUT` of the instance as it was, or `DELETE` when apply created it.
  */
 
@@ -108,9 +111,27 @@ export function sameDryRun(a: PanelDryRun | null, b: PanelDryRun): boolean {
   return key(a) === key(b)
 }
 
+/**
+ * Does the panel support dry runs? Read through its inventory audit API (same release as `dryRun`), with the
+ * inventory token. Anything but a 2xx with an `entries` list refuses: a `PUT` with `dryRun` to an older panel applies.
+ */
+export async function panelSupported(claim: InfraStepClaim, deps: StepDeps): Promise<string | null> {
+  try {
+    const url = `${claim.panel.baseUrl}/api/inventory/audit?since=${encodeURIComponent(deps.now().toISOString())}&instance=${encodeURIComponent(claim.action.instance)}`
+    const r = await deps.http('GET', url, { token: deps.credential(claim.panel.inventoryCredential, url) })
+    if (ok2xx(r) && Array.isArray((r.body as { entries?: unknown } | null)?.entries)) return null
+    return `panel_unsupported: the panel has no dry run and audit API (${refusal(r)})`
+  } catch (err) {
+    return `panel_unsupported: ${short(err)}`
+  }
+}
+
 async function dryRun(claim: InfraStepClaim, deps: StepDeps, token: string): Promise<{ dry?: PanelDryRun; error?: string }> {
+  const unsupported = await panelSupported(claim, deps)
+  if (unsupported) return { error: unsupported }
   const r = await deps.http('PUT', instanceUrl(claim), { token, body: body(claim.action, { dryRun: true, wait: false }) })
   if (!ok2xx(r)) return { error: `dry run refused (${refusal(r)})` }
+  if ((r.body as { dryRun?: unknown } | null)?.dryRun !== true) return { error: 'panel_unsupported: the panel did not answer a dry run' }
   const parsed = PanelDryRun.safeParse(r.body)
   if (!parsed.success) return { error: 'unexpected dry run answer from the panel' }
   return { dry: parsed.data }
@@ -186,8 +207,8 @@ export async function runStep(core: CoreClient, claim: InfraStepClaim, deps: Ste
       checks.push({ name: 'deployment job succeeded', ok: ok2xx(r) && (i.jobStatus === null || i.jobStatus === 'succeeded'), detail: `job ${i.jobStatus ?? 'none'}` })
       const audit = await auditCheck(claim, deps)
       checks.push(audit)
-      // A panel without the audit API (older than its inventory API) does not fail the change; a refused or failed call does.
-      const ok = checks[0]!.ok && checks[1]!.ok && (audit.ok || audit.detail === 'audit not available')
+      // Every check must pass: a panel without the audit API cannot show the call, so the change is not verified.
+      const ok = checks.every((k) => k.ok)
       await core.recordInfraVerification({ changeId: claim.changeId, ok, checks, detail: ok ? 'verified on the panel' : 'verification failed' })
       log(`yoda-runner: ${tag}: ${ok ? 'verified' : 'verification failed'}`)
       return

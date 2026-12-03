@@ -18,9 +18,7 @@ const error = ref('')
 const fullOpen = ref(false)
 const rejectOpen = ref(false)
 const reviseOpen = ref(false)
-const pipelineOpen = ref(false)
 const note = ref('')
-const pipelineOk = ref(true)
 
 const c = computed(() => props.change)
 const lines = computed(() => changeLines(c.value.plan))
@@ -36,7 +34,6 @@ async function post(path: string, body?: Record<string, unknown>, after?: (v: In
     else emit('changed', v)
     rejectOpen.value = false
     reviseOpen.value = false
-    pipelineOpen.value = false
     note.value = ''
   } catch (e) {
     error.value = changeErrorText(t, te, e)
@@ -48,7 +45,6 @@ const approve = () => post('approve', { planHash: c.value.planHash })
 const reject = () => post('reject', { reason: note.value.trim() })
 const revise = () => post('revise', { note: note.value.trim() }, (v) => emit('revised', v))
 const cancel = () => post('cancel')
-const recordPipeline = () => post('pipeline', { ok: pipelineOk.value, note: note.value.trim() })
 </script>
 
 <template>
@@ -98,6 +94,7 @@ const recordPipeline = () => post('pipeline', { ok: pipelineOk.value, note: note
               {{ i ? ', ' : '' }}{{ a.auto ? t('infra.changes.card.auto') : a.name }}<template v-if="a.prefilled"> ({{ t('infra.changes.card.prefilled') }})</template>
               <span class="text-medium-emphasis" :title="dateTime(a.at)"> · {{ relative(a.at) }}</span>
               <span v-if="a.codeHost === 'failed'" class="text-warning"> · {{ t('infra.changes.card.hostNotApproved') }}</span>
+              <span v-else-if="a.codeHost === 'skipped'" class="text-medium-emphasis"> · {{ t('infra.changes.card.hostSkipped') }}</span>
             </span>
           </dd>
         </template>
@@ -131,7 +128,6 @@ const recordPipeline = () => post('pipeline', { ok: pipelineOk.value, note: note
       <v-btn v-if="change.mergeRequest" size="small" variant="text" prepend-icon="mdi-source-merge" :href="change.mergeRequest.url" target="_blank" rel="noopener">{{ t('infra.changes.card.mr', { iid: change.mergeRequest.iid }) }}</v-btn>
       <v-spacer />
       <v-btn v-if="change.can.cancel" size="small" variant="text" :disabled="busy" data-testid="infra-change-cancel" @click="cancel">{{ t('infra.changes.card.cancel') }}</v-btn>
-      <v-btn v-if="change.can.pipeline" size="small" variant="tonal" :disabled="busy" data-testid="infra-change-pipeline" @click="pipelineOpen = true">{{ t('infra.changes.card.pipeline') }}</v-btn>
       <template v-if="change.state === 'awaiting_approval'">
         <v-btn v-if="change.can.reject" size="small" variant="text" color="error" :disabled="busy" data-testid="infra-change-reject" @click="rejectOpen = true">{{ t('infra.changes.card.reject') }}</v-btn>
         <v-btn v-if="change.can.reject" size="small" variant="tonal" :disabled="busy" data-testid="infra-change-revise" @click="reviseOpen = true">{{ t('infra.changes.card.revise') }}</v-btn>
@@ -174,17 +170,6 @@ const recordPipeline = () => post('pipeline', { ok: pipelineOk.value, note: note
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="reviseOpen = false">{{ t('common.cancel') }}</v-btn>
         <v-btn color="primary" :disabled="note.trim().length < 3" :loading="busy" data-testid="infra-change-revise-confirm" @click="revise">{{ t('infra.changes.card.revise') }}</v-btn>
-      </template>
-    </AppDialog>
-    <AppDialog v-model="pipelineOpen" :title="t('infra.changes.card.pipeline')" size="form" :busy="busy">
-      <v-radio-group v-model="pipelineOk">
-        <v-radio :value="true" :label="t('infra.changes.card.pipelineOk')" />
-        <v-radio :value="false" :label="t('infra.changes.card.pipelineFailed')" />
-      </v-radio-group>
-      <v-text-field v-model="note" :label="t('infra.changes.card.pipelineNote')" maxlength="500" />
-      <template #actions>
-        <v-btn variant="text" :disabled="busy" @click="pipelineOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :loading="busy" @click="recordPipeline">{{ t('common.save') }}</v-btn>
       </template>
     </AppDialog>
   </v-card>

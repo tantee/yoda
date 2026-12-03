@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
+  codePathsFor,
   DEFAULT_INFRA_POLICY,
   findSecret,
   INFRA_CHANGE_LIVE_STATES,
@@ -12,6 +13,7 @@ import {
   InfraPolicy,
   infraLevelAllowed,
   olderVersion,
+  pathGlobMatches,
   PanelDryRun,
   ProposeInfraChangeInput,
   type InfraChangeApproval,
@@ -28,7 +30,7 @@ import {
 import { and, asc, desc, eq, inArray, isNotNull, lt, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, agentTasks, infraAssetProjects, infraAssets, infraChanges, infraSources, people, projectMembers, projectRepos, projects } from '../db/schema.js'
+import { agentRuns, agentTasks, infraAssetProjects, infraAssets, infraChanges, infraSources, people, projectMembers, projectRepos, projects, runners } from '../db/schema.js'
 import { hostForRepo, repoRef } from '../code-hosts/connections.js'
 import { notify } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
@@ -51,8 +53,8 @@ import { scrubText } from './secrets.js'
  * for level T also the panel's own, run by the infra runner), people approve the exact plan hash, and then:
  *
  * - level C: people merge the MR in the code host and its pipeline applies it (Yoda never merges); the pipeline's
- *   result is the apply, the collectors re-read the affected sources, and a failed pipeline starts a rollback plan
- *   (revert the MR) whose approval is pre-filled (§6.1);
+ *   result (for the merge commit only) is the apply, the collectors re-read the affected sources, and a failed
+ *   pipeline starts a rollback plan (revert the MR) that people approve again;
  * - level T: the infra runner (`infra-apply`) re-runs the dry run (apply refuses when it changed: the base moved),
  *   records the instance as it was, applies through the CI-scoped token, verifies through the panel's status and
  *   audit, and on failure a rollback change restores what was there.
@@ -157,7 +159,18 @@ async function insertChange(ctx: WorkCtx, spec: ChangeSpec): Promise<string> {
     if (!(await panelTargets(tx, spec.assets)).length) throw unprocessable('no_panel_target')
   } else if (!spec.repoId || !(await writeAllowed(tx, spec.projectId, spec.repoId))) {
     throw invalidState('repo_write_not_allowed')
+  } else if (!codePathsFor(policy, spec.repoId, spec.environment).length) {
+    // The files a change as code may touch are an admin's list per repository and environment (§6.5).
+    throw invalidState('no_code_paths')
   }
+  // One change in flight per asset, across projects (an asset several projects use): the assets are locked first.
+  const ids = spec.assets.map((a) => a.id)
+  await tx.select({ id: infraAssets.id }).from(infraAssets).where(inArray(infraAssets.id, ids)).for('update')
+  const [overlap] = await tx
+    .select({ id: infraChanges.id })
+    .from(infraChanges)
+    .where(and(inArray(infraChanges.state, [...LIVE]), sql`${infraChanges.assetIds} && array[${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}]`))
+  if (overlap) throw invalidState('change_in_flight')
   // One change in flight per environment of a project (§6.8); the unique index settles a race.
   const [busy] = await tx
     .select({ id: infraChanges.id })
@@ -314,6 +327,11 @@ export async function infraChangeBrief(db: Conn, agentTaskId: string): Promise<s
     lines.push('- Panel instances you may act on (the `instance` of the panel action):')
     for (const t of targets) lines.push(`  - \`${t.instance}\`${masked(t.asset, scope.mode) ? '' : ` (${t.asset.name})`}`)
   }
+  if (c.level === 'code' && c.repoId) {
+    const globs = codePathsFor(await policyOf(db, c.projectId), c.repoId, c.environment)
+    lines.push('- Files you may change (an MR touching any other file is refused):')
+    for (const g of globs) lines.push(`  - \`${g}\``)
+  }
   if (c.rollbackOf) lines.push('- This change rolls back an earlier one that failed: plan exactly the revert, nothing else.')
   lines.push('', 'Call propose_infra_change with the plan before you finish. Nothing is applied until people approve it.', '')
   return lines.join('\n')
@@ -373,13 +391,9 @@ export async function proposeInfraChange(deps: WorkDeps & { now?: () => Date }, 
   return out
 }
 
-/** Is the routine the plan names really what its panel action does (else it is not routine)? */
+/** A routine label only on a panel action (a label: whether it is auto-approved is `routineAllowed`'s, on the panel's dry run). */
 function routineMatches(p: ProposeInfraChangeInput): boolean {
-  if (!p.routine) return false
-  const a = p.panel
-  if (p.routine === 'reseed') return !!a && a.reseed && !Object.keys(a.images).length
-  if (p.routine === 'update-image') return !!a && !a.reseed && !a.seed && Object.keys(a.images).length > 0
-  return true
+  return !!p.routine && !!p.panel
 }
 
 /** The MR the plan run opened (core's `open_merge_request`), with the commit it planned. */
@@ -406,12 +420,24 @@ export async function infraPlanSubmitted(ctx: WorkCtx, task: Pick<AgentTaskRow, 
   await ctx.tx.update(infraChanges).set({ state: 'dry_run', step: 'dry_run', stepRunnerId: null, stepClaimedAt: null, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
 }
 
-/** The hash approvers sign (§6.9): the plan, the MR and commit, the level, environment and scope. */
-export function planHashOf(c: Pick<InfraChangeRow, 'plan' | 'mergeRequest' | 'level' | 'environment' | 'assetIds'>): string {
+type Guarded = Pick<AssetRow, 'id' | 'environment' | 'holdsPatientData' | 'noAi' | 'owners'>
+
+/**
+ * The hash approvers sign (§6.9): the plan, the MR and planned commit, the level, environment and scope, and what
+ * protects each asset (environment, patient data, AI flag, owners, D14). An asset edited after planning changes the
+ * hash: approval and the infra runner's steps then refuse the plan (`plan_changed`).
+ */
+export function planHashOf(c: Pick<InfraChangeRow, 'plan' | 'mergeRequest' | 'level' | 'environment' | 'assetIds'>, assets: Guarded[]): string {
+  const guard = [...assets]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((a) => ({ id: a.id, environment: a.environment, patient: a.holdsPatientData, noAi: a.noAi, owners: a.owners.map((o) => o.personId ?? `team:${o.team ?? ''}`).sort() }))
+  const mergeRequest = c.mergeRequest ? { url: c.mergeRequest.url, iid: c.mergeRequest.iid, path: c.mergeRequest.path, commit: c.mergeRequest.commit } : null
   return createHash('sha256')
-    .update(stable({ plan: c.plan, mergeRequest: c.mergeRequest, level: c.level, environment: c.environment, assets: [...c.assetIds].sort() }))
+    .update(stable({ plan: c.plan, mergeRequest, level: c.level, environment: c.environment, assets: [...c.assetIds].sort(), guard }))
     .digest('hex')
 }
+
+const assetsOf = (db: Conn, ids: string[]) => db.select().from(infraAssets).where(inArray(infraAssets.id, ids))
 
 function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
@@ -427,39 +453,85 @@ function stable(v: unknown): string {
 
 /** The plan is complete: hash it, wait for approval (24 hours), tell who may approve; auto-approve a listed routine action. */
 async function finalizePlan(ctx: WorkCtx, c: InfraChangeRow): Promise<void> {
-  const planHash = planHashOf(c)
+  const assets = await assetsOf(ctx.tx, c.assetIds)
+  const planHash = planHashOf(c, assets)
   const [row] = await ctx.tx
     .update(infraChanges)
     .set({ state: 'awaiting_approval', step: null, stepRunnerId: null, stepClaimedAt: null, planHash, plannedAt: sql`now()`, updatedAt: sql`now()` })
     .where(eq(infraChanges.id, c.id))
     .returning()
   await changeEvent(ctx, c, 'infra.change.planned', { payload: { planHash, level: c.level, environment: c.environment, dryRunOk: c.plan?.dryRun.ok ?? false } })
-  const assets = await ctx.tx.select().from(infraAssets).where(inArray(infraAssets.id, c.assetIds))
   const auto = await autoApproval(ctx.tx, row!, assets)
   if (auto) return approveRow(ctx, row!, auto)
   await notifyApprovers(ctx, row!, assets)
 }
 
 /**
- * The approval a plan gets without a person: a rollback's, pre-filled from the change it rolls back (§6.1), or a
- * routine action the admin listed, on dev or preview, asked for by a person (never auto mode, D9), with a passing dry
- * run and no patient-data asset (D8, D14).
+ * The approval a plan gets without a person: only a routine action the admin listed, made directly through the panel
+ * on dev or preview, asked for by a person (never auto mode, D9, never a rollback the AI planned), with a passing dry
+ * run, no patient-data asset (D8, D14), and a panel dry run that changes exactly what the routine allows
+ * (`routineAllowed`). Everything else waits for a person.
  */
 async function autoApproval(db: Conn, c: InfraChangeRow, assets: AssetRow[]): Promise<InfraChangeApproval | null> {
   const plan = c.plan
-  if (!plan || !plan.dryRun.ok || (c.level === 'panel' && !plan.panelDryRun)) return null
+  if (!plan || !plan.dryRun.ok || c.level !== 'panel' || !plan.panelDryRun || !plan.panel) return null
   if (assets.some((a) => a.holdsPatientData)) return null
-  const at = new Date().toISOString()
-  if (c.origin === 'rollback' && c.rollbackOf) {
-    const [orig] = await db.select({ approvals: infraChanges.approvals }).from(infraChanges).where(eq(infraChanges.id, c.rollbackOf))
-    const by = orig?.approvals.find((a) => !a.auto && a.personId)
-    if (by) return { personId: by.personId, name: by.name, at, planHash: c.planHash!, auto: false, prefilled: true, codeHost: null }
-    return null
-  }
   if (c.origin !== 'person' || (c.environment !== 'dev' && c.environment !== 'preview') || !plan.routine) return null
   const policy = await policyOf(db, c.projectId)
   if (!policy.autoApprove.includes(plan.routine)) return null
-  return { personId: null, name: 'auto', at, planHash: c.planHash!, auto: true, prefilled: false, codeHost: null }
+  if (!(await routineAllowed(db, c))) return null
+  return { personId: null, name: 'auto', at: new Date().toISOString(), planHash: c.planHash!, auto: true, prefilled: false, codeHost: null, commit: null }
+}
+
+/** An image reference without its tag or digest (`registry/app/api:2` → `registry/app/api`). */
+export function imageRepo(ref: unknown): string | null {
+  if (typeof ref !== 'string' || !ref.trim()) return null
+  const noDigest = ref.trim().split('@')[0]!
+  const slash = noDigest.lastIndexOf('/')
+  const colon = noDigest.lastIndexOf(':')
+  return colon > slash ? noDigest.slice(0, colon) : noDigest
+}
+
+/**
+ * Is the planned panel action exactly the routine it claims, by the panel's own dry run (an allow-list per routine)?
+ * Never a new instance, template, revision, domain or infra instance:
+ * - `restart`: no image, seed or reseed; the dry run changes nothing but (at most) the status.
+ * - `update-image`: images only, each the same image repository with another tag or digest; no seed.
+ * - `reseed`: no image; the seed people approved before for this instance (a done change with a person's approval),
+ *   exactly; the dry run changes only the seed (and the status).
+ * - `extend-preview`, `renew-certificate`: the panel cannot express them, so never auto-approved.
+ */
+export async function routineAllowed(db: Conn, c: Pick<InfraChangeRow, 'plan' | 'projectId'>): Promise<boolean> {
+  const plan = c.plan
+  const a = plan?.panel
+  const dry = plan?.panelDryRun
+  if (!plan || !a || !dry || dry.action === 'create') return false
+  const fields = dry.changes.map((x) => x.field)
+  const only = (allowed: string[]) => fields.every((f) => allowed.includes(f))
+  const images = Object.keys(a.images)
+  switch (plan.routine) {
+    case 'restart':
+      return !images.length && !a.seed && !a.reseed && only(['status'])
+    case 'update-image':
+      return (
+        images.length > 0 &&
+        !a.seed &&
+        !a.reseed &&
+        only(['image']) &&
+        dry.changes.length > 0 &&
+        dry.changes.every((x) => !!x.service && imageRepo(x.from) !== null && imageRepo(x.from) === imageRepo(x.to))
+      )
+    case 'reseed': {
+      if (images.length || !a.seed || !a.reseed || !only(['seed', 'status']) || !fields.includes('seed')) return false
+      const done = await db
+        .select({ plan: infraChanges.plan, approvals: infraChanges.approvals })
+        .from(infraChanges)
+        .where(and(eq(infraChanges.projectId, c.projectId), eq(infraChanges.level, 'panel'), eq(infraChanges.state, 'done'), sql`${infraChanges.plan}->'panel'->>'instance' = ${a.instance}`))
+      return done.some((d) => d.approvals.some((x) => !x.auto && !!x.personId) && stable(d.plan?.panel?.seed ?? null) === stable(a.seed))
+    }
+    default:
+      return false
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -532,63 +604,108 @@ async function lockForPerson(tx: Tx, me: Me, id: string): Promise<InfraChangeRow
 
 const planExpired = (c: Pick<InfraChangeRow, 'plannedAt'>, now: Date) => !!c.plannedAt && c.plannedAt.getTime() + INFRA_PLAN_VALID_HOURS * 3600_000 < now.getTime()
 
+/** Level C: the MR's head and changed files, read from the code host before the approval's transaction. */
+type MrCheck = { headSha: string; files: string[] } | { error: string }
+
+async function mrCheck(deps: MrDeps, id: string): Promise<MrCheck | null> {
+  const [c] = await deps.db.select().from(infraChanges).where(eq(infraChanges.id, id))
+  if (!c || c.level !== 'code') return null
+  if (!c.mergeRequest || !c.repoId) return { error: 'no_merge_request' }
+  const [repo] = await deps.db.select().from(projectRepos).where(eq(projectRepos.id, c.repoId))
+  if (!repo) return { error: 'repo_write_not_allowed' }
+  try {
+    const host = await hostForRepo(deps, repo)
+    if (!host?.changeRequestFiles) return { error: 'head_unknown' }
+    return await host.changeRequestFiles(repoRef(repo), c.mergeRequest.iid)
+  } catch {
+    return { error: 'head_unknown' }
+  }
+}
+
 /**
- * `POST /infra-changes/:id/approve`: approves the plan the person saw (409 `plan_changed` when its hash differs, or
- * the MR's head moved off the planned commit; `plan_expired` after 24 hours). A change as code is also approved in
- * the code host (best effort: the host's own rules stay on top, §6.3).
+ * `POST /infra-changes/:id/approve`: approves the plan the person saw. Refused (409) when its hash differs from the
+ * one stored, or from the one the plan and its assets give now (`plan_changed`: an owner or the patient-data flag
+ * changed), after 24 hours (`plan_expired`); as code also when the code host cannot tell the MR's head and files
+ * (`head_unknown`), the head moved off the planned commit (`plan_changed`), or the MR touches a file outside the
+ * policy's paths for the environment (`paths_out_of_scope`, logged). The approval is bound to that head commit; it is
+ * also given in the code host, unless the approver asked for the change or ran its plan (no self-approval, §6.3).
  */
 export async function approveInfraChange(deps: MrDeps, me: Me, id: string, planHash: string): Promise<void> {
   const now = nowOf(deps)
-  // The MR's head, read before the transaction (a host call): it must still be the planned commit.
-  const head = await mrHead(deps, id)
-  const out = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+  const check = await mrCheck(deps, id)
+  type Out = { kind: 'expired' } | { kind: 'refused'; c: InfraChangeRow; outside: string[] } | { kind: 'approved'; c: InfraChangeRow }
+  const out = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx): Promise<Out> => {
     const c = await lockForPerson(ctx.tx, me, id)
     if (c.state !== 'awaiting_approval') throw invalidState('not_awaiting_approval')
     if (planExpired(c, now)) {
       await expireRow(ctx, c, 'plan_expired')
-      return 'plan_expired' as const
+      return { kind: 'expired' }
     }
-    if (c.planHash !== planHash) throw invalidState('plan_changed')
-    if (head && c.mergeRequest?.commit && !head.startsWith(c.mergeRequest.commit) && !c.mergeRequest.commit.startsWith(head)) throw invalidState('plan_changed')
-    const assets = await ctx.tx.select().from(infraAssets).where(inArray(infraAssets.id, c.assetIds))
+    const assets = await assetsOf(ctx.tx, c.assetIds)
+    if (c.planHash !== planHash || planHashOf(c, assets) !== c.planHash) throw invalidState('plan_changed')
+    let commit: string | null = null
+    if (c.level === 'code') {
+      if (!check || 'error' in check) throw invalidState(check && 'error' in check ? check.error : 'head_unknown')
+      const planned = c.mergeRequest?.commit
+      if (planned && !check.headSha.startsWith(planned) && !planned.startsWith(check.headSha)) throw invalidState('plan_changed')
+      const globs = codePathsFor(await policyOf(ctx.tx, c.projectId), c.repoId!, c.environment)
+      const outside = check.files.filter((f) => !globs.some((g) => pathGlobMatches(g, f)))
+      if (outside.length) return { kind: 'refused', c, outside }
+      commit = check.headSha
+    }
     const right = await approvalRight(ctx.tx, me, c, assets)
     if (right === 'owner_approval_needed') throw new HttpError(403, { error: 'forbidden', reason: 'owner_approval_needed' })
     if (right !== 'ok') throw forbidden()
     const [person] = await ctx.tx.select({ name: people.displayName }).from(people).where(eq(people.id, me.id))
-    await approveRow(ctx, c, { personId: me.id, name: person?.name ?? '', at: now.toISOString(), planHash, auto: false, prefilled: false, codeHost: null })
-    return c
+    await approveRow(ctx, c, { personId: me.id, name: person?.name ?? '', at: now.toISOString(), planHash, auto: false, prefilled: false, codeHost: null, commit })
+    return { kind: 'approved', c }
   })
-  if (out === 'plan_expired') throw invalidState('plan_expired')
-  if (out.level === 'code' && out.mergeRequest && out.repoId) await approveInHost(deps, out)
-}
-
-/** The MR's current head commit, when the host tells it (GitHub); null otherwise. */
-async function mrHead(deps: MrDeps, id: string): Promise<string | null> {
-  const [c] = await deps.db.select().from(infraChanges).where(eq(infraChanges.id, id))
-  if (!c?.mergeRequest || !c.repoId) return null
-  const [repo] = await deps.db.select().from(projectRepos).where(eq(projectRepos.id, c.repoId))
-  if (!repo) return null
-  try {
-    const host = await hostForRepo(deps, repo)
-    if (!host?.getChangeRequest) return null
-    return (await host.getChangeRequest(repoRef(repo), c.mergeRequest.iid)).headSha
-  } catch {
-    return null
+  if (out.kind === 'expired') throw invalidState('plan_expired')
+  if (out.kind === 'refused') {
+    await runWork(deps, { id: me.id, kind: 'person' }, (ctx) =>
+      changeEvent(ctx, out.c, 'infra.change.refused', { reason: 'paths_out_of_scope', payload: { files: out.outside.slice(0, 20).map((f) => f.slice(0, 200)), count: out.outside.length } }),
+    )
+    throw invalidState('paths_out_of_scope')
   }
+  const c = out.c
+  if (c.level === 'code' && c.mergeRequest && c.repoId) await approveInHost(deps, c, me.id)
 }
 
-/** Approves the MR in the code host and records whether it took (the last approval's `codeHost`). */
-async function approveInHost(deps: MrDeps, c: InfraChangeRow): Promise<void> {
-  let result: 'approved' | 'failed' = 'failed'
-  try {
-    const [repo] = await deps.db.select().from(projectRepos).where(eq(projectRepos.id, c.repoId!))
-    const host = repo ? await hostForRepo(deps, repo) : null
-    if (repo && host?.approveChangeRequest) {
-      await host.approveChangeRequest(repoRef(repo), c.mergeRequest!.iid, c.mergeRequest!.commit)
-      result = 'approved'
+/** The person whose runner ran the plan (pushed the MR's commits with their credentials). */
+async function planRunOwner(db: Conn, agentTaskId: string | null): Promise<string | null> {
+  if (!agentTaskId) return null
+  const [r] = await db
+    .select({ ownerId: runners.ownerId })
+    .from(agentRuns)
+    .innerJoin(runners, eq(runners.id, agentRuns.runnerId))
+    .where(eq(agentRuns.agentTaskId, agentTaskId))
+    .orderBy(desc(agentRuns.startedAt))
+    .limit(1)
+  return r?.ownerId ?? null
+}
+
+/**
+ * Approves the MR in the code host at the approved head and records whether it took (the last approval's
+ * `codeHost`). Never when the approver asked for the change or ran its plan: one person must not satisfy the host's
+ * approval rule alone (`skipped`; the host's own approvers decide).
+ */
+async function approveInHost(deps: MrDeps, c: InfraChangeRow, approverId: string): Promise<void> {
+  let result: 'approved' | 'failed' | 'skipped' = 'failed'
+  const self = approverId === c.requestedBy || approverId === (await planRunOwner(deps.db, c.agentTaskId))
+  if (self) result = 'skipped'
+  else {
+    try {
+      const [repo] = await deps.db.select().from(projectRepos).where(eq(projectRepos.id, c.repoId!))
+      const host = repo ? await hostForRepo(deps, repo) : null
+      const [row] = await deps.db.select({ approvals: infraChanges.approvals }).from(infraChanges).where(eq(infraChanges.id, c.id))
+      const commit = row?.approvals.at(-1)?.commit ?? c.mergeRequest!.commit
+      if (repo && host?.approveChangeRequest) {
+        await host.approveChangeRequest(repoRef(repo), c.mergeRequest!.iid, commit)
+        result = 'approved'
+      }
+    } catch {
+      result = 'failed'
     }
-  } catch {
-    result = 'failed'
   }
   await runWork(deps, system, async (ctx) => {
     const [row] = await ctx.tx.select().from(infraChanges).where(eq(infraChanges.id, c.id)).for('update')
@@ -651,17 +768,32 @@ export async function cancelInfraChange(deps: WorkDeps, me: Me, id: string): Pro
 // Level C: the pipeline applies after the merge
 // ---------------------------------------------------------------------------------------------------------------
 
-/** A code-host MR was merged: the approved change as code is now applying (its pipeline runs). */
-export async function infraMrMerged(ctx: WorkCtx, repoId: string, iid: number): Promise<void> {
+/**
+ * A code-host MR was merged: the change as code is now applying (its pipeline runs). The merge must land the head
+ * commit people approved in Yoda; a merge before approval (`merged_without_yoda_approval`) or of another head
+ * (`merged_commit_differs`) is recorded as an audit event (`infra.change.merged_unapproved`) and told to the people
+ * who asked and approved. `shas.merge` is the commit that reached the default branch (the pipeline's).
+ */
+export async function infraMrMerged(ctx: WorkCtx, repoId: string, iid: number, shas: { head: string | null; merge: string | null }): Promise<void> {
   const rows = await ctx.tx
     .select()
     .from(infraChanges)
     .where(and(eq(infraChanges.repoId, repoId), eq(infraChanges.level, 'code'), inArray(infraChanges.state, ['awaiting_approval', 'approved']), sql`(${infraChanges.mergeRequest}->>'iid')::int = ${iid}`))
     .for('update')
   for (const c of rows) {
-    // Merged in the code host before anyone approved it in Yoda: the host's rules let it through; recorded.
-    const reason = c.state === 'awaiting_approval' ? 'merged_without_yoda_approval' : null
-    await ctx.tx.update(infraChanges).set({ state: 'applying', reason, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
+    const approved = c.approvals.filter((a) => !a.auto && a.personId).at(-1)?.commit ?? null
+    const why =
+      c.state === 'awaiting_approval' || !approved
+        ? 'merged_without_yoda_approval'
+        : !shas.head || !(shas.head.startsWith(approved) || approved.startsWith(shas.head))
+          ? 'merged_commit_differs'
+          : null
+    const mergeRequest = { ...c.mergeRequest!, mergeCommit: (shas.merge ?? shas.head)?.slice(0, 64) ?? null }
+    await ctx.tx.update(infraChanges).set({ state: 'applying', reason: why, mergeRequest, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
+    if (why) {
+      await changeEvent(ctx, c, 'infra.change.merged_unapproved', { reason: why, payload: { iid, head: shas.head?.slice(0, 64) ?? null, approved } })
+      await notifyPeople(ctx, c, 'MR ของการเปลี่ยนแปลงโครงสร้างพื้นฐานถูก merge โดยไม่ตรงกับที่อนุมัติใน Yoda')
+    }
   }
 }
 
@@ -670,13 +802,14 @@ export async function infraMrMerged(ctx: WorkCtx, repoId: string, iid: number): 
  * applies and verifies the change (collectors re-read its sources; drift alerts follow as usual); failure fails it
  * and starts the rollback plan (revert the MR) with the approval pre-filled.
  */
-export async function infraPipelineResult(ctx: WorkCtx, repoId: string, ref: string | null, ok: boolean, note = ''): Promise<void> {
+export async function infraPipelineResult(ctx: WorkCtx, repoId: string, ref: string | null, sha: string, ok: boolean, note = ''): Promise<void> {
   const [repo] = await ctx.tx.select().from(projectRepos).where(eq(projectRepos.id, repoId))
   if (!repo || (ref !== null && repo.defaultBranch && ref !== repo.defaultBranch)) return
+  // Only the pipeline of the merge commit (a later commit's pipeline proves nothing about this change).
   const rows = await ctx.tx
     .select()
     .from(infraChanges)
-    .where(and(eq(infraChanges.repoId, repoId), eq(infraChanges.level, 'code'), eq(infraChanges.state, 'applying')))
+    .where(and(eq(infraChanges.repoId, repoId), eq(infraChanges.level, 'code'), eq(infraChanges.state, 'applying'), sql`${infraChanges.mergeRequest}->>'mergeCommit' = ${sha}`))
     .for('update')
   for (const c of rows) await pipelineDone(ctx, c, ok, note)
 }
@@ -717,7 +850,7 @@ async function requestSourcesOf(ctx: WorkCtx, assetIds: string[]): Promise<numbe
   return rows.length
 }
 
-/** A failed change as code: a new change (origin `rollback`) whose plan run reverts the MR; its approval is pre-filled. */
+/** A failed change as code: a new change (origin `rollback`) whose plan run reverts the MR; people approve it again (its plan is the AI's). */
 async function startCodeRollback(ctx: WorkCtx, c: InfraChangeRow): Promise<void> {
   if (!c.requestedBy || !c.repoId || c.origin === 'rollback') return
   const assets = await ctx.tx.select().from(infraAssets).where(inArray(infraAssets.id, c.assetIds))
@@ -738,17 +871,6 @@ async function startCodeRollback(ctx: WorkCtx, c: InfraChangeRow): Promise<void>
     if (!(err instanceof HttpError)) throw err
     await changeEvent(ctx, c, 'infra.change.failed', { reason: 'rollback_not_planned', payload: { why: err.body.reason ?? err.body.error } })
   }
-}
-
-/** `POST /infra-changes/:id/pipeline`: a DEV or PM records the pipeline's result (a host without webhooks). */
-export async function recordInfraPipeline(deps: WorkDeps, me: Me, id: string, ok: boolean, note: string): Promise<void> {
-  await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
-    const c = await lockForPerson(ctx.tx, me, id)
-    if (!(await canGrantWrite(ctx.tx, me, c.projectId))) throw forbidden()
-    if (c.level !== 'code' || (c.state !== 'approved' && c.state !== 'applying')) throw invalidState('not_applying')
-    if (findSecret(note)) throw unprocessable('secret_value')
-    await pipelineDone(ctx, c, ok, note)
-  })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -781,7 +903,14 @@ export async function claimInfraStep(deps: WorkDeps & { now?: () => Date }, rc: 
       if (c.stepClaimedAt && c.stepRunnerId !== rc.runner.id) continue
       // D9: nothing an auto-mode change plans applies without a person's approval.
       if (c.step !== 'dry_run' && c.origin === 'auto' && !c.approvals.some((a) => !a.auto && a.personId)) continue
-      const assets = await ctx.tx.select().from(infraAssets).where(inArray(infraAssets.id, c.assetIds))
+      const assets = await assetsOf(ctx.tx, c.assetIds)
+      // D14 again at the moment of acting: an asset now marked as holding patient data, or whose owners, flags or
+      // environment changed since people approved the plan, stops the change (`plan_changed`).
+      const changed = c.step !== 'dry_run' && (!c.planHash || planHashOf(c, assets) !== c.planHash)
+      if (assets.some((a) => a.holdsPatientData || a.noAi || a.state !== 'active') || changed) {
+        await failChange(ctx, c, assets.some((a) => a.holdsPatientData) ? 'patient_data' : 'plan_changed')
+        continue
+      }
       const target = (await panelTargets(ctx.tx, assets)).find((t) => t.instance === c.plan!.panel!.instance)
       if (!target || target.source.runnerId !== rc.runner.id) continue
       await ctx.tx.update(infraChanges).set({ stepRunnerId: rc.runner.id, stepClaimedAt: now, ...(c.step === 'apply' || c.step === 'rollback' ? { state: 'applying' } : {}) }).where(eq(infraChanges.id, c.id))
@@ -837,6 +966,9 @@ export async function reportInfraStep(deps: WorkDeps, rc: RunnerCtx, input: Repo
       }
       const plan: InfraPlan = { ...c.plan!, panelDryRun: scrubDryRun(input.dryRun) }
       const [row] = await ctx.tx.update(infraChanges).set({ plan, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id)).returning()
+      await changeEvent(ctx, c, 'infra.change.dry_run', {
+        payload: { ok: true, runnerId: rc.runner.id, action: plan.panelDryRun!.action, changes: plan.panelDryRun!.changes.map((x) => (x.service ? `${x.field}:${x.service}` : x.field)).slice(0, 50) },
+      })
       await finalizePlan(ctx, row!)
       return { state: 'awaiting_approval' }
     }
@@ -966,8 +1098,8 @@ async function startPanelRollback(ctx: WorkCtx, c: InfraChangeRow): Promise<void
       rollbackOf: c.id,
     })
     .returning()
-  const planHash = planHashOf(row!)
-  const approvals: InfraChangeApproval[] = by ? [{ ...by, at: new Date().toISOString(), planHash, prefilled: true, codeHost: null }] : []
+  const planHash = planHashOf(row!, await assetsOf(ctx.tx, c.assetIds))
+  const approvals: InfraChangeApproval[] = by ? [{ ...by, at: new Date().toISOString(), planHash, prefilled: true, codeHost: null, commit: null }] : []
   await ctx.tx.update(infraChanges).set({ planHash, plannedAt: sql`now()`, approvals }).where(eq(infraChanges.id, row!.id))
   await changeEvent(ctx, row!, 'infra.change.requested', { payload: { origin: 'rollback', rollbackOf: c.id, environment: c.environment, level: 'panel', assets: c.assetIds.length } })
   await changeEvent(ctx, row!, 'infra.change.approved', { payload: { planHash, by: by?.personId ?? null, auto: false, prefilled: true } })
@@ -1004,6 +1136,8 @@ export async function sweepInfraChanges(deps: WorkDeps, now: Date = new Date()):
         and(eq(infraChanges.state, 'awaiting_approval'), lt(infraChanges.plannedAt, new Date(now.getTime() - INFRA_PLAN_VALID_HOURS * 3600_000))),
         and(eq(infraChanges.state, 'dry_run'), sql`${infraChanges.stepClaimedAt} is null`, lt(infraChanges.updatedAt, new Date(now.getTime() - 24 * 3600_000))),
         and(isNotNull(infraChanges.step), lt(infraChanges.stepClaimedAt, new Date(now.getTime() - INFRA_STEP_TIMEOUT_MINUTES * 60_000))),
+        and(eq(infraChanges.state, 'approved'), sql`${infraChanges.stepClaimedAt} is null`, lt(infraChanges.updatedAt, new Date(now.getTime() - INFRA_PLAN_VALID_HOURS * 3600_000))),
+        and(eq(infraChanges.state, 'applying'), eq(infraChanges.level, 'code'), lt(infraChanges.updatedAt, new Date(now.getTime() - INFRA_PLAN_VALID_HOURS * 3600_000))),
       ),
     )
     .limit(100)
@@ -1015,6 +1149,16 @@ export async function sweepInfraChanges(deps: WorkDeps, now: Date = new Date()):
         if (c.state === 'planning') return failChange(ctx, c, 'plan_failed')
         if (c.state === 'awaiting_approval' && planExpired(c, now)) return expireRow(ctx, c, 'plan_expired')
         if (c.state === 'dry_run' && !c.stepClaimedAt) return expireRow(ctx, c, 'no_infra_runner')
+        const day = now.getTime() - INFRA_PLAN_VALID_HOURS * 3600_000
+        // Approved but never applied within a day (not merged; no infra runner took it): the approval lapses.
+        if (c.state === 'approved' && !c.stepClaimedAt && c.updatedAt.getTime() < day) return expireRow(ctx, c, c.level === 'code' ? 'not_merged' : 'no_infra_runner')
+        // Merged, but no pipeline of the merge commit reported within a day: people check what ran.
+        if (c.state === 'applying' && c.level === 'code' && c.updatedAt.getTime() < day) {
+          await ctx.tx.update(infraChanges).set({ state: 'failed', reason: 'pipeline_unknown', updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
+          await changeEvent(ctx, c, 'infra.change.failed', { reason: 'pipeline_unknown' })
+          await notifyPeople(ctx, c, 'ไม่พบผล pipeline ของการเปลี่ยนแปลงโครงสร้างพื้นฐานภายใน 1 วัน ต้องให้คนตรวจสอบ')
+          return
+        }
         if (c.step && c.stepClaimedAt && c.stepClaimedAt.getTime() < now.getTime() - INFRA_STEP_TIMEOUT_MINUTES * 60_000) {
           await ctx.tx.update(infraChanges).set({ state: 'failed', reason: 'step_timed_out', step: null, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
           await changeEvent(ctx, c, 'infra.change.failed', { reason: 'step_timed_out', payload: { step: c.step } })
@@ -1113,7 +1257,6 @@ async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraC
         approve: right === 'ok' && !planExpired(r, now),
         reject: r.state === 'awaiting_approval' && (right !== 'not_approver' || r.requestedBy === me.id),
         cancel: (['planning', 'dry_run', 'awaiting_approval'].includes(r.state) || (r.state === 'approved' && !r.stepClaimedAt)) && (r.requestedBy === me.id || grant.get(r.projectId)!),
-        pipeline: r.level === 'code' && (r.state === 'approved' || r.state === 'applying') && grant.get(r.projectId)!,
       },
       needs,
     })

@@ -1,9 +1,9 @@
-import { InfraChangeApprove, InfraChangePipeline, InfraChangeReject, InfraChangeRequest, InfraChangeRevise, InfraEmergencyRecord, InfraPolicy } from '@yoda/shared'
+import { InfraChangeApprove, InfraChangeReject, InfraChangeRequest, InfraChangeRevise, InfraEmergencyRecord, InfraPolicy } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { forbidden, notFound, requireStaff } from '../auth/plugin.js'
-import { projects } from '../db/schema.js'
+import { forbidden, HttpError, notFound, requireStaff } from '../auth/plugin.js'
+import { projectRepos, projects } from '../db/schema.js'
 import { rolesOf } from '../agent-tasks/presets.js'
 import {
   approveInfraChange,
@@ -13,7 +13,6 @@ import {
   listProjectChanges,
   policyOf,
   recordEmergencyChange,
-  recordInfraPipeline,
   rejectInfraChange,
   requestInfraChange,
   reviseInfraChange,
@@ -102,15 +101,6 @@ export function infraChangeRoutes(app: FastifyInstance): void {
     return getInfraChange(db(), request.me, id)
   })
 
-  /** A change as code on a host without pipeline webhooks: a DEV or PM records what the pipeline did. */
-  app.post('/infra-changes/:id/pipeline', async (request) => {
-    requireStaff(request)
-    const { id } = IdParams.parse(request.params)
-    const { ok, note } = InfraChangePipeline.parse(request.body)
-    await recordInfraPipeline(app.deps, request.me, id, ok, note)
-    return getInfraChange(db(), request.me, id)
-  })
-
   app.get('/projects/:id/infra-policy', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
@@ -133,8 +123,12 @@ export function infraChangeRoutes(app: FastifyInstance): void {
     return runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
       await lockProject(ctx.tx, id)
       const current = await policyOf(ctx.tx, id)
+      // The auto-approved routines and the files changes as code may touch are an admin's (D8, §6.5).
       const sameList = [...current.autoApprove].sort().join(',') === [...next.autoApprove].sort().join(',')
-      if (!sameList && !me.isAdmin) throw forbidden()
+      const samePaths = JSON.stringify(current.codePaths) === JSON.stringify(next.codePaths)
+      if ((!sameList || !samePaths) && !me.isAdmin) throw forbidden()
+      const linked = new Set((await ctx.tx.select({ id: projectRepos.id }).from(projectRepos).where(eq(projectRepos.projectId, id))).map((r) => r.id))
+      if (next.codePaths.some((c) => !linked.has(c.repoId))) throw new HttpError(422, { error: 'bad_request', reason: 'repo_not_linked' })
       await ctx.tx.update(projects).set({ infraPolicy: next }).where(eq(projects.id, id))
       await recordEvent(ctx, { type: 'project.infra_policy_changed', projectId: id, workItemId: null, taskId: null, payload: { infraPolicy: next } })
       return next

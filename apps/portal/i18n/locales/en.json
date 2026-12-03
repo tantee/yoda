@@ -613,7 +613,9 @@
         "rolled_back": "Change rolled back",
         "failed": "Change failed",
         "cancelled": "Change cancelled",
-        "refused": "Out-of-scope plan refused"
+        "refused": "Out-of-scope plan refused",
+        "dry_run": "Panel dry run passed",
+        "merged_unapproved": "MR merged without the approved commit"
       },
       "emergency": {
         "recorded": "Emergency change recorded"
@@ -4347,7 +4349,6 @@
         "plan_expired": "The plan is older than 24 hours: plan again",
         "owner_approval_needed": "An asset holds patient data: its owner must approve",
         "not_cancellable": "It can no longer be cancelled: the change has started",
-        "not_applying": "This change is not waiting for a pipeline",
         "secret_value": "The text holds something that looks like a password or token: name where the secret lives instead",
         "no_plan": "The AI did not hand back a plan",
         "no_merge_request": "The plan has no merge request (no file changed)",
@@ -4358,7 +4359,7 @@
         "rollback_failed": "Rollback failed: people must check now",
         "rollback_not_possible": "No automatic rollback possible: people must check",
         "rollback_not_planned": "The rollback could not be planned: people must roll back",
-        "pipeline_failed": "The pipeline failed; a rollback plan (revert the MR) is being prepared",
+        "pipeline_failed": "The pipeline of the merge commit failed; a revert plan is being prepared for people to approve",
         "step_timed_out": "A step was held over 30 minutes: people must check",
         "plan_failed": "The plan run failed",
         "no_infra_runner": "No infra runner took the dry run within a day",
@@ -4368,7 +4369,16 @@
         "merged_without_yoda_approval": "The MR was merged before it was approved in Yoda",
         "out_of_scope": "The plan touched assets outside the scope",
         "panel_target": "The plan acts on an instance outside the scope",
-        "drift_not_auto_fixed": "Drift is never fixed automatically"
+        "drift_not_auto_fixed": "Drift is never fixed automatically",
+        "no_code_paths": "The admin has not set which files a change as code may touch in this repository and environment",
+        "paths_out_of_scope": "The MR changes files outside those allowed for this environment: it cannot be approved",
+        "head_unknown": "Yoda could not read the MR's latest commit from GitLab/GitHub: try again",
+        "merged_commit_differs": "The MR was merged with commits other than the one approved",
+        "not_merged": "The MR was not merged within a day of approval",
+        "pipeline_unknown": "No pipeline result for the merge commit within a day: people must check",
+        "owner_or_admin_only": "Only the asset's owner or an admin changes its owners or turns off its patient-data flag",
+        "panel_unsupported": "The panel does not support dry runs and an audit log: nothing was changed",
+        "repo_not_linked": "That repository is not linked to this project"
       },
       "card": {
         "title": "Change plan",
@@ -4395,7 +4405,6 @@
         "full": "Full plan",
         "mr": "MR !{iid}",
         "cancel": "Cancel",
-        "pipeline": "Record pipeline result",
         "reject": "Reject",
         "revise": "Request changes",
         "approve": "Approve",
@@ -4406,9 +4415,7 @@
         "rejectReason": "Reason (optional)",
         "reviseHint": "This plan is rejected and the AI plans again with your note",
         "reviseNote": "What should change in the plan",
-        "pipelineOk": "Pipeline passed",
-        "pipelineFailed": "Pipeline failed",
-        "pipelineNote": "Note (optional)"
+        "hostSkipped": "not approved in GitLab/GitHub (the requester's own approval)"
       },
       "dry": {
         "pending": "Waiting",
@@ -4439,7 +4446,9 @@
         "prodHint": "AI changes to production are not enabled in this phase",
         "autoApprove": "Routine actions auto-approved (dev and preview only)",
         "autoApproveHint": "Never for changes the system starts, nor for patient-data assets",
-        "adminOnly": "Only admins change this list"
+        "adminOnly": "Only admins change this list",
+        "codePaths": "Files a change as code may touch",
+        "codePathsHint": "One pattern per line (* and ** wildcards). An MR touching any other file is refused. Empty: no changes as code there."
       },
       "routine": {
         "reseed": "Reseed test data",
