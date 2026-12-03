@@ -8,11 +8,14 @@ import { buildReport, type ReportForm } from '../report/build-report'
 import { defaultDeps, sendReport } from '../report/send'
 import { onConnectClick } from '../connect/connect'
 import { getProfile, type Profile } from '../sw/store'
+import { bufferPending, deleteDraft, videoPending } from '../drafts/db'
+import { defaultIncludeQuery, savedFromDraft } from '../local/package'
+import { getReport, putReport, StorageFullError } from '../local/reports'
 import ReviewPanel, { type ReviewFile } from './ReviewPanel.vue'
 
 /** The report beside the screenshot: what happened, where, the build, the check before sending, and Send. */
 const props = defineProps<{ draft: Draft; flatten: () => Promise<Blob | null>; save?: () => Promise<void> }>()
-const emit = defineEmits<{ sent: [DefectReportCreated] }>()
+const emit = defineEmits<{ sent: [DefectReportCreated]; saved: [string] }>()
 const { t } = useI18n()
 
 const profile = ref<Profile | null>(null)
@@ -22,6 +25,9 @@ const sending = ref(false)
 const error = ref('')
 const reconnect = ref(false)
 const created = ref<DefectReportCreated | null>(null)
+/** Standalone mode (no Yoda): the report is saved in this browser, then exported or shared from the saved list. */
+const standalone = computed(() => !props.draft.profileId)
+const saving = ref(false)
 
 const detected = computed(() => (props.draft.metadata ? detectBuild({ ...props.draft.metadata.buildSources, gitlab: null }) : null))
 const saved = (props.draft.form ?? {}) as Partial<ReportForm>
@@ -34,7 +40,7 @@ const form = ref<ReportForm>({
   steps: saved.steps?.length ? saved.steps : ['', '', ''],
   expected: saved.expected ?? '',
   actual: saved.actual ?? '',
-  includeQuery: saved.includeQuery ?? true,
+  includeQuery: saved.includeQuery ?? defaultIncludeQuery(props.draft),
   attach: saved.attach ?? { screenshot: true, video: true, buffer: true, console: true, network: true },
   confirmedNoPatientData: false,
   textMayContainPatientData: saved.textMayContainPatientData ?? false,
@@ -76,6 +82,7 @@ const files = computed<ReviewFile[]>(() => {
 })
 
 async function load() {
+  if (standalone.value) return
   profile.value = await getProfile(props.draft.profileId)
   if (!profile.value) {
     loadError.value = t('report.noProfile')
@@ -108,9 +115,10 @@ function doReconnect() {
 const mosaicPending = computed(
   () =>
     !production.value &&
-    ((form.value.attach.video && !!props.draft.video && !!props.draft.videoRegions?.length) ||
-      (form.value.attach.buffer && !!props.draft.buffer?.length && !!props.draft.bufferRegions?.some((r) => r?.length))),
+    ((form.value.attach.video && !!props.draft.video && videoPending(props.draft)) || (form.value.attach.buffer && !!props.draft.buffer?.length && bufferPending(props.draft))),
 )
+/** Saving locally needs no Yoda: a title, the check, and no unapplied video mosaic. */
+const canSave = computed(() => !!form.value.title.trim() && form.value.confirmedNoPatientData && !mosaicPending.value && !saving.value && !sending.value)
 const canSend = computed(
   () => !!form.value.title.trim() && !!form.value.projectId && form.value.confirmedNoPatientData && !mosaicPending.value && !sending.value && !reconnect.value,
 )
@@ -142,6 +150,36 @@ async function send() {
   }
 }
 
+/** Saves the report in this browser (standalone mode, or "send later" when Yoda is not reachable), then opens it. */
+async function saveLocal() {
+  if (!canSave.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    await props.save?.()
+    const image = await props.flatten()
+    const edited = buildText.value.trim() && detected.value && buildText.value !== [detected.value.repo, detected.value.branch, detected.value.commit].filter(Boolean).join(' · ')
+    const f: ReportForm = { ...form.value, build: edited || (buildText.value.trim() && !detected.value) ? { commit: buildText.value.trim() } : null }
+    // Reopened to edit its images: the same report (and its Idempotency-Key) is replaced.
+    const previous = props.draft.savedReportId ? await getReport(props.draft.savedReportId) : null
+    const saved = savedFromDraft(props.draft, f, {
+      extensionVersion: chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version,
+      images: image ? [{ role: props.draft.images[0]!.role, blob: image }] : [],
+      now: Date.now(),
+      ...(previous ? { id: previous.id, idempotencyKey: previous.idempotencyKey } : {}),
+    })
+    await putReport(saved)
+    await deleteDraft(props.draft.id)
+    emit('saved', saved.id)
+    location.href = chrome.runtime.getURL(`src/reports/index.html?id=${saved.id}`)
+  } catch (e) {
+    error.value =
+      e instanceof StorageFullError ? t('local.error.storageFull') : e instanceof Error && e.message === 'mosaic_not_applied' ? t('report.error.mosaicNotApplied') : e instanceof Error ? e.message : String(e)
+  } finally {
+    saving.value = false
+  }
+}
+
 function errorText(r: { error: string; reason?: string; retryAfter?: number }): string {
   if (r.error === 'too_large') return t('report.error.tooLarge')
   if (r.error === 'unsupported_type') return t('report.error.type')
@@ -162,12 +200,17 @@ onMounted(load)
       <a :href="created.url" target="_blank" rel="noopener" data-testid="report-link">{{ created.title }}</a>
     </v-alert>
     <template v-else>
-      <v-alert v-if="reconnect" type="info" variant="tonal" class="mb-3" data-testid="report-reconnect">
+      <v-alert v-if="standalone" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-laptop" data-testid="report-standalone">
+        <div class="font-weight-medium">{{ t('local.modeTitle') }}</div>
+        <div class="text-caption">{{ t('local.modeHint') }}</div>
+      </v-alert>
+      <v-alert v-if="!standalone && reconnect" type="info" variant="tonal" class="mb-3" data-testid="report-reconnect">
         {{ t('report.reconnectText') }}
         <template #append><v-btn size="small" color="primary" variant="flat" data-testid="reconnect" @click="doReconnect">{{ t('connect.reconnect') }}</v-btn></template>
       </v-alert>
-      <v-alert v-if="loadError" type="warning" variant="tonal" class="mb-3">{{ loadError }}</v-alert>
+      <v-alert v-if="!standalone && loadError" type="warning" variant="tonal" class="mb-3">{{ loadError }}</v-alert>
       <v-select
+        v-if="!standalone"
         v-model="form.projectId"
         :items="session?.projects ?? []"
         item-title="name"
@@ -176,7 +219,7 @@ onMounted(load)
         class="mb-2"
         data-testid="report-project"
       />
-      <template v-if="testingChoices.length">
+      <template v-if="!standalone && testingChoices.length">
         <v-select
           v-model="form.testingWorkItemId"
           :items="testingChoices"
@@ -226,10 +269,15 @@ onMounted(load)
         :files="files"
         :no-ai="!!project?.noAi"
         :production="production"
+        :standalone="standalone"
       />
       <v-alert v-if="mosaicPending" type="warning" variant="tonal" density="compact" class="mt-3" data-testid="report-mosaic-pending">{{ t('report.error.mosaicNotApplied') }}</v-alert>
       <v-alert v-if="error" type="error" variant="tonal" class="mt-3" data-testid="report-error">{{ error }}</v-alert>
-      <v-btn block color="primary" size="large" class="mt-4" :disabled="!canSend" :loading="sending" data-testid="report-send" @click="send">{{ t('report.send') }}</v-btn>
+      <v-btn v-if="standalone" block color="primary" size="large" class="mt-4" prepend-icon="mdi-content-save-outline" :disabled="!canSave" :loading="saving" data-testid="report-save-local" @click="saveLocal">{{ t('local.save') }}</v-btn>
+      <template v-else>
+        <v-btn block color="primary" size="large" class="mt-4" :disabled="!canSend" :loading="sending" data-testid="report-send" @click="send">{{ t('report.send') }}</v-btn>
+        <v-btn block variant="text" class="mt-1" prepend-icon="mdi-content-save-outline" :disabled="!canSave" :loading="saving" data-testid="report-save-local" @click="saveLocal">{{ t('local.saveLater') }}</v-btn>
+      </template>
     </template>
   </div>
 </template>

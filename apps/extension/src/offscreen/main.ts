@@ -59,6 +59,6 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`)) return false
   const p = route(m, { clip: clipJob, buffer })
   if (!p) return false
-  p.then(reply, (e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+  p.then(reply, (e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e), name: e instanceof Error ? e.name : undefined }))
   return true
 })

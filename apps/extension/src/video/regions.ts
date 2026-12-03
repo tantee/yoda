@@ -1,5 +1,6 @@
 import type { Img, Rect } from '../editor/pixels'
 import { pixelate } from '../editor/pixels'
+import type { VideoEdit } from './edit'
 
 /** A mosaic rectangle on the clip over a time range (decision 1). `rect` is in video pixels. */
 export type VideoRegion = { id: string; rect: Rect; fromMs: number; toMs: number; block: number }
@@ -10,6 +11,8 @@ export type ReencodeOpts = {
   onProgress: (p: number) => void
   signal: AbortSignal
   preview: HTMLCanvasElement
+  /** Trim and crop (edit.ts), burned in with the regions: regions are in source pixels and times. */
+  edit?: VideoEdit | null
 }
 export type ReencodeResult = { blob: Blob; framesIn: number; framesOut: number }
 export type Reencode = (src: Blob, regions: VideoRegion[], opts: ReencodeOpts) => Promise<ReencodeResult>

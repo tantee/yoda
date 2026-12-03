@@ -2,7 +2,7 @@ import { DefectReportCreate, type DefectAttachmentDecl, type DefectBuild, type D
 import { detectBuild } from '../capture/build'
 import { backendBuilds } from '../capture/logs'
 import { stripQueriesInText, stripQuery } from '../capture/metadata'
-import type { Draft } from '../drafts/db'
+import { bufferPending, videoPending, type Draft } from '../drafts/db'
 
 /** The editor's form, as the tester filled it in. */
 export type ReportForm = {
@@ -48,10 +48,10 @@ export function buildReport(
   if (form.attach.screenshot) for (const img of ctx.images) add(img.role, img.role === 'screenshot_full' ? 'screenshot-full.png' : 'screenshot.png', 'image/png', img.blob)
   if (!ctx.production) {
     // A video with mosaic regions is never sent with those regions unapplied (decision 1).
-    if (form.attach.video && draft.video && draft.videoRegions?.length) throw new Error('mosaic_not_applied')
+    if (form.attach.video && draft.video && videoPending(draft)) throw new Error('mosaic_not_applied')
     if (form.attach.video && draft.video) add('video', 'video.webm', 'video/webm', draft.video)
     // The same for each buffer segment: one with regions not burned in stops the send.
-    if (form.attach.buffer && draft.buffer?.length && draft.bufferRegions?.some((r) => r?.length)) throw new Error('mosaic_not_applied')
+    if (form.attach.buffer && draft.buffer?.length && bufferPending(draft)) throw new Error('mosaic_not_applied')
     if (form.attach.buffer) draft.buffer?.forEach((b, i) => add('buffer', `buffer-${i + 1}.webm`, 'video/webm', b))
   }
   // Without the query, it goes from the logs too: request URLs and URLs in console text often carry the same ids.

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getDraft, putDraft, type Draft } from '../drafts/db'
+import { bufferPending, getDraft, putDraft, type Draft } from '../drafts/db'
 import Canvas from './Canvas.vue'
 import { apply, defaultBlock, initState, redo, undo, type EditorDoc, type Op, type State } from './doc'
 import Toolbar, { type Tool } from './Toolbar.vue'
@@ -95,6 +95,8 @@ function save(): Promise<void> {
     videoRegions: plain(d.videoRegions),
     bufferRegions: plain(d.bufferRegions),
     bufferMosaicApplied: plain(d.bufferMosaicApplied),
+    videoEdit: plain(d.videoEdit),
+    bufferEdits: plain(d.bufferEdits),
     // The segments as they are (a plain array of the raw blobs).
     buffer: d.buffer ? toRaw(d.buffer).map((b) => toRaw(b)) : undefined,
   })
@@ -127,7 +129,7 @@ function onSent() {
 
 watch(doc, scheduleSave, { deep: true })
 watch(() => draft.value?.form, scheduleSave, { deep: true })
-watch(() => [draft.value?.video, draft.value?.videoRegions, draft.value?.buffer, draft.value?.bufferRegions], scheduleSave, { deep: true })
+watch(() => [draft.value?.video, draft.value?.videoRegions, draft.value?.videoEdit, draft.value?.buffer, draft.value?.bufferRegions, draft.value?.bufferEdits], scheduleSave, { deep: true })
 
 /** The buffer segment shown (the parts are edited one at a time). */
 const segment = ref(0)
@@ -144,9 +146,11 @@ async function onStill({ bitmap, ops }: { bitmap: ImageBitmap; ops: Op[] }) {
   d.images = [{ role: 'screenshot', blob: await c.convertToBlob({ type: 'image/png' }) }]
   d.video = undefined
   d.videoRegions = []
+  d.videoEdit = null
   // A still from one buffer part replaces the whole buffer.
   d.buffer = undefined
   d.bufferRegions = []
+  d.bufferEdits = []
   base.value?.close()
   base.value = bitmap
   state.value = initState({ width: bitmap.width, height: bitmap.height, ops })
@@ -180,6 +184,7 @@ defineExpose({ doc, base, draft })
         <template v-else-if="draft">
           <section class="editor__stage" :class="{ 'editor__stage--sent': sent }" :inert="sent || undefined">
             <v-alert v-if="draft.notice === 'video_dropped'" type="warning" variant="tonal" density="compact" class="ma-2" data-testid="editor-video-dropped">{{ t('editor.videoDropped') }}</v-alert>
+            <v-alert v-if="draft.notice === 'video_dropped_site'" type="warning" variant="tonal" density="compact" class="ma-2" data-testid="editor-video-dropped-site">{{ t('editor.videoDroppedSite') }}</v-alert>
             <Toolbar
               v-if="base"
               v-model:tool="tool"
@@ -199,7 +204,7 @@ defineExpose({ doc, base, draft })
                 <v-btn-toggle v-model="segment" mandatory density="compact" variant="outlined" color="primary" class="mb-2" data-testid="editor-buffer-parts">
                   <v-btn v-for="(_, i) in draft.buffer" :key="i" :value="i" size="small" :data-testid="`editor-buffer-part-${i}`">
                     {{ t('editor.bufferPart', { n: i + 1 }) }}
-                    <v-icon v-if="draft.bufferRegions?.[i]?.length" icon="mdi-alert-circle-outline" color="warning" size="14" class="ml-1" />
+                    <v-icon v-if="bufferPending(draft, i)" icon="mdi-alert-circle-outline" color="warning" size="14" class="ml-1" />
                   </v-btn>
                 </v-btn-toggle>
                 <VideoEditor :key="segment" :draft="draft" :segment="Math.min(segment, draft.buffer.length - 1)" @still="onStill" />
@@ -208,7 +213,7 @@ defineExpose({ doc, base, draft })
             </div>
           </section>
           <aside class="editor__side" data-testid="editor-side">
-            <ReportForm :draft="draft" :flatten="exportImage" :save="saveNow" @sent="onSent" />
+            <ReportForm :draft="draft" :flatten="exportImage" :save="saveNow" @sent="onSent" @saved="onSent" />
           </aside>
         </template>
       </div>

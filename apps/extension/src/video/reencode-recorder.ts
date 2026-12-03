@@ -1,14 +1,15 @@
 import fixWebmDuration from 'fix-webm-duration'
+import { keepsFrame, type Trim } from './edit'
 import { mosaicFrame, type Reencode } from './regions'
 import { readWebm } from './webm-reader'
 
 const REPAINT_MS = 33
 const abortError = () => new DOMException('cancelled', 'AbortError')
 
-/** Frames in a WebM, or null when the file cannot be read (then the caller's own count stands). */
-async function countFrames(blob: Blob): Promise<number | null> {
+/** Frames in a WebM (those the trim keeps), or null when the file cannot be read (then the caller's own count stands). */
+async function countFrames(blob: Blob, trim: Trim | null = null): Promise<number | null> {
   try {
-    return readWebm(await blob.arrayBuffer()).frames.length
+    return readWebm(await blob.arrayBuffer()).frames.filter((f) => keepsFrame(f.timestampUs, trim)).length
   } catch {
     return null
   }
@@ -54,10 +55,23 @@ export const reencodeWithRecorder: Reencode = async (src, regions, opts) => {
   let onVisibility: (() => void) | null = null
   try {
     await load(video, signal)
-    const durationMs = video.duration * 1000
-    preview.width = video.videoWidth
-    preview.height = video.videoHeight
-    const ctx = preview.getContext('2d', { willReadFrequently: true })!
+    const fullMs = video.duration * 1000
+    // Trim: play from its start, stop at its end. Crop: the preview (what is recorded) is the crop only.
+    const trim = opts.edit?.trim ?? null
+    const fromMs = trim?.fromMs ?? 0
+    const toMs = trim?.toMs ?? fullMs
+    const durationMs = toMs - fromMs
+    const crop = opts.edit?.crop ?? { x: 0, y: 0, w: video.videoWidth, h: video.videoHeight }
+    preview.width = crop.w
+    preview.height = crop.h
+    const ctx = preview.getContext('2d')!
+    // The mosaic is drawn on the whole frame, then the crop is copied to the preview.
+    const work = new OffscreenCanvas(video.videoWidth, video.videoHeight)
+    const workCtx = work.getContext('2d', { willReadFrequently: true })!
+    if (fromMs > 0) {
+      video.currentTime = fromMs / 1000
+      await new Promise<void>((res) => video.addEventListener('seeked', () => res(), { once: true }))
+    }
     stream = preview.captureStream(0)
     const track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack
     const rec = new MediaRecorder(stream, { mimeType: opts.mimeType, videoBitsPerSecond: opts.bitsPerSecond })
@@ -70,21 +84,29 @@ export const reencodeWithRecorder: Reencode = async (src, regions, opts) => {
     // The last source frame, as drawn in the frame callback, and its exact media time. The repaint below reuses it:
     // video.currentTime is not frame-accurate, so drawing the <video> again could show a newer frame with the
     // regions of an older time (a region's first frame unmosaicked).
-    const last = new OffscreenCanvas(preview.width, preview.height)
+    const last = new OffscreenCanvas(video.videoWidth, video.videoHeight)
     const lastCtx = last.getContext('2d')!
     let lastMs = -1
     const paint = (...times: number[]) => {
-      ctx.drawImage(last, 0, 0)
+      workCtx.drawImage(last, 0, 0)
       // Every region active at any of the times: the held frame keeps its own regions, and gains one that starts.
-      for (const t of times) mosaicFrame(ctx, regions, t)
+      for (const t of times) mosaicFrame(workCtx, regions, t)
+      ctx.drawImage(work, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h)
       const ms = Math.max(...times)
       track.requestFrame()
       lastPaint = performance.now()
-      opts.onProgress(Math.min(1, ms / durationMs))
+      opts.onProgress(Math.min(1, Math.max(0, ms - fromMs) / durationMs))
     }
     const done = new Promise<void>((resolve, reject) => {
       const draw = (_now: number, meta: VideoFrameCallbackMetadata) => {
-        lastCtx.drawImage(video, 0, 0, preview.width, preview.height)
+        // Past the trim end: stop here (the frame is not part of the output).
+        if (trim && meta.mediaTime * 1000 >= toMs) {
+          video.pause()
+          if (rec.state !== 'inactive') rec.stop()
+          else resolve()
+          return
+        }
+        lastCtx.drawImage(video, 0, 0, last.width, last.height)
         lastMs = meta.mediaTime * 1000
         paint(lastMs)
         painted++
@@ -120,7 +142,7 @@ export const reencodeWithRecorder: Reencode = async (src, regions, opts) => {
       if (document.visibilityState === 'hidden') {
         video.pause()
         if (rec.state === 'recording') rec.pause()
-      } else if (!video.ended && !signal.aborted) {
+      } else if (!video.ended && !signal.aborted && rec.state !== 'inactive') {
         if (rec.state === 'paused') rec.resume()
         void video.play()
       }
@@ -136,7 +158,7 @@ export const reencodeWithRecorder: Reencode = async (src, regions, opts) => {
     const raw = new Blob(chunks, { type: 'video/webm' })
     const blob = await fixWebmDuration(raw, durationMs, { logger: false }).catch(() => raw)
     if (!(await countFrames(blob))) throw new Error('the recorder wrote no frames')
-    return { blob, framesIn: (await countFrames(src)) ?? presented, framesOut: painted }
+    return { blob, framesIn: (await countFrames(src, trim)) ?? presented, framesOut: painted }
   } finally {
     if (onVisibility) document.removeEventListener('visibilitychange', onVisibility)
     for (const t of stream?.getTracks() ?? []) t.stop()

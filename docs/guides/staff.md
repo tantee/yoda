@@ -432,11 +432,53 @@ extension, or it stops by itself. In the editor, drag a box over anything to hid
 timeline, then press **Apply mosaic** before sending: a video with boxes not yet applied cannot be sent. If the
 mosaic cannot be applied, send without the video or use a still frame instead.
 
+Since 1.35.0 the editor can also **Trim** the clip (two handles on a timeline; playback stays inside them) and
+**Crop** it (pick the Crop tool, drag the area to keep; Tab to it and use the arrow keys to move it, Shift + arrows to
+resize). The panel shows the result's length, frame size and about how big it is; **Apply edits** burns trim, crop
+and mosaic in together, and a video with edits not applied cannot be sent. If **Record** fails, the popup now says
+why: for example Chrome needs the toolbar icon clicked again on this page (the first time after allowing tab
+recording, or after the page moved to another site). Where it shows **Site … is not allowed yet**, press **Allow this
+site**: a recording that the page redirects there (a login page, say) then keeps going instead of being discarded.
+
 **Which project.** The extension picks the project from the page's address: from the application URLs and
 GitLab environments of your projects in Yoda, or from rules you add yourself in the extension's settings
 (**URL mapping**, with a tester that shows which rule wins and why). You can always change the project before
 sending. On a page Yoda marks as **production**, the extension says so, offers no video, and leaves the logs
 off unless you turn them on.
+
+### Without Yoda (standalone mode)
+
+Since 1.35.0 Yoda Tester also works with no Yoda and no network, for example when you test offline or for a team
+that reports in GitLab or LINE. In the popup choose **Use without connecting to Yoda** (or pick it in **Report to**
+when a Yoda is connected). Every capture works the same: screenshot, full page, video, the replay buffer, console
+and network logs, and arrows, blur, mosaic and redact.
+
+1. Capture, mark up, and fill in the report as usual. There is no project to pick. Tick that the data is mock data
+   (or that anything real is hidden) and press **Save report**.
+2. The report is kept in this browser under **Saved reports** (in the popup and in the extension's settings) until
+   you delete it. Logs are saved already redacted, the same way as for AI in Yoda. Nothing leaves the browser until
+   you export, share or send it.
+3. Open a saved report: it shows what is included. Untick any file to leave it out, or use **Edit images** to add
+   more mosaic. Then:
+   - **Download .zip**: `report.md` (GitLab markdown), `report.json` and the files.
+   - **GitLab**: **Copy as GitLab issue**, or **Open new issue** in the project you set in the settings (title and
+     description filled in; drag the files from the zip into the issue). Optionally, with a personal access token
+     (scope `api`) that you save in the settings, **Create issue with token** uploads the files and creates the issue
+     directly. The token stays in this browser only; no token is set by default.
+   - **LINE**: **Copy text for LINE** (a short Thai summary), **Share to LINE** (LINE's share link carries text
+     only), **Save images** to attach them in LINE, and **Share files** where the browser can share files directly.
+     LINE Notify no longer exists and is not used.
+4. When the extension is connected to a Yoda again, **Send to Yoda as a defect** (the project comes from the URL
+   rules for the page), or tick several in the list and send them together: each goes to the Yoda and project its
+   own page maps to, and one whose page maps to none is skipped (send it on its own). Sent reports are marked
+   **Sent**.
+
+In standalone mode the page URL's query string is left out unless you turn **Include URL query strings** on, and
+every export or share masks its values anyway.
+
+A page that a rule the extension knows marks as production (a connected Yoda's mappings or IT's policy) still gets
+the production warning and no video. Delete reports you have exported; **Delete all** clears them. The list warns
+when the browser's storage is nearly full.
 
 ## Runners
 

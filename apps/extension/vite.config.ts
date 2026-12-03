@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => ({
       input: {
         popup: r('src/popup/index.html'),
         editor: r('src/editor/index.html'),
+        reports: r('src/reports/index.html'),
         options: r('src/options/index.html'),
         offscreen: r('src/offscreen/index.html'),
         sw: r('src/sw/index.ts'),

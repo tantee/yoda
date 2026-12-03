@@ -1,4 +1,5 @@
 import { ArrayBufferTarget, Muxer } from 'webm-muxer'
+import { keepsFrame } from './edit'
 import { activeRegions, mosaicFrame, type Reencode } from './regions'
 import { readWebm } from './webm-reader'
 
@@ -23,9 +24,16 @@ export const reencodeWithWebCodecs: Reencode = async (src, regions, opts) => {
   const codec = CODECS[webm.codec]
   if (!codec) throw new Error(`unsupported codec ${webm.codec}`)
   const { width, height } = webm
+  // The output: the crop of each frame, from the trim start (edit.ts).
+  const crop = opts.edit?.crop ?? { x: 0, y: 0, w: width, h: height }
+  const trim = opts.edit?.trim ?? null
+  const fromUs = (trim?.fromMs ?? 0) * 1000
+  const toUs = trim ? trim.toMs * 1000 : Infinity
+  const framesIn = webm.frames.filter((f) => keepsFrame(f.timestampUs, trim)).length
+  if (!framesIn) throw new Error('no frames in the trim')
   const span = webm.frames.at(-1)!.timestampUs - webm.frames[0]!.timestampUs
   const framerate = span > 0 ? Math.round(((webm.frames.length - 1) * 1e6) / span) : 30
-  const encConfig: VideoEncoderConfig = { codec, width, height, bitrate: opts.bitsPerSecond, framerate: Math.max(1, framerate), latencyMode: 'quality' }
+  const encConfig: VideoEncoderConfig = { codec, width: crop.w, height: crop.h, bitrate: opts.bitsPerSecond, framerate: Math.max(1, framerate), latencyMode: 'quality' }
   const decConfig: VideoDecoderConfig = { codec, codedWidth: width, codedHeight: height }
   if (!(await VideoEncoder.isConfigSupported(encConfig)).supported || !(await VideoDecoder.isConfigSupported(decConfig)).supported) throw new Error('unsupported')
   if (signal.aborted) throw abortError()
@@ -35,10 +43,12 @@ export const reencodeWithWebCodecs: Reencode = async (src, regions, opts) => {
   // The last decoded frame, unmasked, to repeat at a region boundary that falls between two source frames.
   const last = new OffscreenCanvas(width, height)
   const lastCtx = last.getContext('2d')!
-  opts.preview.width = width
-  opts.preview.height = height
+  const out = new OffscreenCanvas(crop.w, crop.h)
+  const outCtx = out.getContext('2d')!
+  opts.preview.width = crop.w
+  opts.preview.height = crop.h
   const shown = opts.preview.getContext('2d')
-  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: webm.codec, width, height, frameRate: framerate }, firstTimestampBehavior: 'offset' })
+  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: webm.codec, width: crop.w, height: crop.h, frameRate: framerate }, firstTimestampBehavior: 'offset' })
   let failure: unknown = null
   let framesOut = 0
   let encoded = 0
@@ -55,33 +65,38 @@ export const reencodeWithWebCodecs: Reencode = async (src, regions, opts) => {
   // A key frame wherever the set of regions changes: a delta frame at a low bitrate can leave blocks of what is
   // underneath for several frames.
   let shownKey: string | null = null
-  const emit = (timestampUs: number) => {
+  /** Encodes the last decoded frame as the frame at `timestampUs`, if the trim keeps that time; true when it did. */
+  const emit = (timestampUs: number): boolean => {
+    if (timestampUs < fromUs || timestampUs >= toUs) return false
     ctx.drawImage(last, 0, 0)
+    // The mosaic on the whole frame, then the crop: a region over the crop's edge is cut, never shifted.
     mosaicFrame(ctx, regions, timestampUs / 1000)
+    outCtx.drawImage(canvas, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h)
     const key = activeRegions(regions, timestampUs / 1000).map((r) => r.id).join()
-    const out = new VideoFrame(canvas, { timestamp: timestampUs })
+    const frame = new VideoFrame(out, { timestamp: timestampUs - fromUs })
     try {
-      encoder.encode(out, { keyFrame: encoded % KEY_EVERY === 0 || key !== shownKey })
+      encoder.encode(frame, { keyFrame: encoded % KEY_EVERY === 0 || key !== shownKey })
     } finally {
-      out.close()
+      frame.close()
     }
     shownKey = key
     encoded++
-    shown?.drawImage(canvas, 0, 0)
+    shown?.drawImage(out, 0, 0)
+    return true
   }
   // A static page gives few frames: without a frame at each region start and end, a region could start and end
   // between two source frames and never be burned in, or stay on after its end.
-  const boundaries = [...new Set(regions.flatMap((r) => [r.fromMs, r.toMs]))].map((ms) => ms * 1000).sort((a, b) => a - b)
+  // The trim start is one too: the kept part starts with the frame shown then, even if it was decoded before.
+  // The trim end too, less a millisecond: a static page may give no frame near the end, and the part would come out
+  // shorter than chosen.
+  const boundaries = [...new Set([...regions.flatMap((r) => [r.fromMs, r.toMs]), ...(trim ? [trim.fromMs, trim.toMs - 1] : [])])].map((ms) => ms * 1000).sort((a, b) => a - b)
   let nextBoundary = 0
   let inserted = 0
   let lastTs = -1
   const boundariesBefore = (ts: number) => {
     while (nextBoundary < boundaries.length && boundaries[nextBoundary]! < ts) {
       const b = boundaries[nextBoundary++]!
-      if (lastTs >= 0 && b > lastTs) {
-        emit(b)
-        inserted++
-      }
+      if (lastTs >= 0 && b > lastTs && emit(b)) inserted++
     }
   }
   const decoder = new VideoDecoder({
@@ -92,7 +107,7 @@ export const reencodeWithWebCodecs: Reencode = async (src, regions, opts) => {
         emit(frame.timestamp)
         lastTs = frame.timestamp
         decoded++
-        opts.onProgress(decoded / webm.frames.length)
+        opts.onProgress(Math.min(1, decoded / (webm.frames.length - skipped)))
       } catch (e) {
         failure ??= e
       } finally {
@@ -110,20 +125,24 @@ export const reencodeWithWebCodecs: Reencode = async (src, regions, opts) => {
       const target = decoder.decodeQueueSize >= QUEUE_MAX ? decoder : encoder
       target.addEventListener('dequeue', () => res(), { once: true })
     })
+  // Frames after the trim end are not decoded at all (VP8 and VP9 frames come in presentation order).
+  const skipped = webm.frames.filter((f) => f.timestampUs >= toUs).length
   try {
     for (const f of webm.frames) {
+      if (f.timestampUs >= toUs) break
       if (signal.aborted) throw abortError()
       if (failure) throw failure
       await drain()
       decoder.decode(new EncodedVideoChunk({ type: f.key ? 'key' : 'delta', timestamp: f.timestampUs, data: f.data }))
     }
     await decoder.flush()
-    if (webm.durationUs) boundariesBefore(webm.durationUs)
+    if (trim) boundariesBefore(toUs)
+    else if (webm.durationUs) boundariesBefore(webm.durationUs)
     await encoder.flush()
     if (failure) throw failure
     if (signal.aborted) throw abortError()
     muxer.finalize()
-    return { blob: new Blob([muxer.target.buffer], { type: 'video/webm' }), framesIn: webm.frames.length, framesOut: framesOut - inserted }
+    return { blob: new Blob([muxer.target.buffer], { type: 'video/webm' }), framesIn, framesOut: framesOut - inserted }
   } finally {
     if (decoder.state !== 'closed') decoder.close()
     if (encoder.state !== 'closed') encoder.close()

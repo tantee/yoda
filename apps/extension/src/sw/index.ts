@@ -85,10 +85,10 @@ onMessage(async (m, { sender }) => {
     case 'capture.screenshot':
     case 'capture.fullPage':
     case 'capture.textOnly': {
-      if (!m.profileId) return { ok: false, error: 'no_profile' }
+      // No profile: standalone mode (no Yoda); the editor saves the report in the browser.
       const kind = m.type === 'capture.fullPage' ? 'fullPage' : m.type === 'capture.textOnly' ? 'textOnly' : 'screenshot'
       try {
-        const r = await startReport({ tabId: m.tabId, profileId: m.profileId, kind, projectId: m.projectId, attach: m.attach })
+        const r = await startReport({ tabId: m.tabId, profileId: m.profileId ?? '', kind, projectId: m.projectId, attach: m.attach })
         return { ok: true, ...r }
       } catch (e) {
         if (e instanceof TabChangedError) return { ok: false, error: 'tab_changed' }
@@ -114,7 +114,7 @@ onMessage(async (m, { sender }) => {
         await deleteClip(m.clipId)
         return { ok: false, error: 'unknown_clip' }
       }
-      const r = await startReport({ tabId: job.tabId, profileId: job.profileId, kind: 'video', projectId: job.projectId, attach: job.attach, video: clip.blob, url: job.url, tainted: job.tainted })
+      const r = await startReport({ tabId: job.tabId, profileId: job.profileId, kind: 'video', projectId: job.projectId, attach: job.attach, video: clip.blob, url: job.url, tainted: job.tainted, taintedBy: job.taintedBy })
       // Only once the draft holds it (or has discarded it).
       await deleteClip(m.clipId)
       return { ok: true, ...r }
@@ -138,6 +138,10 @@ onMessage(async (m, { sender }) => {
       if (!/^https?:/i.test(url)) return { ok: true, resolved: null }
       const resolved = await resolveUrl(url, { refresh: m.refresh, readBuild: async () => repoOf(await pageMetadata(m.tabId)) })
       return { ok: true, resolved }
+    }
+    case 'mapping.forUrl': {
+      if (!/^https?:/i.test(m.url)) return { ok: true, resolved: null }
+      return { ok: true, resolved: await resolveUrl(m.url) }
     }
     case 'rules.list':
       return { ok: true, rules: await allRules({ refresh: m.refresh }) }

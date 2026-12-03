@@ -2,9 +2,10 @@ import { pickRule } from '../rules/match'
 import { BUFFER_MAX_MS } from '../offscreen/router'
 import { deleteClip, getClip } from '../drafts/clips'
 import { clipSize, closeOffscreenIfIdle, ensureOffscreen, jobs, serial, setJobs, type BufferJob } from './offscreen'
+import { offscreenError, streamIdError, type CaptureError } from './capture-errors'
 import { readPolicy } from './policy'
 import { startReport } from './report-start'
-import { allRules, productionVerdict } from './rules'
+import { allRules, productionVerdict, standaloneVideoOk } from './rules'
 
 /**
  * The replay buffer (D1) from the worker's side. The offscreen document holds the last 30–60 s in memory; the
@@ -13,10 +14,11 @@ import { allRules, productionVerdict } from './rules'
  * production or closes. Every check fails closed.
  */
 export type DisarmReason = 'saved' | 'timeout' | 'left_mapped_site' | 'production' | 'tab_closed' | 'user'
-export type ArmError = 'policy' | 'production' | 'unknown_page' | 'not_mapped' | 'busy' | 'capture_failed'
+export type ArmError = 'policy' | 'production' | 'unknown_page' | 'not_mapped' | 'busy' | CaptureError
 export type ArmBuffer = {
   tabId: number
-  profileId: string
+  /** None: standalone mode (no Yoda mapping needed; any web page not known to be production). */
+  profileId?: string
   projectId?: string
   attach?: { console: boolean; network: boolean }
   /** e2e builds only (sw/index.ts drops it otherwise): shorter segments, to see a rotation in a real browser. */
@@ -32,9 +34,10 @@ const policyAllows = async () => {
 }
 
 /** Whether the buffer may run on `url`: video allowed (`ok`) and a mapping rule for the page. */
-async function verdictFor(url: string): Promise<'ok' | 'production' | 'unknown_page' | 'not_mapped'> {
+async function verdictFor(url: string, standalone = false): Promise<'ok' | 'production' | 'unknown_page' | 'not_mapped'> {
   const verdict = await productionVerdict(url).catch(() => 'unknown' as const)
   if (verdict === 'production') return 'production'
+  if (standalone) return standaloneVideoOk(url, verdict) ? 'ok' : 'unknown_page'
   if (verdict !== 'ok') return 'unknown_page'
   const rule = pickRule(url, await allRules().catch(() => []))
   return rule && !rule.rule.production ? 'ok' : 'not_mapped'
@@ -74,12 +77,13 @@ export function bufferState(): Promise<BufferJob | null> {
 }
 
 /** Arms the buffer on a tab. The popup has asked for tabCapture already, in its click. */
-export function armBuffer(o: ArmBuffer): Promise<{ ok: true } | { ok: false; error: ArmError }> {
+export function armBuffer(o: ArmBuffer): Promise<{ ok: true } | { ok: false; error: ArmError; detail?: string }> {
   return serial(async () => {
     if (!(await policyAllows())) return { ok: false, error: 'policy' }
     const tab = await chrome.tabs.get(o.tabId)
     const url = tab.url ?? ''
-    const v = await verdictFor(url)
+    if (!url) return { ok: false, error: 'page_moved' }
+    const v = await verdictFor(url, !o.profileId)
     if (v !== 'ok') return { ok: false, error: v }
     await clearStaleBuffer()
     const j = await jobs()
@@ -87,16 +91,17 @@ export function armBuffer(o: ArmBuffer): Promise<{ ok: true } | { ok: false; err
     let streamId: string
     try {
       streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: o.tabId })
-    } catch {
-      return { ok: false, error: 'capture_failed' }
+    } catch (e) {
+      return { ok: false, error: streamIdError(e) }
     }
-    const job: BufferJob = { tabId: o.tabId, profileId: o.profileId, projectId: o.projectId, attach: o.attach, startedAt: Date.now(), url }
+    const job: BufferJob = { tabId: o.tabId, profileId: o.profileId ?? '', projectId: o.projectId, attach: o.attach, startedAt: Date.now(), url }
     await setJobs({ ...j, buffer: job })
     await ensureOffscreen()
-    const r = (await chrome.runtime.sendMessage({ target: 'offscreen', job: 'buffer', type: 'start', streamId, tabId: o.tabId, ...clipSize(tab), ...(o.segmentMs ? { segmentMs: o.segmentMs } : {}) }).catch(() => null)) as { ok?: boolean } | null
-    if (!r?.ok) {
+    const r = (await chrome.runtime.sendMessage({ target: 'offscreen', job: 'buffer', type: 'start', streamId, tabId: o.tabId, ...clipSize(tab), ...(o.segmentMs ? { segmentMs: o.segmentMs } : {}) }).catch(() => null)) as { ok?: boolean; error?: string; name?: string } | null
+    const failed = offscreenError(r)
+    if (failed) {
       await forget(job)
-      return { ok: false, error: 'capture_failed' }
+      return { ok: false, ...failed }
     }
     await badge(o.tabId, true)
     return { ok: true }
@@ -124,7 +129,7 @@ export function onBufferDisarmed(reason: DisarmReason): Promise<boolean> {
 export async function onBufferTabNavigated(tabId: number, url: string | undefined): Promise<void> {
   const j = await jobs()
   if (!j.buffer || j.buffer.tabId !== tabId) return
-  const v = await verdictFor(url ?? '')
+  const v = await verdictFor(url ?? '', !j.buffer.profileId)
   if (v === 'production') await disarmBuffer('production')
   else if (v !== 'ok') await disarmBuffer('left_mapped_site')
   // Still armed: keep the badge on the new page.

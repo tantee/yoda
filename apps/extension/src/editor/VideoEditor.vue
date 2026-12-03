@@ -3,13 +3,16 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Draft } from '../drafts/db'
 import { CLIP_BITS_PER_SECOND, pickMimeType } from '../offscreen/recorder'
+import { clampTrim, editRegions, estimateBytes, formatBytes, hasEdit, normalizeCrop, nudgeCrop, resultOf, trimOf, type VideoEdit } from '../video/edit'
 import { activeRegions, applyVideoMosaic, regionsForStill, scaleRect, type VideoRegion } from '../video/regions'
 import { stillFrame } from '../video/still-frame'
 import { defaultBlock, type Op } from './doc'
 
 /**
  * Mosaic on video (decision 1): drag on the frame to draw a region, set its time range with the handles, then
- * Apply burns the regions into the clip by re-encoding it here, with the preview visible. Until then the video
+ * Apply burns the regions into the clip by re-encoding it here, with the preview visible. Trim (the part kept,
+ * with two handles) and crop (drag a rectangle in the Crop tool; arrow keys move it, Shift + arrows resize it)
+ * are burned in by the same Apply (video/edit.ts). Until then the video
  * cannot be sent. When neither path works, the only choices are "send without video" or "use a still frame".
  * It edits the clip (`draft.video`), or, with `segment`, one part of the replay buffer (`draft.buffer[segment]`,
  * its regions in `draft.bufferRegions[segment]`).
@@ -47,16 +50,71 @@ function setRegions(list: VideoRegion[]) {
   else props.draft.videoRegions = list
 }
 
-/** The mosaicked video replaces the original (which is gone). */
-function setSource(blob: Blob) {
+/** The re-encoded video replaces the original (which is gone); `mosaic`: regions were burned into it. */
+function setSource(blob: Blob, mosaic: boolean) {
   if (isBuffer.value) {
     props.draft.buffer = props.draft.buffer!.map((b, k) => (k === props.segment ? blob : b))
-    props.draft.bufferMosaicApplied = atSegment(props.draft.bufferMosaicApplied, true, false)
+    if (mosaic) props.draft.bufferMosaicApplied = atSegment(props.draft.bufferMosaicApplied, true, false)
   } else {
     props.draft.video = blob
-    props.draft.videoMosaicApplied = true
+    if (mosaic) props.draft.videoMosaicApplied = true
   }
 }
+/** Trim and crop chosen and not yet applied. */
+const edit = computed<VideoEdit | null>(() => (isBuffer.value ? (props.draft.bufferEdits?.[props.segment!] ?? null) : (props.draft.videoEdit ?? null)))
+function setEdit(e: VideoEdit | null) {
+  const v = e && hasEdit(e) ? { trim: e.trim ?? null, crop: e.crop ?? null } : null
+  if (isBuffer.value) props.draft.bufferEdits = atSegment(props.draft.bufferEdits, v, null)
+  else props.draft.videoEdit = v
+}
+/** What the pointer draws on the frame: mosaic regions, or the crop. */
+const tool = ref<'mosaic' | 'crop'>('mosaic')
+const trim = computed(() => trimOf(edit.value, durationMs.value))
+/** The trim slider's end, a whole step past the clip (the slider snaps to 100 ms; clampTrim keeps the clip's end). */
+const trimMax = computed(() => Math.ceil(durationMs.value / 100) * 100)
+const crop = computed(() => edit.value?.crop ?? null)
+const result = computed(() => resultOf(size.value, durationMs.value, edit.value))
+const estimate = computed(() => formatBytes(estimateBytes(source.value?.size ?? 0, size.value, durationMs.value, edit.value)))
+/** After an apply that trimmed or cropped: the new video's length and size. */
+const edited = ref<{ s: string; size: string } | null>(null)
+
+function setTrim(range: number[]) {
+  const [fromMs, toMs] = range as [number, number]
+  const moved = fromMs !== trim.value.fromMs ? fromMs : toMs
+  setEdit({ ...edit.value, trim: clampTrim({ fromMs, toMs }, durationMs.value) })
+  // The preview follows the handle moved.
+  player.value?.pause()
+  seek(Math.min(moved, Math.max(0, durationMs.value - 1)))
+}
+function resetTrim() {
+  setEdit({ ...edit.value, trim: null })
+}
+function resetCrop() {
+  setEdit({ ...edit.value, crop: null })
+}
+/** Arrow keys on the crop: move by 2% of the frame (Shift: resize). */
+function cropKey(ev: KeyboardEvent) {
+  const c = crop.value
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key]
+  if (!c || !d) return
+  ev.preventDefault()
+  const step = Math.max(2, Math.round(Math.max(size.value.w, size.value.h) * 0.02))
+  setEdit({ ...edit.value, crop: nudgeCrop(c, size.value, d[0]! * step, d[1]! * step, ev.shiftKey) })
+}
+/** Playback stays inside the trim: it starts at the trim start and stops at its end. */
+function onTime() {
+  nowMs.value = (player.value?.currentTime ?? 0) * 1000
+  const v = player.value
+  if (v && !v.paused && edit.value?.trim && nowMs.value >= trim.value.toMs) {
+    v.pause()
+    seek(trim.value.fromMs)
+  }
+}
+function onPlay() {
+  playing.value = true
+  if (edit.value?.trim && (nowMs.value < trim.value.fromMs || nowMs.value >= trim.value.toMs - 50)) seek(trim.value.fromMs)
+}
+
 const active = computed(() => new Set(activeRegions(regions.value, nowMs.value).map((r) => r.id)))
 const drag = ref<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
 
@@ -123,6 +181,10 @@ function up() {
   drag.value = null
   // Ignore accidental clicks: a region needs some size.
   if (!rect || rect.w <= 3 || rect.h <= 3) return
+  if (tool.value === 'crop') {
+    setEdit({ ...edit.value, crop: normalizeCrop(rect, size.value) })
+    return
+  }
   const end = durationMs.value || nowMs.value + 2000
   let fromMs = Math.round(nowMs.value)
   const toMs = Math.min(end, fromMs + 2000)
@@ -148,17 +210,23 @@ const box = (r: { x: number; y: number; w: number; h: number }) => ({
   height: `${(r.h / size.value.h) * 100}%`,
 })
 
+/** Something to burn in: regions, a trim or a crop. */
+const pending = computed(() => regions.value.length > 0 || hasEdit(edit.value))
+
 async function apply() {
   const src = source.value
-  if (!src || !regions.value.length || !preview.value) return
+  if (!src || !pending.value || !preview.value) return
   player.value?.pause()
   applying.value = true
   progress.value = 0
   failed.value = false
   abort = new AbortController()
   const applied = JSON.parse(JSON.stringify(regions.value)) as VideoRegion[]
+  const appliedEdit = edit.value ? (JSON.parse(JSON.stringify(edit.value)) as VideoEdit) : null
+  const fullMs = durationMs.value
   try {
     const r = await applyVideoMosaic(src, applied, {
+      edit: appliedEdit,
       mimeType: pickMimeType((type) => MediaRecorder.isTypeSupported(type)),
       bitsPerSecond: CLIP_BITS_PER_SECOND,
       onProgress: (p) => (progress.value = p),
@@ -166,10 +234,17 @@ async function apply() {
       preview: preview.value,
     })
     if (r.ok) {
-      setSource(r.blob)
-      // Only the regions burned in now; any added meanwhile still need an apply.
+      setSource(r.blob, applied.length > 0)
+      // Only the regions burned in now; any added meanwhile still need an apply, moved onto the trimmed and
+      // cropped video.
       const done = new Set(applied.map((x) => x.id))
-      setRegions(regions.value.filter((x) => !done.has(x.id)))
+      setRegions(editRegions(regions.value.filter((x) => !done.has(x.id)), appliedEdit, fullMs))
+      if (hasEdit(appliedEdit)) {
+        edited.value = { s: seconds(resultOf(size.value, fullMs, appliedEdit).durationMs), size: formatBytes(r.blob.size) }
+        setEdit(null)
+        tool.value = 'mosaic'
+        seek(0)
+      }
       // A new video is a new report body: never let an earlier upload of the original answer for it.
       props.draft.idempotencyKey = crypto.randomUUID()
     } else if (!r.cancelled) failed.value = true
@@ -235,9 +310,9 @@ onBeforeUnmount(() => {
         playsinline
         data-testid="editor-video"
         @loadedmetadata="onMeta"
-        @timeupdate="nowMs = (player?.currentTime ?? 0) * 1000"
+        @timeupdate="onTime"
         @seeked="nowMs = (player?.currentTime ?? 0) * 1000"
-        @play="playing = true"
+        @play="onPlay"
         @pause="playing = false"
       />
       <canvas v-show="applying" ref="preview" class="vid__player" data-testid="video-preview" />
@@ -245,6 +320,7 @@ onBeforeUnmount(() => {
         v-if="!applying && size.w"
         ref="overlay"
         class="vid__overlay"
+        :class="{ 'vid__overlay--crop': tool === 'crop' }"
         data-testid="video-overlay"
         @pointerdown="down"
         @pointermove="move"
@@ -262,7 +338,19 @@ onBeforeUnmount(() => {
         >
           <span class="vid__label">{{ i + 1 }}</span>
         </div>
-        <div v-if="dragRect" class="vid__region vid__region--drag" :style="box(dragRect)" />
+        <div
+          v-if="crop && !(drag && tool === 'crop')"
+          class="vid__crop"
+          :style="box(crop)"
+          tabindex="0"
+          role="group"
+          :aria-label="t('video.cropBox', { w: crop.w, h: crop.h })"
+          :data-rect="`${crop.x},${crop.y},${crop.w},${crop.h}`"
+          data-testid="video-crop-box"
+          @keydown="cropKey"
+          @pointerdown.stop
+        />
+        <div v-if="dragRect" :class="tool === 'crop' ? 'vid__crop' : 'vid__region vid__region--drag'" :style="box(dragRect)" />
       </div>
     </div>
 
@@ -282,9 +370,46 @@ onBeforeUnmount(() => {
       <span class="text-caption text-medium-emphasis vid__time" data-testid="video-time">{{ seconds(nowMs) }} / {{ seconds(durationMs) }} s</span>
     </div>
 
+    <div v-if="!applying && durationMs" class="vid__panel" data-testid="video-edit">
+      <div class="vid__head">
+        <h3 class="text-subtitle-2">{{ t('video.editTitle') }}</h3>
+        <v-btn-toggle v-model="tool" mandatory density="compact" variant="outlined" color="primary" divided :aria-label="t('video.tool')" data-testid="video-tool">
+          <v-btn value="mosaic" size="small" prepend-icon="mdi-checkerboard" data-testid="video-tool-mosaic">{{ t('video.toolMosaic') }}</v-btn>
+          <v-btn value="crop" size="small" prepend-icon="mdi-crop" data-testid="video-tool-crop">{{ t('video.toolCrop') }}</v-btn>
+        </v-btn-toggle>
+      </div>
+      <p class="text-caption text-medium-emphasis mb-2">{{ tool === 'crop' ? t('video.cropHint') : t('video.hint') }}</p>
+      <div class="vid__row vid__row--trim" data-testid="video-trim">
+        <span class="text-body-2 vid__name">{{ t('video.trim') }}</span>
+        <v-range-slider
+          :model-value="[trim.fromMs, trim.toMs]"
+          :max="trimMax"
+          :step="100"
+          hide-details
+          density="compact"
+          color="primary"
+          strict
+          :aria-label="t('video.trim')"
+          data-testid="video-trim-range"
+          @update:model-value="setTrim"
+        />
+        <span class="text-caption text-medium-emphasis vid__range" data-testid="video-trim-label">{{ t('video.regionRange', { from: seconds(trim.fromMs), to: seconds(trim.toMs) }) }}</span>
+        <v-btn icon="mdi-restore" size="small" variant="text" :disabled="!edit?.trim" :title="t('video.trimReset')" data-testid="video-trim-reset" @click="resetTrim" />
+      </div>
+      <div class="vid__row vid__row--crop">
+        <span class="text-body-2 vid__name">{{ t('video.toolCrop') }}</span>
+        <span class="text-body-2" data-testid="video-crop-label">{{ crop ? t('video.cropSize', { w: crop.w, h: crop.h }) : t('video.cropNone') }}</span>
+        <span />
+        <v-btn icon="mdi-restore" size="small" variant="text" :disabled="!crop" :title="t('video.cropReset')" data-testid="video-crop-reset" @click="resetCrop" />
+      </div>
+      <p class="text-body-2 mt-1 mb-0" data-testid="video-result">
+        {{ t('video.result', { s: seconds(result.durationMs), w: result.w, h: result.h, size: estimate }) }}
+      </p>
+      <v-alert v-if="edited && !hasEdit(edit)" type="success" variant="tonal" density="compact" class="mt-2" data-testid="video-edited">{{ t('video.edited', edited) }}</v-alert>
+    </div>
+
     <div class="vid__panel">
       <h3 class="text-subtitle-2">{{ t('video.title') }}</h3>
-      <p class="text-caption text-medium-emphasis mb-2">{{ t('video.hint') }}</p>
       <v-alert v-if="mosaicApplied && !regions.length" type="success" variant="tonal" density="compact" class="mb-2" data-testid="video-applied">{{ t('video.applied') }}</v-alert>
       <p v-if="!regions.length" class="text-caption text-medium-emphasis" data-testid="video-no-regions">{{ t('video.noRegions') }}</p>
       <div v-for="(r, i) in regions" :key="r.id" class="vid__row" :data-testid="`video-region-${i}`">
@@ -315,9 +440,9 @@ onBeforeUnmount(() => {
           <v-btn size="small" variant="text" data-testid="video-cancel" @click="cancel">{{ t('common.cancel') }}</v-btn>
         </div>
       </template>
-      <template v-else-if="regions.length">
-        <v-alert type="warning" variant="tonal" density="compact" class="mt-2" data-testid="video-pending">{{ t('video.pending') }}</v-alert>
-        <v-btn color="primary" class="mt-2" prepend-icon="mdi-checkerboard" data-testid="video-apply" @click="apply">{{ t('video.apply') }}</v-btn>
+      <template v-else-if="pending">
+        <v-alert type="warning" variant="tonal" density="compact" class="mt-2" data-testid="video-pending">{{ regions.length ? t('video.pending') : t('video.editPending') }}</v-alert>
+        <v-btn color="primary" class="mt-2" :prepend-icon="regions.length ? 'mdi-checkerboard' : 'mdi-content-cut'" data-testid="video-apply" @click="apply">{{ hasEdit(edit) ? t('video.applyEdit') : t('video.apply') }}</v-btn>
       </template>
     </div>
 
@@ -350,6 +475,12 @@ onBeforeUnmount(() => {
   background: repeating-conic-gradient(rgba(31, 95, 191, 0.45) 0 25%, rgba(255, 255, 255, 0.35) 0 50%) 0 0 / 16px 16px;
 }
 .vid__region--drag { border-color: #1f5fbf; }
+.vid__overlay--crop { cursor: cell; }
+/* The kept area: everything outside it is dimmed, live. */
+.vid__crop { position: absolute; border: 2px solid #f5b400; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55); pointer-events: auto; }
+.vid__crop:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.vid__frame { overflow: hidden; }
+.vid__head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
 .vid__label { position: absolute; top: 2px; left: 4px; font: 600 12px/1 system-ui, sans-serif; color: #fff; text-shadow: 0 0 2px #000; }
 .vid__controls { display: flex; align-items: center; gap: 8px; }
 .vid__scrubber { flex: 1; }
