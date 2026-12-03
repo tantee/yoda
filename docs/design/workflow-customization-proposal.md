@@ -1,6 +1,6 @@
 # Workflows that fit the work: a built-in library, customization, and AI choosing the workflow (proposal)
 
-Status: **proposal, awaiting owner decisions (§12)**. No feature code in this change.
+Status: **approved 2026-12-03**: the owner approved every §12 recommendation (D1–D14) as written. Phase A is next.
 
 Owner request: "Now every job goes through the same workflow. I don't want one size fits all. Make workflows
 customizable, have common templated workflows built in, and let AI determine the proper workflow."
@@ -506,6 +506,8 @@ Floors show as locked 🔒 in the editor and fail validation if removed.
 Phase A alone answers most of the request: the library plus AI selection ends "one size fits all" without an editor.
 
 ## 12. Decisions for the owner
+
+All approved by the owner on 2026-12-03, as recommended.
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
