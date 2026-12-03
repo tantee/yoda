@@ -1,3 +1,4 @@
+import { liveWorkflows } from '../workflow/catalog.js'
 import { infraSummary } from '../infra/ai.js'
 import { aiIntakeOn, isExtensionOnlyTemplate, type WorkflowTemplateDef } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
@@ -95,11 +96,14 @@ export async function loadProjectContext(
       .innerJoin(people, eq(people.id, projectMembers.personId))
       .where(eq(projectMembers.projectId, projectId))
       .orderBy(asc(people.displayName), asc(people.id)),
-    db
-      .select({ key: workflowTemplates.key, definition: workflowTemplates.definition })
-      .from(workflowTemplates)
-      .where(opts.templateKeys ? inArray(workflowTemplates.key, opts.templateKeys.length ? opts.templateKeys : ['']) : undefined)
-      .orderBy(asc(workflowTemplates.key), desc(workflowTemplates.version)),
+    // A work item's own workflow (archived or not), else the workflows the project offers (workflow customization §6.1).
+    opts.templateKeys
+      ? db
+          .select({ key: workflowTemplates.key, definition: workflowTemplates.definition })
+          .from(workflowTemplates)
+          .where(inArray(workflowTemplates.key, opts.templateKeys.length ? opts.templateKeys : ['']))
+          .orderBy(asc(workflowTemplates.key), desc(workflowTemplates.version))
+      : liveWorkflows(db, projectId).then((ws) => ws.map((w) => ({ key: w.key, definition: w.def as unknown }))),
     db
       .select({ title: knowledgeEntries.title, type: knowledgeEntries.type, status: knowledgeEntries.status })
       .from(knowledgeEntries)

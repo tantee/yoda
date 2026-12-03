@@ -38,7 +38,7 @@ export function requestRoutes(app: FastifyInstance): void {
       .where(eq(workItems.id, id))
     if (!w || w.requesterId !== request.me.id) throw notFound()
     const pw = await projectWorkflows(db(), w.projectId)
-    return (await listTemplates(db()))
+    return (await listTemplates(db(), w.projectId))
       .filter((t) => pw.templates.has(t.key))
       .map((t) => ({ key: t.key, name: t.name, description: t.description ?? null, current: t.key === w.current }))
   })

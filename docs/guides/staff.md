@@ -160,6 +160,42 @@ Each work item runs one **workflow**: the steps it goes through and who does wha
 - **Project settings** (*Members & settings → Project workflows*): PMs and admins choose which workflows the project
   uses and the default for each request type. Only an admin marks a project as a clinical system.
 
+### Editing workflows (1.36)
+
+**Workflows** in the rail (under Projects) lists three groups: the project's own workflows (pick the project at the
+top), the department's, and Yoda's built-in ones. Built-in workflows cannot be edited; **Clone to edit** copies one
+into the department (admins) or into a project (that project's PMs and admins), or start from **New workflow**
+(three steps: intake, do the work, close) or **Import** a file another Yoda exported.
+
+- **The editor.** The diagram at the top shows the steps in order and, inside each, the tasks that run side by side
+  (no *Starts after*) or one after another. Click a step or a task to edit it in the side panel (a dialog on a
+  phone). For each task: its type (person, review, approval, AI), role, title and instructions in Thai and English,
+  what it starts after, an AI capability or a runner agent with its preset and goal, a file template for runner
+  tasks, and a service level (start within minutes, finish within hours). For each step: its name and what the
+  requester sees for it.
+- **Skip rules.** A step or a task can be **optional**: Yoda skips it when one of its rules holds (the request type,
+  the priority, the item has no repository, the project has no test environment, the requester confirmed a chat
+  summary) and writes why on the timeline. The first and last steps and policy approvals are never skipped.
+- **Keys.** A department or project workflow's key starts with `x-` (built-in keys never do).
+- **Checks.** **Check** saves the draft and lists what to fix: no dead ends, every reference valid, the presets and
+  file templates exist, and the last step keeps an approval by the requester or a PM so nothing closes silently.
+  Tasks a policy floor rests on are locked 🔒: you can reword them but not remove them or change their type or role,
+  and a floor the original had can never be removed. A floor's QC and PM approvals must come after the work that
+  changes the system, outside the first step, and never be optional. Agent presets only a person may start (such as
+  write presets) are not offered. A role nobody in the project holds is a warning only.
+- **Draft and publish.** Edits stay in a draft (one per workflow, saved with **Check**) until **Publish**, which
+  makes a new version. New work uses it; open items stay on the version they started with. **⋯ → Move open
+  items…** lists them and moves the ones that are safe (their current step and tasks exist in the new version, no
+  approval already given is dropped, and every task that would sit in a step they passed is already done); the rest
+  say why not.
+- **When the original changes.** A clone shows **Original updated** when its source publishes a new version: use it
+  as a new draft (your policy locks still apply) or keep yours.
+- **Export and import.** **⋯ → Export file** saves a JSON file; **Import** brings one in as a draft and checks it
+  in full. A file that would remove a policy approval or names a preset or file template this Yoda lacks is
+  refused. **⋯ → Archive** retires a workflow (projects that defaulted to it fall back); **Restore** brings it back.
+- A project's own workflows show up in the create dialog and the PM's workflow choices for that project; the chat
+  secretary's request catalogue lists the built-in and department ones.
+
 ## Chat and the AI secretary
 
 **Chat** is where you talk to the AI secretary. **My assistant** is your personal thread; projects and work items

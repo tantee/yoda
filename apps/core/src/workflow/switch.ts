@@ -41,7 +41,7 @@ export async function switchWorkflow(
   const old = await definitionOf(tx, item)
   // Every floor the item has ever needed stays (D5): the current workflow's tags, its request type's and its words'.
   const required = [
-    ...new Set<PolicyTag>([...(old.policyTags ?? []), ...requiredTags({ type: item.requestType, text: `${item.title}\n${item.description}` })]),
+    ...new Set<PolicyTag>([...(old.policyTags ?? []), ...requiredTags({ type: item.requestType, text: `${item.title}\n${item.description}` }, pw.typeFloors)]),
   ].sort()
   const gaps = floorGaps(target.def, required, pw.clinical)
   if (gaps.length) throw new HttpError(422, { error: 'invalid_state', reason: 'policy_floor', missing: gaps })

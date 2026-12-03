@@ -6,7 +6,17 @@ selection at intake and in the create dialog (high / medium / low), the policy f
 (D3), switching (D9), the OPS and OWNER roles (D11), incidents (D12) and the create dialog preselect (D14).
 Notes from building it: attempts a switch leaves behind keep their workflow version (`tasks.template_id`), so the
 timeline and task pages still read them; service levels are checked with the secretary's 15-minute sweep; an admin
-override of a floor is not built (none is needed while the floors are the four tags). Phases B–D are next.
+override of a floor is not built (none is needed while the floors are the four tags). **Phase B shipped in 1.36.0**:
+department and project workflows, clone to edit, the visual editor with parallel tasks (D7), skip rules, checks,
+locked policy floors (D5), drafts and versions with safe moves (D8), permissions (D6), JSON import and export, the
+department policy and the audit. Notes from building it: keys are unique across scopes (a clone gets a new key and
+never shadows its original, unlike §6.1's same-key rule); "Original updated" takes the original's new version as a
+draft or dismisses it, rather than merging (once adopted, the editor shows its changes against the published version); skip rules use five facts (request type,
+priority, no repository, no test environment, intake confirmed); project workflows are offered in their project but
+not in the chat secretary's request catalogue, which lists built-in and department ones. After the security review:
+floor approvals count only where placed after the system-changing work, outside intake and never optional (checked
+at publish and at run time); the AI never completes one; moves refuse any undone task left behind; custom keys start
+with `x-`; presets a workflow cannot start are refused at publish. Phases C–D are next.
 
 Owner request: "Now every job goes through the same workflow. I don't want one size fits all. Make workflows
 customizable, have common templated workflows built in, and let AI determine the proper workflow."

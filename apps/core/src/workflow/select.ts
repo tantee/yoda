@@ -1,4 +1,5 @@
 import {
+  effectiveTypeFloors,
   isExtensionOnlyTemplate,
   ProjectWorkflowSettings,
   WorkflowConfidence,
@@ -10,6 +11,7 @@ import {
 import { and, asc, desc, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AiGateway } from '../ai/gateway.js'
+import { liveWorkflows, workflowPolicy } from './catalog.js'
 import { projectContextBlock } from '../ai/project-context.js'
 import type { Db, Tx } from '../db/client.js'
 import { projects, workflowChoices, workflowTemplates } from '../db/schema.js'
@@ -33,6 +35,8 @@ export type ProjectWorkflows = {
   settings: ProjectWorkflowSettings
   /** The latest version of every workflow the project offers (extension-only ones never), by key. */
   templates: Map<string, ProjectWorkflow>
+  /** Floors per request type: the built-in ones and the department's (D5). */
+  typeFloors: Record<string, PolicyTag[]>
 }
 
 /** The fallback when nothing else decides: the workflow for a change to an existing system. */
@@ -47,15 +51,12 @@ export async function projectWorkflows(db: Conn, projectId: string | null): Prom
         .where(eq(projects.id, projectId))
     : []
   const settings = ProjectWorkflowSettings.parse(p?.settings ?? {})
-  const rows = await db
-    .select({ id: workflowTemplates.id, key: workflowTemplates.key, version: workflowTemplates.version, definition: workflowTemplates.definition })
-    .from(workflowTemplates)
-    .orderBy(asc(workflowTemplates.key), desc(workflowTemplates.version))
+  const policy = await workflowPolicy(db)
   const templates = new Map<string, ProjectWorkflow>()
   const disabled = new Set(settings.disabled)
-  for (const r of rows) {
-    if (templates.has(r.key) || isExtensionOnlyTemplate(r.key) || disabled.has(r.key)) continue
-    templates.set(r.key, { id: r.id, version: r.version, def: r.definition as WorkflowTemplateDef })
+  for (const r of await liveWorkflows(db, projectId, { policy })) {
+    if (isExtensionOnlyTemplate(r.key) || disabled.has(r.key)) continue
+    templates.set(r.key, { id: r.id, version: r.version, def: r.def })
   }
   return {
     projectId,
@@ -64,6 +65,7 @@ export async function projectWorkflows(db: Conn, projectId: string | null): Prom
     clinical: p?.clinical ?? false,
     settings,
     templates,
+    typeFloors: effectiveTypeFloors(policy),
   }
 }
 
@@ -140,7 +142,7 @@ export async function suggestWorkflow(
   input: SuggestInput,
 ): Promise<Omit<WorkflowSuggestion, 'suggestionId'> & { replaced: string | null }> {
   const floor: FloorInput = { type: input.type, text: `${input.title}\n${input.description}`, signals: input.signals }
-  const required = requiredTags(floor)
+  const required = requiredTags(floor, pw.typeFloors)
   const fallback = (reason: LocalizedText) => {
     const key = withinFloors(pw, defaultKey(pw, input.type), required) ?? defaultKey(pw, input.type)
     return { key, confidence: 'low' as const, reason, alternatives: [], requiredTags: required, source: 'default' as const, replaced: null }

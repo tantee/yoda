@@ -4,6 +4,75 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.36.0 — 2026-12-03
+
+Workflows that fit the work, phase B: department and project workflows, edited in a visual Thai-first editor
+([proposal](docs/design/workflow-customization-proposal.md): D5–D8, §6). Upgrading runs one migration
+(`0051_workflow_editor`: the workflow registry, drafts and the department policy); existing workflows are registered
+as built-in and work items keep their workflow and version. Runners need no update.
+
+### Department and project workflows
+
+- **Workflows** in the rail (Projects group) lists the project's own workflows, the department's and Yoda's built-in
+  ones. Built-in workflows are read-only: **Clone to edit** copies one into the department (admins) or a project (its
+  PMs and admins, D6), with a new key and a link to the original; **New workflow** starts from three steps (intake,
+  do the work, close).
+- Keys are unique across all scopes, so a clone never shadows the workflow it came from (the proposal let a project
+  key win over a built-in one; one key per workflow keeps items, choices and exports unambiguous).
+- A project's own workflows are offered in that project (the create dialog, the AI's choice, the project's workflow
+  settings); the chat secretary's request catalogue lists built-in and department ones.
+- When the original publishes a new version, a clone shows **Original updated**: take it as a new draft (the
+  clone's policy locks still apply) or keep yours.
+
+### The editor
+
+- A diagram of the steps with the tasks that run side by side in each (D7: tasks without *Starts after* run in
+  parallel), and a side panel (a dialog on a phone) for the selected step or task: type, role, Thai and English title
+  and instructions, what it starts after, the AI capability or runner agent with its preset, goal and web lookup, a
+  file template for runner tasks, a service level, the test-deployment gate and the defect hold.
+- **Skip rules**: a step or task can be optional, skipped when the request type or priority matches, the item has no
+  repository, the project has no test environment, or the requester confirmed a chat summary. The engine records it
+  (`work_item.step_skipped`; a skipped task closes with "Skipped by rule"). First and last steps and policy approvals
+  are never optional.
+- **Checks** with every problem placed on its step or task, in Thai and English: no dead ends, valid references and
+  dependencies, presets and file templates that exist in scope, a last step closed by a requester or PM approval
+  that is never skipped, and roles nobody holds (a warning).
+- **Policy floors can never be removed** (D5): tasks a floor rests on are locked 🔒 (wording only), a floor tag the
+  original or a published version carried stays, and a skip rule that could drop a floor approval is refused.
+- **Drafts and versions** (D8): edits stay in one draft per workflow until **Publish** makes a new version; a publish
+  over a newer version is refused (`draft_stale`). Open items stay on their version; **Move open items** moves the
+  safe ones (their step and tasks still exist, no given approval is dropped, nothing new lands in a passed step;
+  `work_item.version_moved`) and says why for the rest.
+- **Export and import** as JSON (`yoda-workflow`, format 1). Imports land as a draft and are checked in full; a file
+  that removes a policy approval or names a missing preset or file template is refused. **Archive** retires a
+  workflow (project defaults pointing at it are cleared); **Restore** brings it back.
+
+### Safety rules (security review)
+
+- **Floor approvals sit where they mean something.** A QC or PM approval counts for the `production` or `clinical`
+  floor only outside the first (intake) step, never optional or in an optional step, with its required role, and
+  after every task that changes the system (an AI task other than a text draft, a test deployment): in a later
+  step or depending on it in the same step. Checked when publishing and again at run time (creating, choosing and
+  switching a workflow), so a version that breaks it never serves a request needing the floor. All built-ins pass.
+- **The AI never completes a floor approval**: chat intake in auto-assign projects accepts only the intake step's
+  PM tasks that no floor counts, and a skip rule never skips one.
+- **Moves never leave work behind**: an open item moves only when every non-optional task that ends up before its
+  current step is already done, and every floor approval it has not given is still ahead (a reorder or a task
+  moved back is refused, `task_behind` / `floor_behind`).
+- **Custom keys start with `x-`**: department and project workflows have their own namespace, so a release always
+  installs a new built-in workflow.
+- **Presets a workflow step cannot start** (write presets such as `tests`, which only a person starts) are refused
+  when publishing (`preset_not_workflow`) and not offered in the editor.
+
+### Department policy
+
+- Admins set extra policy floors per request type on top of Yoda's (which stay locked), and hide built-in workflows
+  the department does not use. The page warns when the workflows serving a request type lack its floors.
+- Every create, clone, publish, archive, import, move and policy change is in the settings audit (source
+  `workflows`), with readable verbs in the change log.
+
+- Docs: the staff guide (en/th) has "Editing workflows"; the admin guide has "Department workflows and policy".
+
 ## 1.35.0 — 2026-12-03
 
 Yoda Tester works without a Yoda: capture offline, keep the report in the browser, and export it as a .zip, a GitLab

@@ -344,6 +344,26 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
 - **Learning data**: `workflow_choices` rows of "do not send to AI" projects and of requests needing the patient-data
   or access floor are marked (`no_ai`, `sensitive`) and never read for learning.
 
+### Department workflows and policy (1.36)
+
+- **Workflows** in the rail lists built-in, department and project workflows. Admins clone a built-in one into the
+  department or any project, edit department workflows, and publish them; a project's PMs edit that project's own
+  (D6). Keys are unique across all scopes and custom ones start with `x-`, so a clone never shadows a built-in one
+  and a release always installs its built-in workflows.
+- **Department workflow policy** (on the Workflows page, admins only): extra policy floors per request type, on top of
+  the ones Yoda ships (those are locked and can only be added to), and built-in workflows the department does not
+  use (hidden from every project; work already on them carries on). It warns when no workflow serving a request type
+  has the floors set for it.
+- Every publish, archive, restore, import, adopted original update, move of open items and policy change is in the
+  settings audit (*Change log*, source *workflows*).
+- Floor approvals (QC and PM for `production`, the held QC approval for `clinical`) count only after every task that
+  changes the system, outside the first step and never optional; the AI never completes one. Checked when publishing
+  and when a workflow is chosen for a request.
+- Publishing makes a new version; open items stay on theirs unless a PM or admin moves the safe ones (D8). Optional
+  steps and tasks are skipped by their rules (`work_item.step_skipped`, a task closed with "Skipped by rule").
+- Upgrading runs migration `0051_workflow_editor` (the workflow registry, drafts and the department policy);
+  existing workflows are registered as built-in.
+
 ## Code hosts (GitLab and GitHub)
 
 **System settings → Code hosts** lists every GitLab Yoda is connected to: the hospital's own, gitlab.com, or two

@@ -1,3 +1,4 @@
+import { liveWorkflows } from '../workflow/catalog.js'
 import {
   ACTIVE_TASK_STATES,
   KEY_EVENT_TYPES,
@@ -898,19 +899,16 @@ async function deliveredText(db: Conn, me: Me, workItemId: string, def: Workflow
   return typeof text === 'string' && text.trim() ? text : null
 }
 
-/** Latest version of every template, sorted by key. */
-export async function listTemplates(db: Conn): Promise<WorkflowTemplateSummary[]> {
-  const rows = await db
-    .select()
-    .from(workflowTemplates)
-    .orderBy(asc(workflowTemplates.key), desc(workflowTemplates.version))
-  const seen = new Set<string>()
+/**
+ * Latest version of every workflow offered in `projectId` (null: department-wide, without any project's own), sorted
+ * by key: built-in ones the department does not hide, department ones, the project's own; never archived ones.
+ */
+export async function listTemplates(db: Conn, projectId: string | null = null, opts: { includeHidden?: boolean } = {}): Promise<WorkflowTemplateSummary[]> {
   const out: WorkflowTemplateSummary[] = []
-  for (const r of rows) {
+  for (const r of await liveWorkflows(db, projectId, opts)) {
     // Extension-only templates (defect) are never offered for manual creation.
-    if (seen.has(r.key) || isExtensionOnlyTemplate(r.key)) continue
-    seen.add(r.key)
-    const def = r.definition as WorkflowTemplateDef
+    if (isExtensionOnlyTemplate(r.key)) continue
+    const def = r.def
     out.push(
       WorkflowTemplateSummary.parse({
         key: r.key,
@@ -921,6 +919,7 @@ export async function listTemplates(db: Conn): Promise<WorkflowTemplateSummary[]
         policyTags: def.policyTags ?? [],
         requestTypes: def.intake?.types.map((t) => t.type) ?? [],
         fastTrack: !!def.fastTrack,
+        scope: r.scope,
         steps: def.steps.map((s) => ({ key: s.key, name: s.name })),
       }),
     )

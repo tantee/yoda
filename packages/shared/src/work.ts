@@ -53,6 +53,22 @@ export type TaskCapability = z.infer<typeof TaskCapability>
 export const TemplateRole = z.enum([...ProjectRole.options, 'REQUESTER'])
 export type TemplateRole = z.infer<typeof TemplateRole>
 
+/**
+ * A condition over facts Yoda knows (workflow library §8.1), never the AI's opinion: the request type it was filed as,
+ * its priority, whether it has a linked repository or the project a test environment, whether the requester confirmed
+ * a chat summary. An optional step or task is skipped when any of its rules holds as it opens.
+ */
+export const SkipRule = z.discriminatedUnion('fact', [
+  z.object({ fact: z.literal('request-type'), in: z.array(z.string().regex(/^[a-z][a-z0-9-]{1,39}$/)).min(1).max(20) }),
+  z.object({ fact: z.literal('priority'), in: z.array(Priority).min(1) }),
+  z.object({ fact: z.literal('no-repository') }),
+  z.object({ fact: z.literal('no-test-environment') }),
+  z.object({ fact: z.literal('intake-confirmed') }),
+])
+export type SkipRule = z.infer<typeof SkipRule>
+export const SKIP_FACTS = ['request-type', 'priority', 'no-repository', 'no-test-environment', 'intake-confirmed'] as const
+export type SkipFact = (typeof SKIP_FACTS)[number]
+
 export const TemplateTask = z.object({
   key: z.string().regex(keyRe),
   type: TaskType,
@@ -102,6 +118,9 @@ export const TemplateTask = z.object({
     })
     .refine((v) => v.respondMinutes !== undefined || v.completeHours !== undefined, 'sla needs a limit')
     .optional(),
+  /** May be skipped by its rules (`skipWhen`, any holds): accepted at once with a note, its dependents go on. */
+  optional: z.boolean().optional(),
+  skipWhen: z.array(SkipRule).max(5).optional(),
 })
 export type TemplateTask = z.infer<typeof TemplateTask>
 
@@ -110,6 +129,9 @@ export const TemplateStep = z.object({
   name: LocalizedText,
   /** What the requester sees for this step ("ทีมกำลังเตรียมข้อมูล"); the portal's glossary or `name` otherwise. */
   requesterName: LocalizedText.optional(),
+  /** Skipped as a whole when one of its rules holds as the item reaches it (never the first or the last step). */
+  optional: z.boolean().optional(),
+  skipWhen: z.array(SkipRule).max(5).optional(),
   tasks: z.array(TemplateTask).min(1),
 })
 export type TemplateStep = z.infer<typeof TemplateStep>
@@ -189,31 +211,81 @@ export const WorkflowTemplateDef = z.object({
 })
 export type WorkflowTemplateDef = z.infer<typeof WorkflowTemplateDef>
 
+/**
+ * Where a floor approval may sit (security review of PR #101): never in the first (intake) step, where the AI may
+ * complete tasks and nothing has been done yet; never optional or in an optional step; and after every task that
+ * changes the system (an AI task other than a text draft, a test deployment): in a later step, or in the same step
+ * depending on it (directly or through other tasks).
+ */
+function floorPlaced(def: WorkflowTemplateDef, stepIndex: number, task: TemplateTask): boolean {
+  const step = def.steps[stepIndex]!
+  if (stepIndex === 0 || step.optional || task.optional) return false
+  const deps = new Map(step.tasks.map((t) => [t.key, t.dependsOn] as const))
+  const before = new Set<string>()
+  const walk = (k: string) => {
+    for (const d of deps.get(k) ?? []) if (!before.has(d)) (before.add(d), walk(d))
+  }
+  walk(task.key)
+  return def.steps.every((s, si) => s.tasks.every((t) => !changesSystem(t) || si < stepIndex || (si === stepIndex && before.has(t.key))))
+}
+
+/** A task that changes the system a floor approval must come after: an AI task other than a text draft, a test deployment. */
+export function changesSystem(t: TemplateTask): boolean {
+  return (t.type === 'ai' && !!t.capability && t.capability !== 'draft-text') || t.gate === 'test-deployment'
+}
+
+/** The tasks of `def` that count for `tag`'s floor (each placed where floorPlaced allows); empty when none do. */
+export function floorTasks(def: WorkflowTemplateDef, tag: PolicyTag): TemplateTask[] {
+  const out: TemplateTask[] = []
+  const approvals = (role: string, extra: (t: TemplateTask) => boolean = () => true) =>
+    def.steps.flatMap((s, si) => s.tasks.filter((t) => t.type === 'approval' && t.role === role && extra(t) && floorPlaced(def, si, t)))
+  const firstStepOwner = () => (def.steps[0]?.tasks ?? []).filter((t) => t.type === 'approval' && t.role === 'OWNER' && !t.optional)
+  switch (tag) {
+    case 'clinical':
+      out.push(...approvals('QC', (t) => t.heldByBlockingDefects === true))
+      break
+    case 'patient-data':
+    case 'access':
+      out.push(...firstStepOwner())
+      break
+    case 'production': {
+      const gates = def.steps.flatMap((s) => (s.optional ? [] : s.tasks.filter((t) => t.gate === 'infra-change' && !t.optional)))
+      const qc = approvals('QC')
+      const pm = approvals('PM')
+      if (qc.length && pm.length) out.push(...qc, ...pm)
+      out.push(...gates)
+      break
+    }
+  }
+  return out
+}
+
+/** Keys of the tasks any of `def`'s policy floors rest on: never skipped, never completed by the AI. */
+export function floorApprovalKeys(def: WorkflowTemplateDef): Set<string> {
+  return new Set(def.policyTags.flatMap((tag) => floorTasks(def, tag).map((t) => t.key)))
+}
+
 /** What each policy tag requires of a workflow, in words (the editor and errors) and as a check. */
 export const POLICY_FLOORS: Record<PolicyTag, { th: string; en: string; check: (def: WorkflowTemplateDef) => boolean }> = {
   clinical: {
-    th: 'ต้องมีการอนุมัติขึ้นระบบโดย QC ที่ถูกระงับเมื่อมีข้อบกพร่องร้ายแรง',
-    en: 'a QC release approval held by blocking defects',
-    check: (def) => allTasks(def).some((t) => t.type === 'approval' && t.role === 'QC' && t.heldByBlockingDefects === true),
+    th: 'ต้องมีการอนุมัติขึ้นระบบโดย QC ที่ถูกระงับเมื่อมีข้อบกพร่องร้ายแรง หลังงานแก้ไขระบบทั้งหมด ไม่อยู่ในขั้นแรก และข้ามไม่ได้',
+    en: 'a QC release approval held by blocking defects, after every task that changes the system, outside the first step and never optional',
+    check: (def) => floorTasks(def, 'clinical').length > 0,
   },
   'patient-data': {
     th: 'ต้องให้เจ้าของข้อมูล (OWNER) อนุมัติในขั้นแรก ก่อนเริ่มทำงาน',
     en: 'a data owner (OWNER) approval in the first step, before any work',
-    check: (def) => def.steps[0]!.tasks.some((t) => t.type === 'approval' && t.role === 'OWNER'),
+    check: (def) => floorTasks(def, 'patient-data').length > 0,
   },
   production: {
-    th: 'ต้องมีการอนุมัติโดย QC และ PM หรือผ่านกฎอนุมัติของการเปลี่ยนแปลงโครงสร้างพื้นฐาน',
-    en: 'QC and PM approvals, or the infrastructure change approval rules (an infra-change gate)',
-    check: (def) => {
-      const ts = allTasks(def)
-      const approves = (role: string) => ts.some((t) => t.type === 'approval' && t.role === role)
-      return (approves('QC') && approves('PM')) || ts.some((t) => t.gate === 'infra-change')
-    },
+    th: 'ต้องมีการอนุมัติโดย QC และ PM หลังงานแก้ไขระบบทั้งหมด ไม่อยู่ในขั้นแรก และข้ามไม่ได้ หรือผ่านกฎอนุมัติของการเปลี่ยนแปลงโครงสร้างพื้นฐาน',
+    en: 'QC and PM approvals after every task that changes the system, outside the first step and never optional, or the infrastructure change approval rules (an infra-change gate)',
+    check: (def) => floorTasks(def, 'production').length > 0,
   },
   access: {
     th: 'ต้องให้เจ้าของระบบ (OWNER) อนุมัติในขั้นแรก',
     en: 'a system owner (OWNER) approval in the first step',
-    check: (def) => def.steps[0]!.tasks.some((t) => t.type === 'approval' && t.role === 'OWNER'),
+    check: (def) => floorTasks(def, 'access').length > 0,
   },
 }
 
@@ -242,65 +314,109 @@ export function executorFor(type: TaskType): TaskExecutor {
   return type === 'ai' ? 'ai' : 'human'
 }
 
-/** Returns a list of problems; empty means the template is valid. */
-export function validateTemplate(def: WorkflowTemplateDef): string[] {
-  const problems: string[] = []
+/**
+ * One problem with a workflow definition: a stable `code` (the portal words it, Thai first), where it is (`step`,
+ * `task`), the values the words need (`params`) and an English message (logs, seed errors, the API). `error`s refuse
+ * publishing; `warning`s are shown only.
+ */
+export type WorkflowProblem = {
+  code: string
+  severity: 'error' | 'warning'
+  step?: string
+  task?: string
+  params?: Record<string, string>
+  message: string
+}
+
+/** The definition as it runs when every optional step and task is skipped (the lightest it can get). */
+export function withoutOptional(def: WorkflowTemplateDef): WorkflowTemplateDef {
+  const steps = def.steps
+    .filter((s) => !s.optional)
+    .map((s) => ({ ...s, tasks: s.tasks.filter((t) => !t.optional) }))
+    .filter((s) => s.tasks.length > 0)
+  return { ...def, steps: steps.length ? steps : def.steps.slice(0, 1).map((s) => ({ ...s, tasks: [] })) }
+}
+
+/**
+ * The structural checks every workflow passes (built-in or customized): keys, dependencies, task kinds, the policy
+ * floors of its tags (also when every optional part is skipped: a skip rule can never drop a floor), the floors of
+ * the request types it serves (`requestTypeFloors`, the department's on top of the built-in ones), and its intake.
+ */
+export function workflowProblems(
+  def: WorkflowTemplateDef,
+  requestTypeFloors: Record<string, readonly PolicyTag[]> = REQUEST_TYPE_FLOORS,
+): WorkflowProblem[] {
+  const out: WorkflowProblem[] = []
+  const err = (code: string, message: string, where: { step?: string; task?: string; params?: Record<string, string> } = {}) =>
+    out.push({ code, severity: 'error', message, ...where })
   const stepKeys = new Set<string>()
   const taskKeys = new Set<string>()
-  for (const step of def.steps) {
-    if (stepKeys.has(step.key)) problems.push(`duplicate step key: ${step.key}`)
+  def.steps.forEach((step, si) => {
+    if (stepKeys.has(step.key)) err('duplicate_step', `duplicate step key: ${step.key}`, { step: step.key })
     stepKeys.add(step.key)
+    if (step.skipWhen?.length && !step.optional) err('skip_not_optional', `step ${step.key} has skip rules but is not optional`, { step: step.key })
+    if (step.optional && si === 0) err('optional_first_step', `the first step (${step.key}) cannot be optional`, { step: step.key })
+    if (step.optional && si === def.steps.length - 1 && si > 0) err('optional_last_step', `the last step (${step.key}) cannot be optional`, { step: step.key })
     const earlierInStep = new Set<string>()
     step.tasks.forEach((task, i) => {
-      if (taskKeys.has(task.key)) problems.push(`duplicate task key: ${task.key}`)
+      const at = { step: step.key, task: task.key }
+      if (taskKeys.has(task.key)) err('duplicate_task', `duplicate task key: ${task.key}`, at)
       taskKeys.add(task.key)
       for (const dep of task.dependsOn) {
         if (!earlierInStep.has(dep)) {
-          problems.push(`task ${task.key} depends on ${dep}, which is not an earlier task in step ${step.key}`)
+          err('bad_dependency', `task ${task.key} depends on ${dep}, which is not an earlier task in step ${step.key}`, { ...at, params: { dep } })
         }
       }
       if ((task.type === 'review' || task.type === 'approval') && task.dependsOn.length === 0 && i > 0) {
-        problems.push(`${task.type} task ${task.key} must depend on an earlier task unless it is first in step ${step.key}`)
+        err('review_needs_dependency', `${task.type} task ${task.key} must depend on an earlier task unless it is first in step ${step.key}`, { ...at, params: { type: task.type } })
       }
-      if (task.type === 'ai' && !task.capability) problems.push(`ai task ${task.key} must declare a capability`)
-      if (task.type !== 'ai' && task.capability) problems.push(`task ${task.key} must not declare a capability (only ai tasks may)`)
-      if (task.capability === 'agent' && !task.agent) problems.push(`agent task ${task.key} must name its agent preset and goal`)
-      if (task.agent && task.capability !== 'agent') problems.push(`task ${task.key}: only agent tasks may have an agent block`)
-      if (task.gate && (task.type !== 'human' || task.role === 'REQUESTER')) problems.push(`gate task ${task.key} must be a staff human task`)
-      if (task.sla && task.role === 'REQUESTER') problems.push(`task ${task.key}: requester tasks have no SLA`)
-      if (task.heldByBlockingDefects && task.type !== 'approval') problems.push(`task ${task.key}: only approval tasks may be held by blocking defects`)
+      if (task.type === 'ai' && !task.capability) err('ai_needs_capability', `ai task ${task.key} must declare a capability`, at)
+      if (task.type !== 'ai' && task.capability) err('capability_not_ai', `task ${task.key} must not declare a capability (only ai tasks may)`, at)
+      if (task.capability === 'agent' && !task.agent) err('agent_needs_block', `agent task ${task.key} must name its agent preset and goal`, at)
+      if (task.agent && task.capability !== 'agent') err('agent_block_not_agent', `task ${task.key}: only agent tasks may have an agent block`, at)
+      if (task.gate && (task.type !== 'human' || task.role === 'REQUESTER')) err('gate_not_staff_human', `gate task ${task.key} must be a staff human task`, at)
+      if (task.sla && task.role === 'REQUESTER') err('requester_no_sla', `task ${task.key}: requester tasks have no SLA`, at)
+      if (task.heldByBlockingDefects && task.type !== 'approval') err('held_not_approval', `task ${task.key}: only approval tasks may be held by blocking defects`, at)
       if (task.fileTemplate && (!task.capability || task.capability === 'draft-text')) {
-        problems.push(`task ${task.key}: only runner-backed ai tasks (a runner capability or agent) may name a file template`)
+        err('file_template_not_runner', `task ${task.key}: only runner-backed ai tasks (a runner capability or agent) may name a file template`, at)
       }
       if (task.role === 'REQUESTER' && task.type !== 'human' && task.type !== 'approval') {
-        problems.push(`REQUESTER task ${task.key} must be a human or approval task`)
+        err('requester_task_type', `REQUESTER task ${task.key} must be a human or approval task`, at)
       }
+      if (task.skipWhen?.length && !task.optional) err('skip_not_optional', `task ${task.key} has skip rules but is not optional`, at)
       earlierInStep.add(task.key)
     })
-  }
+  })
+  const lightest = withoutOptional(def)
   for (const tag of new Set(def.policyTags)) {
-    if (!POLICY_FLOORS[tag].check(def)) problems.push(`policy ${tag} needs ${POLICY_FLOORS[tag].en}`)
+    if (!POLICY_FLOORS[tag].check(def)) err('policy_floor', `policy ${tag} needs ${POLICY_FLOORS[tag].en}`, { params: { tag } })
+    else if (!POLICY_FLOORS[tag].check(lightest)) err('skip_drops_floor', `policy ${tag}: a skip rule could drop ${POLICY_FLOORS[tag].en}`, { params: { tag } })
   }
   for (const t of def.intake?.types ?? []) {
-    for (const tag of REQUEST_TYPE_FLOORS[t.type] ?? []) {
-      if (!def.policyTags.includes(tag)) problems.push(`request type ${t.type} needs policy tag ${tag}`)
+    for (const tag of requestTypeFloors[t.type] ?? []) {
+      if (!def.policyTags.includes(tag)) err('request_type_floor', `request type ${t.type} needs policy tag ${tag}`, { params: { type: t.type, tag } })
     }
   }
   if (def.intake) {
     const first = def.steps[0]!
-    if (def.intake.step !== first.key) problems.push(`intake step ${def.intake.step} must be the first step (${first.key})`)
+    if (def.intake.step !== first.key) err('intake_not_first', `intake step ${def.intake.step} must be the first step (${first.key})`, { step: def.intake.step, params: { first: first.key } })
     else if (first.tasks.some((t) => t.type === 'ai' || t.role === 'REQUESTER')) {
-      problems.push(`intake step ${first.key} may only have staff human, review or approval tasks`)
+      err('intake_step_tasks', `intake step ${first.key} may only have staff human, review or approval tasks`, { step: first.key })
     }
     const types = def.intake.types.map((t) => t.type)
-    if (new Set(types).size !== types.length) problems.push('duplicate intake request type')
+    if (new Set(types).size !== types.length) err('duplicate_intake_type', 'duplicate intake request type')
     for (const t of def.intake.types) {
       const keys = t.fields.map((f) => f.key)
-      if (new Set(keys).size !== keys.length) problems.push(`duplicate intake field in ${t.type}`)
-      if (t.fields.filter((f) => f.kind === 'urgency').length > 1) problems.push(`more than one urgency field in ${t.type}`)
+      if (new Set(keys).size !== keys.length) err('duplicate_intake_field', `duplicate intake field in ${t.type}`, { params: { type: t.type } })
+      if (t.fields.filter((f) => f.kind === 'urgency').length > 1) err('urgency_twice', `more than one urgency field in ${t.type}`, { params: { type: t.type } })
     }
   }
-  return problems
+  return out
+}
+
+/** Returns a list of problems; empty means the template is valid. */
+export function validateTemplate(def: WorkflowTemplateDef): string[] {
+  return workflowProblems(def).map((p) => p.message)
 }
 
 export const WorkflowTemplateSummary = z.object({
@@ -313,6 +429,8 @@ export const WorkflowTemplateSummary = z.object({
   /** The request types this workflow serves in the chat intake. */
   requestTypes: z.array(z.string()).default([]),
   fastTrack: z.boolean().default(false),
+  /** Built-in, the department's or the project's own (workflow customization §6.1). */
+  scope: z.enum(['builtin', 'department', 'project']).default('builtin'),
   steps: z.array(z.object({ key: z.string(), name: LocalizedText })),
 })
 export type WorkflowTemplateSummary = z.infer<typeof WorkflowTemplateSummary>
@@ -491,6 +609,10 @@ export const EventType = z.enum([
    */
   'work_item.workflow_switched',
   'work_item.fast_tracked',
+  /** An optional step was skipped by its rule (payload `{ step, rule }`; workflow customization §8.1). */
+  'work_item.step_skipped',
+  /** A person moved the open item to a newer version of its workflow (D8; payload `{ key, from, to }`). */
+  'work_item.version_moved',
   /** A task passed its service level (payload `{ kind: 'respond' | 'complete' }`). */
   'task.sla_breached',
   'task.created', 'task.proposed', 'task.assigned', 'task.unassigned', 'task.started', 'task.accepted', 'task.rejected',
@@ -576,7 +698,7 @@ export type EventType = z.infer<typeof EventType>
  */
 export const KEY_EVENT_TYPES = [
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled', 'work_item.reopened',
-  'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
+  'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'code.mr_opened', 'code.mr_merged',
   'task.accepted', 'task.rejected',

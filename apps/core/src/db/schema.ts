@@ -97,6 +97,7 @@ import {
   type InfraPlan,
   type InfraPolicy,
   type ProjectWorkflowSettings,
+  type WorkflowPolicy,
   type InfraStepClaim,
   type InfraStepResult,
   type AssetRepoLink,
@@ -195,10 +196,51 @@ export const workflowTemplates = pgTable(
     key: text('key').notNull(),
     version: integer('version').notNull(),
     definition: jsonb('definition').notNull(),
+    /** Who published this version (customized workflows); null for built-in versions the seed wrote. */
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [unique('workflow_templates_key_version_unique').on(t.key, t.version)],
 )
+
+/**
+ * Who owns each workflow key (workflow customization §6.1): `builtin` (the seed's JSON files), `department` (admins
+ * edit) or `project` (that project's PMs and admins edit). A key belongs to one scope for good; a key with versions
+ * but no row here is built-in. `basedOn*`: the workflow and version it was cloned from (§6.2).
+ */
+export const workflowRegistry = pgTable(
+  'workflow_registry',
+  {
+    key: text('key').primaryKey(),
+    scope: text('scope').notNull(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    basedOnKey: text('based_on_key'),
+    basedOnVersion: integer('based_on_version'),
+    /** Hidden from new work; open items finish on it (§6.5). */
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('workflow_registry_scope_check', sql`${t.scope} in ('builtin', 'department', 'project')`),
+    check('workflow_registry_project_check', sql`(${t.scope} = 'project') = (${t.projectId} is not null)`),
+    check('workflow_registry_key_check', sql`${t.key} ~ '^[a-z][a-z0-9-]{1,39}$'`),
+    index('workflow_registry_project_idx').on(t.projectId),
+  ],
+)
+
+/** The one draft of a customized workflow (§6.5): edited freely, checked, then published as a new version. */
+export const workflowDrafts = pgTable('workflow_drafts', {
+  key: text('key')
+    .primaryKey()
+    .references(() => workflowRegistry.key, { onDelete: 'cascade' }),
+  definition: jsonb('definition').notNull(),
+  /** The published version the draft started from (null: the workflow has none yet). */
+  baseVersion: integer('base_version'),
+  updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
 
 export const workItems = pgTable(
   'work_items',
@@ -600,6 +642,8 @@ export const departmentSettings = pgTable(
     funMode: boolean('fun_mode').notNull().default(true),
     /** Monthly runner minutes for agent tasks across the department (D10, null = no limit). */
     runnerMinutesBudget: integer('runner_minutes_budget'),
+    /** Workflow policy (workflow customization D5, admins): extra request type floors and hidden built-ins. */
+    workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

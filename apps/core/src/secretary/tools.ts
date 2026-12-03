@@ -342,7 +342,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         if (!(await latestTemplate(db, input.templateKey)) || !pw.templates.has(input.templateKey)) {
           throw new ToolRefusal(`That workflow is not used in this project. Use one of: ${offered()}.`)
         }
-        const required = requiredTags({ text: `${input.title}\n${input.description}` })
+        const required = requiredTags({ text: `${input.title}\n${input.description}` }, pw.typeFloors)
         const gaps = gapsOf(pw, input.templateKey, required) ?? []
         if (gaps.length) {
           const ok = [...pw.templates.keys()].filter((k) => (gapsOf(pw, k, required) ?? ['x']).length === 0)

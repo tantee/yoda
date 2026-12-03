@@ -314,7 +314,7 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.clinical !== undefined) set.clinical = patch.clinical
       // Workflows the project offers and its defaults (workflow library §6.1, D6): the PM or an admin.
       if (patch.workflowSettings !== undefined) {
-        const known = new Set((await listTemplates(tx)).map((t) => t.key))
+        const known = new Set((await listTemplates(tx, id)).map((t) => t.key))
         const { disabled, defaults } = patch.workflowSettings
         const off = new Set(disabled)
         if (disabled.some((k) => !known.has(k))) throw new HttpError(422, { error: 'bad_request', reason: 'unknown_workflow' })
