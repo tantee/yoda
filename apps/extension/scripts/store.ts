@@ -4,6 +4,13 @@
 //   tsx scripts/store.ts updates-xml <yoda version> <crx url>   Chrome's update manifest for the self-hosted CRX
 //   tsx scripts/store.ts chrome <store zip>                       upload and publish to the Chrome Web Store
 //   tsx scripts/store.ts edge <store zip>                         upload and publish to Microsoft Edge Add-ons
+//   tsx scripts/store.ts send <store zip> <yoda version> <previous state file or -> <out dir> [--force]
+//                                                                 both stores, each only when the package changed
+//                                                                 since the version last sent to it (store-state.ts)
+//
+// `send` writes <out dir>/extension-store-state.json (the new record, for the release asset), <out dir>/summary.md
+// (one line per store, for the job summary) and <out dir>/notes.md (the same without a store that is not set up, for
+// the release notes), even when a store fails; it exits 1 after writing them when one did.
 //
 // `chrome` reads CWS_EXTENSION_ID, CWS_PUBLISHER_ID and CWS_SERVICE_ACCOUNT_KEY (the service account's JSON key) and
 // uses the Chrome Web Store API v2 with a service-account token. `edge` reads EDGE_PRODUCT_ID, EDGE_CLIENT_ID and
@@ -14,9 +21,11 @@
 // workflow, docs/releasing.md). Any other error exits 1 with the store's message. Secret values are never printed;
 // the access token stays in memory.
 import { createSign } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { manifestVersion, OFFICIAL_EXTENSION_ID } from '@yoda/shared'
+import { decide, next, type Outcome, packageHash, parseState, STATE_ASSET, type State, type Store, STORES, summaryLine } from './store-state'
 
 export type Env = Record<string, string | undefined>
 export type Deps = { fetch: typeof fetch; sleep: (ms: number) => Promise<void>; log: (line: string) => void; now: () => number; warn?: (line: string) => void }
@@ -241,16 +250,81 @@ export async function publishEdge(zipPath: string, env: Env, notes: string, deps
   return 'published'
 }
 
+// --- Both stores, only when the package changed (store-state.ts) ----------------------------------------------------
+
+export type Publishers = Record<Store, (zipPath: string, env: Env, deps: Deps) => Promise<StoreResult>>
+export type SendResult = { state: State; lines: string[]; outcomes: Outcome[]; failed: boolean }
+
+/**
+ * Sends the store zip of `version` to each store whose last sent package differs (or every store with `force`), and
+ * returns the new state and one line per store. A store's error is caught, logged and recorded as pending, so the
+ * other store still runs and the state is still written.
+ */
+export async function send(
+  zipPath: string,
+  version: string,
+  prevText: string | null,
+  opts: { env: Env; force?: boolean; deps?: Deps; publishers?: Publishers },
+): Promise<SendResult> {
+  const deps = opts.deps ?? defaults
+  const publishers: Publishers = opts.publishers ?? {
+    chrome: (z, e, d) => publishChrome(z, e, d),
+    edge: (z, e, d) => publishEdge(z, e, `Yoda Tester ${version}: see the release notes at https://github.com/tantee/yoda/releases`, d),
+  }
+  const prev = parseState(prevText)
+  const pkg = { version, hash: packageHash(readFileSync(zipPath)) }
+  const at = new Date(deps.now()).toISOString()
+  deps.log(`Yoda Tester ${version} store package: ${pkg.hash}`)
+  const state: State = { schema: 1, package: pkg, updatedAt: at, stores: {} as State['stores'] }
+  const lines: string[] = []
+  const outcomes: Outcome[] = []
+  let failed = false
+  for (const store of STORES) {
+    const before = prev?.stores[store]
+    const d = decide(before, pkg, opts.force)
+    let outcome: Outcome
+    if (!d.upload) outcome = d.outcome
+    else {
+      try {
+        outcome = await publishers[store](zipPath, opts.env, deps)
+      } catch (e) {
+        if (!(e instanceof StoreError)) throw e
+        deps.log(`::error::${e.message}`)
+        outcome = 'failed'
+        failed = true
+      }
+    }
+    state.stores[store] = next(before, pkg, outcome, at)
+    const line = summaryLine(store, pkg, d, outcome, before)
+    deps.log(line)
+    lines.push(line)
+    outcomes.push(outcome)
+  }
+  return { state, lines, outcomes, failed }
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [cmd, ...args] = process.argv.slice(2)
   const usage = () => {
-    console.error('usage: store.ts updates-xml <yoda version> <crx url> | chrome <store zip> | edge <store zip>')
+    console.error('usage: store.ts updates-xml <yoda version> <crx url> | chrome <store zip> | edge <store zip> | send <store zip> <yoda version> <state file|-> <out dir> [--force]')
     process.exit(2)
   }
   try {
     if (cmd === 'updates-xml' && args.length === 2) process.stdout.write(updatesXml(args[0]!, args[1]!))
     else if (cmd === 'chrome' && args.length === 1) await publishChrome(args[0]!, process.env)
     else if (cmd === 'edge' && args.length === 1) await publishEdge(args[0]!, process.env, `Yoda Tester ${process.env.VERSION ?? ''}: see the release notes at https://github.com/tantee/yoda/releases`.replace('  ', ' '))
+    else if (cmd === 'send' && (args.length === 4 || (args.length === 5 && args[4] === '--force'))) {
+      const [zipPath, version, prevFile, out] = args as [string, string, string, string]
+      const prevText = prevFile !== '-' && existsSync(prevFile) ? readFileSync(prevFile, 'utf8') : null
+      const r = await send(zipPath, version, prevText, { env: process.env, force: args[4] === '--force' })
+      mkdirSync(out, { recursive: true })
+      writeFileSync(join(out, STATE_ASSET), `${JSON.stringify(r.state, null, 2)}\n`)
+      const md = (keep: (o: Outcome) => boolean) => r.lines.filter((_, i) => keep(r.outcomes[i]!)).map((l) => `- ${l}\n`).join('')
+      writeFileSync(join(out, 'summary.md'), md(() => true))
+      // The release notes leave out a store that is not set up.
+      writeFileSync(join(out, 'notes.md'), md((o) => o !== 'skipped'))
+      if (r.failed) process.exit(1)
+    }
     else usage()
   } catch (e) {
     if (!(e instanceof StoreError)) throw e

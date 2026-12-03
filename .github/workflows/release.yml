@@ -18,8 +18,9 @@
 #   package yoda-tester-<version>-store.zip (no `key`, no `update_url`), and with the CRX, yoda-tester-<version>.crx
 #   and yoda-tester-updates.xml (the update manifest IT points the policy at, through releases/latest/download/;
 #   also published as yoda-reporter-updates.xml, its name before the rename to Yoda Tester). The stores job then
-#   uploads and publishes the store package to the Chrome Web Store
-#   and Edge Add-ons, each only when its secrets exist (it skips cleanly otherwise), and never for a pre-release.
+#   uploads and publishes the store package to the Chrome Web Store and Edge Add-ons only when its content changed
+#   since the version last sent there (extension-store-state.json, a release asset), and
+#   each only when its secrets exist (it skips cleanly otherwise), and never for a pre-release.
 # - A pull request touching the release files, or a manual run (it has no inputs), is always a dry run: the same
 #   builds for linux/amd64 and linux/arm64 on native runners, merged in a registry local to the job, nothing
 #   pushed, no packages permission, the bundle signed with a throwaway key made in the job (never stored or uploaded), and install.sh verifying it end to end against a local HTTP server.
@@ -551,6 +552,8 @@ jobs:
           cp "apps/extension/release-store/yoda-tester-$pkg-store.zip" "$ext/yoda-tester-$VERSION-store.zip"
           unzip -p "$ext/yoda-tester-$VERSION-store.zip" manifest.json | jq -e '(has("key") or has("update_url")) | not' > /dev/null ||
             { echo "::error::the store zip's manifest has a key or update_url"; exit 1; }
+          # The content hash the stores job compares with the last package sent (docs/releasing.md).
+          echo "store package content: $(apps/extension/node_modules/.bin/tsx apps/extension/scripts/store-state.ts hash "$ext/yoda-tester-$VERSION-store.zip")"
           crx="$RUNNER_TEMP/crx/yoda-tester-$VERSION.crx"
           if [ -f "$crx" ]; then
             cp "$crx" "$ext/"
@@ -1044,23 +1047,33 @@ jobs:
             --notes-file "$RUNNER_TEMP/notes.md" ${pre:+"$pre"} "$@"
 
   # Yoda Tester in the Chrome Web Store and Edge Add-ons (docs/releasing.md, "Yoda Tester in the stores"): the
-  # store zip of this release, uploaded and submitted through each store's API. Each store runs only when all of its
+  # store zip of this release, uploaded and submitted through each store's API, but only to a store whose last sent
+  # package has other content (.github/scripts/tester-store.sh, apps/extension/scripts/store-state.ts): the manifest
+  # version follows Yoda's, so without that every release would start a store review. An unchanged package is
+  # skipped ("Yoda Tester unchanged since <version>; <store> not updated." in the notes and the job summary); the zip,
+  # the CRX and the update manifest are still release assets, so managed installs update as before. What was sent is
+  # recorded in the extension-store-state.json release asset (never a secret). Each store runs only when all of its
   # secrets exist (in the release environment or the repository) and otherwise logs which names are missing and skips;
-  # a submission still in review (Chrome NOT_UPDATEABLE, Edge InProgressSubmission) is a warning, and the version goes
-  # up later with the Stores workflow (.github/workflows/stores.yml, by hand, for a tag); any other refusal fails its
-  # step (re-run the job once the store is ready). Never for a pre-release:
-  # a store version only goes up, and a candidate's would be live for everyone. The first upload of each store is made
-  # by hand (neither API creates an item).
+  # a submission still in review (Chrome NOT_UPDATEABLE, Edge InProgressSubmission) is a warning, the changed version
+  # is recorded as pending and goes up with the next release or the Stores workflow (.github/workflows/stores.yml);
+  # any other refusal fails the job after the record is written (re-run the job once the store is ready). Never for a
+  # pre-release: a store version only goes up, and a candidate's would be live for everyone. The first upload of each
+  # store is made by hand (neither API creates an item).
   stores:
     if: ${{ !cancelled() && !failure() && needs.meta.outputs.real == 'true' && needs.meta.outputs.prerelease != 'true' && needs.release.result == 'success' }}
     needs: [meta, release]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release
+    # One store run at a time, with the Stores workflow too: each reads and writes the record.
+    concurrency:
+      group: stores
+      cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write # read the releases, upload the record, add the stores line to the notes
     env:
       VERSION: ${{ needs.meta.outputs.version }}
+      TAG: ${{ needs.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1076,17 +1089,26 @@ jobs:
         with:
           name: extension-assets
           path: extension-assets
-      - name: Chrome Web Store
+      - name: Chrome Web Store and Edge Add-ons, when the extension changed
         env:
+          GH_TOKEN: ${{ github.token }}
           CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
           CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
-        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "extension-assets/yoda-tester-$VERSION-store.zip"
-      - name: Edge Add-ons
-        # Also when the Chrome Web Store step failed: the stores are independent.
-        if: ${{ !cancelled() }}
-        env:
           EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
           EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
           EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
-        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts edge "extension-assets/yoda-tester-$VERSION-store.zip"
+        run: sh .github/scripts/tester-store.sh "$TAG" "extension-assets/yoda-tester-$VERSION-store.zip" "$RUNNER_TEMP/tester-store"
+      - name: the stores line in the release notes
+        # Also after a failed store: the notes say it is pending.
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          notes="$RUNNER_TEMP/tester-store/notes.md"
+          [ -s "$notes" ] || { echo 'No stores line (no store ran, or none is set up).'; exit 0; }
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/body.md"
+          printf '\n### Yoda Tester in the stores\n\n' >> "$RUNNER_TEMP/body.md"
+          cat "$notes" >> "$RUNNER_TEMP/body.md"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/body.md"
