@@ -319,17 +319,17 @@ onMounted(load)
           </div>
 
           <div class="popup__actions">
-            <v-btn color="primary" prepend-icon="mdi-camera-outline" :disabled="!webPage || !ready" :loading="busy === 'capture.screenshot'" data-testid="action-screenshot" @click="start('capture.screenshot')">{{ t('popup.screenshot') }}</v-btn>
-            <v-btn variant="tonal" prepend-icon="mdi-arrow-expand-vertical" :disabled="!webPage || !ready" :loading="busy === 'capture.fullPage'" data-testid="action-fullpage" @click="start('capture.fullPage')">{{ t('popup.fullPage') }}</v-btn>
-            <v-btn variant="tonal" prepend-icon="mdi-record-rec" :disabled="!webPage || capture?.state === 'armed'" :loading="busy === 'arm'" data-testid="action-arm" @click="arm">{{ t('popup.arm') }}</v-btn>
-            <v-btn v-if="clip" color="error" prepend-icon="mdi-stop" :loading="busy === 'stop'" data-testid="action-stop" @click="stopRecording">{{ t('popup.stopRecording') }}</v-btn>
+            <v-btn stacked color="primary" prepend-icon="mdi-camera-outline" :disabled="!webPage || !ready" :loading="busy === 'capture.screenshot'" data-testid="action-screenshot" @click="start('capture.screenshot')">{{ t('popup.screenshot') }}</v-btn>
+            <v-btn stacked variant="tonal" prepend-icon="mdi-arrow-expand-vertical" :disabled="!webPage || !ready" :loading="busy === 'capture.fullPage'" data-testid="action-fullpage" @click="start('capture.fullPage')">{{ t('popup.fullPage') }}<span class="popup__cap">{{ t('popup.beta') }}</span></v-btn>
+            <v-btn stacked variant="tonal" prepend-icon="mdi-record-rec" :disabled="!webPage || capture?.state === 'armed'" :loading="busy === 'arm'" data-testid="action-arm" @click="arm">{{ t('popup.arm') }}</v-btn>
+            <v-btn v-if="clip" stacked color="error" prepend-icon="mdi-stop" :loading="busy === 'stop'" data-testid="action-stop" @click="stopRecording">{{ t('popup.stopRecording') }}</v-btn>
             <template v-else-if="bufferHere">
               <v-btn class="popup__wide" color="error" prepend-icon="mdi-content-save-outline" :loading="busy === 'buffer.save'" data-testid="action-buffer-save" @click="saveBuffer">{{ t('popup.buffer.save') }}</v-btn>
               <v-btn class="popup__wide" variant="tonal" prepend-icon="mdi-stop" :loading="busy === 'buffer.stop'" data-testid="action-buffer-stop" @click="stopBuffer">{{ t('popup.buffer.stop') }}</v-btn>
             </template>
-            <v-btn v-else-if="videoAllowed" variant="tonal" prepend-icon="mdi-video-outline" :disabled="!webPage || !ready" :loading="busy === 'record'" data-testid="action-record" @click="record">{{ t('popup.record', { s: maxSeconds }) }}</v-btn>
+            <v-btn v-else-if="videoAllowed" stacked variant="tonal" prepend-icon="mdi-video-outline" :disabled="!webPage || !ready" :loading="busy === 'record'" data-testid="action-record" :title="t('popup.recordHint', { s: maxSeconds })" @click="record">{{ t('popup.record') }}<span class="popup__cap">{{ t('popup.recordMax', { s: maxSeconds }) }}</span></v-btn>
             <v-btn v-if="bufferAllowed && !buffer && !clip" class="popup__wide" variant="tonal" prepend-icon="mdi-history" :disabled="!webPage || !ready" :loading="busy === 'buffer.arm'" data-testid="action-buffer-arm" @click="armBuffer">{{ t('popup.buffer.arm') }}</v-btn>
-            <v-btn variant="text" prepend-icon="mdi-text" :disabled="!ready" :loading="busy === 'capture.textOnly'" data-testid="action-text" @click="start('capture.textOnly')">{{ t('popup.textOnly') }}</v-btn>
+            <v-btn class="popup__wide" variant="text" prepend-icon="mdi-text" :disabled="!ready" :loading="busy === 'capture.textOnly'" data-testid="action-text" @click="start('capture.textOnly')">{{ t('popup.textOnly') }}</v-btn>
           </div>
 
           <div class="popup__section">
@@ -357,6 +357,12 @@ onMounted(load)
 .popup__dot { width: 10px; height: 10px; border-radius: 50%; }
 .popup__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 12px; }
 .popup__wide { grid-column: 1 / -1; }
+/* Icon-over-label tiles: Thai and English labels wrap inside the tile, every tile the same height. */
+.popup__actions :deep(.v-btn--stacked) { height: auto; min-height: 68px; padding: 6px 8px; text-transform: none; letter-spacing: normal; }
+.popup__actions :deep(.v-btn--stacked .v-btn__content) { flex-direction: column; white-space: normal; text-align: center; line-height: 1.25; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.popup__actions :deep(.popup__wide) { height: auto; min-height: 40px; text-transform: none; letter-spacing: normal; }
+.popup__actions :deep(.popup__wide .v-btn__content) { white-space: normal; line-height: 1.25; }
+.popup__cap { display: block; font-size: 0.72rem; font-weight: 400; opacity: 0.75; }
 .popup__mode { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 10px 12px; margin-bottom: 8px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); cursor: pointer; font: inherit; color: inherit; }
 .popup__mode:hover, .popup__mode:focus-visible { border-color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.04); outline: none; }
 .popup__local { display: flex; gap: 6px; align-items: flex-start; color: rgba(var(--v-theme-on-surface), 0.72); padding-top: 0; }

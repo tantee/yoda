@@ -216,7 +216,7 @@
     },
     "notArmed": "Log capture not started",
     "screenshot": "Screenshot",
-    "fullPage": "Full page (beta)",
+    "fullPage": "Full page",
     "arm": "Start capturing logs",
     "textOnly": "Text only",
     "attachConsole": "Attach the console log",
@@ -235,7 +235,7 @@
       "not_mapped": "The replay buffer works only on sites mapped in Yoda",
       "save_failed": "The replay buffer could not be saved"
     },
-    "record": "Record (up to {s} s)",
+    "record": "Record video",
     "stopRecording": "Stop and report",
     "recording": "Recording the tab… {s} s",
     "buffer": {
@@ -253,7 +253,10 @@
       "hint": "Works offline: save reports in this browser, then export a .zip, GitLab issue or LINE message",
       "note": "Saved in this browser only, until you export or share it",
       "saved": "Saved reports"
-    }
+    },
+    "recordMax": "≤{s} s",
+    "recordHint": "Record this tab, up to {s} seconds",
+    "beta": "beta"
   },
   "video": {
     "title": "Mosaic on video",
