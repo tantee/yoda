@@ -1,6 +1,8 @@
 import { liveWorkflows } from '../workflow/catalog.js'
 import {
   ACTIVE_TASK_STATES,
+  adaptDefinition,
+  findTemplateTask,
   KEY_EVENT_TYPES,
   MyRequest,
   MyRequestDetail,
@@ -115,7 +117,7 @@ async function names(db: Conn, ids: (string | null)[]): Promise<Map<string, stri
 }
 
 function templateTask(def: WorkflowTemplateDef | undefined, row: TaskRow): TemplateTask {
-  const t = def?.steps.find((s) => s.key === row.stepKey)?.tasks.find((x) => x.key === row.templateTaskKey)
+  const t = findTemplateTask(def, row.stepKey, row.templateTaskKey)
   if (!t) throw new Error(`template task ${row.stepKey}/${row.templateTaskKey} missing`)
   return t
 }
@@ -422,7 +424,7 @@ async function advanceState(db: Conn, rows: WorkItemJoined[]): Promise<AdvanceSt
   }
   const candidates = rows.filter((r) => {
     if (r.w.state !== 'active' || openDiscussions.has(r.w.id)) return false
-    const def = r.definition as WorkflowTemplateDef
+    const def = adaptDefinition(r.definition as WorkflowTemplateDef, r.w.adaptations)
     const i = def.steps.findIndex((s) => s.key === r.w.currentStepKey)
     return i >= 0 && i < def.steps.length - 1
   })
@@ -446,7 +448,7 @@ async function advanceState(db: Conn, rows: WorkItemJoined[]): Promise<AdvanceSt
   const out = new Set<string>()
   for (const r of candidates) {
     if (blocked.has(r.w.id)) continue
-    const step = (r.definition as WorkflowTemplateDef).steps.find((s) => s.key === r.w.currentStepKey)!
+    const step = adaptDefinition(r.definition as WorkflowTemplateDef, r.w.adaptations).steps.find((s) => s.key === r.w.currentStepKey)!
     if (step.tasks.every((t) => latest.get(`${r.w.id}/${t.key}`)?.state === 'accepted')) out.add(r.w.id)
   }
   return { awaiting: out, openDiscussions }
@@ -523,7 +525,7 @@ async function todoContext(
       projectName: r.projectName,
       priority: r.w.priority,
       targetDate: r.w.targetDate,
-      steps: stepsOf(r.definition as WorkflowTemplateDef, r.w),
+      steps: stepsOf(adaptDefinition(r.definition as WorkflowTemplateDef, r.w.adaptations), r.w),
     })
   }
   const visible = allProjects.filter((id) => !hidden.has(id))
@@ -537,7 +539,7 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
   requireStaffMe(me)
   const [r] = await workItemQuery(db).where(eq(workItems.id, id))
   if (!r || !(await canSeeProject(db, me, r.w.projectId))) throw notFound()
-  const def = r.definition as WorkflowTemplateDef
+  const def = adaptDefinition(r.definition as WorkflowTemplateDef, r.w.adaptations)
 
   const steps = stepsOf(def, r.w)
 
@@ -752,7 +754,7 @@ async function myRequestRows(db: Conn, me: Me, where: SQL): Promise<MyRequest[]>
   )
   const contacts = await names(db, rows.map((r) => r.w.ownerId))
   return rows.map(({ w, projectName, definition }) => {
-    const def = definition as WorkflowTemplateDef
+    const def = adaptDefinition(definition as WorkflowTemplateDef, w.adaptations)
     const status: RequestStatus =
       w.state === 'cancelled' || w.state === 'done'
         ? w.state
@@ -793,11 +795,11 @@ export async function getMyRequestDetail(db: Conn, me: Me, id: string): Promise<
   const [request] = await myRequestRows(db, me, and(eq(workItems.id, id), eq(workItems.requesterId, me.id))!)
   if (!request) throw notFound()
   const [item] = await db
-    .select({ definition: workflowTemplates.definition })
+    .select({ definition: workflowTemplates.definition, adaptations: workItems.adaptations })
     .from(workItems)
     .innerJoin(workflowTemplates, eq(workflowTemplates.id, workItems.templateId))
     .where(eq(workItems.id, id))
-  const def = item!.definition as WorkflowTemplateDef
+  const def = adaptDefinition(item!.definition as WorkflowTemplateDef, item!.adaptations)
   const stepName = (key: unknown) => def.steps.find((s) => s.key === key)?.name ?? null
 
   const rows = await db

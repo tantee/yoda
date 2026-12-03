@@ -66,6 +66,7 @@ import {
   type IntakeLastQuestion,
   type IntakeSummary,
   type WorkItemIntake,
+  type ItemAdaptations,
   type NotificationPrefs,
   type RunUsage,
   type TaskResult,
@@ -270,6 +271,11 @@ export const workItems = pgTable(
      * item's whole life, so a switch can never drop them. Null when created without one (the create dialog).
      */
     requestType: text('request_type'),
+    /**
+     * Workflow customization §8.2: steps added from the library and optional steps agreed to be skipped, for this
+     * item only (adaptDefinition); cleared when the item switches workflow.
+     */
+    adaptations: jsonb('adaptations').$type<ItemAdaptations>().notNull().default(sql`'{"added":[],"skipped":[]}'::jsonb`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2173,5 +2179,45 @@ export const workflowChoices = pgTable(
     check('workflow_choices_chosen_by_check', sql`${t.chosenBy} is null or ${t.chosenBy} in ('auto', 'person')`),
     index('workflow_choices_project_created_idx').on(t.projectId, t.createdAt),
     index('workflow_choices_work_item_idx').on(t.workItemId),
+  ],
+)
+
+/**
+ * The AI's step suggestions (workflow customization §8.2, D10): skip an optional step or add one from the library,
+ * made as an item enters a step; what became of each (`outcome`) feeds the reports (§9.3). The learning markers
+ * follow workflow_choices (D13): never read for learning when the project was "do not send to AI" or the item sensitive.
+ */
+export const stepSuggestions = pgTable(
+  'step_suggestions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    /** The workflow and the step the item stood in when it was suggested. */
+    templateKey: text('template_key').notNull(),
+    stepKey: text('step_key').notNull(),
+    action: text('action').notNull(),
+    /** The step to skip, or the library step to add. */
+    target: text('target').notNull(),
+    reason: jsonb('reason').$type<{ th: string; en: string }>().notNull(),
+    confidence: text('confidence').notNull(),
+    outcome: text('outcome').notNull(),
+    proposalId: uuid('proposal_id').references(() => proposals.id, { onDelete: 'set null' }),
+    decidedById: uuid('decided_by_id').references(() => people.id),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    noAi: boolean('no_ai').notNull().default(true),
+    sensitive: boolean('sensitive').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('step_suggestions_action_check', sql`${t.action} in ('skip', 'add')`),
+    check('step_suggestions_outcome_check', sql`${t.outcome} in ('applied', 'proposed', 'accepted', 'rejected', 'superseded')`),
+    check('step_suggestions_confidence_check', sql`${t.confidence} in ('high', 'medium', 'low')`),
+    uniqueIndex('step_suggestions_item_step_idx').on(t.workItemId, t.stepKey),
+    index('step_suggestions_project_created_idx').on(t.projectId, t.createdAt),
   ],
 )

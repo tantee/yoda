@@ -72,6 +72,7 @@ const scopeIcon = (s: string) => (s === 'builtin' ? 'mdi-package-variant-closed'
     <PageHeader :title="t('workflowEditor.title')">
       <template #meta><span>{{ t('workflowEditor.hint') }}</span></template>
       <template #actions>
+        <v-btn variant="text" prepend-icon="mdi-chart-timeline-variant" to="/workflows/report" data-testid="workflow-report-link">{{ t('workflowReport.open') }}</v-btn>
         <v-btn v-if="canCreate" variant="outlined" prepend-icon="mdi-file-upload-outline" data-testid="workflow-import" @click="open('import')">{{ t('workflowEditor.import') }}</v-btn>
         <v-btn v-if="canCreate" color="primary" variant="flat" prepend-icon="mdi-plus" data-testid="workflow-new" @click="open('new')">{{ t('workflowEditor.new') }}</v-btn>
       </template>

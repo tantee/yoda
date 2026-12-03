@@ -235,6 +235,8 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/infra/sources.vue infra-sources-empty': 'none',
       'app/components/infra/ChangeHistory.vue infra-changes-empty': 'none',
       'app/pages/workflows/index.vue `workflows-empty-${g.scope}`': 'none',
+      'app/pages/workflows/report.vue workflow-report-forbidden': 'none',
+      'app/pages/workflows/report.vue workflow-report-empty': 'none',
       'app/components/workflow/MoveDialog.vue workflow-move-empty': 'none',
     })
   })
@@ -276,6 +278,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/infra/assets/[id].vue SkeletonDetail': 'caption',
       'app/pages/infra/changes/[id].vue SkeletonDetail': 'caption',
       'app/pages/workflows/index.vue SkeletonList': 'caption',
+      'app/pages/workflows/report.vue SkeletonList': 'caption',
       'app/pages/workflows/[key].vue SkeletonDetail': 'caption',
       // project tabs and in-page sections: quiet
       'app/pages/runners.vue SkeletonList #2': 'quiet',

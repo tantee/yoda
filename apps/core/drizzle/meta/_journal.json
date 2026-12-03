@@ -365,6 +365,13 @@
       "when": 1796289515888,
       "tag": "0051_workflow_editor",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796295306262,
+      "tag": "0052_workflow_adaptive",
+      "breakpoints": true
     }
   ]
 }

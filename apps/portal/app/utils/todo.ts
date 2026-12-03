@@ -137,4 +137,5 @@ export const DECISION_KINDS = {
   record_decision: { icon: 'mdi-gavel', label: 'todo.kind.recordDecision', confirm: 'todo.verb.record', dismiss: 'todo.verb.reject' },
   create_project: { icon: 'mdi-folder-plus-outline', label: 'todo.kind.newProject', confirm: 'todo.verb.createProject', dismiss: 'todo.verb.reject' },
   switch_workflow: { icon: 'mdi-swap-horizontal', label: 'todo.kind.switchWorkflow', confirm: 'todo.verb.switch', dismiss: 'todo.verb.reject' },
+  adapt_steps: { icon: 'mdi-debug-step-over', label: 'todo.kind.adaptSteps', confirm: 'todo.verb.skipStep', dismiss: 'todo.verb.keepStep' },
 } as const satisfies Record<ProposalKind | 'advance', { icon: string; label: string; confirm: string; dismiss: string }>

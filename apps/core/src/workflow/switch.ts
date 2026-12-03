@@ -109,11 +109,13 @@ export async function switchWorkflow(
     )
   for (const r of carried) await tx.update(tasks).set({ stepKey: stepOf.get(r.templateTaskKey)! }).where(eq(tasks.id, r.id))
   await supersedePending(ctx, workItemId, 'step_advance')
+  // Step suggestions were for the old workflow's steps; its adaptations are dropped with it.
+  await supersedePending(ctx, workItemId, 'adapt_steps')
 
   const resume = target.def.steps.find((s) => !s.tasks.every((t) => carriedKeys.has(t.key))) ?? target.def.steps[target.def.steps.length - 1]!
   await tx
     .update(workItems)
-    .set({ templateId: target.id, currentStepKey: resume.key, updatedAt: sql`now()` })
+    .set({ templateId: target.id, currentStepKey: resume.key, adaptations: { added: [], skipped: [] }, updatedAt: sql`now()` })
     .where(eq(workItems.id, workItemId))
   const carriedList = [...carriedKeys].sort()
   await recordEvent(ctx, {

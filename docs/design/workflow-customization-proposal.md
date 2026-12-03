@@ -16,7 +16,13 @@ priority, no repository, no test environment, intake confirmed); project workflo
 not in the chat secretary's request catalogue, which lists built-in and department ones. After the security review:
 floor approvals count only where placed after the system-changing work, outside intake and never optional (checked
 at publish and at run time); the AI never completes one; moves refuse any undone task left behind; custom keys start
-with `x-`; presets a workflow cannot start are refused at publish. Phases C–D are next.
+with `x-`; presets a workflow cannot start are refused at publish. **Phase C shipped in 1.37.0**: adaptive steps
+(D10: the AI suggests skipping an optional step or adding one from a four-step library as an item enters a step;
+additions apply with a notice, skips follow the propose / auto rules, floors are never touched), learning from
+corrections (D13: a project's own corrected picks as examples, never `no_ai` or `sensitive` rows) with the §9.2
+calibration hold, and the workflow overview (§9.3). Notes from building it: adaptations live on the item, not in
+the workflow, so items with added steps stay on their version and a switch drops them; one suggestion per item and
+step; an auto skip never follows another on the same item. Phase D is next.
 
 Owner request: "Now every job goes through the same workflow. I don't want one size fits all. Make workflows
 customizable, have common templated workflows built in, and let AI determine the proper workflow."
