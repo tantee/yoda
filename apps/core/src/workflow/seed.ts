@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { validateTemplate, WorkflowTemplateDef } from '@yoda/shared'
 import { desc, eq } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { workflowTemplates } from '../db/schema.js'
+import { workflowRegistry, workflowTemplates } from '../db/schema.js'
 
 // src/workflow/seed.ts (dev/test: ./templates) or dist/server.js (built: ./workflow/templates).
 const defaultDir = ['./templates/', './workflow/templates/']
@@ -29,6 +29,13 @@ export async function seedTemplates(db: Db, dir: string = defaultDir): Promise<v
 
   for (const def of defs) {
     await db.transaction(async (tx) => {
+      // A key a department or project already owns stays theirs: a release never writes over a customized workflow.
+      const [owner] = await tx.select({ scope: workflowRegistry.scope }).from(workflowRegistry).where(eq(workflowRegistry.key, def.key))
+      if (owner && owner.scope !== 'builtin') {
+        console.warn(`workflow template ${def.key}: the key belongs to a ${owner.scope} workflow; the built-in one is not installed`)
+        return
+      }
+      if (!owner) await tx.insert(workflowRegistry).values({ key: def.key, scope: 'builtin' }).onConflictDoNothing()
       const latest = await latestTemplate(tx, def.key)
       if (latest && isDeepStrictEqual(latest.definition, def)) return
       await tx

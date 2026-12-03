@@ -60,8 +60,11 @@ export function workRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    // `all`: every workflow the project could offer (its settings screen), else only the ones it offers.
+    const { all } = z.object({ all: z.string().optional() }).parse(request.query ?? {})
+    if (all === 'true' || all === '1') return listTemplates(db(), id)
     const pw = await projectWorkflows(db(), id)
-    return (await listTemplates(db())).filter((t) => pw.templates.has(t.key))
+    return (await listTemplates(db(), id)).filter((t) => pw.templates.has(t.key))
   })
 
   /**

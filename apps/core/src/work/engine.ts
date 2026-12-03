@@ -1,7 +1,9 @@
 import {
   ACTIVE_TASK_STATES,
   type Me,
+  type SkipRule,
   type TaskResult,
+  type TemplateTask,
   type TaskState,
   type WorkflowTemplateDef,
   type WorkItemCreate,
@@ -41,6 +43,7 @@ import { confirmEntry, createEntry } from '../knowledge/service.js'
 import { withdrawItemDiscussions } from '../discussions/service.js'
 import { lockProject } from '../projects/access.js'
 import { latestTemplate, templateById } from '../workflow/seed.js'
+import { holdingRule, skipFacts, skipRuleText, type SkipFacts } from '../workflow/skip.js'
 import { floorGaps, requiredTags } from '../workflow/policy.js'
 import { projectWorkflows, settleSuggestion } from '../workflow/select.js'
 import { recordEvent, type WorkCtx } from './context.js'
@@ -175,7 +178,7 @@ export async function createWorkItem(
     // Only workflows the project offers, and only one that keeps every floor this request needs (D5).
     const pw = await projectWorkflows(tx, projectId)
     if (!pw.templates.has(input.templateKey)) throw new HttpError(422, { error: 'invalid_state', reason: 'workflow_not_offered' })
-    const required = requiredTags({ type: opts.floor?.type, text: `${input.title}\n${input.description}`, signals: opts.floor?.signals })
+    const required = requiredTags({ type: opts.floor?.type, text: `${input.title}\n${input.description}`, signals: opts.floor?.signals }, pw.typeFloors)
     const gaps = floorGaps(template.definition, required, pw.clinical)
     if (gaps.length) throw new HttpError(422, { error: 'invalid_state', reason: 'policy_floor', missing: gaps })
   }
@@ -334,6 +337,24 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       continue
     }
 
+    // An optional step whose skip rule holds, reached with nothing done in it yet (a reopen redoes it), is passed by
+    // (workflow customization §8.1). Its step was entered by a normal advance, so no second proposal is asked for.
+    if (step.optional && step.skipWhen?.length && next && step.tasks.every((t) => !lastAttempt.has(t.key))) {
+      const rule = holdingRule(step.skipWhen, await skipFacts(tx, item))
+      if (rule) {
+        await recordEvent(ctx, {
+          type: 'work_item.step_skipped',
+          projectId: item.projectId,
+          workItemId: item.id,
+          taskId: null,
+          reason: 'skip_rule',
+          payload: { step: step.key, to: next.key, rule },
+        })
+        await tx.update(workItems).set({ currentStepKey: next.key, updatedAt: sql`now()` }).where(eq(workItems.id, item.id))
+        continue
+      }
+    }
+
     // A requester's confirmed chat summary may stand for the intake step (first attempt only: a reopen to the
     // intake step is the PM's again). The loop then continues as if the PM had accepted it.
     // Only the PM's tasks: an approval a policy floor requires (a data or system owner's) is never done by the AI.
@@ -371,6 +392,19 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       continue
     }
 
+    // Optional tasks whose skip rule holds, never tried before, are accepted at once with a note (§8.1); the tasks
+    // that depend on them then open as usual.
+    let skippedTask = false
+    let facts: SkipFacts | null = null
+    for (const t of step.tasks) {
+      if (!t.optional || !t.skipWhen?.length || lastAttempt.has(t.key) || !t.dependsOn.every(satisfied)) continue
+      const rule = holdingRule(t.skipWhen, (facts ??= await skipFacts(tx, item)))
+      if (!rule) continue
+      await insertSkippedTask(ctx, item, step.key, t, rule)
+      skippedTask = true
+    }
+    if (skippedTask) continue
+
     for (const t of step.tasks) {
       if (satisfied(t.key) || active.has(t.key) || !t.dependsOn.every(satisfied)) continue
       const prev = latest.get(t.key)
@@ -394,6 +428,33 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
     if (openedGate) continue
     return
   }
+}
+
+/** A skipped optional task: recorded as accepted by the system, with the rule that held as its result. */
+async function insertSkippedTask(ctx: WorkCtx, item: WorkItemRow, stepKey: string, t: TemplateTask, rule: SkipRule): Promise<void> {
+  const words = skipRuleText(rule)
+  const [row] = await ctx.tx
+    .insert(tasks)
+    .values({
+      workItemId: item.id,
+      projectId: item.projectId,
+      stepKey,
+      templateTaskKey: t.key,
+      attempt: 1,
+      type: t.type,
+      role: t.role,
+      executor: t.type === 'ai' ? 'ai' : 'human',
+      state: 'accepted',
+      result: {
+        text: `ข้ามตามเงื่อนไข: ${words.th}\nSkipped by rule: ${words.en}`,
+        attachmentIds: [],
+        ...(t.type === 'review' || t.type === 'approval' ? { decision: 'approve' as const } : {}),
+      },
+    })
+    .returning({ id: tasks.id })
+  const base = { projectId: item.projectId, workItemId: item.id, taskId: row!.id }
+  await recordEvent(ctx, { type: 'task.created', ...base, reason: 'skip_rule' })
+  await recordEvent(ctx, { type: 'task.accepted', ...base, reason: 'skip_rule', payload: { rule } })
 }
 
 /**

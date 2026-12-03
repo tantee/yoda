@@ -1,3 +1,4 @@
+import { liveWorkflows } from '../workflow/catalog.js'
 import { randomUUID } from 'node:crypto'
 import {
   aiIntakeOn,
@@ -78,16 +79,10 @@ export type IntakeWorkflowInfo = { key: string; name: LocalizedText; description
 
 /** Every workflow with an intake, for the secretary's choice (the project's own list is applied when it confirms). */
 export async function intakeWorkflows(db: Conn): Promise<IntakeWorkflowInfo[]> {
-  const rows = await db
-    .select({ key: workflowTemplates.key, definition: workflowTemplates.definition })
-    .from(workflowTemplates)
-    .orderBy(asc(workflowTemplates.key), desc(workflowTemplates.version))
-  const seen = new Set<string>()
   const out: IntakeWorkflowInfo[] = []
-  for (const r of rows) {
-    if (seen.has(r.key)) continue
-    seen.add(r.key)
-    const def = r.definition as WorkflowTemplateDef
+  // Built-in (unless hidden) and department workflows; a project's own are applied when the request is confirmed.
+  for (const r of await liveWorkflows(db, null)) {
+    const def = r.def
     if (!def.intake) continue
     out.push({ key: r.key, name: def.name, description: def.description ?? null, weight: def.weight ?? 3, types: def.intake.types.map((t) => t.type) })
   }
@@ -96,16 +91,9 @@ export async function intakeWorkflows(db: Conn): Promise<IntakeWorkflowInfo[]> {
 
 /** The request types of the latest version of every template that declares an intake, by type. */
 export async function intakeCatalog(db: Conn): Promise<Map<IntakeRequestType, IntakeType>> {
-  const rows = await db
-    .select({ key: workflowTemplates.key, definition: workflowTemplates.definition })
-    .from(workflowTemplates)
-    .orderBy(asc(workflowTemplates.key), desc(workflowTemplates.version))
-  const seen = new Set<string>()
   const out = new Map<IntakeRequestType, IntakeType>()
-  for (const r of rows) {
-    if (seen.has(r.key)) continue
-    seen.add(r.key)
-    const intake = (r.definition as WorkflowTemplateDef).intake as TemplateIntake | undefined
+  for (const r of await liveWorkflows(db, null)) {
+    const intake = r.def.intake as TemplateIntake | undefined
     for (const t of intake?.types ?? []) if (!out.has(t.type)) out.set(t.type, { templateKey: r.key, label: t.label, fields: t.fields })
   }
   return out
@@ -514,7 +502,7 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
         // The AI's workflow, kept within the project's workflows and the policy floors (code decides the floors).
         const pw = await projectWorkflows(db, project?.id ?? null)
         const words = [input.title, input.description, ...s.known.map((k) => k.value.value)].join('\n')
-        const required = requiredTags({ type: d.type, text: words })
+        const required = requiredTags({ type: d.type, text: words }, pw.typeFloors)
         let key = input.workflow && pw.templates.has(input.workflow) ? input.workflow : defaultKey(pw, d.type)
         let replaced: string | null = input.workflow && !pw.templates.has(input.workflow) ? 'not_offered' : null
         const allowed = withinFloors(pw, key, required)
@@ -792,7 +780,7 @@ export async function confirmIntake(
   const fastTrack =
     summary.type === 'incident' && !!pw.templates.get(summary.templateKey)?.def.fastTrack && summary.complete && !summary.missing.length
   const choice = summary.workflow
-  const required = requiredTags({ type: summary.type, text: `${summary.title}\n${text}` })
+  const required = requiredTags({ type: summary.type, text: `${summary.title}\n${text}` }, pw.typeFloors)
   const hold = autoApplyHold(
     pw,
     { key: summary.templateKey, confidence: choice?.confidence ?? 'low', source: choice?.suggestedKey ? 'ai' : 'default', replaced: choice?.replaced ?? null, requiredTags: required },

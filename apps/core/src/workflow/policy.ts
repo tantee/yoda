@@ -28,9 +28,12 @@ export type FloorInput = {
   signals?: boolean
 }
 
-/** Policy tags the request needs, whatever workflow serves it (the project's `clinical` is checked per workflow). */
-export function requiredTags(input: FloorInput): PolicyTag[] {
-  const out = new Set<PolicyTag>(input.type ? (REQUEST_TYPE_FLOORS[input.type] ?? []) : [])
+/**
+ * Policy tags the request needs, whatever workflow serves it (the project's `clinical` is checked per workflow).
+ * `typeFloors`: the floors per request type in force (the department's on top of the built-in ones, ProjectWorkflows).
+ */
+export function requiredTags(input: FloorInput, typeFloors: Record<string, readonly PolicyTag[]> = REQUEST_TYPE_FLOORS): PolicyTag[] {
+  const out = new Set<PolicyTag>(input.type ? (typeFloors[input.type] ?? []) : [])
   if (input.signals !== false) {
     const text = input.text
     if (PATIENT_DATA.test(text) && DATA_ASK.test(text)) out.add('patient-data')
