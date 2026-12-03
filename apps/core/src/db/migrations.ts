@@ -10,4 +10,7 @@ const migrationsFolder = ['../../drizzle', '../drizzle']
 
 export async function runMigrations(db: Db): Promise<void> {
   await migrate(db, { migrationsFolder })
+  // One-time data steps a migration left pending (they need code, e.g. URL match patterns).
+  const { releaseStoredTesterFiles } = await import('../defects/production.js')
+  await releaseStoredTesterFiles(db)
 }

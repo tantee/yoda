@@ -119,14 +119,14 @@ async function held(report: DefectReportCreate, files: File[]) {
 }
 
 describe('happy path and idempotency', () => {
-  it('a report with a PNG, a WebM and two JSON logs creates one item and four noAi attachments', async () => {
+  it('a report with a PNG, a WebM and two JSON logs creates one item and four attachments that may go to AI (1.30.0)', async () => {
     const res = await post(reportWith(four()), four().map(([f]) => f))
     expect(res.statusCode, res.body).toBe(201)
     const body = res.json() as DefectReportCreated
     expect(body).toMatchObject({ title: 'ปุ่มบันทึกไม่ทำงาน', stepKey: 'triage', state: 'active', aiAllowed: true })
     expect(body.url).toBe(`http://localhost:3000/work-items/${body.workItemId}`)
     expect(body.attachments.map((a) => [a.role, a.noAi, a.sizeBytes]).sort()).toEqual(
-      [['screenshot', true, 1000], ['video', true, 5000], ['console', true, con.data.size], ['network', true, net.data.size]].sort(),
+      [['screenshot', false, 1000], ['video', false, 5000], ['console', false, con.data.size], ['network', false, net.data.size]].sort(),
     )
     const rows = await (await testDb()).select().from(attachments).where(eq(attachments.workItemId, body.workItemId))
     expect(rows).toHaveLength(4)

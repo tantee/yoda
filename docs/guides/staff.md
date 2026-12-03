@@ -318,8 +318,12 @@ also install it for you.
    question and send. The report becomes a work item in the project's Triage step, with you as the requester:
    you retest it once it is fixed.
 
-Screenshots, video and logs are never sent to AI. If you tick that the text may contain patient data, the title
-and text are kept from AI too; notifications by email, LINE or Telegram still show the real title. Your
+Since 1.30.0 AI may read a report's screenshots, video and logs (logs are redacted first: query, fragment and cookie
+values, session ids, tokens, passwords, Thai ID and HN numbers), except for a report from a production site (your
+tick, or a page Yoda knows is production), whose files are marked "do not send to AI" for you. Use mock data when you
+test: names of patients cannot be detected. You (or the PM) can mark a file "do not send to AI" at any time; a
+production-site report's files cannot be cleared. If you tick that the
+text may contain patient data, the title, the text and the report's files are kept from AI; notifications by email, LINE or Telegram still show the real title. Your
 connected browsers are under your name → **Connected browsers**, where you can disconnect one.
 
 **Video.** **Record** captures the tab, without sound, for up to 30 seconds; press **Stop and report** in the
@@ -408,3 +412,20 @@ Each such task needs a DEV or PM of the project: started by one, it begins at on
 **Approve the code change** and **Decline** for them (they are notified; after 7 days it expires). The card shows
 the branch, who approved, and a link to the merge request. **Research** looks things up on the web and in the
 project's knowledge and writes a report, plus draft knowledge entries for people to confirm.
+
+Since 1.30.0 every workflow step a runner works gets the **real files**, not only their text: the work item's own
+files (Yoda Tester screenshots and recordings among them) and the files attached to the results of the earlier
+steps it depends on. The agent looks at images itself. Files marked "do not send to AI", files of a sensitive
+defect and everything in a "do not send to AI" project stay out; at most 20 files of 20 MB each. In a code change
+the files sit beside the repository, never in it, so they are never committed. The task card shows how many files
+go to the runner.
+
+**File templates.** An admin keeps **department templates** in **AI**, and a PM keeps **project templates** in
+**Members & settings**: upload a file once (Word, Excel, PowerPoint, Markdown, …) with a name and a description. A
+workflow step or a preset that names a template gives the agent a copy to fill in, keeping its layout; the filled
+file comes back as the step's result file (or the agent task's draft file).
+
+**Old runners.** A runner older than 1.30.0 cannot take a step with files: the step waits for a newer runner. If the
+project has none, the card warns *runner รุ่นนี้รับไฟล์ไม่ได้ อัปเกรดเป็น 1.30.0 ขึ้นไป*; ask the runner's owner to
+upgrade, or press **รันแบบข้อความอย่างเดียว** to run it without the files (the PM, an admin or a member in the
+step's role; **กลับไปส่งไฟล์** undoes it while it waits).

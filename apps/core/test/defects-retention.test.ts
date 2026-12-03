@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp, type AppDeps } from '../src/app.js'
-import { attachments, events, workItems } from '../src/db/schema.js'
+import { attachments, defectReports, events, workItems } from '../src/db/schema.js'
 import { purgeExpired, sweepOrphans } from '../src/defects/retention.js'
 import { createDefect, type StoredDefectFile } from '../src/defects/service.js'
 import { personAsMe } from '../src/proposals/service.js'
@@ -92,17 +92,33 @@ const exists = async (key: string) => {
 }
 
 describe('the noAi lock and removal', () => {
-  it('PATCH noAi:false on a defect file is 409, by the uploader and by the PM; noAi:true is a no-op', async () => {
+  it('a defect file (not from a production site) may go to AI; the uploader and the PM switch it either way (1.30.0)', async () => {
     const d = await defect()
-    for (const who of [qc, pm]) {
-      const res = await app.inject({ method: 'PATCH', url: `/attachments/${d.shot}`, headers: auth(who), payload: { noAi: false } })
-      expect(res.statusCode).toBe(409)
-      expect(res.json()).toEqual({ error: 'invalid_state', reason: 'defect_files_never_ai' })
+    expect((await row(d.shot)).noAi).toBe(false)
+    for (const [who, noAi] of [[qc, true], [pm, false], [pm, true]] as [Who, boolean][]) {
+      const res = await app.inject({ method: 'PATCH', url: `/attachments/${d.shot}`, headers: auth(who), payload: { noAi } })
+      expect(res.statusCode, res.body).toBe(200)
+      expect(res.json()).toMatchObject({ noAi, role: 'screenshot' })
+      expect((await row(d.shot)).noAi).toBe(noAi)
     }
-    const ok = await app.inject({ method: 'PATCH', url: `/attachments/${d.shot}`, headers: auth(qc), payload: { noAi: true } })
-    expect(ok.statusCode).toBe(200)
-    expect(ok.json()).toMatchObject({ noAi: true, role: 'screenshot' })
+  })
+
+  it('a production-site or sensitive defect\'s files cannot be cleared for AI, by anyone; each toggle is recorded', async () => {
+    const d = await defect()
+    const patch = (who: Who, noAi: boolean) => app.inject({ method: 'PATCH', url: `/attachments/${d.shot}`, headers: auth(who), payload: { noAi } })
+    expect((await patch(dev, true)).statusCode).toBe(403)
+    expect((await patch(qc, true)).statusCode).toBe(200)
+    for (const flag of [{ productionSite: true }, { sensitive: true }]) {
+      await deps.db.update(defectReports).set({ productionSite: false, sensitive: false, ...flag }).where(eq(defectReports.workItemId, d.id))
+      for (const who of [qc, pm, admin]) {
+        const res = await patch(who, false)
+        expect(res.statusCode).toBe(409)
+        expect(res.json()).toEqual({ error: 'invalid_state', reason: 'defect_file_kept_from_ai' })
+      }
+    }
     expect((await row(d.shot)).noAi).toBe(true)
+    const audit = await deps.db.select().from(events).where(and(eq(events.type, 'attachment.no_ai'), eq(events.workItemId, d.id)))
+    expect(audit.map((e) => [e.actorId, e.payload])).toEqual([[qc.id, { attachmentId: d.shot, noAi: true, role: 'screenshot' }]])
   })
 
   it('uploader, PM and admin may remove; another member gets 403; a chat upload gets 409', async () => {

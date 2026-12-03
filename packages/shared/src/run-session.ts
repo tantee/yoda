@@ -111,7 +111,7 @@ const RULES: [RegExp, string | ((...m: string[]) => string)][] = [
   [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1***:***@'],
   // NAME=value, NAME: value, "name": "value" for secret-looking names (.env files, configs, JSON).
   [
-    new RegExp(`(["']?)\\b(${SECRET_NAME})\\1(\\s*[:=]\\s*)(["']?)(?!\\[redacted\\])[^\\s"'\`,;{}()<>]+`, 'gi'),
+    new RegExp(`(["']?)\\b(${SECRET_NAME})\\1(\\s*[:=]\\s*)(["']?)(?![^\\s"'\`,;{}()<>]*\\[redacted\\])[^\\s"'\`,;{}()<>]+`, 'gi'),
     (_m, q, name, sep, vq) => `${q}${name}${q}${sep}${vq}${R}`,
   ],
   // People's identifiers: Thai national ID numbers (13 digits, often 1-2345-67890-12-3) and HN numbers.
@@ -128,6 +128,30 @@ export function redactSecrets(text: string): string {
   let out = text
   for (const [re, to] of RULES) out = out.replace(re, to as string)
   return out
+}
+
+/** Every value of a `name=value` list (cookies, a query or fragment), with the names kept. */
+const maskPairs = (list: string) => list.replace(/([^=;&\s"'<>]+)=([^;&\s"'<>]*)/g, (_m, k) => `${k}=${R}`)
+
+const LOG_RULES: [RegExp, (...m: string[]) => string][] = [
+  // Cookie and Set-Cookie headers: every cookie's value (not just the first), to the end of the header.
+  [/\b((?:set-)?cookie)(["']?\s*[:=]\s*["']?)([^\r\n"']*)/gi, (_m, name, sep, list) => `${name}${sep}${maskPairs(list)}`],
+  // Query strings and fragments of URLs (?code=, ?sid=, ?ticket=, ?state=, #access_token=), and path parameters
+  // such as ;jsessionid=: every value, whatever its name.
+  [/([?#;&])([^=&#;\s"'<>?]+)=([^&#;?\s"'<>]*)/g, (_m, lead, k) => `${lead}${k}=${R}`],
+  // Session ids written out of a URL (JSESSIONID=…, PHPSESSID: …, "sessionId": "…", sid=…).
+  [/\b(jsessionid|phpsessid|asp\.net_sessionid|connect\.sid|session[_-]?id|sid)(["']?\s*[:=]\s*["']?)(?!\[redacted\])[^\s"'`,;&}]+/gi, (_m, k, sep) => `${k}${sep}${R}`],
+]
+
+/**
+ * A Yoda Tester console or network log as AI may read it (runner-step-files §2): every query and fragment value and
+ * every cookie value masked (their names kept), session ids, then everything `redactSecrets` masks (tokens, keys,
+ * passwords, Thai ID and HN numbers). Names of people cannot be found reliably: test data must be mock data.
+ */
+export function redactLog(text: string): string {
+  let out = text
+  for (const [re, to] of LOG_RULES) out = out.replace(re, to)
+  return redactSecrets(out)
 }
 
 /** At most `max` characters (whole code points), with an ellipsis when cut. */

@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import { notFound } from '../auth/plugin.js'
 import { attachments, defectReports, projects, workItems } from '../db/schema.js'
 import { isBlocking } from '../test-env/defects.js'
+import { reportIsProduction } from './production.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import { createWorkItem, memberRoles } from '../work/engine.js'
@@ -27,8 +28,8 @@ export function composeDescription(r: Pick<DefectReportCreate, 'description' | '
 }
 
 /**
- * Files a defect report as a work item (Yoda Reporter): the item, its `defect_reports` row and one noAi attachment
- * row per stored file, in the caller's transaction. Only staff members of the project report (admins too need
+ * Files a defect report as a work item (Yoda Reporter): the item, its `defect_reports` row and one attachment row per
+ * stored file (noAi when the report is sensitive or came from a production site), in the caller's transaction. Only staff members of the project report (admins too need
  * to be members: plan decision 13); anyone else gets 404. A sensitive report (the tester's flag, or a noAi
  * project) keeps its text only in `defect_reports`.
  */
@@ -44,6 +45,8 @@ export async function createDefect(
   const [project] = await tx.select({ noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, input.projectId))
   if (!project || project.status !== 'active' || !me.isStaff || !(await memberRoles(tx, input.projectId, me.id))) throw notFound()
   const sensitive = input.privacy.textMayContainPatientData || project.noAi
+  // Production: the tester's flag or core's own production URL rules (the extension's claim is never enough to clear it).
+  const productionSite = await reportIsProduction(tx, input.projectId, me.id, input)
 
   // The item being tested counts only when it is another work item of this project; otherwise the report is still
   // filed, just not linked (a stale extension rule must not lose the tester's report).
@@ -90,7 +93,7 @@ export async function createDefect(
     source: 'extension',
     extensionVersion: meta.extensionVersion,
     grantId: meta.grantId,
-    productionSite: input.privacy.productionSite,
+    productionSite,
     textMayContainPatientData: input.privacy.textMayContainPatientData,
     sensitive,
     idempotencyKey: meta.idempotencyKey,
@@ -98,7 +101,10 @@ export async function createDefect(
     blocksRelease: input.blocksRelease ?? false,
   })
 
-  // Media and logs are never AI material: noAi always, and no knowledge entry (the onStored hook is not called).
+  // Media and logs may go to AI (owner decision, 1.30) unless the report came from a production site or is sensitive;
+  // logs pass the secret redaction before any AI reads them (see `aiFileBytes`). No knowledge entry (the onStored hook
+  // is not called).
+  const filesNoAi = sensitive || productionSite
   if (files.length) {
     await tx.insert(attachments).values(
       files.map((f) => ({
@@ -108,7 +114,7 @@ export async function createDefect(
         fileName: f.fileName,
         contentType: f.contentType,
         sizeBytes: f.sizeBytes,
-        noAi: true,
+        noAi: filesNoAi,
         role: f.role,
         uploadedBy: me.id,
       })),
@@ -127,7 +133,7 @@ export async function createDefect(
       kind: input.kind,
       severity: input.severity,
       files: files.map((f) => ({ role: f.role, sizeBytes: f.sizeBytes })),
-      productionSite: input.privacy.productionSite,
+      productionSite,
       aiAllowed: !sensitive,
       ...(testing ? { testingWorkItemId: testing, blocksRelease: input.blocksRelease ?? false } : {}),
     },

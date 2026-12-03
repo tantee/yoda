@@ -4,7 +4,9 @@ import { invalidState } from '../auth/plugin.js'
 import { asOwner, nowOf, type RunnerCtx, type RunnerDeps } from '../runners/claims.js'
 import type { Storage } from '../storage/s3.js'
 import { runWork } from '../work/context.js'
-import { inputFiles, meetingText, storeArtifact, templateFor } from './artifacts.js'
+import { meetingText, storeArtifact, templateFor } from './artifacts.js'
+import { agentTaskFiles } from '../runners/step-files.js'
+import { stepFileAnswer } from '../runners/run-files.js'
 import { liveAgentRun, lockLiveAgentRun, runViewers } from './runs.js'
 
 type ArtifactDeps = RunnerDeps & { storage: Storage }
@@ -46,8 +48,8 @@ export async function agentReadMeeting(deps: RunnerDeps, rc: RunnerCtx, input: R
 }
 
 /**
- * `read_attachment` (§7): one of the task's input files: its extracted text, and with `binary` the file itself as
- * base64 (the runner copies it into `in/` for office and data tools).
+ * `read_attachment` (§7): one of the task's input files or its template: its extracted text, and with `binary` the
+ * file itself as base64 (the runner copies it into `in/` for office and data tools).
  */
 export async function agentReadAttachment(
   deps: ArtifactDeps,
@@ -55,14 +57,10 @@ export async function agentReadAttachment(
   input: ReadAttachmentInput,
 ): Promise<{ fileName: string; contentType: string; sizeBytes: number; text: string | null; contentBase64?: string }> {
   const { task } = await liveAgentRun(deps, rc, input.runId)
-  const file = (await inputFiles(deps.db, task)).find((f) => f.id === input.attachmentId)
+  // Its input files and its template (runner-step-files §2); a Yoda Tester log is redacted first.
+  const file = (await agentTaskFiles(deps.db, task)).files.find((f) => f.id === input.attachmentId)
   if (!file) throw invalidState('not_an_input')
-  const out = { fileName: file.fileName, contentType: file.contentType, sizeBytes: file.sizeBytes, text: file.extractedText }
-  if (!input.binary) return out
-  if (file.sizeBytes > ARTIFACT_MAX_BYTES) throw invalidState('artifact_too_large')
-  const chunks: Buffer[] = []
-  for await (const c of await deps.storage.get(file.storageKey)) chunks.push(Buffer.from(c as Uint8Array))
-  return { ...out, contentBase64: Buffer.concat(chunks).toString('base64') }
+  return stepFileAnswer(deps, file, input.binary)
 }
 
 /** `get_artifact_template` (§7, §9): the Yoda style guide and starting files for a format (default: the task's). */

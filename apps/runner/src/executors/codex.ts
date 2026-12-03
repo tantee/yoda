@@ -90,8 +90,10 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           // Same as Claude's defaults: the agent gets context, search, knowledge, progress and ask_human; the
           // runner calls the lifecycle tools itself (key from the Codex config reference: an allow list).
           '-c',
-          `mcp_servers.yoda.enabled_tools=[${(input.agent ? [...agentYodaTools(cfg).filter((t) => (AGENT_YODA_TOOLS as readonly string[]).includes(t)), ...(input.agent.web ? agentWebTools(cfg) : []), ...(input.agent.knowledge ? agentKnowledgeTools(cfg) : []), ...(input.agent.files ? agentFileTools(cfg) : []), ...(input.agent.infraChange ? agentInfraChangeTools(cfg) : [])] : agentYodaTools(cfg)).map(toml).join(', ')}]`,
-          ...(common && !input.agent ? ['-c', `sandbox_workspace_write.writable_roots=[${toml(common)}]`] : []),
+          `mcp_servers.yoda.enabled_tools=[${(input.agent ? [...agentYodaTools(cfg).filter((t) => (AGENT_YODA_TOOLS as readonly string[]).includes(t)), ...(input.agent.web ? agentWebTools(cfg) : []), ...(input.agent.knowledge ? agentKnowledgeTools(cfg) : []), ...(input.agent.files ? agentFileTools(cfg) : [])] : agentYodaTools(cfg)).map(toml).join(', ')}]`,
+          ...(!input.agent && (common || input.extraDirs?.some((d) => d.writable))
+            ? ['-c', `sandbox_workspace_write.writable_roots=[${[...(common ? [common] : []), ...(input.extraDirs ?? []).filter((d) => d.writable).map((d) => d.path)].map(toml).join(', ')}]`]
+            : []),
           ...cfg.extraArgs,
           '-',
         ]

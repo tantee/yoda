@@ -44,6 +44,7 @@ import { agentListStale, agentMarkChecked, agentWriteKnowledge } from '../agent-
 import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
+import { attachTaskRunFile, readTaskRunFile } from '../runners/run-files.js'
 import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
@@ -71,11 +72,11 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     claim_task: tool({
       description:
-        'Claim a task to work on it. Returns { runId, leaseExpiresAt, holdUntil }. Keep the lease alive with heartbeat (every minute); every other run tool takes the runId. If the runner goes silent past the lease, the run is held for it until holdUntil: any call on the run (heartbeat first) revives it.',
+        'Claim a task to work on it (files: true when you copy its step files into in/). Returns { runId, leaseExpiresAt, holdUntil }. Keep the lease alive with heartbeat (every minute); every other run tool takes the runId. If the runner goes silent past the lease, the run is held for it until holdUntil: any call on the run (heartbeat first) revives it.',
       input: ClaimInput,
       run: async (i) => {
-        if (await isAgentTask(deps, i.taskId)) return claimAgentTask(deps, rc, i.taskId)
-        const { run } = await claimTask(deps, rc, i.taskId)
+        if (await isAgentTask(deps, i.taskId)) return claimAgentTask(deps, rc, i.taskId, { files: i.files })
+        const { run } = await claimTask(deps, rc, i.taskId, { files: i.files })
         return { runId: run.id, leaseExpiresAt: run.leaseExpiresAt, holdUntil: run.holdUntil ?? run.leaseExpiresAt }
       },
     }),
@@ -92,15 +93,15 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     get_context_pack: tool({
       description:
-        'Get everything known about the run\'s task: the task, the work item, knowledge and the code (repos, issues, the branch to push). Returns { text, code, capability }. Read text first. When done, report with post_progress and finish with submit_result (or ask_human / release_task).',
+        'Get everything known about the run\'s task: the task, the work item, knowledge and the code (repos, issues, the branch to push). Returns { text, code, capability, files, filesLeftOut }: files are the step\'s real files the runner copies into in/. Read text first. When done, report with post_progress and finish with submit_result (or ask_human / release_task).',
       input: RunRef,
       run: async (i) =>
         byRun(
           i.runId,
           () => getAgentContextPack(deps, rc, i.runId),
           async () => {
-            const { text, code, capability } = await getContextPack(deps, rc, i.runId)
-            return { text, code, capability }
+            const { text, code, capability, files, filesLeftOut } = await getContextPack(deps, rc, i.runId)
+            return { text, code, capability, files, filesLeftOut }
           },
         ),
     }),
@@ -166,12 +167,10 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     attach_artifact: tool({
       description:
-        'Hand back one file (agent tasks that hand back files): text formats as content, others as contentBase64 (at most 20 MB, 10 files per task), with a short Thai title. previewOf names an earlier file of this run that this PDF renders. It lands as a draft people keep or discard. The runner attaches the files you write in out/ itself; use this only for a file you cannot write there. Returns { attachmentId }.',
+        'Hand back one file (agent tasks that hand back files, and workflow steps that fill a template): text formats as content, others as contentBase64 (at most 20 MB, 10 files per task), with a short Thai title. previewOf names an earlier file of this run that this PDF renders. It lands as a draft people keep or discard. The runner attaches the files you write in out/ itself; use this only for a file you cannot write there. Returns { attachmentId }.',
       input: AttachArtifactInput,
-      run: async (i) => {
-        if (!(await isAgentRun(deps, i.runId))) throw new HttpError(409, { error: 'invalid_state', reason: 'no_artifact_output' })
-        return agentAttachArtifact(deps, rc, i)
-      },
+      // A workflow step's run hands back the filled template (runner-step-files §3); refused when its step names none.
+      run: (i) => byRun(i.runId, () => agentAttachArtifact(deps, rc, i), () => attachTaskRunFile(deps, rc, i)),
     }),
     read_meeting: tool({
       description:
@@ -184,12 +183,9 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     read_attachment: tool({
       description:
-        "One of the agent task's input files: its extracted text, and with binary: true the file as base64 (for office or data tools). Returns { fileName, contentType, sizeBytes, text, contentBase64? }.",
+        "One of the run's files (its input files, the work item's files, earlier steps' files, its template; the runner already copies them into in/): its extracted text (a log redacted), and with binary: true the file as base64. Returns { fileName, contentType, sizeBytes, text, contentBase64? }.",
       input: ReadAttachmentInput,
-      run: async (i) => {
-        if (!(await isAgentRun(deps, i.runId))) throw new HttpError(409, { error: 'invalid_state', reason: 'not_an_input' })
-        return agentReadAttachment(deps, rc, i)
-      },
+      run: (i) => byRun(i.runId, () => agentReadAttachment(deps, rc, i), () => readTaskRunFile(deps, rc, i)),
     }),
     post_progress: tool({
       description: 'Post a short progress note on the run (also extends its lease). Returns { entryId }.',
@@ -308,7 +304,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.29.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.30.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

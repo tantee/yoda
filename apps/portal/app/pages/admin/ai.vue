@@ -101,6 +101,7 @@ onMounted(load)
         </template>
       </v-card>
       <AgentPresetEditor class="mt-4" />
+      <AgentFileTemplates class="mt-4" />
     </template>
   </div>
 </template>

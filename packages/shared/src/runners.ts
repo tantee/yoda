@@ -201,6 +201,11 @@ export const ClaimRefusal = z.enum([
   'no_meeting',
   /** The project's (or the department's) runner minutes for the month are spent (D10). */
   'budget_exceeded',
+  /**
+   * The step has files (or a template) for `in/` and the runner did not say it takes them (`files: true`, runner
+   * 1.30+): it is left for a runner that does, unless a person chose to run it text only.
+   */
+  'runner_no_files',
 ])
 export type ClaimRefusal = z.infer<typeof ClaimRefusal>
 
@@ -249,10 +254,16 @@ export const ListTasksInput = z.object({
       write: z.boolean().optional(),
     })
     .optional(),
+  /**
+   * The runner copies a workflow step's files and templates into `in/` (runner 1.30+, `get_context_pack` `files`).
+   * A step with files is listed only to runners that send this, unless a person chose to run it text only.
+   */
+  files: z.boolean().optional(),
 })
 export type ListTasksInput = z.infer<typeof ListTasksInput>
 
-export const ClaimInput = z.object({ taskId: uuid })
+/** `files`: as in `ListTasksInput` (runner 1.30+); a claim of a step with files without it is refused (`runner_no_files`). */
+export const ClaimInput = z.object({ taskId: uuid, files: z.boolean().optional() })
 export type ClaimInput = z.infer<typeof ClaimInput>
 
 /** `my_runs` takes nothing: the runner's own live runs (running or held). */
@@ -404,6 +415,18 @@ export const ReleaseInput = RunRef.extend({
   failed: z.boolean(),
 })
 export type ReleaseInput = z.infer<typeof ReleaseInput>
+
+/** Runners that copy an agent task's input files into `in/` (and have the file tools). */
+export const RUNNER_AGENT_FILES_VERSION = '1.24.0'
+/** Runners that copy a workflow step's files and templates into `in/` (`files: true` when they list and claim). */
+export const RUNNER_STEP_FILES_VERSION = '1.30.0'
+
+/** Does a runner that reported `version` (null: none, older than 1.21.2) reach `min`? `dev` (from source) does. */
+export function runnerReaches(version: string | null, min: string): boolean {
+  if (!version) return false
+  if (!/^\d+\.\d+\.\d+/.test(version)) return version === 'dev'
+  return !olderVersion(version, min)
+}
 
 /**
  * Whether release `a` is older than release `b` (x.y.z; a pre-release is older than its release). Anything that is

@@ -229,7 +229,8 @@
     "channelNotConfigured": "This channel is not set up on the server, so it cannot be enabled",
     "channelUnavailable": "This channel is not enabled, so it cannot be linked",
     "blockingDefects": "This cannot be approved yet: a defect found in testing still blocks the release. Close it first, or ask for changes.",
-    "productionUrl": "This URL is one of the project's production sites. A test environment must not be production."
+    "productionUrl": "This URL is one of the project's production sites. A test environment must not be production.",
+    "defectFileKeptFromAi": "This file is from a defect report from a production site or one that may contain patient data, so it stays \"do not send to AI\"."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -484,7 +485,8 @@
       "unassigned": "Task unassigned",
       "started": "Task started",
       "accepted": "Task accepted",
-      "rejected": "Task rejected"
+      "rejected": "Task rejected",
+      "text_only": "Changed whether the runner gets the files (text only / with files)"
     },
     "proposal": {
       "created": "Proposal awaiting confirmation",
@@ -541,7 +543,8 @@
       "failed": "AI runner couldn't finish the task",
       "expired": "AI runner stopped responding; task returned to the queue",
       "parked": "AI runner is waiting for an answer",
-      "released": "AI runner gave the task back"
+      "released": "AI runner gave the task back",
+      "file": "Runner handed back a filled template"
     },
     "discussion": {
       "raised": "Discussion raised",
@@ -558,7 +561,8 @@
     },
     "attachment": {
       "removed": "Defect file removed",
-      "purged": "File removed by retention"
+      "purged": "File removed by retention",
+      "no_ai": "Changed whether a file may be sent to AI"
     },
     "code": {
       "issue_synced": "Issue synced",
@@ -620,6 +624,10 @@
       "emergency": {
         "recorded": "Emergency change recorded"
       }
+    },
+    "file_template": {
+      "saved": "Saved a file template",
+      "archived": "Archived a file template"
     }
   },
   "knowledge": {
@@ -3462,7 +3470,7 @@
     "emptyLog": "No entries",
     "dropped": "{n} unreadable or excess entries left out",
     "fileFailed": "This file could not be loaded",
-    "filesNoAi": "Screenshots, video and logs are never sent to AI.",
+    "filesNoAi": "Screenshots, video and logs may go to AI (logs with secrets redacted), unless the defect came from a production site, is sensitive, or a file is marked \"do not send to AI\".",
     "projectNoAi": "This project sends nothing to AI",
     "noFiles": "This report has no files",
     "retry": "Retry",
@@ -3492,7 +3500,7 @@
     "address": "Yoda address",
     "privacy": "Privacy",
     "noMasking": "Nothing is masked automatically. If a screenshot shows patient data, use mosaic, blur or redact before sending.",
-    "noAi": "Screenshots, video and logs are never sent to AI. If you tick that the text may contain patient data, the title and text are kept from AI too.",
+    "noAi": "Screenshots, video and logs may be read by AI (secrets in logs are redacted first), except from a production site. If you tick that the text may contain patient data, the report's text and files are kept from AI.",
     "retention": "Screenshots and video are kept{media} and logs{logs} after the item closes.",
     "keepDays": " {n} days",
     "keepForever": " for good",
@@ -4467,5 +4475,57 @@
         "save": "Record"
       }
     }
+  },
+  "fileTemplates": {
+    "departmentTitle": "Department document templates",
+    "projectTitle": "Project document templates",
+    "help": "Upload a template (docx, xlsx, pptx, md and more) once, then let workflow steps and presets name it by its key. The runner gets the file in in/templates/; the agent fills it, keeping its layout, and hands it back as a file.",
+    "add": "Upload template",
+    "addTitle": "New template",
+    "editTitle": "Edit template",
+    "edit": "Edit",
+    "archive": "Archive",
+    "archiveTitle": "Archive this template?",
+    "archiveMessage": "Tasks started from now on no longer get \"{name}\". Steps and presets that name its key run without a template.",
+    "download": "Download",
+    "empty": "No templates yet.",
+    "fromDepartment": "Department templates this project can use",
+    "overrideHint": "A project template with the same key is used first.",
+    "file": "Template file",
+    "replaceFile": "Replace the file (optional)",
+    "fileHint": "md, html, svg, mermaid, csv, pdf, docx, pptx or xlsx, up to 20 MB",
+    "name": "Name",
+    "key": "Key",
+    "keyHint": "lowercase letters, digits and dashes, e.g. test-report; steps and presets name it",
+    "keyFixed": "The key cannot change once created.",
+    "description": "Description",
+    "descriptionHint": "What it is for and how to fill it (the agent reads this).",
+    "version": "version {n}",
+    "updatedBy": "{name} · {time}",
+    "usedBy": "Template: {name}",
+    "none": "No template",
+    "presetLabel": "Document template the agent fills",
+    "presetHint": "The agent gets it in in/templates/ and hands the filled file back.",
+    "presetNone": "The library has no templates yet; upload one under document templates.",
+    "error": {
+      "duplicate_key": "A template with this key already exists.",
+      "template_format": "This file type cannot be a template: use md, html, svg, mermaid, csv, pdf, docx, pptx or xlsx.",
+      "template_too_large": "The file is over 20 MB.",
+      "template_empty": "The file is empty.",
+      "template_file_required": "Choose the template file first.",
+      "key_fixed": "The key cannot change.",
+      "unknown_template": "The library has no template with this key."
+    },
+    "noAi": "Do not send to AI",
+    "noAiHint": "Runners never get this file; a step that names it runs without it.",
+    "noAiChip": "Not sent to AI"
+  },
+  "stepFiles": {
+    "count": "Sends {n} real file(s) to the runner (screenshots, templates, earlier steps' files)",
+    "upgrade": "This project's runners cannot take files: upgrade to {version} or later",
+    "upgradeHelp": "This step has {n} file(s) for the runner, but no runner of the project can take files. It waits for an upgraded runner, or you can run it text only (the agent will not see the files).",
+    "runTextOnly": "Run text only",
+    "textOnlyNote": "Set to run text only: {n} file(s) are not sent",
+    "withFiles": "Send the files again"
   }
 }

@@ -186,6 +186,15 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(args).not.toContain('--disallowedTools')
   })
 
+  it('gives the agent the step folders beside the worktree with --add-dir', async () => {
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    const ex = claudeExecutor(cfg(), { env: env() })
+    await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000, extraDirs: [{ path: '/work/run/in', writable: false }, { path: '/work/run/out', writable: true }] })
+    const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+    const at = args.indexOf('--add-dir')
+    expect(args.slice(at, at + 4)).toEqual(['--add-dir', '/work/run/in', '--add-dir', '/work/run/out'])
+  })
+
   it('uses the read-only agent profile for agent tasks, with agentExecTools only when commands are allowed', async () => {
     stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
     const ex = claudeExecutor(cfg({ agentExecTools: ['Bash(pnpm test:*)'] }), { env: env() })

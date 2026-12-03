@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
 import { McpToolError, type CoreClient } from '../src/core.js'
 import { fakeExecutor, type FakeRun } from '../src/executors/index.js'
-import { heartbeatInterval, NO_CODE_CHANGES, workTask } from '../src/work.js'
+import { heartbeatInterval, NO_CODE_CHANGES, safeStepPath, workTask } from '../src/work.js'
 import { BRANCH, FakeCore, REPO_ID } from './fake-core.js'
 import { git, isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
@@ -52,7 +52,7 @@ describe('workTask', () => {
       { taskId: TASK_ID },
     )
     expect(res.status).toBe('submitted')
-    expect(fake.named('claim_task')[0]!.args).toEqual({ taskId: TASK_ID })
+    expect(fake.named('claim_task')[0]!.args).toEqual({ taskId: TASK_ID, files: true })
     expect(originBranches()).toContain(`refs/heads/${BRANCH}`)
     expect(git(origin, 'show', `${BRANCH}:change.txt`)).toBe('hello')
     expect(git(origin, 'rev-parse', 'main')).toBe(git(clone, 'rev-parse', 'origin/main'))
@@ -456,6 +456,62 @@ describe('workTask', () => {
     expect(res.status).toBe('stopped')
     expect(fake.named('release_task')[0]!.args).toMatchObject({ failed: false, reason: 'runner_stopped' })
     expect(runDirs()).toEqual([])
+  })
+})
+
+describe('workTask (step files)', () => {
+  const SHOT = '00000000-0000-4000-8000-0000000000f1'
+  const TEMPLATE = '00000000-0000-4000-8000-0000000000f2'
+
+  it('copies the step files beside the worktree, never commits them, and hands back the filled template', async () => {
+    fake.files.set(SHOT, { fileName: 'shot.png', bytes: Buffer.from('PNG') })
+    fake.files.set(TEMPLATE, { fileName: 'report.md', bytes: Buffer.from('# Report\n') })
+    fake.stepFiles = [
+      { id: SHOT, path: 'shot.png', kind: 'defect_media', label: 'Screenshot of the defect (Yoda Tester)', contentType: 'image/png', sizeBytes: 3 },
+      { id: TEMPLATE, path: 'templates/report.md', kind: 'template', label: 'Template to fill: Report', contentType: 'text/markdown', sizeBytes: 9 },
+    ]
+    let seen: { dir: string; prompt: string; extra: { path: string; writable: boolean }[] } | undefined
+    const run: FakeRun = (input) => {
+      seen = { dir: input.dir, prompt: input.prompt, extra: input.extraDirs ?? [] }
+      const inDir = join(input.dir, '..', 'in')
+      expect(readFileSync(join(inDir, 'shot.png'), 'utf8')).toBe('PNG')
+      expect(readFileSync(join(inDir, 'templates', 'report.md'), 'utf8')).toBe('# Report\n')
+      writeFileSync(join(input.dir, '..', 'out', 'report.md'), '# Report\n\nPass\n')
+      return commitFile(input)
+    }
+    const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(run) }, { taskId: TASK_ID })
+    expect(res.status).toBe('submitted')
+    expect(seen!.prompt).toContain('`../in/shot.png`')
+    expect(seen!.prompt).toMatch(/look at every image/i)
+    expect(seen!.extra.map((d) => [d.path.split('/').slice(-1)[0], d.writable])).toEqual([
+      ['in', false],
+      ['out', true],
+    ])
+    expect(git(origin, 'ls-tree', '--name-only', BRANCH)).not.toContain('shot.png')
+    const attached = fake.named('attach_artifact')
+    expect(attached).toHaveLength(1)
+    expect(attached[0]!.args).toMatchObject({ fileName: 'report.md' })
+    expect(runDirs()).toEqual([])
+  })
+
+  it('runs without files when core sends none (no in/ folder, no files section)', async () => {
+    let prompt = ''
+    let extra: unknown[] | undefined
+    await workTask({ cfg: cfg(), core, executor: fakeExecutor((input) => ((prompt = input.prompt), (extra = input.extraDirs), commitFile(input))) }, { taskId: TASK_ID })
+    expect(prompt).not.toContain('Files for this step')
+    expect(extra ?? []).toEqual([])
+  })
+})
+
+describe('safeStepPath', () => {
+  it('keeps a plain name or one template, and refuses anything else', () => {
+    expect(safeStepPath('shot.png')).toBe('shot.png')
+    expect(safeStepPath('templates/report.docx')).toBe('templates/report.docx')
+    expect(safeStepPath('templates')).toBeNull()
+    expect(safeStepPath('../etc/passwd')).toBeNull()
+    expect(safeStepPath('/etc/passwd')).toBeNull()
+    expect(safeStepPath('templates/../../x')).toBeNull()
+    expect(safeStepPath('..')).toBe('file')
   })
 })
 

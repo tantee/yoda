@@ -395,6 +395,7 @@ async function remove() {
     </v-card>
 
     <AgentPresetEditor v-if="canManage && !project.noAi" :project-id="project.id" class="mt-4" />
+    <AgentFileTemplates v-if="!project.noAi" :project-id="project.id" class="mt-4" />
 
     <AppDialog
       v-model="rolesOpen"

@@ -8,7 +8,8 @@ const props = defineProps<{ files: ReviewFile[]; attach: Record<string, boolean>
 const emit = defineEmits<{ 'update:attach': [Record<string, boolean>]; 'update:confirmed': [boolean]; 'update:sensitive': [boolean] }>()
 const { t } = useI18n()
 const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
-const aiLine = computed(() => (props.noAi || props.sensitive ? t('review.aiNone') : t('review.aiText')))
+// Tester files follow the defect's rule (1.30.0): not sent from a production site, else AI may read them (logs redacted).
+const aiLine = computed(() => (props.noAi || props.sensitive ? t('review.aiNone') : props.production ? t('review.aiTextOnly') : t('review.aiText')))
 </script>
 
 <template>

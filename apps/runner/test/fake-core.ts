@@ -53,6 +53,9 @@ export class FakeCore {
     | undefined = undefined
   /** Input files read_attachment serves (by id). */
   files = new Map<string, { fileName: string; bytes: Buffer }>()
+  /** A workflow step's files, as get_context_pack returns them (core 1.30+). */
+  stepFiles: { id: string; path: string; kind: string; label: string; contentType: string; sizeBytes: number }[] = []
+  stepFilesLeftOut: { fileName: string; why: string }[] = []
   code: RunCode = {
     repos: [
       {
@@ -132,7 +135,7 @@ export class FakeCore {
         const taskIds = [...new Set([...this.runs.values()].map((r) => r.taskId))]
         const n = taskIds.indexOf(run.taskId) + 1
         const code = { ...this.code, branch: n === 1 ? this.code.branch : `${this.code.branch}-${n}` }
-        return { body: { text: '# Task\n\n**Test task**\n\n# Work item\n\n**Demo item** (priority: normal)', code, capability: this.capability, ...(this.agent ? { agent: this.agent } : {}) } }
+        return { body: { text: '# Task\n\n**Test task**\n\n# Work item\n\n**Demo item** (priority: normal)', code, capability: this.capability, files: this.stepFiles, filesLeftOut: this.stepFilesLeftOut, ...(this.agent ? { agent: this.agent } : {}) } }
       }
       case 'search_knowledge':
         return { body: { hits: [] } }

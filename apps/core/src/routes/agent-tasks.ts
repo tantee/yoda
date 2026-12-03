@@ -18,6 +18,7 @@ import {
 } from '../agent-tasks/service.js'
 import { shareAgentTask, withdrawShare } from '../agent-tasks/shares.js'
 import { approveWrite, declineWrite } from '../agent-tasks/write.js'
+import { setAgentTaskTextOnly } from '../runners/text-only.js'
 import { archivePreset, listEditablePresets, listPresets, savePreset } from '../agent-tasks/presets.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -125,6 +126,14 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     return getAgentTask(app.deps.db, request.me, id)
   })
 
+  /** "Run without the files" (runner-step-files §4): `{ textOnly }`, while the task waits in the queue. */
+  app.post('/agent-tasks/:id/text-only', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { textOnly } = z.object({ textOnly: z.boolean() }).parse(request.body ?? {})
+    await setAgentTaskTextOnly(app.deps, request.me, id, textOnly)
+    return getAgentTask(app.deps.db, request.me, id)
+  })
   app.post('/agent-tasks/:id/cancel', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)

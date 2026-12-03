@@ -11,6 +11,8 @@ import type {
   WorkflowTemplateDef,
   WriteKnowledgeInput,
   KnowledgeSource,
+  StepFile,
+  StepFileLeftOut,
 } from '@yoda/shared'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -47,6 +49,7 @@ import { endRun } from './records.js'
 import { contactAt, liveAt } from './hold.js'
 import { previousAttempts } from './handover.js'
 import { aiTitleOf } from '../defects/ai-view.js'
+import { packFiles } from './run-files.js'
 
 export type { RunCode }
 
@@ -110,7 +113,7 @@ export async function getContextPack(
   deps: RunnerWorkDeps,
   rc: RunnerCtx,
   runId: string,
-): Promise<{ text: string; pack: ContextPack; code: RunCode; capability: TemplateTask['capability'] | null }> {
+): Promise<{ text: string; pack: ContextPack; code: RunCode; capability: TemplateTask['capability'] | null; files: StepFile[]; filesLeftOut: StepFileLeftOut[] }> {
   const run = await requireLiveRun(deps.db, rc, runId, nowOf(deps))
   const [row] = await deps.db
     .select({ projectId: tasks.projectId, stepKey: tasks.stepKey, templateTaskKey: tasks.templateTaskKey, item: workItems })
@@ -132,7 +135,9 @@ export async function getContextPack(
   try {
     const { pack } = await buildContextPack(deps, run.taskId, { me: rc.owner, maxChars })
     const text = renderContextPack(pack, code)
-    return { text: handover ? `${text}\n${handover}` : text, pack, code, capability }
+    // The step's real files (runner-step-files §2): the runner copies them into in/ and lists them in the prompt.
+    const { files, filesLeftOut } = await packFiles(deps, rc, runId)
+    return { text: handover ? `${text}\n${handover}` : text, pack, code, capability, files, filesLeftOut }
   } catch (err) {
     if (err instanceof AiRefused && err.reason === 'no_ai') throw invalidState('no_ai')
     throw err

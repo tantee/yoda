@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AGENT_MAX_COST_USD, AGENT_MAX_TIMEOUT_MINUTES, AGENT_MIN_TIMEOUT_MINUTES, AgentPresetStarter, ArtifactFormat, type AgentPresetField, type AgentPresetView } from '@yoda/shared'
+import { AGENT_MAX_COST_USD, AGENT_MAX_TIMEOUT_MINUTES, AGENT_MIN_TIMEOUT_MINUTES, AgentPresetStarter, ArtifactFormat, type AgentPresetField, type AgentPresetView, type FileTemplateList } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { agentErrorText } from '~/utils/agentTasks'
 
@@ -33,6 +33,8 @@ type Form = {
   maxCostUsd: number
   startableBy: AgentPresetStarter[]
   formats: ArtifactFormat[]
+  /** A library template (key) the agent fills; null: none. */
+  fileTemplate: string | null
 }
 const blank = (): Form => ({
   key: '',
@@ -51,6 +53,7 @@ const blank = (): Form => ({
   maxCostUsd: 2,
   startableBy: ['staff', 'secretary', 'workflow'],
   formats: [],
+  fileTemplate: null,
 })
 const open = ref(false)
 const editingId = ref<string | null>(null)
@@ -60,7 +63,27 @@ const formError = ref('')
 const starters = AgentPresetStarter.options
 const formatItems = computed(() => ArtifactFormat.options.map(f => ({ value: f, title: t(`agentTasks.format.${f}`) })))
 
+/** The library templates a preset may name (runner-step-files §3): the department's, and for a project its own too. */
+const templates = ref<FileTemplateList['templates']>([])
+const templateItems = computed(() => [
+  { value: null, title: t('fileTemplates.none') },
+  ...templates.value.map(x => ({ value: x.key, title: `${x.name} (${x.key}, ${x.format})` })),
+])
+async function loadTemplates() {
+  try {
+    templates.value = (await api<FileTemplateList>(props.projectId ? `/projects/${props.projectId}/file-templates` : '/admin/file-templates')).templates
+  } catch {
+    templates.value = []
+  }
+}
+/** A template is handed back as the file: its format joins the formats. */
+watch(() => form.value.fileTemplate, (key) => {
+  const format = templates.value.find(x => x.key === key)?.format
+  if (format && !form.value.formats.includes(format)) form.value.formats = [format, ...form.value.formats].slice(0, 5)
+})
+
 async function load() {
+  void loadTemplates()
   try {
     presets.value = await api<AgentPresetView[]>(base.value)
     error.value = ''
@@ -92,6 +115,7 @@ function edit(p: AgentPresetView | null) {
         maxCostUsd: p.maxCostUsd,
         startableBy: [...p.startableBy],
         formats: [...p.formats],
+        fileTemplate: p.fileTemplate,
       }
     : blank()
   open.value = true
@@ -120,6 +144,7 @@ async function save() {
     timeoutMinutes: Number(f.timeoutMinutes),
     maxCostUsd: Math.round(Number(f.maxCostUsd) * 100) / 100,
     startableBy: f.startableBy,
+    fileTemplate: f.fileTemplate,
   }
   try {
     await api(editingId.value ? `${base.value}/${editingId.value}` : base.value, { method: editingId.value ? 'PUT' : 'POST', body })
@@ -202,6 +227,15 @@ onMounted(load)
         persistent-hint
         class="mt-2 mb-2"
         data-testid="preset-formats"
+      />
+      <v-select
+        v-model="form.fileTemplate"
+        :items="templateItems"
+        :label="t('fileTemplates.presetLabel')"
+        :hint="templates.length ? t('fileTemplates.presetHint') : t('fileTemplates.presetNone')"
+        persistent-hint
+        class="mb-2"
+        data-testid="preset-file-template"
       />
       <v-checkbox v-model="form.exec" :label="t('agentTasks.dialog.exec')" density="compact" hide-details />
       <v-checkbox v-model="form.web" :label="t('agentTasks.dialog.web')" density="compact" hide-details />

@@ -85,9 +85,12 @@ export function lightRunnable(t: {
   outputs: readonly string[]
   needs?: readonly string[]
   artifactFormat?: string | null
+  /** A library template to fill is a file in `in/`: a runner's work. */
+  fileTemplate?: boolean
 }): boolean {
   return (
     t.repoIds.length === 0 &&
+    !t.fileTemplate &&
     !t.exec &&
     !t.outputs.includes('patch') &&
     !t.outputs.includes('merge_request') &&
@@ -552,6 +555,19 @@ const PresetKeyText = z
   .regex(/^[a-z][a-z0-9-]{1,39}$/, 'lowercase letters, digits and dashes')
   .refine((k) => !(AgentPresetKey.options as readonly string[]).includes(k), 'a built-in preset has this key')
 
+/**
+ * A step's files as people see them on its card: how many go to the runner, and, when no runner that could take
+ * them exists for the project, the warning ("runner รุ่นนี้รับไฟล์ไม่ได้ อัปเกรดเป็น …") with the version to upgrade to.
+ */
+export const StepFilesState = z.object({
+  count: z.number().int(),
+  /** A person chose to run it without its files (old runners may take it then). */
+  textOnly: z.boolean(),
+  /** Set when files are waiting and no runner of the project can take them: the runner version that can. */
+  upgradeTo: z.string().nullable(),
+})
+export type StepFilesState = z.infer<typeof StepFilesState>
+
 export const AgentPresetScope = z.enum(['built-in', 'department', 'project'])
 export type AgentPresetScope = z.infer<typeof AgentPresetScope>
 
@@ -597,12 +613,22 @@ export const AgentPresetInput = z
     startableBy: z.array(AgentPresetStarter).min(1).default(['staff', 'secretary', 'workflow']),
     /** With the `artifact` output: the formats it hands back, the first being the default. */
     formats: z.array(ArtifactFormat).max(5).default([]),
+    /**
+     * A library template (its key; the project's before the department's) the agent fills and hands back as the file:
+     * needs the file output.
+     */
+    fileTemplate: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{1,39}$/)
+      .nullable()
+      .default(null),
   })
   .superRefine((v, ctx) => {
     const bad = (message: string, path: (string | number)[]) => ctx.addIssue({ code: z.ZodIssueCode.custom, message, path })
     if (!v.outputs.includes('report')) bad('every preset hands back a report', ['outputs'])
     if (v.outputs.includes('artifact') !== v.formats.length > 0) bad('a file output needs its formats (and formats need the file output)', ['formats'])
     if (new Set(v.formats).size !== v.formats.length) bad('formats must be unique', ['formats'])
+    if (v.fileTemplate && !v.outputs.includes('artifact')) bad('a template is filled and handed back as the file: add the file output', ['fileTemplate'])
     if (v.outputs.includes('patch') && !v.repos) bad('a patch needs the repositories', ['outputs'])
     const keys = v.fields.map((f) => f.key)
     if (new Set(keys).size !== keys.length) bad('field keys must be unique', ['fields'])
@@ -760,6 +786,10 @@ export const AgentTask = z.object({
   needs: z.array(z.string()).default([]),
   /** Its input files and the meeting it is about. */
   attachments: z.array(z.object({ id: uuid, fileName: z.string() })).default([]),
+  /** The library template it fills (copied into the runner's `in/templates/`); null: none. */
+  fileTemplate: z.object({ id: uuid, key: z.string(), name: z.string(), fileName: z.string() }).nullable().default(null),
+  /** Its files for the runner's `in/`, and the old-runner warning (runner tasks waiting in the queue). */
+  stepFiles: StepFilesState.nullable().default(null),
   agendaId: uuid.nullable().default(null),
   /** The files it handed back (drafts until the result is kept). */
   artifacts: z.array(AgentArtifact).default([]),
@@ -823,6 +853,8 @@ export const AgentPresetView = z.object({
   formats: z.array(ArtifactFormat).default([]),
   /** Runner tool tags it always needs. */
   needs: z.array(z.string()).default([]),
+  /** The library template (key) it fills; null: none. */
+  fileTemplate: z.string().nullable().default(null),
   updatedAt: z.string().nullable().default(null),
 })
 export type AgentPresetView = z.infer<typeof AgentPresetView>

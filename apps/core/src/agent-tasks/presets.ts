@@ -16,6 +16,7 @@ import { agentPresets, projectMembers, projects } from '../db/schema.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, runWork, type WorkDeps } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
+import { departmentTemplate, templateByKey } from '../runners/step-files.js'
 
 type Conn = Db | Tx
 type PresetRow = typeof agentPresets.$inferSelect
@@ -41,6 +42,8 @@ export type ResolvedPreset = {
   /** File formats it hands back (first = default); runner tool tags it always needs. */
   formats: ArtifactFormat[]
   needs: string[]
+  /** A library template (key) the agent fills; null: none. */
+  fileTemplateKey: string | null
 }
 
 const unprocessable = (reason: string) => new HttpError(422, { error: 'bad_request', reason })
@@ -66,6 +69,7 @@ export function builtIn(key: AgentPresetKey): ResolvedPreset {
     startableBy: key === 'refresh' ? [] : p.write ? ['staff'] : ['staff', 'secretary', 'workflow'],
     formats: p.formats ?? [],
     needs: p.needs ?? [],
+    fileTemplateKey: null,
   }
 }
 
@@ -87,6 +91,7 @@ function fromRow(r: PresetRow): ResolvedPreset {
     startableBy: r.startableBy as AgentPresetStarter[],
     formats: r.formats as ArtifactFormat[],
     needs: [],
+    fileTemplateKey: r.fileTemplateKey,
   }
 }
 
@@ -110,6 +115,7 @@ function view(r: PresetRow): AgentPresetView {
     maxCostUsd: Number(r.maxCostUsd),
     startableBy: r.startableBy,
     formats: r.formats,
+    fileTemplate: r.fileTemplateKey,
     updatedAt: r.updatedAt.toISOString(),
   })
 }
@@ -219,7 +225,13 @@ export async function savePreset(deps: WorkDeps, me: Me, projectId: string | nul
       maxCostUsd: body.maxCostUsd.toFixed(2),
       startableBy: [...new Set(body.startableBy)],
       formats: body.outputs.includes('artifact') ? body.formats : [],
+      fileTemplateKey: body.fileTemplate,
       updatedBy: me.id,
+    }
+    // A template it names must be in the library: the project's or the department's (a department preset: the department's).
+    if (body.fileTemplate) {
+      const template = projectId ? await templateByKey(tx, projectId, body.fileTemplate) : await departmentTemplate(tx, body.fileTemplate)
+      if (!template) throw unprocessable('unknown_template')
     }
     const [clash] = await tx
       .select({ id: agentPresets.id })

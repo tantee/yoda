@@ -15,11 +15,15 @@ import {
   type AgentResult,
   type AgentTaskList,
   type Me,
+  type StepFilesState,
+  RUNNER_AGENT_FILES_VERSION,
+  RUNNER_STEP_FILES_VERSION,
 } from '@yoda/shared'
 import { and, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { withoutWithheldFiles } from '../defects/ai-view.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agendas, agentRuns, agentTasks, attachments, conversations, events, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
+import { agendas, agentRuns, agentTasks, attachments, conversations, events, fileTemplates, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
 import type { Storage } from '../storage/s3.js'
 import { createProposal } from '../proposals/service.js'
 import { requestItems, sharesOf } from './shares.js'
@@ -31,6 +35,7 @@ import { canSeeProject } from '../work/queries.js'
 import { postMessage } from '../chat/service.js'
 import { workflowAgentDropped, workflowAgentKept } from './workflow.js'
 import { builtIn, personMayStart, presetById, rolesOf, type ResolvedPreset } from './presets.js'
+import { agentTaskFiles, filesState, templateByKey } from '../runners/step-files.js'
 import { canGrantWrite, notifyWriteApprovers, writeAllowed, writeViews } from './write.js'
 import { randomUUID } from 'node:crypto'
 
@@ -81,6 +86,8 @@ export type AgentTaskSpec = {
    */
   writeRepoId?: string | null
   writeGrantedBy?: string | null
+  /** A library template the workflow step names (wins over the preset's). */
+  fileTemplateKey?: string | null
 }
 
 /**
@@ -106,14 +113,23 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
   const repoIds = p.repos ? (writeRepoId ? [writeRepoId, ...spec.repoIds.filter((r) => r !== writeRepoId)].slice(0, 10) : spec.repoIds) : []
   const exec = (spec.exec ?? p.exec) && p.exec && project.agentExec
   const web = (spec.web ?? p.web) && p.web
-  const outputs = repoIds.length ? p.outputs : p.outputs.filter((o) => o !== 'patch')
+  let outputs = repoIds.length ? p.outputs : p.outputs.filter((o) => o !== 'patch')
+  // A library template (the step's, else the preset's; runner-step-files §3): the agent fills it and hands it back as
+  // the file, in the template's format. A key with no live template is ignored.
+  const templateKey = spec.fileTemplateKey ?? p.fileTemplateKey
+  const template = templateKey ? await templateByKey(tx, spec.projectId, templateKey) : null
+  if (template && !outputs.includes('artifact')) outputs = [...outputs, 'artifact']
   // A file out (§9): one of the preset's formats; office formats need a runner with the `office` tool (§5.2).
-  const artifactFormat = outputs.includes('artifact') ? (spec.artifactFormat ?? p.formats[0] ?? null) : null
-  if (outputs.includes('artifact') && (!artifactFormat || !p.formats.includes(artifactFormat))) throw unprocessable('format_not_offered')
+  const artifactFormat = template
+    ? (template.format as ArtifactFormat)
+    : outputs.includes('artifact')
+      ? (spec.artifactFormat ?? p.formats[0] ?? null)
+      : null
+  if (!template && outputs.includes('artifact') && (!artifactFormat || !p.formats.includes(artifactFormat))) throw unprocessable('format_not_offered')
   if (!outputs.includes('artifact') && spec.artifactFormat) throw unprocessable('format_not_offered')
   const needs = artifactNeeds(artifactFormat, p.needs)
   // An infra change's plan (infra assets §6.1) always runs on a runner: it proposes the plan through the runner's MCP tools.
-  const route = p.presetKey !== 'infra-change' && lightRunnable({ repoIds, exec, outputs, needs, artifactFormat }) ? 'gateway' : 'runner'
+  const route = p.presetKey !== 'infra-change' && lightRunnable({ repoIds, exec, outputs, needs, artifactFormat, fileTemplate: !!template }) ? 'gateway' : 'runner'
   const granted = writeRepoId ? (spec.writeGrantedBy ?? null) : null
   const state = writeRepoId && !granted ? 'approval' : (spec.state ?? 'queued')
   const id = randomUUID()
@@ -148,6 +164,7 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
       artifactFormat,
       needs,
       attachmentIds: spec.attachmentIds ?? [],
+      fileTemplateId: template?.id ?? null,
       agendaId: spec.agendaId ?? null,
       writeRepoId,
       writeBranch,
@@ -228,7 +245,7 @@ async function personInputs(
   const ids = [...new Set(body.attachmentIds ?? [])]
   if (ids.length) {
     const rows = await tx
-      .select({ id: attachments.id })
+      .select({ id: attachments.id, workItemId: attachments.workItemId, role: attachments.role })
       .from(attachments)
       .where(
         and(
@@ -239,7 +256,8 @@ async function personInputs(
           eq(attachments.draft, false),
         ),
       )
-    if (rows.length !== ids.length) throw unprocessable('attachment_not_usable')
+    // A sensitive defect's files (and a production one's Tester files) stay out, by each file's own work item.
+    if ((await withoutWithheldFiles(tx, rows)).length !== ids.length) throw unprocessable('attachment_not_usable')
   }
   if (body.agendaId) {
     const [a] = await tx.select({ id: agendas.id }).from(agendas).where(eq(agendas.id, body.agendaId))
@@ -414,6 +432,20 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
     writeViews(db, rows),
   ])
   const inputName = new Map(inputs.map((i) => [i.id, i.fileName]))
+  const templateIds = [...new Set(rows.flatMap((r) => (r.fileTemplateId ? [r.fileTemplateId] : [])))]
+  const templates = templateIds.length
+    ? await db.select({ id: fileTemplates.id, key: fileTemplates.key, name: fileTemplates.name, fileName: fileTemplates.fileName }).from(fileTemplates).where(inArray(fileTemplates.id, templateIds))
+    : []
+  const templateOf = new Map(templates.map((t) => [t.id, t]))
+  // The files a waiting runner task copies into in/, and whether any runner of the project can take them (runner-step-files §4).
+  const filesOf = new Map<string, StepFilesState>()
+  for (const r of rows) {
+    if (r.route !== 'runner' || !['queued', 'running'].includes(r.state)) continue
+    const { files: stepFiles } = await agentTaskFiles(db, r, { ignoreTextOnly: true })
+    if (!stepFiles.length) continue
+    const min = r.fileTemplateId ? RUNNER_STEP_FILES_VERSION : RUNNER_AGENT_FILES_VERSION
+    filesOf.set(r.id, await filesState(db, { projectId: r.projectId, count: stepFiles.length, textOnly: r.textOnly, capability: 'agent', min }))
+  }
   const nameOf = new Map(names.map((n) => [n.id, n.name]))
   const pathOf = new Map(repos.map((r) => [r.id, r.path]))
   const runOf = new Map(latest.map((r) => [r.agentTaskId!, r]))
@@ -450,6 +482,8 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       needs: r.needs,
       attachments: r.attachmentIds.flatMap((id) => (inputName.has(id) ? [{ id, fileName: inputName.get(id)! }] : [])),
       agendaId: r.agendaId,
+      fileTemplate: r.fileTemplateId ? (templateOf.get(r.fileTemplateId) ?? null) : null,
+      stepFiles: filesOf.get(r.id) ?? null,
       artifacts: files.get(r.id) ?? [],
       toRequest: !!r.workItemId && requests.has(r.workItemId),
       shares: shares.get(r.id) ?? [],
@@ -734,7 +768,7 @@ export async function confirmAgentTask(deps: WorkDeps, me: Me, id: string, input
     const repoIds = body.repoIds ? [...new Set(body.repoIds)] : row.repoIds
     const exec = body.exec === false ? false : row.exec
     const outputs = repoIds.length ? row.outputs : row.outputs.filter((o) => o !== 'patch')
-    const route = lightRunnable({ repoIds, exec, outputs, needs: row.needs, artifactFormat: row.artifactFormat }) ? 'gateway' : 'runner'
+    const route = lightRunnable({ repoIds, exec, outputs, needs: row.needs, artifactFormat: row.artifactFormat, fileTemplate: !!row.fileTemplateId }) ? 'gateway' : 'runner'
     await ctx.tx
       .update(agentTasks)
       .set({

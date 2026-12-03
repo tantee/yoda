@@ -20,6 +20,7 @@ import { createAttachmentEntry } from './knowledge/service.js'
 import { knowledgeRoutes } from './routes/knowledge.js'
 import { aiRoutes } from './routes/ai.js'
 import { attachmentRoutes } from './routes/attachments.js'
+import { fileTemplateRoutes } from './routes/file-templates.js'
 import type { Storage } from './storage/s3.js'
 import { peopleRoutes } from './routes/people.js'
 import { projectRoutes } from './routes/projects.js'
@@ -219,6 +220,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   proposalRoutes(app)
   discussionRoutes(app)
   agentTaskRoutes(app)
+  fileTemplateRoutes(app)
   notificationRoutes(app)
   notificationChannelRoutes(app)
   channelWebhookRoutes(app)

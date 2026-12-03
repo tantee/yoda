@@ -255,6 +255,11 @@ export const tasks = pgTable(
     supersededAt: timestamp('superseded_at', { withTimezone: true }),
     /** Set while a runner's question to people is open; the task is not offered to runners meanwhile. */
     parkedDiscussionId: uuid('parked_discussion_id').references((): AnyPgColumn => discussions.id, { onDelete: 'set null' }),
+    /**
+     * A person chose to run this step without its files (no runner that takes files exists): the runner gets the
+     * text only, and runners too old for files may take it (docs/design/runner-step-files.md §4).
+     */
+    textOnly: boolean('text_only').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -443,7 +448,7 @@ export const attachments = pgTable(
       .notNull()
       .references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    /** Set on defect files only (Yoda Reporter): always noAi, removable, purged by retention. */
+    /** Set on defect files only (Yoda Tester): noAi when from a production site or sensitive; removable, purged by retention. */
     role: text('role'),
     /** When a defect file's object was removed (by a person or retention); the row stays. */
     purgedAt: timestamp('purged_at', { withTimezone: true }),
@@ -454,6 +459,11 @@ export const attachments = pgTable(
     title: text('title'),
     /** The PDF render the portal previews for this file (a pptx / docx / xlsx). */
     previewAttachmentId: uuid('preview_attachment_id').references((): AnyPgColumn => attachments.id, { onDelete: 'set null' }),
+    /**
+     * A file a workflow step's runner handed back through `out/` (a filled template): stored while the run is live,
+     * then the task's result file when the run's result is accepted, removed when it is not.
+     */
+    runId: uuid('run_id').references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
   },
   (t) => [
     check('attachments_owner_check', sql`${t.projectId} is not null or ${t.conversationId} is not null`),
@@ -816,6 +826,49 @@ export const runnerSettings = pgTable(
  * One row per preset: an edit bumps `version` (tasks keep the version, title and instructions they started with);
  * archiving hides it and frees its key.
  */
+/**
+ * The template library (docs/design/runner-step-files.md §3): document templates of the department (`project_id`
+ * null, admins) or a project (its PMs and admins). Steps and presets name one by key; a project's key wins. Replacing
+ * the file bumps `version` and stores a new object; a run copies the current one.
+ */
+/** One-time data steps a migration leaves for code to run (e.g. the 1.30.0 Tester-file release); removed once done. */
+export const pendingDataSteps = pgTable('pending_data_steps', {
+  key: text('key').primaryKey(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const fileTemplates = pgTable(
+  'file_templates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    storageKey: text('storage_key').notNull().unique(),
+    fileName: text('file_name').notNull(),
+    format: text('format').notNull(),
+    contentType: text('content_type').notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+    version: integer('version').notNull().default(1),
+    /** "Do not send to AI": the template is never copied to a runner (steps naming it run without it). */
+    noAi: boolean('no_ai').notNull().default(false),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('file_templates_format_check', sql`${t.format} in (${list(ArtifactFormat.options)})`),
+    check('file_templates_key_check', sql`${t.key} ~ '^[a-z][a-z0-9-]{1,39}$'`),
+    uniqueIndex('file_templates_live_key')
+      .on(sql`coalesce(${t.projectId}, '00000000-0000-0000-0000-000000000000'::uuid)`, t.key)
+      .where(sql`${t.archivedAt} is null`),
+    index('file_templates_project_idx').on(t.projectId),
+  ],
+)
+
 export const agentPresets = pgTable(
   'agent_presets',
   {
@@ -837,6 +890,8 @@ export const agentPresets = pgTable(
     startableBy: text('startable_by').array().notNull(),
     /** With the `artifact` output: the file formats (the first is the default). */
     formats: text('formats').array().notNull().default(sql`'{}'::text[]`),
+    /** A template of the library (`file_templates.key`, the project's before the department's) the agent fills. */
+    fileTemplateKey: text('file_template_key'),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
@@ -908,6 +963,10 @@ export const agentTasks = pgTable(
     needs: text('needs').array().notNull().default(sql`'{}'::text[]`),
     /** Input files (project attachments) the agent reads. */
     attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** The library template (§3 of runner-step-files) the agent fills, copied into `in/templates/`. */
+    fileTemplateId: uuid('file_template_id').references((): AnyPgColumn => fileTemplates.id, { onDelete: 'set null' }),
+    /** A person chose to run it without its files: no input files or template; runners too old for files may take it. */
+    textOnly: boolean('text_only').notNull().default(false),
     /**
      * Repo write (phase 5): the one repository the task may change (a project repo the project lets agent tasks
      * write), the `yoda/agent-*` branch it pushes, and the DEV or PM who granted it (null while it waits in
