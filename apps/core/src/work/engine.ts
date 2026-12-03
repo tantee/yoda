@@ -223,7 +223,6 @@ export async function startWorkItem(ctx: WorkCtx, workItemId: string): Promise<v
     .set({ currentStepKey: def.steps[0]!.key, updatedAt: sql`now()` })
     .where(eq(workItems.id, workItemId))
   await progressWorkItem(ctx, workItemId)
-  ctx.jobs.push({ name: 'step-suggest', id: workItemId })
 }
 
 export type StepStatus = {

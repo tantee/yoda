@@ -36,13 +36,19 @@ async function project(nameTh: string, members: [Who, string[]][], patch: Record
   return id
 }
 
-/** A project workflow from the starter (intake → work → close) whose "work" step is optional. */
+/** A project workflow from the starter with an optional "check" step before "close". */
 async function lightWorkflow(projectId: string, key: string, skipWhen?: unknown[]) {
   expect((await call(pm, 'POST', '/workflows', { scope: 'project', projectId, key, name: name('งานห้องยา') })).statusCode).toBe(201)
   const d = (await call(pm, 'GET', `/workflows/${key}`)).json() as WorkflowDetail
   const def = structuredClone(d.draft!.definition)
-  def.steps[1]!.optional = true
-  if (skipWhen) def.steps[1]!.skipWhen = skipWhen as never
+  // intake → work → check (optional) → close: suggestions come as the item enters "work".
+  def.steps.splice(2, 0, {
+    key: 'check',
+    name: name('ตรวจผล'),
+    optional: true,
+    ...(skipWhen ? { skipWhen: skipWhen as never } : {}),
+    tasks: [{ key: 'check-it', type: 'review', role: 'DEV', title: name('ตรวจผล'), instructions: name('ตรวจผล'), dependsOn: [] }],
+  } as never)
   expect((await call(pm, 'PUT', `/workflows/${key}/draft`, { definition: def })).statusCode).toBe(200)
   const pub = await call(pm, 'POST', `/workflows/${key}/publish`)
   expect(pub.statusCode, pub.body).toBe(200)
@@ -63,6 +69,19 @@ async function passIntake(id: string) {
   else await call(pm, 'POST', `/tasks/${intake!.id}/assign`, { personId: pm.id })
   await call(pm, 'POST', `/tasks/${intake!.id}/start`)
   expect((await call(pm, 'POST', `/tasks/${intake!.id}/submit`, { text: 'รับเรื่อง', decision: 'approve' })).statusCode).toBe(200)
+  await acceptStepAdvance(app, pm, id)
+  await jobs.drain()
+}
+
+/** A DEV does the "work" step's task (advance confirmed in a `propose` project). */
+async function doWork(id: string) {
+  const db = await testDb()
+  const [t] = await db.select().from(tasks).where(and(eq(tasks.workItemId, id), eq(tasks.templateTaskKey, 'do')))
+  if (t!.state === 'proposed') expect((await call(pm, 'POST', `/tasks/${t!.id}/confirm`)).statusCode).toBe(200)
+  else if (!t!.assigneeId) await call(pm, 'POST', `/tasks/${t!.id}/assign`, { personId: dev.id })
+  expect((await call(dev, 'POST', `/tasks/${t!.id}/start`)).statusCode).toBeLessThan(300)
+  const sub = await call(dev, 'POST', `/tasks/${t!.id}/submit`, { text: 'เสร็จแล้ว' })
+  expect(sub.statusCode, sub.body).toBe(200)
   await acceptStepAdvance(app, pm, id)
   await jobs.drain()
 }
@@ -143,43 +162,48 @@ describe('the step library and adapted definitions', () => {
 describe('adaptive steps (D10)', () => {
   it('a propose project gets a skip as a proposal; accepted, the item passes the step by', async () => {
     await lightWorkflow(p1, 'x-light')
-    stepAnswer = { action: 'skip', target: 'work', confidence: 'high', reasonTh: 'งานนี้แค่แก้ข้อความ ไม่ต้องลงมือพัฒนา', reasonEn: 'Text only' }
+    stepAnswer = { action: 'skip', target: 'check', confidence: 'high', reasonTh: 'งานนี้แค่แก้ข้อความ ไม่ต้องตรวจเพิ่ม', reasonEn: 'Text only' }
     const id = await create(p1, 'x-light')
+    // Nothing at creation: suggestions come at a step advance (§8.2).
+    expect(stepPrompts).toHaveLength(0)
+    await passIntake(id)
     expect(stepPrompts).toHaveLength(1)
     // The request text is passed as data, fenced.
     expect(stepPrompts[0]).toContain('<work-item>')
     const [s] = await suggestionsOf(id)
-    expect(s).toMatchObject({ action: 'skip', target: 'work', outcome: 'proposed', noAi: false, sensitive: false })
+    expect(s).toMatchObject({ stepKey: 'work', action: 'skip', target: 'check', outcome: 'proposed', noAi: false, sensitive: false })
     const prop = await pendingAdapt(id)
     expect(prop?.summary).toContain('ข้ามขั้น')
-    // Still at intake: the step is skipped as the item reaches it.
-    expect((await itemOf(id)).currentStepKey).toBe('intake')
     expect((await call(pm, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'accept' })).statusCode).toBe(200)
     expect((await suggestionsOf(id))[0]!.outcome).toBe('accepted')
-    await passIntake(id)
+    // Still in "work": the step is skipped as the item reaches it.
+    expect((await itemOf(id)).currentStepKey).toBe('work')
+    await doWork(id)
     expect((await itemOf(id)).currentStepKey).toBe('close')
     const timeline = await timelineOf(app, pm, id)
-    expect(timeline.find((e) => e.type === 'work_item.step_skipped')?.payload).toMatchObject({ step: 'work', to: 'close', by: 'suggestion' })
-    // One suggestion per item and step: entering "close" offers nothing more (nothing ahead).
+    expect(timeline.find((e) => e.type === 'work_item.step_skipped')?.payload).toMatchObject({ step: 'check', to: 'close', by: 'suggestion' })
+    // One suggestion per item and step; entering "close" offers nothing (nothing ahead).
     expect(await suggestionsOf(id)).toHaveLength(1)
   })
 
   it('a rejected skip is recorded and the item keeps its steps', async () => {
     await lightWorkflow(p1, 'x-light')
-    stepAnswer = { action: 'skip', target: 'work', confidence: 'medium', reasonTh: 'อาจไม่ต้องพัฒนา', reasonEn: 'Maybe' }
+    stepAnswer = { action: 'skip', target: 'check', confidence: 'medium', reasonTh: 'อาจไม่ต้องตรวจ', reasonEn: 'Maybe' }
     const id = await create(p1, 'x-light')
-    const prop = await pendingAdapt(id)
-    expect((await call(pm, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'reject', note: 'ต้องแก้โค้ดด้วย' })).statusCode).toBe(200)
-    const [s] = await suggestionsOf(id)
-    expect(s).toMatchObject({ outcome: 'rejected', decidedById: pm.id })
     await passIntake(id)
-    expect((await itemOf(id)).currentStepKey).toBe('work')
+    const prop = await pendingAdapt(id)
+    expect((await call(pm, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'reject', note: 'ต้องตรวจด้วย' })).statusCode).toBe(200)
+    expect((await suggestionsOf(id))[0]).toMatchObject({ outcome: 'rejected', decidedById: pm.id })
+    stepAnswer = { action: 'none', target: '', confidence: 'low', reasonTh: '', reasonEn: '' }
+    await doWork(id)
+    expect((await itemOf(id)).currentStepKey).toBe('check')
   })
 
   it('an addition applies at once with a notice, and its tasks open when the item gets there', async () => {
     await lightWorkflow(p1, 'x-light')
     stepAnswer = { action: 'add', target: 'security-review', confidence: 'high', reasonTh: 'งานแตะสิทธิ์การเข้าถึง', reasonEn: 'Touches permissions' }
     const id = await create(p1, 'x-light')
+    await passIntake(id)
     const item = await itemOf(id)
     expect(item.adaptations.added.map((a) => a.step.key)).toEqual(['added-security-review'])
     expect((await suggestionsOf(id))[0]!.outcome).toBe('applied')
@@ -188,36 +212,39 @@ describe('adaptive steps (D10)', () => {
     const notes = await db.select().from(notifications).where(eq(notifications.personId, pm.id))
     expect(notes.some((n) => n.title.includes('เพิ่มขั้น "ตรวจความปลอดภัย"'))).toBe(true)
     const timeline = await timelineOf(app, pm, id)
-    expect(timeline.find((e) => e.type === 'work_item.step_added')?.payload).toMatchObject({ step: 'added-security-review', after: 'intake' })
-    // Next step is the added one, with its SA review open; the detail shows it in the step list.
+    expect(timeline.find((e) => e.type === 'work_item.step_added')?.payload).toMatchObject({ step: 'added-security-review', after: 'work' })
+    const detail = (await call(pm, 'GET', `/work-items/${id}`)).json() as { steps: { key: string }[] }
+    expect(detail.steps.map((s) => s.key)).toEqual(['intake', 'work', 'added-security-review', 'check', 'close'])
+    // After the work, the added step opens its SA review.
     stepAnswer = { action: 'none', target: '', confidence: 'low', reasonTh: '', reasonEn: '' }
-    await passIntake(id)
+    await doWork(id)
     expect((await itemOf(id)).currentStepKey).toBe('added-security-review')
     const rows = await db.select().from(tasks).where(eq(tasks.workItemId, id))
     expect(rows.find((t) => t.templateTaskKey === 'added-security-review-check')).toMatchObject({ type: 'review', role: 'SA' })
-    const detail = (await call(pm, 'GET', `/work-items/${id}`)).json() as { steps: { key: string }[] }
-    expect(detail.steps.map((s) => s.key)).toEqual(['intake', 'added-security-review', 'work', 'close'])
   })
 
   it('auto-assign skips on its own only when the step rule holds; otherwise it asks', async () => {
     const auto = await project('ระบบคลังยา', [[pm, ['PM']], [dev, ['DEV']]], { autonomy: 'auto-assign' })
     await lightWorkflow(auto, 'x-auto-light', [{ fact: 'priority', in: ['high'] }])
-    stepAnswer = { action: 'skip', target: 'work', confidence: 'high', reasonTh: 'ไม่ต้องพัฒนา', reasonEn: 'No development' }
+    stepAnswer = { action: 'skip', target: 'check', confidence: 'high', reasonTh: 'ไม่ต้องตรวจ', reasonEn: 'No check' }
     // Rule does not hold (normal priority): a proposal even in auto-assign.
     const a = await create(auto, 'x-auto-light')
+    await passIntake(a)
     expect((await suggestionsOf(a))[0]!.outcome).toBe('proposed')
     expect(await pendingAdapt(a)).toBeDefined()
-    // Rule holds: applied on its own (the engine's own rule would skip it too; the suggestion is recorded as applied).
+    // Rule holds: applied on its own.
     const b = await create(auto, 'x-auto-light', { title: 'อีกงาน', priority: 'high' })
+    await passIntake(b)
     expect((await suggestionsOf(b))[0]!.outcome).toBe('applied')
-    expect((await itemOf(b)).adaptations.skipped).toEqual(['work'])
+    expect((await itemOf(b)).adaptations.skipped).toEqual(['check'])
   })
 
-  it('never suggests for a "do not send to AI" project, nor offers anything with no optional step or room', async () => {
+  it('never suggests for a "do not send to AI" project', async () => {
     const quiet = await project('ระบบลับ', [[pm, ['PM']], [dev, ['DEV']]], { noAi: true })
     await lightWorkflow(quiet, 'x-quiet-light')
-    stepAnswer = { action: 'skip', target: 'work', confidence: 'high', reasonTh: 'x', reasonEn: 'x' }
+    stepAnswer = { action: 'skip', target: 'check', confidence: 'high', reasonTh: 'x', reasonEn: 'x' }
     const id = await create(quiet, 'x-quiet-light')
+    await passIntake(id)
     expect(stepPrompts).toHaveLength(0)
     expect(await suggestionsOf(id)).toHaveLength(0)
   })
@@ -226,10 +253,12 @@ describe('adaptive steps (D10)', () => {
     await lightWorkflow(p1, 'x-light')
     stepAnswer = { action: 'skip', target: 'close', confidence: 'high', reasonTh: 'x', reasonEn: 'x' }
     const id = await create(p1, 'x-light')
+    await passIntake(id)
     expect(await suggestionsOf(id)).toHaveLength(0)
 
     stepAnswer = { action: 'add', target: 'documentation', confidence: 'high', reasonTh: 'ต้องมีคู่มือ', reasonEn: 'Needs a guide' }
     const other = await create(p1, 'x-light', { title: 'งานที่สอง' })
+    await passIntake(other)
     expect((await itemOf(other)).adaptations.added).toHaveLength(1)
     const sw = await call(pm, 'POST', `/work-items/${other}/switch-workflow`, { templateKey: 'bug-fix', reason: 'เป็นบั๊ก' })
     expect(sw.statusCode, sw.body).toBe(200)

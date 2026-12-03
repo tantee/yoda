@@ -13,6 +13,7 @@ import { secretaryEvent } from '../src/secretary/events.js'
 import { runWork } from '../src/work/context.js'
 import { assignTask, createWorkItem, submitTask } from '../src/work/engine.js'
 import { textStream } from './ai-mocks.js'
+import { STEP_SUGGEST_SYSTEM_PROMPT } from '../src/workflow/adaptive.js'
 import { mockModels, resetDb, testConfig, testDb, testDeps } from './helpers.js'
 import { proposals } from '../src/db/schema.js'
 
@@ -113,6 +114,10 @@ beforeEach(async () => {
     modelId: 'claude-haiku-5-5',
     doStream: async ({ prompt }) => {
       if (failing) throw new Error('upstream down')
+      // Adaptive step suggestions (one per step advance) are not the secretary's: answered "none", not counted.
+      if (JSON.stringify(prompt).includes(STEP_SUGGEST_SYSTEM_PROMPT.slice(0, 60))) {
+        return { stream: textStream(JSON.stringify({ action: 'none', target: '', confidence: 'low', reasonTh: '', reasonEn: '' })) }
+      }
       prompts.push(JSON.stringify(prompt))
       return { stream: textStream('สรุป: แก้รายงานช้าเรียบร้อย') }
     },
