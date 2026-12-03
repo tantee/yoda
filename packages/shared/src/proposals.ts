@@ -8,7 +8,7 @@ const uuid = z.string().uuid()
  * `create_project`: a new project someone asked for in the chat (no project matched); an admin or a PM accepts it.
  * `switch_workflow`: someone other than a PM asked to move a work item to another workflow (workflow library D9).
  */
-export const ProposalKind = z.enum(['step_advance', 'create_work_item', 'priority_change', 'raise_discussion', 'record_decision', 'create_project', 'switch_workflow'])
+export const ProposalKind = z.enum(['step_advance', 'create_work_item', 'priority_change', 'raise_discussion', 'record_decision', 'create_project', 'switch_workflow', 'adapt_steps'])
 export type ProposalKind = z.infer<typeof ProposalKind>
 export const ProposalState = z.enum(['pending', 'accepted', 'rejected', 'superseded'])
 export type ProposalState = z.infer<typeof ProposalState>

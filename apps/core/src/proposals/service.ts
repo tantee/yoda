@@ -1,5 +1,6 @@
 import { switchWorkflow } from '../workflow/switch.js'
 import { settleChoice } from '../workflow/select.js'
+import { decideAdaptation } from '../workflow/adaptive.js'
 import {
   DiscussionCreate,
   Priority,
@@ -15,7 +16,7 @@ import { and, desc, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-o
 import { alias } from 'drizzle-orm/pg-core'
 import { commentRequired, forbidden, HttpError, invalidState, notFound, projectRequired } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, conversations, discussions, people, projectMembers, projects, proposals, workItems } from '../db/schema.js'
+import { attachments, conversations, discussions, people, projectMembers, projects, proposals, stepSuggestions, workItems } from '../db/schema.js'
 import { createDiscussion, decideDiscussion } from '../discussions/service.js'
 import { notifyProposalPending } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
@@ -109,6 +110,10 @@ export async function supersedePending(ctx: WorkCtx, workItemId: string, kind?: 
     .returning()
   rows.sort((a, b) => a.id.localeCompare(b.id))
   for (const p of rows) await recordDecision(ctx, p, 'proposal.superseded')
+  const adapted = rows.filter((p) => p.kind === 'adapt_steps').map((p) => p.id)
+  if (adapted.length) {
+    await ctx.tx.update(stepSuggestions).set({ outcome: 'superseded' }).where(and(inArray(stepSuggestions.proposalId, adapted), eq(stepSuggestions.outcome, 'proposed')))
+  }
 }
 
 async function recordDecision(
@@ -220,6 +225,8 @@ export async function decideProposal(ctx: WorkCtx, me: Me, id: string, decision:
     // The item stays on its finished step; the PM says why, and may advance it later (advanceWorkItem).
     if (p.kind === 'step_advance' && !note) throw commentRequired()
     await setState(ctx, p, 'rejected', me, note)
+    // A rejected step suggestion is recorded for the reports and the project's examples (D13).
+    if (p.kind === 'adapt_steps') await decideAdaptation(ctx, p, 'reject', me.id)
     return { superseded: false }
   }
 
@@ -323,6 +330,16 @@ export async function decideProposal(ctx: WorkCtx, me: Me, id: string, decision:
       }
       await setState(ctx, p, 'accepted', me, note)
       await switchWorkflow(ctx, me, item.id, { templateKey, reason })
+      return { superseded: false }
+    }
+    case 'adapt_steps': {
+      // The AI suggested skipping an optional step ahead (§8.2): skipped as the item reaches it, unless it moved on.
+      const outcome = await decideAdaptation(ctx, p, 'accept', me.id)
+      if (outcome === 'superseded') {
+        await setState(ctx, p, 'superseded', null, null)
+        return { superseded: true }
+      }
+      await setState(ctx, p, 'accepted', me, note)
       return { superseded: false }
     }
     case 'record_decision': {

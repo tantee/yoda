@@ -309,7 +309,8 @@
       "discussion": "Raise a discussion",
       "recordDecision": "Record a decision",
       "newProject": "New project request",
-      "switchWorkflow": "Switch workflow"
+      "switchWorkflow": "Switch workflow",
+      "adaptSteps": "Change steps"
     },
     "verb": {
       "advance": "Move to next step",
@@ -320,7 +321,9 @@
       "raise": "Raise discussion",
       "record": "Record decision",
       "createProject": "Create project",
-      "switch": "Switch"
+      "switch": "Switch",
+      "skipStep": "Skip the step",
+      "keepStep": "Keep it"
     },
     "aiProposed": "AI proposal",
     "allTasksDone": "Every task of this step is done",
@@ -516,8 +519,9 @@
       "intake_by_ai": "Intake completed by AI from a confirmed requester summary",
       "workflow_switched": "Workflow switched",
       "fast_tracked": "Started at once as an incident",
-      "step_skipped": "Step skipped by its rule",
-      "version_moved": "Moved to the new workflow version"
+      "step_skipped": "Step skipped",
+      "version_moved": "Moved to the new workflow version",
+      "step_added": "The AI added a step"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -4998,7 +5002,8 @@
         "task_changed": "Can't move: task {at} changed step, type or role",
         "approval_dropped": "Can't move: the approval {at} already given would be dropped",
         "task_behind": "Can't move: task {at} would sit in a step already passed without being done",
-        "floor_behind": "Can't move: the policy approval {at} would sit in a step already passed without being given"
+        "floor_behind": "Can't move: the policy approval {at} would sit in a step already passed without being given",
+        "adapted": "Cannot move: steps were added to this item"
       }
     },
     "error": {
@@ -5056,5 +5061,57 @@
       "hiddenLabel": "Hidden from every project",
       "unserved": "The workflows serving {types} lack the floors set here; those requests will go to another workflow that has them."
     }
+  },
+  "workflowReport": {
+    "open": "Overview",
+    "title": "Workflow overview",
+    "hint": "How long each workflow takes, how often the AI's workflow pick was right, and which steps may need editing (projects you are PM of; admins see every project)",
+    "forbidden": "Only PMs and admins see this overview",
+    "forbiddenHint": "When you are a PM of a project, its numbers show here",
+    "project": "Project",
+    "allProjects": "All projects you look after",
+    "period": "Period",
+    "lastDays": "Last {n} days",
+    "hours": "{n} h",
+    "daysN": "{n} days",
+    "picks": "AI workflow picks",
+    "picksHint": "Work where the AI suggested a workflow and a person decided, and how often they chose another one (at creation or later)",
+    "decided": "Decided",
+    "corrected": "Corrected",
+    "held": "PM confirms first",
+    "projectPicks": "Decided {decided} · corrected {corrected}",
+    "calibration": "Last {days} days: {decided} confident AI picks, {corrected} corrected. Over 10% corrected, new work waits for a PM even in auto-assign mode",
+    "workflows": "Each workflow",
+    "workflowsHint": "Counts work created in the period. Times are the median and the time 90% of work finished within",
+    "none": "No work in this period yet",
+    "noneHint": "Try a longer period or another project",
+    "startedDone": "Started {started} · done {done}",
+    "cycle": "Time to finish: median {median} · 90% within {p90}",
+    "wfPicks": "AI suggested {decided} times, corrected {corrected}",
+    "switchedAway": "{n} moved to another workflow",
+    "slaBreaches": "{n} past their time limit",
+    "step": "Step",
+    "median": "Median",
+    "p90": "90% within",
+    "passed": "Passed",
+    "skipped": "Skipped",
+    "noSteps": "No work has passed a step yet",
+    "adaptive": "AI step changes",
+    "adaptiveHint": "The AI suggests skipping a step the work does not need or adding one it does. Additions apply at once and the PMs are told; a skip needs a PM, unless the project is in auto-assign mode and the step's skip rule holds",
+    "action": {
+      "skip": "Skip suggested",
+      "add": "Step added"
+    },
+    "outcome": {
+      "applied": "Applied",
+      "proposed": "Waiting for PM",
+      "accepted": "PM accepted",
+      "rejected": "PM rejected",
+      "superseded": "Too late"
+    },
+    "review": "Worth a look",
+    "reviewHint": "Steps skipped every time, and workflows no work used in this period: candidates to edit or hide",
+    "alwaysSkipped": "Step \"{step}\" was skipped every time ({n} items)",
+    "unused": "No work used \"{name}\" in this period"
   }
 }

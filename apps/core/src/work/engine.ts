@@ -9,6 +9,7 @@ import {
   type WorkItemCreate,
   type WorkItemPatch,
   type WorkItemIntake,
+  adaptDefinition,
   floorApprovalKeys,
   isExtensionOnlyTemplate,
 } from '@yoda/shared'
@@ -131,7 +132,8 @@ async function requireCanActOn(tx: Tx, me: Me, task: TaskRow): Promise<{ asReque
 export async function definitionOf(tx: Tx, item: WorkItemRow): Promise<WorkflowTemplateDef> {
   const def = await templateById(tx, item.templateId)
   if (!def) throw new Error(`workflow template ${item.templateId} missing`)
-  return def
+  // The steps added to this item (workflow customization §8.2) run as part of its workflow.
+  return adaptDefinition(def, item.adaptations)
 }
 
 export async function createWorkItem(
@@ -304,6 +306,8 @@ async function advanceStep(ctx: WorkCtx, item: WorkItemRow, status: StepStatus):
     return
   }
   await tx.update(workItems).set({ currentStepKey: next.key, updatedAt: sql`now()` }).where(eq(workItems.id, item.id))
+  // Adaptive steps (§8.2): the AI may suggest a change to the steps ahead, in its own job after this transaction.
+  ctx.jobs.push({ name: 'step-suggest', id: item.id })
 }
 
 export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promise<void> {
@@ -342,7 +346,21 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
     // (workflow customization §8.1). Its step was entered by a normal advance, so no second proposal is asked for.
     // A step holding a task a policy floor rests on is never skipped, whatever its definition says.
     const floorKeys = floorApprovalKeys(status.def)
-    if (step.optional && step.skipWhen?.length && next && step.tasks.every((t) => !lastAttempt.has(t.key) && !floorKeys.has(t.key))) {
+    const untouched = step.tasks.every((t) => !lastAttempt.has(t.key) && !floorKeys.has(t.key))
+    // A skip a PM accepted (or auto-assign applied) from an AI suggestion: the same conditions, without a rule.
+    if (step.optional && next && untouched && item.adaptations?.skipped?.includes(step.key)) {
+      await recordEvent(ctx, {
+        type: 'work_item.step_skipped',
+        projectId: item.projectId,
+        workItemId: item.id,
+        taskId: null,
+        reason: 'suggestion',
+        payload: { step: step.key, to: next.key, by: 'suggestion' },
+      })
+      await tx.update(workItems).set({ currentStepKey: next.key, updatedAt: sql`now()` }).where(eq(workItems.id, item.id))
+      continue
+    }
+    if (step.optional && step.skipWhen?.length && next && untouched) {
       const rule = holdingRule(step.skipWhen, await skipFacts(tx, item))
       if (rule) {
         await recordEvent(ctx, {

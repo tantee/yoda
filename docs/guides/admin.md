@@ -364,6 +364,25 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
 - Upgrading runs migration `0051_workflow_editor` (the workflow registry, drafts and the department policy);
   existing workflows are registered as built-in.
 
+### Adaptive steps, learning and the overview (1.37)
+
+- **Adaptive steps** (`step-suggest` job, `fast` AI role): as an item enters a step, the AI may suggest skipping an
+  optional step ahead (with no floor approval in it) or adding a library step (security review, data impact check,
+  requester preview, documentation: people's tasks and reviews only). Additions apply with a notice to the PMs
+  (`work_item.step_added`); a skip is an `adapt_steps` proposal, applied by itself only in auto-assign projects when
+  the step's skip rule holds and the item's previous AI skip was not also automatic. Adaptations live on the item
+  (`work_items.adaptations`), never in the workflow; the adapted definition is checked to keep every floor before it
+  is stored. "Do not send to AI" projects get none.
+- **Learning stays inside a project** (D13): the workflow suggestion sees up to eight of the project's own corrected
+  picks, and the step suggestion up to eight of its own decided step suggestions; rows marked `no_ai` or `sensitive`
+  are never read.
+- **Calibration**: while more than 10% of a project's `high` picks decided in the last 30 days were corrected (at
+  least 10 decided), auto-apply holds and a PM confirms (*ช่วงนี้ทีมแก้ขั้นตอนที่ AI เลือกบ่อย*).
+- **Overview** (`GET /workflows/report?projectId=&days=`, admins for all projects, PMs for theirs): cycle and step
+  times, skips, corrected picks, switches, SLA breaches, step-suggestion outcomes, unused workflows and steps skipped
+  every time. Numbers only, no request text.
+- Upgrading runs migration `0052_workflow_adaptive` (`work_items.adaptations`, `step_suggestions`).
+
 ## Code hosts (GitLab and GitHub)
 
 **System settings → Code hosts** lists every GitLab Yoda is connected to: the hospital's own, gitlab.com, or two

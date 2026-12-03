@@ -196,6 +196,29 @@ into the department (admins) or into a project (that project's PMs and admins), 
 - A project's own workflows show up in the create dialog and the PM's workflow choices for that project; the chat
   secretary's request catalogue lists the built-in and department ones.
 
+### Steps that adapt, and the overview (1.37)
+
+- **The AI adjusts an item's steps.** As an item enters a step, the AI may suggest one change to the steps ahead:
+  skipping an **optional** step the work does not need, or **adding** a step from a short library (security review,
+  data impact check, requester preview, documentation). It never touches policy approvals: a step holding one is
+  never offered for skipping, and added steps hold only people's tasks and reviews.
+  - **Adding** applies at once (it only makes the process more careful); the PMs get a notice and the timeline shows
+    *The AI added a step*. The step appears in the item's step list right after the one it was suggested in.
+  - **Skipping** needs a PM: it shows on **To-do** as *Change steps* with the AI's reason (**Skip the step** /
+    **Keep it**). In an auto-assign project it applies by itself only when the step's own skip rule holds, and never
+    twice in a row on one item. An accepted skip happens when the item reaches the step.
+  - Nothing is suggested in "do not send to AI" projects. Switching an item to another workflow drops its changes,
+    and an item with added steps is not moved to a new workflow version.
+- **Learning from corrections.** When the team picks another workflow than the AI suggested, the next suggestion in
+  that project sees a few of those corrections (that project's only; never "do not send to AI" projects or requests
+  with patient data or access). While more than 10% of the AI's confident picks in a project were corrected over the
+  last 30 days (with at least 10 decided), even auto-assign projects ask a PM before applying its pick.
+- **Workflow overview** (**Workflows → Overview**, PMs for their projects, admins for all): per workflow, how many
+  items started and finished and the median and 90th-percentile time to finish; the time spent in each step and
+  how often it was skipped; how often the AI's pick was corrected per project (and whether auto-apply is on hold);
+  the AI's step changes and what happened to them; and steps skipped every time or workflows nobody used, as
+  candidates to edit.
+
 ## Chat and the AI secretary
 
 **Chat** is where you talk to the AI secretary. **My assistant** is your personal thread; projects and work items

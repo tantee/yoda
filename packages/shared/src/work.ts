@@ -611,6 +611,8 @@ export const EventType = z.enum([
   'work_item.fast_tracked',
   /** An optional step was skipped by its rule (payload `{ step, rule }`; workflow customization §8.1). */
   'work_item.step_skipped',
+  /** A step from the library was added to the item (§8.2, payload `{ step, library, after, suggestionId }`). */
+  'work_item.step_added',
   /** A person moved the open item to a newer version of its workflow (D8; payload `{ key, from, to }`). */
   'work_item.version_moved',
   /** A task passed its service level (payload `{ kind: 'respond' | 'complete' }`). */
@@ -698,7 +700,7 @@ export type EventType = z.infer<typeof EventType>
  */
 export const KEY_EVENT_TYPES = [
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled', 'work_item.reopened',
-  'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
+  'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'code.mr_opened', 'code.mr_merged',
   'task.accepted', 'task.rejected',

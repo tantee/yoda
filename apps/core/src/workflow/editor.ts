@@ -635,7 +635,10 @@ async function candidates(db: Conn, key: string, ids?: string[]): Promise<{ plan
     .limit(500)
   const allTasks = items.length ? await db.select().from(tasks).where(inArray(tasks.workItemId, items.map((i) => i.w.id))) : []
   const out: WorkflowMoveCandidate[] = items.map((i) => {
-    const s = moveSafety(i.def as WorkflowTemplateDef, latest.definition as WorkflowTemplateDef, i.w.currentStepKey, allTasks.filter((t) => t.workItemId === i.w.id))
+    // An item with steps added to it (adaptive steps) stays on its version: the additions are anchored to its steps.
+    const s = i.w.adaptations?.added?.length
+      ? { unsafe: 'adapted', at: null }
+      : moveSafety(i.def as WorkflowTemplateDef, latest.definition as WorkflowTemplateDef, i.w.currentStepKey, allTasks.filter((t) => t.workItemId === i.w.id))
     return {
       workItemId: i.w.id,
       title: i.w.title,

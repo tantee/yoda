@@ -11,6 +11,7 @@ import {
   WorkflowMovePlan,
   WorkflowMoveResult,
   WorkflowPolicyView,
+  WorkflowReport,
 } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -34,10 +35,12 @@ import {
   workflowDetail,
   workflowVersion,
 } from '../workflow/editor.js'
+import { workflowReport } from '../workflow/report.js'
 
 const KeyParams = z.object({ key: z.string().min(1).max(60) })
 const VersionParams = KeyParams.extend({ version: z.coerce.number().int().min(1) })
 const ListQuery = z.object({ projectId: z.string().uuid().optional() })
+const ReportQuery = z.object({ projectId: z.string().uuid().optional(), days: z.coerce.number().int().min(7).max(365).default(90) })
 
 /**
  * Workflow customization (docs/design/workflow-customization-proposal.md §6, phase B). Staff read; admins edit
@@ -64,6 +67,13 @@ export function workflowRoutes(app: FastifyInstance): void {
     const body = WorkflowImport.parse(request.body ?? {})
     const { key } = await importWorkflow(db(), request.me, body)
     return reply.status(201).send(WorkflowDetail.parse(await workflowDetail(db(), request.me, key)))
+  })
+
+  // ภาพรวมขั้นตอนงาน (§9.3): admins, and PMs for their projects. Registered before /workflows/:key.
+  app.get('/workflows/report', async (request) => {
+    requireStaff(request)
+    const q = ReportQuery.parse(request.query ?? {})
+    return WorkflowReport.parse(await workflowReport(db(), request.me, { projectId: q.projectId ?? null, days: q.days }))
   })
 
   app.get('/workflows/:key', async (request) => {

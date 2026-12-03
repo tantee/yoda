@@ -223,6 +223,7 @@ const PROPOSAL_TITLE: Record<ProposalKind, string> = {
   record_decision: 'รอยืนยันการบันทึกมติจากบันทึกการประชุม',
   create_project: 'รอยืนยันการสร้างโครงการใหม่',
   switch_workflow: 'รอยืนยันการเปลี่ยนขั้นตอนของงาน',
+  adapt_steps: 'รอยืนยันการปรับขั้นของงาน',
 }
 
 /**

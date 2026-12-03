@@ -4,6 +4,46 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.37.0 — 2026-12-03
+
+Workflows that fit the work, phase C: steps that adapt to each item, learning from the team's corrections, and a
+workflow overview ([proposal](docs/design/workflow-customization-proposal.md): D10, D13, §8.2, §9). Upgrading runs
+one migration (`0052_workflow_adaptive`: `work_items.adaptations` and `step_suggestions`); existing items keep their
+steps. Runners need no update.
+
+### Adaptive steps (D10)
+
+- As an item enters a step, the AI (`fast` role, the new `step-suggest` job) may suggest one change to the steps
+  ahead: skip an optional step the work does not need, or add one from a library of four (security review, data
+  impact check, requester preview, documentation). The request text is passed as fenced data; one suggestion per
+  item and step.
+- **Additions apply at once** with a notice to the PMs (`work_item.step_added` on the timeline); the added step holds
+  only people's tasks and reviews and sits right after the step it was suggested in, never after the last.
+- **Skips follow the propose / auto rules**: a To-do decision for the PM (*ปรับขั้นของงาน*: skip the step or keep
+  it); in auto-assign projects a skip applies by itself only when the step's own skip rule holds, and never twice in
+  a row on one item. An accepted skip happens as the item reaches the step (`work_item.step_skipped`, by
+  suggestion); a step it already passed supersedes the proposal.
+- **Floors are never touched**: a step holding a floor approval is never offered for skipping, and the adapted
+  steps are checked to keep every floor before they are stored. Nothing is suggested in "do not send to AI"
+  projects.
+- Adaptations live on the item, not in its workflow: switching workflow drops them, and an item with added steps
+  stays on its workflow version (*ย้ายไม่ได้: งานนี้มีขั้นที่เพิ่มเฉพาะงาน*).
+
+### Learning from corrections (D13)
+
+- The workflow suggestion sees up to eight of the project's own corrected picks as examples, and the step suggestion
+  up to eight of its own decided step suggestions. Only the project's rows, never ones marked "do not send to AI" or
+  sensitive (patient data, access).
+- **Calibration** (§9.2): while more than 10% of a project's confident (`high`) picks decided in the last 30 days
+  were corrected (at least 10 decided), auto-apply holds and a PM confirms (*ช่วงนี้ทีมแก้ขั้นตอนที่ AI เลือกบ่อย*).
+
+### Workflow overview (§9.3)
+
+- **Workflows → Overview** (`GET /workflows/report`, admins for every project, PMs for theirs): per workflow, items
+  started and finished and the median and 90th-percentile time to finish; time and skips per step; how often the
+  AI's pick was corrected per project and whether auto-apply is on hold; the AI's step changes by outcome; switches
+  away and SLA breaches; steps skipped every time and workflows nobody used. Thai first, fits a phone.
+
 ## 1.36.0 — 2026-12-03
 
 Workflows that fit the work, phase B: department and project workflows, edited in a visual Thai-first editor
