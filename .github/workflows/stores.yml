@@ -3,10 +3,12 @@
 # each final release; run this one when that job could not, typically because an earlier submission was still in
 # review (a warning on the release run, not a failure), once the review has ended.
 #
-# Input: the release tag (v1.15.0). It uses the store zip already on that GitHub Release (yoda-tester-<version>-store.zip,
-# or yoda-reporter-<version>-store.zip for releases before the rename), never a new build, and refuses a draft or a
-# pre-release (a store version only goes up, and a candidate would reach everyone). The same secrets and the same
-# script (apps/extension/scripts/store.ts) as the release job; a store without its secrets is skipped.
+# Inputs: the release tag (v1.15.0), and `force`. It uses the store zip already on that GitHub Release
+# (yoda-tester-<version>-store.zip, or yoda-reporter-<version>-store.zip for releases before the rename), never a new
+# build, and refuses a draft or a pre-release (a store version only goes up, and a candidate would reach everyone).
+# The same secrets and the same script (.github/scripts/tester-store.sh) as the release job: a store without its
+# secrets is skipped, and a store whose last sent package has the same content (or a newer version) is skipped too
+# unless `force` is set; the extension-store-state.json record is updated either way.
 name: Stores
 
 on:
@@ -16,6 +18,11 @@ on:
         description: Release tag to publish to the stores (e.g. v1.15.0)
         required: true
         type: string
+      force:
+        description: Upload even when the extension is unchanged since the version last sent to the store
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -29,9 +36,10 @@ jobs:
     timeout-minutes: 30
     environment: release
     permissions:
-      contents: read # read the release and download its asset
+      contents: write # read the release and its asset, and upload the extension-store-state.json record
     env:
       TAG: ${{ inputs.tag }}
+      FORCE: ${{ inputs.force }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,17 +74,17 @@ jobs:
           done
           echo "::error::The release $TAG has no store zip (yoda-tester-$version-store.zip): releases before 1.13.0 have none."
           exit 1
-      - name: Chrome Web Store
+      - name: Chrome Web Store and Edge Add-ons, when the extension changed (or forced)
         env:
+          GH_TOKEN: ${{ github.token }}
           CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
           CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
-        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "$STORE_ZIP"
-      - name: Edge Add-ons
-        # Also when the Chrome Web Store step failed: the stores are independent.
-        if: ${{ !cancelled() && env.STORE_ZIP != '' }}
-        env:
           EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
           EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
           EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
-        run: apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts edge "$STORE_ZIP"
+        run: |
+          set -eu
+          set -- "$TAG" "$STORE_ZIP" "$RUNNER_TEMP/tester-store"
+          [ "$FORCE" != true ] || set -- "$@" --force
+          sh .github/scripts/tester-store.sh "$@"

@@ -84,7 +84,9 @@ The tag starts [`.github/workflows/release.yml`](../.github/workflows/release.ym
    not in `SHA256SUMS`: the CRX carries its own signature, and the stores check their own uploads. A version with a
    suffix (`-rc.1`, `-beta.2`) is marked as a pre-release.
 6. **stores** uploads the store zip to the Chrome Web Store and Edge Add-ons and submits it for review
-   ([below](#yoda-tester-in-the-stores)), each store only when its secrets exist; never for a pre-release.
+   ([below](#yoda-tester-in-the-stores)), each store only when the extension changed since the version last sent
+   to it ([only when the extension changed](#only-when-the-extension-changed)) and only when its secrets exist;
+   never for a pre-release.
 
 A tag that cannot be signed therefore publishes no image tag and no release; the untagged digests it pushed are
 never referenced.
@@ -437,7 +439,9 @@ Fix the secret (one-time setup, step 6) and re-run the failed jobs. The GitLab m
 The listing kit, and the owner's checklist for the first upload of each store by hand, are in
 [docs/store/](store/README.md). After the first upload, the **stores** job of every final release (not a
 pre-release: a store version only goes up, and a candidate would reach everyone) runs
-`apps/extension/scripts/store.ts` on `yoda-tester-<version>-store.zip`:
+`.github/scripts/tester-store.sh` (which runs `apps/extension/scripts/store.ts send`) on
+`yoda-tester-<version>-store.zip`, and each store gets it only when the extension changed
+([below](#only-when-the-extension-changed)):
 
 - **Chrome Web Store** (API v2): a service-account access token (JWT bearer grant, signed in the job), upload, wait
   for the upload to finish, then publish (`DEFAULT_PUBLISH`: live once review passes, with the visibility set in the
@@ -445,18 +449,46 @@ pre-release: a store version only goes up, and a candidate would reach everyone)
 - **Edge Add-ons** (API v1.1): upload the draft package, wait, then submit it for certification. It runs even when
   the Chrome step failed.
 
-Each store runs only when all of its secrets are set; otherwise its step logs `skipped, not set up (missing …)`
+Each store runs only when all of its secrets are set; otherwise the step logs `skipped, not set up (missing …)`
 with the names (never values) and succeeds.
+
+### Only when the extension changed
+
+The extension's manifest version follows the Yoda version, so every Yoda release builds a new store package even
+when the extension's code is the same, and each upload starts a store review. The stores job therefore sends a
+store the package only when its **content** differs from the last package that store accepted:
+
+- **The content hash** (`apps/extension/scripts/store-state.ts`): SHA-256 over every file of the unpacked store zip,
+  with `manifest.json` minus `version` and `version_name`. Any change in the extension or the shared code it bundles,
+  its assets, its translations, or any other manifest field (permissions, for one) changes it; a new Yoda version
+  alone does not. The build is reproducible, so the same code hashes the same on any machine. The bundle job logs it
+  (`store package content: sha256:…`), dry runs included; `tsx apps/extension/scripts/store-state.ts hash <zip>`
+  prints it locally.
+- **The record** is `extension-store-state.json`, a GitHub Release asset (public, never a secret): for each store,
+  the version and hash last **sent** (submitted for review), a **pending** package that changed but could not be sent
+  yet, and the last outcome. A run reads the one on the newest final release that has it and writes the new one to
+  the newest of that release and the one it sends (replacing the old asset there). No record at all (the first
+  release with this rule): every store gets the package once.
+- **Unchanged:** that store is skipped, and the release notes (a **Yoda Tester in the stores** section the job adds)
+  and the job summary say `Yoda Tester unchanged since <version>; Chrome Web Store not updated.` The self-hosted zip,
+  the CRX and `yoda-tester-updates.xml` are still published with every release, so managed installs update as before
+  (their version follows Yoda's, and that is harmless).
+- **Changed:** uploaded and submitted as before, and recorded as sent.
+- **Changed while an earlier submission is in review** (or a store refused it): recorded as **pending**, and the
+  notes say so. Nothing else is needed: the next release sends its own package (it still differs from the sent one),
+  or the Stores workflow sends it as soon as the review ends.
+- A store not set up is not recorded as sent, so it gets the package once its secrets exist.
 
 **A submission still in review.** A store takes no new version while an earlier one is in review (Chrome Web Store:
 `NOT_UPDATEABLE`, "You may not edit or publish an item that is in review"; Edge Add-ons: `InProgressSubmission`).
 That is not an error: the step succeeds with a warning on the run (`Chrome Web Store: an earlier submission of this
-item is still in review, so this version was not uploaded…`), and the release is complete. When the review has
-ended, push the latest version by hand with the **Stores** workflow (below).
+item is still in review, so this version was not uploaded…`), the version is recorded as pending, and the release
+is complete. When the review has ended, the next release with a changed extension sends it, or push it sooner by
+hand with the **Stores** workflow (below).
 
-Any other refusal fails the step with the store's message, while the GitHub Release is already published: fix the
-cause and use **Re-run failed jobs**, or the Stores workflow. A store refuses a version it already has, so a run
-after a successful upload fails harmlessly.
+Any other refusal fails the step with the store's message (after the record is written, the version pending) while
+the GitHub Release is already published: fix the cause and use **Re-run failed jobs**, or the Stores workflow. The
+other store still runs.
 
 ### Publishing a release to the stores by hand
 
@@ -468,11 +500,15 @@ gh workflow run stores.yml -f tag=v1.30.0      # the newest final release, usual
 gh run watch "$(gh run list --workflow stores.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
 
-- **Input:** `tag`, a final release (`v<x.y.z>`); a draft or pre-release is refused. Use the newest one: a store only
-  takes a version higher than the one it has.
+- **Inputs:** `tag`, a final release (`v<x.y.z>`); a draft or pre-release is refused. Use the newest one: a store only
+  takes a version higher than the one it has. `force` (default off): upload even when the store already has this
+  content (`gh workflow run stores.yml -f tag=v1.30.0 -f force=true`), for example after a rejected submission.
 - It downloads `yoda-tester-<version>-store.zip` (`yoda-reporter-<version>-store.zip` before 1.15.0) from that
-  GitHub Release, never builds anything, and runs the same `store.ts chrome` and `edge` steps with the same secrets,
-  in the `release` environment. A store without its secrets is skipped; one still in review warns again.
+  GitHub Release, never builds anything, and runs the same `.github/scripts/tester-store.sh` with the same secrets,
+  in the `release` environment: a store whose last sent package has the same content, or a newer version, is
+  skipped unless `force`; a store without its secrets is skipped; one still in review warns again. It updates the
+  `extension-store-state.json` record, and shares a concurrency group with the release workflow's stores job, so the
+  two never write it at once.
 - Run it from `main` (the default). If the `release` environment is later limited to `v*` tags (one-time setup,
   step 3), add `main` to its allowed branches too, or the run cannot read the secrets; the workflow publishes only
   files that are already on a release.

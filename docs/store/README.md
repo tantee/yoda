@@ -1,8 +1,11 @@
 # Yoda Tester in the Chrome Web Store and Edge Add-ons
 
 Everything for listing Yoda Tester in the stores, so staff install it with one click instead of developer mode.
-The first upload to each store is made by hand (neither store's API can create an item); every release after that
-is uploaded and submitted by the release workflow ([docs/releasing.md](../releasing.md#yoda-tester-in-the-stores)).
+The first upload to each store is made by hand (neither store's API can create an item); after that the release
+workflow uploads and submits a release's package only when the extension changed since the version last sent to
+that store, so a Yoda release that leaves Yoda Tester as it was starts no new store review
+([docs/releasing.md](../releasing.md#only-when-the-extension-changed)). The store's version therefore lags Yoda's;
+that is expected, and the release notes say `Yoda Tester unchanged since <version>`.
 
 | File | What it is |
 |---|---|

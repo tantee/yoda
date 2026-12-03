@@ -710,6 +710,7 @@ type WfJob = {
   if?: string
   needs?: string | string[]
   permissions?: Record<string, string>
+  concurrency?: unknown
   env?: Record<string, string>
   outputs?: Record<string, string>
   'runs-on'?: string
@@ -928,13 +929,31 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(create).toContain('extension-assets/yoda-reporter-updates.xml')
     // The update manifest under its name before the rename, for policies already pointing at it.
     expect(collect).toContain('cp "$ext/yoda-tester-updates.xml" "$ext/yoda-reporter-updates.xml"')
-    expect(jobs.stores!.permissions).toEqual({ contents: 'read' })
-    const chrome = step('stores', (s) => s.name === 'Chrome Web Store')
-    expect(chrome.env).toEqual({ CWS_EXTENSION_ID: '${{ secrets.CWS_EXTENSION_ID }}', CWS_PUBLISHER_ID: '${{ secrets.CWS_PUBLISHER_ID }}', CWS_SERVICE_ACCOUNT_KEY: '${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}' })
-    expect(chrome.run).toBe('apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "extension-assets/yoda-tester-$VERSION-store.zip"')
-    const edge = step('stores', (s) => s.name === 'Edge Add-ons')
-    expect(edge.if).toBe('${{ !cancelled() }}')
-    expect(edge.env).toEqual({ EDGE_PRODUCT_ID: '${{ secrets.EDGE_PRODUCT_ID }}', EDGE_CLIENT_ID: '${{ secrets.EDGE_CLIENT_ID }}', EDGE_API_KEY: '${{ secrets.EDGE_API_KEY }}' })
+    // The content hash is logged on every run, dry runs included.
+    expect(collect).toContain('scripts/store-state.ts hash "$ext/yoda-tester-$VERSION-store.zip"')
+    // Write: the stores job reads and uploads the extension-store-state.json record and adds its line to the notes.
+    expect(jobs.stores!.permissions).toEqual({ contents: 'write' })
+    expect(jobs.stores!.concurrency).toEqual({ group: 'stores', 'cancel-in-progress': false })
+    const stores = step('stores', (s) => s.name === 'Chrome Web Store and Edge Add-ons, when the extension changed')
+    expect(stores.env).toEqual({
+      GH_TOKEN: '${{ github.token }}',
+      CWS_EXTENSION_ID: '${{ secrets.CWS_EXTENSION_ID }}',
+      CWS_PUBLISHER_ID: '${{ secrets.CWS_PUBLISHER_ID }}',
+      CWS_SERVICE_ACCOUNT_KEY: '${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}',
+      EDGE_PRODUCT_ID: '${{ secrets.EDGE_PRODUCT_ID }}',
+      EDGE_CLIENT_ID: '${{ secrets.EDGE_CLIENT_ID }}',
+      EDGE_API_KEY: '${{ secrets.EDGE_API_KEY }}',
+    })
+    expect(stores.run).toBe('sh .github/scripts/tester-store.sh "$TAG" "extension-assets/yoda-tester-$VERSION-store.zip" "$RUNNER_TEMP/tester-store"')
+    const notes = step('stores', (s) => s.name === 'the stores line in the release notes')
+    expect(notes.if).toBe('${{ !cancelled() }}')
+    expect(notes.run).toContain('gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file')
+    // The record is a release asset, read from the newest final release that has it; the script runs `store.ts send`.
+    const script = read('.github/scripts/tester-store.sh')
+    expect(script).toContain('asset=extension-store-state.json')
+    expect(script).toContain('select(.draft == false and .prerelease == false)')
+    expect(script).toContain('gh release upload "$target" --repo "$repo" --clobber "$out/$asset"')
+    expect(script).toContain('apps/extension/scripts/store.ts send "$zip"')
   })
 
   it('runs the signing and publishing jobs in the `release` environment (v* tags only); a dry run in none', () => {
@@ -1337,13 +1356,17 @@ describe('.github/workflows/stores.yml (a release to the stores by hand)', () =>
 
   it('runs only by hand, for one tag, in the release environment, reading nothing but the repository', () => {
     expect(Object.keys(wf.on)).toEqual(['workflow_dispatch'])
-    expect(wf.on.workflow_dispatch!.inputs).toEqual({ tag: expect.objectContaining({ required: true, type: 'string' }) })
+    expect(wf.on.workflow_dispatch!.inputs).toEqual({
+      tag: expect.objectContaining({ required: true, type: 'string' }),
+      force: expect.objectContaining({ required: false, type: 'boolean', default: false }),
+    })
     expect(wf.permissions).toEqual({})
     expect(Object.keys(wf.jobs)).toEqual(['stores'])
     expect(job.environment).toBe('release')
-    expect(job.permissions).toEqual({ contents: 'read' })
-    // The input reaches scripts as env only, never interpolated into a run script.
-    expect(job.env).toEqual({ TAG: '${{ inputs.tag }}' })
+    // Write: it uploads the extension-store-state.json record to a release.
+    expect(job.permissions).toEqual({ contents: 'write' })
+    // The inputs reach scripts as env only, never interpolated into a run script.
+    expect(job.env).toEqual({ TAG: '${{ inputs.tag }}', FORCE: '${{ inputs.force }}' })
     for (const s of job.steps) expect(s.run ?? '', s.name).not.toMatch(/\$\{\{/)
   })
 
@@ -1356,14 +1379,17 @@ describe('.github/workflows/stores.yml (a release to the stores by hand)', () =>
     expect(text).not.toMatch(/build:zip|crx3/)
   })
 
-  it('runs the same store steps as the release job, with the same secrets, Edge also after a Chrome failure', () => {
-    const release = parse(read('.github/workflows/release.yml')) as { jobs: Record<string, { steps: S[] }> }
-    const rel = (name: string) => release.jobs.stores!.steps.find((s) => s.name === name)!
-    expect(step('Chrome Web Store').env).toEqual(rel('Chrome Web Store').env)
-    expect(step('Edge Add-ons').env).toEqual(rel('Edge Add-ons').env)
-    expect(step('Chrome Web Store').run).toBe('apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts chrome "$STORE_ZIP"')
-    expect(step('Edge Add-ons').run).toBe('apps/extension/node_modules/.bin/tsx apps/extension/scripts/store.ts edge "$STORE_ZIP"')
-    expect(step('Edge Add-ons').if).toBe("${{ !cancelled() && env.STORE_ZIP != '' }}")
+  it('runs the same store script as the release job, with the same secrets, and `force` to upload regardless', () => {
+    const release = parse(read('.github/workflows/release.yml')) as { jobs: Record<string, { concurrency?: unknown; steps: S[] }> }
+    const rel = release.jobs.stores!.steps.find((s) => s.name === 'Chrome Web Store and Edge Add-ons, when the extension changed')!
+    const own = step('Chrome Web Store and Edge Add-ons, when the extension changed (or forced)')
+    expect(own.env).toEqual(rel.env)
+    expect(own.run).toContain('set -- "$TAG" "$STORE_ZIP" "$RUNNER_TEMP/tester-store"')
+    expect(own.run).toContain('[ "$FORCE" != true ] || set -- "$@" --force')
+    expect(own.run).toContain('sh .github/scripts/tester-store.sh "$@"')
+    // One writer of the record at a time: the same concurrency group as the release workflow's stores job.
+    expect(parse(text).concurrency).toEqual({ group: 'stores', 'cancel-in-progress': false })
+    expect(release.jobs.stores!.concurrency).toEqual({ group: 'stores', 'cancel-in-progress': false })
     const refs = [...new Set([...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]!))].sort()
     expect(refs).toEqual(['CWS_EXTENSION_ID', 'CWS_PUBLISHER_ID', 'CWS_SERVICE_ACCOUNT_KEY', 'EDGE_API_KEY', 'EDGE_CLIENT_ID', 'EDGE_PRODUCT_ID'])
     for (const line of text.split('\n').filter((l) => /uses: /.test(l))) expect(line).toMatch(/@[0-9a-f]{40} # v\d+\.\d+\.\d+$/)
@@ -1373,6 +1399,8 @@ describe('.github/workflows/stores.yml (a release to the stores by hand)', () =>
     const doc = read('docs/releasing.md')
     expect(doc).toContain('### Publishing a release to the stores by hand')
     expect(doc).toContain('gh workflow run stores.yml -f tag=v')
+    expect(doc).toContain('### Only when the extension changed')
+    expect(doc).toContain('extension-store-state.json')
     expect(read('apps/extension/scripts/store.ts')).toContain('Actions → Stores → Run workflow')
   })
 })
