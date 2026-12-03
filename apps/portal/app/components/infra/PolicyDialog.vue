@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { InfraChangeEnvironment, InfraChangeWindow, RoutineInfraAction, type InfraPolicy, type ProjectDetail, type Repo } from '@yoda/shared'
-import { changeErrorText } from '~/utils/infraChanges'
+import { InfraChangeEnvironment, InfraChangeWindow, RoutineInfraAction, type InfraPolicy, type InfraProdReadiness, type ProjectDetail, type Repo } from '@yoda/shared'
+import { changeErrorText, pathOverlapLines } from '~/utils/infraChanges'
 
 /**
  * นโยบายการเปลี่ยนแปลง (infra assets §6.5, D8): how far the AI may go per environment (the PM lowers it: read only, as
  * code, or direct on test-like environments; production is never direct), and the routine actions auto-approved on
  * dev and preview, and the files a change as code may touch per repository and environment (both admins only; a
  * change as code whose MR touches any other file is refused), and the change windows per environment (production needs
- * one, D7): all admins only.
+ * one, D7): all admins only. Test-like globs that overlap production's are flagged (core refuses them). Production
+ * paths need the repository's readiness check (its deploy branch and production environment protected in
+ * GitLab/GitHub), which an admin runs here, and the production deploy job may ask Yoda's gate with a per-repository
+ * token (shown once).
  */
 const props = defineProps<{ modelValue: boolean; projectId: string; isAdmin: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [InfraPolicy] }>()
@@ -19,10 +22,46 @@ const error = ref('')
 const repos = ref<{ id: string; path: string }[]>([])
 /** Globs per `${repoId}:${environment}`, one per line. */
 const paths = ref<Record<string, string>>({})
+const readiness = ref<InfraProdReadiness[]>([])
+const checking = ref<string | null>(null)
+const gateToken = ref<{ repo: string; token: string } | null>(null)
+const overlaps = computed(() => pathOverlapLines(paths.value))
+const readinessOf = (repoId: string) => readiness.value.find((r) => r.repoId === repoId) ?? null
+
+async function loadReadiness() {
+  readiness.value = await api<InfraProdReadiness[]>(`/projects/${props.projectId}/infra-prod-readiness`).catch(() => [])
+}
+async function checkReadiness(repoId: string) {
+  checking.value = repoId
+  error.value = ''
+  try {
+    await api<InfraProdReadiness>(`/projects/${props.projectId}/infra-prod-readiness/${repoId}`, { method: 'POST', body: {} })
+    await loadReadiness()
+  } catch (e) {
+    error.value = changeErrorText(t, te, e)
+  } finally {
+    checking.value = null
+  }
+}
+async function newGateToken(repoId: string, path: string) {
+  checking.value = repoId
+  error.value = ''
+  try {
+    const r = await api<{ token: string }>(`/projects/${props.projectId}/infra-gate-token/${repoId}`, { method: 'POST', body: {} })
+    gateToken.value = { repo: path, token: r.token }
+    await loadReadiness()
+  } catch (e) {
+    error.value = changeErrorText(t, te, e)
+  } finally {
+    checking.value = null
+  }
+}
 
 watch(() => props.modelValue, async (open) => {
   if (!open) return
   error.value = ''
+  gateToken.value = null
+  void loadReadiness()
   try {
     const [p, rs, pd] = await Promise.all([
       api<InfraPolicy>(`/projects/${props.projectId}/infra-policy`),
@@ -101,7 +140,31 @@ async function save() {
             auto-grow
             :data-testid="`infra-policy-paths-${e}`"
           />
+          <div class="readiness d-flex align-center flex-wrap ga-2 mb-3" :data-testid="`infra-policy-readiness-${r.id}`">
+            <span class="text-caption">{{ t('infra.changes.policy.readiness') }}:</span>
+            <v-chip v-if="readinessOf(r.id)" size="small" :color="readinessOf(r.id)!.ok ? 'success' : 'error'" variant="tonal">
+              {{ readinessOf(r.id)!.ok ? t('infra.changes.policy.ready') : t('infra.changes.policy.notReady') }}
+            </v-chip>
+            <span v-else class="text-caption text-medium-emphasis">{{ t('infra.changes.policy.notChecked') }}</span>
+            <span v-if="readinessOf(r.id) && !readinessOf(r.id)!.ok" class="text-caption text-error">
+              {{ readinessOf(r.id)!.detail.filter((d) => te(`infra.changes.policy.check.${d}`)).map((d) => t(`infra.changes.policy.check.${d}`)).join(' · ') }}
+            </span>
+            <template v-if="isAdmin">
+              <v-btn size="x-small" variant="tonal" :loading="checking === r.id" data-testid="infra-policy-readiness-check" @click="checkReadiness(r.id)">{{ t('infra.changes.policy.check.run') }}</v-btn>
+              <v-btn size="x-small" variant="text" :disabled="checking === r.id" data-testid="infra-policy-gate-token" @click="newGateToken(r.id, r.path)">
+                {{ readinessOf(r.id)?.gateTokenPrefix ? t('infra.changes.policy.gate.replace') : t('infra.changes.policy.gate.create') }}
+              </v-btn>
+            </template>
+          </div>
         </template>
+        <v-alert v-if="overlaps.length" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="infra-policy-overlap">
+          {{ t('infra.changes.policy.overlap') }}
+          <ul class="mt-1"><li v-for="o in overlaps" :key="o"><code>{{ o }}</code></li></ul>
+        </v-alert>
+        <v-alert v-if="gateToken" type="info" variant="tonal" density="compact" class="mb-2" data-testid="infra-policy-gate-token-shown">
+          {{ t('infra.changes.policy.gate.once', { repo: gateToken.repo }) }}
+          <pre class="token">{{ gateToken.token }}</pre>
+        </v-alert>
       </template>
       <h3 class="text-subtitle-2 mt-4 mb-1">{{ t('infra.changes.policy.windows') }}</h3>
       <p class="text-caption text-medium-emphasis mb-2">{{ isAdmin ? t('infra.changes.policy.windowsHint') : t('infra.changes.policy.adminOnly') }}</p>
@@ -123,6 +186,7 @@ async function save() {
 </template>
 
 <style scoped>
+.token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
 .window-row { display: grid; grid-template-columns: 1fr 2fr 1fr 1fr auto; gap: 8px; align-items: center; }
 @media (max-width: 599px) {
   .window-row { grid-template-columns: 1fr 1fr; }

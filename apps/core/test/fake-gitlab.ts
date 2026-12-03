@@ -45,6 +45,9 @@ export class FakeGitLab {
   readonly approvals = new Map<string, (string | null)[]>()
   /** Repository files by project id, path → text (`repository/files`, `repository/tree`, `search?scope=blobs`). */
   readonly files = new Map<number, Map<string, string>>()
+  /** Protected branches and environments (`GET …/protected_branches/:name`, `…/protected_environments/:name`), by `<projectId>/<name>`. */
+  readonly protectedBranches = new Map<string, { allow_force_push: boolean }>()
+  readonly protectedEnvironments = new Map<string, { required_approval_count: number; approval_rules: { required_approvals: number }[] }>()
   /** DEV ONLY (fake-gitlab-dev): the fake hosts no git, so treat every source branch as pushed. */
   acceptAnyBranch = false
   private readonly nextIid = new Map<number, number>()
@@ -219,6 +222,11 @@ export class FakeGitLab {
         if (q && i >= 0) hits.push({ path, startline: i + 1, data: lines[i]! })
       }
       return send(200, hits)
+    }
+    if ((parts[2] === 'protected_branches' || parts[2] === 'protected_environments') && parts.length === 4 && method === 'GET') {
+      const store = parts[2] === 'protected_branches' ? this.protectedBranches : this.protectedEnvironments
+      const found = store.get(`${project.id}/${decodeURIComponent(parts[3]!)}`)
+      return found ? send(200, { name: decodeURIComponent(parts[3]!), ...found }) : send(404, { message: '404 Not found' })
     }
     if (parts[2] === 'repository' && parts[3] === 'merge_base' && method === 'GET') {
       const [a, b] = new URL(rawUrl, 'http://x').searchParams.getAll('refs[]')

@@ -144,6 +144,7 @@ const LOOKS = {
     expired: dot('neutral'),
     cancelled: icon('neutral', 'mdi-close-circle-outline'),
     recorded: icon('neutral', 'mdi-alarm-light-outline'),
+    merged_unapproved: icon('error', 'mdi-source-merge'),
   },
 } as const satisfies Record<string, Record<string, Look>>
 

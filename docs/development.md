@@ -573,13 +573,22 @@ Phase C of the proposal: AI changes to test, preview and dev environments, appro
   `approvalRight` and `prodProgress` give the two-person rule (a real PM member plus an owner or admin per asset,
   never the requester or the plan run's owner; `infra.change.signed` per approval); `approveInfraChange` refuses
   outside `changeWindowOpen` (shared) unless `urgent`, wants `blastRadiusAck`, and never calls `approveInHost` for
-  prod; `infraMrMerged` flags `merged_outside_window`; `reviewEmergencyChange` is D12's after-the-fact review.
+  prod (and refuses a test-like MR touching a prod glob, `paths_touch_prod`, or prod without a passing
+  `prodReady`); `infraMrMerged` takes every pre-apply state and makes a merge without full approval, of another head
+  or outside the window `merged_unapproved` (final; admins alerted); `reviewInfraChange` is D12's after-the-fact
+  review of emergency records and unapproved merges, reminded by `remindReviews` in the sweep; a revise keeps
+  `requestedBy` and appends to `revisedBy`; urgency (`urgentBy`) is a PM's or an admin's, audited
+  (`infra.change.urgent`) and counted by `infraChangeSummary`. `src/infra/prod-readiness.ts`: the readiness check
+  (`CodeHost.productionProtection`) and the deploy gate (`infraGate`, per-repo `yoda_ig_` tokens, hash only).
   Backstops in migration 0048: `infra_changes_test_like_check` admits prod only as code, asked by a person (or its
-  rollback), with a reason and no runner step; `infra_changes_prod_approvals_check` counts people with the
-  `infra_change_people(jsonb)` function.
+  rollback), with a reason and no runner step; `infra_changes_prod_approvals_check` counts, with
+  `infra_change_people(approvals, plan_hash, requested_by, revised_by)`, the people who approved this plan hash other
+  than the requester and revisers; the trigger `infra_changes_prod_guard` also leaves out the plan run's runner owner.
 - **API** (`apps/core/src/routes/infra-changes.ts`): `GET/POST /projects/:id/infra-changes`,
   `POST /projects/:id/infra-changes/emergency`, `GET /infra/assets/:id/changes`, `GET /infra-changes/:id`,
-  `POST /infra-changes/:id/approve|reject|revise|cancel|review`, `GET/PUT /projects/:id/infra-policy`.
+  `POST /infra-changes/:id/approve|reject|revise|cancel|review`, `GET/PUT /projects/:id/infra-policy`,
+  `GET /projects/:id/infra-prod-readiness`, `POST /projects/:id/infra-prod-readiness/:repoId`,
+  `POST /projects/:id/infra-gate-token/:repoId`, `GET /infra/gate` (gate token, public), `GET /infra/changes/summary`.
 - **Runner** (`apps/runner/src/infra/apply.ts`): with `infra.apply` the infra loop also asks for steps every
   `stepSeconds`; dry run, apply (`base_changed` when the panel's fresh dry run differs from the approved one),
   verify (instance, job, the panel's audit) and rollback, over HTTPS with the CI credential pinned to the panel's

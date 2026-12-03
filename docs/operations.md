@@ -1882,29 +1882,77 @@ pipeline results, rollbacks approved again) and adds:
 |---|---|
 | **As code only** (D5) | Production offers no direct panel action; the infra runner never takes a production step, and the database refuses a production row that is not as code, asked by a person (or its rollback), with a written reason. |
 | **A written reason** (D7) | The request needs **why it is needed** (at least 10 characters); approvers sign it with the plan. |
-| **Two approvers** (D7) | At least two different people: the project's **PM** (a real PM member, not an admin standing in) and, for each affected asset, an **owner** of it, or an **admin** (never for a patient-data asset, D14: only its own owner). The PM's approval does not count as an owner's: a PM who owns the asset still needs a second person. Neither may be the person who asked or whose runner ran the plan (`self_approval`); each person approves once (`already_approved`). Until all are in, the change stays **awaiting approval** and the card lists who is still needed (`infra.change.signed` records each approval). The database refuses an approved production change with fewer than two people. |
+| **Two approvers** (D7) | At least two different people: the project's **PM** (a real PM member, not an admin standing in) and, for each affected asset, an **owner** of it, or an **admin** (never for a patient-data asset, D14: only its own owner). The PM's approval does not count as an owner's: a PM who owns the asset still needs a second person. Neither may be the person who asked, anyone who **revised** the plan, or the person whose runner ran the plan (`self_approval`); each person approves once (`already_approved`). Until all are in, the change stays **awaiting approval** and the card lists who is still needed (`infra.change.signed` records each approval). |
+| **Revise** | **Request changes** keeps the **original requester**; the reviser is recorded (`revisedBy`) and is excluded from approving too. Urgency is never carried over: whoever revises sets it again, with their own reason. |
 | **Blast radius** (§6.3) | Each approver ticks that they checked what it affects, its downtime and its rollback (`blast_radius_ack_required`). |
-| **Change window** (D7) | An admin sets windows per environment (**Change policy → Change windows**: days and hours, Asia/Bangkok). Production needs at least one before a change can be asked for (`no_change_window`). Approvals outside it are refused (`outside_change_window`), and a merge outside it is an audit event (`infra.change.merged_unapproved`, `merged_outside_window`). A change asked as **urgent**, with why it cannot wait, may be approved and merged outside the window. |
-| **The code host** | Yoda never approves a production MR in GitLab/GitHub (`production` on the approval). |
+| **Change window** (D7) | An admin sets windows per environment (**Change policy → Change windows**: days and hours, Asia/Bangkok). Production needs at least one before a change can be asked for (`no_change_window`). Approvals outside it are refused (`outside_change_window`). |
+| **Urgent** | Only a **PM** of the project or an **admin** marks a change urgent (`urgent_pm_only`), with why it cannot wait; it may then be approved and merged outside the window. Each use is an audit event (`infra.change.urgent`, who and why), and admins see the count per project on the **Infrastructure** page (`GET /infra/changes/summary`). A failed production pipeline's revert plan is marked urgent by the system. |
+| **Merged without Yoda's approval** | A merge in GitLab/GitHub **before** Yoda's full approval (while planning included), of **another head** than the one approved, or **outside the window** when not urgent is never `done`: the change becomes **`merged_unapproved`** (`infra.change.merged_unapproved` with `merged_without_yoda_approval`, `merged_commit_differs` or `merged_outside_window`). The project's PMs, the assets' owners and **every admin** are alerted, its pipeline result is recorded (a failure still starts a revert plan), and a PM or an admin who neither asked for nor revised it **reviews** it after the fact like break-glass (`infra.change.reviewed`). This holds for every environment. |
+| **Test-like changes never touch production files** | A test, preview or dev change whose MR changes a file matching one of the repository's production globs is refused (`paths_touch_prod`, logged), even if the policy's globs overlap; the policy refuses test-like globs that overlap production's (`paths_overlap_prod`) and the editor warns as you type. |
+| **Production readiness** (D7) | Production paths for a repository, production changes and their approvals need the repository's **readiness check** to pass (`prod_not_ready`): the deploy branch is protected (no force push) and the production environment is protected with at least one required approval in GitLab/GitHub. |
+| **The code host** | Yoda never approves a production MR in GitLab/GitHub (`production` on the approval): the code host's own protection is the second gate, and the deploy job may also ask Yoda's **gate** (below). |
+| **Database backstop** | The database refuses an approved (or applying, verifying, done) production change unless at least two people approved **this plan hash**, neither of them its requester or a reviser (`infra_change_people`), and a trigger (`infra_changes_prod_guard`) also leaves out the plan run's runner owner. |
 | **Rollback** | A failed pipeline starts a revert plan that two people approve again; it is marked urgent so it can be approved outside the window. |
 | **Auto mode, drift** (D9, D11) | Auto mode never asks for a production change (`auto_never_prod`); the routine auto-approve list never applies to production; drift is never fixed automatically. |
 
 **Before the first production change**, an admin:
 
-1. Sets the project's production level to **As code (MR) only** (the default), the **files** a change may touch in
-   production (**Files a change as code may touch**, e.g. `envs/prod/**`; never the CI file), and at least one
-   **change window** for production.
-2. Makes sure every affected asset has an owner (**แก้ไขข้อมูล → owners**); a patient-data asset with no owner cannot
+1. **Protects production in the code host.** GitLab: protect the deploy branch (no force push), and make the
+   production environment a **protected environment** with at least one required approval (two recommended) for the
+   deploy job. GitHub: branch protection on the deploy branch, and an **environment** with **required reviewers**
+   (with *prevent self-review*). Yoda's approval is recorded in Yoda only and is never given in the code host for
+   production.
+2. Runs the **readiness check**: **Change policy → Production readiness → Check in GitLab/GitHub** for each repository
+   (`POST /projects/:id/infra-prod-readiness/:repoId`, body `{ "environment": "production", "branch": "main" }`;
+   defaults: `production` and the repository's default branch). Each check is an audit event
+   (`infra.prod.readiness_checked`). Run it again after changing the protection; a failing check blocks new
+   production changes and approvals.
+3. Sets the project's production level to **As code (MR) only** (the default), the **files** a change may touch in
+   production (**Files a change as code may touch**, e.g. `envs/prod/**`; never the CI file, and never overlapping a
+   test-like environment's files), and at least one **change window** for production.
+4. Makes sure every affected asset has an owner (**แก้ไขข้อมูล → owners**); a patient-data asset with no owner cannot
    be approved.
-3. **Protects the production deploy in the code host**: the job that deploys production must require its own
-   approval there (GitLab: a protected environment with required approvals, and a protected default branch; GitHub:
-   an environment with required reviewers and branch protection). Yoda's approval is recorded in Yoda only and is
-   never given in the code host for production, so the pipeline's own protected approval is the second gate.
+5. Optionally, adds **Yoda's gate** to the production deploy job (next paragraph).
+
+**The production deploy gate (optional, recommended).** **Change policy → Create gate token** gives a per-repository
+token (`yoda_ig_…`, shown once; creating a new one replaces it; `infra.gate.token_created`). Store it as a **masked,
+protected** CI variable `YODA_GATE_TOKEN`. Before deploying, the job asks whether the commit carries Yoda's complete
+two-person approval for a production change of that repository: `GET /api/infra/gate?commit=<sha>` with
+`Authorization: Bearer <token>` answers `{ "allowed": true|false, "reason", "changeId", "approvals" }`. The commit is
+allowed when it is the head both approvers approved, or the merge commit Yoda recorded from the merge webhook (so the
+job retries for a short while: the webhook may land after the pipeline starts). Every answer is an audit event
+(`infra.gate.checked`); a merge without the approvals answers `merged_unapproved`. GitLab:
+
+```yaml
+deploy-production:
+  stage: deploy
+  environment: production
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - |
+      for i in 1 2 3 4 5 6; do
+        answer=$(curl -fsS -H "Authorization: Bearer $YODA_GATE_TOKEN" \
+          "https://yoda.example.org/api/infra/gate?commit=$CI_COMMIT_SHA") && \
+          echo "$answer" | grep -q '"allowed":true' && break
+        echo "Yoda gate: not allowed yet ($answer)"; sleep 10
+        [ "$i" = 6 ] && exit 1
+      done
+    - ./deploy.sh production
+```
+
+GitHub Actions: the same `curl` loop in a step before the deploy step of the job that uses
+`environment: production`, with `${{ secrets.YODA_GATE_TOKEN }}` and `${{ github.sha }}`. The gate adds to the code
+host's protection; it does not replace it (a job without the step is not stopped by Yoda).
 
 **Break-glass** (D12) stays human: people act directly outside Yoda and record it afterwards with
 **บันทึกการแก้ไขฉุกเฉิน**. The project's PMs and the assets' owners are told, and a PM or an admin other than the
 person who recorded it **reviews** it on its card (`POST /infra-changes/:id/review`; `infra.emergency.reviewed`).
 The card shows "not reviewed yet" until then. The AI never has a break-glass path.
+
+**Reminders.** An emergency record or a `merged_unapproved` change not reviewed a day later is reminded **once a day**
+to the project's PMs and the assets' owners; after **3 days** every admin is reminded too, until someone reviews it.
+The admin summary on the **Infrastructure** page lists the reviews still due per project.
 
 The infra runner still holds no database credential and no production write credential (D4, D14): production is
 applied by its own pipeline only.

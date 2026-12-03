@@ -628,12 +628,21 @@
         "cancelled": "Change cancelled",
         "refused": "Out-of-scope plan refused",
         "dry_run": "Panel dry run passed",
-        "merged_unapproved": "MR merged without the approved commit",
-        "signed": "Production change approved by one person (more needed)"
+        "merged_unapproved": "MR merged without Yoda's approval (review needed)",
+        "signed": "Production change approved by one person (more needed)",
+        "urgent": "Change marked urgent (outside the change window)",
+        "reviewed": "Unapproved merge reviewed"
       },
       "emergency": {
         "recorded": "Emergency change recorded",
         "reviewed": "Emergency change reviewed"
+      },
+      "prod": {
+        "readiness_checked": "Production readiness checked"
+      },
+      "gate": {
+        "token_created": "Production deploy gate token created",
+        "checked": "Production deploy gate asked"
       }
     },
     "file_template": {
@@ -1853,7 +1862,8 @@
       "rejected": "Rejected",
       "expired": "Expired",
       "cancelled": "Cancelled",
-      "recorded": "Emergency record"
+      "recorded": "Emergency record",
+      "merged_unapproved": "Merged without approval"
     }
   },
   "stateView": {
@@ -4444,11 +4454,16 @@
         "no_change_window": "An admin has not set a change window for production in this project",
         "outside_change_window": "Outside the change window: approve during it, or ask again marked urgent",
         "blast_radius_ack_required": "Acknowledge what the production change affects before approving",
-        "self_approval": "You asked for this change (or your runner planned it): two other people approve production changes",
+        "self_approval": "You asked for or revised this change (or your runner planned it): two other people approve production changes",
         "already_approved": "You already approved this plan; another person must approve too",
         "merged_outside_window": "The MR was merged outside the change window",
-        "not_reviewable": "This record was already reviewed",
-        "self_review": "Someone other than the person who recorded it reviews it"
+        "not_reviewable": "This was already reviewed, or needs no review",
+        "self_review": "Someone other than the person who recorded, asked for or revised it reviews it",
+        "paths_touch_prod": "The MR changes production files: a test-like change never touches them",
+        "paths_overlap_prod": "A test-like environment's files overlap production's: make the paths distinct",
+        "prod_not_ready": "This repository's production is not protected in GitLab/GitHub yet: an admin runs the readiness check",
+        "urgent_pm_only": "Only a PM of the project or an admin marks a change urgent",
+        "merged_unapproved": "Merged without Yoda's approval"
       },
       "card": {
         "title": "Change plan",
@@ -4502,7 +4517,11 @@
         "notReviewed": "Not reviewed yet (a PM or an admin reviews it)",
         "reviewAction": "Review",
         "reviewHint": "Check what was changed and why, against what is there now",
-        "reviewNote": "What you checked"
+        "reviewNote": "What you checked",
+        "urgentBy": "set by {name}",
+        "revisedBy": "Revised by",
+        "requestedBy": "asked by {name}",
+        "reviseUrgentHint": "Urgency is not carried over: set it again with your reason"
       },
       "dry": {
         "pending": "Waiting",
@@ -4552,7 +4571,26 @@
           "5": "Fri",
           "6": "Sat",
           "7": "Sun"
-        }
+        },
+        "readiness": "Production readiness",
+        "ready": "Protected",
+        "notReady": "Not protected",
+        "notChecked": "Not checked yet: production paths need a passing check",
+        "check": {
+          "run": "Check in GitLab/GitHub",
+          "branch_protected": "deploy branch protected",
+          "branch_unprotected": "deploy branch not protected (or force push allowed)",
+          "environment_protected": "production environment protected",
+          "environment_unprotected": "production environment not protected",
+          "no_required_approvals": "no required deploy approval",
+          "check_failed": "GitLab/GitHub could not be asked"
+        },
+        "gate": {
+          "create": "Create gate token",
+          "replace": "Replace gate token",
+          "once": "Gate token for {repo}: store it as a masked CI variable now; it is not shown again"
+        },
+        "overlap": "These test-like paths overlap production's; saving is refused until they are distinct:"
       },
       "routine": {
         "reseed": "Reseed test data",
@@ -4574,7 +4612,16 @@
         "prod_pm": "the project's PM",
         "prod_owner": "an owner of {name} (or an admin)",
         "prod_second_person": "a second person",
-        "change_window": "the change window (closed now)"
+        "change_window": "the change window (closed now)",
+        "merge_review": "A PM or an admin reviews this merge after the fact"
+      },
+      "summary": {
+        "title": "Infrastructure changes (last 30 days)",
+        "project": "Project",
+        "prodChanges": "Production changes",
+        "urgent": "Urgent",
+        "mergedUnapproved": "Merged without approval",
+        "reviewsDue": "Reviews due"
       }
     }
   },

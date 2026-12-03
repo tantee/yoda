@@ -346,13 +346,15 @@ DEVs and PMs can have the AI plan a change to a **test, preview or dev** environ
 **Production** (ระบบใช้งานจริง) is changed only as code, and more carefully:
 
 - Write **why it is needed**. If it cannot wait for the change window the admin set (for example weekdays 07:00–17:00),
-  tick **เร่งด่วน** and say why.
+  a PM (or an admin) ticks **เร่งด่วน** and says why.
 - **Two other people** approve: the project's PM and an owner of each affected asset (or an admin; an asset with
-  patient data needs its own owner). You cannot approve your own request. The red card lists who is still needed.
+  patient data needs its own owner). You cannot approve your own request, nor one you asked to revise
+  (**ขอแก้ไข** keeps the original requester; urgency is set again). The red card lists who is still needed.
 - Before approving, each approver ticks that they checked what it affects, the downtime and how to roll it back.
   **อนุมัติ** works only inside the change window unless the change is urgent.
 - After approval, merge the MR in GitLab/GitHub during the window. The production pipeline asks for its own
-  protected approval there; Yoda does not approve production MRs in the code host.
+  protected approval there; Yoda does not approve production MRs in the code host. An MR merged before full approval,
+  with other commits or outside the window is marked **merge โดยไม่ผ่านการอนุมัติ** and a PM or an admin reviews it.
 
 One change at a time per environment. The **ประวัติการเปลี่ยนแปลง** tab of an asset and the project's change list
 keep every change; **บันทึกการแก้ไขฉุกเฉิน** records a fix someone made directly, outside Yoda; a PM or an admin (not the person who

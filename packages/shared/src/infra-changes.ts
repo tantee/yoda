@@ -26,7 +26,9 @@ export type InfraChangeEnvironment = z.infer<typeof InfraChangeEnvironment>
  * The flow (§6.1): `planning` (the agent task runs) → `dry_run` (level T: the infra runner asks the panel) →
  * `awaiting_approval` → `approved` (level C: waits for the merge; level T: for the infra runner) → `applying` →
  * `verifying` → `done`. Off the main path: `failed`, `rolled_back`, `rejected`, `expired` (the plan is older than
- * 24 hours, or the plan run failed), `cancelled`, and `recorded` (an emergency change people made outside Yoda, D12).
+ * 24 hours, or the plan run failed), `cancelled`, `recorded` (an emergency change people made outside Yoda, D12), and
+ * `merged_unapproved` (the MR was merged in the code host without Yoda's full approval, of another commit, or outside
+ * the change window: never `done`; people review it after the fact like break-glass).
  */
 export const InfraChangeState = z.enum([
   'planning',
@@ -42,11 +44,12 @@ export const InfraChangeState = z.enum([
   'expired',
   'cancelled',
   'recorded',
+  'merged_unapproved',
 ])
 export type InfraChangeState = z.infer<typeof InfraChangeState>
 /** A change in flight: at most one per environment of a project (§6.8, "รอการเปลี่ยนแปลงก่อนหน้า"). */
 export const INFRA_CHANGE_LIVE_STATES = ['planning', 'dry_run', 'awaiting_approval', 'approved', 'applying', 'verifying'] as const satisfies readonly InfraChangeState[]
-export const INFRA_CHANGE_FINAL_STATES = ['done', 'failed', 'rolled_back', 'rejected', 'expired', 'cancelled', 'recorded'] as const satisfies readonly InfraChangeState[]
+export const INFRA_CHANGE_FINAL_STATES = ['done', 'failed', 'rolled_back', 'rejected', 'expired', 'cancelled', 'recorded', 'merged_unapproved'] as const satisfies readonly InfraChangeState[]
 
 /** What the infra runner does for a level T change, in order: dry run, apply, verify, and rollback when one fails. */
 export const InfraChangeStep = z.enum(['dry_run', 'apply', 'verify', 'rollback'])
@@ -107,7 +110,10 @@ export const InfraPolicy = z.object({
   /**
    * Changes as code (an admin's list): the files a change of a repository may touch per environment, as globs (`*`
    * within a folder, `**` across folders). A change as code needs an entry for its repository and environment, and its
-   * MR is refused when it touches any other file (`paths_out_of_scope`): production files are never listed here.
+   * MR is refused when it touches any other file (`paths_out_of_scope`). A test-like change is also refused when a file
+   * matches one of the repository's production globs (`paths_touch_prod`), and the policy refuses globs of a test-like
+   * environment that overlap production's (`paths_overlap_prod`). Production entries need the repository's production
+   * readiness check to pass first (`prod_not_ready`).
    */
   codePaths: z
     .array(
@@ -142,6 +148,75 @@ export function pathGlobMatches(glob: string, path: string): boolean {
     else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')
   }
   return new RegExp(`^${re}$`).test(path)
+}
+
+/** A glob as a small automaton: per state, character moves (`any`, `nonSlash` or one character) and empty moves. */
+type GlobNfa = { moves: { on: string; to: number }[][]; eps: number[][]; final: number }
+function globNfa(glob: string): GlobNfa {
+  const moves: { on: string; to: number }[][] = [[]]
+  const eps: number[][] = [[]]
+  const add = () => (moves.push([]), eps.push([]), moves.length - 1)
+  let cur = 0
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i]!
+    if (ch === '*' && glob[i + 1] === '*' && glob[i + 2] === '/') {
+      // `**/`: nothing, or any characters ending with `/`
+      const loop = add()
+      const next = add()
+      eps[cur]!.push(next, loop)
+      moves[loop]!.push({ on: 'any', to: loop }, { on: '/', to: next })
+      cur = next
+      i += 2
+    } else if (ch === '*') {
+      const deep = glob[i + 1] === '*'
+      const next = add()
+      eps[cur]!.push(next)
+      moves[cur]!.push({ on: deep ? 'any' : 'nonSlash', to: cur })
+      cur = next
+      if (deep) i += 1
+    } else {
+      const next = add()
+      moves[cur]!.push({ on: ch === '?' ? 'nonSlash' : ch, to: next })
+      cur = next
+    }
+  }
+  return { moves, eps, final: cur }
+}
+function symbolsMeet(a: string, b: string): boolean {
+  if (a === 'any' || b === 'any') return true
+  if (a === 'nonSlash') return b !== '/'
+  if (b === 'nonSlash') return a !== '/'
+  return a === b
+}
+
+/** Do two globs match a common path? (The product of their automata reaches both final states.) */
+export function globsOverlap(a: string, b: string): boolean {
+  const x = globNfa(a)
+  const y = globNfa(b)
+  const seen = new Set<string>()
+  const todo: [number, number][] = [[0, 0]]
+  while (todo.length > 0) {
+    const [i, j] = todo.pop()!
+    const key = `${i},${j}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (i === x.final && j === y.final) return true
+    for (const n of x.eps[i]!) todo.push([n, j])
+    for (const n of y.eps[j]!) todo.push([i, n])
+    for (const m of x.moves[i]!) for (const n of y.moves[j]!) if (symbolsMeet(m.on, n.on)) todo.push([m.to, n.to])
+  }
+  return false
+}
+
+/** Test-like globs of the policy that overlap a production glob of the same repository: `[env, glob, prodGlob]`. */
+export function prodPathOverlaps(policy: Pick<InfraPolicy, 'codePaths'>): { repoId: string; environment: string; glob: string; prodGlob: string }[] {
+  const out: { repoId: string; environment: string; glob: string; prodGlob: string }[] = []
+  for (const c of policy.codePaths) {
+    if (c.environment === 'prod') continue
+    const prod = policy.codePaths.filter((p) => p.repoId === c.repoId && p.environment === 'prod').flatMap((p) => p.paths)
+    for (const glob of c.paths) for (const prodGlob of prod) if (globsOverlap(glob, prodGlob)) out.push({ repoId: c.repoId, environment: c.environment, glob, prodGlob })
+  }
+  return out
 }
 
 /** The globs a change as code of `repoId` in `environment` may touch (empty: none, the change is refused). */
@@ -293,11 +368,21 @@ export type InfraChangeRequest = z.input<typeof InfraChangeRequest>
  * approver acknowledges the blast radius (what the change affects, its downtime and rollback).
  */
 export const InfraChangeApprove = z.object({ planHash: z.string().regex(/^[0-9a-f]{64}$/), blastRadiusAck: z.boolean().default(false) })
-/** `POST /infra-changes/:id/review` (D12): a PM or an admin reviews an emergency change after the fact. */
+/**
+ * `POST /infra-changes/:id/review` (D12): a PM or an admin reviews after the fact an emergency change, or a change
+ * merged in the code host without Yoda's approval (`merged_unapproved`).
+ */
 export const InfraEmergencyReview = z.object({ note: z.string().trim().min(3).max(2000) })
 /** `POST /infra-changes/:id/reject` (ไม่อนุมัติ) and `/revise` (ขอแก้ไข: a new plan with the note). */
 export const InfraChangeReject = z.object({ reason: z.string().trim().max(500).default('') })
-export const InfraChangeRevise = z.object({ note: z.string().trim().min(3).max(2000) })
+export const InfraChangeRevise = z
+  .object({
+    note: z.string().trim().min(3).max(2000),
+    /** Urgency is never carried over: whoever revises sets it again with their own reason (a PM or an admin). */
+    urgent: z.boolean().default(false),
+    urgentReason: z.string().trim().max(1000).optional(),
+  })
+  .refine((r) => !r.urgent || (r.urgentReason?.length ?? 0) >= 10, { path: ['urgentReason'], message: 'an urgent change says why it cannot wait' })
 
 /**
  * `POST /projects/:id/infra-changes/emergency` (D12 break-glass): people changed something directly, outside Yoda,
@@ -362,13 +447,16 @@ export const InfraChangeView = z.object({
   planExpiresAt: z.string().nullable(),
   mergeRequest: z.object({ url: z.string(), iid: z.number().int(), path: z.string(), commit: z.string().nullable(), mergeCommit: z.string().nullable().optional() }).nullable(),
   approvals: z.array(InfraChangeApproval),
-  /** Production: the written reason, and urgency (outside the change window). */
+  /** Production: the written reason, and urgency (outside the change window) with who set it. */
   requestReason: z.string().nullable(),
   urgent: z.boolean(),
   urgentReason: z.string().nullable(),
+  urgentBy: z.object({ id: uuid, name: z.string() }).nullable(),
+  /** Who asked for the plan this one revises (the requester stays the original one). */
+  revisedBy: z.object({ id: uuid, name: z.string() }).nullable(),
   /** Is a change window of the environment open now (always true where none is set, except production)? */
   windowOpen: z.boolean(),
-  /** Emergency records (D12): the review after the fact. */
+  /** Emergency records (D12) and unapproved merges: the review after the fact. */
   review: z.object({ by: z.object({ id: uuid, name: z.string() }), at: z.string(), note: z.string() }).nullable(),
   apply: InfraStepResult.nullable(),
   verify: InfraStepResult.nullable(),
@@ -379,14 +467,50 @@ export const InfraChangeView = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   /** What the viewer may do on the plan card. */
-  can: z.object({ approve: z.boolean(), reject: z.boolean(), cancel: z.boolean(), review: z.boolean() }),
+  can: z.object({ approve: z.boolean(), reject: z.boolean(), cancel: z.boolean(), review: z.boolean(), urgent: z.boolean() }),
   /**
    * What approval still needs, as text keys: `patient_data_owner`, `merge_in_code_host`; production adds
-   * `prod_pm`, `prod_owner:<asset name>`, `prod_second_person`, `change_window`; emergency records `emergency_review`.
+   * `prod_pm`, `prod_owner:<asset name>`, `prod_second_person`, `change_window`; emergency records
+   * `emergency_review`; unapproved merges `merge_review`.
    */
   needs: z.array(z.string()),
 })
 export type InfraChangeView = z.infer<typeof InfraChangeView>
+
+/**
+ * Production readiness of a repository (D7, its own protected approval): the code host's production environment needs
+ * required approvals and the deploy branch must be protected. Checked by an admin; production paths (and production
+ * changes) need a passing check.
+ */
+export const InfraProdReadinessCheck = z.object({
+  /** The code host's environment the production deploy job uses (GitLab environment / GitHub environment name). */
+  environment: z.string().trim().min(1).max(100).default('production'),
+  /** The branch production deploys from; default: the repository's default branch. */
+  branch: z.string().trim().min(1).max(200).optional(),
+})
+export const InfraProdReadiness = z.object({
+  repoId: uuid,
+  environment: z.string(),
+  branch: z.string(),
+  ok: z.boolean(),
+  /** What was checked, as keys: `branch_protected`, `branch_unprotected`, `environment_protected`, `environment_unprotected`, `no_required_approvals`, `check_failed`. */
+  detail: z.array(z.string()),
+  checkedAt: z.string(),
+  checkedBy: z.object({ id: uuid, name: z.string() }).nullable(),
+  /** A token for the production deploy job's gate exists (its prefix only). */
+  gateTokenPrefix: z.string().nullable(),
+})
+export type InfraProdReadiness = z.infer<typeof InfraProdReadiness>
+
+/** `GET /infra/gate` (the production deploy job, with the repository's gate token): may commit `commit` deploy? */
+export const InfraGateQuery = z.object({ commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), environment: z.literal('prod').default('prod') })
+export const INFRA_GATE_TOKEN_PREFIX = 'yoda_ig_'
+
+/** An admin's view of change activity per project (the last 30 days): urgent use, unapproved merges, reviews due. */
+export const InfraChangeSummary = z.array(
+  z.object({ projectId: uuid, projectName: z.string(), prodChanges: z.number().int(), urgent: z.number().int(), mergedUnapproved: z.number().int(), reviewsDue: z.number().int() }),
+)
+export type InfraChangeSummary = z.infer<typeof InfraChangeSummary>
 
 // ---------------------------------------------------------------------------------------------------------------
 // The infra runner's side (MCP, runner kind `infra` with `infra-apply`)

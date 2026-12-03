@@ -422,17 +422,26 @@ From 1.29.0 the AI can plan changes to test, preview and dev environments that p
   never auto-approved.
 - **Files a change as code may touch** (same dialog, admins only): glob patterns per linked repository and
   environment, such as `envs/test/**` or `envs/prod/**`. A change as code needs them, and an MR that touches any
-  other file cannot be approved. Keep the CI file out, keep each environment's paths to that environment, and give
-  production deploy jobs their own protected approval in GitLab/GitHub.
+  other file cannot be approved. Keep the CI file out and keep each environment's paths to that environment: test-like
+  paths that overlap production's are refused (the dialog warns), and a test change touching a production file cannot
+  be approved.
+- **Production readiness** (same dialog, admins only): **Check in GitLab/GitHub** per repository verifies that the
+  deploy branch is protected and the production environment requires an approval. Production paths, production
+  changes and their approvals need a passing check. **Create gate token** gives the production deploy job a token to
+  ask Yoda whether its commit has two approvals ([runbook 8d](../operations.md#8d-production-changes-1310) has the CI
+  snippet); it is shown once.
 - **Change windows** (same dialog, admins only): the days and hours (Asia/Bangkok) when changes of an environment may
   be approved and merged. Production needs at least one before anyone can ask for a production change; a change
-  marked urgent (with why) may go outside it.
+  marked urgent (with why) may go outside it. Only a PM or an admin marks a change urgent; the **Infrastructure** page
+  shows admins the urgent count, merges without approval and reviews due per project (30 days).
 - **Production changes** ([runbook 8d](../operations.md#8d-production-changes-1310)): as code only; two people approve,
   the project's PM and an owner of each asset (or an admin; a patient-data asset only its own owner), neither the
-  person who asked. Yoda never approves a production MR in GitLab/GitHub: the production pipeline's own protected
-  approval is the second gate.
+  person who asked nor anyone who revised the plan. Yoda never approves a production MR in GitLab/GitHub: the code
+  host's protected environment is the second gate.
+- **Merged without approval**: an MR merged before Yoda's full approval, with other commits, or outside the window
+  is never marked done; it waits for a PM or an admin to review it after the fact, and every admin is alerted.
 - **Emergency records**: a PM or an admin other than the person who recorded a break-glass change reviews it on its
-  card.
+  card. Reviews still due are reminded daily to PMs and owners, and to every admin after three days.
 - **Asset owners and the patient-data flag**: only an asset's owner or an admin changes its owners or turns the flag
   off; each change is in the asset's audit.
 

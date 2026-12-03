@@ -1,4 +1,4 @@
-import type { InfraChangeView, InfraPlan } from '@yoda/shared'
+import { prodPathOverlaps, type InfraChangeView, type InfraPlan, type InfraPolicy } from '@yoda/shared'
 import { errorKey } from './errors'
 
 type Translate = (key: string, values?: Record<string, unknown>) => string
@@ -42,3 +42,16 @@ export function needTexts(t: Translate, te: (key: string) => boolean, needs: str
 
 /** Is the change still moving (the card polls while it is)? */
 export const changeLive = (state: string): boolean => ['planning', 'dry_run', 'approved', 'applying', 'verifying'].includes(state)
+
+/**
+ * The policy editor's warning: test-like globs (one per line, by `${repoId}:${environment}`) that overlap the same
+ * repository's production globs, as `environment: glob ↔ prodGlob` (core refuses to save them: `paths_overlap_prod`).
+ */
+export function pathOverlapLines(paths: Record<string, string>): string[] {
+  const codePaths = Object.entries(paths).flatMap(([k, v]) => {
+    const [repoId, environment] = k.split(':') as [string, InfraPolicy['codePaths'][number]['environment']]
+    const globs = v.split('\n').map((x) => x.trim()).filter(Boolean)
+    return globs.length ? [{ repoId, environment, paths: globs }] : []
+  })
+  return prodPathOverlaps({ codePaths }).map((o) => `${o.environment}: ${o.glob} ↔ ${o.prodGlob}`)
+}

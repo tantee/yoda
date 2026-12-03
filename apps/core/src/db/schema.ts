@@ -1967,7 +1967,14 @@ export const infraChanges = pgTable(
     requestReason: text('request_reason'),
     urgent: boolean('urgent').notNull().default(false),
     urgentReason: text('urgent_reason'),
-    /** Emergency records (D12): the review after the fact by a PM or an admin other than the person who recorded it. */
+    /** Who set urgency (a PM or an admin): never carried over by a revise. */
+    urgentBy: uuid('urgent_by').references(() => people.id, { onDelete: 'set null' }),
+    /** The people who revised the plan (the requester stays the original one): none of them may approve it. */
+    revisedBy: uuid('revised_by').array().notNull().default(sql`'{}'::uuid[]`),
+    /**
+     * Emergency records (D12) and unapproved merges: the review after the fact by a PM or an admin other than the
+     * person who recorded (or asked for) it.
+     */
     reviewedBy: uuid('reviewed_by').references(() => people.id, { onDelete: 'set null' }),
     reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
     reviewNote: text('review_note'),
@@ -1989,11 +1996,13 @@ export const infraChanges = pgTable(
       'infra_changes_test_like_check',
       sql`${t.origin} = 'emergency' or ${t.environment} in ('test', 'preview', 'dev') or (${t.environment} = 'prod' and ${t.level} = 'code' and ${t.origin} in ('person', 'rollback') and ${t.step} is null and ${t.requestReason} is not null)`,
     ),
-    // D7: Yoda approves a production change (and applies it without an unapproved-merge reason) only with at least two
-    // different people (`infra_change_people`, 0048). A merge people made in the code host anyway is recorded with its reason.
+    // D7: Yoda approves (and applies) a production change only with at least two different people who approved this
+    // plan hash, none of them its requester or a reviser (`infra_change_people`, 0048; the trigger
+    // `infra_changes_prod_guard` also leaves out the plan run's runner owner). A merge people made in the code host
+    // without that is `merged_unapproved`, never `done`.
     check(
       'infra_changes_prod_approvals_check',
-      sql`${t.environment} <> 'prod' or ${t.origin} = 'emergency' or not (${t.state} = 'approved' or (${t.state} in ('applying', 'verifying', 'done') and ${t.reason} is null)) or infra_change_people(${t.approvals}) >= 2`,
+      sql`${t.environment} <> 'prod' or ${t.origin} = 'emergency' or ${t.state} not in ('approved', 'applying', 'verifying', 'done') or infra_change_people(${t.approvals}, ${t.planHash}, ${t.requestedBy}, ${t.revisedBy}) >= 2`,
     ),
     uniqueIndex('infra_changes_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
     index('infra_changes_project_idx').on(t.projectId, t.createdAt),
@@ -2031,3 +2040,31 @@ export const chatRepoReads = pgTable(
   },
   (t) => [index('chat_repo_reads_project_idx').on(t.projectId, t.createdAt)],
 )
+
+/**
+ * Production readiness of a repository (D7): the last check that the code host protects production (a protected
+ * deploy branch, and a production environment with required approvals). Production paths need `ok`.
+ */
+export const infraProdReadiness = pgTable('infra_prod_readiness', {
+  repoId: uuid('repo_id')
+    .primaryKey()
+    .references(() => projectRepos.id, { onDelete: 'cascade' }),
+  environment: text('environment').notNull(),
+  branch: text('branch').notNull(),
+  ok: boolean('ok').notNull(),
+  detail: jsonb('detail').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  checkedBy: uuid('checked_by').references(() => people.id, { onDelete: 'set null' }),
+  checkedAt: timestamp('checked_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/** The production deploy job's gate token of a repository (`GET /infra/gate`): only its hash is stored. */
+export const infraGateTokens = pgTable('infra_gate_tokens', {
+  repoId: uuid('repo_id')
+    .primaryKey()
+    .references(() => projectRepos.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull().unique(),
+  prefix: text('prefix').notNull(),
+  createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+})

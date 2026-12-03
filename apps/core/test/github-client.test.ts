@@ -58,6 +58,19 @@ describe('checks aggregation (§4.4)', () => {
 })
 
 describe('GitHubHost with a personal access token', () => {
+  it('reads how production is protected: branch protection and the environment\'s required reviewers (infra D7)', async () => {
+    const h = patHost()
+    const r = ref(1_300_000_001, 'acme/app')
+    const input = { environment: 'production', branch: 'main' }
+    expect(await h.productionProtection(r, input)).toEqual({ branchProtected: false, environmentProtected: false, requiredApprovals: 0 })
+    fake.branchProtection.set('1300000001/main', { allow_force_pushes: { enabled: true } })
+    fake.environmentRules.set('1300000001/production', [{ type: 'wait_timer' }])
+    expect(await h.productionProtection(r, input)).toEqual({ branchProtected: false, environmentProtected: true, requiredApprovals: 0 })
+    fake.branchProtection.set('1300000001/main', { allow_force_pushes: { enabled: false } })
+    fake.environmentRules.set('1300000001/production', [{ type: 'required_reviewers', reviewers: [{ type: 'Team' }] }])
+    expect(await h.productionProtection(r, input)).toEqual({ branchProtected: true, environmentProtected: true, requiredApprovals: 1 })
+  })
+
   it('reads the user, repos, and searches the repos it can see', async () => {
     const h = patHost()
     expect(await h.whoami()).toEqual({ id: 4242, login: 'somchai-dev' })

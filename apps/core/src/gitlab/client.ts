@@ -271,6 +271,29 @@ export class GitLabClient {
     throw new GitLabError('too many files', 400, 'bad_request')
   }
 
+  /** A protected branch's rules, or null when the branch is not protected. */
+  async protectedBranch(projectId: number, name: string): Promise<{ allow_force_push?: boolean } | null> {
+    try {
+      return await this.request('GET', `/projects/${this.proj(projectId)}/protected_branches/${encodeURIComponent(name)}`)
+    } catch (err) {
+      if (err instanceof GitLabError && err.status === 404) return null
+      throw err
+    }
+  }
+
+  /** A protected environment's rules (deploy access and approvals), or null when it is not protected. */
+  async protectedEnvironment(
+    projectId: number,
+    name: string,
+  ): Promise<{ required_approval_count?: number | null; approval_rules?: { required_approvals?: number | null }[] | null } | null> {
+    try {
+      return await this.request('GET', `/projects/${this.proj(projectId)}/protected_environments/${encodeURIComponent(name)}`)
+    } catch (err) {
+      if (err instanceof GitLabError && err.status === 404) return null
+      throw err
+    }
+  }
+
   /** Approves a merge request (at `sha` when given: GitLab refuses if the head moved). */
   async approveMergeRequest(projectId: number, iid: number, sha: string | null): Promise<void> {
     await this.request('POST', `/projects/${this.proj(projectId)}/merge_requests/${iid}/approve`, sha ? { sha } : {})

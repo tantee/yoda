@@ -28,6 +28,9 @@ const reason = ref('')
 const urgent = ref(false)
 const urgentReason = ref('')
 const prod = computed(() => environment.value === 'prod')
+const { me } = useMe()
+/** Urgency skips the change window: only a PM of the project or an admin marks it (D7). */
+const canUrgent = computed(() => !!me.value?.isAdmin || !!detail.value?.members.some((m) => m.personId === me.value?.id && m.roles.includes('PM')))
 
 async function prepare() {
   error.value = ''
@@ -169,7 +172,7 @@ async function submit() {
       class="mb-2"
       data-testid="infra-change-reason"
     />
-    <template v-if="prod">
+    <template v-if="prod && canUrgent">
       <v-checkbox v-model="urgent" :label="t('infra.changes.dialog.urgent')" :hint="t('infra.changes.dialog.urgentHint')" persistent-hint density="compact" data-testid="infra-change-urgent" />
       <v-textarea
         v-if="urgent"

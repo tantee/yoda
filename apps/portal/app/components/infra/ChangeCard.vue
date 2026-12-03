@@ -8,7 +8,8 @@ import { changeErrorText, changeLines, dryRunState, needTexts } from '~/utils/in
  * approval it shows the apply, verify and rollback results. `compact`: one block in a history list. Production cards
  * (phase D, §6.4) are red-bordered, say ระบบใช้งานจริง, list every approval still needed, ask the approver to
  * acknowledge the blast radius, and cannot be approved outside the change window unless the change is urgent. An
- * emergency record shows its review after the fact (D12).
+ * emergency record, and a change merged in GitLab/GitHub without Yoda's approval (`merged_unapproved`), show their
+ * review after the fact (D12). A revise sets urgency again (a PM or an admin) with its own reason.
  */
 const props = defineProps<{ change: InfraChangeView; compact?: boolean }>()
 const emit = defineEmits<{ changed: [InfraChangeView]; revised: [InfraChangeView] }>()
@@ -25,12 +26,16 @@ const ackOpen = ref(false)
 const ack = ref(false)
 const reviewOpen = ref(false)
 const note = ref('')
+const reviseUrgent = ref(false)
+const reviseUrgentReason = ref('')
 
 const c = computed(() => props.change)
 const lines = computed(() => changeLines(c.value.plan))
 const dry = computed(() => dryRunState(c.value))
 const others = computed(() => [...new Set(c.value.assets.map((a) => a.name))].join(', '))
 const prod = computed(() => c.value.environment === 'prod' && c.value.origin !== 'emergency')
+const afterTheFact = computed(() => c.value.origin === 'emergency' || c.value.state === 'merged_unapproved')
+const reviseReady = computed(() => note.value.trim().length >= 3 && (!reviseUrgent.value || reviseUrgentReason.value.trim().length >= 10))
 const stillNeeded = computed(() => (c.value.state === 'awaiting_approval' ? needTexts(t, te, c.value.needs.filter((n) => n.startsWith('prod_') || n === 'change_window')) : []))
 const roleOf = (a: InfraChangeView['approvals'][number]) =>
   a.as ? [a.as.pm ? t('infra.changes.card.asPm') : '', a.as.owner.length ? t('infra.changes.card.asOwner') : '', a.as.admin && !a.as.pm && !a.as.owner.length ? t('infra.changes.card.asAdmin') : ''].filter(Boolean).join(', ') : ''
@@ -48,6 +53,8 @@ async function post(path: string, body?: Record<string, unknown>, after?: (v: In
     reviewOpen.value = false
     ack.value = false
     note.value = ''
+    reviseUrgent.value = false
+    reviseUrgentReason.value = ''
   } catch (e) {
     error.value = changeErrorText(t, te, e)
   } finally {
@@ -58,7 +65,8 @@ const approve = () => post('approve', { planHash: c.value.planHash, blastRadiusA
 const askApprove = () => (prod.value ? (ackOpen.value = true) : approve())
 const review = () => post('review', { note: note.value.trim() })
 const reject = () => post('reject', { reason: note.value.trim() })
-const revise = () => post('revise', { note: note.value.trim() }, (v) => emit('revised', v))
+const revise = () =>
+  post('revise', { note: note.value.trim(), ...(reviseUrgent.value ? { urgent: true, urgentReason: reviseUrgentReason.value.trim() } : {}) }, (v) => emit('revised', v))
 const cancel = () => post('cancel')
 </script>
 
@@ -87,7 +95,11 @@ const cancel = () => post('cancel')
         </template>
         <template v-if="change.urgent && change.urgentReason">
           <dt>{{ t('infra.changes.card.urgentReason') }}</dt>
-          <dd class="pre text-warning">{{ change.urgentReason }}</dd>
+          <dd class="pre text-warning">{{ change.urgentReason }}<template v-if="change.urgentBy"> · {{ t('infra.changes.card.urgentBy', { name: change.urgentBy.name }) }}</template></dd>
+        </template>
+        <template v-if="change.revisedBy">
+          <dt>{{ t('infra.changes.card.revisedBy') }}</dt>
+          <dd>{{ change.revisedBy.name }}<template v-if="change.requestedBy"> · {{ t('infra.changes.card.requestedBy', { name: change.requestedBy.name }) }}</template></dd>
         </template>
         <template v-if="lines.length">
           <dt>{{ t('infra.changes.card.what') }}</dt>
@@ -145,7 +157,7 @@ const cancel = () => post('cancel')
           <dt>{{ t('infra.changes.card.stillNeeded') }}</dt>
           <dd data-testid="infra-change-needs"><ul class="plain"><li v-for="n in stillNeeded" :key="n">{{ n }}</li></ul></dd>
         </template>
-        <template v-if="change.origin === 'emergency'">
+        <template v-if="afterTheFact">
           <dt>{{ t('infra.changes.card.review') }}</dt>
           <dd v-if="change.review" class="pre" data-testid="infra-change-review">{{ change.review.by.name }} · <span :title="dateTime(change.review.at)">{{ relative(change.review.at) }}</span>: {{ change.review.note }}</dd>
           <dd v-else class="text-warning">{{ t('infra.changes.card.notReviewed') }}</dd>
@@ -226,9 +238,13 @@ const cancel = () => post('cancel')
     <AppDialog v-model="reviseOpen" :title="t('infra.changes.card.revise')" size="form" :busy="busy">
       <p class="text-body-2 text-medium-emphasis">{{ t('infra.changes.card.reviseHint') }}</p>
       <v-textarea v-model="note" :label="t('infra.changes.card.reviseNote')" rows="3" auto-grow maxlength="2000" data-testid="infra-change-revise-note" />
+      <template v-if="change.can.urgent">
+        <v-checkbox v-model="reviseUrgent" :label="t('infra.changes.dialog.urgent')" :hint="t('infra.changes.card.reviseUrgentHint')" persistent-hint density="compact" data-testid="infra-change-revise-urgent" />
+        <v-textarea v-if="reviseUrgent" v-model="reviseUrgentReason" :label="t('infra.changes.dialog.urgentReason')" rows="2" auto-grow maxlength="1000" class="mt-2" data-testid="infra-change-revise-urgent-reason" />
+      </template>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="reviseOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="note.trim().length < 3" :loading="busy" data-testid="infra-change-revise-confirm" @click="revise">{{ t('infra.changes.card.revise') }}</v-btn>
+        <v-btn color="primary" :disabled="!reviseReady" :loading="busy" data-testid="infra-change-revise-confirm" @click="revise">{{ t('infra.changes.card.revise') }}</v-btn>
       </template>
     </AppDialog>
   </v-card>

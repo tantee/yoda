@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { AssetEnvironment, AssetKind, DriftState, type InfraAsset } from '@yoda/shared'
+import { AssetEnvironment, AssetKind, DriftState, type InfraAsset, type InfraChangeSummary } from '@yoda/shared'
 import { KIND_ICONS, headlineFacts } from '~/utils/infra'
 
 /**
  * Every infrastructure asset the viewer may see, across projects (infra assets §10): filters by environment, kind
- * and state (`?drift=unmanaged` lists what collectors found and nobody adopted). Admins also see unassigned assets
- * and reach the sources page.
+ * and state (`?drift=unmanaged` lists what collectors found and nobody adopted). Admins also see unassigned assets,
+ * reach the sources page, and see change activity per project over 30 days: production changes, urgent ones (outside
+ * the change window), merges without Yoda's approval, and reviews after the fact still due.
  */
 const { t } = useI18n()
 const { me } = useMe()
@@ -51,7 +52,11 @@ watch(q, () => {
   if (timer) clearTimeout(timer)
   timer = setTimeout(load, 300)
 })
-onMounted(load)
+const summary = ref<InfraChangeSummary>([])
+onMounted(() => {
+  void load()
+  if (me.value?.isAdmin) void api<InfraChangeSummary>('/infra/changes/summary').then((s) => (summary.value = s)).catch(() => {})
+})
 onBeforeUnmount(() => timer && clearTimeout(timer))
 </script>
 
@@ -63,6 +68,30 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
       </template>
       <template #meta>{{ t('infra.intro') }}</template>
     </PageHeader>
+
+    <v-card v-if="summary.length" class="mb-4" data-testid="infra-change-summary">
+      <v-card-title class="text-subtitle-1">{{ t('infra.changes.summary.title') }}</v-card-title>
+      <v-table density="compact">
+        <thead>
+          <tr>
+            <th>{{ t('infra.changes.summary.project') }}</th>
+            <th>{{ t('infra.changes.summary.prodChanges') }}</th>
+            <th>{{ t('infra.changes.summary.urgent') }}</th>
+            <th>{{ t('infra.changes.summary.mergedUnapproved') }}</th>
+            <th>{{ t('infra.changes.summary.reviewsDue') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in summary" :key="r.projectId">
+            <td><NuxtLink :to="`/projects/${r.projectId}?tab=infra`">{{ r.projectName }}</NuxtLink></td>
+            <td>{{ r.prodChanges }}</td>
+            <td :class="{ 'text-warning': r.urgent > 0 }">{{ r.urgent }}</td>
+            <td :class="{ 'text-error': r.mergedUnapproved > 0 }">{{ r.mergedUnapproved }}</td>
+            <td :class="{ 'text-error': r.reviewsDue > 0 }">{{ r.reviewsDue }}</td>
+          </tr>
+        </tbody>
+      </v-table>
+    </v-card>
 
     <div class="filters mb-4">
       <v-text-field v-model="q" :placeholder="t('infra.search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable data-testid="infra-q" />
