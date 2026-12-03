@@ -41,6 +41,8 @@ export async function startReport(o: {
   url?: string
   /** For a clip: the tab went to a page not known to be safe while recording. */
   tainted?: boolean
+  /** 'unreadable': that page's address could not be read (a site the extension is not allowed on). */
+  taintedBy?: 'unsafe' | 'unreadable'
 }): Promise<{ draftId: string; truncated?: boolean; fallback?: boolean }> {
   await purgeOldDrafts(Date.now())
   // A clip outlives its tab when the tester closes it: the report is still made, from what is known.
@@ -65,7 +67,7 @@ export async function startReport(o: {
   const { policy } = await readPolicy()
   if (o.kind === 'video' && o.video) {
     if (videoOk && !o.tainted && policy.allowVideo) draft.video = o.video
-    else draft.notice = 'video_dropped'
+    else draft.notice = o.tainted && o.taintedBy === 'unreadable' ? 'video_dropped_site' : 'video_dropped'
   }
   // The buffer likewise: kept only when the page is known not to be production now.
   if (o.kind === 'buffer' && o.buffer?.length) {

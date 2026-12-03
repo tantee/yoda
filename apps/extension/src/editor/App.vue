@@ -180,6 +180,7 @@ defineExpose({ doc, base, draft })
         <template v-else-if="draft">
           <section class="editor__stage" :class="{ 'editor__stage--sent': sent }" :inert="sent || undefined">
             <v-alert v-if="draft.notice === 'video_dropped'" type="warning" variant="tonal" density="compact" class="ma-2" data-testid="editor-video-dropped">{{ t('editor.videoDropped') }}</v-alert>
+            <v-alert v-if="draft.notice === 'video_dropped_site'" type="warning" variant="tonal" density="compact" class="ma-2" data-testid="editor-video-dropped-site">{{ t('editor.videoDroppedSite') }}</v-alert>
             <Toolbar
               v-if="base"
               v-model:tool="tool"

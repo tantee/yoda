@@ -271,7 +271,7 @@ describe('the replay buffer in the worker', () => {
 
   it('production never arms (and unknown, unmapped or policy-off pages never arm)', async () => {
     expect(await arm(2)).toEqual({ ok: false, error: 'production' })
-    expect(await arm(4)).toEqual({ ok: false, error: 'unknown_page' })
+    expect(await arm(4)).toEqual({ ok: false, error: 'page_moved' })
     expect(await arm(3)).toEqual({ ok: false, error: 'not_mapped' })
     // A connected Yoda whose mappings were never fetched: production is unknown.
     await chrome.storage.local.remove('mappings.p1')
@@ -391,7 +391,7 @@ describe('the replay buffer in the worker', () => {
     await chrome.storage.local.set({ 'mappings.p1': { at: Date.now(), ttlMs: 3600_000, rules: [mapped(true, 'https://his.example.org/*', 1)] } })
     // A production mark the extension knows still applies, and an unreadable URL never arms.
     expect(await armBuffer({ tabId: 2 })).toEqual({ ok: false, error: 'production' })
-    expect(await armBuffer({ tabId: 4 })).toEqual({ ok: false, error: 'unknown_page' })
+    expect(await armBuffer({ tabId: 4 })).toEqual({ ok: false, error: 'page_moved' })
     expect(await armBuffer({ tabId: 3 })).toEqual({ ok: true })
     // Navigating to production disarms it.
     await onBufferTabNavigated(3, 'https://his.example.org/opd')

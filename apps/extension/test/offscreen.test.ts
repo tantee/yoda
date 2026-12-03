@@ -101,9 +101,44 @@ describe('offscreen document', () => {
     expect(closed).not.toHaveBeenCalled()
   })
 
-  it('an unreadable page is refused like production', async () => {
+  it('an unreadable page (moved to a site not granted since the popup opened) is refused, saying so', async () => {
     tabs[4] = { url: undefined as unknown as string }
-    expect(await startClip({ tabId: 4, profileId: 'p1', maxSeconds: 30 })).toEqual({ ok: false, error: 'unknown_page' })
+    expect(await startClip({ tabId: 4, profileId: 'p1', maxSeconds: 30 })).toEqual({ ok: false, error: 'page_moved' })
+    expect(await startClip({ tabId: 4, maxSeconds: 30 })).toEqual({ ok: false, error: 'page_moved' })
+  })
+
+  it('a refused tab capture names the reason (not invoked, already captured, Chrome page, the recorder refused)', async () => {
+    const g = globalThis as unknown as { chrome: Record<string, unknown> }
+    const fail = (message: string) => {
+      g.chrome.tabCapture = {
+        getMediaStreamId: async () => {
+          throw new Error(message)
+        },
+      }
+    }
+    fail('Extension has not been invoked for the current page (see activeTab permission). Chrome pages cannot be captured.')
+    expect(await startClip({ tabId: 1, maxSeconds: 30 })).toEqual({ ok: false, error: 'not_invoked' })
+    fail('Cannot capture a tab with an active stream.')
+    expect(await startClip({ tabId: 1, maxSeconds: 30 })).toEqual({ ok: false, error: 'already_captured' })
+    expect((await jobs()).clip).toBeUndefined()
+    g.chrome.tabCapture = { getMediaStreamId: async () => 'stream-1' }
+    offscreenReply = { ok: false, error: 'Permission denied', name: 'NotAllowedError' }
+    expect(await startClip({ tabId: 1, maxSeconds: 30 })).toEqual({ ok: false, error: 'stream_failed', detail: 'NotAllowedError' })
+    expect((await jobs()).clip).toBeUndefined()
+  })
+
+  it('a redirect to a granted site (readable URL) keeps the clip; an unreadable one drops it, saying why', async () => {
+    await startClip({ tabId: 1, maxSeconds: 30 })
+    await onClipTabNavigated(1, 'https://auth.example.org/realms/x/protocol/openid-connect/auth?response_type=code')
+    expect((await jobs()).clip!.tainted).toBe(false)
+    await onClipTabNavigated(1, undefined)
+    expect((await jobs()).clip).toMatchObject({ tainted: true, taintedBy: 'unreadable' })
+    const g = globalThis as unknown as { chrome: Record<string, Record<string, unknown>> }
+    g.chrome.tabs!.create = async () => ({})
+    g.chrome.scripting = { executeScript: async () => [] } as never
+    const video = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])], { type: 'video/webm' })
+    const r = await startReport({ tabId: 1, profileId: '', kind: 'video', video, url: 'https://uat.example.org/opd', tainted: true, taintedBy: 'unreadable' })
+    expect((await getDraft(r.draftId))!.notice).toBe('video_dropped_site')
   })
 
   it('navigating to a page not known to be safe taints the clip and stops it', async () => {

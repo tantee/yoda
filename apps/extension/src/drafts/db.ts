@@ -43,7 +43,7 @@ export type Draft = {
   /** Reopened from a saved report (standalone mode) to edit its images: saving replaces that report. */
   savedReportId?: string
   /** Shown in the editor: the clip was discarded because the tab went to a page not known to be safe. */
-  notice?: 'video_dropped'
+  notice?: 'video_dropped' | 'video_dropped_site'
 }
 
 const DB = 'yoda-drafts'

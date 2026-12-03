@@ -2,6 +2,7 @@ import { pickRule } from '../rules/match'
 import { BUFFER_MAX_MS } from '../offscreen/router'
 import { deleteClip, getClip } from '../drafts/clips'
 import { clipSize, closeOffscreenIfIdle, ensureOffscreen, jobs, serial, setJobs, type BufferJob } from './offscreen'
+import { offscreenError, streamIdError, type CaptureError } from './capture-errors'
 import { readPolicy } from './policy'
 import { startReport } from './report-start'
 import { allRules, productionVerdict, standaloneVideoOk } from './rules'
@@ -13,7 +14,7 @@ import { allRules, productionVerdict, standaloneVideoOk } from './rules'
  * production or closes. Every check fails closed.
  */
 export type DisarmReason = 'saved' | 'timeout' | 'left_mapped_site' | 'production' | 'tab_closed' | 'user'
-export type ArmError = 'policy' | 'production' | 'unknown_page' | 'not_mapped' | 'busy' | 'capture_failed'
+export type ArmError = 'policy' | 'production' | 'unknown_page' | 'not_mapped' | 'busy' | CaptureError
 export type ArmBuffer = {
   tabId: number
   /** None: standalone mode (no Yoda mapping needed; any web page not known to be production). */
@@ -76,11 +77,12 @@ export function bufferState(): Promise<BufferJob | null> {
 }
 
 /** Arms the buffer on a tab. The popup has asked for tabCapture already, in its click. */
-export function armBuffer(o: ArmBuffer): Promise<{ ok: true } | { ok: false; error: ArmError }> {
+export function armBuffer(o: ArmBuffer): Promise<{ ok: true } | { ok: false; error: ArmError; detail?: string }> {
   return serial(async () => {
     if (!(await policyAllows())) return { ok: false, error: 'policy' }
     const tab = await chrome.tabs.get(o.tabId)
     const url = tab.url ?? ''
+    if (!url) return { ok: false, error: 'page_moved' }
     const v = await verdictFor(url, !o.profileId)
     if (v !== 'ok') return { ok: false, error: v }
     await clearStaleBuffer()
@@ -89,16 +91,17 @@ export function armBuffer(o: ArmBuffer): Promise<{ ok: true } | { ok: false; err
     let streamId: string
     try {
       streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: o.tabId })
-    } catch {
-      return { ok: false, error: 'capture_failed' }
+    } catch (e) {
+      return { ok: false, error: streamIdError(e) }
     }
     const job: BufferJob = { tabId: o.tabId, profileId: o.profileId ?? '', projectId: o.projectId, attach: o.attach, startedAt: Date.now(), url }
     await setJobs({ ...j, buffer: job })
     await ensureOffscreen()
-    const r = (await chrome.runtime.sendMessage({ target: 'offscreen', job: 'buffer', type: 'start', streamId, tabId: o.tabId, ...clipSize(tab), ...(o.segmentMs ? { segmentMs: o.segmentMs } : {}) }).catch(() => null)) as { ok?: boolean } | null
-    if (!r?.ok) {
+    const r = (await chrome.runtime.sendMessage({ target: 'offscreen', job: 'buffer', type: 'start', streamId, tabId: o.tabId, ...clipSize(tab), ...(o.segmentMs ? { segmentMs: o.segmentMs } : {}) }).catch(() => null)) as { ok?: boolean; error?: string; name?: string } | null
+    const failed = offscreenError(r)
+    if (failed) {
       await forget(job)
-      return { ok: false, error: 'capture_failed' }
+      return { ok: false, ...failed }
     }
     await badge(o.tabId, true)
     return { ok: true }

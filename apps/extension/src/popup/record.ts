@@ -6,3 +6,11 @@ export function onRecordClick<R>(start: () => Promise<R>): Promise<R | { ok: fal
   const granted = chrome.permissions.request({ permissions: ['tabCapture'] })
   return granted.then((ok): Promise<R | { ok: false; error: 'permission_needed' }> => (ok ? start() : Promise.resolve({ ok: false, error: 'permission_needed' })))
 }
+
+/** The start errors the popup names (sw/offscreen.ts, sw/buffer.ts, sw/capture-errors.ts); any other is generic. */
+export const START_ERRORS = ['permission_needed', 'production', 'busy', 'unknown_page', 'policy', 'not_mapped', 'not_invoked', 'already_captured', 'restricted_page', 'page_moved', 'stream_failed'] as const
+
+/** The i18n key under popup.error for a failed clip or buffer start. */
+export function startErrorKey(error: string | undefined): string {
+  return (START_ERRORS as readonly string[]).includes(error ?? '') ? error! : 'capture_failed'
+}

@@ -114,7 +114,7 @@ onMessage(async (m, { sender }) => {
         await deleteClip(m.clipId)
         return { ok: false, error: 'unknown_clip' }
       }
-      const r = await startReport({ tabId: job.tabId, profileId: job.profileId, kind: 'video', projectId: job.projectId, attach: job.attach, video: clip.blob, url: job.url, tainted: job.tainted })
+      const r = await startReport({ tabId: job.tabId, profileId: job.profileId, kind: 'video', projectId: job.projectId, attach: job.attach, video: clip.blob, url: job.url, tainted: job.tainted, taintedBy: job.taintedBy })
       // Only once the draft holds it (or has discarded it).
       await deleteClip(m.clipId)
       return { ok: true, ...r }

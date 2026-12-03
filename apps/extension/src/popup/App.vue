@@ -6,7 +6,8 @@ import { onConnectClick } from '../connect/connect'
 import { checkVersion, installedPackage, type InstalledPackage } from '../sw/api'
 import { profiles as loadProfiles, type Profile } from '../sw/store'
 import { saveLocale, type Locale } from '../i18n'
-import { onRecordClick } from './record'
+import { onRecordClick, startErrorKey } from './record'
+import { grantPattern, siteOf } from '../sw/capture-errors'
 import { resolveTargetTab } from './target'
 
 /** The toolbar popup (mockup extension-popup.html): which Yoda and project, capture, and the report actions. */
@@ -61,6 +62,28 @@ const installed = ref<InstalledPackage>({ version: chrome.runtime.getManifest().
 void installedPackage().then((p) => (installed.value = p))
 const version = computed(() => (session.value ? checkVersion(session.value, installed.value) : 'ok'))
 const webPage = computed(() => /^https?:/i.test(tabUrl.value))
+/** This page's site, and whether the extension may read it (a granted origin): a recording follows the tab to granted sites only. */
+const site = computed(() => siteOf(tabUrl.value) ?? '')
+const sitePattern = computed(() => grantPattern(tabUrl.value))
+const siteGranted = ref(true)
+/** Offered where video is allowed (never on production: the profile's URL rules decide) and the site can be granted. */
+const offerGrant = computed(() => webPage.value && !production.value && videoAllowed.value && !!sitePattern.value && !siteGranted.value && !clip.value)
+async function checkSite() {
+  siteGranted.value = sitePattern.value ? await chrome.permissions.contains({ origins: [sitePattern.value] }).catch(() => true) : true
+}
+/** One click: Chrome asks, then the site is on the list (options, Sites) and the tab's address stays readable there. */
+function grantSite() {
+  if (!sitePattern.value) return
+  // No await before this call: permissions.request needs the click.
+  void chrome.permissions.request({ origins: [sitePattern.value] }).then(
+    (ok) => (siteGranted.value = ok),
+    () => (siteGranted.value = false),
+  )
+}
+/** A failed start, said with its reason and the page's site. */
+function startError(r: { error?: string; detail?: string } | null | undefined): string {
+  return t(`popup.error.${startErrorKey(r?.error)}`, { site: site.value || '—', detail: r?.detail ?? '—' })
+}
 
 async function load() {
   list.value = await loadProfiles()
@@ -83,7 +106,7 @@ async function load() {
     // On production, logs go only when the tester turns them on for this report.
     if (production.value) attach.value = { console: false, network: false }
   }
-  await Promise.all([loadSession(), refreshCapture(), refreshClip(), refreshBuffer()])
+  await Promise.all([loadSession(), refreshCapture(), refreshClip(), refreshBuffer(), checkSite()])
 }
 
 async function refreshClip() {
@@ -96,7 +119,6 @@ async function refreshBuffer() {
   buffer.value = r?.buffer ?? null
 }
 
-const ARM_ERRORS = ['permission_needed', 'production', 'busy', 'unknown_page', 'policy', 'not_mapped']
 
 async function countSaved() {
   try {
@@ -123,9 +145,9 @@ function armBuffer() {
   busy.value = 'buffer.arm'
   error.value = ''
   // No await before this call: the tabCapture request needs the click.
-  void onRecordClick(() => chrome.runtime.sendMessage(message) as Promise<{ ok: boolean; error?: string }>).then(async (r) => {
+  void onRecordClick(() => chrome.runtime.sendMessage(message) as Promise<{ ok: boolean; error?: string; detail?: string }>).then(async (r) => {
     busy.value = ''
-    if (!r?.ok) error.value = t(`popup.error.${ARM_ERRORS.includes(r?.error ?? '') ? r!.error : 'capture_failed'}`)
+    if (!r?.ok) error.value = startError(r)
     await refreshBuffer()
   })
 }
@@ -156,10 +178,10 @@ function record() {
   busy.value = 'record'
   error.value = ''
   // No await before this call: the tabCapture request needs the click.
-  void onRecordClick(() => chrome.runtime.sendMessage(message) as Promise<{ ok: boolean; error?: string }>).then((r) => {
+  void onRecordClick(() => chrome.runtime.sendMessage(message) as Promise<{ ok: boolean; error?: string; detail?: string }>).then((r) => {
     busy.value = ''
     if (r?.ok) window.close()
-    else error.value = t(`popup.error.${['permission_needed', 'production', 'busy', 'unknown_page', 'policy'].includes(r?.error ?? '') ? r!.error : 'capture_failed'}`)
+    else error.value = startError(r)
   })
 }
 
@@ -332,6 +354,15 @@ onMounted(load)
             <v-btn class="popup__wide" variant="text" prepend-icon="mdi-text" :disabled="!ready" :loading="busy === 'capture.textOnly'" data-testid="action-text" @click="start('capture.textOnly')">{{ t('popup.textOnly') }}</v-btn>
           </div>
 
+          <div v-if="offerGrant" class="popup__section popup__site" data-testid="popup-site">
+            <v-icon icon="mdi-shield-alert-outline" size="18" color="warning" />
+            <div class="popup__site-text">
+              <div class="text-body-2" data-testid="popup-site-name">{{ t('popup.site.notGranted', { site }) }}</div>
+              <div class="text-caption">{{ t('popup.site.hint') }}</div>
+            </div>
+            <v-btn size="small" variant="tonal" color="primary" data-testid="popup-site-grant" @click="grantSite">{{ t('popup.site.grant') }}</v-btn>
+          </div>
+
           <div class="popup__section">
             <v-switch v-model="attach.console" :label="t('popup.attachConsole')" hide-details density="compact" data-testid="popup-attach-console" />
             <v-switch v-model="attach.network" :label="t('popup.attachNetwork')" hide-details density="compact" data-testid="popup-attach-network" />
@@ -366,5 +397,7 @@ onMounted(load)
 .popup__mode { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 10px 12px; margin-bottom: 8px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); cursor: pointer; font: inherit; color: inherit; }
 .popup__mode:hover, .popup__mode:focus-visible { border-color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.04); outline: none; }
 .popup__local { display: flex; gap: 6px; align-items: flex-start; color: rgba(var(--v-theme-on-surface), 0.72); padding-top: 0; }
+.popup__site { display: flex; gap: 8px; align-items: center; }
+.popup__site-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .popup__foot { display: flex; justify-content: flex-end; padding: 4px 8px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 </style>

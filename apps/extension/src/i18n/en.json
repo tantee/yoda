@@ -111,7 +111,8 @@
     },
     "videoDropped": "The clip was discarded: during the recording the tab went to a page that is production or could not be checked. Report with a screenshot instead.",
     "bufferHint": "The last 30–60 s before you saved, in parts. Add mosaic to each part before sending.",
-    "bufferPart": "Part {n}"
+    "bufferPart": "Part {n}",
+    "videoDroppedSite": "The clip was discarded: during the recording the tab went to a site that is not allowed, so it could not be checked for production. Open Yoda Tester on that site, click “Allow this site”, and record again."
   },
   "review": {
     "title": "Check before sending",
@@ -233,7 +234,12 @@
       "unknown_page": "This page cannot be checked against Yoda's production sites (not reachable, or the address cannot be read), so no video",
       "policy": "Video is turned off by your organisation",
       "not_mapped": "The replay buffer works only on sites mapped in Yoda",
-      "save_failed": "The replay buffer could not be saved"
+      "save_failed": "The replay buffer could not be saved",
+      "not_invoked": "Chrome does not let the extension record this page ({site}) yet: close this window, click the Yoda Tester toolbar icon again, then Record (needed the first time after allowing tab recording, or after the page moved to another site)",
+      "already_captured": "This tab is already being recorded (the replay buffer or another extension); stop that first and try again",
+      "restricted_page": "Chrome does not allow recording this page (a Chrome page or the Chrome Web Store)",
+      "page_moved": "The page moved to a site that is not allowed after this window opened; close this window and click the Yoda Tester icon again on that page",
+      "stream_failed": "Could not start recording the tab (Chrome said {detail}); close other tabs sharing the screen and try again"
     },
     "record": "Record video",
     "stopRecording": "Stop and report",
@@ -256,7 +262,12 @@
     },
     "recordMax": "≤{s} s",
     "recordHint": "Record this tab, up to {s} seconds",
-    "beta": "beta"
+    "beta": "beta",
+    "site": {
+      "notGranted": "Site {site} is not allowed yet",
+      "hint": "Allow it, and a recording keeps going when the page takes you here, e.g. to a login page",
+      "grant": "Allow this site"
+    }
   },
   "video": {
     "title": "Mosaic on video",
