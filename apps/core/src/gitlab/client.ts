@@ -239,6 +239,30 @@ export class GitLabClient {
     return this.request('GET', `/projects/${this.proj(projectId)}/issues/${iid}`)
   }
 
+  /** A merge request's head commit and changed paths (`/diffs`, paged; refused over `max` files). */
+  async mergeRequestFiles(projectId: number, iid: number, max: number): Promise<{ headSha: string; files: string[] }> {
+    const base = `/projects/${this.proj(projectId)}/merge_requests/${iid}`
+    const mr = await this.request<{ sha?: string | null; diff_refs?: { head_sha?: string | null } | null }>('GET', base)
+    const headSha = mr.diff_refs?.head_sha ?? mr.sha ?? null
+    if (!headSha) throw new GitLabError('merge request has no head commit', 404, 'not_found')
+    const files = new Set<string>()
+    for (let page = 1; page <= 20; page++) {
+      const diffs = await this.request<{ old_path: string; new_path: string }[]>('GET', `${base}/diffs?per_page=100&page=${page}`)
+      for (const d of diffs) {
+        files.add(d.old_path)
+        files.add(d.new_path)
+      }
+      if (files.size > max) throw new GitLabError('too many files', 400, 'bad_request')
+      if (diffs.length < 100) return { headSha, files: [...files] }
+    }
+    throw new GitLabError('too many files', 400, 'bad_request')
+  }
+
+  /** Approves a merge request (at `sha` when given: GitLab refuses if the head moved). */
+  async approveMergeRequest(projectId: number, iid: number, sha: string | null): Promise<void> {
+    await this.request('POST', `/projects/${this.proj(projectId)}/merge_requests/${iid}/approve`, sha ? { sha } : {})
+  }
+
   async updateIssue(projectId: number, iid: number, input: { description: string }): Promise<void> {
     await this.request('PUT', `/projects/${this.proj(projectId)}/issues/${iid}`, input)
   }

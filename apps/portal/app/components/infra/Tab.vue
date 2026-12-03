@@ -23,6 +23,11 @@ const addOpen = ref(false)
 const importOpen = ref(false)
 const collecting = ref<string | null>(null)
 const collectError = ref('')
+const changeOpen = ref(false)
+const emergencyOpen = ref(false)
+const policyOpen = ref(false)
+const history = ref<{ load: () => Promise<void> } | null>(null)
+const { me } = useMe()
 
 let seq = 0
 async function load() {
@@ -150,6 +155,18 @@ function onSaved() {
         </ul>
       </v-card>
 
+      <v-card class="mb-4" data-testid="infra-changes">
+        <div class="card-head flex-wrap">
+          <h2>{{ t('infra.changes.history.title') }}</h2>
+          <div class="d-flex flex-wrap ga-2">
+            <v-btn v-if="canEdit" size="small" color="primary" variant="tonal" prepend-icon="mdi-robot-outline" data-testid="infra-change-request" @click="changeOpen = true">{{ t('infra.actions.change') }}</v-btn>
+            <v-btn v-if="canEdit" size="small" variant="text" prepend-icon="mdi-alarm-light-outline" data-testid="infra-emergency" @click="emergencyOpen = true">{{ t('infra.changes.emergency.button') }}</v-btn>
+            <v-btn v-if="canManage" size="small" variant="text" prepend-icon="mdi-shield-cog-outline" data-testid="infra-policy" @click="policyOpen = true">{{ t('infra.changes.policy.title') }}</v-btn>
+          </div>
+        </div>
+        <div class="card-body"><InfraChangeHistory ref="history" :project-id="projectId" /></div>
+      </v-card>
+
       <v-card v-if="sources.length" class="mb-4" data-testid="infra-sources">
         <div class="card-head"><h2>{{ t('infra.sources.forProject') }}</h2></div>
         <v-alert v-if="collectError" type="error" variant="tonal" density="compact" class="mx-4 mb-2">{{ collectError }}</v-alert>
@@ -170,6 +187,9 @@ function onSaved() {
       </v-card>
     </template>
 
+    <InfraChangeDialog v-model="changeOpen" :project-id="projectId" @created="(v) => navigateTo(`/infra/changes/${v.id}`)" />
+    <InfraEmergencyDialog v-model="emergencyOpen" :project-id="projectId" @recorded="history?.load()" />
+    <InfraPolicyDialog v-model="policyOpen" :project-id="projectId" :is-admin="!!me?.isAdmin" />
     <InfraAssetDialog v-model="addOpen" :project-id="projectId" :people="people" @saved="onSaved" />
     <InfraImportDialog v-model="importOpen" :project-id="projectId" @imported="onSaved" />
   </div>

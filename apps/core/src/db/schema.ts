@@ -89,8 +89,16 @@ import {
   ConfiguredSourceKind,
   DriftState,
   InfraAiDetail,
+  InfraChangeLevel,
+  InfraChangeState,
+  InfraChangeStep,
   InfraSourceKind,
   type AssetOwner,
+  type InfraChangeApproval,
+  type InfraPlan,
+  type InfraPolicy,
+  type InfraStepClaim,
+  type InfraStepResult,
   type AssetRepoLink,
   type AttrValue,
   type DriftDiff,
@@ -141,6 +149,8 @@ export const projects = pgTable(
     agentWriteRepoIds: uuid('agent_write_repo_ids').array().notNull().default(sql`'{}'::uuid[]`),
     /** How much of the project's infrastructure its AI sees (infra assets D6). */
     infraAiDetail: text('infra_ai_detail').notNull().default('full'),
+    /** Infra changes (phase C): the highest change level per environment, and the routine actions auto-approved on dev/preview. */
+    infraPolicy: jsonb('infra_policy').$type<InfraPolicy>().notNull().default(sql`'{"levels":{"dev":"panel","preview":"panel","test":"panel","prod":"code"},"autoApprove":[]}'::jsonb`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -922,7 +932,7 @@ export const agentTasks = pgTable(
     check('agent_tasks_origin_check', sql`${t.origin} in (${list(AgentOrigin.options)})`),
     check('agent_tasks_route_check', sql`${t.route} in (${list(AgentRoute.options)})`),
     check('agent_tasks_artifact_format_check', sql`${t.artifactFormat} in (${list(ArtifactFormat.options)})`),
-    check('agent_tasks_write_branch_check', sql`${t.writeBranch} is null or ${t.writeBranch} ~ '^yoda/agent-[0-9a-f]{8}-[a-z0-9-]{1,60}$'`),
+    check('agent_tasks_write_branch_check', sql`${t.writeBranch} is null or ${t.writeBranch} ~ '^yoda/(agent|infra)-[0-9a-f]{8}-[a-z0-9-]{1,60}$'`),
     index('agent_tasks_conversation_idx').on(t.conversationId).where(sql`${t.conversationId} is not null`),
     index('agent_tasks_task_idx').on(t.taskId).where(sql`${t.taskId} is not null`),
     index('agent_tasks_work_item_idx').on(t.workItemId, t.createdAt),
@@ -1835,5 +1845,71 @@ export const infraAudit = pgTable(
   (t) => [
     check('infra_audit_actor_kind_check', sql`${t.actorKind} in ('person', 'system', 'runner')`),
     index('infra_audit_asset_idx').on(t.assetId, t.at),
+  ],
+)
+
+/**
+ * An infrastructure change (infra assets §6, phase C): the plan an `infra-change` agent task made, who approved which
+ * plan hash, the merge request (level C) or panel action (level T), and what apply, verify and rollback reported.
+ * Also emergency changes people recorded afterwards (D12). Rows are never deleted (a trigger refuses it, §6.9).
+ */
+export const infraChanges = pgTable(
+  'infra_changes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'restrict' }),
+    agentTaskId: uuid('agent_task_id').references(() => agentTasks.id, { onDelete: 'set null' }),
+    environment: text('environment').notNull(),
+    /** Null for an emergency record. */
+    level: text('level'),
+    state: text('state').notNull(),
+    reason: text('reason'),
+    goal: text('goal').notNull(),
+    /** `person` (asked by a DEV or PM), `auto` (started by auto mode: may plan, never apply, D9), `rollback`, `emergency`. */
+    origin: text('origin').notNull().default('person'),
+    requestedBy: uuid('requested_by').references(() => people.id, { onDelete: 'set null' }),
+    /** The scope: the assets the change may touch (the plan's affected assets must be among them). */
+    assetIds: uuid('asset_ids').array().notNull(),
+    /** Level C: the repository the plan changes. */
+    repoId: uuid('repo_id').references(() => projectRepos.id, { onDelete: 'set null' }),
+    plan: jsonb('plan').$type<InfraPlan>(),
+    planHash: text('plan_hash'),
+    plannedAt: timestamp('planned_at', { withTimezone: true }),
+    mergeRequest: jsonb('merge_request').$type<{ url: string; iid: number; path: string; commit: string | null; mergeCommit?: string | null }>(),
+    approvals: jsonb('approvals').$type<InfraChangeApproval[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Level T: the infra runner's next step, who claimed it and when (30 minutes each, D15). */
+    step: text('step'),
+    stepRunnerId: uuid('step_runner_id').references(() => runners.id, { onDelete: 'set null' }),
+    stepClaimedAt: timestamp('step_claimed_at', { withTimezone: true }),
+    /** What the panel instance was before apply (rollback restores it). */
+    before: jsonb('before').$type<InfraStepClaim['before']>(),
+    applyResult: jsonb('apply_result').$type<InfraStepResult>(),
+    appliedAt: timestamp('applied_at', { withTimezone: true }),
+    verifyResult: jsonb('verify_result').$type<InfraStepResult>(),
+    rollbackResult: jsonb('rollback_result').$type<InfraStepResult>(),
+    /** The change this one rolls back. */
+    rollbackOf: uuid('rollback_of').references((): AnyPgColumn => infraChanges.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('infra_changes_state_check', sql`${t.state} in (${list(InfraChangeState.options)})`),
+    check('infra_changes_level_check', sql`${t.level} is null or ${t.level} in (${list(InfraChangeLevel.options)})`),
+    check('infra_changes_step_check', sql`${t.step} is null or ${t.step} in (${list(InfraChangeStep.options)})`),
+    check('infra_changes_origin_check', sql`${t.origin} in ('person', 'auto', 'rollback', 'emergency')`),
+    check('infra_changes_environment_check', sql`${t.environment} in (${list(AssetEnvironment.options)})`),
+    check('infra_changes_assets_check', sql`cardinality(${t.assetIds}) between 1 and 20`),
+    // D5: only a record of an emergency change made outside Yoda names production or a shared host.
+    check('infra_changes_test_like_check', sql`${t.origin} = 'emergency' or ${t.environment} in ('test', 'preview', 'dev')`),
+    uniqueIndex('infra_changes_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
+    index('infra_changes_project_idx').on(t.projectId, t.createdAt),
+    index('infra_changes_assets_idx').using('gin', t.assetIds),
+    index('infra_changes_step_idx').on(t.step).where(sql`${t.step} is not null`),
+    // One change in flight per environment of a project (§6.8).
+    uniqueIndex('infra_changes_live_idx')
+      .on(t.projectId, t.environment)
+      .where(sql`${t.state} in ('planning', 'dry_run', 'awaiting_approval', 'approved', 'applying', 'verifying')`),
   ],
 )

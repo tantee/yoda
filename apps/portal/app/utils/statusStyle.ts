@@ -129,6 +129,22 @@ const LOOKS = {
   },
   // The last run of an infrastructure source.
   infraSource: { ok: icon('success', 'mdi-check'), failed: icon('error', 'mdi-alert-circle-outline'), never: dot('neutral') },
+  // An infra change (infra assets §6.1): plan, dry run, approval, apply, verify, rollback.
+  infraChange: {
+    planning: spin('ai'),
+    dry_run: spin('info'),
+    awaiting_approval: dot('warning'),
+    approved: dot('info'),
+    applying: spin('info'),
+    verifying: spin('info'),
+    done: icon('success', 'mdi-check'),
+    failed: icon('error', 'mdi-alert-circle-outline'),
+    rolled_back: icon('warning', 'mdi-undo-variant'),
+    rejected: icon('neutral', 'mdi-close-circle-outline'),
+    expired: dot('neutral'),
+    cancelled: icon('neutral', 'mdi-close-circle-outline'),
+    recorded: icon('neutral', 'mdi-alarm-light-outline'),
+  },
 } as const satisfies Record<string, Record<string, Look>>
 
 export type StatusKind = keyof typeof LOOKS

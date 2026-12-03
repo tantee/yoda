@@ -39,6 +39,10 @@ export class FakeGitLab {
   readonly environments = new Map<number, FakeEnvironment[]>()
   /** A commit graph for `repository/merge_base`: each commit → the commits it contains (itself implied). */
   readonly commits = new Map<string, Set<string>>()
+  /** An MR's head and changed files (`GET …/merge_requests/:iid`, `…/diffs`), by `<projectId>/<iid>`. */
+  readonly mrHeads = new Map<string, { sha: string; files: string[] }>()
+  /** Approvals given (`POST …/merge_requests/:iid/approve`), by `<projectId>/<iid>`, with the sha sent. */
+  readonly approvals = new Map<string, (string | null)[]>()
   /** DEV ONLY (fake-gitlab-dev): the fake hosts no git, so treat every source branch as pushed. */
   acceptAnyBranch = false
   private readonly nextIid = new Map<number, number>()
@@ -168,6 +172,23 @@ export class FakeGitLab {
     if (!project) return send(404, { message: '404 Project Not Found' })
     if (parts.length === 2 && method === 'GET') return send(200, project)
     if (parts[2] === 'merge_requests' && parts.length === 3) return this.handleMergeRequests(project, method, rawUrl, body, send)
+    if (parts[2] === 'merge_requests' && parts.length >= 4) {
+      const k = `${project.id}/${parts[3]}`
+      const head = this.mrHeads.get(k)
+      if (parts.length === 5 && parts[4] === 'approve' && method === 'POST') {
+        const sha = (body as { sha?: string } | undefined)?.sha ?? null
+        if (head && sha && sha !== head.sha) return send(409, { message: 'SHA does not match HEAD of source branch' })
+        this.approvals.set(k, [...(this.approvals.get(k) ?? []), sha])
+        return send(201, { approved: true })
+      }
+      if (!head) return send(404, { message: '404 Not found' })
+      if (parts.length === 4 && method === 'GET') return send(200, { iid: Number(parts[3]), sha: head.sha, diff_refs: { head_sha: head.sha } })
+      if (parts.length === 5 && parts[4] === 'diffs' && method === 'GET') {
+        const page = Number(new URL(rawUrl, 'http://x').searchParams.get('page') ?? 1)
+        const all = head.files.map((f) => ({ old_path: f, new_path: f }))
+        return send(200, all.slice((page - 1) * 100, page * 100))
+      }
+    }
     if (parts[2] === 'repository' && parts[3] === 'merge_base' && method === 'GET') {
       const [a, b] = new URL(rawUrl, 'http://x').searchParams.getAll('refs[]')
       if (!a || !b || !this.commits.has(a) || !this.commits.has(b)) return send(404, { message: '404 Commit Not Found' })

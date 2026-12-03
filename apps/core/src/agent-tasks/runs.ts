@@ -4,6 +4,8 @@ import {
   AGENT_QUEUE_DAYS,
   AGENT_RUN_STRIKES,
   AvailableTask,
+  INFRA_CHANGE_RUNNER_VERSION,
+  olderVersion,
   splitAgentResult,
   type AgentResult,
   type KnowledgeSearchHit,
@@ -37,6 +39,10 @@ import { WEB_RULES } from '../web/tools.js'
 import { personAsMe } from '../proposals/service.js'
 import { inputFiles, meetingText } from './artifacts.js'
 import { ownerMayWrite, recordWriteRefused, writeAllowed, writeRunner } from './write.js'
+import { infraChangeBrief, infraPlanSubmitted } from '../infra/changes.js'
+
+/** May this runner plan infra changes (its agent gets `propose_infra_change`, runner 1.29+)? */
+const infraPlanRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, INFRA_CHANGE_RUNNER_VERSION)
 import type { Me } from '@yoda/shared'
 
 type RunRow = typeof agentRuns.$inferSelect
@@ -142,6 +148,8 @@ export async function listAvailableAgentTasks(
   const out: AvailableTask[] = []
   for (const { a, w, projectName, writeRepos } of rows) {
     if (out.length >= LIST_LIMIT) break
+    // An infra change's plan needs a runner that offers its agent `propose_infra_change` (1.29+).
+    if (a.presetKey === 'infra-change' && !infraPlanRunner(rc.runner)) continue
     // A write task: granted, its repo still on the project's write list, and a runner that may write.
     // The runner pushes with its owner's credentials: only a DEV or PM of the project may run its write tasks.
     if (a.writeRepoId || a.outputs.includes('merge_request')) {
@@ -206,6 +214,7 @@ export async function claimAgentTask(deps: RunnerDeps, rc: RunnerCtx, id: string
     if (row.state === 'running') throw invalidState('already_claimed')
     // A light run (§5.1) is core's own: never a runner's.
     if (row.state !== 'queued' || row.route !== 'runner') throw invalidState('task_unavailable')
+    if (row.presetKey === 'infra-change' && !infraPlanRunner(runner)) throw invalidState('task_unavailable')
     if (row.workItemId) {
       const [item] = await tx.select({ state: workItems.state }).from(workItems).where(eq(workItems.id, row.workItemId))
       if (item?.state !== 'active') throw invalidState('task_unavailable')
@@ -470,6 +479,10 @@ export async function agentBrief(
     const meeting = await meetingText(deps.db, viewers, a.agendaId, a.projectId)
     if (meeting) lines.push(meeting, '')
   }
+  if (a.presetKey === 'infra-change') {
+    const block = await infraChangeBrief(deps.db, a.id)
+    if (block) lines.push(block)
+  }
   if (a.presetKey === 'refresh') {
     const entries = await refreshList(deps.db, a)
     lines.push('# Knowledge to review', '', 'Read each one with list_stale_knowledge (full text and sources).', '')
@@ -623,6 +636,8 @@ export async function agentSubmit(deps: RunnerDeps, rc: RunnerCtx, input: Submit
     await recordAgentEvent(ctx, task, 'agent_task.submitted', {
       payload: { runId: run.id, confidence: result.confidence, partial: !!result.partial, ...(task.mergeRequest ? { mergeRequest: task.mergeRequest.url } : {}) },
     })
+    // An infra change's plan run (infra assets §6.1): its plan goes to the dry run or to approval.
+    await infraPlanSubmitted(ctx, task)
     return { outcome: 'accepted' as const }
   })
   if (out.refused) {

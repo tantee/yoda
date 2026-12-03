@@ -396,7 +396,7 @@ export const EventType = z.enum([
    * before the merge request is opened), and the PM changed which repos agent tasks may write.
    */
   'agent_task.write_requested', 'agent_task.write_approved', 'agent_task.write_declined', 'agent_task.merge_request',
-  'agent_task.write_refused', 'agent_task.pushed', 'project.agent_write_changed',
+  'agent_task.write_refused', 'agent_task.pushed', 'project.agent_write_changed', 'project.infra_policy_changed',
   /** Live-only (never stored in `events`): a message was posted in `conversationId`. */
   'message.created',
   /** Live-only (never stored in `events`): a notification was created for `personId`. */
@@ -405,6 +405,14 @@ export const EventType = z.enum([
   'defect.reported', 'attachment.removed', 'attachment.purged',
   /** Test environments: a defect was filed while testing this item (payload `{ defectWorkItemId, blocking }`). */
   'defect.found',
+  /**
+   * Infra changes (infra assets §6.9, phase C): asked for, planned (with the plan hash), approved (who, which plan
+   * hash), rejected, applied, verified, rolled back, failed, cancelled; a plan refused for touching assets outside its
+   * scope; and an emergency change people recorded afterwards (D12).
+   */
+  'infra.change.requested', 'infra.change.planned', 'infra.change.approved', 'infra.change.rejected', 'infra.change.applied',
+  'infra.change.verified', 'infra.change.rolled_back', 'infra.change.failed', 'infra.change.cancelled', 'infra.change.refused', 'infra.change.dry_run', 'infra.change.merged_unapproved',
+  'infra.emergency.recorded',
 ])
 export type EventType = z.infer<typeof EventType>
 

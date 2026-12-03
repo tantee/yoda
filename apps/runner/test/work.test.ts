@@ -493,7 +493,7 @@ describe('workTask (agent task)', () => {
       { taskId: TASK_ID },
     )
     expect(res).toMatchObject({ status: 'submitted', mrUrl: null })
-    expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false, files: false, toolRules: [], write: null })
+    expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false, files: false, toolRules: [], write: null, infraChange: false })
     expect(seen!.files).toEqual(['group-demo'])
     expect(seen!.head).toBe('HEAD')
     expect(seen!.timeoutMs).toBe(5 * 60_000)
@@ -545,7 +545,7 @@ describe('workTask (agent task)', () => {
     )
     expect(res).toMatchObject({ status: 'submitted' })
     expect(seen!.input).toBe('สรุปการประชุม')
-    expect(seen!.agent).toEqual({ exec: false, web: false, knowledge: false, files: true, toolRules: ['Bash(soffice:*)'], write: null })
+    expect(seen!.agent).toEqual({ exec: false, web: false, knowledge: false, files: true, toolRules: ['Bash(soffice:*)'], write: null, infraChange: false })
     expect(seen!.prompt).toContain('./out/')
     expect(seen!.prompt).toContain('notes.txt')
     const attached = fake.named('attach_artifact').map((c) => c.args)

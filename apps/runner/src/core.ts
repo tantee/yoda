@@ -4,7 +4,10 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
   AvailableTask,
   CollectorSource,
+  InfraStepClaim,
   SnapshotResult,
+  type RecordInfraVerificationInput,
+  type ReportInfraStepInput,
   type ListSourcesInput,
   type ReportSnapshotInput,
   KnowledgeSearchHit,
@@ -103,6 +106,9 @@ const Outputs = {
   }),
   infra_list_sources: z.object({ sources: z.array(CollectorSource) }),
   report_infra_snapshot: SnapshotResult,
+  infra_claim_step: z.object({ step: InfraStepClaim.nullable() }),
+  report_infra_step: z.object({ state: z.string() }),
+  record_infra_verification: z.object({ state: z.string() }),
 }
 type ToolName = keyof typeof Outputs
 type Output<N extends ToolName> = z.infer<(typeof Outputs)[N]>
@@ -190,6 +196,9 @@ export class CoreClient {
   readAttachment = (input: ReadAttachmentInput) => this.call('read_attachment', input)
   infraListSources = (input: Partial<ListSourcesInput> = {}) => this.call('infra_list_sources', input)
   reportInfraSnapshot = (input: ReportSnapshotInput) => this.call('report_infra_snapshot', input)
+  infraClaimStep = () => this.call('infra_claim_step', {})
+  reportInfraStep = (input: ReportInfraStepInput) => this.call('report_infra_step', input)
+  recordInfraVerification = (input: RecordInfraVerificationInput) => this.call('record_infra_verification', input)
 
   /** True when core gives this runner the collector tools (an infra runner, which works no tasks). */
   async isInfraRunner(): Promise<boolean> {

@@ -117,6 +117,7 @@ export const AgentPresetKey = z.enum([
   'analysis',
   'tests',
   'research',
+  'infra-change',
 ])
 export type AgentPresetKey = z.infer<typeof AgentPresetKey>
 
@@ -149,7 +150,7 @@ export const STAFF_AGENT_PRESETS = [
  * the project lets agent tasks write. Only a person starts them, and only a DEV or PM of the project grants the write
  * (starting it, or approving it); never the secretary, a workflow step or a schedule.
  */
-export const WRITE_AGENT_PRESETS = ['tests'] as const satisfies readonly AgentPresetKey[]
+export const WRITE_AGENT_PRESETS = ['tests', 'infra-change'] as const satisfies readonly AgentPresetKey[]
 /** The roles of a project that may grant repo write to an agent task (§6.1). */
 export const WRITE_GRANT_ROLES = ['DEV', 'PM'] as const
 /** Presets built from a meeting (an agenda): started from the agenda page, the agenda goes into the brief. */
@@ -428,6 +429,29 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     maxCostUsd: 3,
     write: true,
   },
+  'infra-change': {
+    key: 'infra-change',
+    title: { th: 'ขอเปลี่ยนแปลงโครงสร้างพื้นฐาน', en: 'Infrastructure change' },
+    description: {
+      th: 'วางแผนเปลี่ยนแปลงสภาพแวดล้อมทดสอบ พรีวิว หรือ dev พร้อมทดลองรัน (dry run) ให้คนอนุมัติก่อนลงมือ ไม่แตะระบบใช้งานจริง',
+      en: 'Plan a change to a test, preview or dev environment with a dry run, for people to approve before anything is applied. Never production.',
+    },
+    instructions: [
+      'You plan one infrastructure change; you never apply it. Nothing you run may change a live system: dry runs only (`docker compose config`, `tofu plan`, `ansible --check --diff`).',
+      'Read the change scope first with infra_context, get_infra_asset and infra_graph. Touch only the assets of the scope; a plan naming any other asset is refused.',
+      'A change as code: edit the files of the repository you may write (the ops or project repository) on your branch; the runner commits, pushes and Yoda opens the merge request. The pipeline applies it after people approve and merge.',
+      'A direct change on a test-like environment (infra-control-panel): give the exact panel action (instance, templateId, images, reseed) in the plan; the infra runner dry-runs it on the panel and runs it only after approval.',
+      'Then call propose_infra_change once with: a one-line summary (Thai first), every field from → to, the affected assets (kind and name), the dry run you ran and its output, the expected downtime, how to roll it back, and the checks that prove it worked. Call it again only to replace the plan.',
+      'Never put a password, token, key or connection string in a file, the plan or the report: name where the secret lives instead. Never copy production data; test data is synthetic.',
+      'Report: what you would change and why, the risks, and anything you could not check.',
+    ].join('\n'),
+    outputs: ['report', 'merge_request'],
+    exec: true,
+    repos: true,
+    timeoutMinutes: 30,
+    maxCostUsd: 2,
+    write: true,
+  },
   research: {
     key: 'research',
     title: { th: 'ค้นคว้าข้อมูล', en: 'Research' },
@@ -465,10 +489,11 @@ export function agentWriteBranch(taskId: string, goal: string, presetKey: string
     .slice(0, 40)
     .replace(/-+$/g, '')
   const slug = words.length >= 3 ? words : presetKey.replace(/[^a-z0-9-]/g, '') || 'change'
-  return `yoda/agent-${hex}-${slug}`
+  // An infra change's plan branch (infra assets §6.1): `yoda/infra-<8 hex>-<slug>`.
+  return `yoda/${presetKey === 'infra-change' ? 'infra' : 'agent'}-${hex}-${slug}`
 }
-/** The branches a write task may push: `yoda/agent-<8 hex>-<slug>` (core and the runner check it). */
-export const AGENT_WRITE_BRANCH = /^yoda\/agent-[0-9a-f]{8}-[a-z0-9-]{1,60}$/
+/** The branches a write task may push: `yoda/agent-<8 hex>-<slug>`, or `yoda/infra-…` for an infra change (core checks it). */
+export const AGENT_WRITE_BRANCH = /^yoda\/(agent|infra)-[0-9a-f]{8}-[a-z0-9-]{1,60}$/
 
 /** The formats a built-in preset may hand back (the first is its default). */
 export const presetFormats = (key: AgentPresetKey): ArtifactFormat[] => AGENT_PRESETS[key].formats ?? []

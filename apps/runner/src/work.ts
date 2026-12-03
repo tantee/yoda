@@ -448,7 +448,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           }),
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
-          agent: { exec: agent.exec, web: agent.web, knowledge, files: withFiles || inputs.length > 0 || !!agent.agendaId, toolRules, write: writable?.dir ?? null },
+          agent: {
+            exec: agent.exec,
+            web: agent.web,
+            knowledge,
+            files: withFiles || inputs.length > 0 || !!agent.agendaId,
+            toolRules,
+            write: writable?.dir ?? null,
+            infraChange: agent.presetKey === 'infra-change',
+          },
         },
         !!state?.sessionStarted,
       )

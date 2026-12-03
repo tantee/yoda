@@ -42,10 +42,17 @@ export const YODA_TOOLS = [
   'infra_context',
   'get_infra_asset',
   'infra_graph',
+  'propose_infra_change',
 ] as const
 
 /** Core's collector tools (1.23+): an infra runner's own, called by `yoda-runner` itself and never by an agent. */
-export const INFRA_RUNNER_TOOLS = ['infra_list_sources', 'report_infra_snapshot'] as const
+export const INFRA_RUNNER_TOOLS = ['infra_list_sources', 'report_infra_snapshot', 'infra_claim_step', 'report_infra_step', 'record_infra_verification'] as const
+
+/**
+ * Core's plan tool for infra change tasks (core 1.29+): the agent records the plan it prepared. Allowed only in an
+ * `infra-change` task (core refuses it for any other run); nothing it does applies a change.
+ */
+export const AGENT_INFRA_CHANGE_TOOLS = ['propose_infra_change'] as const
 
 /** Core's web tools (1.19+): agent tasks that allow the web only; core refuses them for any other run (`web_off`). */
 export const AGENT_WEB_TOOLS = ['web_search', 'fetch_url'] as const
@@ -60,7 +67,7 @@ export const AGENT_KNOWLEDGE_TOOLS = ['write_knowledge', 'list_stale_knowledge',
  * templates, attaching a file, the meeting, the input files.
  */
 export const AGENT_FILE_TOOLS = ['get_artifact_template', 'attach_artifact', 'read_meeting', 'read_attachment'] as const
-const AGENT_ONLY_TOOLS: readonly string[] = [...AGENT_WEB_TOOLS, 'list_stale_knowledge', 'mark_knowledge_checked', ...AGENT_FILE_TOOLS]
+const AGENT_ONLY_TOOLS: readonly string[] = [...AGENT_WEB_TOOLS, 'list_stale_knowledge', 'mark_knowledge_checked', ...AGENT_FILE_TOOLS, ...AGENT_INFRA_CHANGE_TOOLS]
 
 /** The yoda tools an agent may call: those `disallowedTools` does not deny as `mcp__yoda__<tool>` (or `mcp__yoda`). */
 export const agentYodaTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
@@ -142,6 +149,10 @@ export const AGENT_WEB_TOOL_RULES = AGENT_WEB_TOOLS.map((t) => `mcp__yoda__${t}`
 export const agentWebTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
   cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_WEB_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
 
+/** The plan tool an infra change task gets on this runner: none when the operator denied it. */
+export const agentInfraChangeTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
+  cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_INFRA_CHANGE_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
+
 /** The file tools a task with files may get on this runner: none the operator denied. */
 export const agentFileTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): string[] =>
   cfg.disallowedTools.includes('mcp__yoda') ? [] : AGENT_FILE_TOOLS.filter((t) => !cfg.disallowedTools.includes(`mcp__yoda__${t}`))
@@ -200,6 +211,15 @@ export const InfraConfig = z
     /** How often to ask core for due sources. */
     pollMinutes: z.number().int().min(1).max(24 * 60).default(15),
     timeoutSeconds: z.number().int().min(5).max(300).default(30),
+    /**
+     * Infra changes (core 1.29+, phase C): this runner also runs approved direct changes on test-like environments
+     * through infra-control-panel's CI API (dry run, apply, verify, rollback). Off by default; core also needs the
+     * runner's `infra-apply` capability (an admin's choice). The CI token is a credential like any other
+     * (`infra.credentials`, pinned to the panel's host).
+     */
+    apply: z.boolean().default(false),
+    /** How often to ask core for a change step when `apply` is on. */
+    stepSeconds: z.number().int().min(5).max(600).default(30),
   })
   .strict()
 export type InfraConfig = z.infer<typeof InfraConfig>

@@ -244,6 +244,11 @@ export class GitHubHost implements CodeHost {
     return changeRequestOf((await this.client.request<GhPull>('GET', `/repos/${enc(repo.path)}/pulls/${n}`, undefined, { as: this.as(repo) })).data)
   }
 
+  /** An approving review (at `sha` when given). GitHub refuses one on the account's own pull request. */
+  async approveChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<void> {
+    await this.client.request('POST', `/repos/${enc(repo.path)}/pulls/${n}/reviews`, { event: 'APPROVE', ...(sha ? { commit_id: sha } : {}), body: 'Approved in Yoda (infra change plan).' }, { as: this.as(repo) })
+  }
+
   /** Opens the pull request; GitHub's 422 "already exists" returns the open one for that branch (idempotent). */
   async openChangeRequest(repo: HostRepoRef, input: OpenChangeRequest) {
     const base = `/repos/${enc(repo.path)}/pulls`
@@ -302,6 +307,21 @@ export class GitHubHost implements CodeHost {
   }
 
   /** `compare/{ancestor}...{head}`: `ahead` or `identical` means head contains ancestor. */
+  async changeRequestFiles(repo: HostRepoRef, n: number, max = 300): Promise<{ headSha: string; files: string[] }> {
+    const pr = (await this.client.request<GhPull>('GET', `/repos/${enc(repo.path)}/pulls/${n}`, undefined, { as: this.as(repo) })).data
+    const files = new Set<string>()
+    for (let page = 1; page <= 4; page++) {
+      const list = (await this.client.request<{ filename: string; previous_filename?: string }[]>('GET', `/repos/${enc(repo.path)}/pulls/${n}/files?per_page=100&page=${page}`, undefined, { as: this.as(repo) })).data
+      for (const f of list) {
+        files.add(f.filename)
+        if (f.previous_filename) files.add(f.previous_filename)
+      }
+      if (files.size > max) throw new GitHubError('too many files', 400, 'bad_request')
+      if (list.length < 100) return { headSha: pr.head.sha, files: [...files] }
+    }
+    throw new GitHubError('too many files', 400, 'bad_request')
+  }
+
   async commitContains(repo: HostRepoRef, ancestor: string, head: string): Promise<boolean> {
     const path = `/repos/${enc(repo.path)}/compare/${encodeURIComponent(ancestor)}...${encodeURIComponent(head)}?per_page=1`
     const r = (await this.client.request<{ status: string }>('GET', path, undefined, { as: this.as(repo) })).data

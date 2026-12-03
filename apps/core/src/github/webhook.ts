@@ -6,6 +6,7 @@ import type { Tx } from '../db/client.js'
 import { codeHostConnections, codeHostInstallations, gitlabDeliveries, mergeRequests, projectRepos } from '../db/schema.js'
 import { upsertDeployment } from '../gitlab/environments.js'
 import { markSourcesChanged, pushedFiles } from '../knowledge/due.js'
+import { infraMrMerged, infraPipelineResult } from '../infra/changes.js'
 import { markInfraSourcesChanged } from '../infra/collect.js'
 import { queueSweepForRepos } from '../test-env/service.js'
 import { recordIssueNote, upsertMergeRequest, type WebhookResult } from '../gitlab/webhook.js'
@@ -64,7 +65,7 @@ const ChecksEvent = z.object({
   repository: Repo,
   check_suite: z.object({ head_sha: z.string() }).nullish(),
   check_run: z.object({ head_sha: z.string() }).nullish(),
-  workflow_run: z.object({ head_sha: z.string() }).nullish(),
+  workflow_run: z.object({ head_sha: z.string(), head_branch: z.string().nullish(), status: z.string().nullish(), conclusion: z.string().nullish(), id: z.number().int().nullish() }).nullish(),
   sha: z.string().nullish(),
 })
 
@@ -136,6 +137,11 @@ async function onPullRequest(ctx: WorkCtx, e: z.infer<typeof PullEvent>, scope: 
     mergeCommitSha: cr.mergeCommitSha ?? null,
     draft: cr.draft,
   })
+  // An infra change as code was merged: its workflows now apply it; the merge must land the approved head (§6.1).
+  if (cr.state === 'merged') {
+    const shas = { head: cr.headSha, merge: cr.mergeCommitSha ?? null }
+    for (const repo of await reposOf(ctx.tx, e.repository.id, scope)) await infraMrMerged(ctx, repo.id, cr.number, shas)
+  }
   if (rows === null) return IGNORED
   // New commits: the earlier checks no longer apply until the new ones report.
   if (e.action === 'synchronize') ctx.jobs.push(...rows.map((id) => ({ name: 'code-checks-refresh' as const, id })))
@@ -147,6 +153,11 @@ async function onChecks(ctx: WorkCtx, e: z.infer<typeof ChecksEvent>, scope: Rep
   if (!sha) return IGNORED
   const repos = await reposOf(ctx.tx, e.repository.id, scope)
   if (!repos.length) return IGNORED
+  // A finished workflow run of the default branch: the pipeline of an infra change as code's merge commit (§6.1).
+  const run = e.workflow_run
+  if (run?.status === 'completed' && run.head_branch && (run.conclusion === 'success' || run.conclusion === 'failure')) {
+    for (const repo of repos) await infraPipelineResult(ctx, repo.id, run.head_branch, run.head_sha, run.conclusion === 'success', `workflow run ${run.id ?? ''} ${run.conclusion}`.trim())
+  }
   const mrs = await ctx.tx
     .select({ id: mergeRequests.id })
     .from(mergeRequests)

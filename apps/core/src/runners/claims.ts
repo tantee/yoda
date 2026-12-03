@@ -20,6 +20,7 @@ import { contactAt, deadAt, holdAt, isHeld, isLive, liveAt } from './hold.js'
 import { checkSafeguards } from './safeguards.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { endAgentRun, listAvailableAgentTasks, lockAgentTask, sweepAgentTasks } from '../agent-tasks/runs.js'
+import { sweepInfraChanges } from '../infra/changes.js'
 
 /** An authenticated runner and the staff person it acts for. */
 export type RunnerCtx = { runner: RunnerRow; owner: Me }
@@ -487,4 +488,9 @@ export async function expireLeases(deps: RunnerDeps): Promise<void> {
     }
   }
   await sweepAgentTasks(deps)
+  try {
+    await sweepInfraChanges(deps, nowOf(deps))
+  } catch (err) {
+    console.error('runner-lease-sweep: infra change sweep failed', err)
+  }
 }

@@ -13,6 +13,7 @@ import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/conte
 import { rolesOf } from './presets.js'
 import { lockLiveAgentRun, taskPreset } from './runs.js'
 import { lockForPerson, recordAgentEvent, type AgentTaskRow } from './service.js'
+import { linkInfraMergeRequest } from '../infra/changes.js'
 
 /**
  * Repo write for agent tasks (phase 5; proposal §6.1, D4). A write task changes one repository the project lets agent
@@ -226,7 +227,7 @@ export async function agentOpenMergeRequest(deps: MrDeps, rc: RunnerCtx, input: 
     const target = repo.defaultBranch ?? (await host.getRepo(repo.externalId)).defaultBranch
     if (!target) throw invalidBranch('no_default_branch')
     if (input.sourceBranch === target) throw invalidBranch()
-    const footer = `---\nOpened by a Yoda agent task (${preset.title.en} / ${preset.title.th}). Review it here as any change; Yoda never merges it.`
+    const footer = `---\nOpened by a Yoda agent task (${preset.title.en} / ${preset.title.th}). Review it here as any change; Yoda never merges it.${preset.key === 'infra-change' ? ' Approve the plan in Yoda; the pipeline applies it after the merge.' : ''}`
     created = await host.openChangeRequest(repoRef(repo), {
       sourceBranch: input.sourceBranch,
       targetBranch: target,
@@ -249,6 +250,8 @@ export async function agentOpenMergeRequest(deps: MrDeps, rc: RunnerCtx, input: 
       openedAt: new Date().toISOString(),
     }
     await ctx.tx.update(agentTasks).set({ mergeRequest: mr, updatedAt: sql`now()` }).where(eq(agentTasks.id, locked.id))
+    // An infra change's plan (infra assets §6.1): the MR and the commit it planned go on the change's plan card.
+    if (locked.presetKey === 'infra-change') await linkInfraMergeRequest(ctx, locked.id, { url: mr.url, iid: mr.iid, path: mr.path }, input.commit ?? null)
     if (locked.mergeRequest?.url !== mr.url) {
       await recordAgentEvent(ctx, locked, 'agent_task.merge_request', {
         payload: { runId: input.runId, runnerId: rc.runner.id, repoId: repo.id, path: repo.pathWithNamespace, mrIid: mr.iid, url: mr.url, branch: mr.branch },

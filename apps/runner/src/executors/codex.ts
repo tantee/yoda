@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { RunUsage } from '@yoda/shared'
-import { AGENT_YODA_TOOLS, agentFileTools, agentKnowledgeTools, agentWebTools, agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
+import { AGENT_YODA_TOOLS, agentFileTools, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
 import { codexStream } from '../session.js'
 import { runProcess } from './process.js'
 import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
@@ -90,7 +90,7 @@ export function codexExecutor(cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'ext
           // Same as Claude's defaults: the agent gets context, search, knowledge, progress and ask_human; the
           // runner calls the lifecycle tools itself (key from the Codex config reference: an allow list).
           '-c',
-          `mcp_servers.yoda.enabled_tools=[${(input.agent ? [...agentYodaTools(cfg).filter((t) => (AGENT_YODA_TOOLS as readonly string[]).includes(t)), ...(input.agent.web ? agentWebTools(cfg) : []), ...(input.agent.knowledge ? agentKnowledgeTools(cfg) : []), ...(input.agent.files ? agentFileTools(cfg) : [])] : agentYodaTools(cfg)).map(toml).join(', ')}]`,
+          `mcp_servers.yoda.enabled_tools=[${(input.agent ? [...agentYodaTools(cfg).filter((t) => (AGENT_YODA_TOOLS as readonly string[]).includes(t)), ...(input.agent.web ? agentWebTools(cfg) : []), ...(input.agent.knowledge ? agentKnowledgeTools(cfg) : []), ...(input.agent.files ? agentFileTools(cfg) : []), ...(input.agent.infraChange ? agentInfraChangeTools(cfg) : [])] : agentYodaTools(cfg)).map(toml).join(', ')}]`,
           ...(common && !input.agent ? ['-c', `sandbox_workspace_write.writable_roots=[${toml(common)}]`] : []),
           ...cfg.extraArgs,
           '-',

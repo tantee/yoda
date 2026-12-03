@@ -1,5 +1,5 @@
 import { RunUsage } from '@yoda/shared'
-import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_OUT_RULES, agentFileTools, agentGitDenials, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_OUT_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { runProcess } from './process.js'
 import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
@@ -94,10 +94,17 @@ export function agentTools(
   toolRules: string[] = [],
   /** A write task: the folder of its writable repository; file changes are allowed there (commits and pushes stay denied: the runner does them). */
   write: string | null = null,
+  /** An infra change task: the plan tool (`propose_infra_change`) is allowed. */
+  infraChange = false,
 ): { allowed: string[]; disallowed: string[]; mode: 'dontAsk' } {
   // The yoda web, knowledge and file tools the operator did not deny; only the fixed agent denials of them are
   // lifted, never the config's.
-  const webRules = [...(web ? agentWebTools(cfg) : []), ...(knowledge ? agentKnowledgeTools(cfg) : []), ...(files ? agentFileTools(cfg) : [])].map(
+  const webRules = [
+    ...(web ? agentWebTools(cfg) : []),
+    ...(knowledge ? agentKnowledgeTools(cfg) : []),
+    ...(files ? agentFileTools(cfg) : []),
+    ...(infraChange ? agentInfraChangeTools(cfg) : []),
+  ].map(
     (t) => `mcp__yoda__${t}`,
   )
   // A task with files writes under out/ only: the blanket Write / Edit denials give way to path rules for out/.
@@ -125,7 +132,7 @@ export function claudeExecutor(
     name: 'claude',
     async run(input) {
       const tools = input.agent
-        ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null)
+        ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false)
         : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       const args = [
         '-p',

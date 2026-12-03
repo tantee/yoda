@@ -1,0 +1,686 @@
+import { DEFAULT_INFRA_POLICY, InfraAssetPatch, type InfraPolicy, type Me, type PanelDryRun, type ProposeInfraChangeInput } from '@yoda/shared'
+import { and, eq, inArray, sql } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { AppDeps } from '../src/app.js'
+import { agentSubmit, claimAgentTask } from '../src/agent-tasks/runs.js'
+import { agentTasks, events, infraAudit, infraAssetProjects, infraAssets, infraChanges, infraSources, notifications, people, projectMembers, projectRepos, projects, runners } from '../src/db/schema.js'
+import {
+  approveInfraChange,
+  cancelInfraChange,
+  claimInfraStep,
+  getInfraChange,
+  imageRepo,
+  infraMrMerged,
+  infraPipelineResult,
+  linkInfraMergeRequest,
+  listAssetChanges,
+  listProjectChanges,
+  proposeInfraChange,
+  recordEmergencyChange,
+  recordInfraVerification,
+  rejectInfraChange,
+  reportInfraStep,
+  requestAutoInfraChange,
+  requestInfraChange,
+  reviseInfraChange,
+  sweepInfraChanges,
+} from '../src/infra/changes.js'
+import { aiScope } from '../src/infra/ai.js'
+import { updateAsset } from '../src/infra/service.js'
+import { GitLabClient } from '../src/gitlab/client.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
+import type { RunnerCtx } from '../src/runners/claims.js'
+import { meFromPerson } from '../src/runners/records.js'
+import { newRunnerToken } from '../src/runners/tokens.js'
+import { runWork } from '../src/work/context.js'
+import { FakeGitLab, startFakeGitLab } from './fake-gitlab.js'
+import { resetDb, testDb, testDeps } from './helpers.js'
+import { auth, login, makeApp } from './support.js'
+
+let deps: AppDeps
+let admin: Me
+let pm: Me
+let dev: Me
+let qc: Me
+let owner: Me
+let outsider: Me
+let projectId: string
+let repoId: string
+let sourceId: string
+let infraRc: RunnerCtx
+let agentRc: RunnerCtx
+let fake: FakeGitLab
+let basePolicy: InfraPolicy
+const HEAD = 'c'.repeat(40)
+const MERGE = 'e'.repeat(40)
+const sys = { id: null, kind: 'system' as const }
+const setPolicy = (over: Partial<InfraPolicy>) => deps.db.update(projects).set({ infraPolicy: { ...basePolicy, ...over } }).where(eq(projects.id, projectId))
+
+// Built at run time so the repository's secret scanner never sees a token-shaped literal.
+const FAKE_GITLAB_TOKEN = ['gl', 'pat-', 'Zx9'.repeat(8)].join('')
+const PANEL = 'https://panel.example.invalid'
+const DRY: PanelDryRun = { action: 'update', changes: [{ field: 'image', service: 'api', from: 'api:1', to: 'api:2' }], warnings: [] }
+
+async function person(username: string, opts: { admin?: boolean } = {}): Promise<Me> {
+  const [p] = await (await testDb())
+    .insert(people)
+    .values({ keycloakSub: `sub-${username}`, username, displayName: username, lastSeenStaff: true, isAdmin: opts.admin ?? false })
+    .returning()
+  return meFromPerson(p!)
+}
+
+async function runner(who: Me, kind: 'infra' | 'server', capabilities: string[], version = '1.29.0'): Promise<RunnerCtx> {
+  const { hash, prefix } = newRunnerToken()
+  const [r] = await deps.db
+    .insert(runners)
+    .values({ name: `${who.username}-${kind}-${prefix}`, kind, ownerId: who.id, accountType: 'api-key', capabilities, version, mode: 'unattended', maxConcurrent: 4, tokenHash: hash, tokenPrefix: prefix, createdBy: who.id })
+    .returning()
+  return { runner: r!, owner: who }
+}
+
+/** An asset linked to the project (a panel stack by default: the instance `appt-test` of the infra-panel source). */
+async function asset(name: string, over: Partial<typeof infraAssets.$inferInsert> = {}): Promise<string> {
+  const [a] = await deps.db
+    .insert(infraAssets)
+    .values({
+      kind: 'stack',
+      name,
+      environment: 'test',
+      sourceKind: 'infra-panel',
+      sourceId,
+      sourceRef: `appctl/instance/${name}`,
+      owners: [{ personId: owner.id, team: null }],
+      ...over,
+    })
+    .returning()
+  await deps.db.insert(infraAssetProjects).values({ assetId: a!.id, projectId, relation: 'owns' })
+  return a!.id
+}
+
+const row = async (id: string) => (await deps.db.select().from(infraChanges).where(eq(infraChanges.id, id)))[0]!
+const eventsOf = async (type: string) => deps.db.select().from(events).where(eq(events.type, type))
+const ask = (me: Me, over: Record<string, unknown> = {}) =>
+  requestInfraChange(deps, me, projectId, { goal: 'อัปเดต image ของ appt-api บนเครื่องทดสอบ', environment: 'test', level: 'panel', assetIds: [], ...over } as never)
+
+const plan = (runId: string, over: Partial<ProposeInfraChangeInput> = {}): ProposeInfraChangeInput => ({
+  runId,
+  summary: 'อัปเดต appt-api เป็น api:2',
+  changes: [{ asset: 'appt-test', field: 'image (api)', from: 'api:1', to: 'api:2' }],
+  affectedAssets: [{ kind: 'stack', name: 'appt-test' }],
+  dryRun: { ok: true, command: 'panel dry run', output: '1 change' },
+  expectedDowntime: 'about 1 minute',
+  rollback: 'put image api:1 back',
+  checks: ['instance running'],
+  routine: 'update-image',
+  panel: { instance: 'appt-test', templateId: 'appt', infraInstanceId: null, images: { api: 'api:2' }, reseed: false, seed: null },
+  ...over,
+})
+
+/** Asks, plans (the agent run proposes and submits) and, for a direct change, runs the panel dry run: awaiting approval. */
+async function planned(assetIds: string[], over: { level?: 'panel' | 'code'; environment?: string; plan?: Partial<ProposeInfraChangeInput>; by?: Me } = {}): Promise<string> {
+  const level = over.level ?? 'panel'
+  const id = await ask(over.by ?? dev, { assetIds, level, environment: over.environment ?? 'test', ...(level === 'code' ? { repoId } : {}) })
+  const c = await row(id)
+  const { runId } = await claimAgentTask(deps, agentRc, c.agentTaskId!)
+  const scope = await aiScope(deps.db, projectId)
+  const named = (await deps.db.select().from(infraAssets).where(inArray(infraAssets.id, assetIds))).map((a) => ({ kind: a.kind as 'vm', name: scope.label.get(a.id)! }))
+  const codePlan = { panel: null, routine: null, affectedAssets: named, changes: [{ asset: named[0]!.name, field: 'memory', from: '2G', to: '4G' }] }
+  await proposeInfraChange(deps, agentRc, plan(runId, level === 'code' ? { ...codePlan, ...over.plan } : over.plan))
+  if (level === 'code') {
+    await runWork(deps, sys, (ctx) => linkInfraMergeRequest(ctx, c.agentTaskId!, { url: 'https://git.example.invalid/ops/infra/-/merge_requests/7', iid: 7, path: 'ops/infra' }, HEAD))
+    fake.mrHeads.set('77/7', { sha: HEAD, files: ['envs/test/main.tf'] })
+  }
+  await agentSubmit(deps, agentRc, { runId, text: 'Planned.' })
+  if (level === 'panel') {
+    expect((await row(id)).state).toBe('dry_run')
+    const step = await claimInfraStep(deps, infraRc)
+    expect(step).toMatchObject({ changeId: id, step: 'dry_run' })
+    await reportInfraStep(deps, infraRc, { changeId: id, step: 'dry_run', ok: true, error: null, dryRun: DRY, before: null, status: null, jobStatus: null, called: false })
+  }
+  return id
+}
+
+beforeEach(async () => {
+  await resetDb(await testDb())
+  fake = await startFakeGitLab()
+  fake.addProject('ops/infra', 77)
+  deps = await testDeps({ gitlab: new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: 'fake-test-token', retryBaseMs: 1 }) })
+  admin = await person('admin', { admin: true })
+  pm = await person('pm')
+  dev = await person('dev')
+  qc = await person('qc')
+  owner = await person('owner')
+  outsider = await person('outsider')
+  const [p] = await deps.db.insert(projects).values({ name: 'Appointments' }).returning()
+  projectId = p!.id
+  await deps.db.insert(projectMembers).values([
+    { projectId, personId: pm.id, roles: ['PM'] },
+    { projectId, personId: dev.id, roles: ['DEV'] },
+    { projectId, personId: qc.id, roles: ['QC'] },
+    { projectId, personId: owner.id, roles: ['QC'] },
+  ])
+  const [repo] = await deps.db.insert(projectRepos).values({ projectId, externalId: 77, pathWithNamespace: 'ops/infra', webUrl: 'https://git.example.invalid/ops/infra', defaultBranch: 'main' }).returning()
+  repoId = repo!.id
+  await deps.db.update(projects).set({ agentWriteRepoIds: [repoId] }).where(eq(projects.id, projectId))
+  basePolicy = { ...DEFAULT_INFRA_POLICY, codePaths: [{ repoId, environment: 'test', paths: ['envs/test/**'] }] }
+  await setPolicy({})
+  infraRc = await runner(admin, 'infra', ['infra', 'infra-apply'])
+  agentRc = await runner(dev, 'server', ['agent', 'agent-write'])
+  const [s] = await deps.db
+    .insert(infraSources)
+    .values({ kind: 'infra-panel', label: 'panel', projectId, runnerId: infraRc.runner.id, settings: { appctlUrl: PANEL, infractlUrl: null, credential: 'panel-ro', ciCredential: 'panel-ci', syntheticDataOnly: true } })
+    .returning()
+  sourceId = s!.id
+})
+
+afterEach(async () => {
+  await (deps.jobs as InlineJobQueue).drain()
+  await fake.stop()
+})
+
+describe('asking for a change (D5, D8, D15)', () => {
+  it('a DEV or PM asks; others may not; prod is not an environment; one change in flight per environment', async () => {
+    const a = await asset('appt-test')
+    await expect(ask(qc, { assetIds: [a] })).rejects.toMatchObject({ statusCode: 403 })
+    await expect(ask(outsider, { assetIds: [a] })).rejects.toMatchObject({ statusCode: 404 })
+    await expect(ask(dev, { assetIds: [a], environment: 'prod' })).rejects.toThrow()
+    await expect(ask(dev, { assetIds: Array.from({ length: 21 }, () => a) })).rejects.toThrow()
+    const id = await ask(dev, { assetIds: [a] })
+    const c = await row(id)
+    expect(c).toMatchObject({ state: 'planning', level: 'panel', environment: 'test', origin: 'person', requestedBy: dev.id })
+    const [task] = await deps.db.select().from(agentTasks).where(eq(agentTasks.id, c.agentTaskId!))
+    expect(task).toMatchObject({ presetKey: 'infra-change', route: 'runner', writeRepoId: null, state: 'queued' })
+    expect(task!.outputs).not.toContain('merge_request')
+    await expect(ask(pm, { assetIds: [a] })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'change_in_flight' } })
+    expect((await eventsOf('infra.change.requested'))[0]?.payload).toMatchObject({ infraChangeId: id, level: 'panel', origin: 'person' })
+  })
+
+  it('refuses assets outside the project or environment, not for AI, and patient data directly', async () => {
+    const a = await asset('appt-test')
+    const dev2 = await asset('appt-dev', { environment: 'dev', sourceRef: 'appctl/instance/appt-dev' })
+    const noAi = await asset('appt-secret', { noAi: true, sourceRef: 'appctl/instance/appt-secret' })
+    const patient = await asset('appt-copy', { holdsPatientData: true, sourceRef: 'appctl/instance/appt-copy' })
+    const [lone] = await deps.db.insert(infraAssets).values({ kind: 'vm', name: 'elsewhere', environment: 'test' }).returning()
+    await expect(ask(dev, { assetIds: [lone!.id] })).rejects.toMatchObject({ body: { reason: 'asset_not_in_project' } })
+    await expect(ask(dev, { assetIds: [a, dev2] })).rejects.toMatchObject({ body: { reason: 'asset_environment' } })
+    await expect(ask(dev, { assetIds: [noAi] })).rejects.toMatchObject({ body: { reason: 'asset_no_ai' } })
+    await expect(ask(dev, { assetIds: [patient] })).rejects.toMatchObject({ body: { reason: 'patient_data' } })
+  })
+
+  it('a direct change needs a synthetic-data-only panel with a CI credential; a change as code needs an allowed repo', async () => {
+    const a = await asset('appt-test')
+    for (const settings of [
+      { appctlUrl: PANEL, credential: 'panel-ro', ciCredential: 'panel-ci', syntheticDataOnly: false },
+      { appctlUrl: PANEL, credential: 'panel-ro', ciCredential: null, syntheticDataOnly: true },
+    ]) {
+      await deps.db.update(infraSources).set({ settings }).where(eq(infraSources.id, sourceId))
+      await expect(ask(dev, { assetIds: [a] })).rejects.toMatchObject({ body: { reason: 'no_panel_target' } })
+    }
+    const vm = await asset('appt-vm', { kind: 'vm', sourceKind: 'manual', sourceId: null, sourceRef: null })
+    await expect(ask(dev, { assetIds: [vm] })).rejects.toMatchObject({ body: { reason: 'no_panel_target' } })
+    await deps.db.update(projects).set({ agentWriteRepoIds: [] }).where(eq(projects.id, projectId))
+    await expect(ask(dev, { assetIds: [vm], level: 'code', repoId })).rejects.toMatchObject({ body: { reason: 'repo_write_not_allowed' } })
+    await deps.db.update(projects).set({ agentWriteRepoIds: [repoId] }).where(eq(projects.id, projectId))
+    const id = await ask(dev, { assetIds: [vm], level: 'code', repoId })
+    const [task] = await deps.db.select().from(agentTasks).where(eq(agentTasks.id, (await row(id)).agentTaskId!))
+    expect(task).toMatchObject({ writeRepoId: repoId, writeApprovedBy: dev.id })
+    expect(task!.writeBranch).toMatch(/^yoda\/infra-[0-9a-f]{8}-/)
+  })
+
+  it('follows the project policy per environment', async () => {
+    const a = await asset('appt-test')
+    await setPolicy({ levels: { ...DEFAULT_INFRA_POLICY.levels, test: 'code' } })
+    await expect(ask(dev, { assetIds: [a] })).rejects.toMatchObject({ body: { reason: 'level_not_allowed' } })
+    await setPolicy({ levels: { ...DEFAULT_INFRA_POLICY.levels, test: 'read' } })
+    await expect(ask(dev, { assetIds: [a], level: 'code', repoId })).rejects.toMatchObject({ body: { reason: 'level_not_allowed' } })
+  })
+
+  it('auto mode may plan but is never applied without a person, and drift is never fixed automatically (D9, D11)', async () => {
+    const a = await asset('appt-test')
+    await expect(requestAutoInfraChange(deps, projectId, { goal: 'fix drift', environment: 'test', assetIds: [a], onBehalfOf: dev.id, drift: true })).rejects.toMatchObject({
+      body: { reason: 'drift_not_auto_fixed' },
+    })
+    await deps.db.update(projects).set({ autonomy: 'auto-assign' }).where(eq(projects.id, projectId))
+    const id = await requestAutoInfraChange(deps, projectId, { goal: 'reseed the test data', environment: 'test', assetIds: [a], onBehalfOf: dev.id })
+    expect(await row(id)).toMatchObject({ origin: 'auto', level: 'panel' })
+    // Force it to approved with only an automatic approval: the runner never gets the apply step.
+    await deps.db
+      .update(infraChanges)
+      .set({ state: 'approved', step: 'apply', plan: { ...plan('00000000-0000-4000-8000-000000000000'), panelDryRun: DRY } as never, approvals: [{ personId: null, name: 'auto', at: new Date().toISOString(), planHash: 'x', auto: true, prefilled: false, codeHost: null, commit: null }] })
+      .where(eq(infraChanges.id, id))
+    expect(await claimInfraStep(deps, infraRc)).toBeNull()
+  })
+})
+
+describe('the plan run (propose_infra_change)', () => {
+  it('refuses assets outside the scope, another instance and secrets, logging each', async () => {
+    const a = await asset('appt-test')
+    await asset('lab-test', { sourceRef: 'appctl/instance/lab-test' })
+    const id = await ask(dev, { assetIds: [a] })
+    const { runId } = await claimAgentTask(deps, agentRc, (await row(id)).agentTaskId!)
+    await expect(proposeInfraChange(deps, agentRc, plan(runId, { affectedAssets: [{ kind: 'stack', name: 'lab-test' }] }))).rejects.toMatchObject({
+      statusCode: 422,
+      body: { reason: 'out_of_scope' },
+    })
+    await expect(proposeInfraChange(deps, agentRc, plan(runId, { panel: { ...plan(runId).panel!, instance: 'lab-test' } }))).rejects.toMatchObject({ body: { reason: 'panel_target' } })
+    await expect(proposeInfraChange(deps, agentRc, plan(runId, { rollback: `use ${FAKE_GITLAB_TOKEN}` }))).rejects.toMatchObject({ body: { reason: 'secret_value' } })
+    await expect(proposeInfraChange(deps, agentRc, plan(runId, { panel: null }))).rejects.toMatchObject({ statusCode: 409, body: { reason: 'panel_action_required' } })
+    expect((await eventsOf('infra.change.refused')).map((e) => e.reason).sort()).toEqual(['out_of_scope', 'panel_action_required', 'panel_target', 'secret_value'])
+    expect((await row(id)).plan).toBeNull()
+    expect(await proposeInfraChange(deps, agentRc, plan(runId))).toEqual({ changeId: id, affectedAssets: 1 })
+  })
+
+  it('a run that ends without a plan fails the change', async () => {
+    const a = await asset('appt-test')
+    const id = await ask(dev, { assetIds: [a] })
+    const { runId } = await claimAgentTask(deps, agentRc, (await row(id)).agentTaskId!)
+    await agentSubmit(deps, agentRc, { runId, text: 'Could not plan.' })
+    expect(await row(id)).toMatchObject({ state: 'failed', reason: 'no_plan' })
+  })
+
+  it('runners older than 1.29 never get the plan run', async () => {
+    const a = await asset('appt-test')
+    const id = await ask(dev, { assetIds: [a] })
+    const old = await runner(dev, 'server', ['agent', 'agent-write'], '1.28.0')
+    await expect(claimAgentTask(deps, old, (await row(id)).agentTaskId!)).rejects.toMatchObject({ statusCode: 409 })
+  })
+})
+
+describe('approval (D8, D14)', () => {
+  it('approves the plan seen (hash), by a DEV/PM or an asset owner on test; never twice; expires after 24 hours', async () => {
+    const a = await asset('appt-test')
+    const id = await planned([a])
+    const view = await getInfraChange(deps.db, dev, id)
+    expect(view).toMatchObject({ state: 'awaiting_approval', can: { approve: true, reject: true, cancel: true } })
+    expect(view.plan?.panelDryRun).toEqual(DRY)
+    expect(view.planHash).toMatch(/^[0-9a-f]{64}$/)
+    expect((await getInfraChange(deps.db, qc, id)).can.approve).toBe(false)
+    expect((await deps.db.select().from(notifications).where(eq(notifications.kind, 'proposal_pending'))).map((n) => n.personId).sort()).toEqual([dev.id, pm.id, owner.id].sort())
+    await expect(approveInfraChange(deps, qc, id, view.planHash!)).rejects.toMatchObject({ statusCode: 403 })
+    await expect(approveInfraChange(deps, dev, id, 'f'.repeat(64))).rejects.toMatchObject({ body: { reason: 'plan_changed' } })
+    await approveInfraChange(deps, owner, id, view.planHash!)
+    expect(await row(id)).toMatchObject({ state: 'approved', step: 'apply' })
+    expect((await row(id)).approvals).toEqual([expect.objectContaining({ personId: owner.id, planHash: view.planHash, auto: false })])
+    await expect(approveInfraChange(deps, dev, id, view.planHash!)).rejects.toMatchObject({ body: { reason: 'not_awaiting_approval' } })
+
+    // A second change, planned 25 hours ago: expired on approval and by the sweep.
+    await deps.db.update(infraChanges).set({ state: 'done', step: null }).where(eq(infraChanges.id, id))
+    const late = await planned([a])
+    await deps.db.update(infraChanges).set({ plannedAt: sql`now() - interval '25 hours'` }).where(eq(infraChanges.id, late))
+    await expect(approveInfraChange(deps, dev, late, (await row(late)).planHash!)).rejects.toMatchObject({ body: { reason: 'plan_expired' } })
+    expect(await row(late)).toMatchObject({ state: 'expired', reason: 'plan_expired' })
+  })
+
+  it('a patient-data asset needs its owner (or an admin) to approve', async () => {
+    const vm = await asset('appt-db', { kind: 'vm', holdsPatientData: true, sourceKind: 'manual', sourceId: null, sourceRef: null })
+    const id = await planned([vm], { level: 'code' })
+    const hash = (await row(id)).planHash!
+    expect((await getInfraChange(deps.db, dev, id)).needs).toContain('patient_data_owner')
+    await expect(approveInfraChange(deps, dev, id, hash)).rejects.toMatchObject({ statusCode: 403, body: { reason: 'owner_approval_needed' } })
+    await approveInfraChange(deps, owner, id, hash)
+    expect(await row(id)).toMatchObject({ state: 'approved', step: null })
+  })
+
+  it('auto-approves a listed routine action on dev or preview only, never with patient data', async () => {
+    const d = await asset('appt-dev', { environment: 'dev', sourceRef: 'appctl/instance/appt-dev' })
+    const t = await asset('appt-test')
+    await setPolicy({ autoApprove: ['update-image'] })
+    const devPlan = { panel: { ...plan('00000000-0000-4000-8000-000000000000').panel!, instance: 'appt-dev' }, affectedAssets: [{ kind: 'stack' as const, name: 'appt-dev' }] }
+    const auto = await planned([d], { environment: 'dev', plan: devPlan })
+    expect(await row(auto)).toMatchObject({ state: 'approved', step: 'apply' })
+    expect((await row(auto)).approvals[0]).toMatchObject({ auto: true, personId: null })
+    await deps.db.update(infraChanges).set({ state: 'done', step: null }).where(eq(infraChanges.id, auto))
+    // Test environments always wait for a person.
+    const manual = await planned([t])
+    expect((await row(manual)).state).toBe('awaiting_approval')
+    // Not routine when the action does not match the routine it claims.
+    const fake = await planned([d], { environment: 'dev', plan: { ...devPlan, routine: 'update-image', panel: { ...devPlan.panel, images: {}, reseed: true } } })
+    expect((await row(fake)).state).toBe('awaiting_approval')
+  })
+
+  it('reject, revise (a new plan with the note) and cancel', async () => {
+    const a = await asset('appt-test')
+    const id = await planned([a])
+    await expect(rejectInfraChange(deps, qc, id, 'no')).rejects.toMatchObject({ statusCode: 403 })
+    const next = await reviseInfraChange(deps, pm, id, 'ใช้ api:3 แทน')
+    expect(await row(id)).toMatchObject({ state: 'rejected', reason: 'revision_requested' })
+    expect(await row(next)).toMatchObject({ state: 'planning', requestedBy: pm.id })
+    expect((await row(next)).goal).toContain('ใช้ api:3 แทน')
+    await expect(cancelInfraChange(deps, qc, next)).rejects.toMatchObject({ statusCode: 403 })
+    await cancelInfraChange(deps, dev, next)
+    const c = await row(next)
+    expect(c.state).toBe('cancelled')
+    expect((await deps.db.select().from(agentTasks).where(eq(agentTasks.id, c.agentTaskId!)))[0]?.state).toBe('cancelled')
+    const third = await planned([a])
+    await rejectInfraChange(deps, dev, third, 'not now')
+    expect(await row(third)).toMatchObject({ state: 'rejected', reason: 'rejected' })
+  })
+})
+
+describe('applying directly through the panel (level T)', () => {
+  it('apply, verify, done; only the source\'s infra runner with infra-apply gets the steps', async () => {
+    const a = await asset('appt-test')
+    const id = await planned([a])
+    await approveInfraChange(deps, dev, id, (await row(id)).planHash!)
+    const other = await runner(admin, 'infra', ['infra', 'infra-apply'])
+    const readOnly = await runner(admin, 'infra', ['infra'])
+    expect(await claimInfraStep(deps, other)).toBeNull()
+    expect(await claimInfraStep(deps, readOnly)).toBeNull()
+    const step = await claimInfraStep(deps, infraRc)
+    expect(step).toMatchObject({ changeId: id, step: 'apply', panel: { baseUrl: PANEL, ciCredential: 'panel-ci', inventoryCredential: 'panel-ro' }, approvedDryRun: DRY, action: { instance: 'appt-test' } })
+    expect((await row(id)).state).toBe('applying')
+    const before = { templateId: 'appt', infraInstanceId: null, images: { api: 'api:1' } }
+    await expect(reportInfraStep(deps, other, { changeId: id, step: 'apply', ok: true, error: null, dryRun: null, before, status: 'running', jobStatus: 'succeeded', called: true })).rejects.toMatchObject({
+      body: { reason: 'step_unavailable' },
+    })
+    expect(await reportInfraStep(deps, infraRc, { changeId: id, step: 'apply', ok: true, error: null, dryRun: null, before, status: 'running', jobStatus: 'succeeded', called: true })).toEqual({ state: 'verifying' })
+    expect(await claimInfraStep(deps, infraRc)).toMatchObject({ step: 'verify', appliedAt: expect.any(String) })
+    expect(await recordInfraVerification(deps, infraRc, { changeId: id, ok: true, checks: [{ name: 'instance running', ok: true, detail: 'status running' }], detail: 'verified' })).toEqual({ state: 'done' })
+    expect(await row(id)).toMatchObject({ state: 'done', step: null, before })
+    expect((await eventsOf('infra.change.verified'))).toHaveLength(1)
+    expect(await claimInfraStep(deps, infraRc)).toBeNull()
+    expect((await listAssetChanges(deps.db, dev, a)).map((c) => c.id)).toEqual([id])
+    expect(await listAssetChanges(deps.db, outsider, a)).toEqual([])
+  })
+
+  it('base changed: nothing applied, nothing rolled back', async () => {
+    const a = await asset('appt-test')
+    const id = await planned([a])
+    await approveInfraChange(deps, dev, id, (await row(id)).planHash!)
+    await claimInfraStep(deps, infraRc)
+    await reportInfraStep(deps, infraRc, { changeId: id, step: 'apply', ok: false, error: 'base_changed', dryRun: DRY, before: null, status: null, jobStatus: null, called: false })
+    expect(await row(id)).toMatchObject({ state: 'failed', reason: 'base_changed' })
+    expect(await deps.db.select().from(infraChanges).where(eq(infraChanges.rollbackOf, id))).toEqual([])
+  })
+
+  it('a failed verify rolls back with the approval pre-filled; the original ends rolled back', async () => {
+    const a = await asset('appt-test')
+    const id = await planned([a])
+    await approveInfraChange(deps, dev, id, (await row(id)).planHash!)
+    await claimInfraStep(deps, infraRc)
+    const before = { templateId: 'appt', infraInstanceId: null, images: { api: 'api:1' } }
+    await reportInfraStep(deps, infraRc, { changeId: id, step: 'apply', ok: true, error: null, dryRun: null, before, status: 'running', jobStatus: 'succeeded', called: true })
+    await claimInfraStep(deps, infraRc)
+    await recordInfraVerification(deps, infraRc, { changeId: id, ok: false, checks: [{ name: 'instance running', ok: false, detail: 'status exited' }], detail: 'failed' })
+    expect(await row(id)).toMatchObject({ state: 'failed', reason: 'verify_failed' })
+    const [rb] = await deps.db.select().from(infraChanges).where(eq(infraChanges.rollbackOf, id))
+    expect(rb).toMatchObject({ origin: 'rollback', state: 'approved', step: 'rollback', before })
+    expect(rb!.approvals[0]).toMatchObject({ personId: dev.id, prefilled: true })
+    const step = await claimInfraStep(deps, infraRc)
+    expect(step).toMatchObject({ changeId: rb!.id, step: 'rollback', before })
+    await reportInfraStep(deps, infraRc, { changeId: rb!.id, step: 'rollback', ok: true, error: null, dryRun: null, before: null, status: 'running', jobStatus: 'succeeded', called: true })
+    expect(await row(rb!.id)).toMatchObject({ state: 'done' })
+    expect(await row(id)).toMatchObject({ state: 'rolled_back' })
+    expect((await getInfraChange(deps.db, dev, id)).rolledBackBy).toBe(rb!.id)
+    expect(await eventsOf('infra.change.rolled_back')).toHaveLength(1)
+    // People who asked and approved hear of the failure.
+    expect((await deps.db.select().from(notifications).where(and(eq(notifications.kind, 'infra_alert'), eq(notifications.personId, dev.id)))).length).toBeGreaterThan(0)
+  })
+
+  it('the sweep fails a step held over 30 minutes and expires a dry run nobody took', async () => {
+    const a = await asset('appt-test')
+    const id = await planned([a])
+    await approveInfraChange(deps, dev, id, (await row(id)).planHash!)
+    await claimInfraStep(deps, infraRc)
+    await sweepInfraChanges(deps, new Date(Date.now() + 31 * 60_000))
+    expect(await row(id)).toMatchObject({ state: 'failed', reason: 'step_timed_out', step: null })
+    const next = await ask(dev, { assetIds: [a] })
+    const c = await row(next)
+    await deps.db.update(infraChanges).set({ state: 'dry_run', step: 'dry_run', updatedAt: sql`now() - interval '25 hours'` }).where(eq(infraChanges.id, next))
+    await sweepInfraChanges(deps)
+    expect(await row(next)).toMatchObject({ state: 'expired', reason: 'no_infra_runner' })
+    expect(c.agentTaskId).toBeTruthy()
+  })
+})
+
+describe('changes as code (level C)', () => {
+  const vmAsset = () => asset('appt-vm', { kind: 'vm', sourceKind: 'manual', sourceId: null, sourceRef: null })
+
+  it('approval binds the MR head; merge of that head and its merge commit\'s pipeline: done; other pipelines are ignored', async () => {
+    const id = await planned([await vmAsset()], { level: 'code' })
+    expect(await row(id)).toMatchObject({ state: 'awaiting_approval', mergeRequest: { iid: 7, path: 'ops/infra' } })
+    await approveInfraChange(deps, pm, id, (await row(id)).planHash!)
+    // Bound to the head the code host reports; approved in GitLab at that head (pm neither asked nor ran the plan).
+    expect((await row(id)).approvals.at(-1)).toMatchObject({ personId: pm.id, commit: HEAD, codeHost: 'approved' })
+    expect(fake.approvals.get('77/7')).toEqual([HEAD])
+    expect((await getInfraChange(deps.db, pm, id)).needs).toContain('merge_in_code_host')
+    await runWork(deps, sys, (ctx) => infraMrMerged(ctx, repoId, 7, { head: HEAD, merge: MERGE }))
+    expect(await row(id)).toMatchObject({ state: 'applying', reason: null, mergeRequest: { mergeCommit: MERGE } })
+    expect(await eventsOf('infra.change.merged_unapproved')).toEqual([])
+    await runWork(deps, sys, (ctx) => infraPipelineResult(ctx, repoId, 'feature', MERGE, true))
+    await runWork(deps, sys, (ctx) => infraPipelineResult(ctx, repoId, 'main', 'f'.repeat(40), true))
+    expect((await row(id)).state).toBe('applying')
+    await runWork(deps, sys, (ctx) => infraPipelineResult(ctx, repoId, 'main', MERGE, true))
+    expect(await row(id)).toMatchObject({ state: 'done' })
+  })
+
+  it('no self-approval in the code host: the requester\'s (or plan runner owner\'s) approval is not given there', async () => {
+    const id = await planned([await vmAsset()], { level: 'code' })
+    await approveInfraChange(deps, dev, id, (await row(id)).planHash!)
+    expect((await row(id)).approvals.at(-1)).toMatchObject({ personId: dev.id, commit: HEAD, codeHost: 'skipped' })
+    expect(fake.approvals.get('77/7')).toBeUndefined()
+  })
+
+  it('refuses approval when the head moved, the host cannot tell it, or the MR touches files outside the policy\'s paths', async () => {
+    const id = await planned([await vmAsset()], { level: 'code' })
+    const hash = (await row(id)).planHash!
+    fake.mrHeads.set('77/7', { sha: 'd'.repeat(40), files: ['envs/test/main.tf'] })
+    await expect(approveInfraChange(deps, pm, id, hash)).rejects.toMatchObject({ body: { reason: 'plan_changed' } })
+    fake.mrHeads.delete('77/7')
+    await expect(approveInfraChange(deps, pm, id, hash)).rejects.toMatchObject({ body: { reason: 'head_unknown' } })
+    fake.mrHeads.set('77/7', { sha: HEAD, files: ['envs/test/main.tf', 'envs/prod/main.tf', '.gitlab-ci.yml'] })
+    await expect(approveInfraChange(deps, pm, id, hash)).rejects.toMatchObject({ body: { reason: 'paths_out_of_scope' } })
+    expect((await eventsOf('infra.change.refused')).find((e) => e.reason === 'paths_out_of_scope')?.payload).toMatchObject({ count: 2 })
+    expect((await row(id)).state).toBe('awaiting_approval')
+  })
+
+  it('a change as code needs the admin\'s paths for its repository and environment', async () => {
+    const vm = await vmAsset()
+    await setPolicy({ codePaths: [] })
+    await expect(ask(dev, { assetIds: [vm], level: 'code', repoId })).rejects.toMatchObject({ body: { reason: 'no_code_paths' } })
+  })
+
+  it('a merge before approval, or of another head, is an audit event and told to people', async () => {
+    const id = await planned([await vmAsset()], { level: 'code' })
+    await runWork(deps, sys, (ctx) => infraMrMerged(ctx, repoId, 7, { head: HEAD, merge: MERGE }))
+    expect(await row(id)).toMatchObject({ state: 'applying', reason: 'merged_without_yoda_approval' })
+    await deps.db.update(infraChanges).set({ state: 'done' }).where(eq(infraChanges.id, id))
+    const next = await planned([await vmAsset().catch(() => (row(id).then((r) => r.assetIds[0]!)))], { level: 'code' })
+    await approveInfraChange(deps, pm, next, (await row(next)).planHash!)
+    await runWork(deps, sys, (ctx) => infraMrMerged(ctx, repoId, 7, { head: 'd'.repeat(40), merge: MERGE }))
+    expect(await row(next)).toMatchObject({ state: 'applying', reason: 'merged_commit_differs' })
+    expect((await eventsOf('infra.change.merged_unapproved')).map((e) => e.reason).sort()).toEqual(['merged_commit_differs', 'merged_without_yoda_approval'])
+    expect((await deps.db.select().from(notifications).where(eq(notifications.kind, 'infra_alert'))).length).toBeGreaterThan(0)
+  })
+
+  it('a failed pipeline of the merge commit starts a revert plan that people approve again (never pre-filled)', async () => {
+    const vm = await vmAsset()
+    const id = await planned([vm], { level: 'code' })
+    await approveInfraChange(deps, pm, id, (await row(id)).planHash!)
+    await runWork(deps, sys, (ctx) => infraMrMerged(ctx, repoId, 7, { head: HEAD, merge: MERGE }))
+    await runWork(deps, sys, (ctx) => infraPipelineResult(ctx, repoId, 'main', MERGE, false))
+    expect(await row(id)).toMatchObject({ state: 'failed', reason: 'pipeline_failed' })
+    const [rb] = await deps.db.select().from(infraChanges).where(eq(infraChanges.rollbackOf, id))
+    expect(rb).toMatchObject({ origin: 'rollback', level: 'code', state: 'planning', repoId })
+    expect(rb!.goal).toContain('!7')
+    // Its plan run: the revert MR waits for a person like any plan.
+    const { runId } = await claimAgentTask(deps, agentRc, rb!.agentTaskId!)
+    const scope = await aiScope(deps.db, projectId)
+    await proposeInfraChange(deps, agentRc, plan(runId, { panel: null, routine: null, affectedAssets: [{ kind: 'vm', name: scope.label.get(vm)! }], changes: [{ asset: scope.label.get(vm)!, field: 'memory', from: '4G', to: '2G' }] }))
+    await runWork(deps, sys, (ctx) => linkInfraMergeRequest(ctx, rb!.agentTaskId!, { url: 'https://git.example.invalid/ops/infra/-/merge_requests/8', iid: 8, path: 'ops/infra' }, HEAD))
+    await agentSubmit(deps, agentRc, { runId, text: 'Reverted.' })
+    expect(await row(rb!.id)).toMatchObject({ state: 'awaiting_approval', approvals: [] })
+  })
+
+  it('people can no longer record a pipeline result by hand', async () => {
+    const app = await makeApp({ storage: deps.storage })
+    try {
+      const devTok = await login(app, 'dev', { staff: true })
+      const res = await app.inject({ method: 'POST', url: `/infra-changes/00000000-0000-4000-8000-000000000000/pipeline`, headers: auth(devTok), payload: { ok: false } })
+      expect(res.statusCode).toBe(404)
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+describe('security review fixes', () => {
+  const variant = async (env: 'dev', name: string, p: Partial<ProposeInfraChangeInput>, dry: PanelDryRun) => {
+    const d = await asset(name, { environment: env, sourceRef: `appctl/instance/${name}` })
+    const id = await ask(dev, { assetIds: [d], environment: env })
+    const c = await row(id)
+    const { runId } = await claimAgentTask(deps, agentRc, c.agentTaskId!)
+    await proposeInfraChange(deps, agentRc, plan(runId, { affectedAssets: [{ kind: 'stack', name }], changes: [{ asset: name, field: 'x', from: null, to: null }], ...p, panel: { ...plan(runId).panel!, instance: name, ...p.panel } }))
+    await agentSubmit(deps, agentRc, { runId, text: 'Planned.' })
+    await claimInfraStep(deps, infraRc)
+    await reportInfraStep(deps, infraRc, { changeId: id, step: 'dry_run', ok: true, error: null, dryRun: dry, before: null, status: null, jobStatus: null, called: false })
+    return id
+  }
+
+  it('auto-approval checks the panel dry run against an allow-list per routine', async () => {
+    await setPolicy({ autoApprove: ['restart', 'update-image', 'reseed', 'extend-preview', 'renew-certificate'] })
+    const none: PanelDryRun = { action: 'none', changes: [], warnings: [] }
+    const state = async (id: string) => {
+      const st = (await row(id)).state
+      // One change in flight per environment: set this one aside before the next.
+      if (st !== 'done') await deps.db.update(infraChanges).set({ state: 'cancelled', step: null }).where(eq(infraChanges.id, id))
+      return st
+    }
+    // restart with a new image or seed hidden in the action: waits for a person.
+    expect(await state(await variant('dev', 'a1', { routine: 'restart', panel: { images: { api: 'evil/api:1' } } as never }, DRY))).toBe('awaiting_approval')
+    expect(await state(await variant('dev', 'a2', { routine: 'restart', panel: { images: {}, seed: { service: 'api', command: ['sh', 'x'] } } as never }, none))).toBe('awaiting_approval')
+    expect(await state(await variant('dev', 'a3', { routine: 'restart', panel: { images: {} } as never }, { action: 'update', changes: [{ field: 'template', from: 'a', to: 'b' }], warnings: [] }))).toBe('awaiting_approval')
+    // A plain restart: auto-approved.
+    const ok = await variant('dev', 'a4', { routine: 'restart', panel: { images: {} } as never }, { action: 'update', changes: [{ field: 'status', from: 'stopped', to: 'running' }], warnings: [] })
+    expect(await state(ok)).toBe('approved')
+    // update-image to another image repository, or with a revision change: waits.
+    expect(await state(await variant('dev', 'a5', { routine: 'update-image' }, { action: 'update', changes: [{ field: 'image', service: 'api', from: 'reg/app/api:1', to: 'evil/api:1' }], warnings: [] }))).toBe('awaiting_approval')
+    expect(await state(await variant('dev', 'a6', { routine: 'update-image' }, { action: 'update', changes: [{ field: 'image', service: 'api', from: 'reg/app/api:1', to: 'reg/app/api:2' }, { field: 'revision', from: 1, to: 2 }], warnings: [] }))).toBe('awaiting_approval')
+    expect(await state(await variant('dev', 'a7', { routine: 'update-image' }, { action: 'update', changes: [{ field: 'image', service: 'api', from: 'reg/app/api:1', to: 'reg/app/api:2' }], warnings: [] }))).toBe('approved')
+    // Never a create; extend-preview and renew-certificate are never auto-approved.
+    expect(await state(await variant('dev', 'a8', { routine: 'update-image' }, { action: 'create', changes: [{ field: 'image', service: 'api', from: null, to: 'reg/app/api:2' }], warnings: [] }))).toBe('awaiting_approval')
+    expect(await state(await variant('dev', 'a9', { routine: 'extend-preview', panel: { images: {} } as never }, none))).toBe('awaiting_approval')
+    // reseed: only a seed people approved before for that instance.
+    const seed = { service: 'api', command: ['bin/seed', 'demo'] }
+    const reseed = { routine: 'reseed' as const, panel: { images: {}, reseed: true, seed } as never }
+    const seedDry: PanelDryRun = { action: 'update', changes: [{ field: 'seed', from: 'seeded', to: 'api: bin/seed demo' }], warnings: [] }
+    const first = await variant('dev', 'b1', reseed, seedDry)
+    expect((await row(first)).state).toBe('awaiting_approval')
+    await approveInfraChange(deps, pm, first, (await row(first)).planHash!)
+    await deps.db.update(infraChanges).set({ state: 'done', step: null }).where(eq(infraChanges.id, first))
+    const b1 = (await row(first)).assetIds
+    const again = await ask(dev, { assetIds: b1, environment: 'dev' })
+    const { runId } = await claimAgentTask(deps, agentRc, (await row(again)).agentTaskId!)
+    await proposeInfraChange(deps, agentRc, plan(runId, { affectedAssets: [{ kind: 'stack', name: 'b1' }], changes: [{ asset: 'b1', field: 'seed', from: null, to: null }], routine: 'reseed', panel: { ...plan(runId).panel!, instance: 'b1', images: {}, reseed: true, seed } }))
+    await agentSubmit(deps, agentRc, { runId, text: 'Planned.' })
+    await claimInfraStep(deps, infraRc)
+    await reportInfraStep(deps, infraRc, { changeId: again, step: 'dry_run', ok: true, error: null, dryRun: seedDry, before: null, status: null, jobStatus: null, called: false })
+    expect((await row(again)).state).toBe('approved')
+    expect(imageRepo('reg.example.invalid:5000/app/api:2')).toBe('reg.example.invalid:5000/app/api')
+    expect(imageRepo('app/api@sha256:' + 'a'.repeat(64))).toBe('app/api')
+  })
+
+  it('only an owner or an admin changes the owners or turns the patient-data flag off (audited)', async () => {
+    const a = await asset('appt-test', { holdsPatientData: true })
+    const as = (me: Me, patch: unknown) => runWork(deps, { id: me.id, kind: 'person' }, (ctx) => updateAsset(ctx, me, a, InfraAssetPatch.parse(patch)))
+    await expect(as(dev, { holdsPatientData: false })).rejects.toMatchObject({ statusCode: 403, body: { reason: 'owner_or_admin_only' } })
+    await expect(as(dev, { owners: [{ personId: dev.id, team: null }] })).rejects.toMatchObject({ body: { reason: 'owner_or_admin_only' } })
+    await as(dev, { notes: 'checked' })
+    await as(owner, { holdsPatientData: false })
+    await as(dev, { holdsPatientData: true })
+    await as(admin, { owners: [{ personId: pm.id, team: null }] })
+    const audit = await deps.db.select().from(infraAudit).where(and(eq(infraAudit.assetId, a), eq(infraAudit.action, 'protection_changed')))
+    expect(audit.map((x) => x.summary)).toEqual(['holdsPatientData: yes → no', 'holdsPatientData: no → yes', expect.stringContaining('owners:')])
+  })
+
+  it('an asset edited after planning changes the plan hash: approval and the runner\'s steps refuse it', async () => {
+    const a = await asset('appt-test')
+    const id = await planned([a])
+    const hash = (await row(id)).planHash!
+    await deps.db.update(infraAssets).set({ owners: [{ personId: dev.id, team: null }] }).where(eq(infraAssets.id, a))
+    await expect(approveInfraChange(deps, dev, id, hash)).rejects.toMatchObject({ body: { reason: 'plan_changed' } })
+    await deps.db.update(infraAssets).set({ owners: [{ personId: owner.id, team: null }] }).where(eq(infraAssets.id, a))
+    await approveInfraChange(deps, dev, id, hash)
+    // Marked as holding patient data after approval: the infra runner never gets the apply.
+    await deps.db.update(infraAssets).set({ holdsPatientData: true }).where(eq(infraAssets.id, a))
+    expect(await claimInfraStep(deps, infraRc)).toBeNull()
+    expect(await row(id)).toMatchObject({ state: 'failed', reason: 'patient_data' })
+  })
+
+  it('a panel dry run that passed is an audit event', async () => {
+    const id = await planned([await asset('appt-test')])
+    expect((await eventsOf('infra.change.dry_run'))[0]?.payload).toMatchObject({ infraChangeId: id, ok: true, action: 'update', changes: ['image:api'] })
+  })
+
+  it('the sweep expires approved changes never applied, and changes as code with no pipeline of the merge commit', async () => {
+    const a = await asset('appt-test')
+    const id = await planned([a])
+    await approveInfraChange(deps, dev, id, (await row(id)).planHash!)
+    await deps.db.update(infraChanges).set({ updatedAt: sql`now() - interval '25 hours'` }).where(eq(infraChanges.id, id))
+    await sweepInfraChanges(deps)
+    expect(await row(id)).toMatchObject({ state: 'expired', reason: 'no_infra_runner' })
+    const vm = await asset('appt-vm', { kind: 'vm', sourceKind: 'manual', sourceId: null, sourceRef: null })
+    const code = await planned([vm], { level: 'code' })
+    await approveInfraChange(deps, pm, code, (await row(code)).planHash!)
+    await runWork(deps, sys, (ctx) => infraMrMerged(ctx, repoId, 7, { head: HEAD, merge: MERGE }))
+    await deps.db.update(infraChanges).set({ updatedAt: sql`now() - interval '25 hours'` }).where(eq(infraChanges.id, code))
+    await sweepInfraChanges(deps)
+    expect(await row(code)).toMatchObject({ state: 'failed', reason: 'pipeline_unknown' })
+  })
+
+  it('one change in flight per asset, across projects', async () => {
+    const a = await asset('appt-test')
+    const [other] = await deps.db.insert(projects).values({ name: 'Lab' }).returning()
+    await deps.db.insert(projectMembers).values({ projectId: other!.id, personId: dev.id, roles: ['DEV'] })
+    await deps.db.insert(infraAssetProjects).values({ assetId: a, projectId: other!.id, relation: 'uses' })
+    await deps.db.insert(infraSources).values({ kind: 'infra-panel', label: 'panel 2', projectId: other!.id, runnerId: infraRc.runner.id, settings: { appctlUrl: PANEL, infractlUrl: null, credential: 'panel-ro', ciCredential: 'panel-ci', syntheticDataOnly: true } })
+    await ask(dev, { assetIds: [a] })
+    await expect(requestInfraChange(deps, dev, other!.id, { goal: 'restart it', environment: 'test', level: 'panel', assetIds: [a] })).rejects.toMatchObject({ body: { reason: 'change_in_flight' } })
+  })
+
+  it('the database refuses a change of production or a shared host (only an emergency record names them)', async () => {
+    const a = await asset('appt-test')
+    await expect(
+      deps.db.insert(infraChanges).values({ projectId, environment: 'prod', level: 'code', state: 'planning', goal: 'x', origin: 'person', assetIds: [a] }),
+    ).rejects.toThrow()
+    const id = await recordEmergencyChange(deps, qc, projectId, { environment: 'prod', assetIds: [a], summary: 'restarted prod', reason: 'outage', happenedAt: new Date().toISOString() })
+    expect((await row(id)).environment).toBe('prod')
+  })
+})
+
+describe('records', () => {
+  it('an emergency change is recorded (no secrets), and change rows are never deleted', async () => {
+    const a = await asset('appt-test')
+    await expect(
+      recordEmergencyChange(deps, outsider, projectId, { environment: 'test', assetIds: [a], summary: 'restarted', reason: 'down', happenedAt: new Date().toISOString() }),
+    ).rejects.toMatchObject({ statusCode: 404 })
+    await expect(
+      recordEmergencyChange(deps, qc, projectId, { environment: 'test', assetIds: [a], summary: `token ${FAKE_GITLAB_TOKEN}`, reason: 'down', happenedAt: new Date().toISOString() }),
+    ).rejects.toMatchObject({ body: { reason: 'secret_value' } })
+    const id = await recordEmergencyChange(deps, qc, projectId, { environment: 'test', assetIds: [a], summary: 'restarted appt-api', reason: 'down at night', happenedAt: new Date().toISOString() })
+    expect(await row(id)).toMatchObject({ state: 'recorded', origin: 'emergency', level: null })
+    expect((await listProjectChanges(deps.db, qc, projectId)).map((c) => c.id)).toEqual([id])
+    await expect(deps.db.delete(infraChanges).where(eq(infraChanges.id, id))).rejects.toThrow()
+  })
+
+  it('the policy: a PM sets levels; only an admin changes the auto-approved list', async () => {
+    const app = await makeApp({ storage: deps.storage })
+    try {
+      const pmTok = await login(app, 'pm', { staff: true })
+      const qcTok = await login(app, 'qc', { staff: true })
+      const url = `/projects/${projectId}/infra-policy`
+      expect((await app.inject({ url, headers: auth(pmTok) })).json()).toEqual(basePolicy)
+      const lower = { ...basePolicy, levels: { ...DEFAULT_INFRA_POLICY.levels, dev: 'code' } }
+      expect((await app.inject({ method: 'PUT', url, headers: auth(qcTok), payload: lower })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'PUT', url, headers: auth(pmTok), payload: lower })).json()).toEqual(lower)
+      expect((await app.inject({ method: 'PUT', url, headers: auth(pmTok), payload: { ...lower, autoApprove: ['reseed'] } })).statusCode).toBe(403)
+      // The files changes as code may touch are the admin's too.
+      expect((await app.inject({ method: 'PUT', url, headers: auth(pmTok), payload: { ...lower, codePaths: [{ repoId, environment: 'test', paths: ['**'] }] } })).statusCode).toBe(403)
+      // Production stays at most "as code".
+      expect((await app.inject({ method: 'PUT', url, headers: auth(pmTok), payload: { ...lower, levels: { ...lower.levels, prod: 'panel' } } })).statusCode).toBe(400)
+      expect(await eventsOf('project.infra_policy_changed')).toHaveLength(1)
+    } finally {
+      await app.close()
+    }
+  })
+})

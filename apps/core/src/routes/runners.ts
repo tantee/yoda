@@ -171,12 +171,14 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
 }
 
 /**
- * An infra runner only collects infrastructure facts (infra assets §6.5): its one capability is `infra`, and no other
- * runner may have it, so infra credentials never share a machine profile with general tasks.
+ * An infra runner only collects infrastructure facts (infra assets §6.5), and with `infra-apply` (phase C) also runs
+ * approved level T changes on test-like environments: its capabilities are `infra` and optionally `infra-apply`, and
+ * no other runner may have either, so infra credentials never share a machine profile with general tasks.
  */
 function checkInfraCapabilities(kind: string, capabilities: readonly string[]): void {
   const infra = kind === 'infra'
-  if (infra ? capabilities.length !== 1 || capabilities[0] !== 'infra' : capabilities.includes('infra')) {
+  const own = (c: string) => c === 'infra' || c === 'infra-apply'
+  if (infra ? !capabilities.includes('infra') || !capabilities.every(own) : capabilities.some(own)) {
     throw new HttpError(400, { error: 'bad_request', reason: 'infra_capability' })
   }
 }

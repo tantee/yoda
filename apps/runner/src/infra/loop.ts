@@ -3,6 +3,7 @@ import type { CollectorSource, SnapshotResult } from '@yoda/shared'
 import type { InfraConfig, RunnerConfig } from '../config.js'
 import { McpToolError, type CoreClient } from '../core.js'
 import { COLLECTORS, type CollectorDeps } from './collectors.js'
+import { panelHttp, stepOnce, type StepDeps } from './apply.js'
 import { CollectError, httpGetJson, short } from './http.js'
 
 /**
@@ -32,7 +33,7 @@ export function hostAllowed(url: URL, hosts: readonly string[]): boolean {
  * source is refused before the credential is read: core names the credential and the address, so it must not be
  * able to send a credential anywhere else, or in clear text.
  */
-export function credentialReader(infra: InfraConfig | undefined, env: NodeJS.ProcessEnv): (name: string, url: string) => string {
+export function credentialReader(infra: (Pick<InfraConfig, 'credentials'> & Partial<InfraConfig>) | undefined, env: NodeJS.ProcessEnv): (name: string, url: string) => string {
   return (name, url) => {
     const c = infra?.credentials[name]
     if (!c) throw new CollectError(`credential "${name}" is not set on this runner (infra.credentials)`)
@@ -95,31 +96,66 @@ export async function collectOnce(core: CoreClient, deps: CollectorDeps, log: (l
   return out
 }
 
+/** What the change steps need on this runner: the panel calls and the same credential reader as the collectors. */
+export function stepDeps(cfg: Pick<RunnerConfig, 'infra'>, env: NodeJS.ProcessEnv): StepDeps {
+  return {
+    http: panelHttp({ timeoutMs: 26 * 60_000, caFile: cfg.infra?.caFile }),
+    credential: credentialReader(cfg.infra, env),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    now: () => new Date(),
+  }
+}
+
 /**
- * Polls core for due sources every `infra.pollMinutes` until `signal` aborts. A refused token ends the loop (exit 1);
- * other errors are logged and retried at the next poll.
+ * Polls core for due sources every `infra.pollMinutes` until `signal` aborts; with `infra.apply` on, also asks for
+ * infra change steps every `infra.stepSeconds` (core hands them only to a runner with `infra-apply`). A refused token
+ * ends the loop (exit 1); other errors are logged and retried at the next poll.
  */
 export async function infraLoop(deps: {
   cfg: RunnerConfig
   core: CoreClient
   collectors: CollectorDeps
+  steps?: StepDeps
   log: (l: string) => void
   signal?: AbortSignal
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+  now?: () => number
 }): Promise<number> {
   const every = (deps.cfg.infra?.pollMinutes ?? 15) * 60_000
-  deps.log(`yoda-runner: infra runner: collecting due sources from ${deps.cfg.coreUrl} every ${every / 60_000} min`)
+  const apply = deps.cfg.infra?.apply === true && !!deps.steps
+  const tick = apply ? (deps.cfg.infra?.stepSeconds ?? 30) * 1000 : every
+  const now = deps.now ?? Date.now
+  let nextCollect = 0
+  deps.log(
+    `yoda-runner: infra runner: collecting due sources from ${deps.cfg.coreUrl} every ${every / 60_000} min` +
+      (apply ? `; running approved infra change steps (checked every ${tick / 1000} s)` : ''),
+  )
+  const refused = (err: unknown) => err instanceof McpToolError && (err.code === 'unauthorized' || err.code === 'runner_revoked')
   while (!deps.signal?.aborted) {
-    try {
-      await collectOnce(deps.core, deps.collectors, deps.log, { signal: deps.signal })
-    } catch (err) {
-      if (err instanceof McpToolError && (err.code === 'unauthorized' || err.code === 'runner_revoked')) {
-        deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
-        return 1
+    if (now() >= nextCollect) {
+      nextCollect = now() + every
+      try {
+        await collectOnce(deps.core, deps.collectors, deps.log, { signal: deps.signal })
+      } catch (err) {
+        if (refused(err)) {
+          deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
+          return 1
+        }
+        deps.log(`yoda-runner: infra collect failed (${err instanceof McpToolError ? err.message : short(err)}); retrying at the next poll`)
       }
-      deps.log(`yoda-runner: infra collect failed (${err instanceof McpToolError ? err.message : short(err)}); retrying at the next poll`)
     }
-    await deps.sleep(every, deps.signal)
+    if (apply && !deps.signal?.aborted) {
+      try {
+        await stepOnce(deps.core, deps.steps!, deps.log)
+      } catch (err) {
+        if (refused(err)) {
+          deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
+          return 1
+        }
+        deps.log(`yoda-runner: infra change steps failed (${err instanceof McpToolError ? err.message : short(err)}); retrying`)
+      }
+    }
+    await deps.sleep(tick, deps.signal)
   }
   return 0
 }

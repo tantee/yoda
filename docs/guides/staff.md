@@ -270,12 +270,35 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
   `version`, …), owners and secret **references**: where a secret is kept (`kv/appt/test/db`), never the password
   or token itself, which Yoda refuses. **Import** takes a CSV (`kind,name,environment` then any facts) or JSON list.
 - An asset's page shows its facts, owners, connections (**ความเชื่อมโยง**: what it relies on, what relies on it, and
-  the projects a failure would reach) and history. **ยืนยันว่าถูกต้อง** says it is still right; **ขอเปลี่ยนแปลง**
-  changes it (an imported asset only in Yoda's own fields: change its facts at the source); **สำรวจใหม่** asks its
-  source to collect again; **ปลดระวาง** retires it.
+  the projects a failure would reach) and history. **ยืนยันว่าถูกต้อง** says it is still right; **แก้ไขข้อมูล**
+  edits the record (an imported asset only in Yoda's own fields: change its facts at the source); **สำรวจใหม่** asks
+  its source to collect again; **ปลดระวาง** retires it.
 - **Holds patient data** keeps its name and location from the AI (it sees an alias, no title or notes); **Do not send to AI** hides it from the AI entirely. The
   project's **AI** tab can send the AI a summary only (aliases, no addresses).
 - The assistant answers questions like "ระบบทดสอบรันอยู่เครื่องไหน" or "ใบรับรองใดใกล้หมดอายุ" from the same data.
+
+### Changing test, preview and dev environments
+
+DEVs and PMs can have the AI plan a change to a **test, preview or dev** environment (never production):
+**ขอเปลี่ยนแปลง** on an asset's page or on the Infrastructure tab.
+
+1. Say what should change, pick the environment and the assets the plan may touch, and how: **ผ่านโค้ด (merge
+   request)** (the AI changes files in a repository and opens an MR; the pipeline applies it after you approve and
+   merge) or **สั่งผ่านแผงควบคุม** (the infra runner applies it through infra-control-panel, test-like hosts with
+   synthetic data only).
+2. The AI plans it and a dry run checks it. The plan card (**แผนการเปลี่ยนแปลง**) shows the goal, **สิ่งที่จะเปลี่ยน**
+   (each value from → to), what it affects, the expected downtime, the dry run result and how to roll back.
+3. A DEV or PM of the project (on test, also an owner of an affected asset) presses **อนุมัติ**, **ขอแก้ไข** (the AI
+   plans again with your note) or **ไม่อนุมัติ**. An asset with patient data also needs its owner. A plan is good for
+   24 hours, and approving a plan that changed since you opened it is refused: reload and check again.
+4. Nothing changes before that approval. Then the pipeline (after you merge the MR) or the infra runner applies
+   it, and Yoda checks the result. If applying or checking fails, it rolls back on its own and tells you (as code,
+   it prepares a revert MR for you to approve). Merge exactly the commit you approved: a merge before approval or
+   with other commits is recorded and reported. An MR may only change the files the admin allowed for that
+   environment.
+
+One change at a time per environment. The **ประวัติการเปลี่ยนแปลง** tab of an asset and the project's change list
+keep every change; **บันทึกการแก้ไขฉุกเฉิน** records a fix someone made directly, outside Yoda.
 
 ## Reporting a defect with Yoda Tester
 
