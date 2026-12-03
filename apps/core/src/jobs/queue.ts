@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -26,6 +26,8 @@ export const JOB_NAMES: readonly JobName[] = [
   'agent-light-run',
   'infra-import',
   'infra-daily',
+  'chat-maintain',
+  'chat-agent-result',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -180,11 +182,20 @@ export class InlineJobQueue implements JobQueue {
       onError?: (err: unknown, name: JobName, id: string) => void
       /** Jobs dropped on send (tests that drive AI tasks by hand keep the drafter out of the way). */
       ignore?: readonly JobName[]
+      /** Opt-in jobs (`INLINE_OPT_IN`) this queue runs. */
+      include?: readonly JobName[]
     } = {},
   ) {}
 
+  /**
+   * Jobs the inline queue drops unless a test includes them: the chat's AI housekeeping after a reply (title and
+   * rolling summary) is one more model call, which would shift every scripted model's answers.
+   */
+  static readonly INLINE_OPT_IN: readonly JobName[] = ['chat-maintain']
+
   async send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void> {
     if (this.opts.ignore?.includes(name)) return
+    if (InlineJobQueue.INLINE_OPT_IN.includes(name) && !this.opts.include?.includes(name)) return
     const delayMs = Math.max(0, (opts?.startAfterSeconds ?? 0) * 1000)
     const wait = delayMs > 0 ? new Promise<void>((resolve) => setTimeout(resolve, delayMs)) : new Promise<void>((resolve) => setImmediate(resolve))
     const p = wait.then(() => this.run(name, data.id))

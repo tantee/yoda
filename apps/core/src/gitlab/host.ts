@@ -1,4 +1,4 @@
-import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef } from '../code-hosts/host.js'
+import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit } from '../code-hosts/host.js'
 import type { GitLabClient } from './client.js'
 
 /**
@@ -106,5 +106,16 @@ export class GitLabHost implements CodeHost {
   async readFile(repo: HostRepoRef, path: string, ref: string, maxBytes = READ_FILE_MAX_BYTES): Promise<string> {
     const f = await this.client.getFile(repo.externalId, path, ref)
     return decodeFile(f.content, f.size, maxBytes)
+  }
+
+  async listDir(repo: HostRepoRef, path: string, ref: string, max: number): Promise<{ entries: HostTreeEntry[]; truncated: boolean }> {
+    const rows = await this.client.listTree(repo.externalId, path, ref, 100)
+    const entries = rows.map((r) => ({ path: r.path, type: r.type === 'tree' ? ('dir' as const) : ('file' as const) }))
+    return { entries: entries.slice(0, max), truncated: entries.length > max || rows.length >= 100 }
+  }
+
+  async searchCode(repo: HostRepoRef, query: string, max: number): Promise<HostCodeHit[]> {
+    const rows = await this.client.searchBlobs(repo.externalId, query, max)
+    return rows.slice(0, max).map((r) => ({ path: r.path, line: typeof r.startline === 'number' ? r.startline : null, fragment: r.data ?? '' }))
   }
 }

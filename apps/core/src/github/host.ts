@@ -1,5 +1,5 @@
 import type { PipelineStatus } from '@yoda/shared'
-import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest } from '../code-hosts/host.js'
+import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit } from '../code-hosts/host.js'
 import { GitHubError, type GitHubAs, type GitHubClient } from './client.js'
 
 /**
@@ -335,5 +335,34 @@ export class GitHubHost implements CodeHost {
     const f = (await this.client.request<{ type?: string; content?: string; size?: number }>('GET', url, undefined, { as: this.as(repo) })).data
     if (f.type !== 'file' || typeof f.content !== 'string') throw new GitHubError('not a file', 404, 'not_found')
     return decodeFile(f.content, f.size, maxBytes)
+  }
+
+  async listDir(repo: HostRepoRef, path: string, ref: string, max: number): Promise<{ entries: HostTreeEntry[]; truncated: boolean }> {
+    const clean = path.replace(/^\/+|\/+$/g, '')
+    if (clean.split('/').some((seg) => seg === '.' || seg === '..')) throw new GitHubError('not a directory path', 404, 'not_found')
+    const dir = clean ? `/${clean.split('/').map(encodeURIComponent).join('/')}` : ''
+    const url = `/repos/${enc(repo.path)}/contents${dir}?ref=${encodeURIComponent(ref)}`
+    const data = (await this.client.request<unknown>('GET', url, undefined, { as: this.as(repo) })).data
+    if (!Array.isArray(data)) throw new GitHubError('not a directory', 404, 'not_found')
+    const entries = (data as { path?: string; type?: string }[])
+      .filter((e) => typeof e.path === 'string')
+      .map((e) => ({ path: e.path!, type: e.type === 'dir' ? ('dir' as const) : ('file' as const) }))
+    return { entries: entries.slice(0, max), truncated: entries.length > max }
+  }
+
+  async searchCode(repo: HostRepoRef, query: string, max: number): Promise<HostCodeHit[]> {
+    // GitHub code search qualifiers in the person's words are dropped: the search stays in this one repo.
+    const words = query.replace(/\b[a-z]+:\S+/gi, ' ').replace(/\s+/g, ' ').trim()
+    if (!words) return []
+    const q = encodeURIComponent(`${words} repo:${repo.path}`)
+    type Hit = { path?: string; text_matches?: { fragment?: string }[] }
+    const data = (await this.client.request<{ items?: Hit[] }>('GET', `/search/code?q=${q}&per_page=${Math.min(100, max)}`, undefined, {
+      as: this.as(repo),
+      accept: 'application/vnd.github.text-match+json',
+    })).data
+    return (data.items ?? [])
+      .filter((i) => typeof i.path === 'string')
+      .slice(0, max)
+      .map((i) => ({ path: i.path!, line: null, fragment: i.text_matches?.map((m) => m.fragment ?? '').filter(Boolean).join('\n…\n') ?? '' }))
   }
 }

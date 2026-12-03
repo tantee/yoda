@@ -15,6 +15,8 @@ const props = defineProps<{
   /** Own conversations: the current intake, for the question / summary buttons. */
   intake?: IntakeView | null
   intakeBusy?: boolean
+  /** Own conversations: the AI summary of messages older than the assistant's window ("สรุปก่อนหน้า"). */
+  summary?: string | null
 }>()
 const emit = defineEmits<{ loadOlder: []; decided: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
 /** The newest message, when it asks an intake question: only its answer buttons are live. */
@@ -112,6 +114,14 @@ function onScroll() {
         <div v-if="hasMore" class="text-center mb-2">
           <v-btn size="small" variant="text" color="primary" data-testid="load-older" @click="emit('loadOlder')">{{ t('chat.loadOlder') }}</v-btn>
         </div>
+        <details v-if="summary" class="prior-summary" data-testid="prior-summary">
+          <summary class="prior-summary__head">
+            <v-icon icon="mdi-text-box-outline" size="16" aria-hidden="true" />
+            <span class="font-weight-medium">{{ t('chat.summary.title') }}</span>
+            <span class="text-caption text-medium-emphasis">{{ t('chat.summary.hint') }}</span>
+          </summary>
+          <MarkdownView :source="summary" class="prior-summary__body" />
+        </details>
         <slot v-if="!messages.length" name="empty">
           <p class="text-medium-emphasis text-center" data-testid="chat-empty">{{ t('chat.empty') }}</p>
         </slot>
@@ -208,4 +218,9 @@ function onScroll() {
 }
 .typing { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .new-pill { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2; }
+.prior-summary { margin: 0 auto 12px; max-width: 720px; border: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgba(var(--v-theme-surface-variant), .35); }
+.prior-summary__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.prior-summary__head::-webkit-details-marker { display: none; }
+.prior-summary[open] .prior-summary__head { border-bottom: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity)); }
+.prior-summary__body { padding: 8px 12px; font-size: .875rem; }
 </style>

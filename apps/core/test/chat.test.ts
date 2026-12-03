@@ -76,7 +76,7 @@ describe('conversations and messages', () => {
 
   it('a requester gets one intake conversation; staff get a personal one', async () => {
     const c = await personal(nurse)
-    expect(c).toMatchObject({ kind: 'intake', ownerId: nurse.id, ownerName: 'พยาบาลหนึ่ง', projectId: null, workItemId: null, title: 'ผู้ช่วย', unread: 0 })
+    expect(c).toMatchObject({ kind: 'intake', ownerId: nurse.id, ownerName: 'พยาบาลหนึ่ง', projectId: null, workItemId: null, title: 'บทสนทนาใหม่', unread: 0, pinned: false, archived: false, focusProject: null, hasSummary: false })
     expect((await personal(nurse)).id).toBe(c.id)
     const [a, b] = await Promise.all([personal(nurse2), personal(nurse2)])
     expect(a.id).toBe(b.id)

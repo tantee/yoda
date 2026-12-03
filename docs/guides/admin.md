@@ -263,8 +263,9 @@ secretary there, not only receive notifications. It needs the channel switched o
 - **Wait after the last message** and **Longest wait** (seconds): messages sent in a row are answered together,
   once the person pauses or at the latest after the longest wait. LINE shows a loading animation and Telegram
   "typing…" meanwhile.
-- Conversations appear in the person's **My assistant** chat on the web, each message marked LINE or Telegram,
-  with any images, files or voice messages listed and downloadable.
+- Conversations appear in the person's own chats on the web, each message marked LINE or Telegram, with any
+  images, files or voice messages listed and downloadable. Messages go to the person's current conversation;
+  `/new` starts a new one and `/chats` lists recent ones with a button each to switch.
 - AI use counts against the department AI budget, as in the web chat. Rate limits and a used-up LINE push quota
   are recorded in the change log.
 - Telegram installs set up before this release: press **Register webhook** again so the confirm / dismiss buttons
@@ -286,8 +287,23 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
   projects can let the AI complete intake (on by default there); `propose` projects always leave it to the PM, with
   the summary pre-filled. Even when allowed, high or urgent requests, incomplete summaries and summaries the AI is
   unsure of go to the PM, and the usual guard rails apply when the work item moves on.
-- **Which projects**: staff choose among their projects; requesters among the projects of their earlier requests
-  (otherwise the team picks one). "Do not send to AI" projects are never offered.
+- **Which projects**: the secretary matches the system the person names against every active project's name,
+  other names (aliases, set by a PM on the members & settings tab) and linked repository paths (directory
+  information only), asks with buttons when several match, and asks or offers to propose a new project when none
+  does. Anyone may send a request to any project, member or not: it goes to that project's PM (a non-member's is
+  never auto-accepted). A new project is only **proposed** in the chat; an administrator or any PM accepts it from
+  the to-do list and becomes its PM. "Do not send to AI" projects are never offered.
+- **Several conversations**: each person may keep several own conversations (new, rename, pin, archive, search),
+  with an AI title and a rolling AI summary of older messages (*สรุปก่อนหน้า*), which a request created from that
+  conversation carries in its description. No title or summary is made while the conversation's focus project is
+  "do not send to AI".
+- **Reading code**: in a staff member's own conversation the secretary can list, read and search the linked
+  GitLab / GitHub repositories of projects that person can see, read-only, through the existing code host
+  connections (no runner). Limits: 12 reads per answer, files up to 256 KB, 200 lines and 16,000 characters per
+  read. Files that look like secrets (`.env`, keys, certificates, credential files, `secrets/` folders) are refused,
+  secrets in content are masked, "do not send to AI" projects are refused, the content is fenced as untrusted data,
+  and every read is recorded (table `chat_repo_reads`: person, project, repository, path or query, size, outcome,
+  masked count). Deeper work goes to an agent task, whose result is posted back into the conversation.
 - **What is not asked**: what Yoda already knows. For staff, the secretary, the AI drafts and runners get a short
   *project context*: the linked repositories (address, default branch, connection), members and roles, who
   approves and verifies in each workflow, how knowledge is stored and verified, the project mode and AI intake, and

@@ -33,6 +33,7 @@ const toProject = (row: ProjectRow): Project =>
     agentExec: row.agentExec,
     agentWriteRepoIds: row.agentWriteRepoIds,
     infraAiDetail: row.infraAiDetail as 'full' | 'summary',
+    aliases: row.aliases,
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -251,6 +252,8 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.noAi !== undefined) set.noAi = patch.noAi
       // Web lookup (D6): the PM or an admin.
       if (patch.webEnabled !== undefined) set.webEnabled = patch.webEnabled
+      // Aliases (chat project resolution): the PM or an admin.
+      if (patch.aliases !== undefined) set.aliases = patch.aliases
       if (patch.webBlockedDomains !== undefined) set.webBlockedDomains = patch.webBlockedDomains
       if (patch.webAllowedDomains !== undefined) set.webAllowedDomains = patch.webAllowedDomains
       // Knowledge review (D7): the PM or an admin; runner minutes (D10): admins.

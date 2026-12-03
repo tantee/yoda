@@ -30,11 +30,12 @@ describe('chat tables', () => {
     await resetDb(await testDb())
   })
 
-  it('allows one personal conversation per owner', async () => {
+  it('allows several personal conversations per owner (multiple conversations)', async () => {
     const { db, person } = await seed()
     const v = { kind: 'personal', ownerId: person.id, title: 'me' }
     await db.insert(conversations).values(v)
-    await expect(db.insert(conversations).values(v)).rejects.toThrow()
+    await db.insert(conversations).values(v)
+    expect(await db.select().from(conversations)).toHaveLength(2)
   })
 
   it('enforces conversation kind/id consistency', async () => {

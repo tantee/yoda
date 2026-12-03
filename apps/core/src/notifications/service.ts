@@ -181,6 +181,7 @@ const PROPOSAL_TITLE: Record<ProposalKind, string> = {
   create_work_item: 'รอยืนยันการสร้างงานใหม่',
   raise_discussion: 'รอยืนยันการยกประเด็นหารือ',
   record_decision: 'รอยืนยันการบันทึกมติจากบันทึกการประชุม',
+  create_project: 'รอยืนยันการสร้างโครงการใหม่',
 }
 
 /**

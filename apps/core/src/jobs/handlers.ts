@@ -22,6 +22,8 @@ import { scheduleKnowledgeRefresh } from '../agent-tasks/refresh.js'
 import { runLightAgentTask } from '../agent-tasks/light.js'
 import { queueDueImports, runImport } from '../infra/collect.js'
 import { infraReminders } from '../infra/alerts.js'
+import { maintainConversation } from '../secretary/memory.js'
+import { postAgentResult } from '../secretary/agent-result.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
@@ -30,6 +32,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('agent-light-run', (run) => runLightAgentTask(deps, run.id, run))
   await deps.jobs.work('secretary-chat', (run) => secretaryChat(deps, run))
   await deps.jobs.work('secretary-event', (run) => secretaryEvent(deps, run))
+  await deps.jobs.work('chat-maintain', (run) => maintainConversation(deps, run))
+  await deps.jobs.work('chat-agent-result', async (run) => {
+    await postAgentResult(deps, run)
+  })
   await deps.jobs.work('secretary-sweep', () => secretarySweep(deps))
   await deps.jobs.work('discussion-brief', (run) => runBrief(deps, run.id, run))
   await deps.jobs.work('gitlab-issue-sync', (run) => syncIssues(deps, run))

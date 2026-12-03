@@ -110,7 +110,17 @@ export interface CodeHost {
    * `maxBytes` are refused (`bad_request`).
    */
   readFile(repo: HostRepoRef, path: string, ref: string, maxBytes?: number): Promise<string>
+  /**
+   * One directory's entries at `ref` (chat repository tools), at most `max`; `truncated` when there were more.
+   * `not_found` when the directory or ref does not exist.
+   */
+  listDir?(repo: HostRepoRef, path: string, ref: string, max: number): Promise<{ entries: HostTreeEntry[]; truncated: boolean }>
+  /** Code search in one repo (the host's own index: default branch), at most `max` hits with a short fragment each. */
+  searchCode?(repo: HostRepoRef, query: string, max: number): Promise<HostCodeHit[]>
 }
+
+export type HostTreeEntry = { path: string; type: 'file' | 'dir' }
+export type HostCodeHit = { path: string; line: number | null; fragment: string }
 
 /** Largest file `readFile` returns by default (compose files are small). */
 export const READ_FILE_MAX_BYTES = 512 * 1024

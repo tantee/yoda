@@ -140,6 +140,11 @@ async function isPmAnywhere(tx: Conn, personId: string): Promise<boolean> {
  */
 async function requireCanDecide(tx: Tx, me: Me, p: ProposalRow, target: string | null): Promise<void> {
   if (me.isAdmin) return
+  // A new project asked for in the chat: an admin or a PM (of any project) decides; never the person who asked.
+  if (p.kind === 'create_project') {
+    if (me.isStaff && (await isPmAnywhere(tx, me.id))) return
+    throw p.onBehalfOf === me.id ? forbidden() : notFound()
+  }
   if ((p.kind === 'create_work_item' || p.kind === 'raise_discussion') && p.onBehalfOf === me.id) return
   if (target && (await isPmOrAdmin(tx, me, target))) return
   const sees = p.projectId ? (await memberRoles(tx, p.projectId, me.id)) !== null : await isPmAnywhere(tx, me.id)
@@ -285,6 +290,16 @@ export async function decideProposal(ctx: WorkCtx, me: Me, id: string, decision:
       const behalfCanRaise = !!behalf && behalf.isStaff && (behalf.isAdmin || (await memberRoles(tx, p.projectId, behalf.id)) !== null)
       const discussionId = await createDiscussion(ctx, behalfCanRaise ? behalf! : me, input.data)
       await setState(ctx, p, 'accepted', me, note, { payload: { ...payload, discussionId } })
+      return { superseded: false }
+    }
+    case 'create_project': {
+      const name = typeof payload.name === 'string' ? payload.name.trim() : ''
+      const description = typeof payload.description === 'string' ? payload.description : ''
+      if (!name) throw invalidState()
+      // The person who accepts becomes its first PM; the one who asked hears of it (decision notification).
+      const [row] = await tx.insert(projects).values({ name: name.slice(0, 200), description: description.slice(0, 5000), createdBy: me.id }).returning({ id: projects.id })
+      await tx.insert(projectMembers).values({ projectId: row!.id, personId: me.id, roles: ['PM'] })
+      await setState(ctx, p, 'accepted', me, note, { projectId: row!.id, payload: { ...payload, projectId: row!.id } })
       return { superseded: false }
     }
     case 'record_decision': {

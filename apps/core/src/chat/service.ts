@@ -1,9 +1,23 @@
-import { mentionsSecretary, type ActionCard, type Attachment, type AuthorKind, type Conversation, type ConversationCreate, type Me, type Message, type MessageSource } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, lt, or, sql, type SQL } from 'drizzle-orm'
+import {
+  mentionsSecretary,
+  NEW_CONVERSATION_TITLE,
+  type ActionCard,
+  type Attachment,
+  type AuthorKind,
+  type Conversation,
+  type ConversationCreate,
+  type ConversationPatch,
+  type Me,
+  type Message,
+  type MessageSource,
+  type OwnConversationCreate,
+} from '@yoda/shared'
+import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { notFound } from '../auth/plugin.js'
 import { attachmentsByIds } from '../attachments/service.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, conversationReads, conversations, messages, people, projectMembers, projects, workItems } from '../db/schema.js'
+import { attachments, channelChatPrefs, conversationReads, conversations, messages, people, projectMembers, projects, workItems } from '../db/schema.js'
 import { OWN_KINDS, type ConversationRow } from './audience.js'
 import type { WorkCtx } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -11,8 +25,8 @@ import { canSeeProject } from '../work/queries.js'
 type Conn = Db | Tx
 export type { ConversationRow }
 
-/** Stored title of a personal/intake conversation; the portal localizes it. */
-export const PERSONAL_TITLE = 'ผู้ช่วย'
+/** Title of a person's first assistant conversation (the one from before multiple conversations); kept as named. */
+export const PERSONAL_TITLE = 'ผู้ช่วยของฉัน'
 export { OWN_KINDS }
 
 /**
@@ -23,9 +37,14 @@ export function secretaryAnswers(kind: string, text: string): boolean {
   return (OWN_KINDS as readonly string[]).includes(kind) || mentionsSecretary(text)
 }
 
+const ownKind = (me: Me) => (me.isStaff ? 'personal' : 'intake')
+const own = (me: Me) => and(eq(conversations.ownerId, me.id), inArray(conversations.kind, [...OWN_KINDS]))
+const activity = sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`
+
 /**
- * The caller's own assistant conversation, created on first use: `personal` for staff, `intake` for requesters.
- * Serialized per person with an advisory lock (the unique index only covers `personal`).
+ * The caller's current assistant conversation: their most recently active own conversation that is not archived,
+ * created on first use (`personal` for staff, `intake` for requesters). Serialized per person with an advisory lock,
+ * so two first messages never make two conversations.
  */
 export async function ensurePersonalConversation(db: Db, me: Me): Promise<string> {
   const find = async (c: Conn) =>
@@ -33,8 +52,8 @@ export async function ensurePersonalConversation(db: Db, me: Me): Promise<string
       await c
         .select({ id: conversations.id })
         .from(conversations)
-        .where(and(eq(conversations.ownerId, me.id), inArray(conversations.kind, [...OWN_KINDS])))
-        .orderBy(asc(conversations.createdAt), asc(conversations.id))
+        .where(and(own(me), isNull(conversations.archivedAt)))
+        .orderBy(desc(activity), desc(conversations.id))
         .limit(1)
     )[0]?.id
   const found = await find(db)
@@ -45,10 +64,80 @@ export async function ensurePersonalConversation(db: Db, me: Me): Promise<string
     if (again) return again
     const [row] = await tx
       .insert(conversations)
-      .values({ kind: me.isStaff ? 'personal' : 'intake', ownerId: me.id, title: PERSONAL_TITLE })
+      .values({ kind: ownKind(me), ownerId: me.id, title: NEW_CONVERSATION_TITLE, titleAuto: true })
       .returning({ id: conversations.id })
     return row!.id
   })
+}
+
+/**
+ * The own conversation LINE / Telegram messages go to: the one the person switched to there (`/new`, `/chats`) while
+ * it is theirs and not archived, else their current one (`ensurePersonalConversation`).
+ */
+export async function activeConversation(db: Db, me: Me): Promise<string> {
+  const [row] = await db
+    .select({ id: conversations.id })
+    .from(channelChatPrefs)
+    .innerJoin(conversations, eq(conversations.id, channelChatPrefs.activeConversationId))
+    .where(and(eq(channelChatPrefs.personId, me.id), own(me), isNull(conversations.archivedAt)))
+  return row?.id ?? ensurePersonalConversation(db, me)
+}
+
+/** Makes an own conversation the one LINE / Telegram messages go to (null: back to the most recent). */
+export async function setActiveConversation(db: Conn, me: Me, conversationId: string | null): Promise<void> {
+  await db
+    .insert(channelChatPrefs)
+    .values({ personId: me.id, activeConversationId: conversationId })
+    .onConflictDoUpdate({ target: channelChatPrefs.personId, set: { activeConversationId: conversationId, updatedAt: sql`now()` } })
+}
+
+/**
+ * A project the person may name as an own conversation's focus: an active project that is a member's (staff), or
+ * any active project (directory information only: the name; its data still follows membership). Null otherwise.
+ */
+async function focusable(db: Conn, projectId: string): Promise<{ id: string; name: string } | null> {
+  const [p] = await db.select({ id: projects.id, name: projects.name }).from(projects).where(and(eq(projects.id, projectId), eq(projects.status, 'active')))
+  return p ?? null
+}
+
+/** A new own conversation with the assistant; the AI titles it after the first answer unless `title` is given. */
+export async function createOwnConversation(db: Db, me: Me, body: OwnConversationCreate): Promise<string> {
+  if (body.focusProjectId && !(await focusable(db, body.focusProjectId))) throw notFound()
+  const [row] = await db
+    .insert(conversations)
+    .values({
+      kind: ownKind(me),
+      ownerId: me.id,
+      title: body.title ?? NEW_CONVERSATION_TITLE,
+      titleAuto: !body.title,
+      focusProjectId: body.focusProjectId ?? null,
+    })
+    .returning({ id: conversations.id })
+  return row!.id
+}
+
+/** The caller's own conversation, else 404 (team threads are not renamed, pinned or archived here). */
+export async function requireOwnConversation(db: Conn, me: Me, id: string): Promise<ConversationRow> {
+  const c = await visibleConversation(db, me, id)
+  if (!c || c.ownerId !== me.id || !(OWN_KINDS as readonly string[]).includes(c.kind)) throw notFound()
+  return c
+}
+
+/** Rename (the AI then leaves the title alone), pin, archive / unarchive, or set the focus project. */
+export async function patchOwnConversation(db: Conn, me: Me, id: string, patch: ConversationPatch): Promise<void> {
+  await requireOwnConversation(db, me, id)
+  const set: Partial<typeof conversations.$inferInsert> = {}
+  if (patch.title !== undefined) {
+    set.title = patch.title
+    set.titleAuto = false
+  }
+  if (patch.pinned !== undefined) set.pinned = patch.pinned
+  if (patch.archived !== undefined) set.archivedAt = patch.archived ? new Date() : null
+  if (patch.focusProjectId !== undefined) {
+    if (patch.focusProjectId && !(await focusable(db, patch.focusProjectId))) throw notFound()
+    set.focusProjectId = patch.focusProjectId
+  }
+  await db.update(conversations).set(set).where(eq(conversations.id, id))
 }
 
 /** The conversation when `me` may see it, else null. */
@@ -104,27 +193,49 @@ function visibleWhere(db: Conn, me: Me): SQL {
   return or(own, staff, asRequester)!
 }
 
-async function queryConversations(db: Conn, me: Me, extra?: SQL): Promise<Conversation[]> {
+/** `archived`: only archived (true), only not archived (false), or both ('any'); unset: not archived unless searching. */
+export type ConversationFilter = { q?: string; archived?: boolean | 'any'; ownOnly?: boolean }
+
+async function queryConversations(db: Conn, me: Me, extra?: SQL, filter: ConversationFilter = {}): Promise<Conversation[]> {
   const lastRead = sql`coalesce(${conversationReads.lastReadSeq}, 0)`
+  const focus = alias(projects, 'focus')
+  const q = filter.q?.trim()
+  const like = q ? `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null
   const rows = await db
     .select({
       c: conversations,
       ownerName: people.displayName,
+      focusName: focus.name,
       unread: sql<number>`(select count(*)::int from ${messages} m
         where m.conversation_id = ${conversations.id} and m.seq > ${lastRead}
         and m.author_id is distinct from ${me.id})`,
     })
     .from(conversations)
     .innerJoin(people, eq(people.id, conversations.ownerId))
+    .leftJoin(focus, eq(focus.id, conversations.focusProjectId))
     .leftJoin(
       conversationReads,
       and(eq(conversationReads.conversationId, conversations.id), eq(conversationReads.personId, me.id)),
     )
-    .where(and(visibleWhere(db, me), extra))
-    .orderBy(desc(sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`), desc(conversations.id))
+    .where(
+      and(
+        visibleWhere(db, me),
+        extra,
+        filter.ownOnly ? own(me) : undefined,
+        // Archived own conversations only when asked for (or when searching); team threads are never archived.
+        filter.archived === 'any' ? undefined : filter.archived === undefined ? (like ? undefined : isNull(conversations.archivedAt)) : filter.archived ? sql`${conversations.archivedAt} is not null` : isNull(conversations.archivedAt),
+        like
+          ? or(
+              ilike(conversations.title, like),
+              sql`exists (select 1 from ${messages} m where m.conversation_id = ${conversations.id} and m.author_kind <> 'system' and m.text ilike ${like})`,
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(desc(conversations.pinned), desc(activity), desc(conversations.id))
   // Requesters never see staff names: only their own name on threads they own.
   const hideOwner = (ownerId: string) => !me.isStaff && ownerId !== me.id
-  return rows.map(({ c, ownerName, unread }) => ({
+  return rows.map(({ c, ownerName, focusName, unread }) => ({
     id: c.id,
     kind: c.kind as Conversation['kind'],
     ownerId: c.ownerId,
@@ -134,16 +245,20 @@ async function queryConversations(db: Conn, me: Me, extra?: SQL): Promise<Conver
     title: c.title,
     lastMessageAt: c.lastMessageAt?.toISOString() ?? null,
     unread: Number(unread),
+    pinned: c.pinned,
+    archived: c.archivedAt !== null,
+    focusProject: c.focusProjectId && focusName ? { id: c.focusProjectId, name: focusName } : null,
+    hasSummary: !!c.summary,
   }))
 }
 
-/** Mine plus the project and work-item threads I can see, most recently active first, with unread counts. */
-export function listConversations(db: Conn, me: Me): Promise<Conversation[]> {
-  return queryConversations(db, me)
+/** Mine plus the project and work-item threads I can see, pinned first then most recently active, with unread counts. */
+export function listConversations(db: Conn, me: Me, filter: ConversationFilter = {}): Promise<Conversation[]> {
+  return queryConversations(db, me, undefined, filter)
 }
 
 export async function getConversation(db: Conn, me: Me, id: string): Promise<Conversation> {
-  const [c] = await queryConversations(db, me, eq(conversations.id, id))
+  const [c] = await queryConversations(db, me, eq(conversations.id, id), { archived: 'any' })
   if (!c) throw notFound()
   return c
 }

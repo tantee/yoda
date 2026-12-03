@@ -110,6 +110,23 @@ const stateLabel = computed(() => {
       </div>
       <div v-if="questionIsLive" class="text-caption text-medium-emphasis mt-1">{{ t('chat.intake.orType') }}</div>
     </template>
+    <template v-else-if="card.type === 'choice'">
+      <div class="action-card__choices" role="group" :aria-label="t('chat.choice.label')" data-testid="choice-buttons">
+        <v-btn
+          v-for="c in card.choices"
+          :key="c"
+          size="small"
+          :variant="c === card.choices[card.choices.length - 1] ? 'outlined' : 'tonal'"
+          color="primary"
+          rounded="pill"
+          :prepend-icon="c === card.choices[card.choices.length - 1] ? undefined : 'mdi-folder-outline'"
+          :disabled="!latestQuestion || busy"
+          data-testid="choice-button"
+          @click="emit('answer', c)"
+        >{{ c }}</v-btn>
+      </div>
+      <div v-if="latestQuestion" class="text-caption text-medium-emphasis mt-1">{{ t('chat.intake.orType') }}</div>
+    </template>
     <template v-else-if="card.type === 'intake_summary'">
       <div class="action-card__row">
         <span class="action-card__icon action-card__icon--info"><v-icon icon="mdi-clipboard-text-outline" size="18" aria-hidden="true" /></span>
@@ -219,7 +236,7 @@ const stateLabel = computed(() => {
 .action-card__title { font-weight: 600; overflow-wrap: anywhere; }
 .action-card__body { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .action-card__reason { padding: 8px 12px; border-radius: 6px; background: rgb(var(--v-theme-background)); }
-.action-card--intake_question { padding: 8px; background: transparent; border-style: dashed; }
+.action-card--intake_question, .action-card--choice { padding: 8px; background: transparent; border-style: dashed; }
 .action-card__choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .action-card__choices :deep(.v-btn) { text-transform: none; letter-spacing: normal; }
 .intake-fields { display: grid; grid-template-columns: minmax(96px, max-content) 1fr; gap: 4px 12px; margin: 4px 0 0; font-size: .875rem; }

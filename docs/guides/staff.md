@@ -148,6 +148,48 @@ have their own threads too.
   names. A PM can turn this off for a project (project **Members & settings** tab), and it is never used in
   threads a requester reads or in projects marked "Do not send to AI".
 
+### Several conversations
+
+Your own chats with the assistant are listed under **My assistant**, newest first; team threads come below them.
+
+- **บทสนทนาใหม่** (*New chat*) starts a fresh conversation. After the first answer the AI gives it a short title;
+  rename it from its **⋮** menu (a name you choose is kept). The same menu **pins** a conversation to the top or
+  **archives** it; **ดูบทสนทนาที่เก็บถาวร** (*Show archived chats*) lists the archived ones, from where you can bring
+  one back. The search box finds conversations by title and by what was said in them (archived ones included).
+- **Focus project.** Once it is clear which project a conversation is about, the assistant remembers it and shows
+  it as a chip at the top of the conversation; its next answers start from that project. Press **×** on the chip
+  to clear it.
+- **สรุปก่อนหน้า** (*Earlier summary*). In a long conversation the AI folds the older messages into a short
+  summary, shown at the top of the messages, so the assistant keeps the gist of everything said. It is an AI
+  summary and may miss details; the messages themselves are all still there. Nothing is summarised for a
+  conversation whose focus project is "Do not send to AI".
+- A request you send from a conversation carries that conversation's summary in its description (marked as an AI
+  summary), so the team sees the background.
+
+### Which project? Asking about any system
+
+You can name a system the way people say it: its name, an abbreviation, or the repository's name. The assistant
+looks it up in the list of every project (names, other names and repositories only), and:
+
+- one clear match: it uses that project;
+- several: it asks which one, with a button per project and **ไม่ใช่ทั้งหมดนี้** (*None of these*);
+- none: it asks which system you mean, or, for a system no project covers yet, offers to **propose a new project**.
+  The proposal goes to an administrator or a PM to accept (it shows in their to-do); nobody else creates one.
+
+You do not need to be a member of a project to **send it a request**: the request goes to that project's PM. A
+project's own data (status, knowledge, code) still stays with its members. A PM adds the names people use for a
+project under **Other names for this project** on its **Members & settings** tab.
+
+### Reading the code
+
+In your own conversation the assistant can read the code of the projects you can see (the same rule as for
+the project's other data), straight from the linked GitLab or GitHub repository, read-only: it lists folders,
+reads files (at most 200 lines at a time) and searches the code, and says which files it read. It does not read
+files that look like secrets (`.env`, keys, certificates, credentials), masks secrets it finds in code, never reads
+projects marked "Do not send to AI", and is limited to a few reads per answer. Every read is logged. For a deeper
+look (many files, running the code) it proposes an **agent task** on a runner instead (or starts it, in projects
+where the AI may act); the agent's result is posted back into the same conversation and you are notified.
+
 ### New requests: one question at a time
 
 When you (or a requester) ask for something new in **My assistant**, the secretary first works out what kind of
@@ -181,11 +223,13 @@ role) still hand the next step to you.
 
 When your IT team has turned it on, you can also talk to the secretary from LINE or Telegram: link the account in
 **Notification settings**, then just send it a message. A few messages in a row get one answer once you pause.
-It is the same conversation as **My assistant** here, with the same permissions; messages from there are marked
+Your messages go to your current conversation, the one you last used, with the same permissions; messages from there are marked
 LINE or Telegram, and photos, files and voice messages you send are saved in the chat. When the secretary
 prepares something to confirm, buttons under its reply (**ยืนยัน** / **ยกเลิก**) confirm or dismiss it, as on the
 web. Intake questions come with the same answer buttons (LINE quick replies, Telegram buttons), and a summary
-with **ยืนยันส่ง** / **แก้ไข**; you can start a request on the web and finish it on LINE, or the other way round. In **Notification settings** you can mark files you send from LINE or Telegram as "do not send to AI".
+with **ยืนยันส่ง** / **แก้ไข**; you can start a request on the web and finish it on LINE, or the other way round. Send `/new` (or *แชทใหม่*) to start a new conversation and `/chats` (or *รายการแชท*) to list your recent ones with a button
+each to switch; a reply from a conversation other than your current one starts with its title in brackets. In
+**Notification settings** you can mark files you send from LINE or Telegram as "do not send to AI".
 
 ![Chat with the assistant in notification settings](../images/staff-channel-chat-settings.webp)
 

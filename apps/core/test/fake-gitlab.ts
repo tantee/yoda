@@ -43,6 +43,8 @@ export class FakeGitLab {
   readonly mrHeads = new Map<string, { sha: string; files: string[] }>()
   /** Approvals given (`POST …/merge_requests/:iid/approve`), by `<projectId>/<iid>`, with the sha sent. */
   readonly approvals = new Map<string, (string | null)[]>()
+  /** Repository files by project id, path → text (`repository/files`, `repository/tree`, `search?scope=blobs`). */
+  readonly files = new Map<number, Map<string, string>>()
   /** DEV ONLY (fake-gitlab-dev): the fake hosts no git, so treat every source branch as pushed. */
   acceptAnyBranch = false
   private readonly nextIid = new Map<number, number>()
@@ -188,6 +190,35 @@ export class FakeGitLab {
         const all = head.files.map((f) => ({ old_path: f, new_path: f }))
         return send(200, all.slice((page - 1) * 100, page * 100))
       }
+    }
+    if (parts[2] === 'repository' && parts[3] === 'files' && parts[4] && method === 'GET') {
+      const text = this.files.get(project.id)?.get(decodeURIComponent(parts[4].split('?')[0]!))
+      if (text === undefined) return send(404, { message: '404 File Not Found' })
+      const buf = Buffer.from(text, 'utf8')
+      return send(200, { content: buf.toString('base64'), size: buf.length, encoding: 'base64' })
+    }
+    if (parts[2] === 'repository' && parts[3]?.startsWith('tree') && method === 'GET') {
+      const dir = (new URL(rawUrl, 'http://x').searchParams.get('path') ?? '').replace(/\/+$/, '')
+      const all = [...(this.files.get(project.id)?.keys() ?? [])]
+      const out = new Map<string, string>()
+      for (const f of all) {
+        if (dir && !f.startsWith(`${dir}/`)) continue
+        const rest = dir ? f.slice(dir.length + 1) : f
+        const [first, ...more] = rest.split('/')
+        out.set(dir ? `${dir}/${first}` : first!, more.length ? 'tree' : 'blob')
+      }
+      if (dir && !out.size) return send(404, { message: '404 Tree Not Found' })
+      return send(200, [...out].map(([path, type]) => ({ path, type, name: path.split('/').pop() })))
+    }
+    if (parts[2]?.startsWith('search') && method === 'GET') {
+      const q = (new URL(rawUrl, 'http://x').searchParams.get('search') ?? '').toLowerCase()
+      const hits: { path: string; startline: number; data: string }[] = []
+      for (const [path, text] of this.files.get(project.id) ?? []) {
+        const lines = text.split('\n')
+        const i = lines.findIndex((l) => l.toLowerCase().includes(q))
+        if (q && i >= 0) hits.push({ path, startline: i + 1, data: lines[i]! })
+      }
+      return send(200, hits)
     }
     if (parts[2] === 'repository' && parts[3] === 'merge_base' && method === 'GET') {
       const [a, b] = new URL(rawUrl, 'http://x').searchParams.getAll('refs[]')

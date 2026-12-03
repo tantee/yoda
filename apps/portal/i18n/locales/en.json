@@ -176,6 +176,12 @@
       "help": "Tasks such as Write tests push a yoda/agent-… branch and open a merge request for review, never the default branch. A DEV or PM starts or approves each one. None by default.",
       "none": "None",
       "protect": "Before you allow a repository, protect its default and release branches in GitLab or GitHub (only maintainers may push or merge) and let runner accounts push only yoda/* branches. Yoda checks every push it makes, but the commands a task runs (its tests) run on the runner’s machine and could use that machine’s own git access."
+    },
+    "aliases": {
+      "title": "Other names for this project",
+      "hint": "Abbreviations or names people use for this system, so the chat assistant knows which project a request is for",
+      "label": "Other names",
+      "enter": "Type and press Enter, or separate with commas (up to 20)"
     }
   },
   "people": {
@@ -269,7 +275,8 @@
       "priority": "Priority change",
       "intake": "New request from chat",
       "discussion": "Raise a discussion",
-      "recordDecision": "Record a decision"
+      "recordDecision": "Record a decision",
+      "newProject": "New project request"
     },
     "verb": {
       "advance": "Move to next step",
@@ -278,7 +285,8 @@
       "accept": "Accept request",
       "confirm": "Confirm",
       "raise": "Raise discussion",
-      "record": "Record decision"
+      "record": "Record decision",
+      "createProject": "Create project"
     },
     "aiProposed": "AI proposal",
     "allTasksDone": "Every task of this step is done",
@@ -869,6 +877,38 @@
       "imagesUnread": "This AI model cannot read images: the assistant sees only their names.",
       "projectNoAi": "This project is \"do not send to AI\": the assistant does not answer here.",
       "stop": "Stop the answer"
+    },
+    "list": {
+      "new": "New chat",
+      "archived": "Archived chats",
+      "back": "Back",
+      "search": "Search chats",
+      "noMatch": "No chats match your search",
+      "noArchived": "No archived chats yet",
+      "none": "No chats yet. Start a new one.",
+      "mine": "My assistant",
+      "team": "Teams and work",
+      "pinned": "Pinned",
+      "actions": "Options for {title}",
+      "rename": "Rename",
+      "pin": "Pin",
+      "unpin": "Unpin",
+      "archive": "Archive",
+      "unarchive": "Unarchive",
+      "showArchived": "Show archived chats",
+      "renameTitle": "Rename chat",
+      "name": "Chat name"
+    },
+    "summary": {
+      "title": "Earlier summary",
+      "hint": "The assistant summarised older messages to keep the context (AI summary, may be incomplete)"
+    },
+    "choice": {
+      "label": "Choose an answer"
+    },
+    "focus": {
+      "clear": "Clear focus project",
+      "hint": "The project this chat is about; the assistant starts from it"
     }
   },
   "notifications": {

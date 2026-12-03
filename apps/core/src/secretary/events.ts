@@ -1,9 +1,10 @@
+import type { Me } from '@yoda/shared'
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { AiFailed, AiRefused, errorSummary } from '../ai/gateway.js'
 import { ensurePersonalConversation, postMessage } from '../chat/service.js'
 import type { Db, Tx } from '../db/client.js'
-import { conversations, knowledgeEntries, messages, projects, workItems } from '../db/schema.js'
+import { conversations, intakeSessions, knowledgeEntries, messages, projects, workItems } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
 import { createEntry, notGitLabDraft } from '../knowledge/service.js'
 import { personAsMe } from '../proposals/service.js'
@@ -50,6 +51,20 @@ export async function summaryMaterial(db: EventDeps['db'], workItemId: string): 
     .filter((r) => r.type === 'progress' || r.status === 'confirmed')
     .map((r) => `## ${r.type === 'document' ? 'Document' : 'Progress'}: ${r.title}\n${clip(r.body, 3000)}`)
     .join('\n\n')
+}
+
+/**
+ * Where the requester hears about their request: the own conversation it was confirmed in (multiple conversations),
+ * while it is theirs and not archived; else their current conversation.
+ */
+async function requestConversation(db: EventDeps['db'], requester: Me, workItemId: string): Promise<string> {
+  const [row] = await db
+    .select({ id: conversations.id })
+    .from(intakeSessions)
+    .innerJoin(conversations, eq(conversations.id, intakeSessions.conversationId))
+    .where(and(eq(intakeSessions.workItemId, workItemId), eq(conversations.ownerId, requester.id), isNull(conversations.archivedAt)))
+    .limit(1)
+  return row?.id ?? ensurePersonalConversation(db, requester)
 }
 
 /** Permanent AI failures (nothing to retry); other errors are for the queue to retry. */
@@ -112,7 +127,7 @@ export async function secretaryEvent(deps: EventDeps, run: JobRun): Promise<void
   // The requester's note is fixed text (no AI, nothing internal): posted first so an AI hiccup never delays it.
   const requester = item.requesterId ? await personAsMe(db, item.requesterId) : null
   if (requester) {
-    const conversationId = await ensurePersonalConversation(db, requester)
+    const conversationId = await requestConversation(db, requester, item.id)
     const link = `/requests/${item.id}`
     const hasNote = async (conn: Db | Tx) =>
       !!(

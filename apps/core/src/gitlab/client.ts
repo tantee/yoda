@@ -188,6 +188,19 @@ export class GitLabClient {
   }
 
   /** A repository file at `ref` (base64 content; `repository/files`). */
+  /** One directory of the repository tree (not recursive), one page of up to 100 entries. */
+  listTree(projectId: number, path: string, ref: string, perPage = 100): Promise<{ path: string; type: string }[]> {
+    const q = new URLSearchParams({ ref, per_page: String(Math.min(100, perPage)) })
+    if (path) q.set('path', path)
+    return this.request('GET', `/projects/${this.proj(projectId)}/repository/tree?${q}`)
+  }
+
+  /** Code search in a project (`scope=blobs`): matching fragments with their path and first line. */
+  searchBlobs(projectId: number, query: string, perPage = 20): Promise<{ path: string; startline?: number; data?: string }[]> {
+    const q = new URLSearchParams({ scope: 'blobs', search: query, per_page: String(Math.min(100, perPage)) })
+    return this.request('GET', `/projects/${this.proj(projectId)}/search?${q}`)
+  }
+
   getFile(projectId: number, path: string, ref: string): Promise<{ content: string; size?: number }> {
     return this.request('GET', `/projects/${this.proj(projectId)}/repository/files/${encodeURIComponent(path)}?ref=${encodeURIComponent(ref)}`)
   }

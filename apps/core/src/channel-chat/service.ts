@@ -6,10 +6,10 @@ import type { AppDeps } from '../app.js'
 import { extractText } from '../attachments/extract.js'
 import { sanitizeFileName } from '../attachments/service.js'
 import { HttpError } from '../auth/plugin.js'
-import { ensurePersonalConversation, postMessage } from '../chat/service.js'
+import { activeConversation, createOwnConversation, listConversations, postMessage, requireOwnConversation, setActiveConversation } from '../chat/service.js'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
-import { attachments, channelChatBatches, channelChatPrefs, channelLinks, messages, proposals, settingsAudit } from '../db/schema.js'
+import { attachments, channelChatBatches, channelChatPrefs, channelLinks, conversations, messages, proposals, settingsAudit } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
 import type { Download } from '../notifications/channels/http.js'
 import { ChannelError, configuredChannels } from '../notifications/channels/index.js'
@@ -226,7 +226,7 @@ async function filesNoAi(db: Db, personId: string): Promise<boolean> {
   return row?.noAi ?? false
 }
 
-export type InboundOutcome = 'chat_off' | 'unlinked' | 'not_allowed' | 'rate_limited' | 'duplicate' | 'empty' | 'queued'
+export type InboundOutcome = 'chat_off' | 'unlinked' | 'not_allowed' | 'rate_limited' | 'duplicate' | 'empty' | 'queued' | 'command'
 
 /**
  * One incoming message: the link gate (linked accounts only), the role gate (the admin's audience), the rate
@@ -266,7 +266,13 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
     return 'rate_limited'
   }
 
-  const conversationId = await ensurePersonalConversation(db, me)
+  // `/new` and `/chats` (and their Thai words) manage conversations; they are not messages to the secretary.
+  const command = chatCommand(msg.text)
+  if (command && !msg.files.length) {
+    await runCommand(deps, me, channel, externalId, command, msg.replyToken ?? null)
+    return 'command'
+  }
+  const conversationId = await activeConversation(db, me)
   const noAi = await filesNoAi(db, me.id)
   const stored: string[] = []
   let replyToken = msg.replyToken ?? null
@@ -502,6 +508,9 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
       c.choices.forEach((choice, i) => quick.push({ label: choice, data: `yoda:c:${messageId}:${i}`, text: choice }))
       const skip = th ? INTAKE_SKIP.th : INTAKE_SKIP.en
       quick.push({ label: skip, data: `yoda:c:${messageId}:s`, text: skip })
+    } else if (c.type === 'choice') {
+      // Each button sends its label as the person's message (LINE as text; Telegram by callback).
+      c.choices.forEach((choice, i) => quick.push({ label: choice, data: `yoda:c:${messageId}:${i}`, text: choice }))
     } else if (c.type === 'intake_summary') {
       parts.push(summaryCardText(c.summary, me.isStaff, th))
       quick.push({ label: th ? INTAKE_CONFIRM.th : INTAKE_CONFIRM.en, data: `yoda:i:${c.intakeId}:${c.version}:c` })
@@ -585,6 +594,10 @@ export async function answerDecision(
     await handleIntakeButton(deps, channel, externalId, data, replyToken ?? null, eventId ?? null)
     return
   }
+  if (SWITCH_RE.test(data)) {
+    await handleSwitch(deps, channel, externalId, data, replyToken ?? null)
+    return
+  }
   const answer = await handleDecision(deps, channel, externalId, data)
   if (answer) await say(deps, channel, externalId, answer, replyToken)
 }
@@ -610,13 +623,22 @@ export async function handleIntakeButton(deps: ChannelChatDeps, channel: ChatCha
   const me = personId ? await personAsMe(db, personId) : null
   if (!me) return void (await say(deps, channel, externalId, text.link, replyToken))
   if (!audienceAllows(chatSettings(config, channel).audience, me.isStaff)) return void (await say(deps, channel, externalId, text.notAllowed, replyToken))
-  const conversationId = await ensurePersonalConversation(db, me)
+  const conversationId = await activeConversation(db, me)
   // A redelivered press must not post the answer twice: its id becomes the message's external id.
   const messageId = `btn:${eventId ?? randomUUID()}`
   const choice = CHOICE_RE.exec(data)
   if (choice) {
     const [m] = await db.select({ conversationId: messages.conversationId, actions: messages.actions }).from(messages).where(eq(messages.id, choice[1]!))
-    const card = m?.conversationId === conversationId ? (m.actions as ActionCard[]).find((c) => c.type === 'intake_question') : undefined
+    const cards = m?.conversationId === conversationId ? (m.actions as ActionCard[]) : []
+    // A project choice (which project the person means) answers like a typed message, as long as it is the newest one.
+    const pick = cards.find((c) => c.type === 'choice')
+    if (pick && pick.type === 'choice' && choice[2] !== 's') {
+      const label = pick.choices[Number(choice[2])]
+      if (!label) return
+      await handleInbound(deps, { channel, externalId, messageId, text: label, files: [], replyToken })
+      return
+    }
+    const card = cards.find((c) => c.type === 'intake_question')
     if (!card || card.type !== 'intake_question' || !(await intakeCollecting(db, card.intakeId, me.id))) {
       return void (await say(deps, channel, externalId, text.intakeGone, replyToken))
     }
@@ -648,6 +670,111 @@ export async function handleIntakeButton(deps: ChannelChatDeps, channel: ChatCha
     if (err instanceof HttpError) return void (await say(deps, channel, externalId, text.intakeGone, replyToken))
     throw err
   }
+}
+
+// --- Conversations: /new, /chats, switching ---------------------------------------------------------------------
+
+export type ChatCommand = 'new' | 'chats'
+
+/** `/new` / `/chats` (Telegram may add `@botname`), or the Thai words `แชทใหม่` / `เริ่มใหม่` and `รายการแชท`; null otherwise. */
+export function chatCommand(text: string): ChatCommand | null {
+  const t = text.trim().toLowerCase()
+  if (/^\/new(@\w+)?$/.test(t) || t === 'แชทใหม่' || t === 'แชตใหม่' || t === 'เริ่มใหม่') return 'new'
+  if (/^\/chats?(@\w+)?$/.test(t) || t === 'รายการแชท' || t === 'รายการแชต') return 'chats'
+  return null
+}
+
+/** Conversations listed by `/chats`. */
+export const CHATS_LISTED = 8
+/** A conversation button (`/chats`): switches the chat to that conversation. */
+const SWITCH_RE = /^yoda:s:([0-9a-f-]{36})$/
+
+const short = (s: string, n: number) => ([...s].length > n ? `${[...s].slice(0, n - 1).join('')}…` : s)
+
+async function runCommand(deps: ChannelChatDeps, me: Me, channel: ChatChannel, externalId: string, command: ChatCommand, replyToken: string | null): Promise<void> {
+  const { db } = deps
+  if (command === 'new') {
+    const id = await createOwnConversation(db, me, {})
+    await setActiveConversation(db, me, id)
+    await say(deps, channel, externalId, 'เริ่มบทสนทนาใหม่แล้ว พิมพ์คำถามหรือเรื่องที่ต้องการได้เลย\nStarted a new conversation. /chats lists your conversations.', replyToken)
+    return
+  }
+  const active = await activeConversation(db, me)
+  const list = (await listConversations(db, me, { ownOnly: true })).slice(0, CHATS_LISTED)
+  const lines = list.map((c, i) => `${i + 1}. ${c.id === active ? '▶ ' : ''}${short(c.title, 40)}`)
+  const quick: QuickReply[] = list.filter((c) => c.id !== active).map((c) => ({ label: short(c.title, 20), data: `yoda:s:${c.id}` }))
+  const body = [
+    'บทสนทนาล่าสุดของคุณ (▶ คือที่กำลังคุยอยู่) / Your recent conversations (▶ is the current one):',
+    ...lines,
+    '',
+    'กดปุ่มเพื่อสลับ หรือ /new เพื่อเริ่มใหม่ / Tap a button to switch, or /new to start a new one.',
+  ].join('\n')
+  try {
+    const reply: OutgoingReply = { texts: splitText(body, maxText(channel)), quickReplies: quick.length ? quick : undefined }
+    if (channel === 'line') await lineReply(deps, externalId, reply, replyToken ? { replyToken, at: now(deps) } : null, now(deps))
+    else await telegramReply({ ...deps }, externalId, reply)
+  } catch (err) {
+    log(channel, 'reply', err)
+  }
+}
+
+/** A conversation button pressed (`/chats`): later messages go to that conversation (it must be the person's own). */
+async function handleSwitch(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null): Promise<void> {
+  const { db, config } = deps
+  if (!(await chatOn(db, config, channel))) return
+  const text = fixedReplies(config.portalUrl)
+  const personId = await linkedPerson(db, channel, externalId)
+  const me = personId ? await personAsMe(db, personId) : null
+  if (!me) return void (await say(deps, channel, externalId, text.link, replyToken))
+  if (!audienceAllows(chatSettings(config, channel).audience, me.isStaff)) return void (await say(deps, channel, externalId, text.notAllowed, replyToken))
+  const id = SWITCH_RE.exec(data)![1]!
+  let title: string
+  try {
+    const c = await requireOwnConversation(db, me, id)
+    if (c.archivedAt) throw new HttpError(404, { error: 'not_found' })
+    title = c.title
+  } catch (err) {
+    if (err instanceof HttpError) return void (await say(deps, channel, externalId, 'ไม่พบบทสนทนานี้แล้ว ลอง /chats อีกครั้ง\nThat conversation is no longer available; try /chats again.', replyToken))
+    throw err
+  }
+  await setActiveConversation(db, me, id)
+  await say(deps, channel, externalId, `สลับไปที่: ${title}\nSwitched to: ${title}`, replyToken)
+}
+
+/**
+ * Sends one message of the person's conversation (e.g. a runner's result posted later) to their linked LINE /
+ * Telegram chats where chat is on for them, as a push; marked delivered on the first channel that took it. The
+ * conversation's title goes first when it is not the one the chat is on. Best effort: failures are logged by code.
+ */
+export async function pushToChannels(deps: ChannelChatDeps, personId: string, messageId: string): Promise<number> {
+  const { db } = deps
+  const me = await personAsMe(db, personId)
+  if (!me) return 0
+  const [m] = await db
+    .select({ m: messages, title: conversations.title })
+    .from(messages)
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .where(eq(messages.id, messageId))
+  if (!m) return 0
+  const links = await db.select({ channel: channelLinks.channel, externalId: channelLinks.externalId }).from(channelLinks).where(eq(channelLinks.personId, personId))
+  const active = await activeConversation(db, me)
+  let sent = 0
+  for (const link of links) {
+    const channel = link.channel as ChatChannel
+    if (channel !== 'line' && channel !== 'telegram') continue
+    if (!(await chatOn(db, deps.config, channel)) || !audienceAllows(chatSettings(deps.config, channel).audience, me.isStaff)) continue
+    const reply = await renderReply(deps, me, channel, m.m.text, m.m.authorKind, m.m.actions as ActionCard[], m.m.attachmentIds.length, m.m.id)
+    if (m.m.conversationId !== active) reply.texts = splitText(`[${m.title}]\n${reply.texts.join('\n')}`, maxText(channel))
+    try {
+      if (channel === 'line') await lineReply(deps, link.externalId, reply, null, now(deps))
+      else await telegramReply({ ...deps }, link.externalId, reply)
+      if (!sent) await db.update(messages).set({ source: channel }).where(eq(messages.id, m.m.id))
+      sent++
+    } catch (err) {
+      log(channel, 'push', err)
+    }
+  }
+  return sent
 }
 
 // --- Per-person options -----------------------------------------------------------------------------------------

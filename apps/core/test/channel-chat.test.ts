@@ -8,10 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 import { AiGateway } from '../src/ai/gateway.js'
 import { buildApp, type AppDeps } from '../src/app.js'
-import { channelChatIdle } from '../src/channel-chat/service.js'
+import { channelChatIdle, pushToChannels } from '../src/channel-chat/service.js'
+import { postMessage } from '../src/chat/service.js'
+import { runWork } from '../src/work/context.js'
 import { splitText } from '../src/channel-chat/platform.js'
 import { markerText, plainText } from '../src/channel-chat/render.js'
-import { aiCalls, attachments, channelChatBatches, channelLinks, departmentSettings, intakeSessions, messages, notificationChannelSettings, proposals, settingsAudit } from '../src/db/schema.js'
+import { aiCalls, attachments, channelChatBatches, channelLinks, departmentSettings, intakeSessions, messages, notificationChannelSettings, projects as projectsTable, proposals, settingsAudit } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
@@ -628,5 +630,88 @@ describe('chat from LINE / Telegram: intake buttons', () => {
     expect(after).toMatchObject({ state: 'collecting', version: s!.version + 1 })
     expect((await history(nurse)).slice(-2).map((m) => [m.authorKind, m.text])).toEqual([['person', 'แก้ไข'], ['ai', 'ต้องการแก้ส่วนไหนครับ']])
     expect(await db().select().from(proposals)).toHaveLength(0)
+  })
+})
+
+describe('chat from LINE / Telegram: several conversations', () => {
+  beforeEach(() => start())
+
+  const convs = async (who: Who): Promise<Conversation[]> => (await app.inject({ url: '/conversations', headers: auth(who) })).json()
+  const msgsOf = async (who: Who, id: string): Promise<Message[]> => (await app.inject({ url: `/conversations/${id}/messages`, headers: auth(who) })).json()
+
+  it('/new starts a conversation the next messages go to; /chats lists them with buttons that switch', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    play({ text: 'ตอบในห้องแรก' })
+    await tgWebhook(tgMsg({ text: 'เรื่องแรก' }))
+    await settle()
+    const [first] = await convs(dev)
+    expect((await msgsOf(dev, first!.id)).map((m) => m.text)).toContain('เรื่องแรก')
+
+    await tgWebhook(tgMsg({ text: '/new' }))
+    await settle()
+    expect(tg.messages.at(-1)!.text).toContain('เริ่มบทสนทนาใหม่แล้ว')
+    // The command itself is not a message, and costs no AI call.
+    const calls = model.doStreamCalls.length
+    play({ text: 'ตอบในห้องใหม่' })
+    await tgWebhook(tgMsg({ text: 'เรื่องที่สอง' }))
+    await settle()
+    expect(model.doStreamCalls.length).toBe(calls + 1)
+    const list = await convs(dev)
+    expect(list).toHaveLength(2)
+    const second = list.find((c) => c.id !== first!.id)!
+    expect((await msgsOf(dev, second.id)).map((m) => m.text)).toEqual(['เรื่องที่สอง', 'ตอบในห้องใหม่'])
+    expect((await msgsOf(dev, first!.id)).map((m) => m.text)).not.toContain('เรื่องที่สอง')
+
+    await tgWebhook(tgMsg({ text: '/chats@yoda_test_bot' }))
+    await settle()
+    expect(tg.messages.at(-1)!.text).toContain('▶')
+    const buttons = tg.buttons.at(-1)!
+    expect(buttons).toEqual([{ text: expect.any(String), data: `yoda:s:${first!.id}` }])
+    await tgWebhook({ update_id: ++seq, callback_query: { id: 'cb-s', from: { id: TG_CHAT }, data: `yoda:s:${first!.id}`, message: { message_id: 1, chat: { id: TG_CHAT, type: 'private' } } } })
+    await settle()
+    expect(tg.messages.at(-1)!.text).toContain('สลับไปที่')
+    play({ text: 'กลับมาห้องแรก' })
+    await tgWebhook(tgMsg({ text: 'ต่อเรื่องแรก' }))
+    await settle()
+    expect((await msgsOf(dev, first!.id)).map((m) => m.text)).toEqual(expect.arrayContaining(['ต่อเรื่องแรก', 'กลับมาห้องแรก']))
+  })
+
+  it('a switch button cannot reach someone else’s conversation', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    const other = (await app.inject({ method: 'POST', url: '/conversations/own', headers: auth(nurse), payload: {} })).json() as Conversation
+    await tgWebhook({ update_id: ++seq, callback_query: { id: 'cb-x', from: { id: TG_CHAT }, data: `yoda:s:${other.id}`, message: { message_id: 1, chat: { id: TG_CHAT, type: 'private' } } } })
+    await settle()
+    expect(tg.messages.at(-1)!.text).toContain('ไม่พบบทสนทนานี้แล้ว')
+    play({ text: 'ok' })
+    await tgWebhook(tgMsg({ text: 'สวัสดี' }))
+    await settle()
+    expect(await msgsOf(nurse, other.id)).toHaveLength(0)
+  })
+
+  it('a message posted later (a runner result) is pushed to the person’s chat, with the conversation title when it is not the active one', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    const c = (await app.inject({ method: 'POST', url: '/conversations/own', headers: auth(dev), payload: { title: 'งานคิวห้องยา' } })).json() as Conversation
+    await app.inject({ method: 'POST', url: '/conversations/own', headers: auth(dev), payload: {} })
+    await tgWebhook(tgMsg({ text: '/new' }))
+    await settle()
+    const id = await runWork(deps, { id: null, kind: 'ai' }, (ctx) => postMessage(ctx, { conversationId: c.id, authorKind: 'ai', authorId: null, text: 'ผลจาก runner: เสร็จแล้ว' }))
+    expect(await pushToChannels(deps, dev.id, id)).toBe(1)
+    expect(tg.messages.at(-1)!.text).toContain('[งานคิวห้องยา]')
+    expect(tg.messages.at(-1)!.text).toContain('ผลจาก runner: เสร็จแล้ว')
+  })
+
+  it('a project choice card becomes buttons that answer like typed text', async () => {
+    await link(nurse, 'telegram', String(TG_CHAT))
+    for (const name of ['Lab report', 'Lab web']) await app.inject({ method: 'POST', url: '/projects', headers: auth(admin), payload: { name } })
+    const ids = (await db().select().from(projectsTable)).map((p) => p.id)
+    play({ toolCalls: [{ name: 'ask_project_choice', input: { projectIds: ids } }] }, { text: 'หมายถึงระบบไหนครับ' })
+    await tgWebhook(tgMsg({ text: 'ระบบแล็บเข้าไม่ได้' }))
+    await settle()
+    const buttons = tg.buttons.at(-1)!
+    expect(buttons.map((b) => b.text)).toEqual(['Lab report', 'Lab web', 'ไม่ใช่ทั้งหมดนี้'])
+    play({ text: 'รับทราบ Lab web' })
+    await tgWebhook({ update_id: ++seq, callback_query: { id: 'cb-c', from: { id: TG_CHAT }, data: buttons[1]!.data, message: { message_id: 1, chat: { id: TG_CHAT, type: 'private' } } } })
+    await settle()
+    expect((await history(nurse)).map((m) => m.text)).toEqual(expect.arrayContaining(['Lab web', 'รับทราบ Lab web']))
   })
 })
