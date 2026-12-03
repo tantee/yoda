@@ -96,6 +96,12 @@ export interface CodeHost {
    * `max` files is refused (`bad_request`): such a change is never a routine infra change.
    */
   changeRequestFiles?(repo: HostRepoRef, n: number, max?: number): Promise<{ headSha: string; files: string[] }>
+  /**
+   * How the host protects production (infra changes D7, the readiness check): is the deploy `branch` protected (no
+   * force push), is the `environment` protected, and how many approvals its deployments require. A branch or
+   * environment the host does not know is unprotected (not an error).
+   */
+  productionProtection?(repo: HostRepoRef, input: { environment: string; branch: string }): Promise<ProductionProtection>
 
   /** Every available environment, or null when the list was cut off (then nothing may be pruned). */
   listEnvironments(repo: HostRepoRef): Promise<HostEnvironment[] | null>
@@ -135,3 +141,6 @@ export function decodeFile(content: string, size: number | undefined, maxBytes: 
 
 /** How a host's change request state reads in Yoda (GitHub's `closed` with a merge is `merged` already). */
 export const CHANGE_REQUEST_STATES: Record<string, MergeRequestState> = { opened: 'opened', locked: 'opened', reopened: 'opened', merged: 'merged', closed: 'closed' }
+
+/** What the code host enforces for production deploys (`productionProtection`). */
+export type ProductionProtection = { branchProtected: boolean; environmentProtected: boolean; requiredApprovals: number }

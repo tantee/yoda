@@ -23,6 +23,9 @@ export class FakeGitHub {
   readonly timeline = new Map<string, unknown[]>()
   readonly checkRuns = new Map<string, { status: string; conclusion: string | null }[]>()
   readonly statuses = new Map<string, { state: string }[]>()
+  /** Branch protection (`GET …/branches/:b/protection`) and environment protection rules (`GET …/environments/:name`), by `<repoId>/<name>`. */
+  readonly branchProtection = new Map<string, { allow_force_pushes: { enabled: boolean } }>()
+  readonly environmentRules = new Map<string, { type: string; reviewers?: unknown[] }[]>()
   readonly environments = new Map<number, { name: string; deployments: { id: number; ref: string; sha: string; production: boolean; created_at: string; status: string; url: string | null }[] }[]>()
   /** A commit graph for `compare`: each commit → the commits it contains (itself implied). */
   readonly commits = new Map<string, Set<string>>()
@@ -249,6 +252,14 @@ export class FakeGitHub {
     }
     if (rest[0] === 'commits' && rest[2] === 'check-runs') return send(200, { total_count: 0, check_runs: this.checkRuns.get(rest[1]!) ?? [] })
     if (rest[0] === 'commits' && rest[2] === 'status') return send(200, { state: 'pending', statuses: this.statuses.get(rest[1]!) ?? [] })
+    if (rest[0] === 'environments' && rest[1]) {
+      const rules = this.environmentRules.get(`${repo.id}/${decodeURIComponent(rest[1])}`)
+      return rules ? send(200, { name: decodeURIComponent(rest[1]), protection_rules: rules }) : send(404, { message: 'Not Found' })
+    }
+    if (rest[0] === 'branches' && rest[2] === 'protection') {
+      const p = this.branchProtection.get(`${repo.id}/${decodeURIComponent(rest[1]!)}`)
+      return p ? send(200, p) : send(404, { message: 'Branch not protected' })
+    }
     if (rest[0] === 'environments') {
       const envs = this.environments.get(repo.id) ?? []
       return send(200, { total_count: envs.length, environments: envs.map((e) => ({ name: e.name })) })

@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.31.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.32.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -416,26 +416,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.31.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.32.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.31.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.32.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.31.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.31.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.31.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.32.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.32.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.32.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.31.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.32.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.31.1 --dir /srv/yoda
+     sh install.sh --version 1.32.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.31.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.32.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -480,7 +480,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.31.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.32.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -996,7 +996,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.31.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.32.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1063,9 +1063,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.31.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.32.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.31.1` pins the release; without it, the latest):
+   (`--version 1.32.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1751,7 +1751,8 @@ expiring within 30 and 7 days (and expired ones), and about databases whose `las
 
 The AI can plan changes to **test, preview and dev** environments, and people approve them before anything is
 applied (phase C of the [infra assets proposal](design/infra-assets-proposal.md): D5, D8, D9, D11, D13, D14,
-D15). Production and shared hosts are never changed here. Every change follows the same path:
+D15). Production is changed as code only, with two approvers (section 8d); shared hosts are never changed here.
+Every change follows the same path:
 
 **plan (AI) → dry run → people approve → apply (pipeline or panel) → verify → roll back on failure**
 
@@ -1837,8 +1838,8 @@ and the database refuses any change row for production or a shared host other th
 
 **Policy per project** (its PM, or an admin; **Infrastructure → Change policy**): the most each environment allows:
 read only, as code only, or as code and directly (dev, preview and test default to both; production is at most "as
-code", and this release never changes production). The auto-approved routines and the files a change as code may
-touch (per repository linked to the project and per test-like environment) are set by admins only.
+code": section 8d). The auto-approved routines, the files a change as code may touch (per repository linked to the
+project and per environment) and the change windows are set by admins only.
 
 **Set up direct changes on an infra runner.**
 
@@ -1870,6 +1871,91 @@ Events (project timeline and audit): `infra.change.requested`, `planned`, `appro
 `verified`, `rolled_back`, `failed`, `cancelled`, `refused`, `dry_run`, `merged_unapproved`,
 `infra.emergency.recorded`, the asset audit's `protection_changed` and
 `project.infra_policy_changed`. Failures notify the person who asked and the approvers (`infra_alert`).
+
+## 8d. Production changes (1.32.0)
+
+Phase D of the [infra assets proposal](design/infra-assets-proposal.md): the AI may also plan a **production** change,
+**as code only** (D5). It reuses everything in section 8c (plan hash, head binding, path allow-lists, webhook-only
+pipeline results, rollbacks approved again) and adds:
+
+| Rule | What Yoda does |
+|---|---|
+| **As code only** (D5) | Production offers no direct panel action; the infra runner never takes a production step, and the database refuses a production row that is not as code, asked by a person (or its rollback), with a written reason. |
+| **A written reason** (D7) | The request needs **why it is needed** (at least 10 characters); approvers sign it with the plan. |
+| **Two approvers** (D7) | At least two different people: the project's **PM** (a real PM member, not an admin standing in) and, for each affected asset, an **owner** of it, or an **admin** (never for a patient-data asset, D14: only its own owner). The PM's approval does not count as an owner's: a PM who owns the asset still needs a second person. Neither may be the person who asked, anyone who **revised** the plan, or the person whose runner ran the plan (`self_approval`); each person approves once (`already_approved`). Until all are in, the change stays **awaiting approval** and the card lists who is still needed (`infra.change.signed` records each approval). |
+| **Revise** | **Request changes** keeps the **original requester**; the reviser is recorded (`revisedBy`) and is excluded from approving too. Urgency is never carried over: whoever revises sets it again, with their own reason. |
+| **Blast radius** (§6.3) | Each approver ticks that they checked what it affects, its downtime and its rollback (`blast_radius_ack_required`). |
+| **Change window** (D7) | An admin sets windows per environment (**Change policy → Change windows**: days and hours, Asia/Bangkok). Production needs at least one before a change can be asked for (`no_change_window`). Approvals outside it are refused (`outside_change_window`). |
+| **Urgent** | Only a **PM** of the project or an **admin** marks a change urgent (`urgent_pm_only`), with why it cannot wait; it may then be approved and merged outside the window. Each use is an audit event (`infra.change.urgent`, who and why), and admins see the count per project on the **Infrastructure** page (`GET /infra/changes/summary`). A failed production pipeline's revert plan is marked urgent by the system. |
+| **Merged without Yoda's approval** | A merge in GitLab/GitHub **before** Yoda's full approval (while planning included), of **another head** than the one approved, or **outside the window** when not urgent is never `done`: the change becomes **`merged_unapproved`** (`infra.change.merged_unapproved` with `merged_without_yoda_approval`, `merged_commit_differs` or `merged_outside_window`). The project's PMs, the assets' owners and **every admin** are alerted, its pipeline result is recorded (a failure still starts a revert plan), and a PM or an admin who neither asked for nor revised it **reviews** it after the fact like break-glass (`infra.change.reviewed`). This holds for every environment. |
+| **Test-like changes never touch production files** | A test, preview or dev change whose MR changes a file matching one of the repository's production globs is refused (`paths_touch_prod`, logged), even if the policy's globs overlap; the policy refuses test-like globs that overlap production's (`paths_overlap_prod`) and the editor warns as you type. |
+| **Production readiness** (D7) | Production paths for a repository, production changes and their approvals need the repository's **readiness check** to pass (`prod_not_ready`): the deploy branch is protected (no force push) and the production environment is protected with at least one required approval in GitLab/GitHub. |
+| **The code host** | Yoda never approves a production MR in GitLab/GitHub (`production` on the approval): the code host's own protection is the second gate, and the deploy job may also ask Yoda's **gate** (below). |
+| **Database backstop** | The database refuses an approved (or applying, verifying, done) production change unless at least two people approved **this plan hash**, neither of them its requester or a reviser (`infra_change_people`), and a trigger (`infra_changes_prod_guard`) also leaves out the plan run's runner owner. |
+| **Rollback** | A failed pipeline starts a revert plan that two people approve again; it is marked urgent so it can be approved outside the window. |
+| **Auto mode, drift** (D9, D11) | Auto mode never asks for a production change (`auto_never_prod`); the routine auto-approve list never applies to production; drift is never fixed automatically. |
+
+**Before the first production change**, an admin:
+
+1. **Protects production in the code host.** GitLab: protect the deploy branch (no force push), and make the
+   production environment a **protected environment** with at least one required approval (two recommended) for the
+   deploy job. GitHub: branch protection on the deploy branch, and an **environment** with **required reviewers**
+   (with *prevent self-review*). Yoda's approval is recorded in Yoda only and is never given in the code host for
+   production.
+2. Runs the **readiness check**: **Change policy → Production readiness → Check in GitLab/GitHub** for each repository
+   (`POST /projects/:id/infra-prod-readiness/:repoId`, body `{ "environment": "production", "branch": "main" }`;
+   defaults: `production` and the repository's default branch). Each check is an audit event
+   (`infra.prod.readiness_checked`). Run it again after changing the protection; a failing check blocks new
+   production changes and approvals.
+3. Sets the project's production level to **As code (MR) only** (the default), the **files** a change may touch in
+   production (**Files a change as code may touch**, e.g. `envs/prod/**`; never the CI file, and never overlapping a
+   test-like environment's files), and at least one **change window** for production.
+4. Makes sure every affected asset has an owner (**แก้ไขข้อมูล → owners**); a patient-data asset with no owner cannot
+   be approved.
+5. Optionally, adds **Yoda's gate** to the production deploy job (next paragraph).
+
+**The production deploy gate (optional, recommended).** **Change policy → Create gate token** gives a per-repository
+token (`yoda_ig_…`, shown once; creating a new one replaces it; `infra.gate.token_created`). Store it as a **masked,
+protected** CI variable `YODA_GATE_TOKEN`. Before deploying, the job asks whether the commit carries Yoda's complete
+two-person approval for a production change of that repository: `GET /api/infra/gate?commit=<sha>` with
+`Authorization: Bearer <token>` answers `{ "allowed": true|false, "reason", "changeId", "approvals" }`. The commit is
+allowed when it is the head both approvers approved, or the merge commit Yoda recorded from the merge webhook (so the
+job retries for a short while: the webhook may land after the pipeline starts). Every answer is an audit event
+(`infra.gate.checked`); a merge without the approvals answers `merged_unapproved`. GitLab:
+
+```yaml
+deploy-production:
+  stage: deploy
+  environment: production
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - |
+      for i in 1 2 3 4 5 6; do
+        answer=$(curl -fsS -H "Authorization: Bearer $YODA_GATE_TOKEN" \
+          "https://yoda.example.org/api/infra/gate?commit=$CI_COMMIT_SHA") && \
+          echo "$answer" | grep -q '"allowed":true' && break
+        echo "Yoda gate: not allowed yet ($answer)"; sleep 10
+        [ "$i" = 6 ] && exit 1
+      done
+    - ./deploy.sh production
+```
+
+GitHub Actions: the same `curl` loop in a step before the deploy step of the job that uses
+`environment: production`, with `${{ secrets.YODA_GATE_TOKEN }}` and `${{ github.sha }}`. The gate adds to the code
+host's protection; it does not replace it (a job without the step is not stopped by Yoda).
+
+**Break-glass** (D12) stays human: people act directly outside Yoda and record it afterwards with
+**บันทึกการแก้ไขฉุกเฉิน**. The project's PMs and the assets' owners are told, and a PM or an admin other than the
+person who recorded it **reviews** it on its card (`POST /infra-changes/:id/review`; `infra.emergency.reviewed`).
+The card shows "not reviewed yet" until then. The AI never has a break-glass path.
+
+**Reminders.** An emergency record or a `merged_unapproved` change not reviewed a day later is reminded **once a day**
+to the project's PMs and the assets' owners; after **3 days** every admin is reminded too, until someone reviews it.
+The admin summary on the **Infrastructure** page lists the reviews still due per project.
+
+The infra runner still holds no database credential and no production write credential (D4, D14): production is
+applied by its own pipeline only.
 
 ## 9. Email, LINE and Telegram
 

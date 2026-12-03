@@ -628,10 +628,21 @@
         "cancelled": "Change cancelled",
         "refused": "Out-of-scope plan refused",
         "dry_run": "Panel dry run passed",
-        "merged_unapproved": "MR merged without the approved commit"
+        "merged_unapproved": "MR merged without Yoda's approval (review needed)",
+        "signed": "Production change approved by one person (more needed)",
+        "urgent": "Change marked urgent (outside the change window)",
+        "reviewed": "Unapproved merge reviewed"
       },
       "emergency": {
-        "recorded": "Emergency change recorded"
+        "recorded": "Emergency change recorded",
+        "reviewed": "Emergency change reviewed"
+      },
+      "prod": {
+        "readiness_checked": "Production readiness checked"
+      },
+      "gate": {
+        "token_created": "Production deploy gate token created",
+        "checked": "Production deploy gate asked"
       }
     },
     "file_template": {
@@ -1851,7 +1862,8 @@
       "rejected": "Rejected",
       "expired": "Expired",
       "cancelled": "Cancelled",
-      "recorded": "Emergency record"
+      "recorded": "Emergency record",
+      "merged_unapproved": "Merged without approval"
     }
   },
   "stateView": {
@@ -4365,7 +4377,6 @@
         "goalHint": "For example: raise appt-api test memory to 2 GB, or reseed the test data",
         "goalMissing": "Say what should change",
         "environment": "Environment",
-        "noProd": "Production cannot be changed here",
         "assets": "Assets the plan may touch (scope)",
         "assetsHint": "A plan touching anything else is refused",
         "assetsMissing": "Choose at least one asset",
@@ -4377,7 +4388,16 @@
         "noRepo": "The project lets AI change no repository yet",
         "repoMissing": "Choose a repository",
         "patient": "An asset holds patient data: its owner must approve, and it cannot be changed directly",
-        "submit": "Let the AI plan it"
+        "submit": "Let the AI plan it",
+        "envHint": "Test-like environments: as code or directly; production: as code only, approved by two people",
+        "prodIntro": "Production: as code only. The project's PM and an owner of each asset (or an admin) approve, neither of them you, inside the change window. The production pipeline keeps its own protected approval in GitLab/GitHub.",
+        "reason": "Why it is needed",
+        "reasonHint": "The approvers read it; at least 10 characters",
+        "reasonMissing": "Write why the production change is needed",
+        "urgent": "Urgent: may be approved and merged outside the change window",
+        "urgentHint": "Only when it cannot wait; the reason is recorded",
+        "urgentReason": "Why it cannot wait",
+        "urgentReasonMissing": "Say why it cannot wait (at least 10 characters)"
       },
       "level": {
         "panel": "Directly through the panel (test-like only)",
@@ -4427,7 +4447,23 @@
         "pipeline_unknown": "No pipeline result for the merge commit within a day: people must check",
         "owner_or_admin_only": "Only the asset's owner or an admin changes its owners or turns off its patient-data flag",
         "panel_unsupported": "The panel does not support dry runs and an audit log: nothing was changed",
-        "repo_not_linked": "That repository is not linked to this project"
+        "repo_not_linked": "That repository is not linked to this project",
+        "auto_never_prod": "Auto mode never changes production",
+        "reason_required": "A production change needs a written reason",
+        "urgent_reason_required": "An urgent change says why it cannot wait",
+        "no_change_window": "An admin has not set a change window for production in this project",
+        "outside_change_window": "Outside the change window: approve during it, or ask again marked urgent",
+        "blast_radius_ack_required": "Acknowledge what the production change affects before approving",
+        "self_approval": "You asked for or revised this change (or your runner planned it): two other people approve production changes",
+        "already_approved": "You already approved this plan; another person must approve too",
+        "merged_outside_window": "The MR was merged outside the change window",
+        "not_reviewable": "This was already reviewed, or needs no review",
+        "self_review": "Someone other than the person who recorded, asked for or revised it reviews it",
+        "paths_touch_prod": "The MR changes production files: a test-like change never touches them",
+        "paths_overlap_prod": "A test-like environment's files overlap production's: make the paths distinct",
+        "prod_not_ready": "This repository's production is not protected in GitLab/GitHub yet: an admin runs the readiness check",
+        "urgent_pm_only": "Only a PM of the project or an admin marks a change urgent",
+        "merged_unapproved": "Merged without Yoda's approval"
       },
       "card": {
         "title": "Change plan",
@@ -4464,7 +4500,28 @@
         "rejectReason": "Reason (optional)",
         "reviseHint": "This plan is rejected and the AI plans again with your note",
         "reviseNote": "What should change in the plan",
-        "hostSkipped": "not approved in GitLab/GitHub (the requester's own approval)"
+        "hostSkipped": "not approved in GitLab/GitHub (the requester's own approval)",
+        "prod": "Production",
+        "urgent": "Urgent",
+        "requestReason": "Why",
+        "urgentReason": "Why it cannot wait",
+        "stillNeeded": "Still needed",
+        "asPm": "PM",
+        "asOwner": "owner",
+        "asAdmin": "admin",
+        "hostProduction": "not approved in GitLab/GitHub (production: its pipeline's own approval)",
+        "ackTitle": "Approve a production change",
+        "ackIntro": "Check what it affects before you approve:",
+        "ack": "I have checked what this change affects, its downtime and how to roll it back",
+        "review": "Review after the fact",
+        "notReviewed": "Not reviewed yet (a PM or an admin reviews it)",
+        "reviewAction": "Review",
+        "reviewHint": "Check what was changed and why, against what is there now",
+        "reviewNote": "What you checked",
+        "urgentBy": "set by {name}",
+        "revisedBy": "Revised by",
+        "requestedBy": "asked by {name}",
+        "reviseUrgentHint": "Urgency is not carried over: set it again with your reason"
       },
       "dry": {
         "pending": "Waiting",
@@ -4492,12 +4549,48 @@
           "code": "As code (MR) only",
           "panel": "As code, or directly through the panel"
         },
-        "prodHint": "AI changes to production are not enabled in this phase",
+        "prodHint": "Production is changed as code only, approved by two people inside a change window",
         "autoApprove": "Routine actions auto-approved (dev and preview only)",
         "autoApproveHint": "Never for changes the system starts, nor for patient-data assets",
         "adminOnly": "Only admins change this list",
         "codePaths": "Files a change as code may touch",
-        "codePathsHint": "One pattern per line (* and ** wildcards). An MR touching any other file is refused. Empty: no changes as code there."
+        "codePathsHint": "One pattern per line (* and ** wildcards). An MR touching any other file is refused. Empty: no changes as code there.",
+        "windows": "Change windows",
+        "windowsHint": "When approvals and merges may happen (Asia/Bangkok). Production needs at least one; urgent changes may go outside.",
+        "days": "Days",
+        "start": "From",
+        "end": "Until",
+        "addWindow": "Add a window",
+        "removeWindow": "Remove this window",
+        "badWindow": "Each window needs days and an end after its start",
+        "day": {
+          "1": "Mon",
+          "2": "Tue",
+          "3": "Wed",
+          "4": "Thu",
+          "5": "Fri",
+          "6": "Sat",
+          "7": "Sun"
+        },
+        "readiness": "Production readiness",
+        "ready": "Protected",
+        "notReady": "Not protected",
+        "notChecked": "Not checked yet: production paths need a passing check",
+        "check": {
+          "run": "Check in GitLab/GitHub",
+          "branch_protected": "deploy branch protected",
+          "branch_unprotected": "deploy branch not protected (or force push allowed)",
+          "environment_protected": "production environment protected",
+          "environment_unprotected": "production environment not protected",
+          "no_required_approvals": "no required deploy approval",
+          "check_failed": "GitLab/GitHub could not be asked"
+        },
+        "gate": {
+          "create": "Create gate token",
+          "replace": "Replace gate token",
+          "once": "Gate token for {repo}: store it as a masked CI variable now; it is not shown again"
+        },
+        "overlap": "These test-like paths overlap production's; saving is refused until they are distinct:"
       },
       "routine": {
         "reseed": "Reseed test data",
@@ -4514,6 +4607,21 @@
         "reason": "Why it could not wait",
         "when": "When",
         "save": "Record"
+      },
+      "needs": {
+        "prod_pm": "the project's PM",
+        "prod_owner": "an owner of {name} (or an admin)",
+        "prod_second_person": "a second person",
+        "change_window": "the change window (closed now)",
+        "merge_review": "A PM or an admin reviews this merge after the fact"
+      },
+      "summary": {
+        "title": "Infrastructure changes (last 30 days)",
+        "project": "Project",
+        "prodChanges": "Production changes",
+        "urgent": "Urgent",
+        "mergedUnapproved": "Merged without approval",
+        "reviewsDue": "Reviews due"
       }
     }
   },

@@ -1,5 +1,5 @@
 import type { PipelineStatus } from '@yoda/shared'
-import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit } from '../code-hosts/host.js'
+import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection } from '../code-hosts/host.js'
 import { GitHubError, type GitHubAs, type GitHubClient } from './client.js'
 
 /**
@@ -247,6 +247,24 @@ export class GitHubHost implements CodeHost {
   /** An approving review (at `sha` when given). GitHub refuses one on the account's own pull request. */
   async approveChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<void> {
     await this.client.request('POST', `/repos/${enc(repo.path)}/pulls/${n}/reviews`, { event: 'APPROVE', ...(sha ? { commit_id: sha } : {}), body: 'Approved in Yoda (infra change plan).' }, { as: this.as(repo) })
+  }
+
+  /** Branch protection (no force push) and the environment's required reviewers (a reviewer rule counts as one approval). */
+  async productionProtection(repo: HostRepoRef, input: { environment: string; branch: string }): Promise<ProductionProtection> {
+    const get = async <T>(path: string): Promise<T | null> => {
+      try {
+        return (await this.client.request<T>('GET', `/repos/${enc(repo.path)}/${path}`, undefined, { as: this.as(repo) })).data
+      } catch (err) {
+        if (err instanceof GitHubError && err.status === 404) return null
+        throw err
+      }
+    }
+    const [branch, env] = await Promise.all([
+      get<{ allow_force_pushes?: { enabled?: boolean } }>(`branches/${encodeURIComponent(input.branch)}/protection`),
+      get<{ protection_rules?: { type: string; reviewers?: unknown[] }[] }>(`environments/${encodeURIComponent(input.environment)}`),
+    ])
+    const reviewers = (env?.protection_rules ?? []).some((r) => r.type === 'required_reviewers' && (r.reviewers?.length ?? 0) > 0)
+    return { branchProtected: !!branch && !branch.allow_force_pushes?.enabled, environmentProtected: (env?.protection_rules?.length ?? 0) > 0, requiredApprovals: reviewers ? 1 : 0 }
   }
 
   /** Opens the pull request; GitHub's 422 "already exists" returns the open one for that branch (idempotent). */

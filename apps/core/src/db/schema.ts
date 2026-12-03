@@ -1923,7 +1923,7 @@ export const infraAudit = pgTable(
 )
 
 /**
- * An infrastructure change (infra assets §6, phase C): the plan an `infra-change` agent task made, who approved which
+ * An infrastructure change (infra assets §6, phases C and D): the plan an `infra-change` agent task made, who approved which
  * plan hash, the merge request (level C) or panel action (level T), and what apply, verify and rollback reported.
  * Also emergency changes people recorded afterwards (D12). Rows are never deleted (a trigger refuses it, §6.9).
  */
@@ -1963,6 +1963,21 @@ export const infraChanges = pgTable(
     appliedAt: timestamp('applied_at', { withTimezone: true }),
     verifyResult: jsonb('verify_result').$type<InfraStepResult>(),
     rollbackResult: jsonb('rollback_result').$type<InfraStepResult>(),
+    /** Production (D7): the written reason, and urgency (approve and merge outside the change window) with its reason. */
+    requestReason: text('request_reason'),
+    urgent: boolean('urgent').notNull().default(false),
+    urgentReason: text('urgent_reason'),
+    /** Who set urgency (a PM or an admin): never carried over by a revise. */
+    urgentBy: uuid('urgent_by').references(() => people.id, { onDelete: 'set null' }),
+    /** The people who revised the plan (the requester stays the original one): none of them may approve it. */
+    revisedBy: uuid('revised_by').array().notNull().default(sql`'{}'::uuid[]`),
+    /**
+     * Emergency records (D12) and unapproved merges: the review after the fact by a PM or an admin other than the
+     * person who recorded (or asked for) it.
+     */
+    reviewedBy: uuid('reviewed_by').references(() => people.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewNote: text('review_note'),
     /** The change this one rolls back. */
     rollbackOf: uuid('rollback_of').references((): AnyPgColumn => infraChanges.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1975,8 +1990,20 @@ export const infraChanges = pgTable(
     check('infra_changes_origin_check', sql`${t.origin} in ('person', 'auto', 'rollback', 'emergency')`),
     check('infra_changes_environment_check', sql`${t.environment} in (${list(AssetEnvironment.options)})`),
     check('infra_changes_assets_check', sql`cardinality(${t.assetIds}) between 1 and 20`),
-    // D5: only a record of an emergency change made outside Yoda names production or a shared host.
-    check('infra_changes_test_like_check', sql`${t.origin} = 'emergency' or ${t.environment} in ('test', 'preview', 'dev')`),
+    // D5: a shared host only in an emergency record; production only in one, or as code asked by a person (or its
+    // rollback) with a written reason: never a panel action, never auto mode (D9).
+    check(
+      'infra_changes_test_like_check',
+      sql`${t.origin} = 'emergency' or ${t.environment} in ('test', 'preview', 'dev') or (${t.environment} = 'prod' and ${t.level} = 'code' and ${t.origin} in ('person', 'rollback') and ${t.step} is null and ${t.requestReason} is not null)`,
+    ),
+    // D7: Yoda approves (and applies) a production change only with at least two different people who approved this
+    // plan hash, none of them its requester or a reviser (`infra_change_people`, 0049; the trigger
+    // `infra_changes_prod_guard` also leaves out the plan run's runner owner). A merge people made in the code host
+    // without that is `merged_unapproved`, never `done`.
+    check(
+      'infra_changes_prod_approvals_check',
+      sql`${t.environment} <> 'prod' or ${t.origin} = 'emergency' or ${t.state} not in ('approved', 'applying', 'verifying', 'done') or infra_change_people(${t.approvals}, ${t.planHash}, ${t.requestedBy}, ${t.revisedBy}) >= 2`,
+    ),
     uniqueIndex('infra_changes_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
     index('infra_changes_project_idx').on(t.projectId, t.createdAt),
     index('infra_changes_assets_idx').using('gin', t.assetIds),
@@ -2013,3 +2040,31 @@ export const chatRepoReads = pgTable(
   },
   (t) => [index('chat_repo_reads_project_idx').on(t.projectId, t.createdAt)],
 )
+
+/**
+ * Production readiness of a repository (D7): the last check that the code host protects production (a protected
+ * deploy branch, and a production environment with required approvals). Production paths need `ok`.
+ */
+export const infraProdReadiness = pgTable('infra_prod_readiness', {
+  repoId: uuid('repo_id')
+    .primaryKey()
+    .references(() => projectRepos.id, { onDelete: 'cascade' }),
+  environment: text('environment').notNull(),
+  branch: text('branch').notNull(),
+  ok: boolean('ok').notNull(),
+  detail: jsonb('detail').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  checkedBy: uuid('checked_by').references(() => people.id, { onDelete: 'set null' }),
+  checkedAt: timestamp('checked_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/** The production deploy job's gate token of a repository (`GET /infra/gate`): only its hash is stored. */
+export const infraGateTokens = pgTable('infra_gate_tokens', {
+  repoId: uuid('repo_id')
+    .primaryKey()
+    .references(() => projectRepos.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull().unique(),
+  prefix: text('prefix').notNull(),
+  createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+})

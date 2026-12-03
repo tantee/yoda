@@ -426,8 +426,8 @@ export const EventType = z.enum([
    * scope; and an emergency change people recorded afterwards (D12).
    */
   'infra.change.requested', 'infra.change.planned', 'infra.change.approved', 'infra.change.rejected', 'infra.change.applied',
-  'infra.change.verified', 'infra.change.rolled_back', 'infra.change.failed', 'infra.change.cancelled', 'infra.change.refused', 'infra.change.dry_run', 'infra.change.merged_unapproved',
-  'infra.emergency.recorded',
+  'infra.change.verified', 'infra.change.rolled_back', 'infra.change.failed', 'infra.change.cancelled', 'infra.change.refused', 'infra.change.dry_run', 'infra.change.merged_unapproved', 'infra.change.signed', 'infra.change.urgent', 'infra.change.reviewed', 'infra.prod.readiness_checked', 'infra.gate.token_created', 'infra.gate.checked',
+  'infra.emergency.recorded', 'infra.emergency.reviewed',
   /**
    * Runner step files (1.30): a project template was saved or archived (payload `{ templateId, key, version }`); a
    * person chose to run a step without its files (`task.text_only`, payload `{ agentTaskId? }`); a runner handed back

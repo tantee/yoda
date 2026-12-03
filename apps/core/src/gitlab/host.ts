@@ -1,4 +1,4 @@
-import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit } from '../code-hosts/host.js'
+import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection } from '../code-hosts/host.js'
 import type { GitLabClient } from './client.js'
 
 /**
@@ -85,6 +85,13 @@ export class GitLabHost implements CodeHost {
 
   async approveChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<void> {
     await this.client.approveMergeRequest(repo.externalId, n, sha)
+  }
+
+  /** Protected branch (no force push) and protected environment; approvals: the larger of the count and the rules' sum. */
+  async productionProtection(repo: HostRepoRef, input: { environment: string; branch: string }): Promise<ProductionProtection> {
+    const [branch, env] = await Promise.all([this.client.protectedBranch(repo.externalId, input.branch), this.client.protectedEnvironment(repo.externalId, input.environment)])
+    const rules = (env?.approval_rules ?? []).reduce((n, r) => n + (r.required_approvals ?? 0), 0)
+    return { branchProtected: !!branch && !branch.allow_force_push, environmentProtected: !!env, requiredApprovals: Math.max(env?.required_approval_count ?? 0, rules) }
   }
 
   async listEnvironments(repo: HostRepoRef): Promise<HostEnvironment[] | null> {
