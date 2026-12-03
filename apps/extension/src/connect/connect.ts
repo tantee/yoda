@@ -5,9 +5,52 @@ import { PublicConfig } from '@yoda/shared'
  * service worker: `permissions.request` and `launchWebAuthFlow` need the click's user activation.
  */
 
-export type ConnectResult =
-  | { ok: true; profileId: string }
-  | { ok: false; reason: 'invalid' | 'insecure' | 'permission_needed' | 'not_yoda' | 'extension_disabled' | 'cancelled' | 'state_mismatch' | 'exchange_failed' | 'unreachable' }
+export type ConnectFailure =
+  | 'invalid'
+  | 'insecure'
+  | 'permission_needed'
+  | 'not_yoda'
+  | 'extension_disabled'
+  | 'extension_not_allowed'
+  | 'not_staff'
+  | 'redirect_mismatch'
+  /** The person closed the auth window or pressed Cancel on Yoda's page; nothing else. */
+  | 'cancelled'
+  /** Yoda's page (or its sign-in) answered an error, so Chrome closed the auth flow before it finished. */
+  | 'page_failed'
+  /** The auth flow ended without an answer from Yoda's page (no code, no reason). */
+  | 'no_answer'
+  | 'state_mismatch'
+  | 'exchange_failed'
+  | 'unreachable'
+
+export type ConnectResult = { ok: true; profileId: string } | { ok: false; reason: ConnectFailure; detail?: string }
+
+/** The `error=` values Yoda's connect page sends back (portal utils/extensionConnect.ts ConnectRefusal). */
+const REFUSALS: Record<string, ConnectFailure> = {
+  access_denied: 'cancelled',
+  extension_not_allowed: 'extension_not_allowed',
+  not_staff: 'not_staff',
+  redirect_mismatch: 'redirect_mismatch',
+  extension_disabled: 'extension_disabled',
+}
+
+/** What the auth flow's redirect says: a refusal Yoda named, or `no_answer` for one it did not. */
+export function refusalOf(error: string): ConnectFailure {
+  return Object.hasOwn(REFUSALS, error) ? REFUSALS[error]! : 'no_answer'
+}
+
+/**
+ * Why `launchWebAuthFlow` threw. Chrome rejects with "The user did not approve access." only when the person closed
+ * the window; "Authorization page could not be loaded." when a page in the flow answered 4xx/5xx or failed to load
+ * (it then closes the window, often before showing it). Anything else is reported as the page not finishing.
+ */
+export function authFlowFailure(err: unknown): { reason: ConnectFailure; detail?: string } {
+  const message = err instanceof Error ? err.message : String(err ?? '')
+  if (/did not approve/i.test(message)) return { reason: 'cancelled' }
+  if (/could not be loaded/i.test(message)) return { reason: 'page_failed', detail: message.slice(0, 200) }
+  return { reason: 'no_answer', detail: message.slice(0, 200) || undefined }
+}
 
 /** HTTPS, or plain http only to localhost / 127.0.0.1 (any port); paths are dropped. A bare host means https. */
 export function normaliseYodaUrl(input: string): { ok: true; origin: string } | { ok: false; reason: 'invalid' | 'insecure' } {
@@ -100,18 +143,28 @@ async function finishConnect(origin: string, granted: Promise<boolean>, hadIt: P
   let back: string | undefined
   try {
     back = await chrome.identity.launchWebAuthFlow({ url: url.toString(), interactive: true })
-  } catch {
-    // The tester closed the window, or Yoda's page never redirected back.
-    return { ok: false, reason: 'cancelled' }
+  } catch (err) {
+    // A closed window is the only 'cancelled'; an error page in the flow (Yoda or its sign-in) is not.
+    return { ok: false, ...authFlowFailure(err) }
   }
-  if (!back) return { ok: false, reason: 'cancelled' }
+  if (!back) return { ok: false, reason: 'no_answer' }
   const result = new URL(back).searchParams
   if (result.get('state') !== state) return { ok: false, reason: 'state_mismatch' }
-  if (result.get('error')) return { ok: false, reason: 'cancelled' }
+  const error = result.get('error')
+  if (error) return { ok: false, reason: refusalOf(error) }
   const code = result.get('code')
-  if (!code) return { ok: false, reason: 'cancelled' }
+  if (!code) return { ok: false, reason: 'no_answer' }
 
   // The worker exchanges the code and stores the tokens; this page never keeps them.
   const r = (await chrome.runtime.sendMessage({ type: 'profile.exchange', origin, code, verifier, browserLabel: label })) as { ok: boolean; profileId?: string }
   return r?.ok && r.profileId ? { ok: true, profileId: r.profileId } : { ok: false, reason: 'exchange_failed' }
+}
+
+/**
+ * The options page's message for a failed connect: the reason's own text (with this extension's ID, for an admin to
+ * allow), then Chrome's words when Chrome gave any, for whoever reads the screenshot.
+ */
+export function connectErrorText(t: (key: string, named: Record<string, unknown>) => string, reason: ConnectFailure, detail?: string): string {
+  const text = t(`connect.error.${reason}`, { id: chrome.runtime.id })
+  return detail ? `${text} (${detail})` : text
 }

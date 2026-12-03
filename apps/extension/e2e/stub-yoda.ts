@@ -18,6 +18,11 @@ export class StubYoda {
   readonly access = new Set<string>()
   readonly refresh = new Set<string>()
   rules: MappingRule[] = []
+  /**
+   * How /extension/connect answers: the approve page, a refusal sent back as `error=<reason>` (as the portal's
+   * "Back to the extension" does), or a 400 page (as Keycloak did for the 1.31.1 report).
+   */
+  connectMode: 'approve' | 'refuse_not_allowed' | 'error_page' = 'approve'
   private server: Server | null = null
   url = ''
 
@@ -92,6 +97,14 @@ export class StubYoda {
       if (!parsed.success || parsed.data.redirectUri !== chromiumappRedirect(parsed.data.extensionId)) {
         r.writeHead(400, { 'content-type': 'text/html' })
         return void r.end('<p data-testid="connect-error">bad request</p>')
+      }
+      if (this.connectMode === 'error_page') {
+        r.writeHead(400, { 'content-type': 'text/html' })
+        return void r.end('<p>Invalid parameter: redirect_uri</p>')
+      }
+      if (this.connectMode === 'refuse_not_allowed') {
+        r.writeHead(302, { location: `${parsed.data.redirectUri}?error=extension_not_allowed&state=${encodeURIComponent(parsed.data.state)}` })
+        return void r.end()
       }
       const code = token('yoda_xc_')
       this.codes.set(code, { challenge: parsed.data.codeChallenge, ext: parsed.data.extensionId })

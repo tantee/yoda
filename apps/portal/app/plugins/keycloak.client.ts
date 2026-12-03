@@ -1,6 +1,7 @@
 import type { PublicConfig } from '@yoda/shared'
 import Keycloak from 'keycloak-js'
 import { loginLocale } from '~/utils/loginLocale'
+import { stashConnectQuery } from '~/utils/extensionConnect'
 import { hashWithoutOAuth } from '~/utils/oauthFragment'
 import { bootPlan, loadPublicConfig } from '~/utils/publicConfig'
 
@@ -21,6 +22,12 @@ export default defineNuxtPlugin(async () => {
   if (plan.kind !== 'keycloak') {
     if (plan.kind === 'error') bootError.value = plan.error
     return { provide: { keycloak: null as unknown as Keycloak } }
+  }
+  // Yoda Tester's approve page: its query (state=…) must not reach Keycloak inside redirect_uri (utils/extensionConnect).
+  try {
+    stashConnectQuery(window.location, window.sessionStorage, (url) => window.history.replaceState(window.history.state, '', url))
+  } catch {
+    // sessionStorage itself can throw (blocked site data): the page works as before
   }
   const keycloak = new Keycloak(plan.options)
   // Redirects to Keycloak when not authenticated; resolves once logged in.

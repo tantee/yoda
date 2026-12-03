@@ -23,11 +23,16 @@
       "insecure": "It must be https (or http://localhost for testing)",
       "permission_needed": "Allow the extension to reach this Yoda first",
       "not_yoda": "This address is not a Yoda",
-      "extension_disabled": "The extension is turned off in this Yoda",
+      "extension_disabled": "The extension is turned off in this Yoda. Ask a Yoda admin to turn it on (Settings → Yoda Tester)",
       "cancelled": "Connection cancelled",
       "state_mismatch": "The connection did not match the request; try again",
       "exchange_failed": "Could not connect; try again",
-      "unreachable": "Cannot reach Yoda; check the address or the network"
+      "unreachable": "Cannot reach Yoda; check the address or the network",
+      "extension_not_allowed": "This Yoda does not allow this extension (ID {id}). Ask a Yoda admin to add the ID under Settings → Yoda Tester → Allowed extension IDs, or install Yoda Tester from Yoda's Yoda Tester page",
+      "not_staff": "Only Yoda staff can connect Yoda Tester; your account is not staff",
+      "redirect_mismatch": "Yoda refused the extension's return address. Install Yoda Tester again from Yoda's Yoda Tester page",
+      "page_failed": "Yoda's connect page or its sign-in answered with an error, so Chrome closed the window. Sign in to Yoda in a normal tab, then try again; if it keeps happening, tell a Yoda admin",
+      "no_answer": "Yoda's page closed without finishing the connection; try again"
     }
   },
   "options": {

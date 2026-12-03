@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { normaliseYodaUrl, onConnectClick, type ConnectResult } from '../connect/connect'
+import { connectErrorText, normaliseYodaUrl, onConnectClick, type ConnectResult } from '../connect/connect'
 
 /** Connect to a Yoda: the address is checked as typed and its origin shown in large text before approving (T9). */
 const emit = defineEmits<{ connected: [profileId: string] }>()
@@ -20,7 +20,7 @@ function connect() {
   onConnectClick(url.value)
     .then((r: ConnectResult) => {
       if (r.ok) emit('connected', r.profileId)
-      else error.value = t(`connect.error.${r.reason}`)
+      else error.value = connectErrorText(t, r.reason, r.detail)
     })
     .finally(() => {
       busy.value = false
