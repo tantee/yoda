@@ -8,7 +8,7 @@ import { buildReport, type ReportForm } from '../report/build-report'
 import { defaultDeps, sendReport } from '../report/send'
 import { onConnectClick } from '../connect/connect'
 import { getProfile, type Profile } from '../sw/store'
-import { deleteDraft } from '../drafts/db'
+import { bufferPending, deleteDraft, videoPending } from '../drafts/db'
 import { defaultIncludeQuery, savedFromDraft } from '../local/package'
 import { getReport, putReport, StorageFullError } from '../local/reports'
 import ReviewPanel, { type ReviewFile } from './ReviewPanel.vue'
@@ -115,8 +115,7 @@ function doReconnect() {
 const mosaicPending = computed(
   () =>
     !production.value &&
-    ((form.value.attach.video && !!props.draft.video && !!props.draft.videoRegions?.length) ||
-      (form.value.attach.buffer && !!props.draft.buffer?.length && !!props.draft.bufferRegions?.some((r) => r?.length))),
+    ((form.value.attach.video && !!props.draft.video && videoPending(props.draft)) || (form.value.attach.buffer && !!props.draft.buffer?.length && bufferPending(props.draft))),
 )
 /** Saving locally needs no Yoda: a title, the check, and no unapplied video mosaic. */
 const canSave = computed(() => !!form.value.title.trim() && form.value.confirmedNoPatientData && !mosaicPending.value && !saving.value && !sending.value)

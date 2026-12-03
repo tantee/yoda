@@ -432,6 +432,14 @@ extension, or it stops by itself. In the editor, drag a box over anything to hid
 timeline, then press **Apply mosaic** before sending: a video with boxes not yet applied cannot be sent. If the
 mosaic cannot be applied, send without the video or use a still frame instead.
 
+Since 1.35.0 the editor can also **Trim** the clip (two handles on a timeline; playback stays inside them) and
+**Crop** it (pick the Crop tool, drag the area to keep; Tab to it and use the arrow keys to move it, Shift + arrows to
+resize). The panel shows the result's length, frame size and about how big it is; **Apply edits** burns trim, crop
+and mosaic in together, and a video with edits not applied cannot be sent. If **Record** fails, the popup now says
+why: for example Chrome needs the toolbar icon clicked again on this page (the first time after allowing tab
+recording, or after the page moved to another site). Where it shows **Site … is not allowed yet**, press **Allow this
+site**: a recording that the page redirects there (a login page, say) then keeps going instead of being discarded.
+
 **Which project.** The extension picks the project from the page's address: from the application URLs and
 GitLab environments of your projects in Yoda, or from rules you add yourself in the extension's settings
 (**URL mapping**, with a tester that shows which rule wins and why). You can always change the project before

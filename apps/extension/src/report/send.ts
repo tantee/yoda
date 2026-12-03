@@ -1,5 +1,5 @@
 import { DefectReportCreated, encodeDefectForm, type DefectReportCreate } from '@yoda/shared'
-import { deleteDraft, getDraft } from '../drafts/db'
+import { bufferPending, deleteDraft, getDraft, videoPending } from '../drafts/db'
 import type { ReportFile } from './build-report'
 
 /**
@@ -36,14 +36,14 @@ export async function sendReport(draftId: string, report: DefectReportCreate, fi
   // The stored draft is the truth, not this tab's copy: another editor tab may have added mosaic regions, or
   // applied them (then this tab's video is the unmosaicked original).
   const video = files.find((f) => f.name === 'video.webm')
-  if (video && (draft.videoRegions?.length || !draft.video || !(await sameBytes(video.data, draft.video)))) return { ok: false, error: 'mosaic_not_applied' }
+  if (video && (videoPending(draft) || !draft.video || !(await sameBytes(video.data, draft.video)))) return { ok: false, error: 'mosaic_not_applied' }
   // Each buffer segment likewise: no pending regions on the stored one, and the very bytes stored.
   for (const f of files) {
     const n = /^buffer-(\d+)\.webm$/.exec(f.name)
     if (!n) continue
     const i = Number(n[1]) - 1
     const stored = draft.buffer?.[i]
-    if (draft.bufferRegions?.[i]?.length || !stored || !(await sameBytes(f.data, stored))) return { ok: false, error: 'mosaic_not_applied' }
+    if (bufferPending(draft, i) || !stored || !(await sameBytes(f.data, stored))) return { ok: false, error: 'mosaic_not_applied' }
   }
   const r = await postDefect(draft.idempotencyKey, report, files, deps)
   if (r.ok) await deleteDraft(draftId)

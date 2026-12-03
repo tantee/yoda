@@ -3,7 +3,7 @@ import { strToU8, zipSync, type Zippable } from 'fflate'
 import { detectBuild } from '../capture/build'
 import { backendBuilds } from '../capture/logs'
 import { stripQuery } from '../capture/metadata'
-import type { Draft } from '../drafts/db'
+import { bufferPending, videoPending, type Draft } from '../drafts/db'
 import type { ReportFile, ReportForm } from '../report/build-report'
 import type { SavedFile, SavedReport } from './reports'
 
@@ -59,9 +59,9 @@ export function savedFromDraft(
   const add = (role: SavedFile['role'], name: string, type: string, blob: Blob) => files.push({ id: fileId(), role, name, type, blob })
   if (form.attach.screenshot) for (const img of ctx.images) add(img.role, img.role === 'screenshot_full' ? 'screenshot-full.png' : 'screenshot.png', 'image/png', img.blob)
   if (!production) {
-    if (form.attach.video && draft.video && draft.videoRegions?.length) throw new Error('mosaic_not_applied')
+    if (form.attach.video && draft.video && videoPending(draft)) throw new Error('mosaic_not_applied')
     if (form.attach.video && draft.video) add('video', 'video.webm', 'video/webm', draft.video)
-    if (form.attach.buffer && draft.buffer?.length && draft.bufferRegions?.some((r) => r?.length)) throw new Error('mosaic_not_applied')
+    if (form.attach.buffer && draft.buffer?.length && bufferPending(draft)) throw new Error('mosaic_not_applied')
     if (form.attach.buffer) draft.buffer?.forEach((b, i) => add('buffer', `buffer-${i + 1}.webm`, 'video/webm', b))
   }
   const consoleLog = redactConsole(draft.console)

@@ -182,7 +182,7 @@
       "rateLimited": "Too many reports; wait {s} seconds",
       "network": "Sending failed (network); the draft is kept, try again",
       "other": "Sending failed; the draft is kept",
-      "mosaicNotApplied": "Apply the mosaic to the video first, or untick the video"
+      "mosaicNotApplied": "Apply the video edits (mosaic, trim, crop) first, or untick the video"
     },
     "testing": "Testing work item",
     "testingHint": "The change you were testing on this test site. The defect is linked to it.",
@@ -287,7 +287,22 @@
     "failedText": "The video is never sent with the regions unapplied. Send the report without the video, or use one still frame with the regions hidden.",
     "sendWithout": "Send without video",
     "useStill": "Use a still frame",
-    "stillAt": "Frame at {s} s"
+    "stillAt": "Frame at {s} s",
+    "editTitle": "Edit the video",
+    "tool": "Tool on the video",
+    "toolMosaic": "Mosaic",
+    "toolCrop": "Crop",
+    "cropHint": "Drag a rectangle on the video to keep only that area. Tab to the rectangle, then use the arrow keys to move it, or Shift + arrow keys to resize it",
+    "trim": "Trim",
+    "trimReset": "Keep the whole clip",
+    "cropReset": "Keep the whole frame",
+    "cropNone": "Whole frame",
+    "cropSize": "{w}×{h} px",
+    "cropBox": "Kept area {w}×{h} px: arrow keys move it, Shift + arrow keys resize it",
+    "result": "Result: {s} s · {w}×{h} · about {size}",
+    "applyEdit": "Apply edits",
+    "editPending": "Apply the edits before sending, or keep the whole clip and frame",
+    "edited": "Video trimmed and cropped: {s} s · {size}"
   },
   "local": {
     "modeTitle": "Standalone mode (not connected to Yoda)",
