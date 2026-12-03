@@ -3,6 +3,7 @@ import { isExtensionId, storeListingId } from '../extension-id.js'
 import { AiPresetId } from './ai-presets.js'
 import { AiProviderList } from './ai-providers.js'
 import { WebDomainList, WebSearchBackend } from '../web.js'
+import { adminConsoleBase } from '../people.js'
 
 /**
  * The settings registry (installer proposal §5.1, inventory §9): one declaration per setting, shared by core and
@@ -161,6 +162,14 @@ const DEFS = [
   def('oidc.clientId', text, { category: 'signin', envName: 'OIDC_CLIENT_ID', test: 'oidc' }, { apply: 'reconnect', default: 'yoda-portal' }),
   def('oidc.jwksUrl', url, { category: 'signin', envName: 'OIDC_JWKS_URL', test: 'oidc' }, { apply: 'reconnect' }),
   def('oidc.staffGroup', text, { category: 'signin', envName: 'STAFF_GROUP' }, { default: '/it-dev' }),
+  // Admin → People links here to add and edit users. Unset: the built-in Keycloak's console, or the master realm's
+  // console on the issuer's Keycloak (`<Keycloak>/admin/master/console/`); set it when your Keycloak admins sign in
+  // to another realm or the console is on another address.
+  def(
+    'oidc.adminConsoleUrl',
+    url.refine((u) => adminConsoleBase(u) !== null, 'must be the Keycloak admin console, https://<host>/admin/<realm>/console/'),
+    { category: 'signin' },
+  ),
   // Deprecated; still honoured from env (§6.6), never set in the UI.
   def('oidc.bootstrapAdmins', list, { category: 'signin', envName: 'BOOTSTRAP_ADMINS' }, { uiEditable: false, default: [] }),
 
