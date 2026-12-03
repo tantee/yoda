@@ -370,14 +370,20 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
   optional step ahead (with no floor approval in it) or adding a library step (security review, data impact check,
   requester preview, documentation: people's tasks and reviews only). Additions apply with a notice to the PMs
   (`work_item.step_added`); a skip is an `adapt_steps` proposal, applied by itself only in auto-assign projects when
-  the step's skip rule holds and the item's previous AI skip was not also automatic. Adaptations live on the item
+  the step's skip rule holds, the item's previous AI skip was not also automatic, and the calibration hold (below) is
+  off. Such an automatic skip is checked again when the item reaches the step (the rule must still hold and the hold
+  still be off); otherwise the step runs. The timeline records who agreed to the skip (`by: pm` or
+  `by: auto-assign`). An AI answer of "no change" is recorded too, so a step entry is never asked twice. Adaptations live on the item
   (`work_items.adaptations`), never in the workflow; the adapted definition is checked to keep every floor before it
   is stored. "Do not send to AI" projects get none.
 - **Learning stays inside a project** (D13): the workflow suggestion sees up to eight of the project's own corrected
   picks, and the step suggestion up to eight of its own decided step suggestions; rows marked `no_ai` or `sensitive`
   are never read.
 - **Calibration**: while more than 10% of a project's `high` picks decided in the last 30 days were corrected (at
-  least 10 decided), auto-apply holds and a PM confirms (*ช่วงนี้ทีมแก้ขั้นตอนที่ AI เลือกบ่อย*).
+  least 10 decided), auto-apply holds and a PM confirms (*ช่วงนี้ทีมแก้ขั้นตอนที่ AI เลือกบ่อย*). The hold covers the
+  workflow pick and the AI's automatic step skips (1.37.1).
+- Whether an item is sensitive is checked again when its decided step suggestions are read as examples, so an item
+  whose text later names patient data or access is left out from then on.
 - **Overview** (`GET /workflows/report?projectId=&days=`, admins for all projects, PMs for theirs): cycle and step
   times, skips, corrected picks, switches, SLA breaches, step-suggestion outcomes, unused workflows and steps skipped
   every time. Numbers only, no request text.

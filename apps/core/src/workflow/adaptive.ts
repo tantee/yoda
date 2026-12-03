@@ -6,6 +6,7 @@ import {
   keepsFloors,
   libraryStep,
   NO_ADAPTATIONS,
+  skipAgreed,
   skippableSteps,
   STEP_LIBRARY,
   WorkflowConfidence,
@@ -24,6 +25,7 @@ import { createProposal } from '../proposals/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { definitionOf, lockItem } from '../work/engine.js'
 import { requiredTags } from './policy.js'
+import { calibrationOf } from './select.js'
 import { holdingRule, skipFacts } from './skip.js'
 
 /**
@@ -60,9 +62,10 @@ export const STEP_SUGGEST_SYSTEM_PROMPT = [
 /** Earlier step suggestions a PM decided in this project (D13: never "do not send to AI" or sensitive items). */
 async function decidedExamples(db: Conn, projectId: string): Promise<string[]> {
   const rows = await db
-    .select({ action: stepSuggestions.action, target: stepSuggestions.target, outcome: stepSuggestions.outcome, templateKey: stepSuggestions.templateKey, title: workItems.title })
+    .select({ id: stepSuggestions.id, action: stepSuggestions.action, target: stepSuggestions.target, outcome: stepSuggestions.outcome, templateKey: stepSuggestions.templateKey, w: workItems, def: workflowTemplates.definition })
     .from(stepSuggestions)
     .innerJoin(workItems, eq(workItems.id, stepSuggestions.workItemId))
+    .innerJoin(workflowTemplates, eq(workflowTemplates.id, workItems.templateId))
     .where(
       and(
         eq(stepSuggestions.projectId, projectId),
@@ -72,8 +75,18 @@ async function decidedExamples(db: Conn, projectId: string): Promise<string[]> {
       ),
     )
     .orderBy(desc(stepSuggestions.createdAt))
-    .limit(8)
-  return rows.map((r) => `- "${r.title.slice(0, 120)}" (${r.templateKey}): ${r.action} ${r.target} was ${r.outcome} by the PM`)
+    .limit(16)
+  // The flag was set when the suggestion was recorded; the item may have changed since (a description now naming
+  // patient data). Checked again here, and a row found sensitive stays excluded from now on.
+  const out: string[] = []
+  for (const r of rows) {
+    if (sensitiveItem(r.w, r.def as WorkflowTemplateDef)) {
+      await db.update(stepSuggestions).set({ sensitive: true }).where(eq(stepSuggestions.id, r.id))
+      continue
+    }
+    if (out.length < 8) out.push(`- "${r.w.title.slice(0, 120)}" (${r.templateKey}): ${r.action} ${r.target} was ${r.outcome} by the PM`)
+  }
+  return out
 }
 
 /** Whether the item's request needs the patient-data or access floor (then never read for learning). */
@@ -105,7 +118,7 @@ export async function suggestSteps(deps: WorkDeps & { ai: AiGateway }, run: { id
   if (seen) return
   const def = await deps.db.transaction((tx) => definitionOf(tx, row.w))
   const adaptations = ItemAdaptations.parse(row.w.adaptations ?? NO_ADAPTATIONS)
-  const skippable = skippableSteps(def, stepKey).filter((k) => !adaptations.skipped.includes(k))
+  const skippable = skippableSteps(def, stepKey).filter((k) => !skipAgreed(adaptations).includes(k))
   const addable = addableSteps(def, stepKey)
   if (!skippable.length && !addable.length) return
 
@@ -141,9 +154,27 @@ export async function suggestSteps(deps: WorkDeps & { ai: AiGateway }, run: { id
   } catch {
     return
   }
-  if (pick.action === 'none') return
-  const allowed = pick.action === 'skip' ? skippable : addable
-  if (!allowed.includes(pick.target)) return
+  const allowed = pick.action === 'skip' ? skippable : pick.action === 'add' ? addable : []
+  if (pick.action === 'none' || !allowed.includes(pick.target)) {
+    // Nothing to change (or nothing it was offered): recorded, so this step entry is never asked again.
+    await deps.db
+      .insert(stepSuggestions)
+      .values({
+        projectId: row.w.projectId,
+        workItemId: row.w.id,
+        templateKey: row.key,
+        stepKey,
+        action: 'none',
+        target: '',
+        reason: { th: pick.reasonTh.trim(), en: pick.reasonEn.trim() },
+        confidence: pick.confidence,
+        outcome: 'none',
+        noAi: false,
+        sensitive: sensitiveItem(row.w, def),
+      })
+      .onConflictDoNothing()
+    return
+  }
   const reason = { th: pick.reasonTh.trim() || 'AI แนะนำ', en: pick.reasonEn.trim() || 'Suggested by the AI' }
   await runWork(deps, { id: null, kind: 'ai' }, (ctx) =>
     applySuggestion(ctx, { workItemId: row.w.id, stepKey, action: pick.action as 'skip' | 'add', target: pick.target, confidence: pick.confidence, reason }),
@@ -168,7 +199,7 @@ export async function applySuggestion(
   const base = tpl!.def as WorkflowTemplateDef
   const adaptations = ItemAdaptations.parse(item.adaptations ?? NO_ADAPTATIONS)
   const def = adaptDefinition(base, adaptations)
-  const allowed = s.action === 'skip' ? skippableSteps(def, s.stepKey).filter((k) => !adaptations.skipped.includes(k)) : addableSteps(def, s.stepKey)
+  const allowed = s.action === 'skip' ? skippableSteps(def, s.stepKey).filter((k) => !skipAgreed(adaptations).includes(k)) : addableSteps(def, s.stepKey)
   if (!allowed.includes(s.target) || p?.noAi) return null
 
   const record = async (outcome: 'applied' | 'proposed', proposalId: string | null = null) => {
@@ -222,12 +253,19 @@ export async function applySuggestion(
     return 'applied'
   }
 
-  // A skip: on its own only in auto-assign, for an optional step whose rule holds, and not twice in a row.
+  // A skip: on its own only in auto-assign, for an optional step whose rule holds, not twice in a row, and not while
+  // the project's calibration holds auto-apply (§9.2). The engine checks the rule and calibration again when the item
+  // reaches the step: the facts may change before then.
   const target = def.steps.find((x) => x.key === s.target)!
-  if (p?.autonomy === 'auto-assign' && holdingRule(target.skipWhen, await skipFacts(tx, item)) && !(await lastWasAutoSkip(tx, item.id))) {
+  if (
+    p?.autonomy === 'auto-assign' &&
+    holdingRule(target.skipWhen, await skipFacts(tx, item)) &&
+    !(await lastWasAutoSkip(tx, item.id)) &&
+    !(await calibrationOf(tx, item.projectId)).held
+  ) {
     await tx
       .update(workItems)
-      .set({ adaptations: { ...adaptations, skipped: [...adaptations.skipped, s.target] }, updatedAt: sql`now()` })
+      .set({ adaptations: { ...adaptations, autoSkipped: [...adaptations.autoSkipped, s.target] }, updatedAt: sql`now()` })
       .where(eq(workItems.id, item.id))
     await record('applied')
     return 'applied'
@@ -282,7 +320,7 @@ export async function decideAdaptation(
   const def = await definitionOf(ctx.tx, item)
   // Still ahead of the item, still optional, still no floor approval in it (the workflow may have moved on).
   if (!skippableSteps(def, item.currentStepKey ?? '').includes(payload.target)) return settle('superseded')
-  if (!adaptations.skipped.includes(payload.target)) {
+  if (!skipAgreed(adaptations).includes(payload.target)) {
     await ctx.tx
       .update(workItems)
       .set({ adaptations: { ...adaptations, skipped: [...adaptations.skipped, payload.target] }, updatedAt: sql`now()` })

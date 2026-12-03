@@ -132,7 +132,7 @@ describe('the step library and adapted definitions', () => {
     const step = libraryStep('security-review')!
     expect(step.key).toBe('added-security-review')
     expect(step.tasks.every((t) => t.type === 'review' || t.type === 'human')).toBe(true)
-    const adapted = adaptDefinition(sc, { added: [{ after: 'sa', library: 'security-review', step }, { after: 'close', library: 'documentation', step: libraryStep('documentation')! }], skipped: [] })
+    const adapted = adaptDefinition(sc, { added: [{ after: 'sa', library: 'security-review', step }, { after: 'close', library: 'documentation', step: libraryStep('documentation')! }], skipped: [], autoSkipped: [] })
     expect(adapted.steps.map((s) => s.key)).toEqual(['intake', 'ba', 'sa', 'added-security-review', 'dev', 'qc', 'close'])
     expect(keepsFloors(sc, adapted)).toBe(true)
     expect([...floorApprovalKeys(adapted)].sort()).toEqual([...floorApprovalKeys(sc)].sort())
@@ -181,7 +181,7 @@ describe('adaptive steps (D10)', () => {
     await doWork(id)
     expect((await itemOf(id)).currentStepKey).toBe('close')
     const timeline = await timelineOf(app, pm, id)
-    expect(timeline.find((e) => e.type === 'work_item.step_skipped')?.payload).toMatchObject({ step: 'check', to: 'close', by: 'suggestion' })
+    expect(timeline.find((e) => e.type === 'work_item.step_skipped')?.payload).toMatchObject({ step: 'check', to: 'close', by: 'pm' })
     // One suggestion per item and step; entering "close" offers nothing (nothing ahead).
     expect(await suggestionsOf(id)).toHaveLength(1)
   })
@@ -236,7 +236,80 @@ describe('adaptive steps (D10)', () => {
     const b = await create(auto, 'x-auto-light', { title: 'อีกงาน', priority: 'high' })
     await passIntake(b)
     expect((await suggestionsOf(b))[0]!.outcome).toBe('applied')
-    expect((await itemOf(b)).adaptations.skipped).toEqual(['check'])
+    expect((await itemOf(b)).adaptations.autoSkipped).toEqual(['check'])
+    // Reached with the rule still holding: skipped, recorded as auto-assign's (not a PM's).
+    stepAnswer = { action: 'none', target: '', confidence: 'low', reasonTh: '', reasonEn: '' }
+    await doWork(b)
+    expect((await itemOf(b)).currentStepKey).toBe('close')
+    const timeline = await timelineOf(app, pm, b)
+    expect(timeline.find((e) => e.type === 'work_item.step_skipped')?.payload).toMatchObject({ step: 'check', by: 'auto-assign', rule: { fact: 'priority' } })
+  })
+
+  it('an automatic skip is checked again when the step is reached: changed facts keep the step', async () => {
+    const auto = await project('ระบบคลังยา', [[pm, ['PM']], [dev, ['DEV']]], { autonomy: 'auto-assign' })
+    await lightWorkflow(auto, 'x-auto-light', [{ fact: 'priority', in: ['high'] }])
+    stepAnswer = { action: 'skip', target: 'check', confidence: 'high', reasonTh: 'ไม่ต้องตรวจ', reasonEn: 'No check' }
+    const id = await create(auto, 'x-auto-light', { priority: 'high' })
+    await passIntake(id)
+    expect((await itemOf(id)).adaptations.autoSkipped).toEqual(['check'])
+    // The priority drops before the item gets there: the rule no longer holds, so the check runs.
+    await (await testDb()).update(workItems).set({ priority: 'normal' }).where(eq(workItems.id, id))
+    stepAnswer = { action: 'none', target: '', confidence: 'low', reasonTh: '', reasonEn: '' }
+    await doWork(id)
+    expect((await itemOf(id)).currentStepKey).toBe('check')
+    expect((await timelineOf(app, pm, id)).some((e) => e.type === 'work_item.step_skipped')).toBe(false)
+  })
+
+  it('the calibration hold stops automatic skips too (§9.2)', async () => {
+    const auto = await project('ระบบคลังยา', [[pm, ['PM']], [dev, ['DEV']]], { autonomy: 'auto-assign' })
+    await lightWorkflow(auto, 'x-auto-light', [{ fact: 'priority', in: ['high'] }])
+    const db = await testDb()
+    const row = { projectId: auto, source: 'create', suggestedKey: 'quick-change', confidence: 'high', chosenBy: 'person', noAi: false, sensitive: false }
+    await db.insert(workflowChoices).values([
+      ...Array.from({ length: 8 }, () => ({ ...row, chosenKey: 'quick-change' })),
+      ...Array.from({ length: 2 }, () => ({ ...row, chosenKey: 'bug-fix', corrected: true })),
+    ])
+    stepAnswer = { action: 'skip', target: 'check', confidence: 'high', reasonTh: 'ไม่ต้องตรวจ', reasonEn: 'No check' }
+    const id = await create(auto, 'x-auto-light', { priority: 'high' })
+    await passIntake(id)
+    expect((await suggestionsOf(id))[0]!.outcome).toBe('proposed')
+    expect((await itemOf(id)).adaptations.autoSkipped).toEqual([])
+    expect(await pendingAdapt(id)).toBeDefined()
+  })
+
+  it('records a "none" answer, so the same step entry is never asked twice', async () => {
+    await lightWorkflow(p1, 'x-light')
+    const id = await create(p1, 'x-light')
+    await passIntake(id)
+    expect(stepPrompts).toHaveLength(1)
+    expect(await suggestionsOf(id)).toEqual([expect.objectContaining({ stepKey: 'work', action: 'none', outcome: 'none' })])
+    await jobs.send('step-suggest', { id })
+    await jobs.drain()
+    expect(stepPrompts).toHaveLength(1)
+    // Not a pending suggestion, not in the report's counts.
+    expect(await pendingAdapt(id)).toBeUndefined()
+    const r = (await call(pm, 'GET', `/workflows/report?projectId=${p1}`)).json() as WorkflowReport
+    expect(r.stepSuggestions).toEqual({ skip: {}, add: {} })
+  })
+
+  it('leaves out of the examples a decided suggestion whose item has since become sensitive', async () => {
+    await lightWorkflow(p1, 'x-light')
+    stepAnswer = { action: 'skip', target: 'check', confidence: 'medium', reasonTh: 'อาจไม่ต้องตรวจ', reasonEn: 'Maybe' }
+    const first = await create(p1, 'x-light', { title: 'ปรับสีปุ่มหน้ายา' })
+    await passIntake(first)
+    const prop = await pendingAdapt(first)
+    expect((await call(pm, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'reject', note: 'ต้องตรวจ' })).statusCode).toBe(200)
+    // The example shows while the item is plain.
+    const second = await create(p1, 'x-light', { title: 'งานที่สอง' })
+    await passIntake(second)
+    expect(stepPrompts.at(-1)).toContain('ปรับสีปุ่มหน้ายา')
+    // The first item now asks for patient data: its decided suggestion is no longer read, and stays excluded.
+    const db = await testDb()
+    await db.update(workItems).set({ description: 'ขอข้อมูลรายชื่อผู้ป่วยเบาหวานพร้อม HN เป็นไฟล์ excel' }).where(eq(workItems.id, first))
+    const third = await create(p1, 'x-light', { title: 'งานที่สาม' })
+    await passIntake(third)
+    expect(stepPrompts.at(-1)).not.toContain('ปรับสีปุ่มหน้ายา')
+    expect((await suggestionsOf(first))[0]!.sensitive).toBe(true)
   })
 
   it('never suggests for a "do not send to AI" project', async () => {
@@ -254,7 +327,9 @@ describe('adaptive steps (D10)', () => {
     stepAnswer = { action: 'skip', target: 'close', confidence: 'high', reasonTh: 'x', reasonEn: 'x' }
     const id = await create(p1, 'x-light')
     await passIntake(id)
-    expect(await suggestionsOf(id)).toHaveLength(0)
+    // Recorded as "none" (nothing applied or proposed), so it is not asked again.
+    expect(await suggestionsOf(id)).toEqual([expect.objectContaining({ action: 'none', outcome: 'none' })])
+    expect(await pendingAdapt(id)).toBeUndefined()
 
     stepAnswer = { action: 'add', target: 'documentation', confidence: 'high', reasonTh: 'ต้องมีคู่มือ', reasonEn: 'Needs a guide' }
     const other = await create(p1, 'x-light', { title: 'งานที่สอง' })
@@ -262,7 +337,7 @@ describe('adaptive steps (D10)', () => {
     expect((await itemOf(other)).adaptations.added).toHaveLength(1)
     const sw = await call(pm, 'POST', `/work-items/${other}/switch-workflow`, { templateKey: 'bug-fix', reason: 'เป็นบั๊ก' })
     expect(sw.statusCode, sw.body).toBe(200)
-    expect((await itemOf(other)).adaptations).toEqual({ added: [], skipped: [] })
+    expect((await itemOf(other)).adaptations).toEqual({ added: [], skipped: [], autoSkipped: [] })
   })
 })
 

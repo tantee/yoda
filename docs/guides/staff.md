@@ -206,13 +206,15 @@ into the department (admins) or into a project (that project's PMs and admins), 
     *The AI added a step*. The step appears in the item's step list right after the one it was suggested in.
   - **Skipping** needs a PM: it shows on **To-do** as *Change steps* with the AI's reason (**Skip the step** /
     **Keep it**). In an auto-assign project it applies by itself only when the step's own skip rule holds, and never
-    twice in a row on one item. An accepted skip happens when the item reaches the step.
+    twice in a row on one item, and not while the project's picks are on hold (below). An accepted skip happens when
+    the item reaches the step; an automatic one only if its rule still holds then.
   - Nothing is suggested in "do not send to AI" projects. Switching an item to another workflow drops its changes,
     and an item with added steps is not moved to a new workflow version.
 - **Learning from corrections.** When the team picks another workflow than the AI suggested, the next suggestion in
   that project sees a few of those corrections (that project's only; never "do not send to AI" projects or requests
   with patient data or access). While more than 10% of the AI's confident picks in a project were corrected over the
-  last 30 days (with at least 10 decided), even auto-assign projects ask a PM before applying its pick.
+  last 30 days (with at least 10 decided), even auto-assign projects ask a PM before applying its pick or skipping a
+  step on their own.
 - **Workflow overview** (**Workflows → Overview**, PMs for their projects, admins for all): per workflow, how many
   items started and finished and the median and 90th-percentile time to finish; the time spent in each step and
   how often it was skipped; how often the AI's pick was corrected per project (and whether auto-apply is on hold);

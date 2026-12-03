@@ -4,6 +4,22 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.37.1 — 2026-12-03
+
+Follow-ups to the adaptive steps of 1.37.0. Upgrading runs one migration (`0053_step_suggestion_none`: step
+suggestions may record "no change", and the item adaptations' default gains `autoSkipped`). Runners need no update.
+
+- **Automatic skips are checked again when the step is reached.** A skip auto-assign applied without a person is kept
+  apart from one a PM accepted (`autoSkipped`); when the item gets to the step, its skip rule must still hold and the
+  calibration hold must be off, or the step runs. The timeline says who agreed to the skip (`by: pm` or
+  `by: auto-assign`).
+- **The calibration hold covers automatic step skips**, not only the workflow pick: while a project's confident picks
+  are corrected too often, an AI skip is a proposal for the PM even in auto-assign.
+- **Sensitivity is checked again when examples are read**: a decided step suggestion whose item has since come to
+  name patient data or access is no longer shown to the AI, and stays excluded.
+- **"No change" answers are recorded**, so the AI is never asked twice about the same item and step entry (also when
+  it names a step it was not offered); they are left out of the overview's counts.
+
 ## 1.37.0 — 2026-12-03
 
 Workflows that fit the work, phase C: steps that adapt to each item, learning from the team's corrections, and a
