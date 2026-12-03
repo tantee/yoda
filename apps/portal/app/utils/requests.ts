@@ -34,10 +34,12 @@ export function requesterStepKey(key: string | null | undefined): string | null 
 }
 
 /** A step track in requester words: glossary names for the known steps, the step's own name otherwise. */
-export function plainSteps<T extends { key: string; name: unknown }>(steps: T[], t: (key: string) => string): T[] {
+export function plainSteps<T extends { key: string; name: unknown; requesterName?: unknown }>(steps: T[], t: (key: string) => string): T[] {
   return steps.map(s => {
     const key = requesterStepKey(s.key)
-    return key ? { ...s, name: t(key) } : s
+    if (key) return { ...s, name: t(key) }
+    // The workflow's own wording for requesters (library workflows), else the step's name.
+    return s.requesterName ? { ...s, name: s.requesterName } : s
   })
 }
 

@@ -17,12 +17,20 @@ export async function lockAutoAssign(tx: Tx): Promise<void> {
  * Lowest-load project member holding `role`; ties by display name then id.
  * Load is staff work only: tasks a person holds as a requester (role REQUESTER) do not count.
  */
+/**
+ * People who may not approve an OWNER floor on this item (workflow library D5, D11): its requester, its creator and
+ * its owner, who drove it. A system owner's approval must come from someone else.
+ */
+export function ownerFloorBarred(item: { requesterId: string | null; createdBy: string | null; ownerId: string | null }): string[] {
+  return [item.requesterId, item.createdBy, item.ownerId].filter((x): x is string => !!x)
+}
+
 export async function pickAssignee(
   tx: Tx,
   projectId: string,
   role: ProjectRole,
   /** When set, candidates who already received `cap` automatic assignments today (Asia/Bangkok) are skipped. */
-  opts: { cap?: number } = {},
+  opts: { cap?: number; exclude?: string[] } = {},
 ): Promise<string | null> {
   const underCap =
     opts.cap === undefined
@@ -39,6 +47,7 @@ export async function pickAssignee(
     FROM project_members m
     JOIN people p ON p.id = m.person_id
     WHERE m.project_id = ${projectId} AND ${role} = ANY(m.roles) AND ${underCap}
+      AND ${opts.exclude?.length ? sql`p.id NOT IN (${sql.join(opts.exclude.map((id) => sql`${id}::uuid`), sql`, `)})` : sql`true`}
     ORDER BY (
       SELECT count(*) FROM tasks t
       WHERE t.role <> 'REQUESTER'

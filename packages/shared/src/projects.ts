@@ -2,8 +2,24 @@ import { z } from 'zod'
 import { InfraAiDetail } from './infra.js'
 import { WebDomainList } from './web.js'
 
-export const ProjectRole = z.enum(['PM', 'BA', 'SA', 'DEV', 'QC'])
+/**
+ * Project roles. `OPS` runs infrastructure (infra changes, incidents); `OWNER` is the owner of a system or its data,
+ * who approves access and data requests (workflow library D11).
+ */
+export const ProjectRole = z.enum(['PM', 'BA', 'SA', 'DEV', 'QC', 'OPS', 'OWNER'])
 export type ProjectRole = z.infer<typeof ProjectRole>
+
+const workflowKey = z.string().regex(/^[a-z0-9-]+$/).max(60)
+
+/**
+ * A project's workflow choices: built-in workflows it does not offer (`disabled`) and the workflow a request type
+ * starts with when nobody chose (`defaults`, by request type; absent types use the workflow that serves the type).
+ */
+export const ProjectWorkflowSettings = z.object({
+  disabled: z.array(workflowKey).max(50).default([]),
+  defaults: z.record(z.string().regex(/^[a-z][a-z0-9-]{1,39}$/), workflowKey).default({}),
+})
+export type ProjectWorkflowSettings = z.infer<typeof ProjectWorkflowSettings>
 
 export const Project = z.object({
   id: z.string().uuid(),
@@ -41,6 +57,13 @@ export const Project = z.object({
   infraAiDetail: InfraAiDetail.default('full'),
   /** Other names people use for the project's system (the chat matches requests against them); PM or admin. */
   aliases: z.array(z.string()).default([]),
+  /**
+   * The project's systems are used in patient care (workflow library D5): every workflow that changes code must
+   * keep the `clinical` floor (QC release approval held by blocking defects). Off by default.
+   */
+  clinical: z.boolean().default(false),
+  /** Which workflows the project uses and its default per request type (workflow library §6.1). */
+  workflowSettings: ProjectWorkflowSettings.default({ disabled: [], defaults: {} }),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
@@ -117,6 +140,8 @@ export const ProjectPatch = z
     agentWriteRepoIds: z.array(z.string().uuid()).max(20),
     infraAiDetail: InfraAiDetail,
     aliases: ProjectAliases,
+    clinical: z.boolean(),
+    workflowSettings: ProjectWorkflowSettings,
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

@@ -60,6 +60,10 @@ onMounted(load)
 useLiveEvents(loadSoon, loadSoon)
 
 const steps = computed(() => (request.value ? plainSteps(request.value.steps, t) : []))
+/** The requester may ask the team to handle the request another way (workflow library D9): the PMs decide. */
+const switchOpen = ref(false)
+const switchSent = ref(false)
+const canAskSwitch = computed(() => request.value?.status === 'submitted' || request.value?.status === 'in_progress' || request.value?.status === 'waiting_for_you')
 const stepWords = (key: string | null, name: string) => {
   const k = requesterStepKey(key)
   return k ? t(k) : name
@@ -114,11 +118,16 @@ const EVENT_ICONS: Record<string, string> = {
         </template>
         <template #actions>
           <v-btn variant="outlined" to="/chat" prepend-icon="mdi-message-text-outline">{{ t('requests.openChat') }}</v-btn>
+          <v-btn v-if="canAskSwitch" variant="text" prepend-icon="mdi-swap-horizontal" data-testid="request-switch-btn" @click="switchOpen = true">{{ t('workflow.askSwitch') }}</v-btn>
         </template>
         <template #meta>
           <span>{{ t(`requests.hint.${request.status}`) }}</span>
         </template>
       </PageHeader>
+      <v-alert v-if="switchSent" type="info" variant="tonal" density="compact" class="mb-4" closable data-testid="request-switch-sent" @click:close="switchSent = false">
+        {{ t('workflow.proposed') }}
+      </v-alert>
+      <WorkflowSwitchDialog v-model="switchOpen" :work-item-id="request.workItemId" :direct="false" as-requester @done="switchSent = true" />
 
       <v-card v-if="steps.length" class="rq-track mb-4" data-testid="request-step">
         <StepTrack :steps="steps" plain :show-names="!xs" />

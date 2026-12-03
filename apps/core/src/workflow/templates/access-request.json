@@ -1,0 +1,216 @@
+{
+  "key": "access-request",
+  "name": {
+    "th": "ขอสิทธิ์การใช้งาน",
+    "en": "Access request"
+  },
+  "description": {
+    "th": "ขอบัญชี บทบาท หรือสิทธิ์ในระบบ เจ้าของระบบอนุมัติก่อนให้สิทธิ์",
+    "en": "An account, role or permission in a system; the system owner approves before anything is granted"
+  },
+  "weight": 1,
+  "policyTags": [
+    "access"
+  ],
+  "steps": [
+    {
+      "key": "intake",
+      "name": {
+        "th": "รับเรื่อง",
+        "en": "Intake"
+      },
+      "tasks": [
+        {
+          "key": "accept-intake",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "รับเรื่องเข้าระบบ",
+            "en": "Accept the request"
+          },
+          "instructions": {
+            "th": "ตรวจว่าคำขอครบ: ระบบ ผู้ใช้ ระดับสิทธิ์ และเหตุผล",
+            "en": "Check the request is complete: system, person, access level and reason"
+          },
+          "dependsOn": []
+        },
+        {
+          "key": "approve-access",
+          "type": "approval",
+          "role": "OWNER",
+          "title": {
+            "th": "เจ้าของระบบอนุมัติ",
+            "en": "System owner approval"
+          },
+          "instructions": {
+            "th": "อนุมัติหรือปฏิเสธสิทธิ์ที่ขอ สิทธิ์ผู้ดูแลระบบต้องระบุผู้อนุมัติคนที่สองและวันหมดอายุในผลการอนุมัติ",
+            "en": "Approve or refuse the access. Administrator access needs a second approver and an end date, written in the approval"
+          },
+          "dependsOn": [
+            "accept-intake"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "grant",
+      "name": {
+        "th": "ให้สิทธิ์",
+        "en": "Grant"
+      },
+      "requesterName": {
+        "th": "ทีมกำลังให้สิทธิ์",
+        "en": "The team is granting access"
+      },
+      "tasks": [
+        {
+          "key": "grant-access",
+          "type": "human",
+          "role": "DEV",
+          "title": {
+            "th": "ให้สิทธิ์",
+            "en": "Grant the access"
+          },
+          "instructions": {
+            "th": "ให้สิทธิ์ตามที่อนุมัติ แล้วบันทึกว่าให้สิทธิ์อะไร ห้ามบันทึกรหัสผ่านใน Yoda",
+            "en": "Grant what was approved and record what you granted. Never put a password in Yoda"
+          },
+          "dependsOn": [],
+          "sla": {
+            "completeHours": 24
+          }
+        }
+      ]
+    },
+    {
+      "key": "close",
+      "name": {
+        "th": "ยืนยัน",
+        "en": "Confirm"
+      },
+      "tasks": [
+        {
+          "key": "confirm-access",
+          "type": "approval",
+          "role": "REQUESTER",
+          "title": {
+            "th": "ยืนยันว่าใช้งานได้",
+            "en": "Confirm it works"
+          },
+          "instructions": {
+            "th": "ลองเข้าใช้งาน แล้วยืนยันว่าใช้ได้ หรือแจ้งปัญหา",
+            "en": "Try signing in, then confirm it works or say what is wrong"
+          },
+          "dependsOn": []
+        }
+      ]
+    }
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "access",
+        "label": {
+          "th": "ขอสิทธิ์การใช้งาน",
+          "en": "Access request"
+        },
+        "fields": [
+          {
+            "key": "system",
+            "label": {
+              "th": "ระบบที่ต้องการสิทธิ์",
+              "en": "Which system"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "who",
+            "label": {
+              "th": "สิทธิ์สำหรับใคร",
+              "en": "For whom"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "ตัวฉันเอง",
+                "en": "Myself"
+              },
+              {
+                "th": "คนในหน่วยงาน",
+                "en": "Someone in my unit"
+              },
+              {
+                "th": "คนใหม่ที่เพิ่งเข้างาน",
+                "en": "A new staff member"
+              }
+            ]
+          },
+          {
+            "key": "level",
+            "label": {
+              "th": "สิทธิ์ / บทบาทที่ต้องการ",
+              "en": "Access level / role"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "ดูอย่างเดียว",
+                "en": "View only"
+              },
+              {
+                "th": "บันทึก / แก้ไข",
+                "en": "Enter / edit"
+              },
+              {
+                "th": "ผู้ดูแล",
+                "en": "Administrator"
+              }
+            ]
+          },
+          {
+            "key": "reason",
+            "label": {
+              "th": "เหตุผลที่ต้องใช้",
+              "en": "Reason"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

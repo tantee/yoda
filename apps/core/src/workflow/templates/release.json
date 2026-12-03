@@ -1,0 +1,252 @@
+{
+  "key": "release",
+  "name": {
+    "th": "นำขึ้นระบบจริง",
+    "en": "Release"
+  },
+  "description": {
+    "th": "นำเวอร์ชันที่ผ่านการทดสอบแล้วขึ้นระบบจริง พร้อมบันทึกการเปลี่ยนแปลงและตรวจหลังขึ้นระบบ",
+    "en": "Deploy a tested version to production, with release notes and a check afterwards"
+  },
+  "weight": 3,
+  "policyTags": [
+    "production",
+    "clinical"
+  ],
+  "steps": [
+    {
+      "key": "intake",
+      "name": {
+        "th": "รับเรื่อง",
+        "en": "Intake"
+      },
+      "tasks": [
+        {
+          "key": "accept-intake",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "รับเรื่องเข้าระบบ",
+            "en": "Accept the request"
+          },
+          "instructions": {
+            "th": "ยืนยันเวอร์ชันและงานที่รวมในการนำขึ้นระบบนี้",
+            "en": "Confirm the version and the work items in this release"
+          },
+          "dependsOn": []
+        }
+      ]
+    },
+    {
+      "key": "prepare",
+      "name": {
+        "th": "เตรียม",
+        "en": "Prepare"
+      },
+      "requesterName": {
+        "th": "กำลังเตรียมนำขึ้นระบบ",
+        "en": "Preparing the release"
+      },
+      "tasks": [
+        {
+          "key": "release-notes",
+          "type": "ai",
+          "role": "DEV",
+          "title": {
+            "th": "ร่างบันทึกการเปลี่ยนแปลง",
+            "en": "Draft release notes"
+          },
+          "instructions": {
+            "th": "ร่างบันทึกการเปลี่ยนแปลงจากงานที่ merge แล้วในเวอร์ชันนี้",
+            "en": "Draft release notes from the work merged into this version"
+          },
+          "dependsOn": [],
+          "capability": "draft-text"
+        },
+        {
+          "key": "confirm-tested",
+          "type": "approval",
+          "role": "QC",
+          "title": {
+            "th": "ยืนยันผ่านการทดสอบ",
+            "en": "Confirm it is tested"
+          },
+          "instructions": {
+            "th": "ยืนยันว่าทุกงานในเวอร์ชันนี้ผ่านการทดสอบ และไม่มีข้อบกพร่องร้ายแรงค้างอยู่",
+            "en": "Confirm every item in this version passed testing and no blocking defect is open"
+          },
+          "dependsOn": [
+            "release-notes"
+          ],
+          "heldByBlockingDefects": true
+        }
+      ]
+    },
+    {
+      "key": "deploy",
+      "name": {
+        "th": "นำขึ้น",
+        "en": "Deploy"
+      },
+      "requesterName": {
+        "th": "กำลังนำขึ้นระบบจริง",
+        "en": "Going live"
+      },
+      "tasks": [
+        {
+          "key": "approve-window",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "อนุมัติช่วงเวลา",
+            "en": "Approve the window"
+          },
+          "instructions": {
+            "th": "อนุมัติช่วงเวลานำขึ้นระบบที่ไม่กระทบช่วงให้บริการผู้ป่วยหนาแน่น",
+            "en": "Approve a deployment window outside clinic peaks"
+          },
+          "dependsOn": []
+        },
+        {
+          "key": "deploy-production",
+          "type": "human",
+          "role": "DEV",
+          "title": {
+            "th": "นำขึ้นระบบจริง",
+            "en": "Deploy to production"
+          },
+          "instructions": {
+            "th": "นำขึ้นผ่าน pipeline ของโครงการ (Yoda ไม่นำขึ้นเอง) แล้วบันทึกเวอร์ชันและเวลา",
+            "en": "Deploy through the project's pipeline (Yoda never deploys) and record the version and time"
+          },
+          "dependsOn": [
+            "approve-window"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "close",
+      "name": {
+        "th": "ตรวจหลังขึ้นระบบ",
+        "en": "Post-release check"
+      },
+      "tasks": [
+        {
+          "key": "smoke-check",
+          "type": "human",
+          "role": "QC",
+          "title": {
+            "th": "ตรวจหลังขึ้นระบบ",
+            "en": "Smoke check"
+          },
+          "instructions": {
+            "th": "ตรวจการทำงานหลักบนระบบจริง แล้วบันทึกผล",
+            "en": "Check the main functions on production and record the result"
+          },
+          "dependsOn": []
+        },
+        {
+          "key": "close",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "ปิดงาน",
+            "en": "Close the work item"
+          },
+          "instructions": {
+            "th": "ตรวจว่างานครบถ้วนตามที่ตกลง แล้วปิดงาน",
+            "en": "Check the work is complete as agreed, then close it"
+          },
+          "dependsOn": [
+            "smoke-check"
+          ]
+        }
+      ]
+    }
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "release",
+        "label": {
+          "th": "ขอนำขึ้นระบบจริง",
+          "en": "Release request"
+        },
+        "fields": [
+          {
+            "key": "what",
+            "label": {
+              "th": "เวอร์ชัน / งานที่จะนำขึ้น",
+              "en": "Version / work items"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "where",
+            "label": {
+              "th": "ระบบ",
+              "en": "System"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "when",
+            "label": {
+              "th": "ช่วงเวลาที่ต้องการ",
+              "en": "Preferred window"
+            },
+            "kind": "text",
+            "required": false,
+            "choices": [
+              {
+                "th": "นอกเวลาราชการ",
+                "en": "After hours"
+              },
+              {
+                "th": "สุดสัปดาห์",
+                "en": "Weekend"
+              },
+              {
+                "th": "โดยเร็ว",
+                "en": "As soon as possible"
+              }
+            ]
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

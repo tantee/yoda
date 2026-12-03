@@ -3,7 +3,9 @@ import { aiIntakeOn, KNOWLEDGE_REVIEW_DAYS_MAX, KNOWLEDGE_REVIEW_DAYS_MIN, knowl
 import { useDisplay } from 'vuetify'
 import { initials } from '~/utils/nav'
 
-const ROLES: ProjectRole[] = ['PM', 'BA', 'SA', 'DEV', 'QC']
+const ROLES: ProjectRole[] = ['PM', 'BA', 'SA', 'DEV', 'QC', 'OPS', 'OWNER']
+/** OPS and OWNER (workflow library D11) are not engineering roles: their names are spelled out. */
+const roleLabel = (r: ProjectRole, t: (k: string) => string) => (r === 'OPS' || r === 'OWNER' ? `${r} · ${t(`projects.roleNames.${r}`)}` : r)
 
 /**
  * Members and settings (proposal §8.2): autonomy as two radio cards, a read-only member table, and dialogs to add a
@@ -14,6 +16,7 @@ const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
 const api = useApi()
 const { width } = useDisplay()
+const { me } = useMe()
 const stacked = computed(() => width.value < 1024)
 
 const autonomyError = ref('')
@@ -21,7 +24,7 @@ const candidates = computed(() => props.people.filter(p => p.isStaff && !props.p
 
 function message(e: unknown): string {
   const code = (e as { data?: { error?: string } })?.data?.error
-  return code === 'last_pm' ? t('projects.lastPm') : code === 'not_staff' ? t('projects.notStaff') : t('common.error')
+  return code === 'last_pm' ? t('projects.lastPm') : code === 'not_staff' ? t('projects.notStaff') : t(errorKey(e))
 }
 
 async function setAutonomy(v: unknown) {
@@ -213,7 +216,7 @@ async function remove() {
             </td>
             <td>
               <span class="d-inline-flex flex-wrap ga-1" data-testid="member-roles">
-                <v-chip v-for="r in m.roles" :key="r" size="small" variant="outlined">{{ r }}</v-chip>
+                <v-chip v-for="r in m.roles" :key="r" size="small" variant="outlined" :title="roleLabel(r, t)">{{ r }}</v-chip>
               </span>
             </td>
             <td class="text-right">{{ m.openTasks ?? '–' }}</td>
@@ -249,7 +252,7 @@ async function remove() {
             </template>
           </div>
           <div class="members-stack__meta text-caption text-medium-emphasis">
-            <v-chip v-for="r in m.roles" :key="r" size="x-small" variant="outlined">{{ r }}</v-chip>
+            <v-chip v-for="r in m.roles" :key="r" size="x-small" variant="outlined" :title="roleLabel(r, t)">{{ r }}</v-chip>
             <span v-if="m.openTasks !== undefined">{{ t('projects.membersCols.load') }} {{ m.openTasks }}</span>
           </div>
         </li>
@@ -443,6 +446,8 @@ async function remove() {
     <AgentPresetEditor v-if="canManage && !project.noAi" :project-id="project.id" class="mt-4" />
     <AgentFileTemplates v-if="!project.noAi" :project-id="project.id" class="mt-4" />
 
+    <ProjectWorkflowSettings :project="project" :can-manage="canManage" class="mt-4" @changed="emit('changed')" />
+
     <AppDialog
       v-model="rolesOpen"
       :title="editing ? t('projects.editRolesTitle', { name: editing.displayName }) : t('projects.addMember')"
@@ -471,7 +476,8 @@ async function remove() {
             :key="r"
             v-model="roles"
             :value="r"
-            :label="r"
+            :label="roleLabel(r, t)"
+            :disabled="r === 'OWNER' && !me?.isAdmin && !(editing?.roles ?? []).includes('OWNER')"
             hide-details
             density="compact"
             :data-testid="`member-role-${r}`"

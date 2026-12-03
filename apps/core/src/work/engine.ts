@@ -41,8 +41,11 @@ import { confirmEntry, createEntry } from '../knowledge/service.js'
 import { withdrawItemDiscussions } from '../discussions/service.js'
 import { lockProject } from '../projects/access.js'
 import { latestTemplate, templateById } from '../workflow/seed.js'
+import { floorGaps, requiredTags } from '../workflow/policy.js'
+import { projectWorkflows, settleSuggestion } from '../workflow/select.js'
 import { recordEvent, type WorkCtx } from './context.js'
 import { checkAdvanceGuards, guardText, type GuardTrip } from './guards.js'
+import { ownerFloorBarred } from './assign.js'
 import { createTaskAttempt } from './tasks.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
@@ -104,6 +107,16 @@ export async function isPmOrAdmin(tx: Tx, me: Me, projectId: string): Promise<bo
  * else only on a REQUESTER task assigned to them (a requester is not a project member). Returns whether the
  * requester path was used.
  */
+/**
+ * OWNER tasks (the access and patient-data floors, D5 and D11): the person must hold the OWNER role in the project
+ * (admins too) and must not be the item's requester, creator or owner. 403 `owner_role_required` /
+ * `owner_not_independent`.
+ */
+function requireOwnerApprover(item: WorkItemRow, roles: string[] | null, personId: string): void {
+  if (!roles?.includes('OWNER')) throw new HttpError(403, { error: 'forbidden', reason: 'owner_role_required' })
+  if (ownerFloorBarred(item).includes(personId)) throw new HttpError(403, { error: 'forbidden', reason: 'owner_not_independent' })
+}
+
 async function requireCanActOn(tx: Tx, me: Me, task: TaskRow): Promise<{ asRequester: boolean }> {
   if (task.assigneeId !== me.id) throw forbidden()
   if (me.isAdmin || (await memberRoles(tx, task.projectId, me.id))) return { asRequester: false }
@@ -134,6 +147,11 @@ export async function createWorkItem(
     system?: boolean
     /** The chat intake summary the request came from (pre-fills, or lets the AI complete, the intake step). */
     intake?: WorkItemIntake
+    /**
+     * Policy floors (workflow library D5): the request type, and whether its words are read for signals (off for
+     * sources that only carry a type, such as a GitLab issue import). Checked for every source but Yoda Tester.
+     */
+    floor?: { type?: string | null; signals?: boolean }
   } = {},
 ): Promise<string> {
   const { tx } = ctx
@@ -153,6 +171,14 @@ export async function createWorkItem(
   }
   const template = await latestTemplate(tx, input.templateKey)
   if (!template) throw notFound()
+  if (!opts.allowExtensionOnly) {
+    // Only workflows the project offers, and only one that keeps every floor this request needs (D5).
+    const pw = await projectWorkflows(tx, projectId)
+    if (!pw.templates.has(input.templateKey)) throw new HttpError(422, { error: 'invalid_state', reason: 'workflow_not_offered' })
+    const required = requiredTags({ type: opts.floor?.type, text: `${input.title}\n${input.description}`, signals: opts.floor?.signals })
+    const gaps = floorGaps(template.definition, required, pw.clinical)
+    if (gaps.length) throw new HttpError(422, { error: 'invalid_state', reason: 'policy_floor', missing: gaps })
+  }
 
   const [row] = await tx
     .insert(workItems)
@@ -165,6 +191,7 @@ export async function createWorkItem(
       ownerId,
       requesterId,
       intake: opts.intake ?? null,
+      requestType: opts.floor?.type ?? null,
       createdBy: opts.system ? null : me.id,
     })
     .returning({ id: workItems.id })
@@ -177,6 +204,7 @@ export async function createWorkItem(
     if (repos.length) await tx.insert(workItemRepos).values(repos.map((r) => ({ workItemId, repoId: r.id })))
   }
   await recordEvent(ctx, { type: 'work_item.created', projectId, workItemId, taskId: null })
+  if (input.suggestionId) await settleSuggestion(tx, input.suggestionId, { projectId, workItemId, chosenKey: input.templateKey, by: opts.system ? null : me.id })
   await startWorkItem(ctx, workItemId)
   return workItemId
 }
@@ -289,7 +317,11 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       // `propose` projects confirm each step advance: a pending proposal waits for the PM (decideProposal
       // advances on accept). `auto-assign` projects advance directly unless a guard rail trips, which makes
       // it the same proposal with the guard's reason. The last step always completes the work item directly.
-      if (next) {
+      // D12: a fast-track workflow (incidents) leaves its first step at once, in every project mode, when the item was
+      // filed as an incident or a staff member chose the workflow; a PM reviews it in the next step.
+      const fastTrack =
+        !!status.def.fastTrack && step.key === status.def.steps[0]!.key && (item.requestType === 'incident' || item.createdBy !== null)
+      if (next && !fastTrack) {
         const autonomy = await projectAutonomy(tx, item.projectId)
         const guard = autonomy === 'auto-assign' ? await checkAdvanceGuards(tx, item, step, next) : null
         if (autonomy === 'propose' || guard) {
@@ -304,7 +336,13 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
 
     // A requester's confirmed chat summary may stand for the intake step (first attempt only: a reopen to the
     // intake step is the PM's again). The loop then continues as if the PM had accepted it.
-    if (item.intake?.completeByAi && status.def.intake?.step === step.key && step.tasks.every((t) => !lastAttempt.has(t.key))) {
+    // Only the PM's tasks: an approval a policy floor requires (a data or system owner's) is never done by the AI.
+    if (
+      item.intake?.completeByAi &&
+      status.def.intake?.step === step.key &&
+      step.tasks.some((t) => t.role === 'PM') &&
+      step.tasks.every((t) => !lastAttempt.has(t.key))
+    ) {
       await completeIntakeByAi(ctx, item, step, item.intake)
       continue
     }
@@ -363,7 +401,7 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
  * timeline says so and the project's PMs are told (not asked). Guard rails still apply when the step advances.
  */
 async function completeIntakeByAi(ctx: WorkCtx, item: WorkItemRow, step: StepStatus['step'], intake: WorkItemIntake): Promise<void> {
-  for (const t of step.tasks) {
+  for (const t of step.tasks.filter((x) => x.role === 'PM')) {
     const [row] = await ctx.tx
       .insert(tasks)
       .values({
@@ -586,6 +624,8 @@ export async function submitTask(ctx: WorkCtx, me: Me, taskId: string, result: T
   const { asRequester } = await requireCanActOn(tx, me, task)
   if (task.state !== 'open' && task.state !== 'in_progress') throw invalidState()
   const decides = task.type === 'review' || task.type === 'approval'
+  // An OWNER task is a policy floor (D5): only a system owner who did not drive the item completes it.
+  if (task.role === 'OWNER') requireOwnerApprover(item, await memberRoles(tx, task.projectId, me.id), me.id)
   if (decides) {
     if (!result.decision) throw decisionRequired()
     if (result.decision === 'changes' && !result.text.trim()) throw commentRequired()
@@ -812,7 +852,9 @@ export async function assignTask(ctx: WorkCtx, me: Me, taskId: string, personId:
   if (!isActive(task.state)) throw invalidState()
   // A REQUESTER task may also go (back) to the work item's requester, who is usually not a member.
   const toRequester = task.role === 'REQUESTER' && personId === item.requesterId
-  if (!toRequester && !(await memberRoles(tx, task.projectId, personId))) throw notMember()
+  const roles = toRequester ? null : await memberRoles(tx, task.projectId, personId)
+  if (!toRequester && !roles) throw notMember()
+  if (task.role === 'OWNER') requireOwnerApprover(item, roles, personId)
   const takeover = task.executor === 'ai'
   await tx
     .update(tasks)

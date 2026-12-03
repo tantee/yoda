@@ -11,7 +11,8 @@
     "save": "Save",
     "cancel": "Cancel",
     "error": "Something went wrong. Please try again.",
-    "close": "Close"
+    "close": "Close",
+    "send": "Send"
   },
   "nav": {
     "chat": "Chat",
@@ -183,6 +184,10 @@
       "label": "Other names",
       "enter": "Type and press Enter, or separate with commas (up to 20)",
       "taken": "\"{alias}\" is (or is close to) another project's name or other name. Use a different one."
+    },
+    "roleNames": {
+      "OPS": "Operations",
+      "OWNER": "System owner"
     }
   },
   "people": {
@@ -252,7 +257,17 @@
     "channelUnavailable": "This channel is not enabled, so it cannot be linked",
     "blockingDefects": "This cannot be approved yet: a defect found in testing still blocks the release. Close it first, or ask for changes.",
     "productionUrl": "This URL is one of the project's production sites. A test environment must not be production.",
-    "defectFileKeptFromAi": "This file is from a defect report from a production site or one that may contain patient data, so it stays \"do not send to AI\"."
+    "defectFileKeptFromAi": "This file is from a defect report from a production site or one that may contain patient data, so it stays \"do not send to AI\".",
+    "policyFloor": "This workflow lacks an approval this request needs ({tags}). Pick another workflow.",
+    "workflowNotOffered": "This project does not use that workflow",
+    "sameWorkflow": "The work item already uses this workflow",
+    "noWorkflowLeft": "Keep at least one workflow enabled",
+    "defaultNotOffered": "A default must be an enabled workflow",
+    "unknownWorkflow": "Unknown workflow",
+    "ownerAdminOnly": "Only an admin can give the OWNER (system owner) role",
+    "ownerRoleRequired": "This approval needs someone with the OWNER (system owner) role in the project",
+    "ownerNotIndependent": "The work item's requester, creator or owner cannot approve for the system owner",
+    "noInfraGate": "This work item has no open infrastructure change step"
   },
   "todo": {
     "myTasks": "My tasks",
@@ -292,7 +307,8 @@
       "intake": "New request from chat",
       "discussion": "Raise a discussion",
       "recordDecision": "Record a decision",
-      "newProject": "New project request"
+      "newProject": "New project request",
+      "switchWorkflow": "Switch workflow"
     },
     "verb": {
       "advance": "Move to next step",
@@ -302,7 +318,8 @@
       "confirm": "Confirm",
       "raise": "Raise discussion",
       "record": "Record decision",
-      "createProject": "Create project"
+      "createProject": "Create project",
+      "switch": "Switch"
     },
     "aiProposed": "AI proposal",
     "allTasksDone": "Every task of this step is done",
@@ -410,7 +427,7 @@
     "create": "Create",
     "title": "Title",
     "description": "Description",
-    "template": "Template",
+    "template": "Workflow",
     "priority": "Priority",
     "owner": "Owner",
     "state": "State",
@@ -495,7 +512,9 @@
       "reopened": "Sent back to an earlier step",
       "priority_changed": "Priority changed",
       "target_date_changed": "Target date changed",
-      "intake_by_ai": "Intake completed by AI from a confirmed requester summary"
+      "intake_by_ai": "Intake completed by AI from a confirmed requester summary",
+      "workflow_switched": "Workflow switched",
+      "fast_tracked": "Started at once as an incident"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -510,7 +529,8 @@
       "started": "Task started",
       "accepted": "Task accepted",
       "rejected": "Task rejected",
-      "text_only": "Changed whether the runner gets the files (text only / with files)"
+      "text_only": "Changed whether the runner gets the files (text only / with files)",
+      "sla_breached": "Past its service level"
     },
     "proposal": {
       "created": "Proposal awaiting confirmation",
@@ -544,7 +564,8 @@
       "runner_revoked": "The runner was revoked",
       "runner_released": "The runner gave the task back",
       "deployed_to_test": "deployed to the test environment",
-      "no_test_environment": "the project has no test environment"
+      "no_test_environment": "the project has no test environment",
+      "workflow_switched": "Workflow switched"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -1124,8 +1145,10 @@
     "requester_changes": "The requester asked for changes on the delivery",
     "detail": {
       "ai_low_confidence": "Missing: {detail}",
-      "no_assignee": "Roles: {detail}"
-    }
+      "no_assignee": "Roles: {detail}",
+      "workflow_choice": "{detail}"
+    },
+    "workflow_choice": "The workflow the AI chose needs a PM to confirm it"
   },
   "discussions": {
     "title": "Discussions",
@@ -4696,5 +4719,58 @@
     "runTextOnly": "Run text only",
     "textOnlyNote": "Set to run text only: {n} file(s) are not sent",
     "withFiles": "Send the files again"
+  },
+  "policyTag": {
+    "clinical": "clinical system",
+    "patient-data": "patient data",
+    "production": "production",
+    "access": "access"
+  },
+  "workflow": {
+    "label": "Workflow",
+    "suggested": "AI suggestion",
+    "default": "Project default",
+    "thinking": "The AI is choosing a workflow…",
+    "confidence": {
+      "high": "High confidence",
+      "medium": "Medium confidence",
+      "low": "Low confidence"
+    },
+    "useSuggestion": "Use suggestion",
+    "alternatives": "Alternatives",
+    "needs": "This request needs approvals for: {tags}",
+    "switch": "Switch workflow…",
+    "askSwitch": "Ask to switch workflow…",
+    "switchTitle": "Switch workflow",
+    "switchHint": "Finished work that matches carries over. Approvals and reviews never do; they are done again in the new workflow.",
+    "askHint": "A project PM decides.",
+    "reason": "Reason (required)",
+    "to": "Switch to",
+    "switched": "Workflow switched",
+    "proposed": "Sent to the project PMs",
+    "current": "Workflow",
+    "settings": "Project workflows",
+    "settingsHint": "Pick the workflows this project uses, and the default for each request type.",
+    "enabled": "Enabled",
+    "defaults": "Default per request type",
+    "defaultFor": "System default",
+    "clinical": "This project is a clinical system",
+    "clinicalHint": "Every workflow that changes code needs QC testing and approval (admins only).",
+    "saved": "Saved",
+    "switchedEvent": "Workflow switched from {from} to {to}",
+    "fastTrack": "Starts at once"
+  },
+  "requestType": {
+    "bug": "Bug report",
+    "small-change": "Small change",
+    "change": "Change",
+    "feature": "New feature",
+    "data": "Data request",
+    "access": "Access request",
+    "infra": "Infrastructure",
+    "document": "Document",
+    "research": "Research",
+    "release": "Release",
+    "incident": "Incident"
   }
 }

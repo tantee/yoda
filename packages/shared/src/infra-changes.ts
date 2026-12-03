@@ -356,6 +356,8 @@ export const InfraChangeRequest = z
     repoId: uuid.optional(),
     /** Plan time limit; default 30 minutes, ceiling 1 hour (D15). */
     timeoutMinutes: z.number().int().min(5).max(INFRA_PLAN_MAX_TIMEOUT_MINUTES).optional(),
+    /** An active work item of the project whose `infra-change` gate the change completes once done (workflow library §5.2). */
+    workItemId: uuid.optional(),
   })
   .refine((r) => r.level !== 'code' || !!r.repoId, { path: ['repoId'], message: 'a change as code needs the repository to change' })
   .refine((r) => r.environment !== 'prod' || r.level === 'code', { path: ['level'], message: 'production is changed as code only' })

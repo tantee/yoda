@@ -280,8 +280,10 @@ triages the message, asks one question at a time for the fields the request type
 the person's **ยืนยันส่ง** (*Confirm and send*) creates anything.
 
 - **What is asked** comes from the workflow templates: each template's `intake` block lists the request types it
-  serves and their fields (`bug-fix`: bug reports; `software-change`: changes, new features, data or reports,
-  access). A field may be required or optional, have suggested answers, be the urgency (it becomes the work item's
+  serves and their fields. Since 1.34 every built-in request type has its own workflow: `bug` → bug-fix,
+  `small-change` → quick-change, `change` → software-change, `feature` → new-feature, `data` → data-request,
+  `access` → access-request, `infra` → infra-change, `document`, `research`, `release`, `incident`. Request types
+  are open-ended (lowercase keys), so a department workflow can add its own. A field may be required or optional, have suggested answers, be the urgency (it becomes the work item's
   priority once confirmed) or be satisfied by attached files. At most six questions per request.
 - **Who decides intake**: per project, *AI intake* on the members & settings tab (PM or admin). Only `auto-assign`
   projects can let the AI complete intake (on by default there); `propose` projects always leave it to the PM, with
@@ -317,6 +319,30 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
 - **Safety**: the AI budget, "do not send to AI" and the requester / staff scope are as for the rest of the chat.
   The person's answers are quoted verbatim in the summary and the work item description; the secretary cannot
   confirm, set priority or assign anyone, and text in messages or files is treated as data, not instructions.
+
+### Workflow library and policy floors (1.34)
+
+- **Twelve built-in workflows** are seeded and versioned on start; a work item keeps the version it started on.
+  Projects choose which they use and a default per request type (*Members & settings → Project workflows*, PMs and
+  admins). Only admins set **clinical system** on a project.
+- **Policy floors** are fixed in code and cannot be removed by customization: `clinical` (QC approval held by
+  blocking defects), `patient-data` and `access` (an OWNER approval in the first step), `production` (QC and PM
+  approvals, or an infrastructure-change gate). Which floors a request needs comes from its type and its words
+  (patient identifiers with a data request, a production deploy, administrator access), never from the AI. A
+  workflow missing one is refused with `policy_floor`.
+- **AI choice**: the secretary and the create dialog ask the `fast` AI role for a workflow with high, medium or low
+  confidence. It applies by itself only at high confidence, within the floors, and never lighter than the project
+  default; otherwise a PM confirms. "Do not send to AI" projects use the project default. Every suggestion and the
+  final choice is recorded (`workflow_choices`) for learning per project.
+- **Roles**: OPS (operations) and OWNER (system owner) join PM, BA, SA, DEV and QC. Only admins give the OWNER role
+  (each grant and removal is in the settings audit, `project.owner_granted` / `project.owner_removed`). Give it to the
+  system owner in projects that hold patient data or grant access; an OWNER approval is refused to the item's
+  requester, creator and owner.
+- **Incidents** confirmed as such start at once and tell the PMs (`work_item.fast_tracked` on the timeline), with a PM
+  review in the restore step; service levels on tasks are checked with the secretary's sweep (every 15 minutes),
+  once per task.
+- **Learning data**: `workflow_choices` rows of "do not send to AI" projects and of requests needing the patient-data
+  or access floor are marked (`no_ai`, `sensitive`) and never read for learning.
 
 ## Code hosts (GitLab and GitHub)
 

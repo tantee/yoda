@@ -1,3 +1,5 @@
+import { switchWorkflow } from '../workflow/switch.js'
+import { settleChoice } from '../workflow/select.js'
 import {
   DiscussionCreate,
   Priority,
@@ -271,8 +273,14 @@ export async function decideProposal(ctx: WorkCtx, me: Me, id: string, decision:
       })
       // A request confirmed in the chat intake: its summary pre-fills the intake step (the PM decides it).
       const intake = WorkItemIntake.safeParse(payload.intake)
-      const workItemId = await createWorkItem(ctx, creator, target, input, intake.success ? { intake: { ...intake.data, completeByAi: false } } : {})
+      const requestType = typeof payload.requestType === 'string' ? payload.requestType : null
+      const workItemId = await createWorkItem(ctx, creator, target, input, {
+        ...(intake.success ? { intake: { ...intake.data, completeByAi: false } } : {}),
+        floor: { type: requestType },
+      })
       if (p.onBehalfOf) await linkIntakeUploads(tx, p.onBehalfOf, payload.attachmentIds, target, workItemId)
+      // The workflow choice it carried (intake, or the secretary's proposal) is settled by the deciding PM.
+      if (typeof payload.choiceId === 'string') await settleChoice(tx, payload.choiceId, { projectId: target, workItemId, chosenKey: input.templateKey, by: me.id })
       await setState(ctx, p, 'accepted', me, note, { projectId: target, workItemId })
       return { superseded: false }
     }
@@ -302,6 +310,19 @@ export async function decideProposal(ctx: WorkCtx, me: Me, id: string, decision:
       const [row] = await tx.insert(projects).values({ name: name.slice(0, 200), description: description.slice(0, 5000), createdBy: me.id }).returning({ id: projects.id })
       await tx.insert(projectMembers).values({ projectId: row!.id, personId: me.id, roles: ['PM'] })
       await setState(ctx, p, 'accepted', me, note, { projectId: row!.id, payload: { ...payload, projectId: row!.id } })
+      return { superseded: false }
+    }
+    case 'switch_workflow': {
+      // Someone asked to move the item to another workflow (D9): the deciding PM switches it, under the same rules.
+      if (!item) throw invalidState()
+      const templateKey = typeof payload.templateKey === 'string' ? payload.templateKey : null
+      const reason = typeof payload.reason === 'string' && payload.reason.trim() ? payload.reason : (note ?? '-')
+      if (!templateKey || item.state !== 'active') {
+        await setState(ctx, p, 'superseded', null, null)
+        return { superseded: true }
+      }
+      await setState(ctx, p, 'accepted', me, note)
+      await switchWorkflow(ctx, me, item.id, { templateKey, reason })
       return { superseded: false }
     }
     case 'record_decision': {

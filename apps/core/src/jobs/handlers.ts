@@ -11,6 +11,7 @@ import { expireLeases } from '../runners/claims.js'
 import { secretaryChat } from '../secretary/chat.js'
 import { secretaryEvent } from '../secretary/events.js'
 import { secretarySweep } from '../secretary/sweep.js'
+import { slaSweep } from '../workflow/sla.js'
 import { fanOutWeeklySummaries, weeklySummaryJob } from '../status/weekly.js'
 import { syncEnvironmentsJob } from '../gitlab/environments.js'
 import { purgeExpired, sweepOrphans } from '../defects/retention.js'
@@ -36,7 +37,12 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('chat-agent-result', async (run) => {
     await postAgentResult(deps, run)
   })
-  await deps.jobs.work('secretary-sweep', () => secretarySweep(deps))
+  await deps.jobs.work('secretary-sweep', async () => {
+    await secretarySweep(deps)
+    // Workflow service levels (workflow library §5.4) ride along with the 15-minute sweep.
+    const n = await slaSweep(deps)
+    if (n) console.info(`secretary-sweep: ${n} task(s) past their SLA`)
+  })
   await deps.jobs.work('discussion-brief', (run) => runBrief(deps, run.id, run))
   await deps.jobs.work('gitlab-issue-sync', (run) => syncIssues(deps, run))
   await deps.jobs.work('gitlab-mr-effect', (run) => runMrEffect(deps, run))

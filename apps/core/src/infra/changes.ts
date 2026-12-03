@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { z } from 'zod'
 import {
+  ACTIVE_TASK_STATES,
   changeWindowOpen,
   changeWindowsFor,
   codePathsFor,
@@ -36,7 +37,9 @@ import {
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, agentTasks, infraAssetProjects, infraAssets, infraChanges, infraSources, people, projectMembers, projectRepos, projects, runners } from '../db/schema.js'
+import { agentRuns, agentTasks, infraAssetProjects, infraAssets, infraChanges, infraSources, people, projectMembers, projectRepos, projects, runners, tasks, workItems } from '../db/schema.js'
+import { acceptTaskAsSystem } from '../work/engine.js'
+import { templateById } from '../workflow/seed.js'
 import { hostForRepo, repoRef } from '../code-hosts/connections.js'
 import { notify } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
@@ -156,6 +159,9 @@ type ChangeSpec = {
   /** A revised plan: the people who revised it (the requester stays the original one) and who granted the write. */
   revisedBy?: string[]
   grantedBy?: string | null
+  /** The work item whose `infra-change` gate this change completes (workflow library §5.2), and that gate task. */
+  workItemId?: string | null
+  gateTaskId?: string | null
 }
 
 /**
@@ -243,6 +249,8 @@ async function insertChange(ctx: WorkCtx, spec: ChangeSpec): Promise<string> {
       urgentReason: spec.urgent ? spec.urgentReason!.trim() : null,
       urgentBy: spec.urgent ? (spec.urgentBy ?? null) : null,
       revisedBy: [...new Set(spec.revisedBy ?? [])],
+      workItemId: spec.workItemId ?? null,
+      gateTaskId: spec.gateTaskId ?? null,
     })
     .returning({ id: infraChanges.id })
   await changeEvent(ctx, { id: row!.id, projectId: spec.projectId }, 'infra.change.requested', {
@@ -292,8 +300,19 @@ export async function requestInfraChange(
   try {
     return await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
       await lockProject(ctx.tx, projectId, 'share')
+      let gateTaskId: string | null = null
+      if (input.workItemId) {
+        const [w] = await ctx.tx.select({ projectId: workItems.projectId, state: workItems.state }).from(workItems).where(eq(workItems.id, input.workItemId))
+        if (!w || w.projectId !== projectId) throw notFound()
+        if (w.state !== 'active') throw invalidState('work_item_not_active')
+        // A change is requested for the item's open infra-change gate, and completes only that task.
+        gateTaskId = await openInfraGate(ctx.tx, input.workItemId)
+        if (!gateTaskId) throw invalidState('no_infra_gate')
+      }
       const assets = await scopeAssets(ctx.tx, projectId, input.assetIds)
       return insertChange(ctx, {
+        workItemId: input.workItemId ?? null,
+        gateTaskId,
         projectId,
         requestedBy: revision?.requestedBy ?? me.id,
         revisedBy: revision?.revisedBy ?? [],
@@ -1118,6 +1137,75 @@ async function pipelineDone(ctx: WorkCtx, c: InfraChangeRow, ok: boolean, note: 
   await ctx.tx.update(infraChanges).set({ state: 'done', applyResult, appliedAt: sql`now()`, verifyResult, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
   await changeEvent(ctx, c, 'infra.change.applied', { payload: { by: 'pipeline' } })
   await changeEvent(ctx, c, 'infra.change.verified', { payload: { sources } })
+  await completeInfraGate(ctx, c)
+}
+
+/** Gate task keys of the item's current workflow. */
+async function gateKeys(tx: Tx, templateId: string): Promise<string[]> {
+  const def = await templateById(tx, templateId)
+  return def?.steps.flatMap((s) => s.tasks).filter((t) => t.gate === 'infra-change').map((t) => t.key) ?? []
+}
+
+/** The item's open `infra-change` gate task in its current step, or null. */
+async function openInfraGate(tx: Tx, workItemId: string): Promise<string | null> {
+  const [item] = await tx.select({ templateId: workItems.templateId, step: workItems.currentStepKey }).from(workItems).where(eq(workItems.id, workItemId))
+  if (!item) return null
+  const keys = await gateKeys(tx, item.templateId)
+  if (!keys.length) return null
+  const [t] = await tx
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.workItemId, workItemId),
+        inArray(tasks.templateTaskKey, keys),
+        eq(tasks.stepKey, item.step ?? ''),
+        inArray(tasks.state, [...ACTIVE_TASK_STATES]),
+        isNull(tasks.supersededAt),
+      ),
+    )
+    .limit(1)
+  return t?.id ?? null
+}
+
+type GateChange = {
+  id: string
+  workItemId: string | null
+  gateTaskId: string | null
+  origin: string
+  environment: string
+  requestedBy: string | null
+  approvals: { personId: string | null; auto: boolean }[]
+  rollbackOf?: string | null
+}
+
+/**
+ * A change done (applied and verified) completes the `infra-change` gate it was requested for, and nothing else
+ * (workflow library §5.2): the change names that task (`gate_task_id`), was asked by a person (not auto mode, a
+ * rollback or an emergency record), and the task is still the item's open gate. When the item's workflow carries the
+ * `production` floor (D5), the change must also be on a test or preview environment (dev changes may be routine
+ * auto-approvals) and approved by a person other than the one who asked; otherwise the gate stays for a person.
+ */
+export async function completeInfraGate(ctx: WorkCtx, c: GateChange): Promise<boolean> {
+  if (!c.workItemId || !c.gateTaskId || c.rollbackOf || c.origin !== 'person') return false
+  const [item] = await ctx.tx.select({ templateId: workItems.templateId }).from(workItems).where(eq(workItems.id, c.workItemId))
+  if (!item) return false
+  const def = await templateById(ctx.tx, item.templateId)
+  if (def?.policyTags?.includes('production')) {
+    if (c.environment === 'dev') return false
+    if (!c.approvals.some((a) => !a.auto && a.personId && a.personId !== c.requestedBy)) return false
+  }
+  const [t] = await ctx.tx
+    .select({ id: tasks.id, key: tasks.templateTaskKey, workItemId: tasks.workItemId })
+    .from(tasks)
+    .where(and(eq(tasks.id, c.gateTaskId), inArray(tasks.state, [...ACTIVE_TASK_STATES]), isNull(tasks.supersededAt)))
+  if (!t || t.workItemId !== c.workItemId || !(await gateKeys(ctx.tx, item.templateId)).includes(t.key)) return false
+  return acceptTaskAsSystem(
+    ctx,
+    t.id,
+    { text: `การเปลี่ยนแปลงโครงสร้างพื้นฐานเสร็จและตรวจแล้ว / The infrastructure change is applied and verified (${c.id})`, attachmentIds: [] },
+    { reason: 'infra_change_done', payload: { infraChangeId: c.id } },
+  )
 }
 
 /** Asks the collectors of the assets' sources to read again; how many were asked. */
@@ -1338,6 +1426,7 @@ export async function recordInfraVerification(deps: WorkDeps, rc: RunnerCtx, inp
       await ctx.tx.update(infraChanges).set({ state: 'done', step: null, verifyResult, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
       await changeEvent(ctx, c, 'infra.change.verified', { payload: { checks: verifyResult.checks.length } })
       await requestSourcesOf(ctx, c.assetIds)
+      await completeInfraGate(ctx, c)
       return { state: 'done' }
     }
     await ctx.tx.update(infraChanges).set({ state: 'failed', reason: 'verify_failed', step: null, verifyResult, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))

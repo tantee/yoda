@@ -6,8 +6,9 @@ const uuid = z.string().uuid()
 /**
  * `record_decision`: a decision meeting minutes found for a discussion (D14); accepting records it on the discussion.
  * `create_project`: a new project someone asked for in the chat (no project matched); an admin or a PM accepts it.
+ * `switch_workflow`: someone other than a PM asked to move a work item to another workflow (workflow library D9).
  */
-export const ProposalKind = z.enum(['step_advance', 'create_work_item', 'priority_change', 'raise_discussion', 'record_decision', 'create_project'])
+export const ProposalKind = z.enum(['step_advance', 'create_work_item', 'priority_change', 'raise_discussion', 'record_decision', 'create_project', 'switch_workflow'])
 export type ProposalKind = z.infer<typeof ProposalKind>
 export const ProposalState = z.enum(['pending', 'accepted', 'rejected', 'superseded'])
 export type ProposalState = z.infer<typeof ProposalState>
@@ -25,6 +26,8 @@ export const GuardReason = z.enum([
   'daily_cap',
   'no_assignee',
   'requester_changes',
+  // Workflow library D3: the AI's workflow choice was not applied on its own (not confident, lighter, or a floor).
+  'workflow_choice',
 ])
 export type GuardReason = z.infer<typeof GuardReason>
 

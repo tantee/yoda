@@ -4,6 +4,58 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.34.0 — 2026-12-03
+
+Workflows that fit the work, phase A: twelve built-in workflows, the AI choosing one for each request, and policy
+floors no choice can drop ([proposal](docs/design/workflow-customization-proposal.md): D1–D5, D9, D11, D12, D14).
+Upgrading runs one migration (`0050_workflow_library`). Runners need no update. Existing work items keep their
+workflow and version; the three existing workflows keep their keys and steps.
+
+### Twelve built-in workflows
+
+- New: quick change, new feature, data request, access request, infrastructure change, document or meeting,
+  research, release and incident, next to software change, bug fix and defect report.
+- **Feature requests now go to `new-feature`** (they used to run as a software change); data, access and other
+  request types each have their own workflow. Request types are open-ended keys, so a department workflow can add
+  its own.
+- Steps may carry a requester wording (`requesterName`), tasks a service level (`sla`: respond minutes, complete
+  hours). Past either, the assignee and the PMs are told once (`task.sla_breached`).
+- Projects choose the workflows they use and a default per request type (*Members & settings → Project
+  workflows*, PMs and admins); only admins mark a project as a **clinical system**.
+
+### The AI chooses, code checks
+
+- The create dialog asks the AI for a workflow as you type and **preselects it** with its confidence (high, medium,
+  low) and reason; the project default when the project is "do not send to AI" or no AI is set up (D14).
+- The secretary picks the workflow in the request summary. In auto-assign projects a requester's request starts on
+  its own only at high confidence, within the floors and not lighter than the project default; otherwise a PM
+  confirms, with the guard *workflow choice* (D3).
+- Every suggestion and final choice is recorded (`workflow_choices`) for per-project learning (D13, phase C).
+
+### Policy floors (D5)
+
+- Four tags no customization can remove: `clinical` (QC approval held by blocking defects), `patient-data` and
+  `access` (a system owner's approval first), `production` (QC and PM approvals, or an infrastructure-change gate).
+- Which floors a request needs comes from its type and words, never from the AI. A workflow missing one is refused
+  (`422 policy_floor`, with `missing`) when creating, proposing or switching, and the AI's pick is replaced.
+- In a clinical project, every workflow that changes code needs the clinical floor (the quick change is refused).
+
+### Switching, roles, incidents
+
+- **Switch workflow** (D9): a PM or admin switches at once with a reason; other members and the requester ask (a
+  `switch_workflow` proposal). Finished matching tasks carry over; approvals and reviews never do. The attempts left
+  behind keep their workflow version (`tasks.template_id`), so the timeline and task pages still read them.
+  A switch keeps every floor the item ever needed: its current workflow's, its request type's (stored on the item)
+  and its words'.
+- **OPS** and **OWNER** roles (D11). Only an admin grants OWNER (in the settings audit). An OWNER approval needs the
+  role and someone other than the item's requester, creator or owner; the AI never completes one.
+- **Incidents** (D12): a request the person confirmed as an incident starts at once in every project
+  (`work_item.fast_tracked`), the PMs are told, the first step moves on without a proposal, and a PM reviews it in
+  the restore step. The incident workflow alone, for another request type, does not start at once.
+- An infrastructure change requested for a work item (`workItemId`) is bound to its open `infra-change` gate and
+  completes only that task; with the production floor, only a test or preview change approved by someone other than
+  the asker does. Learning (phase C) never reads choices of "do not send to AI" projects or sensitive requests.
+
 ## 1.33.0 — 2026-12-03
 
 Admin → People links to the Keycloak admin console, where accounts live. Nothing to migrate (Yoda has stored each

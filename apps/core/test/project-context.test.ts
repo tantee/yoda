@@ -113,14 +113,15 @@ describe('project context block', () => {
     expect(block).toContain('dev-laptop (analyze-repo, code-change; unattended)')
     expect(block).toContain('mode propose')
     expect(block).toContain('AI intake off')
-    // Nobody holds BA (approves requirements in Software change): a note, never a question to the person.
-    expect(block).toContain('No member holds the BA role the workflow uses for approvals; a PM decides who does those steps.')
+    // Nobody holds BA (approves requirements in Software change) or OWNER (access and data requests): a note,
+    // never a question to the person.
+    expect(block).toContain('No member holds the OWNER, BA roles the workflow uses for approvals; a PM decides who does those steps.')
     expect(block).not.toContain('runner can work')
   })
 
   it('has no setup warning when the team and runners cover everything', async () => {
     const p = await ownersProject()
-    expect((await call(admin, 'PUT', `/projects/${p}/members/${pm.id}`, { roles: ['PM', 'BA'] })).statusCode).toBe(200)
+    expect((await call(admin, 'PUT', `/projects/${p}/members/${pm.id}`, { roles: ['PM', 'BA', 'OWNER'] })).statusCode).toBe(200)
     expect(await projectContextBlock(db, p, { withPeople: true })).not.toContain('Setup warnings')
   })
 

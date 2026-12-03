@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import type { Person, Priority, ProjectMember, WorkflowTemplateSummary } from '@yoda/shared'
+import type { Person, Priority, ProjectMember, WorkflowSuggestion, WorkflowTemplateSummary } from '@yoda/shared'
+import { errorParams } from '~/utils/errors'
 import { localized } from '~/utils/localized'
 
 const props = defineProps<{
   modelValue: boolean
   projectId: string
+  /** Fallback list; the dialog loads the workflows this project offers when it opens. */
   templates: WorkflowTemplateSummary[]
   members: ProjectMember[]
   defaultOwnerId?: string
@@ -23,17 +25,39 @@ const priority = ref<Priority>('normal')
 const ownerId = ref<string | null>(null)
 const requesterId = ref<string | null>(null)
 const people = ref<Person[]>([])
+const offered = ref<WorkflowTemplateSummary[] | null>(null)
 const error = ref('')
 const busy = ref(false)
 const tried = ref(false)
 const dirty = computed(() => !!title.value.trim() || !!description.value.trim())
 
-const templateItems = computed(() => props.templates.map(x => ({ title: localized(x.name, locale.value), value: x.key, steps: x.steps.map(st => localized(st.name, locale.value)).join(' · ') })))
+/** The AI's suggestion for what is typed (D14): preselected until the person picks a workflow themselves. */
+const suggestion = ref<WorkflowSuggestion | null>(null)
+const suggesting = ref(false)
+const picked = ref(false)
+let suggestSeq = 0
+let suggestTimer: ReturnType<typeof setTimeout> | undefined
+
+const workflows = computed(() => offered.value ?? props.templates)
+const nameOf = (key: string) => {
+  const x = workflows.value.find(w => w.key === key)
+  return x ? localized(x.name, locale.value) : key
+}
+const templateItems = computed(() => workflows.value.map(x => ({
+  title: localized(x.name, locale.value),
+  value: x.key,
+  subtitle: x.description ? localized(x.description, locale.value) : x.steps.map(st => localized(st.name, locale.value)).join(' · '),
+})))
+const selected = computed(() => workflows.value.find(w => w.key === templateKey.value) ?? null)
 const peopleItems = computed(() => people.value.map(p => ({ title: p.displayName, subtitle: p.username, value: p.id })))
 const canSubmit = computed(() => !!title.value.trim() && !!templateKey.value && (!props.ownerRequired || !!ownerId.value))
+const confidenceColor = (c: string) => (c === 'high' ? 'success' : c === 'medium' ? 'warning' : 'default')
 
 watch(() => props.modelValue, (open) => {
-  if (!open) return
+  if (!open) {
+    clearTimeout(suggestTimer)
+    return
+  }
   title.value = ''
   description.value = ''
   templateKey.value = props.templates[0]?.key ?? null
@@ -42,10 +66,48 @@ watch(() => props.modelValue, (open) => {
   requesterId.value = null
   error.value = ''
   tried.value = false
+  suggestion.value = null
+  picked.value = false
+  offered.value = null
+  api<WorkflowTemplateSummary[]>(`/projects/${props.projectId}/workflow-templates`)
+    .then((list) => {
+      offered.value = list
+      if (!picked.value && !list.some(w => w.key === templateKey.value)) templateKey.value = list[0]?.key ?? null
+    })
+    .catch(() => { offered.value = null })
   if (!people.value.length) {
     api<Person[]>('/people').then((list) => { people.value = list }).catch(() => { people.value = [] })
   }
 })
+
+watch([title, description], () => {
+  clearTimeout(suggestTimer)
+  if (!props.modelValue || title.value.trim().length < 4) return
+  suggestTimer = setTimeout(suggest, 900)
+})
+
+async function suggest() {
+  const seq = ++suggestSeq
+  suggesting.value = true
+  try {
+    const s = await api<WorkflowSuggestion>(`/projects/${props.projectId}/workflow-suggestion`, {
+      method: 'POST',
+      body: { title: title.value.trim(), description: description.value },
+    })
+    if (seq !== suggestSeq) return
+    suggestion.value = s
+    if (!picked.value) templateKey.value = s.key
+  } catch {
+    // No suggestion: the person picks from the list.
+  } finally {
+    if (seq === suggestSeq) suggesting.value = false
+  }
+}
+
+function pick(key: string | null) {
+  templateKey.value = key
+  picked.value = true
+}
 
 async function submit() {
   tried.value = true
@@ -61,11 +123,12 @@ async function submit() {
     }
     if (ownerId.value) body.ownerId = ownerId.value
     if (requesterId.value) body.requesterId = requesterId.value
+    if (suggestion.value?.suggestionId) body.suggestionId = suggestion.value.suggestionId
     const created = await api<{ id: string }>(`/projects/${props.projectId}/work-items`, { method: 'POST', body })
     emit('update:modelValue', false)
     emit('created', created.id)
   } catch (e) {
-    error.value = t(errorKey(e))
+    error.value = t(errorKey(e), errorParams(e, t))
   } finally {
     busy.value = false
   }
@@ -93,18 +156,43 @@ async function submit() {
         data-testid="wi-title"
       />
       <v-textarea v-model="description" :label="t('workItems.description')" rows="3" auto-grow data-testid="wi-description" />
-      <fieldset class="wi-templates">
-        <legend class="text-body-2 font-weight-medium mb-2">{{ t('workItems.template') }}</legend>
-        <v-radio-group v-model="templateKey" hide-details data-testid="wi-template">
-          <label v-for="tpl in templateItems" :key="tpl.value" class="wi-template" :class="{ 'wi-template--on': templateKey === tpl.value }" :data-testid="`wi-template-${tpl.value}`">
-            <v-radio :value="tpl.value" density="compact" />
-            <span class="wi-template__body">
-              <span class="font-weight-medium">{{ tpl.title }}</span>
-              <span class="text-caption text-medium-emphasis">{{ tpl.steps }}</span>
-            </span>
-          </label>
-        </v-radio-group>
-      </fieldset>
+      <div class="wi-workflow">
+        <v-select
+          :model-value="templateKey"
+          :items="templateItems"
+          :label="t('workflow.label')"
+          item-props
+          data-testid="wi-template"
+          @update:model-value="pick"
+        >
+          <template #append-inner>
+            <v-progress-circular v-if="suggesting" indeterminate size="16" width="2" :aria-label="t('workflow.thinking')" />
+          </template>
+        </v-select>
+        <v-sheet v-if="suggestion" class="wi-suggestion" rounded="lg" border data-testid="wi-suggestion">
+          <div class="d-flex align-center flex-wrap ga-2">
+            <v-icon size="18" color="primary" :icon="suggestion.source === 'ai' ? 'mdi-creation-outline' : 'mdi-cog-outline'" />
+            <span class="text-body-2 font-weight-medium">{{ suggestion.source === 'ai' ? t('workflow.suggested') : t('workflow.default') }}: {{ nameOf(suggestion.key) }}</span>
+            <v-chip v-if="suggestion.source === 'ai'" size="x-small" :color="confidenceColor(suggestion.confidence)" variant="tonal" data-testid="wi-suggestion-confidence">
+              {{ t(`workflow.confidence.${suggestion.confidence}`) }}
+            </v-chip>
+            <v-spacer />
+            <v-btn v-if="templateKey !== suggestion.key" size="small" variant="text" color="primary" data-testid="wi-use-suggestion" @click="pick(suggestion.key)">
+              {{ t('workflow.useSuggestion') }}
+            </v-btn>
+          </div>
+          <div class="text-body-2 text-medium-emphasis mt-1">{{ localized(suggestion.reason, locale) }}</div>
+          <div v-if="suggestion.requiredTags.length" class="text-caption mt-1" data-testid="wi-required-tags">
+            <v-icon size="14" icon="mdi-shield-check-outline" />
+            {{ t('workflow.needs', { tags: suggestion.requiredTags.map(x => t(`policyTag.${x}`)).join(', ') }) }}
+          </div>
+          <div v-if="suggestion.alternatives.length" class="d-flex align-center flex-wrap ga-1 mt-1">
+            <span class="text-caption text-medium-emphasis">{{ t('workflow.alternatives') }}:</span>
+            <v-chip v-for="alt in suggestion.alternatives" :key="alt" size="x-small" variant="outlined" @click="pick(alt)">{{ nameOf(alt) }}</v-chip>
+          </div>
+        </v-sheet>
+        <div v-else-if="selected" class="text-caption text-medium-emphasis">{{ selected.steps.map(st => localized(st.name, locale)).join(' · ') }}</div>
+      </div>
       <div class="wi-pair">
         <v-select
           v-model="priority"
@@ -142,12 +230,8 @@ async function submit() {
 
 <style scoped>
 .wi-form { display: flex; flex-direction: column; gap: 16px; }
-.wi-templates { border: 0; padding: 0; margin: 0; }
-.wi-templates :deep(.v-selection-control-group) { display: grid; gap: 8px; }
-.wi-template { display: flex; align-items: flex-start; gap: 4px; padding: 6px 12px 6px 4px; cursor: pointer; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; }
-.wi-template--on { border-color: rgb(var(--v-theme-primary)); background: rgb(var(--v-theme-primary-soft)); }
-.wi-template__body { display: flex; flex-direction: column; min-width: 0; padding-top: 6px; overflow-wrap: anywhere; }
+.wi-workflow { display: flex; flex-direction: column; gap: 8px; }
+.wi-suggestion { padding: 10px 12px; background: rgb(var(--v-theme-primary-soft)); overflow-wrap: anywhere; }
 .wi-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 599px) { .wi-pair { grid-template-columns: minmax(0, 1fr); } }
-.wi-template :deep(.v-radio) { flex: none; width: auto; }
 </style>

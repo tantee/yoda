@@ -4,6 +4,15 @@
     "th": "แก้ไขข้อผิดพลาด",
     "en": "Bug fix"
   },
+  "description": {
+    "th": "ระบบทำงานผิดพลาดตามที่ผู้ใช้แจ้ง ตรวจหาสาเหตุ แก้ไข และทดสอบ",
+    "en": "Something a user reports as broken: find the cause, fix and test it"
+  },
+  "weight": 2,
+  "policyTags": [
+    "clinical",
+    "production"
+  ],
   "steps": [
     {
       "key": "intake",

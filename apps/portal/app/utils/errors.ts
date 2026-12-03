@@ -18,6 +18,16 @@ const REASONS: Record<string, string> = {
   blocking_defects: 'errors.blockingDefects',
   production_url: 'errors.productionUrl',
   defect_file_kept_from_ai: 'errors.defectFileKeptFromAi',
+  policy_floor: 'errors.policyFloor',
+  workflow_not_offered: 'errors.workflowNotOffered',
+  same_workflow: 'errors.sameWorkflow',
+  no_workflow_left: 'errors.noWorkflowLeft',
+  default_not_offered: 'errors.defaultNotOffered',
+  unknown_workflow: 'errors.unknownWorkflow',
+  owner_admin_only: 'errors.ownerAdminOnly',
+  owner_role_required: 'errors.ownerRoleRequired',
+  owner_not_independent: 'errors.ownerNotIndependent',
+  no_infra_gate: 'errors.noInfraGate',
 }
 
 export function errorKey(e: unknown): string {
@@ -35,4 +45,10 @@ export function errorKey(e: unknown): string {
   if (status === 403) return 'errors.forbidden'
   if (status === 404) return 'errors.notFound'
   return 'errors.generic'
+}
+
+/** Named values an error message needs (the policy tags a workflow lacks), translated with `t`. */
+export function errorParams(e: unknown, t: (key: string) => string): Record<string, string> {
+  const missing = (e as { data?: { missing?: unknown } })?.data?.missing
+  return { tags: Array.isArray(missing) ? missing.map(m => t(`policyTag.${String(m)}`)).join(', ') : '' }
 }

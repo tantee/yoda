@@ -1,6 +1,12 @@
 # Workflows that fit the work: a built-in library, customization, and AI choosing the workflow (proposal)
 
-Status: **approved 2026-12-03**: the owner approved every §12 recommendation (D1–D14) as written. Phase A is next.
+Status: **approved 2026-12-03**: the owner approved every §12 recommendation (D1–D14) as written. **Phase A shipped
+in 1.34.0**: the twelve built-in workflows, feature requests to `new-feature` and open-ended request types, AI
+selection at intake and in the create dialog (high / medium / low), the policy floors (D5), the auto-apply rules
+(D3), switching (D9), the OPS and OWNER roles (D11), incidents (D12) and the create dialog preselect (D14).
+Notes from building it: attempts a switch leaves behind keep their workflow version (`tasks.template_id`), so the
+timeline and task pages still read them; service levels are checked with the secretary's 15-minute sweep; an admin
+override of a floor is not built (none is needed while the floors are the four tags). Phases B–D are next.
 
 Owner request: "Now every job goes through the same workflow. I don't want one size fits all. Make workflows
 customizable, have common templated workflows built in, and let AI determine the proper workflow."

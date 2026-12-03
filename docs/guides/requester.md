@@ -52,6 +52,11 @@ page have an allergy field?"
 - **บทสนทนาใหม่** (*New chat*) starts a fresh conversation for another topic; the assistant titles it. Each
   conversation's **⋮** menu renames, pins or archives it, and the search box finds older ones. In a long
   conversation, **สรุปก่อนหน้า** (*Earlier summary*) at the top is the AI's short summary of the older messages.
+- The summary also says how the team will handle it (for example *New feature* or *Data request*). Requests for
+  patient data or for access are approved by the system's owner first.
+- **A system is down?** Say so: an incident starts at once, and the team is told straight away.
+- If your request should be handled another way (for example it needs a change to the system, not only a report),
+  open it on **My requests** and press **Ask to switch workflow…** (*ขอเปลี่ยนขั้นตอนงาน…*) with the reason. The project manager decides.
 
 ## My requests
 

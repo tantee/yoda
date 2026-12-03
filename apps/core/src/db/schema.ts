@@ -61,7 +61,6 @@ import {
   TaskType,
   TemplateRole,
   WorkItemState,
-  IntakeRequestType,
   IntakeState,
   type IntakeFieldValue,
   type IntakeLastQuestion,
@@ -97,6 +96,7 @@ import {
   type InfraChangeApproval,
   type InfraPlan,
   type InfraPolicy,
+  type ProjectWorkflowSettings,
   type InfraStepClaim,
   type InfraStepResult,
   type AssetRepoLink,
@@ -153,6 +153,10 @@ export const projects = pgTable(
     infraPolicy: jsonb('infra_policy').$type<InfraPolicy>().notNull().default(sql`'{"levels":{"dev":"panel","preview":"panel","test":"panel","prod":"code"},"autoApprove":[]}'::jsonb`),
     /** Other names people use for the project's system (chat project resolution); set by the PM or an admin. */
     aliases: text('aliases').array().notNull().default(sql`'{}'::text[]`),
+    /** Workflow library D5: the project's systems are used in patient care (code-changing workflows keep `clinical`). */
+    clinical: boolean('clinical').notNull().default(false),
+    /** Workflow library §6.1: workflows the project does not offer, and its default per request type. */
+    workflowSettings: jsonb('workflow_settings').$type<ProjectWorkflowSettings>().notNull().default(sql`'{"disabled":[],"defaults":{}}'::jsonb`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -179,7 +183,7 @@ export const projectMembers = pgTable(
     primaryKey({ columns: [t.projectId, t.personId] }),
     check(
       'project_members_roles_check',
-      sql`cardinality(${t.roles}) > 0 AND ${t.roles} <@ ARRAY['PM','BA','SA','DEV','QC']::text[]`,
+      sql`cardinality(${t.roles}) > 0 AND ${t.roles} <@ ARRAY['PM','BA','SA','DEV','QC','OPS','OWNER']::text[]`,
     ),
   ],
 )
@@ -219,6 +223,11 @@ export const workItems = pgTable(
     targetDate: date('target_date', { mode: 'string' }),
     /** The chat intake summary the requester confirmed (pre-fills the intake step; null when not from intake). */
     intake: jsonb('intake').$type<WorkItemIntake>(),
+    /**
+     * The request type it was filed as (`bug`, `access`, …; workflow library §5): its policy floors (D5) hold for the
+     * item's whole life, so a switch can never drop them. Null when created without one (the create dialog).
+     */
+    requestType: text('request_type'),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -255,6 +264,11 @@ export const tasks = pgTable(
      * no longer counts toward its step (an accepted one must be done again).
      */
     supersededAt: timestamp('superseded_at', { withTimezone: true }),
+    /**
+     * The workflow version this attempt belongs to when it is not the item's own: set on the attempts a workflow
+     * switch left behind (workflow library D9), so history still reads under the old workflow. Null: the item's.
+     */
+    templateId: uuid('template_id').references((): AnyPgColumn => workflowTemplates.id),
     /** Set while a runner's question to people is open; the task is not offered to runners meanwhile. */
     parkedDiscussionId: uuid('parked_discussion_id').references((): AnyPgColumn => discussions.id, { onDelete: 'set null' }),
     /**
@@ -1260,7 +1274,8 @@ export const intakeSessions = pgTable(
   },
   (t) => [
     check('intake_sessions_state_check', sql`${t.state} in (${list(IntakeState.options)})`),
-    check('intake_sessions_type_check', sql`${t.type} is null or ${t.type} in (${list(IntakeRequestType.options)})`),
+    // Request types are declared by workflows (workflow library §5.3): only their shape is fixed here.
+    check('intake_sessions_type_check', sql`${t.type} is null or ${t.type} ~ '^[a-z][a-z0-9-]{1,39}$'`),
     uniqueIndex('intake_sessions_one_open')
       .on(t.conversationId)
       .where(sql`${t.state} in ('collecting', 'summarised')`),
@@ -1935,6 +1950,10 @@ export const infraChanges = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: 'restrict' }),
     agentTaskId: uuid('agent_task_id').references(() => agentTasks.id, { onDelete: 'set null' }),
+    /** The work item whose `infra-change` gate this change completes (workflow library §5.2); null when none. */
+    workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
+    /** The `infra-change` gate task this change was requested for: only that task is completed by it. */
+    gateTaskId: uuid('gate_task_id').references((): AnyPgColumn => tasks.id, { onDelete: 'set null' }),
     environment: text('environment').notNull(),
     /** Null for an emergency record. */
     level: text('level'),
@@ -2068,3 +2087,47 @@ export const infraGateTokens = pgTable('infra_gate_tokens', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
 })
+
+/**
+ * Workflow choices (workflow library §9.1): every time a workflow is suggested or chosen for a request: at intake, in
+ * the create dialog, by the secretary's proposal or a switch. Records what the AI suggested and what people kept,
+ * for learning (phase C) and reports. Learning reads only `learnableChoices` (select.ts): never a row of a "do not
+ * send to AI" project (`no_ai`) or of a request touching patient data or access (`sensitive`), set when recorded.
+ */
+export const workflowChoices = pgTable(
+  'workflow_choices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    requestType: text('request_type'),
+    suggestedKey: text('suggested_key'),
+    confidence: text('confidence'),
+    reason: jsonb('reason').$type<{ th: string; en: string }>(),
+    alternatives: text('alternatives').array().notNull().default(sql`'{}'::text[]`),
+    /** Policy tags the request needs (computed by code, not the AI). */
+    requiredTags: text('required_tags').array().notNull().default(sql`'{}'::text[]`),
+    chosenKey: text('chosen_key'),
+    /** `auto`: applied without asking (D3); `person`: a person chose or confirmed; null while undecided. */
+    chosenBy: text('chosen_by'),
+    chosenById: uuid('chosen_by_id').references(() => people.id),
+    /** A person chose another workflow than the AI suggested (at creation, or later by a switch). */
+    corrected: boolean('corrected').notNull().default(false),
+    /** The project was "do not send to AI" when recorded: never read for learning. */
+    noAi: boolean('no_ai').notNull().default(true),
+    /** The request needs the patient-data or access floor: never read for learning. */
+    sensitive: boolean('sensitive').notNull().default(true),
+    /** Why the AI's choice was not applied on its own (`workflow_choice` proposals). */
+    heldReason: text('held_reason'),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('workflow_choices_source_check', sql`${t.source} in ('intake', 'create', 'propose', 'import', 'switch')`),
+    check('workflow_choices_confidence_check', sql`${t.confidence} is null or ${t.confidence} in ('high', 'medium', 'low')`),
+    check('workflow_choices_chosen_by_check', sql`${t.chosenBy} is null or ${t.chosenBy} in ('auto', 'person')`),
+    index('workflow_choices_project_created_idx').on(t.projectId, t.createdAt),
+    index('workflow_choices_work_item_idx').on(t.workItemId),
+  ],
+)

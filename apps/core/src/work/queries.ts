@@ -258,15 +258,16 @@ export async function tasksWithContext(
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .where(where)
     .orderBy(...orderBy)
-  const defs = await definitions(db, rows.map((r) => r.templateId))
+  const defs = await definitions(db, rows.flatMap((r) => [r.templateId, r.t.templateId ?? r.templateId]))
+  const defOf = (r: (typeof rows)[number]) => defs.get(r.t.templateId ?? r.templateId)
   const who = await names(db, rows.flatMap((r) => [r.t.assigneeId, r.t.proposedAssigneeId]))
-  const ai = await aiStates(db, rows.map((r) => ({ row: r.t, def: defs.get(r.templateId) })))
+  const ai = await aiStates(db, rows.map((r) => ({ row: r.t, def: defOf(r) })))
 
   const restricted = viewer ? await projectsHiddenFrom(db, viewer, rows.map((r) => r.t.projectId)) : new Set<string>()
   // Inputs: for each dependsOn key, the latest accepted attempt of that task in the same work item.
   const depsOf = new Map(
     rows.map((r) => {
-      const deps = templateTask(defs.get(r.templateId), r.t).dependsOn
+      const deps = templateTask(defOf(r), r.t).dependsOn
       return [r.t.id, restricted.has(r.t.projectId) ? deps.slice(-1) : deps]
     }),
   )
@@ -293,7 +294,7 @@ export async function tasksWithContext(
   const files = await attachmentsByTask(db, [...rows.map((r) => r.t.id), ...[...latestAccepted.values()].map((a) => a.id)])
 
   return rows.map((r) => {
-    const def = defs.get(r.templateId)
+    const def = defOf(r)
     const inputs: TaskInput[] = []
     const requesterView = restricted.has(r.t.projectId)
     // The intake step's tasks start from the summary the requester confirmed with the secretary (staff only).
@@ -309,7 +310,7 @@ export async function tasksWithContext(
     for (const key of depsOf.get(r.t.id)!) {
       const dep = latestAccepted.get(`${r.t.workItemId}/${key}`)
       if (!dep) continue
-      const depTask = templateTask(def, dep)
+      const depTask = templateTask(defs.get(dep.templateId ?? r.templateId), dep)
       const result = (dep.result ?? { text: '' }) as TaskInput['result']
       const depFiles = requesterView ? forRequester(files.get(dep.id) ?? [], viewer!.id, { onlyOwn: true }) : (files.get(dep.id) ?? [])
       inputs.push({
@@ -480,6 +481,7 @@ function stepsOf(def: WorkflowTemplateDef, w: { state: string; currentStepKey: s
   return def.steps.map((s, i) => ({
     key: s.key,
     name: s.name,
+    ...(s.requesterName ? { requesterName: s.requesterName } : {}),
     status:
       w.state === 'done' || (currentIndex >= 0 && i < currentIndex)
         ? ('done' as const)
@@ -538,7 +540,8 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
 
   const steps = stepsOf(def, r.w)
 
-  const taskRows = await db.select().from(tasks).where(eq(tasks.workItemId, id))
+  // Attempts left under an earlier workflow (a switch, D9) are history: the timeline keeps them, the steps do not.
+  const taskRows = await db.select().from(tasks).where(and(eq(tasks.workItemId, id), isNull(tasks.templateId)))
   const position = (t: TaskRow): [number, number, number] => {
     const si = def.steps.findIndex((s) => s.key === t.stepKey)
     const ti = def.steps[si]?.tasks.findIndex((x) => x.key === t.templateTaskKey) ?? -1
@@ -776,7 +779,7 @@ async function myRequestRows(db: Conn, me: Me, where: SQL): Promise<MyRequest[]>
 /** Work item events a requester may see on their own request; task events only for their own REQUESTER tasks. */
 const REQUEST_ITEM_EVENTS = [
   'work_item.created', 'work_item.step_advanced', 'work_item.reopened', 'work_item.target_date_changed',
-  'work_item.done', 'work_item.cancelled', 'agent_task.shared',
+  'work_item.done', 'work_item.cancelled', 'agent_task.shared', 'work_item.workflow_switched',
 ] as const
 const REQUEST_TASK_EVENTS = ['task.created', 'task.accepted', 'task.rejected'] as const
 
@@ -842,6 +845,10 @@ export async function getMyRequestDetail(db: Conn, me: Me, id: string): Promise<
       case 'work_item.reopened':
         if (typeof payload.to === 'string') { kind = 'reopened'; stepKey = payload.to }
         break
+      // Another workflow (D9): the requester sees the step the work continues at, in the new workflow's words.
+      case 'work_item.workflow_switched':
+        if (typeof payload.step === 'string') { kind = 'step'; stepKey = payload.step }
+        break
       case 'work_item.target_date_changed':
         kind = 'expected_date'
         date = typeof payload.to === 'string' ? payload.to : null
@@ -876,7 +883,8 @@ async function deliveredText(db: Conn, me: Me, workItemId: string, def: Workflow
     .orderBy(desc(tasks.createdAt), desc(tasks.attempt))
     .limit(1)
   if (!accept) return null
-  const depKey = templateTask(def, accept).dependsOn.at(-1)
+  const acceptDef = accept.templateId ? (await definitions(db, [accept.templateId])).get(accept.templateId) : def
+  const depKey = templateTask(acceptDef, accept).dependsOn.at(-1)
   if (!depKey) return null
   const [dep] = await db
     .select({ result: tasks.result })
@@ -908,6 +916,11 @@ export async function listTemplates(db: Conn): Promise<WorkflowTemplateSummary[]
         key: r.key,
         version: r.version,
         name: def.name,
+        description: def.description ?? null,
+        weight: def.weight ?? 3,
+        policyTags: def.policyTags ?? [],
+        requestTypes: def.intake?.types.map((t) => t.type) ?? [],
+        fastTrack: !!def.fastTrack,
         steps: def.steps.map((s) => ({ key: s.key, name: s.name })),
       }),
     )
