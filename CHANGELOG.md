@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.34.0 — 2026-12-03
+## 1.35.0 — 2026-12-03
 
 Workflows that fit the work, phase A: twelve built-in workflows, the AI choosing one for each request, and policy
 floors no choice can drop ([proposal](docs/design/workflow-customization-proposal.md): D1–D5, D9, D11, D12, D14).

@@ -440,7 +440,7 @@ off unless you turn them on.
 
 ### Without Yoda (standalone mode)
 
-Since 1.34.0 Yoda Tester also works with no Yoda and no network, for example when you test offline or for a team
+Since 1.35.0 Yoda Tester also works with no Yoda and no network, for example when you test offline or for a team
 that reports in GitLab or LINE. In the popup choose **Use without connecting to Yoda** (or pick it in **Report to**
 when a Yoda is connected). Every capture works the same: screenshot, full page, video, the replay buffer, console
 and network logs, and arrows, blur, mosaic and redact.

@@ -166,7 +166,7 @@ policy and shows "Your organisation's policy for this extension is invalid" on i
   use.
 - **Data:** screenshots, video and logs go only to your Yoda; Yoda's own rules decide what AI may read (production-site
   files never).
-- **Standalone mode (1.34.0):** a user can also use the extension without connecting a Yoda. Reports are then kept in
+- **Standalone mode (1.35.0):** a user can also use the extension without connecting a Yoda. Reports are then kept in
   the browser's IndexedDB for that extension, with logs already redacted, until the user deletes them or exports
   them (a .zip download, a GitLab issue, a LINE text or share). Policy still applies: `allowVideo` and
   `allowBuffer` turn video and the replay buffer off there too, and every production rule in the policy (and in the
