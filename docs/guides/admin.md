@@ -428,13 +428,13 @@ From 1.29.0 the AI can plan changes to test, preview and dev environments that p
 - **Production readiness** (same dialog, admins only): **Check in GitLab/GitHub** per repository verifies that the
   deploy branch is protected and the production environment requires an approval. Production paths, production
   changes and their approvals need a passing check. **Create gate token** gives the production deploy job a token to
-  ask Yoda whether its commit has two approvals ([runbook 8d](../operations.md#8d-production-changes-1310) has the CI
+  ask Yoda whether its commit has two approvals ([runbook 8d](../operations.md#8d-production-changes-1330) has the CI
   snippet); it is shown once.
 - **Change windows** (same dialog, admins only): the days and hours (Asia/Bangkok) when changes of an environment may
   be approved and merged. Production needs at least one before anyone can ask for a production change; a change
   marked urgent (with why) may go outside it. Only a PM or an admin marks a change urgent; the **Infrastructure** page
   shows admins the urgent count, merges without approval and reviews due per project (30 days).
-- **Production changes** ([runbook 8d](../operations.md#8d-production-changes-1310)): as code only; two people approve,
+- **Production changes** ([runbook 8d](../operations.md#8d-production-changes-1330)): as code only; two people approve,
   the project's PM and an owner of each asset (or an admin; a patient-data asset only its own owner), neither the
   person who asked nor anyone who revised the plan. Yoda never approves a production MR in GitLab/GitHub: the code
   host's protected environment is the second gate.

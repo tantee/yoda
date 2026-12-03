@@ -1997,7 +1997,7 @@ export const infraChanges = pgTable(
       sql`${t.origin} = 'emergency' or ${t.environment} in ('test', 'preview', 'dev') or (${t.environment} = 'prod' and ${t.level} = 'code' and ${t.origin} in ('person', 'rollback') and ${t.step} is null and ${t.requestReason} is not null)`,
     ),
     // D7: Yoda approves (and applies) a production change only with at least two different people who approved this
-    // plan hash, none of them its requester or a reviser (`infra_change_people`, 0048; the trigger
+    // plan hash, none of them its requester or a reviser (`infra_change_people`, 0049; the trigger
     // `infra_changes_prod_guard` also leaves out the plan run's runner owner). A merge people made in the code host
     // without that is `merged_unapproved`, never `done`.
     check(

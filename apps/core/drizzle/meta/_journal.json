@@ -344,6 +344,13 @@
       "when": 1796266752138,
       "tag": "0048_chat_conversations",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796274302451,
+      "tag": "0049_infra_prod_changes",
+      "breakpoints": true
     }
   ]
 }

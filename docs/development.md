@@ -580,7 +580,7 @@ Phase C of the proposal: AI changes to test, preview and dev environments, appro
   `requestedBy` and appends to `revisedBy`; urgency (`urgentBy`) is a PM's or an admin's, audited
   (`infra.change.urgent`) and counted by `infraChangeSummary`. `src/infra/prod-readiness.ts`: the readiness check
   (`CodeHost.productionProtection`) and the deploy gate (`infraGate`, per-repo `yoda_ig_` tokens, hash only).
-  Backstops in migration 0048: `infra_changes_test_like_check` admits prod only as code, asked by a person (or its
+  Backstops in migration 0049: `infra_changes_test_like_check` admits prod only as code, asked by a person (or its
   rollback), with a reason and no runner step; `infra_changes_prod_approvals_check` counts, with
   `infra_change_people(approvals, plan_hash, requested_by, revised_by)`, the people who approved this plan hash other
   than the requester and revisers; the trigger `infra_changes_prod_guard` also leaves out the plan run's runner owner.
