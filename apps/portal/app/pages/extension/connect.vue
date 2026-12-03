@@ -1,25 +1,29 @@
 <script setup lang="ts">
 import type { ExtensionAuthorizeResponse } from '@yoda/shared'
-import { cancelUrl, parseConnectQuery } from '~/utils/extensionConnect'
+import { cancelUrl, connectQuery, parseConnectQuery, type ConnectRefusal } from '~/utils/extensionConnect'
 
 /**
  * The approve page Yoda Tester opens with `launchWebAuthFlow` (proposal §7.3), in the small auth window: no app
  * shell to wander off into. Approving mints a one-minute code for the extension's own `chromiumapp.org` redirect.
  * Never framed: the server sends `frame-ancestors 'none'` and the page refuses to work inside a frame.
- * Requesters reach it too (no staff guard) so they get a clear answer and a way back to the extension.
+ * Requesters reach it too (no staff guard) so they get a clear answer and a way back to the extension. The query
+ * comes back from sessionStorage after sign-in (utils/extensionConnect.ts stashConnectQuery), and a refusal goes back
+ * to the extension as `error=<reason>` so it can say what went wrong.
  */
 definePageMeta({ layout: false })
 const { t } = useI18n()
 const api = useApi()
 const route = useRoute()
 const { me } = useMe()
-const parsed = computed(() => parseConnectQuery(route.query))
+const storage = typeof window === 'undefined' ? null : (() => { try { return window.sessionStorage } catch { return null } })()
+const parsed = computed(() => parseConnectQuery(connectQuery(route.query, storage)))
 const origin = typeof window === 'undefined' ? '' : window.location.origin
 const framed = typeof window !== 'undefined' && window.top !== window.self
 const busy = ref(false)
 const error = ref('')
-/** After a refusal that retrying cannot fix: only "back to the extension" is offered. */
+/** After a refusal that retrying cannot fix: only "back to the extension" is offered, carrying the reason. */
 const final = ref(false)
+const refusal = ref<ConnectRefusal>('access_denied')
 const done = ref(false)
 
 const badQuery = computed(() => (framed ? t('extension.connect.framed') : parsed.value.ok ? '' : t('extension.connect.badQuery')))
@@ -43,22 +47,30 @@ async function approve() {
     const err = e as { statusCode?: number; status?: number; data?: { reason?: string; retryAfter?: number } }
     const status = err.statusCode ?? err.status
     const reason = err.data?.reason
-    if (reason === 'extension_not_allowed' || reason === 'not_staff' || reason === 'redirect_mismatch') final.value = true
+    if (reason === 'extension_not_allowed' || reason === 'not_staff' || reason === 'redirect_mismatch') {
+      final.value = true
+      refusal.value = reason
+    }
     error.value =
-      reason === 'extension_not_allowed' ? t('extension.connect.notAllowed')
+      reason === 'extension_not_allowed' ? t('extension.connect.notAllowed', { id: q.ext })
       : reason === 'not_staff' ? t('extension.connect.notStaff')
+      : reason === 'redirect_mismatch' ? t('extension.connect.redirectMismatch')
       : status === 429 ? t('extension.connect.rateLimited', { s: err.data?.retryAfter ?? 60 })
       : status === 404 ? t('extension.connect.disabled')
       : t('extension.connect.failed')
-    if (status === 404) final.value = true
+    if (status === 404) {
+      final.value = true
+      refusal.value = 'extension_disabled'
+    }
   } finally {
     busy.value = false
   }
 }
 
+/** Cancel (access_denied), or after a final refusal "back to the extension" with the server's reason. */
 function cancel() {
   if (!parsed.value.ok) return
-  window.location.replace(cancelUrl(parsed.value.value.redirectUri, parsed.value.value.state))
+  window.location.replace(cancelUrl(parsed.value.value.redirectUri, parsed.value.value.state, final.value ? refusal.value : 'access_denied'))
 }
 </script>
 

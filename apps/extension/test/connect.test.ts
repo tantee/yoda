@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { browserLabel, normaliseYodaUrl, onConnectClick, pkcePair } from '../src/connect/connect'
+import { browserLabel, connectErrorText, normaliseYodaUrl, onConnectClick, pkcePair } from '../src/connect/connect'
+import en from '../src/i18n/en.json'
+import th from '../src/i18n/th.json'
 import { installChrome, type FakeChrome } from './support/chrome'
 
 let c: FakeChrome
@@ -97,6 +99,42 @@ describe('onConnectClick', () => {
     expect(await onConnectClick('https://yoda.example.org')).toEqual({ ok: false, reason: 'cancelled' })
   })
 
+  it("Yoda's refusal comes back as error=<reason> and is reported as such, not as 'cancelled'", async () => {
+    stubFetch()
+    for (const [error, reason] of [
+      ['extension_not_allowed', 'extension_not_allowed'],
+      ['not_staff', 'not_staff'],
+      ['redirect_mismatch', 'redirect_mismatch'],
+      ['extension_disabled', 'extension_disabled'],
+      ['server_error', 'no_answer'],
+      ['__proto__', 'no_answer'],
+    ] as const) {
+      c.identity.launchWebAuthFlow = async ({ url }) => `https://${c.runtime.id}.chromiumapp.org/?error=${error}&state=${new URL(url).searchParams.get('state')}`
+      expect(await onConnectClick('https://yoda.example.org'), error).toEqual({ ok: false, reason })
+    }
+  })
+
+  it("an error page in the flow (Chrome: 'Authorization page could not be loaded.') is page_failed, not cancelled", async () => {
+    // The 1.31.1 report: Keycloak answered 400 to the sign-in redirect, Chrome closed the flow before showing a window.
+    stubFetch()
+    c.identity.launchWebAuthFlow = async () => {
+      throw new Error('Authorization page could not be loaded.')
+    }
+    expect(await onConnectClick('https://yoda.example.org')).toEqual({ ok: false, reason: 'page_failed', detail: 'Authorization page could not be loaded.' })
+    c.identity.launchWebAuthFlow = async () => {
+      throw new Error('Something else.')
+    }
+    expect(await onConnectClick('https://yoda.example.org')).toEqual({ ok: false, reason: 'no_answer', detail: 'Something else.' })
+  })
+
+  it('a redirect without a code, or no redirect at all, is no_answer', async () => {
+    stubFetch()
+    c.identity.launchWebAuthFlow = async ({ url }) => `https://${c.runtime.id}.chromiumapp.org/?state=${new URL(url).searchParams.get('state')}`
+    expect(await onConnectClick('https://yoda.example.org')).toEqual({ ok: false, reason: 'no_answer' })
+    c.identity.launchWebAuthFlow = async () => undefined
+    expect(await onConnectClick('https://yoda.example.org')).toEqual({ ok: false, reason: 'no_answer' })
+  })
+
   it('opens the approve page with the extension ID, its own redirect and an S256 challenge, then asks the worker to exchange', async () => {
     stubFetch()
     let opened = ''
@@ -133,5 +171,18 @@ describe('PKCE and the browser label', () => {
     expect(browserLabel({ brands: [{ brand: 'Google Chrome', version: '131' }], platform: 'macOS' })).toBe('Chrome 131 · macOS')
     expect(browserLabel(undefined)).toBe('Chrome')
     expect(browserLabel({ brands: [{ brand: 'x'.repeat(300), version: '1' }], platform: 'y' }).length).toBeLessThanOrEqual(120)
+  })
+})
+
+describe('connect error text', () => {
+  const tr = (msgs: Record<string, string>) => (key: string, named: Record<string, unknown>) => msgs[key.split('.').pop()!]!.replace('{id}', String(named.id))
+  it('every failure reason has its own en and th text; not-allowed names the extension ID', () => {
+    for (const msgs of [en.connect.error, th.connect.error] as Record<string, string>[]) {
+      for (const r of ['cancelled', 'extension_not_allowed', 'not_staff', 'redirect_mismatch', 'extension_disabled', 'page_failed', 'no_answer'] as const) {
+        expect(typeof msgs[r], r).toBe('string')
+      }
+      expect(connectErrorText(tr(msgs), 'extension_not_allowed')).toContain(c.runtime.id)
+      expect(connectErrorText(tr(msgs), 'page_failed', 'Authorization page could not be loaded.')).toMatch(/\(Authorization page could not be loaded\.\)$/)
+    }
   })
 })

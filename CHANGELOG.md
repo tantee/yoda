@@ -4,6 +4,27 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.32.1 — 2026-12-03
+
+Yoda Tester can connect again on a Yoda whose Keycloak checks redirect addresses strictly, and a failed connect now
+says why. Nothing to migrate; the runner is unchanged. The fix is in the portal, so a Tester already installed (from
+the Chrome Web Store or the Yoda Tester page) connects once Yoda runs 1.32.1; the extension update only adds the
+clearer messages.
+
+- **Connect no longer fails at once with "ยกเลิกการเชื่อมต่อแล้ว" (connection cancelled).** The approve page
+  `/extension/connect?ext=…&state=…` signs the person in through keycloak-js, which sent the whole address, `state`
+  included, to Keycloak as `redirect_uri`. Keycloak refuses a `redirect_uri` whose query carries an OAuth response
+  name (`state`, `code`, `error`, `iss`, `session_state`) with 400 "Invalid parameter: redirect_uri", and Chrome's
+  `launchWebAuthFlow` ends the flow on any error page, before its window shows. The page now keeps its query in the
+  tab's sessionStorage and takes it off the address before keycloak-js starts, then reads it back after sign-in.
+- **The Tester names the real reason.** Yoda's approve page sends a refusal back as `error=<reason>`, and the
+  options page shows its own message for each: this extension not allowed (with its ID, and where an admin adds it:
+  Settings → Yoda Tester → Allowed extension IDs), not staff, redirect mismatch, extension turned off, an error page
+  in the flow (with Chrome's words), and a page that closed without finishing. "Connection cancelled" now means only
+  that the person closed the window or pressed Cancel. Thai and English.
+- **The approve page's not-allowed message** shows the extension ID and what an admin can do; a redirect mismatch
+  has its own message.
+
 ## 1.32.0 — 2026-12-03
 
 Infrastructure changes, phase D: **production** changes as code, approved by two people inside a change window
