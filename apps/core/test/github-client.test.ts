@@ -225,3 +225,16 @@ describe('commitContains (test environments)', () => {
     expect((await caught(host.commitContains(repo, a, 'd'.repeat(40)))).code).toBe('not_found')
   })
 })
+
+describe('code search (chat repository tools)', () => {
+  it('sends the words as one quoted phrase scoped to the repo, and keeps only hits of that repository', async () => {
+    fake.searchItems = [
+      { path: 'src/a.ts', repository: { full_name: 'acme/app' }, text_matches: [{ fragment: 'const a = 1' }] },
+      { path: 'src/leak.ts', repository: { full_name: 'other/lib' }, text_matches: [{ fragment: 'secret stuff' }] },
+      { path: 'src/b.ts', repository: { full_name: 'ACME/App' } },
+    ]
+    const hits = await patHost().searchCode!(ref(1_300_000_001, 'acme/app'), 'foo repo:other/lib OR "bar"', 10)
+    expect(hits.map((h) => h.path)).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(fake.searches.at(-1)).toBe('"foo repo:other/lib OR bar" repo:acme/app')
+  })
+})

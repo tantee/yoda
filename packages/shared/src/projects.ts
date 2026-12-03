@@ -39,6 +39,8 @@ export const Project = z.object({
   agentWriteRepoIds: z.array(z.string().uuid()).default([]),
   /** How much of the project's infrastructure its AI sees (infra assets D6): full, or summary (aliases, no addresses). */
   infraAiDetail: InfraAiDetail.default('full'),
+  /** Other names people use for the project's system (the chat matches requests against them); PM or admin. */
+  aliases: z.array(z.string()).default([]),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
@@ -93,6 +95,12 @@ export type MemberRolesPut = z.infer<typeof MemberRolesPut>
 /** An AI budget in USD: fits numeric(12,2) exactly (whole cents, at most 9 999 999 999.99). */
 export const AiBudgetUsd = z.number().min(0).max(9_999_999_999.99).multipleOf(0.01)
 
+/** Project aliases: short names, abbreviations, old names (at most 20, each up to 60 characters, no duplicates). */
+export const ProjectAliases = z
+  .array(z.string().trim().min(1).max(60))
+  .max(20)
+  .transform((xs) => [...new Map(xs.map((x) => [x.toLowerCase(), x])).values()])
+
 export const ProjectPatch = z
   .object({
     autonomy: z.enum(['propose', 'auto-assign']),
@@ -108,6 +116,7 @@ export const ProjectPatch = z
     agentExec: z.boolean(),
     agentWriteRepoIds: z.array(z.string().uuid()).max(20),
     infraAiDetail: InfraAiDetail,
+    aliases: ProjectAliases,
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

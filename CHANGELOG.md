@@ -4,6 +4,58 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.31.0 — 2026-12-03
+
+The chat gets several conversations per person, a memory for long ones, read-only access to the code, and
+finds the project a person means among all projects. Upgrading runs one migration (`0048_chat_conversations`); the
+existing assistant conversation becomes each person's first one, named *ผู้ช่วยของฉัน*. No setting is needed.
+
+### Several conversations
+
+- **บทสนทนาใหม่** (*New chat*) starts a conversation; the AI titles it after its first answer (a name the person
+  sets is kept). Each own conversation can be renamed, pinned, archived (and brought back) and searched, by title
+  and by message text. The list shows own conversations first (pinned, then latest), then team threads, and works
+  at phone width.
+- A conversation remembers its **focus project**, shown as a chip the person can clear; the secretary starts from it.
+- **Rolling summary (*สรุปก่อนหน้า*)**: once more messages wait than the history window holds (30), the AI folds all
+  but the newest 20 into a stored summary the secretary reads (fenced as data, not instructions) and the chat shows
+  at the top. Nothing is titled or summarised when the focus project is "do not send to AI"; team threads keep the
+  plain window.
+- A request confirmed into the conversation's focus project carries its summary in the work item description, marked
+  as an AI summary, when the person can see that project and it is not "do not send to AI"; a request into any other
+  project carries none (the summary may hold the focus project's internals).
+- **LINE and Telegram**: messages go to the person's current conversation; `/new` starts one, `/chats` lists the
+  8 most recent with switch buttons. A message posted into another conversation is pushed with its title in brackets.
+- API: `GET /conversations?q=&archived=`, `POST /conversations/own`, `PATCH /conversations/:id` (own only: title,
+  pinned, archived, focus project), `GET /conversations/:id/summary`.
+
+### Reading the code from the chat
+
+- In a staff member's own conversation the secretary can `list_files`, `read_file` (line ranges) and `search_code`
+  in the linked GitLab and GitHub repositories, through the existing code host connections (no runner), for
+  projects the person can see (the same rule as the project context).
+- Guard rails: "do not send to AI" projects refused; 12 reads per answer, files up to 256 KB, 200 lines / 16,000
+  characters per read; files that look like secrets (`.env`, keys, certificates, credential files, secret folders)
+  refused and secrets in content masked; content fenced as untrusted data; every read recorded in the new
+  `chat_repo_reads` table. Never in threads a requester can read. On GitHub the words are searched as one quoted
+  phrase in the linked repository and hits from any other repository are dropped.
+- For deeper work the secretary proposes (or, where the project allows, starts) an **agent task**; its result is
+  posted back into the same conversation and pushed to the person's LINE / Telegram, if they can still see the project.
+
+### Which project: resolution across all projects
+
+- The secretary matches the system a person names against every active project's name, **aliases** and linked
+  repository paths (directory information only; requesters never see repository paths). Several matches: it asks
+  with a button per project and *ไม่ใช่ทั้งหมดนี้*. None: it asks, or proposes a new project.
+- **Anyone may send a request to any project**: a non-member's request goes through the intake to the project's PM
+  without making them a member. The project's data stays with its members.
+- **New project proposals** (`create_project`): only proposed from the chat; an administrator accepts it from the
+  to-do list and becomes the new project's PM (creating a project stays admin-only). Nobody accepts their own.
+- **Project aliases**: a PM or an admin edits the other names of a project on its members & settings tab
+  (up to 20, `PATCH /projects/:id` `aliases`). An alias equal to another project's name or alias (ignoring case,
+  spaces and `-_.`) is refused (409 `alias_taken`).
+- "Do not send to AI" projects are left out of the directory entirely (not matched, not offered, never a focus).
+
 ## 1.30.0 — 2026-12-03
 
 Runners get the real files in every workflow step, and a library of file templates the agent fills. Upgrading runs

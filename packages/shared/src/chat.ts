@@ -18,8 +18,53 @@ export const Conversation = z.object({
   title: z.string(),
   lastMessageAt: z.string().nullable(),
   unread: z.number().int(),
+  /** Own conversations: kept at the top of the list. */
+  pinned: z.boolean().default(false),
+  /** Own conversations: archived (out of the list unless asked for). */
+  archived: z.boolean().default(false),
+  /** Own conversations: the project it is about (null when none, or when the person cannot see that project). */
+  focusProject: z.object({ id: uuid, name: z.string() }).nullable().default(null),
+  /** Own conversations: older messages are kept as an AI summary ("สรุปก่อนหน้า"). */
+  hasSummary: z.boolean().default(false),
 })
 export type Conversation = z.infer<typeof Conversation>
+
+/** The default title of a new own conversation until the AI (or the person) names it. */
+export const NEW_CONVERSATION_TITLE = 'บทสนทนาใหม่'
+
+/** `POST /conversations/own`: a new conversation with the assistant (the person's own). */
+export const OwnConversationCreate = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+  focusProjectId: uuid.nullable().optional(),
+})
+export type OwnConversationCreate = z.infer<typeof OwnConversationCreate>
+
+/** `PATCH /conversations/:id` (own conversations): rename, pin, archive, or set the focus project. */
+export const ConversationPatch = z
+  .object({
+    title: z.string().trim().min(1).max(120),
+    pinned: z.boolean(),
+    archived: z.boolean(),
+    focusProjectId: uuid.nullable(),
+  })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })
+export type ConversationPatch = z.infer<typeof ConversationPatch>
+
+/** `GET /conversations` query: own conversations matching `q` (title or message text), archived ones with `archived`. */
+export const ConversationQuery = z.object({
+  q: z.string().trim().max(200).optional(),
+  archived: z.enum(['true', 'false']).optional(),
+})
+
+/** `GET /conversations/:id/summary`: the rolling summary of messages older than the AI's history window. */
+export const ConversationSummary = z.object({
+  summary: z.string().nullable(),
+  /** The newest message the summary covers. */
+  uptoSeq: z.number().int(),
+  at: z.string().nullable(),
+})
+export type ConversationSummary = z.infer<typeof ConversationSummary>
 
 export const AuthorKind = z.enum(['person', 'ai', 'system'])
 export type AuthorKind = z.infer<typeof AuthorKind>
@@ -31,6 +76,11 @@ export const ActionCard = z.discriminatedUnion('type', [
   z.object({ type: z.literal('link'), label: z.string(), to: z.string() }),
   /** An agent task started or proposed from the chat (its live card: confirm, progress, result). */
   z.object({ type: z.literal('agent_task'), agentTaskId: uuid }),
+  /**
+   * Choices the secretary asks the person to pick from (e.g. which project a request is about). Each button sends its
+   * label as the person's message, as if typed.
+   */
+  z.object({ type: z.literal('choice'), purpose: z.enum(['project']), choices: z.array(z.string().min(1).max(80)).min(1).max(7) }),
   IntakeQuestionCard,
   IntakeSummaryCard,
 ])

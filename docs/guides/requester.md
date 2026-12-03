@@ -47,6 +47,11 @@ page have an allergy field?"
 
   ![Writing a message with a screenshot on a phone](../images/chat-composer-mobile.webp)
 - Ask the assistant at any time how a request is going: "Where is the SMS reminder?"
+- Name the system the way you know it (its name or abbreviation). If several systems match, the assistant asks
+  which one with a button each. You do not need to be added to a project to send it a request.
+- **บทสนทนาใหม่** (*New chat*) starts a fresh conversation for another topic; the assistant titles it. Each
+  conversation's **⋮** menu renames, pins or archives it, and the search box finds older ones. In a long
+  conversation, **สรุปก่อนหน้า** (*Earlier summary*) at the top is the AI's short summary of the older messages.
 
 ## My requests
 
@@ -108,6 +113,6 @@ team has turned them on.
 ### Chat with the assistant from LINE or Telegram
 
 If your IT team has turned it on, you can also ask the assistant from LINE or Telegram once your account is linked:
-just send a message, a photo, a file or a voice message. A few messages in a row get one answer. It is the same
-conversation as **My assistant** in the portal, where you can read the whole history and download the files you
-sent. The assistant there only knows your own requests, as in the portal.
+just send a message, a photo, a file or a voice message. A few messages in a row get one answer. Your messages go to your current conversation
+(the one you last used), which you can also read in the portal, with every file you sent. Send `/new` to start a
+new conversation and `/chats` to switch to a recent one. The assistant there only knows your own requests, as in the portal.

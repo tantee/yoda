@@ -135,4 +135,5 @@ export const DECISION_KINDS = {
   create_work_item: { icon: 'mdi-inbox-arrow-down-outline', label: 'todo.kind.intake', confirm: 'todo.verb.accept', dismiss: 'todo.verb.reject' },
   raise_discussion: { icon: 'mdi-forum-outline', label: 'todo.kind.discussion', confirm: 'todo.verb.raise', dismiss: 'todo.verb.reject' },
   record_decision: { icon: 'mdi-gavel', label: 'todo.kind.recordDecision', confirm: 'todo.verb.record', dismiss: 'todo.verb.reject' },
+  create_project: { icon: 'mdi-folder-plus-outline', label: 'todo.kind.newProject', confirm: 'todo.verb.createProject', dismiss: 'todo.verb.reject' },
 } as const satisfies Record<ProposalKind | 'advance', { icon: string; label: string; confirm: string; dismiss: string }>

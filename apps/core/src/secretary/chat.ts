@@ -1,6 +1,6 @@
 import type { ActionCard, Me } from '@yoda/shared'
 import type { ModelMessage } from 'ai'
-import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, lte, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { AppDeps } from '../app.js'
 import { AiFailed, AiRefused, type BillingTarget } from '../ai/gateway.js'
@@ -33,10 +33,12 @@ import { logLine, secretaryTools, type PendingAction } from './tools.js'
 import { aiTitle, aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
 import { sourcesBlock } from '@yoda/shared'
 import { createWebLookup, type WebLookup } from '../web/lookup.js'
+import { needsMaintenance, summaryBlock } from './memory.js'
+import { projectTools, requestableProject } from './project-tools.js'
 import { webPolicy } from '../web/policy.js'
 import { webTools } from '../web/tools.js'
 
-export type SecretaryDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'storage'> & Pick<Partial<AppDeps>, 'outbound'>
+export type SecretaryDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'storage'> & Pick<Partial<AppDeps>, 'outbound' | 'gitlab' | 'settings'> & { githubApiUrl?: string }
 
 /** Messages of the conversation the model sees (newest last). */
 export const HISTORY_LIMIT = 30
@@ -192,9 +194,11 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
     async function modelTurn(images: boolean) {
       // The person's own conversation: new requests go through the intake (its state carries across turns).
       const turn = team ? null : await intakeTurn(db, me!, conversation!.id, trigger.seq, m!.text)
-      const focus = await focusContext(db, me!, person.projects, audience, turn?.turn.draft ?? null)
+      const focus = await focusContext(db, me!, person.projects, audience, turn?.turn.draft ?? null, conversation!.focusProjectId)
       if (focus) await touchProjects([focus.projectId])
       const withWeb = !!web?.enabled
+      const withRepos = me!.isStaff && !audience.requesterVisible && !audience.hideStaffNames
+      const focusProject = team ? null : await focusProjectOf(db, me!, conversation!.focusProjectId)
       const system = secretarySystemPrompt({
         ...person,
         thread,
@@ -203,19 +207,29 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
         today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }),
         intake: turn ? intakeContext(turn.status, turn.turn.draft, turn.turn.projects, turn.turn.catalog) : null,
         web: withWeb,
+        repos: withRepos,
+        projectResolution: !team,
+        focusProject,
+        // Own conversations keep their older messages as a rolling summary (team threads: the plain window).
+        summary: team ? null : summaryBlock(conversation!.summary),
       })
       const { messages: history, lastPersonId, sentImages } = await loadHistory(deps, me!, conversation!, audience, trigger, { images })
       if (!team && lastPersonId) replyToId = lastPersonId
       const pending: PendingAction[] = []
-      const tools = secretaryTools({ db, ai: deps.ai }, me!, pending, {
+      const repos = withRepos
+        ? { db, config: deps.config, gitlab: deps.gitlab ?? null, settings: deps.settings, outbound: deps.outbound, githubApiUrl: deps.githubApiUrl }
+        : undefined
+      const tools = secretaryTools({ db, ai: deps.ai, repos }, me!, pending, {
         projectId: scopeProjectId,
         workItemId: audience.workItemId,
         hideStaffNames: audience.hideStaffNames,
         requesterVisible: audience.requesterVisible,
         webSources: () => web?.used() ?? [],
         touchProjects,
+        conversationId: conversation!.id,
       })
       if (turn) Object.assign(tools, intakeTools(db, me!, pending, turn.turn))
+      if (turn) Object.assign(tools, projectTools(db, me!, pending, { conversationId: conversation!.id, thai: turn.turn.thai }))
       if (web && withWeb) Object.assign(tools, webTools(web))
       attempt = { out: null as never, pending, sentImages }
       const out = await deps.ai.chat({
@@ -239,6 +253,8 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
       const sources = sourcesBlock(web?.used() ?? [], /[\u0E00-\u0E7F]/.test(out.text))
       const text = sources ? `${reply}\n\n${sources}` : reply
       await postMessage(ctx, { conversationId: trigger.conversationId, authorKind: 'ai', authorId: null, text, actions, replyToId })
+      // Own conversations: the AI title of a new one, and the rolling summary once the history window overflows.
+      if (!team && (await needsMaintenance(ctx.tx, trigger.conversationId))) ctx.jobs.push({ name: 'chat-maintain', id: trigger.conversationId })
     })
   } catch (err) {
     const reason = failureReason(err)
@@ -277,10 +293,16 @@ async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: nu
   const draft = open ? draftOf(open) : null
   const dirty = draft ? await applyButtonAnswer(db, draft, catalog) : false
   const seqs = await turnSeqs(db, conversationId, triggerSeq)
+  const projectsList = await intakeProjects(db, me)
+  // A request filed into a project the person is not a member of (project resolution) keeps that project.
+  if (draft?.projectId && !projectsList.some((p) => p.id === draft.projectId)) {
+    const p = await requestableProject(db, draft.projectId)
+    if (p) projectsList.push(p)
+  }
   const turn: IntakeTurn = {
     draft,
     catalog,
-    projects: await intakeProjects(db, me),
+    projects: projectsList,
     turnFromSeq: seqs.from,
     lastSeq: seqs.last,
     thai: writesThai(text),
@@ -363,13 +385,22 @@ async function focusContext(
   visible: { id: string }[],
   audience: ThreadAudience,
   draft: { projectId: string | null } | null,
+  conversationFocus: string | null = null,
 ): Promise<{ projectId: string; text: string } | null> {
   if (!me.isStaff || audience.hideStaffNames || audience.requesterVisible) return null
-  const projectId = audience.projectId ?? draft?.projectId ?? (visible.length === 1 ? visible[0]!.id : null)
+  const projectId = audience.projectId ?? draft?.projectId ?? conversationFocus ?? (visible.length === 1 ? visible[0]!.id : null)
   if (!projectId) return null
   if (audience.projectId ? !(await canSeeProject(db, me, projectId)) : !visible.some((p) => p.id === projectId)) return null
   const text = await projectContextBlock(db, projectId, { withPeople: true })
   return text ? { projectId, text } : null
+}
+
+/** An own conversation's focus project for the prompt: its name, and whether the person may see its data. noAi: none. */
+async function focusProjectOf(db: Db, me: Me, projectId: string | null): Promise<{ name: string; member: boolean } | null> {
+  if (!projectId) return null
+  const [p] = await db.select({ name: projects.name, noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, projectId))
+  if (!p || p.noAi || p.status !== 'active') return null
+  return { name: p.name, member: me.isStaff && (await canSeeProject(db, me, projectId)) }
 }
 
 /** Short context for project / work_item threads (the project is not noAi: checked before). */
@@ -457,6 +488,8 @@ async function loadHistory(
           eq(messages.conversationId, c.id),
           inArray(messages.authorKind, ['person', 'ai']),
           trigger.team ? lte(messages.seq, trigger.seq) : undefined,
+          // Own conversations: what the rolling summary covers is sent as the summary, not again as messages.
+          !trigger.team && c.summary ? gt(messages.seq, Number(c.summaryUptoSeq)) : undefined,
         ),
       )
       .orderBy(desc(messages.seq))

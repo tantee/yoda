@@ -101,6 +101,24 @@ async function loadRepos() {
 onMounted(loadRepos)
 watch(() => props.project.id, loadRepos)
 
+// Aliases (chat project resolution): other names people use for the system, edited by the PM or an admin.
+const aliases = ref<string[]>([])
+const aliasesError = ref('')
+watch(() => props.project.aliases, (v) => { aliases.value = [...(v ?? [])] }, { immediate: true })
+const aliasesDirty = computed(() => aliases.value.join('\n') !== (props.project.aliases ?? []).join('\n'))
+async function saveAliases() {
+  aliasesError.value = ''
+  const clean = aliases.value.map(a => a.trim()).filter(Boolean).slice(0, 20)
+  try {
+    await api(`/projects/${props.project.id}`, { method: 'PATCH', body: { aliases: clean } })
+  } catch (e) {
+    const data = (e as { data?: { error?: string; alias?: string } }).data
+    aliasesError.value = data?.error === 'alias_taken' ? t('projects.aliases.taken', { alias: data.alias ?? '' }) : t(errorKey(e))
+    return
+  }
+  emit('changed')
+}
+
 const domains = (s: string) => s.split(/[\s,]+/).filter(Boolean)
 const saveWebDomains = () => patchWeb({ webBlockedDomains: domains(webBlocked.value), webAllowedDomains: domains(webAllowed.value) })
 
@@ -390,6 +408,34 @@ async function remove() {
               {{ t('projects.agentWrite.protect') }}
             </v-alert>
           </div>
+        </div>
+      </div>
+    </v-card>
+    <v-card class="mt-4" data-testid="aliases-card">
+      <div class="card-head">
+        <h2>{{ t('projects.aliases.title') }}</h2>
+      </div>
+      <div class="card-body">
+        <p class="text-body-2 text-medium-emphasis mb-3">{{ t('projects.aliases.hint') }}</p>
+        <v-combobox
+          v-model="aliases"
+          :label="t('projects.aliases.label')"
+          :readonly="!canManage"
+          multiple
+          chips
+          closable-chips
+          :hide-no-data="true"
+          :delimiters="[',']"
+          variant="outlined"
+          density="comfortable"
+          :counter="20"
+          :hint="t('projects.aliases.enter')"
+          persistent-hint
+          data-testid="aliases-input"
+        />
+        <v-alert v-if="aliasesError" type="error" variant="tonal" density="compact" class="mt-2">{{ aliasesError }}</v-alert>
+        <div v-if="canManage" class="d-flex justify-end mt-2">
+          <v-btn color="primary" variant="flat" size="small" :disabled="!aliasesDirty || aliases.length > 20" data-testid="aliases-save" @click="saveAliases">{{ t('common.save') }}</v-btn>
         </div>
       </div>
     </v-card>

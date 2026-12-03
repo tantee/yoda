@@ -9,7 +9,7 @@ import {
   type ProposalKind,
   type ProposalState,
 } from '@yoda/shared'
-import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { commentRequired, forbidden, HttpError, invalidState, notFound, projectRequired } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -139,6 +139,13 @@ async function isPmAnywhere(tx: Conn, personId: string): Promise<boolean> {
  * see the proposal (project members; for project-less ones, PMs of any project), 404 otherwise.
  */
 async function requireCanDecide(tx: Tx, me: Me, p: ProposalRow, target: string | null): Promise<void> {
+  // A new project asked for in the chat: only an administrator decides (creating a project is admin-only,
+  // POST /projects), and never the person who asked, checked first so being an admin does not bypass it.
+  if (p.kind === 'create_project') {
+    if (p.onBehalfOf === me.id) throw forbidden()
+    if (me.isAdmin) return
+    throw notFound()
+  }
   if (me.isAdmin) return
   if ((p.kind === 'create_work_item' || p.kind === 'raise_discussion') && p.onBehalfOf === me.id) return
   if (target && (await isPmOrAdmin(tx, me, target))) return
@@ -287,6 +294,16 @@ export async function decideProposal(ctx: WorkCtx, me: Me, id: string, decision:
       await setState(ctx, p, 'accepted', me, note, { payload: { ...payload, discussionId } })
       return { superseded: false }
     }
+    case 'create_project': {
+      const name = typeof payload.name === 'string' ? payload.name.trim() : ''
+      const description = typeof payload.description === 'string' ? payload.description : ''
+      if (!name) throw invalidState()
+      // The person who accepts becomes its first PM; the one who asked hears of it (decision notification).
+      const [row] = await tx.insert(projects).values({ name: name.slice(0, 200), description: description.slice(0, 5000), createdBy: me.id }).returning({ id: projects.id })
+      await tx.insert(projectMembers).values({ projectId: row!.id, personId: me.id, roles: ['PM'] })
+      await setState(ctx, p, 'accepted', me, note, { projectId: row!.id, payload: { ...payload, projectId: row!.id } })
+      return { superseded: false }
+    }
     case 'record_decision': {
       // A decision meeting minutes found (D14): recorded on its discussion by the deciding PM, as they would by hand.
       const discussionId = typeof payload.discussionId === 'string' ? payload.discussionId : null
@@ -395,8 +412,9 @@ export async function listProposals(
     ? undefined
     : or(
         sql`${proposals.projectId} in (${memberProjects(me)})`,
+        // New-project proposals are decided by administrators only; a PM sees those they asked for.
         (await isPmAnywhere(db, me.id))
-          ? isNull(proposals.projectId)
+          ? and(isNull(proposals.projectId), or(ne(proposals.kind, 'create_project'), eq(proposals.onBehalfOf, me.id)))
           : and(isNull(proposals.projectId), eq(proposals.onBehalfOf, me.id)),
       )
   return select(db, and(scope, state))
@@ -421,7 +439,15 @@ export async function pendingForDecider(db: Conn, me: Me): Promise<Proposal[]> {
       or(
         projectScope,
         and(inArray(proposals.kind, ['create_work_item', 'raise_discussion']), eq(proposals.onBehalfOf, me.id)),
-        decideProjectless ? isNull(proposals.projectId) : undefined,
+        decideProjectless
+          ? and(
+              isNull(proposals.projectId),
+              // New-project proposals: administrators only, and never the one who asked.
+              me.isAdmin
+                ? or(ne(proposals.kind, 'create_project'), sql`${proposals.onBehalfOf} is distinct from ${me.id}`)
+                : ne(proposals.kind, 'create_project'),
+            )
+          : undefined,
       ),
       or(
         isNull(proposals.workItemId),

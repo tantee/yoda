@@ -420,7 +420,7 @@ describe('intake: scope, noAi and injection guard', () => {
     const c = await personal(dev)
     await say(dev, c.id, 'ระบบในโครงการปิดมีปัญหา')
     expect(lastSystem()).not.toContain('โครงการปิด')
-    expect(lastToolOutputs()).toContain('not one this request can go to')
+    expect(lastToolOutputs()).toContain('cannot receive requests here')
   })
 
   it('a requester cannot name another person as the requester; the tools have no priority or assignee input', async () => {

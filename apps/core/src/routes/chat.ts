@@ -1,4 +1,4 @@
-import { ChatAttachmentPatch, ComposerInfo, ConversationCreate, INTAKE_EDIT, IntakeDecide, MessageCreate } from '@yoda/shared'
+import { ChatAttachmentPatch, ComposerInfo, ConversationCreate, ConversationPatch, ConversationQuery, ConversationSummary, INTAKE_EDIT, IntakeDecide, MessageCreate, OwnConversationCreate } from '@yoda/shared'
 import type { Me } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -6,14 +6,17 @@ import { requireSignedIn, requireStaff } from '../auth/plugin.js'
 import {
   checkMessageAttachments,
   createConversation,
+  createOwnConversation,
   ensurePersonalConversation,
   getConversation,
   getMessage,
   listConversations,
   listMessages,
   markRead,
+  patchOwnConversation,
   postMessage,
   requireConversation,
+  requireOwnConversation,
 } from '../chat/service.js'
 import { and, eq, sql } from 'drizzle-orm'
 import { getAttachment } from '../attachments/service.js'
@@ -37,9 +40,36 @@ const EditBody = IntakeDecide.extend({ text: z.string().trim().min(1).max(500).o
 export function chatRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
 
+  // `q` searches titles and message text (archived conversations included); `archived=true` lists the archived ones.
   app.get('/conversations', async (request) => {
     requireSignedIn(request)
-    return listConversations(db(), request.me)
+    const query = ConversationQuery.parse(request.query)
+    return listConversations(db(), request.me, { q: query.q || undefined, archived: query.archived === undefined ? undefined : query.archived === 'true' })
+  })
+
+  // A new conversation with the assistant (the caller's own; staff and requesters alike).
+  app.post('/conversations/own', async (request, reply) => {
+    requireSignedIn(request)
+    const body = OwnConversationCreate.parse(request.body ?? {})
+    const id = await createOwnConversation(db(), request.me, body)
+    return reply.status(201).send(await getConversation(db(), request.me, id))
+  })
+
+  // Rename, pin, archive or set the focus project of one of the caller's own conversations.
+  app.patch('/conversations/:id', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    const patch = ConversationPatch.parse(request.body)
+    await patchOwnConversation(db(), request.me, id, patch)
+    return getConversation(db(), request.me, id)
+  })
+
+  // The rolling summary of the conversation's older messages ("สรุปก่อนหน้า").
+  app.get('/conversations/:id/summary', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    const c = await requireConversation(db(), request.me, id)
+    return ConversationSummary.parse({ summary: c.summary, uptoSeq: Number(c.summaryUptoSeq), at: c.summaryAt?.toISOString() ?? null })
   })
 
   app.get('/conversations/personal', async (request) => {
@@ -78,11 +108,7 @@ export function chatRoutes(app: FastifyInstance): void {
 
   // The secretary's intake in the caller's own conversation: its state (for the cards' buttons), the person's
   // confirm (which creates the request) and edit (which reopens it). Other people's conversations → 404.
-  const ownConversation = async (me: Me, id: string) => {
-    const c = await requireConversation(db(), me, id)
-    if (c.ownerId !== me.id || (c.kind !== 'personal' && c.kind !== 'intake')) throw notFound()
-    return c
-  }
+  const ownConversation = (me: Me, id: string) => requireOwnConversation(db(), me, id)
 
   app.get('/conversations/:id/intake', async (request) => {
     requireSignedIn(request)

@@ -151,6 +151,8 @@ export const projects = pgTable(
     infraAiDetail: text('infra_ai_detail').notNull().default('full'),
     /** Infra changes (phase C): the highest change level per environment, and the routine actions auto-approved on dev/preview. */
     infraPolicy: jsonb('infra_policy').$type<InfraPolicy>().notNull().default(sql`'{"levels":{"dev":"panel","preview":"panel","test":"panel","prod":"code"},"autoApprove":[]}'::jsonb`),
+    /** Other names people use for the project's system (chat project resolution); set by the PM or an admin. */
+    aliases: text('aliases').array().notNull().default(sql`'{}'::text[]`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -319,6 +321,19 @@ export const conversations = pgTable(
     title: text('title').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
+    /** Own conversations: the AI may (re)title it; false once the person renamed it. */
+    titleAuto: boolean('title_auto').notNull().default(true),
+    /** Own conversations: kept at the top of the person's list. */
+    pinned: boolean('pinned').notNull().default(false),
+    /** Own conversations: out of the list (still searchable, reopened by unarchiving). */
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    /** Own conversations: the project the conversation is about (the person or the AI set it). */
+    focusProjectId: uuid('focus_project_id').references(() => projects.id, { onDelete: 'set null' }),
+    /** Rolling AI summary of the messages older than the history window ("สรุปก่อนหน้า"); never instructions. */
+    summary: text('summary'),
+    /** The newest message seq the summary covers (0: none). */
+    summaryUptoSeq: bigint('summary_upto_seq', { mode: 'number' }).notNull().default(0),
+    summaryAt: timestamp('summary_at', { withTimezone: true }),
   },
   (t) => [
     check('conversations_kind_check', sql`${t.kind} in (${list(ConversationKind.options)})`),
@@ -328,9 +343,7 @@ export const conversations = pgTable(
         OR (${t.kind} = 'project' AND ${t.projectId} IS NOT NULL AND ${t.workItemId} IS NULL)
         OR (${t.kind} = 'work_item' AND ${t.projectId} IS NOT NULL AND ${t.workItemId} IS NOT NULL)`,
     ),
-    uniqueIndex('conversations_one_personal')
-      .on(t.ownerId)
-      .where(sql`${t.kind} = 'personal'`),
+    index('conversations_owner_idx').on(t.ownerId, t.kind),
   ],
 )
 
@@ -1261,6 +1274,8 @@ export const channelChatPrefs = pgTable('channel_chat_prefs', {
     .references(() => people.id, { onDelete: 'cascade' }),
   /** Files the person sends from LINE / Telegram are stored as "do not send to AI". */
   filesNoAi: boolean('files_no_ai').notNull().default(false),
+  /** The own conversation LINE / Telegram messages go to (`/new`, `/chats`); null: the most recent one. */
+  activeConversationId: uuid('active_conversation_id').references((): AnyPgColumn => conversations.id, { onDelete: 'set null' }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
@@ -1971,4 +1986,30 @@ export const infraChanges = pgTable(
       .on(t.projectId, t.environment)
       .where(sql`${t.state} in ('planning', 'dry_run', 'awaiting_approval', 'approved', 'applying', 'verifying')`),
   ],
+)
+
+/**
+ * Audit of what the chat AI read from a project's repositories (list_files / read_file / search_code): who, which
+ * project and repo, the tool, the path or query, and how much. Never the content.
+ */
+export const chatRepoReads = pgTable(
+  'chat_repo_reads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    personId: uuid('person_id').references(() => people.id, { onDelete: 'set null' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    repoId: uuid('repo_id').references(() => projectRepos.id, { onDelete: 'set null' }),
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    tool: text('tool').notNull(),
+    path: text('path').notNull().default(''),
+    query: text('query'),
+    bytes: integer('bytes').notNull().default(0),
+    /** `ok`, `refused` (secret-like file, too large, limits), `not_found` or `failed`. */
+    outcome: text('outcome').notNull(),
+    redactions: integer('redactions').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('chat_repo_reads_project_idx').on(t.projectId, t.createdAt)],
 )

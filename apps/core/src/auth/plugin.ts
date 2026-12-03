@@ -58,6 +58,9 @@ export class HttpError extends Error {
         | 'name_taken'
         | 'secret_value'
         | 'source_field'
+        | 'alias_taken'
+      /** The alias an `alias_taken` error is about. */
+      alias?: string
       /** Machine-readable detail for some errors (runner claims: why `invalid_state`; a setting's lock reason). */
       reason?: string
       /** The setting an error is about (settings API). */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ActionCard, IntakeSummary, IntakeView, Message } from '@yoda/shared'
-import { applySent, groupMessages, isNearBottom, isSecretaryTyping, liveQuestionId, mergeLatest, mergeMessages, questionLive, scrollPlan, summaryState, systemMarkerKey, threadIcon, workItemCardLink } from '../app/utils/chat'
+import { applySent, groupMessages, isNearBottom, isOwnKind, orderConversations, isSecretaryTyping, liveQuestionId, mergeLatest, mergeMessages, questionLive, scrollPlan, summaryState, systemMarkerKey, threadIcon, workItemCardLink } from '../app/utils/chat'
 
 let n = 0
 function msg(over: Partial<Message> & { createdAt: string }): Message {
@@ -195,5 +195,31 @@ describe('intake cards', () => {
     expect(systemMarkerKey({ authorKind: 'system', text: '[[intake.sent]]' })).toBe('chat.marker.intakeSent')
     expect(systemMarkerKey({ authorKind: 'system', text: '[[intake.accepted]]' })).toBe('chat.marker.intakeAccepted')
     expect(systemMarkerKey({ authorKind: 'system', text: '[[intake.created]]' })).toBe('chat.marker.intakeCreated')
+  })
+})
+
+describe('several conversations', () => {
+  it('isOwnKind is true for the person\'s own chats only', () => {
+    expect(isOwnKind('personal')).toBe(true)
+    expect(isOwnKind('intake')).toBe(true)
+    expect(isOwnKind('project')).toBe(false)
+    expect(isOwnKind('work_item')).toBe(false)
+  })
+
+  it('orders own conversations first, pinned first, then by latest activity', () => {
+    const list = [
+      { id: 'team', kind: 'project' as const, pinned: false, lastMessageAt: '2026-12-03T10:00:00Z' },
+      { id: 'old', kind: 'personal' as const, pinned: false, lastMessageAt: '2026-12-01T10:00:00Z' },
+      { id: 'new', kind: 'personal' as const, pinned: false, lastMessageAt: '2026-12-02T10:00:00Z' },
+      { id: 'pin', kind: 'personal' as const, pinned: true, lastMessageAt: '2026-11-01T10:00:00Z' },
+      { id: 'empty', kind: 'personal' as const, pinned: false, lastMessageAt: null },
+    ]
+    expect(orderConversations(list).map(c => c.id)).toEqual(['pin', 'new', 'old', 'empty', 'team'])
+  })
+
+  it('a project choice card on the last message is the live question', () => {
+    const m = msg({ createdAt: '2026-12-03T10:00:00Z', authorKind: 'ai', actions: [{ type: 'choice', purpose: 'project', choices: ['HIS', 'LIS', 'ไม่ใช่ทั้งหมดนี้'] }] })
+    expect(liveQuestionId([m])).toBe(m.id)
+    expect(liveQuestionId([m, msg({ createdAt: '2026-12-03T10:01:00Z' })])).toBeNull()
   })
 })

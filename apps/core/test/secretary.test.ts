@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { aiCalls, departmentSettings, intakeSessions, discussions, events, knowledgeEntries, mergeRequests, messages, projectRepos, proposals, workItemRepos, workItems } from '../src/db/schema.js'
+import { projectMembers, aiCalls, departmentSettings, intakeSessions, discussions, events, knowledgeEntries, mergeRequests, messages, projectRepos, proposals, workItemRepos, workItems } from '../src/db/schema.js'
 import { postMessage } from '../src/chat/service.js'
 import { runWork } from '../src/work/context.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -168,20 +168,22 @@ describe('secretary chat: staff', () => {
     expect(decided.statusCode).toBe(200)
   })
 
-  it('a request into a project the person is not a member of → tool error relayed, nothing created', async () => {
+  it('a request into a project the person is not a member of goes into the intake (to its PM): no membership, no error', async () => {
     const p = await project('โครงการลับ', [[pm, ['PM']]])
     play(
       { toolCalls: [{ name: 'intake_update', input: { type: 'bug', projectId: p } }] },
-      { text: 'ขออภัย ส่งคำขอไปโครงการนั้นไม่ได้' },
+      { text: 'รับเรื่องไว้แล้ว จะส่งให้ทีมของโครงการนั้น' },
     )
     const c = await personal(outsider)
-    await say(outsider, c.id, 'สร้างงานในโครงการลับให้หน่อย')
+    await say(outsider, c.id, 'ระบบของโครงการลับมีปัญหา')
     const tool = lastToolOutputs()
-    expect(tool).toContain('error-text')
-    expect(tool).toContain('not one this request can go to')
-    expect(await (await testDb()).select().from(proposals)).toHaveLength(0)
-    const msgs = await thread(outsider, c.id)
-    expect(msgs.at(-1)).toMatchObject({ authorKind: 'ai', text: 'ขออภัย ส่งคำขอไปโครงการนั้นไม่ได้', actions: [] })
+    expect(tool).not.toContain('error-text')
+    expect(tool).toContain('โครงการลับ')
+    const db = await testDb()
+    // Directory only: the request may go there, the person is not added as a member and gets none of its data.
+    expect(await db.select().from(projectMembers).where(and(eq(projectMembers.projectId, p), eq(projectMembers.personId, outsider.id)))).toHaveLength(0)
+    expect(tool).not.toContain('projectContext')
+    expect(await db.select().from(proposals)).toHaveLength(0)
   })
 
   it('in the personal chat a new request goes through the intake: no propose_work_item there', async () => {
@@ -735,7 +737,7 @@ describe('secretary chat: requesters', () => {
     const c = await personal(nurse)
     await say(nurse, c.id, 'คำขอของฉันถึงไหนแล้ว')
     const tools = model.doStreamCalls[0]!.tools?.map((t) => t.name).sort()
-    expect(tools).toEqual(['ask_intake_question', 'cancel_intake', 'intake_summary', 'intake_update', 'my_requests', 'request_status'])
+    expect(tools).toEqual(['ask_intake_question', 'ask_project_choice', 'cancel_intake', 'find_project', 'intake_summary', 'intake_update', 'my_requests', 'propose_new_project', 'request_status', 'set_focus_project'])
     const out = lastToolOutputs()
     expect(out).toContain('คำขอของพยาบาลหนึ่ง')
     expect(out).not.toContain('คำขอของคนอื่น')

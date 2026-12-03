@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { ComposerInfo, Conversation, IntakeView, Message, Project } from '@yoda/shared'
+import type { ComposerInfo, Conversation, ConversationSummary, IntakeView, Message, Project } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
-import { applySent, isSecretaryTyping, mergeLatest, mergeMessages, threadIcon } from '~/utils/chat'
+import { applySent, isOwnKind, isSecretaryTyping, mergeLatest, mergeMessages, orderConversations, threadIcon } from '~/utils/chat'
 
 const PAGE = 50
 const { t } = useI18n()
@@ -22,17 +22,18 @@ const loadError = ref('')
 const loadingOlderFor = ref<string | null>(null)
 const now = ref(Date.now())
 
-const selected = computed(() => conversations.value.find(c => c.id === selectedId.value) ?? null)
-const pageTitle = computed(() => (me.value?.isStaff ? t('nav.chat') : t('nav.assistant')))
-const selectedTitle = computed(() => {
-  const c = selected.value
-  if (!c) return ''
-  return c.kind === 'personal' || c.kind === 'intake' ? t('chat.personal') : c.title
+/** The open conversation stays open while the list shows search results or the archive without it. */
+const lastSelected = ref<Conversation | null>(null)
+const selected = computed(() => conversations.value.find(c => c.id === selectedId.value) ?? (lastSelected.value?.id === selectedId.value ? lastSelected.value : null))
+watch(() => conversations.value.find(c => c.id === selectedId.value), (c) => {
+  if (c) lastSelected.value = c
 })
+const pageTitle = computed(() => (me.value?.isStaff ? t('nav.chat') : t('nav.assistant')))
+const selectedTitle = computed(() => selected.value?.title ?? '')
 const otherUnread = computed(() => conversations.value.filter(c => c.id !== selectedId.value).reduce((n, c) => n + c.unread, 0))
 const suggestions = computed(() => (me.value?.isStaff ? ['chat.suggest.myWork', 'chat.suggest.status'] : ['chat.suggest.newRequest', 'chat.suggest.myRequests']))
 const typing = computed(() => (selected.value ? isSecretaryTyping(selected.value.kind, messages.value, now.value) : false))
-const own = computed(() => selected.value?.kind === 'personal' || selected.value?.kind === 'intake')
+const own = computed(() => !!selected.value && isOwnKind(selected.value.kind))
 
 // The secretary's intake in the person's own conversation: answer buttons, confirm and edit of the summary.
 const intake = ref<IntakeView | null>(null)
@@ -81,9 +82,24 @@ const editIntake = (intakeId: string, version: number) =>
 watch(selectedId, () => {
   intake.value = null
   composerInfo.value = null
+  summary.value = null
   void loadIntake()
   void loadComposerInfo()
+  void loadSummary()
 })
+
+// "สรุปก่อนหน้า": the rolling AI summary of messages older than the assistant's window (own conversations).
+const summary = ref<string | null>(null)
+async function loadSummary() {
+  const id = selectedId.value
+  if (!id || !selected.value?.hasSummary) return
+  try {
+    const res = await api<ConversationSummary>(`/conversations/${id}/summary`)
+    if (id === selectedId.value) summary.value = res.summary
+  } catch {
+    // the panel just stays hidden
+  }
+}
 
 // The composer: whether the secretary's model reads images, and the thread's project (a context chip).
 const composerInfo = ref<ComposerInfo | null>(null)
@@ -98,22 +114,81 @@ async function loadComposerInfo() {
   }
 }
 
-// Personal/intake first, then the rest by latest activity.
-function ordered(list: Conversation[]): Conversation[] {
-  const personal = (c: Conversation) => c.kind === 'personal' || c.kind === 'intake'
-  return [...list].sort((a, b) =>
-    Number(personal(b)) - Number(personal(a)) || (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? ''))
+function debounced(fn: () => void, ms = 200) {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  onBeforeUnmount(() => timer && clearTimeout(timer))
+  return () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(fn, ms)
+  }
 }
-
+// The list: own conversations (pinned first), then team threads; search and the archive view ask core.
+const search = ref('')
+const showArchived = ref(false)
+const creating = ref(false)
 let convSeq = 0
 async function loadConversations() {
   const mine = ++convSeq
+  const q = search.value.trim()
   try {
-    const list = await api<Conversation[]>('/conversations')
-    if (mine === convSeq) conversations.value = ordered(list)
+    const query: Record<string, string> = {}
+    if (q) query.q = q
+    if (showArchived.value) query.archived = 'true'
+    const list = await api<Conversation[]>('/conversations', { query })
+    if (mine !== convSeq) return
+    // The open conversation stays in the list (e.g. just archived) until another one is opened.
+    const open = selected.value
+    const keep = open && !q && !showArchived.value && !list.some(c => c.id === open.id) ? [open] : []
+    conversations.value = orderConversations([...list, ...keep])
   } catch (e) {
     if (mine === convSeq) loadError.value = t(errorKey(e))
   }
+}
+const searchSoon = debounced(loadConversations, 300)
+watch(search, () => searchSoon())
+watch(showArchived, () => void loadConversations())
+
+async function createConversation() {
+  if (creating.value) return
+  creating.value = true
+  try {
+    const c = await api<Conversation>('/conversations/own', { method: 'POST', body: {} })
+    search.value = ''
+    showArchived.value = false
+    conversations.value = orderConversations([c, ...conversations.value.filter(x => x.id !== c.id)])
+    await selectConversation(c.id)
+  } catch (e) {
+    loadError.value = t(errorKey(e))
+  } finally {
+    creating.value = false
+  }
+}
+
+async function patchConversation(c: Conversation, body: Record<string, unknown>) {
+  try {
+    const updated = await api<Conversation>(`/conversations/${c.id}`, { method: 'PATCH', body })
+    conversations.value = orderConversations(conversations.value.map(x => (x.id === updated.id ? updated : x)))
+    await loadConversations()
+  } catch (e) {
+    loadError.value = t(errorKey(e))
+  }
+}
+const pin = (c: Conversation, pinned: boolean) => patchConversation(c, { pinned })
+const archive = (c: Conversation, archived: boolean) => patchConversation(c, { archived })
+const clearFocus = () => selected.value && patchConversation(selected.value, { focusProjectId: null })
+
+const renaming = ref<Conversation | null>(null)
+const renameText = ref('')
+function rename(c: Conversation) {
+  renaming.value = c
+  renameText.value = c.title
+}
+async function saveRename() {
+  const c = renaming.value
+  const title = renameText.value.trim()
+  if (!c || !title) return
+  renaming.value = null
+  await patchConversation(c, { title })
 }
 
 let msgSeq = 0
@@ -196,24 +271,18 @@ function onSent(m: Message) {
   void loadConversations()
 }
 
-function debounced(fn: () => void, ms = 200) {
-  let timer: ReturnType<typeof setTimeout> | null = null
-  onBeforeUnmount(() => timer && clearTimeout(timer))
-  return () => {
-    if (timer) clearTimeout(timer)
-    timer = setTimeout(fn, ms)
-  }
-}
 const latestSoon = debounced(loadLatest)
 const conversationsSoon = debounced(loadConversations)
 const proposalsSoon = debounced(refreshProposals)
 const intakeSoon = debounced(loadIntake)
+const summarySoon = debounced(loadSummary, 1500)
 
 useLiveEvents((e) => {
   if (e.type === 'message.created') {
     if (e.conversationId && e.conversationId === selectedId.value) {
       latestSoon()
       intakeSoon()
+      summarySoon()
     }
     conversationsSoon()
   } else if (e.type.startsWith('proposal.')) {
@@ -269,11 +338,23 @@ onBeforeUnmount(() => {
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-2" closable data-testid="load-error" @click:close="loadError = ''">{{ loadError }}</v-alert>
     <v-card class="chat-card">
       <aside v-if="!smAndDown" class="thread-col">
-        <ChatThreadList :conversations="conversations" :selected-id="selectedId" @select="selectConversation" />
+        <ChatThreadList
+          v-model:search="search"
+          v-model:archived="showArchived"
+          :conversations="conversations"
+          :selected-id="selectedId"
+          :busy="creating"
+          @select="selectConversation"
+          @create="createConversation"
+          @rename="rename"
+          @pin="pin"
+          @archive="archive"
+        />
       </aside>
       <section class="pane-col" :aria-label="selectedTitle || pageTitle">
-        <header v-if="smAndDown" class="pane-head">
+        <header v-if="smAndDown || (selected && own)" class="pane-head" :class="{ 'pane-head--wide': !smAndDown }" data-testid="pane-head">
           <v-btn
+            v-if="smAndDown"
             icon
             variant="text"
             density="comfortable"
@@ -287,6 +368,31 @@ onBeforeUnmount(() => {
           </v-btn>
           <v-icon v-if="selected" :icon="threadIcon(selected.kind)" size="18" aria-hidden="true" />
           <h2 class="pane-head__title text-subtitle-2">{{ selectedTitle }}</h2>
+          <v-chip
+            v-if="selected && own && selected.focusProject"
+            size="small"
+            variant="tonal"
+            color="primary"
+            prepend-icon="mdi-folder-outline"
+            closable
+            class="pane-head__focus"
+            :close-label="t('chat.focus.clear')"
+            :title="t('chat.focus.hint')"
+            data-testid="focus-chip"
+            @click:close="clearFocus"
+          >{{ selected.focusProject.name }}</v-chip>
+          <v-spacer />
+          <v-btn
+            v-if="selected && own"
+            icon="mdi-pencil-outline"
+            variant="text"
+            size="small"
+            density="comfortable"
+            :aria-label="t('chat.list.rename')"
+            :title="t('chat.list.rename')"
+            data-testid="pane-rename"
+            @click="rename(selected)"
+          />
         </header>
         <template v-if="selected">
           <v-alert
@@ -308,13 +414,14 @@ onBeforeUnmount(() => {
             :decidable="decidable"
             :intake="intake"
             :intake-busy="intakeBusy"
+            :summary="own ? summary : null"
             @load-older="loadOlder"
             @decided="refreshProposals"
             @answer="answer"
             @confirm-intake="confirmIntake"
             @edit-intake="editIntake"
           >
-            <template v-if="selected.kind === 'personal' || selected.kind === 'intake'" #empty>
+            <template v-if="own" #empty>
               <EmptyState wisdom="empty" :title="t('chat.emptyAssistant')" :text="t('chat.emptyAssistantHint')" icon="mdi-robot-outline" data-testid="chat-empty">
                 <div class="d-flex flex-wrap justify-center ga-2">
                   <v-chip v-for="k in suggestions" :key="k" size="small" variant="outlined" prepend-icon="mdi-lightbulb-on-outline">{{ t(k) }}</v-chip>
@@ -338,7 +445,7 @@ onBeforeUnmount(() => {
             :conversation-id="selected.id"
             :answering="typing"
             :info="composerInfo"
-            :context-label="selected.kind === 'personal' || selected.kind === 'intake' ? t('chat.personal') : selected.title"
+            :context-label="selected.title"
             @sent="onSent"
             @stop="loadLatest"
           />
@@ -356,8 +463,41 @@ onBeforeUnmount(() => {
       width="320"
       data-testid="thread-drawer"
     >
-      <ChatThreadList :conversations="conversations" :selected-id="selectedId" @select="selectConversation" />
+      <ChatThreadList
+        v-model:search="search"
+        v-model:archived="showArchived"
+        :conversations="conversations"
+        :selected-id="selectedId"
+        :busy="creating"
+        @select="selectConversation"
+        @create="createConversation"
+        @rename="rename"
+        @pin="pin"
+        @archive="archive"
+      />
     </v-navigation-drawer>
+    <v-dialog :model-value="!!renaming" max-width="420" @update:model-value="v => !v && (renaming = null)">
+      <v-card :title="t('chat.list.renameTitle')">
+        <v-card-text>
+          <v-text-field
+            v-model="renameText"
+            :label="t('chat.list.name')"
+            maxlength="120"
+            counter
+            autofocus
+            variant="outlined"
+            density="comfortable"
+            data-testid="rename-input"
+            @keydown.enter="saveRename"
+          />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="renaming = null">{{ t('common.cancel') }}</v-btn>
+          <v-btn color="primary" variant="flat" :disabled="!renameText.trim()" data-testid="rename-save" @click="saveRename">{{ t('common.save') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
@@ -378,5 +518,7 @@ onBeforeUnmount(() => {
 .pane-banner { flex: none; }
 .pane-head { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 12px 4px 4px; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .pane-head__title { margin: 0; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-head--wide { padding-left: 16px; }
+.pane-head__focus { flex: 0 1 auto; min-width: 0; max-width: 45%; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 </style>

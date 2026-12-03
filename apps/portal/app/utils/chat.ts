@@ -121,10 +121,26 @@ export function threadIcon(kind: ConversationKind): string {
   return kind === 'project' ? 'mdi-folder-outline' : 'mdi-clipboard-text-outline'
 }
 
-/** The newest message carrying an intake question, when it is also the newest message: only its buttons are live. */
+/** The newest message carrying an intake question or a choice, when it is also the newest message: only its buttons are live. */
 export function liveQuestionId(messages: Message[]): string | null {
   const last = messages.at(-1)
-  return last && last.actions.some(a => a.type === 'intake_question') ? last.id : null
+  return last && last.actions.some(a => a.type === 'intake_question' || a.type === 'choice') ? last.id : null
+}
+
+/** Own conversations (the person's own chats with the assistant). */
+export function isOwnKind(kind: ConversationKind): boolean {
+  return kind === 'personal' || kind === 'intake'
+}
+
+/**
+ * The thread list's order: own conversations first (pinned, then latest activity), then team threads by activity.
+ * Archived ones only appear when the list was asked for them (search or the archive view).
+ */
+export function orderConversations<T extends { kind: ConversationKind; pinned?: boolean; lastMessageAt: string | null }>(list: T[]): T[] {
+  return [...list].sort((a, b) =>
+    Number(isOwnKind(b.kind)) - Number(isOwnKind(a.kind))
+    || Number(!!b.pinned) - Number(!!a.pinned)
+    || (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? ''))
 }
 
 /** Answer buttons count while the card's intake still collects and the question is the live one. */

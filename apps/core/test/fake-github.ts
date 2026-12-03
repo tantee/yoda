@@ -38,6 +38,9 @@ export class FakeGitHub {
   /** What `POST /app-manifests/{code}/conversions` answers (the manifest flow); null → 404. */
   conversion: Record<string, unknown> | null = null
   failNext: { status: number; count: number } | null = null
+  /** Code search: the items returned as they are (any repository), and the queries received. */
+  searchItems: { path: string; repository: { full_name: string }; text_matches?: { fragment: string }[] }[] = []
+  searches: string[] = []
   private nextNumber = new Map<number, number>()
 
   async start(): Promise<this> {
@@ -175,6 +178,11 @@ export class FakeGitHub {
     if (method === 'GET' && path === '/user/repos' && who.kind === 'pat') return send(200, this.repos.map((r) => this.repoJson(r)))
     if (method === 'GET' && path === '/installation/repositories' && who.kind === 'inst') {
       return send(200, { total_count: 0, repositories: this.repos.filter((r) => r.installation === who.id).map((r) => this.repoJson(r)) })
+    }
+
+    if (method === 'GET' && path === '/search/code') {
+      this.searches.push(q.get('q') ?? '')
+      return send(200, { total_count: this.searchItems.length, items: this.searchItems })
     }
 
     let repo: FakeRepo | undefined

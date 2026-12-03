@@ -1,6 +1,8 @@
 import { LOOKUP_FIRST_RULES } from '../ai/project-context.js'
 import { INTAKE_RULES } from './intake.js'
 import { WEB_RULES } from '../web/tools.js'
+import { PROJECT_RULES } from './project-tools.js'
+import { REPO_RULES } from './repo-tools.js'
 
 /** Who the secretary is talking to, and (for team threads) what the thread is about. All AI-safe content. */
 export type PromptInput = {
@@ -26,6 +28,14 @@ export type PromptInput = {
   intake?: string | null
   /** Web tools are on for this turn (D6): the query and citation rules are added. */
   web?: boolean
+  /** The read-only repository tools are on (staff, threads no requester reads). */
+  repos?: boolean
+  /** The person's own conversation: project resolution rules (find_project and friends). */
+  projectResolution?: boolean
+  /** The project this own conversation is about (its name; `member`: the person can see its data). */
+  focusProject?: { name: string; member: boolean } | null
+  /** The rolling summary of the conversation's older messages, already fenced (`summaryBlock`). */
+  summary?: string | null
 }
 
 const RULES = [
@@ -87,6 +97,15 @@ export function secretarySystemPrompt(input: PromptInput): string {
       input.thread,
     )
   }
+  if (input.repos) lines.push('', ...REPO_RULES)
+  if (input.projectResolution) lines.push(...PROJECT_RULES)
+  if (input.focusProject) {
+    lines.push(
+      '',
+      `This conversation is about the project "${input.focusProject.name}"${input.focusProject.member ? '' : ' (the person is not a member: they can send requests to it, but its data is not available to them)'}. Start from it unless the person says otherwise.`,
+    )
+  }
+  if (input.summary) lines.push('', input.summary)
   if (input.web) lines.push('', ...WEB_RULES)
   if (input.intake) lines.push(...INTAKE_RULES, input.intake)
   if (input.visibleToRequester) {

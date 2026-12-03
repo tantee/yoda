@@ -3,8 +3,11 @@ import { ActorKind } from './actors.js'
 
 const uuid = z.string().uuid()
 
-/** `record_decision`: a decision meeting minutes found for a discussion (D14); accepting records it on the discussion. */
-export const ProposalKind = z.enum(['step_advance', 'create_work_item', 'priority_change', 'raise_discussion', 'record_decision'])
+/**
+ * `record_decision`: a decision meeting minutes found for a discussion (D14); accepting records it on the discussion.
+ * `create_project`: a new project someone asked for in the chat (no project matched); an admin or a PM accepts it.
+ */
+export const ProposalKind = z.enum(['step_advance', 'create_work_item', 'priority_change', 'raise_discussion', 'record_decision', 'create_project'])
 export type ProposalKind = z.infer<typeof ProposalKind>
 export const ProposalState = z.enum(['pending', 'accepted', 'rejected', 'superseded'])
 export type ProposalState = z.infer<typeof ProposalState>

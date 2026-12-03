@@ -53,7 +53,7 @@ describe('threadAudience edge cases', () => {
   it('a work_item conversation without a work item has no requester', async () => {
     const { db, p, proj } = await seed()
     // The table forbids this row, so the audience of a hand-built one is checked.
-    const c = { id: randomUUID(), kind: 'work_item', ownerId: p.id, projectId: proj.id, workItemId: null, title: 't', createdAt: new Date(), lastMessageAt: null }
+    const c = { id: randomUUID(), kind: 'work_item', ownerId: p.id, projectId: proj.id, workItemId: null, title: 't', createdAt: new Date(), lastMessageAt: null, titleAuto: false, pinned: false, archivedAt: null, focusProjectId: null, summary: null, summaryUptoSeq: 0, summaryAt: null }
     expect(await threadAudience(db, c)).toMatchObject({ team: true, workItemId: null, requesterVisible: false, requesterId: null, hideStaffNames: true })
   })
 

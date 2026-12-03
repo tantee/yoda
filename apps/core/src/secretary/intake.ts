@@ -41,6 +41,8 @@ import type { WorkCtx } from '../work/context.js'
 import { createWorkItem, memberRoles } from '../work/engine.js'
 import { ToolRefusal, type PendingAction } from './tools.js'
 import { projectContextBlock } from '../ai/project-context.js'
+import { requestableProject } from './project-tools.js'
+import { canSeeProject } from '../work/queries.js'
 
 /**
  * The secretary's intake of a new request in a person's own conversation: triage into a request type, one
@@ -243,8 +245,8 @@ export const INTAKE_RULES = [
 export function intakeContext(status: IntakeStatus | null, d: IntakeDraft | null, projectsList: { id: string; name: string }[], catalog: Map<IntakeRequestType, IntakeType>): string {
   const types = [...catalog.entries()].map(([k, t]) => `${k} (${t.label.en})`).join(', ')
   const lines = [`Request types: ${types || 'none available'}.`]
-  if (projectsList.length) lines.push(`Projects a request may go to: ${projectsList.map((p) => `${p.name} (id ${p.id})`).join('; ')}. If none fits, leave the project empty: the team chooses.`)
-  else lines.push('No project to choose for this person: leave the project empty (the team chooses).')
+  if (projectsList.length) lines.push(`The person's projects: ${projectsList.map((p) => `${p.name} (id ${p.id})`).join('; ')}. A request may also go to any other project find_project finds (it goes to that project's PM). If no project fits, leave it empty: the team chooses.`)
+  else lines.push('The person has no projects of their own: find the project with find_project when they name a system; if none fits, leave the project empty (the team chooses).')
   if (!d || !status) {
     lines.push('No intake is open.')
     return lines.join('\n')
@@ -329,9 +331,9 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
       complete: s.complete,
       questionsLeft: s.questionsLeft,
       files: s.files.map((f) => (f.noAi ? '[a file not available to the assistant]' : f.fileName)),
-      // Staff: what Yoda knows about the chosen project (repos, team, approvals, knowledge), so nothing it
-      // answers is asked. Requesters never see the team's internals.
-      ...(me.isStaff && d.projectId ? { projectContext: await projectContextBlock(db, d.projectId, { templateKeys: d.type ? [typeOf(d).templateKey] : undefined, withPeople: true }) } : {}),
+      // Staff who can see the project: what Yoda knows about it (repos, team, approvals, knowledge), so nothing it
+      // answers is asked. Requesters and non-members (a request into any project is allowed) never see its internals.
+      ...(me.isStaff && d.projectId && (await canSeeProject(db, me, d.projectId)) ? { projectContext: await projectContextBlock(db, d.projectId, { templateKeys: d.type ? [typeOf(d).templateKey] : undefined, withPeople: true }) } : {}),
     }
   }
 
@@ -380,7 +382,10 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
         }
         if (input.projectId !== undefined) {
           if (input.projectId && !turn.projects.some((p) => p.id === input.projectId)) {
-            throw new ToolRefusal('That project is not one this request can go to. Use a listed project, or none.')
+            // Any active project may receive a request (project resolution): it goes to that project's PM.
+            const p = await requestableProject(db, input.projectId)
+            if (!p) throw new ToolRefusal('That project cannot receive requests here (not found, archived or not available to the assistant). Use find_project, or none.')
+            turn.projects.push(p)
           }
           d.projectId = input.projectId
         }
@@ -462,7 +467,7 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
         const d = requireDraft()
         const type = typeOf(d)
         const s = await intakeStatus(db, me, d, turn.catalog)
-        const project = d.projectId ? turn.projects.find((p) => p.id === d.projectId) : undefined
+        const project = d.projectId ? (turn.projects.find((p) => p.id === d.projectId) ?? (await requestableProject(db, d.projectId)) ?? undefined) : undefined
         const urgencyField = type.fields.find((f) => f.kind === 'urgency')
         const urgencyValue = urgencyField ? d.fields[urgencyField.key] : undefined
         const urgency = urgencyField && urgencyValue && urgencyValue.by !== 'skipped' ? urgencyOf(urgencyField, urgencyValue.value) : null
@@ -613,6 +618,37 @@ export function summaryText(s: IntakeSummary): string {
   return parts.join('\n\n')
 }
 
+/** Characters of the conversation summary attached to a request. */
+export const REQUEST_CONVERSATION_SUMMARY_CHARS = 3000
+
+/** The request text with the conversation's summary (AI-written, labelled so) appended, when there is one. */
+export function withConversationSummary(text: string, conversationSummary: string | null, max = 10_000): string {
+  const s = conversationSummary?.trim()
+  const head = '\n\nสรุปบทสนทนาก่อนหน้า (AI) / Earlier conversation summary (AI):\n'
+  // Within the work item's description limit (the request text itself always fits first).
+  const room = Math.min(REQUEST_CONVERSATION_SUMMARY_CHARS, max - text.length - head.length - 1)
+  if (!s || room < 200) return text
+  return `${text}${head}${s.length > room ? `${s.slice(0, room)}…` : s}`
+}
+
+/**
+ * The conversation summary a request may carry, or null. The summary is AI-written from the whole conversation,
+ * which may have read another project's context, knowledge or code; attached to a request it is read by the target
+ * project's team. So it goes only to the conversation's focus project, when the person can see that project and it
+ * is not "do not send to AI" (the focus is the only project the summary is about); otherwise nothing is attached.
+ */
+export async function requestConversationSummary(db: Db | Tx, me: Me, conversationId: string, projectId: string | null): Promise<string | null> {
+  if (!projectId) return null
+  const [conv] = await db
+    .select({ summary: conversations.summary, focus: conversations.focusProjectId, noAi: projects.noAi })
+    .from(conversations)
+    .leftJoin(projects, eq(projects.id, conversations.focusProjectId))
+    .where(eq(conversations.id, conversationId))
+  if (!conv?.summary?.trim() || conv.focus !== projectId || conv.noAi !== false) return null
+  if (!(await canSeeProject(db, me, projectId))) return null
+  return conv.summary
+}
+
 /** Why the AI may not complete the intake step itself (Thai, for the PM); null when it may. */
 function heldReason(project: { autonomy: string; aiIntake: boolean | null }, s: IntakeSummary): string | null {
   if (!aiIntakeOn(project)) return project.autonomy === 'auto-assign' ? 'โครงการปิดให้ AI รับเรื่องเอง' : 'โครงการให้ PM ยืนยันการรับเรื่อง'
@@ -668,9 +704,12 @@ export async function confirmIntake(
   if (s.state !== 'summarised' || s.version !== version || !s.summary) throw invalidState()
   const summary = IntakeSummary.parse(s.summary)
   // The project must still be one the person may file in (membership, status or "do not send to AI" may change).
-  const project = summary.projectId ? (await intakeProjects(tx, me)).find((p) => p.id === summary.projectId) ?? null : null
+  // Any active project may receive a request (a non-member's request goes to its PM as a proposal).
+  const project = summary.projectId ? ((await intakeProjects(tx, me)).find((p) => p.id === summary.projectId) ?? (await requestableProject(tx, summary.projectId))) : null
   if (summary.projectId && !project) throw invalidState()
-  const text = summaryText(summary)
+  // The conversation's earlier part (its rolling AI summary) goes with the request only when it cannot carry another
+  // project's internals: see requestConversationSummary.
+  const text = withConversationSummary(summaryText(summary), await requestConversationSummary(tx, me, conversationId, summary.projectId))
   const files = summary.attachments.map((a) => a.id)
   const priority = summary.urgency ?? 'normal'
   const create = WorkItemCreate.parse({ title: summary.title, description: text, templateKey: summary.templateKey, priority })

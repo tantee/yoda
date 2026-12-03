@@ -661,6 +661,10 @@ export async function recordAgentEvent(
     reason: extra.reason ?? null,
     payload: { agentTaskId: row.id, ...extra.payload },
   })
+  // Asked from a chat conversation: its result (or failure) is posted back there, and the person hears on their channel.
+  if (row.conversationId && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired')) {
+    ctx.jobs.push({ name: 'chat-agent-result', id: row.id })
+  }
   if (row.origin === 'workflow' && row.taskId) {
     if (type === 'agent_task.accepted') await workflowAgentKept(ctx, row)
     else if (type === 'agent_task.discarded' || type === 'agent_task.cancelled' || type === 'agent_task.failed' || type === 'agent_task.expired') {
