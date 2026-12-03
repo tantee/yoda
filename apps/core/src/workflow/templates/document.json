@@ -1,0 +1,244 @@
+{
+  "key": "document",
+  "name": {
+    "th": "จัดทำเอกสาร / การประชุม",
+    "en": "Document or meeting"
+  },
+  "description": {
+    "th": "จัดทำเอกสาร สไลด์ วาระการประชุม รายงานการประชุม หรือแปลเอกสาร",
+    "en": "A document, slides, a meeting agenda or minutes, or a translation"
+  },
+  "weight": 1,
+  "policyTags": [],
+  "steps": [
+    {
+      "key": "intake",
+      "name": {
+        "th": "รับเรื่อง",
+        "en": "Intake"
+      },
+      "tasks": [
+        {
+          "key": "accept-intake",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "รับเรื่องเข้าระบบ",
+            "en": "Accept the request"
+          },
+          "instructions": {
+            "th": "พิจารณาคำขอ กลุ่มผู้อ่าน และกำหนดส่ง",
+            "en": "Review the request, its audience and due date"
+          },
+          "dependsOn": []
+        }
+      ]
+    },
+    {
+      "key": "draft",
+      "name": {
+        "th": "จัดทำ",
+        "en": "Drafting"
+      },
+      "requesterName": {
+        "th": "ทีมกำลังจัดทำเอกสาร",
+        "en": "The team is writing it"
+      },
+      "tasks": [
+        {
+          "key": "draft-document",
+          "type": "ai",
+          "role": "BA",
+          "title": {
+            "th": "ร่างเอกสาร",
+            "en": "Draft the document"
+          },
+          "instructions": {
+            "th": "ให้ runner ร่างเอกสารตามคำขอ (ใช้แม่แบบไฟล์ของหน่วยงานถ้ามี)",
+            "en": "Have a runner draft the document (with the department's file template when there is one)"
+          },
+          "dependsOn": [],
+          "capability": "agent",
+          "agent": {
+            "preset": "report",
+            "goal": {
+              "th": "จัดทำเอกสารตามคำขอในงานนี้ สำหรับผู้อ่านที่ระบุ ใช้ข้อมูลจากงาน ไฟล์แนบ และความรู้ของโครงการ ระบุแหล่งที่มา",
+              "en": "Write the document this work item asks for, for the audience it names, from the work item, its files and the project's knowledge, citing sources"
+            },
+            "web": true
+          }
+        },
+        {
+          "key": "finish-document",
+          "type": "human",
+          "role": "BA",
+          "title": {
+            "th": "แก้ไขให้สมบูรณ์",
+            "en": "Finish the document"
+          },
+          "instructions": {
+            "th": "ตรวจและแก้ไขร่างให้ถูกต้องสมบูรณ์ แล้วแนบฉบับที่พร้อมส่ง",
+            "en": "Check and finish the draft, then attach the version ready to send"
+          },
+          "dependsOn": [
+            "draft-document"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "close",
+      "name": {
+        "th": "ตรวจและส่งมอบ",
+        "en": "Review and deliver"
+      },
+      "tasks": [
+        {
+          "key": "review-document",
+          "type": "review",
+          "role": "PM",
+          "title": {
+            "th": "ตรวจเอกสาร",
+            "en": "Review the document"
+          },
+          "instructions": {
+            "th": "ตรวจความถูกต้องและความเหมาะสม แล้วอนุมัติหรือส่งกลับ",
+            "en": "Check it is correct and fit for its readers, then approve or send back"
+          },
+          "dependsOn": []
+        },
+        {
+          "key": "accept-delivery",
+          "type": "approval",
+          "role": "REQUESTER",
+          "title": {
+            "th": "ตรวจรับเอกสาร",
+            "en": "Accept the document"
+          },
+          "instructions": {
+            "th": "ตรวจว่าได้ตามที่ขอ แล้วตรวจรับหรือขอให้แก้ไข",
+            "en": "Check you got what you asked for, then accept it or ask for changes"
+          },
+          "dependsOn": [
+            "review-document"
+          ]
+        }
+      ]
+    }
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "document",
+        "label": {
+          "th": "ขอจัดทำเอกสาร / การประชุม",
+          "en": "Document or meeting"
+        },
+        "fields": [
+          {
+            "key": "what",
+            "label": {
+              "th": "ต้องการเอกสารอะไร",
+              "en": "What document"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "เอกสาร / รายงาน",
+                "en": "Document / report"
+              },
+              {
+                "th": "สไลด์นำเสนอ",
+                "en": "Slides"
+              },
+              {
+                "th": "วาระการประชุม",
+                "en": "Agenda"
+              },
+              {
+                "th": "รายงานการประชุม",
+                "en": "Minutes"
+              },
+              {
+                "th": "แปลเอกสาร",
+                "en": "Translation"
+              }
+            ]
+          },
+          {
+            "key": "purpose",
+            "label": {
+              "th": "ใช้ทำอะไร / ใครอ่าน",
+              "en": "Purpose / readers"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          },
+          {
+            "key": "due",
+            "label": {
+              "th": "ต้องการภายในวันที่",
+              "en": "Needed by"
+            },
+            "kind": "text",
+            "required": false,
+            "choices": [
+              {
+                "th": "ไม่มีกำหนด",
+                "en": "No deadline"
+              },
+              {
+                "th": "ภายในสัปดาห์นี้",
+                "en": "This week"
+              },
+              {
+                "th": "ภายในเดือนนี้",
+                "en": "This month"
+              }
+            ]
+          },
+          {
+            "key": "attachments",
+            "label": {
+              "th": "ตัวอย่าง / ไฟล์ประกอบ",
+              "en": "Examples / files"
+            },
+            "kind": "attachments",
+            "required": false,
+            "choices": []
+          }
+        ]
+      }
+    ]
+  }
+}

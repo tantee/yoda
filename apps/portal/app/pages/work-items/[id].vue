@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Discussion, ProjectDetail, Task, WorkItemDetail, WorkItemEventsPage, WorkflowTemplateSummary } from '@yoda/shared'
+import type { Discussion, ProjectDetail, Task, WorkItemDetail, WorkItemEventsPage, WorkflowSwitchResult, WorkflowTemplateSummary } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { localized } from '~/utils/localized'
 import { waitingFor } from '~/utils/runners'
@@ -57,7 +57,15 @@ const reopenSteps = computed(() => (canManage.value && isActive.value && item.va
 const reopenItems = computed(() => reopenSteps.value.map(s => ({ value: s.key, title: localized(s.name, locale.value) })))
 const reopenName = computed(() => reopenItems.value.find(x => x.value === reopenStep.value)?.title ?? '')
 const canCancel = computed(() => isActive.value && (canManage.value || item.value?.ownerId === me.value?.id))
-const hasMenu = computed(() => reopenSteps.value.length > 0 || canCancel.value)
+/** PM/admin switch the workflow at once; another member asks (D9). */
+const canSwitch = computed(() => isActive.value && (canManage.value || isMember.value))
+const hasMenu = computed(() => reopenSteps.value.length > 0 || canCancel.value || canSwitch.value)
+const switchOpen = ref(false)
+const switchNotice = ref('')
+function onSwitched(r: WorkflowSwitchResult) {
+  switchNotice.value = r.outcome === 'switched' ? t('workflow.switched') : t('workflow.proposed')
+  void load()
+}
 /** PM/admin, or the owner while still a member, may set the target date of an active item (the server enforces). */
 const canSetTarget = computed(() => isActive.value && (canManage.value || (item.value?.ownerId === me.value?.id && isMember.value)))
 const today = computed(() => bangkokToday())
@@ -274,8 +282,15 @@ useLiveEvents((e) => {
             </template>
             <v-list density="compact" min-width="220" data-testid="more-menu">
               <v-list-item v-if="reopenSteps.length" prepend-icon="mdi-undo-variant" :title="t('workItems.reopenEllipsis')" data-testid="reopen-btn" @click="openReopen" />
+              <v-list-item
+                v-if="canSwitch"
+                prepend-icon="mdi-swap-horizontal"
+                :title="canManage ? t('workflow.switch') : t('workflow.askSwitch')"
+                data-testid="switch-workflow-btn"
+                @click="switchOpen = true"
+              />
               <template v-if="canCancel">
-                <v-divider v-if="reopenSteps.length" class="my-1" />
+                <v-divider v-if="reopenSteps.length || canSwitch" class="my-1" />
                 <v-list-item
                   prepend-icon="mdi-close-circle-outline"
                   base-color="error"
@@ -535,6 +550,19 @@ useLiveEvents((e) => {
         :source="sessionTask ? { kind: 'task', id: sessionTask.id } : null"
         :subtitle="sessionTask ? localized(sessionTask.title, locale) : null"
       />
+
+      <WorkflowSwitchDialog
+        v-if="canSwitch"
+        v-model="switchOpen"
+        :work-item-id="item.id"
+        :project-id="item.projectId"
+        :current-key="item.templateKey"
+        :direct="canManage"
+        @done="onSwitched"
+      />
+      <v-snackbar :model-value="!!switchNotice" :timeout="4000" location="top" data-testid="switch-notice" @update:model-value="(v: boolean) => { if (!v) switchNotice = '' }">
+        {{ switchNotice }}
+      </v-snackbar>
 
       <AppDialog v-model="reopenOpen" :title="t('workItems.reopenTitle')" size="confirm" :busy="busy" data-testid="reopen-dialog">
         <p class="text-body-2 mb-4">{{ t('workItems.reopenConfirm') }}</p>

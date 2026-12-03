@@ -1,0 +1,282 @@
+{
+  "key": "incident",
+  "name": {
+    "th": "เหตุขัดข้อง",
+    "en": "Incident"
+  },
+  "description": {
+    "th": "ระบบจริงใช้งานไม่ได้หรือทำงานผิดปกติขณะนี้ เริ่มทันทีและแจ้ง PM",
+    "en": "Production is down or degraded now; work starts at once and the PMs are told"
+  },
+  "weight": 2,
+  "policyTags": [],
+  "fastTrack": true,
+  "steps": [
+    {
+      "key": "intake",
+      "name": {
+        "th": "รับแจ้ง",
+        "en": "Acknowledge"
+      },
+      "requesterName": {
+        "th": "ทีมรับแจ้งแล้ว",
+        "en": "The team has it"
+      },
+      "tasks": [
+        {
+          "key": "acknowledge",
+          "type": "human",
+          "role": "DEV",
+          "title": {
+            "th": "รับทราบเหตุขัดข้อง",
+            "en": "Acknowledge the incident"
+          },
+          "instructions": {
+            "th": "รับทราบ ตรวจผลกระทบเบื้องต้น และแจ้งผู้ใช้ว่ากำลังดำเนินการ",
+            "en": "Acknowledge, check the impact, and tell users it is being handled"
+          },
+          "dependsOn": [],
+          "sla": {
+            "respondMinutes": 15
+          }
+        }
+      ]
+    },
+    {
+      "key": "restore",
+      "name": {
+        "th": "กู้ระบบ",
+        "en": "Restore"
+      },
+      "requesterName": {
+        "th": "ทีมกำลังกู้ระบบ",
+        "en": "The team is restoring the service"
+      },
+      "tasks": [
+        {
+          "key": "pm-review",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "PM ตรวจสอบเหตุขัดข้อง",
+            "en": "PM reviews the incident"
+          },
+          "instructions": {
+            "th": "ยืนยันว่าเป็นเหตุขัดข้องจริงและความเร่งด่วนเหมาะสม (เรื่องนี้เริ่มทันทีโดยไม่รอ PM) ถ้าไม่ใช่ ให้ขอแก้ไขหรือเปลี่ยนขั้นตอนงาน",
+            "en": "Confirm this is a real incident and its urgency is right (it started at once, without a PM). If not, ask for changes or switch the workflow"
+          },
+          "dependsOn": []
+        },
+        {
+          "key": "investigate",
+          "type": "ai",
+          "role": "DEV",
+          "title": {
+            "th": "ตรวจหาสาเหตุ",
+            "en": "Investigate"
+          },
+          "instructions": {
+            "th": "ให้ runner ตรวจหาสาเหตุจากโค้ด ล็อก และโครงสร้างพื้นฐาน",
+            "en": "Have a runner look for the cause in the code, logs and infrastructure"
+          },
+          "dependsOn": [],
+          "capability": "agent",
+          "agent": {
+            "preset": "investigate",
+            "goal": {
+              "th": "ตรวจหาสาเหตุของเหตุขัดข้องที่รายงานในงานนี้ จากโค้ด ล็อก และข้อมูลโครงสร้างพื้นฐาน เสนอวิธีกู้ระบบที่เร็วที่สุดและวิธีแก้ถาวร",
+              "en": "Find the cause of the incident reported on this work item from the code, logs and infrastructure; propose the fastest way to restore service and a lasting fix"
+            },
+            "web": true
+          }
+        },
+        {
+          "key": "restore-service",
+          "type": "human",
+          "role": "DEV",
+          "title": {
+            "th": "กู้ระบบ",
+            "en": "Restore service"
+          },
+          "instructions": {
+            "th": "กู้ระบบให้กลับมาใช้งานได้ บันทึกลำดับเหตุการณ์และสิ่งที่ทำ",
+            "en": "Bring the service back, keeping a timeline of what happened and what you did"
+          },
+          "dependsOn": [],
+          "sla": {
+            "completeHours": 4
+          }
+        }
+      ]
+    },
+    {
+      "key": "confirm",
+      "name": {
+        "th": "ยืนยัน",
+        "en": "Confirm"
+      },
+      "requesterName": {
+        "th": "กำลังตรวจว่าระบบกลับมาปกติ",
+        "en": "Checking the service is back"
+      },
+      "tasks": [
+        {
+          "key": "confirm-restored",
+          "type": "human",
+          "role": "QC",
+          "title": {
+            "th": "ยืนยันว่าระบบกลับมาใช้งานได้",
+            "en": "Confirm service is back"
+          },
+          "instructions": {
+            "th": "ตรวจว่าระบบกลับมาใช้งานได้ตามปกติ แล้วบันทึกผล",
+            "en": "Check the service works normally again and record it"
+          },
+          "dependsOn": []
+        }
+      ]
+    },
+    {
+      "key": "review",
+      "name": {
+        "th": "ทบทวน",
+        "en": "Review"
+      },
+      "requesterName": {
+        "th": "ทีมกำลังทบทวนเหตุการณ์",
+        "en": "The team is reviewing what happened"
+      },
+      "tasks": [
+        {
+          "key": "draft-review",
+          "type": "ai",
+          "role": "DEV",
+          "title": {
+            "th": "ร่างรายงานทบทวนเหตุการณ์",
+            "en": "Draft the post-incident review"
+          },
+          "instructions": {
+            "th": "ร่างรายงานทบทวน: ลำดับเหตุการณ์ สาเหตุ ผลกระทบ และงานที่ต้องทำต่อ",
+            "en": "Draft the review: timeline, cause, impact and follow-up work"
+          },
+          "dependsOn": [],
+          "capability": "draft-text"
+        },
+        {
+          "key": "approve-review",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "อนุมัติรายงานทบทวน",
+            "en": "Approve the review"
+          },
+          "instructions": {
+            "th": "อนุมัติรายงาน แล้วสร้างงานแก้ไขต่อเนื่อง (แก้ไขข้อผิดพลาด หรือเปลี่ยนแปลงโครงสร้างพื้นฐาน)",
+            "en": "Approve the review, then create the follow-up work items (bug fix or infrastructure change)"
+          },
+          "dependsOn": [
+            "draft-review"
+          ]
+        }
+      ]
+    }
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "incident",
+        "label": {
+          "th": "แจ้งเหตุขัดข้อง (ระบบล่ม / ใช้งานไม่ได้)",
+          "en": "Incident (service down)"
+        },
+        "fields": [
+          {
+            "key": "problem",
+            "label": {
+              "th": "เกิดอะไรขึ้น",
+              "en": "What is happening"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "where",
+            "label": {
+              "th": "ระบบ / หน้าจอ",
+              "en": "System / screen"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "affected",
+            "label": {
+              "th": "ผู้ได้รับผลกระทบ",
+              "en": "Who is affected"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "บางคนในหน่วยงาน",
+                "en": "Some people in my unit"
+              },
+              {
+                "th": "ทั้งหน่วยงาน",
+                "en": "My whole unit"
+              },
+              {
+                "th": "หลายหน่วยงาน",
+                "en": "Several units"
+              },
+              {
+                "th": "ทั้งโรงพยาบาล",
+                "en": "The whole hospital"
+              }
+            ]
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          },
+          {
+            "key": "attachments",
+            "label": {
+              "th": "ตัวอย่าง / ไฟล์ประกอบ",
+              "en": "Examples / files"
+            },
+            "kind": "attachments",
+            "required": false,
+            "choices": []
+          }
+        ]
+      }
+    ]
+  }
+}

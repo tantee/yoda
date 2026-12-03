@@ -70,10 +70,16 @@ const BUG_ANSWERS = {
   since: 'วันนี้',
   urgency: 'ปกติ',
 }
-function completeBug(projectId: string | null, opts: { urgency?: string; confidence?: 'high' | 'low' } = {}): Turn[] {
+/** The secretary's choice of workflow in its summary (workflow library §7.1): confident bug fix unless told otherwise. */
+const BUG_WORKFLOW = { workflow: 'bug-fix', workflowConfidence: 'high', workflowReasonTh: 'ระบบทำงานผิดพลาด', workflowReasonEn: 'Something is broken' }
+
+function completeBug(
+  projectId: string | null,
+  opts: { urgency?: string; confidence?: 'high' | 'low'; workflow?: Record<string, unknown> } = {},
+): Turn[] {
   return [
     { toolCalls: [{ name: 'intake_update', input: { type: 'bug', projectId, answers: { ...BUG_ANSWERS, urgency: opts.urgency ?? 'ปกติ' } } }] },
-    { toolCalls: [{ name: 'intake_summary', input: { title: 'พิมพ์ใบสั่งยาไม่ได้', description: 'กดพิมพ์ใบสั่งยาแล้วหน้าจอขาว', confidence: opts.confidence ?? 'high' } }] },
+    { toolCalls: [{ name: 'intake_summary', input: { title: 'พิมพ์ใบสั่งยาไม่ได้', description: 'กดพิมพ์ใบสั่งยาแล้วหน้าจอขาว', confidence: opts.confidence ?? 'high', ...(opts.workflow ?? BUG_WORKFLOW) } }] },
     { text: 'สรุปให้ตรวจแล้วครับ กดยืนยันส่งได้เลย' },
   ]
 }

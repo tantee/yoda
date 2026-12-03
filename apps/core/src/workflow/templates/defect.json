@@ -4,6 +4,12 @@
     "th": "รายงานข้อบกพร่อง",
     "en": "Defect report"
   },
+  "description": {
+    "th": "ข้อบกพร่องที่ผู้ทดสอบพบจาก Yoda Tester",
+    "en": "A defect a tester found with Yoda Tester"
+  },
+  "weight": 2,
+  "policyTags": [],
   "steps": [
     {
       "key": "triage",

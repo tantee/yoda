@@ -273,7 +273,8 @@ export function gitlabRoutes(app: FastifyInstance): void {
         .where(and(eq(workItemRepos.repoId, repoId), eq(workItemRepos.issueIid, issue.iid)))
         .limit(1)
       if (linked) throw invalidState()
-      const created = await createWorkItem(ctx, me, id, input, { repos: [{ repoId, issueIid: issue.iid, issueUrl: issue.web_url }] })
+      // An issue carries no request type: its words are not read for policy signals, only the workflow's own floors.
+      const created = await createWorkItem(ctx, me, id, input, { repos: [{ repoId, issueIid: issue.iid, issueUrl: issue.web_url }], floor: { signals: false } })
       await queueIssueSync(ctx, created, { withIssues: true })
       return created
     })

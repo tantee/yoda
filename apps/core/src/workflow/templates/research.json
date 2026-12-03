@@ -1,0 +1,213 @@
+{
+  "key": "research",
+  "name": {
+    "th": "ศึกษา / สืบค้น",
+    "en": "Research"
+  },
+  "description": {
+    "th": "คำถามที่ต้องศึกษาหรือสืบค้น ผลเป็นรายงานพร้อมแหล่งอ้างอิง ไม่ใช่การแก้ระบบ",
+    "en": "A question to investigate; the result is a report with sources, not a change"
+  },
+  "weight": 1,
+  "policyTags": [],
+  "steps": [
+    {
+      "key": "intake",
+      "name": {
+        "th": "ตั้งคำถาม",
+        "en": "Frame the question"
+      },
+      "tasks": [
+        {
+          "key": "accept-intake",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "รับเรื่องเข้าระบบ",
+            "en": "Accept the request"
+          },
+          "instructions": {
+            "th": "ยืนยันคำถามที่ต้องตอบและกรอบเวลา",
+            "en": "Confirm the question to answer and the time box"
+          },
+          "dependsOn": []
+        }
+      ]
+    },
+    {
+      "key": "study",
+      "name": {
+        "th": "ศึกษา",
+        "en": "Study"
+      },
+      "requesterName": {
+        "th": "ทีมกำลังศึกษา",
+        "en": "The team is studying it"
+      },
+      "tasks": [
+        {
+          "key": "research",
+          "type": "ai",
+          "role": "SA",
+          "title": {
+            "th": "สืบค้นและสรุป",
+            "en": "Research and summarise"
+          },
+          "instructions": {
+            "th": "ให้ runner สืบค้นและสรุปผลพร้อมแหล่งอ้างอิง",
+            "en": "Have a runner research the question and summarise with sources"
+          },
+          "dependsOn": [],
+          "capability": "agent",
+          "agent": {
+            "preset": "research",
+            "goal": {
+              "th": "ศึกษาคำถามในงานนี้ สรุปคำตอบ ทางเลือก ข้อดีข้อเสีย และข้อเสนอแนะ พร้อมแหล่งอ้างอิงทุกข้อ",
+              "en": "Study the question on this work item: answer, options with pros and cons, and a recommendation, citing a source for every claim"
+            },
+            "web": true
+          }
+        },
+        {
+          "key": "findings",
+          "type": "human",
+          "role": "SA",
+          "title": {
+            "th": "สรุปผลการศึกษา",
+            "en": "Write up the findings"
+          },
+          "instructions": {
+            "th": "ตรวจผลการสืบค้น เติมสิ่งที่ทีมรู้ แล้วเขียนข้อสรุป",
+            "en": "Check the research, add what the team knows, and write the conclusion"
+          },
+          "dependsOn": [
+            "research"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "close",
+      "name": {
+        "th": "สรุปผล",
+        "en": "Report"
+      },
+      "tasks": [
+        {
+          "key": "review-findings",
+          "type": "review",
+          "role": "PM",
+          "title": {
+            "th": "ตรวจผลการศึกษา",
+            "en": "Review the findings"
+          },
+          "instructions": {
+            "th": "ตรวจข้อสรุป แล้วอนุมัติหรือส่งกลับ หากควรทำงานต่อ ให้สร้างงานใหม่ด้วยขั้นตอนที่เหมาะสม",
+            "en": "Review the conclusion, then approve or send back. If follow-up work is needed, create a new work item with the right workflow"
+          },
+          "dependsOn": []
+        },
+        {
+          "key": "accept-delivery",
+          "type": "approval",
+          "role": "REQUESTER",
+          "title": {
+            "th": "ตรวจรับผลการศึกษา",
+            "en": "Accept the findings"
+          },
+          "instructions": {
+            "th": "ตรวจว่าตอบคำถามแล้ว แล้วตรวจรับหรือขอเพิ่มเติม",
+            "en": "Check your question is answered, then accept or ask for more"
+          },
+          "dependsOn": [
+            "review-findings"
+          ]
+        }
+      ]
+    }
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "research",
+        "label": {
+          "th": "ขอให้ศึกษา / สืบค้น",
+          "en": "Research request"
+        },
+        "fields": [
+          {
+            "key": "question",
+            "label": {
+              "th": "คำถามที่ต้องการคำตอบ",
+              "en": "The question"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "why",
+            "label": {
+              "th": "จะนำคำตอบไปใช้ทำอะไร",
+              "en": "What the answer is for"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "timebox",
+            "label": {
+              "th": "ต้องการคำตอบภายใน",
+              "en": "Needed within"
+            },
+            "kind": "text",
+            "required": false,
+            "choices": [
+              {
+                "th": "1 วัน",
+                "en": "1 day"
+              },
+              {
+                "th": "1 สัปดาห์",
+                "en": "1 week"
+              },
+              {
+                "th": "1 เดือน",
+                "en": "1 month"
+              }
+            ]
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

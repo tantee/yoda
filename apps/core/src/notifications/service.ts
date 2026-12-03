@@ -175,6 +175,46 @@ export async function notifyIntakeByAi(ctx: WorkCtx, w: { projectId: string; wor
   }
 }
 
+/**
+ * A fast-track request (an incident, workflow library D12) started at once, without a PM's confirmation: the
+ * project's PMs (admins when it has none) are told, so they can stop it or step in.
+ */
+export async function notifyFastTrack(ctx: WorkCtx, w: { projectId: string; workItemId: string; title: string }): Promise<void> {
+  let recipients = await projectPms(ctx, w.projectId)
+  if (!recipients.length) recipients = await admins(ctx)
+  for (const personId of [...new Set(recipients)].sort()) {
+    await notify(ctx, {
+      personId,
+      kind: 'secretary_message',
+      title: `เหตุขัดข้อง เริ่มดำเนินการแล้ว: ${w.title}`,
+      body: 'งานเหตุขัดข้องเริ่มทันทีโดยไม่รอ PM ยืนยัน หากไม่ใช่เหตุขัดข้อง ให้เปลี่ยนขั้นตอนของงานหรือยกเลิกงาน',
+      link: `/work-items/${w.workItemId}`,
+      dedupeKey: `fast-track:${w.workItemId}`,
+    })
+  }
+}
+
+/** A task past its service level (workflow library §5.4): the assignee is reminded and the PMs told, once each. */
+export async function notifySlaBreach(
+  ctx: WorkCtx,
+  t: { projectId: string; workItemId: string; taskId: string; taskTitle: string; assigneeId: string | null; kind: 'respond' | 'complete' },
+): Promise<void> {
+  const what = t.kind === 'respond' ? 'ยังไม่เริ่มงานภายในเวลาที่กำหนด' : 'ยังไม่เสร็จภายในเวลาที่กำหนด'
+  let pms = await projectPms(ctx, t.projectId)
+  if (!pms.length) pms = await admins(ctx)
+  const recipients = new Set([...pms, ...(t.assigneeId ? [t.assigneeId] : [])])
+  for (const personId of [...recipients].sort()) {
+    await notify(ctx, {
+      personId,
+      kind: 'secretary_message',
+      title: `เกินเวลาที่กำหนด: ${t.taskTitle}`,
+      body: `งานย่อยนี้${what} (SLA)`,
+      link: `/todo/${t.taskId}`,
+      dedupeKey: `sla-${t.kind}:${t.taskId}`,
+    })
+  }
+}
+
 const PROPOSAL_TITLE: Record<ProposalKind, string> = {
   step_advance: 'รอยืนยันการไปขั้นตอนถัดไป',
   priority_change: 'รอยืนยันการเปลี่ยนความสำคัญ',
@@ -182,6 +222,7 @@ const PROPOSAL_TITLE: Record<ProposalKind, string> = {
   raise_discussion: 'รอยืนยันการยกประเด็นหารือ',
   record_decision: 'รอยืนยันการบันทึกมติจากบันทึกการประชุม',
   create_project: 'รอยืนยันการสร้างโครงการใหม่',
+  switch_workflow: 'รอยืนยันการเปลี่ยนขั้นตอนของงาน',
 }
 
 /**

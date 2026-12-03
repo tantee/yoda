@@ -9,8 +9,9 @@ import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
 import { nameTaken } from '../secretary/project-tools.js'
-import { canSeeProject } from '../work/queries.js'
+import { canSeeProject, listTemplates } from '../work/queries.js'
 import { recordEvent, runWork } from '../work/context.js'
+import { actorOf } from './admin-settings.js'
 import { resumeProjectAi, unassignMemberTasks } from '../work/engine.js'
 
 type ProjectRow = typeof projects.$inferSelect
@@ -35,6 +36,8 @@ const toProject = (row: ProjectRow): Project =>
     agentWriteRepoIds: row.agentWriteRepoIds,
     infraAiDetail: row.infraAiDetail as 'full' | 'summary',
     aliases: row.aliases,
+    clinical: row.clinical,
+    workflowSettings: row.workflowSettings,
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -192,6 +195,17 @@ export function projectRoutes(app: FastifyInstance): void {
         .from(projectMembers)
         .where(and(eq(projectMembers.projectId, id), eq(projectMembers.personId, personId)))
       if (!roles.includes('PM') && current?.roles.includes('PM') && (await isLastPm(tx, id, personId))) throw lastPm()
+      // The OWNER role meets the access and patient-data floors (workflow library D5, D11): only an admin grants it,
+      // and every grant or removal is in the settings audit.
+      const hadOwner = !!current?.roles.includes('OWNER')
+      const hasOwner = (roles as string[]).includes('OWNER')
+      if (hasOwner && !hadOwner && !request.me.isAdmin) throw new HttpError(403, { error: 'forbidden', reason: 'owner_admin_only' })
+      if (hasOwner !== hadOwner) {
+        await app.deps.settings?.audit(
+          { action: hasOwner ? 'project.owner_granted' : 'project.owner_removed', actor: actorOf(request), key: `project:${id}`, newValue: { personId }, result: 'ok' },
+          tx,
+        )
+      }
       await tx
         .insert(projectMembers)
         .values({ projectId: id, personId, roles })
@@ -227,6 +241,9 @@ export function projectRoutes(app: FastifyInstance): void {
       await tx
         .delete(projectMembers)
         .where(and(eq(projectMembers.projectId, id), eq(projectMembers.personId, personId)))
+      if (current.roles.includes('OWNER')) {
+        await app.deps.settings?.audit({ action: 'project.owner_removed', actor: actorOf(request), key: `project:${id}`, newValue: { personId }, result: 'ok' }, tx)
+      }
       // After the delete: work in flight that still sees the member is waited for inside.
       await unassignMemberTasks(ctx, id, personId)
     })
@@ -239,7 +256,8 @@ export function projectRoutes(app: FastifyInstance): void {
     const patch = ProjectPatch.parse(request.body)
     // noAi and the AI and runner-minute budgets are admin-only; autonomy, AI intake, web and knowledge refresh stay
     // PM/admin. Checked before any write.
-    if (patch.noAi !== undefined || patch.aiBudgetUsd !== undefined || patch.runnerMinutesBudget !== undefined) requireAdmin(request)
+    // `clinical` sets a policy floor (workflow library D5): admins only, like the other department-wide limits.
+    if (patch.noAi !== undefined || patch.aiBudgetUsd !== undefined || patch.runnerMinutesBudget !== undefined || patch.clinical !== undefined) requireAdmin(request)
     await requireManage(request, id)
     // runWork so jobs queued when AI is switched back on are sent after commit.
     return runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
@@ -293,6 +311,17 @@ export function projectRoutes(app: FastifyInstance): void {
       }
       // Infrastructure detail for the AI (infra assets D6): the PM or an admin.
       if (patch.infraAiDetail !== undefined) set.infraAiDetail = patch.infraAiDetail
+      if (patch.clinical !== undefined) set.clinical = patch.clinical
+      // Workflows the project offers and its defaults (workflow library §6.1, D6): the PM or an admin.
+      if (patch.workflowSettings !== undefined) {
+        const known = new Set((await listTemplates(tx)).map((t) => t.key))
+        const { disabled, defaults } = patch.workflowSettings
+        const off = new Set(disabled)
+        if (disabled.some((k) => !known.has(k))) throw new HttpError(422, { error: 'bad_request', reason: 'unknown_workflow' })
+        if (off.size >= known.size) throw new HttpError(422, { error: 'bad_request', reason: 'no_workflow_left' })
+        if (Object.values(defaults).some((k) => !known.has(k) || off.has(k))) throw new HttpError(422, { error: 'bad_request', reason: 'default_not_offered' })
+        set.workflowSettings = { disabled: [...off].sort(), defaults }
+      }
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)
       }

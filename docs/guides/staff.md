@@ -92,15 +92,17 @@ development, testing, close), and each step holds tasks for people and AI.
 - **Code** (right) shows the linked GitLab repositories, issues and merge requests. Write `Closes #41` in a merge
   request description to link it.
 - **Timeline** shows the key events, or everything.
-- The **⋯** menu changes the due date or cancels the work item; **Raise discussion** asks the team to decide
-  something.
+- The **⋯** menu changes the due date, switches the workflow or cancels the work item; **Raise discussion** asks
+  the team to decide something.
 
 **Projects** lists the projects you can see. A project page has tabs for **Status**, **Work items**, **Members
 & settings**, **Repository**, **Knowledge** and **AI budget**.
 
 ![Project members, roles and the autonomy setting](../images/staff-project-members.webp)
 
-- Roles are per project (BA, SA, DEV, QC, PM); the AI proposes assignees by role and current load.
+- Roles are per project (BA, SA, DEV, QC, PM, and since 1.34 **OPS** for operations and **OWNER** for the system
+  owner who approves access and patient data; only an admin gives OWNER, and the item's requester, creator or owner
+  cannot approve as owner); the AI proposes assignees by role and current load.
 - **Autonomy**: *Propose* (the AI proposes who should do each task and a PM confirms) or *Auto-assign* (the
   proposed person is assigned straight away).
 - **AI intake** (*Allow AI to complete intake*, auto-assign projects only, on unless a PM turns it off): when a
@@ -118,6 +120,45 @@ development, testing, close), and each step holds tasks for people and AI.
   shows as **Proposed new version**: open it to see the current and the proposed text side by side, then
   **Confirm the new version**, **Keep the current version**, or **Edit before confirming**. Nothing changes until
   a person decides. The refresh runs show at the top of the Knowledge tab.
+
+### Workflows (1.34)
+
+Each work item runs one **workflow**: the steps it goes through and who does what. Yoda ships twelve:
+
+| Workflow | For | Checks it always keeps |
+| --- | --- | --- |
+| Software change | changes to an existing system | QC approval, PM approval |
+| New feature | new screens or capabilities | QC approval, PM approval |
+| Bug fix | something broken | QC approval, PM approval |
+| Quick change | wording, a label, a small setting | (not offered in clinical projects) |
+| Data request | lists, extracts, reports | system owner (OWNER) approves the data use first |
+| Access request | accounts and permissions | system owner (OWNER) approves first |
+| Infrastructure change | servers, settings, capacity | done through an infrastructure change |
+| Release | putting a version on production | QC approval, PM approval |
+| Incident | a system is down | starts at once; acknowledge within 15 minutes |
+| Document or meeting, Research | writing or studying, no code | none |
+| Defect report | Yoda Tester reports | (created by the extension only) |
+
+- **Choosing one.** **New work item** asks the AI which workflow fits what you typed and selects it, with its
+  confidence (high, medium, low) and the reason. Pick another from the list at any time; your choice is kept for
+  learning. In the chat, the secretary picks the workflow in the request summary.
+- **Policy floors.** Some requests always need certain approvals: patient data needs the system owner, access
+  needs the system owner, production changes need QC and PM, and in a **clinical** project every workflow that
+  changes code needs QC. Yoda reads this from the request itself, not from the AI. A workflow that lacks one is
+  refused ("This workflow lacks an approval this request needs") and the AI's choice is replaced.
+- **When the AI may decide.** In auto-assign projects a requester's request starts on its own only when the AI is
+  highly confident, the workflow keeps every floor, and it is not lighter than the project's default for that
+  request type. Otherwise it waits for a PM, with the reason ("The workflow the AI chose needs a PM to confirm it").
+- **Incidents** reported as such start at once in every project; the PMs are told, the first step moves on without a
+  proposal, and a PM reviews the incident in the next step.
+  Tasks with a service level (acknowledge in 15 minutes, restore in 4 hours) tell the assignee and the PMs once
+  when they run late.
+- **Switching.** **⋯ → Switch workflow…** moves an item to another workflow with a reason. A PM or admin switches at
+  once; anyone else on the project asks, and the PMs decide. Finished work with the same task carries over;
+  approvals and reviews never do, they are done again. The timeline keeps the work done under the old workflow. A
+  switch never drops an approval the request needed when it was filed.
+- **Project settings** (*Members & settings → Project workflows*): PMs and admins choose which workflows the project
+  uses and the default for each request type. Only an admin marks a project as a clinical system.
 
 ## Chat and the AI secretary
 

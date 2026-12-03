@@ -39,7 +39,11 @@ export const IsoDate = z
   }, 'invalid date')
 export type IsoDate = z.infer<typeof IsoDate>
 
-export const TaskGate = z.enum(['test-deployment'])
+/**
+ * Gates Yoda completes itself: `test-deployment` once the merged change is on the test environment; `infra-change`
+ * once an infrastructure change linked to the work item is done (applied and verified, or recorded).
+ */
+export const TaskGate = z.enum(['test-deployment', 'infra-change'])
 export type TaskGate = z.infer<typeof TaskGate>
 
 export const TaskCapability = z.enum(['draft-text', 'analyze-repo', 'code-change', 'run-tests', 'agent'])
@@ -87,19 +91,55 @@ export const TemplateTask = z.object({
     .string()
     .regex(/^[a-z][a-z0-9-]{1,39}$/)
     .optional(),
+  /**
+   * Service level (workflow library §5.4): the assignee should start within `respondMinutes` and finish within
+   * `completeHours` of the task opening. Past either, Yoda reminds the assignee and tells the project's PMs once.
+   */
+  sla: z
+    .object({
+      respondMinutes: z.number().int().min(1).max(10_080).optional(),
+      completeHours: z.number().int().min(1).max(2_160).optional(),
+    })
+    .refine((v) => v.respondMinutes !== undefined || v.completeHours !== undefined, 'sla needs a limit')
+    .optional(),
 })
 export type TemplateTask = z.infer<typeof TemplateTask>
 
 export const TemplateStep = z.object({
   key: z.string().regex(keyRe),
   name: LocalizedText,
+  /** What the requester sees for this step ("ทีมกำลังเตรียมข้อมูล"); the portal's glossary or `name` otherwise. */
+  requesterName: LocalizedText.optional(),
   tasks: z.array(TemplateTask).min(1),
 })
 export type TemplateStep = z.infer<typeof TemplateStep>
 
-/** The kinds of new request the secretary's intake tells apart (each maps to one template's `intake.types`). */
-export const IntakeRequestType = z.enum(['bug', 'change', 'feature', 'data', 'access'])
+/**
+ * A kind of new request the secretary's intake tells apart. Request types are declared by the workflows that serve
+ * them (`intake.types`), so a new workflow can add one; the built-in library's are BUILTIN_REQUEST_TYPES.
+ */
+export const IntakeRequestType = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/)
 export type IntakeRequestType = z.infer<typeof IntakeRequestType>
+export const BUILTIN_REQUEST_TYPES = [
+  'bug',
+  'small-change',
+  'change',
+  'feature',
+  'data',
+  'access',
+  'infra',
+  'document',
+  'research',
+  'release',
+  'incident',
+] as const
+
+/**
+ * Policy tags (workflow library D5): each names approvals a workflow must keep (POLICY_FLOORS). A request that
+ * needs a tag can only go to a workflow that carries it; customization cannot remove a floor.
+ */
+export const PolicyTag = z.enum(['clinical', 'patient-data', 'production', 'access'])
+export type PolicyTag = z.infer<typeof PolicyTag>
 
 /**
  * One piece of information the secretary's intake collects for a request type. `text` is free text, `urgency`
@@ -130,10 +170,72 @@ export type TemplateIntake = z.infer<typeof TemplateIntake>
 export const WorkflowTemplateDef = z.object({
   key: z.string().regex(keyRe),
   name: LocalizedText,
+  /** When to use it, in a sentence: shown in the create dialog and given to the AI that suggests a workflow. */
+  description: LocalizedText.optional(),
+  /**
+   * How heavy the workflow is, 1 (a few hours, one approval) to 5 (requirements, design, release): the AI may not
+   * apply a lighter workflow than the project default for the request type on its own (D3).
+   */
+  weight: z.number().int().min(1).max(5).default(3),
+  /** The policy floors this workflow keeps (POLICY_FLOORS); validated. */
+  policyTags: z.array(PolicyTag).default([]),
+  /**
+   * D12 (incidents): a request confirmed in the chat starts at once, even in `propose` projects and for requesters,
+   * and leaves its first step without a step-advance proposal; the project's PMs are told.
+   */
+  fastTrack: z.boolean().optional(),
   steps: z.array(TemplateStep).min(1),
   intake: TemplateIntake.optional(),
 })
 export type WorkflowTemplateDef = z.infer<typeof WorkflowTemplateDef>
+
+/** What each policy tag requires of a workflow, in words (the editor and errors) and as a check. */
+export const POLICY_FLOORS: Record<PolicyTag, { th: string; en: string; check: (def: WorkflowTemplateDef) => boolean }> = {
+  clinical: {
+    th: 'ต้องมีการอนุมัติขึ้นระบบโดย QC ที่ถูกระงับเมื่อมีข้อบกพร่องร้ายแรง',
+    en: 'a QC release approval held by blocking defects',
+    check: (def) => allTasks(def).some((t) => t.type === 'approval' && t.role === 'QC' && t.heldByBlockingDefects === true),
+  },
+  'patient-data': {
+    th: 'ต้องให้เจ้าของข้อมูล (OWNER) อนุมัติในขั้นแรก ก่อนเริ่มทำงาน',
+    en: 'a data owner (OWNER) approval in the first step, before any work',
+    check: (def) => def.steps[0]!.tasks.some((t) => t.type === 'approval' && t.role === 'OWNER'),
+  },
+  production: {
+    th: 'ต้องมีการอนุมัติโดย QC และ PM หรือผ่านกฎอนุมัติของการเปลี่ยนแปลงโครงสร้างพื้นฐาน',
+    en: 'QC and PM approvals, or the infrastructure change approval rules (an infra-change gate)',
+    check: (def) => {
+      const ts = allTasks(def)
+      const approves = (role: string) => ts.some((t) => t.type === 'approval' && t.role === role)
+      return (approves('QC') && approves('PM')) || ts.some((t) => t.gate === 'infra-change')
+    },
+  },
+  access: {
+    th: 'ต้องให้เจ้าของระบบ (OWNER) อนุมัติในขั้นแรก',
+    en: 'a system owner (OWNER) approval in the first step',
+    check: (def) => def.steps[0]!.tasks.some((t) => t.type === 'approval' && t.role === 'OWNER'),
+  },
+}
+
+/** Request types that always need a policy tag on the workflow serving them. */
+export const REQUEST_TYPE_FLOORS: Record<string, PolicyTag[]> = {
+  access: ['access'],
+  data: ['patient-data'],
+  infra: ['production'],
+  release: ['production'],
+}
+
+const allTasks = (def: WorkflowTemplateDef) => def.steps.flatMap((s) => s.tasks)
+
+/** The workflow changes code (an AI code change or a test deployment): in clinical projects it needs `clinical`. */
+export function changesCode(def: WorkflowTemplateDef): boolean {
+  return allTasks(def).some((t) => t.capability === 'code-change' || t.gate === 'test-deployment')
+}
+
+/** Policy tags a workflow lacks for `required` (empty: it may serve the request). */
+export function missingFloors(def: Pick<WorkflowTemplateDef, 'policyTags'>, required: readonly PolicyTag[]): PolicyTag[] {
+  return required.filter((t) => !def.policyTags.includes(t))
+}
 
 /** Executor is derived from the task type: only `ai` tasks run on AI. */
 export function executorFor(type: TaskType): TaskExecutor {
@@ -165,6 +267,7 @@ export function validateTemplate(def: WorkflowTemplateDef): string[] {
       if (task.capability === 'agent' && !task.agent) problems.push(`agent task ${task.key} must name its agent preset and goal`)
       if (task.agent && task.capability !== 'agent') problems.push(`task ${task.key}: only agent tasks may have an agent block`)
       if (task.gate && (task.type !== 'human' || task.role === 'REQUESTER')) problems.push(`gate task ${task.key} must be a staff human task`)
+      if (task.sla && task.role === 'REQUESTER') problems.push(`task ${task.key}: requester tasks have no SLA`)
       if (task.heldByBlockingDefects && task.type !== 'approval') problems.push(`task ${task.key}: only approval tasks may be held by blocking defects`)
       if (task.fileTemplate && (!task.capability || task.capability === 'draft-text')) {
         problems.push(`task ${task.key}: only runner-backed ai tasks (a runner capability or agent) may name a file template`)
@@ -174,6 +277,14 @@ export function validateTemplate(def: WorkflowTemplateDef): string[] {
       }
       earlierInStep.add(task.key)
     })
+  }
+  for (const tag of new Set(def.policyTags)) {
+    if (!POLICY_FLOORS[tag].check(def)) problems.push(`policy ${tag} needs ${POLICY_FLOORS[tag].en}`)
+  }
+  for (const t of def.intake?.types ?? []) {
+    for (const tag of REQUEST_TYPE_FLOORS[t.type] ?? []) {
+      if (!def.policyTags.includes(tag)) problems.push(`request type ${t.type} needs policy tag ${tag}`)
+    }
   }
   if (def.intake) {
     const first = def.steps[0]!
@@ -196,6 +307,12 @@ export const WorkflowTemplateSummary = z.object({
   key: z.string(),
   version: z.number().int(),
   name: LocalizedText,
+  description: LocalizedText.nullable().default(null),
+  weight: z.number().int().default(3),
+  policyTags: z.array(PolicyTag).default([]),
+  /** The request types this workflow serves in the chat intake. */
+  requestTypes: z.array(z.string()).default([]),
+  fastTrack: z.boolean().default(false),
   steps: z.array(z.object({ key: z.string(), name: LocalizedText })),
 })
 export type WorkflowTemplateSummary = z.infer<typeof WorkflowTemplateSummary>
@@ -285,6 +402,8 @@ export const WorkItemCreate = z.object({
   priority: Priority.default('normal'),
   ownerId: uuid.optional(),
   requesterId: uuid.optional(),
+  /** The workflow suggestion shown in the create dialog (POST /projects/:id/workflow-suggestion): records the choice. */
+  suggestionId: uuid.optional(),
 })
 export type WorkItemCreate = z.infer<typeof WorkItemCreate>
 
@@ -325,7 +444,13 @@ export const WorkItemPatch = z
 export type WorkItemPatch = z.infer<typeof WorkItemPatch>
 
 /** A workflow step as shown on a work item: done, the current one, or still to come. */
-export const WorkItemStep = z.object({ key: z.string(), name: LocalizedText, status: z.enum(['done', 'current', 'pending']) })
+export const WorkItemStep = z.object({
+  key: z.string(),
+  name: LocalizedText,
+  status: z.enum(['done', 'current', 'pending']),
+  /** The step's requester wording from its workflow, when it has one. */
+  requesterName: LocalizedText.optional(),
+})
 export type WorkItemStep = z.infer<typeof WorkItemStep>
 
 /** To-do context: a work item named by a task or decision on the page, with its step track. */
@@ -360,6 +485,14 @@ export const EventType = z.enum([
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled',
   /** A PM sent the item back to an earlier step (payload `{ from, to }`). */
   'work_item.reopened',
+  /**
+   * The item moved to another workflow (workflow library D9; payload `{ from, fromName, to, toName, toVersion, step,
+   * carried }`, the reason as the event reason).
+   */
+  'work_item.workflow_switched',
+  'work_item.fast_tracked',
+  /** A task passed its service level (payload `{ kind: 'respond' | 'complete' }`). */
+  'task.sla_breached',
   'task.created', 'task.proposed', 'task.assigned', 'task.unassigned', 'task.started', 'task.accepted', 'task.rejected',
   'ai.drafted', 'ai.failed', 'ai.retried', 'ai.budget_warning', 'ai.budget_exceeded',
   'knowledge.created', 'knowledge.updated', 'knowledge.confirmed',
@@ -443,7 +576,7 @@ export type EventType = z.infer<typeof EventType>
  */
 export const KEY_EVENT_TYPES = [
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled', 'work_item.reopened',
-  'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
+  'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'code.mr_opened', 'code.mr_merged',
   'task.accepted', 'task.rejected',

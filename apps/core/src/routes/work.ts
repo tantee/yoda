@@ -1,4 +1,17 @@
-import { TaskAssign, TaskDiscussionCreate, TaskResult, WorkItemCreate, WorkItemEventsQuery, WorkItemPatch, WorkItemReopen, type Me } from '@yoda/shared'
+import {
+  TaskAssign,
+  TaskDiscussionCreate,
+  TaskResult,
+  WorkflowSuggestion,
+  WorkflowSuggestRequest,
+  WorkflowSwitchResult,
+  WorkItemCreate,
+  WorkItemEventsQuery,
+  WorkItemPatch,
+  WorkItemReopen,
+  WorkItemSwitchWorkflow,
+  type Me,
+} from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
@@ -6,6 +19,8 @@ import { getDiscussion } from '../discussions/queries.js'
 import { raiseFromTask } from '../discussions/service.js'
 import { runWork, type WorkCtx } from '../work/context.js'
 import { setTaskTextOnly } from '../runners/text-only.js'
+import { projectWorkflows, recordChoice, suggestWorkflow } from '../workflow/select.js'
+import { switchWorkflow } from '../workflow/switch.js'
 import {
   advanceWorkItem,
   assignTask,
@@ -21,6 +36,7 @@ import {
 import {
   getTask,
   getTodo,
+  canSeeProject,
   getWorkItemDetail,
   listTemplates,
   listWorkItemEvents,
@@ -37,6 +53,41 @@ export function workRoutes(app: FastifyInstance): void {
   app.get('/workflow-templates', async (request) => {
     requireStaff(request)
     return listTemplates(db())
+  })
+
+  /** The workflows a project offers (its own list, workflow library §6.1), with what the create dialog shows. */
+  app.get('/projects/:id/workflow-templates', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    const pw = await projectWorkflows(db(), id)
+    return (await listTemplates(db())).filter((t) => pw.templates.has(t.key))
+  })
+
+  /**
+   * The create dialog's suggestion (§7.1, D14): the AI's workflow for what was typed, within the project's workflows
+   * and the policy floors; the project default when no AI is available. Recorded, so the choice made on create
+   * (`suggestionId`) feeds learning.
+   */
+  app.post('/projects/:id/workflow-suggestion', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = WorkflowSuggestRequest.parse(request.body ?? {})
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    const pw = await projectWorkflows(db(), id)
+    const s = await suggestWorkflow({ db: db(), ai: app.deps.ai }, pw, { title: body.title, description: body.description })
+    const suggestionId = await recordChoice(db(), {
+      projectId: id,
+      source: 'create',
+      suggestedKey: s.source === 'ai' ? s.key : null,
+      confidence: s.confidence,
+      reason: s.reason,
+      alternatives: s.alternatives,
+      requiredTags: s.requiredTags,
+      heldReason: s.replaced,
+      createdBy: request.me.id,
+    })
+    return WorkflowSuggestion.parse({ ...s, suggestionId })
   })
 
   app.get('/projects/:id/work-items', async (request) => {
@@ -104,6 +155,22 @@ export function workRoutes(app: FastifyInstance): void {
       await advanceWorkItem(ctx, me, id)
     })
     return getWorkItemDetail(db(), me, id)
+  })
+
+  /**
+   * Move the item to another workflow (D9): a PM or admin at once; another project member asks (a proposal for the
+   * PMs). 422 `policy_floor` (with `missing`) when the workflow lacks a floor the request needs.
+   */
+  app.post('/work-items/:id/switch-workflow', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = WorkItemSwitchWorkflow.parse(request.body ?? {})
+    const me = request.me
+    const result = await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      await requireWorkItemVisible(ctx.tx, me, id)
+      return switchWorkflow(ctx, me, id, body)
+    })
+    return WorkflowSwitchResult.parse(result)
   })
 
   /** PM/admin: send the item back to an earlier step (e.g. the requester asked for changes on the delivery). */

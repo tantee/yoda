@@ -1,0 +1,279 @@
+{
+  "key": "data-request",
+  "name": {
+    "th": "ขอข้อมูล / รายงาน",
+    "en": "Data request"
+  },
+  "description": {
+    "th": "ขอข้อมูลหรือรายงาน ครั้งเดียวหรือเป็นประจำ ไม่ต้องแก้ระบบ เจ้าของข้อมูลอนุมัติก่อนเริ่มทำ",
+    "en": "A one-off extract or a recurring report, with no system change; the data owner approves before any work"
+  },
+  "weight": 2,
+  "policyTags": [
+    "patient-data"
+  ],
+  "steps": [
+    {
+      "key": "intake",
+      "name": {
+        "th": "รับเรื่อง",
+        "en": "Intake"
+      },
+      "tasks": [
+        {
+          "key": "accept-intake",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "รับเรื่องเข้าระบบ",
+            "en": "Accept the request"
+          },
+          "instructions": {
+            "th": "พิจารณาคำขอข้อมูล ขอบเขต และวัตถุประสงค์",
+            "en": "Review the data request, its scope and purpose"
+          },
+          "dependsOn": []
+        },
+        {
+          "key": "approve-data-use",
+          "type": "approval",
+          "role": "OWNER",
+          "title": {
+            "th": "เจ้าของข้อมูลอนุมัติ",
+            "en": "Data owner approval"
+          },
+          "instructions": {
+            "th": "พิจารณาว่าผู้ขอมีสิทธิ์ใช้ข้อมูลนี้ตามวัตถุประสงค์ และระบุว่าต้องปิดบังข้อมูลที่ระบุตัวผู้ป่วยหรือไม่ (PDPA)",
+            "en": "Decide whether the requester may use this data for the stated purpose, and whether patient-identifying data must be removed (PDPA)"
+          },
+          "dependsOn": [
+            "accept-intake"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "prepare",
+      "name": {
+        "th": "จัดทำข้อมูล",
+        "en": "Prepare the data"
+      },
+      "requesterName": {
+        "th": "ทีมกำลังเตรียมข้อมูล",
+        "en": "The team is preparing the data"
+      },
+      "tasks": [
+        {
+          "key": "draft-query",
+          "type": "ai",
+          "role": "DEV",
+          "title": {
+            "th": "ร่างคำสั่งดึงข้อมูล",
+            "en": "Draft the query"
+          },
+          "instructions": {
+            "th": "ให้ runner ร่างคำสั่งดึงข้อมูลจากโครงสร้างข้อมูลที่บันทึกไว้",
+            "en": "Have a runner draft the query from the documented data structure"
+          },
+          "dependsOn": [],
+          "capability": "agent",
+          "agent": {
+            "preset": "analysis",
+            "goal": {
+              "th": "ร่างคำสั่ง SQL หรือขั้นตอนดึงข้อมูลตามคำขอในงานนี้ จากโครงสร้างข้อมูลที่บันทึกไว้ของโครงการ พร้อมคำอธิบายแต่ละคอลัมน์ ห้ามรันกับระบบจริง",
+              "en": "Draft the SQL or extraction steps this work item asks for, from the project's documented data structure, with what each column means. Never run it on production"
+            },
+            "web": false
+          }
+        },
+        {
+          "key": "run-query",
+          "type": "human",
+          "role": "DEV",
+          "title": {
+            "th": "ดึงข้อมูลและแนบผล",
+            "en": "Run it and attach the result"
+          },
+          "instructions": {
+            "th": "ตรวจและรันคำสั่ง ปิดบังข้อมูลตามที่เจ้าของข้อมูลกำหนด แล้วแนบไฟล์ผลลัพธ์ หากเป็นรายงานประจำ ให้ตั้งเวลาและบันทึกว่ารันที่ใด",
+            "en": "Check and run the query, remove what the data owner said to remove, and attach the result. For a recurring report, schedule it and record where it runs"
+          },
+          "dependsOn": [
+            "draft-query"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "check",
+      "name": {
+        "th": "ตรวจสอบ",
+        "en": "Check"
+      },
+      "requesterName": {
+        "th": "ทีมกำลังตรวจข้อมูล",
+        "en": "The team is checking the data"
+      },
+      "tasks": [
+        {
+          "key": "check-data",
+          "type": "review",
+          "role": "QC",
+          "title": {
+            "th": "ตรวจความถูกต้องของข้อมูล",
+            "en": "Check the data"
+          },
+          "instructions": {
+            "th": "ตรวจตัวเลขกับแหล่งข้อมูล และตรวจว่าปิดบังข้อมูลที่ระบุตัวผู้ป่วยแล้วตามที่กำหนด",
+            "en": "Check the numbers against the source and that patient-identifying data was removed as required"
+          },
+          "dependsOn": []
+        }
+      ]
+    },
+    {
+      "key": "close",
+      "name": {
+        "th": "ส่งมอบ",
+        "en": "Delivery"
+      },
+      "tasks": [
+        {
+          "key": "accept-delivery",
+          "type": "approval",
+          "role": "REQUESTER",
+          "title": {
+            "th": "ตรวจรับข้อมูล",
+            "en": "Accept the data"
+          },
+          "instructions": {
+            "th": "ตรวจว่าได้ข้อมูลตามที่ขอ แล้วตรวจรับหรือขอให้แก้ไข",
+            "en": "Check you got the data you asked for, then accept it or ask for changes"
+          },
+          "dependsOn": []
+        }
+      ]
+    }
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "data",
+        "label": {
+          "th": "ขอข้อมูล / รายงาน",
+          "en": "Data or report"
+        },
+        "fields": [
+          {
+            "key": "what",
+            "label": {
+              "th": "ต้องการข้อมูล / รายงานอะไร",
+              "en": "What data or report"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "purpose",
+            "label": {
+              "th": "นำไปใช้ทำอะไร",
+              "en": "What it is for"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "period",
+            "label": {
+              "th": "ช่วงเวลา / ขอบเขตข้อมูล",
+              "en": "Period / scope"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "format",
+            "label": {
+              "th": "รูปแบบที่ต้องการ",
+              "en": "Format"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไฟล์ Excel",
+                "en": "Excel file"
+              },
+              {
+                "th": "ไฟล์ PDF",
+                "en": "PDF file"
+              },
+              {
+                "th": "ดูบนหน้าจอ",
+                "en": "On screen"
+              },
+              {
+                "th": "ส่งเป็นประจำ",
+                "en": "Recurring report"
+              }
+            ]
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          },
+          {
+            "key": "due",
+            "label": {
+              "th": "ต้องการภายในวันที่",
+              "en": "Needed by"
+            },
+            "kind": "text",
+            "required": false,
+            "choices": [
+              {
+                "th": "ไม่มีกำหนด",
+                "en": "No deadline"
+              },
+              {
+                "th": "ภายในสัปดาห์นี้",
+                "en": "This week"
+              },
+              {
+                "th": "ภายในเดือนนี้",
+                "en": "This month"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

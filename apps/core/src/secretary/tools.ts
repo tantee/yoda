@@ -1,3 +1,5 @@
+import { requiredTags } from '../workflow/policy.js'
+import { gapsOf, projectWorkflows, recordChoice } from '../workflow/select.js'
 import { FILE_INPUT_AGENT_PRESETS, MEETING_AGENT_PRESETS, sourcesBlock, type WebSource, DiscussionCreate, DiscussionOption, isExtensionOnlyTemplate, KnowledgeCreate, Priority, WorkItemCreate, type ActionCard, type Me } from '@yoda/shared'
 import { tool, type ToolSet } from 'ai'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
@@ -316,7 +318,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
 
     propose_work_item: tool({
       description:
-        'Propose a new work item in a project. Creates a confirmation card; nothing is created until the person (or a PM) confirms it.',
+        'Propose a new work item in a project with the workflow (templateKey) that fits it: the smallest that fits the work, never a lighter one to skip approvals. An unknown or unsuitable workflow is refused with the ones to use. Creates a confirmation card; nothing is created until the person (or a PM) confirms it.',
       inputSchema: z.object({
         projectId: uuid,
         title: z.string().trim().min(1).max(200),
@@ -333,21 +335,37 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         }
         await seeProject(input.projectId)
         if (isExtensionOnlyTemplate(input.templateKey)) throw new ToolRefusal(EXTENSION_ONLY)
-        if (!(await latestTemplate(db, input.templateKey))) {
-          const keys = (await listTemplates(db)).map((t) => t.key)
-          throw new ToolRefusal(`Unknown workflow template. Use one of: ${keys.join(', ')}.`)
+        // Only the project's workflows, and only one that keeps the floors the request needs (workflow library D5).
+        const pw = await projectWorkflows(db, input.projectId)
+        const offered = () =>
+          [...pw.templates.entries()].map(([k, w]) => `${k} (${w.def.name.en}: ${w.def.description?.en ?? ''})`).join('; ')
+        if (!(await latestTemplate(db, input.templateKey)) || !pw.templates.has(input.templateKey)) {
+          throw new ToolRefusal(`That workflow is not used in this project. Use one of: ${offered()}.`)
+        }
+        const required = requiredTags({ text: `${input.title}\n${input.description}` })
+        const gaps = gapsOf(pw, input.templateKey, required) ?? []
+        if (gaps.length) {
+          const ok = [...pw.templates.keys()].filter((k) => (gapsOf(pw, k, required) ?? ['x']).length === 0)
+          throw new ToolRefusal(`That workflow lacks approvals this request needs (${gaps.join(', ')}). Use one of: ${ok.join(', ')}.`)
         }
         if (input.requesterId) await requirePerson(db, input.requesterId)
         const payload = WorkItemCreate.parse({ ...input, projectId: undefined })
         pending.push(async (ctx) => {
           if (!me.isAdmin && !(await memberRoles(ctx.tx, input.projectId, me.id))) throw notFound()
+          const choiceId = await recordChoice(ctx.tx, {
+            projectId: input.projectId,
+            source: 'propose',
+            suggestedKey: input.templateKey,
+            requiredTags: required,
+            createdBy: me.id,
+          })
           const proposalId = await createProposal(ctx, {
             projectId: input.projectId,
             workItemId: null,
             kind: 'create_work_item',
             summary: input.title,
             reason: '',
-            payload: { ...payload, projectId: input.projectId },
+            payload: { ...payload, projectId: input.projectId, choiceId },
             onBehalfOf: me.id,
           })
           return { type: 'proposal', proposalId }

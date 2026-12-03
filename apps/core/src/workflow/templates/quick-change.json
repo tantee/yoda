@@ -1,0 +1,212 @@
+{
+  "key": "quick-change",
+  "name": {
+    "th": "งานแก้ไขเล็กน้อย",
+    "en": "Quick change"
+  },
+  "description": {
+    "th": "แก้ไขเล็กน้อยในระบบเดียว เช่น ข้อความ ป้ายชื่อ ค่าตั้งค่า หรือหน้าจอเล็กน้อย ไม่เปลี่ยนโครงสร้างข้อมูล",
+    "en": "A small change in one system, such as text, a label, a setting or a minor layout change; no data structure change"
+  },
+  "weight": 1,
+  "policyTags": [],
+  "steps": [
+    {
+      "key": "intake",
+      "name": {
+        "th": "รับเรื่อง",
+        "en": "Intake"
+      },
+      "tasks": [
+        {
+          "key": "accept-intake",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "รับเรื่องเข้าระบบ",
+            "en": "Accept the request"
+          },
+          "instructions": {
+            "th": "ยืนยันว่าเป็นงานเล็ก: ระบบเดียว ไม่แก้โครงสร้างข้อมูล ไม่กระทบหลายหน่วยงาน หากไม่ใช่ ให้เปลี่ยนขั้นตอนของงานเป็น \"เปลี่ยนแปลงระบบ\"",
+            "en": "Confirm it is small: one system, no data structure change, few people affected. If not, switch the workflow to \"Software change\""
+          },
+          "dependsOn": []
+        }
+      ]
+    },
+    {
+      "key": "dev",
+      "name": {
+        "th": "พัฒนา",
+        "en": "Development"
+      },
+      "tasks": [
+        {
+          "key": "implement",
+          "type": "ai",
+          "role": "DEV",
+          "title": {
+            "th": "แก้ไขโค้ด",
+            "en": "Make the change"
+          },
+          "instructions": {
+            "th": "แก้ไขตามคำขอบนงานนี้ให้น้อยและตรงจุดที่สุด แล้วเปิด merge request",
+            "en": "Make the change the work item asks for, as small and focused as possible, and open a merge request"
+          },
+          "dependsOn": [],
+          "capability": "code-change"
+        },
+        {
+          "key": "review-code",
+          "type": "review",
+          "role": "DEV",
+          "title": {
+            "th": "ตรวจโค้ด",
+            "en": "Review the code"
+          },
+          "instructions": {
+            "th": "ตรวจการแก้ไข แล้วอนุมัติหรือส่งกลับให้แก้ไข",
+            "en": "Review the change, then approve it or request changes"
+          },
+          "dependsOn": [
+            "implement"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "qc",
+      "name": {
+        "th": "ตรวจสอบ",
+        "en": "Check"
+      },
+      "tasks": [
+        {
+          "key": "deploy-test",
+          "type": "human",
+          "role": "DEV",
+          "title": {
+            "th": "นำขึ้นระบบทดสอบ",
+            "en": "Deploy to test"
+          },
+          "instructions": {
+            "th": "นำการแก้ไขที่ merge แล้วขึ้นระบบทดสอบ",
+            "en": "Deploy the merged change to the test environment"
+          },
+          "dependsOn": [],
+          "gate": "test-deployment"
+        },
+        {
+          "key": "requester-check",
+          "type": "human",
+          "role": "REQUESTER",
+          "title": {
+            "th": "ตรวจผลบนระบบทดสอบ",
+            "en": "Check it on test"
+          },
+          "instructions": {
+            "th": "ลองใช้งานบนระบบทดสอบ แล้วบอกว่าถูกต้องตามที่ขอหรือไม่",
+            "en": "Try it on the test environment and say whether it is what you asked for"
+          },
+          "dependsOn": [
+            "deploy-test"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "close",
+      "name": {
+        "th": "ปิดงาน",
+        "en": "Close"
+      },
+      "tasks": [
+        {
+          "key": "close",
+          "type": "approval",
+          "role": "PM",
+          "title": {
+            "th": "ปิดงาน",
+            "en": "Close the work item"
+          },
+          "instructions": {
+            "th": "ตรวจว่างานครบถ้วนตามที่ตกลง แล้วปิดงาน",
+            "en": "Check the work is complete as agreed, then close it"
+          },
+          "dependsOn": []
+        }
+      ]
+    }
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "small-change",
+        "label": {
+          "th": "ขอแก้ไขเล็กน้อย",
+          "en": "Small change"
+        },
+        "fields": [
+          {
+            "key": "what",
+            "label": {
+              "th": "ต้องการแก้อะไร",
+              "en": "What should change"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "where",
+            "label": {
+              "th": "ระบบ / หน้าจอ",
+              "en": "System / screen"
+            },
+            "kind": "text",
+            "required": true,
+            "choices": []
+          },
+          {
+            "key": "urgency",
+            "label": {
+              "th": "ความเร่งด่วน",
+              "en": "Urgency"
+            },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              {
+                "th": "ไม่เร่ง",
+                "en": "Low"
+              },
+              {
+                "th": "ปกติ",
+                "en": "Normal"
+              },
+              {
+                "th": "สูง",
+                "en": "High"
+              },
+              {
+                "th": "ด่วนมาก",
+                "en": "Urgent"
+              }
+            ]
+          },
+          {
+            "key": "attachments",
+            "label": {
+              "th": "ตัวอย่าง / ไฟล์ประกอบ",
+              "en": "Examples / files"
+            },
+            "kind": "attachments",
+            "required": false,
+            "choices": []
+          }
+        ]
+      }
+    ]
+  }
+}

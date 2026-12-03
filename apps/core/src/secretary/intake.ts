@@ -37,7 +37,10 @@ import {
   workItems,
 } from '../db/schema.js'
 import { createProposal, linkIntakeUploads } from '../proposals/service.js'
-import type { WorkCtx } from '../work/context.js'
+import { recordEvent, type WorkCtx } from '../work/context.js'
+import { notifyFastTrack } from '../notifications/service.js'
+import { requiredTags } from '../workflow/policy.js'
+import { autoApplyHold, defaultKey, HOLD_TEXT_TH, projectWorkflows, recordChoice, withinFloors } from '../workflow/select.js'
 import { createWorkItem, memberRoles } from '../work/engine.js'
 import { ToolRefusal, type PendingAction } from './tools.js'
 import { projectContextBlock } from '../ai/project-context.js'
@@ -69,6 +72,27 @@ const loc = (l: LocalizedText, th: boolean) => (th ? l.th : l.en)
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 
 // --- Catalog --------------------------------------------------------------------------------------------------
+
+/** A workflow the secretary may choose for a request (the latest version of every template with an intake). */
+export type IntakeWorkflowInfo = { key: string; name: LocalizedText; description: LocalizedText | null; weight: number; types: string[] }
+
+/** Every workflow with an intake, for the secretary's choice (the project's own list is applied when it confirms). */
+export async function intakeWorkflows(db: Conn): Promise<IntakeWorkflowInfo[]> {
+  const rows = await db
+    .select({ key: workflowTemplates.key, definition: workflowTemplates.definition })
+    .from(workflowTemplates)
+    .orderBy(asc(workflowTemplates.key), desc(workflowTemplates.version))
+  const seen = new Set<string>()
+  const out: IntakeWorkflowInfo[] = []
+  for (const r of rows) {
+    if (seen.has(r.key)) continue
+    seen.add(r.key)
+    const def = r.definition as WorkflowTemplateDef
+    if (!def.intake) continue
+    out.push({ key: r.key, name: def.name, description: def.description ?? null, weight: def.weight ?? 3, types: def.intake.types.map((t) => t.type) })
+  }
+  return out
+}
 
 /** The request types of the latest version of every template that declares an intake, by type. */
 export async function intakeCatalog(db: Conn): Promise<Map<IntakeRequestType, IntakeType>> {
@@ -242,9 +266,19 @@ export const INTAKE_RULES = [
 ]
 
 /** The open intake for the system prompt: what is known, what is missing, the questions left. */
-export function intakeContext(status: IntakeStatus | null, d: IntakeDraft | null, projectsList: { id: string; name: string }[], catalog: Map<IntakeRequestType, IntakeType>): string {
+export function intakeContext(
+  status: IntakeStatus | null,
+  d: IntakeDraft | null,
+  projectsList: { id: string; name: string }[],
+  catalog: Map<IntakeRequestType, IntakeType>,
+  workflows: IntakeWorkflowInfo[] = [],
+): string {
   const types = [...catalog.entries()].map(([k, t]) => `${k} (${t.label.en})`).join(', ')
   const lines = [`Request types: ${types || 'none available'}.`]
+  if (workflows.length) {
+    lines.push('Workflows (choose one in intake_summary: the smallest that fits the work, never a lighter one to skip approvals):')
+    for (const w of workflows) lines.push(`- ${w.key} (${w.name.en}; weight ${w.weight}; serves ${w.types.join(', ')}): ${w.description?.en ?? ''}`)
+  }
   if (projectsList.length) lines.push(`The person's projects: ${projectsList.map((p) => `${p.name} (id ${p.id})`).join('; ')}. A request may also go to any other project find_project finds (it goes to that project's PM). If no project fits, leave it empty: the team chooses.`)
   else lines.push('The person has no projects of their own: find the project with find_project when they name a system; if none fits, leave the project empty (the team chooses).')
   if (!d || !status) {
@@ -269,6 +303,8 @@ export function intakeContext(status: IntakeStatus | null, d: IntakeDraft | null
 export type IntakeTurn = {
   draft: IntakeDraft | null
   catalog: Map<IntakeRequestType, IntakeType>
+  /** The workflows the secretary may choose from (workflow library §7.1). */
+  workflows?: IntakeWorkflowInfo[]
   projects: { id: string; name: string; autonomy: string; aiIntake: boolean | null }[]
   /** Seq of the first person message of this turn: a new intake's files count from there. */
   turnFromSeq: number
@@ -456,12 +492,16 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
 
     intake_summary: tool({
       description:
-        'Show the person the summary of the open intake to confirm or edit: give a short title and a 1-3 sentence plain-language description, your confidence that you understood the request, and what is still unclear. The person\'s answers are added verbatim.',
+        'Show the person the summary of the open intake to confirm or edit: give a short title and a 1-3 sentence plain-language description, your confidence that you understood the request, and what is still unclear. Also choose the workflow (one of the listed workflow keys) with your confidence (high / medium / low) and a one-sentence reason in Thai and English. The person\'s answers are added verbatim.',
       inputSchema: z.object({
         title: z.string().trim().min(1).max(200),
         description: z.string().trim().max(2000),
         confidence: z.enum(['high', 'low']),
         missing: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
+        workflow: z.string().trim().min(1).max(60).optional(),
+        workflowConfidence: z.enum(['high', 'medium', 'low']).default('medium'),
+        workflowReasonTh: z.string().trim().min(1).max(400).optional(),
+        workflowReasonEn: z.string().trim().min(1).max(400).optional(),
       }),
       execute: async (input) => {
         const d = requireDraft()
@@ -471,11 +511,33 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
         const urgencyField = type.fields.find((f) => f.kind === 'urgency')
         const urgencyValue = urgencyField ? d.fields[urgencyField.key] : undefined
         const urgency = urgencyField && urgencyValue && urgencyValue.by !== 'skipped' ? urgencyOf(urgencyField, urgencyValue.value) : null
+        // The AI's workflow, kept within the project's workflows and the policy floors (code decides the floors).
+        const pw = await projectWorkflows(db, project?.id ?? null)
+        const words = [input.title, input.description, ...s.known.map((k) => k.value.value)].join('\n')
+        const required = requiredTags({ type: d.type, text: words })
+        let key = input.workflow && pw.templates.has(input.workflow) ? input.workflow : defaultKey(pw, d.type)
+        let replaced: string | null = input.workflow && !pw.templates.has(input.workflow) ? 'not_offered' : null
+        const allowed = withinFloors(pw, key, required)
+        if (allowed && allowed !== key) {
+          key = allowed
+          replaced = 'policy_floor'
+        }
+        const chosen = pw.templates.get(key)
+        const reason = input.workflowReasonTh && input.workflowReasonEn ? { th: input.workflowReasonTh, en: input.workflowReasonEn } : null
         const summary = IntakeSummary.parse({
           title: input.title,
           type: d.type,
           typeLabel: type.label,
-          templateKey: type.templateKey,
+          templateKey: key,
+          workflow: chosen
+            ? {
+                name: chosen.def.name,
+                confidence: replaced || !input.workflow ? 'low' : input.workflowConfidence,
+                reason,
+                replaced,
+                suggestedKey: input.workflow ?? null,
+              }
+            : null,
           projectId: project?.id ?? null,
           projectName: project?.name ?? null,
           description: input.description,
@@ -682,6 +744,12 @@ async function lockOwnSession(tx: Tx, me: Me, conversationId: string, intakeId: 
   return s
 }
 
+/** D12: the record of an incident that started at once (`work_item.fast_tracked`, audited) and the PMs' notice. */
+async function fastTracked(ctx: WorkCtx, projectId: string, workItemId: string, title: string, confirmedBy: string): Promise<void> {
+  await recordEvent(ctx, { type: 'work_item.fast_tracked', projectId, workItemId, taskId: null, payload: { requestType: 'incident', confirmedBy } })
+  await notifyFastTrack(ctx, { projectId, workItemId, title })
+}
+
 export type IntakeOutcome = { kind: 'work_item'; workItemId: string; title: string; byAi: boolean } | { kind: 'proposal'; proposalId: string }
 
 /**
@@ -714,6 +782,38 @@ export async function confirmIntake(
   const priority = summary.urgency ?? 'normal'
   const create = WorkItemCreate.parse({ title: summary.title, description: text, templateKey: summary.templateKey, priority })
   const held = project ? heldReason(project, summary) : null
+  // The workflow (workflow library §7.4): a person who confirms the card chose it; for a requester's request in a
+  // project where the AI may complete intake, the AI's choice applies on its own only within D3, else the PM decides.
+  const pw = await projectWorkflows(tx, project?.id ?? null)
+  // D12: only a request the person confirmed as an incident (its type, classified by the intake and shown on the
+  // card they confirmed), on a fast-track workflow, with the required answers; never the AI's workflow pick alone.
+  // Urgency and the project mode do not hold it (an incident is urgent by nature, and starts in every mode), and a
+  // summary the AI is less sure of still starts: a PM reviews every incident in its next step.
+  const fastTrack =
+    summary.type === 'incident' && !!pw.templates.get(summary.templateKey)?.def.fastTrack && summary.complete && !summary.missing.length
+  const choice = summary.workflow
+  const required = requiredTags({ type: summary.type, text: `${summary.title}\n${text}` })
+  const hold = autoApplyHold(
+    pw,
+    { key: summary.templateKey, confidence: choice?.confidence ?? 'low', source: choice?.suggestedKey ? 'ai' : 'default', replaced: choice?.replaced ?? null, requiredTags: required },
+    summary.type,
+  )
+  const record = (v: { workItemId?: string; chosenBy: 'auto' | 'person' | null; heldReason?: string | null }) =>
+    recordChoice(tx, {
+      projectId: project?.id ?? null,
+      workItemId: v.workItemId ?? null,
+      source: 'intake',
+      requestType: summary.type,
+      suggestedKey: choice?.suggestedKey ?? null,
+      confidence: choice?.confidence ?? null,
+      reason: choice?.reason ?? null,
+      requiredTags: required,
+      chosenKey: v.chosenBy ? summary.templateKey : null,
+      chosenBy: v.chosenBy,
+      chosenById: v.chosenBy === 'person' ? me.id : null,
+      heldReason: v.heldReason ?? null,
+      createdBy: me.id,
+    })
   const intake = (completeByAi: boolean): WorkItemIntake => ({
     sessionId: s.id,
     text,
@@ -725,17 +825,27 @@ export async function confirmIntake(
     heldReason: completeByAi ? null : held,
   })
 
+  const floor = { type: summary.type }
   let outcome: IntakeOutcome
   if (project && me.isStaff && (me.isAdmin || (await memberRoles(tx, project.id, me.id)))) {
-    const workItemId = await createWorkItem(ctx, me, project.id, { ...create, requesterId: s.requesterId ?? undefined }, { intake: intake(held === null) })
+    const workItemId = await createWorkItem(ctx, me, project.id, { ...create, requesterId: s.requesterId ?? undefined }, { intake: intake(held === null), floor })
     await linkIntakeUploads(tx, me.id, files, project.id, workItemId)
+    await record({ workItemId, chosenBy: 'person' })
+    if (fastTrack) await fastTracked(ctx, project.id, workItemId, summary.title, me.id)
     outcome = { kind: 'work_item', workItemId, title: summary.title, byAi: held === null }
-  } else if (project && !me.isStaff && held === null && (await firstPm(tx, project.id))) {
+  } else if (project && !me.isStaff && (fastTrack || (held === null && hold === null)) && (await firstPm(tx, project.id))) {
+    // D12: an incident starts at once, in every project mode; otherwise the AI completes intake (D3 allowed it).
     const ownerId = (await firstPm(tx, project.id))!
-    const workItemId = await createWorkItem({ ...ctx, actorKind: 'ai' }, me, project.id, { ...create, ownerId, requesterId: me.id }, { system: true, intake: intake(true) })
+    const byAi = held === null
+    const workItemId = await createWorkItem({ ...ctx, actorKind: 'ai' }, me, project.id, { ...create, ownerId, requesterId: me.id }, { system: true, intake: intake(byAi), floor })
     await linkIntakeUploads(tx, me.id, files, project.id, workItemId)
-    outcome = { kind: 'work_item', workItemId, title: summary.title, byAi: true }
+    await record({ workItemId, chosenBy: 'auto' })
+    if (fastTrack) await fastTracked(ctx, project.id, workItemId, summary.title, me.id)
+    outcome = { kind: 'work_item', workItemId, title: summary.title, byAi }
   } else {
+    // The PM decides; when only the workflow choice held it back, the proposal says so (guard `workflow_choice`).
+    const workflowHeld = project && !me.isStaff && held === null && hold !== null ? hold : null
+    const choiceId = await record({ chosenBy: null, heldReason: workflowHeld })
     const proposalId = await createProposal(
       { ...ctx, actorKind: 'ai' },
       {
@@ -743,13 +853,16 @@ export async function confirmIntake(
         workItemId: null,
         kind: 'create_work_item',
         summary: summary.title,
-        reason: '',
+        reason: workflowHeld ? HOLD_TEXT_TH[workflowHeld] : '',
         payload: {
           ...create,
           ...(project ? { projectId: project.id } : {}),
           ...(s.requesterId ? { requesterId: s.requesterId } : {}),
           attachmentIds: files,
-          intake: intake(false),
+          intake: { ...intake(false), ...(workflowHeld ? { heldReason: HOLD_TEXT_TH[workflowHeld] } : {}) },
+          requestType: summary.type,
+          choiceId,
+          ...(workflowHeld ? { guard: 'workflow_choice' } : {}),
         },
         onBehalfOf: me.id,
       },

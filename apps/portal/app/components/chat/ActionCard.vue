@@ -150,6 +150,14 @@ const stateLabel = computed(() => {
             <dt>{{ t('chat.intake.urgency') }}</dt>
             <dd><PriorityMark :priority="card.summary.urgency" /></dd>
           </template>
+          <template v-if="card.summary.workflow">
+            <dt>{{ t('workflow.label') }}</dt>
+            <dd data-testid="intake-workflow">
+              {{ L(card.summary.workflow.name) }}
+              <span v-if="staff" class="text-caption text-medium-emphasis">· {{ t(`workflow.confidence.${card.summary.workflow.confidence}`) }}</span>
+              <div v-if="card.summary.workflow.reason" class="text-caption text-medium-emphasis">{{ L(card.summary.workflow.reason) }}</div>
+            </dd>
+          </template>
           <template v-if="card.summary.attachments.length">
             <dt>{{ t('chat.intake.files') }}</dt>
             <dd>{{ card.summary.attachments.map(a => a.fileName).join(', ') }}</dd>

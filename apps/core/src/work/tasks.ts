@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
 import { projectMembers, projects, tasks, workItems } from '../db/schema.js'
 import { notifyTaskAssigned, notifyTaskProposed } from '../notifications/service.js'
-import { lockAutoAssign, pickAssignee } from './assign.js'
+import { lockAutoAssign, ownerFloorBarred, pickAssignee } from './assign.js'
 import { templateById } from '../workflow/seed.js'
 import { queueMrReconcile } from '../gitlab/reconcile.js'
 import { queueIssueSync } from '../gitlab/sync.js'
@@ -50,11 +50,21 @@ export async function createTaskAttempt(
   } else if (input.executor !== 'ai') {
     const [proj] = await tx.select({ autonomy: projects.autonomy }).from(projects).where(eq(projects.id, input.projectId))
     const autoProject = proj?.autonomy === 'auto-assign'
+    // An OWNER approval (a policy floor) never goes to the people who drove the item.
+    let exclude: string[] = []
+    if (input.task.role === 'OWNER') {
+      const [w] = await tx
+        .select({ requesterId: workItems.requesterId, createdBy: workItems.createdBy, ownerId: workItems.ownerId })
+        .from(workItems)
+        .where(eq(workItems.id, input.workItemId))
+      exclude = w ? ownerFloorBarred(w) : []
+    }
     // The previous attempt's assignee keeps the task only while still a project member.
-    const hint = input.assigneeHint && (await isMember(tx, input.projectId, input.assigneeHint)) ? input.assigneeHint : null
+    const hint =
+      input.assigneeHint && !exclude.includes(input.assigneeHint) && (await isMember(tx, input.projectId, input.assigneeHint)) ? input.assigneeHint : null
     if (autoProject && input.attempt > 1 && (await sentBackOften(tx, input))) {
       // G2: a task sent back again and again is proposed (to whoever did it last), not handed out silently.
-      proposedAssigneeId = hint ?? (await pickAssignee(tx, input.projectId, input.task.role))
+      proposedAssigneeId = hint ?? (await pickAssignee(tx, input.projectId, input.task.role, { exclude }))
       if (proposedAssigneeId) {
         state = 'proposed'
         guard = 'repeated_rework'
@@ -67,14 +77,14 @@ export async function createTaskAttempt(
         // Candidates already at today's cap are skipped. G6: with all of them capped, the least-loaded one is
         // proposed to the PM instead.
         await lockAutoAssign(tx)
-        assigneeId = await pickAssignee(tx, input.projectId, input.task.role, { cap: ctx.dailyTaskCap })
+        assigneeId = await pickAssignee(tx, input.projectId, input.task.role, { cap: ctx.dailyTaskCap, exclude })
         if (assigneeId) auto = true
-        else if ((proposedAssigneeId = await pickAssignee(tx, input.projectId, input.task.role))) {
+        else if ((proposedAssigneeId = await pickAssignee(tx, input.projectId, input.task.role, { exclude }))) {
           state = 'proposed'
           guard = 'daily_cap'
         } else noCandidate = true
       } else {
-        proposedAssigneeId = await pickAssignee(tx, input.projectId, input.task.role)
+        proposedAssigneeId = await pickAssignee(tx, input.projectId, input.task.role, { exclude })
         if (proposedAssigneeId) state = 'proposed'
         else noCandidate = true
       }

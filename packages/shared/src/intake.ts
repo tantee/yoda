@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { IntakeRequestType, LocalizedText, Priority } from './work.js'
+import { IntakeWorkflow } from './workflows.js'
 
 const uuid = z.string().uuid()
 
@@ -42,6 +43,8 @@ export const IntakeSummary = z.object({
   confidence: z.enum(['high', 'low']),
   /** What the secretary says is still unclear. */
   missing: z.array(z.string()),
+  /** The workflow the request will use, as the AI chose it (workflow library §7.1); null on older summaries. */
+  workflow: IntakeWorkflow.nullable().default(null),
 })
 export type IntakeSummary = z.infer<typeof IntakeSummary>
 
