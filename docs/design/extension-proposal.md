@@ -658,7 +658,7 @@ projects (`context-pack.ts`). Proposal:
    passwords, Thai ID and HN numbers) before any AI reads them. Patient names cannot be found reliably, so test
    data must be mock data. The
    recording buffer is a video, so text redaction does not apply to it; testers see the production-site and
-   "may contain patient data" choices before sending. Migration `0046_runner_step_files` applies the rule to stored
+   "may contain patient data" choices before sending. Migration `0047_runner_step_files` applies the rule to stored
    files once, with core's production URL rules: Tester files of defects neither production nor sensitive become
    `noAi = false`.
 3. **Report text** (title, description, steps, expected, actual) on an AI-enabled project is AI-eligible only

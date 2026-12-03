@@ -7,7 +7,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 ## 1.30.0 — 2026-12-03
 
 Runners get the real files in every workflow step, and a library of file templates the agent fills. Upgrading runs
-one migration (`0046_runner_step_files`). **Update runners to 1.30.0**: older runners keep working but leave steps
+one migration (`0047_runner_step_files`). **Update runners to 1.30.0**: older runners keep working but leave steps
 with files for a newer runner. **Yoda Tester files may now go to AI** (see below). Design:
 [runner-step-files](docs/design/runner-step-files.md); setup: [runbook, section 8](docs/operations.md#8-runners).
 

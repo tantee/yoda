@@ -1426,7 +1426,7 @@ report came from a production site (the tester's flag or core's production URL r
 production and production-tier environments) or is sensitive. People who may change the flag can always set it;
 clearing it on such a report's file is refused, and every change is recorded. Console and network logs are redacted
 before any AI reads them (query, fragment and cookie values, session ids, tokens, Thai ID and HN numbers); test data
-must be mock data. Upgrading to 1.30.0 releases stored files once, after migrating (migration `0046` leaves a
+must be mock data. Upgrading to 1.30.0 releases stored files once, after migrating (migration `0047` leaves a
 `pending_data_steps` row): reports matching a production rule are marked production and keep their files; mark any
 others you want kept from AI. **Set production application URLs before upgrading.**
 When the tester marks that the text may contain
@@ -1600,7 +1600,7 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   Proxmox, the infra-control-panel and the DNS and TLS endpoints, and read-only credentials only. From 1.29.0 an
   admin may also give it `infra-apply`: it then runs approved direct changes on test-like environments through the
   panel's CI API (section 8c), with a CI-scoped token and `infra.apply: true` in its config.
-- **Step files and file templates** (1.30.0, migration `0046_runner_step_files`,
+- **Step files and file templates** (1.30.0, migration `0047_runner_step_files`,
   [design](design/runner-step-files.md)): every runner-backed workflow step gets the real files in `in/` (the work
   item's files, Yoda Tester media included, and the files of the earlier steps' results; at most 20 files, 20 MB
   each, 100 MB in all), beside the worktree for code changes so nothing is committed. **Upgrade runners to 1.30.0**:

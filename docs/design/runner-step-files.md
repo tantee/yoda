@@ -91,7 +91,7 @@ project and the reporter's projects) matching the page URL or a backend origin t
 (`reportIsProduction`). New files are `noAi = false` unless the defect is production or sensitive. People with the
 right role (the uploader, the project's PMs, admins) may mark any file "do not send to AI"; clearing the flag on a
 Tester file of a production-site or sensitive defect is refused (409 `defect_file_kept_from_ai`). Every change of the
-flag is recorded (`attachment.no_ai`). Stored files: migration `0046_runner_step_files` leaves a one-time data step
+flag is recorded (`attachment.no_ai`). Stored files: migration `0047_runner_step_files` leaves a one-time data step
 (`pending_data_steps`) that core runs after migrating (`releaseStoredTesterFiles`): reports neither flagged nor
 sensitive that match core's production rules now are marked production and keep their files from AI; the others'
 Tester files become sendable. See extension-proposal §10.4.

@@ -44,7 +44,7 @@ export async function reportIsProduction(db: Conn, projectId: string, personId: 
 }
 
 /**
- * One-time data step of 1.30.0 (owner decision on Yoda Tester files, migration `0046`): stored Tester files become
+ * One-time data step of 1.30.0 (owner decision on Yoda Tester files, migration `0047`): stored Tester files become
  * sendable to AI unless their report is sensitive, flagged production, or matches core's production rules now (such a
  * report is marked production). Runs once, when the migration left its `pending_data_steps` row.
  */
