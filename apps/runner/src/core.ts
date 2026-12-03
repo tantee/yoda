@@ -14,6 +14,8 @@ import {
   MyRun,
   RunnerCapability,
   StaleKnowledge,
+  StepFile,
+  StepFileLeftOut,
   type AskHumanInput,
   type AttachArtifactInput,
   type ReadAttachmentInput,
@@ -84,8 +86,14 @@ const Outputs = {
         agendaId: z.string().nullable().default(null),
         /** Repo write (core 1.26+): the one repository the agent may change and the branch the runner pushes. */
         write: z.object({ repoId: z.string(), path: z.string(), branch: z.string() }).nullable().default(null),
+        /** Its files for in/ (core 1.30+): input files and the template (under `templates/`), labelled; absent: `inputs`. */
+        files: z.array(StepFile).optional(),
+        filesLeftOut: z.array(StepFileLeftOut).default([]),
       })
       .optional(),
+    /** A workflow step's real files for in/ (core 1.30+), and what was left out; absent from older cores. */
+    files: z.array(StepFile).default([]),
+    filesLeftOut: z.array(StepFileLeftOut).default([]),
   }),
   search_knowledge: z.object({ hits: z.array(KnowledgeSearchHit) }),
   write_knowledge: Entry,

@@ -17,6 +17,7 @@ const CODES: Record<string, string> = {
 const REASONS: Record<string, string> = {
   blocking_defects: 'errors.blockingDefects',
   production_url: 'errors.productionUrl',
+  defect_file_kept_from_ai: 'errors.defectFileKeptFromAi',
 }
 
 export function errorKey(e: unknown): string {

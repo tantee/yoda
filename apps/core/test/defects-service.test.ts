@@ -6,7 +6,8 @@ import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp, type AppDeps } from '../src/app.js'
-import { attachments, defectReports, events, knowledgeEntries, projects, tasks, workflowTemplates, workItems } from '../src/db/schema.js'
+import { attachments, defectReports, events, knowledgeEntries, pendingDataSteps, projectAppUrls, projects, tasks, workflowTemplates, workItems } from '../src/db/schema.js'
+import { releaseStoredTesterFiles } from '../src/defects/production.js'
 import { createDefect, type StoredDefectFile } from '../src/defects/service.js'
 import { personAsMe } from '../src/proposals/service.js'
 import { intakeCatalog } from '../src/secretary/intake.js'
@@ -118,13 +119,60 @@ describe('createDefect', () => {
     expect(d!.kind).toBe('bug_fix_request')
   })
 
-  it('every attachment row is noAi and has its role; no knowledge entry is created', async () => {
+  it('attachment rows have their role and may go to AI unless the report is from a production site or sensitive (1.30.0); no knowledge entry', async () => {
     const id = await report(qc)
     const rows = await deps.db.select().from(attachments).where(eq(attachments.workItemId, id))
     expect(rows.map((r) => [r.role, r.noAi, r.projectId, r.uploadedBy]).sort()).toEqual(
-      [['console', true, projectId, qc.id], ['screenshot', true, projectId, qc.id], ['video', true, projectId, qc.id]].sort(),
+      [['console', false, projectId, qc.id], ['screenshot', false, projectId, qc.id], ['video', false, projectId, qc.id]].sort(),
     )
     expect(await deps.db.select().from(knowledgeEntries)).toEqual([])
+  })
+
+  const noAiOf = async (wid: string) => (await deps.db.select().from(attachments).where(eq(attachments.workItemId, wid))).map((r) => r.noAi)
+
+  it('a production-site report keeps its files from AI', async () => {
+    const id = await report(qc, { privacy: { confirmedNoPatientData: true, productionSite: true, textMayContainPatientData: false } }, files.filter((f) => f.role !== 'video'))
+    expect(await noAiOf(id)).toEqual([true, true])
+  })
+
+  it('core\'s production URL rules mark a report production even when the extension says it is not', async () => {
+    await deps.db.insert(projectAppUrls).values({ projectId, pattern: 'https://app.example.org/*', production: true })
+    const id = await report(qc)
+    const [d] = await deps.db.select().from(defectReports).where(eq(defectReports.workItemId, id))
+    expect(d!.productionSite).toBe(true)
+    expect(await noAiOf(id)).toEqual([true, true, true])
+  })
+
+  it('a backend origin the report captured counts too', async () => {
+    await deps.db.insert(projectAppUrls).values({ projectId, pattern: 'https://api.example.org/*', production: true })
+    expect(await noAiOf(await report(qc))).toEqual([true, true, true])
+  })
+
+  it('the one-time release applies core\'s rules to stored reports and runs once', async () => {
+    const plain = await report(qc)
+    await deps.db.update(attachments).set({ noAi: true }).where(eq(attachments.workItemId, plain))
+    await deps.db.insert(pendingDataSteps).values({ key: 'tester_files_ai' })
+    expect(await releaseStoredTesterFiles(deps.db)).toEqual({ released: 1, production: 0 })
+    expect(await noAiOf(plain)).toEqual([false, false, false])
+    // Not again: a file a person marked later stays marked.
+    await deps.db.update(attachments).set({ noAi: true }).where(eq(attachments.workItemId, plain))
+    expect(await releaseStoredTesterFiles(deps.db)).toEqual({ released: 0, production: 0 })
+    expect(await noAiOf(plain)).toEqual([true, true, true])
+  })
+
+  it('the one-time release keeps a stored report that matches a production rule now, and marks it production', async () => {
+    const id = await report(qc)
+    await deps.db.update(attachments).set({ noAi: true }).where(eq(attachments.workItemId, id))
+    await deps.db.insert(projectAppUrls).values({ projectId, pattern: 'https://app.example.org/opd*', production: true })
+    await deps.db.insert(pendingDataSteps).values({ key: 'tester_files_ai' })
+    expect(await releaseStoredTesterFiles(deps.db)).toEqual({ released: 0, production: 1 })
+    expect(await noAiOf(id)).toEqual([true, true, true])
+    expect((await deps.db.select().from(defectReports).where(eq(defectReports.workItemId, id)))[0]!.productionSite).toBe(true)
+  })
+
+  it('a sensitive report keeps its files from AI', async () => {
+    const id = await report(qc, { privacy: { confirmedNoPatientData: true, productionSite: false, textMayContainPatientData: true } })
+    expect(await noAiOf(id)).toEqual([true, true, true])
   })
 
   it('the event payload holds no text from the report', async () => {

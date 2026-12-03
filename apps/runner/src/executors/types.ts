@@ -30,6 +30,11 @@ export type ExecutorInput = {
     /** An infra change task (core 1.29+): the agent may record its plan (`propose_infra_change`). */
     infraChange?: boolean
   }
+  /**
+   * Folders outside `dir` the agent uses (a workflow step's `in/` with its files, and `out/` for a filled template):
+   * Claude Code gets each with `--add-dir`; Codex may write the `writable` ones (it reads anywhere already).
+   */
+  extraDirs?: { path: string; writable: boolean }[]
   /** The agent's steps as they happen (the task page's session view); executors without a stream ignore it. */
   onSession?: SessionListener
   /**

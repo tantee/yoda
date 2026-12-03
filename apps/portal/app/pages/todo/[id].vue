@@ -257,6 +257,15 @@ useLiveEvents((e) => {
             </div>
           </div>
 
+          <RunnerStepFilesNote
+            v-if="staff && task.stepFiles"
+            class="mb-4"
+            :state="task.stepFiles"
+            :endpoint="`/tasks/${task.id}/text-only`"
+            :can-choose="canManage && active && task.state === 'open'"
+            @changed="load"
+          />
+
           <v-alert v-if="staff && task.gate && active" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-gate">{{ t('testEnv.gateHint') }}</v-alert>
 
           <v-card class="mb-4" data-testid="task-instructions">

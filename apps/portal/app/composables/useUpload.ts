@@ -98,5 +98,36 @@ export function useUpload() {
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
 
-  return { upload, uploadToConversation, download, downloadShared, fetchBlob }
+  /**
+   * A library template (runner-step-files §3): `multipart/form-data` with the text fields and, when given, the file
+   * (new template, or a new file for one). A refusal's reason (`duplicate_key`, `template_format`, …) is the error key.
+   */
+  async function saveTemplate<T>(url: string, method: 'POST' | 'PUT', fields: Record<string, string>, file: File | null): Promise<T> {
+    const form = new FormData()
+    for (const [k, v] of Object.entries(fields)) form.append(k, v)
+    if (file) form.append('file', file, file.name) // file last so fields are parsed first
+    const res = await fetch(url, { method, headers: await authHeaders(), body: form })
+    if (res.status === 413) throw new UploadError('errors.tooLarge')
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { reason?: string } | null
+      throw new UploadError(body?.reason ? `fileTemplates.error.${body.reason}` : res.status === 403 ? 'errors.forbidden' : 'errors.generic')
+    }
+    return (await res.json()) as T
+  }
+
+  /** A library template's file, saved through an object URL. */
+  async function downloadTemplate(templateId: string, fileName: string): Promise<void> {
+    const res = await fetch(`/api/file-templates/${templateId}/download`, { headers: await authHeaders() })
+    if (!res.ok) throw new UploadError(res.status === 404 ? 'errors.notFound' : 'errors.generic')
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  }
+
+  return { upload, uploadToConversation, download, downloadShared, fetchBlob, saveTemplate, downloadTemplate }
 }

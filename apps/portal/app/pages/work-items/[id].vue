@@ -377,6 +377,14 @@ useLiveEvents((e) => {
                           <StatusChip v-else-if="waitingFor(task) === 'ai'" kind="waiting" value="ai" size="x-small" data-testid="waiting-ai" />
                           <AiStatus v-if="task.aiStatus" :task="task" :can-retry="canManage && isActive" @retried="load" />
                         </div>
+                        <RunnerStepFilesNote
+                          v-if="task.stepFiles"
+                          class="mt-1"
+                          :state="task.stepFiles"
+                          :endpoint="`/tasks/${task.id}/text-only`"
+                          :can-choose="canManage && isActive && task.state === 'open'"
+                          @changed="load"
+                        />
                       </div>
                       <div class="wi-task__side">
                         <StatusChip kind="task" :value="task.state" size="x-small" data-testid="task-state" />

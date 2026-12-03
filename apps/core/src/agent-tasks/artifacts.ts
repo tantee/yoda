@@ -11,6 +11,7 @@ import {
   type Me,
 } from '@yoda/shared'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { withoutWithheldFiles } from '../defects/ai-view.js'
 import { invalidState } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { agendas, attachments, discussionResponses, discussions, people, projectMembers, projects } from '../db/schema.js'
@@ -184,13 +185,18 @@ export async function artifactsOf(db: Conn, taskIds: string[]): Promise<Map<stri
   return out
 }
 
-/** The input files a task reads (still there, not "do not send to AI"), in the order given. */
-export async function inputFiles(db: Conn, task: Pick<AgentTaskRow, 'projectId' | 'attachmentIds'>) {
-  if (!task.attachmentIds.length) return []
-  const rows = await db
-    .select()
-    .from(attachments)
-    .where(and(inArray(attachments.id, task.attachmentIds), eq(attachments.projectId, task.projectId), eq(attachments.noAi, false), isNull(attachments.purgedAt)))
+/** The input files a task reads (still there, not "do not send to AI", not text only), in the order given. */
+export async function inputFiles(db: Conn, task: Pick<AgentTaskRow, 'projectId' | 'attachmentIds' | 'textOnly'>) {
+  // A person chose to run it without its files (runner-step-files §4).
+  if (!task.attachmentIds.length || task.textOnly) return []
+  // Each file's own defect report decides too (a sensitive defect's files, a production one's Tester files).
+  const rows = await withoutWithheldFiles(
+    db,
+    await db
+      .select()
+      .from(attachments)
+      .where(and(inArray(attachments.id, task.attachmentIds), eq(attachments.projectId, task.projectId), eq(attachments.noAi, false), isNull(attachments.purgedAt))),
+  )
   const byId = new Map(rows.map((r) => [r.id, r]))
   return task.attachmentIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
 }

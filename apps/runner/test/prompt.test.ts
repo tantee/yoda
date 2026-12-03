@@ -44,3 +44,31 @@ describe('buildPrompt', () => {
     expect(prompt).not.toContain('yoda_rt_')
   })
 })
+
+describe('buildPrompt with step files', () => {
+  const prompt = buildPrompt(pack, RUN_ID, {
+    files: [
+      { id: '00000000-0000-4000-8000-0000000000f1', path: 'shot.png', kind: 'defect_media', label: 'Screenshot of the defect (Yoda Tester)', contentType: 'image/png', sizeBytes: 2048 },
+      { id: '00000000-0000-4000-8000-0000000000f2', path: 'templates/report.docx', kind: 'template', label: 'Template to fill: Test report', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', sizeBytes: 4096 },
+    ],
+    leftOut: [{ fileName: 'huge.mp4', why: 'too_large' }],
+    inPrefix: '../in/',
+    outPrefix: '../out/',
+  })
+
+  it('lists each file by its path beside the worktree and asks to look at images', () => {
+    expect(prompt).toContain('Screenshot of the defect (Yoda Tester): `../in/shot.png`')
+    expect(prompt).toContain('../in/templates/report.docx')
+    expect(prompt).toMatch(/look at every image/i)
+    expect(prompt).toContain('../out/')
+    expect(prompt).toContain('huge.mp4')
+  })
+
+  it('keeps the files out of the repository', () => {
+    expect(prompt).toMatch(/never (copy|commit)[^\n]*(in|files)/i)
+  })
+
+  it('has no files section without files', () => {
+    expect(buildPrompt(pack, RUN_ID)).not.toContain('Files for this step')
+  })
+})

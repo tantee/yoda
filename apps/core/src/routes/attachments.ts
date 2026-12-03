@@ -13,11 +13,11 @@ import {
   sanitizeFileName,
   type AttachmentStoredHook,
 } from '../attachments/service.js'
-import { attachments, tasks, workItems } from '../db/schema.js'
+import { attachments, defectReports, tasks, workItems } from '../db/schema.js'
 import { purgeOne } from '../defects/retention.js'
 import { canManageProject } from '../projects/access.js'
 import { propagateAttachmentNoAi } from '../knowledge/service.js'
-import { runWork } from '../work/context.js'
+import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -211,15 +211,28 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
     const [row] = await db().select().from(attachments).where(eq(attachments.id, id))
     if (!row?.projectId || !(await canSeeProject(db(), me, row.projectId))) throw notFound()
     if (row.uploadedBy !== me.id && !(await canManageProject(db(), me, row.projectId))) throw forbidden()
-    // Defect files are media and logs: never AI material (plan decision 6).
-    if (row.role) {
-      if (!body.noAi) throw new HttpError(409, { error: 'invalid_state', reason: 'defect_files_never_ai' })
-      return getAttachment(db(), id)
+    // A Yoda Tester file may go to AI only when its own report is neither from a production site nor sensitive
+    // (core decides both, never the extension): marking it "do not send" is always allowed, clearing it is not there.
+    if (!body.noAi && row.role && row.workItemId) {
+      const [d] = await db()
+        .select({ productionSite: defectReports.productionSite, sensitive: defectReports.sensitive })
+        .from(defectReports)
+        .where(eq(defectReports.workItemId, row.workItemId))
+      if (!d || d.productionSite || d.sensitive) throw invalidState('defect_file_kept_from_ai')
     }
     await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
       await ctx.tx.update(attachments).set({ noAi: body.noAi }).where(eq(attachments.id, id))
       // In place on the current entry: a handling flag, not a content change (see propagateAttachmentNoAi).
       await propagateAttachmentNoAi(ctx, id, body.noAi)
+      if (row.noAi !== body.noAi) {
+        await recordEvent(ctx, {
+          type: 'attachment.no_ai',
+          projectId: row.projectId!,
+          workItemId: row.workItemId,
+          taskId: row.taskId,
+          payload: { attachmentId: id, noAi: body.noAi, role: row.role },
+        })
+      }
     })
     return getAttachment(db(), id)
   })

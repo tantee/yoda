@@ -144,6 +144,8 @@ export function claudeExecutor(
         '--strict-mcp-config',
         ...(tools.allowed.length ? ['--allowedTools', ...tools.allowed] : []),
         ...(tools.disallowed.length ? ['--disallowedTools', ...tools.disallowed] : []),
+        // A workflow step's in/ and out/ sit next to the worktree, never in it (nothing there is committed).
+        ...(input.extraDirs ?? []).flatMap((d) => ['--add-dir', d.path]),
         '--permission-mode',
         tools.mode,
         // The session id is the run's, so a run interrupted by the network (or a runner restart) can be resumed.

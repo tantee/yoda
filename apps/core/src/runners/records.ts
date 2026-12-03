@@ -2,7 +2,7 @@ import type { Me, Runner } from '@yoda/shared'
 import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm'
 import { heldThrough } from './hold.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, people, runners, tasks } from '../db/schema.js'
+import { agentRuns, attachments, people, runners, tasks } from '../db/schema.js'
 import { lockProject } from '../projects/access.js'
 import { lockItem } from '../work/engine.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
@@ -179,6 +179,8 @@ export async function endRun(
     .returning()
   if (!run) return null
   if (!run.taskId) return run
+  // Files a step's run handed back through out/ stay only with a result (runner-step-files §3).
+  if (opts.state !== 'succeeded') await ctx.tx.delete(attachments).where(eq(attachments.runId, run.id))
   const [task] = await ctx.tx.select().from(tasks).where(eq(tasks.id, run.taskId))
   if (!task) return run
   if (opts.reopen !== false) await reopenTaskAfterRun(ctx.tx, task)

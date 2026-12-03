@@ -117,6 +117,10 @@ async function copyPatch() {
     <p v-if="task.attachments?.length" class="text-caption text-medium-emphasis mb-1" data-testid="agent-inputs">
       <v-icon icon="mdi-paperclip" size="14" aria-hidden="true" /> {{ t('agentTasks.card.inputs', { files: task.attachments.map(a => a.fileName).join(', ') }) }}
     </p>
+    <p v-if="task.fileTemplate" class="text-caption text-medium-emphasis mb-1" data-testid="agent-template">
+      <v-icon icon="mdi-file-document-edit-outline" size="14" aria-hidden="true" /> {{ t('fileTemplates.usedBy', { name: task.fileTemplate.name }) }}
+    </p>
+    <RunnerStepFilesNote v-if="task.stepFiles" :state="task.stepFiles" :endpoint="`/agent-tasks/${task.id}/text-only`" :can-choose="canDecide && task.state === 'queued'" @changed="emit('changed')" />
     <p v-if="task.repos.length" class="text-caption text-medium-emphasis mb-2">
       <v-icon icon="mdi-source-branch" size="14" aria-hidden="true" />
       <code v-for="(r, i) in task.repos" :key="r.id">{{ i ? ', ' : ' ' }}{{ r.path }}</code>

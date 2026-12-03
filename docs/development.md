@@ -379,7 +379,9 @@ context pack's "How to work" reads those. Commands are allowed only when the pro
 is on (`agentExec`). A task that reads no repository, runs no commands and proposes no patch never reaches a
 runner: core runs it as one model call with `search_knowledge` (and the web tools when allowed) and submits the same
 result card. Workflow templates may use `"capability": "agent"` with an `agent: { preset, goal }` block
-(bug-fix `investigate`, software-change `explore-existing`); runners never claim those step tasks as AI tasks. The
+(bug-fix `investigate`, software-change `explore-existing`); runners never claim those step tasks as AI tasks. Since
+1.30.0 a runner-backed AI template task (a capability or an agent) may name a library template with
+`"fileTemplate": "<key>"` (validated by `validateTemplate`); the runner gets it in `in/templates/`. The
 assistant's `propose_agent_task` tool always leaves a card in propose mode; in auto-assign a read-only task without the web
 starts at once, at most 5 a day per project and 3 per person.
 
@@ -452,6 +454,17 @@ own URL (`cloneUrl`, or a `clonePath` clone's origin URL as the process first re
 with no credentials. Code the agent wrote and a task runs (tests) still runs as the runner's user, so branch
 protection on the code host is required before a project allows write (install guide, *A runner that changes
 code*).
+
+**Step files and file templates (1.30.0).** The runner sends `files: true` with `list_available_tasks` and
+`claim_task`; core offers a step with files only to such runners (`runner_no_files` otherwise, unless a person chose
+text only). `get_context_pack` returns `files` (`{id, path, kind, label, contentType, sizeBytes}`) and
+`filesLeftOut`; for a workflow task run the runner copies each into `<workRoot>/<runId>/in/<path>` with
+`read_attachment` (`binary: true`; Tester logs come back redacted), outside the worktree, and gives the agent that
+folder (Claude `--add-dir`, Codex writable root). Paths are checked (`safeStepPath`: no `..`, no absolute path). A
+step that names a template (`templates/<file>`) also gets `<runId>/out/`; after a successful run every file there
+goes back with `attach_artifact` on the run and is kept with the result (deleted if the run does not succeed). Agent
+tasks read `agent.files` instead of `agent.inputs` when present. The prompt section comes from `renderStepFiles`
+(`packages/shared/src/file-templates.ts`). Design: [runner-step-files](design/runner-step-files.md).
 
 **The agent can read the runner's secrets.** The agent runs as the same OS user as the runner, so it
 can read anything that user can: the MCP config file the runner writes for it, the runner config (with

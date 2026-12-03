@@ -5,6 +5,7 @@ import { ActorKind } from './actors.js'
 import { Proposal } from './proposals.js'
 import { TaskRunSummary } from './runners.js'
 import { DefectReportView } from './extension.js'
+import { StepFilesState } from './agent-tasks.js'
 
 export { ActorKind }
 
@@ -77,6 +78,15 @@ export const TemplateTask = z.object({
   gate: TaskGate.optional(),
   /** Approval tasks only: refused while a defect found testing this item blocks its release (D9). */
   heldByBlockingDefects: z.boolean().optional(),
+  /**
+   * Runner-backed steps (a runner capability, or `agent`): the key of a library template (the project's, else the
+   * department's) the runner copies into `in/templates/`; the agent fills it, keeping its layout, and hands the filled
+   * copy back through `out/`. A key with no live template is ignored.
+   */
+  fileTemplate: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{1,39}$/)
+    .optional(),
 })
 export type TemplateTask = z.infer<typeof TemplateTask>
 
@@ -156,6 +166,9 @@ export function validateTemplate(def: WorkflowTemplateDef): string[] {
       if (task.agent && task.capability !== 'agent') problems.push(`task ${task.key}: only agent tasks may have an agent block`)
       if (task.gate && (task.type !== 'human' || task.role === 'REQUESTER')) problems.push(`gate task ${task.key} must be a staff human task`)
       if (task.heldByBlockingDefects && task.type !== 'approval') problems.push(`task ${task.key}: only approval tasks may be held by blocking defects`)
+      if (task.fileTemplate && (!task.capability || task.capability === 'draft-text')) {
+        problems.push(`task ${task.key}: only runner-backed ai tasks (a runner capability or agent) may name a file template`)
+      }
       if (task.role === 'REQUESTER' && task.type !== 'human' && task.type !== 'approval') {
         problems.push(`REQUESTER task ${task.key} must be a human or approval task`)
       }
@@ -228,6 +241,8 @@ export const Task = z.object({
   run: TaskRunSummary.nullable().optional(),
   /** Alongside `run` (staff only): the task waits on a runner's question (an undecided parked discussion). */
   parked: z.boolean().optional(),
+  /** Alongside `run` (staff only, runner-backed tasks): its files for the runner's `in/`, and the old-runner warning. */
+  stepFiles: StepFilesState.nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -413,6 +428,12 @@ export const EventType = z.enum([
   'infra.change.requested', 'infra.change.planned', 'infra.change.approved', 'infra.change.rejected', 'infra.change.applied',
   'infra.change.verified', 'infra.change.rolled_back', 'infra.change.failed', 'infra.change.cancelled', 'infra.change.refused', 'infra.change.dry_run', 'infra.change.merged_unapproved',
   'infra.emergency.recorded',
+  /**
+   * Runner step files (1.30): a project template was saved or archived (payload `{ templateId, key, version }`); a
+   * person chose to run a step without its files (`task.text_only`, payload `{ agentTaskId? }`); a runner handed back
+   * a file of a workflow step (payload `{ runId, attachmentId }`).
+   */
+  'file_template.saved', 'file_template.archived', 'task.text_only', 'run.file', 'attachment.no_ai',
 ])
 export type EventType = z.infer<typeof EventType>
 

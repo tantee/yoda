@@ -76,7 +76,7 @@ describe('CoreClient', () => {
     try {
       expect(await core.claimTask({ taskId: TASK_ID })).toEqual({ runId: RUN_ID, leaseExpiresAt: '2026-11-25T00:10:00.000Z' })
       expect(await core.listAvailableTasks({})).toEqual({ tasks: [] })
-      expect(await core.getContextPack({ runId: RUN_ID })).toEqual({ text: '# Task', code: { repos: [], branch: 'yoda/abcd1234-x' } })
+      expect(await core.getContextPack({ runId: RUN_ID })).toEqual({ text: '# Task', code: { repos: [], branch: 'yoda/abcd1234-x' }, files: [], filesLeftOut: [] })
       expect(await core.submitResult({ runId: RUN_ID, text: 'done' })).toEqual({ outcome: 'accepted' })
       expect(await core.releaseTask({ runId: RUN_ID, reason: 'stop', failed: false })).toEqual({ released: true })
       expect(calls.find((c) => c.name === 'submit_result')?.args).toEqual({ runId: RUN_ID, text: 'done' })

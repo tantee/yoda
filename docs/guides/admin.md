@@ -188,6 +188,16 @@ The files stay drafts until someone keeps the result, and are never shown to req
 decision themselves: keeping them proposes each decision on its discussion for a PM to record. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
+### File templates
+
+Since 1.30.0 **AI** has a **template library** (แม่แบบไฟล์ของแผนก): upload a file once with a name, a key and a
+description (Markdown, HTML, SVG, Mermaid, CSV, PDF, Word, PowerPoint or Excel, up to 20 MB). A workflow step
+(`"fileTemplate": "<key>"` in the workflow template) or an agent preset (**File template**) that names it gives the
+runner a copy in `in/templates/` to fill, keeping its layout. PMs keep their project's own in **Members &
+settings**; a project template with the same key wins. Editing keeps the key; a new file makes a new version.
+**Do not send to AI** keeps a template from runners (a step naming it runs without it).
+Steps with files need runners 1.30.0 or later: [operations guide, section 8](../operations.md#8-runners).
+
 ### Runner code changes
 
 Since 1.27.0 agent tasks may change code, but only in repositories a PM lists in the project's **Members &
@@ -333,8 +343,11 @@ the details; in the portal:
   deploys to for testers. Yoda tracks the GitLab environment or GitHub deployment at that address and opens testing
   once a work item's merged changes are deployed there ([staff guide](staff.md#test-environments)). GitHub repos
   need the **Deployment statuses** webhook event.
-- Nothing is masked automatically: testers use mosaic, blur or redact in the extension. Media and logs never go
-  to AI.
+- Nothing is masked automatically: testers use mosaic, blur or redact in the extension. Since 1.30.0 media and logs
+  may go to AI (logs redacted), except from a production site or a sensitive report, or when a file or the
+  project is "do not send to AI". Yoda treats a page as production when the tester says so **or** it matches a
+  project's application URL marked production (or a production-tier environment), so mark production URLs before
+  upgrading. Testers must use mock data: names of patients cannot be detected.
 
 ## Runners
 

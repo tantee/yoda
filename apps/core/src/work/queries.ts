@@ -21,7 +21,9 @@ import {
   type TaskRunSummary,
   type TemplateTask,
   type WorkItemStep,
+  type StepFilesState,
   isExtensionOnlyTemplate,
+  RUNNER_STEP_FILES_VERSION,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
@@ -31,6 +33,7 @@ import { requestSharesFor } from '../agent-tasks/shares.js'
 import type { Db, Tx } from '../db/client.js'
 import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
+import { filesState, stepFilesOfTask } from '../runners/step-files.js'
 import { agentRuns, discussions, events, people, projectMembers, projects, proposals, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
 
 type Conn = Db | Tx
@@ -551,10 +554,12 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
   const ai = await aiStates(db, taskRows.map((row) => ({ row, def })))
   const runs = await latestRuns(db, taskRows.map((t) => t.id))
   const parked = await parkedTasks(db, taskRows.map((t) => t.id))
+  const files = new Map<string, StepFilesState | null>()
+  for (const t of taskRows) files.set(t.id, await taskFilesState(db, t, def))
   return WorkItemDetail.parse({
     ...toWorkItem(r, await advanceState(db, [r])),
     steps,
-    tasks: taskRows.map((t) => ({ ...toTask(t, def, who, ai), run: runs.get(t.id) ?? null, parked: parked.has(t.id) })),
+    tasks: taskRows.map((t) => ({ ...toTask(t, def, who, ai), run: runs.get(t.id) ?? null, parked: parked.has(t.id), stepFiles: files.get(t.id) ?? null })),
     defect: await defectView(db, id),
   })
 }
@@ -625,7 +630,10 @@ export async function getTask(db: Conn, me: Me, id: string): Promise<TaskWithCon
   if (t.viewerIsRequester) return t
   const runs = await latestRuns(db, [t.id])
   const parked = await parkedTasks(db, [t.id])
-  return { ...t, run: runs.get(t.id) ?? null, parked: parked.has(t.id) }
+  const [row] = await db.select().from(tasks).where(eq(tasks.id, t.id))
+  const [tpl] = row ? await db.select({ definition: workflowTemplates.definition }).from(workItems).innerJoin(workflowTemplates, eq(workflowTemplates.id, workItems.templateId)).where(eq(workItems.id, row.workItemId)) : []
+  const stepFiles = row && tpl ? await taskFilesState(db, row, tpl.definition as WorkflowTemplateDef) : null
+  return { ...t, run: runs.get(t.id) ?? null, parked: parked.has(t.id), stepFiles }
 }
 
 export async function getTodo(db: Conn, me: Me): Promise<Todo> {
@@ -905,4 +913,19 @@ export async function listTemplates(db: Conn): Promise<WorkflowTemplateSummary[]
     )
   }
   return out
+}
+
+/** Template capabilities a runner works (a workflow task run, not an agent task). */
+const RUNNER_TASK_CAPABILITIES = ['analyze-repo', 'code-change', 'run-tests']
+
+/**
+ * A runner-backed task's files for `in/` and the old-runner warning (runner-step-files §4), while it waits for or is
+ * worked by a runner; null for any other task.
+ */
+async function taskFilesState(db: Conn, t: TaskRow, def: WorkflowTemplateDef): Promise<StepFilesState | null> {
+  const tt = def.steps.find((s) => s.key === t.stepKey)?.tasks.find((x) => x.key === t.templateTaskKey)
+  if (t.executor !== 'ai' || t.supersededAt || !['open', 'in_progress'].includes(t.state) || !tt?.capability || !RUNNER_TASK_CAPABILITIES.includes(tt.capability)) return null
+  const { files } = await stepFilesOfTask(db, t.id, { ignoreTextOnly: true })
+  if (!files.length) return null
+  return filesState(db, { projectId: t.projectId, count: files.length, textOnly: t.textOnly, capability: tt.capability, min: RUNNER_STEP_FILES_VERSION })
 }

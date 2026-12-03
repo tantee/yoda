@@ -158,7 +158,11 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
     if (!reclaimed) await reclaim()
     if (active.size >= max || (slots && slots.free <= 0)) return null
     // Agent tasks too (core offers them only to runners with the `agent` capability): with the repos this machine has.
-    const { tasks } = await deps.core.listAvailableTasks({ agent: { repos: Object.keys(deps.cfg.repos), unanchored: true, tools: Object.keys(deps.cfg.agentTools ?? {}), write: deps.cfg.agentWrite === true } })
+    // `files`: this runner copies a step's files and templates into in/ (1.30+), so core offers steps that have them.
+    const { tasks } = await deps.core.listAvailableTasks({
+      agent: { repos: Object.keys(deps.cfg.repos), unanchored: true, tools: Object.keys(deps.cfg.agentTools ?? {}), write: deps.cfg.agentWrite === true },
+      files: true,
+    })
     for (const [id, until] of skipUntil) if (until <= now()) skipUntil.delete(id)
     for (const task of tasks) {
       if (active.size >= max || signal?.aborted || fatal.signal.aborted) break
@@ -166,7 +170,7 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
       // Another instance's loop may have taken the last slot meanwhile.
       if (slots && !slots.tryTake()) break
       try {
-        const claim = await deps.core.claimTask({ taskId: task.taskId })
+        const claim = await deps.core.claimTask({ taskId: task.taskId, files: true })
         startWork(task, claim)
       } catch (err) {
         slots?.give()

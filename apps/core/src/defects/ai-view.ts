@@ -22,6 +22,24 @@ export async function sensitiveDefectIds(db: Conn, workItemIds: readonly string[
   return new Set(rows.map((r) => r.id))
 }
 
+/**
+ * Files AI may not read because of the defect report of their **own** work item (not the task's): every file of a
+ * sensitive defect, and the Yoda Tester files of a production-site one. Returns `rows` without them.
+ */
+export async function withoutWithheldFiles<T extends { workItemId: string | null; role: string | null }>(db: Conn, rows: T[]): Promise<T[]> {
+  const ids = [...new Set(rows.flatMap((r) => (r.workItemId ? [r.workItemId] : [])))]
+  if (!ids.length) return rows
+  const reports = await db
+    .select({ id: defectReports.workItemId, sensitive: defectReports.sensitive, production: defectReports.productionSite })
+    .from(defectReports)
+    .where(inArray(defectReports.workItemId, ids))
+  const by = new Map(reports.map((r) => [r.id, r]))
+  return rows.filter((r) => {
+    const d = r.workItemId ? by.get(r.workItemId) : undefined
+    return !d || !(d.sensitive || (d.production && r.role))
+  })
+}
+
 /** The title AI may see: the neutral one for a sensitive defect, else the item's own. */
 export function aiTitle(item: { id: string; title: string }, sensitive: ReadonlySet<string>, lang: 'th' | 'en'): string {
   return sensitive.has(item.id) ? DEFECT_SENSITIVE_TITLE[lang] : item.title

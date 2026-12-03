@@ -22,6 +22,7 @@ import {
   PushRefused,
   repoSource,
   reuseWorkspace,
+  repoSlug,
 } from '../src/git.js'
 import { git, isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
@@ -482,5 +483,15 @@ describe('repoSource', () => {
     expect(repoSource(at({ 'gitlab.example.org/team/app': { clonePath: '/a' } }), { path: 'team/app', host: 'gitlab.com' })).toBeUndefined()
     // Never an inherited property.
     expect(repoSource(at({}), { path: 'constructor' })).toBeUndefined()
+  })
+})
+
+describe('repoSlug', () => {
+  it('flattens a repository path and never takes a run folder\'s name', () => {
+    expect(repoSlug('group/sub/repo')).toBe('group-sub-repo')
+    expect(repoSlug('in')).toBe('in-repo')
+    expect(repoSlug('OUT')).toBe('OUT-repo')
+    expect(repoSlug('scratch')).toBe('scratch-repo')
+    expect(repoSlug('team/in')).toBe('team-in')
   })
 })

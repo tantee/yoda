@@ -4,6 +4,75 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.30.0 — 2026-12-03
+
+Runners get the real files in every workflow step, and a library of file templates the agent fills. Upgrading runs
+one migration (`0046_runner_step_files`). **Update runners to 1.30.0**: older runners keep working but leave steps
+with files for a newer runner. **Yoda Tester files may now go to AI** (see below). Design:
+[runner-step-files](docs/design/runner-step-files.md); setup: [runbook, section 8](docs/operations.md#8-runners).
+
+### ⚠️ Changed: Yoda Tester files and AI (owner decision)
+
+- **Screenshots, recordings and logs from Yoda Tester may be sent to AI** on every AI path (context packs, agent
+  tasks, the files a runner gets). Until now they were always "do not send to AI".
+- **Still kept from AI**: reports from a **production site** (their files are marked "do not send to AI"; core
+  decides, from the tester's flag **or its own production URL rules** matching the page or a backend origin the
+  report captured, so the extension cannot clear it), sensitive
+  reports (the tester ticked that the text may contain patient data, or the project is "do not send to AI"), and any
+  file a person marked "do not send to AI".
+- **Console and network logs are redacted** before any AI reads them: every query, fragment and cookie value (names
+  kept), session ids, tokens, keys, passwords, Thai ID and HN numbers. Names cannot be found reliably: **test data
+  must be mock data**. The recording buffer is a video and is sent as recorded.
+- **"Do not send to AI" on a Tester file**: people who may change it (the uploader, PMs, admins) can always set it;
+  clearing it is refused for a production-site or sensitive report (`defect_file_kept_from_ai`, replacing
+  `defect_files_never_ai`). Every change is recorded on the timeline.
+- **Stored files change too**: after migrating, core releases Tester files of reports neither flagged production nor
+  sensitive, once, applying its production URL rules (a matching report is marked production and keeps its files
+  from AI). Review the rest and mark any you want kept from AI.
+- Agent tasks never read a file of a sensitive defect (or a production one's Tester file), whatever task names it.
+- The extension, the portal and the guides say so ([proposal §10.4](docs/design/extension-proposal.md#104-the-noai-rule-and-the-ai-secretary)).
+
+### Files for every runner step
+
+- A workflow step a runner works (analyze, code change, run tests, and workflow agent steps) gets the work item's own
+  files, Yoda Tester's included, and the files attached to the results of the steps it depends on, in `in/`. The
+  prompt lists each file ("Screenshot of the defect (Yoda Tester): ../in/shot.png") and asks the agent to look at
+  every image; the context pack keeps the extracted text.
+- Left out: "do not send to AI" files and projects, files removed by retention, a sensitive defect's files. At most
+  20 files, 20 MB each, 100 MB in all; names are made unique; what did not fit is listed.
+- In a code change the files sit beside the worktree (`--add-dir` for Claude Code, a writable root for Codex), never
+  in the repository, so they are never committed. The runner removes them when the run ends. A repository whose
+  folder name would be `in`, `out` or `scratch` gets `-repo` added.
+- The task card shows how many files go to the runner.
+
+### File templates
+
+- **AI** (admins) and **Members & settings** (PMs) have a template library: upload a file once with a name, a key
+  and a description (Markdown, HTML, SVG, Mermaid, CSV, PDF, Word, PowerPoint, Excel; up to 20 MB). A project
+  template wins over the department's of the same key.
+- A workflow template task (`"fileTemplate": "<key>"`) or an agent preset (**File template**) names one: the runner
+  copies it to `in/templates/`, the agent fills it keeping its layout and saves it in `out/`. A template marked
+  **do not send to AI** is never copied (the step runs without it). A workflow step's
+  filled file becomes its result file when the run succeeds; an agent task's is a draft file as before. The built-in
+  artifact templates stay.
+
+### Old runners
+
+- Runners 1.30.0 say they take files; core does not offer a step with files to older runners and refuses their claim
+  (`runner_no_files`). Agent tasks with input files keep needing 1.24.0.
+- When no runner of the project can take the files, the card warns "runner รุ่นนี้รับไฟล์ไม่ได้ อัปเกรดเป็น 1.30.0
+  ขึ้นไป" and offers **รันแบบข้อความอย่างเดียว** (run text only) to the PM, admins and members in the step's role;
+  **กลับไปส่งไฟล์** undoes it while the step waits.
+
+### API and MCP
+
+- `get_context_pack` returns `files` and `filesLeftOut` (and `agent.files` for agent tasks); `read_attachment` and
+  `attach_artifact` work on workflow task runs; `list_available_tasks` and `claim_task` take `files`.
+- `GET|POST /admin/file-templates`, `PUT|DELETE /admin/file-templates/:id`, the same under
+  `/projects/:id/file-templates`, `GET /file-templates/:id/download`; `POST /tasks/:id/text-only` and
+  `POST /agent-tasks/:id/text-only`.
+- New events: `file_template.saved`, `file_template.archived`, `task.text_only`, `run.file`.
+
 ## 1.29.0 — 2026-12-03
 
 Infrastructure changes, phase C: the AI plans changes to **test, preview and dev** environments, and people approve

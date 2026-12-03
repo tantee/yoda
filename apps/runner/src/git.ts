@@ -315,8 +315,17 @@ async function fetchOrigin(clone: string, url: string): Promise<void> {
 
 const safeSegment = (s: string) => /^[A-Za-z0-9._-]+$/.test(s) && s !== '.' && s !== '..'
 
-/** `group/sub/repo` → `group-sub-repo`. */
-const repoSlug = (path: string) => path.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '') || 'repo'
+/** Folders of a run directory that are not worktrees: the step files (`in`, `out`) and a scratch dir. */
+const RESERVED_RUN_FOLDERS = new Set(['in', 'out', 'scratch'])
+
+/**
+ * `group/sub/repo` → `group-sub-repo`. A slug that would take a run folder's name (`in`, `out`, `scratch`, in any
+ * case: file systems may ignore it) gets `-repo` added, so a repository never shares a folder with the step files.
+ */
+export const repoSlug = (path: string) => {
+  const slug = path.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '') || 'repo'
+  return RESERVED_RUN_FOLDERS.has(slug.toLowerCase()) ? `${slug}-repo` : slug
+}
 
 function checkRunnerBranch(branch: string, defaultBranch: string | null): void {
   if (branch === defaultBranch) throw new PushRefused('default_branch', branch)

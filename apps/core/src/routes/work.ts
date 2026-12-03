@@ -5,6 +5,7 @@ import { notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { getDiscussion } from '../discussions/queries.js'
 import { raiseFromTask } from '../discussions/service.js'
 import { runWork, type WorkCtx } from '../work/context.js'
+import { setTaskTextOnly } from '../runners/text-only.js'
 import {
   advanceWorkItem,
   assignTask,
@@ -161,6 +162,15 @@ export function workRoutes(app: FastifyInstance): void {
   taskAction('confirm', 'staff', none, (ctx, me, id) => confirmTask(ctx, me, id))
   taskAction('assign', 'staff', (b) => TaskAssign.parse(b), (ctx, me, id, { personId }) => assignTask(ctx, me, id, personId))
   taskAction('retry-ai', 'staff', none, (ctx, me, id) => retryAiTask(ctx, me, id))
+
+  /** "Run without the files" (runner-step-files §4): `{ textOnly }`; the task as the caller sees it. */
+  app.post('/tasks/:id/text-only', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { textOnly } = z.object({ textOnly: z.boolean() }).parse(request.body ?? {})
+    await setTaskTextOnly(app.deps, request.me, id, textOnly)
+    return getTask(db(), request.me, id)
+  })
 
   /** The task's assignee, or a PM / admin: raise a discussion on the task (it holds the step until it ends). */
   app.post('/tasks/:id/raise-discussion', async (request, reply) => {

@@ -645,9 +645,22 @@ skip `noAi` attachments and entries. The work item **description is included in 
 projects (`context-pack.ts`). Proposal:
 
 1. **The project's noAi wins**, unchanged: nothing about the defect reaches AI.
-2. **Media and logs are always `noAi = true`**, whatever the project setting. Images and video carry no
-   extracted text, but a future vision model must not pick them up by default, and logs can hold patient data,
-   since nothing is masked automatically.
+2. **Media and logs follow the file's own "do not send to AI"** (changed in 1.30.0, owner decision; until then they
+   were always `noAi = true`). A new Tester file is `noAi = false` unless the defect was reported **from a production
+   site** (then `noAi = true`) or is **sensitive** (the tester's flag or the project's noAi at report time). People
+   who may change a file's "do not send to AI" may set it on any file; clearing it on a file of a production-site or
+   sensitive report is refused (`defect_file_kept_from_ai`), and every change is recorded (`attachment.no_ai`).
+   "Production site" is core's decision: the tester's flag or core's production URL rules matching the page (or a
+   backend origin the report captured). They reach AI on every
+   AI path (context packs, agent tasks, the files a runner gets in `in/`), except when the project is noAi, the file
+   is marked, or the defect is sensitive (its files are withheld). Console and network logs pass the secret
+   redaction (`redactLog`: every query, fragment and cookie value, session ids, then `redactSecrets`: tokens, keys,
+   passwords, Thai ID and HN numbers) before any AI reads them. Patient names cannot be found reliably, so test
+   data must be mock data. The
+   recording buffer is a video, so text redaction does not apply to it; testers see the production-site and
+   "may contain patient data" choices before sending. Migration `0046_runner_step_files` applies the rule to stored
+   files once, with core's production URL rules: Tester files of defects neither production nor sensitive become
+   `noAi = false`.
 3. **Report text** (title, description, steps, expected, actual) on an AI-enabled project is AI-eligible only
    when the tester has **not** ticked "the text may contain patient data". If ticked, `defect_reports.no_ai = true`
    and the context pack replaces the description with "[withheld: report marked do not send to AI]". That is a

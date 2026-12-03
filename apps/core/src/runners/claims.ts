@@ -21,6 +21,7 @@ import { checkSafeguards } from './safeguards.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { endAgentRun, listAvailableAgentTasks, lockAgentTask, sweepAgentTasks } from '../agent-tasks/runs.js'
 import { sweepInfraChanges } from '../infra/changes.js'
+import { taskHasStepFiles } from './step-files.js'
 
 /** An authenticated runner and the staff person it acts for. */
 export type RunnerCtx = { runner: RunnerRow; owner: Me }
@@ -72,7 +73,7 @@ function offered(rc: RunnerCtx, input: ListTasksInput): RunnerCapability[] {
 /**
  * Tasks the runner may claim unattended, urgent first then oldest (at most 20): open, unassigned AI tasks of
  * the current step of an active work item, not superseded or parked, whose capability the runner has, in
- * projects the owner sees that are not no-AI. An on-demand runner never polls the queue: 409 `invalid_state`
+ * projects the owner sees that are not no-AI; a step with files only when the runner takes them (`files`). An on-demand runner never polls the queue: 409 `invalid_state`
  * (`on_demand_runner`); it claims a task by id (`yoda-runner work <id>`).
  */
 export async function listAvailableTasks(deps: RunnerDeps, rc: RunnerCtx, input: ListTasksInput): Promise<AvailableTask[]> {
@@ -81,7 +82,7 @@ export async function listAvailableTasks(deps: RunnerDeps, rc: RunnerCtx, input:
   // Agent tasks only for runners that ask (older runners cannot parse them) and may take them.
   const wantsAgent = input.agent && (!input.capabilities || input.capabilities.includes('agent'))
   if (!wantsAgent) return workflow
-  const agent = await listAvailableAgentTasks(deps, rc, input.agent!.repos, input.agent!.unanchored === true, input.agent!.tools, input.agent!.write === true)
+  const agent = await listAvailableAgentTasks(deps, rc, input.agent!.repos, input.agent!.unanchored === true, input.agent!.tools, input.agent!.write === true, input.files === true)
   const rank = { urgent: 0, high: 1, normal: 2, low: 3 } as const
   return [...workflow, ...agent]
     .sort((a, b) => rank[a.priority] - rank[b.priority] || a.createdAt.localeCompare(b.createdAt) || a.taskId.localeCompare(b.taskId))
@@ -122,9 +123,16 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
       ),
     )
     .orderBy(priorityRank, asc(tasks.createdAt), asc(tasks.id))
-    .limit(LIST_LIMIT)
-  const hidden = await sensitiveDefectIds(deps.db, rows.map((r) => r.w.id))
-  return rows.map(({ t, w, projectName, definition }) => {
+    .limit(LIST_LIMIT * 5)
+  // A step with files for in/ only to runners that take them (runner-step-files §4), unless run text only.
+  const offerable: typeof rows = []
+  for (const r of rows) {
+    if (offerable.length >= LIST_LIMIT) break
+    if (!input.files && !r.t.textOnly && (await taskHasStepFiles(deps.db, r.t.id))) continue
+    offerable.push(r)
+  }
+  const hidden = await sensitiveDefectIds(deps.db, offerable.map((r) => r.w.id))
+  return offerable.map(({ t, w, projectName, definition }) => {
     const tt = templateTaskOf(definition as WorkflowTemplateDef, t)!
     return AvailableTask.parse({
       taskId: t.id,
@@ -173,7 +181,7 @@ async function ownerSeesProject(tx: Tx, owner: Me, projectId: string): Promise<b
  * (as listed); the owner's own assigned task (any executor) may be claimed on demand. Refusals are 409
  * `invalid_state` with a `reason`.
  */
-export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string): Promise<{ run: AgentRun }> {
+export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string, opts: { files?: boolean } = {}): Promise<{ run: AgentRun }> {
   const now = nowOf(deps)
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { tx } = ctx
@@ -212,6 +220,8 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string)
     if (!eligible) throw invalidState('task_unavailable')
     // A runner's result carries no approve / changes decision: review and approval tasks stay with people.
     if (task.type === 'review' || task.type === 'approval') throw invalidState('needs_decision')
+    // Its files need a runner that copies them into in/ (1.30+), unless a person chose to run it text only.
+    if (!opts.files && !task.textOnly && (await taskHasStepFiles(tx, task.id))) throw invalidState('runner_no_files')
     const [running] = await tx
       .select({ id: agentRuns.id })
       .from(agentRuns)

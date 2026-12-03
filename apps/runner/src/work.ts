@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, splitAgentResult, type AgentResult, type RunnerCapability, type RunUsage } from '@yoda/shared'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, splitAgentResult, type AgentResult, type RunnerCapability, type RunUsage, type StepFile } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
@@ -102,6 +102,49 @@ export function safeName(name: string): string {
     .trim()
     .slice(0, 120)
   return base || 'file'
+}
+
+/** A step file's path from core made safe under `in/`: a name, or `templates/<name>`; null for anything else. */
+export function safeStepPath(path: string): string | null {
+  const parts = path.split('/')
+  if (parts.length === 1) return safeName(parts[0]!) === 'templates' ? null : safeName(parts[0]!)
+  if (parts.length === 2 && parts[0] === 'templates') return `templates/${safeName(parts[1]!)}`
+  return null
+}
+
+/**
+ * Copies a step's files (core 1.30+, `files` of the context pack) into `inDir`, templates under `templates/`, with
+ * `read_attachment` (binary). A file that cannot be fetched is skipped and named. Returns the files written.
+ */
+export async function copyStepFiles(
+  core: Pick<CoreClient, 'readAttachment'>,
+  runId: string,
+  inDir: string,
+  files: StepFile[],
+  call: <T>(fn: () => Promise<T>) => Promise<T>,
+  log: (line: string) => void,
+): Promise<{ written: StepFile[]; failed: string[] }> {
+  const written: StepFile[] = []
+  const failed: string[] = []
+  for (const f of files) {
+    const path = safeStepPath(f.path)
+    if (!path) {
+      failed.push(f.path)
+      continue
+    }
+    await mkdir(join(inDir, path.includes('/') ? 'templates' : ''), { recursive: true })
+    try {
+      const file = await call(() => core.readAttachment({ runId, attachmentId: f.id, binary: true }))
+      if (file.contentBase64 === undefined) throw new Error('no content')
+      await writeFile(join(inDir, path), Buffer.from(file.contentBase64, 'base64'))
+      written.push({ ...f, path })
+    } catch (err) {
+      if (err instanceof Stop) throw err
+      failed.push(f.path)
+      log(`run ${runId}: could not copy ${f.path}: ${shortError(err)}`)
+    }
+  }
+  return { written, failed }
 }
 
 /** Files under `dir` (two levels deep, no hidden ones), as paths relative to it, sorted. */
@@ -225,7 +268,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   const claimed =
     'runId' in target
       ? { runId: target.runId, leaseExpiresAt: target.leaseExpiresAt, holdUntil: target.holdUntil }
-      : await core.claimTask({ taskId: target.taskId })
+      : await core.claimTask({ taskId: target.taskId, files: true })
   const { runId } = claimed
   const resuming = 'runId' in target && !!target.resume
   log(`run ${runId}: ${resuming ? 'continuing after a restart' : 'claimed'}`)
@@ -280,6 +323,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
 
   let workspace: Workspace | undefined
   let scratch: string | undefined
+  /** A workflow step's in/ (its files) and out/ (a filled template), beside the worktree. */
+  let stepIn: string | undefined
+  let stepOut: string | undefined
   /** An agent task's worktrees (one per repository) and its run folder. */
   const agentSpaces: { key: string; ws: Workspace }[] = []
   let agentRunDir: string | undefined
@@ -390,7 +436,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const pack = await onRun(() => core.getContextPack({ runId }))
     if ((pack.capability ?? target.capability) === 'agent') {
       // An agent task: read-only worktrees of every repository, the agent profile, a report back. Nothing is pushed.
-      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: null, needs: [] as string[], inputs: [] as { id: string; fileName: string }[], agendaId: null, write: null }
+      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: null, needs: [] as string[], inputs: [] as { id: string; fileName: string }[], agendaId: null, write: null, files: undefined as StepFile[] | undefined }
       const runDir = join(cfg.workRoot, runId)
       agentRunDir = runDir
       // A write task (phase 5): this runner must have opted in; its one repository gets a worktree on the task's branch.
@@ -421,13 +467,22 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const withPatch = agent.outputs.includes('patch')
       const knowledge = agent.outputs.includes('knowledge')
       const withFiles = agent.outputs.includes('artifact')
-      const inputs = agent.inputs ?? []
-      // Input files go to in/ (binary, for office and data tools); the agent writes files to hand back in out/.
-      if (inputs.length) {
+      // Input files (and a template, under in/templates/) go to in/ (binary, for office and data tools); the agent
+      // writes files to hand back in out/. Core 1.30+ lists them labelled (`files`); older cores list `inputs`.
+      let inputs: string[] = []
+      if (agent.files) {
+        if (agent.files.length) {
+          const { written } = await copyStepFiles(core, runId, join(runDir, 'in'), agent.files, onRun, log)
+          inputs = written.map((f) => f.path)
+        }
+      } else if ((agent.inputs ?? []).length) {
         await mkdir(join(runDir, 'in'), { recursive: true })
-        for (const f of inputs) {
+        for (const f of agent.inputs) {
           const file = await onRun(() => core.readAttachment({ runId, attachmentId: f.id, binary: true }))
-          if (file.contentBase64 !== undefined) await writeFile(join(runDir, 'in', safeName(file.fileName)), Buffer.from(file.contentBase64, 'base64'))
+          if (file.contentBase64 !== undefined) {
+            await writeFile(join(runDir, 'in', safeName(file.fileName)), Buffer.from(file.contentBase64, 'base64'))
+            inputs.push(safeName(file.fileName))
+          }
         }
       }
       if (withFiles) await mkdir(join(runDir, 'out'), { recursive: true })
@@ -442,7 +497,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             knowledge,
             repoDirs,
             files: withFiles ? (agent.artifactFormat ?? 'md') : null,
-            inputs: inputs.map((f) => safeName(f.fileName)),
+            inputs,
             meeting: !!agent.agendaId,
             write: write && writable ? { path: write.path, dir: writable.dir, branch: write.branch } : null,
           }),
@@ -550,7 +605,29 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       return stopped()
     }
 
-    const result: ExecutorResult = await runAgent({ dir, prompt: buildPrompt(pack, runId), timeoutMs: cfg.maxTurnsMinutes * 60_000, signal }, !!state?.sessionStarted)
+    // The step's real files (core 1.30+): in/ next to the worktree, never inside it, so nothing is committed; a
+    // template's filled copy goes to out/ beside it and is handed back.
+    let stepFiles: { written: StepFile[]; failed: string[] } = { written: [], failed: [] }
+    const extraDirs: { path: string; writable: boolean }[] = []
+    if (pack.files.length) {
+      stepIn = join(cfg.workRoot, runId, 'in')
+      stepFiles = await copyStepFiles(core, runId, stepIn, pack.files, onRun, log)
+      if (stepFiles.written.length) extraDirs.push({ path: stepIn, writable: false })
+      log(`run ${runId}: copied ${stepFiles.written.length} file(s) into in/`)
+    }
+    if (stepFiles.written.some((f) => f.kind === 'template')) {
+      stepOut = join(cfg.workRoot, runId, 'out')
+      await mkdir(stepOut, { recursive: true })
+      extraDirs.push({ path: stepOut, writable: true })
+    }
+    const prompt = buildPrompt(pack, runId, {
+      files: stepFiles.written,
+      leftOut: [...pack.filesLeftOut, ...stepFiles.failed.map((f) => ({ fileName: f, why: 'copy_failed' as const }))],
+      inPrefix: stepIn ? `${relative(dir, stepIn)}/` : 'in/',
+      outPrefix: stepOut ? `${relative(dir, stepOut)}/` : 'out/',
+    })
+
+    const result: ExecutorResult = await runAgent({ dir, prompt, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, ...(extraDirs.length ? { extraDirs } : {}) }, !!state?.sessionStarted)
     await session?.close()
     if (result.notStarted) throw new EnvironmentError(result.summary, true)
     if (result.sessionLost) return await lost('the agent session is gone')
@@ -593,9 +670,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
     }
 
+    // A filled template comes back through out/ (attach_artifact): it becomes the task's result file.
+    let filesNote: string | null = null
+    if (stepOut) {
+      const { attached, skipped } = await onRun(() => uploadOutFiles(core, runId, join(cfg.workRoot, runId), result.summary, log))
+      if (!attached.length) filesNote = 'No filled template was handed back (nothing usable in out/).'
+      else if (skipped.length) filesNote = `Files not attached: ${skipped.join('; ')}`
+    }
     // A code step whose agent changed nothing is done all the same: say so, so nobody waits for a merge request.
     const noChanges = code && !mrUrl ? NO_CODE_CHANGES : null
-    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, note].filter(Boolean).join('\n\n')
+    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, filesNote, note].filter(Boolean).join('\n\n')
     const usage: RunUsage | undefined = result.usage
     const { outcome } = await onRun(() => core.submitResult({ runId, text: text.slice(0, 50000), ...(usage ? { usage } : {}) }))
     log(`run ${runId}: submitted (${outcome})${noChanges ? ', no code changes' : ''}`)
@@ -622,6 +706,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       for (const { ws } of agentSpaces) releaseWorktree(ws)
     } else {
       await removeRunState(cfg, runId)
+      // Before the worktree: its cleanup removes the run folder only when it is empty.
+      for (const d of [stepIn, stepOut]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
       if (workspace) {
         const ws = workspace
         await withRepoLock(lockKey, () => ws.cleanup())

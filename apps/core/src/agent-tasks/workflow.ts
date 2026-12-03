@@ -6,6 +6,7 @@ import { recordEvent, type WorkCtx } from '../work/context.js'
 import { failAiTask, submitAiResult } from '../work/engine.js'
 import { presetByKey } from './presets.js'
 import { insertAgentTask, taskRepos, type AgentTaskRow } from './service.js'
+import { stepAttachmentIds } from '../runners/step-files.js'
 
 /** The result a workflow step's agent task leaves on its step task when it is skipped (no code to read, no runner). */
 export function skippedResult(reason: string): TaskResult {
@@ -69,6 +70,9 @@ export async function queueWorkflowAgentTask(
     web: spec.web,
     createdBy: null,
     origin: 'workflow',
+    // The step's real files (runner-step-files §2): the work item's own (Yoda Tester's included) and earlier steps'.
+    attachmentIds: await stepAttachmentIds(tx, input.taskId),
+    fileTemplateKey: input.task.fileTemplate ?? null,
   })
 }
 
