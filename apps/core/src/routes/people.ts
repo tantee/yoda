@@ -7,7 +7,8 @@ import { people } from '../db/schema.js'
 
 type PersonRow = typeof people.$inferSelect
 
-export function toPerson(row: PersonRow): Person {
+/** `admin`: the reader is an admin, who also gets the Keycloak user id (Admin → People links to the console). */
+export function toPerson(row: PersonRow, opts: { admin?: boolean } = {}): Person {
   return Person.parse({
     id: row.id,
     username: row.username,
@@ -18,6 +19,7 @@ export function toPerson(row: PersonRow): Person {
     isStaff: row.isAdmin || (row.staffOverride ?? row.lastSeenStaff),
     skills: row.skills,
     staffOverride: row.staffOverride,
+    ...(opts.admin ? { keycloakId: row.keycloakSub } : {}),
   })
 }
 
@@ -27,7 +29,7 @@ export function peopleRoutes(app: FastifyInstance): void {
   app.get('/people', async (request) => {
     requireStaff(request)
     const rows = await app.deps.db.select().from(people).orderBy(asc(people.displayName))
-    return rows.map(toPerson)
+    return rows.map((r) => toPerson(r, { admin: request.me.isAdmin }))
   })
 
   app.patch('/people/:id', async (request) => {
@@ -59,6 +61,6 @@ export function peopleRoutes(app: FastifyInstance): void {
       return r
     })
     if (!row) throw notFound()
-    return toPerson(row)
+    return toPerson(row, { admin: true })
   })
 }

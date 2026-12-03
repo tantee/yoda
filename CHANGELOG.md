@@ -4,6 +4,23 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.33.0 — 2026-12-03
+
+Admin → People links to the Keycloak admin console, where accounts live. Nothing to migrate (Yoda has stored each
+person's Keycloak user id since 1.0); the runner is unchanged.
+
+- **Add user in Keycloak** (เพิ่มผู้ใช้ใน Keycloak) in the page header opens the console's **Add user** page for Yoda's
+  realm in a new tab. **Edit in Keycloak** (แก้ไขใน Keycloak) on each person, and a link in the edit dialog, open
+  that person's page there (`#/<realm>/users/<id>/settings`, the id from the token's `sub`); without a usable id,
+  the realm's user list. Admins only: the Keycloak user id is in `GET /people` for admins alone, and
+  `GET /admin/keycloak/console` (admin) says where the console is.
+- **Where the console is.** The built-in Keycloak: its master-realm console (`<public URL>/auth/admin/master/console/`;
+  the tooltip says to sign in as a master-realm admin, the first being `yoda-admin`, from the local network). Another
+  Keycloak: the master realm's console on the issuer's Keycloak, or the new setting **System settings → Sign-in →
+  Keycloak admin console** (`oidc.adminConsoleUrl`, `https://<host>/admin/<realm>/console/`) when admins sign in to
+  another realm or address. An issuer that is not a Keycloak realm and no setting: no links, and the page says so.
+- The page says that someone added in Keycloak appears after their first sign-in to Yoda, and has **Refresh**.
+
 ## 1.32.1 — 2026-12-03
 
 Yoda Tester can connect again on a Yoda whose Keycloak checks redirect addresses strictly, and a failed connect now

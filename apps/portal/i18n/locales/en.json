@@ -215,7 +215,22 @@
     "editTitle": "Edit",
     "skillsHint": "Type and press Enter to add. Used to suggest who takes a task.",
     "staffOverrideHint": "Normally follows the Keycloak group; change it to set it by hand.",
-    "adminHint": "Admins manage people, the AI budget, the GitLab connection and notification channels."
+    "adminHint": "Admins manage people, the AI budget, the GitLab connection and notification channels.",
+    "keycloak": {
+      "add": "Add user in Keycloak",
+      "addHint": "Opens the Keycloak admin console in a new tab, on the Add user page of Yoda's realm.",
+      "edit": "Edit in Keycloak",
+      "editNamed": "Edit {name} in Keycloak (new tab)",
+      "dialogLink": "Name, email, password and sign-in are edited in Keycloak",
+      "searchHint": "Opens the user list in Keycloak: search for {username}",
+      "signinBuiltin": "Sign in to the console with a master-realm admin of the built-in Keycloak (the first one is yoda-admin; the host administrator reads its password on the server). It opens from the local network only.",
+      "signinExternal": "Sign in to the console with your Keycloak admin account.",
+      "firstLogin": "Someone added in Keycloak appears here after their first sign-in to Yoda.",
+      "refresh": "Refresh",
+      "refreshHint": "Reload the list (people who just signed in for the first time)",
+      "unknown": "Yoda cannot tell where the Keycloak admin console is, so there are no links to add or edit users.",
+      "unknownLink": "Set it in System settings → Sign-in"
+    }
   },
   "errors": {
     "forbidden": "You do not have access to this page",
@@ -2424,6 +2439,10 @@
         "staffGroup": {
           "label": "IT staff group",
           "help": "Members of this Keycloak group are staff"
+        },
+        "adminConsoleUrl": {
+          "label": "Keycloak admin console",
+          "help": "For the add and edit links on People. Leave empty for the master realm's console on the issuer's Keycloak (or the built-in one). Form: https://keycloak.example.org/admin/master/console/"
         },
         "bootstrapAdmins": {
           "label": "Bootstrap admins (deprecated)"

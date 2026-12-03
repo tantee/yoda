@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Person, PersonPatch } from '@yoda/shared'
+import { keycloakAddUserUrl, keycloakUserUrl, type KeycloakConsole, type Person, type PersonPatch } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { peopleRows, type PeopleFilter } from '~/utils/people'
 import { initials } from '~/utils/nav'
@@ -14,6 +14,22 @@ const loadError = ref('')
 const loadFailure = ref<unknown>(null)
 const q = ref('')
 const filter = ref<PeopleFilter>('all')
+const { me } = useMe()
+
+// Accounts live in Keycloak: links to its admin console (admins only; hidden when Yoda cannot tell where it is).
+const kcConsole = ref<KeycloakConsole | null>(null)
+const addUserUrl = computed(() => (me.value?.isAdmin ? keycloakAddUserUrl(kcConsole.value) : null))
+const consoleUnknown = computed(() => !!me.value?.isAdmin && kcConsole.value !== null && !addUserUrl.value)
+const consoleHint = computed(() => t(kcConsole.value?.builtin ? 'people.keycloak.signinBuiltin' : 'people.keycloak.signinExternal'))
+const userUrl = (p: Person) => (addUserUrl.value ? keycloakUserUrl(kcConsole.value, p.keycloakId) : null)
+async function loadConsole() {
+  if (!me.value?.isAdmin) return
+  try {
+    kcConsole.value = await api<KeycloakConsole>('/admin/keycloak/console')
+  } catch {
+    kcConsole.value = null
+  }
+}
 
 // Edit dialog: a draft of the editable fields, saved in one PATCH.
 const editing = ref<Person | null>(null)
@@ -93,14 +109,58 @@ async function save() {
   }
 }
 
-onMounted(load)
+const refreshing = ref(false)
+async function refresh() {
+  refreshing.value = true
+  try {
+    await load()
+  } finally {
+    refreshing.value = false
+  }
+}
+
+onMounted(() => {
+  load()
+  loadConsole()
+})
 </script>
 
 <template>
   <div>
     <PageHeader :title="t('nav.admin.people')">
-      <template #meta><span>{{ t('people.hint') }}</span></template>
+      <template #meta><span>{{ t('people.hint') }} {{ t('people.keycloak.firstLogin') }}</span></template>
+      <template #actions>
+        <v-btn
+          variant="text"
+          prepend-icon="mdi-refresh"
+          :loading="refreshing"
+          :title="t('people.keycloak.refreshHint')"
+          data-testid="people-refresh"
+          @click="refresh"
+        >{{ t('people.keycloak.refresh') }}</v-btn>
+        <v-tooltip v-if="addUserUrl" location="bottom" max-width="360">
+          <template #activator="{ props: tip }">
+            <v-btn
+              v-bind="tip"
+              :href="addUserUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              color="primary"
+              variant="flat"
+              prepend-icon="mdi-account-plus-outline"
+              append-icon="mdi-open-in-new"
+              data-testid="people-kc-add"
+            >{{ t('people.keycloak.add') }}</v-btn>
+          </template>
+          <span>{{ t('people.keycloak.addHint') }} {{ consoleHint }}</span>
+        </v-tooltip>
+      </template>
     </PageHeader>
+
+    <v-alert v-if="consoleUnknown" type="info" variant="tonal" density="compact" class="mb-4" data-testid="people-kc-unknown">
+      {{ t('people.keycloak.unknown') }}
+      <NuxtLink to="/admin/settings/signin" class="text-primary">{{ t('people.keycloak.unknownLink') }}</NuxtLink>
+    </v-alert>
 
     <div class="people-filters mb-4">
       <v-text-field
@@ -158,7 +218,19 @@ onMounted(load)
               </div>
               <span v-else class="text-caption text-medium-emphasis">–</span>
             </td>
-            <td class="text-right">
+            <td class="text-right text-no-wrap">
+              <v-btn
+                v-if="userUrl(p)"
+                size="small"
+                variant="text"
+                :href="userUrl(p)!"
+                target="_blank"
+                rel="noopener noreferrer"
+                append-icon="mdi-open-in-new"
+                :aria-label="t('people.keycloak.editNamed', { name: p.displayName })"
+                :title="p.keycloakId ? consoleHint : t('people.keycloak.searchHint', { username: p.username })"
+                data-testid="person-kc-edit"
+              >{{ t('people.keycloak.edit') }}</v-btn>
               <v-btn size="small" variant="text" color="primary" :aria-label="t('people.editNamed', { name: p.displayName })" data-testid="person-edit" @click="openEdit(p)">{{ t('people.edit') }}</v-btn>
             </td>
           </tr>
@@ -172,6 +244,18 @@ onMounted(load)
               <div class="font-weight-medium">{{ p.displayName }}</div>
               <div class="text-caption text-medium-emphasis">{{ p.username }}</div>
             </div>
+            <v-btn
+              v-if="userUrl(p)"
+              size="small"
+              variant="text"
+              icon="mdi-open-in-new"
+              :href="userUrl(p)!"
+              target="_blank"
+              rel="noopener noreferrer"
+              :aria-label="t('people.keycloak.editNamed', { name: p.displayName })"
+              :title="t('people.keycloak.edit')"
+              data-testid="person-kc-edit"
+            />
             <v-btn size="small" variant="text" color="primary" :aria-label="t('people.editNamed', { name: p.displayName })" data-testid="person-edit" @click="openEdit(p)">{{ t('people.edit') }}</v-btn>
           </div>
           <div class="people-stack__meta">
@@ -186,7 +270,13 @@ onMounted(load)
     <AppDialog v-model="editOpen" :busy="busy" :dirty="dirty" data-testid="person-dialog">
       <template #title>{{ t('people.editTitle') }} <em>{{ editing?.displayName }}</em></template>
       <v-alert v-if="editError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ editError }}</v-alert>
-      <p class="text-body-2 text-medium-emphasis mb-4">{{ editing?.username }}<template v-if="editing?.email"> · {{ editing.email }}</template></p>
+      <p class="text-body-2 text-medium-emphasis mb-4">
+        {{ editing?.username }}<template v-if="editing?.email"> · {{ editing.email }}</template>
+        <template v-if="editing && userUrl(editing)">
+          <br>
+          <a :href="userUrl(editing)!" target="_blank" rel="noopener noreferrer" class="text-primary" data-testid="person-dialog-kc">{{ t('people.keycloak.dialogLink') }} <v-icon icon="mdi-open-in-new" size="x-small" /></a>
+        </template>
+      </p>
       <v-combobox
         v-model="draft.skills"
         autofocus

@@ -469,6 +469,20 @@ skills, staff status and the admin right.
 
 - **Skills** help the AI propose the right assignee.
 - **Admin**: grant or remove the admin right. Keep at least two admins.
+- **Accounts live in Keycloak.** **Add user in Keycloak** (เพิ่มผู้ใช้ใน Keycloak, top right) opens the Keycloak admin
+  console's **Add user** page for Yoda's realm in a new tab; **Edit in Keycloak** (แก้ไขใน Keycloak) on each row, and
+  the link in the edit dialog, open that person's page there (name, email, password, enabled, groups). Keycloak asks
+  you to sign in with a Keycloak admin account: with the built-in Keycloak, a master-realm admin (the first is
+  `yoda-admin`, see below), from the local network. Someone you add appears in this list after their first sign-in to
+  Yoda; **Refresh** reloads it.
+
+  ![People: Add user in Keycloak, Refresh, and Edit in Keycloak on a row](../images/admin-people-keycloak.webp)
+
+- **Where the console is:** with the built-in Keycloak, its own; otherwise Yoda guesses the master realm's console on
+  your issuer's Keycloak (`https://<keycloak>/admin/master/console/`). If your Keycloak admins sign in to another
+  realm, or the console has another address, set **System settings → Sign-in → Keycloak admin console** (for example
+  `https://sso.example.org/admin/hospital/console/`). With an issuer that is not a Keycloak realm and nothing set,
+  the page has no links and says so.
 - Project membership and roles are set on each project's **Members & settings** tab (a project keeps at least
   one PM).
 
@@ -483,8 +497,8 @@ short:
 - **Sign in to the admin console** with a master-realm administrator. The first one, `yoda-admin`, has a generated
   password the host administrator reads on the server; replace it with personal admin accounts (with an
   authenticator app) and delete it. Keep master-realm accounts for Keycloak administrators only.
-- **Add a user:** realm **yoda** → **Users → Add user**, then **Credentials → Set password** (temporary, so they
-  choose their own). New users join the staff group by themselves; take someone out of it if they should only file
+- **Add a user:** **People → Add user in Keycloak** (or realm **yoda** → **Users → Add user**), then
+  **Credentials → Set password** (temporary, so they choose their own). New users join the staff group by themselves; take someone out of it if they should only file
   requests. Make people Yoda admins here in **People**, as usual.
 - **Connect AD or LDAP later:** realm **yoda** → **User federation → Add LDAP provider** (read-only), then
   synchronise. Passwords then stay in AD.

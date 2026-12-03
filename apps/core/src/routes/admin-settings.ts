@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import {
   type BuiltinKeycloakStatus,
+  type KeycloakConsole,
   AiModelList,
   SCOPE_CONTAINER,
   providerSpec,
@@ -34,6 +35,7 @@ import {
 import { and, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { ZodError } from 'zod'
+import { keycloakConsole } from '../keycloak/console.js'
 import { catalogOf } from '../ai/catalog.js'
 import { isPriced } from '../ai/gateway.js'
 import { parseModelId } from '../ai/models.js'
@@ -437,6 +439,16 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
       staffGroup: app.deps.config.staffGroup,
       defaultStaffGroup: DEFAULT_STAFF_GROUP,
     }
+  })
+
+  /** Where Admin → People sends an admin to add or edit a user (the Keycloak admin console), if Yoda knows. */
+  app.get('/admin/keycloak/console', async (request): Promise<KeycloakConsole> => {
+    requireAdmin(request)
+    return keycloakConsole({
+      issuer: app.deps.config.oidcIssuer,
+      setting: app.deps.settings?.get('oidc.adminConsoleUrl') ?? null,
+      builtin: app.deps.keycloak?.status() ?? null,
+    })
   })
 
   app.get('/admin/settings', async (request): Promise<AdminSettingsResponse> => {

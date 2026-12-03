@@ -33,6 +33,20 @@ describe('people API', () => {
     expect(list.map((p: { isStaff: boolean }) => p.isStaff)).toEqual([false, true, true])
   })
 
+  it('only admins get the Keycloak user id (the console links), and only admins read the console', async () => {
+    const admin = await login(app, 'boss')
+    const staff = await login(app, 'somchai', { staff: true })
+    const asAdmin = (await app.inject({ url: '/people', headers: auth(admin) })).json() as { username: string; keycloakId?: string }[]
+    expect(asAdmin.find((p) => p.username === 'somchai')?.keycloakId).toBe('sub-somchai')
+    const asStaff = (await app.inject({ url: '/people', headers: auth(staff) })).json() as { keycloakId?: string }[]
+    expect(asStaff.every((p) => p.keycloakId === undefined)).toBe(true)
+
+    expect((await app.inject({ url: '/admin/keycloak/console', headers: auth(staff) })).statusCode).toBe(403)
+    const res = await app.inject({ url: '/admin/keycloak/console', headers: auth(admin) })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toMatchObject({ builtin: false })
+  })
+
   it('non-admin staff gets 403 on PATCH /people/:id', async () => {
     const staff = await login(app, 'somchai', { staff: true })
     const res = await app.inject({
