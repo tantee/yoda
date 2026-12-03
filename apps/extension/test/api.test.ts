@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkVersion, refreshOnce, yodaFetch } from '../src/sw/api'
+import { checkVersion, installSource, refreshOnce, yodaFetch } from '../src/sw/api'
 import { getAccess, getRefresh, initSecrets, setAccess, setRefresh } from '../src/sw/secrets'
 import { deleteProfile, getProfile, saveProfile, type Profile } from '../src/sw/store'
 import { installChrome } from './support/chrome'
@@ -118,5 +118,35 @@ describe('checkVersion', () => {
   })
   it('apiVersion 2 gives api_too_new', () => {
     expect(checkVersion(s(2, '1.2.0'), '1.2.0')).toBe('api_too_new')
+  })
+
+  const A = `sha256:${'a'.repeat(64)}`
+  const B = `sha256:${'b'.repeat(64)}`
+  const h = (latest: string, contentHash: string | null | undefined) => ({ apiVersion: 1, latestExtension: { version: latest, zipUrl: 'x', crxUrl: null, contentHash } })
+  it('offers an update only when the newer release has other content', () => {
+    // A Yoda release that left the extension as it was: the same content, no update (a store install stays at 1.30.0).
+    expect(checkVersion(h('1.31.0', A), { version: '1.30.0', contentHash: A })).toBe('ok')
+    expect(checkVersion(h('1.32.0', B), { version: '1.30.0', contentHash: A })).toBe('update_available')
+    // Never for an older or the same release, whatever the content.
+    expect(checkVersion(h('1.29.0', B), { version: '1.30.0', contentHash: A })).toBe('ok')
+    expect(checkVersion(h('1.30.0', B), { version: '1.30.0', contentHash: A })).toBe('ok')
+  })
+  it('falls back to the version when a side has no content hash (an older core or package)', () => {
+    expect(checkVersion(h('1.31.0', undefined), { version: '1.30.0', contentHash: A })).toBe('update_available')
+    expect(checkVersion(h('1.31.0', null), { version: '1.30.0', contentHash: A })).toBe('update_available')
+    expect(checkVersion(h('1.31.0', 'junk'), { version: '1.30.0', contentHash: 'junk' })).toBe('update_available')
+    expect(checkVersion(h('1.31.0', A), { version: '1.30.0', contentHash: null })).toBe('update_available')
+  })
+})
+
+describe('installSource', () => {
+  it('names the store from the update_url a store install gets, else null', () => {
+    expect(installSource('https://clients2.google.com/service/update2/crx')).toBe('chrome')
+    expect(installSource('https://edge.microsoft.com/extensionwebstorebase/v1/crx')).toBe('edge')
+    // Self-hosted (the policy's update_url is not in the manifest), unpacked, or anything else.
+    expect(installSource(undefined)).toBeNull()
+    expect(installSource('https://github.com/tantee/yoda/releases/latest/download/yoda-tester-updates.xml')).toBeNull()
+    expect(installSource('https://google.com.evil.example/x')).toBeNull()
+    expect(installSource('not a url')).toBeNull()
   })
 })

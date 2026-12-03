@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { manifestVersion, OFFICIAL_EXTENSION_ID } from '@yoda/shared'
-import { findExtensionFile, latestExtension, updatesXml } from '../src/extension/files.js'
+import { zipSync } from 'fflate'
+import { extensionContentHash, manifestVersion, OFFICIAL_EXTENSION_ID } from '@yoda/shared'
+import { findExtensionFile, latestExtension, updatesXml, zipContentHash } from '../src/extension/files.js'
 import { VERSION } from '../src/version.js'
 import { resetDb, testDb } from './helpers.js'
 import { makeApp } from './support.js'
@@ -82,9 +83,25 @@ describe('extension files', () => {
     writeFileSync(join(built, `yoda-tester-${VERSION}.zip`), 'zip')
     const res = await app.inject({ url: '/extension/latest' })
     expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({ version: VERSION, zipUrl: `http://localhost:3000/api/extension/download/yoda-tester-${VERSION}.zip`, crxUrl: null })
+    expect(res.json()).toEqual({ version: VERSION, zipUrl: `http://localhost:3000/api/extension/download/yoda-tester-${VERSION}.zip`, crxUrl: null, contentHash: null })
     writeFileSync(join(signed, `yoda-tester-${VERSION}.crx`), 'crx')
     expect((await latestExtension([signed, built], VERSION, 'https://yoda.example.org/'))?.crxUrl).toBe(`https://yoda.example.org/api/extension/download/yoda-tester-${VERSION}.crx`)
+  })
+
+  it('latest carries the package content hash of the zip it serves (the popup compares content, not versions)', async () => {
+    const enc = (t: string) => new TextEncoder().encode(t)
+    const manifest = (version: string, extra: Record<string, unknown> = {}) => enc(JSON.stringify({ manifest_version: 3, version: `${version}.1000`, version_name: version, ...extra }))
+    const files = { 'manifest.json': manifest(VERSION, { key: 'MIIB' }), 'sw.js': enc('x'), 'content.json': enc('{}') }
+    const zip = join(built, `yoda-tester-${VERSION}.zip`)
+    writeFileSync(zip, zipSync(files))
+    const hash = (await app.inject({ url: '/extension/latest' })).json().contentHash as string
+    expect(hash).toMatch(/^sha256:[0-9a-f]{64}$/)
+    // The same algorithm as the build and the store script: the store package of another version hashes the same.
+    expect(hash).toBe(await extensionContentHash({ 'manifest.json': manifest('9.9.9'), 'sw.js': enc('x') }))
+    expect(await zipContentHash(zip)).toBe(hash)
+    // A rewritten zip is hashed again.
+    writeFileSync(zip, zipSync({ ...files, 'sw.js': enc('y') }))
+    expect(await zipContentHash(zip)).not.toBe(hash)
   })
 
   it('latest is null when there is none', async () => {

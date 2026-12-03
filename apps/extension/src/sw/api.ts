@@ -1,4 +1,4 @@
-import { EXTENSION_API_VERSION, ExtensionTokenResponse, isReleaseVersion, manifestVersion, type ExtensionSession } from '@yoda/shared'
+import { EXTENSION_API_VERSION, EXTENSION_CONTENT_FILE, ExtensionTokenResponse, isContentHash, isReleaseVersion, manifestVersion, type ExtensionSession } from '@yoda/shared'
 import { getAccess, getRefresh, setAccess, setRefresh } from './secrets'
 import { getProfile, updateProfile } from './store'
 
@@ -122,12 +122,52 @@ const newer = (a: string, b: string) => {
   return false
 }
 
-/** Compares this extension with what the Yoda instance serves and the API version it speaks. */
-export function checkVersion(session: Pick<ExtensionSession, 'apiVersion' | 'latestExtension'>, own: string): 'ok' | 'update_available' | 'api_too_new' {
-  // `own` is the manifest's version_name (1.2.0), never its four-part version (1.2.0.1000).
-  if (!isReleaseVersion(own)) throw new Error(`not a release version: ${own}`)
+/** The store that installed and updates this copy, from its manifest's `update_url` (a store adds it), or null. */
+export type InstallSource = 'chrome' | 'edge' | null
+export function installSource(updateUrl: string | undefined): InstallSource {
+  let host: string
+  try {
+    host = new URL(updateUrl ?? '').hostname
+  } catch {
+    return null
+  }
+  if (host === 'clients2.google.com' || host.endsWith('.google.com')) return 'chrome'
+  if (host === 'edge.microsoft.com' || host.endsWith('.microsoft.com')) return 'edge'
+  return null
+}
+
+/** This copy: its Yoda version (`version_name`), its package content hash (content.json) and its store, if any. */
+export type InstalledPackage = { version: string; contentHash: string | null; store: InstallSource }
+
+export async function installedPackage(): Promise<InstalledPackage> {
+  const m = chrome.runtime.getManifest()
+  let contentHash: string | null = null
+  try {
+    const res = await fetch(chrome.runtime.getURL(EXTENSION_CONTENT_FILE))
+    const body = (await res.json()) as { contentHash?: unknown }
+    if (isContentHash(body.contentHash)) contentHash = body.contentHash
+  } catch {
+    // An older or a dev package without content.json: the version alone decides.
+  }
+  return { version: m.version_name ?? '0.0.0', contentHash, store: installSource(m.update_url) }
+}
+
+/**
+ * Compares this extension with what the Yoda instance serves and the API version it speaks. An update is offered
+ * only for a newer release whose package content differs from this one's: a Yoda version that leaves the extension
+ * as it was is not an update (a store install keeps the version it had). When either side has no content hash (an
+ * older core or package), the version alone decides.
+ */
+export function checkVersion(
+  session: Pick<ExtensionSession, 'apiVersion' | 'latestExtension'>,
+  own: string | Pick<InstalledPackage, 'version' | 'contentHash'>,
+): 'ok' | 'update_available' | 'api_too_new' {
+  const { version, contentHash } = typeof own === 'string' ? { version: own, contentHash: null } : own
+  // `version` is the manifest's version_name (1.2.0), never its four-part version (1.2.0.1000).
+  if (!isReleaseVersion(version)) throw new Error(`not a release version: ${version}`)
   if (session.apiVersion > EXTENSION_API_VERSION) return 'api_too_new'
-  const latest = session.latestExtension?.version
-  if (latest && isReleaseVersion(latest) && isReleaseVersion(own) && newer(latest, own)) return 'update_available'
-  return 'ok'
+  const latest = session.latestExtension
+  if (!latest || !isReleaseVersion(latest.version) || !newer(latest.version, version)) return 'ok'
+  if (contentHash && isContentHash(latest.contentHash) && latest.contentHash === contentHash) return 'ok'
+  return 'update_available'
 }

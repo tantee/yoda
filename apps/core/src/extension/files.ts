@@ -1,7 +1,8 @@
 import { createReadStream } from 'node:fs'
-import { lstat } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isReleaseVersion, manifestVersion, OFFICIAL_EXTENSION_ID, type ExtensionLatest } from '@yoda/shared'
+import { unzipSync } from 'fflate'
+import { extensionContentHash, isReleaseVersion, manifestVersion, OFFICIAL_EXTENSION_ID, type ExtensionLatest } from '@yoda/shared'
 
 /**
  * The release files core may serve: `yoda-tester-<version>.zip` / `.crx`, nothing else (no paths). Releases before
@@ -53,8 +54,34 @@ export async function managedCrxUrl(dirs: readonly string[], version: string, pu
  */
 export async function latestExtension(dirs: readonly string[], version: string, publicUrl: string, officialId: string | null = OFFICIAL_EXTENSION_ID): Promise<ExtensionLatest> {
   const zip = `yoda-tester-${version}.zip`
-  if (!(await findExtensionFile(dirs, zip))) return null
-  return { version, zipUrl: `${downloadBase(publicUrl)}/${zip}`, crxUrl: await managedCrxUrl(dirs, version, publicUrl, officialId) }
+  const file = await findExtensionFile(dirs, zip)
+  if (!file) return null
+  return {
+    version,
+    zipUrl: `${downloadBase(publicUrl)}/${zip}`,
+    crxUrl: await managedCrxUrl(dirs, version, publicUrl, officialId),
+    contentHash: await zipContentHash(file.path),
+  }
+}
+
+const hashes = new Map<string, { size: number; mtimeMs: number; hash: string | null }>()
+
+/**
+ * The package content hash of a release zip (@yoda/shared extension-content.ts: the popup offers an update only when
+ * it differs from the installed package's), or null when the zip cannot be read. Computed once per file version.
+ */
+export async function zipContentHash(path: string): Promise<string | null> {
+  const s = await lstat(path)
+  const known = hashes.get(path)
+  if (known && known.size === s.size && known.mtimeMs === s.mtimeMs) return known.hash
+  let hash: string | null
+  try {
+    hash = await extensionContentHash(unzipSync(await readFile(path)))
+  } catch {
+    hash = null
+  }
+  hashes.set(path, { size: s.size, mtimeMs: s.mtimeMs, hash })
+  return hash
 }
 
 const xmlAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')

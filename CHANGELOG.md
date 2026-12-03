@@ -4,6 +4,24 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.31.1 — 2026-12-03
+
+Yoda Tester's "newer extension" notice now compares what the extension contains, not the Yoda version. Nothing to
+migrate; the runner is unchanged.
+
+- **The notice appears only for a real update.** Yoda now reports the content of the extension it serves
+  (`contentHash` in `/api/extension/latest` and the extension session: a hash of the package's files, the same one
+  the release workflow uses to decide on a store upload). The popup shows "A newer extension" only when that differs
+  from the installed copy. A Yoda release that leaves the extension unchanged no longer prompts anyone to update.
+- **Store installs are told the update comes from the store.** A copy installed from the Chrome Web Store or Edge
+  Add-ons shows "A newer Yoda Tester (x) comes from the Chrome Web Store (or Edge Add-ons): the browser updates it on
+  its own", with no link to install by hand.
+- The package carries its own hash as `content.json`. An older extension, or an older Yoda without `contentHash`,
+  keeps comparing versions as before.
+- **The store upload's content hash is now this one:** it leaves out `content.json`, and from `manifest.json` also
+  `key` and `update_url`, so the self-hosted and the store package hash the same. This release changes the
+  extension, so it goes to the stores once.
+
 ## 1.31.0 — 2026-12-03
 
 The chat gets several conversations per person, a memory for long ones, read-only access to the code, and

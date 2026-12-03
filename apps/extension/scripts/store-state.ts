@@ -3,17 +3,19 @@
 // workflow upload a release's store zip only when its content differs from the last one a store accepted for review:
 // the manifest's version follows the Yoda release, so without this every Yoda release would start a store review.
 //
-// The content hash covers every file of the unpacked store zip, with manifest.json minus `version` and
-// `version_name` (the only fields the Yoda version changes). The build is reproducible (scripts/build.ts: sorted
-// entries, fixed mtimes), and the hash reads the files, not the zip bytes, so the same code always hashes the same.
+// The content hash is the package content hash of @yoda/shared extension-content.ts (also in core's ExtensionLatest
+// and in the package as content.json, for the popup's update check): every file of the unpacked zip but
+// content.json, with manifest.json minus `version`, `version_name`, `key` and `update_url`. The build is
+// reproducible (scripts/build.ts: sorted entries, fixed mtimes), and the hash reads the files, not the zip bytes,
+// so the same code always hashes the same.
 //
 // The record is extension-store-state.json, a GitHub Release asset (never a secret): each run reads the one on the
 // newest final release that has it and writes the new one to the newest of that release and the one it sends.
 //
 //   tsx scripts/store-state.ts hash <store zip>   prints the content hash (the release workflow logs it)
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { extensionContentHash } from '@yoda/shared'
 import { unzipSync } from 'fflate'
 
 export const STATE_ASSET = 'extension-store-state.json'
@@ -34,37 +36,9 @@ export type StoreState = {
 }
 export type State = { schema: 1; package: Package; updatedAt: string; stores: Record<Store, StoreState> }
 
-const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex')
-
-/** JSON with sorted keys: the hash must not depend on key order. */
-function canonical(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`
-  if (v && typeof v === 'object')
-    return `{${Object.keys(v)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`)
-      .join(',')}}`
-  return JSON.stringify(v)
-}
-
-/** The content hash of a store zip: every file, manifest.json without its version fields. */
-export function packageHash(zip: Uint8Array): string {
-  const files = unzipSync(zip)
-  const names = Object.keys(files)
-    .filter((n) => !n.endsWith('/'))
-    .sort()
-  if (!names.includes('manifest.json')) throw new Error('the store zip has no manifest.json')
-  const lines = names.map((name) => {
-    let data: Uint8Array | string = files[name]!
-    if (name === 'manifest.json') {
-      const m = JSON.parse(Buffer.from(data).toString('utf8')) as Record<string, unknown>
-      delete m.version
-      delete m.version_name
-      data = canonical(m)
-    }
-    return `${name}\0${sha256(data)}\n`
-  })
-  return `sha256:${sha256(lines.join(''))}`
+/** The package content hash of a store zip (@yoda/shared extension-content.ts, the same as core's and the popup's). */
+export function packageHash(zip: Uint8Array): Promise<string> {
+  return extensionContentHash(unzipSync(zip))
 }
 
 /** -1, 0 or 1: final release versions (x.y.z) only. */
@@ -142,5 +116,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error('usage: store-state.ts hash <store zip>')
     process.exit(2)
   }
-  console.log(packageHash(readFileSync(zip)))
+  console.log(await packageHash(readFileSync(zip)))
 }

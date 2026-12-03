@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { zipSync } from 'fflate'
+import { unzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { compareVersions, decide, next, packageHash, parseState, type State, type StoreState } from '../scripts/store-state'
 import { type Deps, type Publishers, send, StoreError, type StoreResult } from '../scripts/store'
@@ -13,26 +13,33 @@ const storeZip = (version: string, sw = 'console.log(1)', extra: Record<string, 
   zipSync({ 'manifest.json': [manifest(version, extra), { mtime: epoch }], 'sw.js': [enc(sw), { mtime: epoch }], 'icons/16.png': [enc('png'), { mtime: epoch }] })
 
 describe('packageHash', () => {
-  it('ignores the manifest version, key order and zip metadata', () => {
-    const a = packageHash(storeZip('1.30.0'))
+  it('ignores the manifest version, key order and zip metadata', async () => {
+    const a = await packageHash(storeZip('1.30.0'))
     expect(a).toMatch(/^sha256:[0-9a-f]{64}$/)
-    expect(packageHash(storeZip('1.31.0'))).toBe(a)
-    expect(packageHash(storeZip('1.31.0', 'console.log(1)', {}, new Date('2020-01-01T00:00:00Z')))).toBe(a)
+    expect(await packageHash(storeZip('1.31.0'))).toBe(a)
+    expect(await packageHash(storeZip('1.31.0', 'console.log(1)', {}, new Date('2020-01-01T00:00:00Z')))).toBe(a)
     const reordered = zipSync({ 'sw.js': enc('console.log(1)'), 'icons/16.png': enc('png'), 'manifest.json': enc(JSON.stringify({ version_name: '9.9.9', permissions: ['storage'], version: '9.9.9.1000', name: 'x', manifest_version: 3 })) })
-    expect(packageHash(reordered)).toBe(a)
+    expect(await packageHash(reordered)).toBe(a)
   })
 
-  it('changes with any code, asset or other manifest field', () => {
-    const a = packageHash(storeZip('1.30.0'))
-    expect(packageHash(storeZip('1.30.0', 'console.log(2)'))).not.toBe(a)
-    expect(packageHash(storeZip('1.30.0', 'console.log(1)', { permissions: ['storage', 'tabs'] }))).not.toBe(a)
-    expect(packageHash(zipSync({ 'manifest.json': manifest('1.30.0'), 'sw.js': enc('console.log(1)') }))).not.toBe(a)
+  it('changes with any code, asset or other manifest field', async () => {
+    const a = await packageHash(storeZip('1.30.0'))
+    expect(await packageHash(storeZip('1.30.0', 'console.log(2)'))).not.toBe(a)
+    expect(await packageHash(storeZip('1.30.0', 'console.log(1)', { permissions: ['storage', 'tabs'] }))).not.toBe(a)
+    expect(await packageHash(zipSync({ 'manifest.json': manifest('1.30.0'), 'sw.js': enc('console.log(1)') }))).not.toBe(a)
     // A renamed file is a change even with the same bytes.
-    expect(packageHash(zipSync({ 'manifest.json': manifest('1.30.0'), 'sw.js': enc('console.log(1)'), 'icons/32.png': enc('png') }))).not.toBe(a)
+    expect(await packageHash(zipSync({ 'manifest.json': manifest('1.30.0'), 'sw.js': enc('console.log(1)'), 'icons/32.png': enc('png') }))).not.toBe(a)
   })
 
-  it('refuses a zip without a manifest', () => {
-    expect(() => packageHash(zipSync({ 'sw.js': enc('x') }))).toThrow(/manifest/)
+  it('leaves out key, update_url and content.json: the self-hosted, store and store-installed packages hash the same', async () => {
+    const a = await packageHash(storeZip('1.30.0'))
+    expect(await packageHash(storeZip('1.30.0', 'console.log(1)', { key: 'MIIB', update_url: 'https://clients2.google.com/service/update2/crx' }))).toBe(a)
+    const withContent = zipSync({ ...Object.fromEntries(Object.entries(unzipSync(storeZip('1.30.0')))), 'content.json': enc('{"contentHash":"x"}') })
+    expect(await packageHash(withContent)).toBe(a)
+  })
+
+  it('refuses a zip without a manifest', async () => {
+    await expect(packageHash(zipSync({ 'sw.js': enc('x') }))).rejects.toThrow(/manifest/)
   })
 })
 
