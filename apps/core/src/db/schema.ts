@@ -1923,7 +1923,7 @@ export const infraAudit = pgTable(
 )
 
 /**
- * An infrastructure change (infra assets §6, phase C): the plan an `infra-change` agent task made, who approved which
+ * An infrastructure change (infra assets §6, phases C and D): the plan an `infra-change` agent task made, who approved which
  * plan hash, the merge request (level C) or panel action (level T), and what apply, verify and rollback reported.
  * Also emergency changes people recorded afterwards (D12). Rows are never deleted (a trigger refuses it, §6.9).
  */
@@ -1963,6 +1963,14 @@ export const infraChanges = pgTable(
     appliedAt: timestamp('applied_at', { withTimezone: true }),
     verifyResult: jsonb('verify_result').$type<InfraStepResult>(),
     rollbackResult: jsonb('rollback_result').$type<InfraStepResult>(),
+    /** Production (D7): the written reason, and urgency (approve and merge outside the change window) with its reason. */
+    requestReason: text('request_reason'),
+    urgent: boolean('urgent').notNull().default(false),
+    urgentReason: text('urgent_reason'),
+    /** Emergency records (D12): the review after the fact by a PM or an admin other than the person who recorded it. */
+    reviewedBy: uuid('reviewed_by').references(() => people.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewNote: text('review_note'),
     /** The change this one rolls back. */
     rollbackOf: uuid('rollback_of').references((): AnyPgColumn => infraChanges.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1975,8 +1983,18 @@ export const infraChanges = pgTable(
     check('infra_changes_origin_check', sql`${t.origin} in ('person', 'auto', 'rollback', 'emergency')`),
     check('infra_changes_environment_check', sql`${t.environment} in (${list(AssetEnvironment.options)})`),
     check('infra_changes_assets_check', sql`cardinality(${t.assetIds}) between 1 and 20`),
-    // D5: only a record of an emergency change made outside Yoda names production or a shared host.
-    check('infra_changes_test_like_check', sql`${t.origin} = 'emergency' or ${t.environment} in ('test', 'preview', 'dev')`),
+    // D5: a shared host only in an emergency record; production only in one, or as code asked by a person (or its
+    // rollback) with a written reason: never a panel action, never auto mode (D9).
+    check(
+      'infra_changes_test_like_check',
+      sql`${t.origin} = 'emergency' or ${t.environment} in ('test', 'preview', 'dev') or (${t.environment} = 'prod' and ${t.level} = 'code' and ${t.origin} in ('person', 'rollback') and ${t.step} is null and ${t.requestReason} is not null)`,
+    ),
+    // D7: Yoda approves a production change (and applies it without an unapproved-merge reason) only with at least two
+    // different people (`infra_change_people`, 0048). A merge people made in the code host anyway is recorded with its reason.
+    check(
+      'infra_changes_prod_approvals_check',
+      sql`${t.environment} <> 'prod' or ${t.origin} = 'emergency' or not (${t.state} = 'approved' or (${t.state} in ('applying', 'verifying', 'done') and ${t.reason} is null)) or infra_change_people(${t.approvals}) >= 2`,
+    ),
     uniqueIndex('infra_changes_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
     index('infra_changes_project_idx').on(t.projectId, t.createdAt),
     index('infra_changes_assets_idx').using('gin', t.assetIds),

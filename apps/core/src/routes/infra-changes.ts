@@ -1,4 +1,4 @@
-import { InfraChangeApprove, InfraChangeReject, InfraChangeRequest, InfraChangeRevise, InfraEmergencyRecord, InfraPolicy } from '@yoda/shared'
+import { InfraChangeApprove, InfraChangeReject, InfraChangeRequest, InfraChangeRevise, InfraEmergencyRecord, InfraEmergencyReview, InfraPolicy } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -15,6 +15,7 @@ import {
   recordEmergencyChange,
   rejectInfraChange,
   requestInfraChange,
+  reviewEmergencyChange,
   reviseInfraChange,
 } from '../infra/changes.js'
 import { lockProject } from '../projects/access.js'
@@ -25,7 +26,7 @@ const IdParams = z.object({ id: z.string().uuid() })
 const ListQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) })
 
 /**
- * Infra changes (docs/design/infra-assets-proposal.md §6, phase C): the plan card, its approval, and the change history
+ * Infra changes (docs/design/infra-assets-proposal.md §6, phases C and D): the plan card, its approval, and the change history
  * of a project and of an asset. Staff of the project read them; a DEV or PM asks for a change; who may approve
  * depends on the environment (§6.3). The project's infra policy: its PM lowers the levels, an admin sets the routine
  * actions auto-approved on dev and preview.
@@ -72,8 +73,8 @@ export function infraChangeRoutes(app: FastifyInstance): void {
   app.post('/infra-changes/:id/approve', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
-    const { planHash } = InfraChangeApprove.parse(request.body)
-    await approveInfraChange(app.deps, request.me, id, planHash)
+    const { planHash, blastRadiusAck } = InfraChangeApprove.parse(request.body)
+    await approveInfraChange(app.deps, request.me, id, planHash, { blastRadiusAck })
     return getInfraChange(db(), request.me, id)
   })
 
@@ -92,6 +93,15 @@ export function infraChangeRoutes(app: FastifyInstance): void {
     const { note } = InfraChangeRevise.parse(request.body)
     const next = await reviseInfraChange(app.deps, request.me, id, note)
     return reply.status(201).send(await getInfraChange(db(), request.me, next))
+  })
+
+  /** D12: a PM or an admin reviews an emergency change after the fact. */
+  app.post('/infra-changes/:id/review', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { note } = InfraEmergencyReview.parse(request.body)
+    await reviewEmergencyChange(app.deps, request.me, id, note)
+    return getInfraChange(db(), request.me, id)
   })
 
   app.post('/infra-changes/:id/cancel', async (request) => {
@@ -123,10 +133,11 @@ export function infraChangeRoutes(app: FastifyInstance): void {
     return runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
       await lockProject(ctx.tx, id)
       const current = await policyOf(ctx.tx, id)
-      // The auto-approved routines and the files changes as code may touch are an admin's (D8, §6.5).
+      // The auto-approved routines, the files changes as code may touch and the change windows are an admin's (D7, D8, §6.5).
       const sameList = [...current.autoApprove].sort().join(',') === [...next.autoApprove].sort().join(',')
       const samePaths = JSON.stringify(current.codePaths) === JSON.stringify(next.codePaths)
-      if ((!sameList || !samePaths) && !me.isAdmin) throw forbidden()
+      const sameWindows = JSON.stringify(current.changeWindows) === JSON.stringify(next.changeWindows)
+      if ((!sameList || !samePaths || !sameWindows) && !me.isAdmin) throw forbidden()
       const linked = new Set((await ctx.tx.select({ id: projectRepos.id }).from(projectRepos).where(eq(projectRepos.projectId, id))).map((r) => r.id))
       if (next.codePaths.some((c) => !linked.has(c.repoId))) throw new HttpError(422, { error: 'bad_request', reason: 'repo_not_linked' })
       await ctx.tx.update(projects).set({ infraPolicy: next }).where(eq(projects.id, id))

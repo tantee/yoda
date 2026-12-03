@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { RoutineInfraAction, type InfraPolicy, type ProjectDetail, type Repo } from '@yoda/shared'
+import { InfraChangeEnvironment, InfraChangeWindow, RoutineInfraAction, type InfraPolicy, type ProjectDetail, type Repo } from '@yoda/shared'
 import { changeErrorText } from '~/utils/infraChanges'
 
 /**
  * นโยบายการเปลี่ยนแปลง (infra assets §6.5, D8): how far the AI may go per environment (the PM lowers it: read only, as
  * code, or direct on test-like environments; production is never direct), and the routine actions auto-approved on
  * dev and preview, and the files a change as code may touch per repository and environment (both admins only; a
- * change as code whose MR touches any other file is refused).
+ * change as code whose MR touches any other file is refused), and the change windows per environment (production needs
+ * one, D7): all admins only.
  */
 const props = defineProps<{ modelValue: boolean; projectId: string; isAdmin: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [InfraPolicy] }>()
@@ -37,6 +38,11 @@ watch(() => props.modelValue, async (open) => {
 }, { immediate: true })
 
 const testLike = ['test', 'preview', 'dev'] as const
+const pathEnvs = InfraChangeEnvironment.options
+const envItems = computed(() => pathEnvs.map((e) => ({ value: e, title: t(`infra.env.${e}`) })))
+const dayItems = computed(() => [1, 2, 3, 4, 5, 6, 7].map((d) => ({ value: d, title: t(`infra.changes.policy.day.${d}`) })))
+const addWindow = () => policy.value?.changeWindows.push({ environment: 'prod', days: [1, 2, 3, 4, 5], start: '07:00', end: '17:00' })
+const badWindow = computed(() => !!policy.value?.changeWindows.some((w) => !InfraChangeWindow.safeParse(w).success))
 const levelItems = computed(() => (['read', 'code', 'panel'] as const).map((v) => ({ value: v, title: t(`infra.changes.policy.level.${v}`) })))
 const prodItems = computed(() => (['read', 'code'] as const).map((v) => ({ value: v, title: t(`infra.changes.policy.level.${v}`) })))
 const routineItems = computed(() => RoutineInfraAction.options.map((v) => ({ value: v, title: t(`infra.changes.routine.${v}`) })))
@@ -47,7 +53,7 @@ async function save() {
   error.value = ''
   try {
     const codePaths = Object.entries(paths.value).flatMap(([k, v]) => {
-      const [repoId, environment] = k.split(':') as [string, (typeof testLike)[number]]
+      const [repoId, environment] = k.split(':') as [string, (typeof pathEnvs)[number]]
       const globs = v.split('\n').map((x) => x.trim()).filter(Boolean)
       return globs.length ? [{ repoId, environment, paths: globs }] : []
     })
@@ -85,7 +91,7 @@ async function save() {
         <p class="text-caption text-medium-emphasis mb-2">{{ isAdmin ? t('infra.changes.policy.codePathsHint') : t('infra.changes.policy.adminOnly') }}</p>
         <template v-for="r in repos" :key="r.id">
           <v-textarea
-            v-for="e in testLike"
+            v-for="e in pathEnvs"
             :key="`${r.id}:${e}`"
             v-model="paths[`${r.id}:${e}`]"
             :label="`${r.path} · ${t(`infra.env.${e}`)}`"
@@ -97,10 +103,28 @@ async function save() {
           />
         </template>
       </template>
+      <h3 class="text-subtitle-2 mt-4 mb-1">{{ t('infra.changes.policy.windows') }}</h3>
+      <p class="text-caption text-medium-emphasis mb-2">{{ isAdmin ? t('infra.changes.policy.windowsHint') : t('infra.changes.policy.adminOnly') }}</p>
+      <div v-for="(w, i) in policy.changeWindows" :key="i" class="window-row" data-testid="infra-policy-window">
+        <v-select v-model="w.environment" :items="envItems" :label="t('infra.changes.dialog.environment')" :disabled="!isAdmin" density="compact" />
+        <v-select v-model="w.days" :items="dayItems" :label="t('infra.changes.policy.days')" :disabled="!isAdmin" multiple chips density="compact" />
+        <v-text-field v-model="w.start" type="time" :label="t('infra.changes.policy.start')" :disabled="!isAdmin" density="compact" />
+        <v-text-field v-model="w.end" type="time" :label="t('infra.changes.policy.end')" :disabled="!isAdmin" density="compact" />
+        <v-btn v-if="isAdmin" icon="mdi-close" variant="text" size="small" :aria-label="t('infra.changes.policy.removeWindow')" @click="policy.changeWindows.splice(i, 1)" />
+      </div>
+      <v-btn v-if="isAdmin" size="small" variant="text" prepend-icon="mdi-plus" data-testid="infra-policy-add-window" @click="addWindow">{{ t('infra.changes.policy.addWindow') }}</v-btn>
+      <p v-if="badWindow" class="text-caption text-error mb-0">{{ t('infra.changes.policy.badWindow') }}</p>
     </template>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</v-btn>
-      <v-btn color="primary" :disabled="!policy" :loading="busy" data-testid="infra-policy-save" @click="save">{{ t('common.save') }}</v-btn>
+      <v-btn color="primary" :disabled="!policy || badWindow" :loading="busy" data-testid="infra-policy-save" @click="save">{{ t('common.save') }}</v-btn>
     </template>
   </AppDialog>
 </template>
+
+<style scoped>
+.window-row { display: grid; grid-template-columns: 1fr 2fr 1fr 1fr auto; gap: 8px; align-items: center; }
+@media (max-width: 599px) {
+  .window-row { grid-template-columns: 1fr 1fr; }
+}
+</style>

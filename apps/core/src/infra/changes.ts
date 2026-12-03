@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
 import {
+  changeWindowOpen,
+  changeWindowsFor,
   codePathsFor,
   DEFAULT_INFRA_POLICY,
   findSecret,
   INFRA_CHANGE_LIVE_STATES,
   INFRA_CHANGE_RUNNER_VERSION,
+  INFRA_PROD_APPROVERS,
   INFRA_PLAN_TIMEOUT_MINUTES,
   INFRA_PLAN_VALID_HOURS,
   INFRA_STEP_TIMEOUT_MINUTES,
@@ -26,6 +29,7 @@ import {
   type Me,
   type RecordInfraVerificationInput,
   type ReportInfraStepInput,
+  type TestLikeEnvironment,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNotNull, lt, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
@@ -59,8 +63,11 @@ import { scrubText } from './secrets.js'
  *   records the instance as it was, applies through the CI-scoped token, verifies through the panel's status and
  *   audit, and on failure a rollback change restores what was there.
  *
- * Production and shared hosts are never changed here (D5, phase D). Auto mode may plan, never apply (D9): an `auto`
- * change is never auto-approved. Drift is never fixed automatically (D11): nothing here starts from drift. Patient
+ * Production (phase D) is changed as code only (D5): a written reason, at least two approvers who neither asked nor
+ * ran the plan (the project's PM, and an owner of each affected asset or an admin; a patient-data asset its own
+ * owner), inside the environment's change window unless marked urgent (D7), never approved in the code host (the
+ * production pipeline's own protected approval decides). Shared hosts are never changed here. Auto mode may plan,
+ * never apply (D9): an `auto` change is never auto-approved and never production. Drift is never fixed automatically (D11): nothing here starts from drift. Patient
  * data (D14): no level T on such assets, and an owner of each one must approve. Limits (D15): 20 assets, one change in
  * flight per environment, plans valid 24 hours, 30-minute steps. Rows are never deleted.
  */
@@ -137,6 +144,10 @@ type ChangeSpec = {
   goal: string
   timeoutMinutes?: number
   rollbackOf?: string | null
+  /** Production: the written reason (D7); urgency lets approval and merge happen outside the change window. */
+  requestReason?: string | null
+  urgent?: boolean
+  urgentReason?: string | null
 }
 
 /**
@@ -150,6 +161,13 @@ async function insertChange(ctx: WorkCtx, spec: ChangeSpec): Promise<string> {
   if (project.noAi) throw invalidState('no_ai')
   const policy = await policyOf(tx, spec.projectId)
   if (!infraLevelAllowed(policy, spec.environment, spec.level)) throw unprocessable('level_not_allowed')
+  if (spec.environment === 'prod') {
+    // D9: auto mode never reaches production; D7: a written reason and an admin's change window.
+    if (spec.origin === 'auto') throw invalidState('auto_never_prod')
+    if (!spec.requestReason || spec.requestReason.trim().length < 10) throw unprocessable('reason_required')
+    if (!changeWindowsFor(policy, 'prod').length) throw invalidState('no_change_window')
+  }
+  if (spec.urgent && (!spec.urgentReason || spec.urgentReason.trim().length < 10)) throw unprocessable('urgent_reason_required')
   for (const a of spec.assets) {
     if (a.noAi) throw unprocessable('asset_no_ai')
     if (a.environment !== spec.environment) throw unprocessable('asset_environment')
@@ -209,18 +227,29 @@ async function insertChange(ctx: WorkCtx, spec: ChangeSpec): Promise<string> {
       assetIds: spec.assets.map((a) => a.id),
       repoId: spec.level === 'code' ? spec.repoId : null,
       rollbackOf: spec.rollbackOf ?? null,
+      requestReason: spec.requestReason?.trim() || null,
+      urgent: !!spec.urgent,
+      urgentReason: spec.urgent ? spec.urgentReason!.trim() : null,
     })
     .returning({ id: infraChanges.id })
   await changeEvent(ctx, { id: row!.id, projectId: spec.projectId }, 'infra.change.requested', {
-    payload: { agentTaskId, environment: spec.environment, level: spec.level, assets: spec.assets.length, origin: spec.origin, ...(spec.rollbackOf ? { rollbackOf: spec.rollbackOf } : {}) },
+    payload: {
+      agentTaskId,
+      environment: spec.environment,
+      level: spec.level,
+      assets: spec.assets.length,
+      origin: spec.origin,
+      ...(spec.rollbackOf ? { rollbackOf: spec.rollbackOf } : {}),
+      ...(spec.urgent ? { urgent: true } : {}),
+    },
   })
   return row!.id
 }
 
 /**
  * `POST /projects/:id/infra-changes`: a DEV or PM of the project (D8; they grant the plan's branch write by asking)
- * asks for a change to a test, preview or dev environment. 409 `change_in_flight` while another change of that
- * environment is open.
+ * asks for a change to a test, preview or dev environment, or to production as code with a written reason (D5, D7).
+ * 409 `change_in_flight` while another change of that environment (or of one of its assets) is open.
  */
 export async function requestInfraChange(deps: WorkDeps, me: Me, projectId: string, raw: InfraChangeRequest): Promise<string> {
   const input = InfraChangeRequest.parse(raw)
@@ -241,6 +270,9 @@ export async function requestInfraChange(deps: WorkDeps, me: Me, projectId: stri
         repoId: input.repoId ?? null,
         goal: input.goal,
         timeoutMinutes: input.timeoutMinutes,
+        requestReason: input.reason ?? null,
+        urgent: input.urgent,
+        urgentReason: input.urgentReason ?? null,
       })
     })
   } catch (err) {
@@ -256,13 +288,14 @@ export async function requestInfraChange(deps: WorkDeps, me: Me, projectId: stri
 export async function requestAutoInfraChange(
   deps: WorkDeps,
   projectId: string,
-  input: { goal: string; environment: InfraChangeEnvironment; assetIds: string[]; onBehalfOf: string; drift?: boolean },
+  input: { goal: string; environment: TestLikeEnvironment; assetIds: string[]; onBehalfOf: string; drift?: boolean },
 ): Promise<string> {
   if (input.drift) throw invalidState('drift_not_auto_fixed')
   return runWork(deps, system, async (ctx) => {
     await lockProject(ctx.tx, projectId, 'share')
     const [p] = await ctx.tx.select({ autonomy: projects.autonomy }).from(projects).where(eq(projects.id, projectId))
     if (p?.autonomy !== 'auto-assign') throw invalidState('not_auto_assign')
+    if ((input.environment as string) === 'prod') throw invalidState('auto_never_prod')
     const assets = await scopeAssets(ctx.tx, projectId, input.assetIds)
     return insertChange(ctx, { projectId, requestedBy: input.onBehalfOf, origin: 'auto', environment: input.environment, level: 'panel', assets, repoId: null, goal: input.goal })
   })
@@ -295,7 +328,45 @@ export async function recordEmergencyChange(deps: WorkDeps, me: Me, projectId: s
       })
       .returning({ id: infraChanges.id })
     await changeEvent(ctx, { id: row!.id, projectId }, 'infra.emergency.recorded', { payload: { environment: input.environment, assets: assets.length, happenedAt: input.happenedAt } })
+    // D12: people review a break-glass change after the fact: the project's PMs and the assets' owners are told.
+    const reviewers = new Set((await membersWithRole(ctx.tx, projectId, ['PM'])).filter((id) => id !== me.id))
+    for (const a of assets) for (const o of a.owners) if (o.personId && o.personId !== me.id) reviewers.add(o.personId)
+    for (const personId of reviewers) {
+      await notify(ctx, {
+        personId,
+        kind: 'infra_alert',
+        title: 'มีการแก้ไขโครงสร้างพื้นฐานฉุกเฉิน รอการตรวจทาน',
+        body: [...input.summary.replace(/\s+/g, ' ')].slice(0, 200).join(''),
+        link: `/infra/changes/${row!.id}`,
+        dedupeKey: `infra-emergency:${row!.id}`,
+      })
+    }
     return row!.id
+  })
+}
+
+/** The people with one of `roles` in the project. */
+async function membersWithRole(db: Conn, projectId: string, roles: string[]): Promise<string[]> {
+  const rows = await db
+    .select({ personId: projectMembers.personId })
+    .from(projectMembers)
+    .where(and(eq(projectMembers.projectId, projectId), sql`${projectMembers.roles} && array[${sql.join(roles.map((r) => sql`${r}`), sql`, `)}]::text[]`))
+  return rows.map((r) => r.personId)
+}
+
+/**
+ * `POST /infra-changes/:id/review` (D12): a PM of the project, or an admin, other than the person who recorded it,
+ * reviews an emergency change after the fact (what was done and why). Once.
+ */
+export async function reviewEmergencyChange(deps: WorkDeps, me: Me, id: string, note: string): Promise<void> {
+  if (findSecret(note)) throw unprocessable('secret_value')
+  await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const c = await lockForPerson(ctx.tx, me, id)
+    if (c.origin !== 'emergency' || c.state !== 'recorded' || c.reviewedAt) throw invalidState('not_reviewable')
+    if (!me.isAdmin && !(await rolesOf(ctx.tx, me, c.projectId)).includes('PM')) throw forbidden()
+    if (c.requestedBy === me.id) throw new HttpError(403, { error: 'forbidden', reason: 'self_review' })
+    await ctx.tx.update(infraChanges).set({ reviewedBy: me.id, reviewedAt: sql`now()`, reviewNote: note.trim(), updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
+    await changeEvent(ctx, c, 'infra.emergency.reviewed', { payload: { by: me.id, environment: c.environment } })
   })
 }
 
@@ -312,7 +383,9 @@ export async function infraChangeBrief(db: Conn, agentTaskId: string): Promise<s
   const lines = [
     '# Infrastructure change to plan',
     '',
-    `- Environment: **${c.environment}** (never production).`,
+    c.environment === 'prod'
+      ? '- Environment: **production**. As code only: two people approve the MR in Yoda, and the production pipeline has its own protected approval. Keep the change minimal and say exactly how to revert it.'
+      : `- Environment: **${c.environment}** (a test-like environment, not production).`,
     c.level === 'code'
       ? '- Level: **as code**. Change the files of the repository you may write; the pipeline applies after people approve and merge. No panel action.'
       : '- Level: **direct on a test-like environment**, through infra-control-panel. Give the panel action in the plan; leave repositories alone.',
@@ -332,6 +405,7 @@ export async function infraChangeBrief(db: Conn, agentTaskId: string): Promise<s
     lines.push('- Files you may change (an MR touching any other file is refused):')
     for (const g of globs) lines.push(`  - \`${g}\``)
   }
+  if (c.requestReason) lines.push(`- Why it is needed (from the person who asked): ${c.requestReason.replace(/\s+/g, ' ').slice(0, 500)}`)
   if (c.rollbackOf) lines.push('- This change rolls back an earlier one that failed: plan exactly the revert, nothing else.')
   lines.push('', 'Call propose_infra_change with the plan before you finish. Nothing is applied until people approve it.', '')
   return lines.join('\n')
@@ -427,13 +501,18 @@ type Guarded = Pick<AssetRow, 'id' | 'environment' | 'holdsPatientData' | 'noAi'
  * protects each asset (environment, patient data, AI flag, owners, D14). An asset edited after planning changes the
  * hash: approval and the infra runner's steps then refuse the plan (`plan_changed`).
  */
-export function planHashOf(c: Pick<InfraChangeRow, 'plan' | 'mergeRequest' | 'level' | 'environment' | 'assetIds'>, assets: Guarded[]): string {
+export function planHashOf(
+  c: Pick<InfraChangeRow, 'plan' | 'mergeRequest' | 'level' | 'environment' | 'assetIds'> & Partial<Pick<InfraChangeRow, 'requestReason' | 'urgent' | 'urgentReason'>>,
+  assets: Guarded[],
+): string {
   const guard = [...assets]
     .sort((a, b) => a.id.localeCompare(b.id))
     .map((a) => ({ id: a.id, environment: a.environment, patient: a.holdsPatientData, noAi: a.noAi, owners: a.owners.map((o) => o.personId ?? `team:${o.team ?? ''}`).sort() }))
   const mergeRequest = c.mergeRequest ? { url: c.mergeRequest.url, iid: c.mergeRequest.iid, path: c.mergeRequest.path, commit: c.mergeRequest.commit } : null
+  // Production (and urgent changes): approvers also sign the written reason and the urgency.
+  const request = c.environment === 'prod' || c.urgent ? { reason: c.requestReason ?? null, urgent: !!c.urgent, urgentReason: c.urgentReason ?? null } : undefined
   return createHash('sha256')
-    .update(stable({ plan: c.plan, mergeRequest, level: c.level, environment: c.environment, assets: [...c.assetIds].sort(), guard }))
+    .update(stable({ plan: c.plan, mergeRequest, level: c.level, environment: c.environment, assets: [...c.assetIds].sort(), guard, request }))
     .digest('hex')
 }
 
@@ -474,13 +553,13 @@ async function finalizePlan(ctx: WorkCtx, c: InfraChangeRow): Promise<void> {
  */
 async function autoApproval(db: Conn, c: InfraChangeRow, assets: AssetRow[]): Promise<InfraChangeApproval | null> {
   const plan = c.plan
-  if (!plan || !plan.dryRun.ok || c.level !== 'panel' || !plan.panelDryRun || !plan.panel) return null
+  if (!plan || !plan.dryRun.ok || c.level !== 'panel' || !plan.panelDryRun || !plan.panel || c.environment === 'prod') return null
   if (assets.some((a) => a.holdsPatientData)) return null
   if (c.origin !== 'person' || (c.environment !== 'dev' && c.environment !== 'preview') || !plan.routine) return null
   const policy = await policyOf(db, c.projectId)
   if (!policy.autoApprove.includes(plan.routine)) return null
   if (!(await routineAllowed(db, c))) return null
-  return { personId: null, name: 'auto', at: new Date().toISOString(), planHash: c.planHash!, auto: true, prefilled: false, codeHost: null, commit: null }
+  return { personId: null, name: 'auto', at: new Date().toISOString(), planHash: c.planHash!, auto: true, prefilled: false, codeHost: null, commit: null, as: null, blastRadiusAck: false }
 }
 
 /** An image reference without its tag or digest (`registry/app/api:2` → `registry/app/api`). */
@@ -538,35 +617,75 @@ export async function routineAllowed(db: Conn, c: Pick<InfraChangeRow, 'plan' | 
 // Approval
 // ---------------------------------------------------------------------------------------------------------------
 
+type Right = 'ok' | 'not_approver' | 'owner_approval_needed' | 'self_approval' | 'already_approved'
+type ApprovalAs = NonNullable<InfraChangeApproval['as']>
+
 /**
- * May `me` approve (§6.3, D8, D14): on `dev` and `preview` a DEV or PM of the project; on `test` also an owner of an
- * affected asset. Every patient-data asset also needs its owner (or an admin). The secretary, schedules and presets
- * never approve: only a person reaches this.
+ * May `me` approve (§6.3, D7, D8, D14)? On `dev` and `preview` a DEV or PM of the project; on `test` also an owner of
+ * an affected asset. Every patient-data asset also needs its owner (or an admin). Production: the project's PM, an
+ * owner of an affected asset, or an admin; never the person who asked or whose runner ran the plan, and once per
+ * person (`prodProgress` says what is still missing). The secretary, schedules and presets never approve: only a
+ * person reaches this.
  */
-async function approvalRight(db: Conn, me: Me, c: InfraChangeRow, assets: AssetRow[]): Promise<'ok' | 'not_approver' | 'owner_approval_needed'> {
-  if (!me.isStaff) return 'not_approver'
+async function approvalRight(db: Conn, me: Me, c: InfraChangeRow, assets: AssetRow[]): Promise<{ right: Right; as: ApprovalAs | null }> {
+  if (!me.isStaff) return { right: 'not_approver', as: null }
   const roles = await rolesOf(db, me, c.projectId)
+  const owned = assets.filter((a) => a.owners.some((o) => o.personId === me.id)).map((a) => a.id)
+  if (c.environment === 'prod') {
+    // D7: the PM is a real member with the PM role (an admin counts as PM elsewhere, here only as an admin).
+    const [member] = await db.select({ roles: projectMembers.roles }).from(projectMembers).where(and(eq(projectMembers.projectId, c.projectId), eq(projectMembers.personId, me.id)))
+    const as: ApprovalAs = { pm: (member?.roles ?? []).includes('PM'), owner: owned, admin: me.isAdmin }
+    if (!as.pm && !as.owner.length && !as.admin) return { right: 'not_approver', as: null }
+    if (me.id === c.requestedBy || me.id === (await planRunOwner(db, c.agentTaskId))) return { right: 'self_approval', as }
+    if (c.approvals.some((x) => x.personId === me.id && x.planHash === c.planHash)) return { right: 'already_approved', as }
+    return { right: 'ok', as }
+  }
   const devPm = roles.includes('DEV') || roles.includes('PM')
-  const owner = assets.some((a) => a.owners.some((o) => o.personId === me.id))
-  if (!(devPm || (c.environment === 'test' && owner))) return 'not_approver'
+  if (!(devPm || (c.environment === 'test' && owned.length))) return { right: 'not_approver', as: null }
   const patient = assets.filter((a) => a.holdsPatientData)
-  if (patient.length && !me.isAdmin && !patient.every((a) => a.owners.some((o) => o.personId === me.id))) return 'owner_approval_needed'
-  return 'ok'
+  if (patient.length && !me.isAdmin && !patient.every((a) => a.owners.some((o) => o.personId === me.id))) return { right: 'owner_approval_needed', as: null }
+  return { right: 'ok', as: null }
 }
 
-/** The DEVs and PMs of the project, and on test the owners of the affected assets, told a plan waits for them. */
+/**
+ * Production approvals so far (D7, D14): complete when at least two different people approved this plan hash, one of
+ * them the project's PM, and every affected asset is covered by someone else than that PM: an owner of it, or an admin
+ * (a patient-data asset only by its own owner). `needs` names what is missing.
+ */
+export function prodProgress(
+  c: Pick<InfraChangeRow, 'approvals' | 'planHash'>,
+  assets: Pick<AssetRow, 'id' | 'name' | 'holdsPatientData'>[],
+): { complete: boolean; needs: string[] } {
+  const signed = c.approvals.filter((a) => !a.auto && !!a.personId && !!a.as && a.planHash === c.planHash)
+  const people = new Set(signed.map((a) => a.personId))
+  const covers = (x: InfraChangeApproval, asset: (typeof assets)[number]) => x.as!.owner.includes(asset.id) || (x.as!.admin && !asset.holdsPatientData)
+  const pms = signed.filter((a) => a.as!.pm)
+  const uncovered = (without: string | null) => assets.filter((asset) => !signed.some((x) => x.personId !== without && covers(x, asset)))
+  const complete = people.size >= INFRA_PROD_APPROVERS && pms.some((p) => uncovered(p.personId).length === 0)
+  if (complete) return { complete, needs: [] }
+  const needs: string[] = []
+  if (!pms.length) needs.push('prod_pm')
+  // With one PM approval, the owners must be other people; with several, any of them may stand as the PM.
+  const missing = pms.length === 1 ? uncovered(pms[0]!.personId) : uncovered(null)
+  for (const a of missing) needs.push(`prod_owner:${a.name}`)
+  if (people.size < INFRA_PROD_APPROVERS || (!needs.length && pms.length)) needs.push('prod_second_person')
+  return { complete, needs }
+}
+
+/**
+ * Who is told a plan waits for them: the DEVs and PMs of the project, and on test (or with patient data) the owners
+ * of the affected assets. Production: its PMs and the assets' owners (never the person who asked).
+ */
 async function notifyApprovers(ctx: WorkCtx, c: InfraChangeRow, assets: AssetRow[]): Promise<void> {
-  const members = await ctx.tx
-    .select({ personId: projectMembers.personId })
-    .from(projectMembers)
-    .where(and(eq(projectMembers.projectId, c.projectId), sql`${projectMembers.roles} && array['DEV', 'PM']::text[]`))
-  const ids = new Set(members.map((m) => m.personId))
-  if (c.environment === 'test' || assets.some((a) => a.holdsPatientData)) for (const a of assets) for (const o of a.owners) if (o.personId) ids.add(o.personId)
+  const prod = c.environment === 'prod'
+  const ids = new Set(await membersWithRole(ctx.tx, c.projectId, prod ? ['PM'] : ['DEV', 'PM']))
+  if (prod || c.environment === 'test' || assets.some((a) => a.holdsPatientData)) for (const a of assets) for (const o of a.owners) if (o.personId) ids.add(o.personId)
+  if (prod && c.requestedBy) ids.delete(c.requestedBy)
   for (const personId of ids) {
     await notify(ctx, {
       personId,
       kind: 'proposal_pending',
-      title: 'รออนุมัติการเปลี่ยนแปลงโครงสร้างพื้นฐาน',
+      title: prod ? 'รออนุมัติการเปลี่ยนแปลงระบบใช้งานจริง (ต้องอนุมัติ 2 คน)' : 'รออนุมัติการเปลี่ยนแปลงโครงสร้างพื้นฐาน',
       body: [...(c.plan?.summary ?? c.goal).replace(/\s+/g, ' ')].slice(0, 200).join(''),
       link: `/infra/changes/${c.id}`,
       dedupeKey: `infra-change:${c.id}:${c.planHash ?? ''}`,
@@ -591,6 +710,12 @@ async function approveRow(ctx: WorkCtx, c: InfraChangeRow, approval: InfraChange
   await changeEvent(ctx, c, 'infra.change.approved', {
     payload: { planHash: approval.planHash, by: approval.personId, auto: approval.auto, prefilled: approval.prefilled },
   })
+}
+
+/** Production: one of the approvals it needs (D7); the change waits for the rest. */
+async function signRow(ctx: WorkCtx, c: InfraChangeRow, approval: InfraChangeApproval, needs: string[]): Promise<void> {
+  await ctx.tx.update(infraChanges).set({ approvals: [...c.approvals, approval], updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
+  await changeEvent(ctx, c, 'infra.change.signed', { payload: { planHash: approval.planHash, by: approval.personId, as: approval.as, needs } })
 }
 
 /** Locks a change for a person who sees its project. */
@@ -630,10 +755,10 @@ async function mrCheck(deps: MrDeps, id: string): Promise<MrCheck | null> {
  * policy's paths for the environment (`paths_out_of_scope`, logged). The approval is bound to that head commit; it is
  * also given in the code host, unless the approver asked for the change or ran its plan (no self-approval, §6.3).
  */
-export async function approveInfraChange(deps: MrDeps, me: Me, id: string, planHash: string): Promise<void> {
+export async function approveInfraChange(deps: MrDeps, me: Me, id: string, planHash: string, opts: { blastRadiusAck?: boolean } = {}): Promise<void> {
   const now = nowOf(deps)
   const check = await mrCheck(deps, id)
-  type Out = { kind: 'expired' } | { kind: 'refused'; c: InfraChangeRow; outside: string[] } | { kind: 'approved'; c: InfraChangeRow }
+  type Out = { kind: 'expired' } | { kind: 'signed' } | { kind: 'refused'; c: InfraChangeRow; outside: string[] } | { kind: 'approved'; c: InfraChangeRow }
   const out = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx): Promise<Out> => {
     const c = await lockForPerson(ctx.tx, me, id)
     if (c.state !== 'awaiting_approval') throw invalidState('not_awaiting_approval')
@@ -643,24 +768,50 @@ export async function approveInfraChange(deps: MrDeps, me: Me, id: string, planH
     }
     const assets = await assetsOf(ctx.tx, c.assetIds)
     if (c.planHash !== planHash || planHashOf(c, assets) !== c.planHash) throw invalidState('plan_changed')
+    const policy = await policyOf(ctx.tx, c.projectId)
+    // D7: inside the environment's change window, unless the change was marked urgent with a reason.
+    if (!c.urgent && !changeWindowOpen(policy, c.environment, now)) throw invalidState('outside_change_window')
+    if (c.environment === 'prod' && !opts.blastRadiusAck) throw unprocessable('blast_radius_ack_required')
     let commit: string | null = null
     if (c.level === 'code') {
       if (!check || 'error' in check) throw invalidState(check && 'error' in check ? check.error : 'head_unknown')
       const planned = c.mergeRequest?.commit
       if (planned && !check.headSha.startsWith(planned) && !planned.startsWith(check.headSha)) throw invalidState('plan_changed')
-      const globs = codePathsFor(await policyOf(ctx.tx, c.projectId), c.repoId!, c.environment)
+      const globs = codePathsFor(policy, c.repoId!, c.environment)
       const outside = check.files.filter((f) => !globs.some((g) => pathGlobMatches(g, f)))
       if (outside.length) return { kind: 'refused', c, outside }
       commit = check.headSha
     }
-    const right = await approvalRight(ctx.tx, me, c, assets)
-    if (right === 'owner_approval_needed') throw new HttpError(403, { error: 'forbidden', reason: 'owner_approval_needed' })
+    const { right, as } = await approvalRight(ctx.tx, me, c, assets)
+    if (right === 'owner_approval_needed' || right === 'self_approval') throw new HttpError(403, { error: 'forbidden', reason: right })
+    if (right === 'already_approved') throw invalidState('already_approved')
     if (right !== 'ok') throw forbidden()
     const [person] = await ctx.tx.select({ name: people.displayName }).from(people).where(eq(people.id, me.id))
-    await approveRow(ctx, c, { personId: me.id, name: person?.name ?? '', at: now.toISOString(), planHash, auto: false, prefilled: false, codeHost: null, commit })
+    const approval: InfraChangeApproval = {
+      personId: me.id,
+      name: person?.name ?? '',
+      at: now.toISOString(),
+      planHash,
+      auto: false,
+      prefilled: false,
+      // Production is never approved in the code host: its pipeline's own protected approval decides (D7).
+      codeHost: c.environment === 'prod' ? 'production' : null,
+      commit,
+      as,
+      blastRadiusAck: c.environment === 'prod',
+    }
+    if (c.environment === 'prod') {
+      const progress = prodProgress({ approvals: [...c.approvals, approval], planHash: c.planHash }, assets)
+      if (!progress.complete) {
+        await signRow(ctx, c, approval, progress.needs)
+        return { kind: 'signed' }
+      }
+    }
+    await approveRow(ctx, c, approval)
     return { kind: 'approved', c }
   })
   if (out.kind === 'expired') throw invalidState('plan_expired')
+  if (out.kind === 'signed') return
   if (out.kind === 'refused') {
     await runWork(deps, { id: me.id, kind: 'person' }, (ctx) =>
       changeEvent(ctx, out.c, 'infra.change.refused', { reason: 'paths_out_of_scope', payload: { files: out.outside.slice(0, 20).map((f) => f.slice(0, 200)), count: out.outside.length } }),
@@ -668,7 +819,7 @@ export async function approveInfraChange(deps: MrDeps, me: Me, id: string, planH
     throw invalidState('paths_out_of_scope')
   }
   const c = out.c
-  if (c.level === 'code' && c.mergeRequest && c.repoId) await approveInHost(deps, c, me.id)
+  if (c.level === 'code' && c.mergeRequest && c.repoId && c.environment !== 'prod') await approveInHost(deps, c, me.id)
 }
 
 /** The person whose runner ran the plan (pushed the MR's commits with their credentials). */
@@ -721,7 +872,7 @@ export async function rejectInfraChange(deps: WorkDeps, me: Me, id: string, reas
     const c = await lockForPerson(ctx.tx, me, id)
     if (c.state !== 'awaiting_approval') throw invalidState('not_awaiting_approval')
     const assets = await ctx.tx.select().from(infraAssets).where(inArray(infraAssets.id, c.assetIds))
-    if ((await approvalRight(ctx.tx, me, c, assets)) === 'not_approver' && c.requestedBy !== me.id) throw forbidden()
+    if ((await approvalRight(ctx.tx, me, c, assets)).right === 'not_approver' && c.requestedBy !== me.id) throw forbidden()
     await ctx.tx.update(infraChanges).set({ state: 'rejected', reason: why, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
     await changeEvent(ctx, c, 'infra.change.rejected', { reason: why, payload: { by: me.id, note: reason.slice(0, 500) } })
     return c
@@ -739,6 +890,8 @@ export async function reviseInfraChange(deps: WorkDeps, me: Me, id: string, note
     level: c.level as InfraChangeLevel,
     assetIds: c.assetIds,
     ...(c.repoId ? { repoId: c.repoId } : {}),
+    ...(c.requestReason ? { reason: c.requestReason } : {}),
+    ...(c.urgent ? { urgent: true, urgentReason: c.urgentReason ?? '' } : {}),
   })
 }
 
@@ -771,23 +924,28 @@ export async function cancelInfraChange(deps: WorkDeps, me: Me, id: string): Pro
 /**
  * A code-host MR was merged: the change as code is now applying (its pipeline runs). The merge must land the head
  * commit people approved in Yoda; a merge before approval (`merged_without_yoda_approval`) or of another head
- * (`merged_commit_differs`) is recorded as an audit event (`infra.change.merged_unapproved`) and told to the people
+ * (`merged_commit_differs`), or outside the environment's change window when the change is not urgent
+ * (`merged_outside_window`), is recorded as an audit event (`infra.change.merged_unapproved`) and told to the people
  * who asked and approved. `shas.merge` is the commit that reached the default branch (the pipeline's).
  */
-export async function infraMrMerged(ctx: WorkCtx, repoId: string, iid: number, shas: { head: string | null; merge: string | null }): Promise<void> {
+export async function infraMrMerged(ctx: WorkCtx, repoId: string, iid: number, shas: { head: string | null; merge: string | null }, now: Date = new Date()): Promise<void> {
   const rows = await ctx.tx
     .select()
     .from(infraChanges)
     .where(and(eq(infraChanges.repoId, repoId), eq(infraChanges.level, 'code'), inArray(infraChanges.state, ['awaiting_approval', 'approved']), sql`(${infraChanges.mergeRequest}->>'iid')::int = ${iid}`))
     .for('update')
   for (const c of rows) {
-    const approved = c.approvals.filter((a) => !a.auto && a.personId).at(-1)?.commit ?? null
+    const signed = c.approvals.filter((a) => !a.auto && a.personId)
+    const approved = signed.at(-1)?.commit ?? null
+    const same = (x: string | null) => !!x && !!shas.head && (shas.head.startsWith(x) || x.startsWith(shas.head))
     const why =
       c.state === 'awaiting_approval' || !approved
         ? 'merged_without_yoda_approval'
-        : !shas.head || !(shas.head.startsWith(approved) || approved.startsWith(shas.head))
+        : !signed.every((a) => same(a.commit))
           ? 'merged_commit_differs'
-          : null
+          : !c.urgent && !changeWindowOpen(await policyOf(ctx.tx, c.projectId), c.environment, now)
+            ? 'merged_outside_window'
+            : null
     const mergeRequest = { ...c.mergeRequest!, mergeCommit: (shas.merge ?? shas.head)?.slice(0, 64) ?? null }
     await ctx.tx.update(infraChanges).set({ state: 'applying', reason: why, mergeRequest, updatedAt: sql`now()` }).where(eq(infraChanges.id, c.id))
     if (why) {
@@ -865,6 +1023,14 @@ async function startCodeRollback(ctx: WorkCtx, c: InfraChangeRow): Promise<void>
       repoId: c.repoId,
       goal: `ย้อนกลับการเปลี่ยนแปลงที่ล้มเหลว: revert merge request !${c.mergeRequest?.iid ?? '?'} (${c.plan?.summary ?? c.goal})`.slice(0, 4000),
       rollbackOf: c.id,
+      // Production: the revert is approved again by two people (D7); it may be approved outside the change window.
+      ...(c.environment === 'prod'
+        ? {
+            requestReason: `ย้อนกลับการเปลี่ยนแปลงระบบใช้งานจริงที่ pipeline ล้มเหลว (MR !${c.mergeRequest?.iid ?? '?'})`,
+            urgent: true,
+            urgentReason: 'ย้อนกลับการเปลี่ยนแปลงที่ล้มเหลวบนระบบใช้งานจริง (อนุมัตินอกช่วงเวลาที่กำหนดได้)',
+          }
+        : {}),
     })
   } catch (err) {
     // The rollback cannot be planned (the repo is off the write list, the project went no-AI): people do it.
@@ -894,7 +1060,15 @@ export async function claimInfraStep(deps: WorkDeps & { now?: () => Date }, rc: 
     const rows = await ctx.tx
       .select()
       .from(infraChanges)
-      .where(and(isNotNull(infraChanges.step), eq(infraChanges.level, 'panel'), or(sql`${infraChanges.stepClaimedAt} is null`, eq(infraChanges.stepRunnerId, rc.runner.id))))
+      .where(
+        and(
+          isNotNull(infraChanges.step),
+          eq(infraChanges.level, 'panel'),
+          // D5: the infra runner never acts on production or a shared host (the database refuses such a row too).
+          inArray(infraChanges.environment, ['test', 'preview', 'dev']),
+          or(sql`${infraChanges.stepClaimedAt} is null`, eq(infraChanges.stepRunnerId, rc.runner.id)),
+        ),
+      )
       .orderBy(asc(infraChanges.updatedAt))
       .limit(20)
     for (const r of rows) {
@@ -1204,7 +1378,7 @@ async function notifyPeople(ctx: WorkCtx, c: InfraChangeRow, title: string): Pro
 async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraChangeView[]> {
   if (!rows.length) return []
   const assetIds = [...new Set(rows.flatMap((r) => r.assetIds))]
-  const personIds = [...new Set(rows.flatMap((r) => (r.requestedBy ? [r.requestedBy] : [])))]
+  const personIds = [...new Set(rows.flatMap((r) => [r.requestedBy, r.reviewedBy].filter((x): x is string => !!x)))]
   const projectIds = [...new Set(rows.map((r) => r.projectId))]
   const [assets, names, projs, children] = await Promise.all([
     db.select().from(infraAssets).where(inArray(infraAssets.id, assetIds)),
@@ -1217,15 +1391,23 @@ async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraC
   const projectOf = new Map(projs.map((p) => [p.id, p.name]))
   const childOf = new Map(children.map((c) => [c.of!, c.id]))
   const grant = new Map<string, boolean>()
+  const policies = new Map<string, InfraPolicy>()
   const now = new Date()
+  const myRoles = new Map<string, string[]>()
   const out: InfraChangeView[] = []
   for (const r of rows) {
     if (!grant.has(r.projectId)) grant.set(r.projectId, await canGrantWrite(db, me, r.projectId))
+    if (!policies.has(r.projectId)) policies.set(r.projectId, await policyOf(db, r.projectId))
+    if (!myRoles.has(r.projectId)) myRoles.set(r.projectId, await rolesOf(db, me, r.projectId))
     const own = r.assetIds.map((id) => assetOf.get(id)).filter((a): a is AssetRow => !!a)
-    const right = r.state === 'awaiting_approval' ? await approvalRight(db, me, r, own) : 'not_approver'
+    const right = r.state === 'awaiting_approval' ? (await approvalRight(db, me, r, own)).right : 'not_approver'
+    const windowOpen = changeWindowOpen(policies.get(r.projectId)!, r.environment, now)
     const needs: string[] = []
     if (own.some((a) => a.holdsPatientData)) needs.push('patient_data_owner')
+    if (r.environment === 'prod' && r.state === 'awaiting_approval') needs.push(...prodProgress(r, own).needs)
+    if (r.state === 'awaiting_approval' && !windowOpen && !r.urgent) needs.push('change_window')
     if (r.level === 'code' && r.state === 'approved') needs.push('merge_in_code_host')
+    if (r.origin === 'emergency' && !r.reviewedAt) needs.push('emergency_review')
     out.push({
       id: r.id,
       projectId: r.projectId,
@@ -1245,6 +1427,11 @@ async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraC
       planExpiresAt: r.plannedAt ? new Date(r.plannedAt.getTime() + INFRA_PLAN_VALID_HOURS * 3600_000).toISOString() : null,
       mergeRequest: r.mergeRequest ?? null,
       approvals: r.approvals,
+      requestReason: r.requestReason,
+      urgent: r.urgent,
+      urgentReason: r.urgentReason,
+      windowOpen,
+      review: r.reviewedAt && r.reviewedBy ? { by: { id: r.reviewedBy, name: nameOf.get(r.reviewedBy) ?? '' }, at: r.reviewedAt.toISOString(), note: r.reviewNote ?? '' } : null,
       apply: r.applyResult ?? null,
       verify: r.verifyResult ?? null,
       rollback: r.rollbackResult ?? null,
@@ -1254,9 +1441,10 @@ async function toViews(db: Conn, me: Me, rows: InfraChangeRow[]): Promise<InfraC
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
       can: {
-        approve: right === 'ok' && !planExpired(r, now),
+        approve: right === 'ok' && !planExpired(r, now) && (windowOpen || r.urgent),
         reject: r.state === 'awaiting_approval' && (right !== 'not_approver' || r.requestedBy === me.id),
         cancel: (['planning', 'dry_run', 'awaiting_approval'].includes(r.state) || (r.state === 'approved' && !r.stepClaimedAt)) && (r.requestedBy === me.id || grant.get(r.projectId)!),
+        review: r.origin === 'emergency' && r.state === 'recorded' && !r.reviewedAt && r.requestedBy !== me.id && (me.isAdmin || myRoles.get(r.projectId)!.includes('PM')),
       },
       needs,
     })

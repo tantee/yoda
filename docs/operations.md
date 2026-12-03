@@ -1751,7 +1751,8 @@ expiring within 30 and 7 days (and expired ones), and about databases whose `las
 
 The AI can plan changes to **test, preview and dev** environments, and people approve them before anything is
 applied (phase C of the [infra assets proposal](design/infra-assets-proposal.md): D5, D8, D9, D11, D13, D14,
-D15). Production and shared hosts are never changed here. Every change follows the same path:
+D15). Production is changed as code only, with two approvers (section 8d); shared hosts are never changed here.
+Every change follows the same path:
 
 **plan (AI) → dry run → people approve → apply (pipeline or panel) → verify → roll back on failure**
 
@@ -1837,8 +1838,8 @@ and the database refuses any change row for production or a shared host other th
 
 **Policy per project** (its PM, or an admin; **Infrastructure → Change policy**): the most each environment allows:
 read only, as code only, or as code and directly (dev, preview and test default to both; production is at most "as
-code", and this release never changes production). The auto-approved routines and the files a change as code may
-touch (per repository linked to the project and per test-like environment) are set by admins only.
+code": section 8d). The auto-approved routines, the files a change as code may touch (per repository linked to the
+project and per environment) and the change windows are set by admins only.
 
 **Set up direct changes on an infra runner.**
 
@@ -1870,6 +1871,43 @@ Events (project timeline and audit): `infra.change.requested`, `planned`, `appro
 `verified`, `rolled_back`, `failed`, `cancelled`, `refused`, `dry_run`, `merged_unapproved`,
 `infra.emergency.recorded`, the asset audit's `protection_changed` and
 `project.infra_policy_changed`. Failures notify the person who asked and the approvers (`infra_alert`).
+
+## 8d. Production changes (1.31.0)
+
+Phase D of the [infra assets proposal](design/infra-assets-proposal.md): the AI may also plan a **production** change,
+**as code only** (D5). It reuses everything in section 8c (plan hash, head binding, path allow-lists, webhook-only
+pipeline results, rollbacks approved again) and adds:
+
+| Rule | What Yoda does |
+|---|---|
+| **As code only** (D5) | Production offers no direct panel action; the infra runner never takes a production step, and the database refuses a production row that is not as code, asked by a person (or its rollback), with a written reason. |
+| **A written reason** (D7) | The request needs **why it is needed** (at least 10 characters); approvers sign it with the plan. |
+| **Two approvers** (D7) | At least two different people: the project's **PM** (a real PM member, not an admin standing in) and, for each affected asset, an **owner** of it, or an **admin** (never for a patient-data asset, D14: only its own owner). The PM's approval does not count as an owner's: a PM who owns the asset still needs a second person. Neither may be the person who asked or whose runner ran the plan (`self_approval`); each person approves once (`already_approved`). Until all are in, the change stays **awaiting approval** and the card lists who is still needed (`infra.change.signed` records each approval). The database refuses an approved production change with fewer than two people. |
+| **Blast radius** (§6.3) | Each approver ticks that they checked what it affects, its downtime and its rollback (`blast_radius_ack_required`). |
+| **Change window** (D7) | An admin sets windows per environment (**Change policy → Change windows**: days and hours, Asia/Bangkok). Production needs at least one before a change can be asked for (`no_change_window`). Approvals outside it are refused (`outside_change_window`), and a merge outside it is an audit event (`infra.change.merged_unapproved`, `merged_outside_window`). A change asked as **urgent**, with why it cannot wait, may be approved and merged outside the window. |
+| **The code host** | Yoda never approves a production MR in GitLab/GitHub (`production` on the approval). |
+| **Rollback** | A failed pipeline starts a revert plan that two people approve again; it is marked urgent so it can be approved outside the window. |
+| **Auto mode, drift** (D9, D11) | Auto mode never asks for a production change (`auto_never_prod`); the routine auto-approve list never applies to production; drift is never fixed automatically. |
+
+**Before the first production change**, an admin:
+
+1. Sets the project's production level to **As code (MR) only** (the default), the **files** a change may touch in
+   production (**Files a change as code may touch**, e.g. `envs/prod/**`; never the CI file), and at least one
+   **change window** for production.
+2. Makes sure every affected asset has an owner (**แก้ไขข้อมูล → owners**); a patient-data asset with no owner cannot
+   be approved.
+3. **Protects the production deploy in the code host**: the job that deploys production must require its own
+   approval there (GitLab: a protected environment with required approvals, and a protected default branch; GitHub:
+   an environment with required reviewers and branch protection). Yoda's approval is recorded in Yoda only and is
+   never given in the code host for production, so the pipeline's own protected approval is the second gate.
+
+**Break-glass** (D12) stays human: people act directly outside Yoda and record it afterwards with
+**บันทึกการแก้ไขฉุกเฉิน**. The project's PMs and the assets' owners are told, and a PM or an admin other than the
+person who recorded it **reviews** it on its card (`POST /infra-changes/:id/review`; `infra.emergency.reviewed`).
+The card shows "not reviewed yet" until then. The AI never has a break-glass path.
+
+The infra runner still holds no database credential and no production write credential (D4, D14): production is
+applied by its own pipeline only.
 
 ## 9. Email, LINE and Telegram
 

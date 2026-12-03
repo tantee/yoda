@@ -569,9 +569,17 @@ Phase C of the proposal: AI changes to test, preview and dev environments, appro
   `startCodeRollback` on failure (a new plan people approve). Level T: `claimInfraStep`,
   `reportInfraStep`, `recordInfraVerification` for infra runners with `infra-apply` (1.29+), `startPanelRollback`.
   `sweepInfraChanges` runs with the lease sweep (plan failed, plan expired, no infra runner, step timed out).
+  Production (phase D, 1.31): `insertChange` needs a reason, an admin's prod change window and prod code paths;
+  `approvalRight` and `prodProgress` give the two-person rule (a real PM member plus an owner or admin per asset,
+  never the requester or the plan run's owner; `infra.change.signed` per approval); `approveInfraChange` refuses
+  outside `changeWindowOpen` (shared) unless `urgent`, wants `blastRadiusAck`, and never calls `approveInHost` for
+  prod; `infraMrMerged` flags `merged_outside_window`; `reviewEmergencyChange` is D12's after-the-fact review.
+  Backstops in migration 0048: `infra_changes_test_like_check` admits prod only as code, asked by a person (or its
+  rollback), with a reason and no runner step; `infra_changes_prod_approvals_check` counts people with the
+  `infra_change_people(jsonb)` function.
 - **API** (`apps/core/src/routes/infra-changes.ts`): `GET/POST /projects/:id/infra-changes`,
   `POST /projects/:id/infra-changes/emergency`, `GET /infra/assets/:id/changes`, `GET /infra-changes/:id`,
-  `POST /infra-changes/:id/approve|reject|revise|cancel`, `GET/PUT /projects/:id/infra-policy`.
+  `POST /infra-changes/:id/approve|reject|revise|cancel|review`, `GET/PUT /projects/:id/infra-policy`.
 - **Runner** (`apps/runner/src/infra/apply.ts`): with `infra.apply` the infra loop also asks for steps every
   `stepSeconds`; dry run, apply (`base_changed` when the panel's fresh dry run differs from the approved one),
   verify (instance, job, the panel's audit) and rollback, over HTTPS with the CI credential pinned to the panel's

@@ -419,11 +419,20 @@ From 1.29.0 the AI can plan changes to test, preview and dev environments that p
   (read only, as code, or also directly); only an admin lists the routine actions approved automatically on dev and
   preview (restart, update an image, reseed; each only when the panel's dry run shows nothing else, and extending a
   preview or renewing a certificate always waits for a person). Test always waits for a person, and production is
-  never changed here.
-- **Files a change as code may touch** (same dialog, admins only): glob patterns per linked repository and test-like
-  environment, such as `envs/test/**`. A change as code needs them, and an MR that touches any other file cannot be
-  approved. Keep the CI file and production paths out, and give production deploy jobs their own protected approval
-  in GitLab/GitHub, since Yoda's approval of an MR may also be given there.
+  never auto-approved.
+- **Files a change as code may touch** (same dialog, admins only): glob patterns per linked repository and
+  environment, such as `envs/test/**` or `envs/prod/**`. A change as code needs them, and an MR that touches any
+  other file cannot be approved. Keep the CI file out, keep each environment's paths to that environment, and give
+  production deploy jobs their own protected approval in GitLab/GitHub.
+- **Change windows** (same dialog, admins only): the days and hours (Asia/Bangkok) when changes of an environment may
+  be approved and merged. Production needs at least one before anyone can ask for a production change; a change
+  marked urgent (with why) may go outside it.
+- **Production changes** ([runbook 8d](../operations.md#8d-production-changes-1310)): as code only; two people approve,
+  the project's PM and an owner of each asset (or an admin; a patient-data asset only its own owner), neither the
+  person who asked. Yoda never approves a production MR in GitLab/GitHub: the production pipeline's own protected
+  approval is the second gate.
+- **Emergency records**: a PM or an admin other than the person who recorded a break-glass change reviews it on its
+  card.
 - **Asset owners and the patient-data flag**: only an asset's owner or an admin changes its owners or turns the flag
   off; each change is in the asset's audit.
 

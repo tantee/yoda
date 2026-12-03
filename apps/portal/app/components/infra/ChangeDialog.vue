@@ -3,10 +3,10 @@ import { InfraChangeEnvironment, INFRA_CHANGE_MAX_ASSETS, type InfraAsset, type 
 import { changeErrorText } from '~/utils/infraChanges'
 
 /**
- * ขอเปลี่ยนแปลง (infra assets §6.1): a DEV or PM asks the AI to plan a change to a test, preview or dev environment.
- * They name the goal, the assets it may touch (the scope) and how it is made: as code (an MR the pipeline applies after
- * merge) or directly through infra-control-panel (test-like environments only). Nothing is applied before people
- * approve the plan. Production is never offered.
+ * ขอเปลี่ยนแปลง (infra assets §6.1): a DEV or PM asks the AI to plan a change. They name the goal, the assets it may
+ * touch (the scope) and how it is made: as code (an MR the pipeline applies after merge) or directly through
+ * infra-control-panel (test-like environments only). Production (phase D) is as code only, with a written reason and,
+ * when it cannot wait for the change window, marked urgent with why. Nothing is applied before people approve the plan.
  */
 const props = defineProps<{ modelValue: boolean; projectId: string; assetIds?: string[]; environment?: string | null }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; created: [InfraChangeView] }>()
@@ -24,11 +24,18 @@ const detail = ref<ProjectDetail | null>(null)
 const busy = ref(false)
 const error = ref('')
 const tried = ref(false)
+const reason = ref('')
+const urgent = ref(false)
+const urgentReason = ref('')
+const prod = computed(() => environment.value === 'prod')
 
 async function prepare() {
   error.value = ''
   tried.value = false
   goal.value = ''
+  reason.value = ''
+  urgent.value = false
+  urgentReason.value = ''
   chosen.value = [...(props.assetIds ?? [])]
   const env = InfraChangeEnvironment.safeParse(props.environment)
   environment.value = env.success ? env.data : 'test'
@@ -57,6 +64,8 @@ const assetItems = computed(() =>
 watch(environment, () => {
   const ok = new Set(assetItems.value.map((i) => i.value))
   chosen.value = chosen.value.filter((id) => ok.has(id))
+  // Production is changed as code only (D5).
+  if (prod.value) level.value = 'code'
 })
 const writableRepos = computed(() => repos.value.filter((r) => detail.value?.agentWriteRepoIds.includes(r.id)).map((r) => ({ value: r.id, title: r.pathWithNamespace })))
 watch(writableRepos, (rs) => {
@@ -69,6 +78,8 @@ const problem = computed(() => {
   if (chosen.value.length > INFRA_CHANGE_MAX_ASSETS) return t('infra.changes.dialog.tooMany', { n: INFRA_CHANGE_MAX_ASSETS })
   if (level.value === 'code' && !repoId.value) return t('infra.changes.dialog.repoMissing')
   if (level.value === 'panel' && patient.value) return t('infra.changes.reason.patient_data')
+  if (prod.value && reason.value.trim().length < 10) return t('infra.changes.dialog.reasonMissing')
+  if (urgent.value && urgentReason.value.trim().length < 10) return t('infra.changes.dialog.urgentReasonMissing')
   return ''
 })
 
@@ -80,7 +91,15 @@ async function submit() {
   try {
     const view = await api<InfraChangeView>(`/projects/${props.projectId}/infra-changes`, {
       method: 'POST',
-      body: { goal: goal.value.trim(), environment: environment.value, level: level.value, assetIds: chosen.value, ...(level.value === 'code' ? { repoId: repoId.value } : {}) },
+      body: {
+        goal: goal.value.trim(),
+        environment: environment.value,
+        level: level.value,
+        assetIds: chosen.value,
+        ...(level.value === 'code' ? { repoId: repoId.value } : {}),
+        ...(prod.value ? { reason: reason.value.trim() } : {}),
+        ...(urgent.value ? { urgent: true, urgentReason: urgentReason.value.trim() } : {}),
+      },
     })
     emit('created', view)
     emit('update:modelValue', false)
@@ -106,7 +125,8 @@ async function submit() {
       :error-messages="tried && goal.trim().length < 3 ? [t('infra.changes.dialog.goalMissing')] : []"
       data-testid="infra-change-goal"
     />
-    <v-select v-model="environment" :items="envItems" :label="t('infra.changes.dialog.environment')" :hint="t('infra.changes.dialog.noProd')" persistent-hint class="mb-2" data-testid="infra-change-env" />
+    <v-select v-model="environment" :items="envItems" :label="t('infra.changes.dialog.environment')" :hint="prod ? '' : t('infra.changes.dialog.envHint')" persistent-hint class="mb-2" data-testid="infra-change-env" />
+    <v-alert v-if="prod" type="error" variant="tonal" density="compact" class="mb-3" data-testid="infra-change-prod">{{ t('infra.changes.dialog.prodIntro') }}</v-alert>
     <v-autocomplete
       v-model="chosen"
       :items="assetItems"
@@ -120,8 +140,10 @@ async function submit() {
       data-testid="infra-change-assets"
     />
     <v-radio-group v-model="level" :label="t('infra.changes.dialog.level')" data-testid="infra-change-level">
-      <v-radio value="panel" :label="t('infra.changes.level.panel')" />
-      <div class="text-caption text-medium-emphasis ml-10 mb-2">{{ t('infra.changes.dialog.panelHint') }}</div>
+      <template v-if="!prod">
+        <v-radio value="panel" :label="t('infra.changes.level.panel')" />
+        <div class="text-caption text-medium-emphasis ml-10 mb-2">{{ t('infra.changes.dialog.panelHint') }}</div>
+      </template>
       <v-radio value="code" :label="t('infra.changes.level.code')" />
       <div class="text-caption text-medium-emphasis ml-10">{{ t('infra.changes.dialog.codeHint') }}</div>
     </v-radio-group>
@@ -134,6 +156,32 @@ async function submit() {
       :error-messages="tried && !repoId ? [t('infra.changes.dialog.repoMissing')] : []"
       data-testid="infra-change-repo"
     />
+    <v-textarea
+      v-if="prod"
+      v-model="reason"
+      :label="t('infra.changes.dialog.reason')"
+      :hint="t('infra.changes.dialog.reasonHint')"
+      persistent-hint
+      rows="2"
+      auto-grow
+      maxlength="1000"
+      :error-messages="tried && reason.trim().length < 10 ? [t('infra.changes.dialog.reasonMissing')] : []"
+      class="mb-2"
+      data-testid="infra-change-reason"
+    />
+    <template v-if="prod">
+      <v-checkbox v-model="urgent" :label="t('infra.changes.dialog.urgent')" :hint="t('infra.changes.dialog.urgentHint')" persistent-hint density="compact" data-testid="infra-change-urgent" />
+      <v-textarea
+        v-if="urgent"
+        v-model="urgentReason"
+        :label="t('infra.changes.dialog.urgentReason')"
+        rows="2"
+        auto-grow
+        maxlength="1000"
+        :error-messages="tried && urgentReason.trim().length < 10 ? [t('infra.changes.dialog.urgentReasonMissing')] : []"
+        data-testid="infra-change-urgent-reason"
+      />
+    </template>
     <v-alert v-if="patient" type="warning" variant="tonal" density="compact" class="mt-2">{{ t('infra.changes.dialog.patient') }}</v-alert>
 
     <template #actions>

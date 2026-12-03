@@ -2,7 +2,7 @@ import type { InfraPlan } from '@yoda/shared'
 import { InfraChangeState } from '@yoda/shared'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { changeErrorText, changeLines, changeLive, dryRunState } from '../app/utils/infraChanges'
+import { changeErrorText, changeLines, changeLive, dryRunState, needTexts } from '../app/utils/infraChanges'
 
 const plan = (over: Partial<InfraPlan> = {}): InfraPlan => ({
   summary: 'raise memory',
@@ -49,11 +49,26 @@ describe('infra change wording', () => {
     expect(InfraChangeState.options.filter(changeLive)).toEqual(['planning', 'dry_run', 'approved', 'applying', 'verifying'])
   })
   it('has every state chip and every refusal reason in th and en', () => {
-    const reasons = ['change_in_flight', 'level_not_allowed', 'patient_data', 'no_panel_target', 'plan_changed', 'plan_expired', 'owner_approval_needed', 'secret_value', 'base_changed', 'step_timed_out', 'out_of_scope', 'drift_not_auto_fixed']
+    const reasons = ['change_in_flight', 'level_not_allowed', 'patient_data', 'no_panel_target', 'plan_changed', 'plan_expired', 'owner_approval_needed', 'secret_value', 'base_changed', 'step_timed_out', 'out_of_scope', 'drift_not_auto_fixed',
+      // Production (phase D) and break-glass reviews.
+      'auto_never_prod', 'reason_required', 'no_change_window', 'outside_change_window', 'blast_radius_ack_required', 'self_approval', 'already_approved', 'merged_outside_window', 'not_reviewable', 'self_review']
     for (const [name, l] of [['th', load('th.json')], ['en', load('en.json')]] as const) {
       for (const s of InfraChangeState.options) expect(typeof lookup(l, `chip.infraChange.${s}`), `${name}: ${s}`).toBe('string')
       for (const r of reasons) expect(typeof lookup(l, `infra.changes.reason.${r}`), `${name}: ${r}`).toBe('string')
       expect(typeof lookup(l, 'runners.capability.infra-apply'), name).toBe('string')
+      for (const n of ['prod_pm', 'prod_owner', 'prod_second_person', 'change_window']) expect(typeof lookup(l, `infra.changes.needs.${n}`), `${name}: ${n}`).toBe('string')
+      for (const d of [1, 2, 3, 4, 5, 6, 7]) expect(typeof lookup(l, `infra.changes.policy.day.${d}`), `${name}: day ${d}`).toBe('string')
+      for (const e of ['change.signed', 'emergency.reviewed']) expect(typeof lookup(l, `events.infra.${e}`), `${name}: ${e}`).toBe('string')
     }
+  })
+  it('words what a production approval still needs, naming the asset', () => {
+    const t = (k: string, v?: Record<string, unknown>) => `${k}${v?.name ? `(${String(v.name)})` : ''}`
+    const te = (k: string) => k.startsWith('infra.changes.needs.')
+    expect(needTexts(t, te, ['prod_pm', 'prod_owner:appt-db', 'prod_second_person'])).toEqual([
+      'infra.changes.needs.prod_pm',
+      'infra.changes.needs.prod_owner(appt-db)',
+      'infra.changes.needs.prod_second_person',
+    ])
+    expect(needTexts(t, () => false, ['prod_pm'])).toEqual([])
   })
 })

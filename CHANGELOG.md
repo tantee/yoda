@@ -4,6 +4,37 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.33.0 — 2026-12-03
+
+Infrastructure changes, phase D: **production** changes as code, approved by two people inside a change window
+([proposal](docs/design/infra-assets-proposal.md): D5, D7, D9, D11, D12, D14, D15). Upgrading runs one migration
+(`0048_infra_prod_changes`). Runners need no update. Before the first production change an admin sets production
+paths and a change window, and protects the production deploy job in GitLab/GitHub:
+[runbook, section 8d](docs/operations.md#8d-production-changes-1310).
+
+### Production changes
+
+- **ขอเปลี่ยนแปลง** now offers **ระบบใช้งานจริง**: as code only (never a panel action), with a written reason; an
+  urgent change says why it cannot wait and may then go outside the change window.
+- **Two approvers**: the project's PM and an owner of each affected asset (or an admin; a patient-data asset only its
+  own owner), never the person who asked or whose runner ran the plan, each once, each acknowledging the blast
+  radius. The red plan card lists who is still needed; each approval is recorded (`infra.change.signed`).
+- **Change windows** per environment (admins, Asia/Bangkok): approvals are refused outside them, and a merge outside
+  them is an audit event. Production needs one before a change can be asked for.
+- Yoda never approves a production MR in GitLab/GitHub: the production pipeline's own protected approval decides.
+  Everything from phase C applies: plan hash with the assets' flags and owners, MR head binding, admin path
+  allow-lists (now also for production), webhook-only pipeline results, and a revert plan approved again (by two
+  people) when the pipeline fails.
+- Auto mode never asks for a production change; the routine auto-approve list never applies there; drift is never
+  fixed automatically.
+- The database backs it up: a production row is only a change as code asked by a person (or its rollback) with a
+  reason, never a runner step, and never approved with fewer than two people.
+
+### Break-glass (D12)
+
+- An emergency record tells the project's PMs and the assets' owners, and a PM or an admin other than the person who
+  recorded it **reviews** it on its card (**ตรวจทาน**; `infra.emergency.reviewed`).
+
 ## 1.31.1 — 2026-12-03
 
 Yoda Tester's "newer extension" notice now compares what the extension contains, not the Yoda version. Nothing to

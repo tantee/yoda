@@ -2,10 +2,11 @@ import { z } from 'zod'
 import { AssetEnvironment, AssetKind, AssetName } from './infra.js'
 
 /**
- * Infra changes (docs/design/infra-assets-proposal.md §6, phase C): an AI agent plans a change to a test, preview or
- * dev environment, people approve it, and it is applied by the ops pipeline (as code, level C) or by the infra runner
- * through infra-control-panel's CI API (level T), then verified, and rolled back when it fails. Production is never
- * changed here (phase D); drift is never fixed automatically (D11); auto mode may plan but never apply (D9).
+ * Infra changes (docs/design/infra-assets-proposal.md §6, phases C and D): an AI agent plans a change, people approve
+ * it, and it is applied by the ops pipeline (as code, level C) or, on test-like environments only, by the infra runner
+ * through infra-control-panel's CI API (level T), then verified, and rolled back when it fails. Production (phase D)
+ * is changed as code only (D5), with two approvers inside a change window (D7); shared hosts are never changed here;
+ * drift is never fixed automatically (D11); auto mode may plan but never apply (D9).
  */
 
 const uuid = z.string().uuid()
@@ -14,8 +15,11 @@ const uuid = z.string().uuid()
 export const InfraChangeLevel = z.enum(['code', 'panel'])
 export type InfraChangeLevel = z.infer<typeof InfraChangeLevel>
 
-/** Environments a phase C change may touch (D5): never `prod` or `shared`. */
-export const InfraChangeEnvironment = z.enum(['test', 'preview', 'dev'])
+/** Test-like environments (phase C): changed as code or directly through the panel. */
+export const TestLikeEnvironment = z.enum(['test', 'preview', 'dev'])
+export type TestLikeEnvironment = z.infer<typeof TestLikeEnvironment>
+/** Environments a change may touch: test-like ones, and production as code only (phase D, D5). Never `shared`. */
+export const InfraChangeEnvironment = z.enum(['test', 'preview', 'dev', 'prod'])
 export type InfraChangeEnvironment = z.infer<typeof InfraChangeEnvironment>
 
 /**
@@ -63,10 +67,27 @@ export const INFRA_PLAN_MAX_TIMEOUT_MINUTES = 60
 export const INFRA_STEP_TIMEOUT_MINUTES = 30
 /** The first runner version that plans infra changes (`propose_infra_change`) and runs their steps. */
 export const INFRA_CHANGE_RUNNER_VERSION = '1.29.0'
+/** Production approvals (D7): at least this many different people, neither the requester nor the plan run's owner. */
+export const INFRA_PROD_APPROVERS = 2
+/** The time zone change windows are read in (the hospital's). */
+export const INFRA_CHANGE_TIMEZONE = 'Asia/Bangkok'
 
 /** How far a project lets the AI go per environment (§6.5): read only, as code, or direct (test-like only). */
 export const InfraLevelCeiling = z.enum(['read', 'code', 'panel'])
 export type InfraLevelCeiling = z.infer<typeof InfraLevelCeiling>
+
+/** `HH:MM`, 24-hour. */
+const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM')
+
+/**
+ * A change window (D7, an admin's): the days (ISO: 1 Monday … 7 Sunday) and the hours (Asia/Bangkok) when changes of
+ * an environment may be approved and merged. `end` is exclusive and later than `start` (no window across midnight:
+ * use two).
+ */
+export const InfraChangeWindow = z
+  .object({ environment: InfraChangeEnvironment, days: z.array(z.number().int().min(1).max(7)).min(1).max(7), start: ClockTime, end: ClockTime })
+  .refine((w) => w.end > w.start, { path: ['end'], message: 'the window ends after it starts' })
+export type InfraChangeWindow = z.infer<typeof InfraChangeWindow>
 
 /**
  * `projects.infra_policy`: the highest level per environment (the PM may lower them; `panel` is the ceiling on
@@ -92,12 +113,17 @@ export const InfraPolicy = z.object({
     .array(
       z.object({
         repoId: z.string().uuid(),
-        environment: z.enum(['test', 'preview', 'dev']),
+        environment: InfraChangeEnvironment,
         paths: z.array(z.string().trim().min(1).max(200).regex(/^\S+$/, 'a path glob without spaces').refine((g) => !g.startsWith('/') && !g.split('/').includes('..'), 'a relative path')).min(1).max(20),
       }),
     )
     .max(50)
     .default([]),
+  /**
+   * Change windows per environment (an admin's, D7): approvals and merges of a change in an environment that has
+   * windows happen inside one, unless the change is marked urgent with a reason. Production needs at least one.
+   */
+  changeWindows: z.array(InfraChangeWindow).max(28).default([]),
 })
 export type InfraPolicy = z.infer<typeof InfraPolicy>
 export const DEFAULT_INFRA_POLICY: InfraPolicy = InfraPolicy.parse({})
@@ -123,9 +149,34 @@ export function codePathsFor(policy: InfraPolicy, repoId: string, environment: s
   return policy.codePaths.filter((c) => c.repoId === repoId && c.environment === environment).flatMap((c) => c.paths)
 }
 
-/** Does the policy allow a change at `level` in `environment`? */
+/** Does the policy allow a change at `level` in `environment`? Production is never direct (D5), whatever is stored. */
 export function infraLevelAllowed(policy: InfraPolicy, environment: InfraChangeEnvironment, level: InfraChangeLevel): boolean {
+  if (environment === 'prod' && level !== 'code') return false
   return LEVEL_RANK[policy.levels[environment]] >= LEVEL_RANK[level]
+}
+
+/** Weekday (ISO 1–7) and `HH:MM` of `at` in Asia/Bangkok. */
+export function changeClock(at: Date): { day: number; time: string } {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: INFRA_CHANGE_TIMEZONE, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(at)
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
+  const day = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(get('weekday')) + 1
+  return { day, time: `${get('hour')}:${get('minute')}` }
+}
+
+/** The windows of an environment (none: no window rule there, except production, which then has no open window). */
+export function changeWindowsFor(policy: InfraPolicy, environment: string): InfraChangeWindow[] {
+  return policy.changeWindows.filter((w) => w.environment === environment)
+}
+
+/**
+ * Is a change window of `environment` open at `at`? An environment with no windows is always open, except
+ * production: with none set, production changes cannot be requested (`no_change_window`).
+ */
+export function changeWindowOpen(policy: InfraPolicy, environment: string, at: Date): boolean {
+  const windows = changeWindowsFor(policy, environment)
+  if (!windows.length) return environment !== 'prod'
+  const { day, time } = changeClock(at)
+  return windows.some((w) => w.days.includes(day) && time >= w.start && time < w.end)
 }
 
 /** The panel's instance ids and service keys (infra-control-panel CI API). */
@@ -220,6 +271,11 @@ export const InfraChangeRequest = z
     goal: z.string().trim().min(3).max(4000),
     environment: InfraChangeEnvironment,
     level: InfraChangeLevel,
+    /** Production: why the change is needed (D7, a written reason; the approvers read it). */
+    reason: z.string().trim().max(1000).optional(),
+    /** Production: approvals and the merge may happen outside the change window; needs `urgentReason`. */
+    urgent: z.boolean().default(false),
+    urgentReason: z.string().trim().max(1000).optional(),
     assetIds: z.array(uuid).min(1).max(INFRA_CHANGE_MAX_ASSETS),
     /** Level C: the ops or project repository to change (one the project lets agent tasks write). */
     repoId: uuid.optional(),
@@ -227,14 +283,21 @@ export const InfraChangeRequest = z
     timeoutMinutes: z.number().int().min(5).max(INFRA_PLAN_MAX_TIMEOUT_MINUTES).optional(),
   })
   .refine((r) => r.level !== 'code' || !!r.repoId, { path: ['repoId'], message: 'a change as code needs the repository to change' })
+  .refine((r) => r.environment !== 'prod' || r.level === 'code', { path: ['level'], message: 'production is changed as code only' })
+  .refine((r) => r.environment !== 'prod' || (r.reason?.length ?? 0) >= 10, { path: ['reason'], message: 'a production change needs a written reason' })
+  .refine((r) => !r.urgent || (r.urgentReason?.length ?? 0) >= 10, { path: ['urgentReason'], message: 'an urgent change says why it cannot wait' })
 export type InfraChangeRequest = z.input<typeof InfraChangeRequest>
 
-/** `POST /infra-changes/:id/approve`: the plan hash the approver saw (a changed plan is refused). */
-export const InfraChangeApprove = z.object({ planHash: z.string().regex(/^[0-9a-f]{64}$/) })
+/**
+ * `POST /infra-changes/:id/approve`: the plan hash the approver saw (a changed plan is refused). Production: the
+ * approver acknowledges the blast radius (what the change affects, its downtime and rollback).
+ */
+export const InfraChangeApprove = z.object({ planHash: z.string().regex(/^[0-9a-f]{64}$/), blastRadiusAck: z.boolean().default(false) })
+/** `POST /infra-changes/:id/review` (D12): a PM or an admin reviews an emergency change after the fact. */
+export const InfraEmergencyReview = z.object({ note: z.string().trim().min(3).max(2000) })
 /** `POST /infra-changes/:id/reject` (ไม่อนุมัติ) and `/revise` (ขอแก้ไข: a new plan with the note). */
 export const InfraChangeReject = z.object({ reason: z.string().trim().max(500).default('') })
 export const InfraChangeRevise = z.object({ note: z.string().trim().min(3).max(2000) })
-/** `POST /infra-changes/:id/pipeline` (level C, a host without webhooks): a person records what the pipeline did. */
 
 /**
  * `POST /projects/:id/infra-changes/emergency` (D12 break-glass): people changed something directly, outside Yoda,
@@ -258,8 +321,14 @@ export const InfraChangeApproval = z.object({
   auto: z.boolean(),
   /** Pre-filled from the change it rolls back (§6.1). */
   prefilled: z.boolean().default(false),
-  /** Did the code host take the approval (level C)? null: not asked; `skipped`: the approver asked or ran the plan. */
-  codeHost: z.enum(['approved', 'failed', 'skipped']).nullable().default(null),
+  /**
+   * Did the code host take the approval (level C)? null: not asked; `skipped`: the approver asked or ran the plan;
+   * `production`: never given for production (its pipeline's own protected approval decides).
+   */
+  codeHost: z.enum(['approved', 'failed', 'skipped', 'production']).nullable().default(null),
+  /** Production: what this approval stands for (the PM, an owner of these assets, an admin) and the blast radius acknowledged. */
+  as: z.object({ pm: z.boolean(), owner: z.array(uuid).max(20), admin: z.boolean() }).nullable().default(null),
+  blastRadiusAck: z.boolean().default(false),
   /** Level C: the MR head commit approved (the merge must land exactly this commit). */
   commit: z.string().max(64).nullable().default(null),
 })
@@ -293,6 +362,14 @@ export const InfraChangeView = z.object({
   planExpiresAt: z.string().nullable(),
   mergeRequest: z.object({ url: z.string(), iid: z.number().int(), path: z.string(), commit: z.string().nullable(), mergeCommit: z.string().nullable().optional() }).nullable(),
   approvals: z.array(InfraChangeApproval),
+  /** Production: the written reason, and urgency (outside the change window). */
+  requestReason: z.string().nullable(),
+  urgent: z.boolean(),
+  urgentReason: z.string().nullable(),
+  /** Is a change window of the environment open now (always true where none is set, except production)? */
+  windowOpen: z.boolean(),
+  /** Emergency records (D12): the review after the fact. */
+  review: z.object({ by: z.object({ id: uuid, name: z.string() }), at: z.string(), note: z.string() }).nullable(),
   apply: InfraStepResult.nullable(),
   verify: InfraStepResult.nullable(),
   rollback: InfraStepResult.nullable(),
@@ -302,8 +379,11 @@ export const InfraChangeView = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   /** What the viewer may do on the plan card. */
-  can: z.object({ approve: z.boolean(), reject: z.boolean(), cancel: z.boolean() }),
-  /** Why approval is still blocked for everyone (a patient-data asset needs its owner, …), as text keys. */
+  can: z.object({ approve: z.boolean(), reject: z.boolean(), cancel: z.boolean(), review: z.boolean() }),
+  /**
+   * What approval still needs, as text keys: `patient_data_owner`, `merge_in_code_host`; production adds
+   * `prod_pm`, `prod_owner:<asset name>`, `prod_second_person`, `change_window`; emergency records `emergency_review`.
+   */
   needs: z.array(z.string()),
 })
 export type InfraChangeView = z.infer<typeof InfraChangeView>

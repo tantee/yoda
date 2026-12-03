@@ -28,5 +28,17 @@ export function dryRunState(c: Pick<InfraChangeView, 'level' | 'plan' | 'state'>
   return 'passed'
 }
 
+/**
+ * What approval still needs, in words (`InfraChangeView.needs`): `prod_owner:<asset>` names the asset; the rest are
+ * plain keys of `infra.changes.needs`. Unknown keys are left out.
+ */
+export function needTexts(t: Translate, te: (key: string) => boolean, needs: string[]): string[] {
+  return needs.flatMap((n) => {
+    const [key, arg] = n.split(/:(.*)/s) as [string, string | undefined]
+    const k = `infra.changes.needs.${key}`
+    return te(k) ? [t(k, arg ? { name: arg } : {})] : []
+  })
+}
+
 /** Is the change still moving (the card polls while it is)? */
 export const changeLive = (state: string): boolean => ['planning', 'dry_run', 'approved', 'applying', 'verifying'].includes(state)
