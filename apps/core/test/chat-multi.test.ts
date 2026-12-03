@@ -11,6 +11,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { agentResultText, postAgentResult } from '../src/secretary/agent-result.js'
 import { cleanTitle, maintainConversation, SUMMARY_KEEP } from '../src/secretary/memory.js'
+import { requestConversationSummary } from '../src/secretary/intake.js'
 import { matchProjects, type DirectoryEntry } from '../src/secretary/project-tools.js'
 import { maskSecrets, REPO_CALLS_PER_TURN, secretLikePath } from '../src/secretary/repo-tools.js'
 import { runWork } from '../src/work/context.js'
@@ -189,8 +190,10 @@ describe('multiple conversations', () => {
   })
 
   it('no summary or title for a conversation whose focus project is "do not send to AI"', async () => {
-    const p = await project('ระบบปิด', [[dev, ['DEV']]], { noAi: true })
+    // Focused while it was open to AI, then switched to "do not send to AI".
+    const p = await project('ระบบปิด', [[dev, ['DEV']]])
     const c = await create(dev, { focusProjectId: p })
+    expect((await call(admin, 'PATCH', `/projects/${p}`, { noAi: true })).statusCode).toBe(200)
     const db = await testDb()
     await runWork({ db, bus: new LiveBus(), jobs: new InlineJobQueue(), config: testConfig() }, { id: dev.id, kind: 'person' }, async (ctx) => {
       await postMessage(ctx, { conversationId: c.id, authorKind: 'person', authorId: dev.id, text: 'x', answer: false })
@@ -381,7 +384,7 @@ describe('project resolution', () => {
     expect(last.actions).toEqual([{ type: 'choice', purpose: 'project', choices: ['Lab report', 'Lab web', 'ไม่ใช่ทั้งหมดนี้'] }])
   })
 
-  it('no match: a new project is only proposed; an admin or a PM accepts it and becomes its PM; the requester cannot', async () => {
+  it('no match: a new project is only proposed; only an admin accepts it and becomes its PM; not a PM, not the requester', async () => {
     await project('Something', [[pm, ['PM']]])
     const c = await personal(nurse)
     play({ toolCalls: [{ name: 'propose_new_project', input: { name: 'ระบบจองห้องประชุม', description: 'จองห้อง', why: 'ยังไม่มีระบบนี้' } }] }, { text: 'เสนอให้แล้ว' })
@@ -391,13 +394,33 @@ describe('project resolution', () => {
     expect(prop).toMatchObject({ projectId: null, onBehalfOf: nurse.id, state: 'pending' })
     expect((await call(nurse, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'accept' })).statusCode).toBe(403)
     expect((await call(dev, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'accept' })).statusCode).toBe(404)
-    const todo = (await call(pm, 'GET', '/me/todo')).json() as { proposals: Proposal[] }
-    expect(todo.proposals.map((x) => x.id)).toContain(prop!.id)
-    expect((await call(pm, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'accept' })).statusCode).toBe(200)
+    // A PM of another project neither sees it in their to-do nor may accept it (creating a project is admin-only).
+    const pmTodo = (await call(pm, 'GET', '/me/todo')).json() as { proposals: Proposal[] }
+    expect(pmTodo.proposals.map((x) => x.id)).not.toContain(prop!.id)
+    expect((await call(pm, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'accept' })).statusCode).toBe(404)
+    const adminTodo = (await call(admin, 'GET', '/me/todo')).json() as { proposals: Proposal[] }
+    expect(adminTodo.proposals.map((x) => x.id)).toContain(prop!.id)
+    expect((await call(admin, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'accept' })).statusCode).toBe(200)
     const [created] = await db.select().from(projects).where(eq(projects.name, 'ระบบจองห้องประชุม'))
     expect(created).toBeTruthy()
     const [m] = await db.select().from(projectMembers).where(eq(projectMembers.projectId, created!.id))
-    expect(m).toMatchObject({ personId: pm.id, roles: ['PM'] })
+    expect(m).toMatchObject({ personId: admin.id, roles: ['PM'] })
+  })
+
+  it('a PM who proposes a new project cannot accept it; nor can an admin who proposed one', async () => {
+    await project('Something', [[pm, ['PM']]])
+    const db = await testDb()
+    for (const who of [pm, admin]) {
+      const c = await personal(who)
+      play({ toolCalls: [{ name: 'propose_new_project', input: { name: `ระบบใหม่ของ ${who.id}`, why: 'ยังไม่มี' } }] }, { text: 'เสนอแล้ว' })
+      await say(who, c.id, 'ขอระบบใหม่')
+      const [prop] = await db.select().from(proposals).where(and(eq(proposals.kind, 'create_project'), eq(proposals.onBehalfOf, who.id)))
+      expect(prop).toBeTruthy()
+      expect((await call(who, 'POST', `/proposals/${prop!.id}/decide`, { decision: 'accept' })).statusCode).toBe(403)
+      const todo = (await call(who, 'GET', '/me/todo')).json() as { proposals: Proposal[] }
+      expect(todo.proposals.map((x) => x.id)).not.toContain(prop!.id)
+    }
+    expect(await db.select().from(projects).where(eq(projects.name, `ระบบใหม่ของ ${pm.id}`))).toHaveLength(0)
   })
 
   it('aliases are set by the PM or an admin, deduplicated, and shown on the project', async () => {
@@ -408,7 +431,39 @@ describe('project resolution', () => {
     expect(res.json().aliases).toEqual(['his', 'ระบบ HIS'])
   })
 
-  it('a confirmed request into a project the requester was never in goes to its PM as a proposal, with the conversation summary', async () => {
+  it('an alias that is (or closely matches) another project\'s name or alias is refused, naming only the alias', async () => {
+    const lab = await project('Lab-Report', [[pm, ['PM']]], { aliases: ['LIS'] })
+    await project('ลับมาก', [], { noAi: true })
+    const p = await project('T-HIS', [[pm, ['PM']]])
+    for (const alias of ['lab report', 'LabReport', 'lis', 'ลับมาก']) {
+      const res = await call(pm, 'PATCH', `/projects/${p}`, { aliases: ['his', alias] })
+      expect(res.statusCode, alias).toBe(409)
+      expect(res.json()).toEqual({ error: 'alias_taken', alias })
+    }
+    // Its own name, and names merely containing another's, are fine.
+    expect((await call(pm, 'PATCH', `/projects/${p}`, { aliases: ['t his', 'Lab report v2'] })).statusCode).toBe(200)
+    expect((await call(pm, 'PATCH', `/projects/${lab}`, { aliases: ['LIS', 'Lab-Report'] })).statusCode).toBe(200)
+  })
+
+  it('"do not send to AI" projects are not in the directory and cannot be a conversation\'s focus', async () => {
+    const hidden = await project('ระบบลับ', [[dev, ['DEV']]], { aliases: ['secretsys'], noAi: true })
+    const c = await personal(dev)
+    play({ toolCalls: [{ name: 'find_project', input: { words: 'ระบบลับ secretsys' } }, { name: 'set_focus_project', input: { projectId: hidden } }] }, { text: 'ok' })
+    await say(dev, c.id, 'ระบบลับมีปัญหา')
+    const out = lastToolOutputs()
+    expect(out).not.toContain(hidden)
+    expect(out).toContain('No such active project')
+    const [row] = await (await testDb()).select().from(conversations).where(eq(conversations.id, c.id))
+    expect(row!.focusProjectId).toBeNull()
+    expect((await call(dev, 'PATCH', `/conversations/${c.id}`, { focusProjectId: hidden })).statusCode).toBe(404)
+    expect((await call(dev, 'POST', '/conversations/own', { focusProjectId: hidden })).statusCode).toBe(404)
+    // Its name is still taken for a new project, without being named.
+    play({ toolCalls: [{ name: 'propose_new_project', input: { name: 'ระบบลับ', why: 'x' } }] }, { text: 'ok' })
+    await say(dev, c.id, 'ขอสร้างระบบลับ')
+    expect(lastToolOutputs()).toContain('A project with that name already exists. Ask')
+  })
+
+  it('a confirmed request into a project the requester was never in goes to its PM as a proposal, without the conversation summary', async () => {
     const p = await project('T-HIS', [[pm, ['PM']]])
     const c = await personal(nurse)
     await (await testDb()).update(conversations).set({ summary: '- ผู้ขอเล่าว่าระบบล่มทุกเช้า', summaryUptoSeq: 0 }).where(eq(conversations.id, c.id))
@@ -425,8 +480,72 @@ describe('project resolution', () => {
     expect(res.json().outcome.kind).toBe('proposal')
     const [prop] = await (await testDb()).select().from(proposals).where(eq(proposals.kind, 'create_work_item'))
     expect(prop).toMatchObject({ projectId: p })
-    expect(String((prop!.payload as { description: string }).description)).toContain('ผู้ขอเล่าว่าระบบล่มทุกเช้า')
+    // The requester cannot see the project: the summary (which may hold other projects' matters) stays behind.
+    expect(String((prop!.payload as { description: string }).description)).not.toContain('ผู้ขอเล่าว่าระบบล่มทุกเช้า')
     expect(await (await testDb()).select().from(projectMembers).where(eq(projectMembers.personId, nurse.id))).toHaveLength(0)
     expect(sent()).not.toContain('add you')
+  })
+})
+
+describe('the conversation summary on a request', () => {
+  it('goes only to the focus project, which the person can see and is not "do not send to AI"', async () => {
+    const a = await project('ระบบเอ', [[dev, ['DEV']]])
+    const b = await project('ระบบบี', [[dev, ['DEV']]])
+    const other = await project('ระบบซี', [[pm, ['PM']]])
+    const c = await personal(dev)
+    const db = await testDb()
+    await db.update(conversations).set({ summary: '- โค้ดภายในของระบบเอ', focusProjectId: a }).where(eq(conversations.id, c.id))
+    const meDev = (await call(dev, 'GET', '/me')).json()
+    expect(await requestConversationSummary(db, meDev, c.id, a)).toBe('- โค้ดภายในของระบบเอ')
+    // Another project (even one the person is in), no project, or one they cannot see: nothing.
+    expect(await requestConversationSummary(db, meDev, c.id, b)).toBeNull()
+    expect(await requestConversationSummary(db, meDev, c.id, null)).toBeNull()
+    await db.update(conversations).set({ focusProjectId: other }).where(eq(conversations.id, c.id))
+    expect(await requestConversationSummary(db, meDev, c.id, other)).toBeNull()
+    // The focus project became "do not send to AI": nothing.
+    await db.update(conversations).set({ focusProjectId: a }).where(eq(conversations.id, c.id))
+    await db.update(projects).set({ noAi: true }).where(eq(projects.id, a))
+    expect(await requestConversationSummary(db, meDev, c.id, a)).toBeNull()
+  })
+
+  it('a staff request confirmed into the focus project carries it; into another project it does not', async () => {
+    const a = await project('ระบบเอ', [[pm, ['PM']], [dev, ['DEV']]])
+    const b = await project('ระบบบี', [[pm, ['PM']], [dev, ['DEV']]])
+    const db = await testDb()
+    for (const [target, carries] of [[a, true], [b, false]] as const) {
+      const c = await create(dev)
+      await db.update(conversations).set({ summary: `- เรื่องเดิมของ ${target}`, focusProjectId: a }).where(eq(conversations.id, c.id))
+      play(
+        { toolCalls: [{ name: 'intake_update', input: { type: 'bug', projectId: target, answers: { problem: 'เข้าไม่ได้', where: 'หน้าแรก', steps: 'เปิดระบบ', expected: 'เข้าได้', affected: 'ทั้งหน่วยงาน', since: 'วันนี้', urgency: 'ปกติ' } } }] },
+        { toolCalls: [{ name: 'intake_summary', input: { title: 'เข้าไม่ได้', description: 'เข้าไม่ได้', confidence: 'high', missing: [] } }] },
+        { text: 'ยืนยันได้เลย' },
+      )
+      await say(dev, c.id, 'ระบบเข้าไม่ได้')
+      const intake = (await call(dev, 'GET', `/conversations/${c.id}/intake`)).json().intake
+      const res = await call(dev, 'POST', `/conversations/${c.id}/intake/${intake.id}/confirm`, { version: intake.version })
+      expect(res.statusCode).toBe(200)
+      expect(res.json().outcome.kind).toBe('work_item')
+      const item = (await call(dev, 'GET', `/work-items/${res.json().outcome.workItemId}`)).json()
+      expect(String(item.description).includes(`เรื่องเดิมของ ${target}`), String(target)).toBe(carries)
+    }
+  })
+})
+
+describe('agent result after the person left the project', () => {
+  it('is neither posted into their chat nor pushed', async () => {
+    const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
+    const c = await personal(dev)
+    const db = await testDb()
+    const [t] = await db
+      .insert(agentTasks)
+      .values({
+        projectId: p, presetKey: 'explore', goal: 'ดูโค้ดคิว', outputs: ['report'], timeoutMinutes: 30, maxCostUsd: '1.00',
+        state: 'submitted', createdBy: dev.id, origin: 'secretary', conversationId: c.id,
+        result: { summary: 'ข้อมูลภายในของโครงการ', report: 'r', confidence: 'high', evidence: [], patch: null, partial: null, decisions: [] },
+      })
+      .returning()
+    await db.delete(projectMembers).where(and(eq(projectMembers.projectId, p), eq(projectMembers.personId, dev.id)))
+    expect(await postAgentResult(app.deps, { id: t!.id, attempt: 1, isFinalAttempt: true })).toBeNull()
+    expect((await thread(dev, c.id)).some((m) => m.text.includes('ข้อมูลภายในของโครงการ'))).toBe(false)
   })
 })

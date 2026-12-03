@@ -186,7 +186,8 @@ const PROPOSAL_TITLE: Record<ProposalKind, string> = {
 
 /**
  * Deciders of a new proposal: the project's PMs (admins when it has none); for project-less ones, every
- * admin and every PM of any project (each may decide it). One notification per person and proposal.
+ * admin and every PM of any project (each may decide it); a new project, admins only. One notification per
+ * person and proposal.
  */
 export async function notifyProposalPending(
   ctx: WorkCtx,
@@ -208,6 +209,9 @@ export async function notifyProposalPending(
   if (p.projectId) {
     recipients = await projectPms(ctx, p.projectId)
     if (!recipients.length) recipients = await admins(ctx)
+  } else if (p.kind === 'create_project') {
+    // Only administrators create projects.
+    recipients = await admins(ctx)
   } else {
     recipients = [...(await admins(ctx)), ...(await anyProjectPms(ctx))]
   }

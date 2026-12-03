@@ -351,17 +351,19 @@ export class GitHubHost implements CodeHost {
   }
 
   async searchCode(repo: HostRepoRef, query: string, max: number): Promise<HostCodeHit[]> {
-    // GitHub code search qualifiers in the person's words are dropped: the search stays in this one repo.
-    const words = query.replace(/\b[a-z]+:\S+/gi, ' ').replace(/\s+/g, ' ').trim()
+    // The person's words are one quoted phrase (no qualifiers, operators or a second repo:), and only hits of
+    // this repository are kept, whatever the search returned.
+    const words = query.replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim()
     if (!words) return []
-    const q = encodeURIComponent(`${words} repo:${repo.path}`)
-    type Hit = { path?: string; text_matches?: { fragment?: string }[] }
+    const q = encodeURIComponent(`"${words}" repo:${repo.path}`)
+    type Hit = { path?: string; repository?: { full_name?: string }; text_matches?: { fragment?: string }[] }
     const data = (await this.client.request<{ items?: Hit[] }>('GET', `/search/code?q=${q}&per_page=${Math.min(100, max)}`, undefined, {
       as: this.as(repo),
       accept: 'application/vnd.github.text-match+json',
     })).data
+    const own = repo.path.toLowerCase()
     return (data.items ?? [])
-      .filter((i) => typeof i.path === 'string')
+      .filter((i) => typeof i.path === 'string' && i.repository?.full_name?.toLowerCase() === own)
       .slice(0, max)
       .map((i) => ({ path: i.path!, line: null, fragment: i.text_matches?.map((m) => m.fragment ?? '').filter(Boolean).join('\n…\n') ?? '' }))
   }

@@ -631,6 +631,24 @@ export function withConversationSummary(text: string, conversationSummary: strin
   return `${text}${head}${s.length > room ? `${s.slice(0, room)}…` : s}`
 }
 
+/**
+ * The conversation summary a request may carry, or null. The summary is AI-written from the whole conversation,
+ * which may have read another project's context, knowledge or code; attached to a request it is read by the target
+ * project's team. So it goes only to the conversation's focus project, when the person can see that project and it
+ * is not "do not send to AI" (the focus is the only project the summary is about); otherwise nothing is attached.
+ */
+export async function requestConversationSummary(db: Db | Tx, me: Me, conversationId: string, projectId: string | null): Promise<string | null> {
+  if (!projectId) return null
+  const [conv] = await db
+    .select({ summary: conversations.summary, focus: conversations.focusProjectId, noAi: projects.noAi })
+    .from(conversations)
+    .leftJoin(projects, eq(projects.id, conversations.focusProjectId))
+    .where(eq(conversations.id, conversationId))
+  if (!conv?.summary?.trim() || conv.focus !== projectId || conv.noAi !== false) return null
+  if (!(await canSeeProject(db, me, projectId))) return null
+  return conv.summary
+}
+
 /** Why the AI may not complete the intake step itself (Thai, for the PM); null when it may. */
 function heldReason(project: { autonomy: string; aiIntake: boolean | null }, s: IntakeSummary): string | null {
   if (!aiIntakeOn(project)) return project.autonomy === 'auto-assign' ? 'โครงการปิดให้ AI รับเรื่องเอง' : 'โครงการให้ PM ยืนยันการรับเรื่อง'
@@ -689,9 +707,9 @@ export async function confirmIntake(
   // Any active project may receive a request (a non-member's request goes to its PM as a proposal).
   const project = summary.projectId ? ((await intakeProjects(tx, me)).find((p) => p.id === summary.projectId) ?? (await requestableProject(tx, summary.projectId))) : null
   if (summary.projectId && !project) throw invalidState()
-  // The conversation's earlier part (its rolling AI summary), when it has one, goes with the request as context.
-  const [conv] = await tx.select({ summary: conversations.summary }).from(conversations).where(eq(conversations.id, conversationId))
-  const text = withConversationSummary(summaryText(summary), conv?.summary ?? null)
+  // The conversation's earlier part (its rolling AI summary) goes with the request only when it cannot carry another
+  // project's internals: see requestConversationSummary.
+  const text = withConversationSummary(summaryText(summary), await requestConversationSummary(tx, me, conversationId, summary.projectId))
   const files = summary.attachments.map((a) => a.id)
   const priority = summary.urgency ?? 'normal'
   const create = WorkItemCreate.parse({ title: summary.title, description: text, templateKey: summary.templateKey, priority })

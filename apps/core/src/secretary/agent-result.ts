@@ -7,6 +7,7 @@ import { agentTasks, conversations, messages, projects } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
 import { personAsMe } from '../proposals/service.js'
 import { runWork } from '../work/context.js'
+import { canSeeProject } from '../work/queries.js'
 
 /**
  * `chat-agent-result` job (id = agent task): a runner agent task the secretary (or the person) started from a chat
@@ -47,6 +48,7 @@ export async function postAgentResult(deps: AgentResultDeps, run: JobRun): Promi
       result: agentTasks.result,
       createdBy: agentTasks.createdBy,
       conversationId: agentTasks.conversationId,
+      projectId: agentTasks.projectId,
       noAi: projects.noAi,
     })
     .from(agentTasks)
@@ -57,6 +59,9 @@ export async function postAgentResult(deps: AgentResultDeps, run: JobRun): Promi
   const me = await personAsMe(db, t.createdBy)
   const conversation = me ? await visibleConversation(db, me, t.conversationId) : null
   if (!me || !conversation) return null
+  // The person may have left the project (or lost staff access) since asking: then nothing of it goes into their
+  // chat or to their LINE / Telegram.
+  if (!me.isStaff || !(await canSeeProject(db, me, t.projectId))) return null
   const card: ActionCard = { type: 'agent_task', agentTaskId: t.id }
   const text = agentResultText({
     goal: t.goal,

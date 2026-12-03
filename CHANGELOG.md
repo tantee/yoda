@@ -21,7 +21,9 @@ existing assistant conversation becomes each person's first one, named *ผู�
   but the newest 20 into a stored summary the secretary reads (fenced as data, not instructions) and the chat shows
   at the top. Nothing is titled or summarised when the focus project is "do not send to AI"; team threads keep the
   plain window.
-- A request confirmed from a conversation carries its summary in the work item description, marked as an AI summary.
+- A request confirmed into the conversation's focus project carries its summary in the work item description, marked
+  as an AI summary, when the person can see that project and it is not "do not send to AI"; a request into any other
+  project carries none (the summary may hold the focus project's internals).
 - **LINE and Telegram**: messages go to the person's current conversation; `/new` starts one, `/chats` lists the
   8 most recent with switch buttons. A message posted into another conversation is pushed with its title in brackets.
 - API: `GET /conversations?q=&archived=`, `POST /conversations/own`, `PATCH /conversations/:id` (own only: title,
@@ -35,9 +37,10 @@ existing assistant conversation becomes each person's first one, named *ผู�
 - Guard rails: "do not send to AI" projects refused; 12 reads per answer, files up to 256 KB, 200 lines / 16,000
   characters per read; files that look like secrets (`.env`, keys, certificates, credential files, secret folders)
   refused and secrets in content masked; content fenced as untrusted data; every read recorded in the new
-  `chat_repo_reads` table. Never in threads a requester can read.
+  `chat_repo_reads` table. Never in threads a requester can read. On GitHub the words are searched as one quoted
+  phrase in the linked repository and hits from any other repository are dropped.
 - For deeper work the secretary proposes (or, where the project allows, starts) an **agent task**; its result is
-  posted back into the same conversation and pushed to the person's LINE / Telegram.
+  posted back into the same conversation and pushed to the person's LINE / Telegram, if they can still see the project.
 
 ### Which project: resolution across all projects
 
@@ -46,10 +49,12 @@ existing assistant conversation becomes each person's first one, named *ผู�
   with a button per project and *ไม่ใช่ทั้งหมดนี้*. None: it asks, or proposes a new project.
 - **Anyone may send a request to any project**: a non-member's request goes through the intake to the project's PM
   without making them a member. The project's data stays with its members.
-- **New project proposals** (`create_project`): only proposed from the chat; an administrator or any PM accepts it
-  from the to-do list and becomes the new project's PM.
+- **New project proposals** (`create_project`): only proposed from the chat; an administrator accepts it from the
+  to-do list and becomes the new project's PM (creating a project stays admin-only). Nobody accepts their own.
 - **Project aliases**: a PM or an admin edits the other names of a project on its members & settings tab
-  (up to 20, `PATCH /projects/:id` `aliases`).
+  (up to 20, `PATCH /projects/:id` `aliases`). An alias equal to another project's name or alias (ignoring case,
+  spaces and `-_.`) is refused (409 `alias_taken`).
+- "Do not send to AI" projects are left out of the directory entirely (not matched, not offered, never a focus).
 
 ## 1.30.0 — 2026-12-03
 

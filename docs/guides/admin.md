@@ -291,11 +291,14 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
   other names (aliases, set by a PM on the members & settings tab) and linked repository paths (directory
   information only), asks with buttons when several match, and asks or offers to propose a new project when none
   does. Anyone may send a request to any project, member or not: it goes to that project's PM (a non-member's is
-  never auto-accepted). A new project is only **proposed** in the chat; an administrator or any PM accepts it from
-  the to-do list and becomes its PM. "Do not send to AI" projects are never offered.
+  never auto-accepted). A new project is only **proposed** in the chat; an administrator accepts it from the to-do
+  list and becomes its PM (never the person who proposed it). "Do not send to AI" projects are left out of the
+  directory: never matched, offered or set as a conversation's focus. An alias equal to another project's name or
+  alias (ignoring case, spaces and `-_.`) is refused.
 - **Several conversations**: each person may keep several own conversations (new, rename, pin, archive, search),
-  with an AI title and a rolling AI summary of older messages (*สรุปก่อนหน้า*), which a request created from that
-  conversation carries in its description. No title or summary is made while the conversation's focus project is
+  with an AI title and a rolling AI summary of older messages (*สรุปก่อนหน้า*), which a request carries in its description
+  only when it goes to the conversation's focus project, the person can see that project and it is not "do not
+  send to AI". No title or summary is made while the conversation's focus project is
   "do not send to AI".
 - **Reading code**: in a staff member's own conversation the secretary can list, read and search the linked
   GitLab / GitHub repositories of projects that person can see, read-only, through the existing code host

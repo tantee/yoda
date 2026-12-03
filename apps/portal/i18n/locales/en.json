@@ -181,7 +181,8 @@
       "title": "Other names for this project",
       "hint": "Abbreviations or names people use for this system, so the chat assistant knows which project a request is for",
       "label": "Other names",
-      "enter": "Type and press Enter, or separate with commas (up to 20)"
+      "enter": "Type and press Enter, or separate with commas (up to 20)",
+      "taken": "\"{alias}\" is (or is close to) another project's name or other name. Use a different one."
     }
   },
   "people": {

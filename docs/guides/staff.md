@@ -163,8 +163,9 @@ Your own chats with the assistant are listed under **My assistant**, newest firs
   summary, shown at the top of the messages, so the assistant keeps the gist of everything said. It is an AI
   summary and may miss details; the messages themselves are all still there. Nothing is summarised for a
   conversation whose focus project is "Do not send to AI".
-- A request you send from a conversation carries that conversation's summary in its description (marked as an AI
-  summary), so the team sees the background.
+- A request you send into the conversation's focus project carries the conversation's summary in its description
+  (marked as an AI summary), so the team sees the background. A request into any other project does not, since
+  the summary may hold matters of the focus project that the other team should not see.
 
 ### Which project? Asking about any system
 
@@ -174,7 +175,8 @@ looks it up in the list of every project (names, other names and repositories on
 - one clear match: it uses that project;
 - several: it asks which one, with a button per project and **ไม่ใช่ทั้งหมดนี้** (*None of these*);
 - none: it asks which system you mean, or, for a system no project covers yet, offers to **propose a new project**.
-  The proposal goes to an administrator or a PM to accept (it shows in their to-do); nobody else creates one.
+  The proposal goes to an administrator to accept (it shows in their to-do); nobody else creates one, and nobody
+  accepts their own proposal.
 
 You do not need to be a member of a project to **send it a request**: the request goes to that project's PM. A
 project's own data (status, knowledge, code) still stays with its members. A PM adds the names people use for a

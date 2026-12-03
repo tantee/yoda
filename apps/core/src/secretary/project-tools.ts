@@ -14,16 +14,22 @@ import { ToolRefusal, type PendingAction } from './tools.js'
  * linked repository paths: directory information only (names), never a project's data, which stays with its
  * members. A person who is not a member can still send a request into a project through the intake (it goes to
  * the PM per the workflow) without being added as a member. Several matches: the person picks with buttons; none:
- * the secretary asks, or offers to propose a new project (an admin or a PM accepts it; nobody else creates one).
+ * the secretary asks, or offers to propose a new project (an administrator accepts it; nobody else creates one).
  */
 
 type Conn = Db | Tx
 
 export type DirectoryEntry = { id: string; name: string; aliases: string[]; repos: string[]; noAi: boolean }
 
-/** Every active project as directory entries: name, aliases, linked repository paths. */
+/**
+ * Every active project as directory entries: name, aliases, linked repository paths. Projects marked "do not send
+ * to AI" are left out: the assistant never learns even their names or repositories.
+ */
 export async function projectDirectory(db: Conn): Promise<DirectoryEntry[]> {
-  const rows = await db.select({ id: projects.id, name: projects.name, aliases: projects.aliases, noAi: projects.noAi }).from(projects).where(eq(projects.status, 'active'))
+  const rows = await db
+    .select({ id: projects.id, name: projects.name, aliases: projects.aliases, noAi: projects.noAi })
+    .from(projects)
+    .where(and(eq(projects.status, 'active'), eq(projects.noAi, false)))
   if (!rows.length) return []
   const repos = await db
     .select({ projectId: projectRepos.projectId, path: projectRepos.pathWithNamespace })
@@ -105,6 +111,25 @@ export function matchProjects(dir: DirectoryEntry[], words: string, limit = 5): 
   return out.sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name)).slice(0, limit)
 }
 
+/**
+ * Whether `name` equals or closely matches any project's name or alias (every project, "do not send to AI" and
+ * archived ones included), except `exceptId`; returns the matching name. Close: the same once case, spacing and
+ * `-_.` are ignored ("HIS-Mobile" = "his mobile" = "HISMobile").
+ */
+export async function nameTaken(db: Conn, name: string, exceptId: string | null = null): Promise<string | null> {
+  const compact = (s: string) => normalise(s).replace(/[\s\-_.]+/g, '')
+  const want = compact(name)
+  if (!want) return null
+  const rows = await db.select({ id: projects.id, name: projects.name, aliases: projects.aliases }).from(projects)
+  for (const r of rows) {
+    if (r.id === exceptId) continue
+    for (const n of [r.name, ...r.aliases]) {
+      if (compact(n) === want) return n
+    }
+  }
+  return null
+}
+
 /** The label of the "none of these" button. */
 export const OTHER_PROJECT = { th: 'ไม่ใช่ทั้งหมดนี้', en: 'None of these' }
 
@@ -136,7 +161,6 @@ export function projectTools(db: Db, me: Me, pending: PendingAction[], ctx: Proj
             ...(me.isStaff || h.matchedOn !== 'repository' ? { matched: h.matched } : {}),
             confidence: h.score >= 80 ? 'high' : h.score >= 55 ? 'medium' : 'low',
             ...(me.isStaff ? { member } : {}),
-            ...(h.entry.noAi ? { notAvailableToAssistant: true } : {}),
           })
         }
         return {
@@ -154,7 +178,10 @@ export function projectTools(db: Db, me: Me, pending: PendingAction[], ctx: Proj
       inputSchema: z.object({ projectIds: z.array(z.string().uuid()).min(2).max(6) }),
       execute: async ({ projectIds }) => {
         if (asked) throw new ToolRefusal('Only one choice per reply. Wait for the answer.')
-        const rows = await db.select({ id: projects.id, name: projects.name }).from(projects).where(and(inArray(projects.id, projectIds), eq(projects.status, 'active')))
+        const rows = await db
+          .select({ id: projects.id, name: projects.name })
+          .from(projects)
+          .where(and(inArray(projects.id, projectIds), eq(projects.status, 'active'), eq(projects.noAi, false)))
         if (rows.length < 2) throw new ToolRefusal('Give at least two existing projects (from find_project).')
         asked = true
         const names = [...new Set(projectIds.flatMap((id) => rows.filter((r) => r.id === id).map((r) => r.name.slice(0, 80))))]
@@ -170,7 +197,10 @@ export function projectTools(db: Db, me: Me, pending: PendingAction[], ctx: Proj
       inputSchema: z.object({ projectId: z.string().uuid().nullable() }),
       execute: async ({ projectId }) => {
         if (projectId) {
-          const [p] = await db.select({ id: projects.id, name: projects.name }).from(projects).where(and(eq(projects.id, projectId), eq(projects.status, 'active')))
+          const [p] = await db
+            .select({ id: projects.id, name: projects.name })
+            .from(projects)
+            .where(and(eq(projects.id, projectId), eq(projects.status, 'active'), eq(projects.noAi, false)))
           if (!p) throw new ToolRefusal('No such active project.')
         }
         pending.push(async (wctx) => {
@@ -186,7 +216,7 @@ export function projectTools(db: Db, me: Me, pending: PendingAction[], ctx: Proj
 
     propose_new_project: tool({
       description:
-        'Propose a new project when the person asks about a system no project covers and they agree it should be one. Creates a proposal an administrator or a PM accepts (or declines); nothing is created until then. Ask the person first.',
+        'Propose a new project when the person asks about a system no project covers and they agree it should be one. Creates a proposal an administrator accepts (or declines); nothing is created until then. Ask the person first.',
       inputSchema: z.object({
         name: z.string().trim().min(2).max(200),
         description: z.string().trim().max(2000).default(''),
@@ -196,6 +226,8 @@ export function projectTools(db: Db, me: Me, pending: PendingAction[], ctx: Proj
         if (proposed) throw new ToolRefusal('One new project proposal per reply.')
         const taken = matchProjects(await projectDirectory(db), input.name, 1)[0]
         if (taken && taken.score >= 85) throw new ToolRefusal(`A project with that name already exists: ${taken.entry.name}. Use it instead.`)
+        // A "do not send to AI" project is not in the directory: its name is still taken, without naming it.
+        if (await nameTaken(db, input.name)) throw new ToolRefusal('A project with that name already exists. Ask the person which project they mean.')
         proposed = true
         pending.push(async (wctx) => {
           const proposalId = await createProposal(wctx, {
@@ -209,7 +241,7 @@ export function projectTools(db: Db, me: Me, pending: PendingAction[], ctx: Proj
           })
           return { type: 'proposal', proposalId }
         })
-        return { status: 'prepared', note: 'A new project proposal card is attached to your reply; an administrator or a PM decides it.' }
+        return { status: 'prepared', note: 'A new project proposal card is attached to your reply; an administrator decides it.' }
       },
     }),
   }

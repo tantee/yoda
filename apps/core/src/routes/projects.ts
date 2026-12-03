@@ -8,6 +8,7 @@ import type { Db, Tx } from '../db/client.js'
 import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
+import { nameTaken } from '../secretary/project-tools.js'
 import { canSeeProject } from '../work/queries.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { resumeProjectAi, unassignMemberTasks } from '../work/engine.js'
@@ -252,8 +253,15 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.noAi !== undefined) set.noAi = patch.noAi
       // Web lookup (D6): the PM or an admin.
       if (patch.webEnabled !== undefined) set.webEnabled = patch.webEnabled
-      // Aliases (chat project resolution): the PM or an admin.
-      if (patch.aliases !== undefined) set.aliases = patch.aliases
+      // Aliases (chat project resolution): the PM or an admin. An alias that is (or closely matches) another
+      // project's name or alias would send people's requests to the wrong project: refused (409 alias_taken,
+      // naming only the alias given, not the other project).
+      if (patch.aliases !== undefined) {
+        for (const alias of patch.aliases) {
+          if (await nameTaken(tx, alias, id)) throw new HttpError(409, { error: 'alias_taken', alias })
+        }
+        set.aliases = patch.aliases
+      }
       if (patch.webBlockedDomains !== undefined) set.webBlockedDomains = patch.webBlockedDomains
       if (patch.webAllowedDomains !== undefined) set.webAllowedDomains = patch.webAllowedDomains
       // Knowledge review (D7): the PM or an admin; runner minutes (D10): admins.

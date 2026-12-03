@@ -112,7 +112,9 @@ async function saveAliases() {
   try {
     await api(`/projects/${props.project.id}`, { method: 'PATCH', body: { aliases: clean } })
   } catch (e) {
-    aliasesError.value = t(errorKey(e))
+    const data = (e as { data?: { error?: string; alias?: string } }).data
+    aliasesError.value = data?.error === 'alias_taken' ? t('projects.aliases.taken', { alias: data.alias ?? '' }) : t(errorKey(e))
+    return
   }
   emit('changed')
 }

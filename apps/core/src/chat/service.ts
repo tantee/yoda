@@ -92,11 +92,14 @@ export async function setActiveConversation(db: Conn, me: Me, conversationId: st
 }
 
 /**
- * A project the person may name as an own conversation's focus: an active project that is a member's (staff), or
- * any active project (directory information only: the name; its data still follows membership). Null otherwise.
+ * A project the person may name as an own conversation's focus: any active project not marked "do not send to AI"
+ * (directory information only: the name; its data still follows membership). Null otherwise.
  */
 async function focusable(db: Conn, projectId: string): Promise<{ id: string; name: string } | null> {
-  const [p] = await db.select({ id: projects.id, name: projects.name }).from(projects).where(and(eq(projects.id, projectId), eq(projects.status, 'active')))
+  const [p] = await db
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.status, 'active'), eq(projects.noAi, false)))
   return p ?? null
 }
 
