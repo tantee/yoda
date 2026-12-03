@@ -6,6 +6,65 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 ## 1.35.0 — 2026-12-03
 
+Yoda Tester works without a Yoda: capture offline, keep the report in the browser, and export it as a .zip, a GitLab
+issue or a LINE message; send it to Yoda later. This is an extension change (a new store upload); nothing to migrate
+on the server, and the runner is unchanged.
+
+- **Standalone mode.** The popup offers **Use without connecting to Yoda** (ใช้งานแบบไม่เชื่อม Yoda) next to
+  Connect, and in **Report to** once a Yoda is connected. Every capture works with no profile and no network:
+  screenshot, full page, video, the 30–60 s replay buffer, console and network logs, and annotate, blur, mosaic and
+  redact. Video and the buffer run on any web page not marked production by a rule the extension knows (IT policy, or
+  the mappings of a Yoda connected before); a known production page keeps its warning and gets no video, and the
+  policy's `allowVideo` and `allowBuffer` still apply.
+- **Saved reports** (รายงานที่บันทึกไว้), a new extension page, from the popup and the settings. The editor saves
+  title, steps, expected and actual result, severity, page URL and title, time, browser, OS, screen size, extension
+  version and the files into IndexedDB, with the logs redacted the same way as for AI (query and fragment values,
+  cookies, session ids, tokens, Thai ID and HN numbers); the draft with the raw capture is deleted. A connected tester
+  can also **Save in this browser and send later**. The page lists what is included (untick any file), **Edit
+  images** reopens a report for more mosaic, a reminder that test data must be mock data precedes every export, the
+  storage use is shown with a warning near the quota, and **Delete all** clears the list.
+- **Exports.** **Download .zip** with `report.md` (GitLab-flavoured markdown), `report.json` and `files/`. GitLab:
+  **Copy as GitLab issue**, **Open new issue** in the project URL set in the settings (title and description filled
+  in; drag the files in), and optionally **Create issue with token** with a personal access token (scope `api`) kept
+  only in `chrome.storage.local`, never synced and empty by default; the GitLab host is asked for on first use. LINE:
+  **Copy text for LINE** (a short Thai-first summary), **Share to LINE** (`line.me/R/share`, text only), **Save
+  images**, and **Share files** where the browser supports Web Share with files. LINE Notify is not used.
+- **Later sync.** With a Yoda connected again, a saved report goes to Yoda as a defect (the project from the URL
+  rules for its page, changeable), one at a time or ticked in bulk, with its own Idempotency-Key, and is marked
+  **Sent** with a link. A page Yoda now marks production sends no video. In bulk, each report goes to the Yoda and
+  project its own page maps to, with its own unticked files left out; a report whose page maps to none is skipped
+  and listed, to be sent on its own.
+- **Privacy of exports.** In standalone mode "Include URL query strings" starts off, and without it the stored
+  source keeps no query either. Every export and share (report.md, report.json, the GitLab links and API, LINE)
+  masks the page URL's query values like the logs. Page titles, the URL, the build and the browser go into the
+  markdown as code spans (no link, image, mention or HTML from the site), and no line can start a GitLab quick
+  action. **Delete all** also removes captures never saved.
+- **Video trim and crop.** The video editor keeps a part of the clip (two handles on a timeline, with the preview
+  following the handle and playback staying inside the part) and a rectangle of the frame (the Crop tool, dragged and
+  shown live with the rest dimmed; arrow keys move it and Shift + arrow keys resize it). Both are burned in by the
+  same **Apply** as the mosaic, on both re-encode paths (WebCodecs, and the MediaRecorder fallback), with the mosaic
+  drawn on the whole frame before the crop; the panel shows the result's length, frame size and estimated size, and
+  then the real size. Like an unapplied mosaic, an unapplied trim or crop blocks sending, saving and exporting the
+  video. Clips have no sound track (tabs are recorded without audio), so there is nothing to keep in sync.
+- **Record names the reason it fails** instead of "อัดแท็บนี้ไม่ได้" (cannot record this tab). Chrome lets an
+  extension record a tab only when its toolbar icon was clicked on that page with tab recording already allowed: a
+  first Record (permission asked after the popup opened), or a page that moved to another site since the popup
+  opened (an OAuth or Keycloak login redirect), left the click without that right. The popup now says which: click
+  the icon again on this page, the tab is already being recorded (the replay buffer or another extension), a Chrome
+  page, the page moved to a site not allowed, or the recorder was refused (with Chrome's error name). The same for
+  the replay buffer.
+- **Allow this site.** Where video is allowed (never on a production page), the popup says when the current site is
+  not allowed yet (ยังไม่ได้อนุญาตไซต์ auth.example.org) and grants it in one click (an optional host permission; it
+  is listed, and removable, under the settings' Sites). A recording that a redirect takes to an allowed site keeps
+  going; one taken to a site not allowed is still discarded (its production status cannot be read), and the editor
+  now says that was the reason.
+- **Popup buttons fit.** The actions are icon-over-label tiles of one height, with shorter labels and a small caption
+  (อัดวิดีโอ · ≤30 วิ, ทั้งหน้า · เบต้า), in Thai and English at the popup's width.
+- Docs: the staff guide (en/th) has "Without Yoda (standalone mode)", and video trim, crop and the record errors; the
+  extension IT guide notes how standalone mode stores data and which policy keys still apply.
+
+## 1.34.0 — 2026-12-03
+
 Workflows that fit the work, phase A: twelve built-in workflows, the AI choosing one for each request, and policy
 floors no choice can drop ([proposal](docs/design/workflow-customization-proposal.md): D1–D5, D9, D11, D12, D14).
 Upgrading runs one migration (`0050_workflow_library`). Runners need no update. Existing work items keep their

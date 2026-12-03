@@ -1872,7 +1872,7 @@ Events (project timeline and audit): `infra.change.requested`, `planned`, `appro
 `infra.emergency.recorded`, the asset audit's `protection_changed` and
 `project.infra_policy_changed`. Failures notify the person who asked and the approvers (`infra_alert`).
 
-## 8d. Production changes (1.35.0)
+## 8d. Production changes (1.32.0)
 
 Phase D of the [infra assets proposal](design/infra-assets-proposal.md): the AI may also plan a **production** change,
 **as code only** (D5). It reuses everything in section 8c (plan hash, head binding, path allow-lists, webhook-only
