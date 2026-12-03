@@ -461,7 +461,12 @@ and network logs, and arrows, blur, mosaic and redact.
      only), **Save images** to attach them in LINE, and **Share files** where the browser can share files directly.
      LINE Notify no longer exists and is not used.
 4. When the extension is connected to a Yoda again, **Send to Yoda as a defect** (the project comes from the URL
-   rules for the page), or tick several in the list and send them together. Sent reports are marked **Sent**.
+   rules for the page), or tick several in the list and send them together: each goes to the Yoda and project its
+   own page maps to, and one whose page maps to none is skipped (send it on its own). Sent reports are marked
+   **Sent**.
+
+In standalone mode the page URL's query string is left out unless you turn **Include URL query strings** on, and
+every export or share masks its values anyway.
 
 A page that a rule the extension knows marks as production (a connected Yoda's mappings or IT's policy) still gets
 the production warning and no video. Delete reports you have exported; **Delete all** clears them. The list warns

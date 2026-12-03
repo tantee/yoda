@@ -293,7 +293,7 @@
     "count": "{n} reports",
     "deleteAll": "Delete all",
     "deleteAllTitle": "Delete every saved report?",
-    "deleteAllText": "{n} reports and their files are removed from this browser. This cannot be undone.",
+    "deleteAllText": "{n} reports and their files are removed from this browser, with any capture not yet saved. This cannot be undone.",
     "deleteTitle": "Delete this report?",
     "deleteText": "The report and its files are removed from this browser. This cannot be undone.",
     "tick": "Select for sending to Yoda",
@@ -357,7 +357,7 @@
       "hint": "The project comes from the URL rules for this page; you can change it.",
       "send": "Send to Yoda as a defect",
       "sendTicked": "Send {n} selected to Yoda",
-      "bulkHint": "Each report goes to the project its page maps to, or to the project chosen on the right.",
+      "bulkHint": "Each report goes to the Yoda and project its own page maps to, with its own ticks. Reports whose page maps to none are skipped: send those one by one.",
       "already": "Already sent to Yoda.",
       "notConnected": "Connect a Yoda to send saved reports as defects.",
       "unreachable": "Cannot reach Yoda now; try again when online",
@@ -368,7 +368,8 @@
         "rate_limited": "Too many reports; wait and try again",
         "too_large": "A file is too large for Yoda; untick it and send again",
         "other": "Yoda did not take the report; it is kept"
-      }
+      },
+      "skipped": "Not sent (no Yoda project mapped for its page; send it on its own): {list}"
     },
     "done": {
       "zip": "Downloaded",

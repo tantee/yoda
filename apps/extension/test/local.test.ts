@@ -5,6 +5,8 @@ import { reactive } from 'vue'
 import type { Draft } from '../src/drafts/db'
 import { createGitlabIssue } from '../src/local/gitlab'
 import {
+  codeSpan,
+  defaultIncludeQuery,
   gitlabNewIssueUrl,
   lineShareUrl,
   lineText,
@@ -17,6 +19,8 @@ import {
   zipName,
   zipReport,
 } from '../src/local/package'
+import { deleteAllDrafts, getDraft, putDraft } from '../src/drafts/db'
+import { sendMany, type Mapping } from '../src/local/actions'
 import { deleteAllReports, getReport, listReports, markSent, nearlyFull, putReport, type SavedReport } from '../src/local/reports'
 import { postDefect, type SendDeps } from '../src/report/send'
 import type { ReportForm } from '../src/report/build-report'
@@ -124,9 +128,10 @@ describe('the exports', () => {
     expect(md).toContain('### ผลที่คาดหวัง\n\nบันทึกสำเร็จ')
     expect(md).toContain('### ผลที่เกิดขึ้นจริง\n\nError 500')
     // A pipe in a table cell is escaped.
-    expect(md).toContain('| ชื่อหน้า | OPD \\| นัดหมาย |')
-    expect(md).toContain('| ขนาดหน้าจอ | 1280×720 @2x |')
-    expect(md).toContain('| ส่วนขยาย | Yoda Tester 1.32.0 |')
+    // Site text goes in code spans; a pipe in a table cell is escaped.
+    expect(md).toContain('| ชื่อหน้า | `OPD \\| นัดหมาย` |')
+    expect(md).toContain('| ขนาดหน้าจอ | `1280×720 @2x` |')
+    expect(md).toContain('| ส่วนขยาย | `Yoda Tester 1.32.0` |')
     expect(md).toContain('- screenshot.png')
     expect(md).toContain('ข้อมูลทดสอบต้องเป็นข้อมูลสมมติ')
     expect(reportMarkdown(r, 'en')).toContain('### Steps to reproduce')
@@ -265,5 +270,89 @@ describe('the saved reports store', () => {
     expect(nearlyFull({ usage: 81, quota: 100 })).toBe(true)
     expect(nearlyFull({ usage: 10, quota: 100 })).toBe(false)
     expect(nearlyFull(null)).toBe(false)
+  })
+})
+
+describe('security review fixes', () => {
+  const project = '00000000-0000-4000-8000-000000000001'
+
+  it('every export and share masks the page URL\'s query values', () => {
+    const r = saved()
+    expect(r.page.url).toContain('visit=12')
+    const md = reportMarkdown(r, 'en')
+    expect(md).toContain('visit=[redacted]')
+    expect(md).not.toContain('visit=12')
+    expect(JSON.parse(reportJson(r)).page.url).toBe('https://uat.example.org/opd?visit=[redacted]#/q')
+    expect(lineText(r, 'th')).not.toContain('visit=12')
+    const p = parseGitlabProject('https://gitlab.example.org/g/a')!
+    expect(decodeURIComponent(gitlabNewIssueUrl(p, r.title, md))).not.toContain('visit=12')
+  })
+
+  it('the query switch starts off in standalone mode and on when connected', () => {
+    expect(defaultIncludeQuery({ profileId: '' })).toBe(false)
+    expect(defaultIncludeQuery({ profileId: 'p1' })).toBe(true)
+  })
+
+  it('without the query, the stored source (tab URL and page metadata) has none either', () => {
+    const r = saved({}, { includeQuery: false })
+    expect(r.source.tabUrl).toBe('https://uat.example.org/opd#/q')
+    expect(r.source.metadata?.page.url).toBe('https://uat.example.org/opd#/q')
+    expect(JSON.stringify(r.source)).not.toContain('visit=12')
+  })
+
+  it('site-controlled text cannot become a link, image, mention or HTML in the markdown', () => {
+    const title = 'x [click](javascript:alert(1)) ![i](https://evil.example/p.png) @all <img src=x onerror=1> ``tick`` | #12'
+    const md = reportMarkdown(saved({ metadata: { ...draft().metadata!, page: { url: 'https://uat.example.org/opd', title } } }), 'en')
+    const row = md.split('\n').find((l) => l.startsWith('| Page title |'))!
+    // One code span holding the whole title (its pipe escaped for the table).
+    expect(row).toBe(`| Page title | ${codeSpan(title).replace(/\|/g, '\\|')} |`)
+    expect(codeSpan('a ``b`` c')).toBe('```a ``b`` c```')
+    expect(codeSpan('`x')).toBe('`` `x ``')
+  })
+
+  it('no line can run a GitLab quick action, from the tester\'s text or the page', () => {
+    const md = reportMarkdown(saved({}, { expected: '/close', actual: 'ok\n  /assign @me', description: '/label ~x' }), 'en')
+    for (const line of md.split('\n')) expect(line).not.toMatch(/^\s*\//)
+    expect(md).toContain('\\/close')
+    expect(md).toContain('  \\/assign @me')
+  })
+
+  it('bulk send: each report to its own page\'s Yoda and project, with its own ticks; unmapped ones skipped', async () => {
+    const a = { ...saved(), id: 'a', title: 'A', page: { url: 'https://a.example.org/', title: '' } }
+    const b = { ...saved(), id: 'b', title: 'B', page: { url: 'https://b.example.org/', title: '' } }
+    const c = { ...saved(), id: 'c', title: 'C', page: { url: 'https://c.example.org/', title: '' } }
+    const d = { ...saved(), id: 'd', title: 'D', page: { url: 'https://d.example.org/', title: '' } }
+    const maps: Record<string, Mapping> = {
+      'https://a.example.org/': { profileId: 'p1', projectId: project, production: false },
+      'https://b.example.org/': { profileId: 'p2', projectId: 'q2', production: false },
+      'https://c.example.org/': { profileId: null, projectId: null, production: false },
+      // Mapped to a Yoda that is not connected (reconnect pending): skipped, never sent elsewhere.
+      'https://d.example.org/': { profileId: 'gone', projectId: 'q3', production: false },
+    }
+    const calls: { id: string; target: unknown; files: string[] }[] = []
+    const excluded = new Set([a.files.find((f) => f.role === 'network')!.id])
+    const include = (f: { id: string }) => !excluded.has(f.id)
+    const res = await sendMany([a, b, c, d], {
+      connected: ['p1', 'p2'],
+      include,
+      map: async (url) => maps[url]!,
+      send: (async (r: SavedReport, target: unknown, o: { include?: (f: never) => boolean }) => {
+        calls.push({ id: r.id, target, files: r.files.filter((f) => o.include!(f as never)).map((f) => f.name) })
+        return { ok: true, created: {} } as never
+      }) as never,
+    })
+    expect(res).toEqual({ sent: ['A', 'B'], failed: [], skipped: ['C', 'D'] })
+    expect(calls.map((c) => [c.id, c.target])).toEqual([
+      ['a', { profileId: 'p1', projectId: project }],
+      ['b', { profileId: 'p2', projectId: 'q2' }],
+    ])
+    expect(calls[0]!.files).not.toContain('network.json')
+    expect(calls[1]!.files).toContain('network.json')
+  })
+
+  it('delete all removes unsaved drafts too', async () => {
+    await putDraft(draft({ id: 'left-behind' }))
+    await deleteAllDrafts()
+    expect(await getDraft('left-behind')).toBeNull()
   })
 })

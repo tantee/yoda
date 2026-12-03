@@ -9,7 +9,7 @@ import { defaultDeps, sendReport } from '../report/send'
 import { onConnectClick } from '../connect/connect'
 import { getProfile, type Profile } from '../sw/store'
 import { deleteDraft } from '../drafts/db'
-import { savedFromDraft } from '../local/package'
+import { defaultIncludeQuery, savedFromDraft } from '../local/package'
 import { getReport, putReport, StorageFullError } from '../local/reports'
 import ReviewPanel, { type ReviewFile } from './ReviewPanel.vue'
 
@@ -40,7 +40,7 @@ const form = ref<ReportForm>({
   steps: saved.steps?.length ? saved.steps : ['', '', ''],
   expected: saved.expected ?? '',
   actual: saved.actual ?? '',
-  includeQuery: saved.includeQuery ?? true,
+  includeQuery: saved.includeQuery ?? defaultIncludeQuery(props.draft),
   attach: saved.attach ?? { screenshot: true, video: true, buffer: true, console: true, network: true },
   confirmedNoPatientData: false,
   textMayContainPatientData: saved.textMayContainPatientData ?? false,

@@ -88,3 +88,28 @@ export async function sendSaved(r: SavedReport, target: { profileId: string; pro
   const marked = await markSent(r.id, { at: Date.now(), url: res.created.url, title: res.created.title, profileId: target.profileId })
   return { ...res, report: marked }
 }
+
+/**
+ * Sends several saved reports, each to the Yoda and project its own page maps to (never the one shown on screen),
+ * each with its own ticks. A report whose page maps to no connected Yoda and project is skipped and listed: it is
+ * sent one by one, with the project chosen by hand.
+ */
+export async function sendMany(
+  reports: SavedReport[],
+  o: { connected: string[]; include: Included; map?: (url: string) => Promise<Mapping>; send?: typeof sendSaved },
+): Promise<{ sent: string[]; failed: string[]; skipped: string[] }> {
+  const map = o.map ?? mappingFor
+  const send = o.send ?? sendSaved
+  const out = { sent: [] as string[], failed: [] as string[], skipped: [] as string[] }
+  for (const r of reports) {
+    if (r.sent) continue
+    const m = await map(r.page.url)
+    if (!m.profileId || !m.projectId || !o.connected.includes(m.profileId)) {
+      out.skipped.push(r.title)
+      continue
+    }
+    const res = await send(r, { profileId: m.profileId, projectId: m.projectId }, { include: o.include })
+    ;(res.ok ? out.sent : out.failed).push(r.title)
+  }
+  return out
+}

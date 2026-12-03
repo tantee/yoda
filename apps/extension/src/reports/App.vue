@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { saveLocale, type Locale } from '../i18n'
-import { canShareFiles, downloadBlob, mappingFor, projectsOf, reopenInEditor, sendSaved } from '../local/actions'
+import { canShareFiles, downloadBlob, mappingFor, projectsOf, reopenInEditor, sendMany, sendSaved } from '../local/actions'
+import { deleteAllDrafts } from '../drafts/db'
 import { createGitlabIssue, gitlabSettings, type GitlabSettings } from '../local/gitlab'
 import { gitlabNewIssueUrl, lineShareUrl, lineText, logEntries, parseGitlabProject, reportMarkdown, zipName, zipReport, type Lang } from '../local/package'
 import { deleteAllReports, deleteReport, getReport, listReports, nearlyFull, reportBytes, storageUse, type SavedFile, type SavedReport } from '../local/reports'
@@ -30,7 +31,7 @@ const error = ref('')
 const confirmDelete = ref<'one' | 'all' | null>(null)
 const tokenWarn = ref(false)
 
-/** Files ticked for export, per report (all by default). */
+/** Files left out, by file id (ids are unique, so this is per report): every export, share and send honours it. */
 const excluded = ref<Record<string, boolean>>({})
 const included = (f: SavedFile) => !excluded.value[f.id]
 const chosenFiles = computed(() => current.value?.files.filter(included) ?? [])
@@ -228,32 +229,30 @@ function sendOne() {
   })
 }
 
-/** Each ticked report goes to the project its page maps to in the chosen Yoda, or to the chosen project. */
+/** Each ticked report goes to the Yoda and project its own page maps to, with its own ticks; unmapped ones are skipped. */
 function sendTicked() {
-  const { profileId, projectId } = target.value
-  if (!profileId || !projectId) return
   void run('yoda.bulk', async () => {
-    let sent = 0
-    const failed: string[] = []
-    for (const id of tickedIds.value) {
-      const r = await getReport(id)
-      if (!r || r.sent) continue
-      const m = await mappingFor(r.page.url)
-      const res = await sendSaved(r, { profileId, projectId: m.profileId === profileId && m.projectId ? m.projectId : projectId })
-      if (res.ok) sent++
-      else failed.push(r.title)
-    }
+    const reports = (await Promise.all(tickedIds.value.map((id) => getReport(id)))).filter((r): r is SavedReport => !!r)
+    const res = await sendMany(reports, { connected: profiles.value.map((p) => p.id), include: included })
     ticked.value = {}
     list.value = await listReports()
-    flash(t('local.done.sentBulk', { n: sent }))
-    if (failed.length) throw new Error(t('local.yoda.failedSome', { list: failed.join(', ') }))
+    flash(t('local.done.sentBulk', { n: res.sent.length }))
+    const problems = [
+      ...(res.skipped.length ? [t('local.yoda.skipped', { list: res.skipped.join(', ') })] : []),
+      ...(res.failed.length ? [t('local.yoda.failedSome', { list: res.failed.join(', ') })] : []),
+    ]
+    if (problems.length) throw new Error(problems.join(' '))
   })
 }
 
 // --- Delete -----------------------------------------------------------------------------------------------------
 
 async function doDelete() {
-  if (confirmDelete.value === 'all') await deleteAllReports()
+  if (confirmDelete.value === 'all') {
+    await deleteAllReports()
+    // Captures never saved (an editor closed without saving) go too.
+    await deleteAllDrafts()
+  }
   else if (current.value) await deleteReport(current.value.id)
   confirmDelete.value = null
   selectedId.value = null
@@ -328,7 +327,7 @@ onMounted(load)
               </div>
             </div>
             <div v-if="profiles.length && tickedIds.length" class="reports__bulk" data-testid="reports-bulk">
-              <v-btn block color="primary" prepend-icon="mdi-cloud-upload-outline" :disabled="!target.projectId" :loading="busy === 'yoda.bulk'" data-testid="reports-send-ticked" @click="sendTicked">{{ t('local.yoda.sendTicked', { n: tickedIds.length }) }}</v-btn>
+              <v-btn block color="primary" prepend-icon="mdi-cloud-upload-outline" :loading="busy === 'yoda.bulk'" data-testid="reports-send-ticked" @click="sendTicked">{{ t('local.yoda.sendTicked', { n: tickedIds.length }) }}</v-btn>
               <p class="text-caption text-medium-emphasis mt-1">{{ t('local.yoda.bulkHint') }}</p>
             </div>
           </aside>

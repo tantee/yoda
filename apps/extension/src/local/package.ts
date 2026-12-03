@@ -24,6 +24,16 @@ export function redactNetwork(entries: NetworkEntry[]): NetworkEntry[] {
   return entries.map((e) => ({ ...e, url: redactLog(e.url) }))
 }
 
+/**
+ * The page URL as it may leave the browser in any export or share (report.md, report.json, the GitLab links, LINE):
+ * every query and fragment value masked, the names kept, like the logs. The saved report keeps it as the tester
+ * chose; only Yoda (later sync) gets that form, as a connected report would.
+ */
+export const exportUrl = (url: string) => redactLog(url)
+
+/** The include-query switch starts off in standalone mode (the URL is shared outside Yoda), on when connected. */
+export const defaultIncludeQuery = (draft: Pick<Draft, 'profileId'>) => !!draft.profileId
+
 const json = (v: unknown) => new Blob([JSON.stringify(v, null, 2)], { type: 'application/json' })
 const fileId = () => crypto.randomUUID()
 
@@ -66,6 +76,7 @@ export function savedFromDraft(
   const edited = form.build && Object.values(form.build).some((v) => typeof v === 'string' && v.trim())
   const build: DefectBuild | null = edited ? { ...cleanBuild(form.build!), source: 'manual' } : detected
   const url = meta?.page.url ?? draft.tabUrl
+  const keep = (u: string) => (form.includeQuery ? u : stripQuery(u))
   const client = { ...(meta?.client ?? { browser: 'Chrome', browserVersion: '', os: '', osVersion: '', viewport: { w: 0, h: 0, dpr: 1 }, zoom: 1, locale: navigator.language, timeZone: 'Asia/Bangkok' }), extensionVersion: ctx.extensionVersion }
   return {
     id: ctx.id ?? crypto.randomUUID(),
@@ -78,14 +89,15 @@ export function savedFromDraft(
     steps: form.steps.map((s) => s.trim()).filter(Boolean),
     expected: form.expected,
     actual: form.actual,
-    page: { url: form.includeQuery ? url : stripQuery(url), title: meta?.page.title ?? '', ...(meta?.page.route ? { route: meta.page.route } : {}) },
+    page: { url: keep(url), title: meta?.page.title ?? '', ...(meta?.page.route ? { route: meta.page.route } : {}) },
     client,
     build,
     backendBuilds: backendBuilds(networkLog),
     production,
     textMayContainPatientData: form.textMayContainPatientData,
     files,
-    source: { tabUrl: draft.tabUrl, ...(meta ? { metadata: meta } : {}) },
+    // The query goes from the stored source too when the tester left it out.
+    source: { tabUrl: keep(draft.tabUrl), ...(meta ? { metadata: { ...meta, page: { ...meta.page, url: keep(meta.page.url) } } } : {}) },
     idempotencyKey: ctx.idempotencyKey ?? crypto.randomUUID(),
   }
 }
@@ -170,9 +182,25 @@ const screenLine = (r: SavedReport) => {
 }
 const buildLine = (r: SavedReport) => (r.build ? [r.build.repo, r.build.branch, r.build.env, r.build.commit].filter(Boolean).join(' · ') : '')
 
-/** A cell of a markdown table: no pipe or line break may end it early. */
-const cell = (s: string) => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
-/** Text that must not turn into markdown structure on its own line (a heading, a list, a fence). */
+/**
+ * Site-controlled text (the page URL and title, the build, the browser) as an inline code span: no link, image,
+ * @mention, issue reference or HTML can come from it. The fence is longer than any backtick run inside.
+ */
+export function codeSpan(s: string): string {
+  const t = s.replace(/\r?\n/g, ' ')
+  if (!t.trim()) return ''
+  const run = Math.max(0, ...(t.match(/`+/g) ?? []).map((m) => m.length))
+  const fence = '`'.repeat(run + 1)
+  const pad = t.startsWith('`') || t.endsWith('`') ? ' ' : ''
+  return `${fence}${pad}${t}${pad}${fence}`
+}
+/** A table cell: a code span, its pipes escaped (GFM unescapes them inside the span). */
+const cell = (s: string) => codeSpan(s).replace(/\|/g, '\\|')
+/**
+ * No line may start with "/": GitLab runs a line like "/close" or "/assign @x" as a quick action when an issue is
+ * created. A backslash keeps the slash visible and the line inert.
+ */
+export const noQuickActions = (md: string) => md.replace(/^([ \t>]*)\//gm, '$1\\/')
 const para = (s: string) => s.trim() || '-'
 
 export type Included = (f: SavedFile) => boolean
@@ -202,7 +230,7 @@ export function reportMarkdown(r: SavedReport, lang: Lang, opts: { include?: Inc
   if (r.description.trim()) out.push(`### ${w.description}`, '', r.description.trim(), '')
   out.push(`### ${w.environment}`, '', `| | |`, `|---|---|`)
   const rows: [string, string][] = [
-    [w.page, r.page.url],
+    [w.page, exportUrl(r.page.url)],
     [w.pageTitle, r.page.title],
     [w.browser, browserLine(r)],
     [w.os, osLine(r)],
@@ -210,7 +238,7 @@ export function reportMarkdown(r: SavedReport, lang: Lang, opts: { include?: Inc
     [w.extension, `Yoda Tester ${r.client.extensionVersion}`],
     [w.build, buildLine(r)],
   ]
-  for (const [k, v] of rows) if (v) out.push(`| ${cell(k)} | ${cell(v)} |`)
+  for (const [k, v] of rows) if (v) out.push(`| ${k} | ${cell(v)} |`)
   const files = r.files.filter(include)
   if (files.length) {
     out.push('', `### ${w.attachments}`, '')
@@ -221,7 +249,7 @@ export function reportMarkdown(r: SavedReport, lang: Lang, opts: { include?: Inc
     }
   }
   out.push('', '---', `_${w.footer}_`)
-  return out.join('\n')
+  return noQuickActions(out.join('\n'))
 }
 
 /** report.json: the report without its blobs (each file named, typed and sized) and without the raw page metadata. */
@@ -231,6 +259,7 @@ export function reportJson(r: SavedReport, include: Included = all): string {
     {
       format: 'yoda-tester-report/1',
       ...rest,
+      page: { ...r.page, url: exportUrl(r.page.url) },
       capturedAt: new Date(r.capturedAt).toISOString(),
       savedAt: new Date(r.savedAt).toISOString(),
       ...(r.sent ? { sent: { ...r.sent, at: new Date(r.sent.at).toISOString() } } : {}),
@@ -303,7 +332,7 @@ export function lineText(r: SavedReport, lang: Lang, opts: { emoji?: boolean; in
   const lines: string[] = []
   lines.push(`${i('🐞')}[${w.sev[r.severity]}] ${r.title}`)
   if (r.production) lines.push(w.production.replace('⚠️ ', e ? '⚠️ ' : ''))
-  lines.push(`${i('🔗')}${r.page.url}`)
+  lines.push(`${i('🔗')}${exportUrl(r.page.url)}`)
   if (r.steps.length) {
     lines.push(`${i('📝')}${w.steps}:`)
     r.steps.slice(0, 8).forEach((s, n) => lines.push(`${n + 1}. ${s.replace(/\s+/g, ' ')}`))

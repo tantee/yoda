@@ -96,6 +96,11 @@ export async function deleteDraft(id: string): Promise<void> {
   await tx('readwrite', (s) => s.delete(id))
 }
 
+/** Removes every draft (the saved reports page's "Delete all": unsaved captures go too). */
+export async function deleteAllDrafts(): Promise<void> {
+  await tx('readwrite', (s) => s.clear())
+}
+
 /** Removes every draft of a profile (when the profile is removed). */
 export async function deleteDraftsOf(profileId: string): Promise<number> {
   const mine = (await listDrafts()).filter((d) => d.profileId === profileId)

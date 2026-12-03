@@ -45,6 +45,8 @@ test('standalone: capture without Yoda, save, export, then send to Yoda once con
   await expect(editor.getByTestId('report-standalone')).toBeVisible()
   await expect(editor.getByTestId('report-project')).toHaveCount(0)
   await expect(editor.getByTestId('review-mock')).toBeVisible()
+  // The URL is shared outside Yoda: its query string is left out unless the tester turns it on.
+  await expect(editor.getByTestId('report-include-query').locator('input')).not.toBeChecked()
 
   // 3. Mosaic over the patient band, the form, the mock-data check.
   const natural = await canvas.evaluate((c: HTMLCanvasElement) => c.width)
@@ -110,7 +112,7 @@ test('standalone: capture without Yoda, save, export, then send to Yoda once con
   const md = strFromU8(zip['report.md']!)
   expect(md).toContain('# เลื่อนคิวแล้วขึ้น Error 500')
   expect(md).toContain('1. กดเลื่อนคิว')
-  expect(md).toContain(`| หน้าเว็บ | ${app.url}/ |`)
+  expect(md).toContain(`| หน้าเว็บ | \`${app.url}/\` |`)
   expect(md).toContain('![screenshot.png](files/screenshot.png)')
   const json = JSON.parse(strFromU8(zip['report.json']!)) as { client: { extensionVersion: string }; page: { url: string } }
   expect(json.client.extensionVersion).toMatch(/^\d+\.\d+\.\d+/)
