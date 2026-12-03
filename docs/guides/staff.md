@@ -176,14 +176,18 @@ into the department (admins) or into a project (that project's PMs and admins), 
 - **Skip rules.** A step or a task can be **optional**: Yoda skips it when one of its rules holds (the request type,
   the priority, the item has no repository, the project has no test environment, the requester confirmed a chat
   summary) and writes why on the timeline. The first and last steps and policy approvals are never skipped.
+- **Keys.** A department or project workflow's key starts with `x-` (built-in keys never do).
 - **Checks.** **Check** saves the draft and lists what to fix: no dead ends, every reference valid, the presets and
   file templates exist, and the last step keeps an approval by the requester or a PM so nothing closes silently.
   Tasks a policy floor rests on are locked 🔒: you can reword them but not remove them or change their type or role,
-  and a floor the original had can never be removed. A role nobody in the project holds is a warning only.
+  and a floor the original had can never be removed. A floor's QC and PM approvals must come after the work that
+  changes the system, outside the first step, and never be optional. Agent presets only a person may start (such as
+  write presets) are not offered. A role nobody in the project holds is a warning only.
 - **Draft and publish.** Edits stay in a draft (one per workflow, saved with **Check**) until **Publish**, which
   makes a new version. New work uses it; open items stay on the version they started with. **⋯ → Move open
   items…** lists them and moves the ones that are safe (their current step and tasks exist in the new version, no
-  approval already given is dropped, nothing new lands in a step they passed); the rest say why not.
+  approval already given is dropped, and every task that would sit in a step they passed is already done); the rest
+  say why not.
 - **When the original changes.** A clone shows **Original updated** when its source publishes a new version: use it
   as a new draft (your policy locks still apply) or keep yours.
 - **Export and import.** **⋯ → Export file** saves a JSON file; **Import** brings one in as a draft and checks it

@@ -1,4 +1,4 @@
-import { changesCode, missingFloors, REQUEST_TYPE_FLOORS, type PolicyTag, type WorkflowTemplateDef } from '@yoda/shared'
+import { changesCode, missingFloors, POLICY_FLOORS, REQUEST_TYPE_FLOORS, type PolicyTag, type WorkflowTemplateDef } from '@yoda/shared'
 
 /**
  * Policy floors (workflow library D5, §10): which policy tags a request needs is decided by code from the request
@@ -47,7 +47,9 @@ export function requiredTags(input: FloorInput, typeFloors: Record<string, reado
 export function floorGaps(def: WorkflowTemplateDef, required: readonly PolicyTag[], clinical: boolean): PolicyTag[] {
   const need = new Set(required)
   if (clinical && changesCode(def)) need.add('clinical')
-  return missingFloors(def, [...need].sort())
+  // Run-time check, not only the tag: a version whose approvals no longer hold the floor where it must (the
+  // definition is checked again here, whatever was published) never serves a request needing it.
+  return [...new Set([...missingFloors(def, [...need].sort()), ...[...need].filter((t) => !POLICY_FLOORS[t].check(def))])].sort()
 }
 
 /** Thai names of the tags, for refusals and proposals. */

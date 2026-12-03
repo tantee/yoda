@@ -211,31 +211,81 @@ export const WorkflowTemplateDef = z.object({
 })
 export type WorkflowTemplateDef = z.infer<typeof WorkflowTemplateDef>
 
+/**
+ * Where a floor approval may sit (security review of PR #101): never in the first (intake) step, where the AI may
+ * complete tasks and nothing has been done yet; never optional or in an optional step; and after every task that
+ * changes the system (an AI task other than a text draft, a test deployment): in a later step, or in the same step
+ * depending on it (directly or through other tasks).
+ */
+function floorPlaced(def: WorkflowTemplateDef, stepIndex: number, task: TemplateTask): boolean {
+  const step = def.steps[stepIndex]!
+  if (stepIndex === 0 || step.optional || task.optional) return false
+  const deps = new Map(step.tasks.map((t) => [t.key, t.dependsOn] as const))
+  const before = new Set<string>()
+  const walk = (k: string) => {
+    for (const d of deps.get(k) ?? []) if (!before.has(d)) (before.add(d), walk(d))
+  }
+  walk(task.key)
+  return def.steps.every((s, si) => s.tasks.every((t) => !changesSystem(t) || si < stepIndex || (si === stepIndex && before.has(t.key))))
+}
+
+/** A task that changes the system a floor approval must come after: an AI task other than a text draft, a test deployment. */
+export function changesSystem(t: TemplateTask): boolean {
+  return (t.type === 'ai' && !!t.capability && t.capability !== 'draft-text') || t.gate === 'test-deployment'
+}
+
+/** The tasks of `def` that count for `tag`'s floor (each placed where floorPlaced allows); empty when none do. */
+export function floorTasks(def: WorkflowTemplateDef, tag: PolicyTag): TemplateTask[] {
+  const out: TemplateTask[] = []
+  const approvals = (role: string, extra: (t: TemplateTask) => boolean = () => true) =>
+    def.steps.flatMap((s, si) => s.tasks.filter((t) => t.type === 'approval' && t.role === role && extra(t) && floorPlaced(def, si, t)))
+  const firstStepOwner = () => (def.steps[0]?.tasks ?? []).filter((t) => t.type === 'approval' && t.role === 'OWNER' && !t.optional)
+  switch (tag) {
+    case 'clinical':
+      out.push(...approvals('QC', (t) => t.heldByBlockingDefects === true))
+      break
+    case 'patient-data':
+    case 'access':
+      out.push(...firstStepOwner())
+      break
+    case 'production': {
+      const gates = def.steps.flatMap((s) => (s.optional ? [] : s.tasks.filter((t) => t.gate === 'infra-change' && !t.optional)))
+      const qc = approvals('QC')
+      const pm = approvals('PM')
+      if (qc.length && pm.length) out.push(...qc, ...pm)
+      out.push(...gates)
+      break
+    }
+  }
+  return out
+}
+
+/** Keys of the tasks any of `def`'s policy floors rest on: never skipped, never completed by the AI. */
+export function floorApprovalKeys(def: WorkflowTemplateDef): Set<string> {
+  return new Set(def.policyTags.flatMap((tag) => floorTasks(def, tag).map((t) => t.key)))
+}
+
 /** What each policy tag requires of a workflow, in words (the editor and errors) and as a check. */
 export const POLICY_FLOORS: Record<PolicyTag, { th: string; en: string; check: (def: WorkflowTemplateDef) => boolean }> = {
   clinical: {
-    th: 'ต้องมีการอนุมัติขึ้นระบบโดย QC ที่ถูกระงับเมื่อมีข้อบกพร่องร้ายแรง',
-    en: 'a QC release approval held by blocking defects',
-    check: (def) => allTasks(def).some((t) => t.type === 'approval' && t.role === 'QC' && t.heldByBlockingDefects === true),
+    th: 'ต้องมีการอนุมัติขึ้นระบบโดย QC ที่ถูกระงับเมื่อมีข้อบกพร่องร้ายแรง หลังงานแก้ไขระบบทั้งหมด ไม่อยู่ในขั้นแรก และข้ามไม่ได้',
+    en: 'a QC release approval held by blocking defects, after every task that changes the system, outside the first step and never optional',
+    check: (def) => floorTasks(def, 'clinical').length > 0,
   },
   'patient-data': {
     th: 'ต้องให้เจ้าของข้อมูล (OWNER) อนุมัติในขั้นแรก ก่อนเริ่มทำงาน',
     en: 'a data owner (OWNER) approval in the first step, before any work',
-    check: (def) => def.steps[0]!.tasks.some((t) => t.type === 'approval' && t.role === 'OWNER'),
+    check: (def) => floorTasks(def, 'patient-data').length > 0,
   },
   production: {
-    th: 'ต้องมีการอนุมัติโดย QC และ PM หรือผ่านกฎอนุมัติของการเปลี่ยนแปลงโครงสร้างพื้นฐาน',
-    en: 'QC and PM approvals, or the infrastructure change approval rules (an infra-change gate)',
-    check: (def) => {
-      const ts = allTasks(def)
-      const approves = (role: string) => ts.some((t) => t.type === 'approval' && t.role === role)
-      return (approves('QC') && approves('PM')) || ts.some((t) => t.gate === 'infra-change')
-    },
+    th: 'ต้องมีการอนุมัติโดย QC และ PM หลังงานแก้ไขระบบทั้งหมด ไม่อยู่ในขั้นแรก และข้ามไม่ได้ หรือผ่านกฎอนุมัติของการเปลี่ยนแปลงโครงสร้างพื้นฐาน',
+    en: 'QC and PM approvals after every task that changes the system, outside the first step and never optional, or the infrastructure change approval rules (an infra-change gate)',
+    check: (def) => floorTasks(def, 'production').length > 0,
   },
   access: {
     th: 'ต้องให้เจ้าของระบบ (OWNER) อนุมัติในขั้นแรก',
     en: 'a system owner (OWNER) approval in the first step',
-    check: (def) => def.steps[0]!.tasks.some((t) => t.type === 'approval' && t.role === 'OWNER'),
+    check: (def) => floorTasks(def, 'access').length > 0,
   },
 }
 

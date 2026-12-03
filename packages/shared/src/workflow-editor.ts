@@ -21,8 +21,13 @@ import {
 export const WorkflowScope = z.enum(['builtin', 'department', 'project'])
 export type WorkflowScope = z.infer<typeof WorkflowScope>
 
-/** A customized workflow's key: unique across every scope (a project's workflow never shadows another's key). */
-export const WorkflowKey = z.string().regex(/^[a-z][a-z0-9-]{2,39}$/)
+/**
+ * Department and project workflows live in their own namespace: their keys start with `x-` (CUSTOM_KEY_PREFIX) and
+ * built-in keys never do, so a release can always install a new built-in workflow (no custom key can take it first).
+ * Keys are unique across every scope (a project's workflow never shadows another's key).
+ */
+export const CUSTOM_KEY_PREFIX = 'x-'
+export const WorkflowKey = z.string().regex(/^x-[a-z0-9][a-z0-9-]{1,37}$/, 'a custom workflow key starts with x-')
 export type WorkflowKey = z.infer<typeof WorkflowKey>
 
 export const WorkflowBasedOn = z.object({ key: z.string(), version: z.number().int().min(1) })
@@ -54,6 +59,8 @@ export type WorkflowCheckContext = {
   requestTypeFloors?: Record<string, readonly PolicyTag[]>
   /** Agent preset keys usable in the scope; null skips the check. */
   presets?: readonly string[] | null
+  /** Presets that exist but a workflow step may not start (write presets, `refresh`, custom ones not open to workflows). */
+  notStartablePresets?: readonly string[] | null
   /** File template keys usable in the scope; null skips the check. */
   fileTemplates?: readonly string[] | null
   /** Roles someone in the project holds (project workflows); null skips the warning. */
@@ -85,7 +92,9 @@ export function checkWorkflow(def: WorkflowTemplateDef, ctx: WorkflowCheckContex
     for (const t of step.tasks) {
       const at = { step: step.key, task: t.key }
       if (t.role !== 'REQUESTER') roles.add(t.role)
-      if (ctx.presets && t.agent && !ctx.presets.includes(t.agent.preset)) {
+      if (t.agent && ctx.notStartablePresets?.includes(t.agent.preset)) {
+        out.push({ code: 'preset_not_workflow', severity: 'error', ...at, params: { preset: t.agent.preset }, message: `task ${t.key}: agent preset ${t.agent.preset} cannot be started by a workflow step` })
+      } else if (ctx.presets && t.agent && !ctx.presets.includes(t.agent.preset)) {
         out.push({ code: 'unknown_preset', severity: 'error', ...at, params: { preset: t.agent.preset }, message: `task ${t.key}: no agent preset ${t.agent.preset} here` })
       }
       if (ctx.fileTemplates && t.fileTemplate && !ctx.fileTemplates.includes(t.fileTemplate)) {
@@ -270,7 +279,7 @@ export const WorkflowMoveCandidate = z.object({
   projectName: z.string(),
   version: z.number().int(),
   stepKey: z.string().nullable(),
-  /** Null when safe; else why not (`step_missing`, `task_missing`, `task_changed`, `approval_dropped`, `new_task_behind`). */
+  /** Null when safe; else why not (`step_missing`, `task_missing`, `task_changed`, `approval_dropped`, `task_behind`, `floor_behind`). */
   unsafe: z.string().nullable(),
   /** The task (or step) the reason is about. */
   unsafeAt: z.string().nullable(),

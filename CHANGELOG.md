@@ -47,6 +47,23 @@ as built-in and work items keep their workflow and version. Runners need no upda
   that removes a policy approval or names a missing preset or file template is refused. **Archive** retires a
   workflow (project defaults pointing at it are cleared); **Restore** brings it back.
 
+### Safety rules (security review)
+
+- **Floor approvals sit where they mean something.** A QC or PM approval counts for the `production` or `clinical`
+  floor only outside the first (intake) step, never optional or in an optional step, with its required role, and
+  after every task that changes the system (an AI task other than a text draft, a test deployment): in a later
+  step or depending on it in the same step. Checked when publishing and again at run time (creating, choosing and
+  switching a workflow), so a version that breaks it never serves a request needing the floor. All built-ins pass.
+- **The AI never completes a floor approval**: chat intake in auto-assign projects accepts only the intake step's
+  PM tasks that no floor counts, and a skip rule never skips one.
+- **Moves never leave work behind**: an open item moves only when every non-optional task that ends up before its
+  current step is already done, and every floor approval it has not given is still ahead (a reorder or a task
+  moved back is refused, `task_behind` / `floor_behind`).
+- **Custom keys start with `x-`**: department and project workflows have their own namespace, so a release always
+  installs a new built-in workflow.
+- **Presets a workflow step cannot start** (write presets such as `tests`, which only a person starts) are refused
+  when publishing (`preset_not_workflow`) and not offered in the editor.
+
 ### Department policy
 
 - Admins set extra policy floors per request type on top of Yoda's (which stay locked), and hide built-in workflows

@@ -4841,8 +4841,8 @@
     "descriptionTh": "When to use it (Thai)",
     "descriptionEn": "When to use it (English)",
     "key": "Key",
-    "keyHint": "Lower-case letters, digits and dashes, unique across all workflows; it can't change later.",
-    "keyInvalid": "Use a–z, 0–9 and -, starting with a letter, 3–40 long",
+    "keyHint": "Starts with x- (department and project workflows), then lower-case letters, digits and dashes; unique across all workflows; it can't change later.",
+    "keyInvalid": "Start with x-, then a–z, 0–9 and -, 4–40 long in all",
     "create": {
       "cloneTitle": "Clone to edit",
       "newTitle": "New workflow",
@@ -4997,7 +4997,8 @@
         "task_missing": "Can't move: the new version has no task {at}",
         "task_changed": "Can't move: task {at} changed step, type or role",
         "approval_dropped": "Can't move: the approval {at} already given would be dropped",
-        "new_task_behind": "Can't move: the new version adds task {at} to a step already passed"
+        "task_behind": "Can't move: task {at} would sit in a step already passed without being done",
+        "floor_behind": "Can't move: the policy approval {at} would sit in a step already passed without being given"
       }
     },
     "error": {
@@ -5044,7 +5045,8 @@
       "no_requester_close": "The last step needs a requester or PM approval that is not optional, so nothing closes silently",
       "unknown_preset": "No agent preset \"{preset}\" here ({task})",
       "unknown_file_template": "No file template \"{template}\" here ({task})",
-      "role_unstaffed": "Nobody in the project holds the role {role}"
+      "role_unstaffed": "Nobody in the project holds the role {role}",
+      "preset_not_workflow": "A workflow step cannot start agent preset \"{preset}\" (a write preset only a person starts) ({task})"
     },
     "policy": {
       "title": "Department workflow policy",

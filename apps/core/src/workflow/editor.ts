@@ -25,6 +25,7 @@ import {
   type WorkflowPolicyView,
   type WorkflowProblem,
   type WorkflowScope,
+  floorApprovalKeys,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
@@ -47,6 +48,7 @@ import { canSeeProject } from '../work/queries.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import { lockItem, progressWorkItem } from '../work/engine.js'
 import { liveWorkflows, workflowPolicy } from './catalog.js'
+import { builtIn } from '../agent-tasks/presets.js'
 
 /**
  * Workflow customization, phase B (docs/design/workflow-customization-proposal.md §6): department workflows (admins)
@@ -223,17 +225,34 @@ export async function listWorkflows(db: Conn, me: Me, projectId: string | null):
 }
 
 /** Agent presets and file templates usable in the scope (the editor's pickers and the runner-fit check). */
-async function scopeLibrary(db: Conn, projectId: string | null): Promise<{ presets: { key: string; name: LocalizedText }[]; fileTemplates: { key: string; name: string }[] }> {
+async function scopeLibrary(
+  db: Conn,
+  projectId: string | null,
+): Promise<{ presets: { key: string; name: LocalizedText }[]; notStartable: string[]; fileTemplates: { key: string; name: string }[] }> {
   const live = projectId ? or(isNull(agentPresets.projectId), eq(agentPresets.projectId, projectId)) : isNull(agentPresets.projectId)
-  const custom = await db.select({ key: agentPresets.key, title: agentPresets.title }).from(agentPresets).where(and(isNull(agentPresets.archivedAt), live)).orderBy(asc(agentPresets.key))
+  const custom = await db
+    .select({ key: agentPresets.key, title: agentPresets.title, startableBy: agentPresets.startableBy })
+    .from(agentPresets)
+    .where(and(isNull(agentPresets.archivedAt), live))
+    .orderBy(asc(agentPresets.key))
   const presets = new Map<string, LocalizedText>()
-  for (const k of STAFF_AGENT_PRESETS) presets.set(k, AGENT_PRESETS[k as AgentPresetKey].title)
-  for (const c of custom) if (!presets.has(c.key)) presets.set(c.key, c.title)
+  // Presets a workflow step may not start (a write preset, the schedule's refresh, a custom one not open to workflows):
+  // refused when publishing, never offered, so a step never silently completes with "unknown preset".
+  const notStartable = new Set<string>()
+  for (const k of STAFF_AGENT_PRESETS) {
+    presets.set(k, AGENT_PRESETS[k as AgentPresetKey].title)
+    if (!builtIn(k as AgentPresetKey).startableBy.includes('workflow')) notStartable.add(k)
+  }
+  for (const c of custom) {
+    if (!presets.has(c.key)) presets.set(c.key, c.title)
+    if (!c.startableBy.includes('workflow')) notStartable.add(c.key)
+  }
   const liveFiles = projectId ? or(isNull(fileTemplates.projectId), eq(fileTemplates.projectId, projectId)) : isNull(fileTemplates.projectId)
   const files = await db.select({ key: fileTemplates.key, name: fileTemplates.name }).from(fileTemplates).where(and(isNull(fileTemplates.archivedAt), liveFiles)).orderBy(asc(fileTemplates.key))
   const seen = new Set<string>()
   return {
-    presets: [...presets.entries()].map(([key, name]) => ({ key, name })),
+    presets: [...presets.entries()].filter(([key]) => !notStartable.has(key)).map(([key, name]) => ({ key, name })),
+    notStartable: [...notStartable].sort(),
     fileTemplates: files.filter((f) => (seen.has(f.key) ? false : (seen.add(f.key), true))),
   }
 }
@@ -264,6 +283,7 @@ async function checkContext(db: Conn, row: RegistryRow, policy?: WorkflowPolicy)
     lockedTags: await lockedTagsOf(db, row),
     requestTypeFloors: effectiveTypeFloors(policy ?? (await workflowPolicy(db))),
     presets: lib.presets.map((p) => p.key),
+    notStartablePresets: lib.notStartable,
     fileTemplates: lib.fileTemplates.map((f) => f.key),
     staffedRoles,
   }
@@ -548,7 +568,7 @@ export async function importWorkflow(
         .returning()
     }
     const problems = checkWorkflow(def, await checkContext(tx, row!))
-    const refused = problems.filter((p) => ['unknown_preset', 'unknown_file_template', 'locked_tag_removed', 'policy_floor', 'skip_drops_floor', 'request_type_floor'].includes(p.code))
+    const refused = problems.filter((p) => ['unknown_preset', 'preset_not_workflow', 'unknown_file_template', 'locked_tag_removed', 'policy_floor', 'skip_drops_floor', 'request_type_floor'].includes(p.code))
     if (refused.length) throw bad('workflow_problems', { problems: refused.map(view) })
     const pub = (await latestVersions(tx, [input.key])).get(input.key)
     await tx
@@ -565,11 +585,14 @@ export async function importWorkflow(
 type TaskRow = typeof tasks.$inferSelect
 
 /**
- * Whether an open item may move from its version to `to` (§6.5): its current step exists there; every task it has
- * done or has open maps by key (same step, type and role), so no approval it was given is dropped; and the new
- * version adds no task to a step it has already passed (the item would skip it).
+ * Whether an open item may move from its version to `to` (§6.5, tightened by the security review of PR #101): its
+ * current step exists there; every task it has done or has open maps by key (same step, type and role), so no
+ * approval it was given is dropped; every task that is not optional and ends up in a step before its current one is
+ * already done (by key) in the old version, so a reorder or a task moved back can never let it skip work or an
+ * approval; and every approval a policy floor rests on that it has not given yet is still at or after its step.
  */
 export function moveSafety(from: WorkflowTemplateDef, to: WorkflowTemplateDef, currentStep: string | null, rows: TaskRow[]): { unsafe: string | null; at: string | null } {
+  void from
   if (!currentStep) return { unsafe: 'step_missing', at: null }
   const toIndex = to.steps.findIndex((s) => s.key === currentStep)
   if (toIndex < 0) return { unsafe: 'step_missing', at: currentStep }
@@ -581,9 +604,13 @@ export function moveSafety(from: WorkflowTemplateDef, to: WorkflowTemplateDef, c
     if (m.step !== r.stepKey || m.t.type !== r.type || m.t.role !== r.role) return { unsafe: 'task_changed', at: r.templateTaskKey }
   }
   const done = new Set(live.filter((r) => r.state === 'accepted').map((r) => r.templateTaskKey))
-  const fromKeys = new Set(from.steps.flatMap((s) => s.tasks.map((t) => t.key)))
+  const floors = floorApprovalKeys(to)
   for (const s of to.steps.slice(0, toIndex)) {
-    for (const t of s.tasks) if (!done.has(t.key) && !fromKeys.has(t.key) && !t.optional) return { unsafe: 'new_task_behind', at: t.key }
+    for (const t of s.tasks) {
+      if (done.has(t.key)) continue
+      if (floors.has(t.key)) return { unsafe: 'floor_behind', at: t.key }
+      if (!t.optional && !s.optional) return { unsafe: 'task_behind', at: t.key }
+    }
   }
   return { unsafe: null, at: null }
 }

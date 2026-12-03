@@ -9,6 +9,7 @@ import {
   type WorkItemCreate,
   type WorkItemPatch,
   type WorkItemIntake,
+  floorApprovalKeys,
   isExtensionOnlyTemplate,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, like, or, sql } from 'drizzle-orm'
@@ -339,7 +340,9 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
 
     // An optional step whose skip rule holds, reached with nothing done in it yet (a reopen redoes it), is passed by
     // (workflow customization §8.1). Its step was entered by a normal advance, so no second proposal is asked for.
-    if (step.optional && step.skipWhen?.length && next && step.tasks.every((t) => !lastAttempt.has(t.key))) {
+    // A step holding a task a policy floor rests on is never skipped, whatever its definition says.
+    const floorKeys = floorApprovalKeys(status.def)
+    if (step.optional && step.skipWhen?.length && next && step.tasks.every((t) => !lastAttempt.has(t.key) && !floorKeys.has(t.key))) {
       const rule = holdingRule(step.skipWhen, await skipFacts(tx, item))
       if (rule) {
         await recordEvent(ctx, {
@@ -361,10 +364,10 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
     if (
       item.intake?.completeByAi &&
       status.def.intake?.step === step.key &&
-      step.tasks.some((t) => t.role === 'PM') &&
+      step.tasks.some((t) => t.role === 'PM' && !floorKeys.has(t.key)) &&
       step.tasks.every((t) => !lastAttempt.has(t.key))
     ) {
-      await completeIntakeByAi(ctx, item, step, item.intake)
+      await completeIntakeByAi(ctx, item, status.def, step, item.intake)
       continue
     }
 
@@ -397,7 +400,7 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
     let skippedTask = false
     let facts: SkipFacts | null = null
     for (const t of step.tasks) {
-      if (!t.optional || !t.skipWhen?.length || lastAttempt.has(t.key) || !t.dependsOn.every(satisfied)) continue
+      if (!t.optional || !t.skipWhen?.length || floorKeys.has(t.key) || lastAttempt.has(t.key) || !t.dependsOn.every(satisfied)) continue
       const rule = holdingRule(t.skipWhen, (facts ??= await skipFacts(tx, item)))
       if (!rule) continue
       await insertSkippedTask(ctx, item, step.key, t, rule)
@@ -461,8 +464,10 @@ async function insertSkippedTask(ctx: WorkCtx, item: WorkItemRow, stepKey: strin
  * The intake step's tasks, accepted by the AI with the requester's confirmed summary as their result; the
  * timeline says so and the project's PMs are told (not asked). Guard rails still apply when the step advances.
  */
-async function completeIntakeByAi(ctx: WorkCtx, item: WorkItemRow, step: StepStatus['step'], intake: WorkItemIntake): Promise<void> {
-  for (const t of step.tasks.filter((x) => x.role === 'PM')) {
+async function completeIntakeByAi(ctx: WorkCtx, item: WorkItemRow, def: WorkflowTemplateDef, step: StepStatus['step'], intake: WorkItemIntake): Promise<void> {
+  // Never an approval a policy floor counts (security review of PR #101): only a person gives that one.
+  const floorKeys = floorApprovalKeys(def)
+  for (const t of step.tasks.filter((x) => x.role === 'PM' && !floorKeys.has(x.key))) {
     const [row] = await ctx.tx
       .insert(tasks)
       .values({

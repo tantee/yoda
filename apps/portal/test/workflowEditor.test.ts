@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { SKIP_FACTS, starterWorkflow, type WorkflowTemplateDef } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import {
+  customKey,
   floorTaskKeys,
   moveStep,
   moveTask,
@@ -38,6 +39,9 @@ describe('workflow editor helpers', () => {
     expect(slugKey('Data Export v2')).toBe('data-export-v2')
     expect(slugKey('ขอข้อมูล', 'flow')).toBe('flow')
     expect(uniqueKey('task', ['task', 'task-2'])).toBe('task-3')
+    expect(customKey('bug-fix-copy')).toBe('x-bug-fix-copy')
+    expect(customKey('x-team-copy')).toBe('x-team-copy')
+    expect(customKey('')).toBe('x-workflow')
     expect(newTask(def(), 'approval', { th: 'อนุมัติ', en: 'Approve' }).key).toBe('approve')
   })
   it('keeps dependencies right when tasks are removed, moved and renamed', () => {

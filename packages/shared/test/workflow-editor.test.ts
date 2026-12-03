@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { checkWorkflow, diffWorkflows, effectiveTypeFloors, starterWorkflow, withoutOptional, workflowProblems, type WorkflowTemplateDef } from '../src/index.js'
+import { readdirSync, readFileSync } from 'node:fs'
+import { checkWorkflow, CUSTOM_KEY_PREFIX, diffWorkflows, floorApprovalKeys, WorkflowKey, WorkflowTemplateDef as Def, effectiveTypeFloors, starterWorkflow, withoutOptional, workflowProblems, type WorkflowTemplateDef } from '../src/index.js'
 
 const name = (th: string) => ({ th, en: th })
 const starter = () => starterWorkflow('team-flow', name('งานทีม'))
@@ -60,5 +61,27 @@ describe('diffWorkflows', () => {
     const kinds = diffWorkflows(a, b).map((c) => `${c.kind}:${c.task ?? c.step}`)
     expect(kinds).toEqual(expect.arrayContaining(['task_changed:do', 'step_added:check', 'task_removed:accept', 'task_added:accept2']))
     expect(diffWorkflows(a, a)).toEqual([])
+  })
+})
+
+describe('security review of PR #101', () => {
+  const dir = new URL('../../../apps/core/src/workflow/templates/', import.meta.url)
+  const builtins = readdirSync(dir).map((f) => Def.parse(JSON.parse(readFileSync(new URL(f, dir), 'utf8'))))
+  it('custom keys live in their own namespace, which no built-in key enters', () => {
+    expect(WorkflowKey.safeParse('x-pharmacy').success).toBe(true)
+    expect(WorkflowKey.safeParse('bug-fix').success).toBe(false)
+    expect(WorkflowKey.safeParse('pharmacy').success).toBe(false)
+    for (const d of builtins) expect(d.key.startsWith(CUSTOM_KEY_PREFIX), d.key).toBe(false)
+  })
+  it('every built-in keeps its floors with approvals after the work, outside intake', () => {
+    const keys = Object.fromEntries(builtins.map((d) => [d.key, [...floorApprovalKeys(d)].sort()]))
+    expect(keys['software-change']).toEqual(['approve-release', 'close'])
+    expect(keys['bug-fix']).toEqual(['approve-release', 'close-bug'])
+    expect(keys['access-request']).toEqual(['approve-access'])
+    for (const d of builtins) {
+      expect(workflowProblems(d), d.key).toEqual([])
+      // No intake (first step) PM approval ever counts for a floor: the AI may complete those.
+      for (const t of d.steps[0]!.tasks) if (t.role === 'PM') expect(floorApprovalKeys(d).has(t.key), `${d.key} ${t.key}`).toBe(false)
+    }
   })
 })

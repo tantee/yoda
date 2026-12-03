@@ -13,7 +13,10 @@ department policy and the audit. Notes from building it: keys are unique across 
 never shadows its original, unlike §6.1's same-key rule); "Original updated" takes the original's new version as a
 draft or dismisses it, rather than merging (once adopted, the editor shows its changes against the published version); skip rules use five facts (request type,
 priority, no repository, no test environment, intake confirmed); project workflows are offered in their project but
-not in the chat secretary's request catalogue, which lists built-in and department ones. Phases C–D are next.
+not in the chat secretary's request catalogue, which lists built-in and department ones. After the security review:
+floor approvals count only where placed after the system-changing work, outside intake and never optional (checked
+at publish and at run time); the AI never completes one; moves refuse any undone task left behind; custom keys start
+with `x-`; presets a workflow cannot start are refused at publish. Phases C–D are next.
 
 Owner request: "Now every job goes through the same workflow. I don't want one size fits all. Make workflows
 customizable, have common templated workflows built in, and let AI determine the proper workflow."

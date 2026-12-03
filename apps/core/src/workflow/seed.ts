@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
-import { validateTemplate, WorkflowTemplateDef } from '@yoda/shared'
+import { CUSTOM_KEY_PREFIX, validateTemplate, WorkflowTemplateDef } from '@yoda/shared'
 import { desc, eq } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { workflowRegistry, workflowTemplates } from '../db/schema.js'
@@ -23,13 +23,15 @@ export async function seedTemplates(db: Db, dir: string = defaultDir): Promise<v
       continue
     }
     problems.push(...validateTemplate(parsed.data).map((p) => `${file}: ${p}`))
+    if (parsed.data.key.startsWith(CUSTOM_KEY_PREFIX)) problems.push(`${file}: built-in keys never start with ${CUSTOM_KEY_PREFIX} (custom workflows' namespace)`)
     defs.push(parsed.data)
   }
   if (problems.length) throw new Error(`Invalid workflow templates:\n${problems.join('\n')}`)
 
   for (const def of defs) {
     await db.transaction(async (tx) => {
-      // A key a department or project already owns stays theirs: a release never writes over a customized workflow.
+      // Custom keys start with x- and built-in ones never do, so this only guards rows made before that rule: a
+      // release never writes over a customized workflow.
       const [owner] = await tx.select({ scope: workflowRegistry.scope }).from(workflowRegistry).where(eq(workflowRegistry.key, def.key))
       if (owner && owner.scope !== 'builtin') {
         console.warn(`workflow template ${def.key}: the key belongs to a ${owner.scope} workflow; the built-in one is not installed`)

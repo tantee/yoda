@@ -1,5 +1,6 @@
 import { errorKey } from './errors'
 import {
+  CUSTOM_KEY_PREFIX,
   POLICY_FLOORS,
   type PolicyTag,
   type SkipRule,
@@ -24,6 +25,12 @@ export function slugKey(text: string, fallback = 'item'): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 36)
   return /^[a-z]/.test(s) ? s : fallback
+}
+
+/** A custom workflow key from `base`: in the custom namespace (`x-`, CUSTOM_KEY_PREFIX), at most 40 characters. */
+export function customKey(base: string): string {
+  const rest = base.replace(/^x-/, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '').slice(0, 36).replace(/-+$/, '')
+  return `${CUSTOM_KEY_PREFIX}${rest || 'workflow'}`
 }
 
 /** A key not yet in `taken`: `base`, `base-2`, `base-3` … */

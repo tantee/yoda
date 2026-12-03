@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { WorkflowDetail } from '@yoda/shared'
-import { slugKey } from '~/utils/workflowEditor'
+import { WorkflowKey, type WorkflowDetail } from '@yoda/shared'
+import { customKey, slugKey } from '~/utils/workflowEditor'
 
 /**
  * Clone a workflow, start a new one, or import a file (workflow customization §6.2, §6.7). The copy lands as a draft
@@ -48,13 +48,13 @@ watch(() => props.modelValue, (open) => {
   project.value = props.source?.scope === 'project' ? props.source.projectId : (props.projectId ?? projectItems.value[0]?.value ?? null)
   nameTh.value = props.source ? `${props.source.name} (${t('workflowEditor.copy')})` : ''
   nameEn.value = ''
-  key.value = props.source ? `${props.source.key}-copy` : ''
+  key.value = props.source ? customKey(`${props.source.key}-copy`) : ''
 })
 watch(nameEn, (v) => {
-  if (!keyTouched.value && props.mode === 'new') key.value = slugKey(v, key.value || 'workflow')
+  if (!keyTouched.value && props.mode === 'new') key.value = customKey(slugKey(v, 'workflow'))
 })
 
-const keyOk = computed(() => /^[a-z][a-z0-9-]{2,39}$/.test(key.value))
+const keyOk = computed(() => WorkflowKey.safeParse(key.value).success)
 const canSubmit = computed(() =>
   keyOk.value
   && (scope.value === 'department' || !!project.value)
