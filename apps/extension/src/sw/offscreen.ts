@@ -1,5 +1,5 @@
 import { readPolicy } from './policy'
-import { productionVerdict } from './rules'
+import { productionVerdict, standaloneVideoOk } from './rules'
 
 /**
  * The single offscreen document (decision 16) and its jobs. The worker never holds a recording: the document does,
@@ -12,6 +12,7 @@ const JOBS = 'offscreen.jobs'
 
 export type ClipJob = {
   tabId: number
+  /** '' in standalone mode (no Yoda): the report is saved in the browser. */
   profileId: string
   projectId?: string
   attach?: { console: boolean; network: boolean }
@@ -25,6 +26,7 @@ export type ClipJob = {
 /** The replay buffer (D1, sw/buffer.ts): which tab, since when, and what the report starts from. Never any video. */
 export type BufferJob = {
   tabId: number
+  /** '' in standalone mode. */
   profileId: string
   projectId?: string
   attach?: { console: boolean; network: boolean }
@@ -66,7 +68,7 @@ export async function closeOffscreenIfIdle(): Promise<boolean> {
   return true
 }
 
-export type StartClip = { tabId: number; profileId: string; projectId?: string; attach?: { console: boolean; network: boolean }; maxSeconds: number }
+export type StartClip = { tabId: number; profileId?: string; projectId?: string; attach?: { console: boolean; network: boolean }; maxSeconds: number }
 export type StartError = 'production' | 'unknown_page' | 'busy' | 'capture_failed' | 'policy'
 
 /** The clip's frame: the tab's size scaled to at most 1280 wide, even numbers (VP8/VP9 need them). */
@@ -108,7 +110,8 @@ export function startClip(o: StartClip): Promise<{ ok: true } | { ok: false; err
     const tab = await chrome.tabs.get(o.tabId)
     const url = tab.url ?? ''
     const verdict = await productionVerdict(url).catch(() => 'unknown' as const)
-    if (verdict !== 'ok') return { ok: false, error: verdict === 'production' ? 'production' : 'unknown_page' }
+    const allowed = o.profileId ? verdict === 'ok' : standaloneVideoOk(url, verdict)
+    if (!allowed) return { ok: false, error: verdict === 'production' ? 'production' : 'unknown_page' }
     await clearStaleClip()
     const j = await jobs()
     if (j.clip) return { ok: false, error: 'busy' }
@@ -118,7 +121,7 @@ export function startClip(o: StartClip): Promise<{ ok: true } | { ok: false; err
     } catch {
       return { ok: false, error: 'capture_failed' }
     }
-    await setJobs({ ...j, clip: { tabId: o.tabId, profileId: o.profileId, projectId: o.projectId, attach: o.attach, startedAt: Date.now(), maxSeconds: o.maxSeconds, url, tainted: false } })
+    await setJobs({ ...j, clip: { tabId: o.tabId, profileId: o.profileId ?? '', projectId: o.projectId, attach: o.attach, startedAt: Date.now(), maxSeconds: o.maxSeconds, url, tainted: false } })
     await ensureOffscreen()
     const r = (await chrome.runtime.sendMessage({ target: 'offscreen', job: 'clip', type: 'start', streamId, tabId: o.tabId, maxSeconds: o.maxSeconds, ...clipSize(tab) }).catch(() => null)) as { ok?: boolean } | null
     if (!r?.ok) {
@@ -143,7 +146,7 @@ export async function onClipTabNavigated(tabId: number, url: string | undefined)
   const j = await jobs()
   if (!j.clip || j.clip.tabId !== tabId || j.clip.tainted) return
   const verdict = await productionVerdict(url ?? '').catch(() => 'unknown' as const)
-  if (verdict === 'ok') return
+  if (j.clip.profileId ? verdict === 'ok' : standaloneVideoOk(url ?? '', verdict)) return
   await setJobs({ ...j, clip: { ...j.clip, tainted: true } })
   await stopClip()
 }

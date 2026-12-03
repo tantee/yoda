@@ -7,6 +7,7 @@ import ConnectDialog from './ConnectDialog.vue'
 import Permissions from './Permissions.vue'
 import Profiles from './Profiles.vue'
 import Rules from './Rules.vue'
+import Standalone from './Standalone.vue'
 
 /** The options page (mockup extension-setup.html): profiles, URL mapping with the tester, granted sites. */
 const { t, locale } = useI18n()
@@ -39,6 +40,7 @@ onMounted(load)
             <span>{{ t('app.name') }}</span>
           </div>
           <a href="#profiles"><v-icon icon="mdi-account-multiple-outline" size="18" /> {{ t('options.nav.profiles') }}</a>
+          <a href="#standalone"><v-icon icon="mdi-laptop" size="18" /> {{ t('local.options.nav') }}</a>
           <a href="#rules"><v-icon icon="mdi-link-variant" size="18" /> {{ t('options.nav.rules') }}</a>
           <a href="#privacy"><v-icon icon="mdi-shield-lock-outline" size="18" /> {{ t('options.nav.privacy') }}</a>
           <div class="options__version text-caption">{{ t('options.version', { v: version }) }}</div>
@@ -63,6 +65,7 @@ onMounted(load)
               <ConnectDialog @connected="load" />
             </div>
           </section>
+          <section id="standalone"><Standalone /></section>
           <section id="rules"><Rules :profiles="list" /></section>
           <section id="privacy"><Permissions :profiles="list" /></section>
         </div>

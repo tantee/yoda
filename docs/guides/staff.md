@@ -438,6 +438,35 @@ GitLab environments of your projects in Yoda, or from rules you add yourself in 
 sending. On a page Yoda marks as **production**, the extension says so, offers no video, and leaves the logs
 off unless you turn them on.
 
+### Without Yoda (standalone mode)
+
+Since 1.34.0 Yoda Tester also works with no Yoda and no network, for example when you test offline or for a team
+that reports in GitLab or LINE. In the popup choose **Use without connecting to Yoda** (or pick it in **Report to**
+when a Yoda is connected). Every capture works the same: screenshot, full page, video, the replay buffer, console
+and network logs, and arrows, blur, mosaic and redact.
+
+1. Capture, mark up, and fill in the report as usual. There is no project to pick. Tick that the data is mock data
+   (or that anything real is hidden) and press **Save report**.
+2. The report is kept in this browser under **Saved reports** (in the popup and in the extension's settings) until
+   you delete it. Logs are saved already redacted, the same way as for AI in Yoda. Nothing leaves the browser until
+   you export, share or send it.
+3. Open a saved report: it shows what is included. Untick any file to leave it out, or use **Edit images** to add
+   more mosaic. Then:
+   - **Download .zip**: `report.md` (GitLab markdown), `report.json` and the files.
+   - **GitLab**: **Copy as GitLab issue**, or **Open new issue** in the project you set in the settings (title and
+     description filled in; drag the files from the zip into the issue). Optionally, with a personal access token
+     (scope `api`) that you save in the settings, **Create issue with token** uploads the files and creates the issue
+     directly. The token stays in this browser only; no token is set by default.
+   - **LINE**: **Copy text for LINE** (a short Thai summary), **Share to LINE** (LINE's share link carries text
+     only), **Save images** to attach them in LINE, and **Share files** where the browser can share files directly.
+     LINE Notify no longer exists and is not used.
+4. When the extension is connected to a Yoda again, **Send to Yoda as a defect** (the project comes from the URL
+   rules for the page), or tick several in the list and send them together. Sent reports are marked **Sent**.
+
+A page that a rule the extension knows marks as production (a connected Yoda's mappings or IT's policy) still gets
+the production warning and no video. Delete reports you have exported; **Delete all** clears them. The list warns
+when the browser's storage is nearly full.
+
 ## Runners
 
 A **runner** works AI tasks that need a repository (code changes, repository analysis, running tests) with a

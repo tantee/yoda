@@ -208,7 +208,7 @@ defineExpose({ doc, base, draft })
             </div>
           </section>
           <aside class="editor__side" data-testid="editor-side">
-            <ReportForm :draft="draft" :flatten="exportImage" :save="saveNow" @sent="onSent" />
+            <ReportForm :draft="draft" :flatten="exportImage" :save="saveNow" @sent="onSent" @saved="onSent" />
           </aside>
         </template>
       </div>

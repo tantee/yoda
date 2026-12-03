@@ -12,7 +12,12 @@ import { resolveTargetTab } from './target'
 /** The toolbar popup (mockup extension-popup.html): which Yoda and project, capture, and the report actions. */
 const { t, locale } = useI18n()
 const list = ref<Profile[]>([])
+/** The popup's "profile" for standalone mode (no Yoda): reports are saved in this browser. */
+const LOCAL = 'local'
 const profileId = ref<string | null>(null)
+const standalone = computed(() => profileId.value === LOCAL)
+const savedCount = ref(0)
+const choices = computed(() => [...list.value.map((p) => ({ id: p.id, name: p.name })), { id: LOCAL, name: t('popup.local.choice') }])
 const session = ref<ExtensionSession | null>(null)
 const projectId = ref<string | null>(null)
 const tabId = ref<number | null>(null)
@@ -24,7 +29,20 @@ const busy = ref('')
 const error = ref('')
 const reachable = ref(true)
 /** The mapping for this page (sw/rules.ts): the profile and project it picks, and whether it is production. */
-const resolved = ref<{ production: boolean; videoAllowed: boolean; bufferAllowed?: boolean; profileId: string | null; projectId: string | null; via: 'rule' | 'repo' | null } | null>(null)
+const resolved = ref<{
+  production: boolean
+  videoAllowed: boolean
+  bufferAllowed?: boolean
+  profileId: string | null
+  projectId: string | null
+  via: 'rule' | 'repo' | null
+  standalone?: { videoAllowed: boolean; bufferAllowed: boolean }
+} | null>(null)
+/** Video and the buffer for the chosen mode: standalone allows any web page not known to be production. */
+const videoAllowed = computed(() => (standalone.value ? resolved.value?.standalone?.videoAllowed : resolved.value?.videoAllowed) === true)
+const bufferAllowed = computed(() => (standalone.value ? resolved.value?.standalone?.bufferAllowed : resolved.value?.bufferAllowed) === true)
+/** A capture can start: connected with a session, or standalone. */
+const ready = computed(() => standalone.value || !!session.value)
 const production = computed(() => resolved.value?.production === true)
 /** A clip in progress (the offscreen document records it; the worker keeps the job). */
 const clip = ref<{ tabId: number; startedAt: number } | null>(null)
@@ -32,9 +50,12 @@ const now = ref(Date.now())
 /** The replay buffer (D1), when armed: on which tab (the offscreen document holds the video, in memory). */
 const buffer = ref<{ tabId: number; startedAt: number } | null>(null)
 const bufferHere = computed(() => !!buffer.value && buffer.value.tabId === tabId.value)
-const maxSeconds = computed(() => session.value?.limits.maxVideoSeconds ?? 30)
+const maxSeconds = computed(() => (standalone.value ? 30 : (session.value?.limits.maxVideoSeconds ?? 30)))
 
 const profile = computed(() => list.value.find((p) => p.id === profileId.value) ?? null)
+/** Where a capture goes: a Yoda profile's id, or none (standalone). */
+const target = computed(() => (standalone.value ? undefined : profile.value?.id))
+const canCapture = computed(() => standalone.value || !!profile.value)
 /** This copy's version, content hash and store (read on mount): the update check compares package content. */
 const installed = ref<InstalledPackage>({ version: chrome.runtime.getManifest().version_name ?? '0.0.0', contentHash: null, store: null })
 void installedPackage().then((p) => (installed.value = p))
@@ -44,7 +65,8 @@ const webPage = computed(() => /^https?:/i.test(tabUrl.value))
 async function load() {
   list.value = await loadProfiles()
   const saved = (await chrome.storage.local.get(['popup.profile', 'popup.attach']))
-  profileId.value = (list.value.find((p) => p.id === saved['popup.profile']) ?? list.value.find((p) => p.isDefault) ?? list.value[0])?.id ?? null
+  profileId.value = saved['popup.profile'] === LOCAL ? LOCAL : ((list.value.find((p) => p.id === saved['popup.profile']) ?? list.value.find((p) => p.isDefault) ?? list.value[0])?.id ?? null)
+  void countSaved()
   if (saved['popup.attach']) attach.value = saved['popup.attach'] as typeof attach.value
   tabId.value = await resolveTargetTab(location.search, async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]!)
   try {
@@ -57,7 +79,7 @@ async function load() {
     const r = (await chrome.runtime.sendMessage({ type: 'mapping.resolve', tabId: tabId.value, refresh: true })) as { ok: boolean; resolved?: typeof resolved.value }
     resolved.value = r?.ok ? (r.resolved ?? null) : null
     const mapped = list.value.find((p) => p.id === resolved.value?.profileId)
-    if (mapped) profileId.value = mapped.id
+    if (mapped && !standalone.value) profileId.value = mapped.id
     // On production, logs go only when the tester turns them on for this report.
     if (production.value) attach.value = { console: false, network: false }
   }
@@ -76,9 +98,28 @@ async function refreshBuffer() {
 
 const ARM_ERRORS = ['permission_needed', 'production', 'busy', 'unknown_page', 'policy', 'not_mapped']
 
+async function countSaved() {
+  try {
+    const { listReports } = await import('../local/reports')
+    savedCount.value = (await listReports()).filter((r) => !r.sent).length
+  } catch {
+    savedCount.value = 0
+  }
+}
+
+function chooseStandalone() {
+  profileId.value = LOCAL
+  void Promise.all([loadSession(), refreshCapture(), refreshClip(), refreshBuffer()])
+}
+
+function openSaved() {
+  void chrome.tabs.create({ url: chrome.runtime.getURL('src/reports/index.html') })
+  window.close()
+}
+
 function armBuffer() {
-  if (tabId.value === null || !profile.value) return
-  const message = { type: 'buffer.arm', tabId: tabId.value, profileId: profile.value.id, projectId: projectId.value ?? undefined, attach: attach.value }
+  if (tabId.value === null || !canCapture.value) return
+  const message = { type: 'buffer.arm', tabId: tabId.value, profileId: target.value, projectId: standalone.value ? undefined : (projectId.value ?? undefined), attach: attach.value }
   busy.value = 'buffer.arm'
   error.value = ''
   // No await before this call: the tabCapture request needs the click.
@@ -110,8 +151,8 @@ let ticker: ReturnType<typeof setInterval> | null = null
 onBeforeUnmount(() => ticker && clearInterval(ticker))
 
 function record() {
-  if (tabId.value === null || !profile.value) return
-  const message = { type: 'video.start', tabId: tabId.value, profileId: profile.value.id, projectId: projectId.value ?? undefined, attach: attach.value, maxSeconds: maxSeconds.value }
+  if (tabId.value === null || !canCapture.value) return
+  const message = { type: 'video.start', tabId: tabId.value, profileId: target.value, projectId: standalone.value ? undefined : (projectId.value ?? undefined), attach: attach.value, maxSeconds: maxSeconds.value }
   busy.value = 'record'
   error.value = ''
   // No await before this call: the tabCapture request needs the click.
@@ -132,6 +173,7 @@ async function stopRecording() {
 async function loadSession() {
   session.value = null
   error.value = ''
+  reachable.value = true
   if (!profile.value || profile.value.needsReconnect) return
   const r = (await chrome.runtime.sendMessage({ type: 'session.get', profileId: profile.value.id })) as { ok: boolean; session?: unknown; error?: string }
   reachable.value = !!r?.ok
@@ -172,10 +214,10 @@ async function arm() {
 }
 
 async function start(type: 'capture.screenshot' | 'capture.fullPage' | 'capture.textOnly') {
-  if (tabId.value === null || !profile.value) return
+  if (tabId.value === null || !canCapture.value) return
   busy.value = type
   error.value = ''
-  const r = (await chrome.runtime.sendMessage({ type, tabId: tabId.value, profileId: profile.value.id, projectId: projectId.value ?? undefined, attach: attach.value })) as { ok: boolean; error?: string }
+  const r = (await chrome.runtime.sendMessage({ type, tabId: tabId.value, profileId: target.value, projectId: standalone.value ? undefined : (projectId.value ?? undefined), attach: attach.value })) as { ok: boolean; error?: string }
   busy.value = ''
   if (r?.ok) window.close()
   else error.value = t(r?.error === 'tab_changed' ? 'popup.error.tabChanged' : 'popup.error.capture')
@@ -217,26 +259,37 @@ onMounted(load)
           </v-btn-toggle>
         </header>
 
-        <div v-if="!list.length" class="pa-4" data-testid="popup-empty">
-          <p class="text-body-2 mb-3">{{ t('popup.notConnected') }}</p>
-          <v-btn color="primary" block data-testid="popup-connect" @click="openOptions">{{ t('connect.submit') }}</v-btn>
+        <div v-if="!list.length && !standalone" class="pa-3" data-testid="popup-empty">
+          <p class="text-body-2 mb-3">{{ t('popup.chooseMode') }}</p>
+          <button type="button" class="popup__mode" data-testid="popup-connect" @click="openOptions">
+            <v-icon icon="mdi-link-variant" color="primary" />
+            <span><strong>{{ t('connect.submit') }}</strong><br /><span class="text-caption text-medium-emphasis">{{ t('popup.connectHint') }}</span></span>
+          </button>
+          <button type="button" class="popup__mode" data-testid="popup-standalone" @click="chooseStandalone">
+            <v-icon icon="mdi-laptop" color="primary" />
+            <span><strong>{{ t('popup.local.choice') }}</strong><br /><span class="text-caption text-medium-emphasis">{{ t('popup.local.hint') }}</span></span>
+          </button>
         </div>
 
-        <template v-else-if="profile">
+        <template v-else-if="profile || standalone">
           <div class="popup__section">
-            <v-select v-if="list.length > 1" v-model="profileId" :items="list" item-title="name" item-value="id" :label="t('popup.yoda')" hide-details data-testid="popup-profile" @update:model-value="loadSession" />
+            <v-select v-if="list.length" v-model="profileId" :items="choices" item-title="name" item-value="id" :label="t('popup.reportTo')" hide-details data-testid="popup-profile" @update:model-value="loadSession" />
             <div v-else class="popup__profile" data-testid="popup-profile">
-              <span class="popup__dot" :style="{ background: profile.colour }" />
-              <span class="text-body-2">{{ profile.name }}</span>
-              <span v-if="profile.person" class="text-caption text-medium-emphasis">· {{ profile.person.displayName }}</span>
+              <v-icon icon="mdi-laptop" size="16" color="primary" />
+              <span class="text-body-2">{{ t('popup.local.choice') }}</span>
+              <v-spacer />
+              <v-btn variant="text" size="x-small" data-testid="popup-connect" @click="openOptions">{{ t('connect.submit') }}</v-btn>
             </div>
           </div>
+          <div v-if="standalone" class="popup__section popup__local text-caption" data-testid="popup-local">
+            <v-icon icon="mdi-shield-lock-outline" size="14" /> {{ t('popup.local.note') }}
+          </div>
 
-          <v-alert v-if="profile.needsReconnect" type="info" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-reconnect-needed">
+          <v-alert v-if="profile?.needsReconnect" type="info" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-reconnect-needed">
             {{ t('popup.reconnectText') }}
             <template #append><v-btn size="small" color="primary" variant="flat" data-testid="reconnect" @click="reconnect">{{ t('connect.reconnect') }}</v-btn></template>
           </v-alert>
-          <v-alert v-else-if="!reachable" type="warning" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-unreachable">{{ t('popup.unreachable') }}</v-alert>
+          <v-alert v-else-if="!standalone && !reachable" type="warning" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-unreachable">{{ t('popup.unreachable') }}</v-alert>
           <!-- A store install updates from its store, on the browser's schedule: nothing to install by hand. -->
           <v-alert v-if="version === 'update_available' && installed.store" type="info" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-update-store">{{ t(installed.store === 'edge' ? 'popup.updateEdge' : 'popup.updateChrome', { v: session?.latestExtension?.version ?? '' }) }}</v-alert>
           <v-alert v-else-if="version === 'update_available'" type="info" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-update">{{ t('popup.update', { v: session?.latestExtension?.version ?? '' }) }}
@@ -245,7 +298,7 @@ onMounted(load)
 
           <v-alert v-if="production" type="error" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-production">{{ t('review.production') }}</v-alert>
 
-          <div class="popup__section">
+          <div v-if="!standalone" class="popup__section">
             <v-select v-model="projectId" :items="session?.projects ?? []" item-title="name" item-value="id" :label="t('report.project')" hide-details :disabled="!session" data-testid="popup-project" />
           </div>
 
@@ -266,17 +319,17 @@ onMounted(load)
           </div>
 
           <div class="popup__actions">
-            <v-btn color="primary" prepend-icon="mdi-camera-outline" :disabled="!webPage || !session" :loading="busy === 'capture.screenshot'" data-testid="action-screenshot" @click="start('capture.screenshot')">{{ t('popup.screenshot') }}</v-btn>
-            <v-btn variant="tonal" prepend-icon="mdi-arrow-expand-vertical" :disabled="!webPage || !session" :loading="busy === 'capture.fullPage'" data-testid="action-fullpage" @click="start('capture.fullPage')">{{ t('popup.fullPage') }}</v-btn>
+            <v-btn color="primary" prepend-icon="mdi-camera-outline" :disabled="!webPage || !ready" :loading="busy === 'capture.screenshot'" data-testid="action-screenshot" @click="start('capture.screenshot')">{{ t('popup.screenshot') }}</v-btn>
+            <v-btn variant="tonal" prepend-icon="mdi-arrow-expand-vertical" :disabled="!webPage || !ready" :loading="busy === 'capture.fullPage'" data-testid="action-fullpage" @click="start('capture.fullPage')">{{ t('popup.fullPage') }}</v-btn>
             <v-btn variant="tonal" prepend-icon="mdi-record-rec" :disabled="!webPage || capture?.state === 'armed'" :loading="busy === 'arm'" data-testid="action-arm" @click="arm">{{ t('popup.arm') }}</v-btn>
             <v-btn v-if="clip" color="error" prepend-icon="mdi-stop" :loading="busy === 'stop'" data-testid="action-stop" @click="stopRecording">{{ t('popup.stopRecording') }}</v-btn>
             <template v-else-if="bufferHere">
               <v-btn class="popup__wide" color="error" prepend-icon="mdi-content-save-outline" :loading="busy === 'buffer.save'" data-testid="action-buffer-save" @click="saveBuffer">{{ t('popup.buffer.save') }}</v-btn>
               <v-btn class="popup__wide" variant="tonal" prepend-icon="mdi-stop" :loading="busy === 'buffer.stop'" data-testid="action-buffer-stop" @click="stopBuffer">{{ t('popup.buffer.stop') }}</v-btn>
             </template>
-            <v-btn v-else-if="resolved?.videoAllowed" variant="tonal" prepend-icon="mdi-video-outline" :disabled="!webPage || !session" :loading="busy === 'record'" data-testid="action-record" @click="record">{{ t('popup.record', { s: maxSeconds }) }}</v-btn>
-            <v-btn v-if="resolved?.bufferAllowed && !buffer && !clip" class="popup__wide" variant="tonal" prepend-icon="mdi-history" :disabled="!webPage || !session" :loading="busy === 'buffer.arm'" data-testid="action-buffer-arm" @click="armBuffer">{{ t('popup.buffer.arm') }}</v-btn>
-            <v-btn variant="text" prepend-icon="mdi-text" :disabled="!session" :loading="busy === 'capture.textOnly'" data-testid="action-text" @click="start('capture.textOnly')">{{ t('popup.textOnly') }}</v-btn>
+            <v-btn v-else-if="videoAllowed" variant="tonal" prepend-icon="mdi-video-outline" :disabled="!webPage || !ready" :loading="busy === 'record'" data-testid="action-record" @click="record">{{ t('popup.record', { s: maxSeconds }) }}</v-btn>
+            <v-btn v-if="bufferAllowed && !buffer && !clip" class="popup__wide" variant="tonal" prepend-icon="mdi-history" :disabled="!webPage || !ready" :loading="busy === 'buffer.arm'" data-testid="action-buffer-arm" @click="armBuffer">{{ t('popup.buffer.arm') }}</v-btn>
+            <v-btn variant="text" prepend-icon="mdi-text" :disabled="!ready" :loading="busy === 'capture.textOnly'" data-testid="action-text" @click="start('capture.textOnly')">{{ t('popup.textOnly') }}</v-btn>
           </div>
 
           <div class="popup__section">
@@ -285,6 +338,8 @@ onMounted(load)
           </div>
           <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-error">{{ error }}</v-alert>
           <div class="popup__foot">
+            <v-btn variant="text" size="small" prepend-icon="mdi-folder-outline" data-testid="popup-saved" @click="openSaved">{{ t('popup.local.saved') }}<v-badge v-if="savedCount" :content="savedCount" inline color="primary" /></v-btn>
+            <v-spacer />
             <v-btn variant="text" size="small" prepend-icon="mdi-cog-outline" data-testid="popup-options" @click="openOptions">{{ t('popup.settings') }}</v-btn>
           </div>
         </template>
@@ -302,5 +357,8 @@ onMounted(load)
 .popup__dot { width: 10px; height: 10px; border-radius: 50%; }
 .popup__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 12px; }
 .popup__wide { grid-column: 1 / -1; }
+.popup__mode { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 10px 12px; margin-bottom: 8px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); cursor: pointer; font: inherit; color: inherit; }
+.popup__mode:hover, .popup__mode:focus-visible { border-color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.04); outline: none; }
+.popup__local { display: flex; gap: 6px; align-items: flex-start; color: rgba(var(--v-theme-on-surface), 0.72); padding-top: 0; }
 .popup__foot { display: flex; justify-content: flex-end; padding: 4px 8px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 </style>

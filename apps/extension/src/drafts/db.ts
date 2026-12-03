@@ -10,6 +10,7 @@ export type DraftImage = { role: 'screenshot' | 'screenshot_full'; blob: Blob }
 export type Draft = {
   id: string
   createdAt: number
+  /** '' in standalone mode (no Yoda): the editor saves the report in the browser instead of sending it. */
   profileId: string
   tabId: number
   tabUrl: string
@@ -39,6 +40,8 @@ export type Draft = {
   production?: boolean
   /** Test environments: the work items on the page's test environment, for the "Testing work item" choice. */
   testing?: { projectId: string | null; workItems: MappingWorkItem[] }
+  /** Reopened from a saved report (standalone mode) to edit its images: saving replaces that report. */
+  savedReportId?: string
   /** Shown in the editor: the clip was discarded because the tab went to a page not known to be safe. */
   notice?: 'video_dropped'
 }

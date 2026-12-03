@@ -176,6 +176,15 @@ async function sessionView(profileId: string, isDefault: boolean): Promise<Sessi
   }
 }
 
+/**
+ * Standalone mode (no Yoda): video may record on any web page not marked production by a rule the extension knows
+ * (policy, or a Yoda's cached mappings). Nothing leaves the browser unless the tester exports it, so an unchecked
+ * page is allowed here, where a connected report would refuse it (productionVerdict `unknown`).
+ */
+export function standaloneVideoOk(url: string, verdict: 'production' | 'ok' | 'unknown'): boolean {
+  return /^https?:\/\//i.test(url) && verdict !== 'production'
+}
+
 export type Resolved = {
   production: boolean
   /** Video only where the page is known not to be production (productionVerdict `ok`). */
@@ -187,6 +196,8 @@ export type Resolved = {
   via: 'rule' | 'repo' | null
   ruleId: string | null
   why: string[]
+  /** Standalone mode: video and the buffer on any web page not known to be production, policy permitting. */
+  standalone: { videoAllowed: boolean; bufferAllowed: boolean }
 }
 
 /**
@@ -201,21 +212,23 @@ export async function resolveUrl(url: string, opts: { refresh?: boolean; readBui
   const videoAllowed = verdict === 'ok' && policy.allowVideo
   const picked = pickRule(url, rules)
   const bufferAllowed = videoAllowed && policy.allowBuffer && !!picked && !picked.rule.production
+  const sv = policy.allowVideo && standaloneVideoOk(url, verdict)
+  const standalone = { videoAllowed: sv, bufferAllowed: sv && policy.allowBuffer }
   const list = await profiles()
   if (picked) {
     const p = list.find((x) => x.id === picked.rule.profileId)
     const view = p ? await sessionView(p.id, p.isDefault) : null
     const r = view ? projectFor(url, null, [picked.rule], [view]) : null
-    return { production, videoAllowed, bufferAllowed, profileId: picked.rule.profileId, projectId: r?.projectId ?? null, via: r ? 'rule' : null, ruleId: picked.rule.id, why: picked.why }
+    return { production, videoAllowed, bufferAllowed, profileId: picked.rule.profileId, projectId: r?.projectId ?? null, via: r ? 'rule' : null, ruleId: picked.rule.id, why: picked.why, standalone }
   }
   const def = list.find((p) => p.isDefault && !p.needsReconnect)
   const build = def && opts.readBuild ? await opts.readBuild().catch(() => null) : null
   if (def && build?.repo) {
     const view = await sessionView(def.id, true)
     const r = view ? projectFor(url, build, [], [view]) : null
-    if (r) return { production, videoAllowed, bufferAllowed, profileId: r.profileId, projectId: r.projectId, via: 'repo', ruleId: null, why: [] }
+    if (r) return { production, videoAllowed, bufferAllowed, profileId: r.profileId, projectId: r.projectId, via: 'repo', ruleId: null, why: [], standalone }
   }
-  return { production, videoAllowed, bufferAllowed, profileId: null, projectId: null, via: null, ruleId: null, why: [] }
+  return { production, videoAllowed, bufferAllowed, profileId: null, projectId: null, via: null, ruleId: null, why: [], standalone }
 }
 
 /**
@@ -225,7 +238,7 @@ export async function resolveUrl(url: string, opts: { refresh?: boolean; readBui
 export async function testingItems(url: string, profileId: string, projectId: string | null | undefined): Promise<MappingWorkItem[]> {
   const picked = pickRule(url, await allRules().catch(() => []))
   const r = picked?.rule
-  if (!r || r.source !== 'yoda' || r.profileId !== profileId || (projectId && r.projectId !== projectId)) return []
+  if (!profileId || !r || r.source !== 'yoda' || r.profileId !== profileId || (projectId && r.projectId !== projectId)) return []
   return r.workItems ?? []
 }
 

@@ -45,6 +45,16 @@ export async function sendReport(draftId: string, report: DefectReportCreate, fi
     const stored = draft.buffer?.[i]
     if (draft.bufferRegions?.[i]?.length || !stored || !(await sameBytes(f.data, stored))) return { ok: false, error: 'mosaic_not_applied' }
   }
+  const r = await postDefect(draft.idempotencyKey, report, files, deps)
+  if (r.ok) await deleteDraft(draftId)
+  return r
+}
+
+/**
+ * The POST itself, with its retries: network errors and 5xx back off, a short 429 is waited out, a 401 renews the
+ * token once. The same `idempotencyKey` on every attempt. Used by the editor and by a saved report's later sync.
+ */
+export async function postDefect(idempotencyKey: string, report: DefectReportCreate, files: ReportFile[], deps: SendDeps): Promise<SendResult> {
   let t = await deps.token(false)
   if (!t.ok) return { ok: false, error: 'reconnect' }
   let renewed = false
@@ -53,7 +63,7 @@ export async function sendReport(draftId: string, report: DefectReportCreate, fi
     try {
       res = await deps.fetch(`${t.origin}/api/extension/defects`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${t.token}`, 'idempotency-key': draft.idempotencyKey },
+        headers: { authorization: `Bearer ${t.token}`, 'idempotency-key': idempotencyKey },
         body: encodeDefectForm(report, files),
       })
     } catch {
@@ -64,9 +74,7 @@ export async function sendReport(draftId: string, report: DefectReportCreate, fi
       return { ok: false, error: 'network' }
     }
     if (res.status === 200 || res.status === 201) {
-      const created = DefectReportCreated.parse(await res.json())
-      await deleteDraft(draftId)
-      return { ok: true, created }
+      return { ok: true, created: DefectReportCreated.parse(await res.json()) }
     }
     const body = (await res.json().catch(() => ({}))) as { error?: string; reason?: string; retryAfter?: number }
     if (res.status === 401 && !renewed) {

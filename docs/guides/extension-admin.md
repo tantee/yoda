@@ -164,4 +164,14 @@ policy and shows "Your organisation's policy for this extension is invalid" on i
 - **Permissions:** the extension asks for no host access at install. It asks for each Yoda's address when a user
   connects it, and for a site only when the user starts capturing logs there. Video asks for tab capture on first
   use.
-- **Data:** screenshots, video and logs go only to your Yoda, and Yoda never sends them to AI.
+- **Data:** screenshots, video and logs go only to your Yoda; Yoda's own rules decide what AI may read (production-site
+  files never).
+- **Standalone mode (1.34.0):** a user can also use the extension without connecting a Yoda. Reports are then kept in
+  the browser's IndexedDB for that extension, with logs already redacted, until the user deletes them or exports
+  them (a .zip download, a GitLab issue, a LINE text or share). Policy still applies: `allowVideo` and
+  `allowBuffer` turn video and the replay buffer off there too, and every production rule in the policy (and in the
+  mappings of a Yoda the browser connected before) still marks a page as production (no video). Without a known
+  production rule, standalone video is allowed on any web page, since nothing leaves the browser unless the user
+  exports it. A GitLab personal access token, if the user saves one for "Create issue with token", stays in
+  `chrome.storage.local` (never synced), and the extension asks for the GitLab host when it is first used. There is
+  no policy key for standalone mode in this release.

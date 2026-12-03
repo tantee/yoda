@@ -244,6 +244,15 @@
       "otherTab": "The replay buffer is on in another tab",
       "save": "Save last 30–60 s and report",
       "stop": "Stop buffer"
+    },
+    "chooseMode": "How do you want to report?",
+    "connectHint": "Send reports to your team's Yoda",
+    "reportTo": "Report to",
+    "local": {
+      "choice": "Use without connecting to Yoda",
+      "hint": "Works offline: save reports in this browser, then export a .zip, GitLab issue or LINE message",
+      "note": "Saved in this browser only, until you export or share it",
+      "saved": "Saved reports"
     }
   },
   "video": {
@@ -265,5 +274,130 @@
     "sendWithout": "Send without video",
     "useStill": "Use a still frame",
     "stillAt": "Frame at {s} s"
+  },
+  "local": {
+    "modeTitle": "Standalone mode (not connected to Yoda)",
+    "modeHint": "The report is saved in this browser. Nothing leaves it until you download, copy or share it.",
+    "reviewTitle": "Check before saving",
+    "mockReminder": "Test data must be mock data. Do not capture real patient data; cover anything real with mosaic or redact.",
+    "confirm": "I checked the screenshot and video: the data is mock data, or anything real is hidden with mosaic or redact",
+    "staysHere": "Saved in this browser only; logs are saved with secrets redacted (query values, cookies, session ids, tokens)",
+    "save": "Save report",
+    "saveLater": "Save in this browser and send later",
+    "listTitle": "Saved reports",
+    "listHint": "Kept in this browser until you delete them. Nothing is sent until you export, share or send it.",
+    "usage": "{used} of {quota} used",
+    "nearlyFull": "The browser's storage for this extension is nearly full. Delete reports you have exported, or saving a video may fail.",
+    "empty": "No saved reports yet",
+    "emptyHint": "In the popup choose \"Use without connecting to Yoda\", capture, then Save report.",
+    "count": "{n} reports",
+    "deleteAll": "Delete all",
+    "deleteAllTitle": "Delete every saved report?",
+    "deleteAllText": "{n} reports and their files are removed from this browser. This cannot be undone.",
+    "deleteTitle": "Delete this report?",
+    "deleteText": "The report and its files are removed from this browser. This cannot be undone.",
+    "tick": "Select for sending to Yoda",
+    "sentChip": "Sent",
+    "sentTo": "Sent to Yoda: {title}",
+    "edit": "Edit images",
+    "production": "This page is a production site (a rule known to the extension says so): no video, and check every image again before you share it.",
+    "page": "Page",
+    "pageTitle": "Page title",
+    "browser": "Browser / OS",
+    "screen": "Screen size",
+    "extension": "Extension",
+    "included": "What is included",
+    "includedHint": "Untick a file to leave it out of every export. To hide more of an image, use Edit images.",
+    "redacted": "secrets redacted",
+    "noFiles": "This report has no files",
+    "totalSize": "Total {s}",
+    "exportReminder": "Before you share: test data must be mock data. Look at each image and video once more.",
+    "role": {
+      "screenshot": "Screenshot",
+      "screenshot_full": "Full-page screenshot",
+      "video": "Video",
+      "buffer": "Replay buffer",
+      "console": "Console log",
+      "network": "Network requests"
+    },
+    "zip": {
+      "title": "Download a file",
+      "hint": "A .zip with report.md (GitLab markdown), report.json and the files.",
+      "download": "Download .zip"
+    },
+    "gitlab": {
+      "to": "Project {p}",
+      "noProject": "Set your GitLab project URL in Settings to open a new issue directly.",
+      "copy": "Copy as GitLab issue",
+      "open": "Open new issue",
+      "create": "Create issue with token",
+      "createTitle": "Create the issue in GitLab?",
+      "createText": "The report and {n} files are uploaded to {p} with your personal access token. Check that nothing real is in them.",
+      "dragHint": "Drag the images, video and logs from the .zip into the issue.",
+      "setup": "Set up GitLab",
+      "permission": "Allow the extension to reach your GitLab first",
+      "error": {
+        "unauthorized": "GitLab refused the token (it needs the api scope and access to this project)",
+        "not_found": "GitLab project not found; check the URL in Settings",
+        "too_large": "A file is too large for GitLab",
+        "network": "Cannot reach GitLab; check the network",
+        "failed": "GitLab could not create the issue"
+      }
+    },
+    "line": {
+      "hint": "LINE's share link carries text only: share the text, then attach the saved images in LINE.",
+      "copy": "Copy text for LINE",
+      "share": "Share to LINE",
+      "saveMedia": "Save images",
+      "shareFiles": "Share files",
+      "shareFailed": "This browser could not share the files; save them instead",
+      "preview": "Show the text"
+    },
+    "yoda": {
+      "hint": "The project comes from the URL rules for this page; you can change it.",
+      "send": "Send to Yoda as a defect",
+      "sendTicked": "Send {n} selected to Yoda",
+      "bulkHint": "Each report goes to the project its page maps to, or to the project chosen on the right.",
+      "already": "Already sent to Yoda.",
+      "notConnected": "Connect a Yoda to send saved reports as defects.",
+      "unreachable": "Cannot reach Yoda now; try again when online",
+      "failedSome": "Not sent: {list}",
+      "error": {
+        "reconnect": "Reconnect to Yoda first (Settings)",
+        "network": "Cannot reach Yoda; the report is kept, try again",
+        "rate_limited": "Too many reports; wait and try again",
+        "too_large": "A file is too large for Yoda; untick it and send again",
+        "other": "Yoda did not take the report; it is kept"
+      }
+    },
+    "done": {
+      "zip": "Downloaded",
+      "copied": "Copied",
+      "gitlabOpened": "GitLab opened: drag the files in",
+      "gitlabCreated": "Issue created",
+      "saved": "Saved to Downloads",
+      "sentYoda": "Sent to Yoda",
+      "sentBulk": "{n} sent to Yoda"
+    },
+    "error": {
+      "storageFull": "The browser's storage is full: delete saved reports you no longer need, or untick the video"
+    },
+    "options": {
+      "nav": "Without Yoda",
+      "title": "Use without connecting to Yoda",
+      "intro": "Capture works without a Yoda and without a network: screenshots, video, the replay buffer, logs and mosaic. Reports are saved in this browser and you export them as a .zip, to GitLab or to LINE. Connect a Yoda later to send them as defects.",
+      "savedHint": "{n} reports in this browser.",
+      "openSaved": "Open saved reports",
+      "lineHint": "Copy a short Thai summary or open LINE's share link, then attach the images. Where the browser can share files, \"Share files\" sends them to LINE directly. LINE Notify no longer exists and is not used.",
+      "gitlabHint": "Where \"Open new issue\" goes. Without a token, GitLab's new-issue page opens with the title and description filled in, and you drag the files in.",
+      "projectUrl": "GitLab project URL",
+      "projectUrlHint": "e.g. https://gitlab.example.org/group/project",
+      "urlInvalid": "Not a GitLab project URL (https://host/group/project)",
+      "useToken": "Create issues with a personal access token (optional)",
+      "tokenWarning": "The token can act as you in GitLab. It is kept only in this browser (never synced, never sent anywhere but your GitLab). Use a token with the api scope and an expiry date; anyone using this browser profile can use it.",
+      "token": "Personal access token",
+      "tokenHint": "Scope api. Remove it here when you no longer need it.",
+      "saved": "Saved"
+    }
   }
 }

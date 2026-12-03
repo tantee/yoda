@@ -383,6 +383,51 @@ describe('the replay buffer in the worker', () => {
     expect(d.notice).toBe('video_dropped')
   })
 
+  it('standalone mode (no Yoda) arms on any web page not known to be production, and saves a standalone draft', async () => {
+    // An unmapped page: allowed without a profile.
+    expect(await armBuffer({ tabId: 3 })).toEqual({ ok: true })
+    expect(await bufferState()).toMatchObject({ tabId: 3, profileId: '' })
+    await disarmBuffer('user')
+    await chrome.storage.local.set({ 'mappings.p1': { at: Date.now(), ttlMs: 3600_000, rules: [mapped(true, 'https://his.example.org/*', 1)] } })
+    // A production mark the extension knows still applies, and an unreadable URL never arms.
+    expect(await armBuffer({ tabId: 2 })).toEqual({ ok: false, error: 'production' })
+    expect(await armBuffer({ tabId: 4 })).toEqual({ ok: false, error: 'unknown_page' })
+    expect(await armBuffer({ tabId: 3 })).toEqual({ ok: true })
+    // Navigating to production disarms it.
+    await onBufferTabNavigated(3, 'https://his.example.org/opd')
+    expect(await bufferState()).toBeNull()
+    expect(await armBuffer({ tabId: 3 })).toEqual({ ok: true })
+    await vi.advanceTimersByTimeAsync(5_000)
+    realTimers()
+    const r = (await saveBuffer()) as { ok: boolean; draftId: string }
+    expect(r.ok).toBe(true)
+    const d = (await getDraft(r.draftId))!
+    expect(d.profileId).toBe('')
+    expect(d.buffer?.length).toBeGreaterThan(0)
+    expect(d.notice).toBeUndefined()
+  })
+
+  it('the popup offers standalone video and the buffer on unmapped pages, never on production', async () => {
+    const g = globalThis as unknown as { fetch: unknown }
+    const realFetch = g.fetch
+    g.fetch = async () => new Response('{}', { status: 500 })
+    try {
+      expect((await resolveUrl('https://other.example.org/')).standalone).toEqual({ videoAllowed: true, bufferAllowed: true })
+      expect((await resolveUrl('https://his.example.org/opd')).standalone).toEqual({ videoAllowed: false, bufferAllowed: false })
+      ;(fake.storage as Record<string, unknown>).managed = { get: async () => ({ allowVideo: false }) }
+      expect((await resolveUrl('https://other.example.org/')).standalone).toEqual({ videoAllowed: false, bufferAllowed: false })
+    } finally {
+      g.fetch = realFetch
+    }
+  })
+
+  it('a standalone clip records on an unmapped page and is tainted only by production', async () => {
+    expect(await startClip({ tabId: 3, maxSeconds: 30 })).toEqual({ ok: true })
+    expect(await jobs()).toMatchObject({ clip: { tabId: 3, profileId: '', tainted: false } })
+    await endClip()
+    expect(await startClip({ tabId: 2, maxSeconds: 30 })).toEqual({ ok: false, error: 'production' })
+  })
+
   it('a clip while the buffer runs shares the one offscreen document', async () => {
     await arm()
     expect((await startClip({ tabId: 1, profileId: 'p1', maxSeconds: 30 })).ok).toBe(true)

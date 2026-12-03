@@ -3,7 +3,7 @@ import type { PageMetadata } from '../capture/metadata'
 import { newDraft, purgeOldDrafts, putDraft } from '../drafts/db'
 import { entries } from './capture-session'
 import { readPolicy } from './policy'
-import { productionVerdict, testingItems } from './rules'
+import { productionVerdict, standaloneVideoOk, testingItems } from './rules'
 
 /** Reads the page's metadata in its ISOLATED world (the reader is injected first when capture is not armed). */
 export async function pageMetadata(tabId: number): Promise<PageMetadata | null> {
@@ -29,6 +29,7 @@ export async function pageMetadata(tabId: number): Promise<PageMetadata | null> 
  */
 export async function startReport(o: {
   tabId: number
+  /** '' in standalone mode (no Yoda): the editor saves the report in the browser. */
   profileId: string
   kind: 'screenshot' | 'fullPage' | 'textOnly' | 'video' | 'buffer'
   projectId?: string
@@ -49,6 +50,8 @@ export async function startReport(o: {
   // Decided here, from the worker's rules, not by the page that asks: the editor cannot unmark it.
   const verdict = await productionVerdict(draft.tabUrl).catch(() => 'unknown' as const)
   draft.production = verdict === 'production'
+  // Standalone (no Yoda): any web page not known to be production may keep its video.
+  const videoOk = o.profileId ? verdict === 'ok' : standaloneVideoOk(draft.tabUrl, verdict)
   let extra: { truncated?: boolean; fallback?: boolean } = {}
   // The screenshot first: metadata and logs must not change what was on screen.
   if (o.kind === 'screenshot') draft.images.push({ role: 'screenshot', blob: await captureVisible(o.tabId) })
@@ -61,12 +64,12 @@ export async function startReport(o: {
   // (IT may have turned it off during the recording): otherwise it is discarded here.
   const { policy } = await readPolicy()
   if (o.kind === 'video' && o.video) {
-    if (verdict === 'ok' && !o.tainted && policy.allowVideo) draft.video = o.video
+    if (videoOk && !o.tainted && policy.allowVideo) draft.video = o.video
     else draft.notice = 'video_dropped'
   }
   // The buffer likewise: kept only when the page is known not to be production now.
   if (o.kind === 'buffer' && o.buffer?.length) {
-    if (verdict === 'ok' && policy.allowVideo && policy.allowBuffer) draft.buffer = o.buffer
+    if (videoOk && policy.allowVideo && policy.allowBuffer) draft.buffer = o.buffer
     else draft.notice = 'video_dropped'
   }
   if (tab) draft.metadata = (await pageMetadata(o.tabId)) ?? undefined
