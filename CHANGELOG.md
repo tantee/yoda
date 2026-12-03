@@ -4,13 +4,13 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.33.0 — 2026-12-03
+## 1.32.0 — 2026-12-03
 
 Infrastructure changes, phase D: **production** changes as code, approved by two people inside a change window
 ([proposal](docs/design/infra-assets-proposal.md): D5, D7, D9, D11, D12, D14, D15). Upgrading runs one migration
 (`0049_infra_prod_changes`). Runners need no update. Before the first production change an admin protects production
 in GitLab/GitHub and runs the readiness check, then sets production paths and a change window:
-[runbook, section 8d](docs/operations.md#8d-production-changes-1330).
+[runbook, section 8d](docs/operations.md#8d-production-changes-1320).
 
 ### Production changes
 
