@@ -161,8 +161,14 @@ export type ExtensionTokenResponse = z.infer<typeof ExtensionTokenResponse>
 export const ExtensionTokenErrorReason = z.enum(['invalid_grant', 'reauth_required', 'revoked'])
 export type ExtensionTokenErrorReason = z.infer<typeof ExtensionTokenErrorReason>
 
-/** The latest release core can serve (A12); null when none is built in. */
-export const ExtensionLatest = z.object({ version: z.string(), zipUrl: z.string(), crxUrl: z.string().nullable() }).nullable()
+/**
+ * The latest release core can serve (A12); null when none is built in. `contentHash`: its package content hash
+ * (extension-content.ts), so the popup offers an update only when the content differs from what is installed;
+ * absent from a core before 1.31.1, null when core could not read the zip.
+ */
+export const ExtensionLatest = z
+  .object({ version: z.string(), zipUrl: z.string(), crxUrl: z.string().nullable(), contentHash: z.string().nullable().optional() })
+  .nullable()
 export type ExtensionLatest = z.infer<typeof ExtensionLatest>
 
 const PlainText = z.object({ th: z.string(), en: z.string() })

@@ -196,6 +196,8 @@
     "reconnectText": "Reconnect needed",
     "unreachable": "Cannot reach Yoda; check the network",
     "update": "A newer extension ({v}) is on Yoda's @:{'app.name'} page",
+    "updateChrome": "A newer @:{'app.name'} ({v}) comes from the Chrome Web Store: the browser updates it on its own, nothing to install",
+    "updateEdge": "A newer @:{'app.name'} ({v}) comes from Edge Add-ons: the browser updates it on its own, nothing to install",
     "updateOpen": "Open",
     "tooOld": "This extension is too old for this Yoda; please update",
     "notWebPage": "This page cannot be reported",

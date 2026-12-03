@@ -272,7 +272,7 @@ export async function send(
     edge: (z, e, d) => publishEdge(z, e, `Yoda Tester ${version}: see the release notes at https://github.com/tantee/yoda/releases`, d),
   }
   const prev = parseState(prevText)
-  const pkg = { version, hash: packageHash(readFileSync(zipPath)) }
+  const pkg = { version, hash: await packageHash(readFileSync(zipPath)) }
   const at = new Date(deps.now()).toISOString()
   deps.log(`Yoda Tester ${version} store package: ${pkg.hash}`)
   const state: State = { schema: 1, package: pkg, updatedAt: at, stores: {} as State['stores'] }

@@ -3,7 +3,7 @@ import { ExtensionSession } from '@yoda/shared'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onConnectClick } from '../connect/connect'
-import { checkVersion } from '../sw/api'
+import { checkVersion, installedPackage, type InstalledPackage } from '../sw/api'
 import { profiles as loadProfiles, type Profile } from '../sw/store'
 import { saveLocale, type Locale } from '../i18n'
 import { onRecordClick } from './record'
@@ -35,7 +35,10 @@ const bufferHere = computed(() => !!buffer.value && buffer.value.tabId === tabId
 const maxSeconds = computed(() => session.value?.limits.maxVideoSeconds ?? 30)
 
 const profile = computed(() => list.value.find((p) => p.id === profileId.value) ?? null)
-const version = computed(() => (session.value ? checkVersion(session.value, chrome.runtime.getManifest().version_name ?? '0.0.0') : 'ok'))
+/** This copy's version, content hash and store (read on mount): the update check compares package content. */
+const installed = ref<InstalledPackage>({ version: chrome.runtime.getManifest().version_name ?? '0.0.0', contentHash: null, store: null })
+void installedPackage().then((p) => (installed.value = p))
+const version = computed(() => (session.value ? checkVersion(session.value, installed.value) : 'ok'))
 const webPage = computed(() => /^https?:/i.test(tabUrl.value))
 
 async function load() {
@@ -234,7 +237,9 @@ onMounted(load)
             <template #append><v-btn size="small" color="primary" variant="flat" data-testid="reconnect" @click="reconnect">{{ t('connect.reconnect') }}</v-btn></template>
           </v-alert>
           <v-alert v-else-if="!reachable" type="warning" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-unreachable">{{ t('popup.unreachable') }}</v-alert>
-          <v-alert v-if="version === 'update_available'" type="info" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-update">{{ t('popup.update', { v: session?.latestExtension?.version ?? '' }) }}
+          <!-- A store install updates from its store, on the browser's schedule: nothing to install by hand. -->
+          <v-alert v-if="version === 'update_available' && installed.store" type="info" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-update-store">{{ t(installed.store === 'edge' ? 'popup.updateEdge' : 'popup.updateChrome', { v: session?.latestExtension?.version ?? '' }) }}</v-alert>
+          <v-alert v-else-if="version === 'update_available'" type="info" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-update">{{ t('popup.update', { v: session?.latestExtension?.version ?? '' }) }}
             <a v-if="profile" :href="`${profile.url.replace(/\/+$/, '')}/reporter`" target="_blank" rel="noopener" data-testid="popup-update-open">{{ t('popup.updateOpen') }}</a></v-alert>
           <v-alert v-if="version === 'api_too_new'" type="error" variant="tonal" density="compact" class="mx-3 mb-2" data-testid="popup-too-old">{{ t('popup.tooOld') }}</v-alert>
 

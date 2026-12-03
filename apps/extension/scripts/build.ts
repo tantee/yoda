@@ -10,6 +10,7 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { zipSync, type Zippable } from 'fflate'
 import { build } from 'vite'
+import { EXTENSION_CONTENT_FILE, extensionContentHash } from '@yoda/shared'
 import { buildManifest, storeManifest, type BuildTarget } from '../src/manifest'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -45,13 +46,20 @@ const manifest = buildManifest({ yodaVersion: version, publicKey: publicKey(), t
 const manifestJson = (m: chrome.runtime.ManifestV3) => `${JSON.stringify(m, null, 2)}\n`
 writeFileSync(join(outDir, 'manifest.json'), manifestJson(manifest))
 
+const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? walk(join(dir, f)) : [join(dir, f)]))
+const rel = (f: string) => relative(outDir, f).split('\\').join('/')
+// The package's own content hash (@yoda/shared extension-content.ts), for the popup's update check: the same for
+// the self-hosted and the store package, and for every Yoda version that leaves the extension as it was.
+const contentHash = await extensionContentHash(Object.fromEntries(walk(outDir).map((f) => [rel(f), new Uint8Array(readFileSync(f))])))
+writeFileSync(join(outDir, EXTENSION_CONTENT_FILE), `${JSON.stringify({ contentHash })}\n`)
+console.log(`content ${contentHash}`)
+
 if (zip) {
   if (target !== 'release') throw new Error('only the release build is zipped')
   // Reproducible: sorted entries, every mtime SOURCE_DATE_EPOCH (or 1980-01-01, the zip epoch).
   const epoch = process.env.SOURCE_DATE_EPOCH ? new Date(Number(process.env.SOURCE_DATE_EPOCH) * 1000) : new Date('1980-01-01T00:00:00Z')
   const files: Zippable = {}
-  const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? walk(join(dir, f)) : [join(dir, f)]))
-  for (const f of walk(outDir).sort()) files[relative(outDir, f).split('\\').join('/')] = [readFileSync(f), { mtime: epoch, level: 9 }]
+  for (const f of walk(outDir).sort()) files[rel(f)] = [readFileSync(f), { mtime: epoch, level: 9 }]
   const release = join(root, 'release')
   rmSync(release, { recursive: true, force: true })
   mkdirSync(release, { recursive: true })
