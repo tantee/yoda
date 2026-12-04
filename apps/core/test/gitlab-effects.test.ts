@@ -29,7 +29,7 @@ const call = (who: Who, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url
 const approve = { text: '', decision: 'approve' }
 
 /** Delivers a merge_request hook and runs the jobs it queued (gitlab-mr-effect included). */
-async function mrHook(o: { workItemId: string; project?: number; iid?: number; state?: string }) {
+async function mrHook(o: { workItemId: string; project?: number; iid?: number; state?: string; draft?: boolean }) {
   const project = o.project ?? 11
   const iid = o.iid ?? 5
   const res = await app.inject({
@@ -48,6 +48,7 @@ async function mrHook(o: { workItemId: string; project?: number; iid?: number; s
         source_branch: `yoda/${o.workItemId.slice(0, 8)}-fix-${iid}`,
         description: '',
         source_project_id: project,
+        ...(o.draft !== undefined ? { draft: o.draft } : {}),
       },
     }),
   })
@@ -385,6 +386,15 @@ describe('merge request effects', () => {
       await jobs.drain()
       expect((await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'code.mr_merged'))))).toHaveLength(merged)
       expect(await accepted(id, 'merged_in_gitlab')).toHaveLength(1)
+    })
+
+    it('a draft MR (1.42) does not accept the implement task; marking it ready does', async () => {
+      const id = await itemInDev()
+      await mrHook({ workItemId: id, draft: true })
+      expect((await app.deps.db.select().from(mergeRequests))[0]).toMatchObject({ draft: true })
+      expect((await latest(id, 'implement'))!.state).toBe('open')
+      await mrHook({ workItemId: id, draft: false })
+      expect((await latest(id, 'implement'))!.state).toBe('accepted')
     })
 
     it('ignores a related MR from a fork: not recorded, implement stays open', async () => {

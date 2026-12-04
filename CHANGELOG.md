@@ -28,7 +28,8 @@ as before (their results carry no tests, so nothing waits on them).
   done, a work loop and rules for evidence.
 - **Runner checks (D12).** After the agent finishes, runner 1.42 runs the checks itself and gives failures back to
   the agent in the same session (`verifyRetries`, default 2; `verifyTimeoutMinutes`, default 20; `"verify": false`
-  turns it off). Still failing: the merge request opens as a draft (a draft no longer accepts the code task), the
+  turns it off). Still failing: the merge request opens as a draft (a draft MR or PR no longer accepts the code
+  task; marking it ready does, on GitLab and GitHub), the
   task waits for a person with *the runner's checks fail* and their output, and a DEV or PM may continue anyway with
   a reason (`POST /tasks/:id/override-failing-tests`, recorded as *accepted with failing tests*), retry the AI or
   assign a person. The checks show under the task's result in the next step.
