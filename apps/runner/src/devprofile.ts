@@ -1,6 +1,6 @@
 import { DevProfile, type RunTests } from '@yoda/shared'
 import { parse } from 'yaml'
-import { fileAtRef, type Workspace } from './git.js'
+import { fileAtRef, filesAtRef, type Workspace } from './git.js'
 
 /** Where the profile may live in a repository, first found wins. */
 export const DEV_PROFILE_FILES = ['.yoda/dev.yml', '.yoda/dev.yaml', '.yoda/dev.json'] as const
@@ -13,7 +13,10 @@ export type LoadedProfile = { profile: DevProfile | null; source: RunTests['prof
  * project's setting from core; else none. A file that does not parse or validate is reported and the setting is used.
  */
 export async function loadDevProfile(ws: Pick<Workspace, 'dir' | 'gitDir'>, base: string, fromSettings: DevProfile | null | undefined): Promise<LoadedProfile> {
+  // One `ls-tree` finds which of the files exist, so a repository without a profile costs one git call.
+  const present = new Set(await filesAtRef(ws, base, '.yoda'))
   for (const path of DEV_PROFILE_FILES) {
+    if (!present.has(path)) continue
     const text = await fileAtRef(ws, base, path)
     if (text === null) continue
     try {

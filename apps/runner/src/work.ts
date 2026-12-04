@@ -743,7 +743,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         }
       }
       await writeFile(join(evidenceDir!, 'runner-checks.txt'), verify ? checksSummary(checks) : 'The runner did not run the checks (no dev profile with a test command, or verify is off).\n').catch(() => undefined)
-      const ui = touchesUi(dev.profile, await changedFiles(workspace, base))
+      const ui = !!dev.profile?.ui?.length && touchesUi(dev.profile, await changedFiles(workspace, base))
       const evidence = await onRun(() => uploadEvidence(core, runId, evidenceDir!, log))
       tests = {
         status: !verify ? 'not_run' : checks.every((c) => c.ok) ? 'passing' : 'failing',

@@ -633,6 +633,16 @@ export async function fileAtRef(ws: Pick<Workspace, 'dir' | 'gitDir'>, ref: stri
   }
 }
 
+/** The names of the files directly in `dir` at `ref` (`[]` when the folder or the ref is missing). */
+export async function filesAtRef(ws: Pick<Workspace, 'dir' | 'gitDir'>, ref: string, dir: string): Promise<string[]> {
+  try {
+    const out = await inWorktree(ws, ['ls-tree', '--name-only', ref, `${dir.replace(/\/+$/, '')}/`])
+    return out ? out.split('\n').filter(Boolean) : []
+  } catch {
+    return []
+  }
+}
+
 /** Files the branch changed against `base` (`base...HEAD`), at most `max`. */
 export async function changedFiles(ws: Pick<Workspace, 'dir' | 'gitDir'>, base: string, max = 200): Promise<string[]> {
   try {
