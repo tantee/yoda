@@ -127,6 +127,51 @@ describe('/runners', () => {
     expect((await patch(dev, { maxConcurrent: 9 })).statusCode).toBe(400)
   })
 
+  it('editing capabilities (1.41.1): agent added to an existing runner, infra rules as on create, every change audited', async () => {
+    const id = (await create(dev)).json().runner.id
+    const patch = (who: Who, payload: Record<string, unknown>) =>
+      app.inject({ method: 'PATCH', url: `/runners/${id}`, headers: auth(who), payload })
+    const edited = await patch(dev, { capabilities: ['code-change', 'agent'], name: 'yoda-softstone', mode: 'unattended', maxConcurrent: 2 })
+    expect(edited.statusCode).toBe(200)
+    expect(edited.json()).toMatchObject({ capabilities: ['code-change', 'agent'], name: 'yoda-softstone', mode: 'unattended', maxConcurrent: 2 })
+    // A non-infra runner never gets the infra capabilities; at least one capability; nothing changed on a 400.
+    expect((await patch(dev, { capabilities: ['agent', 'infra'] })).json()).toMatchObject({ error: 'bad_request', reason: 'infra_capability' })
+    expect((await patch(dev, { capabilities: [] })).statusCode).toBe(400)
+    // An admin's edit is audited under the admin; a patch that changes nothing records nothing.
+    await patch(boss, { paused: true })
+    await patch(dev, { maxConcurrent: 2 })
+
+    const changes = (who: Who) => app.inject({ url: `/runners/${id}/changes`, headers: auth(who) })
+    expect((await changes(dev2)).statusCode).toBe(404)
+    const list = (await changes(dev)).json()
+    expect(list.map((c: { action: string }) => c.action)).toEqual(['updated', 'updated', 'created'])
+    expect(list[0]).toMatchObject({ actorId: boss.id, changes: { paused: { from: false, to: true } } })
+    expect(list[1]).toMatchObject({
+      actorId: dev.id,
+      actorName: 'Dev One',
+      changes: {
+        capabilities: { from: ['code-change'], to: ['code-change', 'agent'] },
+        name: { from: 'my laptop', to: 'yoda-softstone' },
+        mode: { from: 'on-demand', to: 'unattended' },
+        maxConcurrent: { from: 1, to: 2 },
+      },
+    })
+    expect(list[2].changes).toMatchObject({ name: { from: null, to: 'my laptop' }, capabilities: { from: null, to: ['code-change'] } })
+    expect((await changes(boss)).json()).toHaveLength(3)
+
+    await app.inject({ method: 'DELETE', url: `/runners/${id}`, headers: auth(dev) })
+    await app.inject({ method: 'DELETE', url: `/runners/${id}`, headers: auth(dev) })
+    expect((await changes(dev)).json().map((c: { action: string }) => c.action)).toEqual(['revoked', 'updated', 'updated', 'created'])
+  })
+
+  it('an infra runner keeps infra and may add infra-apply, never agent', async () => {
+    const id = (await create(boss, { ...devRunner, name: 'collector', kind: 'infra', capabilities: ['infra'], mode: 'unattended' })).json().runner.id
+    const patch = (payload: Record<string, unknown>) => app.inject({ method: 'PATCH', url: `/runners/${id}`, headers: auth(boss), payload })
+    expect((await patch({ capabilities: ['infra', 'infra-apply'] })).statusCode).toBe(200)
+    expect((await patch({ capabilities: ['infra-apply'] })).statusCode).toBe(400)
+    expect((await patch({ capabilities: ['infra', 'agent'] })).statusCode).toBe(400)
+  })
+
   it('DELETE revokes: owner or admin; another staff gets 404', async () => {
     const id = (await create(dev)).json().runner.id
     expect((await app.inject({ method: 'DELETE', url: `/runners/${id}`, headers: auth(dev2) })).statusCode).toBe(404)

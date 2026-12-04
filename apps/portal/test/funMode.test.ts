@@ -287,6 +287,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/workflows/[key].vue SkeletonDetail': 'caption',
       // project tabs and in-page sections: quiet
       'app/pages/runners.vue SkeletonList #2': 'quiet',
+      'app/components/runner/EditDialog.vue SkeletonList': 'quiet',
       'app/components/project/KnowledgeTab.vue SkeletonList': 'quiet',
       'app/components/knowledge/Reader.vue SkeletonDetail': 'quiet',
       'app/components/project/WorkItemsTab.vue SkeletonList': 'quiet',

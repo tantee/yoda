@@ -932,6 +932,22 @@ export const runnerPairings = pgTable(
 )
 
 /** Runner settings: a single row (id 1), seeded by its migration. */
+/** Audit of runner changes (1.41.1): created, edited (name, capabilities, mode, concurrency, hours, pause), revoked. */
+export const runnerChanges = pgTable(
+  'runner_changes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runnerId: uuid('runner_id')
+      .notNull()
+      .references(() => runners.id, { onDelete: 'cascade' }),
+    actorId: uuid('actor_id').references(() => people.id, { onDelete: 'set null' }),
+    action: text('action').notNull(),
+    changes: jsonb('changes').$type<Record<string, { from: unknown; to: unknown }>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('runner_changes_runner_idx').on(t.runnerId, t.createdAt)],
+)
+
 export const runnerSettings = pgTable(
   'runner_settings',
   {

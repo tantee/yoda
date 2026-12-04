@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   AccountType,
-  RunnerCapability,
   RunnerKind,
   RunnerMode,
   WorkingHours,
@@ -10,6 +9,7 @@ import {
   type RunnerCreated,
   type RunnerPairing,
 } from '@yoda/shared'
+import { DEFAULT_CAPABILITIES } from '~/utils/runners'
 
 /**
  * Add a runner. Staff register their own dev machine; admins also pick the kind and the staff owner.
@@ -26,7 +26,7 @@ const name = ref('')
 const kind = ref<RunnerCreate['kind']>('dev-machine')
 const ownerId = ref<string | null>(null)
 const accountType = ref<RunnerCreate['accountType']>('api-key')
-const capabilities = ref<RunnerCreate['capabilities']>(['code-change'])
+const capabilities = ref<RunnerCreate['capabilities']>([...DEFAULT_CAPABILITIES])
 const mode = ref<RunnerCreate['mode']>('on-demand')
 const maxConcurrent = ref(1)
 const limitHours = ref(false)
@@ -46,12 +46,11 @@ const accountItems = computed(() => opts(AccountType.options, 'runners.accountTy
 // An infra runner collects infrastructure facts only (infra assets §6.5); other runners never get that capability.
 // With `infra-apply` (phase C) it also runs approved infra changes on test-like environments.
 const infraCap = (c: string) => c === 'infra' || c === 'infra-apply'
-const capabilityItems = computed(() => opts(RunnerCapability.options.filter(c => (kind.value === 'infra') === infraCap(c)), 'runners.capability'))
 watch(kind, (k) => {
   if (k === 'infra') {
     capabilities.value = ['infra']
     mode.value = 'unattended'
-  } else if (capabilities.value.some(infraCap)) capabilities.value = ['code-change']
+  } else if (capabilities.value.some(infraCap)) capabilities.value = [...DEFAULT_CAPABILITIES]
 })
 const modeItems = computed(() => opts(RunnerMode.options, 'runners.mode'))
 const ownerItems = computed(() => staff.value.filter(p => p.isStaff).map(p => ({ title: p.displayName, subtitle: p.username, value: p.id })))
@@ -71,7 +70,7 @@ watch(() => props.modelValue, (open) => {
   kind.value = 'dev-machine'
   ownerId.value = props.meId
   accountType.value = 'api-key'
-  capabilities.value = ['code-change']
+  capabilities.value = [...DEFAULT_CAPABILITIES]
   mode.value = 'on-demand'
   maxConcurrent.value = 1
   limitHours.value = false
@@ -141,7 +140,7 @@ const dirty = computed(() => !done.value && !!name.value.trim())
       <v-alert v-if="accountType === 'personal-subscription'" type="info" variant="tonal" density="compact" data-testid="runner-personal-hint">
         {{ t('runners.dialog.personalHint') }}
       </v-alert>
-      <v-select v-model="capabilities" :items="capabilityItems" :label="t('runners.col.capabilities')" multiple chips closable-chips data-testid="runner-capabilities" />
+      <RunnerCapabilityPicker v-model="capabilities" :kind="isAdmin ? kind : 'dev-machine'" />
       <div class="runner-form__pair">
         <v-select v-model="mode" :items="modeItems" :label="t('runners.col.mode')" data-testid="runner-mode" />
         <v-select v-model="maxConcurrent" :items="[1, 2, 3, 4]" :label="t('runners.dialog.maxConcurrent')" data-testid="runner-max" />

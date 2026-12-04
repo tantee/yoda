@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { AccountType, AgentRunState, RunnerCapability, RunnerKind, RunnerMode } from '@yoda/shared'
-import { heartbeatAgeMinutes, heldInfo, RUNNER_UPGRADE_COMMAND, runnerOutdated, runnerStatus, sortRunners, waitingFor, withinHours } from '../app/utils/runners'
+import { AccountType, AgentRunState, capabilitiesForKind, RunnerCapability, RunnerKind, RunnerMode, validInfraCapabilities } from '@yoda/shared'
+import { capabilityNotes, DEFAULT_CAPABILITIES, heartbeatAgeMinutes, heldInfo, RUNNER_UPGRADE_COMMAND, runnerOutdated, runnerStatus, sortRunners, waitingFor, withinHours } from '../app/utils/runners'
 import { isStaffPath, navItemsFor } from '../app/utils/nav'
 
 const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8'))
@@ -174,5 +174,34 @@ describe('heldInfo', () => {
     expect(heldInfo({ ...run, holdUntil: run.leaseExpiresAt }, now)).toBeNull()
     expect(heldInfo({ ...run, holdUntil: null }, now)).toBeNull()
     expect(heldInfo({ ...run, state: 'expired' }, now)).toBeNull()
+  })
+})
+
+describe('runner capabilities (1.41.1)', () => {
+  it('a new runner takes read-only agent tasks by default, alongside code changes', () => {
+    expect(DEFAULT_CAPABILITIES).toEqual(['code-change', 'agent'])
+  })
+  it('offers each kind only its own capabilities, and validates the infra rule as core does', () => {
+    expect(capabilitiesForKind('infra')).toEqual(['infra', 'infra-apply'])
+    expect(capabilitiesForKind('dev-machine')).toEqual(['analyze-repo', 'code-change', 'run-tests', 'agent', 'agent-write'])
+    expect(validInfraCapabilities('infra', ['infra', 'infra-apply'])).toBe(true)
+    expect(validInfraCapabilities('infra', ['infra-apply'])).toBe(false)
+    expect(validInfraCapabilities('server', ['agent', 'infra'])).toBe(false)
+    expect(validInfraCapabilities('server', ['agent'])).toBe(true)
+  })
+  it('warns what a ticked capability still needs: agent-write builds on agent; versions', () => {
+    expect(capabilityNotes(['code-change', 'agent'], '1.20.0')).toEqual([])
+    expect(capabilityNotes(['agent-write'], '1.38.0')).toEqual([{ capability: 'agent-write', code: 'requires', requires: 'agent' }])
+    expect(capabilityNotes(['agent', 'agent-write'], '1.26.3')).toEqual([{ capability: 'agent-write', code: 'version', version: '1.27' }])
+    expect(capabilityNotes(['agent', 'agent-write'], null)).toEqual([{ capability: 'agent-write', code: 'version', version: '1.27' }])
+    expect(capabilityNotes(['infra', 'infra-apply'], '1.29.0')).toEqual([])
+  })
+  it('explains every capability in Thai and English', () => {
+    for (const l of Object.values(LOCALES)) {
+      for (const c of RunnerCapability.options) expect(typeof lookup(l, `runners.capabilityHelp.${c}`)).toBe('string')
+      for (const k of ['title', 'highlight', 'history', 'action.edit', 'action.created', 'action.updated', 'action.revoked', 'invalid.noCapability', 'invalid.infra', 'modeHint.on-demand', 'modeHint.unattended']) {
+        expect(typeof lookup(l, `runners.edit.${k}`)).toBe('string')
+      }
+    }
   })
 })

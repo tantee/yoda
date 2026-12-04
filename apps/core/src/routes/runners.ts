@@ -1,4 +1,4 @@
-import { RunnerCreate, RunnerPairRequest, RunnerPatch, RunnerSettings, type RunnerInfo, type RunnerPaired } from '@yoda/shared'
+import { RunnerCreate, RunnerPairRequest, RunnerPatch, RunnerSettings, validInfraCapabilities, type RunnerInfo, type RunnerPaired } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
@@ -6,6 +6,7 @@ import { emptyPatch, forbidden, HttpError, invalidState, notFound, notStaff, req
 import { people, runners, runnerSettings } from '../db/schema.js'
 import { nowOf, takeLimit } from '../local/http.js'
 import { releaseHeldRun } from '../runners/claims.js'
+import { diffRunner, listRunnerChanges, recordRunnerChange } from '../runners/changes.js'
 import { createPairing, redeemPairing, runnerRepos, runnerSelf } from '../runners/pairing.js'
 import { authenticateRunner, getRunner, listRunners, meFromPerson, revokeRunner, RUNNER_VERSION_HEADER, type RunnerRow } from '../runners/records.js'
 import { newRunnerToken } from '../runners/tokens.js'
@@ -94,6 +95,16 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
         createdBy: me.id,
       })
       .returning({ id: runners.id })
+    await recordRunnerChange(db(), {
+      runnerId: row!.id,
+      actorId: me.id,
+      action: 'created',
+      changes: Object.fromEntries(
+        Object.entries({ name: body.name, capabilities: body.capabilities, mode: body.mode, maxConcurrent: body.maxConcurrent, workingHours: body.workingHours }).map(
+          ([k, v]) => [k, { from: null, to: v ?? null }],
+        ),
+      ),
+    })
     const runner = await getRunner(db(), row!.id)
     if (body.pairing) return reply.status(201).send({ runner, pairing: await createPairing(db(), row!.id, me.id, nowOf(app)) })
     // The only response that carries the token.
@@ -148,14 +159,28 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     if (Object.keys(patch).length === 0) throw emptyPatch()
     if (row.revokedAt) throw invalidState()
     if (patch.capabilities) checkInfraCapabilities(row.kind, patch.capabilities)
-    await db().update(runners).set(patch).where(eq(runners.id, row.id))
+    const changes = diffRunner(row, patch)
+    await db().transaction(async (tx) => {
+      await tx.update(runners).set(patch).where(eq(runners.id, row.id))
+      if (Object.keys(changes).length) await recordRunnerChange(tx, { runnerId: row.id, actorId: request.me.id, action: 'updated', changes })
+    })
+    if (Object.keys(changes).length) request.log.info({ runnerId: row.id, personId: request.me.id, fields: Object.keys(changes) }, 'runner updated')
     return getRunner(db(), row.id)
+  })
+
+  /** The runner's audit (1.41.1): its owner or an admin. */
+  app.get('/runners/:id/changes', async (request) => {
+    requireStaff(request)
+    const row = await ownRunner(request)
+    return listRunnerChanges(db(), row.id)
   })
 
   app.delete('/runners/:id', async (request) => {
     requireStaff(request)
     const row = await ownRunner(request)
+    const wasRevoked = !!row.revokedAt
     await revokeRunner(app.deps, request.me, row.id)
+    if (!wasRevoked) await recordRunnerChange(db(), { runnerId: row.id, actorId: request.me.id, action: 'revoked' })
     return getRunner(db(), row.id)
   })
 
@@ -191,9 +216,7 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
  * no other runner may have either, so infra credentials never share a machine profile with general tasks.
  */
 function checkInfraCapabilities(kind: string, capabilities: readonly string[]): void {
-  const infra = kind === 'infra'
-  const own = (c: string) => c === 'infra' || c === 'infra-apply'
-  if (infra ? !capabilities.includes('infra') || !capabilities.every(own) : capabilities.some(own)) {
+  if (!validInfraCapabilities(kind, capabilities)) {
     throw new HttpError(400, { error: 'bad_request', reason: 'infra_capability' })
   }
 }

@@ -514,6 +514,10 @@ approval, budgets, pauses, working hours, capacity) and every runner's version, 
 records what a runner asks for on each poll (at most once a minute unless it changes), so reasons that depend on a
 runner's repositories or tools appear after its first poll on 1.40.
 
+Admins can **Edit** any runner (since 1.41.1): name, capabilities, mode and maximum concurrency, with the same
+rules as on create (an infra runner keeps *infra*; no other runner gets the infra capabilities). Every create, edit
+and revoke is recorded in the runner's change history (`GET /runners/:id/changes`) with who changed which field.
+
 ## Infrastructure sources
 
 **Infrastructure → Infrastructure sources** (`/infra/sources`) lists where asset facts come from, each with its

@@ -1689,6 +1689,51 @@
       "filtered": "The runner masks passwords, tokens, keys and patient identifiers before sending, and never sends file contents.",
       "loadFailed": "Could not load the agent session",
       "retry": "Retry"
+    },
+    "capabilityHelp": {
+      "analyze-repo": "Workflow \"analyze repo\" steps: read the code and summarize it for the team",
+      "code-change": "Workflow \"code change\" steps: change code on a new branch and open a merge request",
+      "run-tests": "Workflow \"run tests\" steps: run the repo's tests and report",
+      "agent": "Agent tasks from the chat (\"ask a runner\"), task rooms and knowledge refresh; reads code, never changes it. Tasks with no work item need runner 1.21+, attachments or meetings 1.24+, file templates 1.30+",
+      "agent-write": "Agent tasks that change code (e.g. write tests): needs \"Agent tasks\" too, runner 1.27+, \"agentWrite\": true in the runner config, and an owner who is a DEV or PM of the project",
+      "infra": "Infra runners only: collects server and service facts, read only; takes no other work",
+      "infra-apply": "Infra runners only, with \"Collect infrastructure\" and runner 1.29+: applies approved changes to test environments"
+    },
+    "capabilityNote": {
+      "requires": "Also needs \"{cap}\", or this work is never offered",
+      "version": "This runner is older than {version}: it gets this work once it is updated"
+    },
+    "edit": {
+      "title": "Edit runner {name}",
+      "highlight": "\"{cap}\" is ticked for you: save so the runner can take this work",
+      "audited": "Every change is recorded with who and when. The runner sees new settings on its next poll.",
+      "history": "Change history",
+      "noHistory": "No changes yet",
+      "someone": "Unknown",
+      "yes": "Yes",
+      "no": "No",
+      "action": {
+        "edit": "Edit",
+        "created": "Created",
+        "updated": "Edited",
+        "revoked": "Revoked"
+      },
+      "field": {
+        "name": "Name",
+        "capabilities": "Capabilities",
+        "mode": "Mode",
+        "maxConcurrent": "Max concurrent",
+        "workingHours": "Working hours",
+        "paused": "Paused"
+      },
+      "invalid": {
+        "noCapability": "Pick at least one capability",
+        "infra": "An infra runner needs \"Collect infrastructure\", and other runners cannot have infra capabilities"
+      },
+      "modeHint": {
+        "on-demand": "Takes work only when someone starts it on the machine",
+        "unattended": "Takes queued work by itself, within its working hours"
+      }
     }
   },
   "status": {
@@ -5291,7 +5336,8 @@
       "runner_busy": "The runner is at capacity",
       "runner_personal": "The runner uses a personal subscription, not yet allowed to work unattended",
       "ready": "Ready: waiting for {runner} to poll next"
-    }
+    },
+    "fixCapability": "Turn it on for runner {runner}"
   },
   "aiErrors": {
     "title": "AI error log",

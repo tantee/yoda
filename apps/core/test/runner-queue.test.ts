@@ -88,14 +88,22 @@ afterEach(async () => {
 /** The owner's report: "ให้ runner ช่วย" from the chat on both repos, a runner that never takes it. */
 const askRunner = () => createProjectAgentTask(deps, dev, projectId, { presetKey: 'explore', goal: 'อยากให้ลอง design mockup ใหม่ให้หน่อย', conversationId: convId })
 
-const reasonsOf = async (id: string, me: Me = dev) => (await runnerQueue(deps.db, me)).items.find((i) => i.id === id)?.reasons
+/** The reasons without the runner ids (asserted on their own below). */
+const reasonsOf = async (id: string, me: Me = dev) =>
+  (await runnerQueue(deps.db, me)).items.find((i) => i.id === id)?.reasons.map(({ runnerId: _id, ...r }) => r)
 
 describe('runner queue: why an agent task waits (same gates as the claim)', () => {
   it('a runner without the agent capability (the default code-change) is never offered the chat task, and the queue says so', async () => {
     const id = await askRunner()
     const rc = await runner(dev, 'yoda-softstone', ['code-change'])
     expect(await poll(rc, ['tnh-his/his-service', 'tnh-his/his-ui'])).toEqual([])
-    expect(await reasonsOf(id)).toEqual([{ code: 'runner_no_capability', capability: 'agent', runner: 'yoda-softstone' }])
+    expect(await reasonsOf(id)).toEqual([{ code: 'runner_no_capability', capability: 'agent', runner: 'yoda-softstone' }])    // The reason names the runner's id, and its owner (or an admin) may edit it: the queue links to "turn it on".
+    const q = await runnerQueue(deps.db, dev)
+    expect(q.items[0]!.reasons[0]!.runnerId).toBe(rc.runner.id)
+    expect(q.runners.find((r) => r.id === rc.runner.id)?.editable).toBe(true)
+    expect((await runnerQueue(deps.db, admin)).runners.find((r) => r.id === rc.runner.id)?.editable).toBe(true)
+    const other = await runner(admin, 'server-01', ['code-change'])
+    expect((await runnerQueue(deps.db, dev)).runners.find((r) => r.id === other.runner.id)?.editable).toBe(false)
   })
 
   it('names the repo the online runner cannot reach, from what it last asked for', async () => {

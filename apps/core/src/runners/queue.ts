@@ -113,8 +113,8 @@ async function runnerReasons(
   const out: WaitReason[] = []
   for (const r of online) {
     const reason = (await perRunner(r)) ?? safeguardBlock(r, allowPersonal, now)
-    if (!reason) return [{ code: 'ready', runner: r.row.name }]
-    out.push({ ...reason, runner: r.row.name })
+    if (!reason) return [{ code: 'ready', runner: r.row.name, runnerId: r.row.id }]
+    out.push({ ...reason, runner: r.row.name, runnerId: r.row.id })
   }
   return out
 }
@@ -383,6 +383,7 @@ export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<Run
       tools: r.row.lastPoll?.tools ?? null,
       activeRuns: r.active,
       maxConcurrent: r.row.maxConcurrent,
+      editable: me.isAdmin || r.row.ownerId === me.id,
     }))
   return { items, runners: runnerViews, all }
 }

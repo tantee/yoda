@@ -43,6 +43,8 @@ export const WaitReason = z.object({
   code: WaitReasonCode,
   /** The runner the reason is about (runner reasons). */
   runner: z.string().optional(),
+  /** Its id (runner reasons, 1.41.1): the portal links a missing capability to the runner's edit dialog. */
+  runnerId: z.string().optional(),
   /** `runner_repo`: the repo it cannot reach; `runner_tool`: the tool tag; `runner_version`: the minimum version; `runner_no_capability`: the capability. */
   repo: z.string().optional(),
   tool: z.string().optional(),
@@ -101,6 +103,8 @@ export const QueueRunner = z.object({
   tools: z.array(z.string()).nullable(),
   activeRuns: z.number().int(),
   maxConcurrent: z.number().int(),
+  /** The viewer may edit it (its owner or an admin, as `PATCH /runners/:id`). */
+  editable: z.boolean(),
 })
 export type QueueRunner = z.infer<typeof QueueRunner>
 

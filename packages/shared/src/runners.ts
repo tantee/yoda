@@ -77,6 +77,47 @@ export const RunnerPatch = Runner.pick({
 }).partial()
 export type RunnerPatch = z.infer<typeof RunnerPatch>
 
+/**
+ * What each capability needs beyond the tick (1.41.1, the runner edit dialog explains these): another capability,
+ * a minimum runner version, the runner kind. Core enforces the kind rule (`infra_capability`); the rest are claim
+ * gates, so a runner with the tick but not the rest is simply never offered that work.
+ */
+export const RUNNER_CAPABILITY_NEEDS: Record<RunnerCapability, { requires?: RunnerCapability; minVersion?: string; infraOnly?: boolean }> = {
+  'analyze-repo': {},
+  'code-change': {},
+  'run-tests': {},
+  agent: {},
+  'agent-write': { requires: 'agent', minVersion: '1.27.0' },
+  infra: { infraOnly: true },
+  'infra-apply': { requires: 'infra', minVersion: '1.29.0', infraOnly: true },
+}
+
+/** The capabilities a runner of this kind may have: an infra runner only `infra` (+ `infra-apply`), others never those. */
+export function capabilitiesForKind(kind: RunnerKind): RunnerCapability[] {
+  return RunnerCapability.options.filter((c) => (kind === 'infra') === !!RUNNER_CAPABILITY_NEEDS[c].infraOnly)
+}
+
+/** As core checks it on create and edit: an infra runner has `infra` and only infra capabilities; no other runner has either. */
+export function validInfraCapabilities(kind: RunnerKind | string, capabilities: readonly string[]): boolean {
+  const own = (c: string) => c === 'infra' || c === 'infra-apply'
+  return kind === 'infra' ? capabilities.includes('infra') && capabilities.every(own) : !capabilities.some(own)
+}
+
+export const RunnerChangeAction = z.enum(['created', 'updated', 'revoked'])
+export type RunnerChangeAction = z.infer<typeof RunnerChangeAction>
+
+/** One audited change to a runner (1.41.1): who, when, and each changed field's old and new value. */
+export const RunnerChange = z.object({
+  id: uuid,
+  runnerId: uuid,
+  action: RunnerChangeAction,
+  actorId: uuid.nullable(),
+  actorName: z.string().nullable(),
+  changes: z.record(z.string(), z.object({ from: z.unknown(), to: z.unknown() })),
+  createdAt: z.string(),
+})
+export type RunnerChange = z.infer<typeof RunnerChange>
+
 /** A one-time pairing code (`ABCD-1234`): `yoda-runner pair <portal url> <code>` trades it for the token. */
 export const RunnerPairing = z.object({ code: z.string(), expiresAt: z.string() })
 export type RunnerPairing = z.infer<typeof RunnerPairing>
