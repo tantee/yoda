@@ -1,135 +1,95 @@
 <script setup lang="ts">
-import type { Attachment, KnowledgeEntry, KnowledgeSearchHit, KnowledgeStatus, KnowledgeType } from '@yoda/shared'
-import { useDisplay } from 'vuetify'
-import { knowledgePreview, pageCount } from '~/utils/projects'
-
-const TYPES: KnowledgeType[] = ['fact', 'decision', 'document', 'progress', 'memory']
-const STATUSES: KnowledgeStatus[] = ['draft', 'confirmed']
-const PAGE = 5
-
-interface Group {
-  key: string
-  type: KnowledgeType
-  status: KnowledgeStatus | null
-  /** Progress drafts start collapsed (proposal §8.2). */
-  collapsible: boolean
-}
-interface GroupState {
-  entries: KnowledgeEntry[]
-  total: number
-  page: number
-  loading: boolean
-  /** The last load failed (cleared by the next success). */
-  failure: unknown
-  open: boolean
-}
+import type { Attachment, KnowledgeEntry, KnowledgeSearchHit, KnowledgeType, Repo } from '@yoda/shared'
+import KnowledgeCard from '~/components/knowledge/Card.vue'
+import KnowledgePanel from '~/components/knowledge/Panel.vue'
+import {
+  authorOf,
+  facetsOf,
+  KNOWLEDGE_TYPES,
+  knowledgeHref,
+  matchesFilters,
+  needsReview,
+  sortEntries,
+  type KnowledgeAuthor,
+  type KnowledgeSort,
+  type KnowledgeStatusFilter,
+} from '~/utils/knowledgeView'
 
 /**
- * Project knowledge (proposal §8.2): entries grouped by type, each group paged on the server (`limit` / `offset`,
- * total from `x-total-count`), progress drafts collapsed in their own group; a search shows a flat result list.
- * Uploading is a button; files are listed in a table.
+ * Project knowledge as a wiki for people: a sidebar of types (with counts), sources and authors; a search with
+ * filters (type, status incl. "may be out of date", source repository, AI or person); cards with a plain-text
+ * excerpt; a "needs review" section for AI drafts and entries due for review; grouping and sorting; and "show
+ * more" paging. Clicking a card opens the reader in a wide side panel (the card is also a real link to the
+ * reader page). Uploaded files are listed below.
  */
 const props = defineProps<{ projectId: string; isMember?: boolean; canManage?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const { t } = useI18n()
 const api = useApi()
+const route = useRoute()
+const router = useRouter()
 const { download } = useUpload()
 const { date } = useDateFormat()
-const { width } = useDisplay()
+
+const PAGE = 24
+/** Loaded in pages of 200 (the API maximum), up to this many: projects keep tens to hundreds of entries. */
+const LOAD_PAGE = 200
+const LOAD_MAX = 2000
+const REVIEW_SHOWN = 6
+
+const all = ref<KnowledgeEntry[]>([])
+const total = ref(0)
+const loading = ref(true)
+const loadFailure = ref<unknown>(null)
+const repos = ref<Repo[]>([])
+const attachments = ref<Attachment[]>([])
+const error = ref('')
+const uploadOpen = ref(false)
 
 const q = ref('')
 const type = ref<KnowledgeType | null>(null)
-const status = ref<KnowledgeStatus | null>(null)
-/** Only entries due for review ("may be out of date"). */
-const dueOnly = ref(false)
+const status = ref<KnowledgeStatusFilter | null>(null)
+const repo = ref<string | null>(null)
+const author = ref<KnowledgeAuthor | null>(null)
+const sort = ref<KnowledgeSort>('recent')
+const groupBy = ref<'type' | 'none'>('type')
+const shown = ref(PAGE)
+const showProgressDrafts = ref(false)
 const hits = ref<KnowledgeSearchHit[] | null>(null)
-const attachments = ref<Attachment[]>([])
-const error = ref('')
-const dialogOpen = ref(false)
-const dialogEntryId = ref<string | null>(null)
-const uploadOpen = ref(false)
+const searching = ref(false)
 
-const groups = computed<Group[]>(() => {
-  const list: Group[] = []
-  for (const ty of TYPES) {
-    if (type.value && type.value !== ty) continue
-    if (ty !== 'progress') {
-      list.push({ key: ty, type: ty, status: status.value, collapsible: false })
-      continue
-    }
-    if (status.value !== 'draft') list.push({ key: 'progress', type: ty, status: status.value ?? 'confirmed', collapsible: false })
-    if (status.value !== 'confirmed') list.push({ key: 'progressDrafts', type: ty, status: 'draft', collapsible: true })
-  }
-  return list
-})
-const state = reactive<Record<string, GroupState>>({})
-const seqs: Record<string, number> = {}
+// The side panel follows `?entry=` so the browser's back button closes it and the address can be shared.
+const panelOpen = ref(false)
+const panelEntry = ref<string | null>(null)
 
-function groupState(g: Group): GroupState {
-  state[g.key] ??= { entries: [], total: 0, page: 1, loading: true, failure: null, open: !g.collapsible }
-  return state[g.key]!
-}
-
-async function loadGroup(g: Group) {
-  const s = groupState(g)
-  const mine = (seqs[g.key] = (seqs[g.key] ?? 0) + 1)
-  s.loading = true
-  try {
-    const res = await api.raw<KnowledgeEntry[]>('/knowledge', {
-      query: { projectId: props.projectId, type: g.type, status: g.status ?? undefined, due: dueOnly.value ? 1 : undefined, limit: PAGE, offset: (s.page - 1) * PAGE },
-    })
-    if (mine !== seqs[g.key]) return
-    s.entries = res._data ?? []
-    s.total = Number(res.headers.get('x-total-count') ?? s.entries.length)
-    // A page past the end (an entry was superseded) falls back to the last page.
-    if (!s.entries.length && s.page > 1 && s.total > 0) {
-      s.page = pageCount(s.total, PAGE)
-      return loadGroup(g)
-    }
-    s.failure = null
-  } catch (e) {
-    if (mine === seqs[g.key]) s.failure = e
-  } finally {
-    if (mine === seqs[g.key]) s.loading = false
-  }
-}
-
-const loadingAll = computed(() => groups.value.some(g => state[g.key]?.loading))
-/** Groups whose last load failed: one error with a retry for the tab, and never a misleading empty group or "0". */
-const failedGroups = computed(() => groups.value.filter(g => state[g.key]?.failure))
-const groupsFailure = computed(() => (failedGroups.value[0] ? state[failedGroups.value[0].key]!.failure : null))
-const shownGroups = computed(() => groups.value.filter(g => (state[g.key]?.total ?? 0) > 0 && !state[g.key]?.failure))
-const groupsEmpty = computed(() => !loadingAll.value && !shownGroups.value.length && !failedGroups.value.length)
-const retryGroups = () => Promise.all(failedGroups.value.map(loadGroup))
-
-let searchSeq = 0
-async function loadSearch(term: string) {
-  const mine = ++searchSeq
-  try {
-    let list = await api<KnowledgeSearchHit[]>('/knowledge/search', { query: { q: term, projectId: props.projectId } })
-    if (type.value) list = list.filter(e => e.type === type.value)
-    if (status.value) list = list.filter(e => e.status === status.value)
-    if (dueOnly.value) list = list.filter(e => !!e.due)
-    if (mine !== searchSeq) return
-    hits.value = list
-    error.value = ''
-  } catch (e) {
-    if (mine === searchSeq) error.value = t(errorKey(e))
-  }
-}
-
+let seq = 0
 async function loadEntries() {
-  const term = (q.value ?? '').trim()
-  if (term) return loadSearch(term)
-  searchSeq++
-  hits.value = null
-  await Promise.all(groups.value.map(loadGroup))
+  const mine = ++seq
+  loading.value = true
+  try {
+    const list: KnowledgeEntry[] = []
+    let count = 0
+    for (let offset = 0; offset < LOAD_MAX; offset += LOAD_PAGE) {
+      const res = await api.raw<KnowledgeEntry[]>('/knowledge', { query: { projectId: props.projectId, limit: LOAD_PAGE, offset } })
+      if (mine !== seq) return
+      const page = res._data ?? []
+      list.push(...page)
+      count = Number(res.headers.get('x-total-count') ?? list.length)
+      if (page.length < LOAD_PAGE || list.length >= count) break
+    }
+    all.value = list
+    total.value = count
+    loadFailure.value = null
+  } catch (e) {
+    if (mine === seq) loadFailure.value = e
+  } finally {
+    if (mine === seq) loading.value = false
+  }
 }
 
-function setPage(g: Group, page: number) {
-  groupState(g).page = page
-  loadGroup(g)
+async function loadRepos() {
+  repos.value = await api<Repo[]>(`/projects/${props.projectId}/repos`).catch(() => [])
 }
 
 let attSeq = 0
@@ -143,32 +103,136 @@ async function loadAttachments() {
   }
 }
 
+let searchSeq = 0
+async function runSearch() {
+  const term = q.value?.trim() ?? ''
+  const mine = ++searchSeq
+  if (!term) {
+    hits.value = null
+    searching.value = false
+    return
+  }
+  searching.value = true
+  try {
+    const list = await api<KnowledgeSearchHit[]>('/knowledge/search', { query: { q: term, projectId: props.projectId, limit: 50 } })
+    if (mine !== searchSeq) return
+    hits.value = list
+    error.value = ''
+  } catch (e) {
+    if (mine === searchSeq) error.value = t(errorKey(e))
+  } finally {
+    if (mine === searchSeq) searching.value = false
+  }
+}
+
 let timer: ReturnType<typeof setTimeout> | null = null
 watch(q, () => {
   if (timer) clearTimeout(timer)
-  timer = setTimeout(loadEntries, 300)
+  timer = setTimeout(runSearch, 300)
 })
-watch([type, status, dueOnly], () => {
-  for (const k of Object.keys(state)) state[k]!.page = 1
-  loadEntries()
+watch([type, status, repo, author, sort, groupBy, q], () => {
+  shown.value = PAGE
 })
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer)
 })
-onMounted(() => {
-  loadEntries()
-  loadAttachments()
+
+const filters = computed(() => ({ type: type.value, status: status.value, repo: repo.value, author: author.value }))
+const facets = computed(() => facetsOf(all.value))
+const filtered = computed(() => {
+  // A search ranks by relevance; the filters still apply to its hits.
+  const base = hits.value ?? all.value
+  const list = base.filter(e => matchesFilters(e, filters.value))
+  return hits.value ? list : sortEntries(list, sort.value)
 })
+const anyFilter = computed(() => !!(type.value || status.value || repo.value || author.value || q.value?.trim()))
+const isProgressDraft = (e: KnowledgeEntry) => e.type === 'progress' && e.status === 'draft'
+/** AI drafts, proposed new versions and entries due for review (not the automatic progress notes). */
+const toReview = computed(() => sortEntries(all.value.filter(e => needsReview(e) && !isProgressDraft(e)), 'recent'))
+const review = computed(() => (anyFilter.value || sort.value === 'review' ? [] : toReview.value))
+/** Automatic progress drafts fold away unless asked for (or filtered for). */
+const hiddenProgressDrafts = computed(() => (anyFilter.value || showProgressDrafts.value ? 0 : filtered.value.filter(isProgressDraft).length))
+const listed = computed(() => (hiddenProgressDrafts.value ? filtered.value.filter(e => !isProgressDraft(e)) : filtered.value))
+const page = computed(() => listed.value.slice(0, shown.value))
+const groups = computed(() => {
+  if (groupBy.value === 'none' || hits.value) return [{ key: 'all', title: '', entries: page.value }]
+  return KNOWLEDGE_TYPES.map(ty => ({ key: ty, title: t(`knowledge.types.${ty}`), entries: page.value.filter(e => e.type === ty) })).filter(g => g.entries.length)
+})
+/** ← / → in the panel follow what is on screen: review cards first, then the list. */
+const order = computed(() => {
+  const seen = new Set<string>()
+  return [...review.value.slice(0, REVIEW_SHOWN), ...groups.value.flatMap(g => g.entries)].filter(e => (seen.has(e.id) ? false : (seen.add(e.id), true)))
+})
+const partial = computed(() => total.value > all.value.length)
+
+const typeItems = computed(() => KNOWLEDGE_TYPES.map(x => ({ title: t(`knowledge.types.${x}`), value: x })))
+const statusItems = computed(() => [
+  { title: t('knowledge.statuses.draft'), value: 'draft' },
+  { title: t('knowledge.statuses.confirmed'), value: 'confirmed' },
+  { title: t('knowledge.review.due'), value: 'stale' },
+])
+const repoItems = computed(() => facets.value.repos.map(r => ({ title: r.repo, value: r.repo })))
+const authorItems = computed(() => [
+  { title: t('knowledge.list.authorAi'), value: 'ai' },
+  { title: t('knowledge.list.authorPerson'), value: 'person' },
+])
+const sortItems = computed(() => [
+  { title: t('knowledge.list.sortRecent'), value: 'recent' },
+  { title: t('knowledge.list.sortTitle'), value: 'title' },
+  { title: t('knowledge.list.sortReview'), value: 'review' },
+])
+const groupItems = computed(() => [
+  { title: t('knowledge.list.groupType'), value: 'type' },
+  { title: t('knowledge.list.groupNone'), value: 'none' },
+])
+
+function clearFilters() {
+  q.value = ''
+  type.value = null
+  status.value = null
+  repo.value = null
+  author.value = null
+}
+function showReview() {
+  clearFilters()
+  sort.value = 'review'
+}
+const pickType = (ty: KnowledgeType | null) => (type.value = type.value === ty ? null : ty)
+const pickRepo = (r: string) => (repo.value = repo.value === r ? null : r)
+const pickAuthor = (a: KnowledgeAuthor) => (author.value = author.value === a ? null : a)
 
 function open(id: string | null) {
-  dialogEntryId.value = id
-  dialogOpen.value = true
+  panelEntry.value = id
+  panelOpen.value = true
 }
+watch([panelOpen, panelEntry], ([o, id]) => {
+  const want = o && id ? id : undefined
+  if ((route.query.entry as string | undefined) === want) return
+  router.replace({ query: { ...route.query, entry: want } })
+})
+watch(() => route.query.entry, (v) => {
+  if (typeof v === 'string' && v) {
+    panelEntry.value = v
+    panelOpen.value = true
+  } else if (panelOpen.value && panelEntry.value) panelOpen.value = false
+}, { immediate: true })
+
+// Infinite scroll: the sentinel under the list shows the next page as it comes into view (the button also does).
+const sentinel = ref<HTMLElement | null>(null)
+let io: IntersectionObserver | null = null
+watch(sentinel, (el) => {
+  io?.disconnect()
+  if (!el || typeof IntersectionObserver === 'undefined') return
+  io = new IntersectionObserver((list) => {
+    if (list.some(x => x.isIntersecting) && shown.value < listed.value.length) shown.value += PAGE
+  }, { rootMargin: '200px' })
+  io.observe(el)
+})
+onBeforeUnmount(() => io?.disconnect())
 
 const refresh = ref<{ reload: () => Promise<void> } | null>(null)
-
-async function onSaved() {
-  await Promise.all([loadEntries(), refresh.value?.reload()])
+async function onChanged() {
+  await Promise.all([loadEntries(), refresh.value?.reload(), q.value?.trim() ? runSearch() : null])
   emit('changed')
 }
 
@@ -195,139 +259,169 @@ async function save(a: Attachment) {
   }
 }
 
-const groupTitle = (g: Group) => (g.key === 'progressDrafts' ? t('knowledge.groupDrafts') : t(`knowledge.types.${g.type}`))
-const preview = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e && e.snippet ? e.snippet : knowledgePreview(e.body))
-const source = (e: KnowledgeEntry) => t(`knowledge.sources.${e.sourceKind}`)
+onMounted(() => {
+  loadEntries()
+  loadRepos()
+  loadAttachments()
+})
+
+defineExpose({ reload: loadEntries })
+const href = (id: string) => knowledgeHref(props.projectId, id)
+const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? e.snippet ?? undefined : undefined)
 </script>
 
 <template>
-  <div data-testid="knowledge-tab">
-    <v-alert v-if="error" type="error" variant="tonal" class="mb-4" data-testid="knowledge-error">{{ error }}</v-alert>
-    <div class="knowledge-filters mb-4">
-      <v-text-field v-model="q" :placeholder="t('knowledge.search')" :aria-label="t('knowledge.search')" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" class="knowledge-filters__search" data-testid="knowledge-search" />
-      <v-select v-model="type" :items="TYPES.map(x => ({ title: t(`knowledge.types.${x}`), value: x }))" :label="t('knowledge.type')" clearable hide-details density="compact" class="knowledge-filters__select" data-testid="knowledge-type" />
-      <v-select v-model="status" :items="STATUSES.map(x => ({ title: t(`knowledge.statuses.${x}`), value: x }))" :label="t('knowledge.status')" clearable hide-details density="compact" class="knowledge-filters__select" data-testid="knowledge-status" />
-      <v-chip
-        :color="dueOnly ? 'warning' : undefined"
-        :variant="dueOnly ? 'tonal' : 'outlined'"
-        prepend-icon="mdi-clock-alert-outline"
-        filter
-        :model-value="dueOnly"
-        :aria-pressed="dueOnly"
-        data-testid="knowledge-due-filter"
-        @click="dueOnly = !dueOnly"
-      >{{ t('knowledge.review.dueFilter') }}</v-chip>
-      <v-spacer />
-      <v-btn variant="outlined" prepend-icon="mdi-upload-outline" data-testid="upload-open" @click="uploadOpen = true">{{ t('knowledge.uploadFile') }}</v-btn>
-      <v-btn color="primary" prepend-icon="mdi-plus" data-testid="add-entry" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
-    </div>
+  <div class="kb" data-testid="knowledge-tab">
+    <v-alert v-if="error" type="error" variant="tonal" class="mb-4" closable data-testid="knowledge-error" @click:close="error = ''">{{ error }}</v-alert>
 
-    <ProjectKnowledgeRefresh ref="refresh" :project-id="projectId" :can-manage="canManage ?? false" @changed="loadEntries" />
+    <div class="kb__layout">
+      <!-- Sidebar: types, needing review, sources and authors, each with its count. -->
+      <aside class="kb__side" :aria-label="t('knowledge.list.browse')" data-testid="knowledge-sidebar">
+        <nav class="kb__nav">
+          <button type="button" class="kb__nav-item" :class="{ 'kb__nav-item--on': !type }" :aria-pressed="!type" data-testid="side-all" @click="pickType(null)">
+            <v-icon icon="mdi-book-open-page-variant-outline" size="18" aria-hidden="true" />
+            <span>{{ t('knowledge.list.all') }}</span><span class="kb__count">{{ facets.total }}</span>
+          </button>
+          <button
+            v-for="ty in KNOWLEDGE_TYPES"
+            :key="ty"
+            type="button"
+            class="kb__nav-item"
+            :class="{ 'kb__nav-item--on': type === ty }"
+            :aria-pressed="type === ty"
+            :data-testid="`side-type-${ty}`"
+            @click="pickType(ty)"
+          >
+            <v-icon :icon="`mdi-${({ fact: 'information-outline', decision: 'scale-balance', document: 'file-document-outline', progress: 'progress-check', memory: 'brain' } as const)[ty]}`" size="18" aria-hidden="true" />
+            <span>{{ t(`knowledge.types.${ty}`) }}</span><span class="kb__count">{{ facets.types[ty] }}</span>
+          </button>
+        </nav>
+        <button v-if="toReview.length" type="button" class="kb__nav-item kb__nav-item--review" :class="{ 'kb__nav-item--on': sort === 'review' && !anyFilter }" data-testid="side-review" @click="showReview">
+          <v-icon icon="mdi-clipboard-check-outline" size="18" aria-hidden="true" />
+          <span>{{ t('knowledge.list.needsReview') }}</span><span class="kb__count kb__count--warn">{{ toReview.length }}</span>
+        </button>
+        <div v-if="facets.repos.length" class="kb__side-group">
+          <div class="kb__side-title">{{ t('knowledge.list.sources') }}</div>
+          <button
+            v-for="r in facets.repos.slice(0, 8)"
+            :key="r.repo"
+            type="button"
+            class="kb__nav-item kb__nav-item--small"
+            :class="{ 'kb__nav-item--on': repo === r.repo }"
+            :aria-pressed="repo === r.repo"
+            data-testid="side-repo"
+            @click="pickRepo(r.repo)"
+          >
+            <v-icon icon="mdi-source-branch" size="16" aria-hidden="true" />
+            <span class="kb__mono">{{ r.repo }}</span><span class="kb__count">{{ r.count }}</span>
+          </button>
+        </div>
+        <div class="kb__side-group">
+          <div class="kb__side-title">{{ t('knowledge.list.author') }}</div>
+          <button
+            v-for="a in (['ai', 'person'] as const)"
+            :key="a"
+            type="button"
+            class="kb__nav-item kb__nav-item--small"
+            :class="{ 'kb__nav-item--on': author === a }"
+            :aria-pressed="author === a"
+            :data-testid="`side-author-${a}`"
+            @click="pickAuthor(a)"
+          >
+            <v-icon :icon="a === 'ai' ? 'mdi-creation-outline' : 'mdi-account-outline'" size="16" aria-hidden="true" />
+            <span>{{ t(a === 'ai' ? 'knowledge.list.authorAi' : 'knowledge.list.authorPerson') }}</span><span class="kb__count">{{ facets.authors[a] }}</span>
+          </button>
+        </div>
+      </aside>
 
-    <!-- Search: one flat list of hits. -->
-    <template v-if="hits">
-      <EmptyState v-if="!hits.length" icon="mdi-text-search" :title="t('knowledge.empty')" data-testid="knowledge-empty" />
-      <v-card v-else class="mb-6">
-        <div class="card-head"><h2>{{ t('knowledge.searchResults') }} <span class="count-pill ml-1">{{ hits.length }}</span></h2></div>
-        <ul class="knowledge-list" data-testid="knowledge-list">
-          <li v-for="e in hits" :key="e.id" data-testid="knowledge-row">
-            <button type="button" class="knowledge-row" @click="open(e.id)">
-              <span class="knowledge-row__title">{{ e.title }}</span>
-              <span class="knowledge-row__preview text-body-2 text-medium-emphasis">{{ preview(e) }}</span>
-              <span class="knowledge-row__meta text-caption text-medium-emphasis">
-                <v-chip size="x-small" variant="outlined">{{ t(`knowledge.types.${e.type}`) }}</v-chip>
-                <StatusChip kind="knowledge" :value="e.status" :label="t(`knowledge.statuses.${e.status}`)" size="x-small" data-testid="status-chip" />
-                <v-chip v-if="e.noAi" size="x-small" color="warning" data-testid="no-ai-chip">{{ t('knowledge.noAi') }}</v-chip>
-                <v-chip v-if="e.due" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-clock-alert-outline" data-testid="due-chip">{{ t('knowledge.review.due') }}</v-chip>
-                <v-chip v-if="e.supersedesId && e.status === 'draft'" size="x-small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="proposal-chip">{{ t('knowledge.review.proposalChip') }}</v-chip>
-                <span>{{ source(e) }}<template v-if="e.createdByName"> · {{ e.createdByName }}</template> · {{ date(e.createdAt) }}</span>
-              </span>
-            </button>
-          </li>
-        </ul>
-      </v-card>
-    </template>
-
-    <!-- Grouped by type, each group paged. -->
-    <template v-else>
-      <ErrorState v-if="failedGroups.length" :error="groupsFailure" class="mb-4" data-testid="knowledge-load-error" @retry="retryGroups" />
-      <v-card v-if="loadingAll && !shownGroups.length && !failedGroups.length" class="mb-6"><SkeletonList :rows="4" quiet /></v-card>
-      <EmptyState v-else-if="groupsEmpty" icon="mdi-book-open-page-variant-outline" :title="t('knowledge.empty')" data-testid="knowledge-empty">
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
-      </EmptyState>
-      <div v-else-if="shownGroups.length" data-testid="knowledge-list">
-        <v-card v-for="g in shownGroups" :key="g.key" class="mb-4" :data-group="g.key" data-testid="knowledge-group">
-          <div class="card-head">
-            <h2 class="d-flex align-center ga-2">
-              <v-icon v-if="g.key === 'progressDrafts'" icon="mdi-creation-outline" size="18" color="ai" aria-hidden="true" />
-              {{ groupTitle(g) }} <span class="count-pill">{{ state[g.key]!.total }}</span>
-            </h2>
-            <v-btn
-              v-if="g.collapsible"
-              variant="text"
-              color="primary"
-              size="small"
-              :append-icon="state[g.key]!.open ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-              :aria-expanded="state[g.key]!.open"
-              :data-testid="`knowledge-toggle-${g.key}`"
-              @click="state[g.key]!.open = !state[g.key]!.open"
-            >{{ state[g.key]!.open ? t('status.showLess') : t('status.showAll') }}</v-btn>
+      <div class="kb__main">
+        <div class="kb__toolbar">
+          <v-text-field v-model="q" :placeholder="t('knowledge.search')" :aria-label="t('knowledge.search')" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" :loading="searching" class="kb__search" data-testid="knowledge-search" />
+          <div class="kb__actions">
+            <v-btn variant="outlined" prepend-icon="mdi-upload-outline" data-testid="upload-open" @click="uploadOpen = true">{{ t('knowledge.uploadFile') }}</v-btn>
+            <v-btn color="primary" prepend-icon="mdi-plus" data-testid="add-entry" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
           </div>
-          <p v-if="g.collapsible && !state[g.key]!.open" class="card-body text-caption text-medium-emphasis mb-0">{{ t('knowledge.groupDraftsHint') }}</p>
-          <template v-else>
-            <ul class="knowledge-list" :class="{ 'knowledge-list--loading': state[g.key]!.loading }">
-              <li v-for="e in state[g.key]!.entries" :key="e.id" data-testid="knowledge-row">
-                <button type="button" class="knowledge-row" @click="open(e.id)">
-                  <span class="knowledge-row__title">{{ e.title }}</span>
-                  <span v-if="e.body" class="knowledge-row__preview text-body-2 text-medium-emphasis">{{ preview(e) }}</span>
-                  <span class="knowledge-row__meta text-caption text-medium-emphasis">
-                    <StatusChip kind="knowledge" :value="e.status" :label="t(`knowledge.statuses.${e.status}`)" size="x-small" data-testid="status-chip" />
-                    <v-chip v-if="e.noAi" size="x-small" color="warning" data-testid="no-ai-chip">{{ t('knowledge.noAi') }}</v-chip>
-                    <v-chip v-if="e.due" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-clock-alert-outline" data-testid="due-chip">{{ t('knowledge.review.due') }}</v-chip>
-                    <v-chip v-if="e.supersedesId && e.status === 'draft'" size="x-small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="proposal-chip">{{ t('knowledge.review.proposalChip') }}</v-chip>
-                    <span>{{ source(e) }}<template v-if="e.createdByName"> · {{ e.createdByName }}</template> · {{ date(e.createdAt) }}</span>
-                  </span>
-                </button>
-              </li>
-            </ul>
-            <div v-if="state[g.key]!.total > PAGE" class="knowledge-pages">
-              <v-pagination
-                :model-value="state[g.key]!.page"
-                :length="pageCount(state[g.key]!.total, PAGE)"
-                :total-visible="width < 600 ? 3 : 7"
-                density="compact"
-                size="small"
-                :aria-label="t('knowledge.pageLabel', { type: groupTitle(g) })"
-                :data-testid="`knowledge-pages-${g.key}`"
-                @update:model-value="(p: number) => setPage(g, p)"
-              />
+        </div>
+        <div class="kb__filters">
+          <v-select v-model="type" :items="typeItems" :label="t('knowledge.type')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-type" />
+          <v-select v-model="status" :items="statusItems" :label="t('knowledge.status')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-status" />
+          <v-select v-if="repoItems.length" v-model="repo" :items="repoItems" :label="t('knowledge.list.repo')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-repo" />
+          <v-select v-model="author" :items="authorItems" :label="t('knowledge.list.author')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-author" />
+          <v-spacer class="d-none d-md-block" />
+          <v-select v-if="!hits" v-model="sort" :items="sortItems" :label="t('knowledge.list.sort')" hide-details density="compact" class="kb__filter" data-testid="knowledge-sort" />
+          <v-select v-if="!hits" v-model="groupBy" :items="groupItems" :label="t('knowledge.list.group')" hide-details density="compact" class="kb__filter" data-testid="knowledge-group-by" />
+        </div>
+
+        <ProjectKnowledgeRefresh ref="refresh" :project-id="projectId" :can-manage="canManage ?? false" @changed="onChanged" />
+
+        <ErrorState v-if="loadFailure && !all.length" :error="loadFailure" class="mb-4" data-testid="knowledge-load-error" @retry="loadEntries" />
+        <v-card v-else-if="loading && !all.length" class="mb-6"><SkeletonList :rows="4" quiet /></v-card>
+        <EmptyState v-else-if="!all.length" icon="mdi-book-open-page-variant-outline" :title="t('knowledge.empty')" :text="t('knowledge.list.emptyHint')" data-testid="knowledge-empty">
+          <v-btn color="primary" prepend-icon="mdi-plus" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
+        </EmptyState>
+        <template v-else>
+          <!-- Needs a person: AI drafts, proposed versions, entries that may be out of date. -->
+          <section v-if="review.length" class="kb__review" data-testid="knowledge-review">
+            <div class="kb__section-head">
+              <h2><v-icon icon="mdi-clipboard-check-outline" size="18" color="warning" aria-hidden="true" /> {{ t('knowledge.list.needsReview') }} <span class="count-pill ml-1">{{ review.length }}</span></h2>
+              <v-btn v-if="review.length > REVIEW_SHOWN" variant="text" color="primary" size="small" data-testid="review-all" @click="showReview">{{ t('knowledge.list.showAll') }}</v-btn>
             </div>
-          </template>
+            <p class="kb__section-hint">{{ t('knowledge.list.needsReviewHint') }}</p>
+            <div class="kb__cards">
+              <KnowledgeCard v-for="e in review.slice(0, REVIEW_SHOWN)" :key="e.id" :entry="e" :href="href(e.id)" show-type @open="open" />
+            </div>
+          </section>
+
+          <div class="kb__result-line" data-testid="knowledge-result-line">
+            <span v-if="hits">{{ t('knowledge.list.searchCount', { n: filtered.length, q: q.trim() }) }}</span>
+            <span v-else-if="anyFilter">{{ t('knowledge.list.filteredCount', { n: filtered.length, total: all.length }) }}</span>
+            <span v-else>{{ t('knowledge.list.count', { n: all.length }) }}</span>
+            <v-btn v-if="anyFilter" variant="text" size="small" color="primary" data-testid="clear-filters" @click="clearFilters">{{ t('knowledge.list.clear') }}</v-btn>
+          </div>
+
+          <EmptyState v-if="!listed.length && !hiddenProgressDrafts" icon="mdi-text-search" :title="t('knowledge.list.noMatch')" :text="t('knowledge.list.noMatchHint')" data-testid="knowledge-empty">
+            <v-btn variant="outlined" @click="clearFilters">{{ t('knowledge.list.clear') }}</v-btn>
+          </EmptyState>
+          <div v-else data-testid="knowledge-list">
+            <section v-for="g in groups" :key="g.key" class="kb__group" :data-group="g.key" data-testid="knowledge-group">
+              <h2 v-if="g.title" class="kb__group-title">{{ g.title }} <span class="count-pill ml-1">{{ g.key === 'all' ? listed.length : listed.filter(e => e.type === g.key).length }}</span></h2>
+              <div class="kb__cards">
+                <KnowledgeCard v-for="e in g.entries" :key="e.id" :entry="e" :href="href(e.id)" :snippet="snippetOf(e)" :show-type="groupBy === 'none' || !!hits" @open="open" />
+              </div>
+            </section>
+            <div v-if="shown < listed.length" ref="sentinel" class="kb__more">
+              <v-btn variant="outlined" data-testid="knowledge-more" @click="shown += PAGE">{{ t('knowledge.list.more', { n: Math.min(PAGE, listed.length - shown), left: listed.length - shown }) }}</v-btn>
+            </div>
+            <div v-if="hiddenProgressDrafts" class="kb__more">
+              <v-btn variant="text" color="primary" prepend-icon="mdi-creation-outline" data-testid="knowledge-toggle-progressDrafts" @click="showProgressDrafts = true">{{ t('knowledge.list.showProgressDrafts', { n: hiddenProgressDrafts }) }}</v-btn>
+            </div>
+            <p v-if="partial" class="kb__section-hint text-center">{{ t('knowledge.list.partial', { n: all.length, total }) }}</p>
+          </div>
+        </template>
+
+        <v-card class="mt-6">
+          <div class="card-head">
+            <h2>{{ t('knowledge.attachments') }} <span class="count-pill ml-1">{{ attachments.length }}</span></h2>
+          </div>
+          <p v-if="!attachments.length" class="card-body text-medium-emphasis mb-0" data-testid="attachments-empty">{{ t('knowledge.noAttachments') }}</p>
+          <ul v-else class="attachment-list" data-testid="attachments">
+            <li v-for="a in attachments" :key="a.id" class="attachment-row" data-testid="attachment-row">
+              <v-icon icon="mdi-file-document-outline" size="20" class="text-medium-emphasis" aria-hidden="true" />
+              <div class="attachment-row__main">
+                <div class="font-weight-medium">{{ a.fileName }}</div>
+                <div class="text-caption text-medium-emphasis">
+                  {{ (a.sizeBytes / 1024).toFixed(1) }} KB · {{ a.uploadedByName }} · {{ date(a.createdAt) }}<template v-if="a.hasText"> · {{ t('knowledge.hasText') }}</template>
+                </div>
+              </div>
+              <div class="attachment-row__actions">
+                <v-checkbox :model-value="a.noAi" :label="t('knowledge.noAi')" density="compact" hide-details @update:model-value="(v) => toggleNoAi(a, v)" />
+                <v-btn variant="text" color="primary" size="small" prepend-icon="mdi-download" data-testid="attachment-download" @click="save(a)">{{ t('knowledge.download') }}</v-btn>
+              </div>
+            </li>
+          </ul>
         </v-card>
       </div>
-    </template>
-
-    <v-card class="mt-2">
-      <div class="card-head">
-        <h2>{{ t('knowledge.attachments') }} <span class="count-pill ml-1">{{ attachments.length }}</span></h2>
-      </div>
-      <p v-if="!attachments.length" class="card-body text-medium-emphasis mb-0" data-testid="attachments-empty">{{ t('knowledge.noAttachments') }}</p>
-      <ul v-else class="attachment-list" data-testid="attachments">
-        <li v-for="a in attachments" :key="a.id" class="attachment-row" data-testid="attachment-row">
-          <v-icon icon="mdi-file-document-outline" size="20" class="text-medium-emphasis" aria-hidden="true" />
-          <div class="attachment-row__main">
-            <div class="font-weight-medium">{{ a.fileName }}</div>
-            <div class="text-caption text-medium-emphasis">
-              {{ (a.sizeBytes / 1024).toFixed(1) }} KB · {{ a.uploadedByName }} · {{ date(a.createdAt) }}<template v-if="a.hasText"> · {{ t('knowledge.hasText') }}</template>
-            </div>
-          </div>
-          <div class="attachment-row__actions">
-            <v-checkbox :model-value="a.noAi" :label="t('knowledge.noAi')" density="compact" hide-details @update:model-value="(v) => toggleNoAi(a, v)" />
-            <v-btn variant="text" color="primary" size="small" prepend-icon="mdi-download" data-testid="attachment-download" @click="save(a)">{{ t('knowledge.download') }}</v-btn>
-          </div>
-        </li>
-      </ul>
-    </v-card>
+    </div>
 
     <AppDialog v-model="uploadOpen" :title="t('knowledge.uploadTitle')" data-testid="upload-dialog">
       <AttachmentUpload :project-id="projectId" @uploaded="onUploaded" />
@@ -336,30 +430,69 @@ const source = (e: KnowledgeEntry) => t(`knowledge.sources.${e.sourceKind}`)
       </template>
     </AppDialog>
 
-    <ProjectKnowledgeEntryDialog v-model="dialogOpen" :project-id="projectId" :is-member="isMember ?? false" :entry-id="dialogEntryId" @saved="onSaved" />
+    <KnowledgePanel
+      v-model="panelOpen"
+      v-model:entry-id="panelEntry"
+      :project-id="projectId"
+      :is-member="isMember ?? false"
+      :order="order"
+      :entries="all"
+      :repos="repos"
+      @changed="onChanged"
+    />
   </div>
 </template>
 
 <style scoped>
-.knowledge-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.knowledge-filters__search { flex: 1 1 240px; max-width: 360px; min-width: 200px; }
-.knowledge-filters__select { flex: 0 1 180px; min-width: 140px; }
-@media (max-width: 599px) {
-  .knowledge-filters__search { max-width: none; flex-basis: 100%; }
-  .knowledge-filters__select { flex: 1 1 calc(50% - 8px); }
-}
-.knowledge-list { list-style: none; margin: 0; padding: 0; }
-.knowledge-list--loading { opacity: .6; }
-.knowledge-list li + li { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.knowledge-row { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 10px 16px; background: none; border: 0; color: inherit; cursor: pointer; font: inherit; min-width: 0; }
-.knowledge-row:hover { background: #F8FAFC; }
-.knowledge-row__title { font-weight: 500; overflow-wrap: anywhere; }
-.knowledge-row__preview { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; max-width: 880px; }
-.knowledge-row__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }
-.knowledge-pages { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); padding: 4px 8px; display: flex; justify-content: flex-end; }
+.kb__layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.kb__main { min-width: 0; }
+.kb__side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.kb__nav { display: flex; flex-direction: column; gap: 2px; }
+.kb__nav-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; color: rgba(var(--v-theme-on-surface), .85); font: inherit; font-size: .875rem; text-align: left; cursor: pointer; min-width: 0; }
+.kb__nav-item > span:not(.kb__count) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb__nav-item:hover { background: rgba(var(--v-theme-primary), .06); }
+.kb__nav-item:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
+.kb__nav-item--on { background: rgba(var(--v-theme-primary), .1); color: rgb(var(--v-theme-primary)); font-weight: 600; }
+.kb__nav-item--small { padding: 5px 10px; font-size: .8125rem; }
+.kb__count { flex: none; font-size: .75rem; min-width: 22px; padding: 0 6px; border-radius: 10px; text-align: center; background: rgba(var(--v-theme-on-surface), .06); color: rgba(var(--v-theme-on-surface), .7); font-weight: 500; }
+.kb__count--warn { background: rgba(var(--v-theme-warning), .16); color: rgb(var(--v-theme-warning)); }
+.kb__side-group { display: flex; flex-direction: column; gap: 2px; }
+.kb__side-title { font-size: .75rem; font-weight: 600; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); padding: 0 10px 4px; }
+.kb__mono { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
+.kb__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.kb__search { flex: 1 1 280px; min-width: 200px; }
+.kb__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.kb__filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.kb__filter { flex: 0 1 170px; min-width: 140px; }
+.kb__review { padding: 14px 16px 16px; margin-bottom: 20px; border: 1px solid rgba(var(--v-theme-warning), .35); border-radius: 10px; background: rgba(var(--v-theme-warning), .04); }
+.kb__section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kb__section-head h2, .kb__group-title { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 1rem; font-weight: 600; }
+.kb__section-hint { margin: 2px 0 12px; font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.kb__result-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.kb__group + .kb__group { margin-top: 24px; }
+.kb__group-title { margin-bottom: 10px; }
+.kb__cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.kb__more { display: flex; justify-content: center; margin-top: 16px; }
 .attachment-list { list-style: none; margin: 0; padding: 0; }
 .attachment-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 16px; }
 .attachment-row + .attachment-row { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .attachment-row__main { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .attachment-row__actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+/* Wide: the sidebar on the left. Narrow: types as a scrolling row of chips above the list. */
+@media (min-width: 960px) {
+  .kb__layout { grid-template-columns: 232px minmax(0, 1fr); gap: 28px; }
+  .kb__side { position: sticky; top: 72px; align-self: start; max-height: calc(100vh - 96px); overflow-y: auto; }
+}
+@media (max-width: 959px) {
+  .kb__nav { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 2px; }
+  .kb__nav .kb__nav-item { width: auto; flex: none; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 16px; padding: 4px 10px; }
+  .kb__nav .kb__nav-item > span:not(.kb__count) { overflow: visible; }
+  .kb__side-group { display: none; }
+  .kb__nav-item--review { width: auto; align-self: flex-start; }
+}
+@media (max-width: 599px) {
+  .kb__filter { flex: 1 1 calc(50% - 8px); }
+  .kb__actions { width: 100%; }
+  .kb__actions .v-btn { flex: 1 1 0; }
+}
 </style>

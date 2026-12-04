@@ -1,10 +1,12 @@
-import { AGENT_PRESETS, KNOWLEDGE_REFRESH_DAILY_MAX, knowledgeRefreshOn, LIVE_AGENT_TASK_STATES } from '@yoda/shared'
+import { AGENT_PRESETS, KNOWLEDGE_REFRESH_DAILY_MAX, knowledgeRefreshOn, LIVE_AGENT_TASK_STATES, type Me } from '@yoda/shared'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { agentTasks, knowledgeEntries, projectRepos, projects } from '../db/schema.js'
+import { agentTasks, attachments, knowledgeEntries, projectRepos, projects } from '../db/schema.js'
 import { isDue } from '../knowledge/due.js'
 import { notGitLabDraft } from '../knowledge/service.js'
 import { lockProject } from '../projects/access.js'
+import { canSeeProject } from '../work/queries.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { minutesUse, overBudget } from './budget.js'
 
@@ -57,18 +59,9 @@ export async function queueRefresh(ctx: WorkCtx, projectId: string): Promise<str
     .limit(1)
   if (live) return null
   if (overBudget(await minutesUse(tx, projectId))) return null
-  const [today] = await tx
-    .select({ n: sql<number>`coalesce(sum(cardinality(${agentTasks.knowledgeIds})), 0)::int` })
-    .from(agentTasks)
-    .where(and(eq(agentTasks.projectId, projectId), eq(agentTasks.presetKey, 'refresh'), sql`${agentTasks.createdAt} >= ${TODAY_START}`))
-  const ids = await refreshCandidates(tx, projectId, KNOWLEDGE_REFRESH_DAILY_MAX - Number(today?.n ?? 0))
+  const ids = await refreshCandidates(tx, projectId, KNOWLEDGE_REFRESH_DAILY_MAX - (await refreshedToday(tx, projectId)))
   if (!ids.length) return null
-  const repos = await tx
-    .select({ id: projectRepos.id })
-    .from(projectRepos)
-    .where(eq(projectRepos.projectId, projectId))
-    .orderBy(asc(projectRepos.pathWithNamespace))
-    .limit(MAX_REPOS)
+  const repos = (await linkedRepoIds(tx, projectId)).map((id) => ({ id }))
   const preset = AGENT_PRESETS.refresh
   const [row] = await tx
     .insert(agentTasks)
@@ -94,6 +87,94 @@ export async function queueRefresh(ctx: WorkCtx, projectId: string): Promise<str
     workItemId: null,
     taskId: null,
     payload: { agentTaskId: row!.id, presetKey: 'refresh', entries: ids.length, repos: repos.length, scheduled: true },
+  })
+  return row!.id
+}
+
+/** Entries given to refresh tasks of the project today (Bangkok day). */
+async function refreshedToday(tx: Tx, projectId: string): Promise<number> {
+  const [today] = await tx
+    .select({ n: sql<number>`coalesce(sum(cardinality(${agentTasks.knowledgeIds})), 0)::int` })
+    .from(agentTasks)
+    .where(and(eq(agentTasks.projectId, projectId), eq(agentTasks.presetKey, 'refresh'), sql`${agentTasks.createdAt} >= ${TODAY_START}`))
+  return Number(today?.n ?? 0)
+}
+
+async function linkedRepoIds(tx: Tx, projectId: string): Promise<string[]> {
+  const repos = await tx
+    .select({ id: projectRepos.id })
+    .from(projectRepos)
+    .where(eq(projectRepos.projectId, projectId))
+    .orderBy(asc(projectRepos.pathWithNamespace))
+    .limit(MAX_REPOS)
+  return repos.map((r) => r.id)
+}
+
+/**
+ * "ขอให้ AI อัปเดต" on the knowledge reader: a person queues a `refresh` task for one live, confirmed project entry,
+ * whether or not it is due and whether or not the project's refresh schedule is on. The same limits as the schedule
+ * hold otherwise: not no-AI (project, entry or its file), not an unreviewed GitLab / GitHub draft, no proposed new
+ * version waiting, not already in a live refresh task, within the runner minutes and `KNOWLEDGE_REFRESH_DAILY_MAX`
+ * entries a day. Returns the new task's id.
+ */
+export async function requestEntryRefresh(ctx: WorkCtx, me: Me, entryId: string): Promise<string> {
+  const { tx } = ctx
+  if (!me.isStaff) throw forbidden()
+  const [found] = await tx.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, entryId))
+  if (!found || !found.projectId || !(await canSeeProject(tx, me, found.projectId))) throw notFound()
+  const projectId = found.projectId
+  await lockProject(tx, projectId, 'exclusive')
+  const [p] = await tx.select().from(projects).where(eq(projects.id, projectId))
+  if (!p) throw notFound()
+  if (p.noAi) throw invalidState('no_ai')
+  if (p.status !== 'active') throw invalidState('project_archived')
+  const [e] = await tx.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, entryId))
+  if (!e || e.supersededAt || e.status !== 'confirmed') throw invalidState('not_refreshable')
+  if (e.noAi) throw invalidState('no_ai')
+  if (e.attachmentId) {
+    const [a] = await tx.select({ noAi: attachments.noAi }).from(attachments).where(eq(attachments.id, e.attachmentId))
+    if (a?.noAi) throw invalidState('no_ai')
+  }
+  const [pending] = await tx
+    .select({ id: knowledgeEntries.id })
+    .from(knowledgeEntries)
+    .where(and(eq(knowledgeEntries.supersedesId, e.id), eq(knowledgeEntries.status, 'draft'), isNull(knowledgeEntries.supersededAt)))
+    .limit(1)
+  if (pending) throw invalidState('proposal_pending')
+  const [live] = await tx
+    .select({ id: agentTasks.id })
+    .from(agentTasks)
+    .where(and(eq(agentTasks.presetKey, 'refresh'), inArray(agentTasks.state, [...LIVE_AGENT_TASK_STATES]), sql`${e.id} = any(${agentTasks.knowledgeIds})`))
+    .limit(1)
+  if (live) throw invalidState('refresh_running')
+  if (overBudget(await minutesUse(tx, projectId))) throw invalidState('budget_exceeded')
+  if ((await refreshedToday(tx, projectId)) >= KNOWLEDGE_REFRESH_DAILY_MAX) throw invalidState('refresh_daily_limit')
+  const repoIds = await linkedRepoIds(tx, projectId)
+  const preset = AGENT_PRESETS.refresh
+  const [row] = await tx
+    .insert(agentTasks)
+    .values({
+      projectId,
+      workItemId: null,
+      presetKey: 'refresh',
+      goal: `Review the knowledge entry "${e.title.replace(/\s+/g, ' ').slice(0, 200)}" of this project, which a person asked to bring up to date (list_stale_knowledge lists it). Keep it if it is still correct, propose a new version if it is not.`,
+      repoIds,
+      outputs: preset.outputs,
+      exec: preset.exec,
+      web: true,
+      timeoutMinutes: preset.timeoutMinutes,
+      maxCostUsd: preset.maxCostUsd.toFixed(2),
+      createdBy: me.id,
+      origin: 'person',
+      knowledgeIds: [e.id],
+    })
+    .returning({ id: agentTasks.id })
+  await recordEvent(ctx, {
+    type: 'agent_task.created',
+    projectId,
+    workItemId: null,
+    taskId: null,
+    payload: { agentTaskId: row!.id, presetKey: 'refresh', entries: 1, repos: repoIds.length, scheduled: false },
   })
   return row!.id
 }

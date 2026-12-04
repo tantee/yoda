@@ -208,11 +208,12 @@ describe('the gimmick stays on its own surfaces', () => {
       // 404 and errors
       'app/error.vue not-found': 'notFound',
       'app/error.vue error-page': 'error',
-      'app/pages/projects/[id].vue load-error': 'notFound',
+      'app/pages/projects/[id]/index.vue load-error': 'notFound',
       'app/pages/work-items/[id].vue load-error': 'notFound',
       'app/pages/discussions/[id].vue load-error': 'notFound',
       'app/pages/todo/[id].vue load-error': 'notFound',
       'app/pages/agendas/[id]/index.vue load-error': 'notFound',
+      'app/pages/projects/[id]/knowledge/[entryId].vue load-error': 'notFound',
       "app/pages/requests/[id].vue t('requests.notFound')": 'notFound',
       // tables, lists, tabs and filtered results: plain
       'app/pages/todo/index.vue todo-filter-empty': 'none',
@@ -259,7 +260,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/requests/index.vue SkeletonList': 'caption',
       'app/pages/requests/[id].vue SkeletonDetail': 'caption',
       'app/pages/projects/index.vue SkeletonList': 'caption',
-      'app/pages/projects/[id].vue SkeletonDetail': 'caption',
+      'app/pages/projects/[id]/index.vue SkeletonDetail': 'caption',
       'app/pages/work-items/[id].vue SkeletonDetail': 'caption',
       'app/pages/discussions/index.vue SkeletonList': 'caption',
       'app/pages/discussions/[id].vue SkeletonDetail': 'caption',
@@ -283,6 +284,7 @@ describe('the gimmick stays on its own surfaces', () => {
       // project tabs and in-page sections: quiet
       'app/pages/runners.vue SkeletonList #2': 'quiet',
       'app/components/project/KnowledgeTab.vue SkeletonList': 'quiet',
+      'app/components/knowledge/Reader.vue SkeletonDetail': 'quiet',
       'app/components/project/WorkItemsTab.vue SkeletonList': 'quiet',
       'app/components/project/AiSettings.vue SkeletonList': 'quiet',
       'app/components/infra/Tab.vue SkeletonList': 'quiet',

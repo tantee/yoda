@@ -120,6 +120,24 @@ development, testing, close), and each step holds tasks for people and AI.
   shows as **Proposed new version**: open it to see the current and the proposed text side by side, then
   **Confirm the new version**, **Keep the current version**, or **Edit before confirming**. Nothing changes until
   a person decides. The refresh runs show at the top of the Knowledge tab.
+- **Reading knowledge** (1.39): the Knowledge tab reads like a wiki. The sidebar lists the types with their
+  counts, **Needs review**, the repositories entries cite and who wrote them (AI or people); the search and the
+  filters narrow by type, status (draft, confirmed, may be out of date), repository and author, and you can sort
+  (recently updated, title, needs review first) and group by type. Cards show plain text, never Markdown.
+  AI drafts and entries that may be out of date gather in **Needs review** at the top.
+- Click a card to read it in a wide side panel: the rendered text (tables, code, task lists), with **Esc** to
+  close and **← / →** for the previous and next entry. **Open full page** (or a middle-click on the card) opens
+  the entry at its own address (`/projects/<id>/knowledge/<entry>`) to link or share; **Copy link** copies it.
+  Beside the text: a table of contents, details (who wrote and confirmed it, freshness), the sources as links to
+  the file at its commit, the version history with the changes of each version, and related entries.
+- Entries always open for reading. **Edit** switches to the editor, with the Markdown and its preview side by
+  side on a wide screen; **Save as a new version** keeps the old version in the history. **Ask the AI to
+  update** queues a runner agent for that one confirmed entry (within the project's AI limits); its proposed
+  version appears for you to confirm.
+
+![The Knowledge tab: sidebar, filters, needs review and cards](../images/knowledge-after-list.webp)
+![An entry in the side panel](../images/knowledge-after-panel.webp)
+![The editor: Markdown and preview side by side](../images/knowledge-after-edit.webp)
 
 ### Workflows (1.34)
 

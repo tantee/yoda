@@ -248,4 +248,7 @@ useLiveEvents((e) => {
 <style scoped>
 /* v-window clips its items: room for the floating labels of the filter fields at the top of a tab. */
 .project-window :deep(.v-window-item) { padding-top: 8px; }
+/* `clip`, not `hidden`: still clips the slide, but is not a scroll container, so sticky parts of a tab (the
+   knowledge sidebar) stick to the page instead of to the window. */
+.project-window { overflow: clip; }
 </style>
