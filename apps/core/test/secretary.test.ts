@@ -757,7 +757,7 @@ describe('secretary chat: failures', () => {
     expect(model.doStreamCalls).toHaveLength(0)
     expect((await thread(dev, c.id)).map((m) => [m.authorKind, m.text])).toEqual([
       ['person', 'สวัสดี'],
-      ['system', '[[secretary.failed:budget_exceeded]]'],
+      ['system', expect.stringMatching(/^\[\[secretary\.failed:budget_exceeded:[0-9a-f-]{36}\]\]$/)],
     ])
   })
 
@@ -770,7 +770,7 @@ describe('secretary chat: failures', () => {
     expect((await thread(dev, c.id)).at(-1)).toMatchObject({ authorKind: 'ai', text: 'ขอข้อมูลเพิ่มเติมก่อนนะ' })
   })
 
-  it('provider failure after a tool call → ai_failed marker and no half-applied tool effects', async () => {
+  it('provider failure after a tool call → provider_error marker and no half-applied tool effects', async () => {
     const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
     play(
       { toolCalls: [{ name: 'intake_update', input: { type: 'bug', projectId: p, answers: { problem: 'ระบบช้า' } } }] },
@@ -782,7 +782,8 @@ describe('secretary chat: failures', () => {
     expect(await (await testDb()).select().from(proposals)).toHaveLength(0)
     expect((await thread(dev, c.id)).map((m) => [m.authorKind, m.text])).toEqual([
       ['person', 'สร้างงาน'],
-      ['system', '[[secretary.failed:ai_failed]]'],
+      // 1.40: the provider's failure has its own category and the AI failure log's id.
+      ['system', expect.stringMatching(/^\[\[secretary\.failed:provider_error:[0-9a-f-]{36}\]\]$/)],
     ])
   })
 
@@ -799,7 +800,7 @@ describe('secretary chat: failures', () => {
     app = await makeApp({ jobs, ai })
     const c = await personal(dev)
     await say(dev, c.id, 'สวัสดี')
-    expect((await thread(dev, c.id)).at(-1)).toMatchObject({ authorKind: 'system', text: '[[secretary.failed:ai_unavailable]]' })
+    expect((await thread(dev, c.id)).at(-1)).toMatchObject({ authorKind: 'system', text: expect.stringMatching(/^\[\[secretary\.failed:ai_unavailable:[0-9a-f-]{36}\]\]$/) })
   })
 
   it('a staged action that no longer applies is dropped with a note; the others still apply', async () => {

@@ -244,6 +244,7 @@ export async function runBrief(
   try {
     const { prompt, billing } = await buildBriefPrompt(deps, d)
     const { object, model } = await deps.ai.generateObject({
+      feature: 'brief',
       job: 'draft',
       billing,
       system: BRIEF_SYSTEM_PROMPT,

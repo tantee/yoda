@@ -40,6 +40,7 @@ onMounted(load)
   <div data-testid="admin-ai">
     <PageHeader :title="t('ai.deptTitle')">
       <template #actions>
+        <v-btn variant="outlined" prepend-icon="mdi-alert-circle-outline" to="/admin/ai-errors" data-testid="ai-errors-link">{{ t('aiErrors.title') }}</v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-cog-outline" to="/admin/settings/ai" data-testid="ai-settings-link">{{ t('settings.ai.budgetLink') }}</v-btn>
       </template>
     </PageHeader>

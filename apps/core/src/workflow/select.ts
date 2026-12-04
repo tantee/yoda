@@ -216,6 +216,7 @@ export async function suggestWorkflow(
       .filter(Boolean)
       .join('\n')
     const { object } = await deps.ai.generateObject({
+      feature: 'workflow-select',
       job: 'fast',
       billing: pw.projectId ? { projectId: pw.projectId } : { department: true },
       system: SELECT_SYSTEM_PROMPT,

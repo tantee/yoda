@@ -1,9 +1,10 @@
-import type { ActionCard, Me } from '@yoda/shared'
+import type { ActionCard, ChatFailureReason, Me } from '@yoda/shared'
 import type { ModelMessage } from 'ai'
 import { and, asc, desc, eq, gt, inArray, lte, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { AppDeps } from '../app.js'
-import { AiFailed, AiRefused, type BillingTarget } from '../ai/gateway.js'
+import { AiFailed, AiRefused, errorSummary, type BillingTarget } from '../ai/gateway.js'
+import { chatReasonOf, recordAiFailure } from '../ai/failures.js'
 import { isTeamKind, threadAudience, type ThreadAudience } from '../chat/audience.js'
 import { secretaryAnswers, postMessage, visibleConversation, type ConversationRow } from '../chat/service.js'
 import type { Db, Tx } from '../db/client.js'
@@ -51,14 +52,17 @@ export const TRUNCATED_MARKER = '…[truncated]'
 export const SECRETARY_MAX_STEPS = 6
 export const SECRETARY_MAX_OUTPUT_TOKENS = 4000
 
-export type FailureReason = 'budget_exceeded' | 'no_ai' | 'ai_unavailable' | 'ai_failed'
-/** Stable marker the portal localizes (system messages only). */
-export const secretaryFailed = (reason: FailureReason) => `[[secretary.failed:${reason}]]`
+export type FailureReason = ChatFailureReason
+/**
+ * Stable marker the portal localizes (system messages only): the reason category, and the AI failure log's row (1.40)
+ * an admin may open. Never the provider's message, which only admins read in the log.
+ */
+export const secretaryFailed = (reason: FailureReason, failureId?: string | null) =>
+  failureId ? `[[secretary.failed:${reason}:${failureId}]]` : `[[secretary.failed:${reason}]]`
 
-/** Why the secretary could not answer, for AI errors; null for anything else (unexpected). */
-function failureReason(err: unknown): FailureReason | null {
-  if (err instanceof AiRefused) return err.reason === 'unpriced_model' ? 'ai_unavailable' : err.reason
-  if (err instanceof AiFailed) return err.reason === 'not_configured' ? 'ai_unavailable' : 'ai_failed'
+/** Why the secretary could not answer, for AI errors (and its failure log row); null for anything else (unexpected). */
+function failureReason(err: unknown): { reason: FailureReason; failureId: string | null } | null {
+  if (err instanceof AiRefused || err instanceof AiFailed) return { reason: chatReasonOf(err.errorClass), failureId: err.failureId }
   return null
 }
 
@@ -99,14 +103,14 @@ async function lockAndCheck(tx: Tx, t: Trigger): Promise<boolean> {
   return answered(tx, t)
 }
 
-async function postFailure(deps: SecretaryDeps, t: Trigger, replyToId: string, reason: FailureReason): Promise<void> {
+async function postFailure(deps: SecretaryDeps, t: Trigger, replyToId: string, reason: FailureReason, failureId: string | null = null): Promise<void> {
   await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     if (await lockAndCheck(ctx.tx, t)) return
     await postMessage(ctx, {
       conversationId: t.conversationId,
       authorKind: 'system',
       authorId: null,
-      text: secretaryFailed(reason),
+      text: secretaryFailed(reason, failureId),
       replyToId,
     })
   })
@@ -234,6 +238,8 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
       if (web && withWeb) Object.assign(tools, webTools(web))
       attempt = { out: null as never, pending, sentImages }
       const out = await deps.ai.chat({
+        feature: conversation!.kind === 'intake' ? 'intake' : team ? 'chat' : 'secretary',
+        conversationId: conversation!.id,
         job: 'fast',
         billing,
         system,
@@ -258,12 +264,23 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
       if (!team && (await needsMaintenance(ctx.tx, trigger.conversationId))) ctx.jobs.push({ name: 'chat-maintain', id: trigger.conversationId })
     })
   } catch (err) {
-    const reason = failureReason(err)
+    const known = failureReason(err)
     // Unexpected errors before the model ran (e.g. the database) are retried; after it, retrying would bill again.
-    if (!reason && !modelDone && !run.isFinalAttempt) throw err
+    if (!known && !modelDone && !run.isFinalAttempt) throw err
     console.warn(`secretary-chat ${run.id}: ${logLine(err)}`)
+    // Anything else (applying the answer's actions, a tool, the database) is logged too, as a tool error.
+    const failure =
+      known ??
+      {
+        reason: 'tool_error' as const,
+        failureId: await recordAiFailure(
+          db,
+          { feature: conversation.kind === 'intake' ? 'intake' : team ? 'chat' : 'secretary', job: 'fast', projectId: conversation.projectId, conversationId: conversation.id },
+          { errorClass: modelDone ? 'tool_error' : 'internal', message: errorSummary(err) },
+        ),
+      }
     // A stopped turn already has its [[secretary.stopped]] marker: postFailure finds it answered.
-    await postFailure(deps, trigger, replyToId, reason ?? 'ai_failed')
+    await postFailure(deps, trigger, replyToId, failure.reason, failure.failureId)
   } finally {
     running.delete(trigger.id)
   }

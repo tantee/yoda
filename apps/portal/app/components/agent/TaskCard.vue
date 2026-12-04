@@ -73,6 +73,8 @@ const startedBy = computed(() => {
 /** D13: a runner task still waiting, with no runner online, may run on the built-in AI instead (without the code). */
 const offerGateway = computed(() => props.noRunner && props.task.state === 'queued' && props.task.route === 'runner' && props.task.presetKey !== 'refresh' && !props.task.write)
 const live = computed(() => isLiveAgentTask(props.task))
+/** Waiting for (or on) a runner: the state chip opens its row in the runner queue, with why it waits (1.40). */
+const inQueue = computed(() => props.task.route === 'runner' && ['queued', 'approval', 'running'].includes(props.task.state))
 const result = computed(() => props.task.result)
 const why = computed(() => agentReasonText(props.task.reason ?? props.task.run?.error ?? null, t, te))
 /** A long goal is folded; a short one shows in full. */
@@ -96,7 +98,14 @@ async function copyPatch() {
       <div class="agent-card__title">
         <v-icon icon="mdi-robot-outline" size="18" aria-hidden="true" />
         <span class="font-weight-medium">{{ title }}</span>
-        <StatusChip kind="agentTask" :value="task.state" size="x-small" data-testid="agent-state" />
+        <NuxtLink
+          v-if="inQueue"
+          :to="`/runner-queue?task=${task.id}`"
+          class="agent-card__queue-link"
+          :title="t('agentTasks.card.queueLink')"
+          data-testid="agent-queue-link"
+        ><StatusChip kind="agentTask" :value="task.state" size="x-small" data-testid="agent-state" /></NuxtLink>
+        <StatusChip v-else kind="agentTask" :value="task.state" size="x-small" data-testid="agent-state" />
       </div>
       <div class="text-caption text-medium-emphasis" :title="dateTime(task.createdAt)">
         {{ t('agentTasks.card.by', { name: startedBy, time: relative(task.createdAt) }) }}
@@ -261,6 +270,8 @@ async function copyPatch() {
 </template>
 
 <style scoped>
+.agent-card__queue-link { text-decoration: none; display: inline-flex; }
+.agent-card__queue-link:hover :deep(.v-chip) { text-decoration: underline; }
 .agent-card { padding: 12px 16px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .agent-card:first-child { border-top: 0; }
 .agent-card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-bottom: 4px; }

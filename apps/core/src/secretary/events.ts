@@ -165,6 +165,7 @@ export async function secretaryEvent(deps: EventDeps, run: JobRun): Promise<void
     run,
     () =>
       deps.ai.generateText({
+        feature: 'secretary-event',
         job: 'fast',
         projectId: item.projectId,
         system: SUMMARY_SYSTEM,

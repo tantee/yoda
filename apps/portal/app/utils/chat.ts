@@ -1,4 +1,4 @@
-import { mentionsSecretary, type ActionCard, type ConversationKind, type IntakeView, type Message } from '@yoda/shared'
+import { mentionsSecretary, parseChatFailure, type ActionCard, type ChatFailureReason, type ConversationKind, type IntakeView, type Message } from '@yoda/shared'
 
 const dayFormat = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Bangkok',
@@ -73,19 +73,35 @@ const SYSTEM_MARKERS: Record<string, string> = {
   'intake.accepted': 'chat.marker.intakeAccepted',
   'intake.sent': 'chat.marker.intakeSent',
 }
-/** `[[secretary.failed:<reason>]]`: why the secretary could not answer. */
-const SECRETARY_FAILED = new Set(['budget_exceeded', 'no_ai', 'ai_unavailable', 'ai_failed'])
+/**
+ * `[[secretary.failed:<reason>]]` (or `…:<reason>:<failure id>]]`, 1.40): why the secretary could not answer, and the
+ * AI failure log's row an admin may open.
+ */
+export function chatFailureOf(m: Pick<Message, 'authorKind' | 'text'>): { reason: ChatFailureReason; failureId: string | null } | null {
+  return m.authorKind === 'system' ? parseChatFailure(m.text) : null
+}
 
 /** The i18n key for a known `[[marker]]` / `[[marker:arg]]` system message, else null (show the text as is). */
 export function systemMarkerKey(m: Pick<Message, 'authorKind' | 'text'>): string | null {
   if (m.authorKind !== 'system') return null
+  const failed = chatFailureOf(m)
+  if (failed) return `chat.marker.secretaryFailed.${failed.reason}`
   const match = /^\[\[([a-z0-9_.]+)(?::([a-z0-9_]+))?\]\]$/.exec(m.text.trim())
   if (!match) return null
   const [, name, arg] = match
-  if (name === 'secretary.failed' && arg !== undefined) {
-    return `chat.marker.secretaryFailed.${SECRETARY_FAILED.has(arg) ? arg : 'ai_failed'}`
-  }
+  if (name === 'secretary.failed') return 'chat.marker.secretaryFailed.ai_failed'
   return arg === undefined ? (SYSTEM_MARKERS[name!] ?? null) : null
+}
+
+/** The person message a failure answers, to send again ("ลองใหม่"): the viewer's latest message before it. */
+export function retryTextFor(list: Pick<Message, 'id' | 'authorKind' | 'authorId' | 'text'>[], failureMessageId: string, meId: string | null | undefined): string | null {
+  const at = list.findIndex((m) => m.id === failureMessageId)
+  for (let i = at - 1; i >= 0; i--) {
+    const m = list[i]!
+    if (m.authorKind !== 'person') continue
+    return m.authorId === meId && m.text.trim() ? m.text : null
+  }
+  return null
 }
 
 /** Within `threshold` px of the end of a scroll container. */

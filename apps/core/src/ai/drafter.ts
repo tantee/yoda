@@ -73,6 +73,7 @@ export async function runDraft(
   try {
     const { pack, overBudget } = await buildContextPack(deps, taskId)
     const { text: raw, model } = await deps.ai.generateText({
+      feature: 'drafter',
       job: 'draft',
       projectId: task.projectId,
       taskId,

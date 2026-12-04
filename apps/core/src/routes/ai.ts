@@ -1,8 +1,9 @@
-import { AiUsage } from '@yoda/shared'
+import { AiFailureQuery, AiUsage } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { notFound, requireStaff } from '../auth/plugin.js'
+import { notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
+import { listAiFailures } from '../ai/failures.js'
 import { monthUsage } from '../ai/gateway.js'
 import { projectMembers, projects } from '../db/schema.js'
 
@@ -21,5 +22,11 @@ export function aiRoutes(app: FastifyInstance): void {
       if (!m) throw notFound()
     }
     return AiUsage.parse(await monthUsage(db, id))
+  })
+
+  /** The AI failure log (1.40): admins only (the messages are the providers' own, redacted). */
+  app.get('/admin/ai-failures', async (request) => {
+    requireAdmin(request)
+    return listAiFailures(app.deps.db, AiFailureQuery.parse(request.query))
   })
 }

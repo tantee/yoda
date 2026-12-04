@@ -13,6 +13,7 @@ import {
   type ProjectContextInput,
   type SearchInput,
   type SubmitInput,
+  type WaitReason,
 } from '@yoda/shared'
 import { and, asc, eq, inArray, lt, sql, type SQL } from 'drizzle-orm'
 import { projectContextBlock } from '../ai/project-context.js'
@@ -127,8 +128,6 @@ export async function listAvailableAgentTasks(
   files = false,
 ): Promise<AvailableTask[]> {
   if (!rc.runner.capabilities.includes('agent')) return []
-  // Write tasks (phase 5) only to runners with `agent-write` that work them.
-  const writes = write && writeRunner(rc.runner)
   const keys = new Set(repoKeys.map((k) => k.toLowerCase()))
   const visible = rc.owner.isAdmin
     ? undefined
@@ -150,24 +149,15 @@ export async function listAvailableAgentTasks(
   const spent = new Map<string, boolean>()
   const ownerWrites = new Map<string, boolean>()
   const out: AvailableTask[] = []
+  const runner: GateRunner = { capabilities: rc.runner.capabilities, version: rc.runner.version, keys, tools, write, files, unanchored }
   for (const { a, w, projectName, writeRepos } of rows) {
     if (out.length >= LIST_LIMIT) break
-    // An infra change's plan needs a runner that offers its agent `propose_infra_change` (1.29+).
-    if (a.presetKey === 'infra-change' && !infraPlanRunner(rc.runner)) continue
-    // A write task: granted, its repo still on the project's write list, and a runner that may write.
-    // The runner pushes with its owner's credentials: only a DEV or PM of the project may run its write tasks.
     if (a.writeRepoId || a.outputs.includes('merge_request')) {
-      if (!writes || !a.writeRepoId || !a.writeApprovedBy || !writeRepos.includes(a.writeRepoId)) continue
       if (!ownerWrites.has(a.projectId)) ownerWrites.set(a.projectId, await ownerMayWrite(deps.db, rc.owner, a.projectId))
-      if (!ownerWrites.get(a.projectId)) continue
     }
     const own = a.repoIds.map((id) => repoOf.get(id)).filter((r): r is RepoRow => !!r)
-    if (!own.every((r) => reaches(keys, r))) continue
-    // §5.2: every tool tag the task needs; files in or out, and meetings, only for runners that handle them.
-    if (a.needs.some((t) => !tools?.includes(t))) continue
-    if (!tools && (a.outputs.includes('artifact') || (a.attachmentIds.length && !a.textOnly) || a.agendaId)) continue
-    // A template to fill needs a runner that copies it into in/templates/ (runner-step-files §4), unless run text only.
-    if (!files && a.fileTemplateId && !a.textOnly) continue
+    // The same gates the runner queue explains (runner-queue.ts): one function, so the page never disagrees.
+    if (agentTaskBlock(a, own, writeRepos) || agentRunnerBlock(a, own, runner, ownerWrites.get(a.projectId) ?? false)) continue
     if (!spent.has(a.projectId)) spent.set(a.projectId, overBudget(await minutesUse(deps.db, a.projectId)))
     if (spent.get(a.projectId)) continue
     const preset = taskPreset(a)
@@ -187,6 +177,61 @@ export async function listAvailableAgentTasks(
     )
   }
   return out
+}
+
+/** What a runner told core in its poll, for the claim gates (runner-queue.ts records it on the runner row). */
+export type GateRunner = {
+  capabilities: string[]
+  version: string | null
+  keys: ReadonlySet<string>
+  /** Undefined from runners older than 1.24 (they never get files in or out). */
+  tools?: string[]
+  write: boolean
+  files: boolean
+  unanchored: boolean
+}
+
+type GateTask = Pick<
+  AgentTaskRow,
+  'presetKey' | 'writeRepoId' | 'writeApprovedBy' | 'outputs' | 'needs' | 'attachmentIds' | 'textOnly' | 'agendaId' | 'fileTemplateId' | 'workItemId'
+>
+
+const isWriteTask = (a: Pick<AgentTaskRow, 'writeRepoId' | 'outputs'>) => !!a.writeRepoId || a.outputs.includes('merge_request')
+
+/**
+ * The task's own reason no runner may take it (beyond its state, project and work item, which the list query
+ * checks): a write task not granted, or whose repo the project no longer lets agents write.
+ */
+export function agentTaskBlock(a: GateTask, _repos: unknown, writeRepos: string[]): WaitReason | null {
+  if (isWriteTask(a) && (!a.writeRepoId || !a.writeApprovedBy || !writeRepos.includes(a.writeRepoId))) return { code: 'write_not_granted' }
+  return null
+}
+
+/**
+ * Why this runner may not take the agent task (the first reason, in the order the list checks them), or null.
+ * `ownerWrites`: the runner's owner is a DEV or PM of the project (write tasks only). Safeguards (pause, hours,
+ * capacity) and the budget are not runner-specific gates of the list: see the claim and runner-queue.ts.
+ */
+export function agentRunnerBlock(a: GateTask, repos: Pick<RepoRow, 'path' | 'webUrl'>[], r: GateRunner, ownerWrites: boolean): WaitReason | null {
+  if (!r.capabilities.includes('agent')) return { code: 'runner_no_capability', capability: 'agent' }
+  // Tasks with no work item (knowledge refresh, chat) only for runners that handle them (1.21+).
+  if (!a.workItemId && !r.unanchored) return { code: 'runner_version', version: '1.21' }
+  // An infra change's plan needs a runner that offers its agent `propose_infra_change` (1.29+).
+  if (a.presetKey === 'infra-change' && !infraPlanRunner(r)) return { code: 'runner_version', version: INFRA_CHANGE_RUNNER_VERSION }
+  // A write task: a runner that may write (`agent-write`, 1.27+, asking for them); its owner a DEV or PM of the project.
+  if (isWriteTask(a)) {
+    if (!r.write || !writeRunner(r)) return { code: 'runner_no_write' }
+    if (!ownerWrites) return { code: 'runner_owner_cannot_write' }
+  }
+  const missing = repos.find((repo) => !reaches(r.keys, repo))
+  if (missing) return { code: 'runner_repo', repo: missing.path }
+  // §5.2: every tool tag the task needs; files in or out, and meetings, only for runners that handle them (1.24+).
+  const tool = a.needs.find((t) => !r.tools?.includes(t))
+  if (tool) return { code: 'runner_tool', tool }
+  if (!r.tools && (a.outputs.includes('artifact') || (a.attachmentIds.length && !a.textOnly) || a.agendaId)) return { code: 'runner_version', version: '1.24' }
+  // A template to fill needs a runner that copies it into in/templates/ (runner-step-files §4, 1.30+), unless run text only.
+  if (!r.files && a.fileTemplateId && !a.textOnly) return { code: 'runner_version', version: '1.30' }
+  return null
 }
 
 /** Locks the agent task's project (share) and the task row, in that order. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ActionCard, IntakeSummary, IntakeView, Message } from '@yoda/shared'
-import { applySent, groupMessages, isNearBottom, isOwnKind, orderConversations, isSecretaryTyping, liveQuestionId, mergeLatest, mergeMessages, questionLive, scrollPlan, summaryState, systemMarkerKey, threadIcon, workItemCardLink } from '../app/utils/chat'
+import { applySent, chatFailureOf, groupMessages, isNearBottom, isOwnKind, orderConversations, isSecretaryTyping, liveQuestionId, mergeLatest, mergeMessages, questionLive, scrollPlan, retryTextFor, summaryState, systemMarkerKey, threadIcon, workItemCardLink } from '../app/utils/chat'
 
 let n = 0
 function msg(over: Partial<Message> & { createdAt: string }): Message {
@@ -117,6 +117,18 @@ describe('systemMarkerKey', () => {
     expect(key('[[secretary.failed:ai_failed]]')).toBe('chat.marker.secretaryFailed.ai_failed')
     expect(key('[[secretary.failed:something_new]]')).toBe('chat.marker.secretaryFailed.ai_failed')
     expect(key('[[secretary.not_ready:x]]')).toBeNull()
+    // 1.40: the category with the failure log's id; finer reasons.
+    expect(key('[[secretary.failed:timeout:0f8fad5b-d9cb-469f-a165-70867728950e]]')).toBe('chat.marker.secretaryFailed.timeout')
+    expect(key('[[secretary.failed:tool_error]]')).toBe('chat.marker.secretaryFailed.tool_error')
+  })
+  it('chatFailureOf and retryTextFor: the failure id, and the viewer\'s own message to send again', () => {
+    const fail = msg({ authorKind: 'system', text: '[[secretary.failed:busy:0f8fad5b-d9cb-469f-a165-70867728950e]]', createdAt: at })
+    expect(chatFailureOf(fail)).toEqual({ reason: 'busy', failureId: '0f8fad5b-d9cb-469f-a165-70867728950e' })
+    expect(chatFailureOf(msg({ authorKind: 'person', text: '[[secretary.failed:busy]]', createdAt: at }))).toBeNull()
+    const mineMsg = msg({ authorKind: 'person', authorId: 'me', text: 'อยากให้ลอง design mockup ใหม่', createdAt: at })
+    const ai = msg({ authorKind: 'ai', text: 'ok', createdAt: at })
+    expect(retryTextFor([mineMsg, ai, fail], fail.id, 'me')).toBe('อยากให้ลอง design mockup ใหม่')
+    expect(retryTextFor([mineMsg, fail], fail.id, 'someone-else')).toBeNull()
   })
   it('ignores unknown markers, plain text and non-system authors', () => {
     expect(systemMarkerKey(msg({ authorKind: 'system', text: '[[nope]]', createdAt: at }))).toBeNull()

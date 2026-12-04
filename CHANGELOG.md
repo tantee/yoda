@@ -4,6 +4,37 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.40.0 — 2026-12-04
+
+Why the chat assistant failed, and why a runner task waits. One migration (`0055_ai_failures_runner_poll`: the AI
+failure log table and the runner's last poll); runners and the extension need no update.
+
+- **The chat says why the assistant failed.** Instead of one "please try again", the failure names a category in
+  Thai and English: the AI provider timed out, is busy or rate-limited, could not be reached or returned an error;
+  the AI budget is spent; the project is marked "do not send to AI"; AI is not set up; or a tool failed while
+  carrying out the answer. **ลองใหม่** sends the person's message again. LINE and Telegram get the same words. The
+  provider's own message never reaches non-admins.
+- **AI error log** (Admin → AI → บันทึกข้อผิดพลาด, `/admin/ai-errors`): every failed or refused gateway call with
+  time, feature (team chat, assistant, intake, adaptive steps, brief, drafter, knowledge, web …), project,
+  provider / model, error class, the provider's message with keys, tokens and credentials redacted, latency and the
+  request id. Filter by feature or class, search, page back; kept 30 days. Admins open a chat failure's entry from
+  the chat (**ดูบันทึกข้อผิดพลาด**). `GET /admin/ai-failures` (admins).
+- **Runner queue** (`/runner-queue`, in the rail under Projects): waiting and running runner work (agent tasks and
+  workflow steps for runners) with project, kind or preset, repos, who asked, age, state and **why it waits**,
+  worked out by the claim's own gates (the agent-task list and the queue now share one function): no runner or none
+  online, the runner lacks a capability, its owner is not a project member, it cannot reach a repo, it lacks a
+  tool, it needs a newer version, approval, write not granted, runner-minutes or AI budget, paused, on demand,
+  outside working hours, at capacity, personal subscription; or *ready* for the next poll. The runners with their
+  version, capabilities, last contact, last poll and polled repo keys and tools. Staff see their projects; admins
+  all. **Cancel** and **Re-queue** (a running task's run ends `released`, reason `requeued`). A task card's
+  **รอคิว** chip opens its row. `GET /runner-queue`, `POST /runner-queue/{agent|workflow}/:id/requeue`.
+- Core now records what each runner asks for in `list_available_tasks` (repo keys, tool tags, write, files) on the
+  runner row, at most once a minute unless it changes.
+- The cause behind the report that led to this: an agent task asked from the chat ("ให้ runner ช่วย") is offered
+  only to runners with the *Agent tasks* capability, and the runner dialog's default is *Code change* only. A
+  runner without it silently got no agent tasks (its log showed only workflow code runs), and nothing said why. The
+  queue now says *the runner lacks the "Agent tasks" capability*; add it on the Runners page.
+
 ## 1.39.0 — 2026-12-04
 
 Knowledge pages for people: entries open for reading, in a wide side panel or at their own address, and the

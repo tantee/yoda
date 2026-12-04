@@ -20,6 +20,7 @@ import { pruneSessions } from '../runners/session.js'
 import { flushBatch } from '../channel-chat/service.js'
 import { checkWorkItem, sweepProject } from '../test-env/service.js'
 import { scheduleKnowledgeRefresh } from '../agent-tasks/refresh.js'
+import { purgeAiFailures } from '../ai/failures.js'
 import { runLightAgentTask } from '../agent-tasks/light.js'
 import { queueDueImports, runImport } from '../infra/collect.js'
 import { infraReminders } from '../infra/alerts.js'
@@ -83,5 +84,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     if (n) console.info(`defect-orphan-sweep: removed ${n} orphaned objects`)
     // Yoda Reporter token rows nothing needs any more ride along with the nightly sweep.
     await pruneTokens(deps.db, new Date())
+    // The AI failure log keeps 30 days (1.40).
+    const failures = await purgeAiFailures(deps.db)
+    if (failures) console.info(`defect-orphan-sweep: removed ${failures} old AI failure log rows`)
   })
 }

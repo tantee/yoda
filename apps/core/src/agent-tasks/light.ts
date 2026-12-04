@@ -133,6 +133,7 @@ export async function runLightAgentTask(
       })
     }
     const out = await deps.ai.chat({
+      feature: 'light-run',
       job: 'draft',
       billing,
       system: LIGHT_SYSTEM,

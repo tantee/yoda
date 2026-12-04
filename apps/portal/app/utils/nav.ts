@@ -27,7 +27,7 @@ export function navGroupsFor(me: Me): NavGroup[] {
     { key: 'nav.group.mine', items: [TODO, CHAT] },
     {
       key: 'nav.group.projects',
-      items: [PROJECTS, STATUS, item('workflows', '/workflows', 'mdi-sitemap-outline'), item('infra', '/infra', 'mdi-server-outline'), item('runners', '/runners', 'mdi-server-network-outline'), TESTER],
+      items: [PROJECTS, STATUS, item('workflows', '/workflows', 'mdi-sitemap-outline'), item('infra', '/infra', 'mdi-server-outline'), item('runners', '/runners', 'mdi-server-network-outline'), item('runnerQueue', '/runner-queue', 'mdi-tray-full'), TESTER],
     },
     {
       key: 'nav.group.meetings',
@@ -85,7 +85,7 @@ export function navCount(i: NavItem, counts: MeCounts | null): string | null {
   return capCount((counts as Record<string, number>)[i.count] ?? 0)
 }
 
-const STAFF_PREFIXES = ['/todo', '/discussions', '/agendas', '/status', '/projects', '/work-items', '/workflows', '/runners', '/admin', '/tester', '/help']
+const STAFF_PREFIXES = ['/todo', '/discussions', '/agendas', '/status', '/projects', '/work-items', '/workflows', '/runners', '/runner-queue', '/admin', '/tester', '/help']
 
 export function isStaffPath(path: string): boolean {
   // A single task page (/todo/<id>) is also reached by requesters, from notifications and "answers".

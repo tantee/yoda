@@ -103,6 +103,7 @@ export async function autoTitle(deps: MemoryDeps, conversationId: string, signal
     .limit(4)
   if (!first.some((m) => m.authorKind === 'person')) return null
   const out = await deps.ai.generateText({
+    feature: 'chat-title',
     job: 'fast',
     projectId: null,
     system: TITLE_SYSTEM,
@@ -167,7 +168,7 @@ export async function summarise(deps: MemoryDeps, conversationId: string, signal
     c.summary ? `Previous summary:\n${c.summary}` : 'Previous summary: (none)',
     `New messages (oldest first):\n${lines.join('\n\n')}`,
   ].join('\n\n')
-  const out = await deps.ai.generateText({ job: 'fast', projectId: null, system: SUMMARY_SYSTEM, prompt, maxOutputTokens: 1500, signal })
+  const out = await deps.ai.generateText({ feature: 'chat-summary', job: 'fast', projectId: null, system: SUMMARY_SYSTEM, prompt, maxOutputTokens: 1500, signal })
   const summary = clip(out.text.trim(), SUMMARY_MAX_CHARS)
   if (!summary) return false
   const updated = await db
