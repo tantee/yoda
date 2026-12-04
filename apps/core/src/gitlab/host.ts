@@ -1,4 +1,4 @@
-import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection } from '../code-hosts/host.js'
+import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection } from '../code-hosts/host.js'
 import type { GitLabClient } from './client.js'
 
 /**
@@ -108,6 +108,17 @@ export class GitLabHost implements CodeHost {
     const base = (await this.client.mergeBase(repo.externalId, ancestor, head)).toLowerCase()
     const a = ancestor.toLowerCase()
     return base === a || (a.length >= 7 && base.startsWith(a))
+  }
+
+  async failedChecks(repo: HostRepoRef, at: { pipelineId: number | null; sha: string | null }, maxJobs = 3): Promise<HostFailedCheck[]> {
+    if (!at.pipelineId) return []
+    const jobs = await this.client.pipelineFailedJobs(repo.externalId, at.pipelineId, maxJobs)
+    const out: HostFailedCheck[] = []
+    for (const j of jobs.slice(0, maxJobs)) {
+      const log = await this.client.jobTrace(repo.externalId, j.id).catch(() => '')
+      out.push({ name: j.stage ? `${j.stage}: ${j.name}` : j.name, url: j.web_url ?? null, log: logTail(log, FAILED_LOG_CHARS) })
+    }
+    return out
   }
 
   async readFile(repo: HostRepoRef, path: string, ref: string, maxBytes = READ_FILE_MAX_BYTES): Promise<string> {

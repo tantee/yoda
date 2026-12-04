@@ -579,6 +579,56 @@ export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: stri
   return { dir, gitDir, clone, remoteUrl, cleanup }
 }
 
+/**
+ * D8: a kept worktree that a follow-up continues. Fetches origin, then brings the worktree to what origin has on
+ * `branch` when someone pushed on top of the runner's last push (fast-forward) or rewrote the branch (reset). Work of
+ * this session not pushed yet (a parked run) is left as it is. Returns a note for the agent, or null when nothing
+ * changed. A failed fetch is an `EnvironmentError`.
+ */
+export async function refreshKeptWorkspace(ws: Workspace, branch: string): Promise<string | null> {
+  await fetchOrigin(ws.clone, ws.remoteUrl).catch(async (err: unknown) => {
+    const e = await withCredentialHint(err, ws.remoteUrl)
+    throw e instanceof EnvironmentError ? e : new EnvironmentError(e instanceof Error ? e.message : String(e))
+  })
+  const remote = await git(ws.clone, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => null)
+  if (!remote) return null
+  const local = await inWorktree(ws, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  if (local === remote) return null
+  const ancestor = (a: string, b: string) => inWorktree(ws, ['merge-base', '--is-ancestor', a, b]).then(
+    () => true,
+    () => false,
+  )
+  if (await ancestor(remote, local)) return null
+  if (await ancestor(local, remote)) {
+    const n = await inWorktree(ws, ['rev-list', '--count', `${local}..${remote}`]).catch(() => '?')
+    await inWorktree(ws, ['merge', '--ff-only', '--quiet', remote]).catch(() => inWorktree(ws, ['reset', '--hard', '--quiet', remote]))
+    return `Someone pushed ${n} commit(s) on top of your last push to ${branch}; your worktree now has them (\`git log ${local.slice(0, 12)}..HEAD\`). Read them before you change anything.`
+  }
+  await inWorktree(ws, ['reset', '--hard', '--quiet', remote])
+  return `The branch ${branch} was rewritten on the server since your last push (your last commit was ${local.slice(0, 12)}); your worktree now matches the server. Check \`git log\` before you change anything.`
+}
+
+/**
+ * D9: removes a kept worktree (`dir` under workRoot, of the clone at `clone`) and its local branch. Never one a run
+ * of this process is using. Never throws.
+ */
+export async function removeKeptWorktree(cfg: RunnerConfig, k: { clone: string; dir: string; branch: string }): Promise<void> {
+  if (!isInside(cfg.workRoot, k.dir) || [...activeWorktrees].some((d) => real(d) === real(k.dir))) return
+  const gitDir = existsSync(k.clone) ? await worktreeGitDir(k.clone, k.dir).catch(() => null) : null
+  if (gitDir) await restoreDotGit({ dir: k.dir, gitDir }).catch(() => undefined)
+  if (existsSync(k.clone)) await git(k.clone, ['worktree', 'remove', '--force', k.dir]).catch(() => undefined)
+  await rm(k.dir, { recursive: true, force: true }).catch(() => undefined)
+  const parent = dirname(k.dir)
+  if (isInside(cfg.workRoot, parent) && (await readdir(parent).catch(() => ['?'])).length === 0) await rmdir(parent).catch(() => undefined)
+  if (!existsSync(k.clone)) return
+  await git(k.clone, ['worktree', 'prune']).catch(() => undefined)
+  const inUse = (await worktrees(k.clone).catch(() => [])).some((w) => w.branch === `refs/heads/${k.branch}`)
+  if (!inUse) await git(k.clone, ['branch', '-D', k.branch]).catch(() => undefined)
+}
+
+/** Is the worktree at `dir` in use by a run of this process? */
+export const worktreeInUse = (dir: string) => [...activeWorktrees].some((d) => real(d) === real(dir))
+
 /** Forgets a worktree of this process without removing it (a run kept for its runner to continue later). */
 export function releaseWorktree(ws: Workspace): void {
   activeWorktrees.delete(ws.dir)

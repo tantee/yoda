@@ -16,6 +16,8 @@ export const WaitReasonCode = z.enum([
   'ai_budget',
   'parked',
   'ai_gave_up',
+  // D8: a follow-up waits for the runner that holds its agent session (with `runner` and `until`).
+  'waiting_for_home_runner',
   // The runners
   'no_runner',
   'no_runner_online',
@@ -50,6 +52,8 @@ export const WaitReason = z.object({
   tool: z.string().optional(),
   version: z.string().optional(),
   capability: z.string().optional(),
+  /** `waiting_for_home_runner`: when other runners may take it. */
+  until: z.string().optional(),
 })
 export type WaitReason = z.infer<typeof WaitReason>
 

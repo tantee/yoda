@@ -13,6 +13,7 @@ import type {
   KnowledgeSource,
   StepFile,
   StepFileLeftOut,
+  PackSession,
 } from '@yoda/shared'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -32,6 +33,7 @@ import {
   workflowTemplates,
   workItemRepos,
   workItems,
+  workSessions,
 } from '../db/schema.js'
 import { raiseFromRunnerTask } from '../discussions/service.js'
 import { workItemShortId } from '../gitlab/webhook.js'
@@ -52,6 +54,7 @@ import { contactAt, liveAt } from './hold.js'
 import { previousAttempts } from './handover.js'
 import { aiTitleOf } from '../defects/ai-view.js'
 import { packFiles } from './run-files.js'
+import { keepsSessions, packSession, recordSession } from './sessions.js'
 
 export type { RunCode }
 
@@ -79,7 +82,13 @@ export function branchFor(workItemId: string, title: string): string {
   return `yoda/${workItemShortId(workItemId)}-${slug || 'work'}`
 }
 
-async function runCode(db: RunnerDeps['db'], item: Pick<WorkItemRow, 'id' | 'title' | 'projectId'>): Promise<RunCode> {
+/** The template task's capability (null without one). */
+async function capabilityOf(tx: Tx, item: WorkItemRow, task: { stepKey: string; templateTaskKey: string }): Promise<TemplateTask['capability'] | null> {
+  const def = (await templateById(tx, item.templateId)) as WorkflowTemplateDef | null
+  return def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.capability ?? null
+}
+
+async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' | 'title' | 'projectId'>): Promise<RunCode> {
   const rows = await db
     .select({
       repoId: projectRepos.id,
@@ -131,10 +140,18 @@ export async function getContextPack(
   deps: RunnerWorkDeps,
   rc: RunnerCtx,
   runId: string,
-): Promise<{ text: string; pack: ContextPack; code: RunCode; capability: TemplateTask['capability'] | null; files: StepFile[]; filesLeftOut: StepFileLeftOut[] }> {
+): Promise<{
+  text: string
+  pack: ContextPack
+  code: RunCode
+  capability: TemplateTask['capability'] | null
+  files: StepFile[]
+  filesLeftOut: StepFileLeftOut[]
+  session?: PackSession
+}> {
   const run = await requireLiveRun(deps.db, rc, runId, nowOf(deps))
   const [row] = await deps.db
-    .select({ projectId: tasks.projectId, stepKey: tasks.stepKey, templateTaskKey: tasks.templateTaskKey, item: workItems })
+    .select({ projectId: tasks.projectId, workItemId: tasks.workItemId, stepKey: tasks.stepKey, templateTaskKey: tasks.templateTaskKey, item: workItems })
     .from(tasks)
     .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
     .where(eq(tasks.id, run.taskId))
@@ -147,7 +164,15 @@ export async function getContextPack(
     def?.steps.find((s) => s.key === row.stepKey)?.tasks.find((t) => t.key === row.templateTaskKey)?.capability ?? null
   // What earlier runs of this task did (they failed, expired after the hold, or were released), so this one
   // continues and does not repeat side effects.
-  const handover = await previousAttempts(deps.db, { kind: 'task', taskId: run.taskId, currentRunId: run.id, code: capability === 'code-change' })
+  // D8: a code run continues the agent session this runner holds, or starts one (with the last session's digest).
+  const sess = capability === 'code-change' ? await packSession(deps.db, rc, run, row) : null
+  const handover = await previousAttempts(deps.db, {
+    kind: 'task',
+    taskId: run.taskId,
+    currentRunId: run.id,
+    code: capability === 'code-change',
+    digest: sess?.digest ?? null,
+  })
   // The code and handover sections count toward the prompt budget.
   const maxChars = PACK_MAX_CHARS - renderCode(code).length - 1 - (handover ? handover.length + 1 : 0)
   try {
@@ -155,7 +180,7 @@ export async function getContextPack(
     const text = renderContextPack(pack, code)
     // The step's real files (runner-step-files §2): the runner copies them into in/ and lists them in the prompt.
     const { files, filesLeftOut } = await packFiles(deps, rc, runId)
-    return { text: handover ? `${text}\n${handover}` : text, pack, code, capability, files, filesLeftOut }
+    return { text: handover ? `${text}\n${handover}` : text, pack, code, capability, files, filesLeftOut, ...(sess ? { session: sess.session } : {}) }
   } catch (err) {
     if (err instanceof AiRefused && err.reason === 'no_ai') throw invalidState('no_ai')
     throw err
@@ -312,6 +337,10 @@ export async function submitResult(deps: RunnerDeps, rc: RunnerCtx, input: Submi
     }
     const { run, task, item } = live
     const how = workable(rc, item, task)
+    // D8/D9: the session the run used, and whether this runner keeps it for a follow-up.
+    if (input.session && keepsSessions(rc.runner) && (await capabilityOf(tx, item, task)) === 'code-change') {
+      await recordSession(tx, rc, task, (await runCode(tx, item)).branch, input.session)
+    }
     let outcome: SubmitOutcome
     if (how?.ai) {
       const done = await submitRunnerResult(ctx, task.id, input.text, { model: input.usage?.model ?? null, runId: run.id, ...(input.tests ? { tests: input.tests } : {}) })
@@ -424,9 +453,19 @@ export async function askHuman(deps: RunnerDeps, rc: RunnerCtx, input: AskHumanI
       options,
       requestBrief: options.length === 0,
     })
+    // D8: a code run's runner keeps its worktree and session while the question is open; the answer goes back to it.
+    const home = keepsSessions(rc.runner) && (await capabilityOf(tx, item, task)) === 'code-change'
+    if (home) {
+      const [ws] = await tx
+        .select({ runnerId: workSessions.runnerId, sessionId: workSessions.sessionId })
+        .from(workSessions)
+        .where(and(eq(workSessions.workItemId, task.workItemId), eq(workSessions.templateTaskKey, task.templateTaskKey)))
+      const id = ws && ws.runnerId === rc.runner.id ? ws.sessionId : run.id
+      await recordSession(tx, rc, task, (await runCode(tx, item)).branch, { id, kept: true })
+    }
     await tx
       .update(tasks)
-      .set({ parkedDiscussionId: discussionId, state: 'open', updatedAt: sql`now()` })
+      .set({ parkedDiscussionId: discussionId, state: 'open', updatedAt: sql`now()`, ...(home ? { homeRunnerId: rc.runner.id, homeUntil: null } : {}) })
       .where(eq(tasks.id, task.id))
     await endRun(ctx, run.id, { state: 'parked', event: 'run.parked', reason: 'asked_human', payload: { discussionId }, reopen: false })
     // The PMs hear of a raise, never the raiser; the owner's own runner asked, so they are told too.

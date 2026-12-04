@@ -21,7 +21,7 @@ export class FakeGitHub {
   readonly comments = new Map<string, string[]>()
   readonly pulls = new Map<number, FakePull[]>()
   readonly timeline = new Map<string, unknown[]>()
-  readonly checkRuns = new Map<string, { status: string; conclusion: string | null }[]>()
+  readonly checkRuns = new Map<string, { status: string; conclusion: string | null; name?: string; html_url?: string; output?: { title?: string; summary?: string; text?: string } }[]>()
   readonly statuses = new Map<string, { state: string }[]>()
   /** Branch protection (`GET …/branches/:b/protection`) and environment protection rules (`GET …/environments/:name`), by `<repoId>/<name>`. */
   readonly branchProtection = new Map<string, { allow_force_pushes: { enabled: boolean } }>()

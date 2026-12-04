@@ -11,6 +11,7 @@ import { recordEvent, type WorkCtx } from './context.js'
 import { guardText, REPEATED_REWORK, reworkCount } from './guards.js'
 import { gateOpened, testUrlForTask } from '../test-env/service.js'
 import { queueWorkflowAgentTask } from '../agent-tasks/workflow.js'
+import { setHomeRunner } from '../runners/sessions.js'
 
 export async function createTaskAttempt(
   ctx: WorkCtx,
@@ -131,6 +132,8 @@ export async function createTaskAttempt(
     if (guard) await notifyTaskProposed(ctx, { ...base, taskTitle: input.task.title.th, reason: guardText({ reason: guard }) })
   }
 
+  // D8: a follow-up on a code task goes first to the runner that holds its agent session.
+  if (input.executor === 'ai') await setHomeRunner(tx, taskId, input.workItemId, input.task.key)
   if (input.task.gate === 'test-deployment') await gateOpened(ctx, input.workItemId, input.projectId)
   // AI drafting runs after commit; a noAi project gets no AI calls at all (its AI tasks wait for a person).
   if (input.executor === 'ai' && input.task.capability === 'draft-text') {

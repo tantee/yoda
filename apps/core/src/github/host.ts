@@ -1,5 +1,5 @@
 import type { PipelineStatus } from '@yoda/shared'
-import { decodeFile, READ_FILE_MAX_BYTES, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection } from '../code-hosts/host.js'
+import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection } from '../code-hosts/host.js'
 import { GitHubError, type GitHubAs, type GitHubClient } from './client.js'
 
 /**
@@ -23,7 +23,7 @@ type GhPull = {
   head: { ref: string; sha: string; repo?: { id: number } | null }
   base: { ref: string; repo: { id: number } }
 }
-type GhCheckRun = { status: string; conclusion: string | null }
+type GhCheckRun = { status: string; conclusion: string | null; name?: string; html_url?: string | null; output?: { title?: string | null; summary?: string | null; text?: string | null } | null }
 type GhStatus = { state: string }
 
 /** `owner/repo`, each segment GitHub's characters, never `.` or `..` (a URL parser would collapse those). */
@@ -290,6 +290,21 @@ export class GitHubHost implements CodeHost {
     const runs = (await this.client.request<{ check_runs: GhCheckRun[] }>('GET', `/repos/${enc(repo.path)}/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`, undefined, { as })).data.check_runs
     const combined = (await this.client.request<{ statuses: GhStatus[] }>('GET', `/repos/${enc(repo.path)}/commits/${encodeURIComponent(sha)}/status?per_page=100`, undefined, { as })).data.statuses
     return aggregateChecks(runs ?? [], combined ?? [])
+  }
+
+  /** The commit's failed check runs with their output (GitHub keeps Actions logs in zip archives; the output is what it says). */
+  async failedChecks(repo: HostRepoRef, at: { pipelineId: number | null; sha: string | null }, maxJobs = 3): Promise<HostFailedCheck[]> {
+    if (!at.sha) return []
+    const as = this.as(repo)
+    const runs = (await this.client.request<{ check_runs: GhCheckRun[] }>('GET', `/repos/${enc(repo.path)}/commits/${encodeURIComponent(at.sha)}/check-runs?per_page=100`, undefined, { as })).data.check_runs ?? []
+    return runs
+      .filter((r) => r.conclusion === 'failure' || r.conclusion === 'timed_out')
+      .slice(0, maxJobs)
+      .map((r) => ({
+        name: r.name ?? 'check',
+        url: r.html_url ?? null,
+        log: logTail([r.output?.title, r.output?.summary, r.output?.text].filter(Boolean).join('\n'), FAILED_LOG_CHARS),
+      }))
   }
 
   /**

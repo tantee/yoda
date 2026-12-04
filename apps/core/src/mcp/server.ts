@@ -30,12 +30,14 @@ import {
   RecordInfraVerificationInput,
   ReportInfraStepInput,
   ReportSnapshotInput,
+  KeptSessionsInput,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
 import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
-import { claimTask, heartbeat, listAvailableTasks, myRuns, releaseRun, type RunnerCtx } from '../runners/claims.js'
+import { claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
+import { keptSessions } from '../runners/sessions.js'
 import { openMergeRequest } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
@@ -100,8 +102,8 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
           i.runId,
           () => getAgentContextPack(deps, rc, i.runId),
           async () => {
-            const { text, code, capability, files, filesLeftOut } = await getContextPack(deps, rc, i.runId)
-            return { text, code, capability, files, filesLeftOut }
+            const { text, code, capability, files, filesLeftOut, session } = await getContextPack(deps, rc, i.runId)
+            return { text, code, capability, files, filesLeftOut, ...(session ? { session } : {}) }
           },
         ),
     }),
@@ -234,6 +236,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         "Infra change tasks only: record the plan of the change you prepared (you never apply it). Give a one-line summary (Thai first), each field from → to, every affected asset (kind and the name infra_context shows: only the change's scope), the dry run you ran with its output, the expected downtime, how to roll it back, the checks that prove it worked, the routine action it is if any, and for a direct test-environment change the infra-control-panel action (instance, templateId, images, reseed). Never a secret value. Call again to replace the plan. People approve it before anything is applied. Returns { changeId, affectedAssets }.",
       input: ProposeInfraChangeInput,
       run: (i) => proposeInfraChange(deps, rc, i),
+    }),
+    kept_sessions: tool({
+      description:
+        "Runner housekeeping (D9): list the agent sessions whose worktrees you keep for follow-ups (and those you dropped yourself to stay under your disk cap). Core answers which to drop now: the work item closed, its merge request merged or closed, idle for 7 days, or another runner holds it. Returns { drop }.",
+      input: KeptSessionsInput,
+      run: (i) => keptSessions(deps.db, rc, i, nowOf(deps)),
     }),
     release_task: tool({
       description:
