@@ -110,6 +110,8 @@ import {
   type ChatAgentSettings,
   type ChatTrace,
   type ProjectChatAgent,
+  type SendBackState,
+  type DevProfile,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -283,6 +285,8 @@ export const workItems = pgTable(
      * item only (adaptDefinition); cleared when the item switches workflow.
      */
     adaptations: jsonb('adaptations').$type<ItemAdaptations>().notNull().default(sql`'{"added":[],"skipped":[],"autoSkipped":[]}'::jsonb`),
+    /** Large projects D14: the item was sent back from `from` to `to` and returns to `from` once `to` is done. */
+    sendBack: jsonb('send_back').$type<SendBackState>(),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -555,7 +559,7 @@ export const attachments = pgTable(
     check('attachments_owner_check', sql`${t.projectId} is not null or ${t.conversationId} is not null`),
     check('attachments_format_check', sql`${t.format} in (${list(ArtifactFormat.options)})`),
     index('attachments_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
-    check('attachments_role_check', sql`${t.role} in (${list(AttachmentRole.options)})`),
+    check('attachments_role_check', sql`${t.role} in (${list([...AttachmentRole.options, 'evidence'])})`),
   ],
 )
 
@@ -720,6 +724,8 @@ export const projectRepos = pgTable(
     connectionId: uuid('connection_id').references((): AnyPgColumn => codeHostConnections.id, { onDelete: 'restrict' }),
     /** GitHub App repos: the installation whose token reaches it (null for GitLab and token connections). */
     installationId: bigint('installation_id', { mode: 'number' }),
+    /** Large projects D11: the repo's dev profile from the project settings (a `.yoda/dev.yml` in the repo wins). */
+    devProfile: jsonb('dev_profile').$type<DevProfile>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -954,6 +960,8 @@ export const runnerSettings = pgTable(
     id: integer('id').primaryKey().default(1),
     paused: boolean('paused').notNull().default(false),
     allowPersonalUnattended: boolean('allow_personal_unattended').notNull().default(false),
+    /** D12: runners may run the agent's checks outside a sandbox container (an admin's choice; off). */
+    allowUnsandboxedChecks: boolean('allow_unsandboxed_checks').notNull().default(false),
   },
   (t) => [check('runner_settings_single_row', sql`${t.id} = 1`)],
 )

@@ -280,9 +280,9 @@ describe('revoking a runner with running work', () => {
 describe('/admin/runner-settings', () => {
   it('admin reads and updates; staff get 403; an empty patch is 422', async () => {
     const get = await app.inject({ url: '/admin/runner-settings', headers: auth(boss) })
-    expect(get.json()).toEqual({ paused: false, allowPersonalUnattended: false })
+    expect(get.json()).toEqual({ paused: false, allowPersonalUnattended: false, allowUnsandboxedChecks: false })
     const patch = await app.inject({ method: 'PATCH', url: '/admin/runner-settings', headers: auth(boss), payload: { paused: true } })
-    expect(patch.json()).toEqual({ paused: true, allowPersonalUnattended: false })
+    expect(patch.json()).toEqual({ paused: true, allowPersonalUnattended: false, allowUnsandboxedChecks: false })
     const [row] = await (await testDb()).select().from(runnerSettings)
     expect(row!.paused).toBe(true)
     expect((await app.inject({ method: 'PATCH', url: '/admin/runner-settings', headers: auth(boss), payload: {} })).statusCode).toBe(422)

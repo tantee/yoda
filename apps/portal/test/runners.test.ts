@@ -97,6 +97,8 @@ describe('runner labels', () => {
     'runners.tokenOnce',
     'runners.settings.allowPersonalUnattended',
     'runners.settings.personalCaveat',
+    'runners.settings.allowUnsandboxedChecks',
+    'runners.settings.unsandboxedCaveat',
     'runners.settings.pauseAll',
     'workItems.waitingForRunner',
     'todo.waitingForRunner',

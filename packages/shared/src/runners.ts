@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { KnowledgeDueReason, KnowledgeSources, KnowledgeType } from './knowledge.js'
 import { AgentResult, ArtifactFormat, RunnerToolTag } from './agent-tasks.js'
+import { RunTests } from './run-tests.js'
 
 const uuid = z.string().uuid()
 
@@ -158,7 +159,15 @@ export type RunnerRepo = z.infer<typeof RunnerRepo>
 export const RunnerInfo = z.object({ runner: RunnerSelf, repos: z.array(RunnerRepo), serverTime: z.string() })
 export type RunnerInfo = z.infer<typeof RunnerInfo>
 
-export const RunnerSettings = z.object({ paused: z.boolean(), allowPersonalUnattended: z.boolean() })
+export const RunnerSettings = z.object({
+  paused: z.boolean(),
+  allowPersonalUnattended: z.boolean(),
+  /**
+   * D12: runners may run a dev profile's checks (the agent's code) outside a sandbox container. Off by default: a runner
+   * set to `"verifySandbox": "none"` then skips its checks (`not_run`). Admins only, after weighing the risk.
+   */
+  allowUnsandboxedChecks: z.boolean(),
+})
 export type RunnerSettings = z.infer<typeof RunnerSettings>
 
 export const AgentRunState = z.enum(['running', 'succeeded', 'failed', 'expired', 'parked', 'released'])
@@ -400,6 +409,11 @@ export const AttachArtifactInput = RunRef.extend({
   content: z.string().max(5_000_000).optional(),
   contentBase64: z.string().max(28_000_000).optional(),
   previewOf: z.string().trim().max(120).optional(),
+  /**
+   * Evidence of a code run (D13, runner 1.42+): a screenshot (png, jpg, webp), a short video (webm, mp4) or a text log
+   * (txt, log), kept on the task with the run (`role: evidence`), not the step's result file. At most 10 per run.
+   */
+  evidence: z.boolean().optional(),
 })
 export type AttachArtifactInput = z.infer<typeof AttachArtifactInput>
 
@@ -418,11 +432,15 @@ export type ArtifactTemplateInput = z.infer<typeof ArtifactTemplateInput>
 export const ProgressInput = RunRef.extend({ note: z.string().min(1).max(4000) })
 export type ProgressInput = z.infer<typeof ProgressInput>
 
+
+
 export const OpenMrInput = RunRef.extend({
   repoId: uuid,
   sourceBranch: z.string().min(1),
   title: z.string().min(1).max(200),
   description: z.string().max(20000),
+  /** Open it as a draft (runner 1.42+): the runner's check of the tests failed (D12). */
+  draft: z.boolean().optional(),
   /** The commit the runner pushed (runner 1.27+): an agent write task records the push with it (`agent_task.pushed`). */
   commit: z
     .string()
@@ -436,6 +454,8 @@ export const SubmitInput = RunRef.extend({
   usage: RunUsage.optional(),
   /** An agent task's structured result (core derives one from `text` when absent). */
   agent: AgentResult.optional(),
+  /** A code run's test check (runner 1.42+): `failing` keeps the task for a person instead of accepting it (D12). */
+  tests: RunTests.optional(),
   /**
    * The branch the runner pushed for an agent task (runner 1.27+). Only a task with repo write may push, and only its
    * own `yoda/agent-*` branch: any other run that reports one fails and is logged (§6.1).

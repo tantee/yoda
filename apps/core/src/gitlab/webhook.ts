@@ -95,6 +95,9 @@ const MrHook = z.object({
     merge_commit_sha: z.string().max(64).nullish(),
     squash_commit_sha: z.string().max(64).nullish(),
     last_commit: z.object({ id: z.string().max(64) }).nullish(),
+    /** Draft MRs (GitLab 13.x+; `work_in_progress` on older ones): a draft does not accept the code task (D12). */
+    draft: z.boolean().nullish(),
+    work_in_progress: z.boolean().nullish(),
   }),
 })
 
@@ -292,6 +295,7 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope:
     sourceBranch: a.source_branch,
     description: a.description ?? '',
     sourceProjectId: a.source_project_id ?? null,
+    draft: a.draft ?? a.work_in_progress ?? undefined,
     scope,
     // The commit on the target branch: the merge commit, the squash commit, or (a fast-forward merge) the head.
     mergeCommitSha: a.state === 'merged' ? (a.merge_commit_sha ?? a.squash_commit_sha ?? a.last_commit?.id ?? null) : null,
@@ -355,7 +359,7 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
       .onConflictDoNothing()
       .returning()
     let row = inserted
-    let prev: { state: string; workItemId: string | null } | null = null
+    let prev: { state: string; workItemId: string | null; draft: boolean } | null = null
     if (!row) {
       const [old] = await ctx.tx
         .select()
@@ -386,7 +390,12 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
     if (!mr.workItemId) continue
     const stateChanged = !prev || prev.state !== mr.state
     const newlyLinked = !prev || prev.workItemId !== mr.workItemId
-    if (!stateChanged && !newlyLinked) continue
+    // A draft marked ready (D12): the effect runs again, so the ready change may accept the code task.
+    const readied = !!prev?.draft && !mr.draft && mr.state === 'opened'
+    if (!stateChanged && !newlyLinked) {
+      if (readied && !ctx.jobs.some((j) => j.name === 'gitlab-mr-effect' && j.id === mr.id)) ctx.jobs.push({ name: 'gitlab-mr-effect', id: mr.id })
+      continue
+    }
     await recordEvent(ctx, {
       type: MR_EVENT[mr.state as MergeRequestState],
       projectId: repo.projectId,

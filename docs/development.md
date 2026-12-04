@@ -262,6 +262,51 @@ file kept as `config.json.v1.bak`; a file that cannot be written (a read-only mo
 time. `yoda-runner config show` prints the config with the tokens masked, and warns about `bypassPermissions` or a
 plain-http `coreUrl` off this machine.
 
+**Checks and evidence (1.42).** On a code change the runner reads the repository's dev profile from
+`origin/<default branch>` (`.yoda/dev.yml`, `.yaml` or `.json`; else the project's setting from core; never the
+agent's worktree) and gives it to the agent. With `"verify": true` it then runs `install`, `typecheck`, `lint` and
+`test` itself (`{files}` and `{port}` are filled in). Failures go back to the agent in the same session up to
+`verifyRetries` times (0–5, default 2); each check stops after `verifyTimeoutMinutes` (default 20). Still failing:
+the merge request is a draft and the result carries `tests.status: failing`, so core waits for a person (a DEV or PM
+who is not the item's requester, creator or owner, nor the runner's owner, may continue with a reason).
+
+**The checks run the agent's code** (package scripts, install hooks, the tests it wrote), so a prompt-injected agent
+could use them to read files or credentials on the runner's machine. They are therefore **off by default**
+(`"verify": false`, the result says `not_run`) and, when on, run in a throwaway container:
+
+- `"verifySandbox": "docker"` (default) or `"podman"`, image `"verifyImage"` (default `node:22-bookworm`; it needs the
+  project's toolchain). Only the worktree (read-write) and its git directories (read-only) are mounted, at their own
+  paths: no home directory, SSH agent, credentials or runner config. `HOME` is a temporary folder, the environment is
+  `CI=true` plus the names in `"verifyEnv"` (e.g. a registry mirror), all capabilities are dropped, no privilege
+  escalation, `"verifyMemory"` (4g), `"verifyCpus"` (2) and 1024 processes. Only `install` has network (for package
+  registries; `"verifyInstallNetwork": false` turns it off); the other checks have none. A check that times out or is
+  stopped has its container removed.
+- If the engine is not available the checks are skipped (`not_run`, the reason in `runner-checks.txt`); they never
+  fall back to the machine itself.
+- `"verifySandbox": "none"` runs them on the machine as the runner's user, with only basic variables (`PATH`, `HOME`,
+  locale, …) and `"verifyEnv"`. They run only when an admin also turns on **Runners → settings → Allow runners to
+  check code without a sandbox**; otherwise they are skipped. Use it only on a machine set aside for runner work.
+
+The agent writes screenshots to an `evidence` folder beside its worktree; the runner uploads them and
+`runner-checks.txt` as evidence (png, jpg, webp, webm, mp4, txt, log; at most 10 per run). Text and log files are
+redacted (tokens, keys, passwords, cookie and query values, Thai ID and HN numbers) by the runner and again by core,
+and a "do not send to AI" project's evidence is never given to AI. The profile's `url` must be a loopback address or
+the project's test environment host; another one (production in particular) is ignored by the runner and refused in
+the project settings.
+
+```yaml
+# .yoda/dev.yml (on the default branch; every key is optional)
+install: pnpm install --frozen-lockfile
+typecheck: pnpm typecheck
+lint: pnpm lint
+test: pnpm test
+testChanged: pnpm vitest related {files} --run
+start: pnpm dev
+url: http://localhost:3000
+seed: pnpm db:seed:fake        # made-up data only
+ui: [apps/web/**]
+```
+
 **On demand vs unattended.**
 
 - `yoda-runner work <taskId>` claims one task now (your own assigned task, or an AI task in the

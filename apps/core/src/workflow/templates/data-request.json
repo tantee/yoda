@@ -114,6 +114,9 @@
         "th": "ทีมกำลังตรวจข้อมูล",
         "en": "The team is checking the data"
       },
+      "sendBackTo": [
+        "prepare"
+      ],
       "tasks": [
         {
           "key": "check-data",

@@ -101,6 +101,7 @@ const earlier = computed(() => {
   const i = step.value.tasks.findIndex(x => x.key === task.value!.key)
   return step.value.tasks.slice(0, i).map(x => ({ key: x.key, title: x.title }))
 })
+const earlierSteps = computed(() => (def.value && selected.value ? def.value.steps.slice(0, selected.value.step) : []))
 function select(s: { step: number; task?: string }) {
   selected.value = s
   if (!mdAndUp.value) panelOpen.value = true
@@ -462,6 +463,7 @@ const scopeLine = computed(() => {
                 :edge="selected?.step === 0 || selected?.step === def.steps.length - 1"
                 :readonly="!editable"
                 :problems="problemsAt(problems, step.key)"
+                :earlier-steps="earlierSteps"
                 @update="updateStep"
               />
             </div>
@@ -489,6 +491,7 @@ const scopeLine = computed(() => {
           :edge="selected?.step === 0 || selected?.step === def.steps.length - 1"
           :readonly="!editable"
           :problems="problemsAt(problems, step.key)"
+          :earlier-steps="earlierSteps"
           @update="updateStep"
         />
         <template #actions>

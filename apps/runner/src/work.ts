@@ -1,14 +1,16 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, splitAgentResult, type AgentResult, type RunnerCapability, type RunUsage, type StepFile } from '@yoda/shared'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, type AgentResult, type RunnerCapability, type RunTests, type RunUsage, type StepFile } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { commitLeftovers, EnvironmentError, hasNewCommits, headCommit, prepareWorkspace, pushBranch, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, hasNewCommits, headCommit, prepareWorkspace, pushBranch, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
 import { buildAgentPrompt, buildPrompt } from './prompt.js'
 import { SessionSink, type SinkOptions } from './session.js'
+import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
+import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 
 export type WorkDeps = {
   cfg: RunnerConfig
@@ -237,6 +239,55 @@ class Stop extends Error {
   }
 }
 
+/** Added to a code run's result when the runner's checks still fail (D12): the task waits for a person. */
+export const TESTS_FAILING =
+  'การตรวจของ runner ไม่ผ่าน (เทสต์/lint/typecheck): งานนี้รอคนตัดสิน ส่งต่อทั้งที่ไม่ผ่านได้โดยระบุเหตุผล หรือส่งให้ AI แก้อีกครั้ง / The runner\'s checks fail: a person decides (continue with a reason, or send it to the AI again).'
+
+/** Usage of two agent sessions of one run, added up (a field missing on either side is dropped). */
+function addUsage(a: RunUsage | undefined, b: RunUsage | undefined): RunUsage | undefined {
+  if (!a || !b) return a ?? b
+  const sum = (x?: number, y?: number) => (x === undefined || y === undefined ? undefined : x + y)
+  return { model: b.model ?? a.model, inputTokens: sum(a.inputTokens, b.inputTokens), outputTokens: sum(a.outputTokens, b.outputTokens), costUsd: sum(a.costUsd, b.costUsd) }
+}
+
+/** The "Evidence" section of a code run's merge request (D13): the checks, and where the files are. */
+export function evidenceSection(tests: RunTests): string {
+  const head = tests.status === 'passing' ? '✅ checks pass' : tests.status === 'failing' ? '❌ checks fail (draft: a person decides)' : 'checks not run by the runner'
+  const rows = tests.checks.map((c) => `| ${c.name} | \`${c.command.replace(/[|`]/g, ' ')}\` | ${c.ok ? 'pass' : 'fail'} |`)
+  return [
+    '## Evidence',
+    '',
+    `${head}${tests.retries ? `, after ${tests.retries} fix round(s)` : ''} · dev profile: ${tests.profile}`,
+    ...(rows.length ? ['', '| check | command | result |', '|---|---|---|', ...rows] : []),
+    ...(tests.evidence.length ? ['', `Files (${tests.evidence.length}) are on the work item in Yoda: ${tests.evidence.join(', ')}`] : []),
+  ].join('\n')
+}
+
+/**
+ * Attaches a code run's evidence (D13): the files in `dir` of an evidence type (screenshots, videos, text), at most 10,
+ * 20 MB each, through `attach_artifact` with `evidence`. Returns the names attached; a failure is logged and skipped.
+ */
+export async function uploadEvidence(core: Pick<CoreClient, 'attachArtifact'>, runId: string, dir: string, log: (line: string) => void): Promise<string[]> {
+  const files = (await listFiles(dir)).filter((f) => evidenceContentType(f)).sort()
+  const attached: string[] = []
+  for (const f of files) {
+    if (attached.length >= ARTIFACT_MAX_FILES) break
+    const path = join(dir, f)
+    const size = (await stat(path)).size
+    if (!size || size > ARTIFACT_MAX_BYTES) continue
+    try {
+      const bytes = await readFile(path)
+      // Text and logs go redacted (tokens, keys, passwords, IDs); core redacts again.
+      const content = evidenceContentType(f) === 'text/plain' ? Buffer.from(redactLog(bytes.toString('utf8')), 'utf8') : bytes
+      await core.attachArtifact({ runId, fileName: basename(f), title: `หลักฐาน: ${basename(f)}`, contentBase64: content.toString('base64'), evidence: true })
+      attached.push(basename(f))
+    } catch (err) {
+      log(`run ${runId}: could not attach evidence ${f}: ${shortError(err)}`)
+    }
+  }
+  return attached
+}
+
 /** The message that continues an interrupted agent session (`--resume`). */
 export const RESUME_PROMPT =
   'Your session was interrupted (a network or API error, or the runner restarted) and is now resumed in the same ' +
@@ -326,6 +377,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   /** A workflow step's in/ (its files) and out/ (a filled template), beside the worktree. */
   let stepIn: string | undefined
   let stepOut: string | undefined
+  /** A code run's evidence folder (D13), beside the worktree. */
+  let evidenceDir: string | undefined
   /** An agent task's worktrees (one per repository) and its run folder. */
   const agentSpaces: { key: string; ws: Workspace }[] = []
   let agentRunDir: string | undefined
@@ -405,14 +458,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
    * Runs the agent; when its session stops on a network or API error, waits for core and resumes the session (up
    * to `agentResumes` times). Time spent waiting does not count toward `timeoutMs`.
    */
-  const runAgent = async (input: Omit<ExecutorInput, 'mcpConfigPath' | 'session' | 'onSession'>, resumeFirst: boolean): Promise<ExecutorResult> => {
+  const runAgent = async (input: Omit<ExecutorInput, 'mcpConfigPath' | 'session' | 'onSession'>, resumeFirst: boolean, followUp?: string): Promise<ExecutorResult> => {
     let resume = resumeFirst
     let budget = input.timeoutMs
     for (let resumes = 0; ; resumes++) {
       await saveRunState(cfg, { runId, sessionStarted: true })
       const started = Date.now()
+      // A follow-up (the runner's failed checks, D12) continues the session with its own message, once.
+      const prompt = resume ? (resumes === 0 && followUp ? followUp : RESUME_PROMPT) : input.prompt
       const result = await withMcpConfigFile(cfg, (mcpConfigPath) =>
-        executor.run({ ...input, onSession: session?.push, prompt: resume ? RESUME_PROMPT : input.prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: runId, resume } }),
+        executor.run({ ...input, onSession: session?.push, prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: runId, resume } }),
       )
       budget -= Date.now() - started
       if (!result.retryable || signal.aborted || resumes >= cfg.agentResumes) return result
@@ -620,14 +675,40 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await mkdir(stepOut, { recursive: true })
       extraDirs.push({ path: stepOut, writable: true })
     }
-    const prompt = buildPrompt(pack, runId, {
-      files: stepFiles.written,
-      leftOut: [...pack.filesLeftOut, ...stepFiles.failed.map((f) => ({ fileName: f, why: 'copy_failed' as const }))],
-      inPrefix: stepIn ? `${relative(dir, stepIn)}/` : 'in/',
-      outPrefix: stepOut ? `${relative(dir, stepOut)}/` : 'out/',
-    })
+    // A code change (D11–D13): the repo's dev profile (from the default branch, never the worktree), and an evidence
+    // folder beside the worktree that the agent may write.
+    let dev: LoadedProfile | null = null
+    let checksPlan: ChecksPlan = { mode: 'off', why: 'not a code change' }
+    if (code && repo && workspace) {
+      dev = await loadDevProfile(workspace, `origin/${repo.defaultBranch}`, repo.devProfile)
+      if (dev.problem) log(`run ${runId}: dev profile ignored: ${dev.problem}`)
+      // D13: screenshots only on a loopback or the project's preview address, never production: another url is dropped.
+      const url = dev.profile?.url
+      if (dev.profile && url && evidenceUrlProblem(url, pack.code.checks?.previewHosts ?? [])) {
+        log(`run ${runId}: dev profile url ignored (only localhost or the project's test environment): ${scrub(url)}`)
+        const { url: _dropped, ...rest } = dev.profile
+        dev = { ...dev, profile: rest }
+      }
+      checksPlan = await planChecks(cfg, pack.code.checks?.allowUnsandboxed ?? false)
+      if (checksPlan.mode === 'off' && cfg.verify) log(`run ${runId}: checks skipped: ${checksPlan.why}`)
+      evidenceDir = join(cfg.workRoot, runId, 'evidence')
+      await mkdir(evidenceDir, { recursive: true })
+      extraDirs.push({ path: evidenceDir, writable: true })
+    }
+    const prompt = buildPrompt(
+      pack,
+      runId,
+      {
+        files: stepFiles.written,
+        leftOut: [...pack.filesLeftOut, ...stepFiles.failed.map((f) => ({ fileName: f, why: 'copy_failed' as const }))],
+        inPrefix: stepIn ? `${relative(dir, stepIn)}/` : 'in/',
+        outPrefix: stepOut ? `${relative(dir, stepOut)}/` : 'out/',
+      },
+      dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: checksPlan.mode !== 'off' && !!dev.profile?.test } : undefined,
+    )
 
-    const result: ExecutorResult = await runAgent({ dir, prompt, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, ...(extraDirs.length ? { extraDirs } : {}) }, !!state?.sessionStarted)
+    const agentInput = { dir, prompt, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, ...(extraDirs.length ? { extraDirs } : {}) }
+    let result: ExecutorResult = await runAgent(agentInput, !!state?.sessionStarted)
     await session?.close()
     if (result.notStarted) throw new EnvironmentError(result.summary, true)
     if (result.sessionLost) return await lost('the agent session is gone')
@@ -647,6 +728,55 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       log(`run ${runId}: heartbeat failed: ${shortError(err)}`)
     })
 
+    // D12: the runner checks the tests itself; failures go back to the agent in the same session, a few times.
+    let tests: RunTests | undefined
+    if (dev && repo && workspace) {
+      const base = `origin/${repo.defaultBranch}`
+      let checks: Check[] = []
+      let retries = 0
+      const plan = checksPlan
+      const verify = plan.mode !== 'off' && !!dev.profile?.test
+      if (plan.mode !== 'off' && verify) {
+        for (;;) {
+          await commitLeftovers(workspace, LEFTOVERS_MESSAGE)
+          checks = await runChecks(dir, dev.profile!, {
+            timeoutMs: cfg.verifyTimeoutMinutes * 60_000,
+            signal,
+            files: await changedFiles(workspace, base),
+            plan,
+            sandbox: cfg,
+            gitDirs: [join(workspace.clone, '.git'), workspace.gitDir],
+            name: runId.slice(0, 8),
+          })
+          const failed = checks.filter((c) => !c.ok)
+          log(`run ${runId}: checks ${failed.length ? `failed (${failed.map((c) => c.name).join(', ')})` : 'passed'}`)
+          if (!failed.length || retries >= cfg.verifyRetries || signal.aborted) break
+          retries++
+          await onRun(() => core.postProgress({ runId, note: `การตรวจของ runner ไม่ผ่าน (${failed.map((c) => c.name).join(', ')}): ให้ agent แก้ รอบที่ ${retries}/${cfg.verifyRetries} / Runner checks failed; the agent fixes them (${retries}/${cfg.verifyRetries})` })).catch((err: unknown) => {
+            if (err instanceof Stop) throw err
+          })
+          const again = await runAgent(agentInput, true, retryPrompt(checks, retries, cfg.verifyRetries))
+          if (again.sessionLost || !again.ok || again.needsHuman) {
+            // The agent could not continue: the last checks stand.
+            log(`run ${runId}: the agent could not continue to fix the checks (${shortError(again.summary)})`)
+            break
+          }
+          result = { ...again, usage: addUsage(result.usage, again.usage) }
+        }
+      }
+      await writeFile(join(evidenceDir!, 'runner-checks.txt'), verify ? checksSummary(checks) : `The runner did not run the checks: ${plan.mode === 'off' ? plan.why : 'the dev profile has no test command'}.\n`).catch(() => undefined)
+      const ui = !!dev.profile?.ui?.length && touchesUi(dev.profile, await changedFiles(workspace, base))
+      const evidence = await onRun(() => uploadEvidence(core, runId, evidenceDir!, log))
+      tests = {
+        status: !verify ? 'not_run' : checks.every((c) => c.ok) ? 'passing' : 'failing',
+        profile: dev.source,
+        checks,
+        retries,
+        evidence,
+      }
+      if (ui && !evidence.some((f) => /\.(png|jpe?g|webp|webm|mp4)$/i.test(f))) log(`run ${runId}: a UI change without screenshots`)
+    }
+
     let mrUrl: string | null = null
     if (code && repo && workspace) {
       const ws = workspace
@@ -656,13 +786,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         // A push that fails on the network is retried like a core call (pushing the same commits again is harmless).
         await retry(() => withRepoLock(lockKey, () => pushBranch(ws, pack.code.branch, repo.defaultBranch!)))
         log(`run ${runId}: pushed ${pack.code.branch}`)
+        const evidenceText = tests ? evidenceSection(tests) : ''
         const mr = await onRun(() =>
           core.openMergeRequest({
             runId,
             repoId: repo.repoId,
             sourceBranch: pack.code.branch,
             title: mrTitle(pack.text, result.summary),
-            description: result.summary.slice(0, 20000),
+            description: `${result.summary.slice(0, 20000 - evidenceText.length - 2)}${evidenceText ? `\n\n${evidenceText}` : ''}`,
+            // D12: failing checks open a draft, which does not complete the task.
+            ...(tests?.status === 'failing' ? { draft: true } : {}),
           }),
         )
         mrUrl = mr.url
@@ -679,10 +812,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     }
     // A code step whose agent changed nothing is done all the same: say so, so nobody waits for a merge request.
     const noChanges = code && !mrUrl ? NO_CODE_CHANGES : null
-    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, filesNote, note].filter(Boolean).join('\n\n')
+    const failing = tests?.status === 'failing' ? TESTS_FAILING : null
+    const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, failing, filesNote, note].filter(Boolean).join('\n\n')
     const usage: RunUsage | undefined = result.usage
-    const { outcome } = await onRun(() => core.submitResult({ runId, text: text.slice(0, 50000), ...(usage ? { usage } : {}) }))
-    log(`run ${runId}: submitted (${outcome})${noChanges ? ', no code changes' : ''}`)
+    const { outcome } = await onRun(() => core.submitResult({ runId, text: text.slice(0, 50000), ...(usage ? { usage } : {}), ...(tests ? { tests } : {}) }))
+    log(`run ${runId}: submitted (${outcome})${noChanges ? ', no code changes' : ''}${failing ? ', checks failing: waits for a person' : ''}`)
     return { status: 'submitted', runId, outcome, mrUrl }
   } catch (err) {
     if (err instanceof Stop) {
@@ -707,7 +841,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     } else {
       await removeRunState(cfg, runId)
       // Before the worktree: its cleanup removes the run folder only when it is empty.
-      for (const d of [stepIn, stepOut]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
+      for (const d of [stepIn, stepOut, evidenceDir]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
       if (workspace) {
         const ws = workspace
         await withRepoLock(lockKey, () => ws.cleanup())

@@ -1,5 +1,6 @@
 import {
   ACTIVE_TASK_STATES,
+  evidenceUrlProblem,
   matchesPattern,
   ProjectTestEnvironment,
   WorkItemTestEnvironment,
@@ -60,7 +61,7 @@ export async function getTestEnvironment(q: Conn, projectId: string): Promise<Pr
 }
 
 /** The production URL patterns of one project: Application URLs marked production and production-tier environments. */
-async function productionPatterns(q: Conn, projectId: string): Promise<string[]> {
+export async function productionPatterns(q: Conn, projectId: string): Promise<string[]> {
   return [...(await productionAppUrls(q, [projectId])), ...(await productionEnvironmentPatterns(q, [projectId]))]
 }
 
@@ -85,6 +86,22 @@ export async function putTestEnvironment(ctx: WorkCtx, projectId: string, url: s
   }
   queueTestSweep(ctx, projectId)
   return getTestEnvironment(tx, projectId)
+}
+
+/**
+ * D13: may a dev profile's app address be used for screenshots in this project? Loopback addresses and the project's
+ * test environment host may; never one the project's production patterns match. 422 `production_url` /
+ * `dev_profile_url`.
+ */
+export async function checkEvidenceUrl(q: Conn, projectId: string, url: string): Promise<void> {
+  const filled = url.replaceAll('{port}', '4173')
+  if ((await productionPatterns(q, projectId)).some((p) => matchesPattern(p, filled))) {
+    throw new HttpError(422, { error: 'bad_request', reason: 'production_url' })
+  }
+  const env = await getTestEnvironment(q, projectId)
+  const hosts = env ? [new URL(env.url).hostname] : []
+  const why = evidenceUrlProblem(url, hosts)
+  if (why) throw new HttpError(422, { error: 'bad_request', reason: 'dev_profile_url' })
 }
 
 export function queueTestCheck(ctx: WorkCtx, workItemId: string): void {

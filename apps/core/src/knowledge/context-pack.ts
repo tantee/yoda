@@ -1,4 +1,4 @@
-import { ContextPack, type Me, type PackEntry } from '@yoda/shared'
+import { ContextPack, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
 import { and, desc, eq, getTableColumns, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
@@ -238,8 +238,15 @@ export type RunCode = {
     host: string | null
     /** The code host connection's slug. */
     connection: string | null
+    /** D11: the repo's dev profile from the project settings (the runner prefers a `.yoda/dev.yml` in the repo). */
+    devProfile?: DevProfile | null
   }[]
   branch: string
+  /**
+   * D12/D13 (core 1.42): whether an admin allows checks outside a sandbox container, and the hosts besides loopback a
+   * dev profile's app address may use for screenshots (the project's test environment).
+   */
+  checks?: { allowUnsandboxed: boolean; previewHosts: string[] }
 }
 
 /** The `# Code` section of a runner's pack: where to work and which issue the merge request closes. */

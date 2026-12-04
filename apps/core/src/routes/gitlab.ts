@@ -1,4 +1,4 @@
-import { GitLabStatus, IssueImport, RepoLink, WorkItemCreate, WorkItemReposPut } from '@yoda/shared'
+import { GitLabStatus, IssueImport, RepoDevProfileInput, RepoLink, WorkItemCreate, WorkItemReposPut } from '@yoda/shared'
 import { and, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -33,6 +33,7 @@ import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject, getWorkItemDetail } from '../work/queries.js'
 import { createWorkItem, isPmOrAdmin, lockItem } from '../work/engine.js'
 import { canManageProject } from '../projects/access.js'
+import { checkEvidenceUrl } from '../test-env/service.js'
 import { lockProject } from '../projects/access.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -203,6 +204,25 @@ export function gitlabRoutes(app: FastifyInstance): void {
       }
     }
   }
+
+  /** D11: a PM or admin sets (or clears) the repo's dev profile; a `.yoda/dev.yml` in the repository wins over it. */
+  app.put('/projects/:id/repos/:repoId/dev-profile', async (request) => {
+    requireStaff(request)
+    const { id, repoId } = RepoParams.parse(request.params)
+    const { devProfile } = RepoDevProfileInput.parse(request.body ?? {})
+    const me = request.me
+    if (!(await canSeeProject(db(), me, id))) throw notFound()
+    if (!(await canManageProject(db(), me, id))) throw forbidden()
+    // D13: screenshots only on a loopback or the project's test environment address, never production.
+    if (devProfile?.url) await checkEvidenceUrl(db(), id, devProfile.url)
+    const [row] = await db()
+      .update(projectRepos)
+      .set({ devProfile })
+      .where(and(eq(projectRepos.id, repoId), eq(projectRepos.projectId, id)))
+      .returning({ id: projectRepos.id })
+    if (!row) throw notFound()
+    return (await listProjectRepos(db(), id)).find((r) => r.id === repoId)
+  })
 
   app.delete('/projects/:id/repos/:repoId', async (request, reply) => {
     requireStaff(request)

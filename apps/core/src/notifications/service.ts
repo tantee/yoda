@@ -391,3 +391,40 @@ export async function markRead(db: Db, personId: string, sel: { ids?: string[]; 
     .returning({ id: notifications.id })
   return rows.length
 }
+
+/**
+ * Large projects D14: the item was sent back from one step to an earlier one. The people who did the target step
+ * last (and the project's PMs) hear the reason; once per send back.
+ */
+export async function notifySentBack(
+  ctx: WorkCtx,
+  t: { projectId: string; workItemId: string; toName: string; reason: string; people: string[]; count: number },
+): Promise<void> {
+  const itemTitle = await workItemTitle(ctx, t.workItemId)
+  for (const personId of new Set([...t.people, ...(await projectPms(ctx, t.projectId))])) {
+    await notify(ctx, {
+      personId,
+      kind: 'request_update',
+      title: `ส่งกลับไปขั้น ${t.toName}: ${itemTitle}`,
+      body: t.reason,
+      link: `/work-items/${t.workItemId}`,
+      dedupeKey: `sent-back:${t.workItemId}:${t.count}:${t.toName}`,
+    })
+  }
+}
+
+/** D14: the step an item was sent back to is done; whoever sent it back hears that it is back with them. */
+export async function notifyReturned(
+  ctx: WorkCtx,
+  t: { workItemId: string; personId: string; fromName: string; seq: string },
+): Promise<void> {
+  const itemTitle = await workItemTitle(ctx, t.workItemId)
+  await notify(ctx, {
+    personId: t.personId,
+    kind: 'request_update',
+    title: `งานกลับมาที่ขั้น ${t.fromName} แล้ว: ${itemTitle}`,
+    body: 'ขั้นที่ส่งกลับไปทำเสร็จแล้ว งานกลับมาให้ทำต่อ / The step you sent it back to is done; the item is back with you.',
+    link: `/work-items/${t.workItemId}`,
+    dedupeKey: `returned:${t.workItemId}:${t.seq}`,
+  })
+}

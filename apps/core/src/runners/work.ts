@@ -27,6 +27,7 @@ import {
   knowledgeEntries,
   projectRepos,
   projects,
+  runnerSettings,
   tasks,
   workflowTemplates,
   workItemRepos,
@@ -42,6 +43,7 @@ import { runWork, recordEvent, type WorkCtx } from '../work/context.js'
 import { lockItem, submitRunnerResult, submitTask, type WorkItemRow } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
 import { templateById } from '../workflow/seed.js'
+import { getTestEnvironment } from '../test-env/service.js'
 import { asOwner, lockRunTask, nowOf, requireLiveRun, workable, type RunnerCtx, type RunnerDeps } from './claims.js'
 
 export { workable }
@@ -77,13 +79,14 @@ export function branchFor(workItemId: string, title: string): string {
   return `yoda/${workItemShortId(workItemId)}-${slug || 'work'}`
 }
 
-async function runCode(db: RunnerDeps['db'], item: Pick<WorkItemRow, 'id' | 'title'>): Promise<RunCode> {
+async function runCode(db: RunnerDeps['db'], item: Pick<WorkItemRow, 'id' | 'title' | 'projectId'>): Promise<RunCode> {
   const rows = await db
     .select({
       repoId: projectRepos.id,
       path: projectRepos.pathWithNamespace,
       webUrl: projectRepos.webUrl,
       defaultBranch: projectRepos.defaultBranch,
+      devProfile: projectRepos.devProfile,
       issueIid: workItemRepos.issueIid,
       issueUrl: workItemRepos.issueUrl,
       connection: codeHostConnections.slug,
@@ -101,7 +104,22 @@ async function runCode(db: RunnerDeps['db'], item: Pick<WorkItemRow, 'id' | 'tit
     }
   }
   // The branch name reaches GitLab and the agent: a sensitive defect's is made from the neutral title.
-  return { repos: rows.map((r) => ({ ...r, host: hostOf(r.webUrl) })), branch: branchFor(item.id, await aiTitleOf(db, item, 'en')) }
+  const [settings] = await db.select({ allow: runnerSettings.allowUnsandboxedChecks }).from(runnerSettings).where(eq(runnerSettings.id, 1))
+  const testEnv = await getTestEnvironment(db, item.projectId)
+  const previewHost = testEnv ? hostnameOf(testEnv.url) : null
+  return {
+    repos: rows.map((r) => ({ ...r, host: hostOf(r.webUrl) })),
+    branch: branchFor(item.id, await aiTitleOf(db, item, 'en')),
+    checks: { allowUnsandboxed: settings?.allow ?? false, previewHosts: previewHost ? [previewHost] : [] },
+  }
+}
+
+function hostnameOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -268,7 +286,7 @@ export async function postProgress(deps: RunnerDeps, rc: RunnerCtx, input: Progr
 }
 
 
-export type SubmitOutcome = 'accepted' | 'already_done' | 'task_unavailable'
+export type SubmitOutcome = 'accepted' | 'needs_person' | 'already_done' | 'task_unavailable'
 
 /**
  * A live run's result. An unassigned AI task is accepted through the engine as `{ owner, ai }` (reason
@@ -296,8 +314,8 @@ export async function submitResult(deps: RunnerDeps, rc: RunnerCtx, input: Submi
     const how = workable(rc, item, task)
     let outcome: SubmitOutcome
     if (how?.ai) {
-      const accepted = await submitRunnerResult(ctx, task.id, input.text, { model: input.usage?.model ?? null, runId: run.id })
-      outcome = accepted ? 'accepted' : 'task_unavailable'
+      const done = await submitRunnerResult(ctx, task.id, input.text, { model: input.usage?.model ?? null, runId: run.id, ...(input.tests ? { tests: input.tests } : {}) })
+      outcome = done || 'task_unavailable'
     } else if (how) {
       await submitTask(ctx, rc.owner, task.id, { text: input.text, attachmentIds: [] })
       outcome = 'accepted'

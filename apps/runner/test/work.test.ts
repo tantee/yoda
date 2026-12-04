@@ -486,9 +486,11 @@ describe('workTask (step files)', () => {
     expect(seen!.extra.map((d) => [d.path.split('/').slice(-1)[0], d.writable])).toEqual([
       ['in', false],
       ['out', true],
+      // A code change's evidence folder (D13).
+      ['evidence', true],
     ])
     expect(git(origin, 'ls-tree', '--name-only', BRANCH)).not.toContain('shot.png')
-    const attached = fake.named('attach_artifact')
+    const attached = fake.named('attach_artifact').filter((c) => !c.args.evidence)
     expect(attached).toHaveLength(1)
     expect(attached[0]!.args).toMatchObject({ fileName: 'report.md' })
     expect(runDirs()).toEqual([])
@@ -499,7 +501,8 @@ describe('workTask (step files)', () => {
     let extra: unknown[] | undefined
     await workTask({ cfg: cfg(), core, executor: fakeExecutor((input) => ((prompt = input.prompt), (extra = input.extraDirs), commitFile(input))) }, { taskId: TASK_ID })
     expect(prompt).not.toContain('Files for this step')
-    expect(extra ?? []).toEqual([])
+    // Only the evidence folder of a code change (D13).
+    expect(((extra ?? []) as { path: string }[]).map((d) => d.path.split('/').slice(-1)[0])).toEqual(['evidence'])
   })
 })
 

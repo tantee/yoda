@@ -116,6 +116,9 @@
         "th": "ออกแบบระบบ",
         "en": "System design"
       },
+      "sendBackTo": [
+        "ba"
+      ],
       "tasks": [
         {
           "key": "explore-existing",
@@ -197,6 +200,10 @@
         "th": "พัฒนา",
         "en": "Development"
       },
+      "sendBackTo": [
+        "ba",
+        "sa"
+      ],
       "tasks": [
         {
           "key": "implement",
@@ -252,6 +259,9 @@
         "th": "ทดสอบ",
         "en": "Testing"
       },
+      "sendBackTo": [
+        "dev"
+      ],
       "tasks": [
         {
           "key": "deploy-test",
@@ -329,6 +339,10 @@
         "th": "กำลังนำขึ้นระบบจริง",
         "en": "Going live"
       },
+      "sendBackTo": [
+        "qc",
+        "dev"
+      ],
       "tasks": [
         {
           "key": "deploy-production",

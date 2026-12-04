@@ -1,14 +1,38 @@
 <script setup lang="ts">
 import type { SkipRule, TemplateStep, WorkflowProblemView } from '@yoda/shared'
+import { DEFAULT_MAX_SEND_BACKS } from '@yoda/shared'
+import { localized } from '~/utils/localized'
 import { problemText } from '~/utils/workflowEditor'
 
 /**
  * One step (ขั้น): its name, what the requester sees for it (ข้อความที่ผู้ขอเห็น), and its skip rules. The first and
  * the last step are never optional.
  */
-const props = defineProps<{ step: TemplateStep; edge: boolean; readonly: boolean; problems: WorkflowProblemView[] }>()
+const props = withDefaults(
+  defineProps<{ step: TemplateStep; edge: boolean; readonly: boolean; problems: WorkflowProblemView[]; earlierSteps?: TemplateStep[] }>(),
+  { earlierSteps: () => [] },
+)
 const emit = defineEmits<{ update: [TemplateStep] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+// Send-back edges (ส่งกลับ): the earlier steps people in this step may send the item back to, with a reason.
+const sendBackItems = computed(() => props.earlierSteps.map(s => ({ value: s.key, title: localized(s.name, locale.value) })))
+function setSendBack(keys: string[]) {
+  const next = { ...props.step }
+  if (keys.length) next.sendBackTo = keys
+  else {
+    delete next.sendBackTo
+    delete next.maxSendBacks
+  }
+  emit('update', next)
+}
+function setMaxSendBacks(v: string | number) {
+  const n = Math.round(Number(v))
+  const next = { ...props.step }
+  if (!Number.isFinite(n) || n === DEFAULT_MAX_SEND_BACKS) delete next.maxSendBacks
+  else next.maxSendBacks = Math.min(10, Math.max(1, n))
+  emit('update', next)
+}
 
 const setName = (lang: 'th' | 'en', v: string) => emit('update', { ...props.step, name: { ...props.step.name, [lang]: v } })
 function setRequester(lang: 'th' | 'en', v: string) {
@@ -48,5 +72,31 @@ function setRules(optional: boolean, rules: SkipRule[]) {
       @update:optional="(v: boolean) => setRules(v, step.skipWhen ?? [])"
       @update:rules="(r: SkipRule[]) => setRules(!!step.optional || r.length > 0, r)"
     />
+    <template v-if="earlierSteps.length">
+      <div class="text-body-2 font-weight-medium mt-4 mb-1">{{ t('workflowEditor.sendBackTo') }}</div>
+      <p class="text-caption text-medium-emphasis mb-2">{{ t('workflowEditor.sendBackToHint') }}</p>
+      <v-select
+        :model-value="step.sendBackTo ?? []"
+        :items="sendBackItems"
+        :readonly="readonly"
+        multiple
+        chips
+        closable-chips
+        :label="t('workflowEditor.sendBackTo')"
+        data-testid="step-send-back"
+        @update:model-value="setSendBack"
+      />
+      <v-text-field
+        v-if="step.sendBackTo?.length"
+        :model-value="step.maxSendBacks ?? DEFAULT_MAX_SEND_BACKS"
+        type="number"
+        min="1"
+        max="10"
+        :readonly="readonly"
+        :label="t('workflowEditor.maxSendBacks')"
+        data-testid="step-max-send-backs"
+        @update:model-value="setMaxSendBacks"
+      />
+    </template>
   </div>
 </template>

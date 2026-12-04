@@ -43,6 +43,18 @@ describe('checkWorkflow', () => {
     expect(ps.find((p) => p.code === 'role_unstaffed')).toMatchObject({ severity: 'warning', params: { role: 'SA' } })
   })
 
+  it('send-back edges (1.42): only to earlier steps, each once, and survive the schema', () => {
+    const d = starter()
+    const [first, middle, last] = d.steps.map((s) => s.key) as [string, string, string]
+    d.steps[2]!.sendBackTo = [middle, first]
+    d.steps[2]!.maxSendBacks = 2
+    expect(codes(d)).toEqual([])
+    expect(Def.parse(d).steps[2]).toMatchObject({ sendBackTo: [middle, first], maxSendBacks: 2 })
+    d.steps[1]!.sendBackTo = [last, 'nope', first, first]
+    expect(codes(d)).toEqual(expect.arrayContaining(['send_back_not_earlier', 'duplicate_send_back']))
+    expect(checkWorkflow(d, { lockedTags: [] }).filter((p) => p.code === 'send_back_not_earlier').map((p) => p.params?.to)).toEqual([last, 'nope'])
+  })
+
   it('withoutOptional removes optional steps and tasks', () => {
     const d = starter()
     d.steps[1]!.optional = true

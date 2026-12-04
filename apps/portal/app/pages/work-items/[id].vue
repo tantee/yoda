@@ -49,6 +49,7 @@ function openSession(x: Task) {
 
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
 const canManage = computed(() => !!me.value?.isAdmin || isPm.value)
+const isDev = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('DEV')))
 const isMember = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id))
 const canRaise = computed(() => !!item.value && item.value.state === 'active' && (!!me.value?.isAdmin || isMember.value))
 const isActive = computed(() => item.value?.state === 'active')
@@ -61,6 +62,45 @@ const canCancel = computed(() => isActive.value && (canManage.value || item.valu
 const canSwitch = computed(() => isActive.value && (canManage.value || isMember.value))
 const hasMenu = computed(() => reopenSteps.value.length > 0 || canCancel.value || canSwitch.value)
 const switchOpen = ref(false)
+/**
+ * Send back (ส่งกลับ, D14): along the workflow's send-back edges, with a reason. PM/admin, or someone working on
+ * the current step; past an edge's limit only a PM (the server enforces).
+ */
+const sendBackOpen = ref(false)
+const sendBackStep = ref<string | null>(null)
+const sendBackReason = ref('')
+const sendBackRedo = ref(false)
+const sendBackNotice = ref('')
+const worksOnStep = computed(() =>
+  (item.value?.tasks ?? []).some(x => x.stepKey === item.value?.currentStepKey && x.assigneeId === me.value?.id && x.role !== 'REQUESTER' && taskOpen(x)),
+)
+const canSendBack = computed(() => isActive.value && !!item.value?.sendBackOptions.length && (canManage.value || worksOnStep.value))
+const sendBackItems = computed(() =>
+  (item.value?.sendBackOptions ?? []).map(o => ({ value: o.key, title: localized(o.name, locale.value), props: { disabled: !canManage.value && o.used >= o.max } })),
+)
+const sendBackChoice = computed(() => item.value?.sendBackOptions.find(o => o.key === sendBackStep.value) ?? null)
+const stepName = (key: string) => {
+  const s = item.value?.steps.find(x => x.key === key)
+  return s ? localized(s.name, locale.value) : key
+}
+function openSendBack() {
+  const opts = item.value?.sendBackOptions ?? []
+  sendBackStep.value = opts.length === 1 ? opts[0]!.key : null
+  sendBackReason.value = ''
+  sendBackRedo.value = false
+  error.value = ''
+  sendBackOpen.value = true
+}
+async function sendBack() {
+  const toStep = sendBackStep.value
+  const reason = sendBackReason.value.trim()
+  if (!toStep || !reason) return
+  const ok = await act(() => api(`/work-items/${id}/send-back`, { method: 'POST', body: { toStep, reason, redoBetween: sendBackRedo.value } }))
+  if (ok) {
+    sendBackOpen.value = false
+    sendBackNotice.value = t('sendBack.done')
+  }
+}
 const switchNotice = ref('')
 function onSwitched(r: WorkflowSwitchResult) {
   switchNotice.value = r.outcome === 'switched' ? t('workflow.switched') : t('workflow.proposed')
@@ -229,8 +269,8 @@ async function cancelItem() {
 }
 const setTargetDate = (targetDate: string | null) => act(() => api(`/work-items/${id}`, { method: 'PATCH', body: { targetDate } }))
 // Dialog errors show inside the dialog only, and go away with it.
-watch([cancelOpen, reopenOpen], ([c, r]) => {
-  if (!c && !r) error.value = ''
+watch([cancelOpen, reopenOpen, sendBackOpen], ([c, r, b]) => {
+  if (!c && !r && !b) error.value = ''
 })
 function toggleStep(key: string, byDefault: boolean) {
   expanded.value = { ...expanded.value, [key]: !isExpanded(key, byDefault) }
@@ -269,6 +309,13 @@ useLiveEvents((e) => {
             data-testid="advance-btn"
             @click="advance"
           >{{ t('workItems.advance') }}</v-btn>
+          <v-btn
+            v-if="canSendBack"
+            variant="outlined"
+            prepend-icon="mdi-arrow-u-left-top"
+            data-testid="send-back-btn"
+            @click="openSendBack"
+          >{{ t('sendBack.action') }}</v-btn>
           <v-btn
             v-if="canRaise"
             variant="outlined"
@@ -319,7 +366,20 @@ useLiveEvents((e) => {
 
       <StepTrack :steps="item.steps" :show-names="!smAndDown" class="mb-4" data-testid="stepper" />
 
-      <v-alert v-if="error && !cancelOpen && !reopenOpen" type="error" variant="tonal" class="mb-4" closable data-testid="action-error" @click:close="error = ''">{{ error }}</v-alert>
+      <v-alert v-if="error && !cancelOpen && !reopenOpen && !sendBackOpen" type="error" variant="tonal" class="mb-4" closable data-testid="action-error" @click:close="error = ''">{{ error }}</v-alert>
+
+      <v-alert
+        v-if="item.sendBack && isActive"
+        color="info-soft"
+        variant="flat"
+        icon="mdi-arrow-u-left-top"
+        class="mb-4 wi-banner"
+        data-testid="sent-back-banner"
+      >
+        <div class="font-weight-medium">{{ t('sendBack.banner', { from: stepName(item.sendBack.from), to: stepName(item.sendBack.to) }) }}</div>
+        <div class="text-body-2 wi-pre">{{ item.sendBack.reason }}</div>
+        <div class="text-caption text-medium-emphasis mt-1">{{ t('sendBack.bannerReturn', { from: stepName(item.sendBack.from) }) }}</div>
+      </v-alert>
 
       <v-alert
         v-if="item.openDiscussions > 0"
@@ -390,7 +450,7 @@ useLiveEvents((e) => {
                           >{{ t('runners.session.open') }}</v-btn>
                           <StatusChip v-if="waitingFor(task) === 'runner'" kind="waiting" value="runner" size="x-small" data-testid="waiting-runner" />
                           <StatusChip v-else-if="waitingFor(task) === 'ai'" kind="waiting" value="ai" size="x-small" data-testid="waiting-ai" />
-                          <AiStatus v-if="task.aiStatus" :task="task" :can-retry="canManage && isActive" @retried="load" />
+                          <AiStatus v-if="task.aiStatus" :task="task" :can-retry="canManage && isActive" :can-override="(canManage || isDev) && isActive" @retried="load" />
                         </div>
                         <RunnerStepFilesNote
                           v-if="task.stepFiles"
@@ -564,6 +624,42 @@ useLiveEvents((e) => {
         {{ switchNotice }}
       </v-snackbar>
 
+      <v-snackbar :model-value="!!sendBackNotice" :timeout="4000" location="top" data-testid="send-back-notice" @update:model-value="(v: boolean) => { if (!v) sendBackNotice = '' }">
+        {{ sendBackNotice }}
+      </v-snackbar>
+
+      <AppDialog v-model="sendBackOpen" :title="t('sendBack.title')" size="form" :busy="busy" data-testid="send-back-dialog">
+        <p class="text-body-2 mb-4">{{ t('sendBack.hint') }}</p>
+        <v-select
+          v-model="sendBackStep"
+          :items="sendBackItems"
+          :label="t('sendBack.to')"
+          :hint="sendBackChoice ? t('sendBack.used', { used: sendBackChoice.used, max: sendBackChoice.max }) : ''"
+          persistent-hint
+          class="mb-3"
+          data-testid="send-back-step"
+        />
+        <v-alert v-if="sendBackChoice && sendBackChoice.used >= sendBackChoice.max" type="warning" variant="tonal" density="compact" class="mb-3">{{ t('sendBack.limit') }}</v-alert>
+        <v-textarea
+          v-model="sendBackReason"
+          autofocus
+          :label="t('sendBack.reason')"
+          :placeholder="t('sendBack.reasonHint')"
+          rows="3"
+          auto-grow
+          maxlength="4000"
+          data-testid="send-back-reason"
+        />
+        <v-checkbox v-model="sendBackRedo" :label="t('sendBack.redoBetween')" :hint="t('sendBack.redoBetweenHint')" persistent-hint density="compact" data-testid="send-back-redo" />
+        <v-alert v-if="error" type="error" variant="tonal" class="mt-4" density="compact">{{ error }}</v-alert>
+        <template #actions>
+          <v-btn variant="text" :disabled="busy" @click="sendBackOpen = false">{{ t('workItems.keep') }}</v-btn>
+          <v-btn color="primary" variant="flat" :disabled="!sendBackStep || !sendBackReason.trim()" :loading="busy" data-testid="send-back-confirm" @click="sendBack">
+            {{ sendBackStep ? t('sendBack.submit', { step: stepName(sendBackStep) }) : t('sendBack.action').replace('…', '') }}
+          </v-btn>
+        </template>
+      </AppDialog>
+
       <AppDialog v-model="reopenOpen" :title="t('workItems.reopenTitle')" size="confirm" :busy="busy" data-testid="reopen-dialog">
         <p class="text-body-2 mb-4">{{ t('workItems.reopenConfirm') }}</p>
         <v-select
@@ -650,7 +746,7 @@ useLiveEvents((e) => {
 }
 .wi-card-head h2 { margin: 0; font-weight: 600; }
 .wi-card-body { padding: 16px; min-width: 0; overflow-wrap: anywhere; }
-.wi-description { white-space: pre-wrap; }
+.wi-description, .wi-pre { white-space: pre-wrap; }
 .wi-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: .875rem; align-items: center; }
 .wi-facts dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .wi-facts dd { margin: 0; overflow-wrap: anywhere; }

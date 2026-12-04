@@ -16,6 +16,9 @@ import {
   WorkflowTemplateSummary,
   WorkItem,
   WorkItemDetail,
+  DEFAULT_MAX_SEND_BACKS,
+  RunTests,
+  type SendBackOption,
   WorkItemEventsPage,
   type Attachment,
   type Me,
@@ -36,6 +39,7 @@ import { requestSharesFor } from '../agent-tasks/shares.js'
 import type { Db, Tx } from '../db/client.js'
 import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
+import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
 import { agentRuns, discussions, events, people, projectMembers, projects, proposals, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
 
@@ -122,7 +126,7 @@ function templateTask(def: WorkflowTemplateDef | undefined, row: TaskRow): Templ
   return t
 }
 
-type AiState = { status: 'drafting' | 'failed'; reason: string | null }
+type AiState = { status: 'drafting' | 'failed'; reason: string | null; tests?: { tests: RunTests; text: string } }
 
 /**
  * AI status of the tasks that still await the AI (open, unassigned, `ai` executor, project not noAi), from the
@@ -144,15 +148,19 @@ async function aiStates(db: Conn, items: { row: TaskRow; def: WorkflowTemplateDe
   const live = waiting.filter((w) => !noAi.has(w.row.projectId))
   if (!live.length) return out
   const evs = await db
-    .select({ taskId: events.taskId, type: events.type, reason: events.reason })
+    .select({ taskId: events.taskId, type: events.type, reason: events.reason, payload: events.payload })
     .from(events)
     .where(and(inArray(events.taskId, live.map((w) => w.row.id)), inArray(events.type, ['ai.failed', 'ai.retried'])))
     .orderBy(asc(events.seq))
-  const latest = new Map<string, { type: string; reason: string | null }>()
+  const latest = new Map<string, { type: string; reason: string | null; payload: unknown }>()
   for (const e of evs) latest.set(e.taskId!, e)
   for (const { row, def } of live) {
     const e = latest.get(row.id)
-    if (e?.type === 'ai.failed') out.set(row.id, { status: 'failed', reason: e.reason })
+    if (e?.type === 'ai.failed') {
+      const p = e.payload as { tests?: unknown; text?: unknown }
+      const tests = e.reason === 'tests_failing' ? RunTests.safeParse(p.tests) : null
+      out.set(row.id, { status: 'failed', reason: e.reason, ...(tests?.success ? { tests: { tests: tests.data, text: String(p.text ?? '') } } : {}) })
+    }
     else if (templateTask(def, row).capability === 'draft-text') out.set(row.id, { status: 'drafting', reason: null })
   }
   return out
@@ -233,6 +241,7 @@ function toTask(row: TaskRow, def: WorkflowTemplateDef | undefined, who: Map<str
     result: row.result ?? null,
     aiStatus: ai.get(row.id)?.status ?? null,
     aiFailReason: ai.get(row.id)?.reason ?? null,
+    aiFailTests: ai.get(row.id)?.tests ?? null,
     capability: tt.capability ?? null,
     gate: tt.gate ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -473,6 +482,7 @@ function toWorkItem(r: WorkItemJoined, state: AdvanceState): WorkItem {
     state: w.state,
     awaitingAdvance: state.awaiting.has(w.id),
     openDiscussions: state.openDiscussions.get(w.id) ?? 0,
+    sendBack: w.sendBack ?? null,
     createdAt: w.createdAt.toISOString(),
     updatedAt: w.updatedAt.toISOString(),
   })
@@ -567,7 +577,22 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
     steps,
     tasks: taskRows.map((t) => ({ ...toTask(t, def, who, ai), run: runs.get(t.id) ?? null, parked: parked.has(t.id), stepFiles: files.get(t.id) ?? null })),
     defect: await defectView(db, id),
+    sendBackOptions: await sendBackOptions(db, def, r.w),
   })
+}
+
+/** D14: the steps the item's current step may send it back to, each with how often that edge was used. */
+async function sendBackOptions(db: Conn, def: WorkflowTemplateDef, w: { id: string; state: string; currentStepKey: string | null }): Promise<SendBackOption[]> {
+  if (w.state !== 'active' || !w.currentStepKey) return []
+  const step = def.steps.find((s) => s.key === w.currentStepKey)
+  if (!step?.sendBackTo?.length) return []
+  const out: SendBackOption[] = []
+  for (const key of step.sendBackTo) {
+    const to = def.steps.find((s) => s.key === key)
+    if (!to) continue
+    out.push({ key, name: to.name, used: await sendBackCount(db, w.id, step.key, key), max: step.maxSendBacks ?? DEFAULT_MAX_SEND_BACKS })
+  }
+  return out
 }
 
 function eventEntry(e: typeof events.$inferSelect, actorName: string | null) {

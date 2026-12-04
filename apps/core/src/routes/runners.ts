@@ -19,7 +19,7 @@ const RunnerSettingsPatch = RunnerSettings.partial()
 
 async function readSettings(app: FastifyInstance): Promise<RunnerSettings> {
   const [row] = await app.deps.db.select().from(runnerSettings).where(eq(runnerSettings.id, 1))
-  return { paused: row?.paused ?? false, allowPersonalUnattended: row?.allowPersonalUnattended ?? false }
+  return { paused: row?.paused ?? false, allowPersonalUnattended: row?.allowPersonalUnattended ?? false, allowUnsandboxedChecks: row?.allowUnsandboxedChecks ?? false }
 }
 
 const MIN = 60_000

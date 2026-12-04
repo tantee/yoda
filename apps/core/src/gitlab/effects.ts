@@ -6,7 +6,7 @@ import type { JobRun } from '../jobs/queue.js'
 import { notify, projectPms } from '../notifications/service.js'
 import { endRun } from '../runners/records.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
-import { acceptTaskAsSystem, definitionOf, lockItem, type WorkItemRow } from '../work/engine.js'
+import { acceptTaskAsSystem, definitionOf, lockItem, testsFailingEvent, type WorkItemRow } from '../work/engine.js'
 import { implementTask } from './webhook.js'
 
 /**
@@ -56,7 +56,13 @@ async function mrEffect(ctx: WorkCtx, mergeRequestId: string): Promise<void> {
   let implementAccepted = false
   const impl = await activeTask(tx, item.id, step, codeKeys)
   if (impl) {
-    const accepts = mr.state === 'merged' ? await mergedAfter(tx, item.id, mr.id, impl.id) : !(await acceptedImplementBefore(tx, item.id, mr.id))
+    // An opened draft (a runner's tests failed, D12) is not the finished change: only its merge accepts the task. Nor
+    // is an MR opened or marked ready while the runner's checks fail: then only the audited override (a DEV or PM with
+    // a reason) or a passing run accepts it, so marking the draft ready does not pass the checks by.
+    const accepts =
+      mr.state === 'merged'
+        ? await mergedAfter(tx, item.id, mr.id, impl.id)
+        : !mr.draft && !(await acceptedImplementBefore(tx, item.id, mr.id)) && !(await testsFailingEvent(tx, impl.id))
     if (accepts) {
       implementAccepted = await acceptTaskAsSystem(
         ctx,

@@ -232,7 +232,7 @@ describe('pull requests drive the steps like merge requests', () => {
     expect((await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'code.mr_merged')))).length).toBe(2)
   })
 
-  it('never links a pull request from a fork; a draft counts as opened', async () => {
+  it('never links a pull request from a fork; a draft does not accept the code task until it is ready (1.42)', async () => {
     const id = await itemInDev()
     const branch = `yoda/${id.slice(0, 8)}-fork`
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -247,6 +247,9 @@ describe('pull requests drive the steps like merge requests', () => {
     expect((await latest(id, 'implement'))!.state).not.toBe('accepted')
     await ghHook('pull_request', { action: 'opened', repository, pull_request: pull({ number: 10, branch: `yoda/${id.slice(0, 8)}-draft`, draft: true }) })
     expect((await app.deps.db.select().from(mergeRequests))[0]).toMatchObject({ mrIid: 10, draft: true, workItemId: id })
+    expect((await latest(id, 'implement'))!.state).not.toBe('accepted')
+    await ghHook('pull_request', { action: 'ready_for_review', repository, pull_request: pull({ number: 10, branch: `yoda/${id.slice(0, 8)}-draft`, draft: false }) })
+    expect((await app.deps.db.select().from(mergeRequests))[0]).toMatchObject({ mrIid: 10, draft: false })
     expect((await latest(id, 'implement'))!.state).toBe('accepted')
   })
 

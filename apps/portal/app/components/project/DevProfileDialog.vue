@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import type { DevProfile, Repo } from '@yoda/shared'
+
+/**
+ * A repository's dev profile (โปรไฟล์การพัฒนา, D11): the commands a runner uses to install, test and check the code.
+ * A `.yoda/dev.yml` on the repository's default branch wins over this.
+ */
+const props = defineProps<{ projectId: string; repo: Repo | null }>()
+const open = defineModel<boolean>({ required: true })
+const emit = defineEmits<{ saved: [] }>()
+const { t } = useI18n()
+const api = useApi()
+
+const FIELDS = ['install', 'test', 'testChanged', 'lint', 'typecheck', 'coverage', 'start', 'url', 'seed'] as const
+type Field = (typeof FIELDS)[number]
+const form = ref<Record<Field, string>>(blank())
+const ui = ref('')
+const busy = ref(false)
+const error = ref('')
+
+function blank(): Record<Field, string> {
+  return Object.fromEntries(FIELDS.map(f => [f, ''])) as Record<Field, string>
+}
+watch(open, (v) => {
+  if (!v) return
+  const p = props.repo?.devProfile ?? {}
+  form.value = Object.fromEntries(FIELDS.map(f => [f, p[f] ?? ''])) as Record<Field, string>
+  ui.value = (p.ui ?? []).join('\n')
+  error.value = ''
+})
+
+function profile(): DevProfile | null {
+  const out: DevProfile = {}
+  for (const f of FIELDS) {
+    const v = form.value[f].trim()
+    if (v) out[f] = v
+  }
+  const folders = ui.value.split('\n').map(x => x.trim()).filter(Boolean)
+  if (folders.length) out.ui = folders
+  return Object.keys(out).length ? out : null
+}
+
+async function save(clear = false) {
+  if (!props.repo) return
+  error.value = ''
+  busy.value = true
+  try {
+    await api(`/projects/${props.projectId}/repos/${props.repo.id}/dev-profile`, { method: 'PUT', body: { devProfile: clear ? null : profile() } })
+    open.value = false
+    emit('saved')
+  } catch (e) {
+    error.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <AppDialog v-model="open" :title="t('devProfile.title')" size="editor" :busy="busy" data-testid="dev-profile-dialog">
+    <p class="text-body-2 mb-1">{{ t('devProfile.hint') }}</p>
+    <p class="text-caption text-medium-emphasis mb-4">{{ t('devProfile.placeholders', { files: '{files}', port: '{port}' }) }}</p>
+    <v-text-field
+      v-for="f in FIELDS"
+      :key="f"
+      v-model="form[f]"
+      :label="t(`devProfile.${f}`)"
+      maxlength="500"
+      class="dev-profile__cmd"
+      :data-testid="`dev-profile-${f}`"
+    />
+    <v-textarea v-model="ui" :label="t('devProfile.ui')" rows="2" auto-grow class="dev-profile__cmd" data-testid="dev-profile-ui" />
+    <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
+    <template #actions>
+      <v-btn v-if="repo?.devProfile" variant="text" color="error" :disabled="busy" data-testid="dev-profile-clear" @click="save(true)">{{ t('devProfile.clear') }}</v-btn>
+      <v-spacer />
+      <v-btn variant="text" :disabled="busy" @click="open = false">{{ t('common.cancel') }}</v-btn>
+      <v-btn color="primary" variant="flat" :loading="busy" data-testid="dev-profile-save" @click="save()">{{ t('devProfile.save') }}</v-btn>
+    </template>
+  </AppDialog>
+</template>
+
+<style scoped>
+.dev-profile__cmd :deep(input), .dev-profile__cmd :deep(textarea) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; }
+</style>

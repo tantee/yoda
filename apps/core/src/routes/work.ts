@@ -9,6 +9,8 @@ import {
   WorkItemEventsQuery,
   WorkItemPatch,
   WorkItemReopen,
+  WorkItemSendBack,
+  TaskTestsOverride,
   WorkItemSwitchWorkflow,
   type Me,
 } from '@yoda/shared'
@@ -29,6 +31,8 @@ import {
   createWorkItem,
   patchWorkItem,
   reopenWorkItem,
+  sendBackWorkItem,
+  overrideFailingTests,
   retryAiTask,
   startTask,
   submitTask,
@@ -189,6 +193,23 @@ export function workRoutes(app: FastifyInstance): void {
     return getWorkItemDetail(db(), me, id)
   })
 
+  /**
+   * Large projects D14: send the item from its current step back to one of the step's send-back steps, with a reason.
+   * A PM or admin, or staff assigned to an active task of the step; past the edge's limit only a PM (403
+   * `send_back_limit`).
+   */
+  app.post('/work-items/:id/send-back', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const input = WorkItemSendBack.parse(request.body ?? {})
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      await requireWorkItemVisible(ctx.tx, me, id)
+      await sendBackWorkItem(ctx, me, id, input)
+    })
+    return getWorkItemDetail(db(), me, id)
+  })
+
   app.get('/me/todo', async (request) => {
     requireStaff(request)
     return getTodo(db(), request.me)
@@ -232,6 +253,8 @@ export function workRoutes(app: FastifyInstance): void {
   taskAction('confirm', 'staff', none, (ctx, me, id) => confirmTask(ctx, me, id))
   taskAction('assign', 'staff', (b) => TaskAssign.parse(b), (ctx, me, id, { personId }) => assignTask(ctx, me, id, personId))
   taskAction('retry-ai', 'staff', none, (ctx, me, id) => retryAiTask(ctx, me, id))
+  /** D12: a DEV or PM accepts a runner's code result although its tests fail, with a reason. */
+  taskAction('override-failing-tests', 'staff', (b) => TaskTestsOverride.parse(b), (ctx, me, id, { reason }) => overrideFailingTests(ctx, me, id, reason))
 
   /** "Run without the files" (runner-step-files §4): `{ textOnly }`; the task as the caller sees it. */
   app.post('/tasks/:id/text-only', async (request) => {

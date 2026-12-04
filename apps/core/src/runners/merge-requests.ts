@@ -113,6 +113,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       targetBranch: target,
       title,
       body: [text, closes].filter(Boolean).join('\n\n'),
+      ...(input.draft ? { draft: true } : {}),
     })
   } catch (err) {
     if (!(err instanceof HostError)) throw err
@@ -137,6 +138,8 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       // Core opened it from a branch the runner pushed to this repo.
       sourceProjectId: repo.externalId,
       linkTo: { repoId: repo.id, workItemId: read.workItemId },
+      // A draft (the runner's tests failed, D12): opening it does not accept the code task (gitlab/effects.ts).
+      ...(input.draft ? { draft: true } : {}),
     })
     const [mr] = await tx
       .select()

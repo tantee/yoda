@@ -92,6 +92,9 @@
         "th": "กำลังนำขึ้นระบบจริง",
         "en": "Going live"
       },
+      "sendBackTo": [
+        "prepare"
+      ],
       "tasks": [
         {
           "key": "approve-window",
@@ -131,6 +134,9 @@
         "th": "ตรวจหลังขึ้นระบบ",
         "en": "Post-release check"
       },
+      "sendBackTo": [
+        "deploy"
+      ],
       "tasks": [
         {
           "key": "smoke-check",

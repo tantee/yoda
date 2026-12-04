@@ -79,6 +79,9 @@
         "th": "ทดสอบซ้ำ",
         "en": "Retest"
       },
+      "sendBackTo": [
+        "fix"
+      ],
       "tasks": [
         {
           "key": "retest",

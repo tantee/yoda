@@ -4,6 +4,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
   AvailableTask,
   CollectorSource,
+  DevProfile,
   InfraStepClaim,
   SnapshotResult,
   type RecordInfraVerificationInput,
@@ -48,9 +49,13 @@ export const RunCode = z.object({
       /** The GitLab host (`gitlab.example.org`) and connection slug (core 1.9+); absent from older cores. */
       host: z.string().nullable().optional(),
       connection: z.string().nullable().optional(),
+      /** The repo's dev profile from the project settings (core 1.42+, D11). */
+      devProfile: DevProfile.nullable().optional(),
     }),
   ),
   branch: z.string(),
+  /** Core 1.42+: whether an admin allows checks outside a sandbox, and the preview hosts a dev profile's url may use. */
+  checks: z.object({ allowUnsandboxed: z.boolean(), previewHosts: z.array(z.string()) }).optional(),
 })
 export type RunCode = z.infer<typeof RunCode>
 
@@ -101,7 +106,7 @@ const Outputs = {
   mark_knowledge_checked: z.object({ checked: z.literal(true) }),
   post_progress: Entry,
   open_merge_request: z.object({ mrIid: z.number().int(), url: z.string() }),
-  submit_result: z.object({ outcome: z.enum(['accepted', 'already_done', 'task_unavailable']) }),
+  submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable']) }),
   ask_human: z.object({ discussionId: z.string() }),
   release_task: z.object({ released: z.literal(true) }),
   attach_artifact: z.object({ attachmentId: z.string() }),

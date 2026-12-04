@@ -68,11 +68,11 @@ export class GitLabHost implements CodeHost {
     }))
   }
 
-  async openChangeRequest(repo: HostRepoRef, input: { sourceBranch: string; targetBranch: string; title: string; body: string }) {
+  async openChangeRequest(repo: HostRepoRef, input: { sourceBranch: string; targetBranch: string; title: string; body: string; draft?: boolean }) {
     const mr = await this.client.createMergeRequest(repo.externalId, {
       sourceBranch: input.sourceBranch,
       targetBranch: input.targetBranch,
-      title: input.title,
+      title: input.draft ? `Draft: ${input.title}` : input.title,
       description: input.body,
       removeSourceBranch: true,
     })

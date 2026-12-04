@@ -6,6 +6,7 @@ import { Proposal } from './proposals.js'
 import { TaskRunSummary } from './runners.js'
 import { DefectReportView } from './extension.js'
 import { StepFilesState } from './agent-tasks.js'
+import { RunTests } from './run-tests.js'
 
 export { ActorKind }
 
@@ -132,6 +133,13 @@ export const TemplateStep = z.object({
   /** Skipped as a whole when one of its rules holds as the item reaches it (never the first or the last step). */
   optional: z.boolean().optional(),
   skipWhen: z.array(SkipRule).max(5).optional(),
+  /**
+   * Send back (large projects D14): the earlier steps a person working this step may send the item back to, with a
+   * reason. When the target step is done the item returns here; approvals in between are done again.
+   */
+  sendBackTo: z.array(z.string().regex(keyRe)).max(10).optional(),
+  /** How often the item may be sent back along one edge before only a PM may do it again (default 3). */
+  maxSendBacks: z.number().int().min(1).max(10).optional(),
   tasks: z.array(TemplateTask).min(1),
 })
 export type TemplateStep = z.infer<typeof TemplateStep>
@@ -357,6 +365,12 @@ export function workflowProblems(
     if (step.skipWhen?.length && !step.optional) err('skip_not_optional', `step ${step.key} has skip rules but is not optional`, { step: step.key })
     if (step.optional && si === 0) err('optional_first_step', `the first step (${step.key}) cannot be optional`, { step: step.key })
     if (step.optional && si === def.steps.length - 1 && si > 0) err('optional_last_step', `the last step (${step.key}) cannot be optional`, { step: step.key })
+    const targets = step.sendBackTo ?? []
+    if (new Set(targets).size !== targets.length) err('duplicate_send_back', `step ${step.key} names a send-back step twice`, { step: step.key })
+    for (const to of targets) {
+      const ti = def.steps.findIndex((s) => s.key === to)
+      if (ti < 0 || ti >= si) err('send_back_not_earlier', `step ${step.key} may only send back to an earlier step, not ${to}`, { step: step.key, params: { to } })
+    }
     const earlierInStep = new Set<string>()
     step.tasks.forEach((task, i) => {
       const at = { step: step.key, task: task.key }
@@ -435,6 +449,7 @@ export const WorkflowTemplateSummary = z.object({
 })
 export type WorkflowTemplateSummary = z.infer<typeof WorkflowTemplateSummary>
 
+
 export const TaskResult = z.object({
   text: z.string().max(50000).default(''),
   decision: z.enum(['approve', 'changes']).optional(),
@@ -443,6 +458,8 @@ export const TaskResult = z.object({
   /** AI drafts: the drafter's own confidence note (missing note = high, nothing missing). */
   confidence: z.enum(['high', 'low']).optional(),
   missing: z.array(z.string()).optional(),
+  /** A runner's code result: its own check of the tests (D12) and the evidence it attached (D13). */
+  tests: RunTests.optional(),
 })
 export type TaskResult = z.infer<typeof TaskResult>
 
@@ -468,6 +485,11 @@ export const Task = z.object({
   /** 'drafting' while an AI draft is pending, 'failed' (see aiFailReason) when it needs a person; null otherwise. */
   aiStatus: z.enum(['drafting', 'failed']).nullable(),
   aiFailReason: z.string().nullable(),
+  /**
+   * D12: when the runner's checks failed (`aiFailReason: tests_failing`), what they found and the runner's result text,
+   * so a DEV or PM can decide (accept anyway with a reason, send it to the AI again, or take it over).
+   */
+  aiFailTests: z.object({ tests: RunTests, text: z.string() }).nullable().default(null),
   /** The template task's capability (AI tasks only; null for people's tasks). */
   capability: TaskCapability.nullable(),
   /** The template task's gate (Yoda completes it itself); null for ordinary tasks. Absent from older responses. */
@@ -509,6 +531,44 @@ export type TaskWithContext = z.infer<typeof TaskWithContext>
 export const TaskAssign = z.object({ personId: uuid })
 export type TaskAssign = z.infer<typeof TaskAssign>
 
+/** The default `maxSendBacks` of a step (large projects D14). */
+export const DEFAULT_MAX_SEND_BACKS = 3
+
+/**
+ * POST /work-items/:id/send-back (D14): send the item from its current step back to one of the step's `sendBackTo`
+ * steps, with a reason (the question for that step). `redoBetween`: the steps in between are done again too.
+ */
+export const WorkItemSendBack = z.object({
+  toStep: z.string().min(1),
+  reason: z.string().trim().min(1).max(4000),
+  redoBetween: z.boolean().default(false),
+})
+export type WorkItemSendBack = z.infer<typeof WorkItemSendBack>
+
+/** An item that was sent back and returns to `from` once `to` is done. */
+export const SendBackState = z.object({
+  from: z.string(),
+  to: z.string(),
+  reason: z.string(),
+  byId: uuid.nullable(),
+  at: z.string(),
+  redoBetween: z.boolean(),
+})
+export type SendBackState = z.infer<typeof SendBackState>
+
+/** A send-back target of the item's current step, with how often that edge was used and its limit. */
+export const SendBackOption = z.object({
+  key: z.string(),
+  name: LocalizedText,
+  used: z.number().int(),
+  max: z.number().int(),
+})
+export type SendBackOption = z.infer<typeof SendBackOption>
+
+/** POST /tasks/:id/override-failing-tests (D12): a DEV or PM accepts a runner's result although its tests fail. */
+export const TaskTestsOverride = z.object({ reason: z.string().trim().min(1).max(2000) })
+export type TaskTestsOverride = z.infer<typeof TaskTestsOverride>
+
 /** POST /work-items/:id/reopen: send the item back to an earlier step of its template. */
 export const WorkItemReopen = z.object({ stepKey: z.string().min(1) })
 export type WorkItemReopen = z.infer<typeof WorkItemReopen>
@@ -548,6 +608,8 @@ export const WorkItem = z.object({
   awaitingAdvance: z.boolean(),
   /** Open or scheduled discussions linked to this item (they block its step from advancing). */
   openDiscussions: z.number().int(),
+  /** Sent back (D14): it returns to `from` once `to` is done; null otherwise. */
+  sendBack: SendBackState.nullable().default(null),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -603,6 +665,13 @@ export const EventType = z.enum([
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled',
   /** A PM sent the item back to an earlier step (payload `{ from, to }`). */
   'work_item.reopened',
+  /**
+   * D14: a person sent the item back from its step to an earlier one (payload `{ from, to, count, redoBetween }`, the
+   * reason as the event reason), and it returned to the step that sent it (payload `{ from, to }`).
+   */
+  'work_item.sent_back', 'work_item.returned',
+  /** D12: a DEV or PM accepted a runner's result whose tests fail (payload `{ runId }`, the reason as the event reason). */
+  'task.tests_overridden',
   /**
    * The item moved to another workflow (workflow library D9; payload `{ from, fromName, to, toName, toVersion, step,
    * carried }`, the reason as the event reason).
@@ -702,6 +771,7 @@ export type EventType = z.infer<typeof EventType>
  */
 export const KEY_EVENT_TYPES = [
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled', 'work_item.reopened',
+  'work_item.sent_back', 'work_item.returned', 'task.tests_overridden',
   'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'code.mr_opened', 'code.mr_merged',
@@ -750,6 +820,8 @@ export const WorkItemDetail = WorkItem.extend({
   tasks: z.array(Task),
   /** The defect report of a `defect` (or extension-filed) item; null otherwise. */
   defect: DefectReportView.nullable().default(null),
+  /** Where the current step may send the item back to (D14), with each edge's use; empty when none. */
+  sendBackOptions: z.array(SendBackOption).default([]),
 })
 export type WorkItemDetail = z.infer<typeof WorkItemDetail>
 

@@ -88,6 +88,9 @@
         "th": "ยืนยัน",
         "en": "Confirm"
       },
+      "sendBackTo": [
+        "grant"
+      ],
       "tasks": [
         {
           "key": "confirm-access",
