@@ -1,7 +1,7 @@
 import { ExtensionSession } from '@yoda/shared'
-import { newDraft, putDraft, type Draft } from '../drafts/db'
+import { newCapture, newDraft, putDraft, type Draft } from '../drafts/db'
 import { defaultDeps, postDefect, type SendDeps, type SendResult } from '../report/send'
-import { formOf, toDefect, type Included } from './package'
+import { captureGroups, formOf, toDefect, type Included } from './package'
 import { markSent, type SavedReport } from './reports'
 
 /** The browser side of the saved reports page: files to the Downloads folder, the editor again, and Yoda later. */
@@ -37,12 +37,18 @@ export async function reopenInEditor(r: SavedReport): Promise<string> {
   d.build = r.build
   d.production = r.production
   d.savedReportId = r.id
-  const img = r.files.find((f) => f.role === 'screenshot' || f.role === 'screenshot_full')
-  if (img) d.images = [{ role: img.role as 'screenshot' | 'screenshot_full', blob: img.blob }]
-  const video = r.files.find((f) => f.role === 'video')
-  if (video) d.video = video.blob
-  const buffer = r.files.filter((f) => f.role === 'buffer')
-  if (buffer.length) d.buffer = buffer.map((f) => f.blob)
+  // Every capture again, in its order, with its caption and page (the images as saved: mosaic already burned in).
+  for (const g of captureGroups(r.files)) {
+    const first = g[0]!
+    const page = first.capture?.page ?? { url: r.page.url, title: r.page.title }
+    const at = first.capture?.at ?? r.capturedAt
+    const c =
+      first.role === 'buffer'
+        ? newCapture('buffer', { page, at, segments: g.map((f) => f.blob) })
+        : newCapture(first.role as 'screenshot' | 'screenshot_full' | 'video', { page, at, blob: first.blob })
+    c.caption = first.capture?.caption ?? ''
+    d.captures.push(c)
+  }
   const parse = async (role: 'console' | 'network') => {
     const f = r.files.find((x) => x.role === role)
     if (!f) return []
@@ -56,7 +62,7 @@ export async function reopenInEditor(r: SavedReport): Promise<string> {
   d.console = await parse('console')
   d.network = await parse('network')
   const includeQuery = !r.source.metadata || r.source.metadata.page.url === r.page.url
-  d.form = { ...formOf(r), includeQuery, attach: { screenshot: true, video: true, buffer: true, console: true, network: true } }
+  d.form = { ...formOf(r), includeQuery, attach: { console: true, network: true } }
   await putDraft(d)
   return d.id
 }

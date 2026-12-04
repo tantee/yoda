@@ -170,16 +170,16 @@ describe('offscreen document', () => {
     const video = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])], { type: 'video/webm' })
     const tainted = await startReport({ tabId: 1, profileId: 'p1', kind: 'video', video, url: 'https://uat.example.org/opd', tainted: true })
     const d1 = (await getDraft(tainted.draftId))!
-    expect(d1.video).toBeUndefined()
+    expect(d1.captures).toEqual([])
     expect(d1.notice).toBe('video_dropped')
     // The tab is gone: the clip's start URL is used, and it is safe here.
     g.chrome.tabs!.get = async () => {
       throw new Error('No tab')
     }
     const gone = await startReport({ tabId: 9, profileId: 'p1', kind: 'video', video, url: 'https://uat.example.org/opd' })
-    expect((await getDraft(gone.draftId))!.video).toBeDefined()
+    expect((await getDraft(gone.draftId))!.captures[0]).toMatchObject({ kind: 'video', page: { url: 'https://uat.example.org/opd' } })
     const unknown = await startReport({ tabId: 9, profileId: 'p1', kind: 'video', video })
-    expect((await getDraft(unknown.draftId))!.video).toBeUndefined()
+    expect((await getDraft(unknown.draftId))!.captures).toEqual([])
   })
 
   it('the clip keeps the tab shape, at most 1280 wide, in even pixels', () => {

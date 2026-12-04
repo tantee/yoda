@@ -10,9 +10,13 @@ export const Msg = z.discriminatedUnion('type', [
   z.object({ type: z.literal('session.get'), profileId: id, fresh: z.boolean().optional() }),
   z.object({ type: z.literal('token.get'), profileId: id, after401: z.boolean().optional() }),
   z.object({ type: z.literal('capture.arm'), tabId: z.number().int() }),
-  z.object({ type: z.literal('capture.screenshot'), tabId: z.number().int(), profileId: id.optional(), projectId: id.optional(), attach: z.object({ console: z.boolean(), network: z.boolean() }).optional() }),
-  z.object({ type: z.literal('capture.fullPage'), tabId: z.number().int(), profileId: id.optional(), projectId: id.optional(), attach: z.object({ console: z.boolean(), network: z.boolean() }).optional() }),
+  // draftId (1.38): add the capture to that open report instead of starting one.
+  z.object({ type: z.literal('capture.screenshot'), tabId: z.number().int(), profileId: id.optional(), projectId: id.optional(), attach: z.object({ console: z.boolean(), network: z.boolean() }).optional(), draftId: id.optional() }),
+  z.object({ type: z.literal('capture.region'), tabId: z.number().int(), profileId: id.optional(), projectId: id.optional(), attach: z.object({ console: z.boolean(), network: z.boolean() }).optional(), draftId: id.optional() }),
+  z.object({ type: z.literal('capture.fullPage'), tabId: z.number().int(), profileId: id.optional(), projectId: id.optional(), attach: z.object({ console: z.boolean(), network: z.boolean() }).optional(), draftId: id.optional() }),
   z.object({ type: z.literal('capture.textOnly'), tabId: z.number().int(), profileId: id.optional(), projectId: id.optional(), attach: z.object({ console: z.boolean(), network: z.boolean() }).optional() }),
+  // The open reports a capture can be added to (each has an editor tab).
+  z.object({ type: z.literal('drafts.open') }),
   z.object({ type: z.literal('capture.state'), tabId: z.number().int() }),
   z.object({
     type: z.literal('capture.collected'),
@@ -29,6 +33,7 @@ export const Msg = z.discriminatedUnion('type', [
     attach: z.object({ console: z.boolean(), network: z.boolean() }).optional(),
     // The Yoda setting allows 5 to 60 s.
     maxSeconds: z.number().int().min(1).max(60),
+    draftId: id.optional(),
   }),
   z.object({ type: z.literal('video.stop') }),
   z.object({ type: z.literal('video.state') }),
@@ -46,7 +51,7 @@ export const Msg = z.discriminatedUnion('type', [
     segmentMs: z.number().int().min(1000).max(30_000).optional(),
   }),
   z.object({ type: z.literal('buffer.disarm') }),
-  z.object({ type: z.literal('buffer.save') }),
+  z.object({ type: z.literal('buffer.save'), draftId: id.optional() }),
   z.object({ type: z.literal('buffer.state') }),
   // From the offscreen document: it disarmed itself (15 minutes, or the tab's capture ended).
   z.object({ type: z.literal('buffer.disarmed'), reason: z.enum(['timeout', 'tab_closed']) }),

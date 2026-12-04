@@ -1,8 +1,9 @@
-import { DefectReportCreate, type DefectAttachmentDecl, type DefectBuild, type DefectKind, type DefectSeverity } from '@yoda/shared'
+import { DefectReportCreate, type DefectAttachmentDecl, type DefectBuild, type DefectCaptureInfo, type DefectKind, type DefectSeverity } from '@yoda/shared'
 import { detectBuild } from '../capture/build'
 import { backendBuilds } from '../capture/logs'
 import { stripQueriesInText, stripQuery } from '../capture/metadata'
-import { bufferPending, videoPending, type Draft } from '../drafts/db'
+import type { Draft } from '../drafts/db'
+import { outgoingMedia, type PreparedImage } from './outgoing'
 
 /** The editor's form, as the tester filled it in. */
 export type ReportForm = {
@@ -15,8 +16,11 @@ export type ReportForm = {
   expected: string
   actual: string
   includeQuery: boolean
-  /** Which captured files go: on production, video and buffer never, and logs only when turned on. */
-  attach: { screenshot: boolean; video: boolean; buffer: boolean; console: boolean; network: boolean }
+  /**
+   * Whether the logs go (on production only when turned on). Each screenshot and video has its own tick
+   * (`DraftCapture.include`, 1.38); on production, video and buffer never go.
+   */
+  attach: { console: boolean; network: boolean }
   confirmedNoPatientData: boolean
   textMayContainPatientData: boolean
   /** Test environments: the work item being tested ('' for none) and whether this defect blocks its release (D9). */
@@ -26,34 +30,39 @@ export type ReportForm = {
   build: Partial<Omit<DefectBuild, 'source'>> | null
 }
 
-export type ReportFile = { part: string; name: string; type: string; data: Blob }
+export type ReportFile = {
+  part: string
+  name: string
+  type: string
+  data: Blob
+  /** A screenshot or video: its place, caption and page; and the draft capture (and buffer part) it came from. */
+  capture?: DefectCaptureInfo
+  captureId?: string
+  segment?: number
+}
 
 const json = (v: unknown) => new Blob([JSON.stringify(v)], { type: 'application/json' })
 
 /**
  * The report and its files, exactly as POST /extension/defects takes them: each file declared with its role,
- * name, type and exact size. `images` are the flattened screenshots (blur, mosaic and redact burned in): the
- * original capture is never sent. Throws when the tester has not confirmed the privacy check.
+ * name, type, exact size and (screenshots and videos) its place, caption and page. `images` are the prepared
+ * screenshots by capture id (blur, mosaic and redact burned in): the original capture is never sent. Throws when the
+ * tester has not confirmed the privacy check, or a video that goes still has mosaic not applied.
  */
 export function buildReport(
   draft: Draft,
   form: ReportForm,
-  ctx: { production: boolean; extensionVersion: string; images: { role: 'screenshot' | 'screenshot_full'; blob: Blob }[] },
+  ctx: { production: boolean; extensionVersion: string; images: Record<string, PreparedImage> },
 ): { report: DefectReportCreate; files: ReportFile[] } {
   if (!form.confirmedNoPatientData) throw new Error('the privacy check is not confirmed')
   const meta = draft.metadata
   const files: (ReportFile & { role: DefectAttachmentDecl['role'] })[] = []
-  const add = (role: DefectAttachmentDecl['role'], name: string, type: string, data: Blob) => files.push({ part: `file${files.length + 1}`, role, name, type, data })
+  const add = (role: DefectAttachmentDecl['role'], name: string, type: string, data: Blob, extra: Partial<ReportFile> = {}) =>
+    files.push({ part: `file${files.length + 1}`, role, name, type, data, ...extra })
 
-  if (form.attach.screenshot) for (const img of ctx.images) add(img.role, img.role === 'screenshot_full' ? 'screenshot-full.png' : 'screenshot.png', 'image/png', img.blob)
-  if (!ctx.production) {
-    // A video with mosaic regions is never sent with those regions unapplied (decision 1).
-    if (form.attach.video && draft.video && videoPending(draft)) throw new Error('mosaic_not_applied')
-    if (form.attach.video && draft.video) add('video', 'video.webm', 'video/webm', draft.video)
-    // The same for each buffer segment: one with regions not burned in stops the send.
-    if (form.attach.buffer && draft.buffer?.length && bufferPending(draft)) throw new Error('mosaic_not_applied')
-    if (form.attach.buffer) draft.buffer?.forEach((b, i) => add('buffer', `buffer-${i + 1}.webm`, 'video/webm', b))
-  }
+  // On production no video goes (decision 3), whatever the ticks say.
+  for (const f of outgoingMedia({ captures: draft.captures, production: ctx.production || draft.production }, ctx.images, { includeQuery: form.includeQuery }))
+    add(f.role, f.name, f.type, f.blob, { capture: f.capture, captureId: f.captureId, ...(f.segment !== undefined ? { segment: f.segment } : {}) })
   // Without the query, it goes from the logs too: request URLs and URLs in console text often carry the same ids.
   const consoleLog = form.includeQuery
     ? draft.console
@@ -82,10 +91,10 @@ export function buildReport(
     ...(form.testingWorkItemId ? { testingWorkItemId: form.testingWorkItemId, blocksRelease: !!form.blocksRelease } : {}),
     client: { ...(meta?.client ?? { browser: 'Chrome', browserVersion: '', os: '', osVersion: '', viewport: { w: 0, h: 0, dpr: 1 }, zoom: 1, locale: navigator.language, timeZone: 'Asia/Bangkok' }), extensionVersion: ctx.extensionVersion },
     capturedAt: new Date(draft.createdAt || Date.now()).toISOString(),
-    attachments: files.map((f) => ({ part: f.part, role: f.role, name: f.name, type: f.type, sizeBytes: f.data.size })),
+    attachments: files.map((f) => ({ part: f.part, role: f.role, name: f.name, type: f.type, sizeBytes: f.data.size, ...(f.capture ? { capture: f.capture } : {}) })),
     privacy: { confirmedNoPatientData: true, productionSite: ctx.production, textMayContainPatientData: form.textMayContainPatientData },
   })
-  return { report, files: files.map(({ part, name, type, data }) => ({ part, name, type, data })) }
+  return { report, files: files.map(({ role: _role, ...f }) => f) }
 }
 
 function cleanBuild(b: Partial<Omit<DefectBuild, 'source'>>): Partial<Omit<DefectBuild, 'source'>> {

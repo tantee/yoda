@@ -101,7 +101,7 @@
 # Everything a site of the portal does.
 (yoda-app) {
 	# Body caps. request_body is middleware and every matching block applies, so the two matchers never overlap.
-	# Yoda Reporter's defect report (up to 8 files, 50 MiB in all, DEFECT_LIMITS) gets 56 MiB; everything else a
+	# Yoda Reporter's defect report (up to 22 files, 50 MiB in all, DEFECT_LIMITS) gets 56 MiB; everything else a
 	# little above the portal's largest upload (MAX_UPLOAD_BYTES, 25 MiB). A larger body gets 413 here.
 	@defects path /api/extension/defects
 	@other not path /api/extension/defects

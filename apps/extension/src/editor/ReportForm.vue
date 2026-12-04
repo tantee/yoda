@@ -1,21 +1,26 @@
 <script setup lang="ts">
-import { DefectSeverity, ExtensionSession, severityPriority, type DefectReportCreated } from '@yoda/shared'
+import { DEFECT_LIMITS, DefectSeverity, ExtensionSession, defectLimitProblem, isMediaRole, severityPriority, type AttachmentRole, type DefectReportCreated } from '@yoda/shared'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { detectBuild } from '../capture/build'
-import type { Draft } from '../drafts/db'
+import { anyPending, captureFiles, capturePending, deleteDraft, isImageKind, isVideoKind, type Draft } from '../drafts/db'
 import { buildReport, type ReportForm } from '../report/build-report'
+import type { PreparedImage } from '../report/outgoing'
+import type { Limits } from './prepare'
 import { defaultDeps, sendReport } from '../report/send'
 import { onConnectClick } from '../connect/connect'
 import { getProfile, type Profile } from '../sw/store'
-import { bufferPending, deleteDraft, videoPending } from '../drafts/db'
 import { defaultIncludeQuery, savedFromDraft } from '../local/package'
 import { getReport, putReport, StorageFullError } from '../local/reports'
 import ReviewPanel, { type ReviewFile } from './ReviewPanel.vue'
 
-/** The report beside the screenshot: what happened, where, the build, the check before sending, and Send. */
-const props = defineProps<{ draft: Draft; flatten: () => Promise<Blob | null>; save?: () => Promise<void> }>()
-const emit = defineEmits<{ sent: [DefectReportCreated]; saved: [string] }>()
+/**
+ * The report beside the screenshots and videos: what happened, where, the build, the check before sending (each
+ * capture and log ticked or not, the space left), and Send. `prepare` flattens and fits the images that go.
+ */
+type Prepare = (o: { attach: { console: boolean; network: boolean }; limits: Pick<Limits, 'maxReportBytes' | 'compressImageAbove' | 'perRole'> }) => Promise<Record<string, PreparedImage>>
+const props = defineProps<{ draft: Draft; prepare: Prepare; save?: () => Promise<void> }>()
+const emit = defineEmits<{ sent: [DefectReportCreated]; saved: [string]; select: [string] }>()
 const { t } = useI18n()
 
 const profile = ref<Profile | null>(null)
@@ -41,7 +46,8 @@ const form = ref<ReportForm>({
   expected: saved.expected ?? '',
   actual: saved.actual ?? '',
   includeQuery: saved.includeQuery ?? defaultIncludeQuery(props.draft),
-  attach: saved.attach ?? { screenshot: true, video: true, buffer: true, console: true, network: true },
+  // Only the logs here: each screenshot and video has its own tick (1.38; a 1.37 draft's other keys are dropped).
+  attach: { console: saved.attach?.console ?? true, network: saved.attach?.network ?? true },
   confirmedNoPatientData: false,
   textMayContainPatientData: saved.textMayContainPatientData ?? false,
   build: saved.build ?? null,
@@ -52,8 +58,19 @@ const form = ref<ReportForm>({
 watch(form, (f) => (props.draft.form = { ...f, confirmedNoPatientData: false }), { deep: true })
 
 const project = computed(() => session.value?.projects.find((p) => p.id === form.value.projectId) ?? null)
-// Set by the worker from the mapping rules when the report started (a production site: no video).
+// Set by the worker from the mapping rules when a capture is taken (a production site: no video).
 const production = computed(() => props.draft.production === true)
+// A capture from a production page joined the report: the logs go only when the tester turns them on again.
+watch(production, (now, before) => {
+  if (now && !before) form.value.attach = { console: false, network: false }
+})
+/** Yoda's limits (an older core's win: it may take fewer files), or the shared ones in standalone mode. */
+const limits = computed<Limits>(() => {
+  const l = session.value?.limits
+  return l
+    ? { maxFiles: l.maxFiles, maxMediaFiles: l.maxMediaFiles ?? Math.max(1, l.maxFiles - 2), maxReportBytes: l.maxReportBytes, compressImageAbove: l.compressImageAbove ?? DEFECT_LIMITS.compressImageAbove, perRole: l.perRole }
+    : DEFECT_LIMITS
+})
 const severities = DefectSeverity.options
 // Test environments: the work items on this test site, offered only while the report goes to that project.
 const testingChoices = computed(() => {
@@ -71,15 +88,39 @@ const buildText = ref(detected.value ? [detected.value.repo, detected.value.bran
 
 const files = computed<ReviewFile[]>(() => {
   const out: ReviewFile[] = []
-  const img = props.draft.images[0]
-  if (img) out.push({ key: 'screenshot', label: t('review.screenshot'), bytes: img.blob.size })
-  if (!production.value && props.draft.video) out.push({ key: 'video', label: t('review.video'), bytes: props.draft.video.size })
-  if (!production.value && props.draft.buffer?.length)
-    out.push({ key: 'buffer', label: t('review.buffer'), bytes: props.draft.buffer.reduce((n, b) => n + b.size, 0), detail: t('review.parts', { n: props.draft.buffer.length }) })
-  if (props.draft.console.length) out.push({ key: 'console', label: t('review.console'), bytes: JSON.stringify(props.draft.console).length, detail: t('review.entries', { n: props.draft.console.length }) })
-  if (props.draft.network.length) out.push({ key: 'network', label: t('review.network'), bytes: JSON.stringify(props.draft.network).length, detail: t('review.entries', { n: props.draft.network.length }) })
+  const above = limits.value.compressImageAbove ?? DEFECT_LIMITS.compressImageAbove
+  props.draft.captures.forEach((c, i) => {
+    const blobs = captureFiles(c)
+    const held = production.value && isVideoKind(c.kind)
+    out.push({
+      key: c.id,
+      label: t('review.captureLabel', { n: i + 1, kind: t(`editor.kind.${c.kind}`) }),
+      bytes: blobs.reduce((n, b) => n + b.size, 0),
+      detail: [c.caption.trim(), c.kind === 'buffer' ? t('review.parts', { n: blobs.length }) : ''].filter(Boolean).join(' · '),
+      included: c.include && !held,
+      disabled: held,
+      note: held ? t('review.productionVideo') : isImageKind(c.kind) && c.include && (c.blob?.size ?? 0) > above ? t('review.willCompress') : '',
+      pending: capturePending(c),
+      capture: true,
+    })
+  })
+  if (props.draft.console.length) out.push({ key: 'console', label: t('review.console'), bytes: JSON.stringify(props.draft.console).length, detail: t('review.entries', { n: props.draft.console.length }), included: form.value.attach.console })
+  if (props.draft.network.length) out.push({ key: 'network', label: t('review.network'), bytes: JSON.stringify(props.draft.network).length, detail: t('review.entries', { n: props.draft.network.length }), included: form.value.attach.network })
   return out
 })
+/** The space the report takes as it stands (images before any compression) against the limits. */
+const space = computed(() => {
+  const going = files.value.filter((f) => f.included)
+  const mediaFiles = props.draft.captures.filter((c) => c.include && !(production.value && isVideoKind(c.kind))).reduce((n, c) => n + captureFiles(c).length, 0)
+  return { used: going.reduce((n, f) => n + f.bytes, 0), max: limits.value.maxReportBytes, mediaFiles, maxMediaFiles: limits.value.maxMediaFiles ?? limits.value.maxFiles }
+})
+function setIncluded(key: string, on: boolean) {
+  if (key === 'console' || key === 'network') form.value.attach = { ...form.value.attach, [key]: on }
+  else {
+    const c = props.draft.captures.find((x) => x.id === key)
+    if (c) c.include = on
+  }
+}
 
 async function load() {
   if (standalone.value) return
@@ -111,12 +152,19 @@ function doReconnect() {
   })
 }
 
-/** Mosaic regions on the video that no apply has burned in yet: the video cannot go until they are (decision 1). */
-const mosaicPending = computed(
-  () =>
-    !production.value &&
-    ((form.value.attach.video && !!props.draft.video && videoPending(props.draft)) || (form.value.attach.buffer && !!props.draft.buffer?.length && bufferPending(props.draft))),
-)
+/** Mosaic regions, a trim or a crop on a video that goes and no apply has burned in yet (decision 1). */
+const mosaicPending = computed(() => anyPending(props.draft))
+const mbText = (n: number) => `${Math.round(n / 1024 / 1024)} MB`
+/** Why the prepared files do not fit the limits, said for the tester; '' when they fit. */
+function limitError(list: { role: AttachmentRole; sizeBytes: number }[]): string {
+  const problem = defectLimitProblem(list, limits.value)
+  if (!problem) return ''
+  if (problem === 'files') return t('report.error.limit.files', { max: limits.value.maxFiles })
+  if (problem === 'media') return t('report.error.limit.media', { max: limits.value.maxMediaFiles ?? limits.value.maxFiles })
+  if (problem === 'total') return t('report.error.limit.total', { max: mbText(limits.value.maxReportBytes) })
+  const role = problem.slice(5) as AttachmentRole
+  return t('report.error.limit.role', { kind: isMediaRole(role) ? t(`editor.kind.${role}`) : t(`review.${role}`), max: mbText(limits.value.perRole[role] ?? 0) })
+}
 /** Saving locally needs no Yoda: a title, the check, and no unapplied video mosaic. */
 const canSave = computed(() => !!form.value.title.trim() && form.value.confirmedNoPatientData && !mosaicPending.value && !saving.value && !sending.value)
 const canSend = computed(
@@ -129,14 +177,19 @@ async function send() {
   error.value = ''
   try {
     await props.save?.()
-    const image = await props.flatten()
+    const images = await props.prepare({ attach: form.value.attach, limits: limits.value })
     const edited = buildText.value.trim() && detected.value && buildText.value !== [detected.value.repo, detected.value.branch, detected.value.commit].filter(Boolean).join(' · ')
     const f: ReportForm = { ...form.value, build: edited || (buildText.value.trim() && !detected.value) ? { commit: buildText.value.trim() } : null }
     const { report, files: parts } = buildReport(props.draft, f, {
       production: production.value,
       extensionVersion: chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version,
-      images: image ? [{ role: props.draft.images[0]!.role, blob: image }] : [],
+      images,
     })
+    const tooBig = limitError(report.attachments)
+    if (tooBig) {
+      error.value = tooBig
+      return
+    }
     const r = await sendReport(props.draft.id, report, parts, defaultDeps(props.draft.profileId))
     if (r.ok) {
       created.value = r.created
@@ -157,17 +210,23 @@ async function saveLocal() {
   error.value = ''
   try {
     await props.save?.()
-    const image = await props.flatten()
+    const images = await props.prepare({ attach: form.value.attach, limits: limits.value })
     const edited = buildText.value.trim() && detected.value && buildText.value !== [detected.value.repo, detected.value.branch, detected.value.commit].filter(Boolean).join(' · ')
     const f: ReportForm = { ...form.value, build: edited || (buildText.value.trim() && !detected.value) ? { commit: buildText.value.trim() } : null }
     // Reopened to edit its images: the same report (and its Idempotency-Key) is replaced.
     const previous = props.draft.savedReportId ? await getReport(props.draft.savedReportId) : null
     const saved = savedFromDraft(props.draft, f, {
       extensionVersion: chrome.runtime.getManifest().version_name ?? chrome.runtime.getManifest().version,
-      images: image ? [{ role: props.draft.images[0]!.role, blob: image }] : [],
+      images,
       now: Date.now(),
       ...(previous ? { id: previous.id, idempotencyKey: previous.idempotencyKey } : {}),
     })
+    // The same limits as Yoda's: a saved report can still be sent there later.
+    const tooBig = limitError(saved.files.map((x) => ({ role: x.role, sizeBytes: x.blob.size })))
+    if (tooBig) {
+      error.value = tooBig
+      return
+    }
     await putReport(saved)
     await deleteDraft(props.draft.id)
     emit('saved', saved.id)
@@ -263,10 +322,12 @@ onMounted(load)
       <v-switch v-model="form.includeQuery" :label="t('report.includeQuery')" hide-details class="mb-3" data-testid="report-include-query" />
 
       <ReviewPanel
-        v-model:attach="form.attach"
         v-model:confirmed="form.confirmedNoPatientData"
         v-model:sensitive="form.textMayContainPatientData"
         :files="files"
+        :space="space"
+        @include="setIncluded"
+        @open="(id: string) => emit('select', id)"
         :no-ai="!!project?.noAi"
         :production="production"
         :standalone="standalone"

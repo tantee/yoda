@@ -1,4 +1,4 @@
-import { DEFECT_WITHHELD_DESCRIPTION, severityPriority, type AttachmentRole, type DefectReportCreate, type Me } from '@yoda/shared'
+import { DEFECT_WITHHELD_DESCRIPTION, severityPriority, type AttachmentRole, type DefectCaptureInfo, type DefectReportCreate, type Me } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { notFound } from '../auth/plugin.js'
 import { attachments, defectReports, projects, workItems } from '../db/schema.js'
@@ -9,20 +9,50 @@ import { recordEvent, type WorkCtx } from '../work/context.js'
 import { createWorkItem, memberRoles } from '../work/engine.js'
 
 /** A file already put in storage under `projects/<projectId>/defects/…`, about to get its attachment row. */
-export type StoredDefectFile = { role: AttachmentRole; storageKey: string; fileName: string; contentType: string; sizeBytes: number }
+export type StoredDefectFile = {
+  role: AttachmentRole
+  storageKey: string
+  fileName: string
+  contentType: string
+  sizeBytes: number
+  /** A screenshot or video's place in the report, caption and page (1.38). */
+  capture?: DefectCaptureInfo
+}
 
 export type DefectMeta = { grantId: string | null; extensionVersion: string | null; idempotencyKey: string | null }
 
 /** The withheld-text marker, Thai first, as every fixed text the portal writes into stored content. */
 export const WITHHELD_DESCRIPTION = `${DEFECT_WITHHELD_DESCRIPTION.th}\n${DEFECT_WITHHELD_DESCRIPTION.en}`
 
+/**
+ * The captions of a report's captures, in order, one line each (a buffer's parts share one): what each screenshot
+ * or video shows, in the tester's words, and the page it was taken on when that is not the report's page.
+ */
+export function captionLines(r: Pick<DefectReportCreate, 'attachments' | 'page'>): string[] {
+  const seen = new Set<number>()
+  const lines: string[] = []
+  const captures = r.attachments.filter((a) => a.capture).sort((a, b) => a.capture!.index - b.capture!.index)
+  for (const a of captures) {
+    const c = a.capture!
+    if (seen.has(c.index)) continue
+    seen.add(c.index)
+    const caption = c.caption.replace(/\s+/g, ' ').trim()
+    const page = c.page && c.page.url !== r.page.url ? (c.page.title.trim() || c.page.url) : ''
+    if (!caption && !page) continue
+    lines.push(`${c.index + 1}. ${[caption || '—', page ? `(${page})` : ''].filter(Boolean).join(' ')}`)
+  }
+  return lines
+}
+
 /** The work item description of a report that may go to AI: the tester's text in one readable block. */
-export function composeDescription(r: Pick<DefectReportCreate, 'description' | 'steps' | 'expected' | 'actual' | 'page'>): string {
+export function composeDescription(r: Pick<DefectReportCreate, 'description' | 'steps' | 'expected' | 'actual' | 'page'> & Partial<Pick<DefectReportCreate, 'attachments'>>): string {
   const parts: string[] = []
   if (r.description.trim()) parts.push(r.description.trim())
   if (r.steps.length) parts.push(['ขั้นตอน / Steps', ...r.steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'))
   if (r.expected.trim()) parts.push(`ผลที่คาดไว้ / Expected:\n${r.expected.trim()}`)
   if (r.actual.trim()) parts.push(`ผลที่เกิดขึ้น / Actual:\n${r.actual.trim()}`)
+  const captions = captionLines({ attachments: r.attachments ?? [], page: r.page })
+  if (captions.length) parts.push(['ภาพและวิดีโอ / Screenshots and videos', ...captions].join('\n'))
   parts.push(`หน้า / Page: ${r.page.url}`)
   return parts.join('\n\n')
 }
@@ -116,6 +146,7 @@ export async function createDefect(
         sizeBytes: f.sizeBytes,
         noAi: filesNoAi,
         role: f.role,
+        capture: f.capture ?? null,
         uploadedBy: me.id,
       })),
     )

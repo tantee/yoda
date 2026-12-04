@@ -94,12 +94,13 @@ describe('sendReport', () => {
 
 describe('the stored draft gates a video', () => {
   const clip = (bytes: number[]) => new Blob([new Uint8Array(bytes)], { type: 'video/webm' })
-  const videoFile = (b: Blob) => [{ part: 'file1', name: 'video.webm', type: 'video/webm', data: b }]
+  const videoFile = (b: Blob) => [{ part: 'file1', name: '01-video.webm', type: 'video/webm', data: b, captureId: 'v1' }]
+  const withVideo = (blob: Blob, o: Record<string, unknown> = {}) => [{ id: 'v1', kind: 'video' as const, at: 0, page: { url: '', title: '' }, caption: '', include: true, blob, regions: [], edit: null, ...o }]
 
   it('refuses when the stored draft has mosaic regions not yet applied (another editor tab added them)', async () => {
     const d = (await getDraft(draftId))!
     const v = clip([1, 2, 3])
-    await putDraft({ ...d, video: v, videoRegions: [{ id: 'r', rect: { x: 0, y: 0, w: 10, h: 10 }, fromMs: 0, toMs: 1000, block: 8 }] })
+    await putDraft({ ...d, captures: withVideo(v, { regions: [{ id: 'r', rect: { x: 0, y: 0, w: 10, h: 10 }, fromMs: 0, toMs: 1000, block: 8 }] }) })
     const dp = deps([json(201, created)])
     expect(await sendReport(draftId, report, videoFile(v), dp)).toEqual({ ok: false, error: 'mosaic_not_applied' })
     expect(dp.calls).toHaveLength(0)
@@ -107,7 +108,7 @@ describe('the stored draft gates a video', () => {
 
   it('refuses a video that is not the stored one (an older tab sending the original after a mosaic was applied)', async () => {
     const d = (await getDraft(draftId))!
-    await putDraft({ ...d, video: clip([9, 9, 9, 9]) })
+    await putDraft({ ...d, captures: withVideo(clip([9, 9, 9, 9])) })
     const dp = deps([json(201, created)])
     expect(await sendReport(draftId, report, videoFile(clip([1, 2, 3])), dp)).toEqual({ ok: false, error: 'mosaic_not_applied' })
     expect(dp.calls).toHaveLength(0)
@@ -115,8 +116,13 @@ describe('the stored draft gates a video', () => {
 
   it('sends the stored video', async () => {
     const d = (await getDraft(draftId))!
-    await putDraft({ ...d, video: clip([9, 9, 9, 9]) })
+    await putDraft({ ...d, captures: withVideo(clip([9, 9, 9, 9])) })
     const dp = deps([json(201, created)])
     expect((await sendReport(draftId, report, videoFile(clip([9, 9, 9, 9])), dp)).ok).toBe(true)
+  })
+
+  it('refuses a video whose capture the stored draft no longer has (removed in another tab)', async () => {
+    const dp = deps([json(201, created)])
+    expect(await sendReport(draftId, report, videoFile(clip([9])), dp)).toEqual({ ok: false, error: 'mosaic_not_applied' })
   })
 })

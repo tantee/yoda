@@ -39,6 +39,7 @@ const columns = {
   createdAt: attachments.createdAt,
   role: attachments.role,
   purgedAt: attachments.purgedAt,
+  capture: attachments.capture,
 }
 
 function toAttachment(r: {
@@ -57,6 +58,7 @@ function toAttachment(r: {
   createdAt: Date
   role: string | null
   purgedAt: Date | null
+  capture: Attachment['capture']
 }): Attachment {
   return {
     ...r,

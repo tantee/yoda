@@ -105,6 +105,7 @@ import {
   type AttrValue,
   type DriftDiff,
   type SecretRef,
+  type DefectCaptureInfo,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -527,6 +528,8 @@ export const attachments = pgTable(
     role: text('role'),
     /** When a defect file's object was removed (by a person or retention); the row stays. */
     purgedAt: timestamp('purged_at', { withTimezone: true }),
+    /** A defect screenshot or video (1.38): its place in the report's gallery, caption and page. */
+    capture: jsonb('capture').$type<DefectCaptureInfo>(),
     /** A file an agent task handed back (§9): a draft until its result is kept; listed on the task's card. */
     agentTaskId: uuid('agent_task_id').references((): AnyPgColumn => agentTasks.id, { onDelete: 'cascade' }),
     draft: boolean('draft').notNull().default(false),

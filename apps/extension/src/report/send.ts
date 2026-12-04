@@ -1,5 +1,5 @@
 import { DefectReportCreated, encodeDefectForm, type DefectReportCreate } from '@yoda/shared'
-import { bufferPending, deleteDraft, getDraft, videoPending } from '../drafts/db'
+import { capturePending, deleteDraft, getDraft } from '../drafts/db'
 import type { ReportFile } from './build-report'
 
 /**
@@ -34,16 +34,13 @@ export async function sendReport(draftId: string, report: DefectReportCreate, fi
   const draft = await getDraft(draftId)
   if (!draft) return { ok: false, error: 'draft_missing' }
   // The stored draft is the truth, not this tab's copy: another editor tab may have added mosaic regions, or
-  // applied them (then this tab's video is the unmosaicked original).
-  const video = files.find((f) => f.name === 'video.webm')
-  if (video && (videoPending(draft) || !draft.video || !(await sameBytes(video.data, draft.video)))) return { ok: false, error: 'mosaic_not_applied' }
-  // Each buffer segment likewise: no pending regions on the stored one, and the very bytes stored.
+  // applied them (then this tab's video is the unmosaicked original). Each clip and buffer part that goes: no
+  // pending regions, trim or crop on the stored capture, and the very bytes stored.
   for (const f of files) {
-    const n = /^buffer-(\d+)\.webm$/.exec(f.name)
-    if (!n) continue
-    const i = Number(n[1]) - 1
-    const stored = draft.buffer?.[i]
-    if (bufferPending(draft, i) || !stored || !(await sameBytes(f.data, stored))) return { ok: false, error: 'mosaic_not_applied' }
+    if (f.type !== 'video/webm') continue
+    const c = draft.captures.find((x) => x.id === f.captureId)
+    const stored = c?.kind === 'buffer' ? c.segments?.[f.segment ?? -1] : c?.blob
+    if (!c || capturePending(c, c.kind === 'buffer' ? f.segment : undefined) || !stored || !(await sameBytes(f.data, stored))) return { ok: false, error: 'mosaic_not_applied' }
   }
   const r = await postDefect(draft.idempotencyKey, report, files, deps)
   if (r.ok) await deleteDraft(draftId)

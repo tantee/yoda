@@ -4,7 +4,7 @@ import { bufferJob, BUFFER_MAX_MS, runBuffer, SegmentRing } from '../src/offscre
 import { route } from '../src/offscreen/router'
 import { armBuffer, bufferState, disarmBuffer, onBufferDisarmed, onBufferTabNavigated, onBufferTabRemoved, saveBuffer, type DisarmReason } from '../src/sw/buffer'
 import { endClip, jobs, startClip } from '../src/sw/offscreen'
-import { getDraft, listDrafts, newDraft, putDraft, type Draft } from '../src/drafts/db'
+import { getDraft, listDrafts, newCapture, newDraft, putDraft, type Draft, type DraftCapture } from '../src/drafts/db'
 import { getClip, putClip } from '../src/drafts/clips'
 import { resolveUrl } from '../src/sw/rules'
 import { splitRegions, type VideoRegion } from '../src/video/regions'
@@ -364,9 +364,9 @@ describe('the replay buffer in the worker', () => {
     const r = await saveBuffer()
     expect(r).toMatchObject({ ok: true })
     const d = (await getDraft((r as { draftId: string }).draftId))!
-    expect(d.buffer).toHaveLength(2)
-    expect(d.video).toBeUndefined()
-    expect(d.form).toMatchObject({ attach: { buffer: true } })
+    expect(d.captures).toHaveLength(1)
+    expect(d.captures[0]).toMatchObject({ kind: 'buffer', include: true })
+    expect(d.captures[0]!.segments).toHaveLength(2)
     expect(opened[0]).toContain(`src/editor/index.html?draft=${d.id}`)
     expect(put).toHaveBeenCalledTimes(2)
     for (const c of put.mock.calls) expect(await getClip(c[0].id)).toBeNull()
@@ -379,7 +379,7 @@ describe('the replay buffer in the worker', () => {
     realTimers()
     const r = (await saveBuffer()) as { draftId: string }
     const d = (await getDraft(r.draftId))!
-    expect(d.buffer).toBeUndefined()
+    expect(d.captures).toEqual([])
     expect(d.notice).toBe('video_dropped')
   })
 
@@ -403,7 +403,7 @@ describe('the replay buffer in the worker', () => {
     expect(r.ok).toBe(true)
     const d = (await getDraft(r.draftId))!
     expect(d.profileId).toBe('')
-    expect(d.buffer?.length).toBeGreaterThan(0)
+    expect(d.captures[0]!.segments?.length).toBeGreaterThan(0)
     expect(d.notice).toBeUndefined()
   })
 
@@ -491,20 +491,21 @@ describe('mosaic on buffer segments', () => {
     expected: '',
     actual: '',
     includeQuery: true,
-    attach: { screenshot: true, video: true, buffer: true, console: true, network: true },
+    attach: { console: true, network: true },
     confirmedNoPatientData: true,
     textMayContainPatientData: false,
     build: null,
   }
-  const ctx = { production: false, extensionVersion: '1.2.0', images: [] }
-  const withBuffer = (o: Partial<Draft> = {}): Draft => ({ ...newDraft({ profileId: 'p1', tabId: 1, tabUrl: 'https://uat.example.org/' }), buffer: [webm(1), webm(2)], ...o })
+  const ctx = { production: false, extensionVersion: '1.2.0', images: {} }
+  const bufferCapture = (o: Partial<DraftCapture> = {}): DraftCapture => ({ ...newCapture('buffer', { page: { url: 'https://uat.example.org/', title: '' }, segments: [webm(1), webm(2)] }), id: 'buf', ...o })
+  const withBuffer = (o: Partial<DraftCapture> = {}): Draft => ({ ...newDraft({ profileId: 'p1', tabId: 1, tabUrl: 'https://uat.example.org/' }), captures: [bufferCapture(o)] })
 
   it('buildReport names the segments and refuses one with unapplied regions', () => {
     const { files } = buildReport(withBuffer(), form, ctx)
-    expect(files.map((f) => f.name)).toEqual(['buffer-1.webm', 'buffer-2.webm'])
-    expect(() => buildReport(withBuffer({ bufferRegions: [[], [region('a', 0, 1000)]] }), form, ctx)).toThrow('mosaic_not_applied')
+    expect(files.map((f) => f.name)).toEqual(['01-buffer-1.webm', '01-buffer-2.webm'])
+    expect(() => buildReport(withBuffer({ segmentRegions: [[], [region('a', 0, 1000)]] }), form, ctx)).toThrow('mosaic_not_applied')
     // Unticked, the buffer does not go, so nothing is refused.
-    expect(buildReport(withBuffer({ bufferRegions: [[region('a', 0, 1000)]] }), { ...form, attach: { ...form.attach, buffer: false } }, ctx).files).toEqual([])
+    expect(buildReport(withBuffer({ segmentRegions: [[region('a', 0, 1000)]], include: false }), form, ctx).files).toEqual([])
   })
 
   it('sendReport refuses a segment the stored draft has unapplied regions on, or that is not the stored one', async () => {
@@ -514,10 +515,10 @@ describe('mosaic on buffer segments', () => {
     const d = withBuffer()
     const { report, files } = buildReport(d, form, ctx)
     // Another editor tab drew a region on segment 2 meanwhile.
-    await putDraft({ ...d, bufferRegions: [[], [region('a', 0, 1000)]] })
+    await putDraft({ ...d, captures: [bufferCapture({ segmentRegions: [[], [region('a', 0, 1000)]] })] })
     expect(await sendReport(d.id, report, files, deps)).toEqual({ ok: false, error: 'mosaic_not_applied' })
     // Or applied a mosaic: the stored segment is no longer this tab's.
-    await putDraft({ ...d, buffer: [webm(1), webm(9)] })
+    await putDraft({ ...d, captures: [bufferCapture({ segments: [webm(1), webm(9)] })] })
     expect(await sendReport(d.id, report, files, deps)).toEqual({ ok: false, error: 'mosaic_not_applied' })
     expect(fetch).not.toHaveBeenCalled()
   })

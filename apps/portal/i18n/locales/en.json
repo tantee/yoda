@@ -3592,7 +3592,11 @@
     "noFiles": "This report has no files",
     "retry": "Retry",
     "loadVideo": "Load video ({mb} MB)",
-    "testing": "Found while testing"
+    "testing": "Found while testing",
+    "gallery": "Screenshots and videos ({n})",
+    "captureNo": "Item {n} of {total}",
+    "part": "part {n}",
+    "zoom": "View {name} full size"
   },
   "tester": {
     "name": "Yoda Tester",

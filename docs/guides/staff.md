@@ -501,6 +501,21 @@ why: for example Chrome needs the toolbar icon clicked again on this page (the f
 recording, or after the page moved to another site). Where it shows **Site … is not allowed yet**, press **Allow this
 site**: a recording that the page redirects there (a login page, say) then keeps going instead of being discarded.
 
+**Several screenshots and videos (since 1.38.0).** One report can hold up to 20 screenshots and videos (plus the
+console and network logs). In the editor, **Add screenshot/video** asks what to add (screenshot, region, full page,
+a new video, or the last 30–60 seconds) and takes you back to the page; keep the editor open, go to any tab or page,
+and open the extension: it offers **Add to the open report**, already picked, with the button you chose highlighted.
+The capture joins the report and the editor comes back. The strip at the top shows every capture in order: click one
+to mark it up (images) or trim, crop and mosaic it (videos); drag it, or press Alt + Left/Right, to move it; its
+**⋮** menu moves or removes it (**Undo** brings it back). Each capture records its page and time and has an optional
+**caption**, which goes into the report in order. Before sending, each capture has its own tick, and the check shows
+how much space the report takes out of the limit; a large screenshot is sent as WebP or JPEG to fit, and says so.
+In Yoda the work item shows the captures as a numbered gallery with their captions; a standalone report's
+`report.md` lists them in the same order.
+
+![The editor with two captures, captions and the strip; the popup adding to the open report](../images/tester-captures.webp)
+![The editor with two captures, captions and the strip; the popup adding to the open report](../images/tester-popup-add.webp)
+
 **Which project.** The extension picks the project from the page's address: from the application URLs and
 GitLab environments of your projects in Yoda, or from rules you add yourself in the extension's settings
 (**URL mapping**, with a tester that shows which rule wins and why). You can always change the project before

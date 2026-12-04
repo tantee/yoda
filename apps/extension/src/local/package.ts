@@ -1,10 +1,11 @@
-import { DefectReportCreate, redactLog, type ConsoleEntry, type DefectAttachmentDecl, type DefectBuild, type NetworkEntry } from '@yoda/shared'
+import { DefectReportCreate, redactLog, type ConsoleEntry, type DefectAttachmentDecl, type DefectBuild, type DefectCaptureInfo, type NetworkEntry } from '@yoda/shared'
 import { strToU8, zipSync, type Zippable } from 'fflate'
 import { detectBuild } from '../capture/build'
 import { backendBuilds } from '../capture/logs'
 import { stripQuery } from '../capture/metadata'
-import { bufferPending, videoPending, type Draft } from '../drafts/db'
+import type { Draft } from '../drafts/db'
 import type { ReportFile, ReportForm } from '../report/build-report'
+import { outgoingMedia, type PreparedImage } from '../report/outgoing'
 import type { SavedFile, SavedReport } from './reports'
 
 /**
@@ -44,25 +45,27 @@ function cleanBuild(b: Partial<Omit<DefectBuild, 'source'>>): Partial<Omit<Defec
 }
 
 /**
- * The saved report from the editor's draft and form. `images` are the flattened screenshots (mosaic burned in);
- * a video or buffer part with mosaic regions not yet applied stops the save (the same rule as sending). Logs are
- * redacted here, once: the saved report never holds them unredacted. Throws unless the tester confirmed the check.
+ * The saved report from the editor's draft and form. `images` are the prepared screenshots by capture id (mosaic
+ * burned in); the captures keep their order, captions and pages. A video or buffer part with mosaic regions not yet
+ * applied stops the save (the same rule as sending). Logs are redacted here, once: the saved report never holds them
+ * unredacted. Throws unless the tester confirmed the check.
  */
 export function savedFromDraft(
   draft: Draft,
   form: ReportForm,
-  ctx: { extensionVersion: string; images: { role: 'screenshot' | 'screenshot_full'; blob: Blob }[]; now: number; id?: string; idempotencyKey?: string },
+  ctx: { extensionVersion: string; images: Record<string, PreparedImage>; now: number; id?: string; idempotencyKey?: string },
 ): SavedReport {
   if (!form.confirmedNoPatientData) throw new Error('the privacy check is not confirmed')
   const production = draft.production === true
   const files: SavedFile[] = []
-  const add = (role: SavedFile['role'], name: string, type: string, blob: Blob) => files.push({ id: fileId(), role, name, type, blob })
-  if (form.attach.screenshot) for (const img of ctx.images) add(img.role, img.role === 'screenshot_full' ? 'screenshot-full.png' : 'screenshot.png', 'image/png', img.blob)
-  if (!production) {
-    if (form.attach.video && draft.video && videoPending(draft)) throw new Error('mosaic_not_applied')
-    if (form.attach.video && draft.video) add('video', 'video.webm', 'video/webm', draft.video)
-    if (form.attach.buffer && draft.buffer?.length && bufferPending(draft)) throw new Error('mosaic_not_applied')
-    if (form.attach.buffer) draft.buffer?.forEach((b, i) => add('buffer', `buffer-${i + 1}.webm`, 'video/webm', b))
+  const add = (role: SavedFile['role'], name: string, type: string, blob: Blob, extra: Partial<SavedFile> = {}) => files.push({ id: fileId(), role, name, type, blob, ...extra })
+  for (const f of outgoingMedia(draft, ctx.images, { includeQuery: form.includeQuery })) {
+    const c = f.capture!
+    const compressedFrom = f.captureId ? ctx.images[f.captureId]?.compressedFrom : undefined
+    add(f.role, f.name, f.type, f.blob, {
+      capture: { index: c.index, caption: c.caption, ...(c.page ? { page: c.page } : {}), ...(c.capturedAt ? { at: Date.parse(c.capturedAt) } : {}), ...(c.segment ? { segment: c.segment } : {}) },
+      ...(compressedFrom ? { compressedFrom } : {}),
+    })
   }
   const consoleLog = redactConsole(draft.console)
   const networkLog = redactNetwork(draft.network)
@@ -125,6 +128,10 @@ const WORDS = {
     extension: 'ส่วนขยาย',
     build: 'บิลด์',
     attachments: 'ไฟล์แนบ',
+    captures: 'ภาพและวิดีโอ',
+    capturePage: 'หน้า',
+    compressed: 'บีบอัดจาก',
+    part: 'ส่วนที่',
     entries: 'รายการ',
     redacted: 'ปิดบังข้อมูลลับแล้ว',
     production: '⚠️ หน้านี้เป็นระบบใช้งานจริง (production)',
@@ -153,6 +160,10 @@ const WORDS = {
     extension: 'Extension',
     build: 'Build',
     attachments: 'Attachments',
+    captures: 'Screenshots and videos',
+    capturePage: 'Page',
+    compressed: 'compressed from',
+    part: 'part',
     entries: 'entries',
     redacted: 'secrets redacted',
     production: '⚠️ This page is a production site',
@@ -206,8 +217,33 @@ const para = (s: string) => s.trim() || '-'
 export type Included = (f: SavedFile) => boolean
 const all: Included = () => true
 
+const mb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+const isMedia = (f: SavedFile) => f.role === 'screenshot' || f.role === 'screenshot_full' || f.role === 'video' || f.role === 'buffer'
+
+/**
+ * The screenshots and videos as captures, in the report's order: a buffer's parts together. Files saved before
+ * 1.38 (no capture) follow in their saved order, one capture each.
+ */
+export function captureGroups(files: SavedFile[]): SavedFile[][] {
+  const media = files.filter(isMedia)
+  const keyed = media.filter((f) => f.capture).sort((a, b) => a.capture!.index - b.capture!.index || (a.capture!.segment ?? 0) - (b.capture!.segment ?? 0))
+  const groups: SavedFile[][] = []
+  for (const f of keyed) {
+    const last = groups[groups.length - 1]
+    if (last && last[0]!.capture!.index === f.capture!.index) last.push(f)
+    else groups.push([f])
+  }
+  const legacy = media.filter((f) => !f.capture)
+  // A buffer saved before 1.38: its parts are one capture.
+  const oldBuffer = legacy.filter((f) => f.role === 'buffer')
+  for (const f of legacy) if (f.role !== 'buffer') groups.push([f])
+  if (oldBuffer.length) groups.push(oldBuffer)
+  return groups
+}
+
 function fileLine(f: SavedFile, w: (typeof WORDS)[Lang], entries: number | null): string {
-  const size = f.blob.size >= 1024 * 1024 ? `${(f.blob.size / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(f.blob.size / 1024))} KB`
+  const size = mb(f.blob.size)
   const extra = entries !== null ? ` · ${entries} ${w.entries}, ${w.redacted}` : ''
   return `${f.name} (${size}${extra})`
 }
@@ -240,9 +276,28 @@ export function reportMarkdown(r: SavedReport, lang: Lang, opts: { include?: Inc
   ]
   for (const [k, v] of rows) if (v) out.push(`| ${k} | ${cell(v)} |`)
   const files = r.files.filter(include)
-  if (files.length) {
+  // Screenshots and videos in the report's order, numbered, each with its caption and (another page) its page.
+  const groups = captureGroups(files)
+  if (groups.length) {
+    out.push('', `### ${w.captures}`, '')
+    groups.forEach((g, n) => {
+      const c = g[0]!.capture
+      const caption = c?.caption ? oneLine(c.caption) : ''
+      const page = c?.page && c.page.url !== r.page.url ? c.page : null
+      out.push(`${n + 1}. ${caption || `**${g[0]!.name}**`}`)
+      for (const f of g) {
+        const link = opts.links?.[f.id]
+        const part = g.length > 1 && f.capture?.segment ? `${w.part} ${f.capture.segment}: ` : ''
+        out.push(`   - ${part}${link ?? fileLine(f, w, null)}${f.compressedFrom ? ` (${w.compressed} PNG ${mb(f.compressedFrom)})` : ''}`)
+      }
+      const meta = [page ? `${w.capturePage}: ${codeSpan(exportUrl(page.url))}${page.title ? ` ${codeSpan(page.title)}` : ''}` : '', c?.at ? when(c.at, lang, r.client.timeZone) : ''].filter(Boolean)
+      if (meta.length) out.push(`   - ${meta.join(' · ')}`)
+    })
+  }
+  const others = files.filter((f) => !isMedia(f))
+  if (others.length) {
     out.push('', `### ${w.attachments}`, '')
-    for (const f of files) {
+    for (const f of others) {
       const link = opts.links?.[f.id]
       const n = opts.entries?.[f.id] ?? null
       out.push(link ? `- ${link}` : `- ${fileLine(f, w, n)}`)
@@ -263,7 +318,15 @@ export function reportJson(r: SavedReport, include: Included = all): string {
       capturedAt: new Date(r.capturedAt).toISOString(),
       savedAt: new Date(r.savedAt).toISOString(),
       ...(r.sent ? { sent: { ...r.sent, at: new Date(r.sent.at).toISOString() } } : {}),
-      files: files.filter(include).map((f) => ({ name: `files/${f.name}`, role: f.role, type: f.type, sizeBytes: f.blob.size })),
+      files: files.filter(include).map((f) => ({
+        name: `files/${f.name}`,
+        role: f.role,
+        type: f.type,
+        sizeBytes: f.blob.size,
+        ...(f.capture
+          ? { capture: { index: f.capture.index, caption: f.capture.caption, ...(f.capture.page ? { page: { ...f.capture.page, url: exportUrl(f.capture.page.url) } } : {}), ...(f.capture.at ? { capturedAt: new Date(f.capture.at).toISOString() } : {}), ...(f.capture.segment ? { segment: f.capture.segment } : {}) } }
+          : {}),
+      })),
     },
     null,
     2,
@@ -343,6 +406,9 @@ export function lineText(r: SavedReport, lang: Lang, opts: { emoji?: boolean; in
   if (env) lines.push(`${i('💻')}${env}`)
   lines.push(`${i('🕒')}${when(r.capturedAt, lang, r.client.timeZone)}`)
   if (attached) lines.push(`${i('📎')}${lang === 'th' ? `แนบภาพ/วิดีโอ ${attached} ไฟล์แยก` : `${attached} image/video ${w.files} sent separately`}`)
+  // The captions, in the files' order, so the chat can match each image to what it shows.
+  const captioned = captureGroups(r.files.filter(opts.include ?? all)).map((g, n) => [n + 1, oneLine(g[0]!.capture?.caption ?? '')] as const).filter(([, c]) => c)
+  for (const [n, c] of captioned.slice(0, 8)) lines.push(`${i('🖼')}${n}. ${c}`)
   const text = lines.join('\n')
   return [...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text
 }
@@ -396,10 +462,18 @@ export function gitlabNewIssueUrl(project: { webUrl: string }, title: string, de
 export function toDefect(r: SavedReport, projectId: string, opts: { production: boolean; include?: Included }): { report: DefectReportCreate; files: ReportFile[] } {
   const production = opts.production || r.production
   const files: (ReportFile & { role: DefectAttachmentDecl['role'] })[] = []
-  for (const f of r.files.filter(opts.include ?? all)) {
-    if (production && (f.role === 'video' || f.role === 'buffer')) continue
-    files.push({ part: `file${files.length + 1}`, role: f.role, name: f.name, type: f.type, data: f.blob })
-  }
+  // Captures renumbered over what goes (an unticked or production-held capture leaves no gap).
+  const groups = captureGroups(r.files.filter(opts.include ?? all)).filter((g) => !(production && (g[0]!.role === 'video' || g[0]!.role === 'buffer')))
+  groups.forEach((g, index) => {
+    for (const f of g) {
+      const c = f.capture
+      const capture: DefectCaptureInfo | undefined = c
+        ? { index, caption: c.caption, ...(c.page ? { page: c.page } : {}), ...(c.at ? { capturedAt: new Date(c.at).toISOString() } : {}), ...(c.segment ? { segment: c.segment } : {}) }
+        : { index, caption: '' }
+      files.push({ part: `file${files.length + 1}`, role: f.role, name: f.name, type: f.type, data: f.blob, capture })
+    }
+  })
+  for (const f of r.files.filter(opts.include ?? all)) if (!isMedia(f)) files.push({ part: `file${files.length + 1}`, role: f.role, name: f.name, type: f.type, data: f.blob })
   const report = DefectReportCreate.parse({
     projectId,
     kind: r.kind,
@@ -414,11 +488,11 @@ export function toDefect(r: SavedReport, projectId: string, opts: { production: 
     backendBuilds: r.backendBuilds,
     client: r.client,
     capturedAt: new Date(r.capturedAt).toISOString(),
-    attachments: files.map((f) => ({ part: f.part, role: f.role, name: f.name, type: f.type, sizeBytes: f.data.size })),
+    attachments: files.map((f) => ({ part: f.part, role: f.role, name: f.name, type: f.type, sizeBytes: f.data.size, ...(f.capture ? { capture: f.capture } : {}) })),
     // Confirmed when the report was saved (the same check as sending).
     privacy: { confirmedNoPatientData: true, productionSite: production, textMayContainPatientData: r.textMayContainPatientData },
   })
-  return { report, files: files.map(({ part, name, type, data }) => ({ part, name, type, data })) }
+  return { report, files: files.map(({ role: _role, ...f }) => f) }
 }
 
 /** The form the editor needs to reopen a saved report (to add mosaic to its images). */

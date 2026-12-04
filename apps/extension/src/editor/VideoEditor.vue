@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { Draft } from '../drafts/db'
+import type { DraftCapture } from '../drafts/db'
 import { CLIP_BITS_PER_SECOND, pickMimeType } from '../offscreen/recorder'
 import { clampTrim, editRegions, estimateBytes, formatBytes, hasEdit, normalizeCrop, nudgeCrop, resultOf, trimOf, type VideoEdit } from '../video/edit'
 import { activeRegions, applyVideoMosaic, regionsForStill, scaleRect, type VideoRegion } from '../video/regions'
@@ -14,11 +14,12 @@ import { defaultBlock, type Op } from './doc'
  * with two handles) and crop (drag a rectangle in the Crop tool; arrow keys move it, Shift + arrows resize it)
  * are burned in by the same Apply (video/edit.ts). Until then the video
  * cannot be sent. When neither path works, the only choices are "send without video" or "use a still frame".
- * It edits the clip (`draft.video`), or, with `segment`, one part of the replay buffer (`draft.buffer[segment]`,
- * its regions in `draft.bufferRegions[segment]`).
+ * It edits one capture (1.38): a clip (`capture.blob`), or, with `segment`, one part of a replay buffer
+ * (`capture.segments[segment]`, its regions in `capture.segmentRegions[segment]`). `rekey` asks for a new
+ * Idempotency-Key (a new video is a new report body); `drop` removes the capture (send without this video).
  */
-const props = defineProps<{ draft: Draft; segment?: number }>()
-const emit = defineEmits<{ still: [{ bitmap: ImageBitmap; ops: Op[] }] }>()
+const props = defineProps<{ capture: DraftCapture; segment?: number }>()
+const emit = defineEmits<{ still: [{ bitmap: ImageBitmap; ops: Op[] }]; rekey: []; drop: [] }>()
 const { t } = useI18n()
 
 const player = ref<HTMLVideoElement | null>(null)
@@ -26,7 +27,7 @@ const preview = ref<HTMLCanvasElement | null>(null)
 const overlay = ref<HTMLElement | null>(null)
 const isBuffer = computed(() => props.segment !== undefined)
 /** The video being edited: the clip, or one buffer segment. */
-const source = computed(() => (isBuffer.value ? props.draft.buffer?.[props.segment!] : props.draft.video))
+const source = computed(() => (isBuffer.value ? props.capture.segments?.[props.segment!] : props.capture.blob))
 const url = computed(() => (source.value ? URL.createObjectURL(source.value) : null))
 watch(url, (_n, old) => old && URL.revokeObjectURL(old))
 
@@ -34,8 +35,8 @@ const size = ref({ w: 0, h: 0 })
 const durationMs = ref(0)
 const nowMs = ref(0)
 const playing = ref(false)
-const regions = computed(() => (isBuffer.value ? (props.draft.bufferRegions?.[props.segment!] ?? []) : (props.draft.videoRegions ?? [])))
-const mosaicApplied = computed(() => (isBuffer.value ? !!props.draft.bufferMosaicApplied?.[props.segment!] : !!props.draft.videoMosaicApplied))
+const regions = computed(() => (isBuffer.value ? (props.capture.segmentRegions?.[props.segment!] ?? []) : (props.capture.regions ?? [])))
+const mosaicApplied = computed(() => (isBuffer.value ? !!props.capture.segmentMosaicApplied?.[props.segment!] : !!props.capture.mosaicApplied))
 
 /** Sets one per-segment list, padding the lists before it. */
 function atSegment<T>(list: T[] | undefined, value: T, empty: T): T[] {
@@ -46,26 +47,26 @@ function atSegment<T>(list: T[] | undefined, value: T, empty: T): T[] {
 }
 
 function setRegions(list: VideoRegion[]) {
-  if (isBuffer.value) props.draft.bufferRegions = atSegment(props.draft.bufferRegions, list, [])
-  else props.draft.videoRegions = list
+  if (isBuffer.value) props.capture.segmentRegions = atSegment(props.capture.segmentRegions, list, [])
+  else props.capture.regions = list
 }
 
 /** The re-encoded video replaces the original (which is gone); `mosaic`: regions were burned into it. */
 function setSource(blob: Blob, mosaic: boolean) {
   if (isBuffer.value) {
-    props.draft.buffer = props.draft.buffer!.map((b, k) => (k === props.segment ? blob : b))
-    if (mosaic) props.draft.bufferMosaicApplied = atSegment(props.draft.bufferMosaicApplied, true, false)
+    props.capture.segments = props.capture.segments!.map((b, k) => (k === props.segment ? blob : b))
+    if (mosaic) props.capture.segmentMosaicApplied = atSegment(props.capture.segmentMosaicApplied, true, false)
   } else {
-    props.draft.video = blob
-    if (mosaic) props.draft.videoMosaicApplied = true
+    props.capture.blob = blob
+    if (mosaic) props.capture.mosaicApplied = true
   }
 }
 /** Trim and crop chosen and not yet applied. */
-const edit = computed<VideoEdit | null>(() => (isBuffer.value ? (props.draft.bufferEdits?.[props.segment!] ?? null) : (props.draft.videoEdit ?? null)))
+const edit = computed<VideoEdit | null>(() => (isBuffer.value ? (props.capture.segmentEdits?.[props.segment!] ?? null) : (props.capture.edit ?? null)))
 function setEdit(e: VideoEdit | null) {
   const v = e && hasEdit(e) ? { trim: e.trim ?? null, crop: e.crop ?? null } : null
-  if (isBuffer.value) props.draft.bufferEdits = atSegment(props.draft.bufferEdits, v, null)
-  else props.draft.videoEdit = v
+  if (isBuffer.value) props.capture.segmentEdits = atSegment(props.capture.segmentEdits, v, null)
+  else props.capture.edit = v
 }
 /** What the pointer draws on the frame: mosaic regions, or the crop. */
 const tool = ref<'mosaic' | 'crop'>('mosaic')
@@ -246,7 +247,7 @@ async function apply() {
         seek(0)
       }
       // A new video is a new report body: never let an earlier upload of the original answer for it.
-      props.draft.idempotencyKey = crypto.randomUUID()
+      emit('rekey')
     } else if (!r.cancelled) failed.value = true
   } finally {
     applying.value = false
@@ -258,16 +259,10 @@ function cancel() {
   abort?.abort()
 }
 
-/** Without video: the clip, or the whole buffer (no part of it goes with regions unapplied). */
+/** Without this video: the clip, or the whole buffer (no part of it goes with regions unapplied), leaves the report. */
 function sendWithout() {
-  if (isBuffer.value) {
-    props.draft.buffer = undefined
-    props.draft.bufferRegions = []
-  } else {
-    props.draft.video = undefined
-    props.draft.videoRegions = []
-  }
   failed.value = false
+  emit('drop')
 }
 
 const stilling = ref(false)

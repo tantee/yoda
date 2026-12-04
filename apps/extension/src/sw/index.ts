@@ -7,7 +7,7 @@ import { deleteClip, getClip, purgeClips } from '../drafts/clips'
 import { clearStaleClip, endClip, jobs, onClipTabNavigated, startClip, stopClip } from './offscreen'
 import { armBuffer, bufferState, disarmBuffer, onBufferDisarmed, onBufferTabNavigated, onBufferTabRemoved, saveBuffer } from './buffer'
 import { injectCapture } from './inject'
-import { pageMetadata, startReport } from './report-start'
+import { openDrafts, pageMetadata, startReport } from './report-start'
 import { allRules, deleteMineRule, repoOf, resolveUrl, saveMineRule } from './rules'
 import { pickRule } from '../rules/match'
 import { onMessage } from './messages'
@@ -83,18 +83,23 @@ onMessage(async (m, { sender }) => {
       if (sender.tab?.id !== undefined) await appendEntries(sender.tab.id, m.entries)
       return { ok: true }
     case 'capture.screenshot':
+    case 'capture.region':
     case 'capture.fullPage':
     case 'capture.textOnly': {
       // No profile: standalone mode (no Yoda); the editor saves the report in the browser.
-      const kind = m.type === 'capture.fullPage' ? 'fullPage' : m.type === 'capture.textOnly' ? 'textOnly' : 'screenshot'
+      const kind = ({ 'capture.fullPage': 'fullPage', 'capture.textOnly': 'textOnly', 'capture.region': 'region', 'capture.screenshot': 'screenshot' } as const)[m.type]
+      const draftId = 'draftId' in m ? m.draftId : undefined
       try {
-        const r = await startReport({ tabId: m.tabId, profileId: m.profileId ?? '', kind, projectId: m.projectId, attach: m.attach })
+        const r = await startReport({ tabId: m.tabId, profileId: m.profileId ?? '', kind, projectId: m.projectId, attach: m.attach, ...(draftId ? { draftId } : {}) })
         return { ok: true, ...r }
       } catch (e) {
         if (e instanceof TabChangedError) return { ok: false, error: 'tab_changed' }
+        if (e instanceof Error && (e.message === 'draft_full' || e.message === 'draft_missing')) return { ok: false, error: e.message }
         throw e
       }
     }
+    case 'drafts.open':
+      return { ok: true, drafts: await openDrafts() }
     case 'video.start':
       return startClip(m)
     case 'video.stop':
@@ -114,7 +119,7 @@ onMessage(async (m, { sender }) => {
         await deleteClip(m.clipId)
         return { ok: false, error: 'unknown_clip' }
       }
-      const r = await startReport({ tabId: job.tabId, profileId: job.profileId, kind: 'video', projectId: job.projectId, attach: job.attach, video: clip.blob, url: job.url, tainted: job.tainted, taintedBy: job.taintedBy })
+      const r = await startReport({ tabId: job.tabId, profileId: job.profileId, kind: 'video', projectId: job.projectId, attach: job.attach, video: clip.blob, url: job.url, tainted: job.tainted, taintedBy: job.taintedBy, ...(job.draftId ? { draftId: job.draftId } : {}) })
       // Only once the draft holds it (or has discarded it).
       await deleteClip(m.clipId)
       return { ok: true, ...r }
@@ -126,7 +131,7 @@ onMessage(async (m, { sender }) => {
       await disarmBuffer('user')
       return { ok: true }
     case 'buffer.save':
-      return saveBuffer()
+      return saveBuffer(m.draftId)
     case 'buffer.state':
       return { ok: true, buffer: await bufferState() }
     case 'buffer.disarmed':

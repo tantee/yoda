@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DefectCaptureInfo } from './defect-capture.js'
 
 const uuid = z.string().uuid()
 
@@ -119,6 +120,8 @@ export const Attachment = z.object({
   role: z.enum(['screenshot', 'screenshot_full', 'video', 'buffer', 'console', 'network']).nullable().default(null),
   /** When retention removed the file's bytes; the row stays as a placeholder. */
   purgedAt: z.string().nullable().default(null),
+  /** A defect screenshot or video (1.38): its place in the report's gallery, caption and page; null otherwise. */
+  capture: DefectCaptureInfo.nullable().default(null),
 })
 export type Attachment = z.infer<typeof Attachment>
 

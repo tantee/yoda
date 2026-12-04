@@ -89,8 +89,8 @@ test('connect, arm, reproduce, screenshot, mosaic, send', async ({ context, yoda
   expect(JSON.parse(file('network.json').bytes.toString()).map((e: { status: number }) => e.status)).toContain(500)
 
   // The uploaded PNG is block-uniform inside the mosaic rectangle (decoded in a page).
-  if (process.env.E2E_SAVE) (await import('node:fs')).writeFileSync(process.env.E2E_SAVE, file('screenshot.png').bytes)
-  const png = file('screenshot.png').bytes.toString('base64')
+  if (process.env.E2E_SAVE) (await import('node:fs')).writeFileSync(process.env.E2E_SAVE, file('01-screenshot.png').bytes)
+  const png = file('01-screenshot.png').bytes.toString('base64')
   // The PNG has the canvas's pixel size, so canvas units address it directly.
   // The mosaic grid starts at the rectangle; a 6 px patch inside its first block (allowing for pointer rounding)
   // must be one colour, while a patch of the stripes outside every mask has two.

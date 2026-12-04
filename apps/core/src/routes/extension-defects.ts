@@ -140,7 +140,7 @@ export function extensionDefectRoutes(app: FastifyInstance, limits: ExtensionLim
         const storageKey = `${folder}/${f.decl.part}/${fileName}`
         await app.deps.storage.put(storageKey, f.buf, f.decl.type)
         keys.push(storageKey)
-        stored.push({ role: f.decl.role, storageKey, fileName, contentType: f.decl.type, sizeBytes: f.buf.length })
+        stored.push({ role: f.decl.role, storageKey, fileName, contentType: f.decl.type, sizeBytes: f.buf.length, ...(f.decl.capture ? { capture: f.decl.capture } : {}) })
       }
 
       let workItemId: string

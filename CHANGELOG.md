@@ -4,6 +4,38 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.38.0 — 2026-12-04
+
+Yoda Tester takes several screenshots and videos per report. Upgrading runs one migration (`0054_defect_captures`:
+attachments gain an optional `capture` with their place, caption, page and time). Runners need no update. The
+extension gets a new store upload; an older extension keeps working against this core (one capture per report), and
+the new extension falls back to the old limits against an older core.
+
+- **Several captures in one report.** In the editor, **Add screenshot/video** (เพิ่มภาพ/วิดีโอ) adds a visible
+  screenshot, a region, a full page (beta), a new video or the 30–60-second replay buffer to the same report, from
+  the same tab or another one. The editor stays open while the tester moves around; the popup offers **Add to the
+  open report** (เพิ่มเข้ารายงานที่เปิดอยู่), preselected, with the chosen button highlighted. A recording that
+  cannot join (the report is full or gone) starts its own report instead of being lost.
+- **A capture strip.** Thumbnails in order, numbered: click one to annotate, blur or mosaic it (images) or trim, crop
+  and mosaic it (videos); drag it or press Alt + Left/Right to move it (read out to screen readers); remove it from
+  its menu, with Undo. Each capture records its page URL, title and time, and has an optional caption (up to 500
+  characters) that goes into the report text in order.
+- **Limits in one place.** `DEFECT_LIMITS` in `@yoda/shared` holds the per-file, per-report and count limits for core
+  and the extension: up to 20 screenshots and videos plus the two logs (22 files), 50 MB per report as before. The
+  review shows the space used; a screenshot over 2 MB (or any, when the report is still too big) is sent as WebP or
+  JPEG, and the review and report say so. The Caddy comment is updated; the proxy body limit is unchanged.
+- **Connected mode.** The defect upload carries every capture with its place and caption; core stores them
+  (`attachments.capture`), lists them in the work item's description under "ภาพและวิดีโอ / Screenshots and videos",
+  and the work item shows them as a numbered gallery with captions, the page when it differs, and click-to-zoom. A
+  video from any capture's production page is refused as before; a screenshot from one marks the report production.
+- **Standalone mode.** The zip names files by place (`01-screenshot.png`, `02-buffer-1.webm`); `report.md` lists
+  the captures in order with captions, parts and pages (queries masked); the LINE text lists the captions; sending a
+  saved report to Yoda later keeps the order, renumbered over what is ticked.
+- **Privacy kept.** Each capture has its own tick before sending; production rules are still decided by the server
+  (now over every capture's page); logs are still redacted.
+- **Popup layout.** The action tiles sit in an even two-column grid (screenshot, region, full page, video, or why
+  video is off), with the longer actions on full-width rows; labels wrap instead of spilling out, in Thai and English.
+
 ## 1.37.1 — 2026-12-03
 
 Follow-ups to the adaptive steps of 1.37.0. Upgrading runs one migration (`0053_step_suggestion_none`: step

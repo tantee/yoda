@@ -142,14 +142,14 @@ export async function onBufferTabRemoved(tabId: number): Promise<void> {
 }
 
 /**
- * Saves the last 30–60 s into a new draft and opens the editor. The document stops recording and hands over its
+ * Saves the last 30–60 s into a new draft (or, with `draftId`, into that open report) and opens the editor. The document stops recording and hands over its
  * segments as clips (IndexedDB, only now); the buffer is disarmed; the clips go once the draft holds them.
  */
-export function saveBuffer(): Promise<{ ok: true; draftId: string } | { ok: false; error: 'not_armed' | 'save_failed' }> {
-  return serial(() => saveBufferNow())
+export function saveBuffer(draftId?: string): Promise<{ ok: true; draftId: string } | { ok: false; error: 'not_armed' | 'save_failed' }> {
+  return serial(() => saveBufferNow(draftId))
 }
 
-async function saveBufferNow(): Promise<{ ok: true; draftId: string } | { ok: false; error: 'not_armed' | 'save_failed' }> {
+async function saveBufferNow(draftId?: string): Promise<{ ok: true; draftId: string } | { ok: false; error: 'not_armed' | 'save_failed' }> {
   await clearStaleBuffer()
   const job = (await jobs()).buffer
   if (!job) return { ok: false, error: 'not_armed' }
@@ -159,7 +159,7 @@ async function saveBufferNow(): Promise<{ ok: true; draftId: string } | { ok: fa
   try {
     const clips = (await Promise.all(ids.map((id) => getClip(id)))).filter((c) => !!c && c.tabId === job.tabId)
     if (!clips.length) return { ok: false, error: 'save_failed' }
-    const d = await startReport({ tabId: job.tabId, profileId: job.profileId, kind: 'buffer', projectId: job.projectId, attach: job.attach, buffer: clips.map((c) => c!.blob), url: job.url })
+    const d = await startReport({ tabId: job.tabId, profileId: job.profileId, kind: 'buffer', projectId: job.projectId, attach: job.attach, buffer: clips.map((c) => c!.blob), url: job.url, ...(draftId ? { draftId } : {}) })
     return { ok: true, draftId: d.draftId }
   } finally {
     // Only once the draft holds them (or has discarded them).
