@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ageText, capabilityFix, waitReasonLine, waitSummary } from '../app/utils/runnerQueue'
+import { ageText, capabilityFix, waitReasonLine, waitReasonText, waitSummary } from '../app/utils/runnerQueue'
 import th from '../i18n/locales/th.json'
 
 /** A tiny t() over the Thai messages: dotted key, `{param}` placeholders. */
@@ -22,6 +22,12 @@ describe('runner queue words', () => {
     const s = waitSummary({ state: 'queued', reasons: [{ code: 'runner_busy', runner: 'a' }, { code: 'runner_paused', runner: 'b' }] }, t)
     expect(s).toBe('a: รันเนอร์ทำงานเต็มจำนวนแล้ว (และอีก 1 รันเนอร์)')
     expect(waitSummary({ state: 'running', reasons: [] }, t)).toBe('กำลังทำ')
+  })
+  it('says how long a follow-up waits for the runner holding its session (D8)', () => {
+    const now = new Date('2026-12-04T05:00:00Z')
+    const r = { code: 'waiting_for_home_runner' as const, runner: 'mac', runnerId: 'r1', until: '2026-12-04T05:06:10Z' }
+    expect(waitReasonText(r, t, now)).toBe('รอเครื่องเดิมที่ทำงานนี้ต่อ (อีก 7 นาที)')
+    expect(waitReasonText({ ...r, until: '2026-12-04T04:59:00Z' }, t, now)).toContain('อีก 1 นาที')
   })
   it('ages in minutes, hours, days', () => {
     const now = new Date('2026-12-04T05:00:00Z')

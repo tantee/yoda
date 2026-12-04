@@ -4,6 +4,8 @@ import { closesHint, syncStatusKey } from '~/utils/gitlab'
 
 /** Staff only: the work item page is a staff path; requesters never load /work-items/:id/code. */
 const props = defineProps<{ workItemId: string; projectId: string; canManage: boolean; active: boolean }>()
+/** Review comments were sent to the AI: the page reloads (the code task has a new attempt). */
+const emit = defineEmits<{ changed: [] }>()
 
 const { t, te } = useI18n()
 const api = useApi()
@@ -72,7 +74,12 @@ async function save() {
   }
 }
 
-defineExpose({ reload: load })
+const reviewComments = ref<{ reload: () => Promise<void> } | null>(null)
+async function reloadAll() {
+  await Promise.all([load(), reviewComments.value?.reload()])
+}
+
+defineExpose({ reload: reloadAll })
 onMounted(load)
 </script>
 
@@ -147,6 +154,7 @@ onMounted(load)
             <StatusChip kind="mr" :value="mr.state" size="x-small" data-testid="code-mr-state" :data-state="mr.state" />
           </div>
         </div>
+        <WorkItemReviewComments v-if="code.mergeRequests.length" ref="reviewComments" :work-item-id="workItemId" @sent="emit('changed')" />
       </template>
     </div>
   </v-card>

@@ -584,6 +584,7 @@ useLiveEvents((e) => {
             :project-id="item.projectId"
             :can-manage="canManage"
             :active="isActive"
+            @changed="load"
           />
 
           <v-card v-if="discussions.length" class="mb-4" data-testid="side-discussions">
