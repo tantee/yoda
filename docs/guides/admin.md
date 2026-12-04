@@ -219,6 +219,20 @@ types it cannot know, it names the images instead, and the chat says so under th
 images, the turn is retried once without them. At most four images (5 MB each) go with one message; documents go
 as their extracted text. Files marked "do not send to AI" and "do not send to AI" projects never reach the model.
 
+### AI error log
+
+**Admin → AI → AI error log** (`/admin/ai-errors`, since 1.40) lists AI calls that failed or were refused, newest
+first: when, the feature that called (team chat, the assistant, intake, adaptive steps, a discussion brief,
+drafting, knowledge indexing, web search, …), the project, provider and model, the error class (timeout, rate
+limited, overloaded, key or permission invalid, network, provider error, budget exhausted, "do not send to AI",
+tool error, …), the provider's one-line message, the latency and the **request id**. Filter by feature and class,
+or search the message, model, project or a request id. Keys, tokens, URL credentials and long opaque strings are
+redacted from the message, and nothing sent to the AI is stored. Entries are kept 30 days (the nightly sweep
+removes older ones). When the assistant cannot answer in a chat, admins see **ดูบันทึกข้อผิดพลาด** under the
+message, which opens its entry; other people see only the reason category.
+
+![The AI error log](../images/admin-ai-errors.webp)
+
 ## Notification channels: email, LINE, Telegram
 
 **System settings → Notification channels** has one card per channel. Turn a channel on with its switch once its
@@ -458,6 +472,12 @@ code: redeeming it replaces the runner's token, so use it for a replaced machine
 (no runner claims new tasks) and **Allow personal subscriptions unattended**: turn it on only after checking the provider's current terms.
 Installing a runner (`install-runner.sh`, `yoda-runner setup`, `doctor`, the background service): [development
 guide, Runners](../development.md#runners).
+
+The **Runner queue** (`/runner-queue`, since 1.40) shows admins every waiting and running runner task, why each
+waits (worked out with the claim's own rules: capabilities, the repository keys a runner last polled with, versions,
+approval, budgets, pauses, working hours, capacity) and every runner's version, capabilities and last poll. Core
+records what a runner asks for on each poll (at most once a minute unless it changes), so reasons that depend on a
+runner's repositories or tools appear after its first poll on 1.40.
 
 ## Infrastructure sources
 

@@ -143,6 +143,7 @@ export async function suggestSteps(deps: WorkDeps & { ai: AiGateway }, run: { id
   let pick: z.infer<typeof AiStepPick>
   try {
     const { object } = await deps.ai.generateObject({
+      feature: 'adaptive',
       job: 'fast',
       billing: { projectId: row.w.projectId },
       system: STEP_SUGGEST_SYSTEM_PROMPT,

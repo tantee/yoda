@@ -9,6 +9,7 @@ import { releaseHeldRun } from '../runners/claims.js'
 import { createPairing, redeemPairing, runnerRepos, runnerSelf } from '../runners/pairing.js'
 import { authenticateRunner, getRunner, listRunners, meFromPerson, revokeRunner, RUNNER_VERSION_HEADER, type RunnerRow } from '../runners/records.js'
 import { newRunnerToken } from '../runners/tokens.js'
+import { requeueRunnerWork, runnerQueue } from '../runners/queue.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -40,6 +41,20 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     if (!row || (row.ownerId !== request.me.id && !request.me.isAdmin)) throw notFound()
     return row
   }
+
+  /** The runner queue (1.40): waiting and running runner work with why each waits, and the runners. Staff. */
+  app.get('/runner-queue', async (request) => {
+    requireStaff(request)
+    return runnerQueue(db(), request.me)
+  })
+
+  /** Puts a running agent task or workflow run back in the queue (its run ends `released`, reason `requeued`). */
+  app.post('/runner-queue/:kind/:id/requeue', async (request, reply) => {
+    requireStaff(request)
+    const { kind, id } = z.object({ kind: z.enum(['agent', 'workflow']), id: z.string().uuid() }).parse(request.params)
+    await requeueRunnerWork(app.deps, request.me, kind, id)
+    return reply.code(204).send()
+  })
 
   app.get('/runners', async (request) => {
     requireStaff(request)

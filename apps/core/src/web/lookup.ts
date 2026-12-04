@@ -133,7 +133,7 @@ export function createWebLookup(deps: WebLookupDeps, scope: WebLookupScope) {
       let results: WebSearchResult[]
       if (backend === 'native') {
         if (!deps.ai.hasNativeWebSearch()) throw new SearchFailed('not_configured')
-        results = await deps.ai.nativeWebSearch({ billing: scope.billing, query, signal: scope.signal })
+        results = await deps.ai.nativeWebSearch({ feature: `web-${scope.via}`, billing: scope.billing, query, signal: scope.signal })
       } else {
         try {
           results = await backendSearch(backend, query, deps.config, outbound, deps.searchUrls)

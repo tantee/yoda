@@ -337,7 +337,7 @@ describe('chat from LINE / Telegram: debounce and replies', () => {
     await settle()
     expect(model.doStreamCalls).toHaveLength(0)
     expect(line.sent[0]!.text).toContain('งบประมาณ AI ของเดือนนี้หมดแล้ว')
-    expect((await history(dev)).at(-1)).toMatchObject({ authorKind: 'system', text: '[[secretary.failed:budget_exceeded]]', source: 'line' })
+    expect((await history(dev)).at(-1)).toMatchObject({ authorKind: 'system', text: expect.stringMatching(/^\[\[secretary\.failed:budget_exceeded:[0-9a-f-]{36}\]\]$/), source: 'line' })
   })
 
   it('rate-limits a flood per person, with one notice and one audit row', async () => {

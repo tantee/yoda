@@ -35,6 +35,7 @@ import {
   AgentTaskState,
   type AgentResult,
   type AgentTaskMergeRequest,
+  type RunnerPoll,
   AuthorKind,
   ChannelName,
   ConversationKind,
@@ -640,6 +641,29 @@ export const aiCalls = pgTable(
   (t) => [index('ai_calls_project_created_idx').on(t.projectId, t.createdAt)],
 )
 
+/**
+ * A failed or refused AI gateway call (1.40), for the admin's error log: the feature that called, the stable error
+ * class and the provider's one-line message with secrets redacted (never the prompt). Kept 30 days. The id is the
+ * request id the chat's failure links to.
+ */
+export const aiFailures = pgTable(
+  'ai_failures',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    feature: text('feature').notNull(),
+    job: text('job'),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    provider: text('provider'),
+    model: text('model'),
+    errorClass: text('error_class').notNull(),
+    message: text('message'),
+    latencyMs: integer('latency_ms'),
+  },
+  (t) => [index('ai_failures_created_idx').on(t.createdAt)],
+)
+
 /** Department-wide settings: a single row (id 1), seeded by its migration. */
 export const departmentSettings = pgTable(
   'department_settings',
@@ -849,6 +873,8 @@ export const runners = pgTable(
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     /** The version the runner last reported (its x-yoda-runner-version header); null before 1.21.2. */
     version: text('version'),
+    /** What the runner last asked core for (repo keys, tool tags, write, files), for the runner queue (1.40). */
+    lastPoll: jsonb('last_poll').$type<RunnerPoll>(),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => people.id),

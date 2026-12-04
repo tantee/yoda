@@ -22,6 +22,7 @@ import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { endAgentRun, listAvailableAgentTasks, lockAgentTask, sweepAgentTasks } from '../agent-tasks/runs.js'
 import { sweepInfraChanges } from '../infra/changes.js'
 import { taskHasStepFiles } from './step-files.js'
+import { recordPoll } from './queue.js'
 
 /** An authenticated runner and the staff person it acts for. */
 export type RunnerCtx = { runner: RunnerRow; owner: Me }
@@ -78,6 +79,14 @@ function offered(rc: RunnerCtx, input: ListTasksInput): RunnerCapability[] {
  */
 export async function listAvailableTasks(deps: RunnerDeps, rc: RunnerCtx, input: ListTasksInput): Promise<AvailableTask[]> {
   if (rc.runner.mode === 'on-demand') throw invalidState('on_demand_runner')
+  // What it asks for, for the runner queue's "why it waits" (1.40).
+  await recordPoll(deps.db, rc.runner, {
+    repos: (input.agent?.repos ?? []).slice(0, 500),
+    tools: input.agent?.tools ?? null,
+    write: input.agent?.write === true,
+    files: input.files === true,
+    unanchored: input.agent?.unanchored === true,
+  })
   const workflow = await listAvailableWorkflowTasks(deps, rc, input)
   // Agent tasks only for runners that ask (older runners cannot parse them) and may take them.
   const wantsAgent = input.agent && (!input.capabilities || input.capabilities.includes('agent'))

@@ -574,6 +574,12 @@ A page that a rule the extension knows marks as production (a connected Yoda's m
 the production warning and no video. Delete reports you have exported; **Delete all** clears them. The list warns
 when the browser's storage is nearly full.
 
+- **When the assistant cannot answer** (since 1.40) its message says why, in a few words: the AI provider took too
+  long, is busy or rate-limited, could not be reached or returned an error; the AI budget is spent; the project is
+  marked "do not send to AI"; AI is not set up; or something went wrong while carrying out the answer (a tool).
+  **ลองใหม่** (try again) sends your message again. Admins also get **ดูบันทึกข้อผิดพลาด**, which opens that call in
+  the AI error log (*Admin guide, AI error log*). Nobody else sees the provider's message.
+
 ## Runners
 
 A **runner** works AI tasks that need a repository (code changes, repository analysis, running tests) with a
@@ -617,6 +623,25 @@ When the assistant thinks an answer needs the current code or a long read, it pr
 the chat with its reason: **Start**, **Edit first** (reword the goal or take permissions away) or **No thanks**. In
 auto-assign projects a task without the web may start at once (at most 5 a day per project and 3 per person). If a
 task waits with no runner online, **Try the built-in AI** runs it without the code.
+
+### Runner queue: why a task waits
+
+![The runner queue: each item says why it waits](../images/runner-queue.webp)
+
+**Runner queue** (in the rail under Projects, `/runner-queue`, since 1.40) lists runner work that waits or runs:
+agent tasks and workflow steps for runners, with the project, the kind or preset, the repositories, who asked, how
+long ago, and **why it waits**. Core works the reason out with the same rules a runner's claim uses, for example
+*no runner is online*, *mac: cannot reach repo tnh-his/his-ui (not configured on the runner machine)*, *needs
+runner version ≥ 1.30*, *awaiting approval*, *this month's runner-minutes budget is spent*, or *the runner lacks the
+"Agent tasks" capability*. *Ready* means a runner may take it at its next poll. Above the list are the runners with
+their owner, version, capabilities, last contact, last poll, the repository keys their config sends, and their tools.
+Staff see the projects they belong to; admins see everything.
+
+On a task card, the **รอคิว** (queued) chip opens the task's row here. **Cancel** stops a task (who asked, a PM, an
+admin); **Re-queue** ends a running task's run and puts it back in the queue (use it when a runner is stuck).
+
+A common reason for a task that never starts: the runner was created with only *Code change* (the default), so it
+is never offered agent tasks. Edit the runner on the **Runners** page and add *Agent tasks*.
 
 Some workflow steps now start a runner task themselves: a bug fix is investigated before it is implemented, and a
 software change's system design starts from an exploration of the existing code. The step's task is done when its

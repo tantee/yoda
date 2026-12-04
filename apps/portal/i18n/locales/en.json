@@ -43,7 +43,8 @@
     },
     "tester": "@:{'tester.name'}",
     "infra": "Infrastructure",
-    "workflows": "Workflows"
+    "workflows": "Workflows",
+    "runnerQueue": "Runner queue"
   },
   "projects": {
     "title": "Projects",
@@ -964,7 +965,12 @@
       "secretaryFailed": {
         "budget_exceeded": "The assistant can't answer right now: this month's AI budget has been used up. Please ask an administrator.",
         "no_ai": "The assistant can't answer here: this project is marked \"do not send to AI\".",
-        "ai_unavailable": "The assistant isn't available right now: AI is not set up. Please ask an administrator.",
+        "ai_unavailable": "The assistant isn't available right now: AI is not set up, or the AI provider connection is not valid. Please ask an administrator.",
+        "timeout": "The assistant couldn't answer: the AI provider took too long. Please try again.",
+        "busy": "The assistant couldn't answer: the AI provider is busy or rate-limited. Please wait a moment and try again.",
+        "network": "The assistant couldn't answer: the AI provider could not be reached. Please try again.",
+        "provider_error": "The assistant couldn't answer: the AI provider returned an error. Please try again.",
+        "tool_error": "The assistant couldn't answer: something went wrong while carrying out the answer (an assistant tool). Please try again.",
         "ai_failed": "The assistant couldn't answer this time. Please try again in a moment."
       },
       "intakeCreated": "The work item was created from your confirmed summary",
@@ -1035,7 +1041,9 @@
     "focus": {
       "clear": "Clear focus project",
       "hint": "The project this chat is about; the assistant starts from it"
-    }
+    },
+    "retry": "Try again",
+    "failureLog": "Open the error log"
   },
   "notifications": {
     "title": "Notifications",
@@ -4030,7 +4038,8 @@
       "approveWrite": "Approve the code change",
       "declineWrite": "Decline",
       "mergeRequest": "Merge request !{iid}",
-      "mergeRequestNote": "Review and merge it in the code host; keeping the result here does not merge it."
+      "mergeRequestNote": "Review and merge it in the code host; keeping the result here does not merge it.",
+      "queueLink": "See it in the runner queue, and why it waits"
     },
     "confidence": {
       "high": "High confidence",
@@ -5192,5 +5201,147 @@
     "reviewHint": "Steps skipped every time, and workflows no work used in this period: candidates to edit or hide",
     "alwaysSkipped": "Step \"{step}\" was skipped every time ({n} items)",
     "unused": "No work used \"{name}\" in this period"
+  },
+  "runnerQueue": {
+    "title": "Runner queue",
+    "manageRunners": "Manage runners",
+    "refresh": "Refresh",
+    "meta": "{waiting} waiting · {running} running",
+    "scopeStaff": "Only the projects you belong to",
+    "runners": "Runners",
+    "onlineCount": "{n} of {total} online",
+    "noRunners": "No runner serves your projects yet",
+    "online": "online",
+    "offline": "offline",
+    "paused": "Paused",
+    "activeRuns": "Running {n}/{max}",
+    "capabilities": "Capabilities",
+    "lastSeen": "Last seen",
+    "lastPoll": "Last poll",
+    "notPolled": "never (or before core 1.40)",
+    "repos": "Configured repos",
+    "tools": "Tools",
+    "none": "none",
+    "work": "Work",
+    "filter": {
+      "all": "All",
+      "waiting": "Waiting",
+      "running": "Running"
+    },
+    "search": "Search (project, task, repo, requester)",
+    "empty": "Nothing in the queue",
+    "emptyText": "Runner work that waits or runs shows here",
+    "state": {
+      "queued": "Queued",
+      "approval": "Awaiting approval",
+      "proposed": "Awaiting confirmation",
+      "running": "Running"
+    },
+    "kind": {
+      "agent": "Agent task",
+      "workflow": "Workflow step"
+    },
+    "running": "Running",
+    "runningOn": "Running on {runner} since {since}",
+    "more": "(and {n} more runners)",
+    "age": {
+      "minutes": "{n} min ago",
+      "hours": "{n} h {m} min ago",
+      "days": "{n} days ago"
+    },
+    "col": {
+      "goal": "Goal",
+      "kind": "Kind",
+      "repos": "Repos",
+      "requestedBy": "Requested by",
+      "created": "Created",
+      "why": "Why it waits"
+    },
+    "open": "Open",
+    "requeue": "Re-queue",
+    "cancel": "Cancel",
+    "reason": {
+      "proposed": "Waiting for the requester to confirm the card",
+      "approval": "Awaiting approval (a task that changes a repo needs a DEV or PM of the project)",
+      "write_not_granted": "Not allowed to change the repo (no approval, or the project no longer allows this repo)",
+      "no_ai": "The project is marked \"do not send to AI\"",
+      "work_item_not_active": "The work item is not active",
+      "project_archived": "The project is archived",
+      "minutes_budget": "This month's runner-minutes budget is spent (project or department)",
+      "ai_budget": "The project's AI budget for this month is spent",
+      "parked": "Waiting for an answer to the runner's question",
+      "ai_gave_up": "The AI failed several times; the task waits for people",
+      "no_runner": "No runner is registered",
+      "no_runner_online": "No runner is online",
+      "all_paused": "An admin paused all runners",
+      "runner_paused": "The runner is paused",
+      "runner_on_demand": "The runner is on demand, so it does not take queued work",
+      "runner_no_capability": "The runner lacks the \"{capability}\" capability (change it on the Runners page)",
+      "runner_not_member": "The runner's owner is not a member of this project",
+      "runner_not_polled": "The runner has not polled since core was updated (wait for its next poll)",
+      "runner_repo": "Cannot reach repo {repo} (not configured on the runner machine)",
+      "runner_tool": "Lacks the {tool} tool this task needs",
+      "runner_version": "Needs runner version ≥ {version}",
+      "runner_no_write": "The runner does not take tasks that change a repo (agent-write)",
+      "runner_owner_cannot_write": "The runner's owner is not a DEV or PM of the project, so it may not change the repo",
+      "runner_outside_hours": "Outside the runner's working hours",
+      "runner_busy": "The runner is at capacity",
+      "runner_personal": "The runner uses a personal subscription, not yet allowed to work unattended",
+      "ready": "Ready: waiting for {runner} to poll next"
+    }
+  },
+  "aiErrors": {
+    "title": "AI error log",
+    "meta": "Failed or refused AI calls, kept {days} days. Provider messages have keys and secrets redacted; nothing sent to the AI is stored.",
+    "search": "Search (message, model, project or request id)",
+    "empty": "No errors",
+    "emptyText": "No failed AI calls match these filters",
+    "col": {
+      "feature": "Feature",
+      "class": "Error class",
+      "model": "Provider / model",
+      "job": "Job",
+      "latency": "Latency",
+      "requestId": "Request id"
+    },
+    "ms": "{n} ms",
+    "openChat": "Open chat",
+    "more": "Load more",
+    "class": {
+      "timeout": "Timeout",
+      "rate_limited": "Rate limited",
+      "overloaded": "Provider overloaded",
+      "auth": "Key or permission invalid",
+      "network": "Network",
+      "provider_error": "Provider error",
+      "invalid_output": "Invalid output",
+      "truncated": "Truncated",
+      "empty_output": "Empty output",
+      "aborted": "Aborted / job timeout",
+      "not_configured": "AI not set up",
+      "budget_exceeded": "Budget exhausted",
+      "no_ai": "Do not send to AI",
+      "unpriced_model": "Unpriced model",
+      "tool_error": "Tool error",
+      "internal": "Internal error"
+    },
+    "feature": {
+      "chat": "Team chat",
+      "secretary": "Assistant (own chat)",
+      "intake": "Intake",
+      "adaptive": "Adaptive steps",
+      "brief": "Discussion brief",
+      "light-run": "Agent task on built-in AI",
+      "drafter": "Drafting",
+      "workflow-select": "Workflow selection",
+      "weekly-status": "Weekly summary",
+      "chat-title": "Chat title",
+      "chat-summary": "Chat summary",
+      "secretary-event": "Assistant events",
+      "knowledge-search": "Knowledge search",
+      "knowledge-index": "Knowledge indexing",
+      "embed": "Embedding",
+      "web": "Web search"
+    }
   }
 }

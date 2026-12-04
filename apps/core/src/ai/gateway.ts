@@ -1,5 +1,6 @@
 import { embedMany, isStepCount, Output, streamText, type ModelMessage, type ToolSet } from 'ai'
-import type { AiUsage, WebSearchResult } from '@yoda/shared'
+import { AiErrorClass, type AiUsage, type WebSearchResult } from '@yoda/shared'
+import { providerErrorClass, recordAiFailure } from './failures.js'
 import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
 import type { Config } from '../config.js'
@@ -14,18 +15,38 @@ import prices from './prices.json' with { type: 'json' }
 import searchPrices from './search-prices.json' with { type: 'json' }
 
 export class AiRefused extends Error {
+  /** The AI failure log's row for this refusal (1.40), when it was recorded. */
+  failureId: string | null = null
   constructor(public reason: 'no_ai' | 'budget_exceeded' | 'unpriced_model') {
     super(reason)
     this.name = 'AiRefused'
   }
+  get errorClass(): AiErrorClass {
+    return this.reason
+  }
 }
 
 export class AiFailed extends Error {
-  constructor(public reason: string, message?: string) {
+  /** The AI failure log's row for this failure (1.40), when it was recorded. */
+  failureId: string | null = null
+  constructor(
+    public reason: string,
+    message?: string,
+    /** The provider's error (never logged as is: it may carry the request). */
+    public providerError?: unknown,
+  ) {
     super(message ?? reason)
     this.name = 'AiFailed'
   }
+  /** The failure log's stable class. */
+  get errorClass(): AiErrorClass {
+    if (this.reason === 'provider_error') return providerErrorClass(this.providerError ?? this.message)
+    return (AiErrorClass.options as readonly string[]).includes(this.reason) ? (this.reason as AiErrorClass) : 'provider_error'
+  }
 }
+
+/** Who called (the failure log's feature, 1.40) and the conversation, if any. */
+export type CallSite = { feature?: string; conversationId?: string | null }
 
 /**
  * Loggable one-line summary of an error. Never log AI SDK error objects themselves: they carry the request
@@ -145,7 +166,12 @@ export class AiGateway {
     return !!this.deps.models.ids[job] && !!this.deps.models[job]
   }
 
-  async generateText(input: {
+  /** One text answer. `feature` names the caller in the failure log. */
+  generateText(input: Parameters<AiGateway['generateTextCall']>[0] & CallSite): Promise<{ text: string; model: string }> {
+    return this.tracked(input, input.job, input.projectId, () => this.generateTextCall(input))
+  }
+
+  private async generateTextCall(input: {
     job: 'draft' | 'fast'
     projectId: string | null
     taskId?: string | null
@@ -187,7 +213,7 @@ export class AiGateway {
       const e = streamError ?? err
       const message = e instanceof Error ? e.message : String(e)
       await this.log(input, provider, model, null, null, false, message)
-      throw new AiFailed('provider_error', message)
+      throw new AiFailed('provider_error', message, e)
     }
     // An abort can also end the stream early without an error: never return a partial result as success.
     if (input.signal?.aborted) return this.abort(input, provider, model, inTok, outTok)
@@ -209,7 +235,11 @@ export class AiGateway {
  * `truncated` (AiFailed('truncated'): retrying would not help). Same guard, abort and logging as
    * generateText.
    */
-  async generateObject<T>(input: {
+  generateObject<T>(input: Parameters<AiGateway['generateObjectCall']>[0] & { schema: ZodType<T, ZodTypeDef, unknown> } & CallSite): Promise<{ object: T; model: string }> {
+    return this.tracked(input, input.job, billedProject(input.billing), () => this.generateObjectCall<T>(input))
+  }
+
+  private async generateObjectCall<T>(input: {
     job: 'draft' | 'fast'
     billing: BillingTarget
     system: string
@@ -256,7 +286,7 @@ export class AiGateway {
       const e = streamError ?? err
       const message = e instanceof Error ? e.message : String(e)
       await this.log(logInput, provider, model, null, null, false, message)
-      throw new AiFailed('provider_error', message)
+      throw new AiFailed('provider_error', message, e)
     }
     if (input.signal?.aborted) return this.abort(logInput, provider, model, inTok, outTok)
     if (finishReason === 'length') {
@@ -282,7 +312,11 @@ export class AiGateway {
    * `maxSteps` model calls. A tool that throws becomes an error result the model sees; the call goes on.
    * One ai_calls row with the usage of all steps.
    */
-  async chat(input: {
+  chat(input: Parameters<AiGateway['chatCall']>[0] & CallSite): ReturnType<AiGateway['chatCall']> {
+    return this.tracked(input, input.job, billedProject(input.billing), () => this.chatCall(input))
+  }
+
+  private async chatCall(input: {
     job: 'fast' | 'draft'
     billing: BillingTarget
     system: string
@@ -353,7 +387,7 @@ export class AiGateway {
       const e = streamError ?? err
       const message = e instanceof Error ? e.message : String(e)
       await this.log(logInput, provider, model, doneIn, doneOut, false, message)
-      throw new AiFailed('provider_error', message)
+      throw new AiFailed('provider_error', message, e)
     }
     // An abort can also end the loop early without an error: never return a partial result as success.
     if (input.signal?.aborted) return this.abort(logInput, provider, model, inTok, outTok)
@@ -398,7 +432,12 @@ export class AiGateway {
    * One provider-native web search (D6) in a call of its own: the model sees only `query` (already filtered),
    * searches once and lists what it found. Billed as the fast job's tokens plus the provider's per-search fee.
    */
-  async nativeWebSearch(input: { billing: BillingTarget; query: string; signal?: AbortSignal }): Promise<WebSearchResult[]> {
+  nativeWebSearch(input: Parameters<AiGateway['nativeWebSearchCall']>[0] & CallSite): Promise<WebSearchResult[]> {
+    const native = this.deps.models.webSearch
+    return this.tracked({ feature: 'web', ...input }, 'fast', billedProject(input.billing), () => this.nativeWebSearchCall(input), native?.id)
+  }
+
+  private async nativeWebSearchCall(input: { billing: BillingTarget; query: string; signal?: AbortSignal }): Promise<WebSearchResult[]> {
     const native = this.deps.models.webSearch
     if (!native) throw new AiFailed('not_configured')
     const { provider, model } = parseModelId(native.id)
@@ -439,7 +478,7 @@ export class AiGateway {
       const message = err instanceof Error ? err.message : String(err)
       await this.log(logInput, provider, model, null, null, false, message)
       await this.billWebSearch({ billing: input.billing, provider: native.kind, costUsd: null, ok: false, error: 'provider_error' })
-      throw new AiFailed('provider_error', message)
+      throw new AiFailed('provider_error', message, err)
     }
     await this.billWebSearch({ billing: input.billing, provider: native.kind, costUsd: fee, ok: true })
     return mergeResults(found, parseResultLines(text))
@@ -450,7 +489,11 @@ export class AiGateway {
     return !!this.deps.models.images?.[job] && !!this.deps.models[job]
   }
 
-  async embed(input: { projectId: string | null; texts: string[] }): Promise<number[][] | null> {
+  embed(input: { projectId: string | null; texts: string[] } & CallSite): Promise<number[][] | null> {
+    return this.tracked({ feature: 'embed', ...input }, 'embed', input.projectId, () => this.embedCall(input))
+  }
+
+  private async embedCall(input: { projectId: string | null; texts: string[] }): Promise<number[][] | null> {
     const { models } = this.deps
     const spec = models.ids.embed
     if (!models.embed || !spec) return null
@@ -472,7 +515,7 @@ export class AiGateway {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         await this.log(logInput, provider, model, null, null, false, message)
-        throw new AiFailed('provider_error', message)
+        throw new AiFailed('provider_error', message, err)
       }
       const tokens = res.usage.tokens ?? 0
       if (res.embeddings.some((v) => v.length !== EMBEDDING_DIMENSIONS)) {
@@ -484,6 +527,28 @@ export class AiGateway {
     }
     await this.warnIfNeeded(input.projectId, null)
     return out
+  }
+
+  /**
+   * Runs one gateway call and records it in the AI failure log (1.40) when it fails or is refused: the feature,
+   * the error class, the redacted message and the latency. The thrown error carries the row's id (`failureId`).
+   */
+  private async tracked<T>(site: CallSite, job: ModelJob, projectId: string | null, call: () => Promise<T>, modelId?: string | null): Promise<T> {
+    const started = Date.now()
+    try {
+      return await call()
+    } catch (err) {
+      if (err instanceof AiFailed || err instanceof AiRefused) {
+        const spec = modelId ?? this.deps.models.ids[job] ?? null
+        const { provider, model } = spec ? parseModelId(spec) : { provider: null, model: null }
+        err.failureId = await recordAiFailure(
+          this.deps.db,
+          { feature: site.feature ?? job, job, projectId, conversationId: site.conversationId ?? null, provider, model },
+          { errorClass: err.errorClass, message: err instanceof AiFailed ? err.message : null, latencyMs: Date.now() - started },
+        )
+      }
+      throw err
+    }
   }
 
   /** The caller aborted: log what was billed (ok false, error 'aborted') and throw AiFailed('aborted'). */

@@ -131,7 +131,7 @@ async function embedQuery(
 ): Promise<number[] | null> {
   if (!ai) return null
   try {
-    const v = await ai.embed({ projectId, texts: [query] })
+    const v = await ai.embed({ feature: 'knowledge-search', projectId, texts: [query] })
     return v?.[0] ?? null
   } catch (err) {
     if (err instanceof AiRefused || err instanceof AiFailed) return null

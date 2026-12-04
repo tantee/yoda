@@ -549,7 +549,7 @@ export async function embedEntry(deps: { db: Db; ai: Pick<AiGateway, 'embed'> },
   // Confirming (or editing) the entry re-queues this job, so a reviewed GitLab note is embedded then.
   if (texts.length && !row.noAi && !row.attachmentNoAi && !row.gitlabDraft) {
     try {
-      vectors = await ai.embed({ projectId: row.projectId, texts })
+      vectors = await ai.embed({ feature: 'knowledge-index', projectId: row.projectId, texts })
     } catch (err) {
       if (!(err instanceof AiRefused)) {
         if (!run.isFinalAttempt) throw err

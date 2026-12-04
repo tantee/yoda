@@ -304,6 +304,7 @@ async function summarize(
   let body: string
   try {
     const out = await deps.ai.generateText({
+      feature: 'weekly-status',
       job: 'fast',
       projectId,
       system: WEEKLY_SUMMARY_SYSTEM,

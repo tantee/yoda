@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ConversationKind, IntakeView, Message, Proposal } from '@yoda/shared'
-import { groupMessages, isNearBottom, liveQuestionId, scrollPlan, systemMarkerKey } from '~/utils/chat'
+import { chatFailureOf, groupMessages, isNearBottom, liveQuestionId, retryTextFor, scrollPlan, systemMarkerKey } from '~/utils/chat'
 import { relativeDay } from '~/utils/timeline'
 import { segments } from '~/utils/composer'
 
@@ -42,6 +42,9 @@ function text(m: Message): string {
   return key ? t(key) : m.text
 }
 const mine = (m: Message) => m.authorKind === 'person' && !!me.value && m.authorId === me.value.id
+/** A failed answer (1.40): "ลองใหม่" sends the viewer's message again; admins also get the failure log's entry. */
+const failureOf = (m: Message) => chatFailureOf(m)
+const retryText = (m: Message) => (failureOf(m) ? retryTextFor(props.messages, m.id, me.value?.id) : null)
 
 // Keep the view stable: stick to the bottom for new messages when the reader is there (or sent them), hold the
 // position when older ones are prepended, and offer a "new messages" pill when someone posts while scrolled up.
@@ -145,6 +148,25 @@ function onScroll() {
               </div>
               <MarkdownView v-if="m.authorKind === 'ai'" :source="m.text" />
               <div v-else class="message-text"><template v-for="(p, i) in segments(text(m))" :key="i"><span v-if="'chip' in p" class="message-chip"><v-icon :icon="p.kind === 'image' ? 'mdi-image-outline' : 'mdi-file-outline'" size="12" aria-hidden="true" />{{ p.chip.slice(1, -1) }}</span><template v-else>{{ p.text }}</template></template></div>
+              <div v-if="failureOf(m)" class="failure-actions" data-testid="chat-failure-actions">
+                <v-btn
+                  v-if="retryText(m) && m.id === messages.at(-1)?.id"
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  prepend-icon="mdi-refresh"
+                  data-testid="chat-retry"
+                  @click="emit('answer', retryText(m)!)"
+                >{{ t('chat.retry') }}</v-btn>
+                <v-btn
+                  v-if="me?.isAdmin && failureOf(m)!.failureId"
+                  size="small"
+                  variant="text"
+                  prepend-icon="mdi-alert-circle-outline"
+                  :to="`/admin/ai-errors?id=${failureOf(m)!.failureId}`"
+                  data-testid="chat-failure-log"
+                >{{ t('chat.failureLog') }}</v-btn>
+              </div>
               <AttachmentList :attachments="m.attachments" :conversation-id="conversationId" class="mt-1" />
               <ChatActionCard
                 v-for="(card, i) in m.actions"
@@ -216,6 +238,7 @@ function onScroll() {
   display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; border-radius: 4px; font-size: .875em; font-weight: 500; vertical-align: baseline;
   background: rgba(var(--v-theme-primary), .12); color: rgb(var(--v-theme-primary));
 }
+.failure-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 6px; font-style: normal; }
 .typing { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .new-pill { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2; }
 .prior-summary { margin: 0 auto 12px; max-width: 720px; border: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgba(var(--v-theme-surface-variant), .35); }

@@ -1,28 +1,10 @@
-import type { IntakeSummary } from '@yoda/shared'
+import { CHAT_FAILURE_TEXT, parseChatFailure, type IntakeSummary } from '@yoda/shared'
 
 /**
  * Turning a secretary reply (markdown, system markers, action cards) into plain chat text for LINE / Telegram.
  * Pure functions: the service looks up what they need (proposal summaries, links).
  */
 
-const FAILED: Record<string, { th: string; en: string }> = {
-  budget_exceeded: {
-    th: 'ผู้ช่วยตอบไม่ได้ในตอนนี้ เพราะงบประมาณ AI ของเดือนนี้หมดแล้ว กรุณาแจ้งผู้ดูแลระบบ',
-    en: "The assistant can't answer right now: this month's AI budget has been used up. Please ask an administrator.",
-  },
-  no_ai: {
-    th: 'ผู้ช่วยตอบในห้องนี้ไม่ได้ เพราะโครงการนี้ตั้งค่า "ไม่ส่งโครงการนี้ให้ AI"',
-    en: 'The assistant can\'t answer here: this project is marked "do not send to AI".',
-  },
-  ai_unavailable: {
-    th: 'ผู้ช่วยยังใช้งานไม่ได้ในตอนนี้ เพราะยังไม่ได้ตั้งค่า AI กรุณาแจ้งผู้ดูแลระบบ',
-    en: "The assistant isn't available right now: AI is not set up. Please ask an administrator.",
-  },
-  ai_failed: {
-    th: 'ผู้ช่วยตอบไม่สำเร็จในครั้งนี้ กรุณาลองใหม่อีกครั้ง',
-    en: "The assistant couldn't answer this time. Please try again in a moment.",
-  },
-}
 const MARKERS: Record<string, { th: string; en: string }> = {
   'secretary.not_ready': { th: 'ผู้ช่วยยังไม่พร้อมใช้งาน', en: 'The assistant is not available yet' },
   'secretary.stopped': { th: 'หยุดคำตอบของผู้ช่วยแล้ว', en: 'The assistant stopped answering' },
@@ -34,9 +16,11 @@ const MARKERS: Record<string, { th: string; en: string }> = {
 
 /** A system message's marker (`[[secretary.failed:budget_exceeded]]`) in Thai, then English; null when it is not one. */
 export function markerText(text: string): string | null {
+  const failed = parseChatFailure(text)
+  if (failed) return `${CHAT_FAILURE_TEXT[failed.reason].th}\n${CHAT_FAILURE_TEXT[failed.reason].en}`
   const m = text.trim().match(/^\[\[([a-z_.]+)(?::([a-z_]+))?\]\]$/)
   if (!m) return null
-  const t = m[1] === 'secretary.failed' ? (FAILED[m[2] ?? ''] ?? FAILED.ai_failed!) : MARKERS[m[1]!]
+  const t = m[1] === 'secretary.failed' ? CHAT_FAILURE_TEXT.ai_failed : MARKERS[m[1]!]
   return t ? `${t.th}\n${t.en}` : null
 }
 
