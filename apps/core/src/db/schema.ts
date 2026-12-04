@@ -36,6 +36,8 @@ import {
   type AgentResult,
   type AgentTaskMergeRequest,
   type RunnerPoll,
+  type SessionDigest,
+  ReviewCommentState,
   AuthorKind,
   ChannelName,
   ConversationKind,
@@ -346,6 +348,13 @@ export const tasks = pgTable(
      * text only, and runners too old for files may take it (docs/design/runner-step-files.md §4).
      */
     textOnly: boolean('text_only').notNull().default(false),
+    /**
+     * D8: the runner that holds this code task's agent session (its worktree and Claude session). Until `home_until`
+     * the task is offered only to it while it is online; a follow-up (comments, changes, a failed pipeline, an answer)
+     * sets both.
+     */
+    homeRunnerId: uuid('home_runner_id').references((): AnyPgColumn => runners.id, { onDelete: 'set null' }),
+    homeUntil: timestamp('home_until', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -973,8 +982,76 @@ export const runnerSettings = pgTable(
     allowPersonalUnattended: boolean('allow_personal_unattended').notNull().default(false),
     /** D12: runners may run the agent's checks outside a sandbox container (an admin's choice; off). */
     allowUnsandboxedChecks: boolean('allow_unsandboxed_checks').notNull().default(false),
+    /** D8: minutes a follow-up waits for the runner that holds its agent session (0: off). */
+    affinityMinutes: integer('affinity_minutes').notNull().default(10),
+    /** D10: a failed pipeline on an item's merge request starts an automatic fix (at most 2 per item per day). */
+    autoFixPipelines: boolean('auto_fix_pipelines').notNull().default(true),
   },
-  (t) => [check('runner_settings_single_row', sql`${t.id} = 1`)],
+  (t) => [
+    check('runner_settings_single_row', sql`${t.id} = 1`),
+    check('runner_settings_affinity_check', sql`${t.affinityMinutes} between 0 and 120`),
+  ],
+)
+
+/**
+ * D8/D9: the agent session of one code task of a work item (all its attempts): the runner that holds it (its kept
+ * worktree and Claude session; null once dropped), the session id, the item's branch, and the agent's digest of what
+ * it decided, tried and left open, which a fresh session elsewhere gets instead (never stored for a sensitive item).
+ */
+export const workSessions = pgTable(
+  'work_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    templateTaskKey: text('template_task_key').notNull(),
+    runnerId: uuid('runner_id').references(() => runners.id, { onDelete: 'set null' }),
+    sessionId: text('session_id').notNull(),
+    branch: text('branch'),
+    digest: jsonb('digest').$type<SessionDigest>(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique('work_sessions_item_task_unique').on(t.workItemId, t.templateTaskKey), index('work_sessions_runner_idx').on(t.runnerId)],
+)
+
+/**
+ * D10: review comments on a work item's merge request (GitLab MR notes and discussions, GitHub PR reviews and review
+ * comments), with their file and line. They reach the AI only when a member sends them (`sent`, with who and the code
+ * task attempt they went to) or with a `changes` decision on the code review.
+ */
+export const reviewComments = pgTable(
+  'review_comments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    mergeRequestId: uuid('merge_request_id')
+      .notNull()
+      .references(() => mergeRequests.id, { onDelete: 'cascade' }),
+    externalId: text('external_id').notNull(),
+    author: text('author').notNull(),
+    body: text('body').notNull(),
+    path: text('path'),
+    line: integer('line'),
+    url: text('url'),
+    state: text('state').notNull().default('open'),
+    /** Bumped on every edit of the text on the code host; the portal sends the version it showed (review of #112). */
+    version: integer('version').notNull().default(1),
+    /** Last edit on the code host; an edited comment needs a fresh look before it goes to the AI. */
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    sentBy: uuid('sent_by').references(() => people.id, { onDelete: 'set null' }),
+    sentTaskId: uuid('sent_task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('review_comments_mr_external_unique').on(t.mergeRequestId, t.externalId),
+    index('review_comments_item_idx').on(t.workItemId, t.state),
+    check('review_comments_state_check', sql`${t.state} in (${list(ReviewCommentState.options)})`),
+  ],
 )
 
 /** One runner's attempt at one task, held by a lease that heartbeats extend. */

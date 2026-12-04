@@ -24,6 +24,7 @@ import { lockRunTask } from './claims.js'
 import { endRun, meFromPerson } from './records.js'
 import { withinWorkingHours } from './safeguards.js'
 import { taskHasStepFiles } from './step-files.js'
+import { waitsForHome } from './sessions.js'
 
 /**
  * The runner queue (งานของ runner / คิว, 1.40): runner work waiting or running, and why each waits, computed with
@@ -325,16 +326,20 @@ export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<Run
             : (await spentAi(t.projectId))
               ? { code: 'ai_budget' as const }
               : null
+      // D8: a follow-up waits for the runner that holds its agent session (online, within the window).
+      const home = own ? null : await waitsForHome(db, t, null, now)
       const files = !t.textOnly && (await taskHasStepFiles(db, t.id))
       reasons = own
         ? [own]
-        : await runnerReasons(list, globalPaused, allowPersonal, now, async (r) => {
-            if (!r.row.capabilities.includes(cap)) return { code: 'runner_no_capability', capability: cap }
-            if (!ownerSees(r, t.projectId)) return { code: 'runner_not_member' }
-            if (r.row.mode === 'on-demand') return { code: 'runner_on_demand' }
-            if (files && r.row.lastPoll && !r.row.lastPoll.files) return { code: 'runner_version', version: '1.30' }
-            return null
-          })
+        : home
+          ? [{ code: 'waiting_for_home_runner', runner: home.runner, runnerId: home.runnerId, until: home.until.toISOString() }]
+          : await runnerReasons(list, globalPaused, allowPersonal, now, async (r) => {
+              if (!r.row.capabilities.includes(cap)) return { code: 'runner_no_capability', capability: cap }
+              if (!ownerSees(r, t.projectId)) return { code: 'runner_not_member' }
+              if (r.row.mode === 'on-demand') return { code: 'runner_on_demand' }
+              if (files && r.row.lastPoll && !r.row.lastPoll.files) return { code: 'runner_version', version: '1.30' }
+              return null
+            })
     }
     const pm = await pmOrAdmin(t.projectId)
     items.push({

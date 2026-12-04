@@ -3,8 +3,10 @@ import type { QueueItem, WaitReason } from '@yoda/shared'
 type T = (key: string, params?: Record<string, unknown>) => string
 
 /** One wait reason in words (runner queue, 1.40): `runnerQueue.reason.<code>` with its runner, repo, tool or version. */
-export function waitReasonText(r: WaitReason, t: T): string {
+export function waitReasonText(r: WaitReason, t: T, now: Date = new Date()): string {
   const params = {
+    /** D8 `waiting_for_home_runner`: minutes left in the runner's window (at least 1). */
+    minutes: r.until ? Math.max(1, Math.ceil((new Date(r.until).getTime() - now.getTime()) / 60_000)) : 0,
     runner: r.runner ?? '',
     repo: r.repo ?? '',
     tool: r.tool ?? '',

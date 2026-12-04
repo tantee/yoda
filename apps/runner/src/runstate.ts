@@ -12,6 +12,10 @@ import type { RunnerConfig } from './config.js'
 export const RunState = z.object({
   runId: z.string(),
   sessionStarted: z.boolean(),
+  /** The agent session the run works in when it is not the run id (D8: a kept session it continues). */
+  sessionId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/).optional(),
+  /** The run folder its worktree is in when it is not the run id (D8: a kept worktree it continues). */
+  worktreeKey: z.string().regex(/^[A-Za-z0-9-]{1,64}$/).optional(),
   savedAt: z.string(),
 })
 export type RunState = z.infer<typeof RunState>

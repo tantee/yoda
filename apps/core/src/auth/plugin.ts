@@ -77,6 +77,8 @@ export class HttpError extends Error {
       missing?: string[]
       /** How many items cause the error (`invalid_state` reason `blocking_defects`: the blocking defects). */
       count?: number
+      /** The records an error is about (`invalid_state` reason `comment_changed`: the review comments edited meanwhile). */
+      ids?: string[]
     },
   ) {
     super(body.error)

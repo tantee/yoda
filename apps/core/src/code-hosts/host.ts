@@ -83,6 +83,11 @@ export interface CodeHost {
   openChangeRequest(repo: HostRepoRef, input: OpenChangeRequest): Promise<{ number: number; url: string; state: string; headSha: string | null }>
   /** The aggregated CI state of a commit (GitHub checks and statuses, §4.4); GitLab reports pipelines by webhook. */
   checksStatus?(repo: HostRepoRef, sha: string): Promise<PipelineStatus>
+  /**
+   * D10: what failed in a merge request's CI, for the automatic fix: each failed job or check with the tail of its
+   * log (GitLab job traces; GitHub check run output). Best effort: the caller words a fallback without it.
+   */
+  failedChecks?(repo: HostRepoRef, at: { pipelineId: number | null; sha: string | null }, maxJobs?: number): Promise<HostFailedCheck[]>
   /** A change request's current state (the reconcile of known GitHub pull requests). */
   getChangeRequest?(repo: HostRepoRef, n: number): Promise<HostChangeRequest>
   /**
@@ -124,6 +129,19 @@ export interface CodeHost {
   listDir?(repo: HostRepoRef, path: string, ref: string, max: number): Promise<{ entries: HostTreeEntry[]; truncated: boolean }>
   /** Code search in one repo (the host's own index: default branch), at most `max` hits with a short fragment each. */
   searchCode?(repo: HostRepoRef, query: string, max: number): Promise<HostCodeHit[]>
+}
+
+export type HostFailedCheck = { name: string; url: string | null; log: string }
+
+/** Characters of a failed job's log kept for the automatic fix (its tail). */
+export const FAILED_LOG_CHARS = 3000
+
+/** The last `maxChars` of a log, from a line start. */
+export function logTail(log: string, maxChars: number): string {
+  if (log.length <= maxChars) return log
+  const cut = log.slice(-maxChars)
+  const nl = cut.indexOf('\n')
+  return nl >= 0 && nl < 200 ? cut.slice(nl + 1) : cut
 }
 
 export type HostTreeEntry = { path: string; type: 'file' | 'dir' }

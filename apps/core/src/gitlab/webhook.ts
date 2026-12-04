@@ -9,6 +9,7 @@ import type { Tx } from '../db/client.js'
 import { codeHostConnections, events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { createEntry } from '../knowledge/service.js'
 import { PORTAL_NOTE_MARKER, stripCommentMarkers } from './issue-section.js'
+import { recordReviewComment } from '../work/review-comments.js'
 import { notify } from '../notifications/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { templateById } from '../workflow/seed.js'
@@ -112,8 +113,20 @@ const NoteHook = z.object({
   object_kind: z.literal('note'),
   project: Project,
   user: z.object({ id: z.number().int(), username: z.string() }),
-  object_attributes: z.object({ id: z.number().int(), note: z.string(), noteable_type: z.string(), system: z.boolean().nullish() }),
+  object_attributes: z.object({
+    id: z.number().int(),
+    note: z.string(),
+    noteable_type: z.string(),
+    system: z.boolean().nullish(),
+    url: httpUrl.nullish().catch(null),
+    /** A diff note's place (D10): the file and line on the new side, else the old. */
+    position: z
+      .object({ new_path: z.string().nullish(), new_line: z.number().int().nullish(), old_path: z.string().nullish(), old_line: z.number().int().nullish() })
+      .nullish()
+      .catch(null),
+  }),
   issue: z.object({ iid: z.number().int() }).nullish(),
+  merge_request: z.object({ iid: z.number().int() }).nullish(),
 })
 
 const PushCommit = z.object({
@@ -481,6 +494,8 @@ export async function pipelineResult(
     )
     .limit(1)
   if (!seen) {
+    // D10: one automatic fix attempt per failed pipeline (the job checks the setting and the daily limit).
+    if (!ctx.jobs.some((j) => j.name === 'code-auto-fix' && j.id === mr.id)) ctx.jobs.push({ name: 'code-auto-fix', id: mr.id })
     await recordEvent(ctx, {
       type: 'code.pipeline',
       projectId: repo.projectId,
@@ -537,7 +552,22 @@ async function onPipeline(ctx: WorkCtx, hook: z.infer<typeof PipelineHook>, scop
 
 async function onNote(ctx: WorkCtx, hook: z.infer<typeof NoteHook>, botUserId: number | null, scope: RepoScope): Promise<WebhookResult> {
   const a = hook.object_attributes
-  if (a.noteable_type !== 'Issue' || !hook.issue || a.system) return IGNORED
+  if (a.system) return IGNORED
+  if (a.noteable_type === 'MergeRequest' && hook.merge_request) {
+    const pos = a.position
+    return recordMrNote(ctx, scope, botUserId, {
+      host: 'gitlab',
+      repoExternalId: hook.project.id,
+      mrNumber: hook.merge_request.iid,
+      noteId: String(a.id),
+      body: a.note,
+      author: { id: hook.user.id, login: hook.user.username },
+      path: pos?.new_path ?? pos?.old_path ?? null,
+      line: pos?.new_line ?? pos?.old_line ?? null,
+      url: a.url ?? null,
+    })
+  }
+  if (a.noteable_type !== 'Issue' || !hook.issue) return IGNORED
   return recordIssueNote(ctx, scope, botUserId, {
     host: 'gitlab',
     repoExternalId: hook.project.id,
@@ -546,6 +576,40 @@ async function onNote(ctx: WorkCtx, hook: z.infer<typeof NoteHook>, botUserId: n
     body: a.note,
     author: { id: hook.user.id, login: hook.user.username },
   })
+}
+
+export type MrNote = {
+  host: 'gitlab' | 'github'
+  repoExternalId: number
+  mrNumber: number
+  /** The host's comment id (a GitHub review's is `review:<id>`, kept apart from its review comments). */
+  noteId: string
+  body: string
+  author: { id: number; login: string }
+  path: string | null
+  line: number | null
+  url: string | null
+}
+
+/**
+ * D10: a review comment on a work item's merge request (a GitLab MR note or diff note, a GitHub pull request review,
+ * review comment or conversation comment) is recorded on the item as a code review comment, with its file and line.
+ * It never reaches the AI on its own: a member selects comments to send. The portal's own and the bot's are ignored.
+ */
+export async function recordMrNote(ctx: WorkCtx, scope: RepoScope, botUserId: number | null, n: MrNote): Promise<WebhookResult> {
+  if (n.body.includes(PORTAL_NOTE_MARKER) || (botUserId !== null && n.author.id === botUserId)) return IGNORED
+  const mrs = await ctx.tx
+    .select({ id: mergeRequests.id, workItemId: mergeRequests.workItemId })
+    .from(mergeRequests)
+    .innerJoin(projectRepos, eq(projectRepos.id, mergeRequests.repoId))
+    .where(and(eq(projectRepos.externalId, n.repoExternalId), eq(mergeRequests.mrIid, n.mrNumber), inScope(scope)))
+  let recorded = false
+  for (const mr of mrs) {
+    if (!mr.workItemId) continue
+    const author = clip(n.author.login.replace(/[^\w.\-[\]]/g, ''), 100)
+    if (await recordReviewComment(ctx.tx, { mergeRequestId: mr.id, workItemId: mr.workItemId, externalId: n.noteId, author, body: n.body, path: n.path, line: n.line, url: n.url })) recorded = true
+  }
+  return recorded ? OK : IGNORED
 }
 
 export type IssueNote = { host: 'gitlab' | 'github'; repoExternalId: number; issueNumber: number; noteId: number; body: string; author: { id: number; login: string } }

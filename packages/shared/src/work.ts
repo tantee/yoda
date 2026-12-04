@@ -705,6 +705,11 @@ export const EventType = z.enum([
   'code.issue_synced', 'code.issue_sync_failed', 'code.mr_opened', 'code.mr_merged', 'code.mr_closed',
   /** An MR whose source project is not its target (a fork): not recorded or linked (payload `{ repoId, mrIid, sourceProjectId }`). */
   'code.mr_fork_ignored', 'code.pipeline', 'code.note',
+  /**
+   * D10: a member sent review comments to the AI (payload `{ count }`, the new code task); a failed pipeline started an
+   * automatic fix (payload `{ mergeRequestId, mrIid, pipelineId, jobs }`) or was not fixed (reason `daily_limit`).
+   */
+  'code.review_comments_sent', 'code.auto_fix', 'code.auto_fix_skipped',
   'run.claimed', 'run.progress', 'run.succeeded', 'run.failed', 'run.expired', 'run.parked', 'run.released', 'code.mr_requested',
   /** The weekly AI summary was written (payload `{ week, entryId, version }`) or skipped (`reason`, payload `{ week }`). */
   'status.weekly_summary', 'status.weekly_summary_skipped',

@@ -28,6 +28,7 @@ const TOOLS = [
   'post_progress',
   'open_merge_request',
   'submit_result',
+  'kept_sessions',
   'ask_human',
   'propose_infra_change',
   'release_task',

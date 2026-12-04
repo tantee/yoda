@@ -1,6 +1,7 @@
 import type { AvailableTask, MyRun } from '@yoda/shared'
 import { McpToolError } from './core.js'
 import { shortError, workTask, type WorkDeps, type WorkResult } from './work.js'
+import { sweepKept } from './kept.js'
 
 export type LoopDeps = Omit<WorkDeps, 'signal'> & {
   /** Aborted on SIGINT / SIGTERM (see `stopOnSignals`): polling stops and running work is released. */
@@ -40,6 +41,8 @@ export const EXIT_PERSONAL_UNATTENDED = 2
 export const EXIT_ENVIRONMENT = 3
 /** A task this runner gave back (failed, or this machine could not work it) is not claimed again for this long. */
 export const SKIP_MS = 10 * 60_000
+/** D9: how often the loop checks its kept worktrees with core (and its disk cap). */
+export const SWEEP_MS = 30 * 60_000
 /** The runner is on demand in the portal: it may not poll the queue. */
 export const EXIT_ON_DEMAND = 2
 
@@ -195,8 +198,13 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
     return null
   }
 
+  let sweptAt = -Infinity
   while (!signal?.aborted && !fatal.signal.aborted) {
     let code: number | null = null
+    if (now() - sweptAt >= SWEEP_MS) {
+      sweptAt = now()
+      await sweepKept({ cfg: deps.cfg, core: deps.core, log }).catch((err: unknown) => log(`yoda-runner: kept worktree sweep failed: ${shortError(err)}`))
+    }
     try {
       code = await poll()
     } catch (err) {

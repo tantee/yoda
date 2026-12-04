@@ -81,7 +81,7 @@ export class GitLabClient {
     this.retryBaseMs = opts.retryBaseMs ?? 500
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, opts: { text?: boolean } = {}): Promise<T> {
     const url = `${this.api}${path}`
     for (let attempt = 0; ; attempt++) {
       let res: Response | null = null
@@ -91,7 +91,7 @@ export class GitLabClient {
           method,
           headers: {
             'PRIVATE-TOKEN': this.token,
-            accept: 'application/json',
+            accept: opts.text ? 'text/plain' : 'application/json',
             ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           },
           body: body === undefined ? undefined : JSON.stringify(body),
@@ -106,6 +106,7 @@ export class GitLabClient {
       if (refused) throw new GitLabError(`GitLab ${method} request refused by the outbound rules (${refused})`, null, 'unavailable')
       if (res && res.ok) {
         if (res.status === 204) return undefined as T
+        if (opts.text) return (await res.text()) as T
         try {
           return (await res.json()) as T
         } catch {
@@ -182,6 +183,16 @@ export class GitLabClient {
   }
 
   /** The merge base of two commits (`repository/merge_base`): its full id. */
+  /** The failed jobs of a pipeline (`scope[]=failed`), at most `max`. */
+  pipelineFailedJobs(projectId: number, pipelineId: number, max = 5): Promise<{ id: number; name: string; stage?: string; web_url?: string }[]> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/pipelines/${encodeURIComponent(String(pipelineId))}/jobs?scope[]=failed&per_page=${Math.min(20, max)}`)
+  }
+
+  /** A job's log (`jobs/:id/trace`), as text. */
+  jobTrace(projectId: number, jobId: number): Promise<string> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/jobs/${encodeURIComponent(String(jobId))}/trace`, undefined, { text: true })
+  }
+
   async mergeBase(projectId: number, a: string, b: string): Promise<string> {
     const q = `refs[]=${encodeURIComponent(a)}&refs[]=${encodeURIComponent(b)}`
     return (await this.request<{ id: string }>('GET', `/projects/${this.proj(projectId)}/repository/merge_base?${q}`)).id

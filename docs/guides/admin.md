@@ -211,6 +211,26 @@ runner accounts: `yoda/*` branches only): the commands a task runs (its tests) r
 only the code host can stop them pushing elsewhere. Details: [operations guide, section 8](../operations.md#8-runners)
 and [install guide, A runner that changes code](install.md#a-runner-that-changes-code-1270).
 
+### Follow-ups on the same runner (1.44)
+
+**Runners → settings** (admins) has two settings for code follow-ups:
+
+- **Follow-ups stay with their runner** (minutes, default 10, 0 turns it off): a follow-up on a code task (review
+  comments a member sent, a change request, a failed pipeline, an answer to the AI's question) is offered only to
+  the runner that holds its agent session for this long, while that runner could take it now: online (seen in the
+  last 2 minutes), unattended, with the *code-change* capability, its owner still a member of the project, a free
+  slot, within its working hours and not paused. Otherwise any runner may take it at once.
+  That runner resumes the same Claude Code session in the worktree it kept. Afterwards, or when it is offline, any
+  runner takes it with a digest of the last session. Runners before 1.44.0 never keep sessions and are not waited for.
+- **AI fixes failed pipelines** (on by default): a failed pipeline on an item's open merge request sends the code
+  task back to the AI with the failed jobs' log tails (redacted), once per pipeline and at most twice per item per
+  day (Bangkok time). It needs a project that allows AI and a code task the AI does. For a sensitive defect the logs
+  are not read or sent; the AI gets only the failure.
+
+Merge request comments are stored for each item but reach the AI only when a DEV, PM or the reviewer sends them
+([staff guide](staff.md#review-comments-and-follow-ups-144)). Each runner keeps worktrees for follow-ups (up to 10 GB
+by default, `keepWorktreesGb` in the runner config; [development guide](../development.md#runners)).
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat

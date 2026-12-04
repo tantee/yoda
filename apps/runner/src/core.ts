@@ -31,6 +31,8 @@ import {
   type SearchInput,
   type SubmitInput,
   type WriteKnowledgeInput,
+  type KeptSessionsInput,
+  PackSession,
 } from '@yoda/shared'
 import { z } from 'zod'
 import { mcpUrl, type RunnerConfig } from './config.js'
@@ -99,6 +101,8 @@ const Outputs = {
     /** A workflow step's real files for in/ (core 1.30+), and what was left out; absent from older cores. */
     files: z.array(StepFile).default([]),
     filesLeftOut: z.array(StepFileLeftOut).default([]),
+    /** A code run's agent session (core 1.44+, D8): continue it when this runner keeps it, else start one under this id. */
+    session: PackSession.optional(),
   }),
   search_knowledge: z.object({ hits: z.array(KnowledgeSearchHit) }),
   write_knowledge: Entry,
@@ -106,6 +110,7 @@ const Outputs = {
   mark_knowledge_checked: z.object({ checked: z.literal(true) }),
   post_progress: Entry,
   open_merge_request: z.object({ mrIid: z.number().int(), url: z.string() }),
+  kept_sessions: z.object({ drop: z.array(z.string()) }),
   submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable']) }),
   ask_human: z.object({ discussionId: z.string() }),
   release_task: z.object({ released: z.literal(true) }),
@@ -205,6 +210,8 @@ export class CoreClient {
   submitResult = (input: SubmitInput) => this.call('submit_result', input)
   askHuman = (input: AskHumanInput) => this.call('ask_human', input)
   releaseTask = (input: ReleaseInput) => this.call('release_task', input)
+  /** D9: the sessions this runner keeps; core answers which to drop (core 1.44+; an older core refuses the unknown tool). */
+  keptSessions = (input: KeptSessionsInput) => this.call('kept_sessions', input)
   attachArtifact = (input: AttachArtifactInput) => this.call('attach_artifact', input)
   readAttachment = (input: ReadAttachmentInput) => this.call('read_attachment', input)
   infraListSources = (input: Partial<ListSourcesInput> = {}) => this.call('infra_list_sources', input)

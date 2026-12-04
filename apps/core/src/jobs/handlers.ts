@@ -5,6 +5,7 @@ import { runMrEffect } from '../gitlab/effects.js'
 import { reconcileMergeRequests } from '../gitlab/reconcile.js'
 import { syncIssues } from '../gitlab/sync.js'
 import { refreshChecks } from '../github/checks.js'
+import { autoFixPipeline } from '../work/followups.js'
 import { embedEntry } from '../knowledge/service.js'
 import { deliver } from '../notifications/deliver.js'
 import { expireLeases } from '../runners/claims.js'
@@ -50,6 +51,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('gitlab-mr-effect', (run) => runMrEffect(deps, run))
   await deps.jobs.work('gitlab-mr-reconcile', (run) => reconcileMergeRequests(deps, run))
   await deps.jobs.work('code-checks-refresh', (run) => refreshChecks(deps, run))
+  await deps.jobs.work('code-auto-fix', (run) => autoFixPipeline(deps, run))
   await deps.jobs.work('runner-lease-sweep', () => expireLeases(deps))
   await deps.jobs.work('weekly-summary', () => fanOutWeeklySummaries(deps))
   await deps.jobs.work('weekly-summary-project', (run) => weeklySummaryJob(deps, run))

@@ -30,12 +30,14 @@ import {
   RecordInfraVerificationInput,
   ReportInfraStepInput,
   ReportSnapshotInput,
+  KeptSessionsInput,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
 import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
-import { claimTask, heartbeat, listAvailableTasks, myRuns, releaseRun, type RunnerCtx } from '../runners/claims.js'
+import { claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
+import { keptSessions } from '../runners/sessions.js'
 import { openMergeRequest } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
@@ -100,8 +102,8 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
           i.runId,
           () => getAgentContextPack(deps, rc, i.runId),
           async () => {
-            const { text, code, capability, files, filesLeftOut } = await getContextPack(deps, rc, i.runId)
-            return { text, code, capability, files, filesLeftOut }
+            const { text, code, capability, files, filesLeftOut, session } = await getContextPack(deps, rc, i.runId)
+            return { text, code, capability, files, filesLeftOut, ...(session ? { session } : {}) }
           },
         ),
     }),
@@ -235,6 +237,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: ProposeInfraChangeInput,
       run: (i) => proposeInfraChange(deps, rc, i),
     }),
+    kept_sessions: tool({
+      description:
+        "Runner housekeeping (D9): list the agent sessions whose worktrees you keep for follow-ups (and those you dropped yourself to stay under your disk cap). Core answers which to drop now: the work item closed, its merge request merged or closed, idle for 7 days, or another runner holds it. Returns { drop }.",
+      input: KeptSessionsInput,
+      run: (i) => keptSessions(deps.db, rc, i, nowOf(deps)),
+    }),
     release_task: tool({
       description:
         'Give the task back without a result. Set failed: true when you tried and could not do it. Ends the run. Returns { released: true }.',
@@ -304,7 +312,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.43.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.44.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

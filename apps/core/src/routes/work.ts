@@ -1,4 +1,7 @@
 import {
+  ReviewCommentList,
+  ReviewCommentQuery,
+  SendReviewCommentsInput,
   TaskAssign,
   TaskDiscussionCreate,
   TaskResult,
@@ -15,12 +18,16 @@ import {
   type Me,
 } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
+import { eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { workItems } from '../db/schema.js'
 import { notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { getDiscussion } from '../discussions/queries.js'
 import { raiseFromTask } from '../discussions/service.js'
 import { runWork, type WorkCtx } from '../work/context.js'
 import { setTaskTextOnly } from '../runners/text-only.js'
+import { sendReviewComments, sendState } from '../work/followups.js'
+import { reviewCommentsOf } from '../work/review-comments.js'
 import { projectWorkflows, recordChoice, suggestWorkflow } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
 import {
@@ -208,6 +215,34 @@ export function workRoutes(app: FastifyInstance): void {
       await sendBackWorkItem(ctx, me, id, input)
     })
     return getWorkItemDetail(db(), me, id)
+  })
+
+  /** D10: the merge request's code review comments on the item, and whether the viewer may send open ones to the AI. */
+  app.get('/work-items/:id/review-comments', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await requireWorkItemVisible(db(), request.me, id)
+    const q = ReviewCommentQuery.parse(request.query ?? {})
+    const [item] = await db().select({ id: workItems.id, projectId: workItems.projectId }).from(workItems).where(eq(workItems.id, id))
+    if (!item) throw notFound()
+    const page = await reviewCommentsOf(db(), item, q)
+    const { canSend, why } = await sendState(db(), request.me, id)
+    return ReviewCommentList.parse({ ...page, canSend, why })
+  })
+
+  /**
+   * D10 "ส่งให้ AI แก้": the selected open comments go to the code task's AI (its runner, D8) as a `changes` request.
+   * A DEV, PM or admin, or the open review's assignee; 409 `invalid_state` when the code review is not open.
+   */
+  app.post('/work-items/:id/review-comments/send', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const input = SendReviewCommentsInput.parse(request.body ?? {})
+    const me = request.me
+    return runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      await requireWorkItemVisible(ctx.tx, me, id)
+      return sendReviewComments(ctx, me, id, input)
+    })
   })
 
   app.get('/me/todo', async (request) => {

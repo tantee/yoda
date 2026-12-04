@@ -4,7 +4,7 @@ import type { CodeHostConnection, Repo, SettingsTestResult, Task, WorkItemDetail
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ensureLegacyConnection } from '../src/code-hosts/connections.js'
-import { codeHostConnections, codeHostInstallations, deployEnvironments, events, knowledgeEntries, mergeRequests, notifications, workItemRepos } from '../src/db/schema.js'
+import { codeHostConnections, codeHostInstallations, deployEnvironments, events, knowledgeEntries, mergeRequests, notifications, reviewComments, workItemRepos } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { PORTAL_NOTE_MARKER } from '../src/gitlab/issue-section.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -271,6 +271,41 @@ describe('pull requests drive the steps like merge requests', () => {
     expect(notes.filter((n) => n.kind === 'work_item_stuck')).toHaveLength(1)
     // A check event for a commit no open pull request is on: nothing.
     expect((await ghHook('check_suite', { repository, check_suite: { head_sha: 'd'.repeat(40) } })).json()).toEqual({ ok: true, ignored: true })
+  })
+
+  it('records pull request reviews and review comments (D10); a failed check sends the AI code task back with its output', async () => {
+    const id = await itemInDev()
+    const sha = 'e'.repeat(40)
+    const branch = `yoda/${id.slice(0, 8)}-rv`
+    // GitHub knows the pull request too (a rework re-reads the open ones).
+    gh.pulls.set(REPO_ID, [{ number: 12, title: 'Fix 12', body: '', state: 'open', merged: false, draft: false, head: branch, sha, headRepo: REPO_ID }])
+    await ghHook('pull_request', { action: 'opened', repository, pull_request: pull({ number: 12, branch, sha }) })
+    expect((await latest(id, 'implement'))!.state).toBe('accepted')
+    const user = { id: 7, login: 'somchai-dev' }
+    await ghHook('pull_request_review_comment', { action: 'created', repository, pull_request: { number: 12 }, comment: { id: 71, body: 'ใช้ index', path: 'src/a.ts', line: 8, html_url: 'https://github.com/acme/app/pull/12#discussion_r71', user } })
+    await ghHook('pull_request_review', { action: 'submitted', repository, pull_request: { number: 12 }, review: { id: 81, body: 'Needs a test for weekends', html_url: 'https://github.com/acme/app/pull/12#pullrequestreview-81', user } })
+    await ghHook('pull_request_review', { action: 'submitted', repository, pull_request: { number: 12 }, review: { id: 82, body: '', user } })
+    await ghHook('issue_comment', { action: 'created', repository, issue: { number: 12, pull_request: {} }, comment: { id: 91, body: 'Any news?', user } })
+    const rows = (await app.deps.db.select().from(reviewComments).where(eq(reviewComments.workItemId, id))).sort((a, b) => a.externalId.localeCompare(b.externalId))
+    expect(rows.map((r) => [r.externalId, r.body, r.path, r.line])).toEqual([
+      ['71', 'ใช้ index', 'src/a.ts', 8],
+      ['comment:91', 'Any news?', null, null],
+      ['review:81', 'Needs a test for weekends', null, null],
+    ])
+    // An edit of the conversation comment updates it and bumps its version (review of #112).
+    await ghHook('issue_comment', { action: 'edited', repository, issue: { number: 12, pull_request: {} }, comment: { id: 91, body: 'Any news on the weekend case?', user } })
+    const [edited] = await app.deps.db.select().from(reviewComments).where(eq(reviewComments.externalId, 'comment:91'))
+    expect(edited).toMatchObject({ body: 'Any news on the weekend case?', version: 2 })
+    expect(edited!.editedAt).not.toBeNull()
+    // The implement task is the AI's: a failed check sends it back once, with what failed.
+    gh.checkRuns.set(sha, [{ status: 'completed', conclusion: 'failure', name: 'unit tests', html_url: 'https://github.com/acme/app/runs/5', output: { title: '2 failed', summary: 'booking.test.ts: weekend' } }])
+    await ghHook('check_run', { repository, check_run: { head_sha: sha } })
+    const fix = (await latest(id, 'implement'))!
+    expect(fix.attempt).toBe(2)
+    expect(fix.state).toBe('open')
+    expect(fix.feedback).toContain('## unit tests (https://github.com/acme/app/runs/5)')
+    expect(fix.feedback).toContain('booking.test.ts: weekend')
+    expect((await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'code.auto_fix')))).length).toBe(1)
   })
 
   it('keeps issue comments as unreviewed, no-AI drafts (the token owner\'s too); ignores the portal\'s and pull request conversations', async () => {

@@ -58,6 +58,7 @@ import { recordEvent, type WorkCtx } from './context.js'
 import { checkAdvanceGuards, guardText, type GuardTrip } from './guards.js'
 import { ownerFloorBarred } from './assign.js'
 import { createTaskAttempt } from './tasks.js'
+import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 import { sendBackCount } from './send-back.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
@@ -926,16 +927,19 @@ export async function submitTask(ctx: WorkCtx, me: Me, taskId: string, result: T
         .where(and(eq(tasks.workItemId, task.workItemId), eq(tasks.templateTaskKey, depKey)))
         .orderBy(desc(tasks.attempt))
         .limit(1)
-      await createTaskAttempt(ctx, {
+      // D10: changes on a code review take the merge request's open review comments along (they are then sent).
+      const comments = depDef.capability === 'code-change' ? await openReviewComments(tx, task.workItemId) : []
+      const newId = await createTaskAttempt(ctx, {
         workItemId: task.workItemId,
         projectId: task.projectId,
         stepKey: task.stepKey,
         task: depDef,
         attempt: (prev?.attempt ?? 0) + 1,
-        feedback: comment,
+        feedback: comments.length ? `${comment}\n\n${commentsFeedback(comments)}` : comment,
         assigneeHint: prev?.assigneeId ?? null,
         executor: (prev?.executor as 'ai' | 'human' | undefined) ?? (depDef.type === 'ai' ? 'ai' : 'human'),
       })
+      if (comments.length) await markSent(tx, comments.map((c) => c.id), newId, me.id)
     }
   }
   await progressWorkItem(ctx, task.workItemId)

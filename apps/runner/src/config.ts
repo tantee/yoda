@@ -272,6 +272,13 @@ export const RunnerConfig = z.object({
   verifyRetries: z.number().int().min(0).max(5).default(2),
   /** The longest one check command may run. */
   verifyTimeoutMinutes: z.number().int().min(1).max(120).default(20),
+  /**
+   * Large projects D8/D9: after a code run the runner keeps its worktree and agent session, so a follow-up (review
+   * comments, changes requested, a failed pipeline, an answer) continues the same session (`claude --resume`). Kept
+   * worktrees go when core says the work is done (merge request merged or closed, item closed, 7 days idle) and,
+   * oldest first, beyond this many GB. 0: keep nothing (every follow-up starts a fresh session with a digest).
+   */
+  keepWorktreesGb: z.number().min(0).max(1000).default(10),
   permissionMode: PermissionMode.default('acceptEdits'),
   /** Claude Code `--allowedTools`: headless runs deny anything not allowed (MCP tools, Bash). */
   allowedTools: z.array(z.string().min(1)).default(DEFAULT_ALLOWED_TOOLS),

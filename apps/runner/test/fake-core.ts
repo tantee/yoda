@@ -69,6 +69,10 @@ export class FakeCore {
     ],
     branch: BRANCH,
   }
+  /** D8: the code run's session in the context pack (core 1.44+), from the run id; undefined: an older core. */
+  session: ((runId: string) => { id: string; resume: boolean } | undefined) | undefined = undefined
+  /** D9: what `kept_sessions` answers to drop. */
+  keptDrop: string[] = []
   /** Set: this fake is core for an infra runner (only the collector tools, these sources). */
   infraSources: CollectorSource[] | null = null
   /** Tools listTools returns (core lists them; the task loop does not look). */
@@ -135,8 +139,10 @@ export class FakeCore {
         const taskIds = [...new Set([...this.runs.values()].map((r) => r.taskId))]
         const n = taskIds.indexOf(run.taskId) + 1
         const code = { ...this.code, branch: n === 1 ? this.code.branch : `${this.code.branch}-${n}` }
-        return { body: { text: '# Task\n\n**Test task**\n\n# Work item\n\n**Demo item** (priority: normal)', code, capability: this.capability, files: this.stepFiles, filesLeftOut: this.stepFilesLeftOut, ...(this.agent ? { agent: this.agent } : {}) } }
+        return { body: { text: '# Task\n\n**Test task**\n\n# Work item\n\n**Demo item** (priority: normal)', code, capability: this.capability, files: this.stepFiles, filesLeftOut: this.stepFilesLeftOut, ...(this.agent ? { agent: this.agent } : {}), ...(this.session?.(run.runId) ? { session: this.session(run.runId) } : {}) } }
       }
+      case 'kept_sessions':
+        return { body: { drop: this.keptDrop } }
       case 'search_knowledge':
         return { body: { hits: [] } }
       case 'write_knowledge':

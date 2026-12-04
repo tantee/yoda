@@ -23,6 +23,7 @@ import { endAgentRun, listAvailableAgentTasks, lockAgentTask, sweepAgentTasks } 
 import { sweepInfraChanges } from '../infra/changes.js'
 import { taskHasStepFiles } from './step-files.js'
 import { recordPoll } from './queue.js'
+import { blockingHomes, homeAllows, waitsForHome } from './sessions.js'
 
 /** An authenticated runner and the staff person it acts for. */
 export type RunnerCtx = { runner: RunnerRow; owner: Me }
@@ -87,21 +88,28 @@ export async function listAvailableTasks(deps: RunnerDeps, rc: RunnerCtx, input:
     files: input.files === true,
     unanchored: input.agent?.unanchored === true,
   })
-  const workflow = await listAvailableWorkflowTasks(deps, rc, input)
+  const { tasks: workflow, followUps } = await listAvailableWorkflowTasks(deps, rc, input)
   // Agent tasks only for runners that ask (older runners cannot parse them) and may take them.
   const wantsAgent = input.agent && (!input.capabilities || input.capabilities.includes('agent'))
   if (!wantsAgent) return workflow
   const agent = await listAvailableAgentTasks(deps, rc, input.agent!.repos, input.agent!.unanchored === true, input.agent!.tools, input.agent!.write === true, input.files === true)
   const rank = { urgent: 0, high: 1, normal: 2, low: 3 } as const
+  // D8: within a priority, follow-ups on code first.
+  const boost = (t: AvailableTask) => (followUps.has(t.taskId) ? 0 : 1)
   return [...workflow, ...agent]
-    .sort((a, b) => rank[a.priority] - rank[b.priority] || a.createdAt.localeCompare(b.createdAt) || a.taskId.localeCompare(b.taskId))
+    .sort((a, b) => rank[a.priority] - rank[b.priority] || boost(a) - boost(b) || a.createdAt.localeCompare(b.createdAt) || a.taskId.localeCompare(b.taskId))
     .slice(0, LIST_LIMIT)
 }
 
-async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input: ListTasksInput): Promise<AvailableTask[]> {
+/** A follow-up (D8): a later attempt, or a task with a home runner. */
+const followUp = sql<boolean>`(${tasks.attempt} > 1 or ${tasks.homeRunnerId} is not null)`
+
+async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input: ListTasksInput): Promise<{ tasks: AvailableTask[]; followUps: Set<string> }> {
   const caps = offered(rc, input).filter((c) => c !== 'agent' && c !== 'agent-write')
-  if (caps.length === 0) return []
+  if (caps.length === 0) return { tasks: [], followUps: new Set() }
   const capList = sql.join(caps.map((c) => sql`${c}`), sql`, `)
+  // D8: follow-ups whose home runner (another one) could take them now wait for it, in its window.
+  const blocking = await blockingHomes(deps.db, rc.runner.id, nowOf(deps))
   const visible = rc.owner.isAdmin
     ? undefined
     : sql`exists (select 1 from ${projectMembers} pm where pm.project_id = ${tasks.projectId} and pm.person_id = ${rc.owner.id})`
@@ -123,6 +131,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         visible,
         notParked,
         sql`not ${aiGaveUp}`,
+        // D8: a follow-up waits for the runner holding its session while that one is online, for the window.
+        homeAllows(nowOf(deps), blocking),
         sql`exists (
           select 1 from jsonb_array_elements(${workflowTemplates.definition} -> 'steps') s,
             jsonb_array_elements(s -> 'tasks') tt
@@ -131,7 +141,7 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         )`,
       ),
     )
-    .orderBy(priorityRank, asc(tasks.createdAt), asc(tasks.id))
+    .orderBy(priorityRank, sql`case when ${followUp} then 0 else 1 end`, asc(tasks.createdAt), asc(tasks.id))
     .limit(LIST_LIMIT * 5)
   // A step with files for in/ only to runners that take them (runner-step-files §4), unless run text only.
   const offerable: typeof rows = []
@@ -141,7 +151,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
     offerable.push(r)
   }
   const hidden = await sensitiveDefectIds(deps.db, offerable.map((r) => r.w.id))
-  return offerable.map(({ t, w, projectName, definition }) => {
+  const followUps = new Set(offerable.filter((r) => r.t.attempt > 1 || r.t.homeRunnerId !== null).map((r) => r.t.id))
+  const list = offerable.map(({ t, w, projectName, definition }) => {
     const tt = templateTaskOf(definition as WorkflowTemplateDef, t)!
     return AvailableTask.parse({
       taskId: t.id,
@@ -155,6 +166,7 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
       createdAt: t.createdAt.toISOString(),
     })
   })
+  return { tasks: list, followUps }
 }
 
 function toAgentRun(run: RunRow, runnerName: string): AgentRun {
@@ -227,6 +239,8 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
           runner.capabilities.includes(tt.capability) &&
           !(await gaveUp(tx, task.id)))
     if (!eligible) throw invalidState('task_unavailable')
+    // D8: within its window a follow-up is for the runner that holds the agent session (while that one is online).
+    if (!own && (await waitsForHome(tx, task, runner.id, now))) throw invalidState('waiting_for_home_runner')
     // A runner's result carries no approve / changes decision: review and approval tasks stay with people.
     if (task.type === 'review' || task.type === 'approval') throw invalidState('needs_decision')
     // Its files need a runner that copies them into in/ (1.30+), unless a person chose to run it text only.
@@ -243,7 +257,8 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
     if (refusal) throw invalidState(refusal)
 
     if (task.state === 'open') {
-      await tx.update(tasks).set({ state: 'in_progress', updatedAt: sql`now()` }).where(eq(tasks.id, task.id))
+      // The window ends with the claim: should this run fail, any runner may take the task.
+      await tx.update(tasks).set({ state: 'in_progress', homeUntil: null, updatedAt: sql`now()` }).where(eq(tasks.id, task.id))
     }
     const [run] = await tx
       .insert(agentRuns)

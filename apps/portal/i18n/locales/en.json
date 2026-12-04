@@ -587,7 +587,8 @@
       "sent_back": "Sent back",
       "tests_failing": "the runner's checks fail",
       "tests_overridden": "Accepted with failing tests",
-      "moved": "Moved to a project the person is not a member of"
+      "moved": "Moved to a project the person is not a member of",
+      "daily_limit": "today's automatic fixes are used up"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -640,7 +641,10 @@
       "mr_closed": "Merge request / PR closed without merging",
       "mr_fork_ignored": "Merge request / PR from a fork ignored",
       "pipeline": "Pipeline / checks status changed",
-      "note": "New comment on the issue"
+      "note": "New comment on the issue",
+      "review_comments_sent": "Review comments sent to the AI",
+      "auto_fix": "Failed pipeline sent to the AI to fix",
+      "auto_fix_skipped": "Automatic pipeline fix skipped"
     },
     "agent_task": {
       "created": "Runner task requested",
@@ -1664,7 +1668,13 @@
       "on": "On",
       "off": "Off",
       "allowUnsandboxedChecks": "Allow runners to check code without a sandbox",
-      "unsandboxedCaveat": "The checks (install, test, lint) run code the agent wrote. A runner normally runs them in a container with none of the machine's files and no credentials. With this on, runners set to \"verifySandbox\": \"none\" run them directly on their machine, where the agent's code could read the owner's files and logins. Turn it on only for runner machines set aside for this work."
+      "unsandboxedCaveat": "The checks (install, test, lint) run code the agent wrote. A runner normally runs them in a container with none of the machine's files and no credentials. With this on, runners set to \"verifySandbox\": \"none\" run them directly on their machine, where the agent's code could read the owner's files and logins. Turn it on only for runner machines set aside for this work.",
+      "affinityMinutes": "Follow-ups stay with their runner",
+      "minutes": "min",
+      "affinityHint": "Follow-ups (review comments, change requests, failed pipelines) wait this long for the runner that did the work, so it continues the same agent session. 0 turns it off.",
+      "affinityRange": "Enter a whole number from 0 to 120",
+      "autoFixPipelines": "AI fixes failed pipelines",
+      "autoFixHint": "When a merge request pipeline fails, the code task goes back to the AI automatically, at most twice per item per day."
     },
     "emptyText": "Create a runner on your machine or a server so the AI can change code, analyse repos and run tests.",
     "more": "More actions for {name}",
@@ -5357,7 +5367,8 @@
       "runner_outside_hours": "Outside the runner's working hours",
       "runner_busy": "The runner is at capacity",
       "runner_personal": "The runner uses a personal subscription, not yet allowed to work unattended",
-      "ready": "Ready: waiting for {runner} to poll next"
+      "ready": "Ready: waiting for {runner} to poll next",
+      "waiting_for_home_runner": "waiting for its runner ({minutes} min)"
     },
     "fixCapability": "Turn it on for runner {runner}"
   },
@@ -5565,5 +5576,35 @@
       "no_ai_source": "Items of Shared work are marked \"do not send to AI\". Only an administrator can move them to a project that uses AI."
     },
     "open": "Open the project"
+  },
+  "reviewComments": {
+    "title": "Code review comments",
+    "hint": "Merge request comments never reach the AI on their own. Pick the ones to fix and press “Send to AI to fix”.",
+    "general": "general",
+    "open": "Open",
+    "pick": "Pick the comment at {where}",
+    "all": "Select all",
+    "none": "Select none",
+    "noneOpen": "No comments left to send.",
+    "note": "Note to the AI (optional)",
+    "send": "Send to AI to fix ({n})",
+    "sentDone": "{n} comment(s) sent to the AI.",
+    "showSent": "Show sent ({n})",
+    "hideSent": "Hide sent",
+    "sentBy": "sent to the AI by {name}",
+    "sentAuto": "sent to the AI",
+    "why": {
+      "not_allowed": "Only a DEV, a PM or this item's reviewer can send comments to the AI.",
+      "review_not_open": "Comments can be sent while the code review is open. Once it has closed, use “Send back”.",
+      "code_task_busy": "The AI is working on the code now. Send once this round is done.",
+      "code_task_not_ai": "A person does this code task, not the AI.",
+      "no_code_task": "This item has no code step.",
+      "nothing_to_send": "The picked comments were already sent.",
+      "comment_changed": "A comment was edited after you opened it. Read the new text and pick it again."
+    },
+    "membersOnly": "Project members only (hides {n} from others)",
+    "notMember": "not a member",
+    "edited": "Edited — needs a fresh look",
+    "more": "Show more ({n})"
   }
 }

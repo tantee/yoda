@@ -22,7 +22,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
  */
 export async function previousAttempts(
   db: Db,
-  ref: { kind: 'task' | 'agent'; taskId: string; currentRunId: string; code: boolean },
+  ref: { kind: 'task' | 'agent'; taskId: string; currentRunId: string; code: boolean; digest?: string | null },
 ): Promise<string> {
   const byTask = ref.kind === 'task' ? eq(agentRuns.taskId, ref.taskId) : eq(agentRuns.agentTaskId, ref.taskId)
   const runs = await db
@@ -32,7 +32,8 @@ export async function previousAttempts(
     .where(and(byTask, ne(agentRuns.id, ref.currentRunId), notInArray(agentRuns.state, ['running', 'succeeded'])))
     .orderBy(desc(agentRuns.startedAt), desc(agentRuns.id))
     .limit(RUNS)
-  if (!runs.length) return ''
+  // D8: the digest of the task's agent session held elsewhere (or dropped) carries over even to a new attempt.
+  if (!runs.length) return ref.digest ? digestOnly(ref.digest, ref.code) : ''
   const ids = runs.map((r) => r.id)
   const ends = await db
     .select({ runId: sql<string>`${events.payload}->>'runId'`, reason: events.reason, note: sql<string | null>`${events.payload}->>'note'`, type: events.type })
@@ -69,6 +70,7 @@ export async function previousAttempts(
     const notes = ends.filter((e) => e.runId === r.id && e.type === 'run.progress' && e.note).slice(-NOTES)
     if (notes.length) lines.push('Its progress notes (oldest first):', '', fence(notes.map((n) => `- ${oneLine(n.note!)}`).join('\n')), '')
   }
+  if (ref.digest) lines.push(...digestLines(ref.digest))
   if (entries.length) {
     lines.push(
       '## Knowledge this task already wrote',
@@ -89,6 +91,25 @@ export async function previousAttempts(
       '',
     )
   }
+  const text = lines.join('\n')
+  return text.length > HANDOVER_MAX_CHARS ? `${text.slice(0, HANDOVER_MAX_CHARS - 2)}…\n` : text
+}
+
+function digestLines(digest: string): string[] {
+  return [
+    '## Where the last agent session left off',
+    '',
+    'An earlier session on this task (on another runner, or one that was cleaned up) summed up its work:',
+    '',
+    fence(digest),
+    '',
+  ]
+}
+
+/** No earlier run of this attempt, only the digest of the task's earlier session (D8). */
+function digestOnly(digest: string, code: boolean): string {
+  const lines = ['# Previous attempts', '', ...digestLines(digest)]
+  if (code) lines.push('## Code', '', 'Your worktree starts from the work branch the earlier session pushed: check `git log` before changing anything.', '')
   const text = lines.join('\n')
   return text.length > HANDOVER_MAX_CHARS ? `${text.slice(0, HANDOVER_MAX_CHARS - 2)}…\n` : text
 }

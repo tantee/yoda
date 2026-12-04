@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { KnowledgeDueReason, KnowledgeSources, KnowledgeType } from './knowledge.js'
 import { AgentResult, ArtifactFormat, RunnerToolTag } from './agent-tasks.js'
 import { RunTests } from './run-tests.js'
+import { RunSessionReport } from './work-sessions.js'
 
 const uuid = z.string().uuid()
 
@@ -167,6 +168,13 @@ export const RunnerSettings = z.object({
    * set to `"verifySandbox": "none"` then skips its checks (`not_run`). Admins only, after weighing the risk.
    */
   allowUnsandboxedChecks: z.boolean(),
+  /**
+   * D8: for this many minutes a follow-up on a code task is offered only to the runner that holds its agent session
+   * (while it is online); 0 turns the affinity off.
+   */
+  affinityMinutes: z.number().int().min(0).max(120),
+  /** D10: a failed pipeline on an item's merge request starts one automatic fix (at most 2 per item per day). */
+  autoFixPipelines: z.boolean(),
 })
 export type RunnerSettings = z.infer<typeof RunnerSettings>
 
@@ -461,6 +469,8 @@ export const SubmitInput = RunRef.extend({
    * own `yoda/agent-*` branch: any other run that reports one fails and is logged (§6.1).
    */
   branch: z.string().min(1).max(200).optional(),
+  /** A code run's agent session (runner 1.44+, D8): kept for a follow-up, with the agent's digest. */
+  session: RunSessionReport.optional(),
 })
 export type SubmitInput = z.infer<typeof SubmitInput>
 

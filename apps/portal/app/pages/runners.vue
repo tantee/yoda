@@ -117,6 +117,15 @@ async function loadSettings() {
   }
 }
 
+/** D8: the follow-up affinity window (minutes, 0 = off), saved on blur or Enter. */
+const affinity = ref<number | string>('')
+watch(() => settings.value?.affinityMinutes, (v) => { if (v !== undefined) affinity.value = v }, { immediate: true })
+const affinityValid = (v: unknown) => (v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 120) || t('runners.settings.affinityRange')
+async function saveAffinity() {
+  if (affinityValid(affinity.value) !== true || !settings.value || Number(affinity.value) === settings.value.affinityMinutes) return
+  await saveSetting({ affinityMinutes: Number(affinity.value) })
+}
+
 async function saveSetting(patch: Partial<RunnerSettings>) {
   settingsError.value = ''
   try {
@@ -235,6 +244,38 @@ useLiveEvents((e) => {
               @update:model-value="v => saveSetting({ allowUnsandboxedChecks: !!v })"
             />
             <v-alert type="warning" variant="tonal" density="compact" class="mt-2 text-body-2 runners-caveat" data-testid="runner-unsandboxed-caveat">{{ t('runners.settings.unsandboxedCaveat') }}</v-alert>
+          </div>
+          <div class="text-body-2 font-weight-medium">{{ t('runners.settings.affinityMinutes') }}</div>
+          <div>
+            <v-text-field
+              v-model.number="affinity"
+              type="number"
+              min="0"
+              max="120"
+              :suffix="t('runners.settings.minutes')"
+              :rules="[affinityValid]"
+              density="compact"
+              hide-details="auto"
+              class="runners-affinity"
+              data-testid="runner-affinity"
+              @blur="saveAffinity"
+              @keyup.enter="saveAffinity"
+            />
+            <p class="text-caption text-medium-emphasis mb-0 mt-1">{{ t('runners.settings.affinityHint') }}</p>
+          </div>
+          <div class="text-body-2 font-weight-medium">{{ t('runners.settings.autoFixPipelines') }}</div>
+          <div>
+            <v-switch
+              :model-value="settings.autoFixPipelines"
+              :label="settings.autoFixPipelines ? t('runners.settings.on') : t('runners.settings.off')"
+              color="primary"
+              hide-details
+              inset
+              density="compact"
+              data-testid="runner-auto-fix"
+              @update:model-value="v => saveSetting({ autoFixPipelines: !!v })"
+            />
+            <p class="text-caption text-medium-emphasis mb-0">{{ t('runners.settings.autoFixHint') }}</p>
           </div>
         </div>
       </div>
@@ -387,4 +428,5 @@ useLiveEvents((e) => {
 .runners-stack__meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
 .runners-stack__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .min-w-0 { min-width: 0; }
+.runners-affinity { max-width: 180px; }
 </style>

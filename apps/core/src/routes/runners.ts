@@ -1,4 +1,4 @@
-import { RunnerCreate, RunnerPairRequest, RunnerPatch, RunnerSettings, validInfraCapabilities, type RunnerInfo, type RunnerPaired } from '@yoda/shared'
+import { DEFAULT_AFFINITY_MINUTES, RunnerCreate, RunnerPairRequest, RunnerPatch, RunnerSettings, validInfraCapabilities, type RunnerInfo, type RunnerPaired } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
@@ -19,7 +19,13 @@ const RunnerSettingsPatch = RunnerSettings.partial()
 
 async function readSettings(app: FastifyInstance): Promise<RunnerSettings> {
   const [row] = await app.deps.db.select().from(runnerSettings).where(eq(runnerSettings.id, 1))
-  return { paused: row?.paused ?? false, allowPersonalUnattended: row?.allowPersonalUnattended ?? false, allowUnsandboxedChecks: row?.allowUnsandboxedChecks ?? false }
+  return {
+    paused: row?.paused ?? false,
+    allowPersonalUnattended: row?.allowPersonalUnattended ?? false,
+    allowUnsandboxedChecks: row?.allowUnsandboxedChecks ?? false,
+    affinityMinutes: row?.affinityMinutes ?? DEFAULT_AFFINITY_MINUTES,
+    autoFixPipelines: row?.autoFixPipelines ?? true,
+  }
 }
 
 const MIN = 60_000

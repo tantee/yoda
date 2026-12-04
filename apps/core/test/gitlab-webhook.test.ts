@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { Repo, Task, WorkItemDetail } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, notifications } from '../src/db/schema.js'
+import { events, gitlabDeliveries, gitlabSettings, knowledgeEntries, mergeRequests, notifications, reviewComments } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { PORTAL_NOTE_MARKER } from '../src/gitlab/issue-section.js'
 import { closingRefs, sanitizeNote } from '../src/gitlab/webhook.js'
@@ -284,6 +284,46 @@ describe('gitlab webhook', () => {
       await hook(pipeline({ id: 302, status: 'failed', mrIid: null }))
       const after = await app.deps.db.select().from(notifications).where(eq(notifications.personId, dev.id))
       expect(after.filter((n) => n.dedupeKey?.startsWith('pipeline:'))).toHaveLength(2)
+    })
+
+    it('records review comments on the item\'s merge request with file and line (D10); never system or bot notes; a failure queues one auto-fix', async () => {
+      const id = await itemInDev()
+      await hook(mr({ description: 'Closes #12' }))
+      const mrNote = (o: { id: number; text: string; userId?: number; system?: boolean; position?: unknown }) => ({
+        object_kind: 'note',
+        project: { id: 11 },
+        user: { id: o.userId ?? 7, username: 'somchai.dev' },
+        object_attributes: { id: o.id, note: o.text, noteable_type: 'MergeRequest', system: o.system ?? false, url: `http://gitlab.example.test/x#note_${o.id}`, position: o.position ?? null },
+        merge_request: { iid: 5 },
+      })
+      await hook(mrNote({ id: 501, text: 'ใช้ index แทน', position: { new_path: 'src/report.ts', new_line: 12, old_path: 'src/report.ts', old_line: 10 } }))
+      await hook(mrNote({ id: 501, text: 'ใช้ index แทน (แก้)', position: { new_path: 'src/report.ts', new_line: 12 } }))
+      await hook(mrNote({ id: 502, text: 'approved this merge request', system: true }))
+      // The bot's id is cached once the admin status page (or boot) asked GitLab.
+      expect((await call(admin, 'GET', '/admin/gitlab')).statusCode).toBe(200)
+      await hook(mrNote({ id: 503, text: 'from the bot', userId: BOT_ID }))
+      await hook(mrNote({ id: 504, text: `Posted by the portal\n${PORTAL_NOTE_MARKER}` }))
+      await hook(mrNote({ id: 505, text: 'Looks good overall' }))
+      const rows = (await app.deps.db.select().from(reviewComments).where(eq(reviewComments.workItemId, id))).sort((a, b) => a.externalId.localeCompare(b.externalId))
+      expect(rows.map((r) => [r.externalId, r.author, r.body, r.path, r.line, r.state])).toEqual([
+        ['501', 'somchai.dev', 'ใช้ index แทน (แก้)', 'src/report.ts', 12, 'open'],
+        ['505', 'somchai.dev', 'Looks good overall', null, null, 'open'],
+      ])
+      // Recorded only: no knowledge entry (issue notes make one), nothing for the AI.
+      expect((await app.deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.workItemId, id))).filter((e) => e.sourceKind === 'gitlab')).toHaveLength(0)
+      await hook(pipeline({ id: 401, status: 'failed' }))
+      expect(sent.filter((j) => j.name === 'code-auto-fix')).toHaveLength(1)
+      type Shown = { comments: { body: string; mrIid: number; version: number; editedAt: string | null; fromMember: boolean }[]; total: number; nonMemberOpen: number }
+      const shown = (await call(dev, 'GET', `/work-items/${id}/review-comments`)).json() as Shown
+      // Newest first (an edit counts as new); the edit bumped the version (review of #112).
+      expect(shown.comments.map((c) => [c.body, c.mrIid, c.version, !!c.editedAt, c.fromMember])).toEqual([
+        ['Looks good overall', 5, 1, false, false],
+        ['ใช้ index แทน (แก้)', 5, 2, true, false],
+      ])
+      expect(shown).toMatchObject({ total: 2, nonMemberOpen: 2 })
+      const members = (await call(dev, 'GET', `/work-items/${id}/review-comments?members=only&limit=10`)).json() as Shown
+      expect(members).toMatchObject({ comments: [], total: 0 })
+      expect((await call(dev, 'GET', `/work-items/${id}/review-comments?limit=500`)).statusCode).toBe(400)
     })
 
     it('records a developer note on the portal issue as an event and a draft knowledge entry', async () => {

@@ -9,7 +9,7 @@ import { markSourcesChanged, pushedFiles } from '../knowledge/due.js'
 import { infraMrMerged, infraPipelineResult } from '../infra/changes.js'
 import { markInfraSourcesChanged } from '../infra/collect.js'
 import { queueSweepForRepos } from '../test-env/service.js'
-import { recordIssueNote, upsertMergeRequest, type WebhookResult } from '../gitlab/webhook.js'
+import { recordIssueNote, recordMrNote, upsertMergeRequest, type WebhookResult } from '../gitlab/webhook.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { changeRequestOf } from './host.js'
 
@@ -59,6 +59,28 @@ const CommentEvent = z.object({
   repository: Repo,
   issue: z.object({ number: z.number().int(), pull_request: z.unknown().optional() }),
   comment: z.object({ id: z.number().int(), body: z.string().nullish(), user: z.object({ id: z.number().int(), login: z.string() }) }),
+})
+
+/** D10: a pull request review (its summary) or a review comment on a line. */
+const ReviewEvent = z.object({
+  action: z.string(),
+  repository: Repo,
+  pull_request: z.object({ number: z.number().int().positive() }),
+  review: z.object({ id: z.number().int(), body: z.string().nullish(), html_url: httpsUrl.nullish().catch(null), user: z.object({ id: z.number().int(), login: z.string() }) }),
+})
+const ReviewCommentEvent = z.object({
+  action: z.string(),
+  repository: Repo,
+  pull_request: z.object({ number: z.number().int().positive() }),
+  comment: z.object({
+    id: z.number().int(),
+    body: z.string().nullish(),
+    path: z.string().nullish(),
+    line: z.number().int().nullish(),
+    original_line: z.number().int().nullish(),
+    html_url: httpsUrl.nullish().catch(null),
+    user: z.object({ id: z.number().int(), login: z.string() }),
+  }),
 })
 
 const ChecksEvent = z.object({
@@ -233,8 +255,22 @@ export async function handleGitHubWebhook(
       if (p.success) result = await onPullRequest(ctx, p.data, via.scope)
     } else if (event === 'issue_comment') {
       const p = CommentEvent.safeParse(body)
-      // Comments on issues only (a pull request's conversation is an issue with `pull_request` set).
-      if (p.success && p.data.action === 'created' && !p.data.issue.pull_request) {
+      // A pull request's conversation is an issue with `pull_request` set: its comments are review comments (D10);
+      // an edit updates the comment and bumps its version (review of #112).
+      if (p.success && (p.data.action === 'created' || p.data.action === 'edited') && p.data.issue.pull_request) {
+        const c = p.data.comment
+        result = await recordMrNote(ctx, via.scope, botUserId, {
+          host: 'github',
+          repoExternalId: p.data.repository.id,
+          mrNumber: p.data.issue.number,
+          noteId: `comment:${c.id}`,
+          body: c.body ?? '',
+          author: { id: c.user.id, login: c.user.login },
+          path: null,
+          line: null,
+          url: null,
+        })
+      } else if (p.success && p.data.action === 'created' && !p.data.issue.pull_request) {
         const c = p.data.comment
         result = await recordIssueNote(ctx, via.scope, botUserId, {
           host: 'github',
@@ -243,6 +279,38 @@ export async function handleGitHubWebhook(
           noteId: c.id,
           body: c.body ?? '',
           author: { id: c.user.id, login: c.user.login },
+        })
+      }
+    } else if (event === 'pull_request_review') {
+      const p = ReviewEvent.safeParse(body)
+      if (p.success && (p.data.action === 'submitted' || p.data.action === 'edited') && p.data.review.body?.trim()) {
+        const r = p.data.review
+        result = await recordMrNote(ctx, via.scope, botUserId, {
+          host: 'github',
+          repoExternalId: p.data.repository.id,
+          mrNumber: p.data.pull_request.number,
+          noteId: `review:${r.id}`,
+          body: r.body ?? '',
+          author: { id: r.user.id, login: r.user.login },
+          path: null,
+          line: null,
+          url: r.html_url ?? null,
+        })
+      }
+    } else if (event === 'pull_request_review_comment') {
+      const p = ReviewCommentEvent.safeParse(body)
+      if (p.success && (p.data.action === 'created' || p.data.action === 'edited')) {
+        const c = p.data.comment
+        result = await recordMrNote(ctx, via.scope, botUserId, {
+          host: 'github',
+          repoExternalId: p.data.repository.id,
+          mrNumber: p.data.pull_request.number,
+          noteId: String(c.id),
+          body: c.body ?? '',
+          author: { id: c.user.id, login: c.user.login },
+          path: c.path ?? null,
+          line: c.line ?? c.original_line ?? null,
+          url: c.html_url ?? null,
         })
       }
     } else if (event === 'check_suite' || event === 'check_run' || event === 'status' || event === 'workflow_run') {

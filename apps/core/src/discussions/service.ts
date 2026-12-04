@@ -16,6 +16,7 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
 import { discussionResponses, discussions, projects, tasks, workItems } from '../db/schema.js'
+import { startHomeWindow } from '../runners/sessions.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import { createEntry } from '../knowledge/service.js'
 import { notifyDiscussionEnded, notifyDiscussionRaised, notifyVotesReset } from '../notifications/service.js'
@@ -371,6 +372,8 @@ async function raiseOnTask(
  */
 async function unparkTasks(tx: Tx, discussionIds: string[]): Promise<void> {
   if (!discussionIds.length) return
+  // D8: the runner that asked (and keeps the worktree and session) gets the answer first.
+  await startHomeWindow(tx, discussionIds)
   await tx
     .update(tasks)
     .set({ parkedDiscussionId: null, updatedAt: sql`now()` })

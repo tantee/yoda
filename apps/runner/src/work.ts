@@ -1,13 +1,14 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, type AgentResult, type RunnerCapability, type RunTests, type RunUsage, type StepFile } from '@yoda/shared'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type SessionDigest, type RunnerCapability, type RunTests, type RunUsage, type StepFile } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, hasNewCommits, headCommit, prepareWorkspace, pushBranch, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, hasNewCommits, headCommit, prepareWorkspace, pushBranch, refreshKeptWorkspace, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
-import { buildAgentPrompt, buildPrompt } from './prompt.js'
+import { buildAgentPrompt, buildPrompt, followUpPrompt } from './prompt.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
@@ -385,6 +386,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let lockKey = ''
   /** Kept for this runner to continue after a restart: nothing is removed. */
   let kept = false
+  /**
+   * D8: the agent session the run works in (the run id, or a kept session it continues), the run folder its worktree
+   * is in, the code run's session from core, and whether the worktree and session are kept for a follow-up.
+   */
+  let agentSession = runId
+  let worktreeKey = runId
+  let packSession: PackSession | undefined
+  let continued: string | null = null
+  let keepForFollowUp = false
+  let keptBranch = ''
   /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
   const release = async (failed: boolean, reason: string) => {
     if (failed) log(`run ${runId}: failed: ${reason}`)
@@ -462,12 +473,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     let resume = resumeFirst
     let budget = input.timeoutMs
     for (let resumes = 0; ; resumes++) {
-      await saveRunState(cfg, { runId, sessionStarted: true })
+      await saveRunState(cfg, { runId, sessionStarted: true, ...(agentSession !== runId ? { sessionId: agentSession } : {}), ...(worktreeKey !== runId ? { worktreeKey } : {}) })
       const started = Date.now()
       // A follow-up (the runner's failed checks, D12) continues the session with its own message, once.
       const prompt = resume ? (resumes === 0 && followUp ? followUp : RESUME_PROMPT) : input.prompt
       const result = await withMcpConfigFile(cfg, (mcpConfigPath) =>
-        executor.run({ ...input, onSession: session?.push, prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: runId, resume } }),
+        executor.run({ ...input, onSession: session?.push, prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: agentSession, resume } }),
       )
       budget -= Date.now() - started
       if (!result.retryable || signal.aborted || resumes >= cfg.agentResumes) return result
@@ -483,6 +494,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   try {
     const state = resuming ? await loadRunState(cfg, runId) : null
     if (resuming && !state) return await lost('no local state for the run')
+    if (state?.sessionId) agentSession = state.sessionId
+    if (state?.worktreeKey) worktreeKey = state.worktreeKey
     // A run continued after a restart: core held it; the heartbeat revives it before anything else.
     if (resuming && !(await waitForCore())) {
       if (ended.signal.aborted) return { status: 'parked', runId }
@@ -636,13 +649,40 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const capability = pack.capability ?? target.capability
     const code = capability ? (CODE_CAPABILITIES as string[]).includes(capability) : !!repo
     let dir: string
+    packSession = code ? pack.session : undefined
+    /** D8: what changed on the branch since the kept session last pushed (for the follow-up prompt). */
+    let followNote: string | null = null
     if (repo) {
       lockKey = repo.path
+      const branch = pack.code.branch
+      keptBranch = branch
+      let ws: Workspace | null = null
+      if (resuming) {
+        ws = await reuseWorkspace(cfg, repo, branch, { runId: worktreeKey, detach: !code })
+        if (!ws) return await lost('the worktree is gone')
+      } else if (packSession?.resume && cfg.keepWorktreesGb > 0) {
+        // A follow-up on a session this runner kept: its worktree, brought up to date, and its agent session.
+        const k = await takeKept(cfg, packSession.id)
+        if (k) continued = k.sessionId
+        const reused = k && k.repoPath === repo.path ? await reuseWorkspace(cfg, repo, branch, { runId: k.runKey }) : null
+        if (reused) {
+          try {
+            followNote = await withRepoLock(lockKey, () => refreshKeptWorkspace(reused, branch))
+            ws = reused
+            agentSession = k!.sessionId
+            worktreeKey = k!.runKey
+            log(`run ${runId}: continuing the kept session ${agentSession}${followNote ? ' (the branch changed since its last push)' : ''}`)
+          } catch (err) {
+            log(`run ${runId}: cannot continue the kept worktree (${shortError(err)}); starting fresh`)
+            await withRepoLock(lockKey, () => reused.cleanup())
+          }
+        } else if (k) {
+          await dropKept(cfg, k)
+        }
+        if (!ws) log(`run ${runId}: the kept session ${packSession.id} is not here any more; starting a fresh session`)
+      }
       // Runs that push nothing work on a detached HEAD, so they never hold the work item's branch.
-      const ws = resuming
-        ? await reuseWorkspace(cfg, repo, pack.code.branch, { runId, detach: !code })
-        : await withRepoLock(lockKey, () => prepareWorkspace(cfg, repo, pack.code.branch, { runId, detach: !code }))
-      if (!ws) return await lost('the worktree is gone')
+      ws ??= await withRepoLock(lockKey, () => prepareWorkspace(cfg, repo, branch, { runId, detach: !code }))
       workspace = ws
       dir = ws.dir
     } else if (code) {
@@ -708,12 +748,29 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     )
 
     const agentInput = { dir, prompt, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, ...(extraDirs.length ? { extraDirs } : {}) }
-    let result: ExecutorResult = await runAgent(agentInput, !!state?.sessionStarted)
+    const following = !resuming && agentSession !== runId
+    let result: ExecutorResult = await runAgent(agentInput, following || !!state?.sessionStarted, following ? followUpPrompt(prompt, followNote) : undefined)
+    if (following && result.sessionLost) {
+      // The kept session's file is gone (cleaned up, another Claude Code): the same worktree, a fresh session.
+      log(`run ${runId}: the kept agent session ${agentSession} is gone; starting a fresh session in its worktree`)
+      agentSession = runId
+      result = await runAgent(agentInput, false)
+    }
     await session?.close()
     if (result.notStarted) throw new EnvironmentError(result.summary, true)
     if (result.sessionLost) return await lost('the agent session is gone')
+    /** D8: the agent's digest, taken out of its final message (the last one it wrote). */
+    let digest: SessionDigest | null = null
+    const takeDigest = () => {
+      const split = splitDigest(result.summary)
+      if (split.digest) digest = split.digest
+      result = { ...result, summary: split.text }
+    }
+    takeDigest()
     if (ended.signal.aborted || result.needsHuman) {
       log(`run ${runId}: waiting for a person`)
+      // D8: the answer comes back to this runner, which continues the same session in the same worktree.
+      if (result.needsHuman && packSession && workspace && cfg.keepWorktreesGb > 0) keepForFollowUp = true
       return { status: 'parked', runId }
     }
     if (!result.ok) {
@@ -762,6 +819,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             break
           }
           result = { ...again, usage: addUsage(result.usage, again.usage) }
+          takeDigest()
         }
       }
       await writeFile(join(evidenceDir!, 'runner-checks.txt'), verify ? checksSummary(checks) : `The runner did not run the checks: ${plan.mode === 'off' ? plan.why : 'the dev profile has no test command'}.\n`).catch(() => undefined)
@@ -815,7 +873,12 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     const failing = tests?.status === 'failing' ? TESTS_FAILING : null
     const text = [result.summary.trim() || 'Done.', mrUrl ? `Merge request: ${mrUrl}` : null, noChanges, failing, filesNote, note].filter(Boolean).join('\n\n')
     const usage: RunUsage | undefined = result.usage
-    const { outcome } = await onRun(() => core.submitResult({ runId, text: text.slice(0, 50000), ...(usage ? { usage } : {}), ...(tests ? { tests } : {}) }))
+    // D8/D9: the worktree and session stay for a follow-up; core is told which session and gets the digest.
+    keepForFollowUp = !!packSession && !!workspace && cfg.keepWorktreesGb > 0
+    const sessionReport = packSession ? { session: { id: agentSession, kept: keepForFollowUp, ...(digest ? { digest } : {}) } } : {}
+    const { outcome } = await onRun(() =>
+      core.submitResult({ runId, text: text.slice(0, 50000), ...(usage ? { usage } : {}), ...(tests ? { tests } : {}), ...sessionReport }),
+    )
     log(`run ${runId}: submitted (${outcome})${noChanges ? ', no code changes' : ''}${failing ? ', checks failing: waits for a person' : ''}`)
     return { status: 'submitted', runId, outcome, mrUrl }
   } catch (err) {
@@ -842,7 +905,14 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await removeRunState(cfg, runId)
       // Before the worktree: its cleanup removes the run folder only when it is empty.
       for (const d of [stepIn, stepOut, evidenceDir]) if (d) await rm(d, { recursive: true, force: true }).catch(() => undefined)
-      if (workspace) {
+      if (workspace && keepForFollowUp) {
+        // D9: left for a follow-up (the sweep removes it when core says the work is done, or for the disk cap).
+        const ws = workspace
+        releaseWorktree(ws)
+        await keepSession(cfg, { sessionId: agentSession, runKey: worktreeKey, repoPath: lockKey, dir: ws.dir, clone: ws.clone, branch: keptBranch }).catch(
+          (err: unknown) => log(`run ${runId}: could not record the kept worktree: ${shortError(err)}`),
+        )
+      } else if (workspace) {
         const ws = workspace
         await withRepoLock(lockKey, () => ws.cleanup())
       }
@@ -850,5 +920,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       for (const { key, ws } of agentSpaces) await withRepoLock(key, () => ws.cleanup())
       if (agentRunDir) await rm(agentRunDir, { recursive: true, force: true }).catch(() => undefined)
     }
+    if (continued) markIdle(continued)
+    // A session core thinks this runner holds, which it did not keep: core stops waiting for this runner.
+    const notKept = [continued, packSession && !keepForFollowUp ? agentSession : null].filter((id): id is string => !!id && !(keepForFollowUp && id === agentSession))
+    if (!kept && notKept.length) await core.keptSessions({ kept: [], dropped: [...new Set(notKept)] }).catch(() => undefined)
   }
 }
