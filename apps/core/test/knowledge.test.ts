@@ -146,6 +146,13 @@ describe('knowledge API', () => {
     expect(kept.json()).toMatchObject({ id: v2.id, version: 2 })
     expect((await call(pm, 'POST', `/knowledge/${d2}/keep-version`)).statusCode).toBe(409)
     expect((await call(outsider, 'POST', `/knowledge/${v2.id}/check`)).statusCode).toBe(404)
+
+    // ขอให้ AI อัปเดต: a refresh agent task for this one entry.
+    const asked = await call(dev, 'POST', `/knowledge/${v2.id}/refresh`)
+    expect(asked.statusCode).toBe(201)
+    expect(asked.json()).toMatchObject({ presetKey: 'refresh', projectId: p, state: 'queued', createdById: dev.id })
+    expect((await call(pm, 'POST', `/knowledge/${v2.id}/refresh`)).json()).toMatchObject({ error: 'invalid_state', reason: 'refresh_running' })
+    expect((await call(outsider, 'POST', `/knowledge/${v2.id}/refresh`)).statusCode).toBe(404)
   })
 
   it('versions an entry on update; the superseded version is listed but not searched', async () => {

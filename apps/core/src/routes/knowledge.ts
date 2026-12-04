@@ -2,6 +2,8 @@ import { KnowledgeAcceptVersion, KnowledgeCreate, KnowledgeStatus, KnowledgeType
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { notFound, requireStaff } from '../auth/plugin.js'
+import { requestEntryRefresh } from '../agent-tasks/refresh.js'
+import { getAgentTask } from '../agent-tasks/service.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import {
   acceptVersion,
@@ -144,5 +146,14 @@ export function knowledgeRoutes(app: FastifyInstance): void {
     const me = request.me
     await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => markChecked(ctx, me, id))
     return entryOr404(request, id)
+  })
+
+  /** ขอให้ AI อัปเดต: a refresh task (runner agent) for this one entry. Returns the queued agent task. */
+  app.post('/knowledge/:id/refresh', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    const taskId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => requestEntryRefresh(ctx, me, id))
+    return reply.status(201).send(await getAgentTask(app.deps.db, me, taskId))
   })
 }

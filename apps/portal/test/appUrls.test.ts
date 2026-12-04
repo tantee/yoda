@@ -55,7 +55,7 @@ describe('the application URLs tab', () => {
   })
 
   it('the tab is on the project page and renders text only', () => {
-    const page = readFileSync(new URL('../app/pages/projects/[id].vue', import.meta.url), 'utf8')
+    const page = readFileSync(new URL('../app/pages/projects/[id]/index.vue', import.meta.url), 'utf8')
     expect(page).toContain('<ProjectAppUrlsTab')
     const tab = readFileSync(new URL('../app/components/project/AppUrlsTab.vue', import.meta.url), 'utf8')
     expect(tab).not.toContain('v-html')

@@ -5,7 +5,7 @@ import { hasChanges, lineDiff } from '~/utils/lineDiff'
  * Two versions of a knowledge entry side by side (agent tasks §8.4): the current text on the left, the proposed
  * one on the right; changed lines are marked (removed red, added green), unchanged runs longer than a few lines fold.
  */
-const props = defineProps<{ oldTitle: string; oldBody: string; newTitle: string; newBody: string }>()
+const props = defineProps<{ oldTitle: string; oldBody: string; newTitle: string; newBody: string; oldLabel?: string; newLabel?: string }>()
 const { t } = useI18n()
 
 const CONTEXT = 2
@@ -36,8 +36,8 @@ const shown = computed(() => {
 <template>
   <div class="vdiff" data-testid="version-diff">
     <div class="vdiff__head">
-      <span>{{ t('knowledge.review.current') }}</span>
-      <span>{{ t('knowledge.review.proposed') }}</span>
+      <span>{{ oldLabel ?? t('knowledge.review.current') }}</span>
+      <span>{{ newLabel ?? t('knowledge.review.proposed') }}</span>
     </div>
     <div v-if="titleChanged" class="vdiff__row" data-testid="diff-title">
       <div class="vdiff__cell vdiff__cell--del"><strong>{{ oldTitle }}</strong></div>

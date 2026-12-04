@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { agentListStale, agentMarkChecked, agentWriteKnowledge } from '../src/agent-tasks/knowledge.js'
-import { queueRefresh, scheduleKnowledgeRefresh } from '../src/agent-tasks/refresh.js'
+import { queueRefresh, requestEntryRefresh, scheduleKnowledgeRefresh } from '../src/agent-tasks/refresh.js'
 import { agentHeartbeat, claimAgentTask, getAgentContextPack } from '../src/agent-tasks/runs.js'
 import { createAgentTask, listProjectAgentTasks } from '../src/agent-tasks/service.js'
 import { reserveWeb, AGENT_WEB_LIMITS } from '../src/agent-tasks/web.js'
@@ -292,6 +292,43 @@ describe('knowledge refresh', () => {
     await refused(agentListStale(deps, rc, { runId }), 'read_only_task')
     // Staff cannot start a refresh by hand.
     await expect(createAgentTask(deps, dev, w!.id, { presetKey: 'refresh' as never, goal: 'Refresh it' })).rejects.toThrow()
+  })
+})
+
+describe('asking the AI to update one entry (knowledge reader)', () => {
+  const ask = (me: Me, id: string) => asPerson(me, (ctx) => requestEntryRefresh(ctx, me, id))
+
+  it('queues a person-started refresh task for one confirmed entry, due or not, schedule on or off', async () => {
+    await deps.db.update(projects).set({ autonomy: 'propose', knowledgeRefresh: false }).where(eq(projects.id, projectId))
+    const fresh = await entry('Fresh fact', 1)
+    const taskId = await ask(dev, fresh)
+    const [task] = await deps.db.select().from(agentTasks).where(eq(agentTasks.id, taskId))
+    expect(task).toMatchObject({ presetKey: 'refresh', createdBy: dev.id, origin: 'person', knowledgeIds: [fresh], repoIds: [repoId], state: 'queued', outputs: ['report', 'knowledge'] })
+    // The run lists it although it is not due.
+    const { runId } = await claimAgentTask(deps, rc, taskId)
+    expect((await agentListStale(deps, rc, { runId })).map((e) => e.id)).toEqual([fresh])
+    // Once at a time per entry.
+    await refused(ask(pm, fresh), 'refresh_running')
+  })
+
+  it('refuses drafts, no-AI entries and projects, waiting proposals, the daily limit, and people outside the project', async () => {
+    const draft = await entry('Draft', 1, [], { status: 'draft', sourceKind: 'ai' })
+    await refused(ask(dev, draft), 'not_refreshable')
+    const secret = await entry('Secret', 1, [], { noAi: true })
+    await refused(ask(dev, secret), 'no_ai')
+    const target = await entry('Target', 1)
+    await entry('Proposal', 1, [], { status: 'draft', sourceKind: 'ai', supersedesId: target })
+    await refused(ask(dev, target), 'proposal_pending')
+    const outsider = await person('outsider')
+    await expect(ask(outsider, target)).rejects.toMatchObject({ statusCode: 404 })
+    // KNOWLEDGE_REFRESH_DAILY_MAX entries a day, counted with the schedule's.
+    for (let i = 0; i < 10; i++) {
+      const id = await ask(dev, await entry(`Fact ${i}`, 1))
+      await deps.db.update(agentTasks).set({ state: 'accepted' }).where(eq(agentTasks.id, id))
+    }
+    await refused(ask(dev, await entry('One more', 1)), 'refresh_daily_limit')
+    await deps.db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+    await refused(ask(dev, target), 'no_ai')
   })
 })
 

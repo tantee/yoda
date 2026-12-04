@@ -4,6 +4,39 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.39.0 — 2026-12-04
+
+Knowledge pages for people: entries open for reading, in a wide side panel or at their own address, and the
+Knowledge tab reads like a wiki. No migrations; runners and the extension need no update.
+
+- **Reading first.** Opening an entry shows the rendered text (GitHub-flavoured Markdown: headings, tables that
+  scroll sideways in their own box, code, links, task lists; raw HTML is still escaped and remote images are not
+  loaded). **แก้ไข / Edit** opens the editor, with the Markdown and its live preview side by side on a wide screen
+  (tabs on a narrow one). Nothing opens in the editor unless a person clicks Edit or adds a new entry; leaving the
+  editor with unsaved text asks first.
+- **A reader page and a side panel.** Each entry has its own address, `/projects/<id>/knowledge/<entryId>`, to link
+  and share (**คัดลอกลิงก์ / Copy link**). From the list, a click opens the entry in a side panel about 80% of the
+  window wide (full width on a phone), and the panel's entry is kept in the address (`?entry=`), so reload and Back
+  work. **Esc** closes it; **← / →** go to the previous and next entry; **เปิดเต็มหน้า / Open full page** goes to the
+  page. The project page moved to `pages/projects/[id]/index.vue` to host the new route.
+- **What the reader shows.** Type, status, a proposed-version or may-be-out-of-date chip; who wrote it and when; a
+  table of contents from the headings (sticky beside the text on a wide screen, folded above it on a narrow one);
+  details (author, who confirmed it and when, freshness and last check); the cited sources as links to the file at
+  its commit on GitLab or GitHub (or the web page, or the other entry); the version history with the changes of
+  each version; and related entries (the same files or repositories, then the same topic). Proposed new versions
+  still show side by side with the current one, to confirm, keep or edit.
+- **ขอให้ AI อัปเดต / Ask the AI to update.** `POST /knowledge/:id/refresh` queues a `refresh` agent task for one
+  confirmed, current project entry, due or not and whether or not the project's refresh schedule is on. The same
+  limits hold as for the schedule: not no-AI (project, entry or its file), no proposal already waiting, not already
+  being refreshed, within the runner-minutes budget and the 10 entries a day the schedule shares.
+- **A wiki-like list.** A sidebar with the types and their counts, **รอตรวจทาน / Needs review**, the repositories
+  entries cite and who wrote them (AI or people); a search with filters for type, status (draft, confirmed, may be
+  out of date), repository and author; sorting (recently updated, title, needs review first) and grouping by type;
+  cards with a plain-text excerpt (no Markdown pipes, `| --- |` rows, `#` or `**`), the last update and the status;
+  a **Needs review** section for AI drafts, proposed versions and entries that may be out of date; automatic progress
+  drafts folded away until asked for; "show more" paging that also loads as you scroll; and empty states for a new
+  project and for filters that match nothing. On a phone the types become a row of chips above the list.
+
 ## 1.38.0 — 2026-12-04
 
 Yoda Tester takes several screenshots and videos per report. Upgrading runs one migration (`0054_defect_captures`:
