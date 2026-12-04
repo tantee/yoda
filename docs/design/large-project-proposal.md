@@ -1,6 +1,12 @@
 # Yoda for large projects: streams, branches and releases, runner continuity, better dev prompts, back-and-forth work (proposal)
 
-Status: **proposal, for the owner's review** (main at 1.41.0). Research and design only; no feature code.
+Status: **approved 2026-12-04**: the owner approved D1–D14 as recommended, except **D5 and D6**, which the owner
+changed: merges, conflict resolution and tagging happen **inside Yoda**, by AI suggestion with manual override. The
+AI proposes merge order and readiness, resolves conflicts and shows the resolution diff, proposes the version and
+drafts the changelog; a person confirms or overrides (reorder, skip a feature, edit the resolution, or do it by hand
+on the host), and then Yoda performs the merge, tag and release through the GitLab/GitHub API. Protected branches
+and approval floors still apply; every action needs a person's confirmation and is audited. §4.4, §4.6 and §10 are
+updated to match. Phase A (send back, the dev prompt with tests and evidence) is next.
 
 Owner request: "In a project, the process is a simple one-way flow, but in the real world when a project becomes
 bigger: in the same project there could be many sub-projects to add features; these features are developed
@@ -48,7 +54,7 @@ For bigger projects this proposal adds five things, each off until a project tur
 | Need | Proposal | Default |
 |---|---|---|
 | Sub-projects | **Streams** (สายงาน): one optional level inside a project that groups work items, with an owner, a board and a status. | No streams: the project is one stream. |
-| Concurrent features | **Branch health** on every MR (behind main, conflicts, overlaps with other open MRs), an **update branch** action, and a **release view** (ready / pending / held back) with a suggested merge order, tags and a changelog. | Trunk-based: each item merges to the default branch. Stream and release branches are opt-in. |
+| Concurrent features | **Branch health** on every MR (behind main, conflicts, overlaps with other open MRs), an **update branch** action, and a **release view** (ready / pending / held back) with an AI-proposed merge order, version and changelog that a person confirms or overrides; Yoda then merges and tags through the host API. | Trunk-based: each item merges to the default branch. Stream and release branches are opt-in. |
 | Fix in the same session | **Runner affinity**: a follow-up (review comments, changes requested, failed pipeline, an answered question) goes back to the runner that did the work and continues the same Claude Code session; otherwise a fresh run with a carry-over digest. | On. |
 | A proper prompt | A **dev profile** per repository (test, lint, start commands), acceptance criteria in the prompt, a required **test loop**, **runner-side verification**, and **evidence** (test output, coverage, screenshots) attached to the item and the MR. A failing run does not finish unless a person allows it. | On for `code-change` once a repo has a dev profile. |
 | Back-and-forth | **Send back** (ส่งกลับ) from any step to an earlier step the workflow allows, with a reason, loop limits and notifications; agents ask a role (`ask_human` with `toRole`) or propose a send back. Approvals are never skipped by going back. | Built-in workflows get sensible send-back paths. |
@@ -179,15 +185,18 @@ A release (รุ่น) belongs to a project: version, name, target date, state
 
 **Suggested merge order**: Yoda orders the ready MRs so that: declared dependencies come first, MRs that overlap
 nothing go early, overlapping MRs go one after another with an update in between, and smaller changes go before
-larger ones. A person merges (or presses "merge in this order", which merges one by one through the host API,
-waiting for each pipeline, stopping at the first failure). Yoda never bypasses the host's approval rules: a host
-merge that is refused stays refused.
+larger ones. The AI also states, per MR, why it is ready or not. A person **confirms** the plan or **overrides** it
+(reorders, skips a feature for this release, or marks one "ทำเองบน GitLab/GitHub / done by hand on the host"); then
+Yoda merges one by one through the host API, waiting for each pipeline and stopping at the first failure. Yoda never
+bypasses the host's approval rules or protected branches: a host merge that is refused stays refused. Every
+confirmation, override and API action is recorded in the item's and the release's audit (who, what, when).
 
 **Tag and changelog**: at release, Yoda suggests the version (semver: a feature item → minor, only fixes → patch,
 an item marked breaking → major) and drafts the changelog from the items' results and titles (Thai and English,
-grouped by stream and type, sensitive items by their neutral titles). A person edits and approves; a release
-approval task (a policy floor in `production` workflows) must be done before Yoda creates the tag and the host
-release through the API. The tag is on the default branch (or the release branch) head that was tested.
+grouped by stream and type, sensitive items by their neutral titles). A person confirms or edits the version and
+the text; a release approval task (a policy floor in `production` workflows) must be done before Yoda creates the
+tag and the host release through the API. A person may instead tag on the host by hand; Yoda then records the tag
+it sees. The tag is on the default branch (or the release branch) head that was tested.
 
 **Hotfix**: "แก้ด่วน / Hotfix" on a released version creates `hotfix/<x.y.z>` from the tag and a `bug-fix` item whose
 branch is cut from it; after release the fix is merged (or cherry-picked by a runner, with an MR) back to main.
@@ -212,10 +221,13 @@ them on by mistake. Yoda does not run a flag service; it records which flag the 
 When an update or a merge has conflicts, a person presses "ให้ AI ช่วยแก้ conflict / Ask AI to resolve". A runner
 (new capability `resolve-conflicts`) merges the target into a copy of the item branch, resolves the conflicts with
 both sides' MRs, items and acceptance criteria in its prompt, runs the tests, and pushes
-`yoda/<id8>-resolve-<n>`. Core opens a **resolution MR into the item branch**, with a summary per conflicting file
-("kept both: …", "took main's version because …") and the test evidence. A DEV reviews and merges it; nothing
-reaches the item branch without a person. When the agent is not confident (low confidence or tests fail), it says
-so and stops, and the MR stays a draft.
+`yoda/<id8>-resolve-<n>`. Yoda shows the **resolution diff inside Yoda** (per conflicting file, with "kept both:
+…", "took main's version because …") and the test evidence. A DEV **confirms** it, **edits** it (in Yoda, or by
+pushing to the resolve branch), or **rejects** it and resolves by hand on the host. On confirm, Yoda merges the
+resolve branch into the item branch through the host API (fast-forward or a merge commit; a resolution MR is opened
+only where the host requires one). Nothing reaches the item branch without a person; the action is audited. When the
+agent is not confident (low confidence or tests fail), it says so and the confirm button stays off until a person
+edits or overrides with a reason.
 
 ## 5. Runner continuity
 
@@ -420,7 +432,7 @@ send backs. Floors keep their place (§10.2 of the workflow proposal) and are re
 | Prompt injection via MR comments | Comments reach an agent only when a project member selects them; fenced as data in the prompt. |
 | Kept worktrees and sessions on runners | Bounded by time and disk; deleted when the MR closes; sensitive sessions never leave the machine. |
 | Endless loops | `maxSendBacks`, PM above the limit, rework rate visible. |
-| Merging past host rules | Yoda merges and tags only through the host API with the host's checks; protected branches stay protected. |
+| Merging past host rules | Every merge, resolution and tag needs a person's confirmation in Yoda and is audited; Yoda merges and tags only through the host API with the host's checks; protected branches stay protected. |
 
 ## 9. Phasing
 
@@ -433,7 +445,7 @@ send backs. Floors keep their place (§10.2 of the workflow proposal) and are re
 
 ## 10. Decisions
 
-Each has a recommendation; "as recommended" approves all of them.
+**Approved by the owner on 2026-12-04**: D1–D4 and D7–D14 as recommended; D5 and D6 changed to option d (below).
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
@@ -441,8 +453,8 @@ Each has a recommendation; "as recommended" approves all of them.
 | D2 | Who owns a stream | a. a PM · b. any member marked lead · c. PMs only, no owner | **b.** Lead acts like a PM on its items, never on floor approvals. |
 | D3 | Default branching | a. trunk + feature flags · b. stream branches always · c. git-flow | **a. Trunk**, with `stream` and `release` modes opt-in per stream / project. |
 | D4 | Keeping item branches up to date | a. merge target in, on a person's action · b. rebase (force push) · c. automatic | **a.** Merge, on demand; rebase and auto update as project settings, off. |
-| D5 | Conflict resolution | a. resolution MR into the item branch, a DEV merges · b. runner pushes the fix to the item branch · c. no AI help | **a.** |
-| D6 | Merging and tagging | a. people on the host; Yoda suggests order, drafts changelog · b. Yoda merges and tags via host API after its approvals · c. both, per project | **c.** Default a; b once a project turns on the release view, always behind the release approval floor and the host's rules. |
+| D5 | Conflict resolution | a. resolution MR into the item branch, a DEV merges · b. runner pushes the fix to the item branch · c. no AI help · **d. (owner) AI resolves, Yoda shows the diff, a person confirms / edits / rejects, Yoda merges it through the host API** | **d. Approved (owner's change).** Audited; host rules apply. |
+| D6 | Merging and tagging | a. people on the host; Yoda suggests · b. Yoda merges and tags via host API after its approvals · c. both, per project · **d. (owner) inside Yoda: AI proposes order, readiness, version and changelog; a person confirms or overrides (reorder, skip, edit, do it by hand on the host); Yoda merges, tags and releases via the host API** | **d. Approved (owner's change).** Protected branches and approval floors apply; every action confirmed and audited. |
 | D7 | Versions and changelog | a. semver suggested from item types, AI-drafted changelog a person approves · b. manual | **a.** |
 | D8 | Session continuity | a. affinity window + resume, digest fallback · b. strict affinity (wait for the same runner) · c. no affinity | **a.** Window 10 minutes; resume when the session is there. |
 | D9 | Keeping worktrees and sessions | a. until MR merged/closed, 7 days idle, 10 GB cap · b. 24 h only · c. never | **a.** Defaults as settings. |
