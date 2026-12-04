@@ -28,6 +28,11 @@ const REASONS: Record<string, string> = {
   owner_role_required: 'errors.ownerRoleRequired',
   owner_not_independent: 'errors.ownerNotIndependent',
   no_infra_gate: 'errors.noInfraGate',
+  override_not_independent: 'errors.overrideNotIndependent',
+  dev_profile_url: 'errors.devProfileUrl',
+  not_tests_failing: 'errors.notTestsFailing',
+  send_back_limit: 'errors.sendBackLimit',
+  not_a_send_back_step: 'errors.notASendBackStep',
 }
 
 export function errorKey(e: unknown): string {

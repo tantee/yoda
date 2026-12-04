@@ -269,7 +269,12 @@
     "ownerAdminOnly": "Only an admin can give the OWNER (system owner) role",
     "ownerRoleRequired": "This approval needs someone with the OWNER (system owner) role in the project",
     "ownerNotIndependent": "The work item's requester, creator or owner cannot approve for the system owner",
-    "noInfraGate": "This work item has no open infrastructure change step"
+    "noInfraGate": "This work item has no open infrastructure change step",
+    "overrideNotIndependent": "The item's requester, creator or owner, and the owner of the runner that did the work, may not continue with failing tests themselves: another DEV or PM decides.",
+    "devProfileUrl": "The app address must be localhost or the project's test environment.",
+    "notTestsFailing": "This task is no longer waiting because of failing tests.",
+    "sendBackLimit": "The send-back limit is reached: only a PM can send it back now.",
+    "notASendBackStep": "This step cannot send the item back to the chosen step."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -1654,7 +1659,9 @@
       "titleAdmin": "Runner settings (admin)",
       "allPaused": "All paused",
       "on": "On",
-      "off": "Off"
+      "off": "Off",
+      "allowUnsandboxedChecks": "Allow runners to check code without a sandbox",
+      "unsandboxedCaveat": "The checks (install, test, lint) run code the agent wrote. A runner normally runs them in a container with none of the machine's files and no credentials. With this on, runners set to \"verifySandbox\": \"none\" run them directly on their machine, where the agent's code could read the owner's files and logins. Turn it on only for runner machines set aside for this work."
     },
     "emptyText": "Create a runner on your machine or a server so the AI can change code, analyse repos and run tests.",
     "more": "More actions for {name}",

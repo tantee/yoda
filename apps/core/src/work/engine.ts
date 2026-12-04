@@ -31,6 +31,7 @@ import {
 import type { Db, Tx } from '../db/client.js'
 import {
   attachments,
+  agentRuns,
   conversations,
   discussions,
   projectRepos,
@@ -41,6 +42,7 @@ import {
   projectMembers,
   projects,
   proposals,
+  runners,
   tasks,
   workItems,
 } from '../db/schema.js'
@@ -324,6 +326,10 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
     if (item.state !== 'active') return
     const status = await stepStatus(tx, item)
     const { step, next, latest, lastAttempt, active, satisfied } = status
+    if (item.sendBack && item.currentStepKey === item.sendBack.from) {
+      await arrivedBack(ctx, item, status.def)
+      continue
+    }
 
     if (status.complete) {
       // An open discussion holds the finished step: no advance, no proposal, no guard check. Deciding or
@@ -332,7 +338,11 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       // D14: an item sent back goes on towards the step that sent it without a step-advance proposal (that move was
       // decided when it was sent back). Steps in between whose tasks are still accepted pass at once; an approval in
       // between was superseded, so its step waits for it again.
-      if (item.sendBack && next && (await returnStep(ctx, item, status))) continue
+      if (item.sendBack && next) {
+        const r = await returnStep(ctx, item, status)
+        if (r === 'proposed') return
+        if (r === 'moved') continue
+      }
       // `propose` projects confirm each step advance: a pending proposal waits for the PM (decideProposal
       // advances on accept). `auto-assign` projects advance directly unless a guard rail trips, which makes
       // it the same proposal with the guard's reason. The last step always completes the work item directly.
@@ -721,27 +731,35 @@ export async function reopenWorkItem(ctx: WorkCtx, me: Me, workItemId: string, s
  * next step and, on reaching the sender, clears the send back and tells whoever sent it. False when the next step
  * lies past the sender (the send back no longer applies), so the caller advances as usual.
  */
-async function returnStep(ctx: WorkCtx, item: WorkItemRow, status: StepStatus): Promise<boolean> {
+async function returnStep(ctx: WorkCtx, item: WorkItemRow, status: StepStatus): Promise<'moved' | 'proposed' | 'not_returning'> {
   const sb = item.sendBack!
   const { def, step, next } = status
   const nextAt = def.steps.findIndex((s) => s.key === next!.key)
   const fromAt = def.steps.findIndex((s) => s.key === sb.from)
   if (fromAt < 0 || nextAt > fromAt) {
     await ctx.tx.update(workItems).set({ sendBack: null }).where(eq(workItems.id, item.id))
-    return false
+    return 'not_returning'
+  }
+  // The guard rails still hold on the way back (rework, low confidence, …): a tripped guard asks the PM, as an
+  // auto-assign advance would; accepting it moves on and the item still returns (arrivedBack).
+  const guard = await checkAdvanceGuards(ctx.tx, item, step, next!)
+  if (guard) {
+    await proposeStepAdvance(ctx, item, step.key, next!.key, guard)
+    return 'proposed'
   }
   const base = { projectId: item.projectId, workItemId: item.id, taskId: null }
   await recordEvent(ctx, { type: 'work_item.step_advanced', ...base, payload: { from: step.key, to: next!.key, returning: true } })
-  const back = next!.key === sb.from
-  await ctx.tx
-    .update(workItems)
-    .set({ currentStepKey: next!.key, ...(back ? { sendBack: null } : {}), updatedAt: sql`now()` })
-    .where(eq(workItems.id, item.id))
-  if (back) {
-    await recordEvent(ctx, { type: 'work_item.returned', ...base, payload: { from: sb.to, to: sb.from } })
-    if (sb.byId) await notifyReturned(ctx, { workItemId: item.id, personId: sb.byId, fromName: next!.name.th, seq: sb.at })
-  }
-  return true
+  await ctx.tx.update(workItems).set({ currentStepKey: next!.key, updatedAt: sql`now()` }).where(eq(workItems.id, item.id))
+  return 'moved'
+}
+
+/** D14: the item sent back is at the step that sent it again: the send-back ends and its sender is told. */
+async function arrivedBack(ctx: WorkCtx, item: WorkItemRow, def: WorkflowTemplateDef): Promise<void> {
+  const sb = item.sendBack!
+  await ctx.tx.update(workItems).set({ sendBack: null, updatedAt: sql`now()` }).where(eq(workItems.id, item.id))
+  await recordEvent(ctx, { type: 'work_item.returned', projectId: item.projectId, workItemId: item.id, taskId: null, payload: { from: sb.to, to: sb.from } })
+  const name = def.steps.find((s) => s.key === sb.from)?.name.th ?? sb.from
+  if (sb.byId) await notifyReturned(ctx, { workItemId: item.id, personId: sb.byId, fromName: name, seq: sb.at })
 }
 
 /**
@@ -1329,20 +1347,37 @@ export async function submitRunnerResult(
  * task waits for people because of that (its latest AI event is `ai.failed` reason `tests_failing`). Records
  * `task.tests_overridden` and accepts the runner's result as the task's result; the reason is shown with it.
  */
-export async function overrideFailingTests(ctx: WorkCtx, me: Me, taskId: string, reason: string): Promise<void> {
-  const { tx } = ctx
-  const { item, task } = await lockTask(tx, taskId)
-  const roles = await memberRoles(tx, task.projectId, me.id)
-  if (!me.isAdmin && !roles?.includes('PM') && !roles?.includes('DEV')) throw forbidden()
-  if (item.state !== 'active' || !awaitingAi(task) || task.supersededAt || task.stepKey !== item.currentStepKey) throw invalidState()
+/**
+ * D12: the task's latest AI outcome when it is "the runner's checks fail" (`ai.failed`, reason `tests_failing`, not
+ * retried since), else null. While it stands only the audited override or a passing run accepts the task.
+ */
+export async function testsFailingEvent(tx: Tx, taskId: string): Promise<{ payload: unknown } | null> {
   const [last] = await tx
     .select({ type: events.type, reason: events.reason, payload: events.payload })
     .from(events)
     .where(and(eq(events.taskId, taskId), inArray(events.type, ['ai.failed', 'ai.retried'])))
     .orderBy(desc(events.seq))
     .limit(1)
-  if (!last || last.type !== 'ai.failed' || last.reason !== 'tests_failing') throw invalidState('not_tests_failing')
+  return last && last.type === 'ai.failed' && last.reason === 'tests_failing' ? { payload: last.payload } : null
+}
+
+export async function overrideFailingTests(ctx: WorkCtx, me: Me, taskId: string, reason: string): Promise<void> {
+  const { tx } = ctx
+  const { item, task } = await lockTask(tx, taskId)
+  const roles = await memberRoles(tx, task.projectId, me.id)
+  if (!me.isAdmin && !roles?.includes('PM') && !roles?.includes('DEV')) throw forbidden()
+  if (item.state !== 'active' || !awaitingAi(task) || task.supersededAt || task.stepKey !== item.currentStepKey) throw invalidState()
+  const last = await testsFailingEvent(tx, taskId)
+  if (!last) throw invalidState('not_tests_failing')
   const p = last.payload as { runId?: string; model?: string | null; text?: string; tests?: RunTests }
+  // Independence (as for OWNER approvals): not the item's requester, creator or owner, and not the person the run
+  // worked for (the runner's owner).
+  const barred = ownerFloorBarred(item)
+  if (p.runId) {
+    const [run] = await tx.select({ ownerId: runners.ownerId }).from(agentRuns).innerJoin(runners, eq(runners.id, agentRuns.runnerId)).where(eq(agentRuns.id, p.runId))
+    if (run) barred.push(run.ownerId)
+  }
+  if (barred.includes(me.id)) throw new HttpError(403, { error: 'forbidden', reason: 'override_not_independent' })
   await recordEvent(ctx, { type: 'task.tests_overridden', projectId: task.projectId, workItemId: task.workItemId, taskId, reason, payload: { runId: p.runId ?? null } })
   const note = `\n\n**ยอมรับทั้งที่เทสต์ไม่ผ่าน / Accepted with failing tests**: ${reason}`
   await acceptAiTask(ctx, item, task, `${p.text ?? ''}${note}`.slice(0, 50000), {

@@ -1,5 +1,5 @@
 {
-  "id": "37d6c6aa-e764-4984-bc74-697ec6afc93f",
+  "id": "83925bc1-e6f0-42a8-8c3f-9e2ce2569e7a",
   "prevId": "209d5c87-6114-4a73-9f6d-1c9d894630b6",
   "version": "7",
   "dialect": "postgresql",
@@ -9055,6 +9055,13 @@
         },
         "allow_personal_unattended": {
           "name": "allow_personal_unattended",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "allow_unsandboxed_checks": {
+          "name": "allow_unsandboxed_checks",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,

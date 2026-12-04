@@ -248,11 +248,27 @@ export const RunnerConfig = z.object({
    */
   agentResumes: z.number().int().min(0).max(20).default(5),
   /**
-   * Large projects D12: after a code run the runner runs the repo's dev profile checks (test, lint, typecheck) itself;
-   * when they fail it gives the agent the failures, in the same session, up to `verifyRetries` times. Off: the agent's
-   * own word stands (no check, `tests: not_run`).
+   * Large projects D12: after a code run the runner runs the repo's dev profile checks (install, typecheck, lint, test)
+   * itself; when they fail it gives the agent the failures, in the same session, up to `verifyRetries` times. The checks
+   * run the agent's code (package scripts, install hooks, tests), so they run in a throwaway container
+   * (`verifySandbox`): only the worktree and its git directory mounted, no home directory, no credentials, no network
+   * except for install, limited CPU, memory and processes. Opt-in (off by default): off, the agent's own word stands
+   * (`tests: not_run`).
    */
-  verify: z.boolean().default(true),
+  verify: z.boolean().default(false),
+  /**
+   * Where the checks run: a `docker` or `podman` container (the default), or `none`: on this machine as the runner's
+   * user, which an admin must also allow (Runners → settings); otherwise the checks are skipped.
+   */
+  verifySandbox: z.enum(['docker', 'podman', 'none']).default('docker'),
+  /** The container image the checks run in: it needs the project's toolchain (Node.js, a JDK, …). */
+  verifyImage: z.string().min(1).max(300).default('node:22-bookworm'),
+  /** Whether the install check may use the network (package registries); the other checks never do. */
+  verifyInstallNetwork: z.boolean().default(true),
+  verifyMemory: z.string().regex(/^\d+[kmg]$/i).default('4g'),
+  verifyCpus: z.number().min(0.5).max(32).default(2),
+  /** Environment variables (names) passed into the checks, e.g. a registry mirror; nothing else is. */
+  verifyEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(20).default([]),
   verifyRetries: z.number().int().min(0).max(5).default(2),
   /** The longest one check command may run. */
   verifyTimeoutMinutes: z.number().int().min(1).max(120).default(20),
@@ -508,6 +524,9 @@ export function configWarnings(cfg: RunnerConfig): string[] {
   const out: string[] = []
   if (cfg.permissionMode === 'bypassPermissions') {
     out.push('permissionMode is bypassPermissions: the agent runs any command without asking (use only in a sandbox)')
+  }
+  if (cfg.verify && cfg.verifySandbox === 'none') {
+    out.push('verifySandbox is none: the checks run the agent\'s code on this machine with your files in reach (they run only if an admin allows it)')
   }
   const url = new URL(cfg.coreUrl)
   if (url.protocol === 'http:' && !isLocalHost(url.hostname)) {

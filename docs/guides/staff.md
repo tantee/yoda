@@ -253,30 +253,36 @@ QC → development; a release's deploy → prepare; and from closing steps to th
   Approvals and reviews in between are always done again; tick **ทำขั้นระหว่างทางใหม่ทั้งหมด** to redo every step
   in between. Open discussions are withdrawn, and the timeline shows *Sent back to an earlier step* with the reason.
 - While an item is sent back, a banner says from where to where and why. When the step is done, the item moves on
-  by itself, without waiting for a PM, until it is back at the step that sent it; that step's people are told.
+  by itself, without waiting for a PM, until it is back at the step that sent it; that step's people are told. The
+  usual guard rails still apply on the way back (rework, an unsure AI draft, high priority, …): when one trips, the
+  PM confirms that move as usual.
 - **Workflows → edit a step → Can send back to** sets the edges and **Max send backs** the limit. A step may only
   send back to an earlier step.
 
 ### Runner checks and evidence (1.42)
 
-A runner working a code change now checks its own work before it hands it over:
+A runner working a code change can check its own work before it hands it over. The checks run the agent's code, so
+they are off unless the runner's owner turns them on, and then they run in a throwaway container with none of the
+machine's files or logins ([development guide, Runners](../development.md#runners)):
 
 - **Dev profile.** Each repository may have `.yoda/dev.yml` on its default branch with the commands to run
   (`install`, `test`, `testChanged`, `lint`, `typecheck`, `coverage`, `start` and `url` for screenshots, `seed`, and
   `ui`: the folders with screens). Without one, a PM sets the same commands in **Members & settings → Repositories
   → Dev profile**; the file wins. `{files}` stands for the changed files and `{port}` for the port the checks use. The runner
-  reads the profile from the default branch, never from the agent's copy, so an agent cannot loosen its checks.
+  reads the profile from the default branch, never from the agent's copy, so an agent cannot loosen its checks. The
+  app address (`url`) must be `localhost` or the project's test environment; a production address is refused.
 - **The checks.** After the agent finishes, the runner runs install, typecheck, lint and test itself. When one
   fails it gives the output back to the agent in the same session (twice by default), and the agent fixes the code
   (never by skipping or weakening a test).
 - **Still failing.** The merge request opens as a **draft**, and the task is not done: it shows *the runner's checks
-  fail* with the checks' output (**ผลการตรวจของ runner**). A DEV or PM may **ส่งต่อทั้งที่เทสต์ไม่ผ่าน…** (continue
-  with failing tests) with a reason, which goes on the result and in the history; or press **ลองใหม่** to let the AI
-  try again; or assign a person.
+  fail* with the checks' output (**ผลการตรวจของ runner**). Marking the merge request ready does not finish it. A DEV
+  or PM may **ส่งต่อทั้งที่เทสต์ไม่ผ่าน…** (continue with failing tests) with a reason, which goes on the result and in
+  the history, but not the item's requester, creator or owner, nor the owner of the runner that did the work; or
+  press **ลองใหม่** to let the AI try again; or assign a person.
 - **Evidence.** The runner attaches its check log (`runner-checks.txt`) and, when the change touches the screens,
   the agent's screenshots of the app on a local or preview address (never production, never real patient data) to
-  the task, and lists them in the merge request's *Evidence* section. People in the next step see the checks under
-  the task's result.
+  the task, and lists them in the merge request's *Evidence* section. Logs are stored with tokens, passwords and ID
+  numbers masked. People in the next step see the checks under the task's result.
 
 ## Chat and the AI secretary
 

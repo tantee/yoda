@@ -2,7 +2,23 @@ import type { Me, RunTests } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
-import { agentRuns, attachments, events, mergeRequests, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../src/db/schema.js'
+import {
+  agentRuns,
+  attachments,
+  events,
+  mergeRequests,
+  people,
+  projectAppUrls,
+  projectMembers,
+  projectRepos,
+  projects,
+  projectTestEnvironments,
+  runnerSettings,
+  runners,
+  tasks,
+  workItemRepos,
+  workItems,
+} from '../src/db/schema.js'
 import { runMrEffect } from '../src/gitlab/effects.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { claimTask, listAvailableTasks, type RunnerCtx } from '../src/runners/claims.js'
@@ -12,6 +28,7 @@ import { newRunnerToken } from '../src/runners/tokens.js'
 import { getContextPack, submitResult } from '../src/runners/work.js'
 import { runWork } from '../src/work/context.js'
 import { overrideFailingTests } from '../src/work/engine.js'
+import { checkEvidenceUrl } from '../src/test-env/service.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 
@@ -21,6 +38,7 @@ type TaskRow = typeof tasks.$inferSelect
 
 let deps: AppDeps
 let dev: Me
+let dev2: Me
 let qc: Me
 let pm: Me
 let projectId: string
@@ -54,12 +72,14 @@ beforeEach(async () => {
   await resetDb(db)
   deps = await testDeps()
   dev = await person('dev')
+  dev2 = await person('dev2')
   qc = await person('qc')
   pm = await person('pm')
   const [p] = await db.insert(projects).values({ name: 'Lab', autonomy: 'auto-assign' }).returning()
   projectId = p!.id
   await db.insert(projectMembers).values([
     { projectId, personId: dev.id, roles: ['DEV'] },
+    { projectId, personId: dev2.id, roles: ['DEV'] },
     { projectId, personId: qc.id, roles: ['QC'] },
     { projectId, personId: pm.id, roles: ['PM'] },
   ])
@@ -89,10 +109,15 @@ afterEach(async () => {
 })
 
 describe('failing checks (D12)', () => {
-  it('the context pack carries the repo\'s dev profile from the settings', async () => {
+  it('the context pack carries the repo\'s dev profile, the admin\'s sandbox choice and the preview host', async () => {
     const runId = await claim()
     const pack = await getContextPack(deps, rc, runId)
     expect(pack.code.repos[0]!.devProfile).toEqual({ test: 'pnpm test', ui: ['apps/web/**'] })
+    expect(pack.code.checks).toEqual({ allowUnsandboxed: false, previewHosts: [] })
+    const db = await testDb()
+    await db.insert(runnerSettings).values({ id: 1, allowUnsandboxedChecks: true }).onConflictDoUpdate({ target: runnerSettings.id, set: { allowUnsandboxedChecks: true } })
+    await db.insert(projectTestEnvironments).values({ projectId, url: 'https://booking-test.example.test/app' })
+    expect((await getContextPack(deps, rc, runId)).code.checks).toEqual({ allowUnsandboxed: true, previewHosts: ['booking-test.example.test'] })
   })
 
   it('a failing result is not accepted: the task waits for people and is not offered to runners again', async () => {
@@ -114,22 +139,27 @@ describe('failing checks (D12)', () => {
     expect((await taskRow(implement.id)).result).toMatchObject({ text: 'Fixed', tests: passing })
   })
 
-  it('a DEV or PM may accept it anyway with a reason; others may not; only while the tests failed', async () => {
+  it('an independent DEV or PM may accept it anyway with a reason; others may not; only while the tests failed', async () => {
     const runId = await claim()
     const override = (me: Me, reason = 'The failing test is flaky on CI; checked by hand') =>
       runWork(deps, { id: me.id, kind: 'person' }, (ctx) => overrideFailingTests(ctx, me, implement.id, reason))
     // Nothing failed yet.
-    await expect(override(dev)).rejects.toMatchObject({ statusCode: 409 })
+    await expect(override(dev2)).rejects.toMatchObject({ statusCode: 409 })
     await submitResult(deps, rc, { runId, text: 'Fixed the date', tests: failing })
     await expect(override(qc)).rejects.toMatchObject({ statusCode: 403 })
-    await override(dev)
+    // Not the person the run worked for (the runner's owner, also the item's owner here).
+    await expect(override(dev)).rejects.toMatchObject({ statusCode: 403, body: { reason: 'override_not_independent' } })
+    // Nor the item's requester or creator, even as PM.
+    await (await testDb()).update(workItems).set({ requesterId: pm.id }).where(eq(workItems.id, itemId))
+    await expect(override(pm)).rejects.toMatchObject({ statusCode: 403, body: { reason: 'override_not_independent' } })
+    await override(dev2)
     const t = await taskRow(implement.id)
     expect(t.state).toBe('accepted')
     expect(t.result).toMatchObject({ tests: failing })
     expect(t.result!.text).toContain('The failing test is flaky on CI')
     const db = await testDb()
     const [ev] = await db.select().from(events).where(and(eq(events.taskId, implement.id), eq(events.type, 'task.tests_overridden')))
-    expect(ev).toMatchObject({ actorId: dev.id, reason: 'The failing test is flaky on CI; checked by hand', payload: expect.objectContaining({ runId }) })
+    expect(ev).toMatchObject({ actorId: dev2.id, reason: 'The failing test is flaky on CI; checked by hand', payload: expect.objectContaining({ runId }) })
     const [accepted] = await db.select().from(events).where(and(eq(events.taskId, implement.id), eq(events.type, 'task.accepted')))
     expect(accepted!.reason).toBe('tests_overridden')
   })
@@ -155,6 +185,39 @@ describe('evidence (D13)', () => {
   })
 })
 
+describe('evidence is redacted and follows "do not send to AI"', () => {
+  it('text and logs are stored redacted; a noAi project\'s evidence is noAi', async () => {
+    const runId = await claim()
+    // A token shape the redaction knows, built at run time (no literal token in the repo).
+    const token = ['glpat', 'abcdefghijklmnopqrst'].join('-')
+    await attachTaskRunFile(deps, rc, { runId, fileName: 'server.log', content: `GET /book?session=abc123def HTTP/1.1\nAuthorization: Bearer ${token}\nHN 1234567 booked`, evidence: true })
+    const db = await testDb()
+    const [row] = await db.select().from(attachments).where(eq(attachments.fileName, 'server.log'))
+    expect(row!.extractedText).not.toMatch(/abc123def|1234567/)
+    expect(row!.extractedText).not.toContain(token)
+    expect((await deps.storage.get(row!.storageKey)).toString()).not.toContain(token)
+    expect(row!.noAi).toBe(false)
+    await db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+    await attachTaskRunFile(deps, rc, { runId, fileName: 'runner-checks.txt', content: 'PASS', evidence: true })
+    const [second] = await db.select().from(attachments).where(eq(attachments.fileName, 'runner-checks.txt'))
+    expect(second!.noAi).toBe(true)
+  })
+})
+
+describe('the dev profile url (D13)', () => {
+  it('loopback and the test environment host only; never production', async () => {
+    const db = await testDb()
+    await expect(checkEvidenceUrl(db, projectId, 'http://localhost:{port}/app')).resolves.toBeUndefined()
+    await expect(checkEvidenceUrl(db, projectId, 'http://127.0.0.1:3000')).resolves.toBeUndefined()
+    await expect(checkEvidenceUrl(db, projectId, 'https://booking-test.example.test/')).rejects.toMatchObject({ statusCode: 422, body: { reason: 'dev_profile_url' } })
+    await db.insert(projectTestEnvironments).values({ projectId, url: 'https://booking-test.example.test/app' })
+    await expect(checkEvidenceUrl(db, projectId, 'https://booking-test.example.test/')).resolves.toBeUndefined()
+    await db.insert(projectAppUrls).values({ projectId, pattern: 'https://booking-test.example.test/*', production: true })
+    await expect(checkEvidenceUrl(db, projectId, 'https://booking-test.example.test/')).rejects.toMatchObject({ statusCode: 422, body: { reason: 'production_url' } })
+    await expect(checkEvidenceUrl(db, projectId, 'ftp://localhost/')).rejects.toMatchObject({ statusCode: 422 })
+  })
+})
+
 describe('draft merge requests (D12)', () => {
   async function mr(draft: boolean): Promise<string> {
     const [row] = await (await testDb())
@@ -168,6 +231,15 @@ describe('draft merge requests (D12)', () => {
     await runMrEffect(deps, { id: await mr(true) })
     expect((await taskRow(implement.id)).state).toBe('open')
     await runMrEffect(deps, { id: await mr(false) })
+    expect((await taskRow(implement.id)).state).toBe('accepted')
+  })
+
+  it('while the runner\'s checks fail, marking the MR ready does not accept the task; the override does', async () => {
+    const runId = await claim()
+    await submitResult(deps, rc, { runId, text: 'Fixed', tests: failing })
+    await runMrEffect(deps, { id: await mr(false) })
+    expect((await taskRow(implement.id)).state).toBe('open')
+    await runWork(deps, { id: dev2.id, kind: 'person' }, (ctx) => overrideFailingTests(ctx, dev2, implement.id, 'checked by hand'))
     expect((await taskRow(implement.id)).state).toBe('accepted')
   })
 })

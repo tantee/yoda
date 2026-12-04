@@ -33,6 +33,7 @@ import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject, getWorkItemDetail } from '../work/queries.js'
 import { createWorkItem, isPmOrAdmin, lockItem } from '../work/engine.js'
 import { canManageProject } from '../projects/access.js'
+import { checkEvidenceUrl } from '../test-env/service.js'
 import { lockProject } from '../projects/access.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -212,6 +213,8 @@ export function gitlabRoutes(app: FastifyInstance): void {
     const me = request.me
     if (!(await canSeeProject(db(), me, id))) throw notFound()
     if (!(await canManageProject(db(), me, id))) throw forbidden()
+    // D13: screenshots only on a loopback or the project's test environment address, never production.
+    if (devProfile?.url) await checkEvidenceUrl(db(), id, devProfile.url)
     const [row] = await db()
       .update(projectRepos)
       .set({ devProfile })

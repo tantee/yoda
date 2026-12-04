@@ -504,7 +504,11 @@ can pause or revoke any runner. **Add runner** shows a one-time pairing code (15
 that installs and pairs the runner on the machine; turn on **Show the token instead of a pairing code** only for
 a runner configured by hand (the server runner container). **Pair a machine…** on an existing runner makes a new
 code: redeeming it replaces the runner's token, so use it for a replaced machine or a lost token. The admin section **Runner settings (admin)** there has **Pause all runners**
-(no runner claims new tasks) and **Allow personal subscriptions unattended**: turn it on only after checking the provider's current terms.
+(no runner claims new tasks), **Allow personal subscriptions unattended**: turn it on only after checking the provider's current terms,
+and **Allow runners to check code without a sandbox** (1.42, off): a runner's checks (install, tests) run the code
+an agent wrote, normally in a throwaway container with none of the machine's files or logins; with this on, runners
+whose owner set `"verifySandbox": "none"` run them directly on their machine, where that code could read the owner's
+files and credentials. Turn it on only when those runners' machines are set aside for runner work.
 Installing a runner (`install-runner.sh`, `yoda-runner setup`, `doctor`, the background service): [development
 guide, Runners](../development.md#runners).
 

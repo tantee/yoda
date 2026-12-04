@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, evidenceContentType, splitAgentResult, type AgentResult, type RunnerCapability, type RunTests, type RunUsage, type StepFile } from '@yoda/shared'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, type AgentResult, type RunnerCapability, type RunTests, type RunUsage, type StepFile } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
@@ -10,7 +10,7 @@ import { loadRunState, removeRunState, saveRunState } from './runstate.js'
 import { buildAgentPrompt, buildPrompt } from './prompt.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
-import { checksSummary, retryPrompt, runChecks, type Check } from './verify.js'
+import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 
 export type WorkDeps = {
   cfg: RunnerConfig
@@ -276,7 +276,10 @@ export async function uploadEvidence(core: Pick<CoreClient, 'attachArtifact'>, r
     const size = (await stat(path)).size
     if (!size || size > ARTIFACT_MAX_BYTES) continue
     try {
-      await core.attachArtifact({ runId, fileName: basename(f), title: `หลักฐาน: ${basename(f)}`, contentBase64: (await readFile(path)).toString('base64'), evidence: true })
+      const bytes = await readFile(path)
+      // Text and logs go redacted (tokens, keys, passwords, IDs); core redacts again.
+      const content = evidenceContentType(f) === 'text/plain' ? Buffer.from(redactLog(bytes.toString('utf8')), 'utf8') : bytes
+      await core.attachArtifact({ runId, fileName: basename(f), title: `หลักฐาน: ${basename(f)}`, contentBase64: content.toString('base64'), evidence: true })
       attached.push(basename(f))
     } catch (err) {
       log(`run ${runId}: could not attach evidence ${f}: ${shortError(err)}`)
@@ -675,9 +678,19 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // A code change (D11–D13): the repo's dev profile (from the default branch, never the worktree), and an evidence
     // folder beside the worktree that the agent may write.
     let dev: LoadedProfile | null = null
+    let checksPlan: ChecksPlan = { mode: 'off', why: 'not a code change' }
     if (code && repo && workspace) {
       dev = await loadDevProfile(workspace, `origin/${repo.defaultBranch}`, repo.devProfile)
       if (dev.problem) log(`run ${runId}: dev profile ignored: ${dev.problem}`)
+      // D13: screenshots only on a loopback or the project's preview address, never production: another url is dropped.
+      const url = dev.profile?.url
+      if (dev.profile && url && evidenceUrlProblem(url, pack.code.checks?.previewHosts ?? [])) {
+        log(`run ${runId}: dev profile url ignored (only localhost or the project's test environment): ${scrub(url)}`)
+        const { url: _dropped, ...rest } = dev.profile
+        dev = { ...dev, profile: rest }
+      }
+      checksPlan = await planChecks(cfg, pack.code.checks?.allowUnsandboxed ?? false)
+      if (checksPlan.mode === 'off' && cfg.verify) log(`run ${runId}: checks skipped: ${checksPlan.why}`)
       evidenceDir = join(cfg.workRoot, runId, 'evidence')
       await mkdir(evidenceDir, { recursive: true })
       extraDirs.push({ path: evidenceDir, writable: true })
@@ -691,7 +704,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         inPrefix: stepIn ? `${relative(dir, stepIn)}/` : 'in/',
         outPrefix: stepOut ? `${relative(dir, stepOut)}/` : 'out/',
       },
-      dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: cfg.verify && !!dev.profile?.test } : undefined,
+      dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: checksPlan.mode !== 'off' && !!dev.profile?.test } : undefined,
     )
 
     const agentInput = { dir, prompt, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, ...(extraDirs.length ? { extraDirs } : {}) }
@@ -721,11 +734,20 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const base = `origin/${repo.defaultBranch}`
       let checks: Check[] = []
       let retries = 0
-      const verify = cfg.verify && !!dev.profile?.test
-      if (verify) {
+      const plan = checksPlan
+      const verify = plan.mode !== 'off' && !!dev.profile?.test
+      if (plan.mode !== 'off' && verify) {
         for (;;) {
           await commitLeftovers(workspace, LEFTOVERS_MESSAGE)
-          checks = await runChecks(dir, dev.profile!, { timeoutMs: cfg.verifyTimeoutMinutes * 60_000, signal, files: await changedFiles(workspace, base) })
+          checks = await runChecks(dir, dev.profile!, {
+            timeoutMs: cfg.verifyTimeoutMinutes * 60_000,
+            signal,
+            files: await changedFiles(workspace, base),
+            plan,
+            sandbox: cfg,
+            gitDirs: [join(workspace.clone, '.git'), workspace.gitDir],
+            name: runId.slice(0, 8),
+          })
           const failed = checks.filter((c) => !c.ok)
           log(`run ${runId}: checks ${failed.length ? `failed (${failed.map((c) => c.name).join(', ')})` : 'passed'}`)
           if (!failed.length || retries >= cfg.verifyRetries || signal.aborted) break
@@ -742,7 +764,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           result = { ...again, usage: addUsage(result.usage, again.usage) }
         }
       }
-      await writeFile(join(evidenceDir!, 'runner-checks.txt'), verify ? checksSummary(checks) : 'The runner did not run the checks (no dev profile with a test command, or verify is off).\n').catch(() => undefined)
+      await writeFile(join(evidenceDir!, 'runner-checks.txt'), verify ? checksSummary(checks) : `The runner did not run the checks: ${plan.mode === 'off' ? plan.why : 'the dev profile has no test command'}.\n`).catch(() => undefined)
       const ui = !!dev.profile?.ui?.length && touchesUi(dev.profile, await changedFiles(workspace, base))
       const evidence = await onRun(() => uploadEvidence(core, runId, evidenceDir!, log))
       tests = {

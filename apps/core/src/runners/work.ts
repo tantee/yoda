@@ -27,6 +27,7 @@ import {
   knowledgeEntries,
   projectRepos,
   projects,
+  runnerSettings,
   tasks,
   workflowTemplates,
   workItemRepos,
@@ -42,6 +43,7 @@ import { runWork, recordEvent, type WorkCtx } from '../work/context.js'
 import { lockItem, submitRunnerResult, submitTask, type WorkItemRow } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
 import { templateById } from '../workflow/seed.js'
+import { getTestEnvironment } from '../test-env/service.js'
 import { asOwner, lockRunTask, nowOf, requireLiveRun, workable, type RunnerCtx, type RunnerDeps } from './claims.js'
 
 export { workable }
@@ -77,7 +79,7 @@ export function branchFor(workItemId: string, title: string): string {
   return `yoda/${workItemShortId(workItemId)}-${slug || 'work'}`
 }
 
-async function runCode(db: RunnerDeps['db'], item: Pick<WorkItemRow, 'id' | 'title'>): Promise<RunCode> {
+async function runCode(db: RunnerDeps['db'], item: Pick<WorkItemRow, 'id' | 'title' | 'projectId'>): Promise<RunCode> {
   const rows = await db
     .select({
       repoId: projectRepos.id,
@@ -102,7 +104,22 @@ async function runCode(db: RunnerDeps['db'], item: Pick<WorkItemRow, 'id' | 'tit
     }
   }
   // The branch name reaches GitLab and the agent: a sensitive defect's is made from the neutral title.
-  return { repos: rows.map((r) => ({ ...r, host: hostOf(r.webUrl) })), branch: branchFor(item.id, await aiTitleOf(db, item, 'en')) }
+  const [settings] = await db.select({ allow: runnerSettings.allowUnsandboxedChecks }).from(runnerSettings).where(eq(runnerSettings.id, 1))
+  const testEnv = await getTestEnvironment(db, item.projectId)
+  const previewHost = testEnv ? hostnameOf(testEnv.url) : null
+  return {
+    repos: rows.map((r) => ({ ...r, host: hostOf(r.webUrl) })),
+    branch: branchFor(item.id, await aiTitleOf(db, item, 'en')),
+    checks: { allowUnsandboxed: settings?.allow ?? false, previewHosts: previewHost ? [previewHost] : [] },
+  }
+}
+
+function hostnameOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return null
+  }
 }
 
 /**

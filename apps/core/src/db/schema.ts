@@ -960,6 +960,8 @@ export const runnerSettings = pgTable(
     id: integer('id').primaryKey().default(1),
     paused: boolean('paused').notNull().default(false),
     allowPersonalUnattended: boolean('allow_personal_unattended').notNull().default(false),
+    /** D12: runners may run the agent's checks outside a sandbox container (an admin's choice; off). */
+    allowUnsandboxedChecks: boolean('allow_unsandboxed_checks').notNull().default(false),
   },
   (t) => [check('runner_settings_single_row', sql`${t.id} = 1`)],
 )

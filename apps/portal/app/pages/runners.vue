@@ -222,6 +222,20 @@ useLiveEvents((e) => {
             />
             <v-alert type="warning" variant="tonal" density="compact" class="mt-2 text-body-2 runners-caveat" data-testid="runner-personal-caveat">{{ t('runners.settings.personalCaveat') }}</v-alert>
           </div>
+          <div class="text-body-2 font-weight-medium">{{ t('runners.settings.allowUnsandboxedChecks') }}</div>
+          <div>
+            <v-switch
+              :model-value="settings.allowUnsandboxedChecks"
+              :label="settings.allowUnsandboxedChecks ? t('runners.settings.on') : t('runners.settings.off')"
+              color="error"
+              hide-details
+              inset
+              density="compact"
+              data-testid="runner-allow-unsandboxed"
+              @update:model-value="v => saveSetting({ allowUnsandboxedChecks: !!v })"
+            />
+            <v-alert type="warning" variant="tonal" density="compact" class="mt-2 text-body-2 runners-caveat" data-testid="runner-unsandboxed-caveat">{{ t('runners.settings.unsandboxedCaveat') }}</v-alert>
+          </div>
         </div>
       </div>
     </v-card>

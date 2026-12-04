@@ -6,6 +6,7 @@ import {
   artifactFormatOf,
   type AttachArtifactInput,
   evidenceContentType,
+  redactLog,
   type ReadAttachmentInput,
   type StepFile,
   type StepFileLeftOut,
@@ -15,7 +16,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { inlineArtifactFonts } from '@yoda/artifact-templates'
 import { invalidState } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { attachments, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { attachments, defectReports, projects, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { extractText } from '../attachments/extract.js'
 import { sanitizeFileName } from '../attachments/service.js'
 import type { Storage } from '../storage/s3.js'
@@ -135,10 +136,13 @@ export async function attachTaskRunFile(deps: FileDeps, rc: RunnerCtx, input: At
  * `succeeded`). At most 10 per run, 20 MB each, only the evidence types.
  */
 async function attachEvidence(deps: FileDeps, rc: RunnerCtx, input: AttachArtifactInput): Promise<{ attachmentId: string }> {
-  const bytes = input.content !== undefined ? Buffer.from(input.content, 'utf8') : Buffer.from(input.contentBase64!, 'base64')
+  const raw = input.content !== undefined ? Buffer.from(input.content, 'utf8') : Buffer.from(input.contentBase64!, 'base64')
   const fileName = sanitizeFileName(input.fileName)
   const contentType = evidenceContentType(fileName)
-  if (!contentType || !bytes.length) throw invalidState('artifact_invalid')
+  if (!contentType || !raw.length) throw invalidState('artifact_invalid')
+  // A text or log file (check output, a test log) is stored redacted: tokens, keys, passwords, cookie and query
+  // values, Thai ID and HN numbers. The runner scrubs too; core does not rely on it.
+  const bytes = contentType === 'text/plain' ? Buffer.from(redactLog(raw.toString('utf8')), 'utf8') : raw
   if (bytes.length > ARTIFACT_MAX_BYTES) throw invalidState('artifact_too_large')
   const now = nowOf(deps)
   return runWork(deps, asOwner(rc), async (ctx) => {
@@ -149,6 +153,16 @@ async function attachEvidence(deps: FileDeps, rc: RunnerCtx, input: AttachArtifa
       .from(attachments)
       .where(and(eq(attachments.runId, run.id), eq(attachments.role, 'evidence')))
     if ((count?.n ?? 0) >= ARTIFACT_MAX_FILES) throw invalidState('artifact_limit')
+    // Evidence of a "do not send to AI" project, or of a sensitive defect, is never given to AI.
+    const [project] = await ctx.tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, task.projectId))
+    const [sensitive] = task.workItemId
+      ? await ctx.tx
+          .select({ id: defectReports.workItemId })
+          .from(defectReports)
+          .where(and(eq(defectReports.workItemId, task.workItemId), eq(defectReports.sensitive, true)))
+          .limit(1)
+      : []
+    const noAi = !!project?.noAi || !!sensitive
     const storageKey = `projects/${task.projectId}/runs/${run.id}/${randomUUID()}/${fileName}`
     await deps.storage.put(storageKey, bytes, contentType)
     let id: string
@@ -164,7 +178,7 @@ async function attachEvidence(deps: FileDeps, rc: RunnerCtx, input: AttachArtifa
           fileName,
           contentType,
           sizeBytes: bytes.length,
-          noAi: false,
+          noAi,
           extractedText: contentType === 'text/plain' ? bytes.toString('utf8').slice(0, 100_000) : null,
           uploadedBy: rc.owner.id,
           role: 'evidence',

@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import type { Task, WorkItemDetail } from '@yoda/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { workItems } from '../src/db/schema.js'
 import { resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, timelineOf, type Who } from './support.js'
 
@@ -229,5 +231,30 @@ describe('send back (D14)', () => {
 
     expect((await call(pm, 'POST', `/work-items/${id}/reopen`, { stepKey: 'ba' })).statusCode).toBe(200)
     expect((await detail(id)).sendBack).toBeNull()
+  })
+  it('the guard rails hold on the way back: a tripped guard asks the PM, and accepting it still ends the return', async () => {
+    const id = await bugInQc()
+    expect((await sendBack(qc, id, { toStep: 'dev', reason: 'ยังผิดบนมือถือ' })).statusCode).toBe(200)
+    // G4: a high-priority item never moves on by itself.
+    await (await testDb()).update(workItems).set({ priority: 'high' }).where(eq(workItems.id, id))
+    for (const key of ['investigate', 'implement', 'draft-tests']) {
+      const t = await latest(id, key)
+      if (t.state !== 'open' && t.state !== 'in_progress') continue
+      const who = key === 'draft-tests' ? qc : dev
+      if (t.assigneeId !== who.id) await assign(id, key, who)
+      expect((await call(who, 'POST', `/tasks/${t.id}/submit`, { text: 'แก้อีกครั้ง' })).statusCode).toBe(200)
+    }
+    await assign(id, 'review-code', dev)
+    expect((await call(dev, 'POST', `/tasks/${(await latest(id, 'review-code')).id}/submit`, approve)).statusCode).toBe(200)
+    const held = await detail(id)
+    expect(held.currentStepKey).toBe('dev')
+    expect(held.sendBack).toMatchObject({ from: 'qc' })
+    const pending = ((await call(pm, 'GET', '/proposals?state=pending')).json() as { workItemId: string; kind: string }[]).filter((p) => p.workItemId === id)
+    expect(pending.map((p) => p.kind)).toEqual(['step_advance'])
+    expect(await acceptStepAdvance(app, pm, id)).toBe(true)
+    const back = await detail(id)
+    expect(back.currentStepKey).toBe('qc')
+    expect(back.sendBack).toBeNull()
+    expect((await timelineOf(app, pm, id)).some((e) => e.type === 'work_item.returned')).toBe(true)
   })
 })

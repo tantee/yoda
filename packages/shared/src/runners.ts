@@ -159,7 +159,15 @@ export type RunnerRepo = z.infer<typeof RunnerRepo>
 export const RunnerInfo = z.object({ runner: RunnerSelf, repos: z.array(RunnerRepo), serverTime: z.string() })
 export type RunnerInfo = z.infer<typeof RunnerInfo>
 
-export const RunnerSettings = z.object({ paused: z.boolean(), allowPersonalUnattended: z.boolean() })
+export const RunnerSettings = z.object({
+  paused: z.boolean(),
+  allowPersonalUnattended: z.boolean(),
+  /**
+   * D12: runners may run a dev profile's checks (the agent's code) outside a sandbox container. Off by default: a runner
+   * set to `"verifySandbox": "none"` then skips its checks (`not_run`). Admins only, after weighing the risk.
+   */
+  allowUnsandboxedChecks: z.boolean(),
+})
 export type RunnerSettings = z.infer<typeof RunnerSettings>
 
 export const AgentRunState = z.enum(['running', 'succeeded', 'failed', 'expired', 'parked', 'released'])
