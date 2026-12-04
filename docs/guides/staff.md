@@ -298,6 +298,12 @@ agent reading everything again:
   comments, and the timeline shows *Review comments sent to the AI*. Sent comments move under **ดูที่ส่งแล้ว** with
   who sent them. Comments can be sent while the code review is open; after it has closed, use **ส่งกลับ…**.
   **Request changes** with open comments sends them along too.
+- **A busy merge request.** The list shows project members' comments first, newest first, 20 at a time (**ดูเพิ่ม**).
+  Comments by people who are not project members (their code host login is not a member's username) say *not a
+  member*; **เฉพาะความเห็นของสมาชิกโครงการ** hides them.
+- **Edited comments.** A comment edited on GitLab or GitHub shows **แก้ไขแล้ว — ต้องดูใหม่** (*Edited — needs a fresh
+  look*); one already sent opens again, since the AI got the old text. If a comment you picked is edited before you
+  press send, nothing is sent: read the new text and pick it again.
 - **The same runner, the same session.** A follow-up (sent comments, a change request, a failed pipeline, an answer
   to the AI's question) is offered first to the runner that did the work, for 10 minutes by default, while it is
   online. That runner continues the same agent session in the same worktree, so the agent remembers what it
@@ -305,7 +311,7 @@ agent reading everything again:
   agent. The runner queue shows *waiting for its runner (n min)*. When that runner is offline, or the window passes,
   any runner takes it and gets a short note of where the last session left off (decided, tried, still open).
 - **Failed pipelines.** When the pipeline (or GitHub checks) of the item's merge request fails, the code task goes
-  back to the AI with the failed jobs' log tails, at most **twice per item per day**; after that the timeline says
+  back to the AI with the failed jobs' log tails (only the job names for a sensitive defect), at most **twice per item per day**; after that the timeline says
   *Automatic pipeline fix skipped* and a person decides. An admin can turn this off.
 
 ### Shared work (งานส่วนกลาง) (1.43)

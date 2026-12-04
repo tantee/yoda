@@ -255,8 +255,9 @@ export async function handleGitHubWebhook(
       if (p.success) result = await onPullRequest(ctx, p.data, via.scope)
     } else if (event === 'issue_comment') {
       const p = CommentEvent.safeParse(body)
-      // A pull request's conversation is an issue with `pull_request` set: its comments are review comments (D10).
-      if (p.success && p.data.action === 'created' && p.data.issue.pull_request) {
+      // A pull request's conversation is an issue with `pull_request` set: its comments are review comments (D10);
+      // an edit updates the comment and bumps its version (review of #112).
+      if (p.success && (p.data.action === 'created' || p.data.action === 'edited') && p.data.issue.pull_request) {
         const c = p.data.comment
         result = await recordMrNote(ctx, via.scope, botUserId, {
           host: 'github',

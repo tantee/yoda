@@ -10,6 +10,7 @@ import type { JobRun } from '../jobs/queue.js'
 import { recordEvent, runWork, type WorkCtx } from './context.js'
 import { definitionOf, isPmOrAdmin, lockItem, memberRoles, progressWorkItem, type WorkItemRow } from './engine.js'
 import { createTaskAttempt } from './tasks.js'
+import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 
 type TaskRow = typeof tasks.$inferSelect
@@ -89,8 +90,9 @@ export async function maySendComments(tx: Db | Tx, me: Me, item: WorkItemRow, cr
 
 /**
  * D10 "ส่งให้ AI แก้ / Send to AI to fix": the selected open comments (with an optional note) become the code task's
- * feedback. 403 unless the sender may (`maySendComments`); 409 `invalid_state` with a FollowUpRefusal, or
- * `nothing_to_send` when none of the ids is an open comment of the item.
+ * feedback. 403 unless the sender may (`maySendComments`); 409 `invalid_state` with a FollowUpRefusal,
+ * `nothing_to_send` when none of the ids is an open comment of the item, or `comment_changed` (with `ids`) when one
+ * was edited on the code host since the version the sender saw.
  */
 export async function sendReviewComments(ctx: WorkCtx, me: Me, workItemId: string, input: SendReviewCommentsInput): Promise<{ taskId: string; sent: number }> {
   const { tx } = ctx
@@ -98,8 +100,12 @@ export async function sendReviewComments(ctx: WorkCtx, me: Me, workItemId: strin
   const cr = await codeReviewOf(tx, item)
   if (!(await maySendComments(tx, me, item, typeof cr === 'string' ? null : cr))) throw forbidden()
   if (typeof cr === 'string') throw new HttpError(409, { error: 'invalid_state', reason: cr })
-  const rows = await openReviewComments(tx, workItemId, input.ids)
+  const seen = new Map(input.comments.map((c) => [c.id, c.version]))
+  const rows = await openReviewComments(tx, workItemId, [...seen.keys()])
   if (!rows.length) throw new HttpError(409, { error: 'invalid_state', reason: 'nothing_to_send' })
+  // Review of #112: a comment edited on the code host after the sender read it is not sent unseen.
+  const changed = rows.filter((r) => r.version !== seen.get(r.id)).map((r) => r.id)
+  if (changed.length) throw new HttpError(409, { error: 'invalid_state', reason: 'comment_changed', ids: changed })
   const taskId = await reworkCode(ctx, item, cr, commentsFeedback(rows, input.note), 'review_comments')
   await markSent(tx, rows.map((r) => r.id), taskId, me.id)
   await recordEvent(ctx, { type: 'code.review_comments_sent', projectId: item.projectId, workItemId: item.id, taskId, payload: { count: rows.length } })
@@ -122,8 +128,9 @@ async function autoFixesToday(tx: Tx, workItemId: string): Promise<number> {
 }
 
 /** The failed checks as the AI's feedback: the pipeline, then each failed job with its log tail (redacted). */
-export function pipelineFeedback(mr: { mrIid: number; url: string }, checks: HostFailedCheck[]): string {
+export function pipelineFeedback(mr: { mrIid: number; url: string }, checks: HostFailedCheck[], opts: { withheld?: boolean } = {}): string {
   const head = `The CI pipeline of merge request !${mr.mrIid} (${mr.url}) failed. Find the cause, fix it on the same branch, and run the failing checks locally before you finish.`
+  if (opts.withheld) return `${head}\nThe job logs are not shared for this item: run the project's checks locally to find what fails.`
   if (!checks.length) return `${head}\nThe job logs could not be read: run the project's checks locally to find what fails.`
   const jobs = checks.map((c) => `## ${c.name}${c.url ? ` (${c.url})` : ''}\n\`\`\`\n${redactLog(c.log).trim() || '(no log)'}\n\`\`\``)
   return [head, 'Failed jobs, with the end of each log:', ...jobs].join('\n\n')
@@ -154,21 +161,28 @@ export async function autoFixPipeline(deps: SyncDeps, run: Pick<JobRun, 'id'>): 
     .limit(1)
   const pipelineKey = String((last?.payload as { pipelineId?: unknown } | undefined)?.pipelineId ?? '')
   if (!pipelineKey) return
+  // Review of #112: no logs are read for a "do not send to AI" project or a sensitive defect (checked again below).
+  const [project] = await deps.db.select({ noAi: projects.noAi }).from(workItems).innerJoin(projects, eq(projects.id, workItems.projectId)).where(eq(workItems.id, workItemId))
+  if (!project || project.noAi) return
+  const withheld = (await sensitiveDefectIds(deps.db, [workItemId])).size > 0
   let checks: HostFailedCheck[] = []
-  try {
-    const host = await hostForRepo(deps, row.repo)
-    if (host?.failedChecks) {
-      const pipelineId = /^\d+$/.test(pipelineKey) ? Number(pipelineKey) : null
-      checks = await host.failedChecks(repoRef(row.repo), { pipelineId, sha: row.mr.headSha })
+  if (!withheld) {
+    try {
+      const host = await hostForRepo(deps, row.repo)
+      if (host?.failedChecks) {
+        const pipelineId = /^\d+$/.test(pipelineKey) ? Number(pipelineKey) : null
+        checks = await host.failedChecks(repoRef(row.repo), { pipelineId, sha: row.mr.headSha })
+      }
+    } catch (err) {
+      console.warn(`code-auto-fix: could not read the failed checks (${err instanceof Error ? err.message : String(err)})`)
     }
-  } catch (err) {
-    console.warn(`code-auto-fix: could not read the failed checks (${err instanceof Error ? err.message : String(err)})`)
   }
   await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     const { tx } = ctx
     const item = await lockItem(tx, workItemId)
-    const [project] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
-    if (!project || project.noAi) return
+    const [now] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
+    if (!now || now.noAi) return
+    const sensitive = withheld || (await sensitiveDefectIds(tx, [workItemId])).size > 0
     const [done] = await tx
       .select({ id: events.id })
       .from(events)
@@ -195,13 +209,13 @@ export async function autoFixPipeline(deps: SyncDeps, run: Pick<JobRun, 'id'>): 
       })
       return
     }
-    const taskId = await reworkCode(ctx, item, cr, pipelineFeedback(row.mr, checks), 'pipeline')
+    const taskId = await reworkCode(ctx, item, cr, pipelineFeedback(row.mr, sensitive ? [] : checks, { withheld: sensitive }), 'pipeline')
     await recordEvent(ctx, {
       type: 'code.auto_fix',
       projectId: item.projectId,
       workItemId,
       taskId,
-      payload: { mergeRequestId: row.mr.id, mrIid: row.mr.mrIid, pipelineId: pipelineKey, jobs: checks.map((c) => c.name).slice(0, 5) },
+      payload: { mergeRequestId: row.mr.id, mrIid: row.mr.mrIid, pipelineId: pipelineKey, jobs: sensitive ? [] : checks.map((c) => c.name).slice(0, 5) },
     })
   })
 }

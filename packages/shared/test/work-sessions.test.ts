@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { KeptSessionsInput, renderDigest, reviewFeedback, RunSessionReport, splitDigest, SubmitInput } from '../src/index.js'
+import { KeptSessionsInput, renderDigest, ReviewCommentQuery, reviewFeedback, RunSessionReport, SendReviewCommentsInput, splitDigest, SubmitInput } from '../src/index.js'
 
 describe('session digest (D8)', () => {
   it('takes the last valid digest out of the final message', () => {
@@ -52,5 +52,19 @@ describe('review comments as feedback (D10)', () => {
         '- [general] malee: Looks fine otherwise',
       ].join('\n'),
     )
+  })
+})
+
+describe('review comments API (review of #112)', () => {
+  it('a send names each comment with the version shown', () => {
+    const id = '00000000-0000-4000-8000-000000000001'
+    expect(SendReviewCommentsInput.safeParse({ comments: [{ id, version: 2 }] }).success).toBe(true)
+    expect(SendReviewCommentsInput.safeParse({ comments: [{ id }] }).success).toBe(false)
+    expect(SendReviewCommentsInput.safeParse({ ids: [id] }).success).toBe(false)
+  })
+  it('lists a page of open comments by default; at most 100 a page', () => {
+    expect(ReviewCommentQuery.parse({})).toEqual({ state: 'open', members: 'all', limit: 20, offset: 0 })
+    expect(ReviewCommentQuery.parse({ state: 'done', members: 'only', limit: '50', offset: '20' })).toEqual({ state: 'done', members: 'only', limit: 50, offset: 20 })
+    expect(ReviewCommentQuery.safeParse({ limit: 101 }).success).toBe(false)
   })
 })

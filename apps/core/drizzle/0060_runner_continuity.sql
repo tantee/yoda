@@ -9,6 +9,8 @@ CREATE TABLE "review_comments" (
 	"line" integer,
 	"url" text,
 	"state" text DEFAULT 'open' NOT NULL,
+	"version" integer DEFAULT 1 NOT NULL,
+	"edited_at" timestamp with time zone,
 	"sent_at" timestamp with time zone,
 	"sent_by" uuid,
 	"sent_task_id" uuid,

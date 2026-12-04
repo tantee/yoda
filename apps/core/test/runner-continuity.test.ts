@@ -3,6 +3,8 @@ import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import {
+  agentRuns,
+  defectReports,
   events,
   mergeRequests,
   people,
@@ -22,6 +24,7 @@ import { claimTask, listAvailableTasks, type RunnerCtx } from '../src/runners/cl
 import { runnerQueue } from '../src/runners/queue.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { keptSessions, startHomeWindow } from '../src/runners/sessions.js'
+import { recordReviewComment, reviewCommentsOf } from '../src/work/review-comments.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { askHuman, getContextPack, submitResult } from '../src/runners/work.js'
 import { runWork } from '../src/work/context.js'
@@ -69,8 +72,22 @@ async function runner(name: string, owner: Me, seen = new Date()): Promise<Runne
 const db = () => testDb()
 const latest = async (key: string): Promise<TaskRow> =>
   (await (await db()).select().from(tasks).where(and(eq(tasks.workItemId, itemId), eq(tasks.templateTaskKey, key)))).sort((a, b) => b.attempt - a.attempt)[0]!
-const comment = async (externalId: string, body: string, path: string | null = null, line: number | null = null) =>
-  (await (await db()).insert(reviewComments).values({ workItemId: itemId, mergeRequestId: mrId, externalId, author: 'somchai', body, path, line }).returning())[0]!
+const comment = async (externalId: string, body: string, path: string | null = null, line: number | null = null, author = 'somchai') =>
+  (await (await db()).insert(reviewComments).values({ workItemId: itemId, mergeRequestId: mrId, externalId, author, body, path, line }).returning())[0]!
+/** The item becomes a sensitive defect. */
+const makeSensitive = async () =>
+  (await db()).insert(defectReports).values({
+    workItemId: itemId,
+    kind: 'defect',
+    severity: 'major',
+    steps: [],
+    pageUrl: 'https://app.example.org/',
+    backendBuilds: [],
+    client: {} as never,
+    capturedAt: new Date(),
+    reportedBy: pm.id,
+    sensitive: true,
+  })
 const act = <T>(me: Me, fn: Parameters<typeof runWork<T>>[2]) => runWork(deps, { id: me.id, kind: 'person' }, fn)
 
 /** Runner `rc` writes the code: claims implement, submits a passing result with its kept session and digest. */
@@ -148,7 +165,7 @@ describe('D8: a follow-up goes back to the runner that holds the session', () =>
     const c2 = await comment('n2', 'Nit: rename the helper')
 
     expect(await sendState(await db(), dev, itemId)).toEqual({ canSend: true, why: null })
-    const { taskId, sent } = await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { ids: [c1.id], note: 'Please fix before release' }))
+    const { taskId, sent } = await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: c1.id, version: c1.version }], note: 'Please fix before release' }))
     expect(sent).toBe(1)
     const again = await latest('implement')
     expect(again).toMatchObject({ id: taskId, attempt: 2, state: 'open', executor: 'ai', homeRunnerId: rc.runner.id })
@@ -180,7 +197,7 @@ describe('D8: a follow-up goes back to the runner that holds the session', () =>
     await codeWritten()
     await openMr('x')
     const c1 = await comment('n1', 'Weekend clinics too', 'src/booking.ts', 40)
-    const { taskId } = await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { ids: [c1.id] }))
+    const { taskId } = await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: c1.id, version: c1.version }] }))
     await (await db()).update(runners).set({ lastSeenAt: new Date(Date.now() - 5 * 60_000) }).where(eq(runners.id, rc.runner.id))
     expect((await listAvailableTasks(deps, rc2, {})).map((t) => t.taskId)).toContain(taskId)
     const runId = (await claimTask(deps, rc2, taskId)).run.id
@@ -200,7 +217,7 @@ describe('D8: a follow-up goes back to the runner that holds the session', () =>
     await codeWritten()
     await openMr('x')
     const c1 = await comment('n1', 'Fix it')
-    const { taskId } = await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { ids: [c1.id] }))
+    const { taskId } = await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: c1.id, version: c1.version }] }))
     expect((await latest('implement')).homeRunnerId).toBeNull()
     await (await db()).update(runners).set({ version: '1.42.0' }).where(eq(runners.id, rc2.runner.id))
     const old = { ...rc2, runner: { ...rc2.runner, version: '1.42.0' } }
@@ -227,15 +244,15 @@ describe('D10: review comments reach the AI only when a member sends them', () =
     await openMr('x')
     const c1 = await comment('n1', 'Fix it')
     expect(await sendState(await db(), qc, itemId)).toEqual({ canSend: false, why: 'not_allowed' })
-    await expect(act(qc, (ctx) => sendReviewComments(ctx, qc, itemId, { ids: [c1.id] }))).rejects.toMatchObject({ statusCode: 403 })
+    await expect(act(qc, (ctx) => sendReviewComments(ctx, qc, itemId, { comments: [{ id: c1.id, version: c1.version }] }))).rejects.toMatchObject({ statusCode: 403 })
     const other = await comment('n9', 'x')
     await (await db()).update(reviewComments).set({ state: 'sent' }).where(eq(reviewComments.id, other.id))
-    await expect(act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { ids: [other.id] }))).rejects.toMatchObject({ body: { reason: 'nothing_to_send' } })
-    await act(pm, (ctx) => sendReviewComments(ctx, pm, itemId, { ids: [c1.id] }))
+    await expect(act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: other.id, version: other.version }] }))).rejects.toMatchObject({ body: { reason: 'nothing_to_send' } })
+    await act(pm, (ctx) => sendReviewComments(ctx, pm, itemId, { comments: [{ id: c1.id, version: c1.version }] }))
     // The code task is being redone: nothing more can be sent until it is back in review.
     const c2 = await comment('n2', 'And this')
     expect(await sendState(await db(), dev, itemId)).toEqual({ canSend: false, why: 'code_task_busy' })
-    await expect(act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { ids: [c2.id] }))).rejects.toMatchObject({ body: { reason: 'code_task_busy' } })
+    await expect(act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: c2.id, version: c2.version }] }))).rejects.toMatchObject({ body: { reason: 'code_task_busy' } })
   })
 
   it('changes on the code review take the open comments along, redacted, and mark them sent', async () => {
@@ -276,7 +293,7 @@ describe('D9: what a runner may drop', () => {
     const [ws] = await (await db()).select().from(workSessions).where(eq(workSessions.workItemId, itemId))
     await openMr(ws!.branch!)
     const c1 = await comment('n1', 'Fix it')
-    await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { ids: [c1.id] }))
+    await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: c1.id, version: c1.version }] }))
     expect((await latest('implement')).homeRunnerId).toBe(rc.runner.id)
     await keptSessions(await db(), rc, { kept: [], dropped: [first] })
     expect((await latest('implement'))).toMatchObject({ homeRunnerId: null, homeUntil: null })
@@ -333,5 +350,129 @@ describe('D10: a failed pipeline starts an automatic fix, at most twice a day', 
     expect(text).toContain('FAIL booking.test.ts')
     expect(text).not.toContain(token)
     expect(pipelineFeedback({ mrIid: 5, url: 'u' }, [])).toContain('could not be read')
+  })
+})
+
+describe('review of #112', () => {
+  it('a comment edited on the code host after it was read is not sent: the send names the version it saw', async () => {
+    await codeWritten()
+    await openMr('x')
+    const c1 = await comment('n1', 'Use the clinic calendar')
+    const edit = (body: string) => act(pm, (ctx) => recordReviewComment(ctx.tx, { mergeRequestId: mrId, workItemId: itemId, externalId: 'n1', author: 'somchai', body, path: null, line: null, url: null }))
+    await edit('Use the clinic calendar')
+    const same = (await (await db()).select().from(reviewComments).where(eq(reviewComments.id, c1.id)))[0]!
+    expect(same).toMatchObject({ version: 1, editedAt: null })
+    await edit('Use the national calendar instead')
+    const edited = (await (await db()).select().from(reviewComments).where(eq(reviewComments.id, c1.id)))[0]!
+    expect(edited.version).toBe(2)
+    expect(edited.editedAt).not.toBeNull()
+    await expect(act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: c1.id, version: 1 }] }))).rejects.toMatchObject({
+      statusCode: 409,
+      body: { reason: 'comment_changed', ids: [c1.id] },
+    })
+    expect((await latest('implement')).attempt).toBe(1)
+    await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: c1.id, version: 2 }] }))
+    expect((await latest('implement')).feedback).toContain('Use the national calendar instead')
+    const sent = (await (await db()).select().from(reviewComments).where(eq(reviewComments.id, c1.id)))[0]!
+    expect(sent).toMatchObject({ state: 'sent', editedAt: null })
+    // Edited again after it was sent: it opens again and is marked for a fresh look.
+    await edit('Actually, both calendars')
+    const reopened = (await (await db()).select().from(reviewComments).where(eq(reviewComments.id, c1.id)))[0]!
+    expect(reopened).toMatchObject({ state: 'open', version: 3 })
+    expect(reopened.editedAt).not.toBeNull()
+  })
+
+  it('lists members\' comments first, newest first, a page at a time; members only hides the others', async () => {
+    await codeWritten()
+    await openMr('x')
+    const d = await db()
+    const at = (min: number) => new Date(Date.now() - min * 60_000)
+    const a = await comment('a', 'old from a stranger', null, null, 'bot-spammer')
+    const b = await comment('b', 'old from dev', null, null, 'DEV')
+    const c = await comment('c', 'new from a stranger', null, null, 'someone')
+    const e = await comment('e', 'new from pm', null, null, 'pm')
+    for (const [row, min] of [[a, 40], [b, 30], [c, 2], [e, 1]] as const) await d.update(reviewComments).set({ createdAt: at(min) }).where(eq(reviewComments.id, row.id))
+    const item = { id: itemId, projectId }
+    const page1 = await reviewCommentsOf(d, item, { state: 'open', members: 'all', limit: 3, offset: 0 })
+    expect(page1.comments.map((x) => x.body)).toEqual(['new from pm', 'old from dev', 'new from a stranger'])
+    expect(page1.comments.map((x) => x.fromMember)).toEqual([true, true, false])
+    expect(page1).toMatchObject({ total: 4, openCount: 4, doneCount: 0, nonMemberOpen: 2 })
+    const page2 = await reviewCommentsOf(d, item, { state: 'open', members: 'all', limit: 3, offset: 3 })
+    expect(page2.comments.map((x) => x.body)).toEqual(['old from a stranger'])
+    const members = await reviewCommentsOf(d, item, { state: 'open', members: 'only', limit: 20, offset: 0 })
+    expect(members.comments.map((x) => x.body)).toEqual(['new from pm', 'old from dev'])
+    expect(members.total).toBe(2)
+    await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: b.id, version: 1 }] }))
+    const done = await reviewCommentsOf(d, item, { state: 'done', members: 'all', limit: 20, offset: 0 })
+    expect(done.comments).toEqual([expect.objectContaining({ body: 'old from dev', state: 'sent', sentByName: 'dev' })])
+    expect(done).toMatchObject({ openCount: 3, doneCount: 1 })
+  })
+
+  it('stores the digest redacted, and leaves it out of the pack once the item is sensitive or "do not send to AI"', async () => {
+    const token = ['glpat', 'Kd7'.repeat(7)].join('-')
+    const runId = (await claimTask(deps, rc, (await latest('implement')).id)).run.id
+    await getContextPack(deps, rc, runId)
+    await submitResult(deps, rc, { runId, text: 'Done', tests: passing, session: { id: runId, kept: true, digest: { ...digest, tried: `Calling the API with ${token}` } } })
+    const [ws] = await (await db()).select().from(workSessions).where(eq(workSessions.workItemId, itemId))
+    expect(JSON.stringify(ws!.digest)).not.toContain(token)
+    expect(ws!.digest).toMatchObject({ decided: digest.decided })
+    await openMr('x')
+    const c1 = await comment('n1', 'Fix it')
+    const { taskId } = await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: c1.id, version: 1 }] }))
+    await (await db()).update(runners).set({ lastSeenAt: new Date(Date.now() - 5 * 60_000) }).where(eq(runners.id, rc.runner.id))
+    await makeSensitive()
+    const run2 = (await claimTask(deps, rc2, taskId)).run.id
+    const pack = await getContextPack(deps, rc2, run2)
+    expect(pack.session).toEqual({ id: run2, resume: false })
+    expect(pack.text).not.toContain('Where the last agent session left off')
+    expect(pack.text).not.toContain(digest.decided)
+  })
+
+  it('an automatic fix of a sensitive item does not send the job logs', async () => {
+    await codeWritten()
+    await openMr('x')
+    await makeSensitive()
+    await (await db()).update(mergeRequests).set({ pipeline: 'failed' }).where(eq(mergeRequests.id, mrId))
+    await act(pm, (ctx) => ctx.tx.insert(events).values({ projectId, workItemId: itemId, type: 'code.pipeline', actorKind: 'system', payload: { mergeRequestId: mrId, pipelineId: 401, status: 'failed' } }))
+    await autoFixPipeline(deps, { id: mrId })
+    const fix = await latest('implement')
+    expect(fix.attempt).toBe(2)
+    expect(fix.feedback).toContain('The job logs are not shared for this item')
+    const [ev] = await (await db()).select().from(events).where(and(eq(events.workItemId, itemId), eq(events.type, 'code.auto_fix')))
+    expect(ev!.payload).toMatchObject({ jobs: [] })
+    // "Do not send to AI": nothing at all.
+    await backInReview()
+    await (await db()).update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+    await act(pm, (ctx) => ctx.tx.insert(events).values({ projectId, workItemId: itemId, type: 'code.pipeline', actorKind: 'system', payload: { mergeRequestId: mrId, pipelineId: 402, status: 'failed' } }))
+    await autoFixPipeline(deps, { id: mrId })
+    expect((await latest('implement')).attempt).toBe(2)
+  })
+
+  it('nobody waits for a home runner that could not take the follow-up now', async () => {
+    await codeWritten()
+    await openMr('x')
+    const c1 = await comment('n1', 'Fix it')
+    const { taskId } = await act(dev, (ctx) => sendReviewComments(ctx, dev, itemId, { comments: [{ id: c1.id, version: 1 }] }))
+    const d = await db()
+    const others = async () => (await listAvailableTasks(deps, rc2, {})).map((t) => t.taskId)
+    expect(await others()).not.toContain(taskId)
+    // Its owner left the project.
+    await d.delete(projectMembers).where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.personId, dev.id)))
+    expect(await others()).toContain(taskId)
+    await d.insert(projectMembers).values({ projectId, personId: dev.id, roles: ['DEV'] })
+    expect(await others()).not.toContain(taskId)
+    // It lost the capability, or runs on demand only.
+    await d.update(runners).set({ capabilities: ['analyze-repo'] }).where(eq(runners.id, rc.runner.id))
+    expect(await others()).toContain(taskId)
+    await d.update(runners).set({ capabilities: ['code-change'], mode: 'on-demand' }).where(eq(runners.id, rc.runner.id))
+    expect(await others()).toContain(taskId)
+    await d.update(runners).set({ mode: 'unattended' }).where(eq(runners.id, rc.runner.id))
+    expect(await others()).not.toContain(taskId)
+    // It is busy (no free slot): the queue says nothing about waiting, and another runner may claim.
+    await d.insert(agentRuns).values({ taskId: (await latest('investigate')).id, runnerId: rc.runner.id, ownerId: dev.id, state: 'running', heartbeatAt: new Date(), leaseExpiresAt: new Date(Date.now() + 600_000) })
+    expect(await others()).toContain(taskId)
+    const queue = await runnerQueue(d, pm)
+    expect(queue.items.find((i) => i.id === taskId)?.reasons.map((r) => r.code)).not.toContain('waiting_for_home_runner')
+    expect((await claimTask(deps, rc2, taskId)).run.id).toBeTruthy()
   })
 })

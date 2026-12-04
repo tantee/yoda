@@ -1038,6 +1038,10 @@ export const reviewComments = pgTable(
     line: integer('line'),
     url: text('url'),
     state: text('state').notNull().default('open'),
+    /** Bumped on every edit of the text on the code host; the portal sends the version it showed (review of #112). */
+    version: integer('version').notNull().default(1),
+    /** Last edit on the code host; an edited comment needs a fresh look before it goes to the AI. */
+    editedAt: timestamp('edited_at', { withTimezone: true }),
     sentAt: timestamp('sent_at', { withTimezone: true }),
     sentBy: uuid('sent_by').references(() => people.id, { onDelete: 'set null' }),
     sentTaskId: uuid('sent_task_id').references(() => tasks.id, { onDelete: 'set null' }),

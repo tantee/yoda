@@ -292,6 +292,11 @@ describe('pull requests drive the steps like merge requests', () => {
       ['comment:91', 'Any news?', null, null],
       ['review:81', 'Needs a test for weekends', null, null],
     ])
+    // An edit of the conversation comment updates it and bumps its version (review of #112).
+    await ghHook('issue_comment', { action: 'edited', repository, issue: { number: 12, pull_request: {} }, comment: { id: 91, body: 'Any news on the weekend case?', user } })
+    const [edited] = await app.deps.db.select().from(reviewComments).where(eq(reviewComments.externalId, 'comment:91'))
+    expect(edited).toMatchObject({ body: 'Any news on the weekend case?', version: 2 })
+    expect(edited!.editedAt).not.toBeNull()
     // The implement task is the AI's: a failed check sends it back once, with what failed.
     gh.checkRuns.set(sha, [{ status: 'completed', conclusion: 'failure', name: 'unit tests', html_url: 'https://github.com/acme/app/runs/5', output: { title: '2 failed', summary: 'booking.test.ts: weekend' } }])
     await ghHook('check_run', { repository, check_run: { head_sha: sha } })

@@ -23,7 +23,7 @@ import { endAgentRun, listAvailableAgentTasks, lockAgentTask, sweepAgentTasks } 
 import { sweepInfraChanges } from '../infra/changes.js'
 import { taskHasStepFiles } from './step-files.js'
 import { recordPoll } from './queue.js'
-import { homeAllows, waitsForHome } from './sessions.js'
+import { blockingHomes, homeAllows, waitsForHome } from './sessions.js'
 
 /** An authenticated runner and the staff person it acts for. */
 export type RunnerCtx = { runner: RunnerRow; owner: Me }
@@ -108,6 +108,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
   const caps = offered(rc, input).filter((c) => c !== 'agent' && c !== 'agent-write')
   if (caps.length === 0) return { tasks: [], followUps: new Set() }
   const capList = sql.join(caps.map((c) => sql`${c}`), sql`, `)
+  // D8: follow-ups whose home runner (another one) could take them now wait for it, in its window.
+  const blocking = await blockingHomes(deps.db, rc.runner.id, nowOf(deps))
   const visible = rc.owner.isAdmin
     ? undefined
     : sql`exists (select 1 from ${projectMembers} pm where pm.project_id = ${tasks.projectId} and pm.person_id = ${rc.owner.id})`
@@ -130,7 +132,7 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         notParked,
         sql`not ${aiGaveUp}`,
         // D8: a follow-up waits for the runner holding its session while that one is online, for the window.
-        homeAllows(rc.runner.id, nowOf(deps)),
+        homeAllows(nowOf(deps), blocking),
         sql`exists (
           select 1 from jsonb_array_elements(${workflowTemplates.definition} -> 'steps') s,
             jsonb_array_elements(s -> 'tasks') tt

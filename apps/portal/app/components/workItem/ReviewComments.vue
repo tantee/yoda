@@ -1,44 +1,94 @@
 <script setup lang="ts">
-import type { ReviewCommentList } from '@yoda/shared'
+import type { ReviewComment, ReviewCommentList } from '@yoda/shared'
 
 /**
  * D10 "ความเห็นจากการรีวิวโค้ด / Code review comments": comments people left on the item's merge request, with their
  * file and line. They never reach the AI on their own: a DEV, PM or the reviewer picks open ones and presses
  * "ส่งให้ AI แก้" (the code task goes back to the AI, on the runner that wrote it when it is online).
+ * Review of #112: a page at a time (members' comments first, newest first), non-members' comments can be hidden,
+ * an edited comment is marked for a fresh look, and the send names the version shown (an edit since is refused).
  */
 const props = defineProps<{ workItemId: string }>()
 const emit = defineEmits<{ sent: [] }>()
 
+const PAGE = 20
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
 const api = useApi()
 const list = ref<ReviewCommentList | null>(null)
+const open = ref<ReviewComment[]>([])
+const sent = ref<ReviewComment[]>([])
+const sentTotal = ref(0)
 const picked = ref<string[]>([])
+const membersOnly = ref(false)
 const note = ref('')
 const error = ref('')
 const done = ref('')
 const busy = ref(false)
+const more = ref(false)
 const showSent = ref(false)
 
-const open = computed(() => list.value?.comments.filter(c => c.state === 'open') ?? [])
-const sent = computed(() => list.value?.comments.filter(c => c.state !== 'open') ?? [])
+const hasAny = computed(() => !!list.value && list.value.openCount + list.value.doneCount > 0)
+const openMore = computed(() => !!list.value && open.value.length < list.value.total)
 const allPicked = computed(() => open.value.length > 0 && picked.value.length === open.value.length)
 const where = (c: { path: string | null; line: number | null }) => (c.path ? `${c.path}${c.line ? `:${c.line}` : ''}` : t('reviewComments.general'))
+
+const page = (state: 'open' | 'done', offset: number) =>
+  api<ReviewCommentList>(`/work-items/${props.workItemId}/review-comments`, {
+    query: { state, members: membersOnly.value ? 'only' : 'all', limit: PAGE, offset },
+  })
 
 let seq = 0
 async function load() {
   const mine = ++seq
   try {
-    const l = await api<ReviewCommentList>(`/work-items/${props.workItemId}/review-comments`)
+    const l = await page('open', 0)
     if (mine !== seq) return
+    // A pick stays only while its comment is shown with the same text (an edited one needs a fresh look).
+    const before = new Map(open.value.map(c => [c.id, c.version]))
     list.value = l
-    // Keep only picks that are still open.
-    picked.value = picked.value.filter(id => l.comments.some(c => c.id === id && c.state === 'open'))
+    open.value = l.comments
+    picked.value = picked.value.filter(id => l.comments.some(c => c.id === id && c.version === before.get(id)))
     error.value = ''
+    if (showSent.value) await loadSent()
   } catch (e) {
     if (mine === seq) error.value = t(errorKey(e))
   }
 }
+
+async function loadMore() {
+  more.value = true
+  try {
+    const l = await page('open', open.value.length)
+    const seen = new Set(open.value.map(c => c.id))
+    open.value = [...open.value, ...l.comments.filter(c => !seen.has(c.id))]
+    if (list.value) list.value = { ...list.value, total: l.total }
+  } catch (e) {
+    error.value = t(errorKey(e))
+  } finally {
+    more.value = false
+  }
+}
+
+async function loadSent(append = false) {
+  try {
+    const l = await page('done', append ? sent.value.length : 0)
+    sent.value = append ? [...sent.value, ...l.comments] : l.comments
+    sentTotal.value = l.total
+  } catch (e) {
+    error.value = t(errorKey(e))
+  }
+}
+
+async function toggleSent() {
+  showSent.value = !showSent.value
+  if (showSent.value) await loadSent()
+}
+
+watch(membersOnly, () => {
+  picked.value = []
+  void load()
+})
 
 function toggleAll() {
   picked.value = allPicked.value ? [] : open.value.map(c => c.id)
@@ -50,9 +100,11 @@ async function send() {
   done.value = ''
   busy.value = true
   try {
+    const versions = new Map(open.value.map(c => [c.id, c.version]))
+    const comments = picked.value.filter(id => versions.has(id)).map(id => ({ id, version: versions.get(id)! }))
     const out = await api<{ taskId: string; sent: number }>(`/work-items/${props.workItemId}/review-comments/send`, {
       method: 'POST',
-      body: { ids: picked.value, ...(note.value.trim() ? { note: note.value.trim() } : {}) },
+      body: { comments, ...(note.value.trim() ? { note: note.value.trim() } : {}) },
     })
     done.value = t('reviewComments.sentDone', { n: out.sent })
     picked.value = []
@@ -75,7 +127,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div v-if="list && list.comments.length" class="mt-3" data-testid="review-comments">
+  <div v-if="list && hasAny" class="mt-3" data-testid="review-comments">
     <div class="d-flex align-center justify-space-between ga-2">
       <h3 class="rc-label mb-0">{{ t('reviewComments.title') }}</h3>
       <v-btn
@@ -88,6 +140,17 @@ onMounted(load)
       >{{ allPicked ? t('reviewComments.none') : t('reviewComments.all') }}</v-btn>
     </div>
     <p class="text-caption text-medium-emphasis mb-2">{{ t('reviewComments.hint') }}</p>
+    <v-switch
+      v-if="list.nonMemberOpen > 0 || membersOnly"
+      v-model="membersOnly"
+      :label="t('reviewComments.membersOnly', { n: list.nonMemberOpen })"
+      color="primary"
+      density="compact"
+      hide-details
+      inset
+      class="mb-1"
+      data-testid="review-comments-members-only"
+    />
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-2" data-testid="review-comments-error">{{ error }}</v-alert>
     <v-alert v-if="done" type="success" variant="tonal" density="compact" class="mb-2" data-testid="review-comments-done">{{ done }}</v-alert>
 
@@ -104,12 +167,17 @@ onMounted(load)
       />
       <div class="rc-body">
         <div class="text-caption text-medium-emphasis">
-          <code class="rc-where">{{ where(c) }}</code> · {{ c.author }} · {{ dateTime(c.createdAt) }}
+          <code class="rc-where">{{ where(c) }}</code> · {{ c.author }}<span v-if="!c.fromMember"> ({{ t('reviewComments.notMember') }})</span> · {{ dateTime(c.editedAt ?? c.createdAt) }}
           <a v-if="c.url" :href="c.url" target="_blank" rel="noopener noreferrer" class="ml-1">{{ t('reviewComments.open') }}</a>
+          <v-chip v-if="c.editedAt" size="x-small" color="warning" variant="tonal" class="ml-1" data-testid="review-comment-edited">{{ t('reviewComments.edited') }}</v-chip>
         </div>
         <div class="rc-text text-body-2">{{ c.body }}</div>
       </div>
     </div>
+
+    <v-btn v-if="openMore" size="x-small" variant="text" class="px-0" :loading="more" data-testid="review-comments-more" @click="loadMore">
+      {{ t('reviewComments.more', { n: list.total - open.length }) }}
+    </v-btn>
 
     <template v-if="list.canSend && open.length">
       <v-textarea
@@ -139,9 +207,9 @@ onMounted(load)
     </template>
     <p v-else-if="open.length && list.why" class="text-caption text-medium-emphasis mt-1 mb-0" data-testid="review-comments-why">{{ t(`reviewComments.why.${list.why}`) }}</p>
 
-    <template v-if="sent.length">
-      <v-btn size="x-small" variant="text" class="px-0 mt-1" :aria-expanded="showSent" data-testid="review-comments-show-sent" @click="showSent = !showSent">
-        {{ showSent ? t('reviewComments.hideSent') : t('reviewComments.showSent', { n: sent.length }) }}
+    <template v-if="list.doneCount">
+      <v-btn size="x-small" variant="text" class="px-0 mt-1" :aria-expanded="showSent" data-testid="review-comments-show-sent" @click="toggleSent">
+        {{ showSent ? t('reviewComments.hideSent') : t('reviewComments.showSent', { n: list.doneCount }) }}
       </v-btn>
       <div v-if="showSent">
         <div v-for="c in sent" :key="c.id" class="rc-item rc-item--sent" data-testid="review-comment-sent">
@@ -153,6 +221,9 @@ onMounted(load)
             <div class="rc-text text-body-2">{{ c.body }}</div>
           </div>
         </div>
+        <v-btn v-if="sent.length < sentTotal" size="x-small" variant="text" class="px-0" data-testid="review-comments-more-sent" @click="loadSent(true)">
+          {{ t('reviewComments.more', { n: sentTotal - sent.length }) }}
+        </v-btn>
       </div>
     </template>
   </div>

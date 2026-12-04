@@ -1,5 +1,6 @@
 import {
   ReviewCommentList,
+  ReviewCommentQuery,
   SendReviewCommentsInput,
   TaskAssign,
   TaskDiscussionCreate,
@@ -17,7 +18,9 @@ import {
   type Me,
 } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
+import { eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { workItems } from '../db/schema.js'
 import { notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { getDiscussion } from '../discussions/queries.js'
 import { raiseFromTask } from '../discussions/service.js'
@@ -219,9 +222,12 @@ export function workRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     await requireWorkItemVisible(db(), request.me, id)
-    const comments = await reviewCommentsOf(db(), id)
+    const q = ReviewCommentQuery.parse(request.query ?? {})
+    const [item] = await db().select({ id: workItems.id, projectId: workItems.projectId }).from(workItems).where(eq(workItems.id, id))
+    if (!item) throw notFound()
+    const page = await reviewCommentsOf(db(), item, q)
     const { canSend, why } = await sendState(db(), request.me, id)
-    return ReviewCommentList.parse({ comments, canSend, why })
+    return ReviewCommentList.parse({ ...page, canSend, why })
   })
 
   /**

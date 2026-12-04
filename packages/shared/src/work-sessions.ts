@@ -97,11 +97,35 @@ export const ReviewComment = z.object({
   createdAt: z.string(),
   sentAt: z.string().nullable(),
   sentByName: z.string().nullable(),
+  /** Bumped on each edit on the code host; sending names the version shown, and a newer one is refused. */
+  version: z.number().int().min(1),
+  /** Edited on the code host (an edited sent comment opens again): it needs a fresh look before it is sent. */
+  editedAt: z.string().nullable(),
+  /** The author's code host login matches a member of the item's project (by username). */
+  fromMember: z.boolean(),
 })
 export type ReviewComment = z.infer<typeof ReviewComment>
 
+/** `GET /work-items/:id/review-comments`: one page, newest first (members' comments before others'). */
+export const ReviewCommentQuery = z.object({
+  /** `open` (default): still to send; `done`: sent or resolved. */
+  state: z.enum(['open', 'done']).default('open'),
+  /** `only`: hide comments by people who are not members of the project. */
+  members: z.enum(['all', 'only']).default('all'),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).max(10_000).default(0),
+})
+export type ReviewCommentQuery = z.infer<typeof ReviewCommentQuery>
+
 export const ReviewCommentList = z.object({
   comments: z.array(ReviewComment),
+  /** Comments matching the query (all pages). */
+  total: z.number().int(),
+  /** Open and done comments of the item (for the counts), whatever the query. */
+  openCount: z.number().int(),
+  doneCount: z.number().int(),
+  /** Open comments by non-members (what "members only" hides). */
+  nonMemberOpen: z.number().int(),
   /** The viewer may send open comments to the AI now (a DEV, PM or the reviewer, while the code review is open). */
   canSend: z.boolean(),
   /** Why it cannot (`review_not_open`, `code_task_busy`, `no_code_task`, `not_allowed`), for the portal's hint. */
@@ -110,7 +134,11 @@ export const ReviewCommentList = z.object({
 export type ReviewCommentList = z.infer<typeof ReviewCommentList>
 
 export const SendReviewCommentsInput = z.object({
-  ids: z.array(z.string().uuid()).min(1).max(50),
+  /** The comments with the version the sender saw: an edit since then refuses the send (`comment_changed`). */
+  comments: z
+    .array(z.object({ id: z.string().uuid(), version: z.number().int().min(1) }))
+    .min(1)
+    .max(50),
   /** An optional note from the sender, sent with the comments. */
   note: z.string().max(2000).optional(),
 })

@@ -25,11 +25,18 @@ working as before (always a fresh session).
 - **Review comments (D10).** GitLab MR notes and GitHub PR comments, reviews and review comments are stored with their
   file and line and listed on the item's **Code** card. A DEV, a PM or the code review's assignee picks open ones and
   presses **ส่งให้ AI แก้**; that closes the open code review as *changes* and gives the code task a new attempt with
-  the comments (redacted). **Request changes** also sends the open comments.
+  the comments (redacted). **Request changes** also sends the open comments. The list shows members' comments
+  first, newest first, 20 at a time, and can hide non-members' comments. A comment edited on the code host is
+  marked **แก้ไขแล้ว — ต้องดูใหม่** (a sent one opens again), and a send names the version shown: an edit since then
+  refuses it (`comment_changed`).
 - **Automatic pipeline fixes (D10).** A failed pipeline (GitLab) or failed checks (GitHub) on an item's open merge
   request send the code task back to the AI with the failed jobs' log tails, once per pipeline and at most twice per
   item per day (**Runners → settings → AI fixes failed pipelines**, on by default). Past the limit the timeline says
-  *Automatic pipeline fix skipped*.
+  *Automatic pipeline fix skipped*. A sensitive defect's job logs are neither read nor sent.
+- **Guards on the session digest and the affinity.** The digest is stored redacted and left out of the pack when the
+  item is (or became) a sensitive defect or its project is "do not send to AI". Nobody waits for a home runner that
+  could not take the follow-up now (offline, on demand, without `code-change`, at capacity, outside its hours, paused,
+  or its owner no longer a project member).
 - Sandboxed checks, the write policy and git isolation apply unchanged to resumed runs.
 
 ## 1.43.0 — 2026-12-04

@@ -5599,7 +5599,12 @@
       "code_task_busy": "The AI is working on the code now. Send once this round is done.",
       "code_task_not_ai": "A person does this code task, not the AI.",
       "no_code_task": "This item has no code step.",
-      "nothing_to_send": "The picked comments were already sent."
-    }
+      "nothing_to_send": "The picked comments were already sent.",
+      "comment_changed": "A comment was edited after you opened it. Read the new text and pick it again."
+    },
+    "membersOnly": "Project members only (hides {n} from others)",
+    "notMember": "not a member",
+    "edited": "Edited — needs a fresh look",
+    "more": "Show more ({n})"
   }
 }

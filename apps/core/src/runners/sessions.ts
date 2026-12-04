@@ -1,9 +1,10 @@
-import { KEEP_IDLE_DAYS, renderDigest, runnerReaches, type KeptSessionsInput, type PackSession, type RunSessionReport } from '@yoda/shared'
+import { KEEP_IDLE_DAYS, redactLog, renderDigest, runnerReaches, type KeptSessionsInput, type PackSession, type RunSessionReport, type SessionDigest } from '@yoda/shared'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { mergeRequests, runners, runnerSettings, tasks, workItems, workSessions } from '../db/schema.js'
+import { mergeRequests, people, projectMembers, projects, runners, runnerSettings, tasks, workItems, workSessions } from '../db/schema.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import type { RunnerCtx } from './claims.js'
+import { checkSafeguards } from './safeguards.js'
 
 type Conn = Db | Tx
 
@@ -46,32 +47,63 @@ export async function startHomeWindow(tx: Tx, discussionIds: string[]): Promise<
 }
 
 /**
- * The claim gate (an SQL condition on `tasks`): the task has no home runner in its window, or `runnerId` is that
- * runner, or the home runner is offline (not heard from for 2 minutes), revoked or paused.
+ * Could the home runner take a follow-up in `projectId` right now (review of #112)? Online (heard from in the last
+ * 2 minutes), unattended, with the `code-change` capability, its owner still a member of the project (or an admin),
+ * and the usual safeguards passing: no pause, within its working hours, a free slot, AI allowed and budget left.
+ * Otherwise nobody waits for it.
  */
-export function homeAllows(runnerId: string, now: Date) {
-  const at = now.toISOString()
-  const online = new Date(now.getTime() - HOME_ONLINE_MS).toISOString()
-  return sql`(
-    ${tasks.homeRunnerId} is null or ${tasks.homeRunnerId} = ${runnerId} or ${tasks.homeUntil} is null or ${tasks.homeUntil} <= ${at}::timestamptz
-    or not exists (
-      select 1 from ${runners} hr where hr.id = ${tasks.homeRunnerId}
-        and hr.revoked_at is null and not hr.paused and hr.last_seen_at > ${online}::timestamptz
-    )
+export async function homeReady(db: Conn, homeRunnerId: string, projectId: string, now: Date): Promise<typeof runners.$inferSelect | null> {
+  const [home] = await db.select().from(runners).where(eq(runners.id, homeRunnerId))
+  if (!home || home.revokedAt || home.paused || !home.lastSeenAt || now.getTime() - home.lastSeenAt.getTime() >= HOME_ONLINE_MS) return null
+  if (home.mode !== 'unattended' || !home.capabilities.includes('code-change')) return null
+  const [owner] = await db.select({ isAdmin: people.isAdmin }).from(people).where(eq(people.id, home.ownerId))
+  if (!owner) return null
+  if (!owner.isAdmin) {
+    const [m] = await db
+      .select({ id: projectMembers.personId })
+      .from(projectMembers)
+      .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.personId, home.ownerId)))
+    if (!m) return null
+  }
+  const refusal = await checkSafeguards(db as Tx, { runner: home } as RunnerCtx, { unattended: true, projectId, now })
+  return refusal ? null : home
+}
+
+/** Home runners other than `runnerId` that hold open follow-ups in their window and could take them now. */
+export async function blockingHomes(db: Conn, runnerId: string, now: Date): Promise<{ runnerId: string; projectId: string }[]> {
+  const pairs = await db
+    .select({ runnerId: tasks.homeRunnerId, projectId: tasks.projectId })
+    .from(tasks)
+    .where(and(eq(tasks.state, 'open'), sql`${tasks.homeRunnerId} is not null and ${tasks.homeRunnerId} <> ${runnerId}`, sql`${tasks.homeUntil} > ${now.toISOString()}::timestamptz`))
+    .groupBy(tasks.homeRunnerId, tasks.projectId)
+  const out: { runnerId: string; projectId: string }[] = []
+  for (const p of pairs) if (p.runnerId && (await homeReady(db, p.runnerId, p.projectId, now))) out.push({ runnerId: p.runnerId, projectId: p.projectId })
+  return out
+}
+
+/**
+ * The list gate (an SQL condition on `tasks`): hides a follow-up whose home runner is one of `blocking` (in its
+ * window and able to take it now, `blockingHomes`).
+ */
+export function homeAllows(now: Date, blocking: { runnerId: string; projectId: string }[]) {
+  if (!blocking.length) return sql`true`
+  const pairs = sql.join(blocking.map((b) => sql`(${b.runnerId}::uuid, ${b.projectId}::uuid)`), sql`, `)
+  return sql`not (
+    ${tasks.homeUntil} is not null and ${tasks.homeUntil} > ${now.toISOString()}::timestamptz
+    and (${tasks.homeRunnerId}, ${tasks.projectId}) in (${pairs})
   )`
 }
 
 /** Does the task wait for its home runner now (for a runner other than `runnerId`)? Its name and window end when so. */
 export async function waitsForHome(
   db: Conn,
-  task: { homeRunnerId: string | null; homeUntil: Date | null },
+  task: { homeRunnerId: string | null; homeUntil: Date | null; projectId: string },
   runnerId: string | null,
   now: Date,
 ): Promise<{ runner: string; runnerId: string; until: Date } | null> {
   if (!task.homeRunnerId || task.homeRunnerId === runnerId || !task.homeUntil || task.homeUntil <= now) return null
-  const [home] = await db.select().from(runners).where(eq(runners.id, task.homeRunnerId))
-  if (!home || home.revokedAt || home.paused || !home.lastSeenAt || now.getTime() - home.lastSeenAt.getTime() >= HOME_ONLINE_MS) return null
-  return { runner: home.name, runnerId: home.id, until: task.homeUntil }
+  const home = await homeReady(db, task.homeRunnerId, task.projectId, now)
+  return home ? { runner: home.name, runnerId: home.id, until: task.homeUntil } : null
 }
 
 /**
@@ -94,9 +126,27 @@ export async function packSession(
     await db.update(workSessions).set({ lastUsedAt: sql`now()` }).where(eq(workSessions.id, ws.id))
     return { session: { id: ws.sessionId, resume: true }, digest: null }
   }
-  const digest = ws?.digest ? renderDigest(ws.digest) : ''
+  if (!ws?.digest || !(await digestAllowed(db, task.workItemId))) return { session: { id: run.id, resume: false }, digest: null }
+  const digest = renderDigest(ws.digest)
   return { session: { id: run.id, resume: false }, digest: digest || null }
 }
+
+/**
+ * May the item's stored digest go to an agent now (review of #112)? Not when the item is (or became) a sensitive
+ * defect, or its project is "do not send to AI": the check runs when the pack is built, not only when it was stored.
+ */
+async function digestAllowed(db: Conn, workItemId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ noAi: projects.noAi })
+    .from(workItems)
+    .innerJoin(projects, eq(projects.id, workItems.projectId))
+    .where(eq(workItems.id, workItemId))
+  if (!row || row.noAi) return false
+  return (await sensitiveDefectIds(db, [workItemId])).size === 0
+}
+
+/** The digest as stored: each part redacted (tokens, keys, passwords, ID and HN numbers) like any runner log. */
+export const redactDigest = (d: SessionDigest): SessionDigest => ({ decided: redactLog(d.decided), tried: redactLog(d.tried), open: redactLog(d.open) })
 
 /**
  * A code run's session after `submit_result` (or a question that parked it): this runner holds it when it kept the
@@ -109,8 +159,8 @@ export async function recordSession(
   branch: string | null,
   report: RunSessionReport,
 ): Promise<void> {
-  const sensitive = (await sensitiveDefectIds(tx, [task.workItemId])).size > 0
-  const digest = !sensitive && report.digest ? report.digest : null
+  const sensitive = !(await digestAllowed(tx, task.workItemId))
+  const digest = !sensitive && report.digest ? redactDigest(report.digest) : null
   await tx
     .insert(workSessions)
     .values({

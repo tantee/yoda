@@ -1,7 +1,7 @@
-import { REVIEW_COMMENT_MAX, ReviewComment, redactLog, reviewFeedback } from '@yoda/shared'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { REVIEW_COMMENT_MAX, ReviewComment, redactLog, reviewFeedback, type ReviewCommentQuery } from '@yoda/shared'
+import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { mergeRequests, people, reviewComments } from '../db/schema.js'
+import { mergeRequests, people, projectMembers, reviewComments } from '../db/schema.js'
 import { stripCommentMarkers } from '../gitlab/issue-section.js'
 
 type Conn = Db | Tx
@@ -20,9 +20,10 @@ export type IncomingReviewComment = {
 }
 
 /**
- * D10: records a review comment on a work item's merge request (once per host comment id; an edit updates an open
- * one). It is never sent to the AI here: only a member's "send to AI" or a `changes` decision does that. Empty
- * bodies are ignored. Returns true when something was stored.
+ * D10: records a review comment on a work item's merge request (once per host comment id). It is never sent to the
+ * AI here: only a member's "send to AI" or a `changes` decision does that. Empty bodies are ignored. An edit on the
+ * code host that changes the text bumps `version` and sets `editedAt`; an edited comment that was already sent opens
+ * again ("แก้ไขแล้ว — ต้องดูใหม่"), since the AI got the old text. Returns true when something was stored.
  */
 export async function recordReviewComment(tx: Tx, c: IncomingReviewComment): Promise<boolean> {
   const body = [...stripCommentMarkers(c.body).trim()].slice(0, REVIEW_COMMENT_MAX).join('')
@@ -42,41 +43,82 @@ export async function recordReviewComment(tx: Tx, c: IncomingReviewComment): Pro
     .values(values)
     .onConflictDoUpdate({
       target: [reviewComments.mergeRequestId, reviewComments.externalId],
-      set: { body: values.body, path: values.path, line: values.line },
-      // A comment already sent keeps the text that went to the AI.
-      setWhere: sql`${reviewComments.state} = 'open'`,
+      set: {
+        body: values.body,
+        path: values.path,
+        line: values.line,
+        version: sql`${reviewComments.version} + 1`,
+        editedAt: sql`now()`,
+        state: 'open',
+      },
+      // Only a real change of the text (a host re-sending the same note changes nothing); resolved ones stay so.
+      setWhere: sql`${reviewComments.body} is distinct from excluded.body and ${reviewComments.state} in ('open', 'sent')`,
     })
     .returning({ id: reviewComments.id })
   return rows.length > 0
 }
 
-/** The work item's review comments, oldest first, with the sender's name once sent. */
-export async function reviewCommentsOf(db: Conn, workItemId: string): Promise<ReviewComment[]> {
+/** The comment's author matches a member of `projectId` (code host login = portal username, ignoring case). */
+const fromMember = (projectId: string) => sql<boolean>`exists (
+  select 1 from ${projectMembers} pm join ${people} p on p.id = pm.person_id
+  where pm.project_id = ${projectId} and lower(p.username) = lower(${reviewComments.author})
+)`
+
+export type ReviewCommentPage = { comments: ReviewComment[]; total: number; openCount: number; doneCount: number; nonMemberOpen: number }
+
+/**
+ * One page of the work item's review comments (review of #112: a busy merge request must not bury the useful ones):
+ * open or done, members' comments first, then newest first; `members: 'only'` hides the others.
+ */
+export async function reviewCommentsOf(db: Conn, item: { id: string; projectId: string }, q: ReviewCommentQuery): Promise<ReviewCommentPage> {
+  const member = fromMember(item.projectId)
+  const where: SQL[] = [eq(reviewComments.workItemId, item.id)]
+  where.push(q.state === 'open' ? eq(reviewComments.state, 'open') : sql`${reviewComments.state} <> 'open'`)
+  if (q.members === 'only') where.push(member)
   const rows = await db
-    .select({ c: reviewComments, mrIid: mergeRequests.mrIid, mrUrl: mergeRequests.url, sentByName: people.displayName })
+    .select({ c: reviewComments, mrIid: mergeRequests.mrIid, mrUrl: mergeRequests.url, sentByName: people.displayName, fromMember: member })
     .from(reviewComments)
     .innerJoin(mergeRequests, eq(mergeRequests.id, reviewComments.mergeRequestId))
     .leftJoin(people, eq(people.id, reviewComments.sentBy))
-    .where(eq(reviewComments.workItemId, workItemId))
-    .orderBy(asc(reviewComments.createdAt), asc(reviewComments.id))
-    .limit(500)
-  return rows.map(({ c, mrIid, mrUrl, sentByName }) =>
-    ReviewComment.parse({
-      id: c.id,
-      mergeRequestId: c.mergeRequestId,
-      mrIid,
-      mrUrl,
-      author: c.author,
-      body: c.body,
-      path: c.path,
-      line: c.line,
-      url: c.url,
-      state: c.state,
-      createdAt: c.createdAt.toISOString(),
-      sentAt: c.sentAt?.toISOString() ?? null,
-      sentByName: sentByName ?? null,
-    }),
-  )
+    .where(and(...where))
+    .orderBy(desc(member), desc(sql`coalesce(${reviewComments.editedAt}, ${reviewComments.createdAt})`), desc(reviewComments.id))
+    .limit(q.limit)
+    .offset(q.offset)
+  const [counts] = await db
+    .select({
+      total: sql<number>`count(*) filter (where ${and(...where)})::int`,
+      open: sql<number>`count(*) filter (where ${reviewComments.state} = 'open')::int`,
+      done: sql<number>`count(*) filter (where ${reviewComments.state} <> 'open')::int`,
+      nonMemberOpen: sql<number>`count(*) filter (where ${reviewComments.state} = 'open' and not ${member})::int`,
+    })
+    .from(reviewComments)
+    .where(eq(reviewComments.workItemId, item.id))
+  return {
+    comments: rows.map(({ c, mrIid, mrUrl, sentByName, fromMember }) =>
+      ReviewComment.parse({
+        id: c.id,
+        mergeRequestId: c.mergeRequestId,
+        mrIid,
+        mrUrl,
+        author: c.author,
+        body: c.body,
+        path: c.path,
+        line: c.line,
+        url: c.url,
+        state: c.state,
+        createdAt: c.createdAt.toISOString(),
+        sentAt: c.sentAt?.toISOString() ?? null,
+        sentByName: sentByName ?? null,
+        version: c.version,
+        editedAt: c.editedAt?.toISOString() ?? null,
+        fromMember: !!fromMember,
+      }),
+    ),
+    total: counts?.total ?? 0,
+    openCount: counts?.open ?? 0,
+    doneCount: counts?.done ?? 0,
+    nonMemberOpen: counts?.nonMemberOpen ?? 0,
+  }
 }
 
 /** Open comments of the item (all, or the `ids` given), locked for sending. */
@@ -102,6 +144,6 @@ export async function markSent(tx: Tx, ids: string[], taskId: string | null, by:
   if (!ids.length) return
   await tx
     .update(reviewComments)
-    .set({ state: 'sent', sentAt: sql`now()`, sentBy: by, sentTaskId: taskId })
+    .set({ state: 'sent', sentAt: sql`now()`, sentBy: by, sentTaskId: taskId, editedAt: null })
     .where(and(inArray(reviewComments.id, ids), eq(reviewComments.state, 'open')))
 }

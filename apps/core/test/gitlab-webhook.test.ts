@@ -313,11 +313,17 @@ describe('gitlab webhook', () => {
       expect((await app.deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.workItemId, id))).filter((e) => e.sourceKind === 'gitlab')).toHaveLength(0)
       await hook(pipeline({ id: 401, status: 'failed' }))
       expect(sent.filter((j) => j.name === 'code-auto-fix')).toHaveLength(1)
-      const shown = (await call(dev, 'GET', `/work-items/${id}/review-comments`)).json() as { comments: { body: string; mrIid: number }[]; canSend: boolean }
-      expect(shown.comments.map((c) => [c.body, c.mrIid])).toEqual([
-        ['ใช้ index แทน (แก้)', 5],
-        ['Looks good overall', 5],
+      type Shown = { comments: { body: string; mrIid: number; version: number; editedAt: string | null; fromMember: boolean }[]; total: number; nonMemberOpen: number }
+      const shown = (await call(dev, 'GET', `/work-items/${id}/review-comments`)).json() as Shown
+      // Newest first (an edit counts as new); the edit bumped the version (review of #112).
+      expect(shown.comments.map((c) => [c.body, c.mrIid, c.version, !!c.editedAt, c.fromMember])).toEqual([
+        ['Looks good overall', 5, 1, false, false],
+        ['ใช้ index แทน (แก้)', 5, 2, true, false],
       ])
+      expect(shown).toMatchObject({ total: 2, nonMemberOpen: 2 })
+      const members = (await call(dev, 'GET', `/work-items/${id}/review-comments?members=only&limit=10`)).json() as Shown
+      expect(members).toMatchObject({ comments: [], total: 0 })
+      expect((await call(dev, 'GET', `/work-items/${id}/review-comments?limit=500`)).statusCode).toBe(400)
     })
 
     it('records a developer note on the portal issue as an event and a draft knowledge entry', async () => {

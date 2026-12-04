@@ -383,7 +383,9 @@ parks on `ask_human`), listed in `<workRoot>/kept-sessions.json` (0600). Core re
 code task (`work_sessions`: runner, session id, branch, digest) and, for a follow-up attempt (a change request,
 review comments a member sent, a failed pipeline, an answer), sets the task's *home runner* for the admin's affinity
 window (**Runners → settings**, 10 minutes by default). While the home runner is online, other runners do not see the
-task and the queue says `waiting_for_home_runner`.
+task and the queue says `waiting_for_home_runner`. Nobody waits for a home runner that could not take the task now:
+offline, on demand, without `code-change`, at capacity, outside its working hours, paused, or whose owner is no
+longer a member of the project.
 
 - The context pack has `session: { id, resume }`. With `resume: true` the runner takes the kept worktree back,
   fetches the branch (fast-forwarding commits someone pushed on top, or resetting to a rewritten branch, and telling
@@ -391,7 +393,9 @@ task and the queue says `waiting_for_home_runner`.
   one in the same worktree. With `resume: false` it starts fresh in a new worktree and the pack's handover has
   **Where the last agent session left off**.
 - The agent ends each code run with a digest (`<!--yoda-digest {"decided":[],"tried":[],"open":[]}-->`) that the runner
-  strips from the summary and reports with the result; core keeps it for the next runner (not for sensitive defects).
+  strips from the summary and reports with the result; core keeps it redacted (like runner logs) for the next runner,
+  and leaves it out of the pack when the item is (or has since become) a sensitive defect or its project is "do not
+  send to AI".
 - Every 30 minutes the runner sweeps: it keeps the newest kept worktrees within `"keepWorktreesGb"` (config, default
   10, 0 keeps none), then calls `kept_sessions` and drops what core says is done: the item is no longer active, its
   merge requests on the branch are all merged or closed, or the session has been idle for 7 days. Dropping removes
