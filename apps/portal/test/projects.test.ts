@@ -9,6 +9,7 @@ import {
   loadBars,
   pageCount,
   projectRows,
+  showsCoordinatorNote,
   workItemFilterOptions,
 } from '../app/utils/projects'
 
@@ -166,5 +167,14 @@ describe('knowledge helpers', () => {
     expect(pageCount(0, 10)).toBe(1)
     expect(pageCount(10, 10)).toBe(1)
     expect(pageCount(11, 10)).toBe(2)
+  })
+})
+
+describe('showsCoordinatorNote', () => {
+  it('notes department-wide proposals for the shared space\'s coordinator only', () => {
+    expect(showsCoordinatorNote(true, ['PM'])).toBe(true)
+    expect(showsCoordinatorNote(true, ['PM', 'BA'])).toBe(true)
+    expect(showsCoordinatorNote(true, ['MEMBER'])).toBe(false)
+    expect(showsCoordinatorNote(false, ['PM'])).toBe(false)
   })
 })

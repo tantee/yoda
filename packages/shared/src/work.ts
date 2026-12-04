@@ -162,6 +162,7 @@ export const BUILTIN_REQUEST_TYPES = [
   'research',
   'release',
   'incident',
+  'task',
 ] as const
 
 /**
@@ -684,6 +685,11 @@ export const EventType = z.enum([
   'work_item.step_added',
   /** A person moved the open item to a newer version of its workflow (D8; payload `{ key, from, to }`). */
   'work_item.version_moved',
+  /**
+   * The item moved from the shared space (งานส่วนกลาง) to a project, with its history (1.43.0; payload `{ fromProjectId,
+   * fromName, toProjectId, toName, ownerFrom?, ownerTo?, newProject? }`, the reason as the event reason).
+   */
+  'work_item.moved',
   /** A task passed its service level (payload `{ kind: 'respond' | 'complete' }`). */
   'task.sla_breached',
   'task.created', 'task.proposed', 'task.assigned', 'task.unassigned', 'task.started', 'task.accepted', 'task.rejected',
@@ -773,6 +779,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled', 'work_item.reopened',
   'work_item.sent_back', 'work_item.returned', 'task.tests_overridden',
   'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
+  'work_item.moved',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'code.mr_opened', 'code.mr_merged',
   'task.accepted', 'task.rejected',

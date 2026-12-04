@@ -28,9 +28,9 @@ const defs = readdirSync(dir)
 const def = (key: string) => defs.find((d) => d.key === key)!
 
 describe('the built-in library', () => {
-  it('has the twelve workflows, each valid', () => {
+  it('has the thirteen workflows, each valid', () => {
     expect(defs.map((d) => d.key).sort()).toEqual([
-      'access-request', 'bug-fix', 'data-request', 'defect', 'document', 'incident', 'infra-change', 'new-feature', 'quick-change', 'release', 'research', 'software-change',
+      'access-request', 'bug-fix', 'data-request', 'defect', 'document', 'incident', 'infra-change', 'new-feature', 'quick-change', 'quick-task', 'release', 'research', 'software-change',
     ])
     for (const d of defs) expect(validateTemplate(d), d.key).toEqual([])
   })

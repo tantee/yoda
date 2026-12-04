@@ -23,6 +23,7 @@ import { and, desc, eq, gt, ne, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { HttpError, invalidState, requireAdmin } from '../auth/plugin.js'
 import { departmentSettings, localAdmins, localSessions, people } from '../db/schema.js'
+import { syncSharedSpace } from '../projects/shared-space.js'
 import {
   adminById,
   adminView,
@@ -429,6 +430,7 @@ export function recoveryRoutes(app: FastifyInstance): void {
     const [known] = await app.deps.db.select({ id: people.id }).from(people).where(eq(people.username, username)).limit(1)
     if (!known && !preGrant) throw new HttpError(409, { error: 'setting_locked', key: 'oidc.bootstrapAdmins', reason: 'env', envName: 'BOOTSTRAP_ADMINS' })
     const granted = await app.deps.db.update(people).set({ isAdmin: true }).where(eq(people.username, username)).returning({ id: people.id })
+    for (const g of granted) await syncSharedSpace(app.deps, g.id)
     if (preGrant) {
       const list = s.store.get('oidc.bootstrapAdmins') ?? []
       if (!list.includes(username)) await s.store.setFromRecovery('oidc.bootstrapAdmins', [...list, username], actorOf(request, s.admin))
@@ -455,7 +457,8 @@ export function recoveryRoutes(app: FastifyInstance): void {
     if ((r?.mine ?? 0) > 0 && (r?.others ?? 0) === 0 && !body.confirmLastAdmin) throw invalidState('last_admin')
     // Told before the change, so the person losing admin hears of it too.
     await used(request, s.admin, s.store, 'recovery.admin_revoke', `ถอนสิทธิ์ผู้ดูแลพอร์ทัลของ ${username}`, { username })
-    await app.deps.db.update(people).set({ isAdmin: false }).where(eq(people.username, username))
+    const revoked = await app.deps.db.update(people).set({ isAdmin: false }).where(eq(people.username, username)).returning({ id: people.id })
+    for (const g of revoked) await syncSharedSpace(app.deps, g.id)
     const list = s.store.get('oidc.bootstrapAdmins') ?? []
     if (list.includes(username) && s.store.recoveryWritable('oidc.bootstrapAdmins')) {
       await s.store.setFromRecovery('oidc.bootstrapAdmins', list.filter((u) => u !== username), actorOf(request, s.admin))

@@ -70,6 +70,7 @@ import { endRun, meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { branchFor } from '../src/runners/work.js'
 import { seedTemplates } from '../src/workflow/seed.js'
+import { ensureSharedSpace } from '../src/projects/shared-space.js'
 import { isoWeek } from '../src/status/weekly.js'
 
 // ---------------------------------------------------------------- safety
@@ -444,7 +445,7 @@ type ItemSpec = {
   project: string
   title: string
   description: string
-  template: 'software-change' | 'bug-fix'
+  template: 'software-change' | 'bug-fix' | 'document' | 'data-request' | 'quick-task' | 'research'
   priority: 'low' | 'normal' | 'high' | 'urgent'
   requester?: string
   owner?: string
@@ -619,6 +620,9 @@ async function main(): Promise<void> {
     await db.insert(projectMembers).values(p.members.map(([u, roles]) => ({ projectId: row!.id, personId: P[u]!.id, roles })))
   }
   await db.update(departmentSettings).set({ aiBudgetUsd: '20.00', updatedBy: P.somchai!.id }).where(eq(departmentSettings.id, 1))
+  // The shared space (งานส่วนกลาง, 1.43.0): every staff member, admins as its coordinators.
+  PR.shared = await ensureSharedSpace(db)
+  PROJECT_PM[PR.shared] = 'somchai'
 
   // GitLab repos (placeholder example.org URLs; ids 1.. match `pnpm fake-gitlab` with FAKE_GITLAB_PROJECTS).
   const REPOS: [string, number, string][] = [
@@ -851,6 +855,26 @@ async function main(): Promise<void> {
       scenario: async (id) => {
         await drive(id, 'qc')
       },
+    },
+    {
+      key: 'shared-slides', project: 'shared', title: 'สไลด์สรุปผลงานฝ่าย IT ไตรมาส 4', template: 'document', priority: 'normal', requester: 'nurse1', target: 6, age: [3, 1],
+      description: 'สไลด์ 10 หน้าสำหรับประชุมกรรมการบริหาร สรุปโครงการที่ปิดแล้วและงานที่กำลังทำ',
+      scenario: async () => {},
+    },
+    {
+      key: 'shared-data', project: 'shared', title: 'ขอจำนวนผู้ใช้ระบบนัดหมายรายเดือน', template: 'data-request', priority: 'normal', target: 10, age: [2, 1],
+      description: 'จำนวนผู้ใช้ที่นัดหมายผ่านระบบต่อเดือน ย้อนหลัง 12 เดือน ไม่ต้องมีข้อมูลผู้ป่วยรายบุคคล',
+      scenario: async () => {},
+    },
+    {
+      key: 'shared-task', project: 'shared', title: 'ตั้งค่าเครื่องพิมพ์ห้องประชุมชั้น 3', template: 'quick-task', priority: 'high', target: 1, age: [1, 0],
+      description: 'เครื่องพิมพ์ใหม่ในห้องประชุมยังพิมพ์จากโน้ตบุ๊กไม่ได้',
+      scenario: async () => {},
+    },
+    {
+      key: 'shared-research', project: 'shared', title: 'ศึกษาระบบจองห้องประชุมสำเร็จรูป', template: 'research', priority: 'low', age: [4, 2],
+      description: 'เปรียบเทียบระบบจองห้องประชุม 3 ตัว ราคา การเชื่อมปฏิทิน และการเข้าใช้ด้วยบัญชีโรงพยาบาล',
+      scenario: async () => {},
     },
     {
       key: 'portal-done', project: 'portal', title: 'หน้า FAQ การชำระเงิน', template: 'software-change', priority: 'low', requester: 'nurse1', target: -30, age: [70, 33],

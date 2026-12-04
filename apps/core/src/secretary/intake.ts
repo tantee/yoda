@@ -101,20 +101,24 @@ export async function intakeCatalog(db: Conn): Promise<Map<IntakeRequestType, In
 
 /**
  * Projects a request may be filed in: for staff, their active projects; for requesters, the active projects
- * their earlier requests went to. "Do not send to AI" projects never appear.
+ * their earlier requests went to, and the shared space (งานส่วนกลาง), open to everyone's requests. "Do not send to
+ * AI" projects never appear. The shared space comes first.
  */
 export async function intakeProjects(db: Conn, me: Me): Promise<{ id: string; name: string; autonomy: string; aiIntake: boolean | null }[]> {
   const cols = { id: projects.id, name: projects.name, autonomy: projects.autonomy, aiIntake: projects.aiIntake }
   const where = and(eq(projects.status, 'active'), eq(projects.noAi, false))
+  const sharedFirst = sql`${projects.kind} = 'shared' desc`
   if (me.isStaff) {
-    return db.select(cols).from(projectMembers).innerJoin(projects, eq(projects.id, projectMembers.projectId)).where(and(where, eq(projectMembers.personId, me.id))).orderBy(asc(projects.name))
+    return db.select(cols).from(projectMembers).innerJoin(projects, eq(projects.id, projectMembers.projectId)).where(and(where, eq(projectMembers.personId, me.id))).orderBy(sharedFirst, asc(projects.name))
   }
-  return db
+  const theirs = await db
     .selectDistinct(cols)
     .from(workItems)
     .innerJoin(projects, eq(projects.id, workItems.projectId))
     .where(and(where, eq(workItems.requesterId, me.id)))
     .orderBy(asc(projects.name))
+  const shared = await db.select(cols).from(projects).where(and(where, eq(projects.kind, 'shared')))
+  return [...shared, ...theirs.filter((p) => !shared.some((s) => s.id === p.id))]
 }
 
 // --- Sessions -------------------------------------------------------------------------------------------------

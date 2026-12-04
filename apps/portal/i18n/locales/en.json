@@ -44,7 +44,8 @@
     "tester": "@:{'tester.name'}",
     "infra": "Infrastructure",
     "workflows": "Workflows",
-    "runnerQueue": "Runner queue"
+    "runnerQueue": "Runner queue",
+    "shared": "Shared work"
   },
   "projects": {
     "title": "Projects",
@@ -529,7 +530,8 @@
       "version_moved": "Moved to the new workflow version",
       "step_added": "The AI added a step",
       "sent_back": "Sent back to an earlier step",
-      "returned": "Back at the step that sent it"
+      "returned": "Back at the step that sent it",
+      "moved": "Moved from Shared work to a project"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -584,7 +586,8 @@
       "workflow_switched": "Workflow switched",
       "sent_back": "Sent back",
       "tests_failing": "the runner's checks fail",
-      "tests_overridden": "Accepted with failing tests"
+      "tests_overridden": "Accepted with failing tests",
+      "moved": "Moved to a project the person is not a member of"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -4941,7 +4944,8 @@
     "document": "Document",
     "research": "Research",
     "release": "Release",
-    "incident": "Incident"
+    "incident": "Incident",
+    "task": "General task"
   },
   "workflowEditor": {
     "title": "Workflows",
@@ -5517,5 +5521,49 @@
     "save": "Save",
     "clear": "Clear",
     "saved": "Dev profile saved"
+  },
+  "shared": {
+    "name": "Shared work",
+    "chip": "Shared",
+    "about": "For work that belongs to no project: general tasks, data and reports, research, documents and meetings, access requests. Every staff member can see it and add work; its coordinators take new requests. Move an item into a project whenever it turns out to belong to one.",
+    "coordinator": "Shared work coordinator",
+    "coordinators": "Coordinators: {names}",
+    "noCoordinator": "No coordinator yet",
+    "member": "Member (no role)",
+    "everyone": "Every staff member belongs here; they cannot be removed.",
+    "notFound": "Shared work is not set up yet",
+    "notFoundHint": "It is created when Yoda starts. Ask an administrator to restart the core service.",
+    "coordinatorNote": "Coordinators of Shared work also see the department's proposals that have no project yet (from chats and intake, across the whole department), as the PM of any project does."
+  },
+  "move": {
+    "action": "Move to a project",
+    "title": "Move work to a project",
+    "intro": "The items keep their history, files, knowledge and agent tasks. The target project must offer their workflow.",
+    "items": "Work items to move",
+    "noItems": "No active work items here.",
+    "target": "Move to",
+    "existing": "An existing project",
+    "new": "A new project from these items",
+    "newHint": "You become its PM; add its members afterwards.",
+    "project": "Project",
+    "name": "New project name",
+    "description": "Description",
+    "reason": "Why (shown in the history)",
+    "submit": "Move",
+    "done": "Moved {n} item(s)",
+    "unassigned": "{n} task(s) went back to the PM: their people are not members of that project.",
+    "errors": {
+      "workflow_not_offered": "That project does not offer the workflow of \"{title}\". Switch its workflow first, or turn the workflow on in that project.",
+      "policy_floor": "\"{title}\" needs approvals its workflow does not keep in that project ({missing}). Switch it to a fuller workflow first.",
+      "linked_repos": "\"{title}\" is linked to a repository of Shared work: unlink it first.",
+      "infra_changes": "\"{title}\" has infrastructure changes: they stay where they are.",
+      "agent_running": "\"{title}\" has an agent task under way: wait for it to finish.",
+      "no_owner": "That project has no PM to own \"{title}\".",
+      "target_not_active": "That project is archived.",
+      "not_found": "You are not a member of that project.",
+      "forbidden": "Only the coordinators of Shared work (or the owner of every item) can move these.",
+      "no_ai_source": "Items of Shared work are marked \"do not send to AI\". Only an administrator can move them to a project that uses AI."
+    },
+    "open": "Open the project"
   }
 }

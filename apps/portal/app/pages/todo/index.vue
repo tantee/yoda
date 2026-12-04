@@ -2,8 +2,9 @@
 import type { Project, ProjectDetail, TaskWithContext, Todo, WorkflowTemplateSummary } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { byPriority, filterTodo, TODO_TABS, todoCounts, todoProjects, visibleRows, type TodoTab } from '~/utils/todo'
+import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const api = useApi()
 const { me } = useMe()
 const { refresh: refreshCounts } = useCounts()
@@ -169,8 +170,8 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
             <v-list-item
               v-for="p in createProjects ?? []"
               :key="p.id"
-              :title="p.name"
-              prepend-icon="mdi-folder-outline"
+              :title="projectName(p, locale)"
+              :prepend-icon="p.kind === 'shared' ? SHARED_SPACE_ICON : 'mdi-folder-outline'"
               :data-testid="`todo-create-in-${p.id}`"
               @click="startCreate(p.id)"
             />

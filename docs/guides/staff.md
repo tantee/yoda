@@ -141,7 +141,7 @@ development, testing, close), and each step holds tasks for people and AI.
 
 ### Workflows (1.34)
 
-Each work item runs one **workflow**: the steps it goes through and who does what. Yoda ships twelve:
+Each work item runs one **workflow**: the steps it goes through and who does what. Yoda ships thirteen:
 
 | Workflow | For | Checks it always keeps |
 | --- | --- | --- |
@@ -155,6 +155,7 @@ Each work item runs one **workflow**: the steps it goes through and who does wha
 | Release | putting a version on production | QC approval, PM approval |
 | Incident | a system is down | starts at once; acknowledge within 15 minutes |
 | Document or meeting, Research | writing or studying, no code | none |
+| Quick task (1.43) | a small task that changes no system | none |
 | Defect report | Yoda Tester reports | (created by the extension only) |
 
 - **Choosing one.** **New work item** asks the AI which workflow fits what you typed and selects it, with its
@@ -284,6 +285,51 @@ machine's files or logins ([development guide, Runners](../development.md#runner
   the task, and lists them in the merge request's *Evidence* section. Logs are stored with tokens, passwords and ID
   numbers masked. People in the next step see the checks under the task's result.
 
+### Shared work (งานส่วนกลาง) (1.43)
+
+Not every job belongs to a project: a report for the director, a question to look into, slides for a meeting, an
+account for a new nurse. **Shared work** (*งานส่วนกลาง*) is the department's built-in space for such work. It works
+like a project (work items, workflows, knowledge, agent tasks, the chat's focus) with a few differences:
+
+- **Everyone is in it.** Every staff member can see it and add work items; you never need to be added. It sits at the
+  top of **Projects** with its own icon (a folder with people) and the **Shared** chip, and **Shared work** in the
+  side menu opens it.
+- **Coordinators take its requests.** Its PMs are called **Shared work coordinators** (*ผู้ดูแลงานส่วนกลาง*). They
+  accept new requests, assign the work and move items on. Administrators are its coordinators to start with; an
+  administrator or a coordinator makes someone else one with **Edit roles** on its **Members & settings** tab.
+  Everyone else holds the **Member (no role)** role there, so no task goes to them automatically. Like any PM, a
+  coordinator also sees the department's proposals that have no project yet. Only staff are in it: someone who stops
+  being staff leaves it, and their tasks there go back to the coordinators.
+- **Its workflows** are the ones for work without code: **Quick task** (new in 1.43: accept, an AI outline, do it,
+  the requester accepts), **Data request**, **Research**, **Document or meeting**, **Access request**, plus
+  incidents and infrastructure changes. Requests of a code type (bug, change, feature) start as a quick task so a
+  coordinator can triage them. The AI's workflow choice works as in any project.
+- **No repositories, no code.** It has none by default. Agent tasks that need no code run there (research, web
+  lookups, documents, minutes, decks, work on uploaded files) as light runs or on a runner with the agent
+  capability, within its own monthly AI and runner budgets and the "do not send to AI" switch, like any project.
+  Code work needs a project with its repository: move the item there, or a coordinator links a repository and
+  turns the code workflows on.
+- **It cannot be deleted or archived.** It is shown on **Status** and the overview like any project.
+
+![Shared work: its own icon and chip, the coordinators, and Move to a project](../images/shared-space.webp)
+
+**Moving work into a project.** When an item turns out to belong to a system, open it and choose
+**⋯ → Move to a project**, or use **Move to a project** at the top of Shared work to move several at once. Pick
+the project and give a reason (it goes in the history). The item keeps its history, files, knowledge, discussions
+and agent tasks. Yoda checks again in the project you pick:
+
+- you must be a member of it (or an administrator);
+- it must offer the item's workflow, and the workflow must keep that project's approvals (a clinical project's
+  included). If not, switch the item's workflow first;
+- people who are not members there lose their open tasks (they go back to that project's PM), and an owner who is
+  not a member is replaced by you (or that project's PM);
+- if Shared work is set to "do not send to AI", only an administrator can move its items into a project that uses
+  AI. Their files and knowledge stay "do not send to AI" in the new project.
+
+Coordinators and administrators move any item; anyone else moves the items they own. An administrator can also
+choose **A new project from these items**: Yoda creates the project with the administrator as its PM and moves the
+items into it.
+
 ## Chat and the AI secretary
 
 **Chat** is where you talk to the AI secretary. **My assistant** is your personal thread; projects and work items
@@ -364,7 +410,8 @@ looks it up in the list of every project (names, other names and repositories on
 
 - one clear match: it uses that project;
 - several: it asks which one, with a button per project and **ไม่ใช่ทั้งหมดนี้** (*None of these*);
-- none: it asks which system you mean, or, for a system no project covers yet, offers to **propose a new project**.
+- none: it asks which system you mean; for work that belongs to no project it offers **Shared work**
+  (*งานส่วนกลาง*, 1.43), and for a system no project covers yet it offers to **propose a new project**.
   The proposal goes to an administrator to accept (it shows in their to-do); nobody else creates one, and nobody
   accepts their own proposal.
 

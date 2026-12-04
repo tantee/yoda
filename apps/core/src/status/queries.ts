@@ -35,7 +35,7 @@ import { canSeeProject } from '../work/queries.js'
 import { bangkokDate, computeHealth, HEALTH_RULES, type HealthItem } from './health.js'
 import { isoWeek, weeklyRef } from './weekly.js'
 
-type ProjectRow = { id: string; name: string; aiBudgetUsd: string | null }
+type ProjectRow = { id: string; name: string; kind?: string; aiBudgetUsd: string | null }
 
 type ItemRow = {
   id: string
@@ -180,6 +180,7 @@ async function summarize(
     return ProjectStatusSummary.parse({
       projectId: p.id,
       name: p.name,
+      kind: p.kind ?? 'project',
       health,
       reasons,
       activeItems: its.length,
@@ -194,19 +195,20 @@ async function summarize(
   return { summaries, items, discussions: discussionRows }
 }
 
-const projectCols = { id: projects.id, name: projects.name, aiBudgetUsd: projects.aiBudgetUsd }
+const projectCols = { id: projects.id, name: projects.name, kind: projects.kind, aiBudgetUsd: projects.aiBudgetUsd }
 
-/** Staff only. Active projects the caller can see (every active project for admins), by name. */
+/** Staff only. Active projects the caller can see (every active project for admins): the shared space, then by name. */
 export async function getDepartmentStatus(db: Db, me: Me): Promise<DepartmentStatus> {
   if (!me.isStaff) throw forbidden()
+  const sharedFirst = sql`${projects.kind} = 'shared' desc`
   const rows: ProjectRow[] = me.isAdmin
-    ? await db.select(projectCols).from(projects).where(eq(projects.status, 'active')).orderBy(asc(projects.name), asc(projects.id))
+    ? await db.select(projectCols).from(projects).where(eq(projects.status, 'active')).orderBy(sharedFirst, asc(projects.name), asc(projects.id))
     : await db
         .select(projectCols)
         .from(projects)
         .innerJoin(projectMembers, and(eq(projectMembers.projectId, projects.id), eq(projectMembers.personId, me.id)))
         .where(eq(projects.status, 'active'))
-        .orderBy(asc(projects.name), asc(projects.id))
+        .orderBy(sharedFirst, asc(projects.name), asc(projects.id))
   const [spend, department] = await Promise.all([projectsMonthSpend(db, rows.map((r) => r.id)), departmentMonthUsage(db)])
   const { summaries } = await summarize(db, rows, spend)
   const sum = (f: (s: ProjectStatusSummary) => number) => summaries.reduce((n, s) => n + f(s), 0)

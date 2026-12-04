@@ -11,6 +11,7 @@ import { LiveBus } from './live/bus.js'
 import { registerJobHandlers } from './jobs/handlers.js'
 import { createPgBossQueue } from './jobs/queue.js'
 import { seedTemplates } from './workflow/seed.js'
+import { ensureSharedSpace, syncSharedSpace } from './projects/shared-space.js'
 import { takeMasterKeySetup } from './settings/crypto.js'
 import { LiveSettings } from './settings/live.js'
 import { SettingsStore } from './settings/store.js'
@@ -40,6 +41,8 @@ if (config.migrateOnStart) {
   console.log('migrations applied')
 }
 await seedTemplates(db)
+// The department's shared space (งานส่วนกลาง, 1.43.0): created on a new install, its staff members kept.
+await ensureSharedSpace(db)
 // Imports env into the settings table (D4) and checks the master key; a missing or wrong key is a recovery
 // state shown on /health, not a crash.
 const settings = await SettingsStore.open({ db, env: process.env, masterKey: key.masterKey, previousKey: key.previousKey, keyLoader: key.keyLoader })
@@ -96,6 +99,8 @@ const deps = live.attach({ db, bus, storage, ai, jobs, settings, outbound, setup
 await ensureLegacyConnection(deps)
 const app = await buildApp(deps)
 await registerJobHandlers(app.deps)
+// The shared space keeps only staff, and coordinators who are administrators unless made one by hand.
+await syncSharedSpace(app.deps).catch((err) => app.log.warn({ err }, 'shared space membership sync'))
 // Telegram long polling (System settings → Telegram): idle unless the mode is polling; one instance polls at a time.
 const telegramPoller = new TelegramPoller(app.deps)
 telegramPoller.start()

@@ -59,10 +59,12 @@ function requireStaffMe(me: Me): void {
 export async function canSeeProject(db: Conn, me: Me, projectId: string): Promise<boolean> {
   if (me.isAdmin) return true
   const [row] = await db
-    .select({ id: projectMembers.personId })
+    .select({ kind: projects.kind })
     .from(projectMembers)
+    .innerJoin(projects, eq(projects.id, projectMembers.projectId))
     .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.personId, me.id)))
-  return !!row
+  // The shared space is staff-only: a member row left from before someone stopped being staff does not count.
+  return !!row && (row.kind !== 'shared' || me.isStaff)
 }
 
 /** Staff who may see the project (admin or member). Requesters never see projects. */

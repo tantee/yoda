@@ -27,6 +27,8 @@ export type HealthReason = z.infer<typeof HealthReason>
 export const ProjectStatusSummary = z.object({
   projectId: uuid,
   name: z.string(),
+  /** `shared`: the department's shared space (งานส่วนกลาง), listed first. */
+  kind: z.enum(['project', 'shared']).default('project'),
   health: Health,
   /** Blocked reasons first, then at-risk reasons. */
   reasons: z.array(HealthReason),

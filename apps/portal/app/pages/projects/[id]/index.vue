@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import type { KnowledgeEntry, LiveEvent, Person, ProjectDetail, ProjectStatus, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
+import type { KnowledgeEntry, LiveEvent, MoveWorkItemsResult, Person, ProjectDetail, ProjectStatus, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
 import { debounceMax } from '~/utils/status'
+import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { me } = useMe()
 const route = useRoute()
 const router = useRouter()
 const api = useApi()
 const id = route.params.id as string
 const project = ref<ProjectDetail | null>(null)
-useBreadcrumb(() => (project.value ? [{ label: project.value.name }] : []))
+useBreadcrumb(() => (project.value ? [{ label: projectName(project.value, locale.value) }] : []))
 const loadError = ref('')
 const loadFailure = ref<unknown>(null)
 const notFound = computed(() => (loadFailure.value as { statusCode?: number } | null)?.statusCode === 404)
@@ -40,6 +41,18 @@ watch(tab, async (v) => {
   if (v !== 'infra' || infraPeople.value.length || !canEditInfra.value) return
   infraPeople.value = people.value.length ? people.value : await api<Person[]>('/people').catch(() => [])
 }, { immediate: true })
+/** The department's shared space (งานส่วนกลาง): its PMs are its coordinators; its items can move to a project. */
+const shared = computed(() => project.value?.kind === 'shared')
+const activeList = computed(() => workItems.value?.filter(w => w.state === 'active') ?? [])
+/** Coordinators and admins move any item; anyone else the items they own. */
+const movable = computed(() => (canManage.value ? activeList.value : activeList.value.filter(w => w.ownerId === me.value?.id)))
+const moveOpen = ref(false)
+const moveResult = ref<MoveWorkItemsResult | null>(null)
+function onMoved(r: MoveWorkItemsResult) {
+  moveResult.value = r
+  loadItems()
+  loadStatusSoon()
+}
 const pmNames = computed(() => project.value?.members.filter(m => m.roles.includes('PM')).map(m => m.displayName) ?? [])
 const activeItems = computed(() => workItems.value?.filter(w => w.state === 'active').length ?? null)
 
@@ -146,16 +159,19 @@ useLiveEvents((e) => {
     <ErrorState v-else-if="loadError && !project" :error="loadFailure" class="mb-4" data-testid="load-error" @retry="load" />
     <SkeletonDetail v-else-if="!project" />
     <template v-if="project">
-      <PageHeader :title="project.name">
+      <PageHeader :title="projectName(project, locale)">
         <template #actions>
+          <v-btn v-if="shared && movable.length" variant="tonal" color="primary" prepend-icon="mdi-folder-move-outline" data-testid="move-items" @click="moveOpen = true">{{ t('move.action') }}</v-btn>
           <v-btn v-if="canCreate" color="primary" prepend-icon="mdi-plus" data-testid="new-work-item" @click="createOpen = true">{{ t('workItems.new') }}</v-btn>
         </template>
         <template #meta>
+          <v-chip v-if="shared" size="small" color="primary" variant="tonal" :prepend-icon="SHARED_SPACE_ICON" data-testid="shared-chip">{{ t('shared.chip') }}</v-chip>
           <StatusHealthChip v-if="status" :health="status.health" />
           <StatusChip v-if="project.status === 'archived'" kind="project" value="archived" />
           <span class="d-inline-flex align-center ga-1" data-testid="project-pm">
             <v-icon icon="mdi-account-tie-outline" size="16" aria-hidden="true" />
-            {{ pmNames.length ? t('projects.meta.pm', { names: pmNames.join(', ') }) : t('projects.meta.noPm') }}
+            <template v-if="shared">{{ pmNames.length ? t('shared.coordinators', { names: pmNames.join(', ') }) : t('shared.noCoordinator') }}</template>
+            <template v-else>{{ pmNames.length ? t('projects.meta.pm', { names: pmNames.join(', ') }) : t('projects.meta.noPm') }}</template>
           </span>
           <span class="d-inline-flex align-center ga-1">
             <v-icon icon="mdi-account-multiple-outline" size="16" aria-hidden="true" />{{ t('projects.meta.members', { n: project.members.length }) }}
@@ -184,6 +200,12 @@ useLiveEvents((e) => {
         </template>
       </PageHeader>
       <v-alert v-if="project.status === 'archived'" type="info" variant="tonal" class="mb-4" data-testid="archived-banner">{{ t('projects.archivedBanner') }}</v-alert>
+      <v-alert v-if="shared" type="info" variant="tonal" density="compact" :icon="SHARED_SPACE_ICON" class="mb-4" data-testid="shared-banner">{{ t('shared.about') }}</v-alert>
+      <v-alert v-if="moveResult" type="success" variant="tonal" density="compact" closable class="mb-4" data-testid="move-done" @click:close="moveResult = null">
+        {{ t('move.done', { n: moveResult.moved.length }) }}
+        <NuxtLink :to="`/projects/${moveResult.projectId}`" class="ml-1" data-testid="move-open">{{ t('move.open') }}</NuxtLink>
+        <span v-if="moveResult.unassigned"> · {{ t('move.unassigned', { n: moveResult.unassigned }) }}</span>
+      </v-alert>
 
       <v-window v-model="tab" :touch="false" class="project-window">
         <v-window-item value="status">
@@ -232,6 +254,7 @@ useLiveEvents((e) => {
         </v-window-item>
       </v-window>
 
+      <ProjectMoveItemsDialog v-if="shared" v-model="moveOpen" :project-id="id" :items="movable" @moved="onMoved" />
       <WorkItemCreateDialog
         v-model="createOpen"
         :project-id="id"

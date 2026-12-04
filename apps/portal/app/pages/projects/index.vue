@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { DepartmentStatus, Project, ProjectListItem } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
-import { projectRows } from '~/utils/projects'
+import { projectName, projectRows, SHARED_SPACE_ICON } from '~/utils/projects'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { me } = useMe()
 const api = useApi()
 const { dateTime, relative } = useDateFormat()
@@ -52,7 +52,7 @@ async function create() {
 
 const rows = computed(() => projectRows(projects.value, status.value?.projects ?? []))
 const shown = computed(() => rows.value[tab.value])
-const pms = (p: ProjectListItem) => (p.pmNames.length ? p.pmNames.join(', ') : t('projects.list.noPm'))
+const pms = (p: ProjectListItem) => (p.pmNames.length ? p.pmNames.join(', ') : t(p.kind === 'shared' ? 'shared.noCoordinator' : 'projects.list.noPm'))
 
 onMounted(load)
 </script>
@@ -96,9 +96,11 @@ onMounted(load)
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in shown" :key="r.project.id" :data-project="r.project.id" data-testid="project-row">
+          <tr v-for="r in shown" :key="r.project.id" :data-project="r.project.id" :class="{ 'projects-table__shared': r.project.kind === 'shared' }" data-testid="project-row">
             <td class="projects-table__name">
-              <NuxtLink :to="`/projects/${r.project.id}`" class="row-link">{{ r.project.name }}</NuxtLink>
+              <v-icon v-if="r.project.kind === 'shared'" :icon="SHARED_SPACE_ICON" size="18" color="primary" class="mr-1" aria-hidden="true" />
+              <NuxtLink :to="`/projects/${r.project.id}`" class="row-link">{{ projectName(r.project, locale) }}</NuxtLink>
+              <v-chip v-if="r.project.kind === 'shared'" size="x-small" color="primary" variant="tonal" class="ml-2" data-testid="shared-chip">{{ t('shared.chip') }}</v-chip>
               <div v-if="r.project.description" class="projects-table__desc text-caption text-medium-emphasis">{{ r.project.description }}</div>
             </td>
             <td>
@@ -118,7 +120,9 @@ onMounted(load)
       <ul v-else class="projects-stack">
         <li v-for="r in shown" :key="r.project.id" :data-project="r.project.id" data-testid="project-row">
           <div class="d-flex align-start ga-2">
-            <NuxtLink :to="`/projects/${r.project.id}`" class="row-link flex-grow-1">{{ r.project.name }}</NuxtLink>
+            <v-icon v-if="r.project.kind === 'shared'" :icon="SHARED_SPACE_ICON" size="18" color="primary" aria-hidden="true" />
+            <NuxtLink :to="`/projects/${r.project.id}`" class="row-link flex-grow-1">{{ projectName(r.project, locale) }}</NuxtLink>
+            <v-chip v-if="r.project.kind === 'shared'" size="x-small" color="primary" variant="tonal">{{ t('shared.chip') }}</v-chip>
             <StatusHealthChip v-if="r.status" :health="r.status.health" />
           </div>
           <div v-if="r.project.description" class="projects-table__desc text-caption text-medium-emphasis">{{ r.project.description }}</div>
@@ -148,6 +152,7 @@ onMounted(load)
 .projects-table__name { min-width: 260px; padding-top: 8px !important; padding-bottom: 8px !important; }
 .projects-table__desc { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; max-width: 560px; }
 .projects-table :deep(th) { white-space: nowrap; }
+.projects-table__shared { background: rgba(var(--v-theme-primary), .04); }
 .projects-stack { list-style: none; margin: 0; padding: 0; }
 .projects-stack li { padding: 12px 16px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); min-width: 0; }
 .projects-stack li:first-child { border-top: 0; }

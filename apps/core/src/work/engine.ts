@@ -131,9 +131,17 @@ function requireOwnerApprover(item: WorkItemRow, roles: string[] | null, personI
   if (ownerFloorBarred(item).includes(personId)) throw new HttpError(403, { error: 'forbidden', reason: 'owner_not_independent' })
 }
 
+/** The shared space (งานส่วนกลาง) is staff-only: its membership alone does not let a non-staff person act there. */
+async function isSharedProject(tx: Tx, projectId: string): Promise<boolean> {
+  const [p] = await tx.select({ kind: projects.kind }).from(projects).where(eq(projects.id, projectId))
+  return p?.kind === 'shared'
+}
+
 async function requireCanActOn(tx: Tx, me: Me, task: TaskRow): Promise<{ asRequester: boolean }> {
   if (task.assigneeId !== me.id) throw forbidden()
-  if (me.isAdmin || (await memberRoles(tx, task.projectId, me.id))) return { asRequester: false }
+  if (me.isAdmin || ((await memberRoles(tx, task.projectId, me.id)) && (me.isStaff || !(await isSharedProject(tx, task.projectId))))) {
+    return { asRequester: false }
+  }
   if (task.role === 'REQUESTER') return { asRequester: true }
   throw forbidden()
 }
