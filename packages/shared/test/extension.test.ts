@@ -10,6 +10,7 @@ import {
   DEFECT_TYPES,
   DEFECT_WITHHELD_DESCRIPTION,
   DefectReportCreate,
+  defectLimitProblem,
   storeListingId,
   EXTENSION_API_VERSION,
   EXTENSION_ONLY_TEMPLATES,
@@ -130,7 +131,9 @@ describe('defects', () => {
   })
 
   it('keeps the limits, types and the extension-only template', () => {
-    expect(DEFECT_LIMITS.maxFiles).toBe(8)
+    expect(DEFECT_LIMITS.maxFiles).toBe(22)
+    expect(DEFECT_LIMITS.maxMediaFiles).toBe(20)
+    expect(DEFECT_LIMITS.maxCaptionChars).toBe(500)
     expect(DEFECT_LIMITS.maxReportBytes).toBe(50 * 1024 * 1024)
     expect(DEFECT_LIMITS.perRole.video).toBe(25 * 1024 * 1024)
     expect(DEFECT_TYPES.video).toEqual(['video/webm'])
@@ -155,11 +158,36 @@ describe('defects', () => {
     expect(bad({ steps: Array.from({ length: 31 }, (_, i) => `step ${i}`) })).toBe(false)
     expect(bad({ steps: Array.from({ length: 30 }, (_, i) => `step ${i}`) })).toBe(true)
     const att = (i: number) => ({ part: `file${i}`, role: 'console', name: `c${i}.json`, type: 'application/json', sizeBytes: 1 })
-    expect(bad({ attachments: Array.from({ length: 9 }, (_, i) => att(i + 1)) })).toBe(false)
-    expect(bad({ attachments: Array.from({ length: 8 }, (_, i) => att(i + 1)) })).toBe(true)
+    expect(bad({ attachments: Array.from({ length: 23 }, (_, i) => att(i + 1)) })).toBe(false)
+    expect(bad({ attachments: Array.from({ length: 22 }, (_, i) => att(i + 1)) })).toBe(true)
+    const img = (i: number) => ({ part: `file${i}`, role: 'screenshot', name: `s${i}.png`, type: 'image/png', sizeBytes: 1, capture: { index: i - 1 } })
+    // 20 screenshots and the two logs fit; a 21st screenshot does not.
+    expect(bad({ attachments: [...Array.from({ length: 20 }, (_, i) => img(i + 1)), att(21), att(22)] })).toBe(true)
+    expect(bad({ attachments: Array.from({ length: 21 }, (_, i) => img(i + 1)) })).toBe(false)
+    expect(bad({ attachments: [{ ...att(1), capture: { index: 0 } }] })).toBe(false)
+    expect(bad({ attachments: [{ ...img(1), capture: { index: 0, caption: 'x'.repeat(501) } }] })).toBe(false)
+    expect(bad({ attachments: [{ ...att(1), part: 'file0x' }] })).toBe(false)
     expect(bad({ title: 'x'.repeat(201) })).toBe(false)
     expect(bad({ title: 'x'.repeat(200) })).toBe(true)
     expect(bad({ title: '   ' })).toBe(false)
+  })
+
+  it('keeps each capture\'s place, caption and page', () => {
+    const capture = { index: 2, caption: 'ปุ่มบันทึกหาย', page: { url: 'https://app.example.org/b', title: 'B' }, capturedAt: '2026-12-01T10:00:00+07:00' }
+    const r = DefectReportCreate.parse(sampleReport({ attachments: [{ part: 'file1', role: 'screenshot', name: '03-screenshot.png', type: 'image/png', sizeBytes: 1, capture }] }))
+    expect(r.attachments[0]!.capture).toEqual(capture)
+    // An older extension sends none.
+    expect(DefectReportCreate.parse(sampleReport()).attachments[0]!.capture).toBeUndefined()
+  })
+
+  it('says which limit a set of files breaks', () => {
+    const MiB = 1024 * 1024
+    expect(defectLimitProblem([{ role: 'screenshot', sizeBytes: MiB }])).toBeNull()
+    expect(defectLimitProblem([{ role: 'screenshot', sizeBytes: 11 * MiB }])).toBe('role:screenshot')
+    expect(defectLimitProblem(Array.from({ length: 21 }, () => ({ role: 'screenshot' as const, sizeBytes: 1 })))).toBe('media')
+    expect(defectLimitProblem(Array.from({ length: 3 }, () => ({ role: 'video' as const, sizeBytes: 20 * MiB })))).toBe('total')
+    // An older core's session: 8 files in all.
+    expect(defectLimitProblem(Array.from({ length: 9 }, () => ({ role: 'screenshot' as const, sizeBytes: 1 })), { maxFiles: 8, maxReportBytes: 50 * MiB, perRole: {} })).toBe('files')
   })
 
   it('encodes the report part first, then the files in order', async () => {

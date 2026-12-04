@@ -25,6 +25,8 @@ export type ClipJob = {
   tainted: boolean
   /** Why: 'unreadable' when the new page's address could not be read (a site the extension is not allowed on). */
   taintedBy?: 'unsafe' | 'unreadable'
+  /** 1.38: the open report the clip joins when it ends (else a new report). */
+  draftId?: string
 }
 /** The replay buffer (D1, sw/buffer.ts): which tab, since when, and what the report starts from. Never any video. */
 export type BufferJob = {
@@ -71,7 +73,7 @@ export async function closeOffscreenIfIdle(): Promise<boolean> {
   return true
 }
 
-export type StartClip = { tabId: number; profileId?: string; projectId?: string; attach?: { console: boolean; network: boolean }; maxSeconds: number }
+export type StartClip = { tabId: number; profileId?: string; projectId?: string; attach?: { console: boolean; network: boolean }; maxSeconds: number; draftId?: string }
 export type StartError = 'production' | 'unknown_page' | 'busy' | 'policy' | CaptureError
 
 /** The clip's frame: the tab's size scaled to at most 1280 wide, even numbers (VP8/VP9 need them). */
@@ -126,7 +128,7 @@ export function startClip(o: StartClip): Promise<{ ok: true } | { ok: false; err
     } catch (e) {
       return { ok: false, error: streamIdError(e) }
     }
-    await setJobs({ ...j, clip: { tabId: o.tabId, profileId: o.profileId ?? '', projectId: o.projectId, attach: o.attach, startedAt: Date.now(), maxSeconds: o.maxSeconds, url, tainted: false } })
+    await setJobs({ ...j, clip: { tabId: o.tabId, profileId: o.profileId ?? '', projectId: o.projectId, attach: o.attach, startedAt: Date.now(), maxSeconds: o.maxSeconds, url, tainted: false, ...(o.draftId ? { draftId: o.draftId } : {}) } })
     await ensureOffscreen()
     const r = (await chrome.runtime.sendMessage({ target: 'offscreen', job: 'clip', type: 'start', streamId, tabId: o.tabId, maxSeconds: o.maxSeconds, ...clipSize(tab) }).catch(() => null)) as { ok?: boolean; error?: string; name?: string } | null
     const failed = offscreenError(r)

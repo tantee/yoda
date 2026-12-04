@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { bufferPlaylist, buildLine, commitUrl, orderAttachments, parseLog, safeHttpUrl } from '../app/utils/defectView'
+import { bufferPlaylist, buildLine, commitUrl, galleryOf, nextBufferPart, orderAttachments, parseLog, safeHttpUrl } from '../app/utils/defectView'
 
 describe('parseLog', () => {
   it('drops invalid entries and counts them, and caps at 500', () => {
@@ -31,6 +31,27 @@ describe('orderAttachments', () => {
   it('screenshots, then video and buffer, then logs', () => {
     const list = ['network', 'console', 'video', null, 'screenshot_full', 'buffer', 'screenshot'].map((role, i) => ({ role: role as never, fileName: `f${i}` }))
     expect(orderAttachments(list).map((a) => a.role)).toEqual(['screenshot', 'screenshot_full', 'video', 'buffer', 'console', 'network', null])
+  })
+})
+
+describe('several captures (1.38)', () => {
+  const c = (id: string, role: string, index: number | null, segment?: number) => ({ id, role: role as never, fileName: `${id}.x`, purgedAt: null, capture: index === null ? null : { index, caption: '', ...(segment ? { segment } : {}) } })
+  it('orders captures by their place, a buffer\'s parts in turn, before logs', () => {
+    const list = [c('log', 'console', null), c('v', 'video', 2), c('b2', 'buffer', 1, 2), c('s', 'screenshot', 0), c('b1', 'buffer', 1, 1), c('old', 'screenshot', null)]
+    expect(orderAttachments(list).map((a) => a.id)).toEqual(['s', 'b1', 'b2', 'v', 'old', 'log'])
+    const g = galleryOf(list)
+    expect(g.media.map((a) => a.id)).toEqual(['s', 'b1', 'b2', 'v', 'old'])
+    expect(g.logs.map((a) => a.id)).toEqual(['log'])
+  })
+  it('plays a buffer\'s next part, never another buffer\'s', () => {
+    const list = [c('a1', 'buffer', 0, 1), c('a2', 'buffer', 0, 2), c('b1', 'buffer', 3, 1)]
+    expect(nextBufferPart(list, list[0]!)?.id).toBe('a2')
+    expect(nextBufferPart(list, list[1]!)).toBeUndefined()
+  })
+  it('the card shows a gallery with captions', () => {
+    const card = readFileSync(new URL('../app/components/workItem/DefectCard.vue', import.meta.url), 'utf8')
+    expect(card).toContain('data-testid="defect-gallery"')
+    expect(card).toContain('a.capture?.caption')
   })
 })
 

@@ -2,7 +2,7 @@
 // the shared zod schemas (400 with the issues otherwise), and every report it receives kept for the test.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { chromiumappRedirect, DefectReportCreate, ExtensionAuthorize, ExtensionTokenRequest, type ExtensionMappings, type MappingRule } from '@yoda/shared'
+import { chromiumappRedirect, DEFECT_LIMITS, DEFECT_TYPES, DefectReportCreate, ExtensionAuthorize, ExtensionTokenRequest, type ExtensionMappings, type MappingRule } from '@yoda/shared'
 
 export type ReceivedFile = { part: string; name: string; type: string; bytes: Buffer }
 export type Received = { report: DefectReportCreate; files: ReceivedFile[]; idempotencyKey: string | null }
@@ -138,7 +138,7 @@ export class StubYoda {
           { id: PROJECT, name: 'ระบบนัดหมาย OPD', noAi: false, kinds: ['defect', 'bug_fix_request'], repos: ['demo/app'] },
           { id: LAB, name: 'ระบบแล็บ', noAi: false, kinds: ['defect'], repos: ['demo/lab'] },
         ],
-        limits: { maxFileBytes: 26214400, maxReportBytes: 52428800, maxFiles: 8, maxVideoSeconds: 30, perRole, allowedTypes: { screenshot: ['image/png'], screenshot_full: ['image/png'], video: ['video/webm'], buffer: ['video/webm'], console: ['application/json'], network: ['application/json'] } },
+        limits: { maxFileBytes: 26214400, maxReportBytes: DEFECT_LIMITS.maxReportBytes, maxFiles: DEFECT_LIMITS.maxFiles, maxMediaFiles: DEFECT_LIMITS.maxMediaFiles, maxCaptionChars: DEFECT_LIMITS.maxCaptionChars, compressImageAbove: DEFECT_LIMITS.compressImageAbove, maxVideoSeconds: 30, perRole, allowedTypes: DEFECT_TYPES },
         policy: { videoOnProduction: false, logsOnProductionDefault: false, requireConfirm: true },
       })
     }

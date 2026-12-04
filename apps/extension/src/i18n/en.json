@@ -112,7 +112,52 @@
     "videoDropped": "The clip was discarded: during the recording the tab went to a page that is production or could not be checked. Report with a screenshot instead.",
     "bufferHint": "The last 30–60 s before you saved, in parts. Add mosaic to each part before sending.",
     "bufferPart": "Part {n}",
-    "videoDroppedSite": "The clip was discarded: during the recording the tab went to a site that is not allowed, so it could not be checked for production. Open Yoda Tester on that site, click “Allow this site”, and record again."
+    "videoDroppedSite": "The clip was discarded: during the recording the tab went to a site that is not allowed, so it could not be checked for production. Open Yoda Tester on that site, click “Allow this site”, and record again.",
+    "captures": "Screenshots and videos in this report",
+    "add": "Add screenshot/video",
+    "addTitle": "Add a screenshot or video to this report",
+    "addHint": "Pick what to add, go to the page (this tab or another), click the Yoda Tester icon or press Alt+Shift+Y, and press the same button in the popup: it joins this report. Keep this page open.",
+    "addKind": {
+      "screenshot": "Visible area",
+      "region": "Region",
+      "fullPage": "Full page (beta)",
+      "video": "Record a video",
+      "buffer": "Last 30 seconds"
+    },
+    "addKindHint": {
+      "screenshot": "What is on screen",
+      "region": "Take the visible area, then crop to the part you need",
+      "fullPage": "The whole page, top to bottom",
+      "video": "Record the tab, up to the length Yoda allows",
+      "buffer": "The replay buffer armed on that tab"
+    },
+    "addGo": "Go to the tested tab",
+    "addWaiting": "Waiting for a capture: click the Yoda Tester icon on the page you want and press “{kind}”. The popup has this report chosen.",
+    "added": "{kind} added to the report",
+    "full": "This report already holds {n} screenshot and video files. Remove one to add more.",
+    "caption": "Caption (optional)",
+    "captionHint": "Goes into the report text, in order",
+    "kind": {
+      "screenshot": "Screenshot",
+      "screenshot_full": "Full-page screenshot",
+      "video": "Video",
+      "buffer": "Replay buffer"
+    },
+    "item": "Item {n} of {total}: {kind}",
+    "moveLeft": "Move earlier",
+    "moveRight": "Move later",
+    "remove": "Remove from report",
+    "removed": "{kind} removed",
+    "undoRemove": "Undo",
+    "moved": "Moved to position {n}",
+    "reorderHint": "Drag to reorder, or press Alt + Left/Right",
+    "itemMenu": "Options for item {n}",
+    "excluded": "Not sent",
+    "pending": "Edits not applied",
+    "include": "Send this item",
+    "videoDroppedProduction": "The video was not added: that page is a production site.",
+    "productionNow": "This report now has a capture from a production site: no video goes, and logs are off unless you turn them on.",
+    "pageAt": "{page} · {time}"
   },
   "review": {
     "title": "Check before sending",
@@ -129,7 +174,13 @@
     "aiText": "AI may read the text, screenshots, video and logs (secrets in logs are redacted)",
     "aiTextOnly": "AI may read the text; screenshots, video and logs from a production site are not sent",
     "buffer": "Replay buffer",
-    "parts": "{n} parts"
+    "parts": "{n} parts",
+    "space": "{used} of {max} used · {n} of {maxFiles} screenshot and video files",
+    "spaceOver": "The report is over {max}: large PNG screenshots are compressed to WebP when sent. If it still does not fit, remove some items.",
+    "willCompress": "Compressed to WebP when sent",
+    "productionVideo": "Not sent (production)",
+    "captureLabel": "{n}. {kind}",
+    "logs": "Logs"
   },
   "report": {
     "project": "Project",
@@ -182,7 +233,13 @@
       "rateLimited": "Too many reports; wait {s} seconds",
       "network": "Sending failed (network); the draft is kept, try again",
       "other": "Sending failed; the draft is kept",
-      "mosaicNotApplied": "Apply the video edits (mosaic, trim, crop) first, or untick the video"
+      "mosaicNotApplied": "Apply the video edits (mosaic, trim, crop) first, or untick the video",
+      "limit": {
+        "files": "More files than this Yoda accepts ({max}). Remove some items.",
+        "media": "More than {max} screenshot and video files. Remove some items.",
+        "total": "The report is over {max} even with compressed images. Remove a video or some images.",
+        "role": "A {kind} is over {max}. Trim it or remove it."
+      }
     },
     "testing": "Testing work item",
     "testingHint": "The change you were testing on this test site. The defect is linked to it.",
@@ -239,7 +296,9 @@
       "already_captured": "This tab is already being recorded (the replay buffer or another extension); stop that first and try again",
       "restricted_page": "Chrome does not allow recording this page (a Chrome page or the Chrome Web Store)",
       "page_moved": "The page moved to a site that is not allowed after this window opened; close this window and click the Yoda Tester icon again on that page",
-      "stream_failed": "Could not start recording the tab (Chrome said {detail}); close other tabs sharing the screen and try again"
+      "stream_failed": "Could not start recording the tab (Chrome said {detail}); close other tabs sharing the screen and try again",
+      "draft_full": "The open report is full of screenshots and videos.",
+      "draft_missing": "The open report is gone (sent or closed)."
     },
     "record": "Record video",
     "stopRecording": "Stop and report",
@@ -267,7 +326,15 @@
       "notGranted": "Site {site} is not allowed yet",
       "hint": "Allow it, and a recording keeps going when the page takes you here, e.g. to a login page",
       "grant": "Allow this site"
-    }
+    },
+    "target": "Report",
+    "targetNew": "New report",
+    "targetAdd": "Add to the open report: {title}",
+    "untitled": "(untitled)",
+    "addCount": "{n} items",
+    "region": "Region",
+    "addingHint": "The next screenshot or video joins this report.",
+    "recordOff": "Not available here"
   },
   "video": {
     "title": "Mosaic on video",

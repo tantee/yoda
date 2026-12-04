@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { strFromU8, unzipSync } from 'fflate'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { reactive } from 'vue'
-import type { Draft } from '../src/drafts/db'
+import type { Draft, DraftCapture } from '../src/drafts/db'
 import { createGitlabIssue } from '../src/local/gitlab'
 import {
   codeSpan,
@@ -27,6 +27,10 @@ import type { ReportForm } from '../src/report/build-report'
 
 const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], { type: 'image/png' })
 const webm = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0])], { type: 'video/webm' })
+const PAGE = { url: 'https://uat.example.org/opd?visit=12#/q', title: 'OPD | นัดหมาย' }
+const AT = Date.UTC(2026, 11, 3, 3, 0)
+const shot = (o: Partial<DraftCapture> = {}): DraftCapture => ({ id: 'c-shot', kind: 'screenshot', at: AT, page: PAGE, caption: '', include: true, blob: png, ...o })
+const clip = (o: Partial<DraftCapture> = {}): DraftCapture => ({ id: 'c-video', kind: 'video', at: AT, page: PAGE, caption: '', include: true, blob: webm, regions: [], edit: null, ...o })
 const draft = (o: Partial<Draft> = {}): Draft => ({
   id: 'd1',
   createdAt: Date.UTC(2026, 11, 3, 3, 0),
@@ -43,8 +47,7 @@ const draft = (o: Partial<Draft> = {}): Draft => ({
     { t: 2, level: 'log', message: 'Cookie: JSESSIONID=XYZ; theme=dark' },
   ],
   network: [{ t: 3, method: 'GET', url: 'https://api.example.org/x?sid=s9&q=hello', status: 500, durationMs: 3, failed: true, kind: 'fetch', yodaBuild: 'repo=his/api;commit=e4f5' }],
-  images: [{ role: 'screenshot', blob: png }],
-  video: webm,
+  captures: [shot(), clip()],
   idempotencyKey: '00000000-0000-4000-8000-0000000000aa',
   ...o,
 })
@@ -58,13 +61,13 @@ const form = (o: Partial<ReportForm> = {}): ReportForm => ({
   expected: 'บันทึกสำเร็จ',
   actual: 'Error 500',
   includeQuery: true,
-  attach: { screenshot: true, video: true, buffer: true, console: true, network: true },
+  attach: { console: true, network: true },
   confirmedNoPatientData: true,
   textMayContainPatientData: false,
   build: null,
   ...o,
 })
-const ctx = { extensionVersion: '1.32.0', images: [{ role: 'screenshot' as const, blob: png }], now: Date.UTC(2026, 11, 3, 4, 0) }
+const ctx = { extensionVersion: '1.32.0', images: { 'c-shot': { blob: png, type: 'image/png' as const } }, now: Date.UTC(2026, 11, 3, 4, 0) }
 const saved = (d: Partial<Draft> = {}, f: Partial<ReportForm> = {}) => savedFromDraft(draft(d), form(f), ctx)
 const text = async (r: SavedReport, role: string) => r.files.find((f) => f.role === role)!.blob.text()
 
@@ -80,7 +83,8 @@ describe('savedFromDraft (the report kept in the browser)', () => {
     expect(r.steps).toEqual(['เปิดหน้า OPD', 'กดบันทึก'])
     expect(r.capturedAt).toBe(Date.UTC(2026, 11, 3, 3, 0))
     expect(r.build).toMatchObject({ repo: 'demo/app', commit: 'abc1234' })
-    expect(r.files.map((f) => f.name)).toEqual(['screenshot.png', 'video.webm', 'console.json', 'network.json'])
+    expect(r.files.map((f) => f.name)).toEqual(['01-screenshot.png', '02-video.webm', 'console.json', 'network.json'])
+    expect(r.files[0]!.capture).toEqual({ index: 0, caption: '', page: { url: PAGE.url, title: PAGE.title }, at: AT })
   })
 
   it('redacts the logs once, as for AI: query values, cookies, session ids, tokens and HN', async () => {
@@ -106,14 +110,14 @@ describe('savedFromDraft (the report kept in the browser)', () => {
   })
 
   it('refuses a video with mosaic regions not yet applied, and keeps no video from production', () => {
-    expect(() => saved({ videoRegions: [{ id: 'r', rect: { x: 0, y: 0, w: 1, h: 1 }, from: 0, to: 1 } as never] })).toThrow('mosaic_not_applied')
+    expect(() => saved({ captures: [shot(), clip({ regions: [{ id: 'r', rect: { x: 0, y: 0, w: 1, h: 1 }, from: 0, to: 1 } as never] })] })).toThrow('mosaic_not_applied')
     const p = saved({ production: true })
     expect(p.production).toBe(true)
     expect(p.files.some((f) => f.role === 'video')).toBe(false)
   })
 
   it('leaves out what the tester unticked', () => {
-    const r = saved({}, { attach: { screenshot: true, video: false, buffer: true, console: false, network: true } })
+    const r = saved({ captures: [shot(), clip({ include: false })] }, { attach: { console: false, network: true } })
     expect(r.files.map((f) => f.role)).toEqual(['screenshot', 'network'])
   })
 })
@@ -132,7 +136,9 @@ describe('the exports', () => {
     expect(md).toContain('| ชื่อหน้า | `OPD \\| นัดหมาย` |')
     expect(md).toContain('| ขนาดหน้าจอ | `1280×720 @2x` |')
     expect(md).toContain('| ส่วนขยาย | `Yoda Tester 1.32.0` |')
-    expect(md).toContain('- screenshot.png')
+    expect(md).toContain('### ภาพและวิดีโอ\n\n1. **01-screenshot.png**\n   - 01-screenshot.png')
+    expect(md).toContain('2. **02-video.webm**')
+    expect(md).toContain('### ไฟล์แนบ\n\n- console.json')
     expect(md).toContain('ข้อมูลทดสอบต้องเป็นข้อมูลสมมติ')
     expect(reportMarkdown(r, 'en')).toContain('### Steps to reproduce')
   })
@@ -147,15 +153,15 @@ describe('the exports', () => {
   it('the zip holds report.md, report.json and the files; report.json has no blobs, page metadata or key', async () => {
     const r = saved()
     const files = unzipSync(await zipReport(r, 'th', (f) => f.role !== 'video'))
-    expect(Object.keys(files).filter((k) => !k.endsWith('/')).sort()).toEqual(['files/console.json', 'files/network.json', 'files/screenshot.png', 'report.json', 'report.md'])
-    expect(strFromU8(files['report.md']!)).toContain('![screenshot.png](files/screenshot.png)')
+    expect(Object.keys(files).filter((k) => !k.endsWith('/')).sort()).toEqual(['files/01-screenshot.png', 'files/console.json', 'files/network.json', 'report.json', 'report.md'])
+    expect(strFromU8(files['report.md']!)).toContain('![01-screenshot.png](files/01-screenshot.png)')
     const json = JSON.parse(strFromU8(files['report.json']!)) as Record<string, unknown>
     expect(json).toMatchObject({ format: 'yoda-tester-report/1', title: 'ปุ่มบันทึกไม่ทำงาน', severity: 'major' })
     expect(json.source).toBeUndefined()
     expect(json.idempotencyKey).toBeUndefined()
     expect(JSON.stringify(json)).not.toContain('visit=12&')
-    expect(reportJson(r)).toContain('"files/video.webm"')
-    expect(Array.from(files['files/screenshot.png']!)).toEqual([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+    expect(reportJson(r)).toContain('"files/02-video.webm"')
+    expect(Array.from(files['files/01-screenshot.png']!)).toEqual([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
     expect(zipName(r)).toMatch(/^yoda-report-\d{8}-\d{4}-ปุ่มบันทึกไม่ทำงาน\.zip$/)
   })
 
@@ -198,7 +204,7 @@ describe('the exports', () => {
       {
         fetch: async (url, init) => {
           calls.push({ url: String(url), init: init! })
-          if (String(url).endsWith('/uploads')) return new Response(JSON.stringify({ markdown: '![screenshot.png](/uploads/abc/screenshot.png)' }), { status: 201 })
+          if (String(url).endsWith('/uploads')) return new Response(JSON.stringify({ markdown: '![01-screenshot.png](/uploads/abc/01-screenshot.png)' }), { status: 201 })
           return new Response(JSON.stringify({ web_url: 'https://gitlab.example.org/g/a/-/issues/7', iid: 7 }), { status: 201 })
         },
       },
@@ -206,7 +212,7 @@ describe('the exports', () => {
     expect(res).toEqual({ ok: true, url: 'https://gitlab.example.org/g/a/-/issues/7', iid: 7 })
     expect(calls.map((c) => c.url)).toEqual(['https://gitlab.example.org/api/v4/projects/g%2Fa/uploads', 'https://gitlab.example.org/api/v4/projects/g%2Fa/issues'])
     expect(new Headers(calls[0]!.init.headers).get('private-token')).toBe('glpat-test')
-    expect(JSON.parse(String(calls[1]!.init.body)).description).toContain('- ![screenshot.png](/uploads/abc/screenshot.png)')
+    expect(JSON.parse(String(calls[1]!.init.body)).description).toContain('   - ![01-screenshot.png](/uploads/abc/01-screenshot.png)')
   })
 
   it('a refused token is reported, not thrown', async () => {
@@ -223,6 +229,7 @@ describe('later sync to Yoda', () => {
     const { report, files } = toDefect(saved(), project, { production: false })
     expect(report).toMatchObject({ projectId: project, title: 'ปุ่มบันทึกไม่ทำงาน', privacy: { confirmedNoPatientData: true, productionSite: false } })
     expect(report.attachments.map((a) => a.role)).toEqual(['screenshot', 'video', 'console', 'network'])
+    expect(report.attachments.map((a) => a.capture?.index)).toEqual([0, 1, undefined, undefined])
     expect(files.map((f) => f.part)).toEqual(['file1', 'file2', 'file3', 'file4'])
   })
 

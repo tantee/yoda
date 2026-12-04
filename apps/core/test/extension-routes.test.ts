@@ -91,7 +91,7 @@ describe('connect', () => {
     expect(s.statusCode, s.body).toBe(200)
     const session = s.json() as ExtensionSession
     expect(session).toMatchObject({ apiVersion: 1, person: { id: dev.id }, latestExtension: null, policy: { videoOnProduction: false, logsOnProductionDefault: false, requireConfirm: true } })
-    expect(session.limits).toMatchObject({ maxFiles: 8, maxReportBytes: 50 * 1024 * 1024, maxVideoSeconds: 30 })
+    expect(session.limits).toMatchObject({ maxFiles: 22, maxMediaFiles: 20, maxCaptionChars: 500, compressImageAbove: 2 * 1024 * 1024, maxReportBytes: 50 * 1024 * 1024, maxVideoSeconds: 30 })
     expect(session.instance.publicUrl).toBe('http://localhost:3000')
 
     const r = await refresh(t.refreshToken)

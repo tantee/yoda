@@ -73,7 +73,7 @@ test('record a clip, mosaic the patient card for 1–3 s, apply, send', async ({
 
   // 3. Decode what Yoda received: block-uniform in the region at 2 s, the stripes back at 4 s.
   const [got] = yoda.reports
-  const video = got!.files.find((f) => f.name === 'video.webm')!
+  const video = got!.files.find((f) => f.name === '01-video.webm')!
   expect([...video.bytes.subarray(0, 4)]).toEqual([0x1a, 0x45, 0xdf, 0xa3])
   if (process.env.E2E_SAVE) (await import('node:fs')).writeFileSync(process.env.E2E_SAVE, video.bytes)
   const stdAt = (t: number) =>

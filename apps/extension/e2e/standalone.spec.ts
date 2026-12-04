@@ -108,12 +108,12 @@ test('standalone: capture without Yoda, save, export, then send to Yoda once con
   const zipPath = await (await download).path()
   const zip = unzipSync(new Uint8Array(readFileSync(zipPath)))
   const names = Object.keys(zip).filter((k) => !k.endsWith('/')).sort()
-  expect(names).toEqual(['files/console.json', 'files/screenshot.png', 'report.json', 'report.md'])
+  expect(names).toEqual(['files/01-screenshot.png', 'files/console.json', 'report.json', 'report.md'])
   const md = strFromU8(zip['report.md']!)
   expect(md).toContain('# เลื่อนคิวแล้วขึ้น Error 500')
   expect(md).toContain('1. กดเลื่อนคิว')
   expect(md).toContain(`| หน้าเว็บ | \`${app.url}/\` |`)
-  expect(md).toContain('![screenshot.png](files/screenshot.png)')
+  expect(md).toContain('![01-screenshot.png](files/01-screenshot.png)')
   const json = JSON.parse(strFromU8(zip['report.json']!)) as { client: { extensionVersion: string }; page: { url: string } }
   expect(json.client.extensionVersion).toMatch(/^\d+\.\d+\.\d+/)
 
@@ -148,7 +148,7 @@ test('standalone: capture without Yoda, save, export, then send to Yoda once con
   const [got] = yoda.reports
   expect(got!.report).toMatchObject({ projectId: LAB, title: 'เลื่อนคิวแล้วขึ้น Error 500', steps: ['กดเลื่อนคิว'] })
   // The unticked network log stays behind; the console log went redacted.
-  expect(got!.files.map((f) => f.name).sort()).toEqual(['console.json', 'screenshot.png'])
+  expect(got!.files.map((f) => f.name).sort()).toEqual(['01-screenshot.png', 'console.json'])
 
   // 7. Delete all.
   await reports.getByTestId('reports-delete-all').click()

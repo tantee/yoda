@@ -87,7 +87,7 @@ test('record a clip, trim it to its middle and crop it, apply, send', async ({ c
 
   // 5. What Yoda received: the crop's size, the trim's length.
   const [got] = yoda.reports
-  const video = got!.files.find((f) => f.name === 'video.webm')!
+  const video = got!.files.find((f) => f.name === '01-video.webm')!
   const out = await editor.evaluate(async (b64) => {
     const v = document.createElement('video')
     v.muted = true

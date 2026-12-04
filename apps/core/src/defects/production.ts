@@ -18,9 +18,13 @@ export async function productionRulesFor(db: Conn, projectId: string, personId: 
   return [...new Set([...(await productionAppUrls(db, ids)), ...(await productionEnvironmentPatterns(db, ids))])]
 }
 
-/** The URLs a report was captured from: its page and the backend origins it saw (where the extension listed them). */
-export function reportUrls(r: { page: { url: string }; backendBuilds?: { origin: string }[] }): string[] {
+/**
+ * The URLs a report was captured from: its page, the page of each capture (1.38: a report may hold captures of
+ * several pages) and the backend origins it saw (where the extension listed them).
+ */
+export function reportUrls(r: { page: { url: string }; backendBuilds?: { origin: string }[]; attachments?: { capture?: { page?: { url: string } } }[] }): string[] {
   const urls = [r.page.url]
+  for (const a of r.attachments ?? []) if (a.capture?.page?.url && !urls.includes(a.capture.page.url)) urls.push(a.capture.page.url)
   for (const b of r.backendBuilds ?? []) {
     try {
       urls.push(new URL(b.origin).origin + '/')
@@ -35,10 +39,10 @@ export function reportUrls(r: { page: { url: string }; backendBuilds?: { origin:
 export const onProduction = (rules: readonly string[], urls: readonly string[]): boolean => urls.some((u) => rules.some((p) => matchesPattern(p, u)))
 
 /**
- * Is the report from a production site? The tester's flag, or core's own rules matching its page (or a backend
- * origin it captured): the extension's claim alone is never trusted to mark a report as not production.
+ * Is the report from a production site? The tester's flag, or core's own rules matching its page, a capture's page
+ * or a backend origin it captured: the extension's claim alone is never trusted to mark a report as not production.
  */
-export async function reportIsProduction(db: Conn, projectId: string, personId: string, input: Pick<DefectReportCreate, 'page' | 'backendBuilds' | 'privacy'>): Promise<boolean> {
+export async function reportIsProduction(db: Conn, projectId: string, personId: string, input: Pick<DefectReportCreate, 'page' | 'backendBuilds' | 'privacy'> & Partial<Pick<DefectReportCreate, 'attachments'>>): Promise<boolean> {
   if (input.privacy.productionSite) return true
   return onProduction(await productionRulesFor(db, projectId, personId), reportUrls(input))
 }

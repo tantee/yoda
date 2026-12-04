@@ -79,7 +79,7 @@ test('arm the replay buffer on a mapped page, interact, save the last seconds an
 
   await editor.getByTestId('report-title').locator('input').fill('ย้อนหลัง: กดบันทึกแล้วขึ้น Error 500')
   await editor.getByTestId('report-actual').locator('textarea:not([readonly])').fill('Error 500')
-  await expect(editor.getByTestId('review-file-buffer')).toBeVisible()
+  await expect(editor.getByTestId('review-capture')).toBeVisible()
   await editor.getByTestId('review-confirm').locator('input').check()
   await frame(editor, 2)
   await editor.getByTestId('report-send').click()
@@ -87,7 +87,7 @@ test('arm the replay buffer on a mapped page, interact, save the last seconds an
   await frame(editor, 4)
 
   const [got] = yoda.reports
-  const parts = got!.files.filter((f) => /^buffer-\d+\.webm$/.test(f.name))
+  const parts = got!.files.filter((f) => /^01-buffer-\d+\.webm$/.test(f.name))
   expect(parts.length).toBeGreaterThanOrEqual(1)
   expect(got!.report.attachments.filter((a) => a.role === 'buffer').map((a) => a.name)).toEqual(parts.map((p) => p.name))
   for (const p of parts) {
@@ -163,8 +163,8 @@ test('segments rotate in a real browser: two standalone WebM parts, each playabl
   await editor.getByTestId('review-confirm').locator('input').check()
   await editor.getByTestId('report-send').click()
   await expect(editor.getByTestId('report-sent')).toBeVisible()
-  const parts = yoda.reports[0]!.files.filter((f) => /^buffer-\d+\.webm$/.test(f.name))
-  expect(parts.map((p) => p.name)).toEqual(['buffer-1.webm', 'buffer-2.webm'])
+  const parts = yoda.reports[0]!.files.filter((f) => /^01-buffer-\d+\.webm$/.test(f.name))
+  expect(parts.map((p) => p.name)).toEqual(['01-buffer-1.webm', '01-buffer-2.webm'])
   for (const p of parts) expect([...p.bytes.subarray(0, 4)]).toEqual([0x1a, 0x45, 0xdf, 0xa3])
 })
 

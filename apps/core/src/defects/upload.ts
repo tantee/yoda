@@ -12,12 +12,13 @@ import { z } from 'zod'
 import { HttpError, notFound, unsupportedType } from '../auth/plugin.js'
 import type { Db } from '../db/client.js'
 import { projectMembers, projects } from '../db/schema.js'
+import { reportUrls } from './production.js'
 
 const MiB = 1024 * 1024
 
 /**
  * Per-request multipart limits of `POST /extension/defects` (the app-wide registration is untouched). `parts`
- * leaves room for one extra part, so a ninth file trips `files` and a second field trips `fields`.
+ * leaves room for one extra part, so a file past `maxFiles` trips `files` and a second field trips `fields`.
  */
 export const DEFECT_PART_LIMITS = {
   parts: DEFECT_LIMITS.maxFiles + 2,
@@ -42,8 +43,8 @@ export function isWebm(buf: Uint8Array): boolean {
  * Checks a report as soon as its JSON arrives, before any file byte is read: the reporter is a staff member of
  * the project (404 otherwise, admins included: plan decision 13), every declared file has an allowed type and
  * size for its role and the total fits (413 `role:<role>` / `total`, 415), and no video or buffer comes from a
- * production site (422 `video_on_production`): the tester's flag, or the page URL matching a production rule of
- * any of the person's projects.
+ * production site (422 `video_on_production`): the tester's flag, or the page URL (or any capture's page URL)
+ * matching a production rule of any of the person's projects.
  */
 export async function validateDeclaredReport(
   db: Db,
@@ -67,7 +68,9 @@ export async function validateDeclaredReport(
   if (total > DEFECT_LIMITS.maxReportBytes) throw tooLargeFor('total')
 
   if (report.attachments.some((a) => VIDEO_ROLES.has(a.role))) {
-    const production = report.privacy.productionSite || opts.productionRules.some((p) => matchesPattern(p, report.page.url))
+    // The report's page and every capture's page (a report may hold captures of several pages).
+    const pages = reportUrls({ page: report.page, attachments: report.attachments })
+    const production = report.privacy.productionSite || opts.productionRules.some((p) => pages.some((u) => matchesPattern(p, u)))
     if (production) throw new HttpError(422, { error: 'invalid_state', reason: 'video_on_production' })
   }
 }

@@ -3,9 +3,11 @@ import { Attachment } from './knowledge.js'
 import type { Priority } from './work.js'
 import { isExtensionId } from './extension-id.js'
 import { isTooBroadPattern, normalizeMatchPattern, parseMatchPattern } from './match-pattern.js'
+import { DEFECT_CAPTION_MAX, DEFECT_MAX_MEDIA_FILES, DefectCaptureInfo } from './defect-capture.js'
 
 export * from './extension-id.js'
 export * from './match-pattern.js'
+export * from './defect-capture.js'
 
 /**
  * Yoda Reporter contracts (docs/design/extension-proposal.md §7 and §10.1, D2 applied: nothing is masked). Core, the
@@ -77,11 +79,28 @@ export function severityPriority(s: DefectSeverity): Priority {
 
 const MiB = 1024 * 1024
 
+/**
+ * The one place for a report's limits: core checks them, the extension shows the space left against them and
+ * enforces them before sending (connected mode reads them from the session, so an older core's limits win).
+ * Several captures per report (1.38): up to `maxMediaFiles` screenshots, clips and buffer parts, plus the two logs.
+ * The total stays 50 MiB (core reads a report into memory; the proxy allows 56 MiB): a flattened screenshot over
+ * `compressImageAbove` is re-encoded (WebP, else JPEG) before it goes.
+ */
 export const DEFECT_LIMITS = {
-  maxFiles: 8,
+  maxMediaFiles: DEFECT_MAX_MEDIA_FILES,
+  maxFiles: DEFECT_MAX_MEDIA_FILES + 2,
+  maxCaptionChars: DEFECT_CAPTION_MAX,
   maxReportBytes: 50 * MiB,
+  compressImageAbove: 2 * MiB,
   perRole: { screenshot: 10 * MiB, screenshot_full: 15 * MiB, video: 25 * MiB, buffer: 25 * MiB, console: 1 * MiB, network: 1 * MiB },
-} as const satisfies { maxFiles: number; maxReportBytes: number; perRole: Record<AttachmentRole, number> }
+} as const satisfies {
+  maxMediaFiles: number
+  maxFiles: number
+  maxCaptionChars: number
+  maxReportBytes: number
+  compressImageAbove: number
+  perRole: Record<AttachmentRole, number>
+}
 
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 export const DEFECT_TYPES: Record<AttachmentRole, string[]> = {
@@ -95,6 +114,19 @@ export const DEFECT_TYPES: Record<AttachmentRole, string[]> = {
 
 export const MEDIA_ROLES = ['screenshot', 'screenshot_full', 'video', 'buffer'] as const satisfies readonly AttachmentRole[]
 export const LOG_ROLES = ['console', 'network'] as const satisfies readonly AttachmentRole[]
+export const isMediaRole = (role: AttachmentRole): boolean => (MEDIA_ROLES as readonly string[]).includes(role)
+
+/** Why a set of files does not fit the limits, or null. `role:<role>` names the first file too large for its role. */
+export function defectLimitProblem(
+  files: { role: AttachmentRole; sizeBytes: number }[],
+  limits: { maxFiles: number; maxMediaFiles?: number; maxReportBytes: number; perRole: Partial<Record<AttachmentRole, number>> } = DEFECT_LIMITS,
+): 'files' | 'media' | 'total' | `role:${AttachmentRole}` | null {
+  if (files.length > limits.maxFiles) return 'files'
+  if (files.filter((f) => isMediaRole(f.role)).length > (limits.maxMediaFiles ?? limits.maxFiles)) return 'media'
+  for (const f of files) if (f.sizeBytes > (limits.perRole[f.role] ?? Infinity)) return `role:${f.role}`
+  if (files.reduce((n, f) => n + f.sizeBytes, 0) > limits.maxReportBytes) return 'total'
+  return null
+}
 
 // --- Captured page data (untrusted: validated and capped) ----------------------------------------------------
 
@@ -186,6 +218,10 @@ export const ExtensionSession = z.object({
     maxFileBytes: z.number().int(),
     maxReportBytes: z.number().int(),
     maxFiles: z.number().int(),
+    /** Screenshots, clips and buffer parts (1.38); absent from an older core, which allows `maxFiles` files in all. */
+    maxMediaFiles: z.number().int().optional(),
+    maxCaptionChars: z.number().int().optional(),
+    compressImageAbove: z.number().int().optional(),
     maxVideoSeconds: z.number().int(),
     perRole: z.record(AttachmentRole, z.number().int()),
     allowedTypes: z.record(AttachmentRole, z.array(z.string())),
@@ -278,11 +314,13 @@ export type AppUrlsPut = z.infer<typeof AppUrlsPut>
 const short = z.string().max(200)
 
 export const DefectAttachmentDecl = z.object({
-  part: z.string().regex(/^file[1-8]$/),
+  part: z.string().regex(/^file[1-9]\d?$/),
   role: AttachmentRole,
   name: z.string().min(1).max(120),
   type: z.string().min(1).max(100),
   sizeBytes: z.number().int().min(0),
+  /** A screenshot, clip or buffer part: its place in the report, caption and page (1.38; absent before). */
+  capture: DefectCaptureInfo.optional(),
 })
 export type DefectAttachmentDecl = z.infer<typeof DefectAttachmentDecl>
 
@@ -348,7 +386,9 @@ export const DefectReportCreate = z.object({
   attachments: z
     .array(DefectAttachmentDecl)
     .max(DEFECT_LIMITS.maxFiles)
-    .refine((a) => new Set(a.map((x) => x.part)).size === a.length, 'duplicate part'),
+    .refine((a) => new Set(a.map((x) => x.part)).size === a.length, 'duplicate part')
+    .refine((a) => a.filter((x) => isMediaRole(x.role)).length <= DEFECT_LIMITS.maxMediaFiles, 'too many screenshots and videos')
+    .refine((a) => a.every((x) => !x.capture || isMediaRole(x.role)), 'only media files are captures'),
   privacy: DefectPrivacy,
 })
 export type DefectReportCreate = z.infer<typeof DefectReportCreate>

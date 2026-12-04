@@ -8,7 +8,20 @@ import type { PageMetadata } from '../capture/metadata'
  * the browser unless the tester exports, shares or sends it to Yoda.
  */
 export type SavedFileRole = 'screenshot' | 'screenshot_full' | 'video' | 'buffer' | 'console' | 'network'
-export type SavedFile = { id: string; role: SavedFileRole; name: string; type: string; blob: Blob }
+export type SavedFile = {
+  id: string
+  role: SavedFileRole
+  name: string
+  type: string
+  blob: Blob
+  /**
+   * A screenshot or video (1.38): its place in the report (0-based; a buffer's parts share one, `segment` 1, 2 …),
+   * the tester's caption, the page it was taken on and when. Absent on files saved before 1.38.
+   */
+  capture?: { index: number; caption: string; page?: { url: string; title: string }; at?: number; segment?: number }
+  /** The image was re-encoded to fit the limits: its PNG size. */
+  compressedFrom?: number
+}
 
 export type SavedReport = {
   id: string

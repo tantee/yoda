@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Attachment, ConsoleEntry, DefectReportView, NetworkEntry, Repo } from '@yoda/shared'
-import { bufferPlaylist, buildLine, commitUrl, orderAttachments, parseLog, safeHttpUrl } from '~/utils/defectView'
+import { bufferPlaylist, buildLine, commitUrl, galleryOf, nextBufferPart, parseLog, safeHttpUrl } from '~/utils/defectView'
 
 /**
  * A Yoda Tester report on its work item (plan A12): the tester's text (the real text, also for a sensitive
@@ -26,17 +26,31 @@ const reason = ref('')
 const busy = ref(false)
 const removeError = ref('')
 
-const ordered = computed(() => orderAttachments(files.value))
+/** Screenshots and videos in the tester's order (a gallery), then the logs. */
+const gallery = computed(() => galleryOf(files.value))
 /** The replay buffer's parts, played back to back: when one ends, the next is fetched and plays. */
 const playlist = computed(() => bufferPlaylist(files.value))
+/** The screenshot opened full size. */
+const zoomed = ref<Attachment | null>(null)
+/** "1/5": a capture's place among the report's captures (a buffer's parts share one). */
+const captureCount = computed(() => new Set(gallery.value.media.map((a) => a.capture?.index ?? a.id)).size)
+function captureNo(a: Attachment): number {
+  const keys = [...new Set(gallery.value.media.map((x) => x.capture?.index ?? x.id))]
+  return keys.indexOf(a.capture?.index ?? a.id) + 1
+}
+/** The capture's own page, when it differs from the report's. */
+function capturePage(a: Attachment): string {
+  const p = a.capture?.page
+  if (!p || p.url === props.defect.page.url) return ''
+  return p.title.trim() || p.url
+}
 const players: Record<string, HTMLVideoElement> = {}
 function setPlayer(id: string, el: unknown) {
   if (el instanceof HTMLVideoElement) players[id] = el
   else delete players[id]
 }
 async function playNext(a: Attachment) {
-  const i = playlist.value.findIndex((x) => x.id === a.id)
-  const next = i >= 0 ? playlist.value[i + 1] : undefined
+  const next = nextBufferPart(playlist.value, a)
   if (!next) return
   await loadFile(next)
   await nextTick()
@@ -202,7 +216,47 @@ onBeforeUnmount(() => {
       <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="my-3" data-testid="defect-error">{{ error }}</v-alert>
       <p v-if="!error && !files.length" class="text-body-2 text-medium-emphasis mt-3 mb-0" data-testid="defect-no-files">{{ t('defect.noFiles') }}</p>
 
-      <div v-for="a in ordered" :key="a.id" class="defect__file" data-testid="defect-file" :data-role="a.role">
+      <h3 v-if="gallery.media.length" class="text-subtitle-2 mt-4 mb-2" data-testid="defect-gallery-title">{{ t('defect.gallery', { n: captureCount }) }}</h3>
+      <div v-if="gallery.media.length" class="defect__gallery" data-testid="defect-gallery">
+        <figure v-for="a in gallery.media" :key="a.id" class="defect__file defect__shot" data-testid="defect-file" :data-role="a.role" :data-index="a.capture?.index ?? ''">
+          <div class="defect__file-head">
+            <span class="text-body-2 defect__file-name">
+              <span class="defect__no" :aria-label="t('defect.captureNo', { n: captureNo(a), total: captureCount })">{{ captureNo(a) }}</span>
+              {{ t(`defect.role.${a.role}`) }}<template v-if="a.capture?.segment"> · {{ t('defect.part', { n: a.capture.segment }) }}</template>
+            </span>
+            <span class="d-flex ga-1">
+              <v-btn v-if="!a.purgedAt" variant="text" size="small" icon="mdi-download" :aria-label="t('defect.download')" data-testid="defect-download" @click="save(a)" />
+              <v-btn v-if="mayRemove(a)" variant="text" size="small" color="error" icon="mdi-delete-outline" :aria-label="t('defect.remove')" data-testid="defect-remove" @click="askRemove(a)" />
+            </span>
+          </div>
+          <p v-if="a.purgedAt" class="defect__removed text-body-2 text-medium-emphasis" data-testid="defect-removed">{{ t('defect.removed', { when: formatDate(a.purgedAt, locale) }) }}</p>
+          <button v-else-if="isImage(a) && urls[a.id]" type="button" class="defect__zoom" :aria-label="t('defect.zoom', { name: a.fileName })" data-testid="defect-zoom" @click="zoomed = a">
+            <img :src="urls[a.id]" :alt="a.capture?.caption || a.fileName" class="defect__image" />
+          </button>
+          <p v-else-if="failed[a.id]" class="defect__removed text-body-2 text-medium-emphasis" data-testid="defect-file-failed">
+            {{ t('defect.fileFailed') }} <v-btn variant="text" size="small" data-testid="defect-file-retry" @click="loadFile(a)">{{ t('defect.retry') }}</v-btn>
+          </p>
+          <video
+            v-else-if="isVideo(a) && urls[a.id]"
+            :ref="(el) => setPlayer(a.id, el)"
+            :src="urls[a.id]"
+            controls
+            class="defect__video"
+            :data-testid="a.role === 'buffer' ? 'defect-buffer-video' : undefined"
+            @ended="a.role === 'buffer' && playNext(a)"
+          />
+          <div v-else-if="isVideo(a)" class="defect__removed">
+            <v-btn variant="tonal" prepend-icon="mdi-play-circle-outline" data-testid="defect-load-video" @click="loadFile(a)">{{ t('defect.loadVideo', { mb: sizeMb(a) }) }}</v-btn>
+          </div>
+          <figcaption v-if="a.capture?.caption || capturePage(a) || a.capture?.capturedAt" class="defect__caption" data-testid="defect-caption">
+            <span v-if="a.capture?.caption" class="defect__text text-body-2">{{ a.capture.caption }}</span>
+            <span v-if="capturePage(a) || a.capture?.capturedAt" class="text-caption text-medium-emphasis defect__mono-ish">
+              <template v-if="capturePage(a)">{{ capturePage(a) }}</template><template v-if="capturePage(a) && a.capture?.capturedAt"> · </template><template v-if="a.capture?.capturedAt">{{ formatDateTime(a.capture.capturedAt, locale) }}</template>
+            </span>
+          </figcaption>
+        </figure>
+      </div>
+      <div v-for="a in [...gallery.logs, ...gallery.other]" :key="a.id" class="defect__file" data-testid="defect-file" :data-role="a.role">
         <div class="defect__file-head">
           <span class="text-body-2 defect__file-name">{{ t(`defect.role.${a.role}`) }} · {{ a.fileName }}</span>
           <span class="d-flex ga-1">
@@ -253,6 +307,16 @@ onBeforeUnmount(() => {
       <p class="text-caption text-medium-emphasis mt-3 mb-0">{{ t('defect.filesNoAi') }}</p>
     </div>
 
+    <v-dialog :model-value="!!zoomed" max-width="1400" @update:model-value="(v: boolean) => { if (!v) zoomed = null }">
+      <v-card v-if="zoomed" data-testid="defect-zoomed">
+        <div class="card-head">
+          <span class="text-subtitle-2">{{ captureNo(zoomed) }}. {{ zoomed.capture?.caption || zoomed.fileName }}</span>
+          <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('common.close')" @click="zoomed = null" />
+        </div>
+        <img :src="urls[zoomed.id]" :alt="zoomed.capture?.caption || zoomed.fileName" class="defect__full" />
+      </v-card>
+    </v-dialog>
+
     <ConfirmDialog
       :model-value="!!removing"
       :title="t('defect.removeTitle')"
@@ -285,6 +349,15 @@ onBeforeUnmount(() => {
 .defect__file-name { min-width: 0; overflow-wrap: anywhere; }
 .defect__file-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 12px; background: rgb(var(--v-theme-surface-light)); }
 .defect__image, .defect__video { display: block; max-width: 100%; max-height: 520px; margin: 0 auto; }
+.defect__gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.defect__gallery .defect__file { margin-top: 0; display: flex; flex-direction: column; }
+.defect__shot .defect__image, .defect__shot .defect__video { max-height: 320px; }
+.defect__no { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; margin-right: 6px; border-radius: 11px; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); font-size: .75rem; font-weight: 600; }
+.defect__zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.defect__zoom:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.defect__caption { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; margin-top: auto; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.defect__mono-ish { overflow-wrap: anywhere; }
+.defect__full { display: block; max-width: 100%; margin: 0 auto; }
 .defect__removed { padding: 12px; margin: 0; }
 .defect__log { max-height: 320px; overflow: auto; }
 .defect__log table { border-collapse: collapse; width: 100%; }

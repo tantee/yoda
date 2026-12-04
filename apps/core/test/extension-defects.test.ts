@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
-import type { DefectAttachmentDecl, DefectReportCreate, DefectReportCreated, ExtensionTokenResponse } from '@yoda/shared'
+import { DEFECT_LIMITS, type DefectAttachmentDecl, type DefectReportCreate, type DefectReportCreated, type ExtensionTokenResponse } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -265,10 +265,15 @@ describe('early rejection', () => {
     expect(res.json().error).toBe('unsupported_type')
   })
 
-  it('a ninth file is 413 files, and so is a 65 KiB report field', async () => {
-    const eight = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ ...shot, part: `file${i}`, name: `s${i}.png`, data: png(10) }))
-    const ninth = { ...shot, part: 'file9', name: 's9.png', data: png(10) }
-    const res = await post(reportWith(eight.map((f) => [f, 'screenshot'])), [...eight, ninth])
+  it('a file past maxFiles is 413 files, and so is a 65 KiB report field', async () => {
+    const n = DEFECT_LIMITS.maxMediaFiles
+    const all: [File, DefectAttachmentDecl['role']][] = [
+      ...Array.from({ length: n }, (_, i): [File, DefectAttachmentDecl['role']] => [{ ...shot, part: `file${i + 1}`, name: `s${i + 1}.png`, data: png(10) }, 'screenshot']),
+      [{ ...con, part: `file${n + 1}` }, 'console'],
+      [{ ...net, part: `file${n + 2}` }, 'network'],
+    ]
+    const extra = { ...shot, part: `file${n + 3}`, name: 'extra.png', data: png(10) }
+    const res = await post(reportWith(all), [...all.map(([f]) => f), extra])
     expect(res.statusCode).toBe(413)
     expect(res.json()).toEqual({ error: 'too_large', reason: 'files' })
 
@@ -306,6 +311,48 @@ describe('early rejection', () => {
     expect(isWebm(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0]))).toBe(true)
     expect(isWebm(Buffer.from([0x1a, 0x45, 0xdf]))).toBe(false)
     expect(isWebm(Buffer.from('RIFF'))).toBe(false)
+  })
+})
+
+describe('several captures (1.38)', () => {
+  const capturePage = { url: 'https://app.example.org/ward', title: 'Ward' }
+  const at = '2026-12-01T10:00:00+07:00'
+  it('stores twenty screenshots with their order, captions and pages, and puts the captions in the description', async () => {
+    const n = DEFECT_LIMITS.maxMediaFiles
+    const shots = Array.from({ length: n }, (_, i) => ({ ...shot, part: `file${i + 1}`, name: `${String(i + 1).padStart(2, '0')}-screenshot.png`, data: png(10) }))
+    const logs = [{ ...con, part: `file${n + 1}` }, { ...net, part: `file${n + 2}` }]
+    const report = sampleReport(projectId, {
+      attachments: [
+        ...shots.map((f, i) => ({ ...decl(f, 'screenshot'), capture: { index: i, caption: i === 0 ? 'ปุ่มบันทึกหาย' : '', ...(i === 1 ? { page: capturePage } : {}), capturedAt: at } })),
+        decl(logs[0]!, 'console'),
+        decl(logs[1]!, 'network'),
+      ],
+    })
+    const res = await post(report, [...shots, ...logs])
+    expect(res.statusCode, res.body).toBe(201)
+    const body = res.json() as DefectReportCreated
+    expect(body.attachments).toHaveLength(n + 2)
+    const first = body.attachments.find((a) => a.fileName === '01-screenshot.png')!
+    expect(first.capture).toEqual({ index: 0, caption: 'ปุ่มบันทึกหาย', capturedAt: at })
+    expect(body.attachments.find((a) => a.fileName === '02-screenshot.png')!.capture).toMatchObject({ index: 1, page: capturePage })
+    expect(body.attachments.find((a) => a.role === 'console')!.capture).toBeNull()
+    const [item] = await (await testDb()).select().from(workItems).where(eq(workItems.id, body.workItemId))
+    expect(item!.description).toContain('ภาพและวิดีโอ / Screenshots and videos\n1. ปุ่มบันทึกหาย\n2. — (Ward)')
+  })
+
+  it('a video captured on a production page is 422 even when the report\'s page is not', async () => {
+    const put = await app.inject({ method: 'PUT', url: `/projects/${projectId}/app-urls`, headers: auth(admin), payload: { urls: [{ pattern: 'https://prod.example.org/*', production: true }] } })
+    expect(put.statusCode, put.body).toBe(200)
+    const onProd = { index: 1, caption: '', page: { url: 'https://prod.example.org/x', title: 'X' } }
+    const res = await held(sampleReport(projectId, { attachments: [{ ...decl(shot, 'screenshot'), capture: { index: 0, caption: '' } }, { ...decl(clip, 'video'), capture: onProd }] }), [shot, clip])
+    expect(res.statusCode).toBe(422)
+    expect(res.json()).toEqual({ error: 'invalid_state', reason: 'video_on_production' })
+    // A screenshot of that page is fine, and marks the report production.
+    const ok = await post(sampleReport(projectId, { attachments: [{ ...decl(shot, 'screenshot'), capture: onProd }] }), [shot])
+    expect(ok.statusCode, ok.body).toBe(201)
+    expect(ok.json().aiAllowed).toBe(true)
+    const [row] = await (await testDb()).select().from(defectReports).where(eq(defectReports.workItemId, ok.json().workItemId))
+    expect(row!.productionSite).toBe(true)
   })
 })
 

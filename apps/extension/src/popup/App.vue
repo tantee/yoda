@@ -54,6 +54,31 @@ const bufferHere = computed(() => !!buffer.value && buffer.value.tabId === tabId
 const maxSeconds = computed(() => (standalone.value ? 30 : (session.value?.limits.maxVideoSeconds ?? 30)))
 
 const profile = computed(() => list.value.find((p) => p.id === profileId.value) ?? null)
+/** Open reports (an editor tab each) the next capture can join (1.38), and the one chosen ('' = a new report). */
+type OpenDraft = { id: string; profileId: string; title: string; captures: number; mediaFiles: number }
+const openDrafts = ref<OpenDraft[]>([])
+const addTo = ref('')
+/** The button the editor asked for ("Add screenshot/video"), shown as the main one. */
+const wanted = ref<string | null>(null)
+const addChoices = computed(() => [
+  { value: '', title: t('popup.targetNew'), subtitle: '' },
+  ...openDrafts.value.map((d) => ({ value: d.id, title: t('popup.targetAdd', { title: d.title.trim() || t('popup.untitled') }), subtitle: t('popup.addCount', { n: d.captures }) })),
+])
+const adding = computed(() => !!addTo.value && openDrafts.value.some((d) => d.id === addTo.value))
+const ADD_KEY = 'editor.addTo'
+async function loadOpenDrafts() {
+  const r = (await chrome.runtime.sendMessage({ type: 'drafts.open' }).catch(() => null)) as { ok: boolean; drafts?: OpenDraft[] } | null
+  openDrafts.value = r?.ok ? (r.drafts ?? []) : []
+  // The editor's "Add screenshot/video" (within the last 30 minutes) picks its report and button here.
+  const intent = (await chrome.storage.session.get(ADD_KEY).catch(() => ({})) as Record<string, { draftId?: string; kind?: string; at?: number } | undefined>)[ADD_KEY]
+  if (intent?.draftId && openDrafts.value.some((d) => d.id === intent.draftId) && Date.now() - (intent.at ?? 0) < 30 * 60_000) {
+    addTo.value = intent.draftId
+    wanted.value = intent.kind ?? null
+  } else if (!openDrafts.value.some((d) => d.id === addTo.value)) addTo.value = ''
+}
+/** The open report a capture joins, when one is chosen. */
+const draftTarget = () => (adding.value ? { draftId: addTo.value } : {})
+const tone = (kind: string, main = false) => (wanted.value ? (wanted.value === kind ? 'flat' : 'tonal') : main ? 'flat' : 'tonal')
 /** Where a capture goes: a Yoda profile's id, or none (standalone). */
 const target = computed(() => (standalone.value ? undefined : profile.value?.id))
 const canCapture = computed(() => standalone.value || !!profile.value)
@@ -106,7 +131,7 @@ async function load() {
     // On production, logs go only when the tester turns them on for this report.
     if (production.value) attach.value = { console: false, network: false }
   }
-  await Promise.all([loadSession(), refreshCapture(), refreshClip(), refreshBuffer(), checkSite()])
+  await Promise.all([loadSession(), refreshCapture(), refreshClip(), refreshBuffer(), checkSite(), loadOpenDrafts()])
 }
 
 async function refreshClip() {
@@ -155,7 +180,7 @@ function armBuffer() {
 async function saveBuffer() {
   busy.value = 'buffer.save'
   error.value = ''
-  const r = (await chrome.runtime.sendMessage({ type: 'buffer.save' })) as { ok: boolean; error?: string }
+  const r = (await chrome.runtime.sendMessage({ type: 'buffer.save', ...draftTarget() })) as { ok: boolean; error?: string }
   busy.value = ''
   if (r?.ok) return window.close()
   error.value = t('popup.error.save_failed')
@@ -174,7 +199,7 @@ onBeforeUnmount(() => ticker && clearInterval(ticker))
 
 function record() {
   if (tabId.value === null || !canCapture.value) return
-  const message = { type: 'video.start', tabId: tabId.value, profileId: target.value, projectId: standalone.value ? undefined : (projectId.value ?? undefined), attach: attach.value, maxSeconds: maxSeconds.value }
+  const message = { type: 'video.start', tabId: tabId.value, profileId: target.value, projectId: standalone.value ? undefined : (projectId.value ?? undefined), attach: attach.value, maxSeconds: maxSeconds.value, ...draftTarget() }
   busy.value = 'record'
   error.value = ''
   // No await before this call: the tabCapture request needs the click.
@@ -235,14 +260,17 @@ async function arm() {
   await refreshCapture()
 }
 
-async function start(type: 'capture.screenshot' | 'capture.fullPage' | 'capture.textOnly') {
+async function start(type: 'capture.screenshot' | 'capture.region' | 'capture.fullPage' | 'capture.textOnly') {
   if (tabId.value === null || !canCapture.value) return
   busy.value = type
   error.value = ''
-  const r = (await chrome.runtime.sendMessage({ type, tabId: tabId.value, profileId: target.value, projectId: standalone.value ? undefined : (projectId.value ?? undefined), attach: attach.value })) as { ok: boolean; error?: string }
+  const into = type === 'capture.textOnly' ? {} : draftTarget()
+  const r = (await chrome.runtime.sendMessage({ type, tabId: tabId.value, profileId: target.value, projectId: standalone.value ? undefined : (projectId.value ?? undefined), attach: attach.value, ...into })) as { ok: boolean; error?: string }
   busy.value = ''
-  if (r?.ok) window.close()
-  else error.value = t(r?.error === 'tab_changed' ? 'popup.error.tabChanged' : 'popup.error.capture')
+  if (r?.ok) {
+    if ('draftId' in into) await chrome.storage.session.remove(ADD_KEY).catch(() => undefined)
+    window.close()
+  } else error.value = t(r?.error === 'tab_changed' ? 'popup.error.tabChanged' : r?.error === 'draft_full' || r?.error === 'draft_missing' ? `popup.error.${r.error}` : 'popup.error.capture')
 }
 
 function reconnect() {
@@ -340,18 +368,41 @@ onMounted(load)
             <template v-else>{{ t('popup.notArmed') }}</template>
           </div>
 
+          <div v-if="openDrafts.length" class="popup__section popup__target" data-testid="popup-target">
+            <v-select
+              v-model="addTo"
+              :items="addChoices"
+              item-title="title"
+              item-value="value"
+              :label="t('popup.target')"
+              hide-details
+              density="compact"
+              data-testid="popup-target-select"
+            >
+              <template #selection="{ item }"><span class="popup__ellipsis">{{ item.title }}</span></template>
+              <template #item="{ props: itemProps, item }">
+                <v-list-item v-bind="itemProps" :subtitle="item.raw.subtitle" class="popup__wrap" :data-testid="`popup-target-${item.raw.value || 'new'}`" />
+              </template>
+            </v-select>
+            <div v-if="adding" class="text-caption text-medium-emphasis mt-1" data-testid="popup-adding">{{ t('popup.addingHint') }}</div>
+          </div>
+
           <div class="popup__actions">
-            <v-btn stacked color="primary" prepend-icon="mdi-camera-outline" :disabled="!webPage || !ready" :loading="busy === 'capture.screenshot'" data-testid="action-screenshot" @click="start('capture.screenshot')">{{ t('popup.screenshot') }}</v-btn>
-            <v-btn stacked variant="tonal" prepend-icon="mdi-arrow-expand-vertical" :disabled="!webPage || !ready" :loading="busy === 'capture.fullPage'" data-testid="action-fullpage" @click="start('capture.fullPage')">{{ t('popup.fullPage') }}<span class="popup__cap">{{ t('popup.beta') }}</span></v-btn>
-            <v-btn stacked variant="tonal" prepend-icon="mdi-record-rec" :disabled="!webPage || capture?.state === 'armed'" :loading="busy === 'arm'" data-testid="action-arm" @click="arm">{{ t('popup.arm') }}</v-btn>
+            <div class="popup__tiles">
+            <v-btn stacked color="primary" :variant="tone('screenshot', true)" prepend-icon="mdi-camera-outline" :disabled="!webPage || !ready" :loading="busy === 'capture.screenshot'" data-testid="action-screenshot" @click="start('capture.screenshot')">{{ t('popup.screenshot') }}</v-btn>
+            <v-btn stacked color="primary" :variant="tone('region')" prepend-icon="mdi-selection-drag" :disabled="!webPage || !ready" :loading="busy === 'capture.region'" data-testid="action-region" @click="start('capture.region')">{{ t('popup.region') }}</v-btn>
+            <v-btn stacked color="primary" :variant="tone('fullPage')" prepend-icon="mdi-arrow-expand-vertical" :disabled="!webPage || !ready" :loading="busy === 'capture.fullPage'" data-testid="action-fullpage" @click="start('capture.fullPage')">{{ t('popup.fullPage') }}<span class="popup__cap">{{ t('popup.beta') }}</span></v-btn>
             <v-btn v-if="clip" stacked color="error" prepend-icon="mdi-stop" :loading="busy === 'stop'" data-testid="action-stop" @click="stopRecording">{{ t('popup.stopRecording') }}</v-btn>
-            <template v-else-if="bufferHere">
+            <v-btn v-else-if="videoAllowed && !bufferHere" stacked color="primary" :variant="tone('video')" prepend-icon="mdi-video-outline" :disabled="!webPage || !ready" :loading="busy === 'record'" data-testid="action-record" :title="t('popup.recordHint', { s: maxSeconds })" @click="record">{{ t('popup.record') }}<span class="popup__cap">{{ t('popup.recordMax', { s: maxSeconds }) }}</span></v-btn>
+            <v-btn v-else stacked variant="tonal" prepend-icon="mdi-video-off-outline" disabled data-testid="action-record-off">{{ t('popup.record') }}<span class="popup__cap">{{ t(production ? 'popup.error.production' : 'popup.recordOff') }}</span></v-btn>
+            </div>
+            <template v-if="bufferHere">
               <v-btn class="popup__wide" color="error" prepend-icon="mdi-content-save-outline" :loading="busy === 'buffer.save'" data-testid="action-buffer-save" @click="saveBuffer">{{ t('popup.buffer.save') }}</v-btn>
               <v-btn class="popup__wide" variant="tonal" prepend-icon="mdi-stop" :loading="busy === 'buffer.stop'" data-testid="action-buffer-stop" @click="stopBuffer">{{ t('popup.buffer.stop') }}</v-btn>
             </template>
-            <v-btn v-else-if="videoAllowed" stacked variant="tonal" prepend-icon="mdi-video-outline" :disabled="!webPage || !ready" :loading="busy === 'record'" data-testid="action-record" :title="t('popup.recordHint', { s: maxSeconds })" @click="record">{{ t('popup.record') }}<span class="popup__cap">{{ t('popup.recordMax', { s: maxSeconds }) }}</span></v-btn>
-            <v-btn v-if="bufferAllowed && !buffer && !clip" class="popup__wide" variant="tonal" prepend-icon="mdi-history" :disabled="!webPage || !ready" :loading="busy === 'buffer.arm'" data-testid="action-buffer-arm" @click="armBuffer">{{ t('popup.buffer.arm') }}</v-btn>
-            <v-btn class="popup__wide" variant="text" prepend-icon="mdi-text" :disabled="!ready" :loading="busy === 'capture.textOnly'" data-testid="action-text" @click="start('capture.textOnly')">{{ t('popup.textOnly') }}</v-btn>
+            <v-btn v-if="bufferAllowed && !buffer && !clip" class="popup__wide" color="primary" :variant="tone('buffer')" prepend-icon="mdi-history" :disabled="!webPage || !ready" :loading="busy === 'buffer.arm'" data-testid="action-buffer-arm" @click="armBuffer">{{ t('popup.buffer.arm') }}</v-btn>
+            <v-btn class="popup__wide" variant="tonal" prepend-icon="mdi-record-rec" :disabled="!webPage || capture?.state === 'armed'" :loading="busy === 'arm'" data-testid="action-arm" @click="arm">{{ t('popup.arm') }}</v-btn>
+            <v-btn v-if="!adding" class="popup__wide" variant="text" prepend-icon="mdi-text" :disabled="!ready" :loading="busy === 'capture.textOnly'" data-testid="action-text" @click="start('capture.textOnly')">{{ t('popup.textOnly') }}</v-btn>
           </div>
 
           <div v-if="offerGrant" class="popup__section popup__site" data-testid="popup-site">
@@ -387,7 +438,12 @@ onMounted(load)
 .popup__profile { display: flex; align-items: center; gap: 6px; }
 .popup__dot { width: 10px; height: 10px; border-radius: 50%; }
 .popup__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 12px; }
+/* The four tiles: two columns, every row as tall as the tallest tile (a wrapped Thai label or a note). */
+.popup__tiles { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 8px; }
 .popup__wide { grid-column: 1 / -1; }
+.popup__target :deep(.v-field__input) { min-width: 0; flex-wrap: nowrap; }
+.popup__ellipsis { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popup__wrap :deep(.v-list-item-title) { white-space: normal; overflow-wrap: anywhere; }
 /* Icon-over-label tiles: Thai and English labels wrap inside the tile, every tile the same height. */
 .popup__actions :deep(.v-btn--stacked) { height: auto; min-height: 68px; padding: 6px 8px; text-transform: none; letter-spacing: normal; }
 .popup__actions :deep(.v-btn--stacked .v-btn__content) { flex-direction: column; white-space: normal; text-align: center; line-height: 1.25; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }

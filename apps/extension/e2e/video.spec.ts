@@ -42,7 +42,7 @@ test('record a clip of the tab, stop, and send it', async ({ context, yoda, app,
   await expect(editor.getByTestId('report-sent')).toBeVisible()
 
   const [got] = yoda.reports
-  const video = got!.files.find((f) => f.name === 'video.webm')!
+  const video = got!.files.find((f) => f.name === '01-video.webm')!
   expect(video.type).toBe('video/webm')
   // A WebM (EBML header) of real frames.
   expect([...video.bytes.subarray(0, 4)]).toEqual([0x1a, 0x45, 0xdf, 0xa3])

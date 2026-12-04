@@ -69,16 +69,19 @@ describe('the result', () => {
 })
 
 describe('an unapplied trim or crop blocks the video like an unapplied mosaic', async () => {
-  const { bufferPending, videoPending } = await import('../src/drafts/db')
+  const { capturePending } = await import('../src/drafts/db')
+  const base = { id: 'c', at: 0, page: { url: '', title: '' }, caption: '', include: true }
   it('for the clip and each buffer part', () => {
-    expect(videoPending({ videoRegions: [], videoEdit: null })).toBe(false)
-    expect(videoPending({ videoRegions: [], videoEdit: { trim: { fromMs: 0, toMs: 1000 } } })).toBe(true)
-    expect(videoPending({ videoEdit: { crop: { x: 0, y: 0, w: 64, h: 64 } } })).toBe(true)
+    expect(capturePending({ ...base, kind: 'video', regions: [], edit: null })).toBe(false)
+    expect(capturePending({ ...base, kind: 'video', regions: [], edit: { trim: { fromMs: 0, toMs: 1000 } } })).toBe(true)
+    expect(capturePending({ ...base, kind: 'video', edit: { crop: { x: 0, y: 0, w: 64, h: 64 } } })).toBe(true)
     const b = new Blob([])
-    expect(bufferPending({ buffer: [b, b], bufferRegions: [[], []], bufferEdits: [null, null] })).toBe(false)
-    const d = { buffer: [b, b], bufferRegions: [[], []], bufferEdits: [null, { trim: { fromMs: 0, toMs: 900 } }] }
-    expect(bufferPending(d)).toBe(true)
-    expect(bufferPending(d, 0)).toBe(false)
-    expect(bufferPending(d, 1)).toBe(true)
+    expect(capturePending({ ...base, kind: 'buffer', segments: [b, b], segmentRegions: [[], []], segmentEdits: [null, null] })).toBe(false)
+    const d = { ...base, kind: 'buffer' as const, segments: [b, b], segmentRegions: [[], []], segmentEdits: [null, { trim: { fromMs: 0, toMs: 900 } }] }
+    expect(capturePending(d)).toBe(true)
+    expect(capturePending(d, 0)).toBe(false)
+    expect(capturePending(d, 1)).toBe(true)
+    // A screenshot never is.
+    expect(capturePending({ ...base, kind: 'screenshot' })).toBe(false)
   })
 })
