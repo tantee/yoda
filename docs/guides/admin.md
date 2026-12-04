@@ -233,6 +233,41 @@ message, which opens its entry; other people see only the reason category.
 
 ![The AI error log](../images/admin-ai-errors.webp)
 
+### The assistant's thinking and multi-step work (1.41)
+
+For a non-trivial question the secretary plans, works through several tool steps, checks what it found and then
+answers; people watch its progress in the chat. Three settings bound it:
+
+- **Per provider: the most reasoning allowed** (*System settings → AI*, each provider's editor, **การคิดก่อนตอบ
+  (reasoning) สูงสุด**): off, low, medium or high (default high, that is no extra cap). It applies to Anthropic
+  (extended or adaptive thinking with a thinking budget, Claude 3.7 Sonnet and Claude 4 or later) and OpenAI
+  (reasoning effort, o-series and GPT-5 or later, through the Responses API with nothing stored at OpenAI and a
+  reasoning summary). Other provider types and older models ignore it: Yoda never sends them reasoning parameters.
+- **Department limits** (*System settings → AI*, card **ผู้ช่วย: การคิดและทำงานหลายขั้น**): the most tool steps
+  (1-60, default 30), seconds (20-420, default 240) and tokens (20,000-2,000,000, default 200,000: input plus output
+  of every step, the cost ceiling of one answer) per reply, and the reasoning level the secretary asks for (default
+  medium; never above the provider's setting). Seven minutes is the most: with the 90-second hard stop and time to
+  post the reply, a reply always ends inside the job queue's 10 minutes.
+- **Project limits** (project → **AI** tab, its PM or an admin): lower values for one project; empty uses the
+  department's. Values above the department's are refused.
+
+![The assistant's limits card in System settings → AI](../images/admin-chat-agent.webp)
+
+Before each step the secretary checks the limits against the next step's estimated size (the last step's tokens and
+cost, since each step resends the conversation): the step limit, the time limit, the token limit, and the project's
+or department's remaining AI budget, read again from the AI call log and less what other replies running at the
+same time have spent so far. When one would be passed, the last step runs with tools off and the secretary answers
+with what it has, says it is incomplete and lists what is left. Earlier tool results are trimmed in later steps, so
+a long run does not resend them in full. A reply still running 90 seconds past its time limit is stopped; the
+person gets what is left from the plan instead of an error. Changes the run had prepared (notes, proposals) are
+applied only with the model's final answer, never after a stop or a failed last step.
+
+Every reply's model steps, wall-clock time and stop reason are kept on its `ai_calls` row (`steps`, `duration_ms`,
+`stop_reason`), next to its tokens and cost. A reply that ends without its answer (the hard stop, a failed last
+step, a provider error mid-run) also has an entry in the **AI error log** with its steps and stop reason. A reply
+asked in the portal stops when the person moves to another conversation or leaves the chat page, or after a minute
+without the portal open anywhere (a closed tab), as **Stop** does.
+
 ## Notification channels: email, LINE, Telegram
 
 **System settings → Notification channels** has one card per channel. Turn a channel on with its switch once its

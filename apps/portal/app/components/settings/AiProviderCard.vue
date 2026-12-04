@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { AI_PROVIDER_TYPES, PRESET_DISPLAY, providerSpec, type AiProviderEntry, type AiProviderType, type AiProviderView, type AiRole, type SettingsTestResult } from '@yoda/shared'
+import { AI_PROVIDER_TYPES, PRESET_DISPLAY, providerSpec, REASONING_LEVELS, type ReasoningLevel, type AiProviderEntry, type AiProviderType, type AiProviderView, type AiRole, type SettingsTestResult } from '@yoda/shared'
 import { computed, ref, useI18n, useId } from '#imports'
-import { baseUrlForType, providerState, showBaseUrl } from '~/utils/aiProviders'
+import { baseUrlForType, providerState, reasoningType, showBaseUrl } from '~/utils/aiProviders'
 import type { SecretDraft } from '~/utils/settings'
 import EnvLockChip from './EnvLockChip.vue'
 import ProviderMark from './ProviderMark.vue'
@@ -212,6 +212,21 @@ const how = (env: string) => t('settings.lock.how.env', { name: env })
           <EnvLockChip v-if="locks.baseUrl" reason="env" :env-name="locks.baseUrl" :how-key="'settings.lock.how.env'" />
         </div>
         <p class="setting-meta mb-0">{{ t('settings.aiProviders.baseUrlHelp', { example: spec.urlExample }) }}</p>
+      </div>
+
+      <div class="setting-field">
+        <label :for="`${uid}-reasoning`" class="setting-label">{{ t('settings.aiProviders.reasoning') }}</label>
+        <v-select
+          :id="`${uid}-reasoning`"
+          :model-value="entry.reasoning ?? 'high'"
+          :items="REASONING_LEVELS.map(v => ({ value: v, title: t(`chatAgent.reasoning.${v}`) }))"
+          :disabled="!editable || !reasoningType(entry.type)"
+          hide-details="auto"
+          class="ai-provider__reasoning"
+          :data-testid="`ai-provider-reasoning-${entry.id}`"
+          @update:model-value="(v: ReasoningLevel) => emit('change', { reasoning: v })"
+        />
+        <p class="setting-meta mb-0">{{ t(reasoningType(entry.type) ? 'settings.aiProviders.reasoningHelp' : 'settings.aiProviders.reasoningNone') }}</p>
       </div>
 
       <div class="setting-field">

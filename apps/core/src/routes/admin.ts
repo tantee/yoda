@@ -1,11 +1,12 @@
 import { DepartmentAiSettings, DepartmentAiSettingsPatch, UiConfig } from '@yoda/shared'
 import { eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { requireAdmin, requireSignedIn } from '../auth/plugin.js'
+import { requireAdmin, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { departmentMonthUsage } from '../ai/gateway.js'
 import { departmentMinutesBudget, monthMinutes } from '../agent-tasks/budget.js'
 import type { Db } from '../db/client.js'
 import { departmentSettings } from '../db/schema.js'
+import { chatAgentLimits } from '../secretary/agentic.js'
 
 export async function funMode(db: Db): Promise<boolean> {
   const [row] = await db.select({ funMode: departmentSettings.funMode }).from(departmentSettings).where(eq(departmentSettings.id, 1))
@@ -13,13 +14,14 @@ export async function funMode(db: Db): Promise<boolean> {
 }
 
 async function aiSettings(db: Db): Promise<DepartmentAiSettings> {
-  const [usage, fun, runnerMinutesBudget, runnerMinutes] = await Promise.all([
+  const [usage, fun, runnerMinutesBudget, runnerMinutes, chatAgent] = await Promise.all([
     departmentMonthUsage(db),
     funMode(db),
     departmentMinutesBudget(db),
     monthMinutes(db, null),
+    chatAgentLimits(db, null),
   ])
-  return DepartmentAiSettings.parse({ aiBudgetUsd: usage.budgetUsd, funMode: fun, usage, runnerMinutesBudget, runnerMinutes })
+  return DepartmentAiSettings.parse({ aiBudgetUsd: usage.budgetUsd, funMode: fun, usage, runnerMinutesBudget, runnerMinutes, chatAgent })
 }
 
 export function adminRoutes(app: FastifyInstance): void {
@@ -35,6 +37,7 @@ export function adminRoutes(app: FastifyInstance): void {
       ...(body.aiBudgetUsd !== undefined && { aiBudgetUsd: body.aiBudgetUsd === null ? null : body.aiBudgetUsd.toFixed(2) }),
       ...(body.funMode !== undefined && { funMode: body.funMode }),
       ...(body.runnerMinutesBudget !== undefined && { runnerMinutesBudget: body.runnerMinutesBudget }),
+      ...(body.chatAgent !== undefined && { chatAgent: body.chatAgent }),
       updatedBy: request.me.id,
       updatedAt: sql`now()`,
     }
@@ -46,6 +49,12 @@ export function adminRoutes(app: FastifyInstance): void {
     // The built-in Keycloak's sign-in page follows the switch (realm attribute yoda.funMode, keycloak/sync.ts).
     if (body.funMode !== undefined) app.deps.keycloak?.kick()
     return aiSettings(app.deps.db)
+  })
+
+  // The secretary's department limits (1.41.0): staff read them (a PM sets a project's within them).
+  app.get('/chat-agent/department', async (request) => {
+    requireStaff(request)
+    return chatAgentLimits(app.deps.db, null)
   })
 
   // Cosmetic shell settings, read-only for every signed-in user (requesters too).

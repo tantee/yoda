@@ -2,6 +2,7 @@ import {
   AI_PROVIDER_TYPES,
   AiProviderList,
   PRESET_DISPLAY,
+  REASONING_LEVELS,
   providerIdFor,
   providerSpec,
   splitModelId,
@@ -42,7 +43,7 @@ const str = (v: FormValue | undefined) => (typeof v === 'string' ? v.trim() : ''
 
 /** The entries in the stable field order core sends, so an unedited list compares equal. */
 export function canonicalProviders(list: readonly AiProviderEntry[]): AiProviderEntry[] {
-  return list.map(e => ({ id: e.id, name: e.name, type: e.type, baseUrl: e.baseUrl ? e.baseUrl : null, enabled: e.enabled }))
+  return list.map(e => ({ id: e.id, name: e.name, type: e.type, baseUrl: e.baseUrl ? e.baseUrl : null, enabled: e.enabled, reasoning: e.reasoning ?? 'high' }))
 }
 
 export const serializeProviders = (list: readonly AiProviderEntry[]): string => JSON.stringify(canonicalProviders(list))
@@ -55,7 +56,7 @@ export function draftProviders(value: FormValue | undefined): AiProviderEntry[] 
     if (!Array.isArray(raw)) return []
     return raw
       .filter((e): e is AiProviderEntry => !!e && typeof e === 'object' && typeof (e as AiProviderEntry).id === 'string')
-      .map(e => ({ id: e.id, name: String(e.name ?? ''), type: (AI_PROVIDER_TYPES as readonly string[]).includes(e.type) ? e.type : 'other', baseUrl: e.baseUrl || null, enabled: e.enabled !== false }))
+      .map(e => ({ id: e.id, name: String(e.name ?? ''), type: (AI_PROVIDER_TYPES as readonly string[]).includes(e.type) ? e.type : 'other', baseUrl: e.baseUrl || null, enabled: e.enabled !== false, reasoning: (REASONING_LEVELS as readonly string[]).includes(e.reasoning) ? e.reasoning : 'high' }))
   } catch {
     return []
   }
@@ -78,7 +79,7 @@ export function uniqueName(base: string, list: readonly AiProviderEntry[]): stri
 /** A new provider of a type: named after it (unique), its id from the name, switched on. */
 export function newProvider(list: readonly AiProviderEntry[], type: AiProviderType): AiProviderEntry {
   const name = uniqueName(PRESET_DISPLAY[type], list)
-  return { id: providerIdFor(name, list.map(e => e.id), type), name, type, baseUrl: null, enabled: true }
+  return { id: providerIdFor(name, list.map(e => e.id), type), name, type, baseUrl: null, enabled: true, reasoning: 'high' }
 }
 
 /** The id a provider not saved yet gets from its (new) name; unchanged when the name gives no other id. */
@@ -240,3 +241,6 @@ export function formatContext(n: number | undefined): string {
   if (n >= 1000) return `${Math.round(n / 1000)}K`
   return String(n)
 }
+
+/** Whether a provider type has provider-native reasoning Yoda can turn on (Anthropic, OpenAI; 1.41.0). */
+export const reasoningType = (type: AiProviderType): boolean => type === 'anthropic' || type === 'openai'

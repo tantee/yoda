@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { ComposerInfo, Conversation, ConversationSummary, IntakeView, Message, Project } from '@yoda/shared'
+import type { ChatProgress, ComposerInfo, Conversation, ConversationSummary, IntakeView, Message, Project } from '@yoda/shared'
+import { activeProgress, progressFor, stopOnLeave } from '~/utils/chatAgent'
 import { useDisplay } from 'vuetify'
 import { applySent, isOwnKind, isSecretaryTyping, mergeLatest, mergeMessages, orderConversations, threadIcon } from '~/utils/chat'
 
@@ -32,7 +33,20 @@ const pageTitle = computed(() => (me.value?.isStaff ? t('nav.chat') : t('nav.ass
 const selectedTitle = computed(() => selected.value?.title ?? '')
 const otherUnread = computed(() => conversations.value.filter(c => c.id !== selectedId.value).reduce((n, c) => n + c.unread, 0))
 const suggestions = computed(() => (me.value?.isStaff ? ['chat.suggest.myWork', 'chat.suggest.status'] : ['chat.suggest.newRequest', 'chat.suggest.myRequests']))
-const typing = computed(() => (selected.value ? isSecretaryTyping(selected.value.kind, messages.value, now.value) : false))
+// The secretary's live progress on this person's turn (1.41.0): plan, steps, reasoning summary, the answer streaming.
+const liveProgress = ref<ChatProgress | null>(null)
+const progress = computed(() => activeProgress(liveProgress.value, messages.value))
+// Leaving a conversation while the secretary works on the person's turn there stops that turn (1.41): nobody is
+// waiting for it any more. A closed tab is stopped by core once the person has no live stream open.
+function stopLeft(leftId: string | null | undefined) {
+  const id = stopOnLeave(progress.value, leftId ?? null)
+  if (id) void api(`/conversations/${id}/stop`, { method: 'POST' }).catch(() => {})
+}
+watch(selectedId, (_, old) => {
+  stopLeft(old)
+  liveProgress.value = null
+})
+const typing = computed(() => !!progress.value || (selected.value ? isSecretaryTyping(selected.value.kind, messages.value, now.value) : false))
 const own = computed(() => !!selected.value && isOwnKind(selected.value.kind))
 
 // The secretary's intake in the person's own conversation: answer buttons, confirm and edit of the summary.
@@ -278,6 +292,13 @@ const intakeSoon = debounced(loadIntake)
 const summarySoon = debounced(loadSummary, 1500)
 
 useLiveEvents((e) => {
+  const p = progressFor(e, selectedId.value)
+  if (p) {
+    liveProgress.value = p
+    now.value = Date.now()
+    if (p.phase === 'done') latestSoon()
+    return
+  }
   if (e.type === 'message.created') {
     if (e.conversationId && e.conversationId === selectedId.value) {
       latestSoon()
@@ -314,7 +335,10 @@ async function openAgent() {
 
 let ticker: ReturnType<typeof setInterval> | null = null
 onMounted(async () => {
-  ticker = setInterval(() => (now.value = Date.now()), 5000)
+  // Every second while the secretary works (the panel's clock), else every five.
+  ticker = setInterval(() => {
+    if (progress.value || Date.now() - now.value >= 5000) now.value = Date.now()
+  }, 1000)
   try {
     const personal = await api<Conversation>('/conversations/personal')
     await loadConversations()
@@ -328,6 +352,7 @@ onMounted(async () => {
   void refreshProposals()
 })
 onBeforeUnmount(() => {
+  stopLeft(selectedId.value)
   if (ticker) clearInterval(ticker)
 })
 </script>
@@ -415,6 +440,8 @@ onBeforeUnmount(() => {
             :intake="intake"
             :intake-busy="intakeBusy"
             :summary="own ? summary : null"
+            :progress="progress"
+            :now="now"
             @load-older="loadOlder"
             @decided="refreshProposals"
             @answer="answer"

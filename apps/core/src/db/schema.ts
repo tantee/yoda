@@ -107,6 +107,9 @@ import {
   type DriftDiff,
   type SecretRef,
   type DefectCaptureInfo,
+  type ChatAgentSettings,
+  type ChatTrace,
+  type ProjectChatAgent,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -161,6 +164,8 @@ export const projects = pgTable(
     clinical: boolean('clinical').notNull().default(false),
     /** Workflow library §6.1: workflows the project does not offer, and its default per request type. */
     workflowSettings: jsonb('workflow_settings').$type<ProjectWorkflowSettings>().notNull().default(sql`'{"disabled":[],"defaults":{}}'::jsonb`),
+    /** The secretary's limits for the project (1.41.0, its PM): each null = the department's, never above it. */
+    chatAgent: jsonb('chat_agent').$type<ProjectChatAgent>().notNull().default(sql`'{"maxSteps":null,"maxSeconds":null,"maxTokens":null,"reasoning":null}'::jsonb`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -430,6 +435,8 @@ export const messages = pgTable(
     source: text('source').notNull().default('web'),
     /** The channel's own message id (LINE message id, Telegram `<chat>:<message>`): a redelivery is stored once. */
     externalId: text('external_id'),
+    /** Secretary replies (1.41.0): the plan, tool steps and stats of the turn (`ChatTrace`); null otherwise. */
+    trace: jsonb('trace').$type<ChatTrace>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   },
   (t) => [
@@ -636,6 +643,10 @@ export const aiCalls = pgTable(
     costUsd: numeric('cost_usd', { precision: 12, scale: 6 }),
     ok: boolean('ok').notNull(),
     error: text('error'),
+    /** Multi-step chat calls (1.41.0): model steps, wall-clock milliseconds and why the loop ended (`ChatStopReason`). */
+    steps: integer('steps'),
+    durationMs: integer('duration_ms'),
+    stopReason: text('stop_reason'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('ai_calls_project_created_idx').on(t.projectId, t.createdAt)],
@@ -660,6 +671,9 @@ export const aiFailures = pgTable(
     errorClass: text('error_class').notNull(),
     message: text('message'),
     latencyMs: integer('latency_ms'),
+    /** An agentic chat run (1.41): the steps it started and why it stopped (e.g. timeout, step_limit). */
+    steps: integer('steps'),
+    stopReason: text('stop_reason'),
   },
   (t) => [index('ai_failures_created_idx').on(t.createdAt)],
 )
@@ -677,6 +691,8 @@ export const departmentSettings = pgTable(
     runnerMinutesBudget: integer('runner_minutes_budget'),
     /** Workflow policy (workflow customization D5, admins): extra request type floors and hidden built-ins. */
     workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
+    /** The secretary's agentic limits per reply (1.41.0): most tool steps and seconds, and the reasoning level. */
+    chatAgent: jsonb('chat_agent').$type<ChatAgentSettings>().notNull().default(sql`'{"maxSteps":30,"maxSeconds":240,"maxTokens":200000,"reasoning":"medium"}'::jsonb`),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

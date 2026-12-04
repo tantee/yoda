@@ -268,6 +268,31 @@ have their own threads too.
   names. A PM can turn this off for a project (project **Members & settings** tab), and it is never used in
   threads a requester reads or in projects marked "Do not send to AI".
 
+### Thinking and steps (1.41)
+
+For a question that takes some work ("why does the lab result screen show the old value?", "compare what the
+knowledge says with the code"), the secretary first makes a short plan, works through it with its tools (knowledge,
+work items, the code, the web), checks what it found and only then answers. A simple question still gets a quick
+answer, without a plan.
+
+- **While it works** a panel **กำลังคิด / กำลังทำงาน** opens under your question: the plan with each item's state,
+  every step it takes ("ค้น knowledge: …", "ค้นโค้ด his-ui: PhysicalExam", "อ่านไฟล์ …") with a spinner, a tick or
+  a warning, the time so far, and a short summary of its reasoning when the AI model gives one (never hidden or
+  encrypted reasoning). The answer then streams in below it. Only you see the live panel, also in team threads.
+- **After it answers** the reply keeps a folded **ขั้นตอน** panel: the plan, the steps, how many and how long. Open
+  it to see where the answer came from; the answer itself names its sources (knowledge entries, files with their
+  paths, web pages).
+- **Limits.** Each reply has at most a number of steps and a time (30 steps and 4 minutes unless your admin or PM
+  changed them). At a limit the secretary answers with what it has, says it is incomplete and lists what is left; the
+  panel shows **ครบจำนวนขั้นที่กำหนด** or **ครบเวลาที่กำหนด**. When the work clearly needs more (reading a whole
+  repository, running code or tests, building a document), it offers a runner task instead of spending its steps.
+- **Stop** still stops it at any point. Moving to another conversation or leaving the chat page while it works stops
+  it too, and so does closing the portal for a minute: nobody would see the answer, and the work costs AI budget.
+
+![The thinking panel with the plan and the steps while the secretary works](../images/chat-thinking.webp)
+
+![The reply keeps the plan and steps in a folded panel](../images/chat-thinking-done.webp)
+
 ### Several conversations
 
 Your own chats with the assistant are listed under **My assistant**, newest first; team threads come below them.

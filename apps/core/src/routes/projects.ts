@@ -1,5 +1,5 @@
 import type { Me } from '@yoda/shared'
-import { AppUrlsPut, MemberRolesPut, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch } from '@yoda/shared'
+import { AppUrlsPut, MemberRolesPut, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -9,6 +9,7 @@ import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
 import { nameTaken } from '../secretary/project-tools.js'
+import { chatAgentLimits } from '../secretary/agentic.js'
 import { canSeeProject, listTemplates } from '../work/queries.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { actorOf } from './admin-settings.js'
@@ -38,6 +39,7 @@ const toProject = (row: ProjectRow): Project =>
     aliases: row.aliases,
     clinical: row.clinical,
     workflowSettings: row.workflowSettings,
+    chatAgent: row.chatAgent,
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -321,6 +323,18 @@ export function projectRoutes(app: FastifyInstance): void {
         if (off.size >= known.size) throw new HttpError(422, { error: 'bad_request', reason: 'no_workflow_left' })
         if (Object.values(defaults).some((k) => !known.has(k) || off.has(k))) throw new HttpError(422, { error: 'bad_request', reason: 'default_not_offered' })
         set.workflowSettings = { disabled: [...off].sort(), defaults }
+      }
+      // The secretary's limits (1.41.0): the PM or an admin, never above the department's.
+      if (patch.chatAgent !== undefined) {
+        const dept = await chatAgentLimits(tx, null)
+        const c = patch.chatAgent
+        const above =
+          (c.maxSteps !== null && c.maxSteps > dept.maxSteps) ||
+          (c.maxSeconds !== null && c.maxSeconds > dept.maxSeconds) ||
+          (c.maxTokens !== null && c.maxTokens > dept.maxTokens) ||
+          (c.reasoning !== null && REASONING_LEVELS.indexOf(c.reasoning) > REASONING_LEVELS.indexOf(dept.reasoning))
+        if (above) throw new HttpError(422, { error: 'bad_request', reason: 'above_department_limit' })
+        set.chatAgent = c
       }
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)

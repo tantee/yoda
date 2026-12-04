@@ -7,6 +7,8 @@ import {
   providerReady,
   providerSpec,
   splitModelId,
+  type AiProviderType,
+  type ReasoningLevel,
   type ResolvedAiProvider,
 } from '@yoda/shared'
 import type { EmbeddingModel, LanguageModel, ToolSet } from 'ai'
@@ -36,6 +38,37 @@ export type ModelSet = {
    * that sees only the (filtered) query.
    */
   webSearch?: NativeWebSearch | null
+  /**
+   * Chat jobs whose model has provider-native reasoning (1.41.0), with the most its provider allows (the provider's
+   * `reasoning` setting; missing = none: the provider is off, or the provider type or model has no reasoning).
+   */
+  reasoning?: Partial<Record<'draft' | 'fast', ReasoningLevel>>
+  /** The API family that reasoning goes through, per job (its provider options differ). */
+  reasoningKinds?: Partial<Record<'draft' | 'fast', 'anthropic' | 'openai'>>
+  /** A job's model to use when reasoning is on, where it differs (OpenAI: the Responses API, for summaries with tools). */
+  reasoningModels?: Partial<Record<'draft' | 'fast', LanguageModel>>
+  /** Whether a job's reasoning text may be shown: false where the model returns its raw thinking, not a summary. */
+  reasoningShown?: Partial<Record<'draft' | 'fast', boolean>>
+}
+
+/**
+ * Which provider-native reasoning a model has, by its provider type and id: Anthropic extended / adaptive thinking
+ * (Claude 3.7 Sonnet and Claude 4 and later), OpenAI reasoning effort (o-series, GPT-5 and later, not the `-chat`
+ * models). Other OpenAI-compatible services get none: their parameters differ, and sending them may fail the call.
+ */
+export function reasoningKind(type: AiProviderType, model: string): 'anthropic' | 'openai' | null {
+  const m = model.toLowerCase()
+  if (type === 'anthropic') return /^claude-(?:3-7-sonnet|(?:opus|sonnet|haiku|fable)-(?:[4-9]|\d{2}))/.test(m) ? 'anthropic' : null
+  if (type === 'openai') return /^(?:o[1-9]|gpt-(?:[5-9]|\d{2}))/.test(m) && !/-chat\b/.test(m) ? 'openai' : null
+  return null
+}
+
+/**
+ * Whether the reasoning text a model returns is a summary people may read: OpenAI reasoning summaries and Claude 4
+ * and later (summarized thinking) are; Claude 3.7 Sonnet returns its full raw thinking, which is never shown or kept.
+ */
+export function reasoningSummarized(kind: 'anthropic' | 'openai', model: string): boolean {
+  return !(kind === 'anthropic' && /^claude-3-7-sonnet/.test(model.toLowerCase()))
 }
 
 export type NativeWebSearch = {
@@ -91,6 +124,7 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
   }
   type Client = {
     chat(model: string): LanguageModel
+    reasoning?(model: string): LanguageModel
     embedding?(model: string): EmbeddingModel
     search?(model: string): Omit<NativeWebSearch, 'id'> | null
   }
@@ -111,6 +145,8 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
       const o = createOpenAI({ apiKey: p.apiKey || 'none', baseURL: p.url ?? undefined })
       c = {
         chat: (m) => o.chat(m),
+        // Reasoning with tools, and its summaries, need the Responses API (Chat Completions drops one or the other).
+        ...(p.type === 'openai' ? { reasoning: (m: string) => o.responses(m) } : {}),
         embedding: (m) => o.embedding(m),
         search: (m): Omit<NativeWebSearch, 'id'> | null =>
           p.type === 'openai'
@@ -147,6 +183,23 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     const native = clientOf(fast.provider).search?.(parseModelId(fast.id).model) ?? null
     if (native) webSearch = { ...native, id: fast.id }
   }
+  const reasoning: ModelSet['reasoning'] = {}
+  const reasoningKinds: ModelSet['reasoningKinds'] = {}
+  const reasoningModels: ModelSet['reasoningModels'] = {}
+  const reasoningShown: ModelSet['reasoningShown'] = {}
+  for (const [job, r] of [['draft', draft], ['fast', fast]] as const) {
+    // A list saved before 1.41.0 has no setting: the default (no ceiling below high).
+    const ceiling = r.provider?.reasoning ?? 'high'
+    if (!r.provider || !r.id || ceiling === 'off') continue
+    const model = parseModelId(r.id).model
+    const kind = reasoningKind(r.provider.type, model)
+    if (!kind) continue
+    reasoning[job] = ceiling
+    reasoningKinds[job] = kind
+    reasoningShown[job] = reasoningSummarized(kind, model)
+    const rm = clientOf(r.provider).reasoning?.(model)
+    if (rm) reasoningModels[job] = rm
+  }
   const isFree = (p: ResolvedAiProvider | null) => (p ? providerSpec(p.type).selfHosted : false)
   return {
     draft: draft.model,
@@ -157,5 +210,9 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     images: { draft: !!draft.provider && providerSpec(draft.provider.type).images, fast: !!fast.provider && providerSpec(fast.provider.type).images },
     embedDimensions: embed.provider ? providerSpec(embed.provider.type).sendsDimensions : true,
     webSearch,
+    reasoning,
+    reasoningKinds,
+    reasoningModels,
+    reasoningShown,
   }
 }

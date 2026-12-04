@@ -376,7 +376,7 @@ describe('secretary chat: team threads', () => {
     expect(all).toContain('Requester: ขอบคุณค่ะ')
     expect(lastToolOutputs()).toContain("only work on the thread")
     // No tools that return internal content in a requester-visible thread.
-    expect(model.doStreamCalls[0]!.tools?.map((x) => x.name).sort()).toEqual(['propose_priority', 'propose_work_item', 'save_note', 'work_item'])
+    expect(model.doStreamCalls[0]!.tools?.map((x) => x.name).sort()).toEqual(['propose_priority', 'propose_work_item', 'save_note', 'update_plan', 'work_item'])
     expect(all).not.toContain('INTERNAL-7788')
     expect(all).not.toContain('งานภายในอีกงาน')
     expect(all).toContain('คำขอพยาบาล')
@@ -737,7 +737,7 @@ describe('secretary chat: requesters', () => {
     const c = await personal(nurse)
     await say(nurse, c.id, 'คำขอของฉันถึงไหนแล้ว')
     const tools = model.doStreamCalls[0]!.tools?.map((t) => t.name).sort()
-    expect(tools).toEqual(['ask_intake_question', 'ask_project_choice', 'cancel_intake', 'find_project', 'intake_summary', 'intake_update', 'my_requests', 'propose_new_project', 'request_status', 'set_focus_project'])
+    expect(tools).toEqual(['ask_intake_question', 'ask_project_choice', 'cancel_intake', 'find_project', 'intake_summary', 'intake_update', 'my_requests', 'propose_new_project', 'request_status', 'set_focus_project', 'update_plan'])
     const out = lastToolOutputs()
     expect(out).toContain('คำขอของพยาบาลหนึ่ง')
     expect(out).not.toContain('คำขอของคนอื่น')

@@ -1,4 +1,4 @@
-import type { ActionCard, ChatFailureReason, Me } from '@yoda/shared'
+import type { ActionCard, ChatFailureReason, ChatProgress, Me } from '@yoda/shared'
 import type { ModelMessage } from 'ai'
 import { and, asc, desc, eq, gt, inArray, lte, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
@@ -39,6 +39,8 @@ import { needsMaintenance, summaryBlock } from './memory.js'
 import { projectTools, requestableProject } from './project-tools.js'
 import { webPolicy } from '../web/policy.js'
 import { webTools } from '../web/tools.js'
+import { viewerAwayMs } from '../live/viewers.js'
+import { agentRules, chatAgentLimits, fallbackAnswer, planTool, ProgressTracker, runSeconds, wrapUpNote } from './agentic.js'
 
 export type SecretaryDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'storage'> & Pick<Partial<AppDeps>, 'outbound' | 'gitlab' | 'settings'> & { githubApiUrl?: string }
 
@@ -49,7 +51,7 @@ export const HISTORY_MESSAGE_CHARS = 4000
 /** Total characters of history sent to the model: the oldest messages are dropped first (never the trigger). */
 export const HISTORY_TOTAL_CHARS = 30000
 export const TRUNCATED_MARKER = '…[truncated]'
-export const SECRETARY_MAX_STEPS = 6
+/** Output tokens per model call (the answer step's text; reasoning budgets come on top). */
 export const SECRETARY_MAX_OUTPUT_TOKENS = 4000
 
 export type FailureReason = ChatFailureReason
@@ -122,10 +124,10 @@ async function postFailure(deps: SecretaryDeps, t: Trigger, replyToId: string, r
  * with the reply in one transaction, so a failed run changes nothing; failures post a
  * `[[secretary.failed:<reason>]]` system message instead of a reply.
  */
-export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<void> {
+export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { onProgress?: (p: ChatProgress) => void } = {}): Promise<void> {
   const { db } = deps
   const [m] = await db
-    .select({ id: messages.id, conversationId: messages.conversationId, seq: messages.seq, authorKind: messages.authorKind, authorId: messages.authorId, text: messages.text, kind: conversations.kind })
+    .select({ id: messages.id, conversationId: messages.conversationId, seq: messages.seq, authorKind: messages.authorKind, authorId: messages.authorId, text: messages.text, source: messages.source, kind: conversations.kind })
     .from(messages)
     .innerJoin(conversations, eq(conversations.id, messages.conversationId))
     .where(eq(messages.id, run.id))
@@ -138,14 +140,19 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
   const conversation = me ? await visibleConversation(db, me, m.conversationId) : null
   if (!me || !conversation) return
 
+  // The job queue kills a job 10 minutes after it starts: the model run's time is cut to what is left of that.
+  const jobStarted = Date.now()
   let modelDone = false
   // "Stop" in the chat aborts this run (the person's own message's turn); the job's own signal still applies.
   const stop = new AbortController()
   const signal = run.signal ? AbortSignal.any([run.signal, stop.signal]) : stop.signal
   running.set(trigger.id, { conversationId: trigger.conversationId, personId: me.id, stop })
+  // Asked from the portal: once the asker has had the portal closed for a while, nobody waits for the reply.
+  const watchViewer = m.source === 'web' ? watchAsker(deps, me, trigger.conversationId, run.id) : null
   // The person message the reply answers: the trigger in team threads; in personal/intake threads the last
   // person message of the history sent (later ones the model never saw stay unanswered).
   let replyToId = trigger.id
+  let tracker: ProgressTracker | null = null
   try {
     const audience = await threadAudience(db, conversation)
     const billing: BillingTarget = conversation.projectId ? { projectId: conversation.projectId } : { department: true }
@@ -157,6 +164,14 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
     // Team threads: everyone in the thread reads the reply, so the secretary works only on the thread's project,
     // and work_item threads (the requester may read them) get no staff names or internal notes.
     const scopeProjectId = audience.projectId
+    // The agentic limits: the department's, lowered by the thread's (or the own conversation's focus) project.
+    const limits = await chatAgentLimits(db, conversation.projectId ?? conversation.focusProjectId ?? null)
+    // What a failed first attempt used (the retry without images): the retry gets only what is left.
+    const spent = { ms: 0, steps: 0, tokens: 0 }
+    const generic = audience.requesterVisible || audience.hideStaffNames
+    tracker = new ProgressTracker({ bus: deps.bus, personId: me.id, conversationId: conversation.id, triggerId: trigger.id, generic })
+    if (hooks.onProgress) tracker.listen(hooks.onProgress)
+    const progress = tracker
     const person = await personContext(db, me, scopeProjectId)
     const thread = await threadContext(db, me, conversation)
     // Images go to the model when its provider reads them; a provider error with images is retried once
@@ -184,12 +199,19 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
     const tryImages = deps.ai.acceptsImages('fast')
     let attempt!: Awaited<ReturnType<typeof modelTurn>>
     for (const images of tryImages ? [true, false] : [false]) {
+      const tried = Date.now()
       try {
         attempt = await modelTurn(images)
         break
       } catch (err) {
-        const retry = images && attempt?.sentImages && err instanceof AiFailed && err.reason === 'provider_error' && !signal.aborted
+        // Only a failure before any step went through is the model refusing the images; later, retrying would
+        // redo (and bill) the work again.
+        const atStart = err instanceof AiFailed && (err.run?.steps ?? 0) === 0
+        const retry = images && attempt?.sentImages && err instanceof AiFailed && err.reason === 'provider_error' && atStart && !signal.aborted
         if (!retry) throw err
+        spent.ms += Date.now() - tried
+        spent.steps += err.run?.steps ?? 0
+        spent.tokens += err.run?.tokens ?? 0
         console.warn(`secretary-chat ${run.id}: retrying without images (${logLine(err)})`)
       }
     }
@@ -218,6 +240,8 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
         // Own conversations keep their older messages as a rolling summary (team threads: the plain window).
         summary: team ? null : summaryBlock(conversation!.summary),
       })
+      const withRunner = me!.isStaff && !audience.requesterVisible && !audience.hideStaffNames
+      const agentSystem = `${system}\n\n${agentRules(limits, { runner: withRunner }).join('\n')}`
       const { messages: history, lastPersonId, sentImages } = await loadHistory(deps, me!, conversation!, audience, trigger, { images })
       if (!team && lastPersonId) replyToId = lastPersonId
       const pending: PendingAction[] = []
@@ -236,30 +260,55 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
       if (turn) Object.assign(tools, intakeTools(db, me!, pending, turn.turn))
       if (turn) Object.assign(tools, projectTools(db, me!, pending, { conversationId: conversation!.id, thai: turn.turn.thai }))
       if (web && withWeb) Object.assign(tools, webTools(web))
+      Object.assign(tools, planTool((items) => progress.setPlan(items)))
       attempt = { out: null as never, pending, sentImages }
       const out = await deps.ai.chat({
         feature: conversation!.kind === 'intake' ? 'intake' : team ? 'chat' : 'secretary',
         conversationId: conversation!.id,
         job: 'fast',
         billing,
-        system,
+        system: agentSystem,
         messages: history,
         tools,
-        maxSteps: SECRETARY_MAX_STEPS,
+        maxSteps: Math.max(1, limits.maxSteps - spent.steps),
         maxOutputTokens: SECRETARY_MAX_OUTPUT_TOKENS,
         signal,
+        reasoning: limits.reasoning,
+        limits: {
+          seconds: runSeconds(limits.maxSeconds * 1000 - spent.ms, Date.now() - jobStarted),
+          tokens: Math.max(1, limits.maxTokens - spent.tokens),
+          wrapUp: wrapUpNote,
+        },
+        onEvent: (e) => progress.onEvent(e),
       })
       return { out, pending, sentImages }
     }
     modelDone = true
+    // A limit may end the loop without any text: say what is left, from the plan.
+    const answer = out.text.trim() || fallbackAnswer(progress.plan, out.stop, writesThaiText(m.text), generic)
+    // A run that ended without the model's final answer (the hard stop, a failed wrap-up) applies nothing it staged.
+    const unapplied = out.failure ? pending.length : 0
+    const trace = progress.trace(
+      {
+        steps: out.steps,
+        toolCalls: out.toolCalls.filter((c) => c.name !== 'update_plan').length,
+        inputTokens: out.usage.inputTokens,
+        outputTokens: out.usage.outputTokens,
+        ms: out.ms,
+        stop: out.stop,
+        reasoning: out.reasoning,
+      },
+      // The reasoning summary stays only where the asker alone reads the reply (their own conversation).
+      !team,
+    )
     await runWork(deps, { id: me.id, kind: 'ai' }, async (ctx) => {
       if (await lockAndCheck(ctx.tx, trigger)) return
-      const { actions, failed } = await applyActions(ctx, pending)
-      const reply = failed ? `${out.text.trim()}\n\n${actionsFailedNote(out.text, failed)}` : out.text.trim()
+      const { actions, failed } = out.failure ? { actions: [], failed: 0 } : await applyActions(ctx, pending)
+      const reply = failed ? `${answer}\n\n${actionsFailedNote(answer, failed)}` : unapplied ? `${answer}\n\n${actionsSkippedNote(answer, unapplied)}` : answer
       // The web sources the answer used, under the reply (D6).
-      const sources = sourcesBlock(web?.used() ?? [], /[\u0E00-\u0E7F]/.test(out.text))
+      const sources = sourcesBlock(web?.used() ?? [], /[\u0E00-\u0E7F]/.test(answer))
       const text = sources ? `${reply}\n\n${sources}` : reply
-      await postMessage(ctx, { conversationId: trigger.conversationId, authorKind: 'ai', authorId: null, text, actions, replyToId })
+      await postMessage(ctx, { conversationId: trigger.conversationId, authorKind: 'ai', authorId: null, text, actions, replyToId, trace })
       // Own conversations: the AI title of a new one, and the rolling summary once the history window overflows.
       if (!team && (await needsMaintenance(ctx.tx, trigger.conversationId))) ctx.jobs.push({ name: 'chat-maintain', id: trigger.conversationId })
     })
@@ -282,8 +331,33 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun): Promise<v
     // A stopped turn already has its [[secretary.stopped]] marker: postFailure finds it answered.
     await postFailure(deps, trigger, replyToId, failure.reason, failure.failureId)
   } finally {
+    if (watchViewer) clearInterval(watchViewer)
     running.delete(trigger.id)
+    tracker?.done()
   }
+}
+
+const writesThaiText = (s: string) => /[\u0E00-\u0E7F]/.test(s)
+
+/**
+ * A portal turn is stopped after its asker has had no live stream open for `stopMs` (a closed tab, a lost device),
+ * checked every `checkMs` (tests shorten both).
+ */
+export const viewerWatch = { stopMs: 60_000, checkMs: 5_000 }
+
+/** Checks the asker's live streams while a portal turn runs; stops the turn (as "Stop" does) once they are gone. */
+function watchAsker(deps: SecretaryDeps, me: Me, conversationId: string, runId: string): ReturnType<typeof setInterval> {
+  const since = Date.now()
+  let stopping = false
+  const timer = setInterval(() => {
+    if (stopping || viewerAwayMs(me.id, since) < viewerWatch.stopMs) return
+    stopping = true
+    clearInterval(timer)
+    console.warn(`secretary-chat ${runId}: the asker left the portal; stopping the turn`)
+    stopTurn(deps, me, conversationId).catch((err) => console.warn(`secretary-chat ${runId}: stop failed: ${logLine(err)}`))
+  }, viewerWatch.checkMs)
+  timer.unref?.()
+  return timer
 }
 
 /** Secretary turns running in this process, by trigger message: what "stop" can abort. */
@@ -357,6 +431,12 @@ async function applyActions(ctx: WorkCtx, pending: PendingAction[]): Promise<{ a
 }
 
 /** Appended to a reply whose staged changes partly failed, in the reply's language (Thai or English). */
+function actionsSkippedNote(reply: string, n: number): string {
+  return /[\u0E00-\u0E7F]/.test(reply)
+    ? `(หมายเหตุ: ยังไม่ได้ทำรายการที่เตรียมไว้ ${n} รายการ เพราะตอบไม่เสร็จ)`
+    : `(Note: ${n} prepared change${n === 1 ? ' was' : 's were'} not applied because the answer did not finish.)`
+}
+
 function actionsFailedNote(reply: string, failed: number): string {
   return /[\u0E00-\u0E7F]/.test(reply)
     ? `(หมายเหตุ: ทำรายการไม่สำเร็จ ${failed} รายการ จึงไม่ได้แนบไว้ในข้อความนี้)`

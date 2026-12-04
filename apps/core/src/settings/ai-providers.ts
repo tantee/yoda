@@ -103,7 +103,7 @@ export function storeProviders(s: SettingsStore, opts: { anthropicUrl?: string }
   })
 }
 
-const toEntry = (p: ResolvedAiProvider): AiProviderEntry => ({ id: p.id, name: p.name, type: p.type, baseUrl: p.baseUrl, enabled: p.enabled })
+const toEntry = (p: ResolvedAiProvider): AiProviderEntry => ({ id: p.id, name: p.name, type: p.type, baseUrl: p.baseUrl, enabled: p.enabled, reasoning: p.reasoning })
 
 /** The env variable that sets each of a slot's fields; a key in env locks the type and URL too (8.6). */
 export function providerLocks(s: SettingsStore, id: string): AiProviderView['locks'] {

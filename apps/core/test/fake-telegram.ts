@@ -47,6 +47,13 @@ export class FakeTelegram {
       return { chatId: String(b.chat_id), action: b.action }
     })
   }
+  /** `editMessageText` calls (the work-status line, 1.41.0): `{ chatId, messageId, text }`. */
+  get edits(): { chatId: string; messageId: number; text: string }[] {
+    return this.requests.filter((r) => r.path.endsWith('/editMessageText')).map((r) => {
+      const b = r.body as { chat_id: string | number; message_id: number; text: string }
+      return { chatId: String(b.chat_id), messageId: b.message_id, text: b.text }
+    })
+  }
   /** Inline buttons under sent messages: `callback_data` per message that had any. */
   get buttons(): { text: string; data: string }[][] {
     return this.requests
@@ -109,6 +116,7 @@ export class FakeTelegram {
           return send(200, { ok: true, result: this.pending })
         }
         if (m[2] === 'sendChatAction' || m[2] === 'answerCallbackQuery') return send(200, { ok: true, result: true })
+        if (m[2] === 'editMessageText') return send(200, { ok: true, result: { message_id: (body as { message_id?: number }).message_id } })
         if (m[2] === 'getFile') {
           const id = (body as { file_id?: string } | undefined)?.file_id ?? ''
           const f = this.files.get(id)

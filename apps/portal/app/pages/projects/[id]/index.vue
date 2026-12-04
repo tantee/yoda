@@ -228,7 +228,7 @@ useLiveEvents((e) => {
           <ProjectKnowledgeTab :project-id="id" :is-member="isMember" :can-manage="canManage" @changed="loadKnowledgeTotal" />
         </v-window-item>
         <v-window-item value="ai">
-          <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin" @changed="load" />
+          <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin" :can-tune="canManage" @changed="load" />
         </v-window-item>
       </v-window>
 

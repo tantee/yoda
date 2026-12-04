@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { ConversationKind, IntakeView, Message, Proposal } from '@yoda/shared'
+import type { ChatProgress, ConversationKind, IntakeView, Message, Proposal } from '@yoda/shared'
+import { hasTrace } from '~/utils/chatAgent'
 import { chatFailureOf, groupMessages, isNearBottom, liveQuestionId, retryTextFor, scrollPlan, systemMarkerKey } from '~/utils/chat'
 import { relativeDay } from '~/utils/timeline'
 import { segments } from '~/utils/composer'
@@ -17,6 +18,10 @@ const props = defineProps<{
   intakeBusy?: boolean
   /** Own conversations: the AI summary of messages older than the assistant's window ("สรุปก่อนหน้า"). */
   summary?: string | null
+  /** The secretary's live progress on the current turn (the asker only, 1.41.0). */
+  progress?: ChatProgress | null
+  /** A clock for the live panel. */
+  now?: number
 }>()
 const emit = defineEmits<{ loadOlder: []; decided: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
 /** The newest message, when it asks an intake question: only its answer buttons are live. */
@@ -55,7 +60,7 @@ let lastCid = ''
 let prevFirst: string | undefined
 let prevLast: string | undefined
 watch(
-  () => [props.conversationId, props.messages[0]?.id, props.messages.at(-1)?.id, props.typing] as const,
+  () => [props.conversationId, props.messages[0]?.id, props.messages.at(-1)?.id, props.typing || !!props.progress] as const,
   async ([cid, first, last]) => {
     const el = scroller.value // flush 'pre': the DOM still shows the old content here
     const oldHeight = el?.scrollHeight ?? 0
@@ -146,6 +151,7 @@ function onScroll() {
                 </span>
                 <time :datetime="m.createdAt" :title="dateTime(m.createdAt)" class="tabular-nums">{{ time(m.createdAt) }}</time>
               </div>
+              <ChatThinkingPanel v-if="m.authorKind === 'ai' && hasTrace(m)" :plan="m.trace!.plan" :steps="m.trace!.steps" :reasoning="m.trace!.reasoning" :stats="m.trace!.stats" />
               <MarkdownView v-if="m.authorKind === 'ai'" :source="m.text" />
               <div v-else class="message-text"><template v-for="(p, i) in segments(text(m))" :key="i"><span v-if="'chip' in p" class="message-chip"><v-icon :icon="p.kind === 'image' ? 'mdi-image-outline' : 'mdi-file-outline'" size="12" aria-hidden="true" />{{ p.chip.slice(1, -1) }}</span><template v-else>{{ p.text }}</template></template></div>
               <div v-if="failureOf(m)" class="failure-actions" data-testid="chat-failure-actions">
@@ -186,7 +192,19 @@ function onScroll() {
             </div>
           </div>
         </template>
-        <div v-if="typing" class="typing text-body-2 text-medium-emphasis" data-testid="typing">
+        <div v-if="progress" class="message message--ai" data-testid="live-progress">
+          <div class="bubble bubble--live">
+            <div class="bubble__meta"><span class="bubble__ai"><v-icon icon="mdi-robot-outline" size="14" aria-hidden="true" />{{ t('chat.ai') }}</span></div>
+            <ChatThinkingPanel
+              :plan="progress.plan"
+              :steps="progress.steps"
+              :reasoning="progress.reasoning"
+              :live="{ phase: progress.phase, startedAt: progress.startedAt, now: now ?? Date.now() }"
+            />
+            <MarkdownView v-if="progress.text" :source="progress.text" data-testid="live-text" />
+          </div>
+        </div>
+        <div v-else-if="typing" class="typing text-body-2 text-medium-emphasis" data-testid="typing">
           <v-progress-circular indeterminate size="14" width="2" color="ai" aria-hidden="true" />{{ t('chat.typing') }}
         </div>
       </div>
@@ -239,6 +257,7 @@ function onScroll() {
   background: rgba(var(--v-theme-primary), .12); color: rgb(var(--v-theme-primary));
 }
 .failure-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 6px; font-style: normal; }
+.bubble--live { width: min(680px, 88%); }
 .typing { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .new-pill { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2; }
 .prior-summary { margin: 0 auto 12px; max-width: 720px; border: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgba(var(--v-theme-surface-variant), .35); }
