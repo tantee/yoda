@@ -10,6 +10,26 @@ import { WebDomainList } from './web.js'
 export const ProjectRole = z.enum(['PM', 'BA', 'SA', 'DEV', 'QC', 'OPS', 'OWNER'])
 export type ProjectRole = z.infer<typeof ProjectRole>
 
+/**
+ * A project's kind: an ordinary `project`, or the department's built-in shared space (`shared`, "งานส่วนกลาง" /
+ * "Shared work", 1.43.0) for work that belongs to no project. There is exactly one shared space; it is never archived
+ * or deleted, every staff member belongs to it, and its PMs ("ผู้ดูแลงานส่วนกลาง") take its intake and triage.
+ */
+export const ProjectKind = z.enum(['project', 'shared'])
+export type ProjectKind = z.infer<typeof ProjectKind>
+
+/** The shared space's names (its stored name is the Thai one; the UI shows the one for the language). */
+export const SHARED_SPACE_NAME = { th: 'งานส่วนกลาง', en: 'Shared work' } as const
+/** The shared space's PM role, in the UI: "ผู้ดูแลงานส่วนกลาง" / "Shared work coordinator". */
+export const SHARED_SPACE_COORDINATOR = { th: 'ผู้ดูแลงานส่วนกลาง', en: 'Shared work coordinator' } as const
+
+/**
+ * Roles a member may hold: the project roles, plus `MEMBER` (the shared space only): a staff member with no role
+ * there, who can see it and create work items but is never picked for a role's task automatically.
+ */
+export const MemberRole = z.enum([...ProjectRole.options, 'MEMBER'])
+export type MemberRole = z.infer<typeof MemberRole>
+
 const workflowKey = z.string().regex(/^[a-z0-9-]+$/).max(60)
 
 /**
@@ -26,6 +46,8 @@ export const Project = z.object({
   id: z.string().uuid(),
   name: z.string(),
   description: z.string(),
+  /** `shared`: the department's shared space (งานส่วนกลาง); listed first, never archived or deleted. */
+  kind: ProjectKind.default('project'),
   status: z.enum(['active', 'archived']),
   noAi: z.boolean(),
   autonomy: z.enum(['propose', 'auto-assign']),
@@ -103,7 +125,7 @@ export type ProjectCreate = z.infer<typeof ProjectCreate>
 export const ProjectMember = z.object({
   personId: z.string().uuid(),
   displayName: z.string(),
-  roles: z.array(ProjectRole).min(1),
+  roles: z.array(MemberRole).min(1),
   /**
    * `GET /projects/:id` only: the member's outstanding staff tasks across all projects (assigned open or in
    * progress, plus proposed to them), for the assign picker. Absent in other responses.
@@ -115,7 +137,7 @@ export type ProjectMember = z.infer<typeof ProjectMember>
 export const ProjectDetail = Project.extend({ members: z.array(ProjectMember) })
 export type ProjectDetail = z.infer<typeof ProjectDetail>
 
-export const MemberRolesPut = z.object({ roles: z.array(ProjectRole).min(1) })
+export const MemberRolesPut = z.object({ roles: z.array(MemberRole).min(1) })
 export type MemberRolesPut = z.infer<typeof MemberRolesPut>
 
 /** An AI budget in USD: fits numeric(12,2) exactly (whole cents, at most 9 999 999 999.99). */
@@ -150,3 +172,27 @@ export const ProjectPatch = z
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })
 export type ProjectPatch = z.infer<typeof ProjectPatch>
+
+/**
+ * `POST /projects/:id/move-items`: move work items of the shared space to a real project (1.43.0): an existing one
+ * (`projectId`), or a new one an administrator creates from them (`newProject`). History, files, knowledge links and
+ * agent tasks go with each item; its workflow must be offered by the target and keep the target's floors.
+ */
+export const MoveWorkItems = z
+  .object({
+    workItemIds: z.array(z.string().uuid()).min(1).max(50),
+    projectId: z.string().uuid().optional(),
+    newProject: ProjectCreate.optional(),
+    reason: z.string().trim().max(2000).default(''),
+  })
+  .refine((v) => !!v.projectId !== !!v.newProject, { message: 'give either projectId or newProject' })
+export type MoveWorkItems = z.infer<typeof MoveWorkItems>
+
+/** The answer to a move: the target project and the items moved (all or none). */
+export const MoveWorkItemsResult = z.object({
+  projectId: z.string().uuid(),
+  moved: z.array(z.string().uuid()),
+  /** Active tasks whose assignee is not a member of the target: back to its PM to assign. */
+  unassigned: z.number().int(),
+})
+export type MoveWorkItemsResult = z.infer<typeof MoveWorkItemsResult>

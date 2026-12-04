@@ -7,6 +7,7 @@ import type { Config } from '../config.js'
 import { people } from '../db/schema.js'
 import { setupState } from '../setup-state.js'
 import { isStaff, TokenClaims, upsertPersonFromClaims } from './people.js'
+import { joinSharedSpace } from '../projects/shared-space.js'
 import { extensionGate } from '../extension/hook.js'
 
 /** Thrown by guards / auth; mapped to `{ error }` bodies by the app error handler. */
@@ -182,6 +183,8 @@ export function registerAuth(app: FastifyInstance): void {
       // Admins count as staff.
       isStaff: person.isAdmin || isStaff(person, claims, config.staffGroup),
     }
+    // Every staff member belongs to the shared space (งานส่วนกลาง, 1.43.0); a failure here never blocks the request.
+    await joinSharedSpace(deps, request.me).catch((err) => request.log.warn({ err }, 'shared space membership'))
   })
 }
 

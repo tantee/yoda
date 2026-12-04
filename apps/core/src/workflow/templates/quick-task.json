@@ -1,0 +1,101 @@
+{
+  "key": "quick-task",
+  "name": { "th": "งานทั่วไป", "en": "Quick task" },
+  "description": {
+    "th": "งานเล็กทั่วไปที่ไม่แก้ระบบ เช่น ตั้งค่า ตรวจสอบ ติดต่อประสาน หรือช่วยเหลือการใช้งาน ทำเสร็จได้ในไม่กี่วัน",
+    "en": "A small general task that changes no system, such as a setting, a check, some coordination or help with a tool; done in a few days"
+  },
+  "weight": 1,
+  "policyTags": [],
+  "steps": [
+    {
+      "key": "intake",
+      "name": { "th": "รับเรื่อง", "en": "Intake" },
+      "tasks": [
+        {
+          "key": "accept-intake",
+          "type": "approval",
+          "role": "PM",
+          "title": { "th": "รับเรื่องเข้าระบบ", "en": "Accept the request" },
+          "instructions": {
+            "th": "ยืนยันว่าเป็นงานเล็กที่ไม่แก้ระบบ แล้วมอบหมายผู้ทำ หากต้องแก้โค้ดหรือเป็นงานของระบบใด ให้ย้ายงานเข้าโครงการนั้น",
+            "en": "Confirm it is a small task that changes no system, then assign who does it. If it needs code or belongs to a system, move it to that project"
+          },
+          "dependsOn": []
+        }
+      ]
+    },
+    {
+      "key": "do",
+      "name": { "th": "ดำเนินการ", "en": "Do it" },
+      "requesterName": { "th": "ทีมกำลังดำเนินการ", "en": "The team is on it" },
+      "tasks": [
+        {
+          "key": "plan",
+          "type": "ai",
+          "role": "BA",
+          "title": { "th": "ร่างแนวทางดำเนินการ", "en": "Draft how to do it" },
+          "instructions": {
+            "th": "สรุปสิ่งที่ต้องทำเป็นขั้นตอนสั้น ๆ พร้อมสิ่งที่ต้องถามหรือเตรียม",
+            "en": "Summarise what to do in short steps, with anything to ask or prepare first"
+          },
+          "dependsOn": [],
+          "capability": "draft-text"
+        },
+        {
+          "key": "do-task",
+          "type": "human",
+          "role": "BA",
+          "title": { "th": "ดำเนินการ", "en": "Do the task" },
+          "instructions": {
+            "th": "ทำงานตามคำขอ แล้วบันทึกผลหรือแนบหลักฐาน",
+            "en": "Do what was asked, then record the result or attach the evidence"
+          },
+          "dependsOn": ["plan"]
+        }
+      ]
+    },
+    {
+      "key": "close",
+      "name": { "th": "ส่งมอบ", "en": "Deliver" },
+      "tasks": [
+        {
+          "key": "accept-delivery",
+          "type": "approval",
+          "role": "REQUESTER",
+          "title": { "th": "ตรวจรับงาน", "en": "Accept the work" },
+          "instructions": {
+            "th": "ตรวจว่าได้ตามที่ขอ แล้วตรวจรับหรือขอให้แก้ไข",
+            "en": "Check you got what you asked for, then accept it or ask for changes"
+          },
+          "dependsOn": []
+        }
+      ]
+    }
+  ],
+  "intake": {
+    "step": "intake",
+    "types": [
+      {
+        "type": "task",
+        "label": { "th": "งานทั่วไป", "en": "General task" },
+        "fields": [
+          { "key": "what", "label": { "th": "ต้องการให้ทำอะไร", "en": "What should be done" }, "kind": "text", "required": true, "choices": [] },
+          {
+            "key": "urgency",
+            "label": { "th": "ความเร่งด่วน", "en": "Urgency" },
+            "kind": "urgency",
+            "required": true,
+            "choices": [
+              { "th": "ไม่เร่ง", "en": "Low" },
+              { "th": "ปกติ", "en": "Normal" },
+              { "th": "สูง", "en": "High" },
+              { "th": "ด่วนมาก", "en": "Urgent" }
+            ]
+          },
+          { "key": "attachments", "label": { "th": "ไฟล์ประกอบ", "en": "Files" }, "kind": "attachments", "required": false, "choices": [] }
+        ]
+      }
+    ]
+  }
+}

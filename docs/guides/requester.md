@@ -49,6 +49,8 @@ page have an allergy field?"
 - Ask the assistant at any time how a request is going: "Where is the SMS reminder?"
 - Name the system the way you know it (its name or abbreviation). If several systems match, the assistant asks
   which one with a button each. You do not need to be added to a project to send it a request.
+- Not about any system (a report, a document, a question to look into, an account)? The assistant sends it to
+  **งานส่วนกลาง** (*Shared work*), where the IT team takes requests that belong to no project.
 - **บทสนทนาใหม่** (*New chat*) starts a fresh conversation for another topic; the assistant titles it. Each
   conversation's **⋮** menu renames, pins or archives it, and the search box finds older ones. In a long
   conversation, **สรุปก่อนหน้า** (*Earlier summary*) at the top is the AI's short summary of the older messages.

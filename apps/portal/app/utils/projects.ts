@@ -8,7 +8,25 @@ import type {
   WorkItem,
   WorkItemState,
 } from '@yoda/shared'
+import { SHARED_SPACE_NAME } from '@yoda/shared'
 import { formatDate, formatDateShort } from './dates'
+import { localized } from './localized'
+
+/** The shared space's own icon (งานส่วนกลาง, 1.43.0): a folder with people, unlike a project's plain folder. */
+export const SHARED_SPACE_ICON = 'mdi-folder-account-outline'
+
+/**
+ * Edit roles in the shared space: with PM (its coordinator) ticked, say what else that brings. Any PM anywhere sees the
+ * department's proposals that have no project yet (core `isPmAnywhere`), so a coordinator of Shared work sees them too.
+ */
+export function showsCoordinatorNote(shared: boolean, roles: readonly string[]): boolean {
+  return shared && roles.includes('PM')
+}
+
+/** A project's name for the page language: the shared space's in the reader's language, others as stored. */
+export function projectName(p: { name: string; kind?: string }, locale: string): string {
+  return p.kind === 'shared' ? localized(SHARED_SPACE_NAME, locale) : p.name
+}
 import type { StepStatus } from './steps'
 
 export interface ProjectRow {

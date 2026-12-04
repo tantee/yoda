@@ -4,6 +4,55 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.43.0 — 2026-12-04
+
+**งานส่วนกลาง** (*Shared work*): a built-in space for work that belongs to no project. Upgrading runs one migration
+(`0059_shared_space`: a `projects.kind` column, the `MEMBER` member role, `project_members.auto_roles`, the shared
+space itself with every current staff member in it, and a trigger that keeps it from being deleted). Runners need no update.
+
+- **One shared space per department.** It is a project (work items, workflows, knowledge, agent tasks, chat focus)
+  that cannot be deleted or archived and has no repositories by default. Core creates it on upgrade and at every
+  start when it is missing. It is listed first on **Projects**, **Status** and the to-do's *New work item* menu, with
+  its own icon (`mdi-folder-account-outline`), and **งานส่วนกลาง** in the side menu (`/shared`) opens it.
+- **Everyone is a member; coordinators triage.** Every staff member joins it on their next request (staff at the
+  upgrade are added at once) with the new `MEMBER` role: they see it and create items, and no task goes to them
+  automatically. Its PMs are shown as **ผู้ดูแลงานส่วนกลาง** (*Shared work coordinators*), take its intake and
+  triage, and default to the administrators; an admin or coordinator changes them on *Members & settings*. Staff
+  cannot be removed from it (409 `shared_space_member`); `MEMBER` is refused in ordinary projects (422
+  `member_role_shared_only`).
+- **Only staff, kept in step.** Membership is re-synced on each person's requests (at once when their staff or
+  administrator status changes, else at most every ten minutes), at every start, and when an administrator changes
+  someone's staff or administrator status (People, or recovery). A person who is no longer staff leaves it and their
+  tasks there go back to the coordinators; an administrator becomes a coordinator, and one who is no longer an
+  administrator steps down to `MEMBER` (their PM tasks go back). Roles set by hand on *Edit roles*
+  (`auto_roles = false`) are left alone, so a coordinator made on purpose stays one while they are staff. Seeing the
+  shared space and acting on its tasks also check staff status, not only the member row. *Edit roles* notes that a
+  coordinator also sees the department's proposals that have no project yet, as any PM does.
+- **Routing.** The secretary's `find_project` returns the shared space with every lookup, and when nothing matches
+  it offers **งานส่วนกลาง** next to "propose a new project". Requesters may file requests there (it is in every
+  requester's intake projects). Code work is still sent to a project with its repository.
+- **Workflows.** A new built-in **งานทั่วไป** (*Quick task*, `quick-task`, request type `task`): accept, an AI
+  outline (`draft-text`), do it, the requester accepts. The shared space offers the workflows without code (quick
+  task, data request, research, document or meeting, access request, plus incident and infrastructure change);
+  bug, change and feature requests there start as a quick task. The AI workflow choice applies as everywhere.
+- **Agent work without repositories.** Research, web lookups, documents, minutes, decks and work on uploaded files
+  run there as light runs or on agent runners, within its own AI and runner budgets, "do not send to AI" and
+  propose/auto-assign; presets that write code need a linked repository (`write_repo_required`).
+- **Move to a project.** `POST /projects/:id/move-items` moves items of the shared space, all or none, to a project
+  the caller works in, or (administrators) to a new project created from them with the caller as PM. Each item keeps
+  its tasks, events, files, knowledge entries, discussions, proposals, agent tasks and threads; AI spend already
+  recorded stays with the shared space. The target must offer the item's workflow and the workflow must keep the
+  target's floors (`workflow_not_offered`, `policy_floor`); items linked to the shared space's repositories, with
+  infrastructure changes or an agent task under way are refused. Tasks of people who are not members there go back
+  to its PM; an owner who is not a member is replaced by the caller (or the target's PM). When the shared space is
+  "do not send to AI", its items go to a project that uses AI only by an administrator's move (422 `no_ai_source`
+  for anyone else), recorded in the settings audit log (`project.move_from_no_ai`); the moved files, knowledge
+  entries and workflow-learning rows are then marked "do not send to AI" themselves, so they stay kept from AI. Each item records
+  `work_item.moved` (a key event). The portal adds **ย้ายเข้าโครงการ** on the shared space (several items) and in
+  a work item's **⋯** menu.
+- **Status.** `ProjectStatusSummary.kind` and `Project.kind` (`project` or `shared`); the status page and the project
+  list put the shared space first.
+
 ## 1.42.0 — 2026-12-04
 
 Large projects, phase A ([proposal](docs/design/large-project-proposal.md), decisions D11–D14): steps can send an

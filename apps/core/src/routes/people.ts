@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { lastAdmin, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { people } from '../db/schema.js'
+import { syncSharedSpace } from '../projects/shared-space.js'
 
 type PersonRow = typeof people.$inferSelect
 
@@ -61,6 +62,8 @@ export function peopleRoutes(app: FastifyInstance): void {
       return r
     })
     if (!row) throw notFound()
+    // Staff or administrator status changed: the shared space follows (joins, leaves, coordinator steps down).
+    if (patch.staffOverride !== undefined || patch.isAdmin !== undefined) await syncSharedSpace(app.deps, id)
     return toPerson(row, { admin: true })
   })
 }

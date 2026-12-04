@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { aiIntakeOn, KNOWLEDGE_REVIEW_DAYS_MAX, KNOWLEDGE_REVIEW_DAYS_MIN, knowledgeRefreshOn, type Person, type ProjectDetail, type ProjectMember, type ProjectRole, type Repo } from '@yoda/shared'
+import { aiIntakeOn, KNOWLEDGE_REVIEW_DAYS_MAX, KNOWLEDGE_REVIEW_DAYS_MIN, knowledgeRefreshOn, type Person, type ProjectDetail, type MemberRole, type ProjectMember, type ProjectRole, type Repo } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { initials } from '~/utils/nav'
 
 const ROLES: ProjectRole[] = ['PM', 'BA', 'SA', 'DEV', 'QC', 'OPS', 'OWNER']
 /** OPS and OWNER (workflow library D11) are not engineering roles: their names are spelled out. */
-const roleLabel = (r: ProjectRole, t: (k: string) => string) => (r === 'OPS' || r === 'OWNER' ? `${r} · ${t(`projects.roleNames.${r}`)}` : r)
+const roleLabel = (r: MemberRole, t: (k: string) => string, shared = false) =>
+  r === 'MEMBER' ? t('shared.member') : r === 'PM' && shared ? `PM · ${t('shared.coordinator')}` : r === 'OPS' || r === 'OWNER' ? `${r} · ${t(`projects.roleNames.${r}`)}` : r
+/** A role chip's text: the shared space's PM is its coordinator ("ผู้ดูแล"), MEMBER is "member". */
+const roleChip = (r: MemberRole, t: (k: string) => string, shared = false) =>
+  r === 'MEMBER' ? t('shared.member') : r === 'PM' && shared ? t('shared.coordinator') : r
 
 /**
  * Members and settings (proposal §8.2): autonomy as two radio cards, a read-only member table, and dialogs to add a
@@ -18,6 +22,8 @@ const api = useApi()
 const { width } = useDisplay()
 const { me } = useMe()
 const stacked = computed(() => width.value < 1024)
+/** The shared space (งานส่วนกลาง): every staff member is in it, so nobody is added or removed; roles may be none. */
+const shared = computed(() => props.project.kind === 'shared')
 
 const autonomyError = ref('')
 const candidates = computed(() => props.people.filter(p => p.isStaff && !props.project.members.some(m => m.personId === p.id)))
@@ -129,7 +135,7 @@ const saveWebDomains = () => patchWeb({ webBlockedDomains: domains(webBlocked.va
 const rolesOpen = ref(false)
 const editing = ref<ProjectMember | null>(null)
 const personId = ref<string | null>(null)
-const roles = ref<ProjectRole[]>([])
+const roles = ref<MemberRole[]>([])
 const dialogError = ref('')
 const tried = ref(false)
 const busy = ref(false)
@@ -145,18 +151,19 @@ function openAdd() {
 function openEdit(m: ProjectMember) {
   editing.value = m
   personId.value = m.personId
-  roles.value = [...m.roles]
+  roles.value = m.roles.filter(r => r !== 'MEMBER')
   dialogError.value = ''
   tried.value = false
   rolesOpen.value = true
 }
 async function saveRoles() {
   tried.value = true
-  if (!personId.value || !roles.value.length) return
+  if (!personId.value || (!roles.value.length && !shared.value)) return
   busy.value = true
   dialogError.value = ''
   try {
-    await api(`/projects/${props.project.id}/members/${personId.value}`, { method: 'PUT', body: { roles: roles.value } })
+    const body = { roles: roles.value.length ? roles.value : ['MEMBER'] }
+    await api(`/projects/${props.project.id}/members/${personId.value}`, { method: 'PUT', body })
     rolesOpen.value = false
     emit('changed')
   } catch (e) {
@@ -194,8 +201,9 @@ async function remove() {
     <v-card class="mb-4">
       <div class="card-head">
         <h2>{{ t('projects.members') }} <span class="count-pill ml-1">{{ project.members.length }}</span></h2>
-        <v-btn v-if="canManage" color="primary" variant="tonal" size="small" prepend-icon="mdi-account-plus-outline" data-testid="add-member-open" @click="openAdd">{{ t('projects.addMember') }}</v-btn>
+        <v-btn v-if="canManage && !shared" color="primary" variant="tonal" size="small" prepend-icon="mdi-account-plus-outline" data-testid="add-member-open" @click="openAdd">{{ t('projects.addMember') }}</v-btn>
       </div>
+      <p v-if="shared" class="card-body text-caption text-medium-emphasis mb-0 pb-0" data-testid="shared-everyone">{{ t('shared.everyone') }}</p>
       <p v-if="!project.members.length" class="card-body text-medium-emphasis mb-0">{{ t('status.peopleEmpty') }}</p>
       <v-table v-else-if="!stacked" class="members-table" data-testid="members">
         <thead>
@@ -216,13 +224,13 @@ async function remove() {
             </td>
             <td>
               <span class="d-inline-flex flex-wrap ga-1" data-testid="member-roles">
-                <v-chip v-for="r in m.roles" :key="r" size="small" variant="outlined" :title="roleLabel(r, t)">{{ r }}</v-chip>
+                <v-chip v-for="r in m.roles" :key="r" size="small" variant="outlined" :title="roleLabel(r, t, shared)">{{ roleChip(r, t, shared) }}</v-chip>
               </span>
             </td>
             <td class="text-right">{{ m.openTasks ?? '–' }}</td>
             <td v-if="canManage" class="text-right members-actions">
               <v-btn variant="text" color="primary" size="small" data-testid="edit-roles" @click="openEdit(m)">{{ t('projects.editRoles') }}</v-btn>
-              <v-menu>
+              <v-menu v-if="!shared">
                 <template #activator="{ props: menuProps }">
                   <v-btn v-bind="menuProps" icon="mdi-dots-horizontal" variant="text" size="small" :aria-label="t('projects.memberMenu', { name: m.displayName })" data-testid="member-menu" />
                 </template>
@@ -241,7 +249,7 @@ async function remove() {
             <span class="font-weight-medium flex-grow-1">{{ m.displayName }}</span>
             <template v-if="canManage">
               <v-btn variant="text" color="primary" size="small" data-testid="edit-roles" @click="openEdit(m)">{{ t('projects.editRoles') }}</v-btn>
-              <v-menu>
+              <v-menu v-if="!shared">
                 <template #activator="{ props: menuProps }">
                   <v-btn v-bind="menuProps" icon="mdi-dots-horizontal" variant="text" size="small" :aria-label="t('projects.memberMenu', { name: m.displayName })" data-testid="member-menu" />
                 </template>
@@ -252,7 +260,7 @@ async function remove() {
             </template>
           </div>
           <div class="members-stack__meta text-caption text-medium-emphasis">
-            <v-chip v-for="r in m.roles" :key="r" size="x-small" variant="outlined" :title="roleLabel(r, t)">{{ r }}</v-chip>
+            <v-chip v-for="r in m.roles" :key="r" size="x-small" variant="outlined" :title="roleLabel(r, t, shared)">{{ roleChip(r, t, shared) }}</v-chip>
             <span v-if="m.openTasks !== undefined">{{ t('projects.membersCols.load') }} {{ m.openTasks }}</span>
           </div>
         </li>
@@ -476,14 +484,22 @@ async function remove() {
             :key="r"
             v-model="roles"
             :value="r"
-            :label="roleLabel(r, t)"
+            :label="roleLabel(r, t, shared)"
             :disabled="r === 'OWNER' && !me?.isAdmin && !(editing?.roles ?? []).includes('OWNER')"
             hide-details
             density="compact"
             :data-testid="`member-role-${r}`"
           />
         </div>
-        <p v-if="tried && !roles.length" class="text-caption text-error mt-1 mb-0 d-flex align-center ga-1" data-testid="roles-required">
+        <v-alert
+          v-if="showsCoordinatorNote(shared, roles)"
+          type="info"
+          variant="tonal"
+          density="compact"
+          class="mt-3"
+          data-testid="coordinator-note"
+        >{{ t('shared.coordinatorNote') }}</v-alert>
+        <p v-if="tried && !roles.length && !shared" class="text-caption text-error mt-1 mb-0 d-flex align-center ga-1" data-testid="roles-required">
           <v-icon icon="mdi-alert-circle-outline" size="14" aria-hidden="true" />{{ t('projects.rolesRequired') }}
         </p>
       </fieldset>

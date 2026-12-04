@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { Discussion, ProjectDetail, Task, WorkItemDetail, WorkItemEventsPage, WorkflowSwitchResult, WorkflowTemplateSummary } from '@yoda/shared'
+import type { Discussion, MoveWorkItemsResult, ProjectDetail, Task, WorkItemDetail, WorkItemEventsPage, WorkflowSwitchResult, WorkflowTemplateSummary } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { localized } from '~/utils/localized'
+import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 import { waitingFor } from '~/utils/runners'
 import { bangkokToday, isOverdue } from '~/utils/status'
 import { statusStyle } from '~/utils/statusStyle'
@@ -20,7 +21,7 @@ const project = ref<ProjectDetail | null>(null)
 definePageMeta({ crumbs: [{ key: 'nav.projects', to: '/projects' }] })
 useBreadcrumb(() => {
   if (!item.value) return []
-  const p = project.value ? [{ label: project.value.name, to: `/projects/${project.value.id}` }] : []
+  const p = project.value ? [{ label: projectName(project.value, locale.value), to: `/projects/${project.value.id}` }] : []
   return [...p, { label: item.value.title }]
 })
 const templates = ref<WorkflowTemplateSummary[]>([])
@@ -60,7 +61,14 @@ const reopenName = computed(() => reopenItems.value.find(x => x.value === reopen
 const canCancel = computed(() => isActive.value && (canManage.value || item.value?.ownerId === me.value?.id))
 /** PM/admin switch the workflow at once; another member asks (D9). */
 const canSwitch = computed(() => isActive.value && (canManage.value || isMember.value))
-const hasMenu = computed(() => reopenSteps.value.length > 0 || canCancel.value || canSwitch.value)
+/** An item of the shared space (งานส่วนกลาง) moves to a project: its coordinators, admins, or its owner. */
+const canMove = computed(() => isActive.value && project.value?.kind === 'shared' && (canManage.value || item.value?.ownerId === me.value?.id))
+const moveOpen = ref(false)
+function onMoved(_r: MoveWorkItemsResult) {
+  switchNotice.value = t('move.done', { n: 1 })
+  void load()
+}
+const hasMenu = computed(() => reopenSteps.value.length > 0 || canCancel.value || canSwitch.value || canMove.value)
 const switchOpen = ref(false)
 /**
  * Send back (ส่งกลับ, D14): along the workflow's send-back edges, with a reason. PM/admin, or someone working on
@@ -146,7 +154,8 @@ async function load() {
     } catch {
       discussions.value = []
     }
-    if (!project.value) {
+    // Also after a move out of the shared space: the item's project changed.
+    if (!project.value || project.value.id !== loaded.projectId) {
       try {
         project.value = await api<ProjectDetail>(`/projects/${loaded.projectId}`)
       } catch {
@@ -336,8 +345,9 @@ useLiveEvents((e) => {
                 data-testid="switch-workflow-btn"
                 @click="switchOpen = true"
               />
+              <v-list-item v-if="canMove" prepend-icon="mdi-folder-move-outline" :title="t('move.action')" data-testid="move-item-btn" @click="moveOpen = true" />
               <template v-if="canCancel">
-                <v-divider v-if="reopenSteps.length || canSwitch" class="my-1" />
+                <v-divider v-if="reopenSteps.length || canSwitch || canMove" class="my-1" />
                 <v-list-item
                   prepend-icon="mdi-close-circle-outline"
                   base-color="error"
@@ -351,7 +361,7 @@ useLiveEvents((e) => {
         </template>
         <template #meta>
           <NuxtLink v-if="project" :to="`/projects/${project.id}`" class="wi-meta-link d-inline-flex align-center ga-1">
-            <v-icon icon="mdi-folder-outline" size="16" aria-hidden="true" />{{ project.name }}
+            <v-icon :icon="project.kind === 'shared' ? SHARED_SPACE_ICON : 'mdi-folder-outline'" size="16" aria-hidden="true" />{{ projectName(project, locale) }}
           </NuxtLink>
           <span v-if="item.targetDate" class="d-inline-flex align-center ga-1" :class="{ 'text-error': overdue }" data-testid="target-chip">
             <v-icon :icon="overdue ? 'mdi-calendar-alert' : 'mdi-calendar-outline'" size="16" aria-hidden="true" />
@@ -611,6 +621,14 @@ useLiveEvents((e) => {
         :subtitle="sessionTask ? localized(sessionTask.title, locale) : null"
       />
 
+      <ProjectMoveItemsDialog
+        v-if="canMove"
+        v-model="moveOpen"
+        :project-id="item.projectId"
+        :items="[item]"
+        :preselected="[item.id]"
+        @moved="onMoved"
+      />
       <WorkflowSwitchDialog
         v-if="canSwitch"
         v-model="switchOpen"

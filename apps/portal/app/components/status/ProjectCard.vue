@@ -2,6 +2,7 @@
 import type { ProjectStatusSummary } from '@yoda/shared'
 import { usageColor } from '~/utils/aiBudget'
 import { localized } from '~/utils/localized'
+import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 import { reasonText, spendPercent, usd } from '~/utils/status'
 
 /**
@@ -23,7 +24,9 @@ const more = computed(() => props.project.reasons.length - 1)
 <template>
   <v-card class="project-card" :data-project="project.projectId" data-testid="project-card">
     <div class="card-head">
-      <NuxtLink :to="`/projects/${project.projectId}?tab=status`" class="row-link project-card__name" data-testid="project-link">{{ project.name }}</NuxtLink>
+      <NuxtLink :to="`/projects/${project.projectId}?tab=status`" class="row-link project-card__name" data-testid="project-link">
+        <v-icon v-if="project.kind === 'shared'" :icon="SHARED_SPACE_ICON" size="18" color="primary" class="mr-1" aria-hidden="true" />{{ projectName(project, locale) }}
+      </NuxtLink>
       <StatusHealthChip :health="project.health" />
     </div>
     <div class="card-body project-card__body">

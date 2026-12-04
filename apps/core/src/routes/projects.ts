@@ -1,13 +1,15 @@
 import type { Me } from '@yoda/shared'
-import { AppUrlsPut, MemberRolesPut, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch } from '@yoda/shared'
+import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { forbidden, HttpError, lastPm, notStaff, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
+import { forbidden, HttpError, invalidState, lastPm, notStaff, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
+import { moveWorkItems } from '../projects/move.js'
+import { normaliseMemberRoles } from '../projects/shared-space.js'
 import { nameTaken } from '../secretary/project-tools.js'
 import { chatAgentLimits } from '../secretary/agentic.js'
 import { canSeeProject, listTemplates } from '../work/queries.js'
@@ -22,6 +24,7 @@ const toProject = (row: ProjectRow): Project =>
     id: row.id,
     name: row.name,
     description: row.description,
+    kind: row.kind,
     status: row.status,
     noAi: row.noAi,
     autonomy: row.autonomy,
@@ -137,14 +140,16 @@ export function projectRoutes(app: FastifyInstance): void {
   app.get('/projects', async (request) => {
     requireStaff(request)
     const me = request.me
+    // The shared space (งานส่วนกลาง) first, then by name.
+    const sharedFirst = sql`${projects.kind} = 'shared' desc`
     const rows = me.isAdmin
-      ? await db().select().from(projects).orderBy(asc(projects.name))
+      ? await db().select().from(projects).orderBy(sharedFirst, asc(projects.name))
       : await db()
           .select({ p: projects })
           .from(projects)
           .innerJoin(projectMembers, eq(projectMembers.projectId, projects.id))
           .where(eq(projectMembers.personId, me.id))
-          .orderBy(asc(projects.name))
+          .orderBy(sharedFirst, asc(projects.name))
           .then((r) => r.map((x) => x.p))
     return listExtras(db(), rows)
   })
@@ -174,7 +179,7 @@ export function projectRoutes(app: FastifyInstance): void {
   app.put('/projects/:id/members/:personId', async (request) => {
     requireStaff(request)
     const { id, personId } = MemberParams.parse(request.params)
-    const { roles } = MemberRolesPut.parse(request.body)
+    const asked = MemberRolesPut.parse(request.body).roles
     await requireManage(request, id)
     // runWork so task.unassigned events (roles dropped) are published after commit.
     return runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
@@ -192,6 +197,11 @@ export function projectRoutes(app: FastifyInstance): void {
         .where(eq(people.id, personId))
       if (!person) throw notFound()
       if (!(person.isAdmin || (person.staffOverride ?? person.lastSeenStaff))) throw notStaff()
+      // MEMBER (no role) exists only in the shared space, where it replaces an empty set of roles.
+      const [kind] = await tx.select({ kind: projects.kind }).from(projects).where(eq(projects.id, id))
+      const normalised = normaliseMemberRoles(asked, kind?.kind === 'shared')
+      if (!normalised) throw new HttpError(422, { error: 'bad_request', reason: 'member_role_shared_only' })
+      const roles = normalised as typeof asked
       const [current] = await tx
         .select({ roles: projectMembers.roles })
         .from(projectMembers)
@@ -210,10 +220,11 @@ export function projectRoutes(app: FastifyInstance): void {
       }
       await tx
         .insert(projectMembers)
-        .values({ projectId: id, personId, roles })
+        // Set by hand: the shared space's sync leaves these roles alone (a coordinator made on purpose stays one).
+        .values({ projectId: id, personId, roles, autoRoles: false })
         .onConflictDoUpdate({
           target: [projectMembers.projectId, projectMembers.personId],
-          set: { roles },
+          set: { roles, autoRoles: false },
         })
       // Roles taken away: their active tasks in those roles go back to the PM (after the update, like removal).
       const dropped = (current?.roles ?? []).filter((r) => !(roles as string[]).includes(r))
@@ -240,6 +251,15 @@ export function projectRoutes(app: FastifyInstance): void {
         .where(and(eq(projectMembers.projectId, id), eq(projectMembers.personId, personId)))
       if (!current) throw notFound()
       if (current.roles.includes('PM') && (await isLastPm(tx, id, personId))) throw lastPm()
+      // Every staff member belongs to the shared space: only someone who is no longer staff can be removed from it.
+      const [space] = await tx.select({ kind: projects.kind }).from(projects).where(eq(projects.id, id))
+      if (space?.kind === 'shared') {
+        const [p] = await tx
+          .select({ isAdmin: people.isAdmin, staffOverride: people.staffOverride, lastSeenStaff: people.lastSeenStaff })
+          .from(people)
+          .where(eq(people.id, personId))
+        if (p && (p.isAdmin || (p.staffOverride ?? p.lastSeenStaff))) throw invalidState('shared_space_member')
+      }
       await tx
         .delete(projectMembers)
         .where(and(eq(projectMembers.projectId, id), eq(projectMembers.personId, personId)))
@@ -345,6 +365,21 @@ export function projectRoutes(app: FastifyInstance): void {
       if (!detail) throw notFound()
       return detail
     })
+  })
+
+  // Move work items of the shared space (งานส่วนกลาง) to a project, or to a new one an administrator creates (1.43.0).
+  app.post('/projects/:id/move-items', async (request) => {
+    requireStaff(request)
+    const { id } = ProjectParams.parse(request.params)
+    const body = MoveWorkItems.parse(request.body)
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    return runWork(app.deps, { id: request.me.id, kind: 'person' }, (ctx) =>
+      moveWorkItems(ctx, request.me, id, body, {
+        audit: async (e) => {
+          await app.deps.settings?.audit({ action: e.action, actor: actorOf(request), key: `project:${id}`, newValue: e.newValue, result: 'ok' }, ctx.tx)
+        },
+      }),
+    )
   })
 
   // Application URLs (Yoda Reporter URL mapping, plan A7): members read, the PM or an admin replaces the list.

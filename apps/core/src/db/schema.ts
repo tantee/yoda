@@ -136,6 +136,8 @@ export const projects = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
+    /** `shared`: the department's shared space (งานส่วนกลาง, 1.43.0), at most one, never archived; else `project`. */
+    kind: text('kind').notNull().default('project'),
     status: text('status').notNull().default('active'),
     noAi: boolean('no_ai').notNull().default(false),
     autonomy: text('autonomy').notNull().default('propose'),
@@ -173,6 +175,9 @@ export const projects = pgTable(
   },
   (t) => [
     check('projects_status_check', sql`${t.status} in ('active', 'archived')`),
+    check('projects_kind_check', sql`${t.kind} in ('project', 'shared')`),
+    check('projects_shared_active_check', sql`${t.kind} <> 'shared' OR ${t.status} = 'active'`),
+    uniqueIndex('projects_one_shared_idx').on(t.kind).where(sql`${t.kind} = 'shared'`),
     check('projects_autonomy_check', sql`${t.autonomy} in ('propose', 'auto-assign')`),
     check('projects_knowledge_review_days_check', sql`${t.knowledgeReviewDays} between 7 and 730`),
     check('projects_infra_ai_detail_check', sql`${t.infraAiDetail} in (${list(InfraAiDetail.options)})`),
@@ -189,12 +194,18 @@ export const projectMembers = pgTable(
       .notNull()
       .references(() => people.id),
     roles: text('roles').array().notNull(),
+    /**
+     * The shared space (1.43.0): roles its membership sync set (`MEMBER`, or `PM` for an administrator), kept in step
+     * with the person's administrator status. Roles set by hand (Edit roles) are false and left alone. Always false in
+     * an ordinary project.
+     */
+    autoRoles: boolean('auto_roles').notNull().default(false),
   },
   (t) => [
     primaryKey({ columns: [t.projectId, t.personId] }),
     check(
       'project_members_roles_check',
-      sql`cardinality(${t.roles}) > 0 AND ${t.roles} <@ ARRAY['PM','BA','SA','DEV','QC','OPS','OWNER']::text[]`,
+      sql`cardinality(${t.roles}) > 0 AND ${t.roles} <@ ARRAY['PM','BA','SA','DEV','QC','OPS','OWNER','MEMBER']::text[]`,
     ),
   ],
 )

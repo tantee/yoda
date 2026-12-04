@@ -114,7 +114,7 @@ describe('work API', () => {
     expect(res.statusCode).toBe(200)
     const list = res.json() as { key: string; version: number; steps: { key: string }[] }[]
     expect(list.map((t) => t.key)).toEqual([
-      'access-request', 'bug-fix', 'data-request', 'document', 'incident', 'infra-change', 'new-feature', 'quick-change', 'release', 'research', 'software-change',
+      'access-request', 'bug-fix', 'data-request', 'document', 'incident', 'infra-change', 'new-feature', 'quick-change', 'quick-task', 'release', 'research', 'software-change',
     ])
     expect(list[1]!.steps.map((s) => s.key)).toEqual(['intake', 'dev', 'qc', 'close'])
     expect(list[1]!.version).toBe(1)

@@ -40,6 +40,15 @@ export async function projectDirectory(db: Conn): Promise<DirectoryEntry[]> {
   return rows.map((r) => ({ ...r, repos: byProject.get(r.id) ?? [] }))
 }
 
+/** The shared space (งานส่วนกลาง) as find_project shows it; null when there is none or it is "do not send to AI". */
+async function sharedSpaceEntry(db: Conn): Promise<{ projectId: string; name: string } | null> {
+  const [p] = await db
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(and(eq(projects.kind, 'shared'), eq(projects.status, 'active'), eq(projects.noAi, false)))
+  return p ? { projectId: p.id, name: p.name } : null
+}
+
 /** A project a request may be filed in by anyone: active and not "do not send to AI". */
 export async function requestableProject(db: Conn, projectId: string): Promise<{ id: string; name: string; autonomy: string; aiIntake: boolean | null } | null> {
   const [p] = await db
@@ -163,11 +172,17 @@ export function projectTools(db: Db, me: Me, pending: PendingAction[], ctx: Proj
             ...(me.isStaff ? { member } : {}),
           })
         }
+        // The shared space (งานส่วนกลาง) takes work that belongs to no project; offered when nothing fits.
+        const shared = await sharedSpaceEntry(db)
+        const top = out.filter((m) => m.projectId !== shared?.projectId)
         return {
           matches: out,
-          note: out.length
+          ...(shared ? { sharedSpace: shared } : {}),
+          note: top.length
             ? 'Directory information only. A person who is not a member can still send a request to the project (intake); its data stays with its members. Never tell them to ask to be added as a member to send a request.'
-            : 'No project matched. Ask which project it is (or whether it is a new system).',
+            : shared
+              ? `No project matched. Ask which project it is; if the work belongs to no project (a general task, data or a report, research, a document or meeting, an access request), offer the shared space "${shared.name}" (Shared work), or a new project if it is truly a new system.`
+              : 'No project matched. Ask which project it is (or whether it is a new system).',
         }
       },
     }),
@@ -251,5 +266,6 @@ export function projectTools(db: Db, me: Me, pending: PendingAction[], ctx: Proj
 export const PROJECT_RULES = [
   '',
   'Projects: when a message is about a system or project and it is not certain which one (it is not the focus project and not one of their projects by name), call find_project with the words the person used (system name, abbreviation, repository name). One clear match: use it (intake_update projectId for a request; set_focus_project once it is clear). Several: ask_project_choice. None: ask which project or system it is; if it is truly a new system, offer to propose a new project (propose_new_project, after they agree).',
+  'The shared space "งานส่วนกลาง" (Shared work; find_project returns it as sharedSpace) takes work that belongs to no project: a general task, data or a report, research, a document or meeting, an access request. When no project fits, offer it next to "a new project" (in Thai: "งานส่วนกลาง"); with the person\'s agreement start the intake there (intake_update projectId). Never put work of a known system there. Code changes need a project with its repository: for those, find the project or offer a new one.',
   'A person who is not a member of a project can still send a request to it: start the intake with that project; it goes to the project\'s PM. Never tell anyone they must be added as a member to make a request. A project\'s data (status, knowledge, code) stays with its members: if a non-member asks for it, say so in one sentence and offer to send a request instead.',
 ]

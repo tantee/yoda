@@ -594,6 +594,30 @@ notifications or email. They are on by default.
 
 What each touch is and why it is original: [jedi-touch.md](../design/jedi-touch.md).
 
+## Shared work (งานส่วนกลาง) (1.43)
+
+Every install has one **Shared work** space (*งานส่วนกลาง*) for work that belongs to no project
+([staff guide](staff.md#shared-work-งานส่วนกลาง-142)). Yoda creates it on upgrade and at every start when it is
+missing; it cannot be deleted or archived.
+
+- **Members.** Every staff member joins it on their next request; people who were staff at the upgrade are added
+  at once. Administrators start as its **coordinators** (its PMs, *ผู้ดูแลงานส่วนกลาง*), who receive its requests
+  and triage them. Make someone else a coordinator with **Edit roles → PM** on its **Members & settings** tab; keep
+  at least one. A coordinator, like any PM, also sees the department's proposals that have no project yet. Staff
+  cannot be removed from it.
+- **Only staff, kept in step.** Yoda re-checks each person's membership on their requests, at every start, and when
+  you change their staff status or admin right on **People**. Someone who is no longer staff leaves it and their
+  tasks there go back to the coordinators. Granting the admin right makes a person a coordinator; removing it steps
+  them down to member, unless you made them a coordinator by hand with **Edit roles** (that stays while they are
+  staff).
+- **Settings.** It is a project in every other way: set its monthly **AI budget** and **runner minutes**, "do not send
+  to AI", autonomy and web lookup on its **AI** tab, and which workflows it offers on **Members & settings**. Code
+  workflows start turned off; link a repository first if it should take code work.
+- **Moving work out.** Coordinators move items into a project (and administrators into a new project made from
+  them) with **Move to a project**; see the staff guide. If Shared work is set to "do not send to AI", only an
+  administrator can move its items into a project that uses AI; the move is recorded in the audit log and the moved
+  files and knowledge stay "do not send to AI".
+
 ## People and admins
 
 **System → People** lists everyone who has signed in. Names and usernames come from Keycloak; here you edit only
