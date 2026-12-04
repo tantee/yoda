@@ -280,9 +280,13 @@ describe('revoking a runner with running work', () => {
 describe('/admin/runner-settings', () => {
   it('admin reads and updates; staff get 403; an empty patch is 422', async () => {
     const get = await app.inject({ url: '/admin/runner-settings', headers: auth(boss) })
-    expect(get.json()).toEqual({ paused: false, allowPersonalUnattended: false, allowUnsandboxedChecks: false })
+    expect(get.json()).toEqual({ paused: false, allowPersonalUnattended: false, allowUnsandboxedChecks: false, affinityMinutes: 10, autoFixPipelines: true })
     const patch = await app.inject({ method: 'PATCH', url: '/admin/runner-settings', headers: auth(boss), payload: { paused: true } })
-    expect(patch.json()).toEqual({ paused: true, allowPersonalUnattended: false, allowUnsandboxedChecks: false })
+    expect(patch.json()).toEqual({ paused: true, allowPersonalUnattended: false, allowUnsandboxedChecks: false, affinityMinutes: 10, autoFixPipelines: true })
+    // D8/D10 (1.44.0): the follow-up affinity window (0–120 minutes) and the automatic pipeline fixes.
+    const d8 = await app.inject({ method: 'PATCH', url: '/admin/runner-settings', headers: auth(boss), payload: { affinityMinutes: 0, autoFixPipelines: false } })
+    expect(d8.json()).toMatchObject({ affinityMinutes: 0, autoFixPipelines: false })
+    expect((await app.inject({ method: 'PATCH', url: '/admin/runner-settings', headers: auth(boss), payload: { affinityMinutes: 121 } })).statusCode).toBe(400)
     const [row] = await (await testDb()).select().from(runnerSettings)
     expect(row!.paused).toBe(true)
     expect((await app.inject({ method: 'PATCH', url: '/admin/runner-settings', headers: auth(boss), payload: {} })).statusCode).toBe(422)
