@@ -378,6 +378,27 @@ An `analyze-repo` runner usually needs nothing beyond the defaults (reading file
 Setting either list replaces its defaults, so copy them in, and keep the allowed commands narrow: a
 build or test script runs whatever the repo's scripts say.
 
+**Kept sessions and follow-ups (1.44).** A code run's worktree and Claude session are kept after it submits (or
+parks on `ask_human`), listed in `<workRoot>/kept-sessions.json` (0600). Core records the session on the work item's
+code task (`work_sessions`: runner, session id, branch, digest) and, for a follow-up attempt (a change request,
+review comments a member sent, a failed pipeline, an answer), sets the task's *home runner* for the admin's affinity
+window (**Runners → settings**, 10 minutes by default). While the home runner is online, other runners do not see the
+task and the queue says `waiting_for_home_runner`.
+
+- The context pack has `session: { id, resume }`. With `resume: true` the runner takes the kept worktree back,
+  fetches the branch (fast-forwarding commits someone pushed on top, or resetting to a rewritten branch, and telling
+  the agent), and runs `claude --resume <id>` with a short follow-up prompt. If the session is gone, it starts a new
+  one in the same worktree. With `resume: false` it starts fresh in a new worktree and the pack's handover has
+  **Where the last agent session left off**.
+- The agent ends each code run with a digest (`<!--yoda-digest {"decided":[],"tried":[],"open":[]}-->`) that the runner
+  strips from the summary and reports with the result; core keeps it for the next runner (not for sensitive defects).
+- Every 30 minutes the runner sweeps: it keeps the newest kept worktrees within `"keepWorktreesGb"` (config, default
+  10, 0 keeps none), then calls `kept_sessions` and drops what core says is done: the item is no longer active, its
+  merge requests on the branch are all merged or closed, or the session has been idle for 7 days. Dropping removes
+  the worktree, the local branch and the Claude session files (under `CLAUDE_CONFIG_DIR` or `~/.claude`).
+- Codex runs are not resumed; they always get the digest. The checks, write policy and git isolation are the same for
+  a resumed run as for a new one.
+
 **Agent tasks (1.18.0, read-only).** Staff can ask a runner for help from a work item or one of its tasks ("Ask a
 runner": a goal in their own words, or the **Explore code** / **Investigate a bug** presets). Such an *agent task*
 is not a workflow task: no branch is pushed and no merge request is opened; the agent reads and hands back a

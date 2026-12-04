@@ -4,6 +4,34 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.44.0 — 2026-12-04
+
+**Runner continuity** (large-project phase B): follow-ups on AI code go back to the runner that wrote it and continue
+the same agent session; merge request comments reach the AI only when a member sends them; failed pipelines get a
+bounded automatic fix. Upgrading runs one migration (`0060_runner_continuity`: `work_sessions`, `review_comments`,
+the tasks' home runner, and two runner settings). Update runners to 1.44.0 to keep sessions; older runners keep
+working as before (always a fresh session).
+
+- **Follow-ups on the same runner (D8).** A follow-up on a code task (a change request, review comments, a failed
+  pipeline, an answer to the AI's question) is offered only to the runner holding its agent session for 10 minutes
+  while it is online (**Runners → settings → Follow-ups stay with their runner**, 0–120, 0 turns it off). That runner
+  resumes the same Claude Code session (`claude --resume`) in the kept worktree, bringing in commits someone pushed
+  meanwhile. Other runners get a digest of the last session (decided, tried, still open) in the handover. The
+  runner queue shows *waiting for its runner (n min)*.
+- **Kept worktrees (D9).** Runners keep a code run's worktree and session until core says the item's merge request is
+  merged or closed, the item is no longer active, or it has been idle 7 days, and at most `keepWorktreesGb` (runner
+  config, default 10 GB, oldest dropped first). A sweep every 30 minutes cleans up the worktree, local branch and
+  Claude session files. New MCP tool `kept_sessions`.
+- **Review comments (D10).** GitLab MR notes and GitHub PR comments, reviews and review comments are stored with their
+  file and line and listed on the item's **Code** card. A DEV, a PM or the code review's assignee picks open ones and
+  presses **ส่งให้ AI แก้**; that closes the open code review as *changes* and gives the code task a new attempt with
+  the comments (redacted). **Request changes** also sends the open comments.
+- **Automatic pipeline fixes (D10).** A failed pipeline (GitLab) or failed checks (GitHub) on an item's open merge
+  request send the code task back to the AI with the failed jobs' log tails, once per pipeline and at most twice per
+  item per day (**Runners → settings → AI fixes failed pipelines**, on by default). Past the limit the timeline says
+  *Automatic pipeline fix skipped*.
+- Sandboxed checks, the write policy and git isolation apply unchanged to resumed runs.
+
 ## 1.43.0 — 2026-12-04
 
 **งานส่วนกลาง** (*Shared work*): a built-in space for work that belongs to no project. Upgrading runs one migration

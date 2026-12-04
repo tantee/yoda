@@ -285,6 +285,29 @@ machine's files or logins ([development guide, Runners](../development.md#runner
   the task, and lists them in the merge request's *Evidence* section. Logs are stored with tokens, passwords and ID
   numbers masked. People in the next step see the checks under the task's result.
 
+### Review comments and follow-ups (1.44)
+
+When the AI's code comes back for more work, the runner that wrote it carries on where it stopped instead of a new
+agent reading everything again:
+
+- **Review comments go to the AI only when you send them.** Comments on the item's merge request (general ones and
+  those on a file and line, from GitLab or GitHub) are listed under **ความเห็นจากการรีวิวโค้ด** (*Code review
+  comments*) on the item's **Code** card. Nothing reaches the AI on its own: a DEV, a PM or the code review's
+  assignee ticks the ones to fix, adds a note if needed, and presses **ส่งให้ AI แก้** (*Send to AI to fix*). It works
+  like **Request changes** on the open code review: the review closes, the code task goes back to the AI with those
+  comments, and the timeline shows *Review comments sent to the AI*. Sent comments move under **ดูที่ส่งแล้ว** with
+  who sent them. Comments can be sent while the code review is open; after it has closed, use **ส่งกลับ…**.
+  **Request changes** with open comments sends them along too.
+- **The same runner, the same session.** A follow-up (sent comments, a change request, a failed pipeline, an answer
+  to the AI's question) is offered first to the runner that did the work, for 10 minutes by default, while it is
+  online. That runner continues the same agent session in the same worktree, so the agent remembers what it
+  decided and tried. If someone pushed commits on the branch meanwhile, the runner brings them in and tells the
+  agent. The runner queue shows *waiting for its runner (n min)*. When that runner is offline, or the window passes,
+  any runner takes it and gets a short note of where the last session left off (decided, tried, still open).
+- **Failed pipelines.** When the pipeline (or GitHub checks) of the item's merge request fails, the code task goes
+  back to the AI with the failed jobs' log tails, at most **twice per item per day**; after that the timeline says
+  *Automatic pipeline fix skipped* and a person decides. An admin can turn this off.
+
 ### Shared work (งานส่วนกลาง) (1.43)
 
 Not every job belongs to a project: a report for the director, a question to look into, slides for a meeting, an
