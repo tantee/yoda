@@ -4,6 +4,8 @@ import { useDisplay } from 'vuetify'
 import { runnerOutdated, runnerStatus, sortRunners, withinHours } from '~/utils/runners'
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const { me } = useMe()
 const api = useApi()
 const publicConfig = usePublicConfig()
@@ -59,6 +61,35 @@ async function pairMachine(runner: Runner) {
   }
 }
 
+/**
+ * Edit (1.41.1): its owner or an admin, as core allows. `?edit=<runner id>&cap=<capability>` (the runner queue's
+ * "turn it on" link) opens it with that capability pointed at; an admin's link to someone else's runner switches
+ * to "all runners" to find it.
+ */
+const editing = ref<Runner | null>(null)
+const editHighlight = ref<string | null>(null)
+const canEdit = (r: Runner) => !r.revokedAt && (isAdmin.value || r.ownerId === me.value?.id)
+function edit(r: Runner, cap: string | null = null) {
+  editHighlight.value = cap
+  editing.value = r
+}
+function closeEdit() {
+  editing.value = null
+  editHighlight.value = null
+  if (route.query.edit) void router.replace({ query: { ...route.query, edit: undefined, cap: undefined } })
+}
+async function onSaved() {
+  closeEdit()
+  await load()
+}
+function openFromQuery() {
+  const id = typeof route.query.edit === 'string' ? route.query.edit : null
+  if (!id || editing.value) return
+  const r = runners.value.find((x) => x.id === id)
+  if (r && canEdit(r)) edit(r, typeof route.query.cap === 'string' ? route.query.cap : null)
+  else if (!r && isAdmin.value && view.value === 'mine') view.value = 'all'
+}
+
 const { dateTime: fmt, relative } = useDateFormat()
 const outsideHours = (r: Runner) => r.mode === 'unattended' && !withinHours(r.workingHours, now.value)
 const rows = computed(() => sortRunners(runners.value))
@@ -69,6 +100,7 @@ async function load() {
     now.value = new Date()
     error.value = ''
     loaded.value = true
+    openFromQuery()
   } catch (e) {
     error.value = t(errorKey(e))
     loadFailure.value = e
@@ -118,6 +150,7 @@ async function confirmAction() {
 }
 
 watch(view, load)
+watch(() => route.query.edit, () => openFromQuery())
 watch(isAdmin, (v) => {
   if (v && !settings.value) void loadSettings()
 })
@@ -244,6 +277,7 @@ useLiveEvents((e) => {
               </td>
               <td class="text-right text-no-wrap">
                 <template v-if="!r.revokedAt">
+                  <v-btn v-if="canEdit(r)" size="small" variant="text" color="primary" prepend-icon="mdi-pencil-outline" data-testid="runner-edit" @click="edit(r)">{{ t('runners.edit.action.edit') }}</v-btn>
                   <v-btn
                     size="small"
                     variant="text"
@@ -283,6 +317,7 @@ useLiveEvents((e) => {
               <RunnerUpgradeHint v-if="outdated(r)" :version="r.version" :core-version="coreVersion" />
             </div>
             <div v-if="!r.revokedAt" class="runners-stack__actions">
+              <v-btn v-if="canEdit(r)" size="small" variant="outlined" color="primary" prepend-icon="mdi-pencil-outline" data-testid="runner-edit" @click="edit(r)">{{ t('runners.edit.action.edit') }}</v-btn>
               <v-btn size="small" variant="outlined" :data-testid="r.paused ? 'runner-resume' : 'runner-pause'" @click="ask(r, r.paused ? 'resume' : 'pause')">{{ r.paused ? t('runners.resume') : t('runners.pause') }}</v-btn>
               <v-btn size="small" variant="text" data-testid="runner-pair" @click="pairMachine(r)">{{ t('runners.pairing.menu') }}</v-btn>
               <v-btn size="small" variant="text" color="error" data-testid="runner-revoke" @click="ask(r, 'revoke')">{{ t('runners.revokeMenu') }}</v-btn>
@@ -292,6 +327,7 @@ useLiveEvents((e) => {
       </v-card>
     </template>
 
+    <RunnerEditDialog :runner="editing" :highlight="editHighlight" @close="closeEdit" @saved="onSaved" />
     <RunnerDialog v-if="me" v-model="createOpen" :is-admin="isAdmin" :me-id="me.id" @created="load" />
 
     <AppDialog v-model="pairOpen" :title="pairFor ? t('runners.pairing.titleFor', { name: pairFor.name }) : ''" persistent data-testid="runner-pair-dialog">

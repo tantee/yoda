@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ageText, waitReasonLine, waitSummary } from '../app/utils/runnerQueue'
+import { ageText, capabilityFix, waitReasonLine, waitSummary } from '../app/utils/runnerQueue'
 import th from '../i18n/locales/th.json'
 
 /** A tiny t() over the Thai messages: dotted key, `{param}` placeholders. */
@@ -28,5 +28,12 @@ describe('runner queue words', () => {
     expect(ageText('2026-12-04T04:55:00Z', now, t)).toBe('5 นาทีที่แล้ว')
     expect(ageText('2026-12-04T03:27:00Z', now, t)).toBe('1 ชม. 33 นาทีที่แล้ว')
     expect(ageText('2026-12-01T05:00:00Z', now, t)).toBe('3 วันที่แล้ว')
+  })
+  it('links a missing capability to the runner edit dialog, only for runners the viewer may edit (1.41.1)', () => {
+    const r = { code: 'runner_no_capability' as const, runner: 'yoda-softstone', runnerId: 'r1', capability: 'agent' }
+    expect(capabilityFix(r, new Set(['r1']))).toEqual({ to: '/runners?edit=r1&cap=agent', runner: 'yoda-softstone', capability: 'agent' })
+    expect(capabilityFix(r, new Set(['r2']))).toBeNull()
+    expect(capabilityFix({ code: 'runner_busy', runner: 'yoda-softstone', runnerId: 'r1' }, new Set(['r1']))).toBeNull()
+    expect(t('runnerQueue.fixCapability', { runner: 'yoda-softstone' })).toBe('เปิดความสามารถนี้ที่รันเนอร์ yoda-softstone')
   })
 })

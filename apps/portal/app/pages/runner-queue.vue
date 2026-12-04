@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { QueueItem, RunnerQueue } from '@yoda/shared'
+import type { QueueItem, RunnerQueue, WaitReason } from '@yoda/shared'
 import { localized } from '~/utils/localized'
-import { ageText, waitReasonLine, waitSummary } from '~/utils/runnerQueue'
+import { ageText, capabilityFix, waitReasonLine, waitSummary } from '~/utils/runnerQueue'
 
 /**
  * The runner queue (งานของ runner / คิว, 1.40): runner work waiting or running, why each waits (core computes it with
@@ -14,6 +14,9 @@ const route = useRoute()
 const { dateTime, relative } = useDateFormat()
 
 const data = ref<RunnerQueue | null>(null)
+/** Runners the viewer may edit: a missing capability on one links to its edit dialog. */
+const editable = computed(() => new Set((data.value?.runners ?? []).filter((r) => r.editable).map((r) => r.id)))
+const fixOf = (r: WaitReason) => capabilityFix(r, editable.value)
 const loadFailure = ref<unknown>(null)
 const error = ref('')
 const busy = ref<string | null>(null)
@@ -193,7 +196,12 @@ onBeforeUnmount(() => {
                   <dt>{{ t('runnerQueue.col.why') }}</dt>
                   <dd>
                     <ul class="queue-reasons" data-testid="queue-reasons">
-                      <li v-for="(r, n) in i.reasons" :key="n" :data-code="r.code">{{ waitReasonLine(r, t) }}</li>
+                      <li v-for="(r, n) in i.reasons" :key="n" :data-code="r.code">
+                        {{ waitReasonLine(r, t) }}
+                        <NuxtLink v-if="fixOf(r)" :to="fixOf(r)!.to" class="queue-fix" data-testid="queue-fix-capability">
+                          <v-icon icon="mdi-toggle-switch-outline" size="14" aria-hidden="true" />{{ t('runnerQueue.fixCapability', { runner: fixOf(r)!.runner }) }}
+                        </NuxtLink>
+                      </li>
                     </ul>
                   </dd>
                 </template>
@@ -244,6 +252,7 @@ onBeforeUnmount(() => {
 .queue-detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .queue-detail__goal { white-space: pre-wrap; }
 .queue-reasons { margin: 0; padding-left: 18px; }
+.queue-fix { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; white-space: nowrap; font-weight: 500; }
 @media (max-width: 600px) {
   .queue-detail { grid-template-columns: 1fr; }
   .queue-detail dd { margin-bottom: 6px; }

@@ -617,6 +617,15 @@ marked as AI work done for you, and every code change arrives as a GitLab merge 
   *Unattended*), maximum concurrency and optional working hours. The token is shown once: copy it into the
   runner's config.
 - A runner on a *personal subscription* works only on demand (`yoda-runner work <taskId>`).
+- **Edit** (แก้ไข, since 1.41.1) changes a runner's name, capabilities, mode and maximum concurrency, for its owner
+  or an admin. Each capability explains what it does and what it needs. Tick *Agent tasks (read-only)* so the
+  runner takes chat **ให้ runner ช่วย** tasks; *Agent tasks that change code* also needs *Agent tasks*, runner 1.27
+  or newer and `"agentWrite": true` in the runner config. The dialog warns when the runner is too old for a
+  capability. Every change is recorded with who and when (**ประวัติการแก้ไข**). A new runner ticks *Code change*
+  and *Agent tasks* by default.
+
+  ![Editing a runner: each capability says what it does and what it needs](../images/runner-edit.webp)
+
 - **Pause**, **Resume** or **Revoke** a runner from its row. Revoke it at once if the machine is lost.
 - If a runner goes offline mid-run (network down, the machine asleep or restarted), its run waits for it for up to
   24 hours (the admin sets this), and the runner continues where it stopped once it is back. The task shows
@@ -660,7 +669,9 @@ long ago, and **why it waits**. Core works the reason out with the same rules a 
 runner version ≥ 1.30*, *awaiting approval*, *this month's runner-minutes budget is spent*, or *the runner lacks the
 "Agent tasks" capability*. *Ready* means a runner may take it at its next poll. Above the list are the runners with
 their owner, version, capabilities, last contact, last poll, the repository keys their config sends, and their tools.
-Staff see the projects they belong to; admins see everything.
+Staff see the projects they belong to; admins see everything. When a runner you own (or, for an admin, any runner)
+lacks a capability the task needs, the reason links to **เปิดความสามารถนี้ที่รันเนอร์ …** (since 1.41.1): the
+runner's edit dialog opens with that capability ticked, and you press Save.
 
 On a task card, the **รอคิว** (queued) chip opens the task's row here. **Cancel** stops a task (who asked, a PM, an
 admin); **Re-queue** ends a running task's run and puts it back in the queue (use it when a runner is stuck).

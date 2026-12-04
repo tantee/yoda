@@ -4,6 +4,32 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.41.1 — 2026-12-04
+
+Edit an existing runner, so a runner added with only *Code change* can take agent tasks without being revoked and
+added again. Upgrading runs one migration (`0057_runner_changes`: a new table for the runner audit; it also aligns
+two `chat_agent` column defaults with 1.41.0's schema). Runners need no update.
+
+- **แก้ไข on Runners.** Each runner has an **Edit** action for its owner or an admin, the same people
+  `PATCH /runners/:id` already allowed. It edits the name, the capabilities, the mode and the most concurrent tasks.
+  Capabilities are ticks, each with what it does and what it needs: *Agent tasks* for chat "ask a runner", task
+  rooms and knowledge refresh (runner 1.21+ for tasks with no work item, 1.24+ for files and meetings, 1.30+ for
+  file templates); *Agent tasks that change code* needs *Agent tasks* too, runner 1.27+, `"agentWrite": true` and
+  an owner who is a DEV or PM; the infra capabilities only on an infra runner, *infra-apply* with *infra* and
+  runner 1.29+. The dialog warns when a tick still needs something (another capability, or a newer runner than the
+  one it last reported), and checks what core checks before it saves (a name, at least one capability, the infra
+  rule).
+- **Runner changes are audited.** Creating, editing and revoking a runner records who changed which field from what
+  to what (`runner_changes`, `GET /runners/:id/changes` for its owner or an admin). The edit dialog lists the history.
+  The token is never recorded.
+- **New runners take agent tasks by default.** The *Add runner* dialog now ticks *Code change* and *Agent tasks
+  (read-only)*. Before, it ticked only *Code change*, which is why a chat "ask a runner" task could wait forever on a
+  new runner (1.40 made that wait visible).
+- **A "turn it on" link in the runner queue.** When a task waits because a runner lacks a capability, and you own
+  that runner or are an admin, the reason links to **Turn it on for runner …**. The link opens the runner's edit
+  dialog with the capability ticked and highlighted; it is saved when you press Save. Queue reasons now carry the
+  runner's id, and queue runners say whether you may edit them.
+
 ## 1.41.0 — 2026-12-04
 
 The assistant thinks and works in steps before it answers, like ChatGPT or Claude, and shows its progress. Migration

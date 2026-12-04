@@ -1,4 +1,4 @@
-import { olderVersion, RunnerCapability, type Runner, type Task, type TaskRunSummary, type WorkingHours } from '@yoda/shared'
+import { olderVersion, RUNNER_CAPABILITY_NEEDS, RunnerCapability, type Runner, type Task, type TaskRunSummary, type WorkingHours } from '@yoda/shared'
 
 /** Bangkok has no daylight saving: UTC+7 all year. */
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000
@@ -89,4 +89,26 @@ export function runnerOutdated(r: Pick<Runner, 'version' | 'lastSeenAt' | 'revok
   if (r.revokedAt || !r.lastSeenAt || !coreVersion || !/^\d+\.\d+\.\d+/.test(coreVersion)) return false
   if (r.version === null) return true
   return olderVersion(r.version, coreVersion)
+}
+
+/** The add-runner default (1.41.1): workflow code changes and read-only agent tasks (chat "ให้ runner ช่วย"). */
+export const DEFAULT_CAPABILITIES: RunnerCapability[] = ['code-change', 'agent']
+
+export type CapabilityNote =
+  | { capability: RunnerCapability; code: 'requires'; requires: RunnerCapability }
+  | { capability: RunnerCapability; code: 'version'; version: string }
+
+/**
+ * What a ticked capability still needs to be offered work (the edit dialog's warnings): the capability it builds on
+ * (agent-write needs agent), and a runner version (the one it last reported; unknown counts as too old).
+ * Core saves the ticks anyway: these are claim gates, not save rules.
+ */
+export function capabilityNotes(capabilities: readonly RunnerCapability[], version: string | null): CapabilityNote[] {
+  const out: CapabilityNote[] = []
+  for (const c of capabilities) {
+    const need = RUNNER_CAPABILITY_NEEDS[c]
+    if (need.requires && !capabilities.includes(need.requires)) out.push({ capability: c, code: 'requires', requires: need.requires })
+    if (need.minVersion && (!version || olderVersion(version, need.minVersion))) out.push({ capability: c, code: 'version', version: need.minVersion.replace(/\.0$/, '') })
+  }
+  return out
 }

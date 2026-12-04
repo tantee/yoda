@@ -36,3 +36,12 @@ export function ageText(iso: string, now: Date, t: T): string {
   if (hours < 48) return t('runnerQueue.age.hours', { n: hours, m: minutes % 60 })
   return t('runnerQueue.age.days', { n: Math.floor(hours / 24) })
 }
+
+/**
+ * The "turn it on" link for a missing capability (1.41.1): the runner's edit dialog with that capability pointed at,
+ * when the viewer may edit the runner (its owner or an admin). Null for other reasons and other runners.
+ */
+export function capabilityFix(r: WaitReason, editable: ReadonlySet<string>): { to: string; runner: string; capability: string } | null {
+  if (r.code !== 'runner_no_capability' || !r.runnerId || !r.capability || !editable.has(r.runnerId)) return null
+  return { to: `/runners?edit=${encodeURIComponent(r.runnerId)}&cap=${encodeURIComponent(r.capability)}`, runner: r.runner ?? '', capability: r.capability }
+}
