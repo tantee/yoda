@@ -88,6 +88,7 @@ onMounted(() => load())
           <div class="failure-meta text-caption text-medium-emphasis">
             <span v-if="f.provider || f.model">{{ t('aiErrors.col.model') }}: {{ [f.provider, f.model].filter(Boolean).join(' / ') }}</span>
             <span v-if="f.job">{{ t('aiErrors.col.job') }}: {{ f.job }}</span>
+            <span v-if="f.steps != null" class="tabular-nums" data-testid="ai-error-steps">{{ t('aiErrors.col.steps') }}: {{ t('aiErrors.stepsValue', { n: f.steps }) }}<template v-if="f.stopReason"> · {{ te(`chatAgent.stop.${f.stopReason}`) ? t(`chatAgent.stop.${f.stopReason}`) : f.stopReason }}</template></span>
             <span v-if="f.latencyMs != null" class="tabular-nums">{{ t('aiErrors.col.latency') }}: {{ t('aiErrors.ms', { n: f.latencyMs.toLocaleString() }) }}</span>
             <span>{{ t('aiErrors.col.requestId') }}: <code>{{ f.id }}</code></span>
             <NuxtLink v-if="f.conversationId" :to="`/chat?c=${f.conversationId}`">{{ t('aiErrors.openChat') }}</NuxtLink>

@@ -4,6 +4,48 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.41.0 — 2026-12-04
+
+The assistant thinks and works in steps before it answers, like ChatGPT or Claude, and shows its progress. Migration
+`0056_chat_agent` (new columns only); runners and the extension need no update.
+
+- **An agentic loop.** For a non-trivial question the secretary first makes a short plan (a new `update_plan` tool:
+  a todo list it keeps up to date, the last item a self-check), works through it with its tools, checks the results,
+  revises, and only then answers, naming its sources. Simple questions stay quick: the model decides, no plan is
+  forced. The step budget rose from 6 model calls to 30 tool steps by default, bounded by time (240 seconds, at most
+  420 so a reply always ends inside the job queue's 10 minutes), tokens (200,000 per reply by default) and the
+  project's or department's remaining AI budget. Each limit is checked before a step against that step's estimated
+  size; the budget is read again from the log before every step, less what other replies running at the same time
+  have spent. At a limit one last step runs with tools off and the secretary answers with what it has, says it is
+  incomplete and lists what is left (or, when the model gives no text, Yoda lists the open plan items; threads a
+  requester reads get the count only). Later steps send earlier tool results trimmed. A run still going 90 seconds
+  past its time limit is stopped and answered from the plan, like a failed last step; neither applies the changes
+  the run had prepared. A retry without images (a model that refuses them) happens only before any step went
+  through, with what the first attempt used taken off its limits. Models that return raw thinking (Claude 3.7
+  Sonnet) never show it; only summaries are shown and kept. A portal reply stops when the person moves to another
+  conversation or leaves the chat page, or after a minute with the portal closed. When the work clearly needs more (a whole repository, running code, building a
+  document), the prompt tells it to propose a runner task instead of spending its steps.
+- **Provider-native reasoning.** Each AI provider has a new **reasoning** ceiling (off / low / medium / high,
+  default high). Anthropic models with thinking (Claude 3.7 Sonnet, Claude 4 and later) get extended or adaptive
+  thinking with a budget; OpenAI reasoning models (o-series, GPT-5 and later) get reasoning effort through the
+  Responses API (`store: false`, reasoning summaries). Other provider types and models are never sent reasoning
+  parameters. The level used is the department's (or project's) setting, capped by the provider's.
+- **Visible progress.** The portal chat shows a **กำลังคิด / ขั้นตอน** panel while the secretary works: the plan with
+  each item's state, every tool step with a Thai label ("ค้น knowledge: …", "ค้นโค้ด his-ui: PhysicalExam", "อ่านไฟล์
+  …") and its state, the time, and a short reasoning summary when the provider returns one (never encrypted or
+  redacted reasoning); the answer streams in below. The progress goes to the asker only (a live-only `chat.progress`
+  event addressed to the person), also in team threads. The reply keeps the plan, steps and stats as a folded panel
+  (`messages.trace`); the reasoning summary is kept only in the person's own conversations, and threads a requester
+  reads get generic step labels and plan items ("ขั้นที่ 1"). Telegram gets a **กำลังทำงาน… (n ขั้น)** message edited in place, then the answer;
+  LINE keeps its loading animation going during long turns (it cannot edit a sent message).
+- **Settings.** Admins set the department's most steps, seconds and tokens per reply and the reasoning level (System
+  settings → AI); a PM sets lower values for a project (project → AI tab; `PATCH /projects/:id` `chatAgent`, 422
+  `above_department_limit` when higher). Staff read the department's with `GET /chat-agent/department`.
+- **AI call log.** Chat calls record their model steps, wall-clock time and stop reason (`answered`, `step_limit`,
+  `time_limit`, `token_limit`, `budget_limit`, `timeout`) on the `ai_calls` row. A reply that fails mid-run (the
+  provider's error, or the hard stop) also gets them on its **AI error log** entry (`ai_failures.steps`,
+  `stop_reason`), shown in the log's Steps column.
+
 ## 1.40.0 — 2026-12-04
 
 Why the chat assistant failed, and why a runner task waits. One migration (`0055_ai_failures_runner_poll`: the AI

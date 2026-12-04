@@ -1,5 +1,5 @@
 import { embedMany, isStepCount, Output, streamText, type ModelMessage, type ToolSet } from 'ai'
-import { AiErrorClass, type AiUsage, type WebSearchResult } from '@yoda/shared'
+import { AiErrorClass, minReasoning, type AiUsage, type ChatStopReason, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
 import { providerErrorClass, recordAiFailure } from './failures.js'
 import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
@@ -29,6 +29,8 @@ export class AiRefused extends Error {
 export class AiFailed extends Error {
   /** The AI failure log's row for this failure (1.40), when it was recorded. */
   failureId: string | null = null
+  /** A chat run (1.41): how many steps it started, why it stopped and its tokens, for the failure log and a retry. */
+  run: { steps: number | null; stopReason: string | null; tokens?: number } | null = null
   constructor(
     public reason: string,
     message?: string,
@@ -94,6 +96,86 @@ export function costOf(model: string, inputTokens: number, outputTokens: number)
 export type BillingTarget = { projectId: string } | { department: true }
 
 export type ChatToolCall = { name: string; input: unknown; output: unknown }
+
+/** A limit that made the agentic loop answer with what it had. */
+export type ChatLimitReason = Exclude<ChatStopReason, 'answered' | 'timeout'>
+
+/** Progress of a `chat` run as it streams. */
+export type ChatEvent =
+  | { type: 'step-start'; step: number }
+  | { type: 'text'; delta: string }
+  | { type: 'reasoning'; delta: string }
+  | { type: 'tool-call'; id: string; name: string; input: unknown }
+  | { type: 'tool-result'; id: string; name: string; ok: boolean; output: unknown }
+  | { type: 'step-end'; finishReason: string }
+  | { type: 'limit'; reason: ChatLimitReason }
+
+export type ChatResult = {
+  text: string
+  /** Model calls (steps) the run took. */
+  steps: number
+  toolCalls: ChatToolCall[]
+  model: string
+  stop: ChatStopReason
+  usage: { inputTokens: number; outputTokens: number }
+  ms: number
+  /** The reasoning level the run used (`off` where the model has none). */
+  reasoning: ReasoningLevel
+  /**
+   * An agentic run that ended without the model's final answer although it was not thrown (the hard stop past the
+   * time limit, or the wrap-up step failing): the caller answers from the plan and applies nothing the run staged.
+   * Recorded in the AI failure log (`failureId`).
+   */
+  failure: { errorClass: AiErrorClass; message: string } | null
+  failureId: string | null
+}
+
+/** Tool results older than the last `TOOL_RESULTS_KEPT` steps are cut to this many characters (agentic runs). */
+export const TOOL_RESULT_TRIM_CHARS = 1500
+export const TOOL_RESULTS_KEPT = 2
+
+/**
+ * The messages a later step of an agentic run sends: tool results of all but the last `keep` tool messages are cut
+ * to `chars` characters (the model has read them already; the conversation would otherwise be resent in full on
+ * every step). Earlier messages (the history) and everything else stay as they are.
+ */
+export function trimToolResults(messages: ModelMessage[], keep = TOOL_RESULTS_KEPT, chars = TOOL_RESULT_TRIM_CHARS): ModelMessage[] {
+  const toolAt = messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []))
+  const old = new Set(toolAt.slice(0, Math.max(0, toolAt.length - keep)))
+  if (!old.size) return messages
+  return messages.map((m, i) => {
+    if (!old.has(i) || m.role !== 'tool') return m
+    return {
+      ...m,
+      content: m.content.map((part) => {
+        if (part.type !== 'tool-result') return part
+        const o = part.output
+        const text = o.type === 'text' || o.type === 'error-text' ? o.value : o.type === 'json' || o.type === 'error-json' ? JSON.stringify(o.value) : null
+        if (text === null || text.length <= chars) return part
+        return { ...part, output: { type: 'text' as const, value: `${text.slice(0, chars)}… [trimmed: an earlier result, ${text.length} characters]` } }
+      }),
+    }
+  })
+}
+
+type RunStats = { steps: number | null; durationMs: number; stopReason: string | null }
+
+/** How long past its time limit a chat run may go before it is aborted (a hung tool or provider). */
+export const HARD_STOP_GRACE_MS = 90_000
+
+/** A tool output that reports a failure (`{ error }` or `{ refused }`, as the secretary's tools return them). */
+function isErrorOutput(output: unknown): boolean {
+  return !!output && typeof output === 'object' && ('error' in output || 'refused' in output)
+}
+
+/**
+ * Provider options that go with reasoning: OpenAI (Responses API) keeps nothing on its side and returns reasoning
+ * summaries; Anthropic shows summarized thinking (never the raw text where the model hides it).
+ */
+export function reasoningProviderOptions(kind: 'anthropic' | 'openai' | undefined) {
+  if (kind === 'openai') return { openai: { store: false, reasoningSummary: 'auto' } }
+  return undefined
+}
 
 const billedProject = (b: BillingTarget): string | null => ('projectId' in b ? b.projectId : null)
 
@@ -310,13 +392,62 @@ export class AiGateway {
   /**
    * Multi-step tool calling: the model may call `tools` (their `execute` runs here) and is stopped after
    * `maxSteps` model calls. A tool that throws becomes an error result the model sees; the call goes on.
-   * One ai_calls row with the usage of all steps.
+   * One ai_calls row with the usage of all steps, the step count, the wall-clock time and the stop reason.
+   *
+   * The agentic loop (1.41.0): with `limits`, the model works until it answers or a limit is near: the step budget
+   * (`maxSteps` tool steps), `limits.seconds` of wall-clock time, `limits.tokens` (input + output of all steps) or
+   * the remaining AI budget of the project / department. Then one last step runs with tools off and `limits.wrapUp`
+   * added to the system prompt, so the model answers with what it has (stop reason `step_limit`, `time_limit`,
+   * `token_limit` or `budget_limit`) instead of failing. A run still going `HARD_STOP_GRACE_MS` past the time limit
+   * (a hung tool or provider) is aborted: AiFailed('timeout').
+   *
+   * `reasoning`: provider-native reasoning for the job's model, capped by its provider's setting; ignored where the
+   * provider or model has none. `onEvent` gets the run's progress as it streams (text and reasoning deltas, tool
+   * calls and results, step starts and ends); a listener that throws is ignored.
    */
   chat(input: Parameters<AiGateway['chatCall']>[0] & CallSite): ReturnType<AiGateway['chatCall']> {
-    return this.tracked(input, input.job, billedProject(input.billing), () => this.chatCall(input))
+    const projectId = billedProject(input.billing)
+    return this.tracked(input, input.job, projectId, async () => {
+      const out = await this.chatCall(input)
+      // A run that ended without its answer (but returns what it has) is a failure all the same: in the log.
+      if (out.failure) {
+        const spec = this.deps.models.ids[input.job]
+        const { provider, model } = spec ? parseModelId(spec) : { provider: null, model: null }
+        out.failureId = await recordAiFailure(
+          this.deps.db,
+          { feature: input.feature ?? input.job, job: input.job, projectId, conversationId: input.conversationId ?? null, provider, model },
+          { errorClass: out.failure.errorClass, message: out.failure.message, latencyMs: out.ms, steps: out.steps, stopReason: out.stop },
+        )
+      }
+      return out
+    })
   }
 
-  private async chatCall(input: {
+  /**
+   * What agentic runs in this process have spent so far and not logged yet (they log once, at the end), per budget
+   * (a project id, or '' for the department): parallel replies see each other's spend before each step.
+   */
+  private readonly inflight = new Map<string, Map<symbol, number>>()
+
+  private inflightOthers(key: string, me: symbol): number {
+    let n = 0
+    for (const [k, v] of this.inflight.get(key) ?? []) if (k !== me) n += v
+    return n
+  }
+
+  private async chatCall(input: Parameters<AiGateway['chatRun']>[0]): Promise<ChatResult> {
+    const me = Symbol('chat-run')
+    try {
+      return await this.chatRun(input, me)
+    } finally {
+      // After the run's ai_calls row is written: its spend counts from the log from now on.
+      const runs = this.inflight.get(billedProject(input.billing) ?? '')
+      runs?.delete(me)
+      if (runs && !runs.size) this.inflight.delete(billedProject(input.billing) ?? '')
+    }
+  }
+
+  private async chatRun(input: {
     job: 'fast' | 'draft'
     billing: BillingTarget
     system: string
@@ -325,7 +456,10 @@ export class AiGateway {
     maxSteps: number
     maxOutputTokens?: number
     signal?: AbortSignal
-  }): Promise<{ text: string; steps: number; toolCalls: ChatToolCall[]; model: string }> {
+    reasoning?: ReasoningLevel
+    limits?: { seconds: number; tokens?: number; wrapUp: (reason: ChatLimitReason) => string; graceMs?: number }
+    onEvent?: (e: ChatEvent) => void
+  }, me: symbol): Promise<ChatResult> {
     const { models } = this.deps
     const spec = models.ids[input.job]
     const lm = models[input.job]
@@ -334,6 +468,17 @@ export class AiGateway {
     const projectId = billedProject(input.billing)
     await this.guard(projectId, null, model, input.job)
     const logInput = { job: input.job, projectId, taskId: null }
+    const startedAt = Date.now()
+    const level = this.reasoningFor(input.job, input.reasoning)
+    const runModel = level !== 'off' ? (models.reasoningModels?.[input.job] ?? lm) : lm
+    const showReasoning = models.reasoningShown?.[input.job] !== false
+    const emit = (e: ChatEvent) => {
+      try {
+        input.onEvent?.(e)
+      } catch {
+        // progress is best effort
+      }
+    }
 
     // Usage of every finished provider call (per call, not per step: a step whose tools are still running when
     // the call fails or is aborted has already been billed), so a failure still records what was billed.
@@ -345,24 +490,99 @@ export class AiGateway {
     let toolCalls: ChatToolCall[]
     let stepCount: number
     let streamError: unknown
+    let stop: ChatStopReason = 'answered'
+    let wrapUpAt: number | null = null
+    // Steps started so far, for a failure's log rows (the AI call log and the error log).
+    let started = 0
+    // The last provider call's usage: the next step resends at least as much (the estimate a step is checked by).
+    let lastIn = 0
+    let lastOut = 0
+    const limits = input.limits
+    const priced = !models.free?.[input.job]
+    const budgetKey = projectId ?? ''
+    const costNow = (i: number, o: number) => (priced ? Number(costOf(model, i, o) ?? 0) : 0)
+    // Parallel replies on one budget: what the others spent counts before this one starts.
+    if (limits && priced) {
+      const left = await this.budgetLeft(projectId)
+      if (left !== null && left - this.inflightOthers(budgetKey, me) <= 0) throw new AiRefused('budget_exceeded')
+      if (!this.inflight.has(budgetKey)) this.inflight.set(budgetKey, new Map())
+      this.inflight.get(budgetKey)!.set(me, 0)
+    }
+    // A run far past its time limit (a hung tool or provider) is aborted: the step boundary never came.
+    const hard = new AbortController()
+    let hardStopped = false
+    const hardTimer = limits
+      ? setTimeout(() => {
+          hardStopped = true
+          hard.abort()
+        }, limits.seconds * 1000 + (limits.graceMs ?? HARD_STOP_GRACE_MS))
+      : null
+    hardTimer?.unref?.()
+    const signal = input.signal ? AbortSignal.any([input.signal, hard.signal]) : hard.signal
+    // Before each step: would it go past a limit? The next step is estimated from the last call (it resends the
+    // conversation so far, so it costs at least as much).
+    const limitReached = async (stepNumber: number): Promise<ChatLimitReason | null> => {
+      if (stepNumber >= input.maxSteps) return 'step_limit'
+      if (!limits) return null
+      if (Date.now() - startedAt >= limits.seconds * 1000) return 'time_limit'
+      if (limits.tokens && stepIn + stepOut + lastIn + lastOut > limits.tokens) return 'token_limit'
+      if (priced) {
+        const spent = costNow(stepIn, stepOut)
+        this.inflight.get(budgetKey)?.set(me, spent)
+        // The budget's live remainder: logged calls (read again now), less what other running replies have spent.
+        const left = await this.budgetLeft(projectId)
+        if (left !== null && spent + this.inflightOthers(budgetKey, me) + costNow(lastIn, lastOut) > left) return 'budget_limit'
+      }
+      return null
+    }
     try {
       const result = streamText({
-        model: lm,
+        model: runModel,
         system: input.system,
         messages: input.messages,
         tools: input.tools,
-        stopWhen: isStepCount(Math.max(1, input.maxSteps)),
+        // With limits, one more step than the tool budget: the last one answers with tools off.
+        stopWhen: isStepCount(Math.max(1, input.maxSteps) + (limits ? 1 : 0)),
         maxOutputTokens: input.maxOutputTokens,
         maxRetries: 1,
-        abortSignal: input.signal,
+        abortSignal: signal,
+        ...(level !== 'off' ? { reasoning: level, providerOptions: reasoningProviderOptions(models.reasoningKinds?.[input.job]) } : {}),
+        ...(limits
+          ? {
+              prepareStep: async ({ stepNumber, messages }: { stepNumber: number; messages: ModelMessage[] }) => {
+                // Earlier tool results go in trimmed (each step would otherwise resend all of them in full).
+                const trimmed = stepNumber > TOOL_RESULTS_KEPT ? { messages: trimToolResults(messages) } : {}
+                if (wrapUpAt !== null) return { ...trimmed, toolChoice: 'none' as const }
+                const reason = stepNumber > 0 ? await limitReached(stepNumber) : null
+                if (!reason) return trimmed
+                stop = reason
+                wrapUpAt = stepNumber
+                emit({ type: 'limit', reason })
+                return { ...trimmed, toolChoice: 'none' as const, instructions: `${input.system}\n\n${limits.wrapUp(reason)}` }
+              },
+            }
+          : {}),
         onError: ({ error }) => {
           streamError = error
         },
         onLanguageModelCallEnd: (call) => {
-          stepIn += call.usage.inputTokens ?? 0
-          stepOut += call.usage.outputTokens ?? 0
+          lastIn = call.usage.inputTokens ?? 0
+          lastOut = call.usage.outputTokens ?? 0
+          stepIn += lastIn
+          stepOut += lastOut
         },
       })
+      for await (const part of result.fullStream) {
+        if (part.type === 'start-step') emit({ type: 'step-start', step: started++ })
+        else if (part.type === 'text-delta') emit({ type: 'text', delta: part.text })
+        // Reasoning the provider returns as text (summaries, or plain thinking); encrypted / redacted reasoning has none.
+        // Only summaries are shown: models that return their raw thinking (Claude 3.7 Sonnet) are not.
+        else if (part.type === 'reasoning-delta' && part.text && showReasoning) emit({ type: 'reasoning', delta: part.text })
+        else if (part.type === 'tool-call') emit({ type: 'tool-call', id: part.toolCallId, name: part.toolName, input: part.input })
+        else if (part.type === 'tool-result') emit({ type: 'tool-result', id: part.toolCallId, name: part.toolName, ok: !isErrorOutput(part.output), output: part.output })
+        else if (part.type === 'tool-error') emit({ type: 'tool-result', id: part.toolCallId, name: part.toolName, ok: false, output: null })
+        else if (part.type === 'finish-step') emit({ type: 'step-end', finishReason: part.finishReason })
+      }
       text = await result.text
       const usage = await result.totalUsage
       const steps = await result.steps
@@ -370,6 +590,8 @@ export class AiGateway {
       inTok = usage.inputTokens ?? 0
       outTok = usage.outputTokens ?? 0
       stepCount = steps.length
+      // Without limits, a loop cut by the step count ends on tool calls.
+      if (!limits && steps.at(-1)?.finishReason === 'tool-calls') stop = 'step_limit'
       toolCalls = steps.flatMap((step) =>
         step.content.flatMap((part): ChatToolCall[] => {
           if (part.type === 'tool-result') return [{ name: part.toolName, input: part.input, output: part.output }]
@@ -383,21 +605,69 @@ export class AiGateway {
     } catch (err) {
       const billed = stepIn > 0 || stepOut > 0
       const [doneIn, doneOut] = billed ? [stepIn, stepOut] : [null, null]
-      if (input.signal?.aborted) return this.abort(logInput, provider, model, doneIn, doneOut)
+      const run = { durationMs: Date.now() - startedAt, steps: started || null, stopReason: hardStopped ? 'timeout' : wrapUpAt !== null ? stop : null }
+      const partial = (stopReason: ChatStopReason, failure: NonNullable<ChatResult['failure']>): ChatResult => ({
+        text: '',
+        steps: started,
+        toolCalls: [],
+        model,
+        stop: stopReason,
+        usage: { inputTokens: stepIn, outputTokens: stepOut },
+        ms: run.durationMs,
+        reasoning: level,
+        failure,
+        failureId: null,
+      })
+      // Long past its time limit (a hung tool or provider): stopped; the caller answers with what is left, from
+      // the plan, and the run is in the failure log.
+      if (hardStopped && !input.signal?.aborted) {
+        await this.log(logInput, provider, model, doneIn, doneOut, false, 'timeout', run)
+        await this.warnIfNeeded(projectId, null)
+        const limit = `${limits!.seconds}s + ${Math.round((limits!.graceMs ?? HARD_STOP_GRACE_MS) / 1000)}s grace`
+        return partial('timeout', { errorClass: 'timeout', message: `no answer within the time limit (${limit}) after ${started} step(s)` })
+      }
+      if (input.signal?.aborted) return this.abort(logInput, provider, model, doneIn, doneOut, run)
       const e = streamError ?? err
+      // The wrap-up step went wrong (the provider's error, or a tool call although tools are off): the run ends at its
+      // limit without the model's answer; logged as an error, and the caller says what is left.
+      if (wrapUpAt !== null) {
+        const message = errorSummary(e)
+        await this.log(logInput, provider, model, doneIn, doneOut, false, message, { ...run, stopReason: stop })
+        await this.warnIfNeeded(projectId, null)
+        const errorClass: AiErrorClass = /tool choice|tool call/i.test(message) ? 'invalid_output' : providerErrorClass(e)
+        return partial(stop, { errorClass, message: `the wrap-up step failed: ${message}` })
+      }
       const message = e instanceof Error ? e.message : String(e)
-      await this.log(logInput, provider, model, doneIn, doneOut, false, message)
-      throw new AiFailed('provider_error', message, e)
+      await this.log(logInput, provider, model, doneIn, doneOut, false, message, run)
+      throw Object.assign(new AiFailed('provider_error', message, e), { run: { steps: run.steps, stopReason: run.stopReason, tokens: stepIn + stepOut } })
+    } finally {
+      if (hardTimer) clearTimeout(hardTimer)
     }
+    const ms = Date.now() - startedAt
+    const run = { durationMs: ms, steps: stepCount, stopReason: stop }
     // An abort can also end the loop early without an error: never return a partial result as success.
-    if (input.signal?.aborted) return this.abort(logInput, provider, model, inTok, outTok)
-    if (!text.trim()) {
-      await this.log(logInput, provider, model, inTok, outTok, false, 'empty_output')
+    if (input.signal?.aborted) return this.abort(logInput, provider, model, inTok, outTok, run)
+    // A run a limit cut short may end without text (the caller says what is left); otherwise no text is a failure.
+    if (!text.trim() && (!limits || stop === 'answered')) {
+      await this.log(logInput, provider, model, inTok, outTok, false, 'empty_output', run)
       throw new AiFailed('empty_output')
     }
-    await this.log(logInput, provider, model, inTok, outTok, true, null)
+    await this.log(logInput, provider, model, inTok, outTok, true, null, run)
     await this.warnIfNeeded(projectId, null)
-    return { text, steps: stepCount, toolCalls, model }
+    return { text, steps: stepCount, toolCalls, model, stop, usage: { inputTokens: inTok, outputTokens: outTok }, ms, reasoning: level, failure: null, failureId: null }
+  }
+
+  /** The reasoning level a call on `job` gets: the wish, capped by the provider's setting; off where unsupported. */
+  reasoningFor(job: 'fast' | 'draft', wish: ReasoningLevel | undefined): ReasoningLevel {
+    const ceiling = this.deps.models.reasoning?.[job]
+    if (!wish || !ceiling) return 'off'
+    return minReasoning(wish, ceiling)
+  }
+
+  /** What is left of the budget a project-less (department) or project call is billed to; null when unlimited. */
+  private async budgetLeft(projectId: string | null): Promise<number | null> {
+    const usage = projectId ? await monthUsage(this.deps.db, projectId) : await departmentMonthUsage(this.deps.db)
+    return usage.budgetUsd === null ? null : Math.max(0, usage.budgetUsd - usage.costUsd)
   }
 
   /** The fast job's provider has its own web search tool (Anthropic, OpenAI, OpenRouter). */
@@ -544,7 +814,13 @@ export class AiGateway {
         err.failureId = await recordAiFailure(
           this.deps.db,
           { feature: site.feature ?? job, job, projectId, conversationId: site.conversationId ?? null, provider, model },
-          { errorClass: err.errorClass, message: err instanceof AiFailed ? err.message : null, latencyMs: Date.now() - started },
+          {
+            errorClass: err.errorClass,
+            message: err instanceof AiFailed ? err.message : null,
+            latencyMs: Date.now() - started,
+            steps: err instanceof AiFailed ? (err.run?.steps ?? null) : null,
+            stopReason: err instanceof AiFailed ? (err.run?.stopReason ?? null) : null,
+          },
         )
       }
       throw err
@@ -558,8 +834,9 @@ export class AiGateway {
     model: string,
     inputTokens: number | null,
     outputTokens: number | null,
+    run?: RunStats,
   ): Promise<never> {
-    await this.log(input, provider, model, inputTokens, outputTokens, false, 'aborted')
+    await this.log(input, provider, model, inputTokens, outputTokens, false, 'aborted', run)
     throw new AiFailed('aborted')
   }
 
@@ -571,8 +848,10 @@ export class AiGateway {
     outputTokens: number | null,
     ok: boolean,
     error: string | null,
+    run?: RunStats,
   ): Promise<void> {
     await this.deps.db.insert(aiCalls).values({
+      ...(run ? { steps: run.steps, durationMs: run.durationMs, stopReason: run.stopReason } : {}),
       projectId: input.projectId,
       taskId: input.taskId ?? null,
       job: input.job,

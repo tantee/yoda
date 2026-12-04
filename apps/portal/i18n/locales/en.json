@@ -3101,7 +3101,10 @@
       "modelListed": "In the provider's list",
       "modelNotListed": "Not in the provider's list: fine for an alias or an ID the provider accepts (test the connection to check).",
       "context": "{n} context",
-      "modelRequired": "Pick a model for this job (use the list button, or type a model ID)"
+      "modelRequired": "Pick a model for this job (use the list button, or type a model ID)",
+      "reasoning": "Most reasoning (thinking) allowed",
+      "reasoningHelp": "The most this provider's models may think before answering (Anthropic extended/adaptive thinking, OpenAI reasoning effort). The level used is set in the department's and project's assistant settings. Off never asks for it.",
+      "reasoningNone": "Yoda does not set reasoning for this provider type, so this has no effect."
     }
   },
   "boot": {
@@ -5302,7 +5305,8 @@
       "model": "Provider / model",
       "job": "Job",
       "latency": "Latency",
-      "requestId": "Request id"
+      "requestId": "Request id",
+      "steps": "Steps"
     },
     "ms": "{n} ms",
     "openChat": "Open chat",
@@ -5342,6 +5346,55 @@
       "knowledge-index": "Knowledge indexing",
       "embed": "Embedding",
       "web": "Web search"
+    },
+    "stepsValue": "{n} steps"
+  },
+  "chatAgent": {
+    "phase": {
+      "thinking": "Thinking…",
+      "working": "Working…",
+      "answering": "Writing the answer…"
+    },
+    "steps": "Steps",
+    "toolSteps": "What it did",
+    "plan": "Plan",
+    "reasoningSummary": "Reasoning summary",
+    "starting": "Starting…",
+    "stepCount": "{n} steps",
+    "seconds": "{n}s",
+    "stop": {
+      "step_limit": "Step limit reached",
+      "time_limit": "Time limit reached",
+      "token_limit": "Token limit reached",
+      "budget_limit": "AI budget ran out",
+      "timeout": "Stopped: took too long",
+      "answered": "Answered"
+    },
+    "reasoning": {
+      "off": "Off",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High"
+    },
+    "settings": {
+      "title": "Assistant: thinking and multi-step work",
+      "departmentHint": "For a non-trivial question the assistant plans, works through several tool steps, checks what it found and then answers. Set the most steps and time per reply and the reasoning level (models that support it only). At a limit it answers with what it has and says what is left. A PM can set lower values for a project.",
+      "projectHint": "This project's values. Empty = the department's; never above them.",
+      "maxSteps": "Most steps per reply",
+      "maxSeconds": "Most time per reply",
+      "reasoning": "Reasoning level",
+      "stepsUnit": "steps",
+      "secondsUnit": "seconds",
+      "useDepartment": "Department's ({value})",
+      "reasoningHint": "More thinking can answer more deeply but is slower and uses more tokens. Never above the AI provider's setting.",
+      "maxTokens": "Max tokens per reply",
+      "tokensUnit": "tokens",
+      "tokensHint": "Input plus output of every step of one reply: the cost ceiling of one answer (each step resends the conversation).",
+      "invalid": {
+        "steps": "Steps must be a whole number from {min} to {max}",
+        "seconds": "Time must be a whole number of seconds from {min} to {max}",
+        "tokens": "Tokens must be a whole number from {min} to {max}"
+      }
     }
   }
 }

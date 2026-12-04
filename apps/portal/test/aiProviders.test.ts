@@ -78,8 +78,8 @@ describe('AI presets', () => {
 
 // The list as core shows it for an install upgraded from 1.7.2: Anthropic, and OpenRouter in the old second slot.
 const SAVED: AiProviderEntry[] = [
-  { id: 'anthropic', name: 'Anthropic', type: 'anthropic', baseUrl: null, enabled: true },
-  { id: 'custom', name: 'OpenRouter', type: 'openrouter', baseUrl: null, enabled: true },
+  { id: 'anthropic', name: 'Anthropic', type: 'anthropic', baseUrl: null, enabled: true, reasoning: 'high' },
+  { id: 'custom', name: 'OpenRouter', type: 'openrouter', baseUrl: null, enabled: true, reasoning: 'high' },
 ]
 const pview = (e: AiProviderEntry, over: Partial<AiProviderView> = {}): AiProviderView => ({
   ...e,

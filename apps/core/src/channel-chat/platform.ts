@@ -204,6 +204,17 @@ function keyboard<T>(buttons: T[]): T[][] {
   return rows
 }
 
+/** Sends one plain message and returns its id (the work-status line that is edited in place, 1.41.0). */
+export async function telegramSend(deps: PlatformDeps, chatId: string, text: string): Promise<number | null> {
+  const r = (await telegramCall(deps, 'sendMessage', { chat_id: chatId, text, link_preview_options: { is_disabled: true } })) as { message_id?: unknown } | null
+  return typeof r?.message_id === 'number' ? r.message_id : null
+}
+
+/** Replaces the text of a message the bot sent. */
+export async function telegramEdit(deps: PlatformDeps, chatId: string, messageId: number, text: string): Promise<void> {
+  await telegramCall(deps, 'editMessageText', { chat_id: chatId, message_id: messageId, text, link_preview_options: { is_disabled: true } })
+}
+
 /** "typing…" in the Telegram chat; it shows for about five seconds (or until the next message). */
 export async function telegramTyping(deps: PlatformDeps, chatId: string): Promise<void> {
   await telegramCall(deps, 'sendChatAction', { chat_id: chatId, action: 'typing' })

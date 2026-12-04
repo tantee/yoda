@@ -7,6 +7,8 @@ import { AiGateway } from '../src/ai/gateway.js'
 import { attachments } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
+import { viewerAwayMs, viewerClosed, viewerOpened } from '../src/live/viewers.js'
+import { viewerWatch } from '../src/secretary/chat.js'
 import { turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
@@ -17,13 +19,15 @@ import { auth, login, makeApp, type Who } from './support.js'
  * without images when the model refuses them, Stop, and the composer's info.
  */
 
-type Turn = { text?: string }
+type Turn = { text?: string; toolCalls?: { name: string; input: unknown }[] }
 let app: FastifyInstance
 let jobs: InlineJobQueue
 let model: MockLanguageModelV4
 let calls = 0
 let failWithImages = false
 let hold: Promise<void> | null = null
+/** The first model call's turn, when it differs from `reply` (e.g. a tool call before the answer). */
+let first: Turn | null = null
 let staff: Who
 let admin: Who
 
@@ -33,11 +37,13 @@ async function start(images: boolean, reply: Turn = { text: 'เห็นรู�
   calls = 0
   failWithImages = false
   hold = null
+  first = null
   model = new MockLanguageModelV4({
     modelId: 'claude-haiku-5-5',
     doStream: async ({ prompt, abortSignal }) => {
       calls++
       const hasImage = JSON.stringify(prompt).includes('"type":"file"') || JSON.stringify(prompt).includes('"type":"image"')
+      if (calls === 1 && first) return { stream: turnStream(first) }
       if (failWithImages && hasImage) throw new Error('this model does not support image input')
       if (hold) {
         await Promise.race([hold, new Promise((_, rej) => abortSignal?.addEventListener('abort', () => rej(new Error('aborted'))))])
@@ -54,6 +60,8 @@ async function start(images: boolean, reply: Turn = { text: 'เห็นรู�
 
 afterEach(async () => {
   hold = null
+  viewerWatch.stopMs = 60_000
+  viewerWatch.checkMs = 5_000
   await app?.close()
 })
 
@@ -138,6 +146,19 @@ describe('chat composer: attachments to the AI', () => {
     expect(msgs.at(-1)).toMatchObject({ authorKind: 'ai', text: 'เห็นรูปแล้ว' })
   })
 
+  it('a failure after a step went through is not retried without images (it would redo and bill the work)', async () => {
+    await start(true)
+    failWithImages = true
+    first = { toolCalls: [{ name: 'update_plan', input: { items: [{ text: 'ดูรูป', status: 'in_progress' }] } }] }
+    const c = await personal(staff)
+    const img = await upload(staff, c.id, 'หน้าจอ.png', 'image/png', PNG)
+    await say(staff, c.id, 'ดูรูป [รูป #1]', [img])
+    expect(calls).toBe(2)
+    const msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+    expect(msgs.at(-1)!.authorKind).toBe('system')
+    expect(msgs.at(-1)!.text).toMatch(/^\[\[secretary\.failed:/)
+  })
+
   it('an unsent chat file can be marked "do not send to AI"; once sent it cannot; only by its uploader', async () => {
     await start(true)
     const c = await personal(staff)
@@ -189,6 +210,36 @@ describe('chat composer: stop', () => {
     await say(staff, c.id, 'ลองใหม่', [])
     msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
     expect(msgs.at(-1)).toMatchObject({ authorKind: 'ai', text: 'เห็นรูปแล้ว' })
+  })
+
+  it('a portal turn stops once its asker has had no live stream open for a while; not while one is open', async () => {
+    await start(true)
+    viewerWatch.stopMs = 40
+    viewerWatch.checkMs = 10
+    let release!: () => void
+    hold = new Promise<void>((r) => (release = r))
+    const c = await personal(staff)
+    // The asker's portal is open: the turn keeps going.
+    viewerOpened(staff.id)
+    expect((await call(staff, 'POST', `/conversations/${c.id}/messages`, { text: 'ช่วยสรุปงาน', attachmentIds: [] })).statusCode).toBe(201)
+    for (let i = 0; i < 100 && calls === 0; i++) await new Promise((r) => setTimeout(r, 10))
+    await new Promise((r) => setTimeout(r, 120))
+    let msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+    expect(msgs.map((m) => m.authorKind)).toEqual(['person'])
+    // The portal closes: after the wait the turn is stopped, as with Stop.
+    viewerClosed(staff.id)
+    expect(viewerAwayMs(staff.id, 0)).toBeLessThan(1000)
+    for (let i = 0; i < 100; i++) {
+      msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+      if (msgs.length > 1) break
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    await jobs.drain()
+    release()
+    expect(msgs.map((m) => [m.authorKind, m.text])).toEqual([
+      ['person', 'ช่วยสรุปงาน'],
+      ['system', '[[secretary.stopped]]'],
+    ])
   })
 
   it('someone else cannot stop a person’s turn', async () => {

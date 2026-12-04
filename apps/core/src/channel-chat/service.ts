@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { CHANNEL_AUDIO_TYPES, INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, MAX_UPLOAD_BYTES, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type Me, type MyChannelChat } from '@yoda/shared'
+import { CHANNEL_AUDIO_TYPES, INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, MAX_UPLOAD_BYTES, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type ChatProgress, type Me, type MyChannelChat } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { AppDeps } from '../app.js'
@@ -25,8 +25,10 @@ import {
   lineReply,
   maxText,
   splitText,
+  telegramEdit,
   telegramFile,
   telegramReply,
+  telegramSend,
   telegramTyping,
   type ChatChannel,
   type OutgoingReply,
@@ -384,6 +386,7 @@ async function storeFile(deps: ChannelChatDeps, conversationId: string, personId
 const EARLY_MS = 200
 /** Telegram's "typing…" lasts about 5 seconds: renewed this often while the secretary works. */
 const TYPING_EVERY_MS = 4_500
+const LINE_LOADING_EVERY_MS = 55_000
 
 /**
  * `channel-chat-flush` job (id = person id): when the person's batch is due (quiet for the debounce window, or
@@ -411,11 +414,13 @@ export async function flushBatch(deps: ChannelChatDeps, run: JobRun): Promise<vo
     return
   }
   const stop = keepTyping(deps, channel, batch.externalId)
+  const status = workStatus(deps, channel, batch.externalId)
   try {
     // Final attempt: an unexpected error posts the failure marker (and it goes to the person) instead of a retry.
-    await secretaryChat(deps, { id: batch.lastMessageId, attempt: 1, isFinalAttempt: true, signal: run.signal })
+    await secretaryChat(deps, { id: batch.lastMessageId, attempt: 1, isFinalAttempt: true, signal: run.signal }, { onProgress: status.update })
   } finally {
     stop()
+    await status.finish()
   }
   console.info(`channel-chat: ${channel} turn answered for person ${batch.personId}`)
   await deliverReplies(deps, batch)
@@ -432,8 +437,11 @@ async function stillMayChat(deps: ChannelChatDeps, batch: Batch): Promise<boolea
 
 function keepTyping(deps: ChannelChatDeps, channel: ChatChannel, externalId: string): () => void {
   if (channel === 'line') {
+    // The loading animation lasts at most 60 s: renewed while a long (multi-step) turn runs.
     void indicate(deps, channel, externalId, 60)
-    return () => {}
+    const timer = setInterval(() => void indicate(deps, channel, externalId, 60), LINE_LOADING_EVERY_MS)
+    timer.unref?.()
+    return () => clearInterval(timer)
   }
   void indicate(deps, channel, externalId, 5)
   const timer = setInterval(() => void indicate(deps, channel, externalId, 5), TYPING_EVERY_MS)
@@ -442,6 +450,72 @@ function keepTyping(deps: ChannelChatDeps, channel: ChatChannel, externalId: str
 }
 
 type Batch = typeof channelChatBatches.$inferSelect
+
+/** The Telegram work-status line is edited at most this often (Telegram limits edits). */
+export const STATUS_EDIT_MS = 3_000
+
+/** "กำลังทำงาน… (3 ขั้น)": the secretary's progress as one line (Telegram), from its plan and tool steps. */
+export function statusLine(p: Pick<ChatProgress, 'steps' | 'plan'>, done = false): string {
+  const n = p.steps.length
+  if (done) return `เสร็จแล้ว (${n} ขั้น)`
+  const current = [...p.steps].reverse().find((s) => s.status === 'running') ?? p.steps.at(-1)
+  return `กำลังทำงาน… (${n} ขั้น)${current ? `\n${current.label}` : ''}`
+}
+
+/**
+ * The secretary's progress on a chat channel while it works (1.41.0). Telegram: a status message sent at the first
+ * tool step and edited in place as steps go on (throttled), then marked done. LINE cannot edit a sent message: its
+ * loading animation keeps going instead (keepTyping). Best effort: a failed send or edit is logged by code only.
+ */
+function workStatus(deps: ChannelChatDeps, channel: ChatChannel, externalId: string): { update: (p: ChatProgress) => void; finish: () => Promise<void> } {
+  if (channel !== 'telegram') return { update: () => {}, finish: async () => {} }
+  let messageId: number | null = null
+  let shown = ''
+  let latest: ChatProgress | null = null
+  let lastEdit = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let chain: Promise<void> = Promise.resolve()
+  const run = (fn: () => Promise<void>) => {
+    chain = chain.then(fn).catch((err) => log(channel, 'status', err))
+  }
+  const flush = () => {
+    timer = null
+    const p = latest
+    if (!p || !p.steps.length) return
+    const text = statusLine(p)
+    if (text === shown) return
+    shown = text
+    lastEdit = Date.now()
+    run(async () => {
+      if (messageId === null) messageId = await telegramSend(deps, externalId, text)
+      else await telegramEdit(deps, externalId, messageId, text)
+    })
+  }
+  return {
+    update: (p) => {
+      latest = p
+      if (!p.steps.length || timer) return
+      const wait = STATUS_EDIT_MS - (Date.now() - lastEdit)
+      if (wait <= 0) flush()
+      else {
+        timer = setTimeout(flush, wait)
+        timer.unref?.()
+      }
+    },
+    finish: async () => {
+      if (timer) clearTimeout(timer)
+      timer = null
+      const p = latest
+      if (p && p.steps.length) {
+        // A status message not sent yet (the steps came within the first throttle window) is never needed now.
+        run(async () => {
+          if (messageId !== null) await telegramEdit(deps, externalId, messageId, statusLine(p, true))
+        })
+      }
+      await chain
+    },
+  }
+}
 
 /**
  * Sends the secretary's replies to the batch's messages on the channel: replies (`ai` / `system`) answering a

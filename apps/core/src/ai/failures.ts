@@ -103,7 +103,7 @@ export function chatReasonOf(errorClass: AiErrorClass): ChatFailureReason {
 export async function recordAiFailure(
   db: Db | Tx,
   meta: FailureMeta,
-  failure: { errorClass: AiErrorClass; message?: string | null; latencyMs?: number | null },
+  failure: { errorClass: AiErrorClass; message?: string | null; latencyMs?: number | null; steps?: number | null; stopReason?: string | null },
 ): Promise<string | null> {
   try {
     const [row] = await db
@@ -118,6 +118,8 @@ export async function recordAiFailure(
         errorClass: failure.errorClass,
         message: failure.message ? redactSecrets(failure.message) : null,
         latencyMs: failure.latencyMs == null ? null : Math.max(0, Math.round(failure.latencyMs)),
+        steps: failure.steps ?? null,
+        stopReason: failure.stopReason ?? null,
       })
       .returning({ id: aiFailures.id })
     return row?.id ?? null
@@ -181,6 +183,8 @@ export async function listAiFailures(db: Db, query: AiFailureQuery): Promise<{ i
       errorClass: f.errorClass as AiErrorClass,
       message: f.message,
       latencyMs: f.latencyMs,
+      steps: f.steps,
+      stopReason: f.stopReason,
       conversationId: f.conversationId,
     })),
     features: features.map((f) => f.feature),

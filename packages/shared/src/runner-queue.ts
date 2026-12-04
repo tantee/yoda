@@ -161,6 +161,9 @@ export const AiFailure = z.object({
   errorClass: AiErrorClass,
   message: z.string().nullable(),
   latencyMs: z.number().int().nullable(),
+  /** An agentic chat run (1.41): the steps it started and why it stopped; null for other calls. */
+  steps: z.number().int().nullable().default(null),
+  stopReason: z.string().nullable().default(null),
   conversationId: z.string().nullable(),
 })
 export type AiFailure = z.infer<typeof AiFailure>

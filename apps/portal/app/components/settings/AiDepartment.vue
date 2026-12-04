@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DepartmentAiSettings, DepartmentAiSettingsPatch } from '@yoda/shared'
+import type { ChatAgentSettings, DepartmentAiSettings, DepartmentAiSettingsPatch, ProjectChatAgent } from '@yoda/shared'
 
 /**
  * The department AI budget and the fun-mode switch (proposal §5.2: moved here from the AI budget page, which keeps
@@ -101,6 +101,26 @@ async function saveFun(on: boolean | null) {
   }
 }
 
+/** The secretary's working limits per reply (1.41.0). */
+const agentBusy = ref(false)
+const agentSaved = ref(false)
+const agentError = ref('')
+async function saveAgent(value: ChatAgentSettings | ProjectChatAgent) {
+  agentBusy.value = true
+  agentSaved.value = false
+  agentError.value = ''
+  try {
+    const body: DepartmentAiSettingsPatch = { chatAgent: value as ChatAgentSettings }
+    const s = await api<DepartmentAiSettings>('/admin/ai-settings', { method: 'PATCH', body })
+    if (settings.value) settings.value = { ...settings.value, chatAgent: s.chatAgent }
+    agentSaved.value = true
+  } catch (e) {
+    agentError.value = t(errorKey(e))
+  } finally {
+    agentBusy.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -136,6 +156,8 @@ onMounted(load)
         <p class="setting-meta"><NuxtLink to="/admin/ai" class="text-primary">{{ t('settings.ai.usageLink') }}</NuxtLink></p>
       </div>
     </v-card>
+
+    <SettingsChatAgentCard mode="department" :value="settings.chatAgent" editable :busy="agentBusy" :saved="agentSaved" :error="agentError" @save="saveAgent" />
 
     <v-card class="mt-4" data-testid="runner-minutes-card">
       <div class="card-head">

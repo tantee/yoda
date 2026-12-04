@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ReasoningLevel } from '../chat-agent.js'
 import { AI_PRESETS, AI_PRESET_IDS, ANTHROPIC_PRESET, effectivePreset, type AiPresetId, type AiRole } from './ai-presets.js'
 
 /**
@@ -44,6 +45,11 @@ export const AiProviderEntry = z.object({
   /** Null: the type's fixed URL (cloud presets, Anthropic). Self-hosted and `other` need one to be usable. */
   baseUrl: z.preprocess((v) => (v === '' ? null : v), z.string().url().transform(trimSlash).nullable()).default(null),
   enabled: z.boolean().default(true),
+  /**
+   * The most provider-native reasoning ("thinking") its models may use (1.41.0): Anthropic extended / adaptive
+   * thinking, OpenAI reasoning effort. `off` never asks for it; models and types without it ignore the setting.
+   */
+  reasoning: ReasoningLevel.default('high'),
 })
 export type AiProviderEntry = z.output<typeof AiProviderEntry>
 
@@ -171,10 +177,10 @@ export const PRESET_DISPLAY: Record<AiProviderType, string> = {
 
 /** A slot as 1.7.2 had it, as a list entry (its type inferred from the URL when no preset was chosen). */
 function legacyEntry(id: LegacyProviderId, v: LegacyAiValues): AiProviderEntry {
-  if (id === 'anthropic') return { id, name: 'Anthropic', type: 'anthropic', baseUrl: null, enabled: true }
+  if (id === 'anthropic') return { id, name: 'Anthropic', type: 'anthropic', baseUrl: null, enabled: true, reasoning: 'high' }
   const s = legacySlot(id, v)
   const type = effectivePreset(s.type, s.baseUrl)
-  return { id, name: PRESET_DISPLAY[type], type, baseUrl: s.baseUrl ?? null, enabled: true }
+  return { id, name: PRESET_DISPLAY[type], type, baseUrl: s.baseUrl ?? null, enabled: true, reasoning: 'high' }
 }
 
 /**

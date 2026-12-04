@@ -1,3 +1,4 @@
+import { CHAT_AGENT_DEFAULTS, ChatAgentSettings } from './chat-agent.js'
 import { z } from 'zod'
 import { AiUsage } from './knowledge.js'
 import { AiBudgetUsd, RunnerMinutesBudget } from './projects.js'
@@ -13,6 +14,8 @@ export const DepartmentAiSettings = z.object({
   /** Runner minutes a month for agent tasks across the department (D10, null = no limit), and this month's use. */
   runnerMinutesBudget: z.number().int().nullable().default(null),
   runnerMinutes: z.number().int().default(0),
+  /** The secretary's agentic limits per reply (1.41.0). */
+  chatAgent: ChatAgentSettings.default(CHAT_AGENT_DEFAULTS),
 })
 export type DepartmentAiSettings = z.infer<typeof DepartmentAiSettings>
 
@@ -22,8 +25,9 @@ export const DepartmentAiSettingsPatch = z
     aiBudgetUsd: AiBudgetUsd.nullable().optional(),
     funMode: z.boolean().optional(),
     runnerMinutesBudget: RunnerMinutesBudget.nullable().optional(),
+    chatAgent: ChatAgentSettings.optional(),
   })
-  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined || p.runnerMinutesBudget !== undefined, {
+  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined || p.runnerMinutesBudget !== undefined || p.chatAgent !== undefined, {
     message: 'empty_patch',
   })
 export type DepartmentAiSettingsPatch = z.infer<typeof DepartmentAiSettingsPatch>

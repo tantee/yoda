@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Attachment } from './knowledge.js'
 import { IntakeQuestionCard, IntakeSummaryCard } from './intake.js'
+import { ChatTrace } from './chat-agent.js'
 
 const uuid = z.string().uuid()
 
@@ -101,6 +102,8 @@ export const Message = z.object({
   attachments: z.array(Attachment),
   actions: z.array(ActionCard),
   source: MessageSource.default('web'),
+  /** Secretary replies (1.41.0): the plan and steps it took ("ขั้นตอน"); null otherwise. */
+  trace: ChatTrace.nullable().default(null),
   createdAt: z.string(),
 })
 export type Message = z.infer<typeof Message>

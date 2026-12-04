@@ -1,3 +1,4 @@
+import { ProjectChatAgent } from './chat-agent.js'
 import { z } from 'zod'
 import { InfraAiDetail } from './infra.js'
 import { WebDomainList } from './web.js'
@@ -64,6 +65,8 @@ export const Project = z.object({
   clinical: z.boolean().default(false),
   /** Which workflows the project uses and its default per request type (workflow library §6.1). */
   workflowSettings: ProjectWorkflowSettings.default({ disabled: [], defaults: {} }),
+  /** The secretary's limits for the project (1.41.0, its PM): each null = the department's, never above it. */
+  chatAgent: ProjectChatAgent.default({ maxSteps: null, maxSeconds: null, maxTokens: null, reasoning: null }),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
@@ -142,6 +145,7 @@ export const ProjectPatch = z
     aliases: ProjectAliases,
     clinical: z.boolean(),
     workflowSettings: ProjectWorkflowSettings,
+    chatAgent: ProjectChatAgent,
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

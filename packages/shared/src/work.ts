@@ -645,6 +645,8 @@ export const EventType = z.enum([
    * `/stream`: only to `/runs/:id/session/stream`, which a page opens while it shows that run's session.
    */
   'run.session',
+  /** Live-only (never stored in `events`), to the asker only: the secretary's progress on a reply (payload `ChatProgress`). */
+  'chat.progress',
   /**
    * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or
    * discarded by a person, failed (three failed runs, or the timeout) or expired (no runner took it).

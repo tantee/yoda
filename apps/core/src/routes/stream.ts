@@ -4,6 +4,7 @@ import { requireSignedIn } from '../auth/plugin.js'
 import { canSeeConversation } from '../chat/service.js'
 import type { Db } from '../db/client.js'
 import { canSeeProject } from '../work/queries.js'
+import { viewerClosed, viewerOpened } from '../live/viewers.js'
 
 const PING_MS = 25_000
 
@@ -30,6 +31,7 @@ export function streamRoutes(app: FastifyInstance): void {
     })
     raw.write(': connected\n\n')
     let closed = false
+    viewerOpened(me.id)
     const writable = () => !closed && !raw.writableEnded && !raw.destroyed
     const unsubscribe = bus.subscribe((e: LiveEvent) => {
       // Serialize deliveries so events keep their publish order.
@@ -51,7 +53,9 @@ export function streamRoutes(app: FastifyInstance): void {
 
     // Single exit path: expiry, server close, client close and socket errors all end up here.
     function cleanup() {
+      if (closed) return
       closed = true
+      viewerClosed(me.id)
       unsubscribe()
       clearInterval(ping)
       clearTimeout(expiry)

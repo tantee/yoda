@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { AgentTaskList, AiUsage, ProjectDetail } from '@yoda/shared'
+import type { AgentTaskList, AiUsage, ChatAgentSettings, ProjectChatAgent, ProjectDetail } from '@yoda/shared'
 
-const props = defineProps<{ project: ProjectDetail; canManage: boolean }>()
+/** `canManage`: admins (budgets, noAi); `canTune`: the PM too (the secretary's limits, 1.41.0). */
+const props = defineProps<{ project: ProjectDetail; canManage: boolean; canTune?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const { t } = useI18n()
@@ -35,6 +36,22 @@ async function saveMinutes() {
   await loadMinutes()
 }
 
+/** The secretary's limits for the project (1.41.0): within the department's. */
+const deptAgent = ref<ChatAgentSettings | null>(null)
+const agentSaved = ref(false)
+async function loadDeptAgent() {
+  try {
+    deptAgent.value = await api<ChatAgentSettings>('/chat-agent/department')
+  } catch {
+    deptAgent.value = null
+  }
+}
+async function saveAgent(value: ChatAgentSettings | ProjectChatAgent) {
+  agentSaved.value = false
+  await patch({ chatAgent: value as ProjectChatAgent })
+  agentSaved.value = !error.value
+}
+
 const percent = computed(() => usagePercent(usage.value))
 const barColor = computed(() => usageColor(percent.value))
 
@@ -53,7 +70,7 @@ watch(() => props.project.aiBudgetUsd, (v) => {
   budget.value = v == null ? '' : String(v)
 }, { immediate: true })
 
-async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; runnerMinutesBudget?: number | null; infraAiDetail?: 'full' | 'summary' }) {
+async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; runnerMinutesBudget?: number | null; infraAiDetail?: 'full' | 'summary'; chatAgent?: ProjectChatAgent }) {
   error.value = ''
   try {
     await api(`/projects/${props.project.id}`, { method: 'PATCH', body })
@@ -78,6 +95,7 @@ const money = (n: number) => `$${n.toFixed(2)}`
 onMounted(() => {
   loadUsage()
   loadMinutes()
+  loadDeptAgent()
 })
 </script>
 
@@ -170,6 +188,17 @@ onMounted(() => {
         </div>
       </div>
     </v-card>
+
+    <SettingsChatAgentCard
+      v-if="deptAgent"
+      mode="project"
+      :value="project.chatAgent"
+      :ceiling="deptAgent"
+      :editable="canTune ?? canManage"
+      :saved="agentSaved"
+      class="mb-4"
+      @save="saveAgent"
+    />
 
     <v-card>
       <div class="card-head">

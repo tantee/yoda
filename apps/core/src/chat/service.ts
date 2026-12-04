@@ -4,6 +4,7 @@ import {
   type ActionCard,
   type Attachment,
   type AuthorKind,
+  type ChatTrace,
   type Conversation,
   type ConversationCreate,
   type ConversationPatch,
@@ -373,6 +374,8 @@ export async function postMessage(
     source?: MessageSource
     /** The channel's own message id, for LINE / Telegram redeliveries. */
     externalId?: string | null
+    /** Secretary replies: the plan, steps and stats of the turn. */
+    trace?: ChatTrace | null
     /**
      * False: no secretary reply is queued for this person message now. LINE / Telegram messages are collected
      * and answered as one turn once the person stops writing (channel-chat/flush.ts).
@@ -398,6 +401,7 @@ export async function postMessage(
       replyToId: input.replyToId ?? null,
       source: input.source ?? 'web',
       externalId: input.externalId ?? null,
+      trace: input.trace ?? null,
     })
     .returning({ id: messages.id })
   // greatest() ignores the null of a first message; concurrent posts never move it backwards.
@@ -459,6 +463,7 @@ async function queryMessages(
     }),
     actions: m.actions as ActionCard[],
     source: m.source as MessageSource,
+    trace: (m.trace as ChatTrace | null) ?? null,
     createdAt: m.createdAt.toISOString(),
   }))
 }

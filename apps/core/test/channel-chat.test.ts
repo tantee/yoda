@@ -290,6 +290,26 @@ describe('chat from LINE / Telegram: debounce and replies', () => {
     expect((await history(dev)).filter((m) => m.authorKind === 'person')).toHaveLength(1)
   })
 
+  it('Telegram (1.41.0): a multi-step turn shows a work-status message edited in place, marked done, then the answer', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    play({ toolCalls: [{ name: 'search_knowledge', input: { query: 'ระบบ login' } }] }, { toolCalls: [{ name: 'my_todo', input: {} }] }, { text: 'คำตอบสุดท้าย' })
+    await tgWebhook(tgMsg({ text: 'ระบบ login ทำงานอย่างไร' }))
+    await settle()
+    const texts = tg.messages.map((m) => m.text)
+    expect(texts[0]).toMatch(/^กำลังทำงาน… \(1 ขั้น\)\nค้น knowledge: ระบบ login/)
+    expect(texts.at(-1)).toBe('คำตอบสุดท้าย')
+    expect(tg.edits.at(-1)?.text).toBe('เสร็จแล้ว (2 ขั้น)')
+  })
+
+  it('a one-step answer sends no work-status message', async () => {
+    await link(dev, 'telegram', String(TG_CHAT))
+    play({ text: 'ตอบเลย' })
+    await tgWebhook(tgMsg({ text: 'สวัสดี' }))
+    await settle()
+    expect(tg.messages.map((m) => m.text)).toEqual(['ตอบเลย'])
+    expect(tg.edits).toEqual([])
+  })
+
   it('an expired LINE reply token falls back to push; an exhausted push quota keeps the reply on the web and is audited', async () => {
     await link(dev, 'line', LINE_USER)
     play({ text: 'คำตอบแรก' })
