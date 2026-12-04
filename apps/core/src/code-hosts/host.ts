@@ -57,7 +57,8 @@ export type HostChangeRequest = {
 export type HostEnvironment = { key: string; name: string; externalUrl: string | null; tier: string | null }
 export type HostDeployment = { ref: string; sha: string; status: string; deployedAt: Date }
 
-export type OpenChangeRequest = { sourceBranch: string; targetBranch: string; title: string; body: string }
+/** `draft` (D12): opened as a draft (GitLab: a `Draft:` title; GitHub: a draft pull request). */
+export type OpenChangeRequest = { sourceBranch: string; targetBranch: string; title: string; body: string; draft?: boolean }
 
 export interface CodeHost {
   readonly type: 'gitlab' | 'github'

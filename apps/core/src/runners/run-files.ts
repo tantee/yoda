@@ -5,12 +5,13 @@ import {
   ARTIFACT_MAX_FILES,
   artifactFormatOf,
   type AttachArtifactInput,
+  evidenceContentType,
   type ReadAttachmentInput,
   type StepFile,
   type StepFileLeftOut,
   type WorkflowTemplateDef,
 } from '@yoda/shared'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { inlineArtifactFonts } from '@yoda/artifact-templates'
 import { invalidState } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -80,6 +81,7 @@ async function stepHasTemplate(tx: Tx, task: typeof tasks.$inferSelect): Promise
  */
 export async function attachTaskRunFile(deps: FileDeps, rc: RunnerCtx, input: AttachArtifactInput): Promise<{ attachmentId: string }> {
   if ((input.content === undefined) === (input.contentBase64 === undefined)) throw invalidState('artifact_invalid')
+  if (input.evidence) return attachEvidence(deps, rc, input)
   let bytes = input.content !== undefined ? Buffer.from(input.content, 'utf8') : Buffer.from(input.contentBase64!, 'base64')
   const fileName = sanitizeFileName(input.fileName)
   const format = input.format ?? artifactFormatOf(fileName)
@@ -123,6 +125,58 @@ export async function attachTaskRunFile(deps: FileDeps, rc: RunnerCtx, input: At
       throw err
     }
     await recordEvent(ctx, { type: 'run.file', projectId: task.projectId, workItemId: task.workItemId, taskId: task.id, payload: { runId: run.id, attachmentId: id, format, sizeBytes: bytes.length } })
+    return { attachmentId: id }
+  })
+}
+
+/**
+ * D13: evidence of a code run (screenshots, a short video, the test summary): stored on the task with the run's id and
+ * `role: evidence`, so it stays with the task whether or not the result is accepted (a run that submits ends
+ * `succeeded`). At most 10 per run, 20 MB each, only the evidence types.
+ */
+async function attachEvidence(deps: FileDeps, rc: RunnerCtx, input: AttachArtifactInput): Promise<{ attachmentId: string }> {
+  const bytes = input.content !== undefined ? Buffer.from(input.content, 'utf8') : Buffer.from(input.contentBase64!, 'base64')
+  const fileName = sanitizeFileName(input.fileName)
+  const contentType = evidenceContentType(fileName)
+  if (!contentType || !bytes.length) throw invalidState('artifact_invalid')
+  if (bytes.length > ARTIFACT_MAX_BYTES) throw invalidState('artifact_too_large')
+  const now = nowOf(deps)
+  return runWork(deps, asOwner(rc), async (ctx) => {
+    const { run, task, item } = await lockLiveRun(ctx.tx, rc, input.runId, now)
+    if (!workable(rc, item, task)) throw invalidState('task_unavailable')
+    const [count] = await ctx.tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(attachments)
+      .where(and(eq(attachments.runId, run.id), eq(attachments.role, 'evidence')))
+    if ((count?.n ?? 0) >= ARTIFACT_MAX_FILES) throw invalidState('artifact_limit')
+    const storageKey = `projects/${task.projectId}/runs/${run.id}/${randomUUID()}/${fileName}`
+    await deps.storage.put(storageKey, bytes, contentType)
+    let id: string
+    try {
+      const [row] = await ctx.tx
+        .insert(attachments)
+        .values({
+          projectId: task.projectId,
+          workItemId: task.workItemId,
+          taskId: task.id,
+          runId: run.id,
+          storageKey,
+          fileName,
+          contentType,
+          sizeBytes: bytes.length,
+          noAi: false,
+          extractedText: contentType === 'text/plain' ? bytes.toString('utf8').slice(0, 100_000) : null,
+          uploadedBy: rc.owner.id,
+          role: 'evidence',
+          title: (input.title?.trim() || fileName).slice(0, 200),
+        })
+        .returning({ id: attachments.id })
+      id = row!.id
+    } catch (err) {
+      await deps.storage.remove(storageKey).catch(() => undefined)
+      throw err
+    }
+    await recordEvent(ctx, { type: 'run.file', projectId: task.projectId, workItemId: task.workItemId, taskId: task.id, payload: { runId: run.id, attachmentId: id, evidence: true, sizeBytes: bytes.length } })
     return { attachmentId: id }
   })
 }

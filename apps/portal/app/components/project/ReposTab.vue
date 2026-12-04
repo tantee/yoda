@@ -21,6 +21,14 @@ const found = ref<RepoSearchItem[]>([])
 const searching = ref(false)
 const several = computed(() => hosts.value.length > 1)
 const hostName = (r: Repo) => r.connection?.name ?? ''
+// The dev profile (D11) a runner checks a change with.
+const profileRepo = ref<Repo | null>(null)
+const profileOpen = ref(false)
+function editProfile(r: Repo) {
+  profileRepo.value = r
+  profileOpen.value = true
+}
+const profileSaved = ref(false)
 
 const code = (e: unknown) => (e as { data?: { error?: string } })?.data?.error
 
@@ -147,6 +155,15 @@ onMounted(() => {
               <span v-if="several && hostName(r)" class="ml-3" data-testid="repo-host"><v-icon icon="mdi-server-network-outline" size="14" aria-hidden="true" /> {{ hostName(r) }}</span>
             </div>
           </div>
+          <v-btn
+            v-if="canManage"
+            variant="text"
+            size="small"
+            prepend-icon="mdi-test-tube"
+            :title="t('devProfile.hint')"
+            data-testid="repo-dev-profile"
+            @click="editProfile(r)"
+          >{{ t('devProfile.title') }}<span class="text-caption text-medium-emphasis ml-1">· {{ r.devProfile ? Object.keys(r.devProfile).length : t('devProfile.none') }}</span></v-btn>
           <v-btn v-if="canManage" variant="text" color="error" size="small" prepend-icon="mdi-link-off" data-testid="repo-unlink" @click="unlink(r)">{{ t('gitlab.repos.unlink') }}</v-btn>
         </li>
       </ul>
@@ -212,6 +229,8 @@ onMounted(() => {
         </div>
       </div>
     </v-card>
+    <ProjectDevProfileDialog v-model="profileOpen" :project-id="projectId" :repo="profileRepo" @saved="profileSaved = true; load()" />
+    <v-snackbar v-model="profileSaved" :timeout="3000" location="top">{{ t('devProfile.saved') }}</v-snackbar>
   </div>
 </template>
 

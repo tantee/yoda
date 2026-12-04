@@ -262,6 +262,29 @@ file kept as `config.json.v1.bak`; a file that cannot be written (a read-only mo
 time. `yoda-runner config show` prints the config with the tokens masked, and warns about `bypassPermissions` or a
 plain-http `coreUrl` off this machine.
 
+**Checks and evidence (1.42).** On a code change the runner reads the repository's dev profile from
+`origin/<default branch>` (`.yoda/dev.yml`, `.yaml` or `.json`; else the project's setting from core; never the
+agent's worktree), gives it to the agent, and after the agent finishes runs `install`, `typecheck`, `lint` and `test`
+itself (`sh -c`, with `CI=true`; `{files}` and `{port}` are filled in). Failures go back to the agent in the same
+session up to `verifyRetries` times (0–5, default 2); each check stops after `verifyTimeoutMinutes` (default 20).
+Still failing: the merge request is a draft and the result carries `tests.status: failing`, so core waits for a
+person. The agent writes screenshots to an `evidence` folder beside its worktree; the runner uploads them and
+`runner-checks.txt` as evidence (png, jpg, webp, webm, mp4, txt, log; at most 10 per run). `"verify": false` turns
+the checks off (the result says `not_run`).
+
+```yaml
+# .yoda/dev.yml (on the default branch; every key is optional)
+install: pnpm install --frozen-lockfile
+typecheck: pnpm typecheck
+lint: pnpm lint
+test: pnpm test
+testChanged: pnpm vitest related {files} --run
+start: pnpm dev
+url: http://localhost:3000
+seed: pnpm db:seed:fake        # made-up data only
+ui: [apps/web/**]
+```
+
 **On demand vs unattended.**
 
 - `yoda-runner work <taskId>` claims one task now (your own assigned task, or an AI task in the

@@ -53,6 +53,7 @@ useBreadcrumb(() =>
 
 const isAssignee = computed(() => !!task.value?.assigneeId && task.value.assigneeId === me.value?.id)
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
+const isDev = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('DEV')))
 const isProjectMember = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id))
 const agentPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const canManage = computed(() => staff.value && (!!me.value?.isAdmin || isPm.value))
@@ -249,7 +250,7 @@ useLiveEvents((e) => {
             class="task-status mb-4"
           >
             <div v-if="task.aiStatus" data-testid="ai-status">
-              <AiStatus :task="task" :can-retry="canManage" @retried="load" />
+              <AiStatus :task="task" :can-retry="canManage" :can-override="canManage || (staff && isDev)" @retried="load" />
             </div>
             <div v-if="task.run || waitingFor(task) === 'runner'" class="d-flex align-center flex-wrap ga-2" data-testid="run-status">
               <RunnerRunChip v-if="task.run" :run="task.run" />
@@ -302,6 +303,7 @@ useLiveEvents((e) => {
                 <MarkdownView v-else-if="input.result.text" :source="input.result.text" />
                 <p v-else class="text-medium-emphasis">{{ t('task.noPreviousText') }}</p>
                 <AttachmentList :attachments="input.attachments" class="mt-2" />
+                <TestsResult v-if="staff && input.result.tests" :tests="input.result.tests" class="mt-2" />
               </div>
             </v-card>
           </section>

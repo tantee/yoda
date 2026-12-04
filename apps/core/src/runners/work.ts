@@ -84,6 +84,7 @@ async function runCode(db: RunnerDeps['db'], item: Pick<WorkItemRow, 'id' | 'tit
       path: projectRepos.pathWithNamespace,
       webUrl: projectRepos.webUrl,
       defaultBranch: projectRepos.defaultBranch,
+      devProfile: projectRepos.devProfile,
       issueIid: workItemRepos.issueIid,
       issueUrl: workItemRepos.issueUrl,
       connection: codeHostConnections.slug,
@@ -268,7 +269,7 @@ export async function postProgress(deps: RunnerDeps, rc: RunnerCtx, input: Progr
 }
 
 
-export type SubmitOutcome = 'accepted' | 'already_done' | 'task_unavailable'
+export type SubmitOutcome = 'accepted' | 'needs_person' | 'already_done' | 'task_unavailable'
 
 /**
  * A live run's result. An unassigned AI task is accepted through the engine as `{ owner, ai }` (reason
@@ -296,8 +297,8 @@ export async function submitResult(deps: RunnerDeps, rc: RunnerCtx, input: Submi
     const how = workable(rc, item, task)
     let outcome: SubmitOutcome
     if (how?.ai) {
-      const accepted = await submitRunnerResult(ctx, task.id, input.text, { model: input.usage?.model ?? null, runId: run.id })
-      outcome = accepted ? 'accepted' : 'task_unavailable'
+      const done = await submitRunnerResult(ctx, task.id, input.text, { model: input.usage?.model ?? null, runId: run.id, ...(input.tests ? { tests: input.tests } : {}) })
+      outcome = done || 'task_unavailable'
     } else if (how) {
       await submitTask(ctx, rc.owner, task.id, { text: input.text, attachmentIds: [] })
       outcome = 'accepted'

@@ -385,7 +385,7 @@ async function unparkTasks(tx: Tx, discussionIds: string[]): Promise<void> {
 export async function withdrawItemDiscussions(
   ctx: WorkCtx,
   workItemId: string,
-  reason: 'work_item_cancelled' | 'work_item_reopened',
+  reason: 'work_item_cancelled' | 'work_item_reopened' | 'work_item_sent_back',
 ): Promise<void> {
   const { tx } = ctx
   const rows = await tx

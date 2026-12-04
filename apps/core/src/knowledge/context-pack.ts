@@ -1,4 +1,4 @@
-import { ContextPack, type Me, type PackEntry } from '@yoda/shared'
+import { ContextPack, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
 import { and, desc, eq, getTableColumns, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
@@ -238,6 +238,8 @@ export type RunCode = {
     host: string | null
     /** The code host connection's slug. */
     connection: string | null
+    /** D11: the repo's dev profile from the project settings (the runner prefers a `.yoda/dev.yml` in the repo). */
+    devProfile?: DevProfile | null
   }[]
   branch: string
 }

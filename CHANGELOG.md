@@ -4,6 +4,38 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.42.0 — 2026-12-04
+
+Large projects, phase A ([proposal](docs/design/large-project-proposal.md), decisions D11–D14): steps can send an
+item back to an earlier step with a reason, and a runner checks its own code changes and attaches evidence.
+Upgrading runs one migration (`0058_large_project_phase_a`: `work_items.send_back`, `project_repos.dev_profile`, and
+the attachment role `evidence`). **Update runners to 1.42** for the checks and evidence; older runners keep working
+as before (their results carry no tests, so nothing waits on them).
+
+- **Send back (ส่งกลับ, D14).** A workflow step lists the earlier steps it may send back to (`sendBackTo`, and
+  `maxSendBacks`, default 3 per edge); the built-in workflows have the usual edges (analysis → requirements,
+  development → requirements or analysis, QC → development, deploy → prepare, closing steps → the work before them).
+  **ส่งกลับ…** on a work item, for a PM or admin or someone working on the current step, takes the step and a
+  required reason (`POST /work-items/:id/send-back`). The chosen step's tasks start again with the reason as
+  feedback; approvals and reviews in between are always redone, other steps only with *redo every step in between*;
+  open discussions are withdrawn. The item then moves forward by itself, without a PM's confirmation, until it is
+  back at the step that sent it. Past an edge's limit only a PM may send back. The timeline shows *sent back* and
+  *returned*; the people of each step are told. The workflow editor edits the edges and the limit.
+- **Dev profile (D11).** `.yoda/dev.yml` (or `.yaml`, `.json`) on a repository's default branch names its install,
+  test, test-changed, lint, typecheck, coverage, start/url, seed commands and UI folders; without it a PM sets them in
+  **Members & settings → Repositories → Dev profile** (`PUT /projects/:id/repos/:repoId/dev-profile`). The runner
+  reads it from the default branch only, so the agent cannot loosen it, and its prompt now carries a definition of
+  done, a work loop and rules for evidence.
+- **Runner checks (D12).** After the agent finishes, runner 1.42 runs the checks itself and gives failures back to
+  the agent in the same session (`verifyRetries`, default 2; `verifyTimeoutMinutes`, default 20; `"verify": false`
+  turns it off). Still failing: the merge request opens as a draft (a draft no longer accepts the code task), the
+  task waits for a person with *the runner's checks fail* and their output, and a DEV or PM may continue anyway with
+  a reason (`POST /tasks/:id/override-failing-tests`, recorded as *accepted with failing tests*), retry the AI or
+  assign a person. The checks show under the task's result in the next step.
+- **Evidence (D13).** The runner attaches its check log and, for changes to screens, the agent's screenshots of the
+  app on a local or preview address (png, jpg, webp, webm, mp4, txt, log; at most 10 per run; never production or
+  real patient data) as task evidence that stays after the run, and lists them in the merge request.
+
 ## 1.41.1 — 2026-12-04
 
 Edit an existing runner, so a runner added with only *Code change* can take agent tasks without being revoked and

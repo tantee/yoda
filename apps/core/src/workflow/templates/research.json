@@ -92,6 +92,9 @@
         "th": "สรุปผล",
         "en": "Report"
       },
+      "sendBackTo": [
+        "study"
+      ],
       "tasks": [
         {
           "key": "review-findings",

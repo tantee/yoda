@@ -70,6 +70,9 @@
         "th": "ปิดงาน",
         "en": "Close"
       },
+      "sendBackTo": [
+        "change"
+      ],
       "tasks": [
         {
           "key": "confirm-effect",

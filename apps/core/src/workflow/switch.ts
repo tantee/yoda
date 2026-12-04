@@ -115,7 +115,7 @@ export async function switchWorkflow(
   const resume = target.def.steps.find((s) => !s.tasks.every((t) => carriedKeys.has(t.key))) ?? target.def.steps[target.def.steps.length - 1]!
   await tx
     .update(workItems)
-    .set({ templateId: target.id, currentStepKey: resume.key, adaptations: { added: [], skipped: [], autoSkipped: [] }, updatedAt: sql`now()` })
+    .set({ templateId: target.id, currentStepKey: resume.key, sendBack: null, adaptations: { added: [], skipped: [], autoSkipped: [] }, updatedAt: sql`now()` })
     .where(eq(workItems.id, workItemId))
   const carriedList = [...carriedKeys].sort()
   await recordEvent(ctx, {

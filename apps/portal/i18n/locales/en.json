@@ -522,7 +522,9 @@
       "fast_tracked": "Started at once as an incident",
       "step_skipped": "Step skipped",
       "version_moved": "Moved to the new workflow version",
-      "step_added": "The AI added a step"
+      "step_added": "The AI added a step",
+      "sent_back": "Sent back to an earlier step",
+      "returned": "Back at the step that sent it"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -538,7 +540,8 @@
       "accepted": "Task accepted",
       "rejected": "Task rejected",
       "text_only": "Changed whether the runner gets the files (text only / with files)",
-      "sla_breached": "Past its service level"
+      "sla_breached": "Past its service level",
+      "tests_overridden": "Accepted with failing tests"
     },
     "proposal": {
       "created": "Proposal awaiting confirmation",
@@ -573,7 +576,10 @@
       "runner_released": "The runner gave the task back",
       "deployed_to_test": "deployed to the test environment",
       "no_test_environment": "the project has no test environment",
-      "workflow_switched": "Workflow switched"
+      "workflow_switched": "Workflow switched",
+      "sent_back": "Sent back",
+      "tests_failing": "the runner's checks fail",
+      "tests_overridden": "Accepted with failing tests"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -5187,7 +5193,9 @@
       "unknown_preset": "No agent preset \"{preset}\" here ({task})",
       "unknown_file_template": "No file template \"{template}\" here ({task})",
       "role_unstaffed": "Nobody in the project holds the role {role}",
-      "preset_not_workflow": "A workflow step cannot start agent preset \"{preset}\" (a write preset only a person starts) ({task})"
+      "preset_not_workflow": "A workflow step cannot start agent preset \"{preset}\" (a write preset only a person starts) ({task})",
+      "duplicate_send_back": "Step “{step}” lists the same send-back step twice",
+      "send_back_not_earlier": "Step “{step}” may only send back to an earlier step"
     },
     "policy": {
       "title": "Department workflow policy",
@@ -5196,7 +5204,10 @@
       "hidden": "Built-in workflows the department does not use",
       "hiddenLabel": "Hidden from every project",
       "unserved": "The workflows serving {types} lack the floors set here; those requests will go to another workflow that has them."
-    }
+    },
+    "sendBackTo": "Can send back to",
+    "sendBackToHint": "Earlier steps people in this step may send the item back to, with a reason",
+    "maxSendBacks": "Max send backs"
   },
   "workflowReport": {
     "open": "Overview",
@@ -5442,5 +5453,62 @@
         "tokens": "Tokens must be a whole number from {min} to {max}"
       }
     }
+  },
+  "sendBack": {
+    "action": "Send back…",
+    "title": "Send the item back to an earlier step",
+    "hint": "Say what you need. The chosen step is done again, then the item comes back to this step. Approvals in between are always done again.",
+    "to": "Send back to",
+    "used": "Sent back {used} of {max} times",
+    "limit": "The limit is reached: from now on only a PM can send it back.",
+    "reason": "Reason or question (required)",
+    "reasonHint": "e.g. we need the rule for moving appointments on holidays",
+    "redoBetween": "Redo every step in between",
+    "redoBetweenHint": "By default only approvals and reviews are done again",
+    "submit": "Send back to {step}",
+    "banner": "Sent back from “{from}” to “{to}”",
+    "bannerReturn": "When this step is done, the item goes back to “{from}” without waiting for a PM.",
+    "done": "Sent back"
+  },
+  "tests": {
+    "title": "Runner's checks",
+    "passing": "Passing",
+    "failing": "Failing",
+    "not_run": "Not run",
+    "profile": {
+      "repo": "Commands from .yoda/dev.yml",
+      "settings": "Commands from the project settings",
+      "none": "No dev profile yet"
+    },
+    "retries": "The agent had {n} fix round(s)",
+    "evidence": "Evidence",
+    "evidenceHint": "The evidence files are in this task's attachments",
+    "output": "Output",
+    "failingHint": "The runner's checks fail, so this task is not done: continue anyway with a reason, let the AI try again, or assign a person.",
+    "override": "Continue with failing tests…",
+    "overrideTitle": "Continue with failing tests",
+    "overrideHint": "The reason is shown with the result and in the history (DEV or PM only).",
+    "overrideReason": "Reason (required)",
+    "overrideConfirm": "Continue"
+  },
+  "devProfile": {
+    "title": "Dev profile",
+    "hint": "The commands a runner uses to install, test and check the code. A .yoda/dev.yml in the repository wins over these.",
+    "edit": "Set the dev profile",
+    "none": "Not set",
+    "install": "Install",
+    "test": "Test",
+    "testChanged": "Test changed files",
+    "lint": "Lint",
+    "typecheck": "Typecheck",
+    "coverage": "Coverage",
+    "start": "Start the app for screenshots",
+    "url": "Local app address",
+    "seed": "Seed test data",
+    "ui": "User interface folders (one per line)",
+    "placeholders": "Use {files} for the changed files and {port} for the port. Never real patient data in the seed.",
+    "save": "Save",
+    "clear": "Clear",
+    "saved": "Dev profile saved"
   }
 }

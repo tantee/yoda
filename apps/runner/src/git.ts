@@ -623,3 +623,22 @@ export async function commitLeftovers(ws: Pick<Workspace, 'dir' | 'gitDir'>, mes
   await inWorktree(ws, ['commit', '--quiet', '--no-verify', '-m', message])
   return true
 }
+
+/** A file's text at `ref` (e.g. `origin/main:.yoda/dev.yml`), or null when it is not there. */
+export async function fileAtRef(ws: Pick<Workspace, 'dir' | 'gitDir'>, ref: string, path: string): Promise<string | null> {
+  try {
+    return await inWorktree(ws, ['show', `${ref}:${path}`])
+  } catch {
+    return null
+  }
+}
+
+/** Files the branch changed against `base` (`base...HEAD`), at most `max`. */
+export async function changedFiles(ws: Pick<Workspace, 'dir' | 'gitDir'>, base: string, max = 200): Promise<string[]> {
+  try {
+    const out = await inWorktree(ws, ['diff', '--name-only', `${base}...HEAD`])
+    return out ? out.split('\n').filter(Boolean).slice(0, max) : []
+  } catch {
+    return []
+  }
+}

@@ -1,8 +1,10 @@
 import {
   ACTIVE_TASK_STATES,
+  DEFAULT_MAX_SEND_BACKS,
   type Me,
   type SkipRule,
   type TaskResult,
+  type RunTests,
   type TemplateTask,
   type TaskState,
   type WorkflowTemplateDef,
@@ -54,10 +56,13 @@ import { recordEvent, type WorkCtx } from './context.js'
 import { checkAdvanceGuards, guardText, type GuardTrip } from './guards.js'
 import { ownerFloorBarred } from './assign.js'
 import { createTaskAttempt } from './tasks.js'
+import { sendBackCount } from './send-back.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
   notifyChangesRequested,
   notifyIntakeByAi,
+  notifyReturned,
+  notifySentBack,
   notifyRequestEnded,
   notifyTaskAssigned,
 } from '../notifications/service.js'
@@ -324,6 +329,10 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       // An open discussion holds the finished step: no advance, no proposal, no guard check. Deciding or
       // withdrawing it re-runs this (resumeAfterDiscussion), so the item continues exactly once.
       if (status.openDiscussions > 0) return
+      // D14: an item sent back goes on towards the step that sent it without a step-advance proposal (that move was
+      // decided when it was sent back). Steps in between whose tasks are still accepted pass at once; an approval in
+      // between was superseded, so its step waits for it again.
+      if (item.sendBack && next && (await returnStep(ctx, item, status))) continue
       // `propose` projects confirm each step advance: a pending proposal waits for the PM (decideProposal
       // advances on accept). `auto-assign` projects advance directly unless a guard rail trips, which makes
       // it the same proposal with the guard's reason. The last step always completes the work item directly.
@@ -663,7 +672,7 @@ export async function reopenWorkItem(ctx: WorkCtx, me: Me, workItemId: string, s
         inArray(tasks.stepKey, def.steps.slice(target).map((s) => s.key)),
       ),
     )
-  await tx.update(workItems).set({ currentStepKey: stepKey, updatedAt: sql`now()` }).where(eq(workItems.id, workItemId))
+  await tx.update(workItems).set({ currentStepKey: stepKey, sendBack: null, updatedAt: sql`now()` }).where(eq(workItems.id, workItemId))
   await recordEvent(ctx, { type: 'work_item.reopened', ...base, payload: { from: item.currentStepKey, to: stepKey } })
 
   const [change] = await tx
@@ -704,6 +713,141 @@ export async function reopenWorkItem(ctx: WorkCtx, me: Me, workItemId: string, s
       executor: (prev?.executor as 'ai' | 'human' | undefined) ?? (t.type === 'ai' ? 'ai' : 'human'),
     })
   }
+  await progressWorkItem(ctx, workItemId)
+}
+
+/**
+ * D14: the locked item's finished step is on the way back to the step that sent it (`item.sendBack`): moves it to the
+ * next step and, on reaching the sender, clears the send back and tells whoever sent it. False when the next step
+ * lies past the sender (the send back no longer applies), so the caller advances as usual.
+ */
+async function returnStep(ctx: WorkCtx, item: WorkItemRow, status: StepStatus): Promise<boolean> {
+  const sb = item.sendBack!
+  const { def, step, next } = status
+  const nextAt = def.steps.findIndex((s) => s.key === next!.key)
+  const fromAt = def.steps.findIndex((s) => s.key === sb.from)
+  if (fromAt < 0 || nextAt > fromAt) {
+    await ctx.tx.update(workItems).set({ sendBack: null }).where(eq(workItems.id, item.id))
+    return false
+  }
+  const base = { projectId: item.projectId, workItemId: item.id, taskId: null }
+  await recordEvent(ctx, { type: 'work_item.step_advanced', ...base, payload: { from: step.key, to: next!.key, returning: true } })
+  const back = next!.key === sb.from
+  await ctx.tx
+    .update(workItems)
+    .set({ currentStepKey: next!.key, ...(back ? { sendBack: null } : {}), updatedAt: sql`now()` })
+    .where(eq(workItems.id, item.id))
+  if (back) {
+    await recordEvent(ctx, { type: 'work_item.returned', ...base, payload: { from: sb.to, to: sb.from } })
+    if (sb.byId) await notifyReturned(ctx, { workItemId: item.id, personId: sb.byId, fromName: next!.name.th, seq: sb.at })
+  }
+  return true
+}
+
+/**
+ * D14, send back: from the item's current step to one of the step's `sendBackTo` steps, with a reason. Who may: a PM
+ * or admin, or a staff member assigned to an active (open or in progress) task of the current step. Past the edge's
+ * `maxSendBacks` only a PM or admin (403 `send_back_limit`). Under the work item lock: the current step's active tasks
+ * are rejected (reason `sent_back`); every attempt of the target step and of the current step is superseded (both
+ * are done again); in the steps in between, approvals and reviews are superseded (they approved the earlier content)
+ * and, with `redoBetween`, every task. The target step's root tasks open with the reason as feedback; the item
+ * returns to the current step once the target step is done (progressWorkItem → returnStep).
+ */
+export async function sendBackWorkItem(ctx: WorkCtx, me: Me, workItemId: string, input: { toStep: string; reason: string; redoBetween: boolean }): Promise<void> {
+  const { tx } = ctx
+  const item = await lockItem(tx, workItemId)
+  if (item.state !== 'active' || !item.currentStepKey) throw invalidState()
+  const def = await definitionOf(tx, item)
+  const current = def.steps.findIndex((s) => s.key === item.currentStepKey)
+  const target = def.steps.findIndex((s) => s.key === input.toStep)
+  const step = def.steps[current]
+  if (!step || target < 0 || target >= current || !(step.sendBackTo ?? []).includes(input.toStep)) {
+    throw new HttpError(422, { error: 'invalid_state', reason: 'not_a_send_back_step' })
+  }
+  const pm = await isPmOrAdmin(tx, me, item.projectId)
+  if (!pm) {
+    // Staff (a project member) assigned to an active task of this step; never a requester.
+    if (!(await memberRoles(tx, item.projectId, me.id))) throw forbidden()
+    const [mine] = await tx
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.workItemId, workItemId),
+          eq(tasks.stepKey, step.key),
+          eq(tasks.assigneeId, me.id),
+          inArray(tasks.state, [...ACTIVE_STATES]),
+          sql`${tasks.role} <> 'REQUESTER'`,
+        ),
+      )
+      .limit(1)
+    if (!mine) throw forbidden()
+  }
+  const used = await sendBackCount(tx, workItemId, step.key, input.toStep)
+  const max = step.maxSendBacks ?? DEFAULT_MAX_SEND_BACKS
+  if (used >= max && !pm) throw new HttpError(403, { error: 'forbidden', reason: 'send_back_limit', count: used })
+
+  const base = { projectId: item.projectId, workItemId, taskId: null }
+  await withdrawItemDiscussions(ctx, workItemId, 'work_item_sent_back')
+  const span = def.steps.slice(target, current + 1).map((s) => s.key)
+  const rejected = await tx
+    .update(tasks)
+    .set({ state: 'rejected', updatedAt: sql`now()` })
+    .where(and(eq(tasks.workItemId, workItemId), inArray(tasks.state, [...ACTIVE_STATES]), inArray(tasks.stepKey, span)))
+    .returning({ id: tasks.id })
+  rejected.sort((a, b) => a.id.localeCompare(b.id))
+  for (const r of rejected) await recordEvent(ctx, { type: 'task.rejected', ...base, taskId: r.id, reason: 'sent_back' })
+  await supersedePending(ctx, workItemId, 'step_advance')
+
+  // Done again: the target step and the step that sent it; in between, approvals and reviews (or all, redoBetween).
+  const between = def.steps.slice(target + 1, current)
+  const redo = new Set([def.steps[target]!.key, step.key, ...(input.redoBetween ? between.map((s) => s.key) : [])])
+  const decides = input.redoBetween
+    ? []
+    : between.flatMap((s) => s.tasks.filter((t) => t.type === 'approval' || t.type === 'review').map((t) => t.key))
+  await tx
+    .update(tasks)
+    .set({ supersededAt: sql`now()` })
+    .where(
+      and(
+        eq(tasks.workItemId, workItemId),
+        isNull(tasks.supersededAt),
+        or(inArray(tasks.stepKey, [...redo]), decides.length ? inArray(tasks.templateTaskKey, decides) : sql`false`),
+      ),
+    )
+  const sendBack = { from: step.key, to: input.toStep, reason: input.reason, byId: me.id, at: new Date().toISOString(), redoBetween: input.redoBetween }
+  await tx.update(workItems).set({ currentStepKey: input.toStep, sendBack, updatedAt: sql`now()` }).where(eq(workItems.id, workItemId))
+  await recordEvent(ctx, {
+    type: 'work_item.sent_back',
+    ...base,
+    reason: input.reason,
+    payload: { from: step.key, to: input.toStep, count: used + 1, redoBetween: input.redoBetween },
+  })
+
+  const to = def.steps[target]!
+  const feedback = `ส่งกลับจากขั้น ${step.name.th} / Sent back from ${step.name.en}:\n\n${input.reason}`
+  const agentKeys = new Set(to.tasks.filter((x) => x.capability === 'agent').map((x) => x.key))
+  const people: string[] = []
+  for (const t of to.tasks.filter((x) => x.dependsOn.every((d) => agentKeys.has(d)))) {
+    const [prev] = await tx
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.workItemId, workItemId), eq(tasks.templateTaskKey, t.key)))
+      .orderBy(desc(tasks.attempt))
+      .limit(1)
+    if (prev?.assigneeId) people.push(prev.assigneeId)
+    await createTaskAttempt(ctx, {
+      workItemId,
+      projectId: item.projectId,
+      stepKey: to.key,
+      task: t,
+      attempt: (prev?.attempt ?? 0) + 1,
+      feedback,
+      assigneeHint: prev?.assigneeId ?? null,
+      executor: (prev?.executor as 'ai' | 'human' | undefined) ?? (t.type === 'ai' ? 'ai' : 'human'),
+    })
+  }
+  await notifySentBack(ctx, { projectId: item.projectId, workItemId, toName: to.name.th, reason: input.reason, people, count: used + 1 })
   await progressWorkItem(ctx, workItemId)
 }
 
@@ -1150,16 +1294,62 @@ export async function submitRunnerResult(
   ctx: WorkCtx,
   taskId: string,
   text: string,
-  meta: { model: string | null; runId: string },
-): Promise<boolean> {
+  meta: { model: string | null; runId: string; tests?: RunTests },
+): Promise<'accepted' | 'needs_person' | false> {
   const { item, task } = await lockTask(ctx.tx, taskId)
   const claimable = (task.state === 'open' || task.state === 'in_progress') && task.assigneeId === null && task.executor === 'ai'
   if (item.state !== 'active' || task.supersededAt || task.stepKey !== item.currentStepKey || !claimable) return false
+  // D12: the runner's own check of the tests failed. The task is not accepted: it waits for a person (the AI gave
+  // up, `ai.failed` reason `tests_failing`), who may accept it anyway with a reason, send it to the AI again, or take
+  // it over. The result is kept on the event for that.
+  if (meta.tests?.status === 'failing') {
+    // Open (not in progress) and unassigned: the PM's confirmations list it, people take it from there.
+    await ctx.tx.update(tasks).set({ state: 'open', updatedAt: sql`now()` }).where(eq(tasks.id, taskId))
+    await recordEvent(ctx, {
+      type: 'ai.failed',
+      projectId: task.projectId,
+      workItemId: task.workItemId,
+      taskId,
+      reason: 'tests_failing',
+      actorKind: 'system',
+      payload: { runId: meta.runId, model: meta.model, text, tests: meta.tests },
+    })
+    return 'needs_person'
+  }
   await acceptAiTask(ctx, item, task, text, {
     drafted: { model: meta.model, runId: meta.runId },
     accepted: { reason: 'runner_result', payload: { runId: meta.runId } },
+    ...(meta.tests ? { tests: meta.tests } : {}),
   })
-  return true
+  return 'accepted'
+}
+
+/**
+ * D12: a DEV or PM (or admin) accepts a runner's code result although its tests fail, with a reason. Only while the
+ * task waits for people because of that (its latest AI event is `ai.failed` reason `tests_failing`). Records
+ * `task.tests_overridden` and accepts the runner's result as the task's result; the reason is shown with it.
+ */
+export async function overrideFailingTests(ctx: WorkCtx, me: Me, taskId: string, reason: string): Promise<void> {
+  const { tx } = ctx
+  const { item, task } = await lockTask(tx, taskId)
+  const roles = await memberRoles(tx, task.projectId, me.id)
+  if (!me.isAdmin && !roles?.includes('PM') && !roles?.includes('DEV')) throw forbidden()
+  if (item.state !== 'active' || !awaitingAi(task) || task.supersededAt || task.stepKey !== item.currentStepKey) throw invalidState()
+  const [last] = await tx
+    .select({ type: events.type, reason: events.reason, payload: events.payload })
+    .from(events)
+    .where(and(eq(events.taskId, taskId), inArray(events.type, ['ai.failed', 'ai.retried'])))
+    .orderBy(desc(events.seq))
+    .limit(1)
+  if (!last || last.type !== 'ai.failed' || last.reason !== 'tests_failing') throw invalidState('not_tests_failing')
+  const p = last.payload as { runId?: string; model?: string | null; text?: string; tests?: RunTests }
+  await recordEvent(ctx, { type: 'task.tests_overridden', projectId: task.projectId, workItemId: task.workItemId, taskId, reason, payload: { runId: p.runId ?? null } })
+  const note = `\n\n**ยอมรับทั้งที่เทสต์ไม่ผ่าน / Accepted with failing tests**: ${reason}`
+  await acceptAiTask(ctx, item, task, `${p.text ?? ''}${note}`.slice(0, 50000), {
+    drafted: { model: p.model ?? null, runId: p.runId ?? null },
+    accepted: { reason: 'tests_overridden', payload: { runId: p.runId ?? null } },
+    ...(p.tests ? { tests: p.tests } : {}),
+  })
 }
 
 /** The AI's text becomes the (locked) task's accepted result; then the work item advances. */
@@ -1173,11 +1363,12 @@ async function acceptAiTask(
     missing?: string[]
     drafted: Record<string, unknown>
     accepted?: { reason: string; payload: Record<string, unknown> }
+    tests?: RunTests
   },
 ): Promise<void> {
   const { tx } = ctx
   // The drafter's confidence note (guard G3 reads it when the step completes).
-  const result: TaskResult = { text, attachmentIds: [], confidence: o.confidence ?? 'high', missing: o.missing ?? [] }
+  const result: TaskResult = { text, attachmentIds: [], confidence: o.confidence ?? 'high', missing: o.missing ?? [], ...(o.tests ? { tests: o.tests } : {}) }
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId: task.id }
   await tx.update(tasks).set({ state: 'accepted', result, updatedAt: sql`now()` }).where(eq(tasks.id, task.id))
   await recordEvent(ctx, { type: 'ai.drafted', ...base, payload: o.drafted })

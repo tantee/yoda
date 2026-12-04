@@ -123,6 +123,9 @@
         "th": "ทดสอบ",
         "en": "Quality check"
       },
+      "sendBackTo": [
+        "dev"
+      ],
       "tasks": [
         {
           "key": "deploy-test",

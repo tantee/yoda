@@ -119,6 +119,9 @@
         "th": "กำลังตรวจว่าระบบกลับมาปกติ",
         "en": "Checking the service is back"
       },
+      "sendBackTo": [
+        "restore"
+      ],
       "tasks": [
         {
           "key": "confirm-restored",

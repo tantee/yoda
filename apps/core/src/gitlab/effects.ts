@@ -56,7 +56,9 @@ async function mrEffect(ctx: WorkCtx, mergeRequestId: string): Promise<void> {
   let implementAccepted = false
   const impl = await activeTask(tx, item.id, step, codeKeys)
   if (impl) {
-    const accepts = mr.state === 'merged' ? await mergedAfter(tx, item.id, mr.id, impl.id) : !(await acceptedImplementBefore(tx, item.id, mr.id))
+    // An opened draft (a runner's tests failed, D12) is not the finished change: only its merge accepts the task.
+    const accepts =
+      mr.state === 'merged' ? await mergedAfter(tx, item.id, mr.id, impl.id) : !mr.draft && !(await acceptedImplementBefore(tx, item.id, mr.id))
     if (accepts) {
       implementAccepted = await acceptTaskAsSystem(
         ctx,

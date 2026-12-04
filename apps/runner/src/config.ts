@@ -247,6 +247,15 @@ export const RunnerConfig = z.object({
    * the runner waits for the network first). 0: such a run fails as before.
    */
   agentResumes: z.number().int().min(0).max(20).default(5),
+  /**
+   * Large projects D12: after a code run the runner runs the repo's dev profile checks (test, lint, typecheck) itself;
+   * when they fail it gives the agent the failures, in the same session, up to `verifyRetries` times. Off: the agent's
+   * own word stands (no check, `tests: not_run`).
+   */
+  verify: z.boolean().default(true),
+  verifyRetries: z.number().int().min(0).max(5).default(2),
+  /** The longest one check command may run. */
+  verifyTimeoutMinutes: z.number().int().min(1).max(120).default(20),
   permissionMode: PermissionMode.default('acceptEdits'),
   /** Claude Code `--allowedTools`: headless runs deny anything not allowed (MCP tools, Bash). */
   allowedTools: z.array(z.string().min(1)).default(DEFAULT_ALLOWED_TOOLS),

@@ -271,7 +271,7 @@ export class GitHubHost implements CodeHost {
   async openChangeRequest(repo: HostRepoRef, input: OpenChangeRequest) {
     const base = `/repos/${enc(repo.path)}/pulls`
     try {
-      const p = (await this.client.request<GhPull>('POST', base, { title: input.title, body: input.body, head: input.sourceBranch, base: input.targetBranch }, { as: this.as(repo) })).data
+      const p = (await this.client.request<GhPull>('POST', base, { title: input.title, body: input.body, head: input.sourceBranch, base: input.targetBranch, ...(input.draft ? { draft: true } : {}) }, { as: this.as(repo) })).data
       const cr = changeRequestOf(p)
       return { number: cr.number, url: cr.url, state: cr.state, headSha: cr.headSha }
     } catch (err) {

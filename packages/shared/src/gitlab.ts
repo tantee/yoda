@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DevProfile } from './run-tests.js'
 
 const uuid = z.string().uuid()
 
@@ -15,8 +16,14 @@ export const Repo = z.object({
   defaultBranch: z.string().nullable(),
   /** The code host connection the repo was linked through (null only before the 1.9.0 backfill ran). */
   connection: z.object({ id: uuid, slug: z.string(), name: z.string(), type: z.enum(['gitlab', 'github']) }).nullable(),
+  /** D11: the dev profile set in Yoda (a `.yoda/dev.yml` in the repository wins); null when none. */
+  devProfile: DevProfile.nullable().default(null),
   createdAt: z.string(),
 })
+
+/** PUT /projects/:id/repos/:repoId/dev-profile (a PM or admin): the repo's dev profile, or null to clear it. */
+export const RepoDevProfileInput = z.object({ devProfile: DevProfile.nullable() })
+export type RepoDevProfileInput = z.infer<typeof RepoDevProfileInput>
 export type Repo = z.infer<typeof Repo>
 
 /**
