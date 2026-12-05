@@ -7,6 +7,7 @@ import {
   type RunnerCapability,
   type TemplateTask,
   type WorkflowTemplateDef,
+  runnerReaches,
 } from '@yoda/shared'
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { invalidState, notFound } from '../auth/plugin.js'
@@ -24,6 +25,7 @@ import { sweepInfraChanges } from '../infra/changes.js'
 import { taskHasStepFiles } from './step-files.js'
 import { recordPoll } from './queue.js'
 import { blockingHomes, homeAllows, waitsForHome } from './sessions.js'
+import { baseBranchFor, RUNNER_STREAMS_VERSION } from '../streams/service.js'
 
 /** An authenticated runner and the staff person it acts for. */
 export type RunnerCtx = { runner: RunnerRow; owner: Me }
@@ -148,6 +150,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
   for (const r of rows) {
     if (offerable.length >= LIST_LIMIT) break
     if (!input.files && !r.t.textOnly && (await taskHasStepFiles(deps.db, r.t.id))) continue
+    // D3: code of a stream-mode item needs a runner that branches from the stream branch (1.45+).
+    if (r.w.streamId && !runnerReaches(rc.runner.version, RUNNER_STREAMS_VERSION) && templateTaskOf(r.definition as WorkflowTemplateDef, r.t)?.capability === 'code-change' && (await baseBranchFor(deps.db, r.w))) continue
     offerable.push(r)
   }
   const hidden = await sensitiveDefectIds(deps.db, offerable.map((r) => r.w.id))
@@ -239,6 +243,8 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
           runner.capabilities.includes(tt.capability) &&
           !(await gaveUp(tx, task.id)))
     if (!eligible) throw invalidState('task_unavailable')
+    // D3: a runner older than 1.45 would branch from the default branch: stream-mode code waits for a newer one.
+    if (tt?.capability === 'code-change' && !runnerReaches(runner.version, RUNNER_STREAMS_VERSION) && (await baseBranchFor(tx, item))) throw invalidState('runner_too_old')
     // D8: within its window a follow-up is for the runner that holds the agent session (while that one is online).
     if (!own && (await waitsForHome(tx, task, runner.id, now))) throw invalidState('waiting_for_home_runner')
     // A runner's result carries no approve / changes decision: review and approval tasks stay with people.

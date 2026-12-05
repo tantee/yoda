@@ -156,6 +156,18 @@ merge requests related to each portal issue when a code-change task starts and o
 The admin GitLab page shows whether core is configured, whether GitLab is reachable, the bot user and
 the time of the last webhook.
 
+**Branch health and releases (1.45).** Core keeps each open merge request's target branch, commits behind, conflict
+flag and changed files (`merge_requests` health columns): the job `code-mr-health` refreshes one after its webhook,
+a merge into its target queues the others on that target, and `code-mr-health-sweep` runs nightly (`45 4 * * *`).
+Overlaps (other open merge requests changing the same files) are computed when read. Updating a branch on GitLab
+opens a temporary merge request from the target into the item's branch, merges it (no squash, source kept) and
+closes it on a conflict; on GitHub it is `PUT /pulls/{n}/update-branch`. A confirmed release plan runs as the
+`release-merge` job, one merge at a time; it waits 60 s while a pipeline runs and stops at the first refusal
+(`host_<code>`). Code lives in `apps/core/src/streams/` and `apps/core/src/releases/`; the host adapters add
+`changeRequestHealth`, `updateChangeRequestBranch`, `mergeChangeRequest`, `createBranch`, `createTag`,
+`createRelease` and `tagCommit`. On a GitHub App these write calls ask for `contents: write` for their one
+repository.
+
 **Local try-out (DEV ONLY).** `FAKE_GITLAB_PORT=4100 FAKE_GITLAB_PROJECTS=demo/app pnpm --filter @yoda/core fake-gitlab`
 runs the in-memory FakeGitLab used by the tests. Start core with `GITLAB_URL=http://127.0.0.1:4100`,
 any placeholder `GITLAB_TOKEN` (e.g. `fake-dev-token`) and a placeholder `GITLAB_WEBHOOK_SECRET`, then
@@ -377,6 +389,11 @@ you allow it. Add the commands your projects need to `allowedTools`, per runner 
 An `analyze-repo` runner usually needs nothing beyond the defaults (reading files is always allowed).
 Setting either list replaces its defaults, so copy them in, and keep the allowed commands narrow: a
 build or test script runs whatever the repo's scripts say.
+
+**Stream branches (1.45).** For an item in a stream whose branch `stream/<key>` exists, `RunCode` repos carry
+`baseBranch`: the runner branches from it instead of the default branch and core opens the merge request into it.
+The context pack names the base and the item's feature flag. Core offers such tasks only to runners 1.45.0 or later
+(`runner_too_old` otherwise).
 
 **Kept sessions and follow-ups (1.44).** A code run's worktree and Claude session are kept after it submits (or
 parks on `ask_human`), listed in `<workRoot>/kept-sessions.json` (0600). Core records the session on the work item's

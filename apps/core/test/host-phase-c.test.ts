@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { GitHubClient } from '../src/github/client.js'
+import { GitHubHost } from '../src/github/host.js'
+import { GitLabClient } from '../src/gitlab/client.js'
+import { GitLabHost } from '../src/gitlab/host.js'
+import { startFakeGitHub, type FakeGitHub } from './fake-github.js'
+import { startFakeGitLab, type FakeGitLab } from './fake-gitlab.js'
+
+// Large projects phase C on the code hosts: branch health, "update from main" (D4), and Yoda's merges, branches and tags
+// (D6). GitLab has no "merge the target in" call: a temporary merge request from the target into the item branch.
+
+const TOKEN = ['glpat', 'phasec', 'test', 'token'].join('-')
+const PAT = ['ghp', 'phasectesttoken0001'].join('_')
+
+describe('GitLabHost', () => {
+  let fake: FakeGitLab
+  let host: GitLabHost
+  const repo = { externalId: 42, path: 'group/app', installationId: null }
+  const mr = (o: Record<string, unknown> = {}) => ({ iid: 5, state: 'opened', target_branch: 'main', source_branch: 'yoda/x', sha: 'abc', has_conflicts: false, detailed_merge_status: 'mergeable', diverged_commits_count: 3, ...o })
+  const calls = (method: string, path: string) => fake.requests.filter((r) => r.method === method && r.path === path)
+
+  beforeEach(async () => {
+    fake = await startFakeGitLab()
+    fake.requireToken(TOKEN)
+    fake.addProject('group/app', 42)
+    host = new GitLabHost(new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: TOKEN, retryBaseMs: 1, timeoutMs: 500 }))
+    host.pollMs = 0
+  })
+  afterEach(() => fake.stop())
+
+  it('reads the target, the commits behind it and conflicts; "still checking" is not known yet', async () => {
+    fake.stubs.push({ method: 'GET', path: '/api/v4/projects/42/merge_requests/5', status: 200, body: mr() })
+    expect(await host.changeRequestHealth(repo, 5)).toEqual({ targetBranch: 'main', behindBy: 3, conflicts: false, headSha: 'abc', state: 'opened' })
+    fake.stubs[0]!.body = mr({ detailed_merge_status: 'checking' })
+    expect((await host.changeRequestHealth(repo, 5)).conflicts).toBeNull()
+    fake.stubs[0]!.body = mr({ has_conflicts: true, detailed_merge_status: 'conflict' })
+    expect((await host.changeRequestHealth(repo, 5)).conflicts).toBe(true)
+  })
+
+  it('updates a branch through a temporary merge request into it, and closes that one on a conflict', async () => {
+    fake.stubs.push(
+      { method: 'POST', path: '/api/v4/projects/42/merge_requests', status: 201, body: { iid: 90 } },
+      { method: 'GET', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: mr({ iid: 90, diverged_commits_count: 0 }) },
+      { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90/merge', status: 200, body: { state: 'merged' } },
+      { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: {} },
+    )
+    expect(await host.updateChangeRequestBranch(repo, 5, { sourceBranch: 'yoda/x', targetBranch: 'main' })).toEqual({ updated: true, conflicts: false })
+    expect(calls('POST', '/api/v4/projects/42/merge_requests')[0]!.body).toMatchObject({ source_branch: 'main', target_branch: 'yoda/x', remove_source_branch: false })
+    expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')[0]!.body).toMatchObject({ should_remove_source_branch: false, squash: false })
+
+    fake.stubs[1]!.body = mr({ iid: 90, has_conflicts: true, detailed_merge_status: 'conflict' })
+    expect(await host.updateChangeRequestBranch(repo, 5, { sourceBranch: 'yoda/x', targetBranch: 'main' })).toEqual({ updated: false, conflicts: true })
+    expect(calls('PUT', '/api/v4/projects/42/merge_requests/90')[0]!.body).toEqual({ state_event: 'close' })
+    expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')).toHaveLength(1)
+  })
+
+  it('merges at the head it was shown, creates branches (an existing one counts), tags and releases', async () => {
+    fake.stubs.push(
+      { method: 'PUT', path: '/api/v4/projects/42/merge_requests/5/merge', status: 200, body: { state: 'merged', merge_commit_sha: 'm1' } },
+      { method: 'POST', path: '/api/v4/projects/42/repository/branches', status: 400, body: { message: 'Branch already exists' } },
+      { method: 'GET', path: '/api/v4/projects/42/repository/branches/stream%2Fbilling', status: 200, body: { name: 'stream/billing' } },
+      { method: 'POST', path: '/api/v4/projects/42/repository/tags', status: 201, body: { name: 'v1.2.0', commit: { id: 't1' } } },
+      { method: 'POST', path: '/api/v4/projects/42/releases', status: 201, body: { tag_name: 'v1.2.0', _links: { self: 'https://code.example/group/app/-/releases/v1.2.0' } } },
+      { method: 'GET', path: '/api/v4/projects/42/repository/tags/v1.1.9', status: 200, body: { name: 'v1.1.9', commit: { id: 'old' } } },
+    )
+    expect(await host.mergeChangeRequest(repo, 5, 'abc')).toEqual({ sha: 'm1' })
+    expect(calls('PUT', '/api/v4/projects/42/merge_requests/5/merge')[0]!.body).toMatchObject({ sha: 'abc' })
+    expect(await host.createBranch(repo, 'stream/billing', 'main')).toEqual({ created: false })
+    expect(await host.createTag(repo, 'v1.2.0', 'release/1.2', 'v1.2.0')).toEqual({ sha: 't1' })
+    expect(calls('POST', '/api/v4/projects/42/repository/tags')[0]!.body).toEqual({ tag_name: 'v1.2.0', ref: 'release/1.2', message: 'v1.2.0' })
+    expect(await host.createRelease(repo, 'v1.2.0', 'ธันวาคม', 'notes')).toEqual({ url: 'https://code.example/group/app/-/releases/v1.2.0' })
+    expect(await host.tagCommit(repo, 'v1.1.9')).toBe('old')
+  })
+
+  it('reads a branch head and whether the project is public (security review of #113: pinned tags, public notes)', async () => {
+    fake.stubs.push(
+      { method: 'GET', path: '/api/v4/projects/42/repository/branches/release%2F1.2', status: 200, body: { name: 'release/1.2', commit: { id: 'r12' } } },
+      { method: 'GET', path: '/api/v4/projects/42', status: 200, body: { id: 42, path_with_namespace: 'group/app', visibility: 'internal' } },
+    )
+    expect(await host.branchHead(repo, 'release/1.2')).toBe('r12')
+    expect(await host.repoIsPublic(repo)).toBe(false)
+    fake.stubs[1]!.body = { id: 42, path_with_namespace: 'group/app', visibility: 'public' }
+    expect(await host.repoIsPublic(repo)).toBe(true)
+  })
+})
+
+describe('GitHubHost', () => {
+  let fake: FakeGitHub
+  let host: GitHubHost
+  const repo = { externalId: 1_300_000_001, path: 'acme/app', installationId: null }
+  const calls = (method: string, path: string) => fake.requests.filter((r) => r.method === method && r.path === path)
+  const pull = (o: Record<string, unknown> = {}) => ({ number: 5, state: 'open', merged_at: null, html_url: 'https://github.example/acme/app/pull/5', title: 'x', body: '', draft: false, head: { ref: 'yoda/x', sha: 'h1' }, base: { ref: 'main' }, mergeable: true, mergeable_state: 'clean', ...o })
+
+  beforeEach(async () => {
+    fake = await startFakeGitHub()
+    fake.tokens.set(PAT, { id: 4242, login: 'somchai-dev' })
+    fake.addRepo('acme/app', 1_300_000_001)
+    host = new GitHubHost(new GitHubClient({ apiUrl: fake.url, auth: { kind: 'token', token: PAT }, policy: { allowLoopback: true }, retryBaseMs: 1 }))
+  })
+  afterEach(() => fake.stop())
+
+  it('reads health from the pull request and the compare; updates the branch; a conflict is not an error', async () => {
+    fake.stubs.push(
+      { method: 'GET', path: '/repos/acme/app/pulls/5', status: 200, body: pull() },
+      { method: 'GET', path: '/repos/acme/app/compare/main...h1', status: 200, body: { behind_by: 2 } },
+      { method: 'PUT', path: '/repos/acme/app/pulls/5/update-branch', status: 202, body: { message: 'Updating pull request branch.' } },
+    )
+    expect(await host.changeRequestHealth(repo, 5)).toEqual({ targetBranch: 'main', behindBy: 2, conflicts: false, headSha: 'h1', state: 'open' })
+    fake.stubs[0]!.body = pull({ mergeable: null, mergeable_state: 'unknown' })
+    expect((await host.changeRequestHealth(repo, 5)).conflicts).toBeNull()
+    expect(await host.updateChangeRequestBranch(repo, 5, { headSha: 'h1' })).toEqual({ updated: true, conflicts: false })
+    expect(calls('PUT', '/repos/acme/app/pulls/5/update-branch')[0]!.body).toEqual({ expected_head_sha: 'h1' })
+    fake.stubs[2] = { method: 'PUT', path: '/repos/acme/app/pulls/5/update-branch', status: 422, body: { message: 'merge conflict between base and head' } }
+    expect(await host.updateChangeRequestBranch(repo, 5, { headSha: 'h1' })).toEqual({ updated: false, conflicts: true })
+  })
+
+  it('merges with a merge commit, creates a branch and a tag at the ref’s commit, and the release', async () => {
+    const sha = 'c'.repeat(40)
+    fake.stubs.push(
+      { method: 'PUT', path: '/repos/acme/app/pulls/5/merge', status: 200, body: { merged: true, sha: 'm9' } },
+      { method: 'GET', path: '/repos/acme/app/commits/main', status: 200, body: { sha } },
+      { method: 'POST', path: '/repos/acme/app/git/refs', status: 201, body: { ref: 'x' } },
+      { method: 'POST', path: '/repos/acme/app/releases', status: 201, body: { html_url: 'https://github.example/acme/app/releases/tag/v1.0.0' } },
+      { method: 'GET', path: '/repos/acme/app/git/ref/tags/v1.0.0', status: 200, body: { object: { sha: 'tagobj', type: 'tag' } } },
+      { method: 'GET', path: '/repos/acme/app/git/tags/tagobj', status: 200, body: { object: { sha: 'commit1' } } },
+    )
+    expect(await host.mergeChangeRequest(repo, 5, 'h1')).toEqual({ sha: 'm9' })
+    expect(calls('PUT', '/repos/acme/app/pulls/5/merge')[0]!.body).toEqual({ merge_method: 'merge', sha: 'h1' })
+    expect(await host.createBranch(repo, 'stream/billing', 'main')).toEqual({ created: true })
+    expect(await host.createTag(repo, 'v1.0.0', 'main')).toEqual({ sha })
+    expect(calls('POST', '/repos/acme/app/git/refs').map((r) => r.body)).toEqual([{ ref: 'refs/heads/stream/billing', sha }, { ref: 'refs/tags/v1.0.0', sha }])
+    expect(await host.createRelease(repo, 'v1.0.0', 'v1.0.0', 'notes')).toEqual({ url: 'https://github.example/acme/app/releases/tag/v1.0.0' })
+    expect(await host.tagCommit(repo, 'v1.0.0')).toBe('commit1')
+  })
+
+  it('reads a branch head and whether the repository is public', async () => {
+    fake.stubs.push(
+      { method: 'GET', path: '/repos/acme/app/git/ref/heads/release/1.0', status: 200, body: { object: { sha: 'r10' } } },
+      { method: 'GET', path: '/repos/acme/app', status: 200, body: { id: 1_300_000_001, full_name: 'acme/app', private: true } },
+    )
+    expect(await host.branchHead(repo, 'release/1.0')).toBe('r10')
+    expect(await host.repoIsPublic(repo)).toBe(false)
+    fake.stubs[1]!.body = { id: 1_300_000_001, full_name: 'acme/app', private: false }
+    expect(await host.repoIsPublic(repo)).toBe(true)
+  })
+  it('asks a GitHub App installation for contents: write only on the phase C writes, for that one repository', async () => {
+    fake.addRepo('acme/app', 1_300_000_001, { installation: 77 })
+    fake.installations.set(77, { account: 'acme', type: 'Organization' })
+    const app = new GitHubHost(new GitHubClient({ apiUrl: fake.url, auth: { kind: 'app', appId: fake.app.id, privateKey: fake.keys.privateKey }, policy: { allowLoopback: true }, retryBaseMs: 1 }), { appSlug: fake.app.slug, installations: [77] })
+    const appRepo = { ...repo, installationId: 77 }
+    fake.stubs.push(
+      { method: 'GET', path: '/repos/acme/app/pulls/5', status: 200, body: pull() },
+      { method: 'GET', path: '/repos/acme/app/compare/main...h1', status: 200, body: { behind_by: 0 } },
+      { method: 'POST', path: '/repos/acme/app/git/refs', status: 201, body: { ref: 'x' } },
+    )
+    await app.changeRequestHealth(appRepo, 5)
+    await app.createBranch(appRepo, 'stream/billing', 'c'.repeat(40))
+    const perms = [...fake.issued.values()].map((t) => ({ repos: t.repositoryIds, contents: t.permissions?.contents }))
+    expect(perms).toEqual([{ repos: [1_300_000_001], contents: 'read' }, { repos: [1_300_000_001], contents: 'write' }])
+  })
+})

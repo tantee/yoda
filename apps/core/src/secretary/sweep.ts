@@ -32,7 +32,7 @@ async function flagStuck(deps: SweepDeps): Promise<void> {
   for (const item of stuck) {
     try {
     await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
-      const recipients = new Set([item.ownerId, ...(await projectPms(ctx, item.projectId))])
+      const recipients = new Set([item.ownerId, ...(await projectPms(ctx, item.projectId, item.id))])
       for (const personId of recipients) {
         await notify(ctx, {
           personId,

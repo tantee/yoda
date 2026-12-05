@@ -1,7 +1,7 @@
 import type { Notification, NotificationKind, ProposalKind } from '@yoda/shared'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { notifications, people, projectMembers, workItems } from '../db/schema.js'
+import { notifications, people, projectMembers, streams, workItems } from '../db/schema.js'
 import type { WorkCtx } from '../work/context.js'
 import { resolveChannels } from './prefs.js'
 
@@ -96,12 +96,26 @@ export async function notifyRequestEnded(
   })
 }
 
-export async function projectPms(ctx: WorkCtx, projectId: string): Promise<string[]> {
+/**
+ * The project's PMs; with `workItemId`, also the lead of the item's stream while a member (large projects D2: a lead
+ * is told like a PM about its items).
+ */
+export async function projectPms(ctx: WorkCtx, projectId: string, workItemId?: string | null): Promise<string[]> {
   const rows = await ctx.tx
     .select({ id: projectMembers.personId })
     .from(projectMembers)
     .where(and(eq(projectMembers.projectId, projectId), sql`'PM' = any(${projectMembers.roles})`))
-  return rows.map((r) => r.id)
+  const ids = rows.map((r) => r.id)
+  if (workItemId) {
+    const [lead] = await ctx.tx
+      .select({ id: streams.leadId })
+      .from(workItems)
+      .innerJoin(streams, eq(streams.id, workItems.streamId))
+      .innerJoin(projectMembers, and(eq(projectMembers.projectId, workItems.projectId), eq(projectMembers.personId, streams.leadId)))
+      .where(eq(workItems.id, workItemId))
+    if (lead?.id && !ids.includes(lead.id)) ids.push(lead.id)
+  }
+  return ids
 }
 
 async function admins(ctx: WorkCtx): Promise<string[]> {
@@ -124,7 +138,7 @@ export async function notifyChangesRequested(
   t: { projectId: string; workItemId: string; taskId: string; comment: string },
 ): Promise<void> {
   const itemTitle = await workItemTitle(ctx, t.workItemId)
-  for (const personId of await projectPms(ctx, t.projectId)) {
+  for (const personId of await projectPms(ctx, t.projectId, t.workItemId)) {
     await notify(ctx, {
       personId,
       kind: 'request_update',
@@ -144,7 +158,7 @@ export async function notifyTaskProposed(
   ctx: WorkCtx,
   t: { projectId: string; workItemId: string; taskId: string; taskTitle: string; reason: string },
 ): Promise<void> {
-  for (const personId of await projectPms(ctx, t.projectId)) {
+  for (const personId of await projectPms(ctx, t.projectId, t.workItemId)) {
     await notify(ctx, {
       personId,
       kind: 'proposal_pending',
@@ -200,7 +214,7 @@ export async function notifySlaBreach(
   t: { projectId: string; workItemId: string; taskId: string; taskTitle: string; assigneeId: string | null; kind: 'respond' | 'complete' },
 ): Promise<void> {
   const what = t.kind === 'respond' ? 'ยังไม่เริ่มงานภายในเวลาที่กำหนด' : 'ยังไม่เสร็จภายในเวลาที่กำหนด'
-  let pms = await projectPms(ctx, t.projectId)
+  let pms = await projectPms(ctx, t.projectId, t.workItemId)
   if (!pms.length) pms = await admins(ctx)
   const recipients = new Set([...pms, ...(t.assigneeId ? [t.assigneeId] : [])])
   for (const personId of [...recipients].sort()) {
@@ -249,7 +263,7 @@ export async function notifyProposalPending(
   const body = [itemTitle, p.summary, p.reason ? `เหตุผล: ${p.reason}` : ''].filter(Boolean).join(' - ')
   let recipients: string[]
   if (p.projectId) {
-    recipients = await projectPms(ctx, p.projectId)
+    recipients = await projectPms(ctx, p.projectId, p.workItemId)
     if (!recipients.length) recipients = await admins(ctx)
   } else if (p.kind === 'create_project') {
     // Only administrators create projects.
@@ -401,7 +415,7 @@ export async function notifySentBack(
   t: { projectId: string; workItemId: string; toName: string; reason: string; people: string[]; count: number },
 ): Promise<void> {
   const itemTitle = await workItemTitle(ctx, t.workItemId)
-  for (const personId of new Set([...t.people, ...(await projectPms(ctx, t.projectId))])) {
+  for (const personId of new Set([...t.people, ...(await projectPms(ctx, t.projectId, t.workItemId))])) {
     await notify(ctx, {
       personId,
       kind: 'request_update',

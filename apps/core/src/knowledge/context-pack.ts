@@ -232,6 +232,11 @@ export type RunCode = {
     path: string
     webUrl: string
     defaultBranch: string | null
+    /**
+     * D3 (core 1.45): the branch to start from and merge into when it is not the default branch: the item's stream
+     * branch (`stream/<key>`) in stream mode. Absent or null: the default branch.
+     */
+    baseBranch?: string | null
     issueIid: number | null
     issueUrl: string | null
     /** The repo's GitLab host (`gitlab.example.org`, a non-default port kept): runner configs key clones by `<host>/<path>`. */
@@ -242,6 +247,8 @@ export type RunCode = {
     devProfile?: DevProfile | null
   }[]
   branch: string
+  /** §4.4: the feature flag the item's change hides behind (set by a person on the item), or absent. */
+  featureFlag?: string | null
   /**
    * D12/D13 (core 1.42): whether an admin allows checks outside a sandbox container, and the hosts besides loopback a
    * dev profile's app address may use for screenshots (the project's test environment).
@@ -251,9 +258,17 @@ export type RunCode = {
 
 /** The `# Code` section of a runner's pack: where to work and which issue the merge request closes. */
 export function renderCode(code: RunCode): string {
-  const lines = ['# Code', '', `Branch: \`${code.branch}\` (core opens the merge request; never push the default branch)`, '']
+  const base = code.repos.find((r) => r.baseBranch)?.baseBranch ?? null
+  const lines = [
+    '# Code',
+    '',
+    `Branch: \`${code.branch}\` (core opens the merge request; never push the default branch${base ? ` or \`${base}\`` : ''})`,
+    ...(base ? [`Base: \`${base}\`: this work item's stream works on its own branch; start from it and merge into it.`] : []),
+    ...(code.featureFlag ? [`Feature flag: \`${code.featureFlag}\`. Put the new behaviour behind this flag, off by default, so the change can merge before it is released.`] : []),
+    '',
+  ]
   for (const r of code.repos) {
-    lines.push(`- ${oneLine(r.path)} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}`)
+    lines.push(`- ${oneLine(r.path)} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}${r.baseBranch ? `, base branch ${r.baseBranch}` : ''}`)
     if (r.issueUrl) lines.push(`  Issue #${r.issueIid}: ${r.issueUrl}`)
   }
   if (!code.repos.length) lines.push('No repository is linked to this work item.')

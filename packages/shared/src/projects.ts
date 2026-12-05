@@ -67,7 +67,10 @@ export const Project = z.object({
   knowledgeReviewDays: z.number().int().default(90),
   /** Scheduled knowledge refresh by a runner agent (D7): null follows the default, on for `auto-assign` projects. */
   knowledgeRefresh: z.boolean().nullable().default(null),
+  /** Large projects D3 (`release` mode): a release cuts `release/<x.y>` from the default branch when it is frozen. */
+  releaseBranches: z.boolean().default(false),
   /** Monthly runner minutes for agent tasks (D10); null = no limit. */
+
   runnerMinutesBudget: z.number().int().nullable().default(600),
   /** May agent tasks run commands (tests, scripts) on the runner (D5)? On by default; the ceiling for every preset (D3). */
   agentExec: z.boolean().default(true),
@@ -168,6 +171,7 @@ export const ProjectPatch = z
     clinical: z.boolean(),
     workflowSettings: ProjectWorkflowSettings,
     chatAgent: ProjectChatAgent,
+    releaseBranches: z.boolean(),
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })

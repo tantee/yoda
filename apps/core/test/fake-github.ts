@@ -10,11 +10,13 @@ import type { AddressInfo } from 'node:net'
 
 export type FakeRepo = { id: number; full_name: string; default_branch: string; size: number; pushed_at: string; installation?: number }
 export type FakeIssue = { number: number; title: string; body: string; login: string; pull?: boolean }
-export type FakePull = { number: number; title: string; body: string; state: 'open' | 'closed'; merged: boolean; draft: boolean; head: string; sha: string; headRepo: number | null }
+export type FakePull = { number: number; title: string; body: string; state: 'open' | 'closed'; merged: boolean; draft: boolean; head: string; sha: string; headRepo: number | null; files?: string[] }
 
 export class FakeGitHub {
   url = ''
   private server!: Server
+  /** Canned answers: method, path (or a pattern), status and body (or a function of the request body). */
+  stubs: { method: string; path: string | RegExp; status: number; body?: unknown }[] = []
   readonly requests: { method: string; path: string; auth: string; body: unknown }[] = []
   readonly repos: FakeRepo[] = []
   readonly issues = new Map<number, FakeIssue[]>()
@@ -132,6 +134,9 @@ export class FakeGitHub {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(data === undefined ? '' : JSON.stringify(data))
     }
+    // Canned answers a test sets for endpoints the fake does not model (phase C: health, merge, branches, tags).
+    const stub = this.stubs.find((x) => x.method === method && (typeof x.path === 'string' ? x.path === path : x.path.test(path!)))
+    if (stub) return send(stub.status, typeof stub.body === 'function' ? (stub.body as (b: unknown) => unknown)(body) : stub.body)
     if (this.failNext && this.failNext.count > 0) {
       this.failNext.count--
       return send(this.failNext.status, { message: 'injected failure' })
@@ -248,6 +253,10 @@ export class FakeGitHub {
         return send(200, pulls.filter((x) => (!head || x.head === head) && (q.get('state') !== 'open' || x.state === 'open')).map((x) => this.pullJson(repo!, x)))
       }
       const pull = pulls.find((x) => x.number === Number(rest[1]))
+      if (pull && rest[2] === 'files' && method === 'GET') {
+        const page = Number(q.get('page') ?? 1)
+        return send(200, (pull.files ?? []).slice((page - 1) * 100, page * 100).map((filename) => ({ filename })))
+      }
       return pull ? send(200, this.pullJson(repo, pull)) : send(404, { message: 'Not Found' })
     }
     if (rest[0] === 'commits' && rest[2] === 'check-runs') return send(200, { total_count: 0, check_runs: this.checkRuns.get(rest[1]!) ?? [] })

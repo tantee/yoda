@@ -4,6 +4,62 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.45.0 — 2026-12-05
+
+**Streams and release management** (large-project phase C): a project can be split into streams with their own
+leads; every item's merge request shows how far it is behind its target branch and whether it conflicts; a release
+view proposes the merge order, the version and the changelog, and after a person confirms, Yoda merges, cuts the
+branch, tags and publishes the release through GitLab or GitHub. Upgrading runs one migration
+(`0061_streams_releases`: `streams`, `releases`, `release_items`, the items' stream, feature flag and breaking mark,
+merge request health columns, and the project's release-branches setting). Runners need 1.45.0 only for items in a
+stream that uses its own branch; trunk-based work runs on older runners as before.
+
+- **Streams (D1, D2).** A project's new **สายงาน** tab lists its streams (one level, optional): Thai and English
+  name, a key, a lead, a status (planning, active, awaiting release, released, paused) and item counts. A PM creates
+  and edits them; the lead must be a project member. A stream lead runs the stream's items like a PM (assign, edit,
+  move, cancel, release planning for those items) but never approves in place of a policy role, and cannot change
+  the stream's lead or branching. When every item is done the tab suggests *awaiting release*. An item's stream,
+  feature flag and *breaking* mark are set from the item page.
+- **Trunk-based by default, stream branches opt-in (D3).** Items merge into the default branch, ideally behind the
+  feature flag the item names (the AI is told the flag and the base branch in its context pack). A stream can use
+  its own branch `stream/<key>` instead: a PM or the lead creates it in every repository from the tab, after which
+  code tasks branch from it and their merge requests target it. The branching cannot change once the branch exists.
+- **Branch health and update on demand (D4, D5 detection).** Each open merge request records its target branch, how
+  many commits it is behind, whether it conflicts, and which other open merge requests change the same files. It is
+  refreshed on webhooks, after a merge into its target, and in a nightly sweep (04:45). The item's **Code** card
+  shows it; a DEV, a PM or the stream lead presses **อัปเดตจาก main** to merge the target into the item's branch
+  (GitLab: through a short-lived merge request; GitHub: *update branch*). A conflict is shown, never resolved
+  (AI conflict resolution is phase D).
+- **Release view (D6, D7).** A project's **รุ่น** tab and release page: add items one by one or a whole stream, hold
+  an item out (with a reason; its feature flag is listed to keep off), freeze (cutting `release/x.y` when the
+  project's **ตัดสาขา release/x.y ตอนล็อกรุ่น** is on), and see each item's status (ready to merge, merged, ready to
+  ship, blocked with the reason). Yoda proposes the merge order (fixes first, no overlap first, fewer files, breaking
+  last) with the reason per item; a person reorders, skips or marks items done on the host, then confirms. Yoda
+  merges one item at a time, waits for running pipelines, and stops at the first refusal with the host's reason;
+  protected branches and the host's approvals still apply. Yoda suggests the version (semver from the previous release: breaking → major, a feature →
+  minor, else patch) and drafts the changelog in Thai and English (AI when allowed for the project, otherwise from
+  the item list; a sensitive defect gets a neutral line). A PM tags `v<version>` in every repository and creates the
+  host release with the changelog, or records a tag made by hand. Every action is an audit event with its actor.
+- **A release merge never stands in for a review (security review).** An item is *ready to merge* only when every
+  review and approval of its workflow up to the code is done: the current attempt, approved by a person (never the
+  system), the code review by someone other than the implementer and the requester and of the commits the merge
+  request is at now, policy floors by people their rules allow, and no rework under way. Only a PM or an admin
+  confirms, never for an item they implemented (or requested, on a policy workflow). The confirmation is bound to each
+  merge request's head commit and each target branch's head as shown; it expires after an hour, and a push to either
+  side, a lost PM role or a gate that no longer holds stops the run for a new confirmation. Yoda merges with the
+  host's sha-pinned merge. A release merge never approves a code review: an open one is marked *merged by a release,
+  review missing* (`code.review_missing`) and holds the item. Into a production-bound branch (the branch the
+  repository's production readiness check names, or the default branch of a production workflow) the readiness check
+  must pass and the confirmer must not be the reviewer. Items cannot be removed or added while a merge runs. Tags
+  point at the exact commit of the release's last merge (a branch that moved on is not tagged). The audit records the
+  confirmed heads and target commits, each merge's before and after commits, the tagged commits and the published
+  notes, with the confirming person as the actor. Patient-data and access items get a neutral changelog line (before
+  any AI drafting, never for a no-AI project), the tag refuses notes naming them, and a public repository needs an
+  acknowledgement. GitLab webhooks now record the merge request's head commit.
+- **Host tokens.** The release actions write to the code host: GitLab needs the `api` scope with Developer access, no
+  more (where a branch or tag is protected for Maintainers, a person merges or tags on the host); a GitHub App asks for `contents: write` only on those calls (the Yoda App
+  manifest already grants it), and a GitHub token needs `contents` and `pull_requests` write.
+
 ## 1.44.0 — 2026-12-04
 
 **Runner continuity** (large-project phase B): follow-ups on AI code go back to the runner that wrote it and continue

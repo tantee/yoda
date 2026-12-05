@@ -56,6 +56,7 @@ import { aiTitleOf } from '../defects/ai-view.js'
 import { packFiles } from './run-files.js'
 import { keepsSessions, packSession, recordSession } from './sessions.js'
 
+import { baseBranchFor } from '../streams/service.js'
 export type { RunCode }
 
 /** Runner calls that read knowledge may embed the query. */
@@ -88,7 +89,7 @@ async function capabilityOf(tx: Tx, item: WorkItemRow, task: { stepKey: string; 
   return def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.capability ?? null
 }
 
-async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' | 'title' | 'projectId'>): Promise<RunCode> {
+async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' | 'title' | 'projectId' | 'streamId' | 'featureFlag'>): Promise<RunCode> {
   const rows = await db
     .select({
       repoId: projectRepos.id,
@@ -116,9 +117,12 @@ async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' |
   const [settings] = await db.select({ allow: runnerSettings.allowUnsandboxedChecks }).from(runnerSettings).where(eq(runnerSettings.id, 1))
   const testEnv = await getTestEnvironment(db, item.projectId)
   const previewHost = testEnv ? hostnameOf(testEnv.url) : null
+  // D3: a stream-mode item starts from and merges into its stream branch.
+  const baseBranch = await baseBranchFor(db, item)
   return {
-    repos: rows.map((r) => ({ ...r, host: hostOf(r.webUrl) })),
+    repos: rows.map((r) => ({ ...r, host: hostOf(r.webUrl), ...(baseBranch ? { baseBranch } : {}) })),
     branch: branchFor(item.id, await aiTitleOf(db, item, 'en')),
+    ...(item.featureFlag ? { featureFlag: item.featureFlag } : {}),
     checks: { allowUnsandboxed: settings?.allow ?? false, previewHosts: previewHost ? [previewHost] : [] },
   }
 }

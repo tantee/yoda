@@ -29,7 +29,7 @@ const call = (who: Who, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url
 const approve = { text: '', decision: 'approve' }
 
 /** Delivers a merge_request hook and runs the jobs it queued (gitlab-mr-effect included). */
-async function mrHook(o: { workItemId: string; project?: number; iid?: number; state?: string; draft?: boolean }) {
+async function mrHook(o: { workItemId: string; project?: number; iid?: number; state?: string; draft?: boolean; sha?: string }) {
   const project = o.project ?? 11
   const iid = o.iid ?? 5
   const res = await app.inject({
@@ -49,6 +49,7 @@ async function mrHook(o: { workItemId: string; project?: number; iid?: number; s
         description: '',
         source_project_id: project,
         ...(o.draft !== undefined ? { draft: o.draft } : {}),
+        ...(o.sha ? { last_commit: { id: o.sha } } : {}),
       },
     }),
   })
@@ -188,6 +189,18 @@ describe('merge request effects', () => {
       expect(await accepted(id, 'merged_in_gitlab')).toHaveLength(1)
       expect(await accepted(id, 'mr_opened_in_gitlab')).toHaveLength(1)
       expect(await pendingAdvance(id)).toHaveLength(1)
+    })
+
+    it('a person’s code review approval records the commits it approved (the release merge gate reads them)', async () => {
+      const id = await itemInDev()
+      await mrHook({ workItemId: id, sha: 'a1b2c3d4' })
+      const review = (await latest(id, 'review-code'))!
+      if (review.state === 'proposed') expect((await call(pm, 'POST', `/tasks/${review.id}/assign`, { personId: dev.id })).statusCode).toBe(200)
+      await submit(id, 'review-code', dev, approve)
+      const [ev] = await app.deps.db.select().from(events).where(and(eq(events.taskId, review.id), eq(events.type, 'task.accepted')))
+      const m = await mrRow(5)
+      expect(m.headSha).toBe('a1b2c3d4')
+      expect(ev).toMatchObject({ actorKind: 'person', actorId: dev.id, payload: { heads: { [m.id]: 'a1b2c3d4' } } })
     })
 
     it('a merge without an earlier opened delivery accepts implement and review in one go', async () => {

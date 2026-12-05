@@ -25,6 +25,8 @@ const searchHit = (q: string, i: Issue) => {
 
 /** In-memory GitLab REST v4 stand-in for tests. The token is only checked, never stored. */
 export class FakeGitLab {
+  /** Canned answers: method, path (or a pattern), status and body (or a function of the request body). */
+  stubs: { method: string; path: string | RegExp; status: number; body?: unknown }[] = []
   readonly requests: FakeRequest[] = []
   readonly projects: Project[] = []
   readonly issues = new Map<number, Issue[]>()
@@ -153,6 +155,9 @@ export class FakeGitLab {
       await new Promise((r) => setTimeout(r, this.delay!.ms))
     }
     if (this.token !== null && tokenHeader !== this.token) return send(401, { message: '401 Unauthorized' })
+    // Canned answers a test sets for endpoints the fake does not model (phase C: health, merge, branches, tags).
+    const stub = this.stubs.find((x) => x.method === method && (typeof x.path === 'string' ? x.path === path : x.path.test(path!)))
+    if (stub) return send(stub.status, typeof stub.body === 'function' ? (stub.body as (b: unknown) => unknown)(body) : stub.body)
     if (this.fails && this.fails.count > 0) {
       this.fails.count--
       return send(this.fails.status, { message: 'injected failure' }, this.fails.retryAfter === undefined ? {} : { 'retry-after': String(this.fails.retryAfter) })

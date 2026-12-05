@@ -24,7 +24,7 @@ const statusError = ref('')
 const knowledgeTotal = ref<number | null>(null)
 /** Bumped by the overdue KPI: the work items tab turns its overdue filter on. */
 const overdueRequest = ref(0)
-const TABS = ['status', 'items', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai'] as const
+const TABS = ['status', 'items', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai'] as const
 // Only staff reach project pages (a staff path), so the status tab is the default.
 const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
 const statusTab = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
@@ -186,6 +186,10 @@ useLiveEvents((e) => {
             <v-tab value="items" data-testid="tab-items">
               {{ t('projects.tabs.items') }}<span v-if="activeItems !== null" class="count-pill ml-2">{{ activeItems }}</span>
             </v-tab>
+            <template v-if="!shared">
+              <v-tab value="streams" data-testid="tab-streams">{{ t('projects.tabs.streams') }}</v-tab>
+              <v-tab value="releases" data-testid="tab-releases">{{ t('projects.tabs.releases') }}</v-tab>
+            </template>
             <v-tab value="overview" data-testid="tab-overview">{{ t('projects.tabs.overview') }}</v-tab>
             <v-tab value="repos" data-testid="tab-repos">
               {{ t('projects.tabs.repos') }}<span v-if="status" class="count-pill ml-2">{{ status.repos.length }}</span>
@@ -232,6 +236,12 @@ useLiveEvents((e) => {
             @create="createOpen = true"
             @retry="loadItems"
           />
+        </v-window-item>
+        <v-window-item value="streams">
+          <ProjectStreamsTab v-if="tab === 'streams' && !shared" :project-id="id" :members="project.members" :can-manage="canManage" :me-id="me?.id ?? null" @changed="loadItems" />
+        </v-window-item>
+        <v-window-item value="releases">
+          <ProjectReleasesTab v-if="tab === 'releases' && !shared" :project-id="id" :can-manage="canManage" :release-branches="project.releaseBranches" @changed="load" />
         </v-window-item>
         <v-window-item value="overview">
           <ProjectMembersTab :project="project" :people="people" :can-manage="canManage" @changed="load" />

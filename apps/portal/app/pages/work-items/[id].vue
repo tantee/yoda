@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Discussion, MoveWorkItemsResult, ProjectDetail, Task, WorkItemDetail, WorkItemEventsPage, WorkflowSwitchResult, WorkflowTemplateSummary } from '@yoda/shared'
+import type { Discussion, MoveWorkItemsResult, ProjectDetail, Stream, Task, WorkItemDetail, WorkItemEventsPage, WorkflowSwitchResult, WorkflowTemplateSummary } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { localized } from '~/utils/localized'
 import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
@@ -49,7 +49,11 @@ function openSession(x: Task) {
 }
 
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
-const canManage = computed(() => !!me.value?.isAdmin || isPm.value)
+/** Large projects: the project's streams (สายงาน); the item's stream lead acts like the PM on it (D2, never on floors). */
+const streams = ref<Stream[]>([])
+const itemStream = computed(() => streams.value.find(s => s.id === item.value?.streamId) ?? null)
+const isLead = computed(() => !!itemStream.value && itemStream.value.leadId === me.value?.id && !!project.value?.members.some(m => m.personId === me.value?.id))
+const canManage = computed(() => !!me.value?.isAdmin || isPm.value || isLead.value)
 const isDev = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('DEV')))
 const isMember = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id))
 const canRaise = computed(() => !!item.value && item.value.state === 'active' && (!!me.value?.isAdmin || isMember.value))
@@ -160,6 +164,13 @@ async function load() {
         project.value = await api<ProjectDetail>(`/projects/${loaded.projectId}`)
       } catch {
         project.value = null
+      }
+    }
+    if (me.value?.isStaff && project.value?.kind !== 'shared') {
+      try {
+        streams.value = await api<Stream[]>(`/projects/${loaded.projectId}/streams`)
+      } catch {
+        streams.value = []
       }
     }
     if (!templates.value.length) {
@@ -277,6 +288,13 @@ async function cancelItem() {
   if (ok) cancelOpen.value = false
 }
 const setTargetDate = (targetDate: string | null) => act(() => api(`/work-items/${id}`, { method: 'PATCH', body: { targetDate } }))
+/** D1/D3/D7: the PM moves items between streams (a lead between the streams they lead); flags: also the owner and DEVs. */
+const ledStreams = computed(() => (me.value?.isAdmin || isPm.value ? streams.value : streams.value.filter(s => s.leadId === me.value?.id)))
+const canStream = computed(() => isActive.value && streams.value.length > 0 && (!!me.value?.isAdmin || isPm.value || (isLead.value && ledStreams.value.length > 0)))
+const canFlags = computed(() => isActive.value && (canManage.value || isDev.value || (item.value?.ownerId === me.value?.id && isMember.value)))
+const saveStreamFlags = (patch: Record<string, unknown>) => act(() => api(`/work-items/${id}`, { method: 'PATCH', body: patch })).then(async (ok) => {
+  if (ok) await load()
+})
 // Dialog errors show inside the dialog only, and go away with it.
 watch([cancelOpen, reopenOpen, sendBackOpen], ([c, r, b]) => {
   if (!c && !r && !b) error.value = ''
@@ -557,6 +575,27 @@ useLiveEvents((e) => {
                   </span>
                   <WorkItemTargetDateMenu v-if="canSetTarget" :value="item.targetDate" :busy="busy" @save="setTargetDate" />
                 </dd>
+                <template v-if="streams.length || item.featureFlag || item.breaking">
+                  <dt>{{ t('streams.stream') }}</dt>
+                  <dd class="wi-facts__target" data-testid="item-stream">
+                    <span class="d-inline-flex flex-wrap align-center ga-1">
+                      <span :class="{ 'text-medium-emphasis': !item.streamName }">{{ item.streamName ?? t('streams.general') }}</span>
+                      <v-chip v-if="item.featureFlag" size="x-small" variant="tonal" prepend-icon="mdi-flag-outline" data-testid="item-flag-chip"><code>{{ item.featureFlag }}</code></v-chip>
+                      <v-chip v-if="item.breaking" size="x-small" color="warning" variant="tonal" data-testid="item-breaking-chip">{{ t('streams.breakingChip') }}</v-chip>
+                    </span>
+                    <WorkItemStreamFlagsMenu
+                      v-if="canStream || canFlags"
+                      :stream-id="item.streamId"
+                      :feature-flag="item.featureFlag"
+                      :breaking="item.breaking"
+                      :streams="ledStreams"
+                      :can-stream="canStream"
+                      :can-flags="canFlags"
+                      :busy="busy"
+                      @save="saveStreamFlags"
+                    />
+                  </dd>
+                </template>
                 <dt>{{ t('workItems.template') }}</dt>
                 <dd>{{ templateName }}</dd>
                 <dt>{{ t('workItems.side.created') }}</dt>
@@ -583,6 +622,7 @@ useLiveEvents((e) => {
             :work-item-id="item.id"
             :project-id="item.projectId"
             :can-manage="canManage"
+            :can-update-branch="canManage || isDev"
             :active="isActive"
             @changed="load"
           />

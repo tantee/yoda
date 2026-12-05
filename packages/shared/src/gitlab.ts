@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MrHealth } from './streams.js'
 import { DevProfile } from './run-tests.js'
 
 const uuid = z.string().uuid()
@@ -75,6 +76,8 @@ export const MergeRequest = z.object({
   sourceBranch: z.string(),
   pipeline: PipelineStatus.default('none'),
   updatedAt: z.string(),
+  /** Large projects §4.3: behind, conflicts, overlaps with other open merge requests (absent from older responses). */
+  health: MrHealth.optional(),
 })
 export type MergeRequest = z.infer<typeof MergeRequest>
 

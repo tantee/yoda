@@ -1,6 +1,6 @@
 import type { PipelineStatus } from '@yoda/shared'
-import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection } from '../code-hosts/host.js'
-import { GitHubError, type GitHubAs, type GitHubClient } from './client.js'
+import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth } from '../code-hosts/host.js'
+import { CORE_PERMISSIONS, GitHubError, type GitHubAs, type GitHubClient } from './client.js'
 
 /**
  * The `CodeHost` adapter for GitHub (docs/design/code-hosts-proposal.md §4.2). Repos are addressed by `owner/repo`
@@ -8,7 +8,7 @@ import { GitHubError, type GitHubAs, type GitHubClient } from './client.js'
  * `GET /repos/{owner}/{repo}/installation` when the repo is linked); a token connection uses its token everywhere.
  */
 
-type GhRepo = { id: number; full_name: string; html_url: string; default_branch?: string | null; pushed_at?: string | null; size?: number }
+type GhRepo = { id: number; full_name: string; html_url: string; default_branch?: string | null; pushed_at?: string | null; size?: number; private?: boolean; visibility?: string }
 type GhIssue = { number: number; html_url: string; title: string; body?: string | null; pull_request?: unknown; user?: { login?: string } | null }
 type GhPull = {
   number: number
@@ -106,6 +106,15 @@ export class GitHubHost implements CodeHost {
     if (!this.client.isApp) return undefined
     if (!repo?.installationId) throw new GitHubError('GitHub App repo without an installation', null, 'forbidden')
     return { installation: repo.installationId, repositoryIds: [repo.externalId] }
+  }
+
+  /**
+   * Phase C writes (update branch, merge, branch, tag, release) need `contents: write`, which core's narrowed token
+   * never carries: these calls ask for it on top of `CORE_PERMISSIONS`, for that one repository only.
+   */
+  private asWrite(repo: HostRepoRef): GitHubAs | undefined {
+    const a = this.as(repo)
+    return a && typeof a === 'object' ? { ...a, permissions: { ...CORE_PERMISSIONS, contents: 'write' } } : a
   }
 
   /** The App's bot login, `<slug>[bot]` (from the connection, else `GET /app`, the one call the App JWT may make). */
@@ -353,6 +362,86 @@ export class GitHubHost implements CodeHost {
       if (list.length < 100) return { headSha: pr.head.sha, files: [...files] }
     }
     throw new GitHubError('too many files', 400, 'bad_request')
+  }
+
+  async changeRequestHealth(repo: HostRepoRef, n: number): Promise<HostChangeRequestHealth> {
+    const as = this.as(repo)
+    const pr = (await this.client.request<GhPull & { mergeable?: boolean | null; mergeable_state?: string }>('GET', `/repos/${enc(repo.path)}/pulls/${n}`, undefined, { as })).data
+    let behindBy: number | null = null
+    try {
+      const cmp = (await this.client.request<{ behind_by?: number }>('GET', `/repos/${enc(repo.path)}/compare/${encodeURIComponent(pr.base.ref)}...${encodeURIComponent(pr.head.sha)}?per_page=1`, undefined, { as })).data
+      behindBy = typeof cmp.behind_by === 'number' ? cmp.behind_by : null
+    } catch {
+      behindBy = null
+    }
+    // `mergeable` is null while GitHub computes it: "not known yet".
+    const conflicts = pr.mergeable === null || pr.mergeable === undefined ? (pr.mergeable_state === 'dirty' ? true : null) : !pr.mergeable || pr.mergeable_state === 'dirty'
+    return { targetBranch: pr.base.ref, behindBy, conflicts, headSha: pr.head.sha, state: pr.merged_at ? 'merged' : pr.state }
+  }
+
+  /** D4 on GitHub: "Update branch" merges the base into the head (a merge commit); a conflict is a 422. */
+  async updateChangeRequestBranch(repo: HostRepoRef, n: number, input: { headSha: string | null }): Promise<{ updated: boolean; conflicts: boolean }> {
+    try {
+      await this.client.request('PUT', `/repos/${enc(repo.path)}/pulls/${n}/update-branch`, input.headSha ? { expected_head_sha: input.headSha } : {}, { as: this.asWrite(repo) })
+      return { updated: true, conflicts: false }
+    } catch (err) {
+      if (err instanceof GitHubError && err.status === 422 && /conflict/i.test((err as GitHubError & { reason?: string }).reason ?? err.message)) return { updated: false, conflicts: true }
+      throw err
+    }
+  }
+
+  async mergeChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<{ sha: string | null }> {
+    const r = (await this.client.request<{ merged?: boolean; sha?: string | null }>('PUT', `/repos/${enc(repo.path)}/pulls/${n}/merge`, { merge_method: 'merge', ...(sha ? { sha } : {}) }, { as: this.asWrite(repo) })).data
+    if (r.merged === false) throw new GitHubError('pull request not merged', 405, 'bad_request')
+    return { sha: r.sha ?? null }
+  }
+
+  private async refSha(repo: HostRepoRef, ref: string): Promise<string> {
+    if (/^[0-9a-f]{40}$/i.test(ref)) return ref
+    const c = (await this.client.request<{ sha: string }>('GET', `/repos/${enc(repo.path)}/commits/${encodeURIComponent(ref)}`, undefined, { as: this.as(repo) })).data
+    return c.sha
+  }
+
+  async createBranch(repo: HostRepoRef, name: string, ref: string): Promise<{ created: boolean }> {
+    const sha = await this.refSha(repo, ref)
+    try {
+      await this.client.request('POST', `/repos/${enc(repo.path)}/git/refs`, { ref: `refs/heads/${name}`, sha }, { as: this.asWrite(repo) })
+      return { created: true }
+    } catch (err) {
+      if (err instanceof GitHubError && err.status === 422) {
+        await this.client.request('GET', `/repos/${enc(repo.path)}/git/ref/heads/${name.split('/').map(encodeURIComponent).join('/')}`, undefined, { as: this.as(repo) })
+        return { created: false }
+      }
+      throw err
+    }
+  }
+
+  async createTag(repo: HostRepoRef, tag: string, ref: string): Promise<{ sha: string | null }> {
+    const sha = await this.refSha(repo, ref)
+    await this.client.request('POST', `/repos/${enc(repo.path)}/git/refs`, { ref: `refs/tags/${tag}`, sha }, { as: this.asWrite(repo) })
+    return { sha }
+  }
+
+  async createRelease(repo: HostRepoRef, tag: string, name: string, notes: string): Promise<{ url: string | null }> {
+    const r = (await this.client.request<{ html_url?: string }>('POST', `/repos/${enc(repo.path)}/releases`, { tag_name: tag, name, body: notes }, { as: this.asWrite(repo) })).data
+    return { url: r.html_url ?? null }
+  }
+
+  async tagCommit(repo: HostRepoRef, tag: string): Promise<string> {
+    const ref = (await this.client.request<{ object: { sha: string; type: string } }>('GET', `/repos/${enc(repo.path)}/git/ref/tags/${tag.split('/').map(encodeURIComponent).join('/')}`, undefined, { as: this.as(repo) })).data
+    if (ref.object.type !== 'tag') return ref.object.sha
+    const annotated = (await this.client.request<{ object: { sha: string } }>('GET', `/repos/${enc(repo.path)}/git/tags/${ref.object.sha}`, undefined, { as: this.as(repo) })).data
+    return annotated.object.sha
+  }
+
+  async branchHead(repo: HostRepoRef, branch: string): Promise<string> {
+    const ref = (await this.client.request<{ object: { sha: string } }>('GET', `/repos/${enc(repo.path)}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, undefined, { as: this.as(repo) })).data
+    return ref.object.sha
+  }
+
+  async repoIsPublic(repo: HostRepoRef): Promise<boolean> {
+    const r = (await this.client.request<GhRepo>('GET', `/repos/${enc(repo.path)}`, undefined, { as: this.as(repo) })).data
+    return r.private === false || r.visibility === 'public'
   }
 
   async commitContains(repo: HostRepoRef, ancestor: string, head: string): Promise<boolean> {

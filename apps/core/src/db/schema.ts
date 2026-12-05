@@ -38,6 +38,9 @@ import {
   type RunnerPoll,
   type SessionDigest,
   ReviewCommentState,
+  StreamStatus,
+  BranchMode,
+  ReleaseState,
   AuthorKind,
   ChannelName,
   ConversationKind,
@@ -154,6 +157,8 @@ export const projects = pgTable(
     knowledgeReviewDays: integer('knowledge_review_days').notNull().default(90),
     /** Scheduled knowledge refresh (D7); null = the default (on for auto-assign, off for propose). */
     knowledgeRefresh: boolean('knowledge_refresh'),
+    /** Large projects D3: releases cut `release/<x.y>` at freeze. */
+    releaseBranches: boolean('release_branches').notNull().default(false),
     /** Monthly runner minutes for agent tasks (D10); null = no limit. */
     runnerMinutesBudget: integer('runner_minutes_budget').default(600),
     /** May agent tasks run commands on the runner (D5); the ceiling for every preset (D3). */
@@ -300,6 +305,12 @@ export const workItems = pgTable(
     adaptations: jsonb('adaptations').$type<ItemAdaptations>().notNull().default(sql`'{"added":[],"skipped":[],"autoSkipped":[]}'::jsonb`),
     /** Large projects D14: the item was sent back from `from` to `to` and returns to `from` once `to` is done. */
     sendBack: jsonb('send_back').$type<SendBackState>(),
+    /** Large projects D1: the stream (สายงาน) of the item, null for "General". */
+    streamId: uuid('stream_id').references((): AnyPgColumn => streams.id, { onDelete: 'set null' }),
+    /** §4.4: the feature flag the change hides behind. */
+    featureFlag: text('feature_flag'),
+    /** D7: the change breaks compatibility (major version). */
+    breaking: boolean('breaking').notNull().default(false),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -307,7 +318,107 @@ export const workItems = pgTable(
   (t) => [
     check('work_items_priority_check', sql`${t.priority} in (${list(Priority.options)})`),
     check('work_items_state_check', sql`${t.state} in (${list(WorkItemState.options)})`),
+    index('work_items_stream_idx').on(t.streamId),
   ],
+)
+
+/** Large projects D1/D2: a stream (สายงาน) inside a project, with its lead and branch mode (D3). */
+export const streams = pgTable(
+  'streams',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    nameTh: text('name_th').notNull(),
+    nameEn: text('name_en').notNull().default(''),
+    description: text('description').notNull().default(''),
+    leadId: uuid('lead_id').references(() => people.id, { onDelete: 'set null' }),
+    status: text('status').notNull().default('planning'),
+    branchMode: text('branch_mode').notNull().default('trunk'),
+    branchCreatedAt: timestamp('branch_created_at', { withTimezone: true }),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('streams_project_key_unique').on(t.projectId, t.key),
+    check('streams_status_check', sql`${t.status} in (${list(StreamStatus.options)})`),
+    check('streams_branch_mode_check', sql`${t.branchMode} in (${list(BranchMode.options)})`),
+    check('streams_key_check', sql`${t.key} ~ '^[a-z0-9][a-z0-9-]{0,39}$'`),
+  ],
+)
+
+/** Large projects §4.4: a release (รุ่น) of a project; its items, merge run, tags and changelog. */
+export const releases = pgTable(
+  'releases',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    version: text('version').notNull(),
+    name: text('name').notNull().default(''),
+    targetDate: date('target_date', { mode: 'string' }),
+    state: text('state').notNull().default('planning'),
+    branch: text('branch'),
+    changelogTh: text('changelog_th').notNull().default(''),
+    changelogEn: text('changelog_en').notNull().default(''),
+    /** The merge run a person confirmed (D6): `{ state, order, done, stoppedAt, reason, by }`. */
+    merge: jsonb('merge').$type<ReleaseMergeRun>().notNull().default(sql`'{"state":"idle","order":[],"done":[],"stoppedAt":null,"reason":null,"by":null}'::jsonb`),
+    /** Per repo: the tag and its host release URL, or a tag recorded as made by hand. */
+    tags: jsonb('tags').$type<ReleaseTagRow[]>().notNull().default(sql`'[]'::jsonb`),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    releasedAt: timestamp('released_at', { withTimezone: true }),
+  },
+  (t) => [
+    unique('releases_project_version_unique').on(t.projectId, t.version),
+    check('releases_state_check', sql`${t.state} in (${list(ReleaseState.options)})`),
+  ],
+)
+
+/**
+ * The confirmed merge run. Security review of #113: the confirmation is bound to the commits the person saw (`heads`:
+ * merge request id → head commit; `targets`: each target branch's commit at confirmation, moved on by each merge Yoda
+ * makes) and lapses at `expiresAt`; `merges` is the last commit each merge produced per repo and branch (the tag goes
+ * there).
+ */
+export type ReleaseMergeRun = {
+  state: 'idle' | 'running' | 'waiting' | 'stopped' | 'done'
+  order: string[]
+  done: string[]
+  stoppedAt: string | null
+  reason: string | null
+  by: string | null
+  confirmedAt?: string | null
+  expiresAt?: string | null
+  heads?: Record<string, string>
+  targets?: ReleaseBranchCommit[]
+  merges?: ReleaseBranchCommit[]
+}
+export type ReleaseBranchCommit = { repoId: string; branch: string; sha: string }
+export type ReleaseTagRow = { repoId: string; repoPath: string; tag: string; sha: string | null; url: string | null; byHand: boolean }
+
+export const releaseItems = pgTable(
+  'release_items',
+  {
+    releaseId: uuid('release_id')
+      .notNull()
+      .references(() => releases.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    position: integer('position'),
+    heldReason: text('held_reason'),
+    heldBy: uuid('held_by').references(() => people.id, { onDelete: 'set null' }),
+    manual: boolean('manual').notNull().default(false),
+    addedBy: uuid('added_by').references(() => people.id, { onDelete: 'set null' }),
+    addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.releaseId, t.workItemId] }), index('release_items_item_idx').on(t.workItemId)],
 )
 
 export const tasks = pgTable(
@@ -800,6 +911,12 @@ export const mergeRequests = pgTable(
     mergeCommitSha: text('merge_commit_sha'),
     draft: boolean('draft').notNull().default(false),
     pipeline: text('pipeline').notNull().default('none'),
+    /** Large projects §4.3: the branch it merges into, and its health as the host last reported it. */
+    targetBranch: text('target_branch'),
+    behindBy: integer('behind_by'),
+    hasConflicts: boolean('has_conflicts').notNull().default(false),
+    changedFiles: text('changed_files').array().notNull().default(sql`'{}'::text[]`),
+    healthCheckedAt: timestamp('health_checked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

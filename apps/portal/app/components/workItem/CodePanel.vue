@@ -3,7 +3,8 @@ import type { Repo, WorkItemCode } from '@yoda/shared'
 import { closesHint, syncStatusKey } from '~/utils/gitlab'
 
 /** Staff only: the work item page is a staff path; requesters never load /work-items/:id/code. */
-const props = defineProps<{ workItemId: string; projectId: string; canManage: boolean; active: boolean }>()
+/** `canUpdateBranch`: a DEV, the PM or the item's stream lead may merge the target into the branch (D4). */
+const props = defineProps<{ workItemId: string; projectId: string; canManage: boolean; active: boolean; canUpdateBranch?: boolean }>()
 /** Review comments were sent to the AI: the page reloads (the code task has a new attempt). */
 const emit = defineEmits<{ changed: [] }>()
 
@@ -153,6 +154,7 @@ onMounted(load)
             {{ repoPath(mr.repoId) }}
             <StatusChip kind="mr" :value="mr.state" size="x-small" data-testid="code-mr-state" :data-state="mr.state" />
           </div>
+          <WorkItemMrHealth v-if="mr.health" :merge-request-id="mr.id" :health="mr.health" :open="mr.state === 'opened'" :can-update="canUpdateBranch && active" @updated="load" />
         </div>
         <WorkItemReviewComments v-if="code.mergeRequests.length" ref="reviewComments" :work-item-id="workItemId" @sent="emit('changed')" />
       </template>

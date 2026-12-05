@@ -3,6 +3,7 @@ import { and, asc, eq, isNotNull } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { codeHostConnections, mergeRequests, projectRepos, tasks, workItemRepos, workItems } from '../db/schema.js'
 import { templateById } from '../workflow/seed.js'
+import { healthOf } from '../streams/health.js'
 
 type Conn = Db | Tx
 
@@ -70,6 +71,7 @@ export async function workItemCode(db: Conn, item: typeof workItems.$inferSelect
     .where(eq(workItemRepos.workItemId, item.id))
     .orderBy(asc(projectRepos.pathWithNamespace), asc(projectRepos.id))
   const mrs = await db.select().from(mergeRequests).where(eq(mergeRequests.workItemId, item.id)).orderBy(asc(mergeRequests.createdAt), asc(mergeRequests.id))
+  const health = await healthOf(db, mrs)
   return {
     repos: links.map((l) => toRepo(l.repo, l.conn)),
     issues: links.map(({ repo, link }) => ({
@@ -91,6 +93,7 @@ export async function workItemCode(db: Conn, item: typeof workItems.$inferSelect
       sourceBranch: m.sourceBranch,
       pipeline: m.pipeline as 'none' | 'pending' | 'running' | 'success' | 'failed' | 'canceled',
       updatedAt: m.updatedAt.toISOString(),
+      health: health.get(m.id),
     })),
     connected,
   }

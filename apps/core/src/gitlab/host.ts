@@ -1,5 +1,5 @@
-import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection } from '../code-hosts/host.js'
-import type { GitLabClient } from './client.js'
+import { decodeFile, HostError, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth } from '../code-hosts/host.js'
+import { GitLabError, type GitLabClient } from './client.js'
 
 /**
  * The `CodeHost` adapter over `GitLabClient` (behaviour as before 1.14: the same calls, the same retries). GitLab
@@ -8,6 +8,8 @@ import type { GitLabClient } from './client.js'
 export class GitLabHost implements CodeHost {
   readonly type = 'gitlab' as const
 
+  /** How long to wait between GitLab's mergeability checks (tests use 0). */
+  pollMs = 1000
   constructor(readonly client: GitLabClient) {}
 
   async whoami() {
@@ -85,6 +87,85 @@ export class GitLabHost implements CodeHost {
 
   async approveChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<void> {
     await this.client.approveMergeRequest(repo.externalId, n, sha)
+  }
+
+  async changeRequestHealth(repo: HostRepoRef, n: number): Promise<HostChangeRequestHealth> {
+    const mr = await this.client.mergeRequestHealth(repo.externalId, n)
+    const status = mr.detailed_merge_status ?? mr.merge_status ?? ''
+    // GitLab computes conflicts lazily: while it is still checking, say "not known".
+    const checking = /checking|unchecked|preparing/.test(status)
+    return {
+      targetBranch: mr.target_branch,
+      behindBy: typeof mr.diverged_commits_count === 'number' ? mr.diverged_commits_count : null,
+      conflicts: checking ? null : !!mr.has_conflicts || status === 'conflict' || status === 'cannot_be_merged',
+      headSha: mr.sha ?? null,
+      state: mr.state,
+    }
+  }
+
+  /**
+   * D4 on GitLab: GitLab has no "merge the target in" call, so Yoda opens a merge request from the target into the item
+   * branch and merges it (a merge commit, no force push); with conflicts it is closed again and nothing changes.
+   */
+  async updateChangeRequestBranch(repo: HostRepoRef, _n: number, input: { sourceBranch: string; targetBranch: string }): Promise<{ updated: boolean; conflicts: boolean }> {
+    const tmp = await this.client.openUpdateMergeRequest(repo.externalId, {
+      sourceBranch: input.targetBranch,
+      targetBranch: input.sourceBranch,
+      title: `Yoda: update ${input.sourceBranch} from ${input.targetBranch}`,
+    })
+    try {
+      for (let i = 0; i < 6; i++) {
+        const h = await this.changeRequestHealth(repo, tmp.iid)
+        if (h.conflicts === true) {
+          await this.client.closeMergeRequest(repo.externalId, tmp.iid).catch(() => undefined)
+          return { updated: false, conflicts: true }
+        }
+        if (h.conflicts === false) break
+        await new Promise((r) => setTimeout(r, this.pollMs))
+      }
+      await this.client.mergeMergeRequest(repo.externalId, tmp.iid, { removeSource: false })
+      return { updated: true, conflicts: false }
+    } catch (err) {
+      await this.client.closeMergeRequest(repo.externalId, tmp.iid).catch(() => undefined)
+      throw err
+    }
+  }
+
+  async mergeChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<{ sha: string | null }> {
+    const mr = await this.client.mergeMergeRequest(repo.externalId, n, { sha, removeSource: true })
+    // The merge commit only: the MR's `sha` is its head, not what the target is at now (a fast-forward merge has no
+    // merge commit; the caller then reads the branch).
+    return { sha: mr.merge_commit_sha ?? null }
+  }
+
+  async branchHead(repo: HostRepoRef, branch: string): Promise<string> {
+    const b = await this.client.getBranch(repo.externalId, branch)
+    if (!b.commit?.id) throw new HostError('branch without a commit', 404, 'not_found')
+    return b.commit.id
+  }
+
+  async repoIsPublic(repo: HostRepoRef): Promise<boolean> {
+    return (await this.client.getProject(repo.externalId)).visibility === 'public'
+  }
+
+  createBranch(repo: HostRepoRef, name: string, ref: string): Promise<{ created: boolean }> {
+    return this.client.createBranch(repo.externalId, name, ref)
+  }
+
+  async createTag(repo: HostRepoRef, tag: string, ref: string, message: string): Promise<{ sha: string | null }> {
+    const t = await this.client.createTag(repo.externalId, tag, ref, message)
+    return { sha: t.commit?.id ?? null }
+  }
+
+  async createRelease(repo: HostRepoRef, tag: string, name: string, notes: string): Promise<{ url: string | null }> {
+    const r = await this.client.createRelease(repo.externalId, { tag, name, description: notes })
+    return { url: r._links?.self ?? null }
+  }
+
+  async tagCommit(repo: HostRepoRef, tag: string): Promise<string> {
+    const t = await this.client.getTag(repo.externalId, tag)
+    if (!t.commit?.id) throw new GitLabError('tag has no commit', 404, 'not_found')
+    return t.commit.id
   }
 
   /** Protected branch (no force push) and protected environment; approvals: the larger of the count and the rules' sum. */

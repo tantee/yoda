@@ -16,6 +16,7 @@ import { templateById } from '../workflow/seed.js'
 import { upsertDeployment } from './environments.js'
 import { queueSweepForRepos } from '../test-env/service.js'
 import { inScope, type RepoScope } from '../code-hosts/connections.js'
+import { queueHealth, queueTargetHealth } from '../streams/health.js'
 
 export type WebhookResult = { ok: true; duplicate?: true; ignored?: true }
 
@@ -310,6 +311,8 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope:
     sourceProjectId: a.source_project_id ?? null,
     draft: a.draft ?? a.work_in_progress ?? undefined,
     scope,
+    // The branch's head commit (a push moves it: a code review approved an earlier one is stale for a release merge).
+    headSha: a.last_commit?.id ?? undefined,
     // The commit on the target branch: the merge commit, the squash commit, or (a fast-forward merge) the head.
     mergeCommitSha: a.state === 'merged' ? (a.merge_commit_sha ?? a.squash_commit_sha ?? a.last_commit?.id ?? null) : null,
   })
@@ -400,6 +403,10 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
     }
     const mr = row!
     rows.push(mr.id)
+    // Large projects §4.3: an open merge request's health (behind, conflicts, files) follows every event of it.
+    if (mr.state === 'opened') queueHealth(ctx, [mr.id])
+    // A merge moves its target: the other open ones into it are now behind.
+    else if (mr.state === 'merged' && prev?.state !== 'merged') await queueTargetHealth(ctx, repo.id, mr.targetBranch)
     if (!mr.workItemId) continue
     const stateChanged = !prev || prev.state !== mr.state
     const newlyLinked = !prev || prev.workItemId !== mr.workItemId

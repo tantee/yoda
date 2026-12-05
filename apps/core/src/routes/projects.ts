@@ -35,6 +35,7 @@ const toProject = (row: ProjectRow): Project =>
     webAllowedDomains: row.webAllowedDomains,
     knowledgeReviewDays: row.knowledgeReviewDays,
     knowledgeRefresh: row.knowledgeRefresh,
+    releaseBranches: row.releaseBranches,
     runnerMinutesBudget: row.runnerMinutesBudget,
     agentExec: row.agentExec,
     agentWriteRepoIds: row.agentWriteRepoIds,
@@ -307,6 +308,8 @@ export function projectRoutes(app: FastifyInstance): void {
       // Knowledge review (D7): the PM or an admin; runner minutes (D10): admins.
       if (patch.knowledgeReviewDays !== undefined) set.knowledgeReviewDays = patch.knowledgeReviewDays
       if (patch.knowledgeRefresh !== undefined) set.knowledgeRefresh = patch.knowledgeRefresh
+      // Large projects D3: release branches at freeze (opt-in): the PM or an admin.
+      if (patch.releaseBranches !== undefined) set.releaseBranches = patch.releaseBranches
       if (patch.runnerMinutesBudget !== undefined) set.runnerMinutesBudget = patch.runnerMinutesBudget
       // Agent tasks may run commands (D5): the PM or an admin; the ceiling for every preset (D3).
       if (patch.agentExec !== undefined) set.agentExec = patch.agentExec

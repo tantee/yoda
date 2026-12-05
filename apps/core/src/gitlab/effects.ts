@@ -5,7 +5,7 @@ import { agentRuns, events, mergeRequests, projectRepos, tasks, workItemRepos } 
 import type { JobRun } from '../jobs/queue.js'
 import { notify, projectPms } from '../notifications/service.js'
 import { endRun } from '../runners/records.js'
-import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
+import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { acceptTaskAsSystem, definitionOf, lockItem, testsFailingEvent, type WorkItemRow } from '../work/engine.js'
 import { implementTask } from './webhook.js'
 
@@ -52,6 +52,27 @@ async function mrEffect(ctx: WorkCtx, mergeRequestId: string): Promise<void> {
   if (!step) return
   const codeKeys = step.tasks.filter((t) => t.capability === 'code-change').map((t) => t.key)
   if (!codeKeys.length) return
+
+  // Security review of PR #113: a merge Yoda made for a release stands in for no task. The gate let it through only
+  // with the code accepted and reviewed by a person; a review still open now is recorded as missing and stays open.
+  const byRelease = mr.state === 'merged' ? await releaseMergeOf(tx, item.id, mr.id) : null
+  if (byRelease) {
+    const reviewKeys = step.tasks.filter((t) => t.type === 'review' && t.dependsOn.some((k) => codeKeys.includes(k))).map((t) => t.key)
+    const review = reviewKeys.length ? await activeTask(tx, item.id, step, reviewKeys) : null
+    if (review) {
+      // Attributed to the person who confirmed the release merge (the merge event's actor), never to the system.
+      const as = byRelease.by ? { ...ctx, actorId: byRelease.by, actorKind: 'person' as const } : ctx
+      await recordEvent(as, {
+        type: 'code.review_missing',
+        projectId: item.projectId,
+        workItemId: item.id,
+        taskId: review.id,
+        reason: 'merged_by_release',
+        payload: { releaseId: byRelease.releaseId, mergeRequestId: mr.id },
+      })
+    }
+    return
+  }
 
   let implementAccepted = false
   const impl = await activeTask(tx, item.id, step, codeKeys)
@@ -136,6 +157,16 @@ async function activeTask(tx: Tx, workItemId: string, step: TemplateStep, keys: 
   return t ?? null
 }
 
+/** The release whose merge run merged this MR (its `code.mr_merged` event names it), else null. */
+async function releaseMergeOf(tx: Tx, workItemId: string, mergeRequestId: string): Promise<{ releaseId: string; by: string | null } | null> {
+  const [row] = await tx
+    .select({ releaseId: sql<string | null>`${events.payload}->>'releaseId'`, by: events.actorId })
+    .from(events)
+    .where(and(eq(events.workItemId, workItemId), eq(events.type, 'code.mr_merged'), sql`${events.payload}->>'mergeRequestId' = ${mergeRequestId}`, sql`${events.payload}->>'releaseId' is not null`))
+    .limit(1)
+  return row?.releaseId ? { releaseId: row.releaseId, by: row.by } : null
+}
+
 /** This MR already accepted a code-change attempt of the work item. */
 async function acceptedImplementBefore(tx: Tx, workItemId: string, mergeRequestId: string): Promise<boolean> {
   const [row] = await tx
@@ -204,7 +235,7 @@ async function implementText(tx: Tx, workItemId: string): Promise<string> {
 /** Closed without merge: nothing in the workflow changes; the PMs and whoever does the code hear about it. */
 async function notifyClosed(ctx: WorkCtx, item: WorkItemRow, mr: MrRow): Promise<void> {
   if (item.state !== 'active') return
-  const people = new Set(await projectPms(ctx, item.projectId))
+  const people = new Set(await projectPms(ctx, item.projectId, item.id))
   const impl = await implementTask(ctx.tx, item.id)
   if (impl?.assigneeId) people.add(impl.assigneeId)
   const title = Array.from(`Merge request ถูกปิดโดยไม่ได้ merge: ${mr.path}!${mr.mrIid} ${mr.title}`).slice(0, 300).join('')

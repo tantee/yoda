@@ -231,7 +231,10 @@ function pickRepo(code: RunCode): { repo: RunCode['repos'][number] | undefined; 
   const repo = code.repos.find((r) => r.defaultBranch) ?? code.repos[0]
   const others = code.repos.filter((r) => r !== repo).map((r) => r.path)
   const note = repo && others.length ? `Note: this runner works one repository per run; it worked ${repo.path} only (also linked: ${others.join(', ')}).` : null
-  return { repo, note }
+  // D3 (core 1.45): a stream-mode item starts from, checks new commits against and never pushes its stream branch;
+  // from here on that branch stands where the default branch does. The runner branch pattern still refuses any push
+  // to a branch that is not the runner's own (the default branch included).
+  return { repo: repo?.baseBranch ? { ...repo, defaultBranch: repo.baseBranch } : repo, note }
 }
 
 class Stop extends Error {

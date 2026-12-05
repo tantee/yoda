@@ -611,15 +611,29 @@ export const WorkItem = z.object({
   openDiscussions: z.number().int(),
   /** Sent back (D14): it returns to `from` once `to` is done; null otherwise. */
   sendBack: SendBackState.nullable().default(null),
+  /** Large projects D1: the stream (สายงาน) the item belongs to; null: "ทั่วไป / General". */
+  streamId: uuid.nullable().default(null),
+  streamName: z.string().nullable().default(null),
+  /** §4.4: the feature flag the new behaviour hides behind (the dev prompt says so); null when none. */
+  featureFlag: z.string().nullable().default(null),
+  /** D7: the change breaks compatibility (the release suggests a major version). */
+  breaking: z.boolean().default(false),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
 export type WorkItem = z.infer<typeof WorkItem>
 
+/** A feature flag name as code uses it (`booking.weekend-clinics`, `NEW_CALENDAR`). */
+export const FEATURE_FLAG = /^[A-Za-z][A-Za-z0-9._:-]{0,79}$/
+
 /** PATCH /work-items/:id (the PM or the owner). `targetDate: null` clears it. */
 export const WorkItemPatch = z
   .object({
     targetDate: IsoDate.nullable().optional(),
+    /** D1: move the item into a stream of its project, or out (null). PM or a stream lead. */
+    streamId: uuid.nullable().optional(),
+    featureFlag: z.string().regex(FEATURE_FLAG).nullable().optional(),
+    breaking: z.boolean().optional(),
   })
   .strict()
 export type WorkItemPatch = z.infer<typeof WorkItemPatch>
@@ -773,6 +787,19 @@ export const EventType = z.enum([
    * a file of a workflow step (payload `{ runId, attachmentId }`).
    */
   'file_template.saved', 'file_template.archived', 'task.text_only', 'run.file', 'attachment.no_ai',
+  /**
+   * Large projects phase C: streams (created, changed, its branch created; an item moved in or out), branch health
+   * (a person updated an item branch from its target, payload `{ mergeRequestId, conflicts? }`), and releases: every
+   * person's action and every host action Yoda took for them (payload `{ releaseId, … }`; D6 "audited").
+   */
+  'stream.created', 'stream.updated', 'stream.branch_created', 'work_item.stream_changed', 'work_item.flags_changed',
+  'code.branch_updated', 'code.branch_update_failed',
+  // Security review of #113: a release merge never stands in for a code review; a review still open at that merge is
+  // recorded and stays open (payload `{ releaseId, mergeRequestId }`).
+  'code.review_missing',
+  'release.created', 'release.updated', 'release.item_added', 'release.item_removed', 'release.item_held', 'release.item_unheld',
+  'release.frozen', 'release.plan_confirmed', 'release.merged', 'release.merge_stopped', 'release.merge_done',
+  'release.tagged', 'release.tag_recorded', 'release.released',
 ])
 export type EventType = z.infer<typeof EventType>
 

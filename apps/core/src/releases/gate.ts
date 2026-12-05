@@ -1,0 +1,98 @@
+import { ACTIVE_TASK_STATES, floorApprovalKeys, type WorkflowTemplateDef } from '@yoda/shared'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import type { Db, Tx } from '../db/client.js'
+import { events, tasks, type workItems } from '../db/schema.js'
+import { ownerFloorBarred } from '../work/assign.js'
+
+type Conn = Db | Tx
+type ItemRow = typeof workItems.$inferSelect
+
+/**
+ * The merge gate (security review of PR #113, finding 1): a release merge never stands in for a review nobody did.
+ * Yoda may merge an item's merge requests only when every review and approval of its workflow up to and including the
+ * code step is done — the current attempt, approved by a person (never the system), the code reviews by someone who is
+ * neither the implementer nor the requester, a policy floor by someone its rules allow — no rework of the code is
+ * under way, and the code review approved exactly the commits the merge requests are at now.
+ *
+ * Returns null when nothing is missing, else the first gap: `rework_active`, `review_pending`, `review_missing`,
+ * `floor_missing`, `review_stale`, `not_independent`.
+ */
+export type GateGap = 'rework_active' | 'review_pending' | 'review_missing' | 'floor_missing' | 'review_stale' | 'not_independent'
+
+export type GateFacts = {
+  gap: GateGap | null
+  /** People who approved the gating reviews and approvals (a release confirmer must be someone else on production). */
+  approvers: string[]
+  /** People who implemented the code (the confirmer must not be one of them). */
+  implementers: string[]
+}
+
+const ACTIVE = new Set<string>(ACTIVE_TASK_STATES)
+
+export async function mergeGate(db: Conn, item: ItemRow, def: WorkflowTemplateDef, openMrs: { id: string; headSha: string | null }[]): Promise<GateFacts> {
+  const codeIdx = def.steps.findIndex((s) => s.tasks.some((t) => t.capability === 'code-change'))
+  if (codeIdx < 0) return { gap: null, approvers: [], implementers: [] }
+  const codeStep = def.steps[codeIdx]!
+  const codeKeys = codeStep.tasks.filter((t) => t.capability === 'code-change').map((t) => t.key)
+  const codeReviewKeys = codeStep.tasks.filter((t) => t.type === 'review' && t.dependsOn.some((k) => codeKeys.includes(k))).map((t) => t.key)
+  const gating = def.steps.slice(0, codeIdx + 1).flatMap((s) => s.tasks.filter((t) => t.type === 'review' || t.type === 'approval'))
+  const floors = floorApprovalKeys(def)
+  const keys = [...new Set([...codeKeys, ...gating.map((t) => t.key)])]
+
+  // The item's own attempts (not superseded, not left behind by a workflow switch); the latest per task.
+  const rows = await db
+    .select({ id: tasks.id, key: tasks.templateTaskKey, attempt: tasks.attempt, state: tasks.state, assigneeId: tasks.assigneeId, result: tasks.result })
+    .from(tasks)
+    .where(and(eq(tasks.workItemId, item.id), inArray(tasks.templateTaskKey, keys), isNull(tasks.supersededAt), isNull(tasks.templateId)))
+  const latest = new Map<string, (typeof rows)[number]>()
+  for (const r of rows) if ((latest.get(r.key)?.attempt ?? 0) < r.attempt) latest.set(r.key, r)
+
+  const ids = [...latest.values()].map((t) => t.id)
+  const evs = ids.length
+    ? await db
+        .select({ taskId: events.taskId, type: events.type, seq: events.seq, actorId: events.actorId, actorKind: events.actorKind, payload: events.payload })
+        .from(events)
+        .where(and(inArray(events.taskId, ids), sql`${events.type} in ('task.created', 'task.accepted')`))
+    : []
+  const lastOf = (taskId: string, type: string) =>
+    evs.filter((e) => e.taskId === taskId && e.type === type).sort((a, b) => Number(b.seq) - Number(a.seq))[0] ?? null
+
+  const implementers = codeKeys.map((k) => latest.get(k)?.assigneeId).filter((x): x is string => !!x)
+  const approvers: string[] = []
+  const out = (gap: GateGap | null): GateFacts => ({ gap, approvers: [...new Set(approvers)], implementers: [...new Set(implementers)] })
+
+  // No rework under way: every code task's latest attempt is accepted.
+  for (const k of codeKeys) {
+    const t = latest.get(k)
+    if (!t || t.state !== 'accepted') return out('rework_active')
+  }
+  const codeAccepted = Math.max(...codeKeys.map((k) => Number(lastOf(latest.get(k)!.id, 'task.accepted')?.seq ?? 0)))
+
+  for (const g of gating) {
+    const t = latest.get(g.key)
+    const floor = floors.has(g.key)
+    if (t && ACTIVE.has(t.state)) return out('review_pending')
+    if (!t) {
+      // A step or optional task never started (skipped) is fine, except a code review or a floor.
+      if (codeReviewKeys.includes(g.key)) return out('review_missing')
+      if (floor) return out('floor_missing')
+      continue
+    }
+    const accepted = lastOf(t.id, 'task.accepted')
+    if (t.state !== 'accepted' || t.result?.decision !== 'approve' || !accepted || accepted.actorKind !== 'person' || !accepted.actorId) {
+      return out(floor ? 'floor_missing' : 'review_missing')
+    }
+    const by = accepted.actorId
+    approvers.push(by)
+    if (codeReviewKeys.includes(g.key)) {
+      // The review of this code: created after the code's last acceptance, by someone independent, of these commits.
+      const created = lastOf(t.id, 'task.created')
+      if (!created || Number(created.seq) < codeAccepted) return out('review_stale')
+      if (implementers.includes(by) || by === item.requesterId) return out('not_independent')
+      const heads = (accepted.payload as { heads?: Record<string, string> } | null)?.heads ?? null
+      if (!heads || openMrs.some((m) => !m.headSha || heads[m.id] !== m.headSha)) return out('review_stale')
+    }
+    if (floor && (ownerFloorBarred(item).includes(by) || implementers.includes(by))) return out('not_independent')
+  }
+  return out(null)
+}

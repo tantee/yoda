@@ -46,6 +46,8 @@ export const RunCode = z.object({
       path: z.string(),
       webUrl: z.string(),
       defaultBranch: z.string().nullable(),
+      /** D3 (core 1.45+): the stream branch to start from and merge into, when not the default branch. */
+      baseBranch: z.string().nullable().optional(),
       issueIid: z.number().int().nullable(),
       issueUrl: z.string().nullable(),
       /** The GitLab host (`gitlab.example.org`) and connection slug (core 1.9+); absent from older cores. */
