@@ -4,7 +4,7 @@ import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, hasNewCommits, headCommit, prepareWorkspace, pushBranch, refreshKeptWorkspace, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
@@ -12,6 +12,7 @@ import { buildAgentPrompt, buildPrompt, followUpPrompt } from './prompt.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
+import { resolutionNotes, resolveChecks } from './resolve.js'
 
 export type WorkDeps = {
   cfg: RunnerConfig
@@ -513,6 +514,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       // A write task (phase 5): this runner must have opted in; its one repository gets a worktree on the task's branch.
       const write = agent.write ?? null
       if (write && !cfg.agentWrite) throw new EnvironmentError('this runner does not take write tasks (agentWrite is off in its config)')
+      // A conflict resolution (phase D): the write branch starts from the item branch, and the target is merged in.
+      const resolve = 'resolve' in agent ? (agent.resolve ?? null) : null
+      if (resolve && !write) throw new Error('a conflict resolution without its branch')
       const repoDirs: { path: string; dir: string }[] = []
       let writable: { repo: RunCode['repos'][number]; ws: Workspace; dir: string } | undefined
       for (const r of pack.code.repos) {
@@ -521,7 +525,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         const branch = own ? write!.branch : pack.code.branch
         const ws = resuming
           ? await reuseWorkspace(cfg, r, branch, { runId, detach: !own })
-          : await withRepoLock(r.path, () => prepareWorkspace(cfg, r, branch, { runId, detach: !own }))
+          : await withRepoLock(r.path, () => prepareWorkspace(cfg, r, branch, { runId, detach: !own, ...(own && resolve ? { base: resolve.itemBranch } : {}) }))
         if (!ws) return await lost(`the worktree of ${r.path} is gone`)
         agentSpaces.push({ key: r.path, ws })
         repoDirs.push({ path: r.path, dir: relative(runDir, ws.dir) })
@@ -534,6 +538,24 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       if (deps.signal?.aborted) {
         await release(false, 'runner_stopped')
         return stopped()
+      }
+      let merge: MergeStart | null = null
+      if (resolve && writable) {
+        if (resolve.checksOnly) {
+          // After a person's edit: the checks at the branch head, nothing else (no merge, no agent, no push).
+          const head = await headCommit(writable.ws)
+          const c = await resolveChecks(cfg, pack.code, writable.repo, writable.ws, { runId, signal, base: `origin/${resolve.itemBranch}` })
+          log(`run ${runId}: checks on ${write!.branch} at ${head.slice(0, 12)}: ${c.tests.status}${c.why ? ` (${c.why})` : ''}`)
+          // The delta again: a person's edit may reach beyond the conflicted files.
+          const delta = resolve.itemSha && resolve.targetSha ? await resolutionDelta(writable.ws, resolve.itemSha, resolve.targetSha, head) : null
+          await session?.close()
+          const text = `Checks on \`${write!.branch}\` at ${head.slice(0, 12)}: ${c.tests.status}${c.why ? ` (${c.why})` : ''}.`
+          const structured: AgentResult = { ...splitAgentResult(text, { withPatch: false }), resolution: { headSha: head, itemSha: null, targetSha: null, conflicted: [], notes: [], checks: c.tests, sandbox: c.sandbox, checksOnly: true, delta } }
+          const { outcome } = await onRun(() => core.submitResult({ runId, text, agent: structured }))
+          return { status: 'submitted', runId, outcome, mrUrl: null }
+        }
+        merge = await startMerge(writable.ws, resolve.targetBranch)
+        log(`run ${runId}: merged origin/${resolve.targetBranch} into ${write!.branch}: ${merge.conflicted.length} conflicted file(s)`)
       }
       const withPatch = agent.outputs.includes('patch')
       const knowledge = agent.outputs.includes('knowledge')
@@ -571,6 +593,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             inputs,
             meeting: !!agent.agendaId,
             write: write && writable ? { path: write.path, dir: writable.dir, branch: write.branch } : null,
+            resolve: resolve && merge ? { itemBranch: resolve.itemBranch, targetBranch: resolve.targetBranch, conflicted: merge.conflicted } : null,
           }),
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
@@ -614,10 +637,40 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       // A write task: commit what the agent changed, push the task's branch, open the merge request through core.
       let mrUrl: string | null = null
       let pushed: string | undefined
+      if (write && writable && resolve && merge) {
+        // A conflict resolution: every conflict resolved (no markers left), the merge committed, the checks run in the
+        // sandbox at that commit; then the push, the resolution MR (into the item branch) and the report.
+        const { ws } = writable
+        const left = await filesWithMarkers(ws.dir, merge.conflicted)
+        if (left.length) {
+          const error = `conflict markers left in ${left.slice(0, 5).join(', ')}`
+          await release(true, error)
+          return { status: 'failed', runId, error }
+        }
+        await finishMerge(ws, `Merge ${resolve.targetBranch} into ${resolve.itemBranch} (conflicts resolved by a Yoda agent)`, merge.conflicted)
+        const c = await resolveChecks(cfg, pack.code, writable.repo, ws, { runId, signal, base: `origin/${resolve.itemBranch}` })
+        log(`run ${runId}: resolution checks ${c.tests.status}${c.why ? ` (${c.why})` : ''}`)
+        const headSha = await headCommit(ws)
+        structured.resolution = {
+          headSha,
+          itemSha: merge.itemSha,
+          targetSha: merge.targetSha,
+          conflicted: merge.conflicted.slice(0, 500),
+          notes: resolutionNotes(structured.report, merge.conflicted).slice(0, 200),
+          checks: c.tests,
+          sandbox: c.sandbox,
+          checksOnly: false,
+          delta: merge.targetSha ? await resolutionDelta(ws, merge.itemSha, merge.targetSha, headSha) : null,
+        }
+        if (c.tests.status !== 'passing') {
+          const note = `\n\nChecks: ${c.tests.status}${c.why ? ` (${c.why})` : ''}.`
+          structured.report = [...(structured.report + note)].slice(0, 50000).join('')
+        }
+      }
       if (write && writable) {
         const { repo, ws } = writable
         await commitLeftovers(ws, `yoda: ${[...structured.summary.replace(/\s+/g, ' ')].slice(0, 66).join('')}`)
-        if (await hasNewCommits(ws, `origin/${repo.defaultBranch}`)) {
+        if (await hasNewCommits(ws, `origin/${resolve ? resolve.itemBranch : repo.defaultBranch}`)) {
           await withRepoLock(repo.path, () => pushBranch(ws, write.branch, repo.defaultBranch!))
           pushed = write.branch
           const commit = await headCommit(ws)

@@ -4,7 +4,8 @@ import { healthState, type MrHealth } from '@yoda/shared'
 /**
  * Large projects §4.3 / D4: a merge request's branch health as the host last reported it: up to date, behind its target,
  * conflicts, or may conflict with another open change to the same files. "อัปเดตจาก main" merges the target into the
- * branch on the host (a merge commit, never a force push); a conflict is shown, not resolved (that is phase D).
+ * branch on the host (a merge commit, never a force push). Phase D: on a conflict, "ให้ AI แก้ conflict" asks a runner agent to
+ * propose a resolution (a resolve branch and its MR); its page shows the diff for a person to confirm or override.
  */
 const props = defineProps<{ mergeRequestId: string; health: MrHealth; open: boolean; canUpdate?: boolean }>()
 const emit = defineEmits<{ updated: [] }>()
@@ -25,6 +26,29 @@ const label = computed(() =>
 )
 // An overlap alone is no reason to update: only when the branch is also behind (or not counted yet).
 const showUpdate = computed(() => props.open && props.canUpdate && (state.value === 'behind' || state.value === 'conflicts' || (state.value === 'overlap' && props.health.behindBy !== 0)))
+
+const LIVE = ['requested', 'checking', 'proposed', 'needs_attention', 'applying']
+const resolution = computed(() => props.health.resolution ?? null)
+const liveResolution = computed(() => !!resolution.value && LIVE.includes(resolution.value.state))
+const showResolve = computed(() => props.open && props.canUpdate && state.value === 'conflicts' && !liveResolution.value)
+const RES_COLORS: Record<string, string> = { proposed: 'primary', needs_attention: 'warning', applied: 'success', failed: 'error', rejected: 'default', manual: 'default', requested: 'info', checking: 'info', applying: 'info', superseded: 'default' }
+
+async function resolve() {
+  busy.value = true
+  message.value = ''
+  failed.value = false
+  try {
+    const r = await api<{ resolution: { id: string } }>(`/merge-requests/${props.mergeRequestId}/resolve-conflicts`, { method: 'POST' })
+    message.value = t('health.resolveRequested')
+    emit('updated')
+    await navigateTo(`/conflict-resolutions/${r.resolution.id}`)
+  } catch (e) {
+    failed.value = true
+    message.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
 
 async function update() {
   busy.value = true
@@ -68,6 +92,26 @@ async function update() {
         data-testid="mr-update-branch"
         @click="update"
       >{{ t('health.update', { branch: target }) }}</v-btn>
+      <v-btn
+        v-if="showResolve"
+        size="x-small"
+        variant="tonal"
+        color="secondary"
+        prepend-icon="mdi-robot-outline"
+        :loading="busy"
+        data-testid="mr-resolve-conflicts"
+        @click="resolve"
+      >{{ t('health.resolve') }}</v-btn>
+      <v-chip
+        v-if="resolution"
+        size="x-small"
+        :color="RES_COLORS[resolution.state] ?? 'default'"
+        variant="tonal"
+        prepend-icon="mdi-source-merge"
+        link
+        data-testid="mr-resolution"
+        @click="navigateTo(`/conflict-resolutions/${resolution.id}`)"
+      >{{ t('health.resolution', { state: t(`conflicts.state.${resolution.state}`) }) }}</v-chip>
     </div>
     <div v-if="health.overlaps.length" class="text-caption text-medium-emphasis mt-1" data-testid="mr-health-overlaps">
       <div v-for="o in health.overlaps" :key="o.mergeRequestId">

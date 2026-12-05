@@ -356,6 +356,19 @@ export class GitLabClient {
     return this.request('GET', `/projects/${this.proj(projectId)}/repository/branches/${encodeURIComponent(branch)}`)
   }
 
+  compare(
+    projectId: number,
+    from: string,
+    to: string,
+    straight = true,
+  ): Promise<{
+    diffs?: { old_path: string; new_path: string; new_file?: boolean; deleted_file?: boolean; renamed_file?: boolean; diff?: string }[]
+    commits?: { id: string; author_email?: string | null; committer_email?: string | null }[]
+    compare_timeout?: boolean
+  }> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/repository/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&straight=${straight}`)
+  }
+
   getTag(projectId: number, tag: string): Promise<{ commit?: { id?: string } | null }> {
     return this.request('GET', `/projects/${this.proj(projectId)}/repository/tags/${encodeURIComponent(tag)}`)
   }

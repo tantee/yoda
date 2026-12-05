@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitHubClient } from '../src/github/client.js'
 import { GitHubHost } from '../src/github/host.js'
 import { GitLabClient } from '../src/gitlab/client.js'
@@ -81,6 +81,90 @@ describe('GitLabHost', () => {
     expect(await host.repoIsPublic(repo)).toBe(false)
     fake.stubs[1]!.body = { id: 42, path_with_namespace: 'group/app', visibility: 'public' }
     expect(await host.repoIsPublic(repo)).toBe(true)
+  })
+})
+
+describe('phase D on the hosts: the resolution diff, closing a rejected resolution', () => {
+  it('GitLab: the straight compare of the item and resolve commits, capped; close by state_event', async () => {
+    const fake = await startFakeGitLab()
+    try {
+      fake.requireToken(TOKEN)
+      fake.addProject('group/app', 42)
+      const client = new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: TOKEN, retryBaseMs: 1, timeoutMs: 500 })
+      const host = new GitLabHost(client)
+      const repo = { externalId: 42, path: 'group/app', installationId: null }
+      fake.stubs.push(
+        {
+          method: 'GET',
+          path: '/api/v4/projects/42/repository/compare',
+          status: 200,
+          body: {
+            commits: [{ id: 'ABC', author_email: 'Dev2@Example.test', committer_email: 'dev2@example.test' }],
+            diffs: [
+              { old_path: 'src/a.ts', new_path: 'src/a.ts', diff: '@@ -1 +1 @@\n-x\n+y' },
+              { old_path: 'old.ts', new_path: 'new.ts', renamed_file: true, diff: '' },
+              { old_path: 'gone.ts', new_path: 'gone.ts', deleted_file: true, diff: '-z' },
+            ],
+          },
+        },
+        { method: 'PUT', path: '/api/v4/projects/42/merge_requests/900', status: 200, body: {} },
+      )
+      const out = await host.compareDiff(repo, 'i1', 'r1', 2)
+      expect(out).toEqual({
+        files: [
+          { path: 'src/a.ts', oldPath: null, status: 'modified', diff: '@@ -1 +1 @@\n-x\n+y' },
+          { path: 'new.ts', oldPath: 'old.ts', status: 'renamed', diff: '' },
+        ],
+        truncated: true,
+        commits: [{ sha: 'abc', emails: ['dev2@example.test'] }],
+        commitsTruncated: false,
+      })
+      // Against the merge base (the target's own side): not straight.
+      const spy = vi.spyOn(client, 'compare')
+      await host.compareDiff(repo, 'i1', 't1', 10, { mergeBase: true })
+      expect(spy).toHaveBeenCalledWith(42, 'i1', 't1', false)
+      await host.closeChangeRequest(repo, 900)
+      expect(fake.requests.filter((r) => r.method === 'PUT' && r.path === '/api/v4/projects/42/merge_requests/900')[0]!.body).toEqual({ state_event: 'close' })
+    } finally {
+      await fake.stop()
+    }
+  })
+
+  it('GitHub: the compare files with their patches; a pull request closed by PATCH state', async () => {
+    const fake = await startFakeGitHub()
+    try {
+      fake.tokens.set(PAT, { id: 4242, login: 'somchai-dev' })
+      fake.addRepo('acme/app', 1_300_000_001)
+      const host = new GitHubHost(new GitHubClient({ apiUrl: fake.url, auth: { kind: 'token', token: PAT }, policy: { allowLoopback: true }, retryBaseMs: 1 }))
+      const repo = { externalId: 1_300_000_001, path: 'acme/app', installationId: null }
+      fake.stubs.push(
+        {
+          method: 'GET',
+          path: '/repos/acme/app/compare/i1...r1',
+          status: 200,
+          body: {
+            files: [{ filename: 'src/a.ts', status: 'modified', patch: '@@' }, { filename: 'b.ts', status: 'removed' }],
+            commits: [{ sha: 'DEF', commit: { author: { email: 'lead@example.test' }, committer: { email: 'noreply@github.com' } } }],
+            total_commits: 2,
+          },
+        },
+        { method: 'PATCH', path: '/repos/acme/app/pulls/900', status: 200, body: { number: 900, state: 'closed' } },
+      )
+      expect(await host.compareDiff(repo, 'i1', 'r1', 100)).toEqual({
+        files: [
+          { path: 'src/a.ts', oldPath: null, status: 'modified', diff: '@@' },
+          { path: 'b.ts', oldPath: null, status: 'deleted', diff: '' },
+        ],
+        truncated: false,
+        commits: [{ sha: 'def', emails: ['lead@example.test', 'noreply@github.com'] }],
+        // GitHub said two commits and listed one.
+        commitsTruncated: true,
+      })
+      await host.closeChangeRequest(repo, 900)
+      expect(fake.requests.filter((r) => r.method === 'PATCH' && r.path === '/repos/acme/app/pulls/900')[0]!.body).toEqual({ state: 'closed' })
+    } finally {
+      await fake.stop()
+    }
   })
 })
 

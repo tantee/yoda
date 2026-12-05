@@ -91,6 +91,7 @@ defineExpose({ reload: load })
       data-testid="release-branches-toggle"
       @update:model-value="toggleBranches"
     />
+    <ProjectTrainsCard :project-id="projectId" :can-manage="canManage" />
     <v-alert v-if="error && releases" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
     <ErrorState v-if="error && !releases" @retry="load" />
     <SkeletonDetail v-else-if="!releases" quiet />
@@ -104,6 +105,7 @@ defineExpose({ reload: load })
             {{ t('releases.itemCount', { n: r.itemCount }) }}
             <template v-if="r.targetDate"> · {{ t('releases.target', { date: date(r.targetDate) }) }}</template>
             <template v-if="r.releasedAt"> · {{ t('releases.releasedOn', { date: date(r.releasedAt) }) }}</template>
+            <template v-if="r.trainId"> · <v-icon icon="mdi-train" size="14" aria-hidden="true" /></template>
           </v-list-item-subtitle>
           <template #append>
             <v-chip size="small" :color="STATE_COLOR[r.state]" variant="tonal">{{ t(`releases.state.${r.state}`) }}</v-chip>

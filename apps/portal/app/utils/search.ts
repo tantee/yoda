@@ -22,6 +22,7 @@ export const NOTIFICATION_ICONS: Record<NotificationKind, string> = {
   discussion: 'mdi-forum-outline',
   security_alert: 'mdi-shield-alert-outline',
   infra_alert: 'mdi-server-network-outline',
+  release_update: 'mdi-train',
 }
 
 /** True for a ⌘K / Ctrl K press (the search shortcut). */

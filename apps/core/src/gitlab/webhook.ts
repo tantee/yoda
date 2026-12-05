@@ -1,4 +1,5 @@
 import type { MergeRequestState, PipelineStatus } from '@yoda/shared'
+import { RESOLVE_BRANCH } from '@yoda/shared'
 import { timingSafeEqual } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -283,6 +284,8 @@ async function matchWorkItem(tx: Tx, repo: RepoRow, description: string, branch:
       if (hit) return hit.workItemId
     }
   }
+  // A conflict resolution's branch (phase D) is not the item's change: its MR merges into the item branch.
+  if (RESOLVE_BRANCH.test(branch)) return null
   const short = branch.match(/^yoda\/([0-9a-f]{8})-/i)?.[1]?.toLowerCase()
   if (short) {
     const rows = await tx

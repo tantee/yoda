@@ -441,7 +441,7 @@ send backs. Floors keep their place (§10.2 of the workflow proposal) and are re
 | **A** | Send back (§7.2, §7.4) with limits and notifications; `ask_human` `toRole`, `propose_send_back`; dev profile (§6.1), acceptance criteria (§6.2), the new prompt (§6.3), runner-side verification, retries, evidence and "needs a person" (§6.4). MR review comments recorded and "send to AI" (§5.4, without affinity). | — |
 | **B** | Work sessions, affinity window, resume of follow-ups, kept worktrees with limits, session digest fallback (§5). Auto fix of failed pipelines. | A (digest in the result line) |
 | **C** | Streams (§3), branch health and overlap (§4.3), update branch, branch modes (§4.2), releases with the release view, changelog and tags (§4.4), hotfix, flags. | Test environments phase 2 for per-item previews (optional) |
-| **D** | Assisted conflict resolution (§4.6), "merge in this order" (the release train), integration environment per stream. | C |
+| **D** | Assisted conflict resolution (§4.6), "merge in this order" (the release train), integration environment per stream. Shipped in 1.46.0 without the integration environment per stream (left for test environments phase 2). | C |
 
 ## 10. Decisions
 

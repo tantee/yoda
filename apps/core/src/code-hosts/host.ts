@@ -151,7 +151,20 @@ export interface CodeHost {
   branchHead?(repo: HostRepoRef, branch: string): Promise<string>
   /** Whether anyone can read the repository (its releases and their notes): GitLab `public`, GitHub not private. */
   repoIsPublic?(repo: HostRepoRef): Promise<boolean>
+  /* Large projects phase D (§4.5): conflict resolutions. */
+  /**
+   * What `to` changes against `from` (`from..to`, the resolution's own diff), at most `maxFiles` files; `truncated`
+   * when the host or the cap cut the list. `mergeBase`: against the merge base of the two (`from...to`, what `to`'s
+   * side changed). `commits`: the commits of `from..to` with their author and committer emails (lowercase).
+   */
+  compareDiff?(repo: HostRepoRef, from: string, to: string, maxFiles: number, opts?: { mergeBase?: boolean }): Promise<HostCompare>
+  /** Closes a change request without merging (a rejected resolution). */
+  closeChangeRequest?(repo: HostRepoRef, n: number): Promise<void>
 }
+
+export type HostCompare = { files: HostDiffFile[]; truncated: boolean; commits: { sha: string; emails: string[] }[]; commitsTruncated: boolean }
+
+export type HostDiffFile = { path: string; oldPath: string | null; status: 'added' | 'modified' | 'deleted' | 'renamed'; diff: string }
 
 export type HostChangeRequestHealth = { targetBranch: string; behindBy: number | null; conflicts: boolean | null; headSha: string | null; state: string }
 
@@ -187,3 +200,6 @@ export const CHANGE_REQUEST_STATES: Record<string, MergeRequestState> = { opened
 
 /** What the code host enforces for production deploys (`productionProtection`). */
 export type ProductionProtection = { branchProtected: boolean; environmentProtected: boolean; requiredApprovals: number }
+
+/** A commit's author and committer emails, lowercase, without blanks or duplicates. */
+export const emailsOf = (...emails: (string | null | undefined)[]): string[] => [...new Set(emails.map((e) => (e ?? '').trim().toLowerCase()).filter(Boolean))]

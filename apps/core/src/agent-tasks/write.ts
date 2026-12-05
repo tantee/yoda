@@ -14,6 +14,7 @@ import { rolesOf } from './presets.js'
 import { lockLiveAgentRun, taskPreset } from './runs.js'
 import { lockForPerson, recordAgentEvent, type AgentTaskRow } from './service.js'
 import { linkInfraMergeRequest } from '../infra/changes.js'
+import { linkResolutionMergeRequest, resolutionOfTask } from '../conflicts/service.js'
 
 /**
  * Repo write for agent tasks (phase 5; proposal §6.1, D4). A write task changes one repository the project lets agent
@@ -35,8 +36,11 @@ export async function canGrantWrite(db: Conn, me: Me, projectId: string): Promis
   return WRITE_GRANT_ROLES.some((r) => roles.includes(r))
 }
 
-/** Is the repo linked to the project and among those its agent tasks may write? */
-export async function writeAllowed(db: Conn, projectId: string, repoId: string): Promise<boolean> {
+/**
+ * Is the repo linked to the project and among those its agent tasks may write (the project's agent-write list)?
+ * Every write preset, a conflict resolution (`resolve-conflicts`, phase D) included, needs the repo on the list.
+ */
+export async function writeAllowed(db: Conn, projectId: string, repoId: string, _presetKey?: string): Promise<boolean> {
   const [row] = await db
     .select({ one: sql<number>`1` })
     .from(projects)
@@ -89,7 +93,7 @@ export async function approveWrite(deps: WorkDeps, me: Me, id: string): Promise<
     const row = await lockForPerson(ctx.tx, me, id)
     if (!(await canGrantWrite(ctx.tx, me, row.projectId))) throw forbidden()
     if (row.state !== 'approval') throw invalidState('not_awaiting_approval')
-    if (!row.writeRepoId || !(await writeAllowed(ctx.tx, row.projectId, row.writeRepoId))) throw invalidState('repo_write_not_allowed')
+    if (!row.writeRepoId || !(await writeAllowed(ctx.tx, row.projectId, row.writeRepoId, row.presetKey))) throw invalidState('repo_write_not_allowed')
     const [project] = await ctx.tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, row.projectId))
     if (!project || project.noAi) throw invalidState('no_ai')
     await ctx.tx
@@ -150,7 +154,7 @@ export async function writeRefusal(db: Conn, task: AgentTaskRow, repoId: string)
   if (!task.outputs.includes('merge_request') || !task.writeRepoId || !task.writeBranch) return 'read_only_task'
   if (!task.writeApprovedBy) return 'read_only_task'
   if (task.writeRepoId !== repoId) return 'read_only_task'
-  if (!(await writeAllowed(db, task.projectId, repoId))) return 'repo_write_not_allowed'
+  if (!(await writeAllowed(db, task.projectId, repoId, task.presetKey))) return 'repo_write_not_allowed'
   return null
 }
 
@@ -224,10 +228,15 @@ export async function agentOpenMergeRequest(deps: MrDeps, rc: RunnerCtx, input: 
   const preset = taskPreset(task)
   let created: { number: number; url: string }
   try {
-    const target = repo.defaultBranch ?? (await host.getRepo(repo.externalId)).defaultBranch
+    // A conflict resolution (phase D) merges into the item branch it resolves, never the default branch.
+    const resolving = task.presetKey === 'resolve-conflicts' ? await resolutionOfTask(deps.db, task.id) : null
+    if (task.presetKey === 'resolve-conflicts' && !resolving) throw invalidState('task_unavailable')
+    const target = resolving ? resolving.itemBranch : (repo.defaultBranch ?? (await host.getRepo(repo.externalId)).defaultBranch)
     if (!target) throw invalidBranch('no_default_branch')
     if (input.sourceBranch === target) throw invalidBranch()
-    const footer = `---\nOpened by a Yoda agent task (${preset.title.en} / ${preset.title.th}). Review it here as any change; Yoda never merges it.${preset.key === 'infra-change' ? ' Approve the plan in Yoda; the pipeline applies it after the merge.' : ''}`
+    const footer = resolving
+      ? `---\nA conflict resolution proposed by a Yoda agent (${preset.title.en} / ${preset.title.th}). Review the diff and its checks in Yoda: Yoda merges it into \`${target}\` only after a person confirms there, at the commit they saw.`
+      : `---\nOpened by a Yoda agent task (${preset.title.en} / ${preset.title.th}). Review it here as any change; Yoda never merges it.${preset.key === 'infra-change' ? ' Approve the plan in Yoda; the pipeline applies it after the merge.' : ''}`
     created = await host.openChangeRequest(repoRef(repo), {
       sourceBranch: input.sourceBranch,
       targetBranch: target,
@@ -252,6 +261,7 @@ export async function agentOpenMergeRequest(deps: MrDeps, rc: RunnerCtx, input: 
     await ctx.tx.update(agentTasks).set({ mergeRequest: mr, updatedAt: sql`now()` }).where(eq(agentTasks.id, locked.id))
     // An infra change's plan (infra assets §6.1): the MR and the commit it planned go on the change's plan card.
     if (locked.presetKey === 'infra-change') await linkInfraMergeRequest(ctx, locked.id, { url: mr.url, iid: mr.iid, path: mr.path }, input.commit ?? null)
+    if (locked.presetKey === 'resolve-conflicts') await linkResolutionMergeRequest(ctx, locked.id, { iid: mr.iid, url: mr.url }, input.commit ?? null)
     if (locked.mergeRequest?.url !== mr.url) {
       await recordAgentEvent(ctx, locked, 'agent_task.merge_request', {
         payload: { runId: input.runId, runnerId: rc.runner.id, repoId: repo.id, path: repo.pathWithNamespace, mrIid: mr.iid, url: mr.url, branch: mr.branch },

@@ -737,7 +737,23 @@
       "merge_done": "Release merging done",
       "tagged": "Release tagged",
       "tag_recorded": "Tag made by hand recorded",
-      "released": "Released"
+      "released": "Released",
+      "train_created": "Release train created",
+      "train_updated": "Release train edited",
+      "train_opened": "Release train opened a release",
+      "item_carried_over": "Carried over from an earlier release",
+      "train_departing": "Release train departing"
+    },
+    "conflict": {
+      "resolution_requested": "AI conflict resolution requested",
+      "resolution_proposed": "AI proposed a conflict resolution",
+      "checks_requested": "Resolution checks requested again",
+      "resolution_confirmed": "Conflict resolution confirmed",
+      "resolution_applied": "Yoda applied the conflict resolution to the item branch",
+      "resolution_apply_stopped": "Applying the conflict resolution stopped",
+      "resolution_rejected": "Conflict resolution rejected",
+      "resolution_manual": "Conflict resolved by hand on the host",
+      "resolution_failed": "AI conflict resolution failed"
     }
   },
   "knowledge": {
@@ -1105,7 +1121,8 @@
       "budget_alert": "AI budget alerts",
       "discussion": "Discussions",
       "security_alert": "Security alerts (break-glass use)",
-      "infra_alert": "Infrastructure alerts (drift, certificates, backups)"
+      "infra_alert": "Infrastructure alerts (drift, certificates, backups)",
+      "release_update": "Release and release train updates"
     },
     "channels": {
       "email": "Email",
@@ -5647,7 +5664,11 @@
     "updateConflicts": "Could not merge {branch}: files conflict. A DEV resolves the conflict on the item's branch",
     "updateNothing": "Nothing to update",
     "updateHostError": "The code host refused to update the branch (permissions or a protected branch)",
-    "overlapWith": "Changes the same files as"
+    "overlapWith": "Changes the same files as",
+    "resolve": "Resolve with AI",
+    "resolveRequested": "Sent to an AI agent; a runner proposes a resolution for a person to check",
+    "resolution": "Conflict resolution: {state}",
+    "openResolution": "Open the resolution"
   },
   "streams": {
     "general": "General (no stream)",
@@ -5781,7 +5802,8 @@
       "not_confirmed": "No commits were confirmed; confirm again",
       "merged_outside": "Merged on the host outside Yoda; confirm again",
       "production_gate": "The production gate is not met (production readiness and two people)",
-      "not_in_release": "The item is no longer in this release"
+      "not_in_release": "The item is no longer in this release",
+      "resolution_proposed": "AI proposed a conflict resolution; waiting for a person"
     },
     "hold": "Hold",
     "unhold": "Back into the release",
@@ -5895,11 +5917,153 @@
       "merge_done": "The plan is merged",
       "tagged": "Tagged {tag}",
       "tag_recorded": "Recorded the tag {tag} made by hand",
-      "released": "Released {tag}"
+      "released": "Released {tag}",
+      "train_opened": "The train opened this release ({added} ready, {carried} carried over)",
+      "item_carried_over": "{item} carried over from v{from}",
+      "train_departing": "Train departure time"
     },
     "confirmPmOnly": "A PM or an admin confirms the merge",
     "confirmCommits": "You confirm the commits shown. If anything is pushed, or after {minutes} minutes, Yoda stops and asks again",
     "publicAck": "I understand the changelog will be public",
     "tagPinned": "The tag points only at the commit of this release’s last merge"
+  },
+  "conflicts": {
+    "title": "Conflict resolution",
+    "intro": "A runner agent merged {target} into a copy of the item branch, resolved the conflicted files and ran the checks in its sandbox. A person checks the diff, then confirms, edits, rejects or resolves it by hand on the host. Yoda merges a resolution into the item branch only after a person confirms it.",
+    "attempt": "attempt {n}",
+    "mr": "Item MR",
+    "resolutionMr": "Resolution MR",
+    "branches": "{branch} → {item}",
+    "requestedBy": "asked by {name}",
+    "state": {
+      "requested": "AI resolving",
+      "checking": "Checking again",
+      "proposed": "Waiting for a person",
+      "needs_attention": "Needs a person",
+      "applying": "Applying",
+      "applied": "Applied",
+      "rejected": "Rejected",
+      "manual": "Resolved by hand",
+      "failed": "Failed",
+      "superseded": "Superseded"
+    },
+    "confidence": {
+      "high": "AI: high confidence",
+      "medium": "AI: medium confidence",
+      "low": "AI: not sure"
+    },
+    "checks": "Sandboxed checks",
+    "checksAt": "at commit {sha}",
+    "checksStale": "New commits since the checks: run them again",
+    "sandbox": {
+      "container": "throwaway container",
+      "host": "the runner machine (admin allowed)",
+      "off": "not run"
+    },
+    "checkStatus": {
+      "passing": "passing",
+      "failing": "failing",
+      "not_run": "not run"
+    },
+    "files": "Changed files ({n})",
+    "conflicted": "was conflicted",
+    "noteLabel": "How the AI resolved it",
+    "noFiles": "No files to show",
+    "diffCut": "Diff too long; part shown. See all in the MR",
+    "filesTruncated": "Too many files; the first {n} shown",
+    "filesError": "Could not read the diff from the host ({reason})",
+    "summary": "AI summary",
+    "confirm": "Confirm and apply",
+    "confirmTitle": "Confirm the conflict resolution",
+    "confirmText": "Yoda will merge MR !{iid} ({sha}) into {item} at exactly the commit shown, within {minutes} minutes. A new push needs a new confirmation.",
+    "confirmGo": "Confirm",
+    "edit": "Edit",
+    "editHint": "Push your edit to {branch}, then press \"Check again\". It can be confirmed once the checks pass at the latest commit, by someone other than the editor.",
+    "recheck": "Check again",
+    "reject": "Reject",
+    "rejectTitle": "Reject this resolution",
+    "manual": "Resolve by hand",
+    "manualTitle": "Resolve the conflict by hand on the host",
+    "reason": "Reason",
+    "reasonRequired": "A reason is required",
+    "send": "Save",
+    "confirmed": "Confirmed: Yoda is merging",
+    "confirmedBy": "Confirmed by {name} {when} (expires {expires})",
+    "agentTask": "AI task",
+    "blocked": {
+      "checks_failed": "The checks failed",
+      "checks_not_run": "The checks did not run",
+      "checks_stale": "New commits since the checks: press \"Check again\"",
+      "checks_unsandboxed": "The checks did not run in a sandbox",
+      "low_confidence": "The AI is not sure: edit and check again, or resolve by hand",
+      "not_independent": "The confirmer must not be the code's author, the requester or the editor of this resolution",
+      "role": "Needs a DEV, the PM or the stream lead",
+      "production_gate": "Production-bound target: needs the PM or stream lead and a passed production readiness check",
+      "head_unknown": "Could not read the latest commit from the host",
+      "not_ready": "No resolution MR yet",
+      "needs_attention": "Needs a person",
+      "no_report": "The runner sent no resolution",
+      "no_merge_request": "No resolution MR was opened",
+      "checks_run_failed": "The check run failed",
+      "head_moved": "New push after the confirmation: confirm again",
+      "item_moved": "The item branch moved since the proposal: ask the AI again",
+      "confirmation_expired": "The confirmation expired: confirm again",
+      "confirmer_role": "The confirmer no longer has the role",
+      "stale_resolution": "You saw an older commit: reload",
+      "diff_incomplete": "The diff is cut or could not be read: confirm only what you can see in full (or resolve on the host)",
+      "editor_unknown": "The resolve branch has commits Yoda cannot match to a person (by email): it cannot be confirmed"
+    },
+    "audit": "Log",
+    "noAudit": "Nothing logged yet",
+    "back": "Back to the item",
+    "openMr": "Open MR",
+    "editedBy": "Edited by {names}",
+    "scopeOk": "This resolution changes only the conflicted files: once applied, the item's earlier code review still counts",
+    "scopeOutside": "This resolution changes files beyond the conflicted ones ({n}: {files}): once applied, the item needs a new code review",
+    "scopeUnknown": "Yoda could not tell whether this resolution changes only the conflicted files: once applied, the item needs a new code review",
+    "diffDelta": "What the resolution changes against git's own merge of the two sides (the conflict markers it resolved included)",
+    "diffCompare": "The diff from the item's commit to the resolve branch (the target branch's changes included)",
+    "outside": "Outside the conflicts"
+  },
+  "trains": {
+    "title": "Release trains",
+    "intro": "Release on a schedule. Before each departure Yoda opens a release with the ready items, carries over what the last one held or did not merge, and tells the PM and the stream lead. People still confirm every merge and the tag.",
+    "new": "New release train",
+    "empty": "No release trains yet",
+    "name": "Name",
+    "stream": "Stream",
+    "wholeProject": "Whole project",
+    "cadence": "Cadence",
+    "cadences": {
+      "weekly": "Weekly",
+      "biweekly": "Every two weeks",
+      "monthly": "Monthly"
+    },
+    "day": "Day",
+    "dayOfMonth": "Day of month",
+    "time": "Departure time (Bangkok)",
+    "leadDays": "Open the release (days before)",
+    "active": "Active",
+    "paused": "Paused",
+    "next": "Next departure {when}",
+    "open": "Open release: v{version} ({n} items)",
+    "weekdays": {
+      "1": "Monday",
+      "2": "Tuesday",
+      "3": "Wednesday",
+      "4": "Thursday",
+      "5": "Friday",
+      "6": "Saturday",
+      "7": "Sunday"
+    },
+    "every": "{cadence}, {day} {time}",
+    "everyMonth": "Monthly on day {day} {time}",
+    "save": "Save",
+    "pause": "Pause",
+    "resume": "Resume",
+    "edit": "Edit",
+    "carried": "carried over from v{version}",
+    "trainChip": "Train {name}",
+    "departure": "departs {when}"
   }
 }

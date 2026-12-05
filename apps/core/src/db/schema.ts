@@ -41,6 +41,8 @@ import {
   StreamStatus,
   BranchMode,
   ReleaseState,
+  ResolutionState,
+  TrainCadence,
   AuthorKind,
   ChannelName,
   ConversationKind,
@@ -350,6 +352,41 @@ export const streams = pgTable(
   ],
 )
 
+/**
+ * Large projects phase D: a release train of a project or one of its streams. Before each departure the tick job
+ * opens the train's next release with the ready items and carries over what the last one held or did not merge.
+ */
+export const releaseTrains = pgTable(
+  'release_trains',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    streamId: uuid('stream_id').references(() => streams.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    cadence: text('cadence').notNull(),
+    /** Weekday 1-7 (weekly, biweekly) or day of month 1-28 (monthly). */
+    day: integer('day').notNull(),
+    /** Departure time, Asia/Bangkok `HH:MM`. */
+    time: text('time').notNull().default('10:00'),
+    leadDays: integer('lead_days').notNull().default(2),
+    active: boolean('active').notNull().default(true),
+    /** The next departure the tick works toward; recomputed after each departure and on edits. */
+    nextDeparture: timestamp('next_departure', { withTimezone: true }),
+    /** The departure whose release the tick has already opened (once per departure). */
+    openedFor: timestamp('opened_for', { withTimezone: true }),
+    createdBy: uuid('created_by').references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('release_trains_cadence_check', sql`${t.cadence} in (${list(TrainCadence.options)})`),
+    check('release_trains_day_check', sql`${t.day} between 1 and 28`),
+    index('release_trains_project_idx').on(t.projectId),
+  ],
+)
+
 /** Large projects §4.4: a release (รุ่น) of a project; its items, merge run, tags and changelog. */
 export const releases = pgTable(
   'releases',
@@ -373,6 +410,9 @@ export const releases = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     releasedAt: timestamp('released_at', { withTimezone: true }),
+    /** Phase D: the release train that opened it, and the departure it is for. */
+    trainId: uuid('train_id').references(() => releaseTrains.id, { onDelete: 'set null' }),
+    departure: timestamp('departure', { withTimezone: true }),
   },
   (t) => [
     unique('releases_project_version_unique').on(t.projectId, t.version),
@@ -417,6 +457,8 @@ export const releaseItems = pgTable(
     manual: boolean('manual').notNull().default(false),
     addedBy: uuid('added_by').references(() => people.id, { onDelete: 'set null' }),
     addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Phase D: carried over from this earlier release of the train (it held the item or did not merge it). */
+    carriedFrom: uuid('carried_from').references(() => releases.id, { onDelete: 'set null' }),
   },
   (t) => [primaryKey({ columns: [t.releaseId, t.workItemId] }), index('release_items_item_idx').on(t.workItemId)],
 )
@@ -1342,7 +1384,7 @@ export const agentTasks = pgTable(
     check('agent_tasks_origin_check', sql`${t.origin} in (${list(AgentOrigin.options)})`),
     check('agent_tasks_route_check', sql`${t.route} in (${list(AgentRoute.options)})`),
     check('agent_tasks_artifact_format_check', sql`${t.artifactFormat} in (${list(ArtifactFormat.options)})`),
-    check('agent_tasks_write_branch_check', sql`${t.writeBranch} is null or ${t.writeBranch} ~ '^yoda/(agent|infra)-[0-9a-f]{8}-[a-z0-9-]{1,60}$'`),
+    check('agent_tasks_write_branch_check', sql`${t.writeBranch} is null or ${t.writeBranch} ~ '^yoda/((agent|infra)-[0-9a-f]{8}-[a-z0-9-]{1,60}|[0-9a-f]{8}-resolve-[0-9]{1,3})$'`),
     index('agent_tasks_conversation_idx').on(t.conversationId).where(sql`${t.conversationId} is not null`),
     index('agent_tasks_task_idx').on(t.taskId).where(sql`${t.taskId} is not null`),
     index('agent_tasks_work_item_idx').on(t.workItemId, t.createdAt),
@@ -2496,3 +2538,73 @@ export const stepSuggestions = pgTable(
     index('step_suggestions_project_created_idx').on(t.projectId, t.createdAt),
   ],
 )
+
+/**
+ * Large projects phase D (§4.6, D5 as the owner changed it): an assisted conflict resolution of one item merge request.
+ * A `resolve-conflicts` agent task pushes `branch` (from the item branch, with the target merged in and the conflicts
+ * resolved) and core opens `resolutionMr` into the item branch; a person confirms the diff they saw (bound to `headSha`
+ * and the item branch commit, until `confirmation.expiresAt`), and only then does Yoda merge it through the host.
+ */
+export const conflictResolutions = pgTable(
+  'conflict_resolutions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    mergeRequestId: uuid('merge_request_id')
+      .notNull()
+      .references(() => mergeRequests.id, { onDelete: 'cascade' }),
+    repoId: uuid('repo_id')
+      .notNull()
+      .references(() => projectRepos.id, { onDelete: 'cascade' }),
+    itemBranch: text('item_branch').notNull(),
+    targetBranch: text('target_branch').notNull(),
+    branch: text('branch').notNull(),
+    attempt: integer('attempt').notNull(),
+    state: text('state').notNull().default('requested'),
+    /** The resolve run, and the checks-only run after a person's edit (the latest). */
+    agentTaskId: uuid('agent_task_id').references(() => agentTasks.id, { onDelete: 'set null' }),
+    checkTaskId: uuid('check_task_id').references(() => agentTasks.id, { onDelete: 'set null' }),
+    resolutionMr: jsonb('resolution_mr').$type<{ iid: number; url: string }>(),
+    headSha: text('head_sha'),
+    itemSha: text('item_sha'),
+    targetSha: text('target_sha'),
+    confidence: text('confidence'),
+    summary: text('summary'),
+    conflicted: text('conflicted').array().notNull().default(sql`'{}'::text[]`),
+    notes: jsonb('notes').$type<{ path: string; note: string }[]>().notNull().default(sql`'[]'::jsonb`),
+    /** The sandboxed checks and the commit they ran on. */
+    checks: jsonb('checks').$type<ResolutionChecks>(),
+    confirmation: jsonb('confirmation').$type<ResolutionConfirmation>(),
+    /** The resolution delta at `delta.sha` (the head against git's own merge of the two sides), from the runner. */
+    delta: jsonb('delta').$type<ResolutionDelta>(),
+    /** The head the agent pushed; commits after it are people's edits. */
+    agentHeadSha: text('agent_head_sha'),
+    /** People who pushed edits to the resolve branch (by their commits' emails); they do not confirm. */
+    editors: uuid('editors').array().notNull().default(sql`'{}'::uuid[]`),
+    reason: text('reason'),
+    requestedBy: uuid('requested_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('conflict_resolutions_mr_attempt_unique').on(t.mergeRequestId, t.attempt),
+    check('conflict_resolutions_state_check', sql`${t.state} in (${list(ResolutionState.options)})`),
+    index('conflict_resolutions_item_idx').on(t.workItemId),
+  ],
+)
+
+export type ResolutionChecks = { sha: string; status: 'passing' | 'failing' | 'not_run'; sandbox: 'container' | 'host' | 'off'; items: { name: string; command: string; ok: boolean; output: string }[] }
+/** A person's confirmation of the diff they saw: the resolve and item branch commits, until `expiresAt`. */
+/**
+ * A person's confirmation of the diff they saw: the resolve and item branch commits, until `expiresAt`. `scoped`: the
+ * resolution changes nothing but the conflicted files against git's own merge (checked on the runner's delta and on
+ * the host's file lists); only then does the item's earlier code review count across it (`releases/gate.ts`).
+ */
+export type ResolutionConfirmation = { by: string; at: string; expiresAt: string; headSha: string; itemSha: string; appliedSha?: string; scoped?: boolean; outside?: string[] }
+/** The resolution delta the runner computed at `sha`: the files and the diff against git's own merge. */
+export type ResolutionDelta = { sha: string; files: string[]; diff: string; truncated: boolean }

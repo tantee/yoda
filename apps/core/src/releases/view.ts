@@ -13,7 +13,7 @@ import {
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { events, mergeRequests, people, projectRepos, projects, releaseItems, releases, streams, workItems, workflowTemplates } from '../db/schema.js'
+import { events, mergeRequests, people, projectRepos, projects, releaseItems, releaseTrains, releases, streams, workItems, workflowTemplates } from '../db/schema.js'
 import { healthOf } from '../streams/health.js'
 import { type GateFacts, mergeGate } from './gate.js'
 import { blockingDefectCount } from '../test-env/defects.js'
@@ -58,6 +58,8 @@ export function toRelease(r: ReleaseRow, itemCount: number): Release {
       expiresAt: r.merge.expiresAt ?? null,
     },
     itemCount,
+    trainId: r.trainId,
+    departure: r.departure?.toISOString() ?? null,
     createdAt: r.createdAt.toISOString(),
     releasedAt: r.releasedAt?.toISOString() ?? null,
   }
@@ -223,6 +225,8 @@ export async function releaseView(db: Conn, me: Me, id: string): Promise<Release
   if (!r || !me.isStaff || !(await canSeeProject(db, me, r.projectId))) throw notFound()
   const [project] = await db.select({ releaseBranches: projects.releaseBranches }).from(projects).where(eq(projects.id, r.projectId))
   const facts = await itemFacts(db, id)
+  const fromIds = [...new Set(facts.map((f) => f.link.carriedFrom).filter((x): x is string => !!x))]
+  const carriedVersions = new Map(fromIds.length ? (await db.select({ id: releases.id, version: releases.version }).from(releases).where(inArray(releases.id, fromIds))).map((x) => [x.id, x.version]) : [])
   const items: ReleaseItem[] = facts.map((f) => {
     const s = itemStatus(f)
     return {
@@ -241,6 +245,7 @@ export async function releaseView(db: Conn, me: Me, id: string): Promise<Release
       heldReason: f.link.heldReason,
       position: f.link.position,
       manual: f.link.manual,
+      carriedFrom: f.link.carriedFrom ? { id: f.link.carriedFrom, version: carriedVersions.get(f.link.carriedFrom) ?? '' } : null,
       mrs: f.mrs.map((m) => ({
         id: m.id,
         repoId: m.repoId,
@@ -282,6 +287,7 @@ export async function releaseView(db: Conn, me: Me, id: string): Promise<Release
     can: { plan: rights.plan && r.state !== 'released', tag: rights.tag && r.state !== 'released' },
     tagBlocked: tagBlocked(r, items),
     releaseBranches: project?.releaseBranches ?? false,
+    train: r.trainId ? ((await db.select({ id: releaseTrains.id, name: releaseTrains.name }).from(releaseTrains).where(eq(releaseTrains.id, r.trainId)))[0] ?? null) : null,
   }
 }
 

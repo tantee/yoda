@@ -1,7 +1,7 @@
 import { ACTIVE_TASK_STATES, floorApprovalKeys, type WorkflowTemplateDef } from '@yoda/shared'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { events, tasks, type workItems } from '../db/schema.js'
+import { conflictResolutions, events, tasks, type workItems } from '../db/schema.js'
 import { ownerFloorBarred } from '../work/assign.js'
 
 type Conn = Db | Tx
@@ -28,6 +28,46 @@ export type GateFacts = {
 }
 
 const ACTIVE = new Set<string>(ACTIVE_TASK_STATES)
+
+type Applied = { from: string; to: string; by: string }
+
+/**
+ * Phase D: the conflict resolutions applied to each merge request (item commit before → after, who confirmed) that
+ * changed nothing beyond the conflicted files against git's own merge of the two sides.
+ */
+async function appliedChains(db: Conn, mrIds: string[]): Promise<Map<string, Applied[]>> {
+  const out = new Map<string, Applied[]>()
+  if (!mrIds.length) return out
+  const rows = await db
+    .select({ mrId: conflictResolutions.mergeRequestId, confirmation: conflictResolutions.confirmation })
+    .from(conflictResolutions)
+    .where(and(inArray(conflictResolutions.mergeRequestId, mrIds), eq(conflictResolutions.state, 'applied')))
+  for (const r of rows) {
+    const c = r.confirmation
+    // Only a resolution limited to the conflicted files (`scoped`) carries the review; anything else needs a new one.
+    if (!c?.appliedSha || c.scoped !== true) continue
+    out.set(r.mrId, [...(out.get(r.mrId) ?? []), { from: c.itemSha.toLowerCase(), to: c.appliedSha.toLowerCase(), by: c.by }])
+  }
+  return out
+}
+
+/**
+ * Does the reviewed commit lead to the merge request's head now, through conflict resolutions Yoda applied (phase D)?
+ * Each step must start at the commit the previous one ended on and be confirmed by someone independent of the code
+ * and of the review: a resolution is reviewed by its confirmer as the code was by its reviewer. Any other commit on
+ * the branch makes the review stale.
+ */
+export function reaches(reviewed: string | null, head: string, chain: Applied[], independent: (by: string) => boolean): boolean {
+  if (!reviewed) return false
+  let at = reviewed.toLowerCase()
+  const target = head.toLowerCase()
+  for (let i = 0; i <= chain.length && at !== target; i++) {
+    const step = chain.find((c) => c.from === at && independent(c.by))
+    if (!step) return false
+    at = step.to
+  }
+  return at === target
+}
 
 export async function mergeGate(db: Conn, item: ItemRow, def: WorkflowTemplateDef, openMrs: { id: string; headSha: string | null }[]): Promise<GateFacts> {
   const codeIdx = def.steps.findIndex((s) => s.tasks.some((t) => t.capability === 'code-change'))
@@ -90,7 +130,10 @@ export async function mergeGate(db: Conn, item: ItemRow, def: WorkflowTemplateDe
       if (!created || Number(created.seq) < codeAccepted) return out('review_stale')
       if (implementers.includes(by) || by === item.requesterId) return out('not_independent')
       const heads = (accepted.payload as { heads?: Record<string, string> } | null)?.heads ?? null
-      if (!heads || openMrs.some((m) => !m.headSha || heads[m.id] !== m.headSha)) return out('review_stale')
+      if (!heads) return out('review_stale')
+      const chains = await appliedChains(db, openMrs.filter((m) => m.headSha && heads[m.id] && heads[m.id] !== m.headSha).map((m) => m.id))
+      const independent = (by: string) => !implementers.includes(by) && by !== item.requesterId && by !== accepted.actorId
+      if (openMrs.some((m) => !m.headSha || !reaches(heads[m.id] ?? null, m.headSha, chains.get(m.id) ?? [], independent))) return out('review_stale')
     }
     if (floor && (ownerFloorBarred(item).includes(by) || implementers.includes(by))) return out('not_independent')
   }

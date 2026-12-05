@@ -683,6 +683,121 @@ describe('workTask (agent task)', () => {
     expect(runDirs()).toEqual([])
   })
 
+  /** Phase D: an item branch and main that both change shared.txt. */
+  function conflictingBranches(): { itemSha: string; targetSha: string } {
+    const other = join(tmp.dir, 'conflict-src')
+    git(tmp.dir, 'clone', '-q', origin, other)
+    writeFileSync(join(other, 'shared.txt'), 'base\n')
+    git(other, 'add', 'shared.txt')
+    git(other, 'commit', '-q', '-m', 'base')
+    git(other, 'push', '-q', 'origin', 'main')
+    git(other, 'checkout', '-q', '-b', 'yoda/abcd1234-dose')
+    writeFileSync(join(other, 'shared.txt'), 'item\n')
+    git(other, 'commit', '-q', '-am', 'item')
+    git(other, 'push', '-q', 'origin', 'yoda/abcd1234-dose')
+    const itemSha = git(other, 'rev-parse', 'HEAD')
+    git(other, 'checkout', '-q', 'main')
+    writeFileSync(join(other, 'shared.txt'), 'main\n')
+    git(other, 'commit', '-q', '-am', 'main')
+    git(other, 'push', '-q', 'origin', 'main')
+    return { itemSha, targetSha: git(other, 'rev-parse', 'HEAD') }
+  }
+
+  const resolveSetup = (checksOnly = false, shas: { itemSha: string | null; targetSha: string | null } = { itemSha: null, targetSha: null }) => {
+    const write = { repoId: REPO_ID, path: 'group/demo', branch: 'yoda/abcd1234-resolve-1' }
+    fake.capability = 'agent'
+    fake.agent = { presetKey: 'resolve-conflicts', outputs: ['report', 'merge_request'], exec: false, timeoutMinutes: 30, maxCostUsd: 2, write, resolve: { itemBranch: 'yoda/abcd1234-dose', targetBranch: 'main', checksOnly, ...shas } }
+    fake.code = {
+      ...fake.code,
+      branch: 'yoda/abcd1234-agent',
+      repos: fake.code.repos.map((r) => ({ ...r, devProfile: { test: 'grep -q "item and main" shared.txt' } })),
+      checks: { allowUnsandboxed: true, previewHosts: [] },
+    }
+    return { write, cfg: RunnerConfig.parse({ ...cfg(), token: TOKEN, agentWrite: true, verify: true, verifySandbox: 'none' }) }
+  }
+
+  it('a conflict resolution (phase D): merges the target into a copy of the item branch, the agent resolves, the checks run, the MR and the report go to core', async () => {
+    const { itemSha, targetSha } = conflictingBranches()
+    const { write, cfg: c } = resolveSetup()
+    let seen: { prompt: string; head: string; text: string } | undefined
+    const res = await workTask(
+      {
+        cfg: c,
+        core,
+        executor: fakeExecutor((input) => {
+          const repoDir = join(input.dir, 'group-demo')
+          seen = { prompt: input.prompt, head: git(repoDir, 'rev-parse', '--abbrev-ref', 'HEAD'), text: readFileSync(join(repoDir, 'shared.txt'), 'utf8') }
+          writeFileSync(join(repoDir, 'shared.txt'), 'item and main\n')
+          return { ok: true, summary: '- `shared.txt`: kept the item change and main\'s line\n<!--yoda-result {"summary":"Resolved shared.txt","confidence":"high"}-->', needsHuman: false }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res).toMatchObject({ status: 'submitted' })
+    expect(seen!.head).toBe(write.branch)
+    expect(seen!.text).toContain('<<<<<<<')
+    expect(seen!.prompt).toContain('Conflict resolution')
+    expect(seen!.prompt).toContain('`shared.txt`')
+    const head = git(origin, 'rev-parse', write.branch)
+    expect(git(origin, 'rev-list', '--parents', '-n', '1', write.branch).split(' ').slice(1)).toEqual([itemSha, targetSha])
+    expect(git(origin, 'show', `${write.branch}:shared.txt`)).toBe('item and main')
+    expect(fake.named('open_merge_request')[0]!.args).toMatchObject({ sourceBranch: write.branch, commit: head })
+    const submit = fake.named('submit_result')[0]!.args as { branch?: string; agent: { resolution: Record<string, unknown> } }
+    expect(submit.branch).toBe(write.branch)
+    expect(submit.agent.resolution).toMatchObject({
+      headSha: head,
+      itemSha,
+      targetSha,
+      conflicted: ['shared.txt'],
+      notes: [{ path: 'shared.txt', note: "kept the item change and main's line" }],
+      checks: { status: 'passing', profile: 'settings' },
+      sandbox: 'host',
+      checksOnly: false,
+      // Against git's own merge: only the conflicted file changed, its markers resolved.
+      delta: { files: ['shared.txt'], truncated: false, diff: expect.stringContaining('+item and main') },
+    })
+    expect(runDirs()).toEqual([])
+  })
+
+  it('a resolution with conflict markers left fails the run and pushes nothing', async () => {
+    conflictingBranches()
+    const { write, cfg: c } = resolveSetup()
+    const res = await workTask({ cfg: c, core, executor: fakeExecutor(() => ({ ok: true, summary: 'Done.', needsHuman: false })) }, { taskId: TASK_ID })
+    expect(res).toMatchObject({ status: 'failed', error: expect.stringContaining('conflict markers left in shared.txt') })
+    expect(originBranches()).not.toContain(`refs/heads/${write.branch}`)
+    expect(fake.named('open_merge_request')).toHaveLength(0)
+  })
+
+  it('a checks-only run after a person\'s edit: no agent, no merge, no push; the checks at the branch head', async () => {
+    const shas = conflictingBranches()
+    const other = join(tmp.dir, 'conflict-src')
+    git(other, 'checkout', '-q', '-b', 'yoda/abcd1234-resolve-1', 'origin/yoda/abcd1234-dose')
+    writeFileSync(join(other, 'shared.txt'), 'item and main\n')
+    git(other, 'commit', '-q', '-am', 'person edit')
+    git(other, 'push', '-q', 'origin', 'yoda/abcd1234-resolve-1')
+    const head = git(other, 'rev-parse', 'HEAD')
+    const { cfg: c } = resolveSetup(true, shas)
+    let ran = false
+    const res = await workTask(
+      {
+        cfg: c,
+        core,
+        executor: fakeExecutor(() => {
+          ran = true
+          return { ok: true, summary: 'x', needsHuman: false }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res).toMatchObject({ status: 'submitted' })
+    expect(ran).toBe(false)
+    expect(git(origin, 'rev-parse', 'yoda/abcd1234-resolve-1')).toBe(head)
+    const submit = fake.named('submit_result')[0]!.args as { branch?: string; agent: { resolution: Record<string, unknown> } }
+    expect(submit.branch).toBeUndefined()
+    // The delta again, against git's own merge of the same two sides: the person's edit touched only shared.txt.
+    expect(submit.agent.resolution).toMatchObject({ headSha: head, checksOnly: true, checks: { status: 'passing' }, sandbox: 'host', delta: { files: ['shared.txt'], truncated: false } })
+  })
+
   it('a write task with no change opens no MR and pushes nothing; a runner without agentWrite gives it back', async () => {
     const write = { repoId: REPO_ID, path: 'group/demo', branch: 'yoda/agent-abcd1234-tests' }
     fake.capability = 'agent'

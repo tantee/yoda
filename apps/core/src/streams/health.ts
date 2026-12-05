@@ -4,7 +4,7 @@ import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import { type CodeHostDeps, hostForRepo, repoRef } from '../code-hosts/connections.js'
 import { HostError } from '../code-hosts/host.js'
 import type { Db, Tx } from '../db/client.js'
-import { mergeRequests, projectRepos, workItems } from '../db/schema.js'
+import { conflictResolutions, mergeRequests, projectRepos, workItems } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { isPmOrLead, memberRoles } from '../work/engine.js'
@@ -90,6 +90,14 @@ export async function healthOf(db: Conn, mrs: MrRow[]): Promise<Map<string, MrHe
           ),
         )
     : []
+  // Phase D: the latest assisted resolution of each merge request.
+  const resolutions = mrs.length
+    ? await db
+        .selectDistinctOn([conflictResolutions.mergeRequestId], { id: conflictResolutions.id, mergeRequestId: conflictResolutions.mergeRequestId, state: conflictResolutions.state })
+        .from(conflictResolutions)
+        .where(inArray(conflictResolutions.mergeRequestId, mrs.map((m) => m.id)))
+        .orderBy(conflictResolutions.mergeRequestId, sql`${conflictResolutions.attempt} desc`)
+    : []
   for (const m of mrs) {
     const mine = new Set(m.changedFiles)
     const overlaps =
@@ -105,6 +113,7 @@ export async function healthOf(db: Conn, mrs: MrRow[]): Promise<Map<string, MrHe
       conflicts: m.state === 'opened' && m.hasConflicts,
       overlaps,
       checkedAt: m.healthCheckedAt?.toISOString() ?? null,
+      resolution: ((r) => (r ? { id: r.id, state: r.state } : null))(resolutions.find((r) => r.mergeRequestId === m.id)),
     })
   }
   return out
@@ -113,7 +122,7 @@ export async function healthOf(db: Conn, mrs: MrRow[]): Promise<Map<string, MrHe
 /**
  * D4 "อัปเดตจาก main / Update from main": merges the target branch into the item's merge request branch on the host
  * (a merge commit; never a rebase or force push). A DEV of the project, the PM or the item's stream lead may ask. A
- * conflict is shown, not resolved (AI conflict resolution is phase D).
+ * conflict is shown; a runner agent may propose its resolution (conflicts/service.ts, phase D).
  */
 export async function updateBranch(deps: CodeHostDeps & WorkDeps, me: Me, mergeRequestId: string): Promise<{ updated: boolean; conflicts: boolean }> {
   const [row] = await deps.db
