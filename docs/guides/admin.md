@@ -231,6 +231,24 @@ Merge request comments are stored for each item but reach the AI only when a DEV
 ([staff guide](staff.md#review-comments-and-follow-ups-144)). Each runner keeps worktrees for follow-ups (up to 10 GB
 by default, `keepWorktreesGb` in the runner config; [development guide](../development.md#runners)).
 
+### Streams and releases (1.45)
+
+Streams and releases are per project and need no setup ([staff guide](staff.md#streams-and-releases-145)). What an
+admin checks:
+
+- **The code host token can write.** Yoda now merges, updates branches, creates `stream/<key>` and `release/x.y`
+  branches, tags and creates host releases when a person confirms it. A GitLab connection needs the `api` scope with
+  Maintainer access where those branches or tags are protected (Developer is enough otherwise). A GitHub App asks for
+  `contents: write` only on these calls, for one repository at a time (the Yoda App manifest already grants it; an
+  App made by hand needs **Contents: Read and write**). A GitHub token needs **Contents** and **Pull requests** write.
+  Without it the action stops with *the code host refused* and nothing else changes.
+- **Release branches.** A project's **รุ่น** tab has **ตัดสาขา release/x.y ตอนล็อกรุ่น** (off: trunk-based, every
+  release ships from the default branch). A PM sets it.
+- **Runners 1.45 for stream branches.** Items in a stream that uses its own branch are offered only to runners 1.45.0
+  or later; an older runner never sees them. Trunk-based items run on any runner.
+- **Branch health** is refreshed from webhooks and by a nightly sweep (04:45, `code-mr-health-sweep`); without
+  webhooks it is at most a day old.
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat

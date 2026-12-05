@@ -314,6 +314,51 @@ agent reading everything again:
   back to the AI with the failed jobs' log tails (only the job names for a sensitive defect), at most **twice per item per day**; after that the timeline says
   *Automatic pipeline fix skipped* and a person decides. An admin can turn this off.
 
+### Streams and releases (1.45)
+
+A large project can be split into **streams** (*สายงาน*) and shipped as **releases** (*รุ่น*). Both are optional: a
+project without streams works as before.
+
+- **Streams.** The project's **สายงาน** tab lists them. A PM adds a stream with a Thai name, a key (lower case, used
+  in the branch name), a lead and a status. Pick an item's stream, its feature flag and whether it breaks
+  compatibility from **แก้สายงาน, feature flag และความเข้ากันได้** on the item page.
+
+![The streams tab: each stream with its lead, status and branching](../images/staff-streams.webp)
+
+- **Stream leads.** The lead runs the stream's items like a PM: assigns, edits, moves and plans their release. A lead
+  never approves in place of a policy role (QC still approves QC steps), and only a PM changes the lead or the
+  branching. When every item of a stream is done, the tab suggests *awaiting release*.
+- **Main first, behind a flag.** By default every item merges into `main` and its unfinished work stays hidden behind
+  the feature flag the item names; the AI is told the flag. Work that must stay apart from `main` for a long time
+  can use the stream's own branch `stream/<key>` (a PM chooses this, then presses **สร้างสาขา** on the tab). Items of
+  that stream then branch from it and their merge requests target it. Runners must be 1.45 or later for those items.
+- **Branch health.** The item's **Code** card shows whether its merge request is *up to date*, *n commits behind*,
+  *conflicts with main*, or *may conflict with other work* (another open merge request changes the same files, listed
+  under it). It is checked when the merge request changes, when something merges into its target, and every night.
+  **อัปเดตจาก main** (DEV, PM or the stream lead) merges the target into the item's branch, and the pipeline runs
+  again. A conflict is shown, not fixed: a DEV resolves it on the branch.
+
+![Branch health on the Code card: overlap, commits behind and the update button](../images/staff-mr-health.webp)
+
+![The release page: status, merge order and version](../images/staff-release.webp)
+
+- **A release.** On the **รุ่น (Release)** tab a PM creates a release (Yoda suggests the next version) and adds items one by
+  one or a whole stream; a stream lead can add, hold and order their own stream's items. Each item shows where it is: *ready to merge*, *merged* (waiting for QC/PM
+  approval), *ready to ship*, or what holds it up (still at an earlier step, pipeline failed, conflicts, a blocking
+  defect). **พักไว้** holds an item out of this release with a reason; if it has a feature flag the page reminds you
+  to keep that flag off.
+- **Merge order.** Yoda proposes an order with a reason per item (fixes first, items that share no files with the
+  others being merged first, fewer files first, breaking changes last). Move items, skip one (with a reason) or mark one *done on the
+  host*, then **ยืนยันแผนและให้ Yoda merge**. Yoda merges one item at a time through GitLab or GitHub, waits for a
+  running pipeline, and stops at the first problem with the reason. Protected branches and the host's approvals
+  still apply. If an item's code review is still open, the person confirming must hold the reviewer's role.
+- **Freeze, version, changelog, tag.** **ล็อกรุ่น** freezes the list (and cuts `release/x.y` when the project uses
+  release branches). Yoda suggests the version from the last release (breaking → major, any feature → minor, else
+  patch) and drafts the changelog in Thai and English (**ให้ Yoda ร่าง**; a sensitive defect gets a neutral line).
+  Edit both, then a PM presses **ติดแท็กและออกรุ่น**: Yoda tags `v<version>` in every repository and creates the
+  release page on the host with the changelog. A tag made by hand on the host can be recorded instead. The page's
+  audit lists every action and who did it.
+
 ### Shared work (งานส่วนกลาง) (1.43)
 
 Not every job belongs to a project: a report for the director, a question to look into, slides for a meeting, an
