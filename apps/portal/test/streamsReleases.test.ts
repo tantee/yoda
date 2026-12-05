@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { MrHealth } from '@yoda/shared'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -95,9 +95,11 @@ describe('MrHealth', () => {
 })
 
 describe('the conflict resolution page (phase D review)', () => {
-  const page = readFileSync(resolve(process.cwd(), 'app/pages/conflict-resolutions/[id].vue'), 'utf8')
-  const th = JSON.parse(readFileSync(resolve(process.cwd(), 'i18n/locales/th.json'), 'utf8'))
-  const en = JSON.parse(readFileSync(resolve(process.cwd(), 'i18n/locales/en.json'), 'utf8'))
+  // The portal's own files, whether the tests run from apps/portal or the repo root.
+  const portalFile = (rel: string) => [resolve(process.cwd(), rel), resolve(process.cwd(), 'apps/portal', rel)].find((p) => existsSync(p)) ?? rel
+  const page = readFileSync(portalFile('app/pages/conflict-resolutions/[id].vue'), 'utf8')
+  const th = JSON.parse(readFileSync(portalFile('i18n/locales/th.json'), 'utf8'))
+  const en = JSON.parse(readFileSync(portalFile('i18n/locales/en.json'), 'utf8'))
 
   it('says whether the earlier review still counts, which diff it shows, and who edited it', () => {
     expect(page).toContain('data-testid="cr-scope"')
