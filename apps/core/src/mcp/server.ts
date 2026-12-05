@@ -31,6 +31,7 @@ import {
   ReportInfraStepInput,
   ReportSnapshotInput,
   KeptSessionsInput,
+  CheckPushInput,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
@@ -38,7 +39,7 @@ import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
 import { claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
 import { keptSessions } from '../runners/sessions.js'
-import { openMergeRequest } from '../runners/merge-requests.js'
+import { checkPush, openMergeRequest } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
 import { agentArtifactTemplate, agentAttachArtifact, agentReadAttachment, agentReadMeeting } from '../agent-tasks/artifact-tools.js'
@@ -236,6 +237,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         "Infra change tasks only: record the plan of the change you prepared (you never apply it). Give a one-line summary (Thai first), each field from → to, every affected asset (kind and the name infra_context shows: only the change's scope), the dry run you ran with its output, the expected downtime, how to roll it back, the checks that prove it worked, the routine action it is if any, and for a direct test-environment change the infra-control-panel action (instance, templateId, images, reseed). Never a secret value. Call again to replace the plan. People approve it before anything is applied. Returns { changeId, affectedAssets }.",
       input: ProposeInfraChangeInput,
       run: (i) => proposeInfraChange(deps, rc, i),
+    }),
+    check_push: tool({
+      description:
+        'Runner only (1.47+): right before pushing an imported branch, ask whether the run may still push it (the run is live, the branch is still imported into the item in that repo, and the project still lets the AI write the repo). Refused otherwise; then push nothing. Returns { ok }.',
+      input: CheckPushInput,
+      run: (i) => checkPush(deps, rc, i),
     }),
     kept_sessions: tool({
       description:

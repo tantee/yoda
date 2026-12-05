@@ -32,6 +32,7 @@ import {
   type SubmitInput,
   type WriteKnowledgeInput,
   type KeptSessionsInput,
+  type CheckPushInput,
   PackSession,
 } from '@yoda/shared'
 import { z } from 'zod'
@@ -119,6 +120,7 @@ const Outputs = {
   post_progress: Entry,
   open_merge_request: z.object({ mrIid: z.number().int(), url: z.string() }),
   kept_sessions: z.object({ drop: z.array(z.string()) }),
+  check_push: z.object({ ok: z.literal(true) }),
   submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable']) }),
   ask_human: z.object({ discussionId: z.string() }),
   release_task: z.object({ released: z.literal(true) }),
@@ -220,6 +222,8 @@ export class CoreClient {
   releaseTask = (input: ReleaseInput) => this.call('release_task', input)
   /** D9: the sessions this runner keeps; core answers which to drop (core 1.44+; an older core refuses the unknown tool). */
   keptSessions = (input: KeptSessionsInput) => this.call('kept_sessions', input)
+  /** 1.47.0: may the run still push this imported branch (core 1.47+)? Refused (an McpToolError) when not. */
+  checkPush = (input: CheckPushInput) => this.call('check_push', input)
   attachArtifact = (input: AttachArtifactInput) => this.call('attach_artifact', input)
   readAttachment = (input: ReadAttachmentInput) => this.call('read_attachment', input)
   infraListSources = (input: Partial<ListSourcesInput> = {}) => this.call('infra_list_sources', input)

@@ -24,6 +24,7 @@ const branchSearch = ref('')
 const preview = ref<BranchImportPreview | null>(null)
 const steps = ref<ImportStartSteps | null>(null)
 const startStep = ref<string | null>(null)
+const waiveReason = ref('')
 const templates = ref<{ key: string; name: LocalizedText }[]>([])
 const templateKey = ref<string | null>(null)
 const title = ref('')
@@ -35,11 +36,19 @@ const isNew = computed(() => !props.workItemId)
 const source = computed(() => (mode.value === 'url' ? { url: url.value.trim() } : { repoId: repoId.value ?? undefined, branch: (branch.value ?? '').trim() }))
 const canLook = computed(() => (mode.value === 'url' ? /^https?:\/\/\S+$/.test(url.value.trim()) : !!repoId.value && !!(branch.value ?? '').trim()))
 const blocked = computed(() => !!preview.value?.problems.length)
-const canSubmit = computed(() => !!preview.value && !blocked.value && (!isNew.value || (!!templateKey.value && !!startStep.value)))
+// The required reviews and approvals the chosen start step passes: only a PM or an admin may waive them, with a reason.
+const waives = computed(() => steps.value?.steps.find(s => s.key === startStep.value)?.waives ?? [])
+const reasonOk = computed(() => !waives.value.length || waiveReason.value.trim().length >= 5)
+const canSubmit = computed(() => !!preview.value && !blocked.value && reasonOk.value && (!isNew.value || (!!templateKey.value && !!startStep.value)))
 const stepItems = computed(() => (steps.value?.steps ?? []).map(s => ({
   value: s.key,
-  title: localized(s.name, locale.value) + (s.key === steps.value?.current ? ` (${t('branchImport.currentStep')})` : ''),
+  title: localized(s.name, locale.value)
+    + (s.key === steps.value?.current ? ` (${t('branchImport.currentStep')})` : '')
+    + (s.waives.length && !steps.value?.canWaive ? ` (${t('branchImport.needsPm')})` : ''),
+  props: { disabled: !!s.waives.length && !steps.value?.canWaive },
 })))
+/** The furthest step that passes no required approval (the server's default for a new item). */
+const furthestFree = (list: ImportStartSteps['steps']) => [...list].reverse().find(s => !s.waives.length)?.key ?? null
 const templateItems = computed(() => templates.value.map(o => ({ value: o.key, title: localized(o.name, locale.value) })))
 const shortSha = (s: string | null) => (s ? s.slice(0, 10) : '—')
 
@@ -52,6 +61,7 @@ watch(() => props.modelValue, async (open) => {
   error.value = ''
   title.value = ''
   startStep.value = null
+  waiveReason.value = ''
   try {
     repos.value = await api<Repo[]>(`/projects/${props.projectId}/repos`)
     repoId.value = repos.value[0]?.id ?? null
@@ -73,7 +83,7 @@ watch(templateKey, async (key) => {
   if (!key || props.workItemId) return
   try {
     steps.value = await api<ImportStartSteps>(`/projects/${props.projectId}/branch-imports/steps?templateKey=${encodeURIComponent(key)}`)
-    startStep.value = steps.value.steps.at(-1)?.key ?? null
+    startStep.value = furthestFree(steps.value.steps)
   } catch (e) {
     error.value = t(errorKey(e))
   }
@@ -124,14 +134,26 @@ async function submit() {
     if (props.workItemId) {
       const code = await api<WorkItemCode>(`/work-items/${props.workItemId}/branch-import`, {
         method: 'POST',
-        body: { source: source.value, headSha: preview.value.headSha, ...(startStep.value && startStep.value !== steps.value?.current ? { startStep: startStep.value } : {}) },
+        body: {
+          source: source.value,
+          headSha: preview.value.headSha,
+          ...(startStep.value && startStep.value !== steps.value?.current ? { startStep: startStep.value } : {}),
+          ...(waives.value.length ? { waiveReason: waiveReason.value.trim() } : {}),
+        },
       })
       emit('update:modelValue', false)
       emit('imported', code)
     } else {
       const item = await api<WorkItemDetail>(`/projects/${props.projectId}/branch-imports`, {
         method: 'POST',
-        body: { source: source.value, headSha: preview.value.headSha, templateKey: templateKey.value, title: title.value.trim() || undefined, startStep: startStep.value ?? undefined },
+        body: {
+          source: source.value,
+          headSha: preview.value.headSha,
+          templateKey: templateKey.value,
+          title: title.value.trim() || undefined,
+          startStep: startStep.value ?? undefined,
+          ...(waives.value.length ? { waiveReason: waiveReason.value.trim() } : {}),
+        },
       })
       emit('update:modelValue', false)
       emit('created', item)
@@ -225,6 +247,25 @@ async function submit() {
           :disabled="!steps.steps.length"
           data-testid="branch-import-step"
         />
+        <template v-if="waives.length">
+          <v-alert type="warning" variant="tonal" density="compact" class="mt-3 mb-2" data-testid="branch-import-waives">
+            <div>{{ t('branchImport.waives') }}</div>
+            <ul class="bi-commits mt-1">
+              <li v-for="w in waives" :key="w.key">{{ localized(w.title, locale) }}</li>
+            </ul>
+          </v-alert>
+          <v-textarea
+            v-model="waiveReason"
+            :label="t('branchImport.waiveReason')"
+            :hint="t('branchImport.waiveReasonHint')"
+            persistent-hint
+            rows="2"
+            auto-grow
+            maxlength="500"
+            counter
+            data-testid="branch-import-waive-reason"
+          />
+        </template>
       </template>
     </template>
 

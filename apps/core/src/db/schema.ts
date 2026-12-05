@@ -909,6 +909,9 @@ export const projectRepos = pgTable(
   ],
 )
 
+/** `work_item_repos.imported_identities` (1.47.0). */
+export type ImportedIdentities = { authors: { emails: string[]; login: string | null; id: number | null }[]; complete: boolean }
+
 export const workItemRepos = pgTable(
   'work_item_repos',
   {
@@ -934,6 +937,19 @@ export const workItemRepos = pgTable(
     importedHeadSha: text('imported_head_sha'),
     /** Who wrote it: the merge request's author, else the head commit's (a code host login or name). */
     importedAuthor: text('imported_author'),
+    /**
+     * Everyone who wrote the branch when it was imported, as the code host reports them: one entry per distinct writer
+     * (a commit's author and committer emails with the author's host login and user id where the host gives them; the
+     * merge request's author by login and id). `complete` is false when the host's commit list was cut or could not be
+     * read. People are matched by email or host login at read time (never by display name); all of them count as
+     * implementers of the item (the merge gate).
+     */
+    importedIdentities: jsonb('imported_identities').$type<ImportedIdentities>(),
+    /**
+     * The code host repository the branch lives in, across projects: `<host>/<host repo id>` (two projects may link
+     * the same repository; a branch is imported into one work item of one of them).
+     */
+    importedRepoKey: text('imported_repo_key'),
     importedBy: uuid('imported_by').references(() => people.id, { onDelete: 'set null' }),
     importedAt: timestamp('imported_at', { withTimezone: true }),
   },
@@ -942,8 +958,9 @@ export const workItemRepos = pgTable(
     check('work_item_repos_sync_status_check', sql`${t.syncStatus} in (${list(IssueSyncStatus.options)})`),
     // A GitLab issue belongs to at most one work item.
     uniqueIndex('work_item_repos_repo_issue_unique').on(t.repoId, t.issueIid).where(sql`${t.issueIid} is not null`),
-    // 1.47.0: an imported branch belongs to one work item, and an item imports at most one branch.
-    uniqueIndex('work_item_repos_repo_branch_unique').on(t.repoId, t.importedBranch).where(sql`${t.importedBranch} is not null`),
+    // 1.47.0: an imported branch (of a code host repository, whichever project links it) belongs to one work item, and
+    // an item imports at most one branch.
+    uniqueIndex('work_item_repos_host_branch_unique').on(t.importedRepoKey, t.importedBranch).where(sql`${t.importedBranch} is not null`),
     uniqueIndex('work_item_repos_item_branch_unique').on(t.workItemId).where(sql`${t.importedBranch} is not null`),
   ],
 )

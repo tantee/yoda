@@ -181,6 +181,15 @@ onMounted(load)
           <div class="text-caption text-medium-emphasis">
             {{ imported.pathWithNamespace }} · {{ t('branchImport.card.author', { author: imported.author ?? '—' }) }} · {{ t('branchImport.card.by', { name: imported.importedByName ?? '—', date: formatDate(imported.importedAt, locale) }) }}
           </div>
+          <div class="text-caption mt-1" data-testid="code-imported-writers">
+            {{ t('branchImport.card.writers') }}:
+            <template v-if="imported.authors.people.length">{{ imported.authors.people.map(p => p.name).join(', ') }}</template>
+            <span v-else class="text-medium-emphasis">—</span>
+            <v-chip v-if="imported.authors.unknown.length" size="x-small" color="warning" variant="tonal" class="ml-1" data-testid="code-imported-unknown" :title="imported.authors.unknown.join(', ')">
+              {{ t('branchImport.card.unknownWriters', { n: imported.authors.unknown.length }) }}
+            </v-chip>
+            <v-chip v-if="!imported.authors.complete" size="x-small" color="warning" variant="tonal" class="ml-1" data-testid="code-imported-incomplete">{{ t('branchImport.card.writersIncomplete') }}</v-chip>
+          </div>
           <div class="text-caption mt-1">
             <NuxtLink v-if="imported.summaryEntryId" :to="`/projects/${projectId}/knowledge/${imported.summaryEntryId}`" data-testid="code-imported-summary">{{ t('branchImport.card.summary') }}</NuxtLink>
             <span v-else class="text-medium-emphasis">{{ t('branchImport.card.summaryPending') }}</span>

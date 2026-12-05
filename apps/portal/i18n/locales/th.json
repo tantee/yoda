@@ -535,7 +535,8 @@
       "returned": "งานกลับมาที่ขั้นที่ส่งกลับ",
       "moved": "ย้ายจากงานส่วนกลางเข้าโครงการ",
       "stream_changed": "ย้ายสายงาน",
-      "flags_changed": "เปลี่ยน feature flag / ความเข้ากันได้"
+      "flags_changed": "เปลี่ยน feature flag / ความเข้ากันได้",
+      "approval_waived": "PM ยกเว้นการอนุมัติที่จำเป็น (นำเข้า branch)"
     },
     "status": {
       "weekly_summary": "AI สรุปประจำสัปดาห์แล้ว",
@@ -593,7 +594,8 @@
       "tests_overridden": "ยอมรับทั้งที่เทสต์ไม่ผ่าน",
       "moved": "ย้ายงานไปโครงการที่ผู้นี้ไม่ได้เป็นสมาชิก",
       "daily_limit": "ครบจำนวนแก้อัตโนมัติของวันนี้แล้ว",
-      "imported": "branch ที่นำเข้าทำขั้นนี้ไว้แล้ว"
+      "imported": "branch ที่นำเข้าทำขั้นนี้ไว้แล้ว",
+      "import_unlinked": "ยกเลิกการเชื่อม branch ที่นำเข้าแล้ว"
     },
     "ai": {
       "drafted": "AI ร่างผลงานแล้ว",
@@ -758,7 +760,8 @@
       "resolution_rejected": "ไม่รับวิธีแก้ conflict",
       "resolution_manual": "แก้ conflict เองบนโฮสต์",
       "resolution_failed": "AI แก้ conflict ไม่สำเร็จ"
-    }
+    },
+    "waivedTask": "การอนุมัติ: {task}"
   },
   "knowledge": {
     "search": "ค้นหาความรู้",
@@ -6124,7 +6127,16 @@
       "summaryPending": "สรุปของ branch: กำลังจัดทำ",
       "unlink": "ยกเลิกการเชื่อม",
       "unlinkTitle": "ยกเลิกการเชื่อม branch ที่นำเข้า?",
-      "unlinkText": "งานนี้จะเลิกติดตาม {branch} และ merge request ของมัน ไม่มีอะไรเปลี่ยนบน code host งานโค้ดครั้งถัดไปจะทำบน branch ใหม่ของ Yoda"
-    }
+      "unlinkText": "งานนี้จะเลิกติดตาม {branch} และ merge request ของมัน ไม่มีอะไรเปลี่ยนบน code host งานโค้ดครั้งถัดไปจะทำบน branch ใหม่ของ Yoda runner ที่กำลังทำงานบน branch นี้จะถูกหยุดก่อน push ครั้งถัดไป",
+      "writers": "ผู้เขียน",
+      "unknownWriters": "ผู้เขียน {n} คนที่ไม่ตรงกับใครในระบบ",
+      "writersIncomplete": "รายการ commit ไม่ครบ"
+    },
+    "needsPm": "ต้องเป็น PM",
+    "waives": "เริ่มที่ขั้นนี้จะข้ามการอนุมัติที่จำเป็นต่อไปนี้ ระบบบันทึกว่าคุณยกเว้นให้ ไม่ใช่ว่าอนุมัติแล้ว:",
+    "waiveReason": "เหตุผลที่ยกเว้นได้",
+    "waiveReasonHint": "อย่างน้อย 5 ตัวอักษร บันทึกไว้ในไทม์ไลน์",
+    "waiverNeedsPm": "การเริ่มข้ามการอนุมัติที่จำเป็นต้องทำโดย PM ของโครงการหรือผู้ดูแลระบบ",
+    "waiveReasonRequired": "โปรดระบุเหตุผลที่ยกเว้นการอนุมัติ"
   }
 }

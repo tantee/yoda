@@ -50,6 +50,9 @@ const taskTitle = (ev: EventEntry) => (ev.taskId ? props.taskTitles?.[ev.taskId]
               {{ dateOf(ev.payload.from) ? date(dateOf(ev.payload.from)) : t('workItems.noTargetDate') }} →
               {{ dateOf(ev.payload.to) ? date(dateOf(ev.payload.to)) : t('workItems.noTargetDate') }}
             </div>
+            <div v-if="ev.type === 'work_item.approval_waived' && typeof ev.payload.taskKey === 'string'" class="text-medium-emphasis" data-testid="timeline-waived">
+              {{ t('events.waivedTask', { task: ev.payload.taskKey }) }}
+            </div>
             <GuardNote v-if="guardFor(ev)" :guard="guardFor(ev)!" class="mt-1" />
             <div v-else-if="ev.reason" class="text-medium-emphasis et-reason">{{ te(`events.reason.${ev.reason}`) ? t(`events.reason.${ev.reason}`) : ev.reason }}</div>
           </div>

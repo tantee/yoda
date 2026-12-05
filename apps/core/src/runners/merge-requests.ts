@@ -1,4 +1,4 @@
-import type { OpenMrInput } from '@yoda/shared'
+import type { CheckPushInput, OpenMrInput } from '@yoda/shared'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { gitlabNotConnected, gitlabUnavailable, invalidBranch, invalidState, repoNotFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -17,6 +17,7 @@ import { lockLiveRun, workable } from './work.js'
 import { isAgentRun } from '../agent-tasks/runs.js'
 import { agentOpenMergeRequest } from '../agent-tasks/write.js'
 import { baseBranchFor } from '../streams/service.js'
+import { writableRepo } from '../imports/service.js'
 
 export type MrDeps = RunnerDeps & { gitlab: GitLabClient | null; settings?: SettingsStore; outbound?: OutboundPolicy }
 
@@ -53,6 +54,33 @@ async function alreadyOpened(tx: Tx, rc: RunnerCtx, input: OpenMrInput): Promise
     .orderBy(desc(mergeRequests.createdAt))
     .limit(1)
   return mr ?? null
+}
+
+/**
+ * 1.47.0 (`check_push`): may the run push `branch` to the repo now? Asked by the runner right before every push to an
+ * imported branch (and harmless for its own branch): the run must be live and its task workable, the item must still
+ * have that branch imported in that repo (an unlink meanwhile: `branch_unlinked`), and the project must still let the
+ * AI write the repo (`import_not_writable`). Reads only.
+ */
+export async function checkPush(deps: RunnerDeps, rc: RunnerCtx, input: CheckPushInput): Promise<{ ok: true }> {
+  const now = nowOf(deps)
+  return runWork(deps, asOwner(rc), async (ctx) => {
+    const { task, item } = await lockLiveRun(ctx.tx, rc, input.runId, now)
+    if (!workable(rc, item, task)) throw invalidState('task_unavailable')
+    const [link] = await ctx.tx
+      .select({ importedBranch: workItemRepos.importedBranch })
+      .from(workItemRepos)
+      .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, input.repoId)))
+    if (!link) throw repoNotFound()
+    if (link.importedBranch === null) {
+      // The item's own branch: fine while the run is live. A branch that is neither was imported and is gone.
+      if (runnerBranchPattern(item.id).test(input.branch)) return { ok: true as const }
+      throw invalidState('branch_unlinked')
+    }
+    if (link.importedBranch !== input.branch) throw invalidState('branch_unlinked')
+    if (!(await writableRepo(ctx.tx, item.projectId, input.repoId))) throw invalidState('import_not_writable')
+    return { ok: true as const }
+  })
 }
 
 /**

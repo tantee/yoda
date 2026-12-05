@@ -1,5 +1,5 @@
 {
-  "id": "701a73c6-0e68-49a0-99fd-d5bcd706857a",
+  "id": "786063e3-2a71-4e17-b554-7dc7dfa19e90",
   "prevId": "e6279848-e3cf-4b33-8d8c-bacebf77aa48",
   "version": "7",
   "dialect": "postgresql",
@@ -11887,6 +11887,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "imported_identities": {
+          "name": "imported_identities",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "imported_repo_key": {
+          "name": "imported_repo_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "imported_by": {
           "name": "imported_by",
           "type": "uuid",
@@ -11923,11 +11935,11 @@
           "method": "btree",
           "with": {}
         },
-        "work_item_repos_repo_branch_unique": {
-          "name": "work_item_repos_repo_branch_unique",
+        "work_item_repos_host_branch_unique": {
+          "name": "work_item_repos_host_branch_unique",
           "columns": [
             {
-              "expression": "repo_id",
+              "expression": "imported_repo_key",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

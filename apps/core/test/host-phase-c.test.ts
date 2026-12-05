@@ -144,7 +144,7 @@ describe('phase D on the hosts: the resolution diff, closing a rejected resoluti
           status: 200,
           body: {
             files: [{ filename: 'src/a.ts', status: 'modified', patch: '@@' }, { filename: 'b.ts', status: 'removed' }],
-            commits: [{ sha: 'DEF', commit: { author: { email: 'lead@example.test' }, committer: { email: 'noreply@github.com' } } }],
+            commits: [{ sha: 'DEF', author: { login: 'lead', id: 31 }, commit: { author: { email: 'lead@example.test' }, committer: { email: 'noreply@github.com' } } }],
             total_commits: 2,
           },
         },
@@ -156,7 +156,7 @@ describe('phase D on the hosts: the resolution diff, closing a rejected resoluti
           { path: 'b.ts', oldPath: null, status: 'deleted', diff: '' },
         ],
         truncated: false,
-        commits: [{ sha: 'def', emails: ['lead@example.test', 'noreply@github.com'], title: '', author: null }],
+        commits: [{ sha: 'def', emails: ['lead@example.test', 'noreply@github.com'], title: '', author: 'lead', authorLogin: 'lead', authorId: 31 }],
         // GitHub said two commits and listed one.
         commitsTruncated: true,
       })

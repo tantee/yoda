@@ -442,6 +442,14 @@ export type ProgressInput = z.infer<typeof ProgressInput>
 
 
 
+/**
+ * 1.47.0: the runner asks right before each push to an imported branch whether it still may: the run is live, the
+ * item still has that branch imported in that repo, and the project still lets the AI write that repo. Refused with
+ * `run_not_active`, `branch_unlinked` or `import_not_writable`; the runner then pushes nothing.
+ */
+export const CheckPushInput = RunRef.extend({ repoId: uuid, branch: z.string().min(1).max(255) })
+export type CheckPushInput = z.infer<typeof CheckPushInput>
+
 export const OpenMrInput = RunRef.extend({
   repoId: uuid,
   sourceBranch: z.string().min(1),

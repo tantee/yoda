@@ -22,7 +22,7 @@ type GhPull = {
   draft?: boolean
   head: { ref: string; sha: string; repo?: { id: number } | null }
   base: { ref: string; repo: { id: number } }
-  user?: { login?: string | null } | null
+  user?: { login?: string | null; id?: number | null } | null
 }
 type GhCheckRun = { status: string; conclusion: string | null; name?: string; html_url?: string | null; output?: { title?: string | null; summary?: string | null; text?: string | null } | null }
 type GhStatus = { state: string }
@@ -55,6 +55,7 @@ export function changeRequestOf(p: GhPull): HostChangeRequest {
     mergeCommitSha: p.merged_at || p.merged ? (p.merge_commit_sha ?? null) : null,
     draft: !!p.draft,
     author: p.user?.login ?? null,
+    authorId: p.user?.id ?? null,
     targetBranch: p.base.ref,
   }
 }
@@ -449,7 +450,7 @@ export class GitHubHost implements CodeHost {
   async compareDiff(repo: HostRepoRef, from: string, to: string, maxFiles: number): Promise<HostCompare> {
     // GitHub's compare is always against the merge base (`from...to`); for `from` an ancestor of `to` that is `from..to`.
     type GhFile = { filename: string; previous_filename?: string; status: string; patch?: string }
-    type GhCommit = { sha: string; author?: { login?: string | null } | null; commit?: { message?: string | null; author?: { email?: string | null; name?: string | null } | null; committer?: { email?: string | null } | null } | null }
+    type GhCommit = { sha: string; author?: { login?: string | null; id?: number | null } | null; commit?: { message?: string | null; author?: { email?: string | null; name?: string | null } | null; committer?: { email?: string | null } | null } | null }
     const cmp = (await this.client.request<{ files?: GhFile[]; commits?: GhCommit[]; total_commits?: number }>('GET', `/repos/${enc(repo.path)}/compare/${encodeURIComponent(from)}...${encodeURIComponent(to)}`, undefined, { as: this.as(repo) })).data
     const list = cmp.files ?? []
     const files = list.slice(0, maxFiles).map(
@@ -465,6 +466,8 @@ export class GitHubHost implements CodeHost {
       emails: emailsOf(c.commit?.author?.email, c.commit?.committer?.email),
       title: (c.commit?.message ?? '').split('\n')[0]!,
       author: c.author?.login ?? c.commit?.author?.name ?? null,
+      authorLogin: c.author?.login ?? null,
+      authorId: c.author?.id ?? null,
     }))
     // GitHub lists at most 300 files and 250 commits in a compare.
     return { files, truncated: list.length > maxFiles || list.length >= 300, commits, commitsTruncated: (cmp.total_commits ?? commits.length) > commits.length }

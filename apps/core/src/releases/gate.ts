@@ -1,8 +1,9 @@
 import { ACTIVE_TASK_STATES, floorApprovalKeys, type WorkflowTemplateDef } from '@yoda/shared'
-import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { conflictResolutions, events, people, tasks, workItemRepos, type workItems } from '../db/schema.js'
+import { conflictResolutions, events, tasks, type workItems } from '../db/schema.js'
 import { ownerFloorBarred } from '../work/assign.js'
+import { importedAuthorsOf, requiredApproval } from '../imports/service.js'
 
 type Conn = Db | Tx
 type ItemRow = typeof workItems.$inferSelect
@@ -76,6 +77,9 @@ export async function mergeGate(db: Conn, item: ItemRow, def: WorkflowTemplateDe
   const codeKeys = codeStep.tasks.filter((t) => t.capability === 'code-change').map((t) => t.key)
   const codeReviewKeys = codeStep.tasks.filter((t) => t.type === 'review' && t.dependsOn.some((k) => codeKeys.includes(k))).map((t) => t.key)
   const gating = def.steps.slice(0, codeIdx + 1).flatMap((s) => s.tasks.filter((t) => t.type === 'review' || t.type === 'approval'))
+  // 1.47.0: on an item an import moved forward, a required review or approval (not optional, in a step that is not
+  // optional) never started is missing unless a PM or an admin waived it (`work_item.approval_waived`); never a floor.
+  const required = new Set(def.steps.slice(0, codeIdx + 1).flatMap((s) => s.tasks.filter((t) => requiredApproval(s, t)).map((t) => t.key)))
   const floors = floorApprovalKeys(def)
   const keys = [...new Set([...codeKeys, ...gating.map((t) => t.key)])]
 
@@ -98,13 +102,28 @@ export async function mergeGate(db: Conn, item: ItemRow, def: WorkflowTemplateDe
     evs.filter((e) => e.taskId === taskId && e.type === type).sort((a, b) => Number(b.seq) - Number(a.seq))[0] ?? null
 
   const implementers = codeKeys.map((k) => latest.get(k)?.assigneeId).filter((x): x is string => !!x)
-  // 1.47.0: whoever wrote an imported branch implemented it too (code host login = portal username, ignoring case).
-  const authors = await db
-    .select({ id: people.id })
-    .from(workItemRepos)
-    .innerJoin(people, sql`lower(${people.username}) = lower(${workItemRepos.importedAuthor})`)
-    .where(and(eq(workItemRepos.workItemId, item.id), isNotNull(workItemRepos.importedAuthor)))
-  implementers.push(...authors.map((a) => a.id))
+  // 1.47.0: everyone who wrote an imported branch implemented it too (matched by commit email or host login). With
+  // writers no person matches, or a list the host cut, the importer counts as one as well: they may be the unknown one.
+  const authors = await importedAuthorsOf(db, item.id)
+  if (authors) {
+    implementers.push(...authors.people.map((p) => p.id))
+    if ((authors.unknown.length || !authors.complete) && authors.importedBy) implementers.push(authors.importedBy)
+  }
+  const waivedAt = new Map<string, number>()
+  for (const w of await db
+    .select({ seq: events.seq, payload: events.payload })
+    .from(events)
+    .where(and(eq(events.workItemId, item.id), eq(events.type, 'work_item.approval_waived')))) {
+    const key = (w.payload as { taskKey?: unknown } | null)?.taskKey
+    if (typeof key === 'string' && !floors.has(key)) waivedAt.set(key, Math.max(waivedAt.get(key) ?? 0, Number(w.seq)))
+  }
+  // Only an import moves an item past steps without their tasks (`jumpToStepForImport`): for such an item, a required
+  // review or approval it passed was never started and is missing unless waived. Other items reach every step.
+  const [jumped] = await db
+    .select({ seq: events.seq })
+    .from(events)
+    .where(and(eq(events.workItemId, item.id), eq(events.type, 'work_item.step_skipped'), eq(events.reason, 'imported')))
+    .limit(1)
   const approvers: string[] = []
   const out = (gap: GateGap | null): GateFacts => ({ gap, approvers: [...new Set(approvers)], implementers: [...new Set(implementers)] })
 
@@ -120,12 +139,17 @@ export async function mergeGate(db: Conn, item: ItemRow, def: WorkflowTemplateDe
     const floor = floors.has(g.key)
     if (t && ACTIVE.has(t.state)) return out('review_pending')
     if (!t) {
-      // A step or optional task never started (skipped) is fine, except a code review or a floor.
+      // An optional step or task never started (skipped by its rules) is fine; a code review, a floor, or a required
+      // approval never started is missing, unless a PM waived the required one.
       if (codeReviewKeys.includes(g.key)) return out('review_missing')
       if (floor) return out('floor_missing')
+      if (jumped && required.has(g.key) && !waivedAt.has(g.key)) return out('review_missing')
       continue
     }
     const accepted = lastOf(t.id, 'task.accepted')
+    // A required approval whose attempt was stopped (an import passed its step) and then waived: waived, not done.
+    const waivedAfter = (waivedAt.get(g.key) ?? 0) > Number(lastOf(t.id, 'task.created')?.seq ?? 0)
+    if (t.state !== 'accepted' && waivedAfter && !floor && !codeReviewKeys.includes(g.key)) continue
     if (t.state !== 'accepted' || t.result?.decision !== 'approve' || !accepted || accepted.actorKind !== 'person' || !accepted.actorId) {
       return out(floor ? 'floor_missing' : 'review_missing')
     }

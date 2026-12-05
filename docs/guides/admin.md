@@ -292,12 +292,20 @@ What an admin checks:
   protection) and the compare against the target, with the project's existing code-host connection; nothing is
   written to the host by an import or an unlink.
 - **Guards.** Only repositories linked to the project; never a fork, the default, a protected, a `release/` or a
-  `stream/` branch, a merged or closed request, or a branch another item has (one imported branch per item and per
-  repository branch, enforced by the database). Before each push the runner reads the branch on the server: when
-  someone pushed after it fetched, it pushes nothing and asks a person (`code.push_held` on the timeline). It never
-  force-pushes.
+  `stream/` branch, a merged or closed request, or a branch another item has, in this project or any other linking the
+  same repository (one imported branch per item and per code-host repository branch, enforced by the database).
+  Before each push the runner asks core whether the run is live, the branch still imported and the repository still
+  on the agent-write list, then reads the branch on the server: when someone pushed after it fetched, it pushes
+  nothing and asks a person (`code.push_held` on the timeline). It never force-pushes. Unlinking releases a run under
+  way.
+- **Required approvals.** Starting an import past a required review or approval not yet done needs a PM of the
+  project or an admin and a reason; the timeline records each one as waived (`work_item.approval_waived`), and the
+  merge gate counts it as waived, never done. Policy floors are never passed.
+- **Writers, not names.** The branch's writers are matched to people by commit email or code-host login: a person's
+  email in Yoda (from Keycloak) and their username should match their code-host account for the independence rule to
+  recognise them. A writer nobody matches is flagged on the Code card, and the importer then counts as a writer.
 - **Audit.** `code.branch_imported` and `code.branch_unlinked` events record who, which branch and request, its head
-  and its original author.
+  and its writers.
 
 ### Images in the chat
 

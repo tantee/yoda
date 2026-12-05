@@ -142,6 +142,8 @@ export class FakeCore {
         const code = { ...this.code, branch: n === 1 ? this.code.branch : `${this.code.branch}-${n}` }
         return { body: { text: '# Task\n\n**Test task**\n\n# Work item\n\n**Demo item** (priority: normal)', code, capability: this.capability, files: this.stepFiles, filesLeftOut: this.stepFilesLeftOut, ...(this.agent ? { agent: this.agent } : {}), ...(this.session?.(run.runId) ? { session: this.session(run.runId) } : {}) } }
       }
+      case 'check_push':
+        return this.live(args) ? { body: { ok: true } } : inactive
       case 'kept_sessions':
         return { body: { drop: this.keptDrop } }
       case 'search_knowledge':

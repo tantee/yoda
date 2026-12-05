@@ -54,6 +54,8 @@ export type HostChangeRequest = {
   draft: boolean
   /** 1.47.0 (imports): who opened it, the branch it merges into, and its CI state when the host gives them. */
   author?: string | null
+  /** 1.47.0: the author's user id on the host. */
+  authorId?: number | null
   targetBranch?: string | null
   pipeline?: PipelineStatus | null
 }
@@ -188,8 +190,11 @@ export type HostReviewNote = { id: string; body: string; author: { id: number; l
 export type HostCompare = {
   files: HostDiffFile[]
   truncated: boolean
-  /** Oldest first; `title` and `author` (1.47.0) when the host gives them. */
-  commits: { sha: string; emails: string[]; title?: string; author?: string | null }[]
+  /**
+   * Oldest first; `title` and `author` (1.47.0, a name for display) when the host gives them, and the author's host
+   * login and user id when the host links the commit to an account (GitHub).
+   */
+  commits: { sha: string; emails: string[]; title?: string; author?: string | null; authorLogin?: string | null; authorId?: number | null }[]
   commitsTruncated: boolean
 }
 

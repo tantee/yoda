@@ -808,9 +808,11 @@ export const EventType = z.enum([
   /**
    * 1.47.0: a branch or merge request made outside Yoda was imported into the item (payload `{ repoId, path, branch,
    * headSha, mergeRequestId?, author, startStep? }`), or unlinked from it (nothing changes on the host); a runner
-   * stopped before its push because someone else pushed to the branch meanwhile (`code.push_held`).
+   * stopped before its push because someone else pushed to the branch meanwhile (`code.push_held`). A PM or an admin
+   * started an import after a required review or approval, with a reason (`work_item.approval_waived`, one per task:
+   * payload `{ taskKey, step, note }`): the merge gate counts it as waived, never as done.
    */
-  'code.branch_imported', 'code.branch_unlinked', 'code.push_held',
+  'code.branch_imported', 'code.branch_unlinked', 'code.push_held', 'work_item.approval_waived',
 ])
 export type EventType = z.infer<typeof EventType>
 
@@ -824,7 +826,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'work_item.moved',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
-  'code.mr_opened', 'code.mr_merged', 'code.branch_imported', 'code.branch_unlinked',
+  'code.mr_opened', 'code.mr_merged', 'code.branch_imported', 'code.branch_unlinked', 'work_item.approval_waived',
   'task.accepted', 'task.rejected',
 ] as const satisfies readonly EventType[]
 

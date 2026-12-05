@@ -49,6 +49,8 @@ const REASONS: Record<string, string> = {
   not_a_start_step: 'branchImport.notAStartStep',
   no_code_step: 'branchImport.noCodeStep',
   imported_branch: 'branchImport.repoLocked',
+  waiver_needs_pm: 'branchImport.waiverNeedsPm',
+  waive_reason_required: 'branchImport.waiveReasonRequired',
 }
 
 export function errorKey(e: unknown): string {

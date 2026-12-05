@@ -425,9 +425,14 @@ GitHub) can be handed to a work item, and the AI continues it there.
   admin). Paste the merge/pull request's URL, or pick one of the project's repositories and a branch, and press
   **ตรวจสอบ**. Yoda shows the request, who wrote it, the commits and files the target does not have yet, and anything
   that blocks the import. Pick the step to start from (up to the code step) and press **นำเข้า**.
+- **Passing a required approval.** A step that comes after a required review or approval that has not been done
+  (the PM's acceptance of a bug, for example) is marked *ต้องเป็น PM*: only a PM of the project or an admin may start
+  there, and Yoda asks why. Those approvals are recorded on the timeline as *waived by a PM* with that reason, never
+  as done, and the merge gate counts them as waived. A policy floor's approval is never passed this way.
 - **As a new work item.** The project's **Repository** tab has **นำเข้าจาก MR / branch**: the same preview, plus the
-  workflow and the title (the request's title by default). The new item starts at its code step unless you pick an
-  earlier one.
+  workflow and the title (the request's title by default). The new item starts as far as it can without passing a
+  required approval (its code step when nothing required comes before it). The item's description links to the
+  request; the request's own text is not copied into it.
 
 ![Importing a merge request: the preview, its commits and the step to start from](../images/staff-branch-import.webp)
 
@@ -435,7 +440,9 @@ GitHub) can be handed to a work item, and the AI continues it there.
   branch, a `release/` or `stream/` branch, a merged or closed request, and a branch another work item already has.
   If the branch moves between the preview and **นำเข้า**, Yoda asks you to look again.
 - **What Yoda records.** The branch, its request (with its pipeline and the comments already on it, which you can send
-  to the AI like any review comment), who wrote it and who imported it. An AI summary of what the branch already does
+  to the AI like any review comment), who wrote it and who imported it. *Who wrote it* is every commit author and
+  committer the code host lists, matched to people by email or code-host login (never by display name); writers
+  nobody matches are flagged on the card. An AI summary of what the branch already does
   appears on the Code card (*สิ่งที่ branch ทำไว้แล้ว*). The import is on the item's timeline.
 - **The AI continues the branch.** The item's code tasks work on the imported branch, on top of its commits, instead of
   a new `yoda/…` branch. The AI pushes only when the repository is on the project's agent-write list (the card says
@@ -444,10 +451,15 @@ GitHub) can be handed to a work item, and the AI continues it there.
   their commits once you answer. It never force-pushes.
 ![The Code card with the imported branch: who wrote it, the AI summary, the merge request and its comments](../images/staff-branch-import-card.webp)
 
-- **Review and merge.** The request shows in branch health and on the release page like any other. Whoever wrote the
-  branch counts as its implementer: they cannot be the independent reviewer of it.
+- **Review and merge.** The request shows in branch health and on the release page like any other. Everyone who wrote
+  the branch counts as its implementer: none of them can be its independent reviewer. When a writer matches nobody (or
+  the host listed only part of the commits), the person who imported it counts as a writer too.
 - **Unlink.** **ยกเลิกการเชื่อม** on the card detaches the branch and its request from the item. Nothing changes on
-  GitLab or GitHub; the item's next code task works on a new Yoda branch.
+  GitLab or GitHub; the item's next code task works on a new Yoda branch. A runner working on the branch is stopped,
+  and before every push a runner asks Yoda whether the branch is still the item's and the repository still on the
+  agent-write list: if not, it pushes nothing.
+- **One branch, one item.** A branch belongs to one work item across all projects, even when two projects link the
+  same repository.
 
 ### Shared work (งานส่วนกลาง) (1.43)
 

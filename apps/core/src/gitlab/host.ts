@@ -177,6 +177,7 @@ export class GitLabHost implements CodeHost {
       mergeCommitSha: m.merge_commit_sha ?? m.squash_commit_sha ?? null,
       draft: !!(m.draft ?? m.work_in_progress),
       author: m.author?.username ?? null,
+      authorId: m.author?.id ?? null,
       targetBranch: m.target_branch,
       pipeline,
     }

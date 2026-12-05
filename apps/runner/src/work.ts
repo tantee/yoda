@@ -74,6 +74,9 @@ const CODE_CAPABILITIES: RunnerCapability[] = ['code-change']
 
 const runNotActive = (err: unknown) => err instanceof McpToolError && err.code === 'invalid_state' && err.reason === 'run_not_active'
 const taskUnavailable = (err: unknown) => err instanceof McpToolError && err.code === 'invalid_state' && err.reason === 'task_unavailable'
+/** Core's `check_push` refusals (1.47.0): the branch was unlinked, the repo left the agent-write list, the task went away. */
+const pushRefusedByCore = (err: unknown) =>
+  err instanceof McpToolError && err.code === 'invalid_state' && ['branch_unlinked', 'import_not_writable', 'task_unavailable'].includes(err.reason ?? '')
 
 /** An error for `release_task`: one line, no clone credentials or runner token, at most 500 chars. */
 export function shortError(err: unknown): string {
@@ -905,8 +908,22 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         // A push that fails on the network is retried like a core call (pushing the same commits again is harmless).
         // 1.47.0: never over someone else's push: when origin moved since the fetch, a person decides (nothing pushed).
         try {
-          await retry(() => withRepoLock(lockKey, () => pushBranch(ws, pack.code.branch, repo.defaultBranch!, { imported: isImported, expect: ws.fetchedHead ?? null })))
+          await retry(() =>
+            withRepoLock(lockKey, async () => {
+              // 1.47.0: right before each push to an imported branch, core confirms the run may still push it (still
+              // live, the branch still imported into the item, the repo still on the project's agent-write list).
+              if (isImported) await core.checkPush({ runId, repoId: repo.repoId, branch: pack.code.branch })
+              await pushBranch(ws, pack.code.branch, repo.defaultBranch!, { imported: isImported, expect: ws.fetchedHead ?? null })
+            }),
+          )
         } catch (err) {
+          if (runNotActive(err)) throw new Stop({ status: 'parked', runId })
+          if (pushRefusedByCore(err)) {
+            const reason = (err as McpToolError).reason ?? 'push_refused'
+            log(`run ${runId}: core refused the push of ${pack.code.branch} (${reason}); nothing pushed`)
+            await release(false, `push_refused: ${reason}`)
+            return { status: 'unavailable', runId }
+          }
           if (!(err instanceof RemoteMoved)) throw err
           log(`run ${runId}: ${err.message}; nothing pushed, asking a person`)
           const local = (await headCommit(ws).catch(() => '?')).slice(0, 12)

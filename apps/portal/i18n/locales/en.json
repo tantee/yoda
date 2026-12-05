@@ -535,7 +535,8 @@
       "returned": "Back at the step that sent it",
       "moved": "Moved from Shared work to a project",
       "stream_changed": "Moved to another stream",
-      "flags_changed": "Feature flag / compatibility changed"
+      "flags_changed": "Feature flag / compatibility changed",
+      "approval_waived": "Required approval waived by a PM (branch import)"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -593,7 +594,8 @@
       "tests_overridden": "Accepted with failing tests",
       "moved": "Moved to a project the person is not a member of",
       "daily_limit": "today's automatic fixes are used up",
-      "imported": "The imported branch already covers this step"
+      "imported": "The imported branch already covers this step",
+      "import_unlinked": "The imported branch was unlinked"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -758,7 +760,8 @@
       "resolution_rejected": "Conflict resolution rejected",
       "resolution_manual": "Conflict resolved by hand on the host",
       "resolution_failed": "AI conflict resolution failed"
-    }
+    },
+    "waivedTask": "Approval: {task}"
   },
   "knowledge": {
     "search": "Search knowledge",
@@ -6124,7 +6127,16 @@
       "summaryPending": "Summary of the branch: being prepared",
       "unlink": "Unlink",
       "unlinkTitle": "Unlink the imported branch?",
-      "unlinkText": "The work item stops tracking {branch} and its merge request. Nothing changes on the code host; the item's next code task works on a new Yoda branch."
-    }
+      "unlinkText": "The work item stops tracking {branch} and its merge request. Nothing changes on the code host; the item's next code task works on a new Yoda branch. A runner working on it now is stopped before its next push.",
+      "writers": "Written by",
+      "unknownWriters": "{n} writer(s) not matched to anyone",
+      "writersIncomplete": "commit list incomplete"
+    },
+    "needsPm": "needs a PM",
+    "waives": "Starting here passes these required approvals. They are recorded as waived by you, never as done:",
+    "waiveReason": "Why they can be waived",
+    "waiveReasonHint": "At least 5 characters; kept in the timeline.",
+    "waiverNeedsPm": "Starting past a required approval needs a PM of the project or an admin.",
+    "waiveReasonRequired": "Say why the approvals can be waived."
   }
 }

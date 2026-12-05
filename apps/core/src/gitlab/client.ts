@@ -67,7 +67,7 @@ export type GitLabMergeRequestFull = GitLabMergeRequest & {
   sha?: string | null
   draft?: boolean
   work_in_progress?: boolean
-  author?: { username?: string | null } | null
+  author?: { id?: number | null; username?: string | null } | null
   head_pipeline?: { status?: string | null } | null
   description: string | null
 }
