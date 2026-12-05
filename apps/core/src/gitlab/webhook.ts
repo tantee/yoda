@@ -17,6 +17,7 @@ import { templateById } from '../workflow/seed.js'
 import { upsertDeployment } from './environments.js'
 import { queueSweepForRepos } from '../test-env/service.js'
 import { inScope, type RepoScope } from '../code-hosts/connections.js'
+import { PIPELINE_STATES } from '../code-hosts/host.js'
 import { queueHealth, queueTargetHealth } from '../streams/health.js'
 
 export type WebhookResult = { ok: true; duplicate?: true; ignored?: true }
@@ -167,19 +168,6 @@ export function hookTime(s: string | null | undefined): Date | null {
 }
 
 const MR_STATES: Record<string, MergeRequestState> = { opened: 'opened', locked: 'opened', reopened: 'opened', merged: 'merged', closed: 'closed' }
-const PIPELINE_STATES: Record<string, PipelineStatus> = {
-  created: 'pending',
-  waiting_for_resource: 'pending',
-  preparing: 'pending',
-  pending: 'pending',
-  scheduled: 'pending',
-  manual: 'pending',
-  running: 'running',
-  success: 'success',
-  failed: 'failed',
-  canceled: 'canceled',
-  skipped: 'canceled',
-}
 
 const lockKey = (ctx: WorkCtx, key: string) => ctx.tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`)
 
@@ -286,6 +274,13 @@ async function matchWorkItem(tx: Tx, repo: RepoRow, description: string, branch:
   }
   // A conflict resolution's branch (phase D) is not the item's change: its MR merges into the item branch.
   if (RESOLVE_BRANCH.test(branch)) return null
+  // 1.47.0: a branch imported into a work item (a merge request someone opens from it later links to that item).
+  const [imported] = await tx
+    .select({ workItemId: workItemRepos.workItemId })
+    .from(workItemRepos)
+    .where(and(eq(workItemRepos.repoId, repo.id), eq(workItemRepos.importedBranch, branch)))
+    .limit(1)
+  if (imported) return imported.workItemId
   const short = branch.match(/^yoda\/([0-9a-f]{8})-/i)?.[1]?.toLowerCase()
   if (short) {
     const rows = await tx

@@ -592,7 +592,8 @@
       "tests_failing": "the runner's checks fail",
       "tests_overridden": "Accepted with failing tests",
       "moved": "Moved to a project the person is not a member of",
-      "daily_limit": "today's automatic fixes are used up"
+      "daily_limit": "today's automatic fixes are used up",
+      "imported": "The imported branch already covers this step"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -651,7 +652,10 @@
       "auto_fix_skipped": "Automatic pipeline fix skipped",
       "branch_updated": "Main merged into the item's branch",
       "branch_update_failed": "Branch update failed",
-      "review_missing": "Merged by a release, code review missing; the item is held"
+      "review_missing": "Merged by a release, code review missing; the item is held",
+      "branch_imported": "Branch / merge request made outside Yoda imported",
+      "branch_unlinked": "Imported branch unlinked (nothing changed on the code host)",
+      "push_held": "Runner held back its push: someone else pushed to the branch"
     },
     "agent_task": {
       "created": "Runner task requested",
@@ -6065,5 +6069,62 @@
     "carried": "carried over from v{version}",
     "trainChip": "Train {name}",
     "departure": "departs {when}"
+  },
+  "branchImport": {
+    "open": "Import branch / MR",
+    "title": "Import a branch or merge request",
+    "newTitle": "New work item from a merge request",
+    "newHint": "Continue work someone started outside Yoda: paste a merge request (or pull request) link, or pick a branch.",
+    "newOpen": "Import from MR / branch",
+    "hint": "Yoda reads the branch and its merge request from the code host (nothing is changed there), shows what it already does, and lets the AI or a person continue it in this work item.",
+    "byUrl": "Merge request link",
+    "byBranch": "Repository and branch",
+    "url": "Merge request / pull request URL",
+    "urlPlaceholder": "https://gitlab.example.org/group/app/-/merge_requests/12",
+    "repo": "Repository",
+    "branch": "Branch",
+    "look": "Check",
+    "head": "head",
+    "base": "base",
+    "noMr": "No merge request from this branch yet (the runner opens one after its first push).",
+    "author": "Written by",
+    "counts": "{commits} commit(s), {files} file(s) changed",
+    "notWritable": "The project does not let the AI write this repository, so runners will not take this item's code tasks: people push to the branch. A PM can allow it in the project settings (repositories agent tasks may write).",
+    "workflow": "Workflow",
+    "itemTitle": "Work item title",
+    "startStep": "Start from step",
+    "startStepHint": "Steps the branch already covers are skipped and recorded; a step a policy requires an approval in is never skipped.",
+    "noCodeStep": "This workflow has no code step: it cannot continue a branch.",
+    "currentStep": "now",
+    "import": "Import",
+    "create": "Create work item",
+    "problem": {
+      "repo_not_linked": "This is not a merge request of a repository linked to this project.",
+      "fork": "The merge request comes from a fork: its branch is not the project's to write.",
+      "default_branch": "This is the default (or target) branch: Yoda never takes it over.",
+      "protected_branch": "The branch is protected on the code host.",
+      "release_branch": "Release, stream and Yoda branches cannot be imported.",
+      "linked_elsewhere": "The branch or its merge request already belongs to another work item.",
+      "branch_missing": "The code host does not have this branch any more.",
+      "mr_not_open": "The merge request is merged or closed: there is nothing to continue."
+    },
+    "headMoved": "Someone pushed to the branch after you checked it: check again.",
+    "alreadyImported": "This work item already has an imported branch: unlink it first.",
+    "notImported": "This work item has no imported branch.",
+    "notAStartStep": "An import cannot start from that step.",
+    "notFound": "The code host has no such merge request or branch.",
+    "repoLocked": "The repository of the imported branch stays linked: unlink the branch first.",
+    "card": {
+      "title": "Imported branch",
+      "aiWrites": "AI may push",
+      "peopleWrite": "People push",
+      "author": "written by {author}",
+      "by": "imported by {name} on {date}",
+      "summary": "What the branch already does (AI summary)",
+      "summaryPending": "Summary of the branch: being prepared",
+      "unlink": "Unlink",
+      "unlinkTitle": "Unlink the imported branch?",
+      "unlinkText": "The work item stops tracking {branch} and its merge request. Nothing changes on the code host; the item's next code task works on a new Yoda branch."
+    }
   }
 }

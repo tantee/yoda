@@ -52,6 +52,10 @@ export type HostChangeRequest = {
   /** The commit that landed on the target branch (merge or squash commit), once merged; null when unknown. */
   mergeCommitSha?: string | null
   draft: boolean
+  /** 1.47.0 (imports): who opened it, the branch it merges into, and its CI state when the host gives them. */
+  author?: string | null
+  targetBranch?: string | null
+  pipeline?: PipelineStatus | null
 }
 
 export type HostEnvironment = { key: string; name: string; externalUrl: string | null; tier: string | null }
@@ -90,6 +94,11 @@ export interface CodeHost {
   failedChecks?(repo: HostRepoRef, at: { pipelineId: number | null; sha: string | null }, maxJobs?: number): Promise<HostFailedCheck[]>
   /** A change request's current state (the reconcile of known GitHub pull requests). */
   getChangeRequest?(repo: HostRepoRef, n: number): Promise<HostChangeRequest>
+  /**
+   * 1.47.0: one change request with its author, target branch and head pipeline (an import's preview). Separate from
+   * `getChangeRequest`, whose presence turns on the reconcile's refresh of known requests (GitHub only).
+   */
+  readChangeRequest?(repo: HostRepoRef, n: number): Promise<HostChangeRequest>
   /**
    * Approves a change request as the connection's account (infra changes §6.3: approving a plan in Yoda approves its
    * MR, at the planned commit when given). The host's own rules still apply: it may refuse (an author approving
@@ -160,9 +169,29 @@ export interface CodeHost {
   compareDiff?(repo: HostRepoRef, from: string, to: string, maxFiles: number, opts?: { mergeBase?: boolean }): Promise<HostCompare>
   /** Closes a change request without merging (a rejected resolution). */
   closeChangeRequest?(repo: HostRepoRef, n: number): Promise<void>
+  /* 1.47.0: importing a branch or merge request made outside Yoda. */
+  /** A branch: its head, whether the host protects it (wildcard rules included), and the head commit's author. `not_found` when absent. */
+  branchInfo?(repo: HostRepoRef, branch: string): Promise<HostBranch>
+  /** The open change request from `branch` in this repo (a fork's never), else the most recent one; null when none. */
+  changeRequestForBranch?(repo: HostRepoRef, branch: string): Promise<HostChangeRequest | null>
+  /** Review comments already on a change request (notes, reviews, review comments), oldest first, at most `max`. */
+  changeRequestComments?(repo: HostRepoRef, n: number, max: number): Promise<HostReviewNote[]>
+  /** Branch names matching `search` (the import picker), at most `max`. */
+  listBranches?(repo: HostRepoRef, search: string, max: number): Promise<string[]>
 }
 
-export type HostCompare = { files: HostDiffFile[]; truncated: boolean; commits: { sha: string; emails: string[] }[]; commitsTruncated: boolean }
+export type HostBranch = { name: string; sha: string; protected: boolean; author: string | null }
+
+/** A review comment as the host has it (the same shape the webhooks record, `recordMrNote`). */
+export type HostReviewNote = { id: string; body: string; author: { id: number; login: string }; path: string | null; line: number | null; url: string | null }
+
+export type HostCompare = {
+  files: HostDiffFile[]
+  truncated: boolean
+  /** Oldest first; `title` and `author` (1.47.0) when the host gives them. */
+  commits: { sha: string; emails: string[]; title?: string; author?: string | null }[]
+  commitsTruncated: boolean
+}
 
 export type HostDiffFile = { path: string; oldPath: string | null; status: 'added' | 'modified' | 'deleted' | 'renamed'; diff: string }
 
@@ -193,6 +222,21 @@ export function decodeFile(content: string, size: number | undefined, maxBytes: 
   const buf = Buffer.from(content.replace(/\s+/g, ''), 'base64')
   if (buf.length > maxBytes) throw new HostError('file too large', null, 'bad_request')
   return buf.toString('utf8')
+}
+
+/** GitLab's pipeline statuses as Yoda reads them (webhooks and imports). */
+export const PIPELINE_STATES: Record<string, PipelineStatus> = {
+  created: 'pending',
+  waiting_for_resource: 'pending',
+  preparing: 'pending',
+  pending: 'pending',
+  scheduled: 'pending',
+  manual: 'pending',
+  running: 'running',
+  success: 'success',
+  failed: 'failed',
+  canceled: 'canceled',
+  skipped: 'canceled',
 }
 
 /** How a host's change request state reads in Yoda (GitHub's `closed` with a merge is `merged` already). */

@@ -420,6 +420,24 @@ build or test script runs whatever the repo's scripts say.
 The context pack names the base and the item's feature flag. Core offers such tasks only to runners 1.45.0 or later
 (`runner_too_old` otherwise).
 
+**Imported branches (1.47).** `apps/core/src/imports/service.ts` imports a branch or merge request made outside Yoda
+(`routes/branch-imports.ts`: preview, import into an item, a new item from one, unlink). The import is recorded on
+`work_item_repos` (`imported_branch`, `imported_head_sha`, `imported_author`, `imported_by`, `imported_at`; partial
+unique indexes allow one per item and one per repository branch). The preview reads the host through the optional
+`CodeHost` methods `getChangeRequest`, `changeRequestForBranch`, `branchInfo`, `listBranches`, `changeRequestComments`
+and `compareDiff`, and lists `problems` (not linked, fork, default/protected/release branch, linked elsewhere, missing,
+not open). Recording links the request with `upsertMergeRequest` (dropping the queued `gitlab-mr-effect`, so the
+implement task stays open), backfills its comments through `recordMrNote`, queues branch health and the
+`branch-import-summary` job (an AI knowledge entry on the item, plain without AI). The start step moves the item with
+`reopenWorkItem` (back) or `jumpToStepForImport` (forward, recording `work_item.step_skipped`, never past a floor
+step). `RunCode.imported` names the branch; `runCode` uses it instead of `yoda/<id>-…`, claims refuse runners older
+than 1.47.0 and repositories off the agent-write list (`importBlocksRunner`), `openMergeRequest` accepts that source
+branch, `matchWorkItem` matches it before the `yoda/` prefix, and `mergeGate` counts `imported_author` as an
+implementer. The runner (`git.ts`) accepts the branch only when the pack says it is imported (`checkRunnerBranch`),
+records `fetchedHead`, and `pushBranch(…, { expect })` reads the remote first (`ls-remote`) and throws `RemoteMoved`
+instead of pushing when it moved; `work.ts` then parks with `ask_human` and `pushHeld` (`code.push_held`).
+`refreshKeptWorkspace` merges commits pushed on top meanwhile (`--no-ff`) when the session continues.
+
 **Kept sessions and follow-ups (1.44).** A code run's worktree and Claude session are kept after it submits (or
 parks on `ask_human`), listed in `<workRoot>/kept-sessions.json` (0600). Core records the session on the work item's
 code task (`work_sessions`: runner, session id, branch, digest) and, for a follow-up attempt (a change request,

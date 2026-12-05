@@ -4,7 +4,7 @@ import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
@@ -229,7 +229,9 @@ function mrTitle(packText: string, summary: string): string {
  * context pack carries no MR state, so "the first without a merged MR" cannot be told apart yet.
  */
 function pickRepo(code: RunCode): { repo: RunCode['repos'][number] | undefined; note: string | null } {
-  const repo = code.repos.find((r) => r.defaultBranch) ?? code.repos[0]
+  // Core 1.47+: an imported branch lives in one repo; that is the one to work.
+  const imported = code.imported ? code.repos.find((r) => r.repoId === code.imported!.repoId) : undefined
+  const repo = imported ?? code.repos.find((r) => r.defaultBranch) ?? code.repos[0]
   const others = code.repos.filter((r) => r !== repo).map((r) => r.path)
   const note = repo && others.length ? `Note: this runner works one repository per run; it worked ${repo.path} only (also linked: ${others.join(', ')}).` : null
   // D3 (core 1.45): a stream-mode item starts from, checks new commits against and never pushes its stream branch;
@@ -400,6 +402,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   let continued: string | null = null
   let keepForFollowUp = false
   let keptBranch = ''
+  /** Core 1.47+: the run works on a branch imported into the work item (not a `yoda/…` one). */
+  let isImported = false
   /** Gives the run back. Every failure is logged here with its reason (the same text core records). */
   const release = async (failed: boolean, reason: string) => {
     if (failed) log(`run ${runId}: failed: ${reason}`)
@@ -712,6 +716,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       lockKey = repo.path
       const branch = pack.code.branch
       keptBranch = branch
+      isImported = !!pack.code.imported && pack.code.imported.branch === branch && pack.code.imported.repoId === repo.repoId
       let ws: Workspace | null = null
       if (resuming) {
         ws = await reuseWorkspace(cfg, repo, branch, { runId: worktreeKey, detach: !code })
@@ -738,7 +743,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         if (!ws) log(`run ${runId}: the kept session ${packSession.id} is not here any more; starting a fresh session`)
       }
       // Runs that push nothing work on a detached HEAD, so they never hold the work item's branch.
-      ws ??= await withRepoLock(lockKey, () => prepareWorkspace(cfg, repo, branch, { runId, detach: !code }))
+      ws ??= await withRepoLock(lockKey, () => prepareWorkspace(cfg, repo, branch, { runId, detach: !code, imported: isImported }))
       workspace = ws
       dir = ws.dir
     } else if (code) {
@@ -898,7 +903,34 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       await commitLeftovers(ws, LEFTOVERS_MESSAGE)
       if (await hasNewCommits(ws, base)) {
         // A push that fails on the network is retried like a core call (pushing the same commits again is harmless).
-        await retry(() => withRepoLock(lockKey, () => pushBranch(ws, pack.code.branch, repo.defaultBranch!)))
+        // 1.47.0: never over someone else's push: when origin moved since the fetch, a person decides (nothing pushed).
+        try {
+          await retry(() => withRepoLock(lockKey, () => pushBranch(ws, pack.code.branch, repo.defaultBranch!, { imported: isImported, expect: ws.fetchedHead ?? null })))
+        } catch (err) {
+          if (!(err instanceof RemoteMoved)) throw err
+          log(`run ${runId}: ${err.message}; nothing pushed, asking a person`)
+          const local = (await headCommit(ws).catch(() => '?')).slice(0, 12)
+          // Kept (a session this runner continues): the answer resumes in this worktree. Not kept: the commits go with it.
+          const keep = !!packSession && cfg.keepWorktreesGb > 0
+          await onRun(() =>
+            core.askHuman({
+              runId,
+              question: `มีคนอื่น push ขึ้น branch ${err.branch} ระหว่างที่ AI ทำงาน: จะให้ทำอย่างไรต่อ / Someone else pushed to ${err.branch} while the AI worked: how should it continue?`,
+              details: [
+                `The runner fetched ${err.branch} at ${err.expected?.slice(0, 12) ?? '(no branch yet)'}; it is at ${err.found?.slice(0, 12) ?? '(deleted)'} on the server now.`,
+                keep
+                  ? `The AI's commits are kept on this runner (local ${local}) and were not pushed: Yoda never overwrites someone else's push.`
+                  : `The AI's commits (local ${local}) were not pushed: Yoda never overwrites someone else's push. This runner does not keep worktrees, so the next run starts again from the branch on the server.`,
+                keep ? 'Answer to let the AI bring their commits in and continue on top, or take the task over.' : 'Answer to let the AI start again on top of their commits, or take the task over.',
+              ].join('\n'),
+              options: ['รวมงานของเขาแล้วทำต่อ / Bring their commits in and continue', 'หยุด ให้คนทำต่อ / Stop; a person takes over'],
+              pushHeld: { branch: err.branch, expected: err.expected, found: err.found },
+            }),
+          )
+          // The answer comes back to this runner, which continues the same session in the same worktree.
+          if (keep) keepForFollowUp = true
+          return { status: 'parked', runId }
+        }
         log(`run ${runId}: pushed ${pack.code.branch}`)
         const evidenceText = tests ? evidenceSection(tests) : ''
         const mr = await onRun(() =>

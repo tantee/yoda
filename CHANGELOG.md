@@ -4,6 +4,43 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.47.0 — 2026-12-05
+
+**Import a branch or merge request made outside Yoda**: a work item can take over a branch someone pushed by hand, or
+a merge/pull request opened outside Yoda, and a runner continues it. Yoda records the branch and its merge request on
+the item, reads the request's state, head, pipeline and comments, and writes an AI summary of what the branch already
+does; the item's code tasks then work on that branch instead of a `yoda/…` one. Upgrading runs one migration
+(`0063_imported_branches`: the imported branch, its head, its original author, who imported it and when, on the
+item's repository link, with one imported branch per item and per repository branch). Runners continue an imported
+branch from 1.47.0; older runners never take those tasks, and nothing else changes for them.
+
+- **From a work item or a merge request.** **นำเข้า branch / MR** on the item's Code card (a DEV or the PM of the
+  project, or an admin) takes a merge/pull request URL, or one of the project's repositories and a branch. The
+  Repositories tab has **นำเข้าจาก MR / branch**, which makes a new work item from one, with the workflow and title
+  chosen there. A preview shows the request, its author, the commits and files the base does not have, and anything
+  that blocks the import; the person picks the step to start from (up to the code step, never past a step that holds
+  a policy floor). Going back reopens the item there; going forward records the steps passed by.
+- **What is refused.** Only repositories linked to the project; never a fork's branch, the default branch, a
+  protected branch, a release or stream branch, a merged or closed request, or a branch (or request) another work item
+  has. A branch that moved since the preview is refused too (`head_moved`): look again.
+- **What it records.** The request is linked to the item (its implement task stays open for the runner; the request
+  does not finish it), with its pipeline, target branch and existing review comments (the review-comments flow, as for
+  a request Yoda opened). The original author is kept, and counts as an implementer for the merge gate's
+  independence rule. The import and the unlink are audit events (`code.branch_imported`, `code.branch_unlinked`). The
+  AI summary is a knowledge entry on the item (a plain list of commits and files when AI is off for the project or the
+  item is a sensitive defect).
+- **Runners continue the branch.** The context pack names the imported branch; the runner fetches its commits and
+  works on top. A runner writes only where the project's agent-write policy and repository list allow: a repository
+  not on the list is still tracked, but its code tasks are left to people. Before each push the runner reads the
+  branch on the server, and when someone pushed after it fetched, it pushes nothing and asks a person instead
+  (`code.push_held`); answered, a kept session merges their commits in (a merge commit, never a rebase) and continues.
+  The runner never force-pushes.
+- **Tracking.** Imported requests show in branch health and the release view like Yoda's own, and phase C/D's merge,
+  update and conflict-resolution gates apply to them.
+- **Unlink.** **ยกเลิกการเชื่อม** detaches the branch and its request from the item without touching the code host;
+  the item's next code task goes back to a `yoda/…` branch. A repository with an imported branch cannot be removed
+  from the item until it is unlinked.
+
 ## 1.46.0 — 2026-12-05
 
 **Assisted conflict resolution and release trains** (large-project phase D, with the owner's D5/D6 change): when

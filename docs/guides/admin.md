@@ -280,6 +280,25 @@ admin checks:
 - **Release trains** are set by PMs (or a stream lead for their stream) on the **รุ่น** tab. The
   `release-train-tick` job runs every 15 minutes; a train never merges or tags by itself.
 
+### Importing a branch or merge request (1.47)
+
+DEVs and PMs import work started outside Yoda into a work item ([staff guide](staff.md#importing-a-branch-or-merge-request-147)).
+What an admin checks:
+
+- **Runners 1.47.** Code tasks of an item with an imported branch are offered only to runners 1.47.0 or later; an
+  older runner never sees them. The runner pushes to the imported branch only when its repository is on the project's
+  agent-write list (**Repository** tab); otherwise the import still tracks the branch and its request, and people push.
+- **The host token reads more.** The preview reads the merge/pull request, its notes or reviews, the branch (with its
+  protection) and the compare against the target, with the project's existing code-host connection; nothing is
+  written to the host by an import or an unlink.
+- **Guards.** Only repositories linked to the project; never a fork, the default, a protected, a `release/` or a
+  `stream/` branch, a merged or closed request, or a branch another item has (one imported branch per item and per
+  repository branch, enforced by the database). Before each push the runner reads the branch on the server: when
+  someone pushed after it fetched, it pushes nothing and asks a person (`code.push_held` on the timeline). It never
+  force-pushes.
+- **Audit.** `code.branch_imported` and `code.branch_unlinked` events record who, which branch and request, its head
+  and its original author.
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat

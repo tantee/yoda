@@ -196,6 +196,11 @@ export async function createWorkItem(
      * sources that only carry a type, such as a GitLab issue import). Checked for every source but Yoda Tester.
      */
     floor?: { type?: string | null; signals?: boolean }
+    /**
+     * 1.47.0 (branch imports): start at this step instead of the first; the steps before it are recorded as skipped
+     * (`work_item.step_skipped`, reason `imported`). The caller checks it is one `importStartSteps` allows.
+     */
+    startStep?: string
   } = {},
 ): Promise<string> {
   const { tx } = ctx
@@ -249,17 +254,62 @@ export async function createWorkItem(
   }
   await recordEvent(ctx, { type: 'work_item.created', projectId, workItemId, taskId: null })
   if (input.suggestionId) await settleSuggestion(tx, input.suggestionId, { projectId, workItemId, chosenKey: input.templateKey, by: opts.system ? null : me.id })
-  await startWorkItem(ctx, workItemId)
+  await startWorkItem(ctx, workItemId, opts.startStep)
   return workItemId
 }
 
-export async function startWorkItem(ctx: WorkCtx, workItemId: string): Promise<void> {
+export async function startWorkItem(ctx: WorkCtx, workItemId: string, startStep?: string): Promise<void> {
   const item = await lockItem(ctx.tx, workItemId)
   const def = await definitionOf(ctx.tx, item)
+  const at = startStep ? def.steps.findIndex((s) => s.key === startStep) : 0
+  if (at < 0) throw new HttpError(422, { error: 'invalid_state', reason: 'not_a_start_step' })
+  await recordSkippedForImport(ctx, item, def, 0, at)
   await ctx.tx
     .update(workItems)
-    .set({ currentStepKey: def.steps[0]!.key, updatedAt: sql`now()` })
+    .set({ currentStepKey: def.steps[at]!.key, updatedAt: sql`now()` })
     .where(eq(workItems.id, workItemId))
+  await progressWorkItem(ctx, workItemId)
+}
+
+/** 1.47.0: steps `from` up to (not including) `to` were passed by because an imported branch already did them. */
+async function recordSkippedForImport(ctx: WorkCtx, item: WorkItemRow, def: WorkflowTemplateDef, from: number, to: number): Promise<void> {
+  for (let i = from; i < to; i++) {
+    await recordEvent(ctx, {
+      type: 'work_item.step_skipped',
+      projectId: item.projectId,
+      workItemId: item.id,
+      taskId: null,
+      reason: 'imported',
+      payload: { step: def.steps[i]!.key, to: def.steps[i + 1]!.key, by: 'import' },
+    })
+  }
+}
+
+/**
+ * 1.47.0: an imported branch moves its item forward to `stepKey` (a later step, up to its code step; the caller checks
+ * `importStartSteps`). Under the work item lock: the active tasks of the steps passed by are rejected (reason
+ * `imported`), pending proposals superseded, each step passed by recorded as skipped, and the item progresses there.
+ */
+export async function jumpToStepForImport(ctx: WorkCtx, workItemId: string, stepKey: string): Promise<void> {
+  const { tx } = ctx
+  const item = await lockItem(tx, workItemId)
+  if (item.state !== 'active') throw invalidState()
+  const def = await definitionOf(tx, item)
+  const current = def.steps.findIndex((s) => s.key === item.currentStepKey)
+  const target = def.steps.findIndex((s) => s.key === stepKey)
+  if (current < 0 || target <= current) throw new HttpError(422, { error: 'invalid_state', reason: 'not_a_start_step' })
+  const passed = def.steps.slice(current, target).map((s) => s.key)
+  await withdrawItemDiscussions(ctx, workItemId, 'work_item_reopened')
+  const rejected = await tx
+    .update(tasks)
+    .set({ state: 'rejected', updatedAt: sql`now()` })
+    .where(and(eq(tasks.workItemId, workItemId), inArray(tasks.state, [...ACTIVE_STATES]), inArray(tasks.stepKey, passed)))
+    .returning({ id: tasks.id })
+  rejected.sort((a, b) => a.id.localeCompare(b.id))
+  for (const r of rejected) await recordEvent(ctx, { type: 'task.rejected', projectId: item.projectId, workItemId, taskId: r.id, reason: 'imported' })
+  await supersedePending(ctx, workItemId, 'step_advance')
+  await recordSkippedForImport(ctx, item, def, current, target)
+  await tx.update(workItems).set({ currentStepKey: stepKey, sendBack: null, updatedAt: sql`now()` }).where(eq(workItems.id, workItemId))
   await progressWorkItem(ctx, workItemId)
 }
 

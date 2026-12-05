@@ -14,6 +14,8 @@ const busy = ref(false)
 const importRepo = ref<string | null>(null)
 const importIid = ref('')
 const importError = ref('')
+/** 1.47.0: a new work item from a branch or merge request made outside Yoda. */
+const branchImportOpen = ref(false)
 // Code hosts (1.9): the connection a path is linked through, and the repos it can see for the picker.
 const hosts = ref<ProjectCodeHost[]>([])
 const hostId = ref<string | null>(null)
@@ -229,6 +231,15 @@ onMounted(() => {
         </div>
       </div>
     </v-card>
+
+    <v-card v-if="canImport && repos.length" data-testid="branch-import-card">
+      <div class="card-head"><h2>{{ t('branchImport.newTitle') }}</h2></div>
+      <div class="card-body d-flex align-center flex-wrap ga-3">
+        <p class="text-body-2 mb-0 flex-grow-1">{{ t('branchImport.newHint') }}</p>
+        <v-btn color="primary" variant="tonal" prepend-icon="mdi-source-pull" data-testid="branch-import-new" @click="branchImportOpen = true">{{ t('branchImport.newOpen') }}</v-btn>
+      </div>
+    </v-card>
+    <WorkItemImportBranchDialog v-if="canImport" v-model="branchImportOpen" :project-id="projectId" @created="(item) => navigateTo(`/work-items/${item.id}`)" />
     <ProjectDevProfileDialog v-model="profileOpen" :project-id="projectId" :repo="profileRepo" @saved="profileSaved = true; load()" />
     <v-snackbar v-model="profileSaved" :timeout="3000" location="top">{{ t('devProfile.saved') }}</v-snackbar>
   </div>

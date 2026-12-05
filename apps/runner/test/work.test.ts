@@ -348,6 +348,61 @@ describe('workTask', () => {
     expect(git(origin, 'rev-parse', 'stream/billing')).toBe(streamHead)
   })
 
+  it('1.47: continues an imported branch, and parks to ask a person when someone pushed to it during the run', async () => {
+    const IMPORTED = 'feature/export-csv'
+    const person = join(tmp.dir, 'person')
+    git(tmp.dir, 'clone', '-q', origin, person)
+    git(person, 'checkout', '-q', '-b', IMPORTED)
+    writeFileSync(join(person, 'theirs.txt'), 'theirs\n')
+    git(person, 'add', 'theirs.txt')
+    git(person, 'commit', '-q', '-m', 'their start')
+    git(person, 'push', '-q', 'origin', IMPORTED)
+    fake.code = { ...fake.code, branch: IMPORTED, imported: { repoId: REPO_ID, branch: IMPORTED } }
+
+    const res = await workTask(
+      {
+        cfg: cfg(),
+        core,
+        executor: fakeExecutor((input) => {
+          // The runner starts on their commits.
+          expect(git(input.dir, 'show', 'HEAD:theirs.txt')).toBe('theirs')
+          // Meanwhile the person pushes again.
+          writeFileSync(join(person, 'more.txt'), 'more\n')
+          git(person, 'add', 'more.txt')
+          git(person, 'commit', '-q', '-m', 'their more')
+          git(person, 'push', '-q', 'origin', IMPORTED)
+          return commitFile(input)
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    const theirs = git(person, 'rev-parse', 'HEAD')
+    expect(res.status).toBe('parked')
+    expect(git(origin, 'rev-parse', IMPORTED)).toBe(theirs)
+    const ask = fake.named('ask_human')
+    expect(ask).toHaveLength(1)
+    expect(ask[0]!.args).toMatchObject({ pushHeld: { branch: IMPORTED, expected: git(person, 'rev-parse', 'HEAD~1'), found: theirs } })
+    expect(fake.named('open_merge_request')).toHaveLength(0)
+    expect(fake.named('submit_result')).toHaveLength(0)
+  })
+
+  it('1.47: pushes on top of an imported branch nobody touched, and opens the MR from it', async () => {
+    const IMPORTED = 'feature/quiet'
+    const person = join(tmp.dir, 'person-quiet')
+    git(tmp.dir, 'clone', '-q', origin, person)
+    git(person, 'checkout', '-q', '-b', IMPORTED)
+    writeFileSync(join(person, 'theirs.txt'), 'theirs\n')
+    git(person, 'add', 'theirs.txt')
+    git(person, 'commit', '-q', '-m', 'their start')
+    git(person, 'push', '-q', 'origin', IMPORTED)
+    const theirs = git(origin, 'rev-parse', IMPORTED)
+    fake.code = { ...fake.code, branch: IMPORTED, imported: { repoId: REPO_ID, branch: IMPORTED } }
+    const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(commitFile) }, { taskId: TASK_ID })
+    expect(res.status).toBe('submitted')
+    expect(git(origin, 'rev-parse', `${IMPORTED}~1`)).toBe(theirs)
+    expect(fake.named('open_merge_request')[0]!.args).toMatchObject({ sourceBranch: IMPORTED })
+  })
+
   it('continues the branch a previous run pushed: the next run builds on origin/<branch>', async () => {
     let failMr = true
     fake.override.open_merge_request = () => (failMr ? { error: { code: 'gitlab_unavailable' } } : undefined)

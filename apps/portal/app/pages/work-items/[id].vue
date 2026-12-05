@@ -623,6 +623,7 @@ useLiveEvents((e) => {
             :project-id="item.projectId"
             :can-manage="canManage"
             :can-update-branch="canManage || isDev"
+            :can-import="!!me?.isAdmin || isPm || isDev"
             :active="isActive"
             @changed="load"
           />

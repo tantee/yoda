@@ -85,12 +85,21 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     const tt = def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)
     if (tt?.capability !== 'code-change') throw invalidState('not_code_change')
     const [link] = await ctx.tx
-      .select({ repo: projectRepos, issueIid: workItemRepos.issueIid })
+      .select({ repo: projectRepos, issueIid: workItemRepos.issueIid, importedBranch: workItemRepos.importedBranch })
       .from(workItemRepos)
       .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
       .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, input.repoId)))
     if (!link) throw repoNotFound()
-    return { runId: run.id, taskId: task.id, workItemId: item.id, repo: link.repo, issueIid: link.issueIid, baseBranch: await baseBranchFor(ctx.tx, item) }
+    return {
+      runId: run.id,
+      taskId: task.id,
+      workItemId: item.id,
+      repo: link.repo,
+      issueIid: link.issueIid,
+      baseBranch: await baseBranchFor(ctx.tx, item),
+      // 1.47.0: the branch imported into the item, in this repo (the only other branch a run may open a merge request from).
+      imported: link.importedBranch,
+    }
   })
   if ('mrIid' in read) return read
   const { repo } = read
@@ -99,7 +108,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
   if (!host) throw gitlabNotConnected()
   const ref = repoRef(repo)
   const scope = await repoScope(deps, repo.connectionId)
-  if (!runnerBranchPattern(read.workItemId).test(input.sourceBranch)) throw invalidBranch()
+  if (read.imported ? input.sourceBranch !== read.imported : !runnerBranchPattern(read.workItemId).test(input.sourceBranch)) throw invalidBranch()
 
   const title = runnerMrText(input.title) || input.sourceBranch
   let created: { number: number; url: string; state: string; headSha: string | null }

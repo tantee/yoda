@@ -416,6 +416,39 @@ the release opens.
 - The PM and the stream lead get a notification when the release opens and when the train departs.
 - The train only plans: you still confirm the merge order and the tag on the release page as before.
 
+### Importing a branch or merge request (1.47)
+
+Work that started outside Yoda (a branch someone pushed by hand, a merge request opened on GitLab or a pull request on
+GitHub) can be handed to a work item, and the AI continues it there.
+
+- **Into a work item.** On the item's **Code** card press **นำเข้า branch / MR** (a DEV or the PM of the project, or an
+  admin). Paste the merge/pull request's URL, or pick one of the project's repositories and a branch, and press
+  **ตรวจสอบ**. Yoda shows the request, who wrote it, the commits and files the target does not have yet, and anything
+  that blocks the import. Pick the step to start from (up to the code step) and press **นำเข้า**.
+- **As a new work item.** The project's **Repository** tab has **นำเข้าจาก MR / branch**: the same preview, plus the
+  workflow and the title (the request's title by default). The new item starts at its code step unless you pick an
+  earlier one.
+
+![Importing a merge request: the preview, its commits and the step to start from](../images/staff-branch-import.webp)
+
+- **What is refused.** A repository not linked to the project, a branch from a fork, the default branch, a protected
+  branch, a `release/` or `stream/` branch, a merged or closed request, and a branch another work item already has.
+  If the branch moves between the preview and **นำเข้า**, Yoda asks you to look again.
+- **What Yoda records.** The branch, its request (with its pipeline and the comments already on it, which you can send
+  to the AI like any review comment), who wrote it and who imported it. An AI summary of what the branch already does
+  appears on the Code card (*สิ่งที่ branch ทำไว้แล้ว*). The import is on the item's timeline.
+- **The AI continues the branch.** The item's code tasks work on the imported branch, on top of its commits, instead of
+  a new `yoda/…` branch. The AI pushes only when the repository is on the project's agent-write list (the card says
+  *AI push ได้*); otherwise it says *คนเป็นผู้ push* and the code tasks are left to people. If someone pushes to the
+  branch while the AI works, the AI does not push over it: it asks on the item what to do, and continues on top of
+  their commits once you answer. It never force-pushes.
+![The Code card with the imported branch: who wrote it, the AI summary, the merge request and its comments](../images/staff-branch-import-card.webp)
+
+- **Review and merge.** The request shows in branch health and on the release page like any other. Whoever wrote the
+  branch counts as its implementer: they cannot be the independent reviewer of it.
+- **Unlink.** **ยกเลิกการเชื่อม** on the card detaches the branch and its request from the item. Nothing changes on
+  GitLab or GitHub; the item's next code task works on a new Yoda branch.
+
 ### Shared work (งานส่วนกลาง) (1.43)
 
 Not every job belongs to a project: a report for the director, a question to look into, slides for a meeting, an

@@ -1,5 +1,5 @@
 import type { PipelineStatus } from '@yoda/shared'
-import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile, type HostCompare, emailsOf } from '../code-hosts/host.js'
+import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile, type HostCompare, type HostBranch, type HostReviewNote, emailsOf } from '../code-hosts/host.js'
 import { CORE_PERMISSIONS, GitHubError, type GitHubAs, type GitHubClient } from './client.js'
 
 /**
@@ -22,6 +22,7 @@ type GhPull = {
   draft?: boolean
   head: { ref: string; sha: string; repo?: { id: number } | null }
   base: { ref: string; repo: { id: number } }
+  user?: { login?: string | null } | null
 }
 type GhCheckRun = { status: string; conclusion: string | null; name?: string; html_url?: string | null; output?: { title?: string | null; summary?: string | null; text?: string | null } | null }
 type GhStatus = { state: string }
@@ -53,6 +54,8 @@ export function changeRequestOf(p: GhPull): HostChangeRequest {
     // Before the merge GitHub's merge_commit_sha is a test merge that never lands: only a merged one counts.
     mergeCommitSha: p.merged_at || p.merged ? (p.merge_commit_sha ?? null) : null,
     draft: !!p.draft,
+    author: p.user?.login ?? null,
+    targetBranch: p.base.ref,
   }
 }
 
@@ -249,6 +252,10 @@ export class GitHubHost implements CodeHost {
     return out
   }
 
+  readChangeRequest(repo: HostRepoRef, n: number): Promise<HostChangeRequest> {
+    return this.getChangeRequest(repo, n)
+  }
+
   async getChangeRequest(repo: HostRepoRef, n: number): Promise<HostChangeRequest> {
     return changeRequestOf((await this.client.request<GhPull>('GET', `/repos/${enc(repo.path)}/pulls/${n}`, undefined, { as: this.as(repo) })).data)
   }
@@ -442,7 +449,7 @@ export class GitHubHost implements CodeHost {
   async compareDiff(repo: HostRepoRef, from: string, to: string, maxFiles: number): Promise<HostCompare> {
     // GitHub's compare is always against the merge base (`from...to`); for `from` an ancestor of `to` that is `from..to`.
     type GhFile = { filename: string; previous_filename?: string; status: string; patch?: string }
-    type GhCommit = { sha: string; commit?: { author?: { email?: string | null } | null; committer?: { email?: string | null } | null } | null }
+    type GhCommit = { sha: string; author?: { login?: string | null } | null; commit?: { message?: string | null; author?: { email?: string | null; name?: string | null } | null; committer?: { email?: string | null } | null } | null }
     const cmp = (await this.client.request<{ files?: GhFile[]; commits?: GhCommit[]; total_commits?: number }>('GET', `/repos/${enc(repo.path)}/compare/${encodeURIComponent(from)}...${encodeURIComponent(to)}`, undefined, { as: this.as(repo) })).data
     const list = cmp.files ?? []
     const files = list.slice(0, maxFiles).map(
@@ -453,9 +460,63 @@ export class GitHubHost implements CodeHost {
         diff: f.patch ?? '',
       }),
     )
-    const commits = (cmp.commits ?? []).map((c) => ({ sha: c.sha.toLowerCase(), emails: emailsOf(c.commit?.author?.email, c.commit?.committer?.email) }))
+    const commits = (cmp.commits ?? []).map((c) => ({
+      sha: c.sha.toLowerCase(),
+      emails: emailsOf(c.commit?.author?.email, c.commit?.committer?.email),
+      title: (c.commit?.message ?? '').split('\n')[0]!,
+      author: c.author?.login ?? c.commit?.author?.name ?? null,
+    }))
     // GitHub lists at most 300 files and 250 commits in a compare.
     return { files, truncated: list.length > maxFiles || list.length >= 300, commits, commitsTruncated: (cmp.total_commits ?? commits.length) > commits.length }
+  }
+
+  /* 1.47.0: imports. */
+
+  async changeRequestForBranch(repo: HostRepoRef, branch: string): Promise<HostChangeRequest | null> {
+    const owner = repo.path.split('/')[0]!
+    const list = (await this.client.request<GhPull[]>('GET', `/repos/${enc(repo.path)}/pulls?head=${encodeURIComponent(`${owner}:${branch}`)}&state=all&sort=updated&direction=desc&per_page=20`, undefined, { as: this.as(repo) })).data
+    const own = list.filter((p) => p.head.ref === branch && (p.head.repo?.id ?? null) === repo.externalId)
+    const pick = own.find((p) => p.state === 'open') ?? own[0]
+    return pick ? changeRequestOf(pick) : null
+  }
+
+  async branchInfo(repo: HostRepoRef, branch: string): Promise<HostBranch> {
+    type GhBranch = { name: string; protected?: boolean; commit: { sha: string; author?: { login?: string | null } | null; commit?: { author?: { name?: string | null } | null } | null } }
+    const b = (await this.client.request<GhBranch>('GET', `/repos/${enc(repo.path)}/branches/${branch.split('/').map(encodeURIComponent).join('/')}`, undefined, { as: this.as(repo) })).data
+    return { name: b.name, sha: b.commit.sha, protected: !!b.protected, author: b.commit.author?.login ?? b.commit.commit?.author?.name ?? null }
+  }
+
+  /** GitHub has no branch search: up to three pages of 100, filtered here (case-insensitive). */
+  async listBranches(repo: HostRepoRef, search: string, max: number): Promise<string[]> {
+    const q = search.trim().toLowerCase()
+    const out: string[] = []
+    for (let page = 1; page <= 3 && out.length < max; page++) {
+      const rows = (await this.client.request<{ name: string }[]>('GET', `/repos/${enc(repo.path)}/branches?per_page=100&page=${page}`, undefined, { as: this.as(repo) })).data
+      out.push(...rows.map((r) => r.name).filter((n) => !q || n.toLowerCase().includes(q)))
+      if (rows.length < 100) break
+    }
+    return out.slice(0, max)
+  }
+
+  /** Conversation comments, reviews with a body and review comments, ids as the webhooks record them (`comment:`, `review:`, bare). */
+  async changeRequestComments(repo: HostRepoRef, n: number, max: number): Promise<HostReviewNote[]> {
+    type GhUser = { id: number; login: string }
+    const as = this.as(repo)
+    const base = `/repos/${enc(repo.path)}`
+    const [issueComments, reviews, reviewComments] = await Promise.all([
+      this.client.request<{ id: number; body?: string | null; user: GhUser; created_at?: string; html_url?: string | null }[]>('GET', `${base}/issues/${n}/comments?per_page=100`, undefined, { as }),
+      this.client.request<{ id: number; body?: string | null; user: GhUser; submitted_at?: string; html_url?: string | null }[]>('GET', `${base}/pulls/${n}/reviews?per_page=100`, undefined, { as }),
+      this.client.request<{ id: number; body?: string | null; user: GhUser; created_at?: string; path?: string | null; line?: number | null; original_line?: number | null; html_url?: string | null }[]>('GET', `${base}/pulls/${n}/comments?per_page=100`, undefined, { as }),
+    ])
+    const all: (HostReviewNote & { at: string })[] = [
+      ...issueComments.data.map((c) => ({ id: `comment:${c.id}`, body: c.body ?? '', author: { id: c.user.id, login: c.user.login }, path: null, line: null, url: null, at: c.created_at ?? '' })),
+      ...reviews.data.filter((r) => r.body?.trim()).map((r) => ({ id: `review:${r.id}`, body: r.body ?? '', author: { id: r.user.id, login: r.user.login }, path: null, line: null, url: r.html_url ?? null, at: r.submitted_at ?? '' })),
+      ...reviewComments.data.map((c) => ({ id: String(c.id), body: c.body ?? '', author: { id: c.user.id, login: c.user.login }, path: c.path ?? null, line: c.line ?? c.original_line ?? null, url: c.html_url ?? null, at: c.created_at ?? '' })),
+    ]
+    return all
+      .sort((a, b) => a.at.localeCompare(b.at))
+      .slice(0, max)
+      .map(({ at: _at, ...n }) => n)
   }
 
   async closeChangeRequest(repo: HostRepoRef, n: number): Promise<void> {

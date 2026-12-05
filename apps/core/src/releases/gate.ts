@@ -1,7 +1,7 @@
 import { ACTIVE_TASK_STATES, floorApprovalKeys, type WorkflowTemplateDef } from '@yoda/shared'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { conflictResolutions, events, tasks, type workItems } from '../db/schema.js'
+import { conflictResolutions, events, people, tasks, workItemRepos, type workItems } from '../db/schema.js'
 import { ownerFloorBarred } from '../work/assign.js'
 
 type Conn = Db | Tx
@@ -98,6 +98,13 @@ export async function mergeGate(db: Conn, item: ItemRow, def: WorkflowTemplateDe
     evs.filter((e) => e.taskId === taskId && e.type === type).sort((a, b) => Number(b.seq) - Number(a.seq))[0] ?? null
 
   const implementers = codeKeys.map((k) => latest.get(k)?.assigneeId).filter((x): x is string => !!x)
+  // 1.47.0: whoever wrote an imported branch implemented it too (code host login = portal username, ignoring case).
+  const authors = await db
+    .select({ id: people.id })
+    .from(workItemRepos)
+    .innerJoin(people, sql`lower(${people.username}) = lower(${workItemRepos.importedAuthor})`)
+    .where(and(eq(workItemRepos.workItemId, item.id), isNotNull(workItemRepos.importedAuthor)))
+  implementers.push(...authors.map((a) => a.id))
   const approvers: string[] = []
   const out = (gap: GateGap | null): GateFacts => ({ gap, approvers: [...new Set(approvers)], implementers: [...new Set(implementers)] })
 

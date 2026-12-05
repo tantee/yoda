@@ -478,6 +478,11 @@ export const AskHumanInput = RunRef.extend({
   question: z.string().min(1).max(500),
   details: z.string().max(4000),
   options: z.array(z.string()).max(5).optional(),
+  /**
+   * 1.47.0: the runner itself asks because it held back a push: someone else pushed to the branch after it fetched
+   * (`expected` is what it fetched, `found` what the remote has now). Core records `code.push_held`.
+   */
+  pushHeld: z.object({ branch: z.string().max(255), expected: z.string().max(64).nullable(), found: z.string().max(64).nullable() }).optional(),
 })
 export type AskHumanInput = z.infer<typeof AskHumanInput>
 

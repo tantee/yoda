@@ -58,6 +58,8 @@ export const RunCode = z.object({
     }),
   ),
   branch: z.string(),
+  /** Core 1.47+: `branch` is a branch imported into the work item (started outside Yoda), in the repo `repoId`. */
+  imported: z.object({ repoId: z.string(), branch: z.string() }).nullable().optional(),
   /** Core 1.42+: whether an admin allows checks outside a sandbox, and the preview hosts a dev profile's url may use. */
   checks: z.object({ allowUnsandboxed: z.boolean(), previewHosts: z.array(z.string()) }).optional(),
 })

@@ -805,6 +805,12 @@ export const EventType = z.enum([
   'conflict.resolution_applied', 'conflict.resolution_apply_stopped', 'conflict.resolution_rejected', 'conflict.resolution_manual',
   'conflict.resolution_failed',
   'release.train_created', 'release.train_updated', 'release.train_opened', 'release.item_carried_over', 'release.train_departing',
+  /**
+   * 1.47.0: a branch or merge request made outside Yoda was imported into the item (payload `{ repoId, path, branch,
+   * headSha, mergeRequestId?, author, startStep? }`), or unlinked from it (nothing changes on the host); a runner
+   * stopped before its push because someone else pushed to the branch meanwhile (`code.push_held`).
+   */
+  'code.branch_imported', 'code.branch_unlinked', 'code.push_held',
 ])
 export type EventType = z.infer<typeof EventType>
 
@@ -818,7 +824,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'work_item.moved',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
-  'code.mr_opened', 'code.mr_merged',
+  'code.mr_opened', 'code.mr_merged', 'code.branch_imported', 'code.branch_unlinked',
   'task.accepted', 'task.rejected',
 ] as const satisfies readonly EventType[]
 

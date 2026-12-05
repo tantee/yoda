@@ -592,7 +592,8 @@
       "tests_failing": "การตรวจของ runner ไม่ผ่าน",
       "tests_overridden": "ยอมรับทั้งที่เทสต์ไม่ผ่าน",
       "moved": "ย้ายงานไปโครงการที่ผู้นี้ไม่ได้เป็นสมาชิก",
-      "daily_limit": "ครบจำนวนแก้อัตโนมัติของวันนี้แล้ว"
+      "daily_limit": "ครบจำนวนแก้อัตโนมัติของวันนี้แล้ว",
+      "imported": "branch ที่นำเข้าทำขั้นนี้ไว้แล้ว"
     },
     "ai": {
       "drafted": "AI ร่างผลงานแล้ว",
@@ -651,7 +652,10 @@
       "auto_fix_skipped": "ไม่ได้ให้ AI แก้ pipeline อัตโนมัติ",
       "branch_updated": "รวม main เข้าสาขาของงานแล้ว",
       "branch_update_failed": "อัปเดตสาขาไม่สำเร็จ",
-      "review_missing": "merge โดยรุ่น แต่ยังไม่มีคนรีวิวโค้ด — งานถูกกันไว้"
+      "review_missing": "merge โดยรุ่น แต่ยังไม่มีคนรีวิวโค้ด — งานถูกกันไว้",
+      "branch_imported": "นำเข้า branch / merge request ที่ทำนอก Yoda",
+      "branch_unlinked": "ยกเลิกการเชื่อม branch ที่นำเข้า (ไม่ได้แก้อะไรบน code host)",
+      "push_held": "runner ยังไม่ push เพราะมีคนอื่น push ขึ้น branch ระหว่างทำงาน"
     },
     "agent_task": {
       "created": "ขอให้ runner ช่วย",
@@ -6065,5 +6069,62 @@
     "carried": "ยกมาจาก v{version}",
     "trainChip": "รถไฟ {name}",
     "departure": "ออก {when}"
+  },
+  "branchImport": {
+    "open": "นำเข้า branch / MR",
+    "title": "นำเข้า branch หรือ merge request",
+    "newTitle": "สร้างงานจาก merge request",
+    "newHint": "ทำงานต่อจากที่มีคนเริ่มไว้นอก Yoda: วางลิงก์ merge request (หรือ pull request) หรือเลือก branch",
+    "newOpen": "นำเข้าจาก MR / branch",
+    "hint": "Yoda อ่าน branch และ merge request จาก code host (ไม่แก้อะไรที่นั่น) แสดงว่าทำอะไรไว้แล้ว แล้วให้ AI หรือคนทำต่อในงานนี้",
+    "byUrl": "ลิงก์ merge request",
+    "byBranch": "repository และ branch",
+    "url": "URL ของ merge request / pull request",
+    "urlPlaceholder": "https://gitlab.example.org/group/app/-/merge_requests/12",
+    "repo": "Repository",
+    "branch": "Branch",
+    "look": "ตรวจสอบ",
+    "head": "head",
+    "base": "base",
+    "noMr": "branch นี้ยังไม่มี merge request (runner จะเปิดให้หลัง push ครั้งแรก)",
+    "author": "ผู้เขียน",
+    "counts": "{commits} commit, แก้ {files} ไฟล์",
+    "notWritable": "โครงการยังไม่อนุญาตให้ AI เขียน repository นี้ runner จึงจะไม่รับงานโค้ดของงานนี้: คนเป็นผู้ push ขึ้น branch  PM อนุญาตได้ในการตั้งค่าโครงการ (repository ที่ agent เขียนได้)",
+    "workflow": "ขั้นตอนงาน",
+    "itemTitle": "ชื่องาน",
+    "startStep": "เริ่มที่ขั้น",
+    "startStepHint": "ขั้นที่ branch ทำไว้แล้วจะถูกข้ามและบันทึกไว้ ขั้นที่นโยบายกำหนดให้ต้องอนุมัติจะไม่ถูกข้าม",
+    "noCodeStep": "ขั้นตอนงานนี้ไม่มีขั้นเขียนโค้ด: ทำ branch ต่อไม่ได้",
+    "currentStep": "ขั้นปัจจุบัน",
+    "import": "นำเข้า",
+    "create": "สร้างงาน",
+    "problem": {
+      "repo_not_linked": "ไม่ใช่ merge request ของ repository ที่เชื่อมกับโครงการนี้",
+      "fork": "merge request นี้มาจาก fork: branch ไม่ได้อยู่ใน repository ของโครงการ",
+      "default_branch": "เป็น branch หลัก (หรือ branch ปลายทาง): Yoda ไม่รับมาทำต่อ",
+      "protected_branch": "branch นี้ถูกป้องกัน (protected) บน code host",
+      "release_branch": "นำเข้า branch ของรุ่น สายงาน หรือของ Yoda เองไม่ได้",
+      "linked_elsewhere": "branch หรือ merge request นี้เป็นของงานอื่นอยู่แล้ว",
+      "branch_missing": "code host ไม่มี branch นี้แล้ว",
+      "mr_not_open": "merge request นี้ merge หรือปิดไปแล้ว: ไม่มีอะไรให้ทำต่อ"
+    },
+    "headMoved": "มีคน push ขึ้น branch หลังจากที่คุณตรวจสอบ: กรุณาตรวจสอบอีกครั้ง",
+    "alreadyImported": "งานนี้มี branch ที่นำเข้าอยู่แล้ว: ยกเลิกการเชื่อมก่อน",
+    "notImported": "งานนี้ไม่มี branch ที่นำเข้า",
+    "notAStartStep": "เริ่มการนำเข้าที่ขั้นนี้ไม่ได้",
+    "notFound": "code host ไม่มี merge request หรือ branch นี้",
+    "repoLocked": "repository ของ branch ที่นำเข้ายังต้องเชื่อมอยู่: ยกเลิกการเชื่อม branch ก่อน",
+    "card": {
+      "title": "Branch ที่นำเข้า",
+      "aiWrites": "AI push ได้",
+      "peopleWrite": "คนเป็นผู้ push",
+      "author": "เขียนโดย {author}",
+      "by": "นำเข้าโดย {name} เมื่อ {date}",
+      "summary": "สิ่งที่ branch ทำไว้แล้ว (สรุปโดย AI)",
+      "summaryPending": "สรุปของ branch: กำลังจัดทำ",
+      "unlink": "ยกเลิกการเชื่อม",
+      "unlinkTitle": "ยกเลิกการเชื่อม branch ที่นำเข้า?",
+      "unlinkText": "งานนี้จะเลิกติดตาม {branch} และ merge request ของมัน ไม่มีอะไรเปลี่ยนบน code host งานโค้ดครั้งถัดไปจะทำบน branch ใหม่ของ Yoda"
+    }
   }
 }

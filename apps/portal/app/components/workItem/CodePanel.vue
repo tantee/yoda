@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import type { Repo, WorkItemCode } from '@yoda/shared'
 import { closesHint, syncStatusKey } from '~/utils/gitlab'
+import { formatDate } from '~/utils/dates'
 
 /** Staff only: the work item page is a staff path; requesters never load /work-items/:id/code. */
 /** `canUpdateBranch`: a DEV, the PM or the item's stream lead may merge the target into the branch (D4). */
-const props = defineProps<{ workItemId: string; projectId: string; canManage: boolean; active: boolean; canUpdateBranch?: boolean }>()
+/** `canImport` (1.47.0): a DEV or PM of the project, or an admin, may import a branch or merge request, or unlink it. */
+const props = defineProps<{ workItemId: string; projectId: string; canManage: boolean; active: boolean; canUpdateBranch?: boolean; canImport?: boolean }>()
 /** Review comments were sent to the AI: the page reloads (the code task has a new attempt). */
 const emit = defineEmits<{ changed: [] }>()
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const api = useApi()
 const code = ref<WorkItemCode | null>(null)
 const projectRepos = ref<Repo[]>([])
@@ -72,6 +74,32 @@ async function save() {
     await load()
   } finally {
     busy.value = false
+  }
+}
+
+/* 1.47.0: a branch or merge request made outside Yoda, imported into the item. */
+const importOpen = ref(false)
+const unlinkOpen = ref(false)
+const unlinking = ref(false)
+const imported = computed(() => code.value?.imported ?? null)
+function onImported(c: WorkItemCode) {
+  seq++
+  code.value = c
+  picked.value = c.repos.map(r => r.id)
+  emit('changed')
+}
+async function unlink() {
+  unlinking.value = true
+  error.value = ''
+  try {
+    seq++
+    code.value = await api<WorkItemCode>(`/work-items/${props.workItemId}/branch-import`, { method: 'DELETE' })
+    unlinkOpen.value = false
+    emit('changed')
+  } catch (e) {
+    error.value = t(errorKey(e))
+  } finally {
+    unlinking.value = false
   }
 }
 
@@ -141,6 +169,30 @@ onMounted(load)
           </div>
         </template>
 
+        <div v-if="imported" class="code-import mt-3" data-testid="code-imported">
+          <h3 class="code-label">{{ t('branchImport.card.title') }}</h3>
+          <div class="code-row">
+            <code class="code-repo">{{ imported.branch }}</code>
+            <span class="code-row__end">
+              <v-chip v-if="imported.writable" size="x-small" color="success" variant="tonal" data-testid="code-imported-writable">{{ t('branchImport.card.aiWrites') }}</v-chip>
+              <v-chip v-else size="x-small" variant="tonal" data-testid="code-imported-readonly">{{ t('branchImport.card.peopleWrite') }}</v-chip>
+            </span>
+          </div>
+          <div class="text-caption text-medium-emphasis">
+            {{ imported.pathWithNamespace }} · {{ t('branchImport.card.author', { author: imported.author ?? '—' }) }} · {{ t('branchImport.card.by', { name: imported.importedByName ?? '—', date: formatDate(imported.importedAt, locale) }) }}
+          </div>
+          <div class="text-caption mt-1">
+            <NuxtLink v-if="imported.summaryEntryId" :to="`/projects/${projectId}/knowledge/${imported.summaryEntryId}`" data-testid="code-imported-summary">{{ t('branchImport.card.summary') }}</NuxtLink>
+            <span v-else class="text-medium-emphasis">{{ t('branchImport.card.summaryPending') }}</span>
+          </div>
+          <div v-if="canImport && active" class="d-flex justify-end">
+            <v-btn size="small" variant="text" color="error" data-testid="code-imported-unlink" @click="unlinkOpen = true">{{ t('branchImport.card.unlink') }}</v-btn>
+          </div>
+        </div>
+        <div v-else-if="canImport && active && code.connected" class="d-flex justify-end mt-2">
+          <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-source-pull" data-testid="code-import" @click="importOpen = true">{{ t('branchImport.open') }}</v-btn>
+        </div>
+
         <h3 class="code-label mt-3">{{ t('gitlab.code.mergeRequests') }}</h3>
         <p v-if="!code.mergeRequests.length" class="text-medium-emphasis text-caption mb-0" data-testid="code-no-mrs">{{ t('gitlab.code.noMrs') }}</p>
         <div v-for="mr in code.mergeRequests" :key="mr.id" class="code-mr" data-testid="code-mr">
@@ -159,6 +211,18 @@ onMounted(load)
         <WorkItemReviewComments v-if="code.mergeRequests.length" ref="reviewComments" :work-item-id="workItemId" @sent="emit('changed')" />
       </template>
     </div>
+    <WorkItemImportBranchDialog v-if="canImport" v-model="importOpen" :project-id="projectId" :work-item-id="workItemId" @imported="onImported" />
+    <ConfirmDialog
+      v-model="unlinkOpen"
+      :title="t('branchImport.card.unlinkTitle')"
+      :text="t('branchImport.card.unlinkText', { branch: imported?.branch ?? '' })"
+      :confirm-label="t('branchImport.card.unlink')"
+      :busy="unlinking"
+      :error="error"
+      destructive
+      confirm-testid="code-imported-unlink-confirm"
+      @confirm="unlink"
+    />
   </v-card>
 </template>
 
@@ -176,4 +240,5 @@ onMounted(load)
 .code-mr { padding: 6px 0; }
 .code-mr + .code-mr { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .code-mr__title { font-size: .875rem; min-width: 0; overflow-wrap: anywhere; }
+.code-import { padding: 8px 12px; border-radius: 8px; background: rgba(var(--v-theme-primary), .06); }
 </style>

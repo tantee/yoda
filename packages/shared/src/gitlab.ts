@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { MrHealth } from './streams.js'
 import { DevProfile } from './run-tests.js'
+import { ImportedBranch } from './branch-import.js'
 
 const uuid = z.string().uuid()
 
@@ -86,6 +87,8 @@ export const WorkItemCode = z.object({
   issues: z.array(IssueSync),
   mergeRequests: z.array(MergeRequest),
   connected: z.boolean(),
+  /** 1.47.0: the branch imported into the item (its code tasks work on it instead of a `yoda/…` branch), or null. */
+  imported: ImportedBranch.nullable().default(null),
 })
 export type WorkItemCode = z.infer<typeof WorkItemCode>
 
