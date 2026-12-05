@@ -1,4 +1,4 @@
-import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth } from '../code-hosts/host.js'
+import { decodeFile, HostError, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth } from '../code-hosts/host.js'
 import { GitLabError, type GitLabClient } from './client.js'
 
 /**
@@ -133,7 +133,19 @@ export class GitLabHost implements CodeHost {
 
   async mergeChangeRequest(repo: HostRepoRef, n: number, sha: string | null): Promise<{ sha: string | null }> {
     const mr = await this.client.mergeMergeRequest(repo.externalId, n, { sha, removeSource: true })
-    return { sha: mr.merge_commit_sha ?? mr.sha ?? null }
+    // The merge commit only: the MR's `sha` is its head, not what the target is at now (a fast-forward merge has no
+    // merge commit; the caller then reads the branch).
+    return { sha: mr.merge_commit_sha ?? null }
+  }
+
+  async branchHead(repo: HostRepoRef, branch: string): Promise<string> {
+    const b = await this.client.getBranch(repo.externalId, branch)
+    if (!b.commit?.id) throw new HostError('branch without a commit', 404, 'not_found')
+    return b.commit.id
+  }
+
+  async repoIsPublic(repo: HostRepoRef): Promise<boolean> {
+    return (await this.client.getProject(repo.externalId)).visibility === 'public'
   }
 
   createBranch(repo: HostRepoRef, name: string, ref: string): Promise<{ created: boolean }> {

@@ -147,6 +147,10 @@ export interface CodeHost {
   createRelease?(repo: HostRepoRef, tag: string, name: string, notes: string): Promise<{ url: string | null }>
   /** The commit a tag points at (a tag a person made by hand); `not_found` when there is no such tag. */
   tagCommit?(repo: HostRepoRef, tag: string): Promise<string>
+  /** The commit a branch is at now; `not_found` when there is no such branch. */
+  branchHead?(repo: HostRepoRef, branch: string): Promise<string>
+  /** Whether anyone can read the repository (its releases and their notes): GitLab `public`, GitHub not private. */
+  repoIsPublic?(repo: HostRepoRef): Promise<boolean>
 }
 
 export type HostChangeRequestHealth = { targetBranch: string; behindBy: number | null; conflicts: boolean | null; headSha: string | null; state: string }

@@ -38,6 +38,7 @@ import {
   workItemRepos,
   events,
   knowledgeEntries,
+  mergeRequests,
   people,
   projectMembers,
   projects,
@@ -926,7 +927,7 @@ export async function submitTask(ctx: WorkCtx, me: Me, taskId: string, result: T
   await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
 
   if (!decides || result.decision === 'approve') {
-    await acceptTask(ctx, item, task, result)
+    await acceptTask(ctx, item, task, result, { payload: await reviewedHeads(tx, item, task) })
   } else {
     const comment = result.text
     await tx.update(tasks).set({ state: 'rejected', result, updatedAt: sql`now()` }).where(eq(tasks.id, taskId))
@@ -962,6 +963,24 @@ export async function submitTask(ctx: WorkCtx, me: Me, taskId: string, result: T
     }
   }
   await progressWorkItem(ctx, task.workItemId)
+}
+
+/**
+ * A person's approval of a code review records the commits it approved (`heads`: open merge request id → head commit):
+ * a release merge (gate.ts) needs the merge requests to still be at those commits (security review of PR #113).
+ */
+async function reviewedHeads(tx: Tx, item: WorkItemRow, task: TaskRow): Promise<Record<string, unknown> | undefined> {
+  if (task.type !== 'review') return undefined
+  const def = await definitionOf(tx, item)
+  const step = def.steps.find((s) => s.key === task.stepKey)
+  const codeKeys = new Set(step?.tasks.filter((t) => t.capability === 'code-change').map((t) => t.key) ?? [])
+  const reviewsCode = step?.tasks.find((t) => t.key === task.templateTaskKey)?.dependsOn.some((k) => codeKeys.has(k))
+  if (!reviewsCode) return undefined
+  const open = await tx
+    .select({ id: mergeRequests.id, headSha: mergeRequests.headSha })
+    .from(mergeRequests)
+    .where(and(eq(mergeRequests.workItemId, item.id), eq(mergeRequests.state, 'opened')))
+  return { heads: Object.fromEntries(open.filter((m) => m.headSha).map((m) => [m.id, m.headSha])) }
 }
 
 /**

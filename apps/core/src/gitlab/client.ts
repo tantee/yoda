@@ -142,7 +142,7 @@ export class GitLabClient {
     return u
   }
 
-  getProject(pathOrId: string | number): Promise<{ id: number; path_with_namespace: string; web_url: string; default_branch: string | null }> {
+  getProject(pathOrId: string | number): Promise<{ id: number; path_with_namespace: string; web_url: string; default_branch: string | null; visibility?: string }> {
     return this.request('GET', `/projects/${this.proj(pathOrId)}`)
   }
 
@@ -350,6 +350,10 @@ export class GitLabClient {
 
   createTag(projectId: number, tag: string, ref: string, message: string): Promise<{ commit?: { id?: string } | null }> {
     return this.request('POST', `/projects/${this.proj(projectId)}/repository/tags`, { tag_name: tag, ref, message })
+  }
+
+  getBranch(projectId: number, branch: string): Promise<{ commit?: { id?: string } | null }> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/repository/branches/${encodeURIComponent(branch)}`)
   }
 
   getTag(projectId: number, tag: string): Promise<{ commit?: { id?: string } | null }> {

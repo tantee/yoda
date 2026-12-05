@@ -238,10 +238,18 @@ admin checks:
 
 - **The code host token can write.** Yoda now merges, updates branches, creates `stream/<key>` and `release/x.y`
   branches, tags and creates host releases when a person confirms it. A GitLab connection needs the `api` scope with
-  Maintainer access where those branches or tags are protected (Developer is enough otherwise). A GitHub App asks for
+  **Developer** access, no more: never give Yoda's bot Maintainer to get past a protected branch or tag. Where the
+  default or release branch is protected for Maintainers, a person merges or tags on the host (mark the item *done on
+  the host*; record the tag by hand) and the host's own rules hold the line. Yoda merges only the commits a PM
+  confirmed (the host's sha-pinned merge) and tags the exact commit of the release's last merge. A GitHub App asks for
   `contents: write` only on these calls, for one repository at a time (the Yoda App manifest already grants it; an
   App made by hand needs **Contents: Read and write**). A GitHub token needs **Contents** and **Pull requests** write.
   Without it the action stops with *the code host refused* and nothing else changes.
+- **Production gate for release merges.** Before Yoda merges into a production-bound branch (the branch a
+  repository's production readiness check names, or the default branch of a production workflow such as bug-fix)
+  the readiness check (**Infrastructure → production readiness**, phase D) must have passed for that branch, and two
+  people must stand behind the merge: the code reviewer and the PM confirming. Run the check per repository before
+  the first release.
 - **Release branches.** A project's **รุ่น** tab has **ตัดสาขา release/x.y ตอนล็อกรุ่น** (off: trunk-based, every
   release ships from the default branch). A PM sets it.
 - **Runners 1.45 for stream branches.** Items in a stream that uses its own branch are offered only to runners 1.45.0

@@ -36,13 +36,28 @@ stream that uses its own branch; trunk-based work runs on older runners as befor
   ship, blocked with the reason). Yoda proposes the merge order (fixes first, no overlap first, fewer files, breaking
   last) with the reason per item; a person reorders, skips or marks items done on the host, then confirms. Yoda
   merges one item at a time, waits for running pipelines, and stops at the first refusal with the host's reason;
-  protected branches and the host's approvals still apply, and a review still pending needs the confirmer to hold the
-  reviewer's role. Yoda suggests the version (semver from the previous release: breaking → major, a feature →
+  protected branches and the host's approvals still apply. Yoda suggests the version (semver from the previous release: breaking → major, a feature →
   minor, else patch) and drafts the changelog in Thai and English (AI when allowed for the project, otherwise from
   the item list; a sensitive defect gets a neutral line). A PM tags `v<version>` in every repository and creates the
   host release with the changelog, or records a tag made by hand. Every action is an audit event with its actor.
-- **Host tokens.** The release actions write to the code host: GitLab needs the `api` scope with Maintainer access
-  where branches or tags are protected; a GitHub App asks for `contents: write` only on those calls (the Yoda App
+- **A release merge never stands in for a review (security review).** An item is *ready to merge* only when every
+  review and approval of its workflow up to the code is done: the current attempt, approved by a person (never the
+  system), the code review by someone other than the implementer and the requester and of the commits the merge
+  request is at now, policy floors by people their rules allow, and no rework under way. Only a PM or an admin
+  confirms, never for an item they implemented (or requested, on a policy workflow). The confirmation is bound to each
+  merge request's head commit and each target branch's head as shown; it expires after an hour, and a push to either
+  side, a lost PM role or a gate that no longer holds stops the run for a new confirmation. Yoda merges with the
+  host's sha-pinned merge. A release merge never approves a code review: an open one is marked *merged by a release,
+  review missing* (`code.review_missing`) and holds the item. Into a production-bound branch (the branch the
+  repository's production readiness check names, or the default branch of a production workflow) the readiness check
+  must pass and the confirmer must not be the reviewer. Items cannot be removed or added while a merge runs. Tags
+  point at the exact commit of the release's last merge (a branch that moved on is not tagged). The audit records the
+  confirmed heads and target commits, each merge's before and after commits, the tagged commits and the published
+  notes, with the confirming person as the actor. Patient-data and access items get a neutral changelog line (before
+  any AI drafting, never for a no-AI project), the tag refuses notes naming them, and a public repository needs an
+  acknowledgement. GitLab webhooks now record the merge request's head commit.
+- **Host tokens.** The release actions write to the code host: GitLab needs the `api` scope with Developer access, no
+  more (where a branch or tag is protected for Maintainers, a person merges or tags on the host); a GitHub App asks for `contents: write` only on those calls (the Yoda App
   manifest already grants it), and a GitHub token needs `contents` and `pull_requests` write.
 
 ## 1.44.0 — 2026-12-04

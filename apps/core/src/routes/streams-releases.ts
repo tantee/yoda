@@ -145,7 +145,7 @@ export function streamReleaseRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const body = MergePlanInput.parse(request.body)
     const me = request.me
-    await runWork(app.deps, asPerson(me.id), (ctx) => confirmPlan(ctx, me, id, body))
+    await confirmPlan(app.deps, me, id, body)
     return releaseView(db(), me, id)
   })
 

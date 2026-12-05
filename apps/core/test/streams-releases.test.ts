@@ -1,14 +1,14 @@
 import type { Me } from '@yoda/shared'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import type { CodeHost } from '../src/code-hosts/host.js'
 import { HostError } from '../src/code-hosts/host.js'
-import { defectReports, events, mergeRequests, people, projectMembers, projectRepos, projects, releaseItems, releases, runners, streams, tasks, workItemRepos, workItems } from '../src/db/schema.js'
+import { defectReports, events, infraProdReadiness, mergeRequests, people, projectMembers, projectRepos, projects, releaseItems, releases, runners, streams, tasks, workItemRepos, workItems } from '../src/db/schema.js'
 import { runMrEffect } from '../src/gitlab/effects.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { deterministicChangelog, draftChangelog } from '../src/releases/changelog.js'
-import { addItems, confirmPlan, createRelease, freezeRelease, holdItem, patchRelease, recordManualTag, runReleaseMerge, stopMerge, tagRelease } from '../src/releases/service.js'
+import { addItems, confirmPlan, createRelease, freezeRelease, holdItem, patchRelease, recordManualTag, removeItem, runReleaseMerge, stopMerge, tagRelease } from '../src/releases/service.js'
 import { changeKind, releaseView } from '../src/releases/view.js'
 import { claimTask, type RunnerCtx } from '../src/runners/claims.js'
 import { meFromPerson } from '../src/runners/records.js'
@@ -34,7 +34,12 @@ const host = {
   createTag: vi.fn(),
   createRelease: vi.fn(),
   tagCommit: vi.fn(),
+  branchHead: vi.fn(),
+  repoIsPublic: vi.fn(),
 }
+
+/** The host's branches: what `branchHead` answers; a merge moves the target to the merge commit. */
+let branches: Record<string, string> = {}
 
 vi.mock('../src/code-hosts/connections.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/code-hosts/connections.js')>()
@@ -94,10 +99,40 @@ async function mr(workItemId: string, o: { state?: string; pipeline?: string; fi
   return m!.id
 }
 
-/** An open code review of the item (the merge decides it). */
-async function review(workItemId: string): Promise<void> {
-  const [t] = await (await db()).insert(tasks).values({ workItemId, projectId, stepKey: 'dev', attempt: 1, type: 'review', role: 'DEV', executor: 'human', state: 'open', templateTaskKey: 'review-code' }).returning()
+/** An open code review of the item. */
+async function review(workItemId: string, attempt = 1): Promise<string> {
+  const [t] = await (await db()).insert(tasks).values({ workItemId, projectId, stepKey: 'dev', attempt, type: 'review', role: 'DEV', executor: 'human', state: 'open', templateTaskKey: 'review-code' }).returning()
   await (await db()).insert(events).values({ projectId, workItemId, taskId: t!.id, type: 'task.created', actorKind: 'system', payload: {} })
+  return t!.id
+}
+
+/**
+ * The item's code is done (implemented by `implementer`) and its code review approved by `by` (a person, unless
+ * `system`) of the commits its open merge requests are at now (or `heads`).
+ */
+async function reviewed(workItemId: string, o: { by?: Me; implementer?: Me; system?: boolean; heads?: Record<string, string>; reviewFirst?: boolean } = {}): Promise<void> {
+  const d = await db()
+  const by = o.by ?? qc
+  const implementer = o.implementer ?? dev
+  const base = { workItemId, projectId, stepKey: 'dev', attempt: 1 }
+  const code = async () => {
+    const [impl] = await d.insert(tasks).values({ ...base, type: 'ai', role: 'DEV', executor: 'ai', state: 'accepted', templateTaskKey: 'implement', assigneeId: implementer.id }).returning()
+    await d.insert(events).values({ projectId, workItemId, taskId: impl!.id, type: 'task.created', actorKind: 'system', payload: {} })
+    await d.insert(events).values({ projectId, workItemId, taskId: impl!.id, type: 'task.accepted', actorKind: 'system', payload: {} })
+  }
+  if (!o.reviewFirst) await code()
+  const open = await d.select().from(mergeRequests).where(and(eq(mergeRequests.workItemId, workItemId), eq(mergeRequests.state, 'opened')))
+  const heads = o.heads ?? Object.fromEntries(open.map((m) => [m.id, m.headSha!]))
+  const [rev] = await d.insert(tasks).values({ ...base, type: 'review', role: 'DEV', executor: 'human', state: 'accepted', templateTaskKey: 'review-code', assigneeId: by.id, result: { decision: 'approve' } as never }).returning()
+  await d.insert(events).values({ projectId, workItemId, taskId: rev!.id, type: 'task.created', actorKind: 'system', payload: {} })
+  await d.insert(events).values({ projectId, workItemId, taskId: rev!.id, type: 'task.accepted', actorKind: o.system ? 'system' : 'person', actorId: o.system ? null : by.id, payload: { heads } })
+  if (o.reviewFirst) await code()
+}
+
+/** The commits the person sees and confirms: each open merge request's head as Yoda has it. */
+async function headsOf(...workItemIds: string[]): Promise<{ mergeRequestId: string; headSha: string }[]> {
+  const rows = await (await db()).select().from(mergeRequests).where(eq(mergeRequests.state, 'opened'))
+  return rows.filter((m) => workItemIds.includes(m.workItemId!)).map((m) => ({ mergeRequestId: m.id, headSha: m.headSha! }))
 }
 
 beforeEach(async () => {
@@ -105,12 +140,18 @@ beforeEach(async () => {
   await resetDb(d)
   deps = await testDeps()
   for (const f of Object.values(host)) if (typeof f === 'function') f.mockReset()
-  host.changeRequestHealth.mockResolvedValue({ targetBranch: 'main', behindBy: 0, conflicts: false, headSha: 'x', state: 'opened' })
+  host.changeRequestHealth.mockImplementation(async (_r: unknown, n: number) => ({ targetBranch: 'main', behindBy: 0, conflicts: false, headSha: `sha${n}`, state: 'opened' }))
   host.changeRequestFiles.mockResolvedValue({ headSha: 'x', files: ['src/a.ts'] })
   host.createBranch.mockResolvedValue({ created: true })
-  host.mergeChangeRequest.mockImplementation(async (_r: unknown, n: number) => ({ sha: `merged${n}` }))
   host.createTag.mockResolvedValue({ sha: 'tagsha' })
   host.createRelease.mockResolvedValue({ url: 'https://code.example/lab/app/-/releases/v0.1.0' })
+  branches = { main: 'base0', 'release/0.1': 'base0' }
+  host.branchHead.mockImplementation(async (_r: unknown, b: string) => branches[b] ?? 'none')
+  host.mergeChangeRequest.mockImplementation(async (_r: unknown, n: number) => {
+    branches.main = `merged${n}`
+    return { sha: `merged${n}` }
+  })
+  host.repoIsPublic.mockResolvedValue(false)
   pm = await person('pm')
   dev = await person('dev')
   qc = await person('qc')
@@ -127,6 +168,8 @@ beforeEach(async () => {
   const [repo] = await d.insert(projectRepos).values({ projectId, externalId: 7, pathWithNamespace: 'lab/app', webUrl: 'https://code.example/lab/app', defaultBranch: 'main' }).returning()
   repoId = repo!.id
   templateId = (await latestTemplate(d, 'bug-fix'))!.id
+  // bug-fix is a production workflow: Yoda merges into main only with the repo's production readiness check passed.
+  await d.insert(infraProdReadiness).values({ repoId, environment: 'production', branch: 'main', ok: true, detail: [], checkedBy: pm.id })
 })
 
 afterEach(async () => {
@@ -269,11 +312,14 @@ describe('D6/D7: releases', () => {
     await mr(feat)
     await mr(fix)
     await mr(broken, { conflicts: true })
+    await reviewed(fix)
+    await reviewed(feat)
     await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [fix, feat, broken, waiting] }))
     const v = await releaseView(await db(), dev, id)
     expect(v.release).toMatchObject({ version: '0.1.0', state: 'planning', itemCount: 4 })
     const status = Object.fromEntries(v.items.map((i) => [i.title, `${i.status}/${i.reason}`]))
     expect(status).toEqual({ 'Fix totals': 'ready_to_merge/ready', 'New invoice': 'ready_to_merge/ready', Conflicting: 'blocked/conflicts', 'No MR yet': 'pending/no_mr' })
+    expect(v.items.find((i) => i.title === 'Fix totals')!.mrs[0]!.headSha).toMatch(/^sha\d+$/)
     // Fixes before features; the version goes up by a minor (a feature).
     expect(v.suggestion.order.map((o) => o.workItemId)).toEqual([fix, feat])
     expect(v.suggestion.order[0]!.why).toContain('fix_first')
@@ -288,7 +334,74 @@ describe('D6/D7: releases', () => {
     expect(changeKind(null, 'document')).toBe('other')
   })
 
-  it('merges the confirmed order one at a time through the host, holding what the person skipped', async () => {
+  it('security #1: an item is ready only when its reviews are done by independent people, of these commits, with no rework', async () => {
+    const id = await release()
+    const make = async (title: string) => {
+      const w = await item(title)
+      await mr(w)
+      return w
+    }
+    const noCode = await make('No code task')
+    const open = await make('Review open')
+    await reviewed(open)
+    await (await db()).update(tasks).set({ state: 'open' }).where(and(eq(tasks.workItemId, open), eq(tasks.templateTaskKey, 'review-code')))
+    const self = await make('Reviewed by its implementer')
+    await reviewed(self, { by: dev })
+    const bySystem = await make('Approved by the system')
+    await reviewed(bySystem, { system: true })
+    const stale = await make('Reviewed other commits')
+    await reviewed(stale, { heads: { x: 'old' } })
+    const before = await make('Reviewed before the rework')
+    await reviewed(before, { reviewFirst: true })
+    const rework = await make('Rework under way')
+    await reviewed(rework)
+    await (await db()).insert(tasks).values({ workItemId: rework, projectId, stepKey: 'dev', attempt: 2, type: 'ai', role: 'DEV', executor: 'ai', state: 'open', templateTaskKey: 'implement' })
+    const ok = await make('Done right')
+    await reviewed(ok)
+    await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [noCode, open, self, bySystem, stale, before, rework, ok] }))
+    const v = await releaseView(await db(), pm, id)
+    const status = Object.fromEntries(v.items.map((i) => [i.title, `${i.reason}`]))
+    expect(status).toEqual({
+      'No code task': 'rework_active',
+      'Review open': 'review_pending',
+      'Reviewed by its implementer': 'not_independent',
+      'Approved by the system': 'review_missing',
+      'Reviewed other commits': 'review_stale',
+      'Reviewed before the rework': 'review_stale',
+      'Rework under way': 'rework_active',
+      'Done right': 'ready',
+    })
+    expect(v.items.find((i) => i.title === 'Review open')!.gate).toBe('review_pending')
+    // Confirming never stands in for the missing review, whoever confirms.
+    await expect(confirmPlan(deps, pm, id, { order: [open], skip: [], manual: [], heads: await headsOf(open) })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'not_ready', ids: [open] } })
+  })
+
+  it('security #1: only the PM or an admin confirms, never the implementer; a release merge never approves a review', async () => {
+    const id = await release()
+    const s = await newStream()
+    const a = await item('A', { streamId: s })
+    const b = await item('B', { streamId: s })
+    const ma = await mr(a)
+    await mr(b)
+    await reviewed(a)
+    await reviewed(b, { implementer: pm, by: qc })
+    await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [a, b] }))
+    // A stream lead plans, but the merge is the release role's.
+    await expect(confirmPlan(deps, lead, id, { order: [a], skip: [], manual: [], heads: await headsOf(a) })).rejects.toMatchObject({ statusCode: 403 })
+    await expect(confirmPlan(deps, pm, id, { order: [b], skip: [], manual: [], heads: await headsOf(b) })).rejects.toMatchObject({ statusCode: 403, body: { reason: 'not_independent', ids: [b] } })
+
+    // A merge by the release while a code review is (again) open: the review stays open, marked, and the item blocked.
+    await confirmPlan(deps, pm, id, { order: [a], skip: [], manual: [], heads: await headsOf(a) })
+    await drain()
+    const revId = await review(a, 2)
+    await runMrEffect(deps, { id: ma })
+    const [rev] = await (await db()).select().from(tasks).where(eq(tasks.id, revId))
+    expect(rev!.state).toBe('open')
+    const [missing] = await (await db()).select().from(events).where(and(eq(events.taskId, revId), eq(events.type, 'code.review_missing')))
+    expect(missing).toMatchObject({ reason: 'merged_by_release', actorKind: 'person', actorId: pm.id })
+  })
+
+  it('merges the confirmed order one at a time through the host, at the commits confirmed, holding what the person skipped', async () => {
     const id = await release()
     const a = await item('A', { requestType: 'feature', flag: 'a.flag' })
     const b = await item('B')
@@ -296,43 +409,108 @@ describe('D6/D7: releases', () => {
     const ma = await mr(a)
     const mb = await mr(b)
     await mr(c)
-    await review(a)
-    await review(b)
+    await reviewed(a)
+    await reviewed(b)
     await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [a, b, c] }))
-    // An item not ready, a duplicate, an item outside the release: refused.
-    await expect(act(pm, (ctx) => confirmPlan(ctx, pm, id, { order: [a, a], skip: [], manual: [] }))).rejects.toMatchObject({ statusCode: 422 })
-    // The open code review is DEV's: a planner without the role cannot merge it.
-    await (await db()).update(projectMembers).set({ roles: ['PM'] }).where(eq(projectMembers.personId, pm.id))
-    await expect(act(pm, (ctx) => confirmPlan(ctx, pm, id, { order: [a, b], skip: [], manual: [] }))).rejects.toMatchObject({ statusCode: 403, body: { reason: 'review_role' } })
-    await (await db()).update(projectMembers).set({ roles: ['PM', 'DEV'] }).where(eq(projectMembers.personId, pm.id))
+    // A duplicate is refused; so is a plan that does not name the commits the merge requests are at now.
+    await expect(confirmPlan(deps, pm, id, { order: [a, a], skip: [], manual: [], heads: await headsOf(a) })).rejects.toMatchObject({ statusCode: 422 })
+    await expect(confirmPlan(deps, pm, id, { order: [a, b], skip: [], manual: [], heads: [{ mergeRequestId: ma, headSha: 'abcdef0' }] })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'stale_plan', ids: [a, b] } })
 
-    await act(pm, (ctx) => confirmPlan(ctx, pm, id, { order: [b, a], skip: [{ workItemId: c, reason: 'รอทดสอบกับฝ่ายการเงิน' }], manual: [] }))
+    await confirmPlan(deps, pm, id, { order: [b, a], skip: [{ workItemId: c, reason: 'รอทดสอบกับฝ่ายการเงิน' }], manual: [], heads: await headsOf(a, b) })
     await drain()
     expect(host.mergeChangeRequest.mock.calls.map((x) => x[2])).toEqual(['sha' + (await iidOf(mb)), 'sha' + (await iidOf(ma))])
     const v = await releaseView(await db(), pm, id)
-    expect(v.release.merge).toMatchObject({ state: 'done', order: [b, a], done: [b, a] })
+    expect(v.release.merge).toMatchObject({ state: 'done', order: [b, a], done: [b, a], confirmedAt: expect.any(String), expiresAt: expect.any(String) })
     expect(v.items.find((i) => i.workItemId === c)).toMatchObject({ status: 'held', heldReason: 'รอทดสอบกับฝ่ายการเงิน' })
     expect(v.heldFlags).toEqual([{ workItemId: c, flag: 'c.flag' }])
     const rows = await (await db()).select().from(mergeRequests).where(eq(mergeRequests.id, ma))
     expect(rows[0]).toMatchObject({ state: 'merged', mergeCommitSha: `merged${await iidOf(ma)}` })
-    // The merge approves the code review, as a merge on the host does (gitlab-mr-effect; the test queue drops it).
-    await runMrEffect(deps, { id: ma })
-    const [rev] = await (await db()).select().from(tasks).where(and(eq(tasks.workItemId, a), eq(tasks.templateTaskKey, 'review-code')))
-    expect(rev!.state).toBe('accepted')
     const audit = v.audit.map((e) => e.type)
     expect(audit).toEqual(expect.arrayContaining(['release.plan_confirmed', 'release.item_held', 'release.merged', 'release.merge_done']))
     expect(v.audit.find((e) => e.type === 'release.plan_confirmed')!.actorName).toBe('pm')
+    // Security #5: the audit names the commits confirmed and merged, and the confirming person did the merges.
+    const evs = await (await db()).select().from(events).where(eq(events.projectId, projectId))
+    const confirmed = evs.find((e) => e.type === 'release.plan_confirmed')!
+    expect(confirmed.payload).toMatchObject({ heads: { [ma]: `sha${await iidOf(ma)}`, [mb]: `sha${await iidOf(mb)}` }, targets: [{ repoId, branch: 'main', sha: 'base0' }], expiresAt: expect.any(String) })
+    const merged = evs.filter((e) => e.type === 'release.merged')
+    expect(merged.map((e) => e.actorId)).toEqual([pm.id, pm.id])
+    expect(merged[0]!.payload).toMatchObject({ head: `sha${await iidOf(mb)}`, targetBefore: 'base0', targetAfter: `merged${await iidOf(mb)}` })
+    expect(merged[1]!.payload).toMatchObject({ head: `sha${await iidOf(ma)}`, targetBefore: `merged${await iidOf(mb)}`, targetAfter: `merged${await iidOf(ma)}` })
+    expect(evs.filter((e) => e.type === 'code.mr_merged').every((e) => e.actorKind === 'person' && e.actorId === pm.id)).toBe(true)
   })
 
-  it('stops at the first host refusal and waits while a pipeline runs', async () => {
+  it('security #2: a push to either side, an expired confirmation or a confirmer without the role stops the run', async () => {
+    const id = await release()
+    const a = await item('A')
+    const ma = await mr(a)
+    await reviewed(a)
+    await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [a] }))
+    const stoppedWith = async () => (await (await db()).select().from(releases).where(eq(releases.id, id)))[0]!.merge
+    const confirm = async () => {
+      await (await db()).update(releases).set({ merge: { state: 'idle', order: [], done: [], stoppedAt: null, reason: null, by: null } }).where(eq(releases.id, id))
+      // Queued nowhere: the test runs the merge job itself, after changing what it changes.
+      await confirmPlan({ ...deps, jobs: { send: vi.fn() } as never }, pm, id, { order: [a], skip: [], manual: [], heads: await headsOf(a) })
+    }
+    const runIt = () => runReleaseMerge(deps, { id })
+
+    // The merge request's branch moved on the host after the confirmation.
+    host.changeRequestHealth.mockResolvedValueOnce({ targetBranch: 'main', behindBy: 0, conflicts: false, headSha: 'f00d123', state: 'opened' })
+    await confirm()
+    await runIt()
+    expect(await stoppedWith()).toMatchObject({ state: 'stopped', reason: 'head_moved', stoppedAt: a })
+    // The target branch moved.
+    await confirm()
+    branches.main = 'someone-else'
+    await runIt()
+    expect(await stoppedWith()).toMatchObject({ state: 'stopped', reason: 'target_moved' })
+    // The confirmation expired.
+    await confirm()
+    await (await db()).update(releases).set({ merge: sql`jsonb_set(merge, '{expiresAt}', to_jsonb((now() - interval '1 minute')::text))` }).where(eq(releases.id, id))
+    await runIt()
+    expect(await stoppedWith()).toMatchObject({ state: 'stopped', reason: 'confirmation_expired' })
+    // The confirmer lost the release role before the run.
+    await confirm()
+    await (await db()).update(projectMembers).set({ roles: ['DEV'] }).where(eq(projectMembers.personId, pm.id))
+    await runIt()
+    expect(await stoppedWith()).toMatchObject({ state: 'stopped', reason: 'confirmer_role' })
+    await (await db()).update(projectMembers).set({ roles: ['PM', 'DEV'] }).where(eq(projectMembers.personId, pm.id))
+    // A push Yoda saw (the webhook moved the head): the review is of other commits now, the run stops.
+    await confirm()
+    await (await db()).update(mergeRequests).set({ headSha: 'beef123' }).where(eq(mergeRequests.id, ma))
+    await runIt()
+    expect(await stoppedWith()).toMatchObject({ state: 'stopped', reason: 'review_stale' })
+    expect(host.mergeChangeRequest).not.toHaveBeenCalled()
+  })
+
+  it('security #7: no merge into a production branch without its readiness check and two people', async () => {
+    const id = await release()
+    const a = await item('A')
+    await mr(a)
+    await reviewed(a, { by: pm })
+    await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [a] }))
+    // The PM approved the review: confirming as well would be one person behind a production merge.
+    await expect(confirmPlan(deps, pm, id, { order: [a], skip: [], manual: [], heads: await headsOf(a) })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'production_gate' } })
+    const b = await item('B')
+    await mr(b)
+    await reviewed(b)
+    await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [b] }))
+    await (await db()).update(infraProdReadiness).set({ ok: false }).where(eq(infraProdReadiness.repoId, repoId))
+    await expect(confirmPlan(deps, pm, id, { order: [b], skip: [], manual: [], heads: await headsOf(b) })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'production_gate' } })
+    await (await db()).delete(infraProdReadiness)
+    await expect(confirmPlan(deps, pm, id, { order: [b], skip: [], manual: [], heads: await headsOf(b) })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'production_gate' } })
+  })
+
+  it('stops at the first host refusal and waits while a pipeline runs; items stay put while merging', async () => {
     const id = await release()
     const a = await item('A')
     const b = await item('B')
     await mr(a)
     await mr(b)
+    await reviewed(a)
+    await reviewed(b)
     await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [a, b] }))
     host.mergeChangeRequest.mockRejectedValueOnce(new HostError('protected', 405, 'forbidden'))
-    await act(pm, (ctx) => confirmPlan(ctx, pm, id, { order: [a, b], skip: [], manual: [] }))
+    await confirmPlan(deps, pm, id, { order: [a, b], skip: [], manual: [], heads: await headsOf(a, b) })
     await drain()
     let [r] = await (await db()).select().from(releases).where(eq(releases.id, id))
     expect(r!.merge).toMatchObject({ state: 'stopped', stoppedAt: a, reason: 'host_forbidden', done: [] })
@@ -340,22 +518,41 @@ describe('D6/D7: releases', () => {
 
     // A pipeline still running: the run waits and looks again later.
     await (await db()).update(mergeRequests).set({ pipeline: 'running' }).where(eq(mergeRequests.workItemId, a))
-    await (await db()).update(releases).set({ merge: { state: 'running', order: [a, b], done: [], stoppedAt: null, reason: null, by: pm.id } }).where(eq(releases.id, id))
+    await (await db()).update(releases).set({ merge: { ...r!.merge, state: 'running', stoppedAt: null, reason: null } }).where(eq(releases.id, id))
     const send = vi.fn()
     await runReleaseMerge({ ...deps, jobs: { send } as never }, { id })
     ;[r] = await (await db()).select().from(releases).where(eq(releases.id, id))
     expect(r!.merge).toMatchObject({ state: 'waiting', reason: 'pipeline_running', stoppedAt: a })
     expect(send).toHaveBeenCalledWith('release-merge', { id }, { startAfterSeconds: 60 })
+    // Security #3: no item leaves (or joins) the release under a running merge.
+    await expect(act(pm, (ctx) => removeItem(ctx, pm, id, b))).rejects.toMatchObject({ statusCode: 409, body: { reason: 'merge_running' } })
+    const c = await item('C')
+    await expect(act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [c] }))).rejects.toMatchObject({ statusCode: 409, body: { reason: 'merge_running' } })
     await act(pm, (ctx) => stopMerge(ctx, pm, id))
     ;[r] = await (await db()).select().from(releases).where(eq(releases.id, id))
     expect(r!.merge).toMatchObject({ state: 'stopped', reason: 'stopped_by_person' })
+    await act(pm, (ctx) => removeItem(ctx, pm, id, b))
+  })
+
+  it('a run confirmed before 1.45 security fixes (no commits bound) never merges', async () => {
+    const id = await release()
+    const a = await item('A')
+    await mr(a)
+    await reviewed(a)
+    await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [a] }))
+    await (await db()).update(releases).set({ merge: { state: 'running', order: [a], done: [], stoppedAt: null, reason: null, by: pm.id } }).where(eq(releases.id, id))
+    await runReleaseMerge(deps, { id })
+    const [r] = await (await db()).select().from(releases).where(eq(releases.id, id))
+    expect(r!.merge).toMatchObject({ state: 'stopped', reason: 'not_confirmed' })
+    expect(host.mergeChangeRequest).not.toHaveBeenCalled()
   })
 
   it('freezes (cutting release/x.y when the project wants it) and tags only when every item is merged and approved', async () => {
     await (await db()).update(projects).set({ releaseBranches: true }).where(eq(projects.id, projectId))
     const id = await release()
     const a = await item('A', { step: 'qc' })
-    await mr(a, { state: 'merged' })
+    const ma = await mr(a, { state: 'merged' })
+    await (await db()).update(mergeRequests).set({ mergeCommitSha: 'base0' }).where(eq(mergeRequests.id, ma))
     await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [a] }))
     await expect(freezeRelease(deps, dev, id)).rejects.toMatchObject({ statusCode: 403 })
     await freezeRelease(deps, pm, id)
@@ -370,16 +567,59 @@ describe('D6/D7: releases', () => {
     // QC approved the release: the item is at the close step.
     await (await db()).update(workItems).set({ currentStepKey: 'close' }).where(eq(workItems.id, a))
     await expect(tagRelease(deps, dev, id, input)).rejects.toMatchObject({ statusCode: 403 })
+    // Security #4: the branch moved past the release's last merge: not tagged, the person decides.
+    branches['release/0.1'] = 'later1'
+    expect(await tagRelease(deps, pm, id, input)).toEqual([{ repoId, repoPath: 'lab/app', ok: false, error: 'branch_moved' }])
+    expect(host.createTag).not.toHaveBeenCalled()
+    branches['release/0.1'] = 'base0'
     const out = await tagRelease(deps, pm, id, input)
     expect(out).toEqual([{ repoId, repoPath: 'lab/app', ok: true, error: null }])
-    expect(host.createTag).toHaveBeenCalledWith(expect.anything(), 'v0.1.0', 'release/0.1', 'v0.1.0 ธันวาคม')
+    // Tagged at the exact commit, never at the branch name.
+    expect(host.createTag).toHaveBeenCalledWith(expect.anything(), 'v0.1.0', 'base0', 'v0.1.0 ธันวาคม')
     expect(host.createRelease).toHaveBeenCalledWith(expect.anything(), 'v0.1.0', 'ธันวาคม', '## 0.1.0\n- A\n\n---\n\n## 0.1.0\n- A')
     v = await releaseView(await db(), pm, id)
     expect(v.release).toMatchObject({ state: 'released', tags: [{ tag: 'v0.1.0', byHand: false, url: expect.stringContaining('releases') }] })
     expect(v.audit.map((e) => e.type)).toEqual(expect.arrayContaining(['release.frozen', 'release.tagged', 'release.released']))
+    // Security #5: the tag event records the commit tagged and the notes published.
+    const tagged = (await (await db()).select().from(events).where(eq(events.type, 'release.tagged'))).find((e) => (e.payload as { ok: boolean }).ok)!
+    expect(tagged.payload).toMatchObject({ commits: [{ repoId, sha: 'tagsha', ok: true }], notesTh: input.changelogTh, notesEn: input.changelogEn })
     // The next release builds on it.
     const next = await release()
     expect((await releaseView(await db(), pm, next)).release.version).toBe('0.2.0')
+  })
+
+  it('tags at the commit the merge run produced', async () => {
+    const id = await release()
+    const a = await item('A')
+    const ma = await mr(a)
+    await reviewed(a)
+    await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [a] }))
+    await confirmPlan(deps, pm, id, { order: [a], skip: [], manual: [], heads: await headsOf(a) })
+    await drain()
+    await (await db()).update(workItems).set({ currentStepKey: 'close' }).where(eq(workItems.id, a))
+    const out = await tagRelease(deps, pm, id, { version: '0.1.0', changelogTh: '- A', changelogEn: '- A' })
+    expect(out[0]).toMatchObject({ ok: true })
+    expect(host.createTag).toHaveBeenCalledWith(expect.anything(), 'v0.1.0', `merged${await iidOf(ma)}`, expect.any(String))
+  })
+
+  it('security #6: restricted titles never reach the notes; a public repo needs an acknowledgement', async () => {
+    const dataTemplate = (await latestTemplate(await db(), 'data-request'))!.id
+    const id = await release()
+    const a = await item('Export HN list for ward 5', { step: 'close' })
+    await (await db()).update(workItems).set({ templateId: dataTemplate, state: 'done' }).where(eq(workItems.id, a))
+    const ma = await mr(a, { state: 'merged' })
+    await (await db()).update(mergeRequests).set({ mergeCommitSha: 'base0' }).where(eq(mergeRequests.id, ma))
+    await act(pm, (ctx) => addItems(ctx, pm, id, { workItemIds: [a] }))
+    const draft = await draftChangelog(deps, pm, id)
+    expect(draft.en).toContain('Data or access change (details restricted)')
+    expect(draft.th + draft.en).not.toContain('HN list')
+    const leaky = { version: '0.1.0', changelogTh: '- Export HN list for ward 5', changelogEn: draft.en }
+    await expect(tagRelease(deps, pm, id, leaky)).rejects.toMatchObject({ statusCode: 409, body: { reason: 'restricted_title', ids: [a] } })
+    host.repoIsPublic.mockResolvedValue(true)
+    const fine = { version: '0.1.0', changelogTh: draft.th, changelogEn: draft.en }
+    await expect(tagRelease(deps, pm, id, fine)).rejects.toMatchObject({ statusCode: 409, body: { reason: 'public_repo', ids: ['lab/app'] } })
+    expect(host.createTag).not.toHaveBeenCalled()
+    expect(await tagRelease(deps, pm, id, { ...fine, acknowledgePublic: true })).toEqual([{ repoId, repoPath: 'lab/app', ok: true, error: null }])
   })
 
   it('records a tag made by hand, and only the PM changes the version', async () => {

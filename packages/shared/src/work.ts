@@ -794,6 +794,9 @@ export const EventType = z.enum([
    */
   'stream.created', 'stream.updated', 'stream.branch_created', 'work_item.stream_changed', 'work_item.flags_changed',
   'code.branch_updated', 'code.branch_update_failed',
+  // Security review of #113: a release merge never stands in for a code review; a review still open at that merge is
+  // recorded and stays open (payload `{ releaseId, mergeRequestId }`).
+  'code.review_missing',
   'release.created', 'release.updated', 'release.item_added', 'release.item_removed', 'release.item_held', 'release.item_unheld',
   'release.frozen', 'release.plan_confirmed', 'release.merged', 'release.merge_stopped', 'release.merge_done',
   'release.tagged', 'release.tag_recorded', 'release.released',

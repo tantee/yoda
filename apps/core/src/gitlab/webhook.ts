@@ -311,6 +311,8 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope:
     sourceProjectId: a.source_project_id ?? null,
     draft: a.draft ?? a.work_in_progress ?? undefined,
     scope,
+    // The branch's head commit (a push moves it: a code review approved an earlier one is stale for a release merge).
+    headSha: a.last_commit?.id ?? undefined,
     // The commit on the target branch: the merge commit, the squash commit, or (a fast-forward merge) the head.
     mergeCommitSha: a.state === 'merged' ? (a.merge_commit_sha ?? a.squash_commit_sha ?? a.last_commit?.id ?? null) : null,
   })

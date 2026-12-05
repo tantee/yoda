@@ -71,6 +71,17 @@ describe('GitLabHost', () => {
     expect(await host.createRelease(repo, 'v1.2.0', 'ธันวาคม', 'notes')).toEqual({ url: 'https://code.example/group/app/-/releases/v1.2.0' })
     expect(await host.tagCommit(repo, 'v1.1.9')).toBe('old')
   })
+
+  it('reads a branch head and whether the project is public (security review of #113: pinned tags, public notes)', async () => {
+    fake.stubs.push(
+      { method: 'GET', path: '/api/v4/projects/42/repository/branches/release%2F1.2', status: 200, body: { name: 'release/1.2', commit: { id: 'r12' } } },
+      { method: 'GET', path: '/api/v4/projects/42', status: 200, body: { id: 42, path_with_namespace: 'group/app', visibility: 'internal' } },
+    )
+    expect(await host.branchHead(repo, 'release/1.2')).toBe('r12')
+    expect(await host.repoIsPublic(repo)).toBe(false)
+    fake.stubs[1]!.body = { id: 42, path_with_namespace: 'group/app', visibility: 'public' }
+    expect(await host.repoIsPublic(repo)).toBe(true)
+  })
 })
 
 describe('GitHubHost', () => {
@@ -120,6 +131,17 @@ describe('GitHubHost', () => {
     expect(calls('POST', '/repos/acme/app/git/refs').map((r) => r.body)).toEqual([{ ref: 'refs/heads/stream/billing', sha }, { ref: 'refs/tags/v1.0.0', sha }])
     expect(await host.createRelease(repo, 'v1.0.0', 'v1.0.0', 'notes')).toEqual({ url: 'https://github.example/acme/app/releases/tag/v1.0.0' })
     expect(await host.tagCommit(repo, 'v1.0.0')).toBe('commit1')
+  })
+
+  it('reads a branch head and whether the repository is public', async () => {
+    fake.stubs.push(
+      { method: 'GET', path: '/repos/acme/app/git/ref/heads/release/1.0', status: 200, body: { object: { sha: 'r10' } } },
+      { method: 'GET', path: '/repos/acme/app', status: 200, body: { id: 1_300_000_001, full_name: 'acme/app', private: true } },
+    )
+    expect(await host.branchHead(repo, 'release/1.0')).toBe('r10')
+    expect(await host.repoIsPublic(repo)).toBe(false)
+    fake.stubs[1]!.body = { id: 1_300_000_001, full_name: 'acme/app', private: false }
+    expect(await host.repoIsPublic(repo)).toBe(true)
   })
   it('asks a GitHub App installation for contents: write only on the phase C writes, for that one repository', async () => {
     fake.addRepo('acme/app', 1_300_000_001, { installation: 77 })

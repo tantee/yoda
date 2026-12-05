@@ -8,7 +8,7 @@ import { CORE_PERMISSIONS, GitHubError, type GitHubAs, type GitHubClient } from 
  * `GET /repos/{owner}/{repo}/installation` when the repo is linked); a token connection uses its token everywhere.
  */
 
-type GhRepo = { id: number; full_name: string; html_url: string; default_branch?: string | null; pushed_at?: string | null; size?: number }
+type GhRepo = { id: number; full_name: string; html_url: string; default_branch?: string | null; pushed_at?: string | null; size?: number; private?: boolean; visibility?: string }
 type GhIssue = { number: number; html_url: string; title: string; body?: string | null; pull_request?: unknown; user?: { login?: string } | null }
 type GhPull = {
   number: number
@@ -432,6 +432,16 @@ export class GitHubHost implements CodeHost {
     if (ref.object.type !== 'tag') return ref.object.sha
     const annotated = (await this.client.request<{ object: { sha: string } }>('GET', `/repos/${enc(repo.path)}/git/tags/${ref.object.sha}`, undefined, { as: this.as(repo) })).data
     return annotated.object.sha
+  }
+
+  async branchHead(repo: HostRepoRef, branch: string): Promise<string> {
+    const ref = (await this.client.request<{ object: { sha: string } }>('GET', `/repos/${enc(repo.path)}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, undefined, { as: this.as(repo) })).data
+    return ref.object.sha
+  }
+
+  async repoIsPublic(repo: HostRepoRef): Promise<boolean> {
+    const r = (await this.client.request<GhRepo>('GET', `/repos/${enc(repo.path)}`, undefined, { as: this.as(repo) })).data
+    return r.private === false || r.visibility === 'public'
   }
 
   async commitContains(repo: HostRepoRef, ancestor: string, head: string): Promise<boolean> {

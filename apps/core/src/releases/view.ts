@@ -15,6 +15,7 @@ import { notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { events, mergeRequests, people, projectRepos, projects, releaseItems, releases, streams, workItems, workflowTemplates } from '../db/schema.js'
 import { healthOf } from '../streams/health.js'
+import { type GateFacts, mergeGate } from './gate.js'
 import { blockingDefectCount } from '../test-env/defects.js'
 import { definitionOf, isPmOrAdmin, memberRoles } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
@@ -46,7 +47,16 @@ export function toRelease(r: ReleaseRow, itemCount: number): Release {
     changelogTh: r.changelogTh,
     changelogEn: r.changelogEn,
     tags: r.tags.map((t) => ({ repoId: t.repoId, repoPath: t.repoPath, tag: t.tag, url: t.url, byHand: t.byHand })),
-    merge: r.merge,
+    merge: {
+      state: r.merge.state,
+      order: r.merge.order,
+      done: r.merge.done,
+      stoppedAt: r.merge.stoppedAt,
+      reason: r.merge.reason,
+      by: r.merge.by,
+      confirmedAt: r.merge.confirmedAt ?? null,
+      expiresAt: r.merge.expiresAt ?? null,
+    },
     itemCount,
     createdAt: r.createdAt.toISOString(),
     releasedAt: r.releasedAt?.toISOString() ?? null,
@@ -81,8 +91,10 @@ export type ItemFacts = {
   /** The item is past its release approvals (or finished). */
   approved: boolean
   blockingDefects: number
-  /** Open review tasks of the code (the role that must merge it, D6 keeps the floors). */
-  reviewRoles: string[]
+  /** The merge gate (gate.ts): what is missing before Yoda may merge, who approved, who implemented. */
+  gate: GateFacts
+  /** The item's workflow policy tags (production, patient-data, access, clinical). */
+  policyTags: string[]
 }
 
 /** Everything the statuses and the merge run read about a release's items. */
@@ -104,10 +116,6 @@ export async function itemFacts(db: Conn, releaseId: string): Promise<ItemFacts[
     .where(inArray(mergeRequests.workItemId, ids))
     .orderBy(asc(projectRepos.pathWithNamespace), asc(mergeRequests.mrIid))
   const health = await healthOf(db, mrs.map((m) => m.mr))
-  const openReviews = await db.execute<{ work_item_id: string; role: string }>(sql`
-    select t.work_item_id, t.role from tasks t
-    where t.work_item_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
-      and t.type = 'review' and t.state in ('proposed', 'open', 'in_progress', 'submitted')`)
   const out: ItemFacts[] = []
   for (const r of rows) {
     const def = await definitionOf(db as Tx, r.item)
@@ -122,16 +130,20 @@ export async function itemFacts(db: Conn, releaseId: string): Promise<ItemFacts[
     const cur = idx(r.item.currentStepKey)
     const approved = r.item.state === 'done' || (cur >= 0 && cur > lastApproval && cur > codeIdx)
     const step = cur >= 0 ? def.steps[cur] : null
+    const itemMrs = mrs.filter((m) => m.mr.workItemId === r.item.id)
+    const openMrs = itemMrs.filter((m) => m.mr.state === 'opened').map((m) => ({ id: m.mr.id, headSha: m.mr.headSha }))
+    const gate: GateFacts = r.item.state === 'active' && openMrs.length ? await mergeGate(db, r.item, def, openMrs) : { gap: null, approvers: [], implementers: [] }
     out.push({
       item: r.item,
       streamName: r.streamName,
       templateKey: r.templateKey,
       link: r.link,
-      mrs: mrs.filter((m) => m.mr.workItemId === r.item.id).map((m) => ({ ...m.mr, repoPath: m.repoPath, health: health.get(m.mr.id)! })),
+      mrs: itemMrs.map((m) => ({ ...m.mr, repoPath: m.repoPath, health: health.get(m.mr.id)! })),
       stepName: step ? step.name.th : null,
       approved,
       blockingDefects: r.item.state === 'active' ? await blockingDefectCount(db as Tx, r.item.id) : 0,
-      reviewRoles: [...new Set(openReviews.filter((x) => x.work_item_id === r.item.id).map((x) => x.role))],
+      gate,
+      policyTags: [...def.policyTags],
     })
   }
   return out
@@ -150,6 +162,8 @@ export function itemStatus(f: ItemFacts): { status: ReleaseItemStatus; reason: s
   if (open.some((m) => m.pipeline === 'failed' || m.pipeline === 'canceled')) return { status: 'blocked', reason: 'pipeline_failed' }
   if (open.some((m) => m.draft)) return { status: 'blocked', reason: 'draft' }
   if (open.some((m) => m.pipeline === 'running' || m.pipeline === 'pending')) return { status: 'pending', reason: 'pipeline_running' }
+  // Reviews and approvals up to the code, by independent people, of these commits (gate.ts).
+  if (f.gate.gap) return { status: 'pending', reason: f.gate.gap }
   return { status: 'ready_to_merge', reason: 'ready' }
 }
 
@@ -222,6 +236,7 @@ export async function releaseView(db: Conn, me: Me, id: string): Promise<Release
       state: f.item.state,
       stepName: f.stepName,
       status: s.status,
+      gate: f.gate.gap,
       reason: s.reason,
       heldReason: f.link.heldReason,
       position: f.link.position,
@@ -235,6 +250,7 @@ export async function releaseView(db: Conn, me: Me, id: string): Promise<Release
         state: m.state,
         pipeline: m.pipeline,
         draft: m.draft,
+        headSha: m.headSha,
         health: m.health,
         files: m.changedFiles.length,
       })),

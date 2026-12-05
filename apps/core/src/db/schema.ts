@@ -380,7 +380,26 @@ export const releases = pgTable(
   ],
 )
 
-export type ReleaseMergeRun = { state: 'idle' | 'running' | 'waiting' | 'stopped' | 'done'; order: string[]; done: string[]; stoppedAt: string | null; reason: string | null; by: string | null }
+/**
+ * The confirmed merge run. Security review of #113: the confirmation is bound to the commits the person saw (`heads`:
+ * merge request id → head commit; `targets`: each target branch's commit at confirmation, moved on by each merge Yoda
+ * makes) and lapses at `expiresAt`; `merges` is the last commit each merge produced per repo and branch (the tag goes
+ * there).
+ */
+export type ReleaseMergeRun = {
+  state: 'idle' | 'running' | 'waiting' | 'stopped' | 'done'
+  order: string[]
+  done: string[]
+  stoppedAt: string | null
+  reason: string | null
+  by: string | null
+  confirmedAt?: string | null
+  expiresAt?: string | null
+  heads?: Record<string, string>
+  targets?: ReleaseBranchCommit[]
+  merges?: ReleaseBranchCommit[]
+}
+export type ReleaseBranchCommit = { repoId: string; branch: string; sha: string }
 export type ReleaseTagRow = { repoId: string; repoPath: string; tag: string; sha: string | null; url: string | null; byHand: boolean }
 
 export const releaseItems = pgTable(

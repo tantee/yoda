@@ -147,6 +147,8 @@ export const ReleaseMr = z.object({
   state: z.string(),
   pipeline: z.string(),
   draft: z.boolean(),
+  /** The commit the merge request's branch is at (what a person confirms Yoda may merge). */
+  headSha: z.string().nullable(),
   health: MrHealth,
   /** Lines changed are not tracked; the number of files changed orders smaller changes first. */
   files: z.number().int(),
@@ -164,6 +166,14 @@ export const ReleaseItem = z.object({
   state: z.string(),
   stepName: z.string().nullable(),
   status: ReleaseItemStatus,
+  /**
+   * The merge gate (security review of #113): what is still missing before Yoda may merge it, null when nothing is.
+   * `review_missing` (a review or approval up to the code not done by a person), `review_pending` (one still open),
+   * `rework_active` (the code task is being reworked), `review_stale` (commits pushed after the review),
+   * `not_independent` (the reviewer is the implementer or the requester), `floor_missing` (a policy floor before the
+   * code not approved by an independent person).
+   */
+  gate: z.string().nullable(),
   /** Why (a code the portal words: `in_step`, `no_mr`, `pipeline_running`, `conflicts`, `pipeline_failed`, `draft`, `blocking_defects`, `awaiting_approval`, `merged`, `approved`, `held`, `ready`). */
   reason: z.string(),
   heldReason: z.string().nullable(),
@@ -201,6 +211,9 @@ export const Release = z.object({
     stoppedAt: uuid.nullable(),
     reason: z.string().nullable(),
     by: z.string().nullable(),
+    /** When the person confirmed the plan, and when that confirmation lapses (re-confirm after). */
+    confirmedAt: z.string().nullable(),
+    expiresAt: z.string().nullable(),
   }),
   itemCount: z.number().int(),
   createdAt: z.string(),
@@ -238,22 +251,36 @@ export type ReleaseItemsAdd = z.infer<typeof ReleaseItemsAdd>
 
 export const ReleaseHold = z.object({ reason: z.string().trim().min(1).max(1000) }).strict()
 
+export const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
+
+/** How long a confirmed plan stays good: past it (or after any push) the person confirms again. */
+export const MERGE_CONFIRMATION_MINUTES = 60
+
 /**
  * D6: the plan a person confirms: the order to merge in (their reorder of Yoda's suggestion), items skipped for this
- * release (held, with the reason), and items done by hand on the host (Yoda will not merge them).
+ * release (held, with the reason), and items done by hand on the host (Yoda will not merge them). `heads` is the
+ * commit of every open merge request of the ordered items as the page showed it: Yoda merges exactly those commits
+ * (security review of #113), and a push since stops the run for a new confirmation.
  */
 export const MergePlanInput = z
   .object({
     order: z.array(uuid).min(1).max(200),
     skip: z.array(z.object({ workItemId: uuid, reason: z.string().trim().min(1).max(1000) })).max(200).default([]),
     manual: z.array(uuid).max(200).default([]),
+    heads: z.array(z.object({ mergeRequestId: uuid, headSha: z.string().regex(COMMIT_SHA) })).max(400),
   })
   .strict()
 export type MergePlanInput = z.infer<typeof MergePlanInput>
 
 /** D6/D7: the person's confirmed version and changelog; Yoda then tags every repo and creates the host release. */
 export const ReleaseTagInput = z
-  .object({ version: Semver, changelogTh: z.string().max(20_000), changelogEn: z.string().max(20_000) })
+  .object({
+    version: Semver,
+    changelogTh: z.string().max(20_000),
+    changelogEn: z.string().max(20_000),
+    /** The person saw that a repository is public (its release notes are readable by anyone) and goes on. */
+    acknowledgePublic: z.boolean().default(false),
+  })
   .strict()
 export type ReleaseTagInput = z.infer<typeof ReleaseTagInput>
 

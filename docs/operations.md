@@ -1294,8 +1294,8 @@ stay where they were (the GitLab settings card under the list, or `.env`), and t
 Owner checklist, per connection (details in [docs/development.md, "GitLab integration"](development.md#gitlab-integration)):
 
 - [ ] A dedicated **bot user** on `gitlab.example.org` (e.g. `yoda-bot`) with **Developer** access to every
-      repository linked through this connection (Maintainer only where protected branches or tags require it,
-      for example for Yoda's release merges and tags, 1.45), or a
+      repository linked through this connection (never Maintainer: where a protected branch or tag needs it, a
+      person merges or tags on the host and records it; Yoda's release merges and tags, 1.45, work with Developer), or a
       **group access token** (role Developer) per group: two groups can be two connections on one GitLab.
 - [ ] A token with the `api` scope and an expiry date you will track (section 10); the connection's **Test**
       warns when it expires within 30 days. For the first connection, enter it in the GitLab settings card (or

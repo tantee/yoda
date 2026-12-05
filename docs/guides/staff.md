@@ -345,18 +345,28 @@ project without streams works as before.
 - **A release.** On the **รุ่น (Release)** tab a PM creates a release (Yoda suggests the next version) and adds items one by
   one or a whole stream; a stream lead can add, hold and order their own stream's items. Each item shows where it is: *ready to merge*, *merged* (waiting for QC/PM
   approval), *ready to ship*, or what holds it up (still at an earlier step, pipeline failed, conflicts, a blocking
-  defect). **พักไว้** holds an item out of this release with a reason; if it has a feature flag the page reminds you
+  defect, or a review still missing: nobody reviewed the code, the review is of earlier commits, or the reviewer
+  wrote the code). **พักไว้** holds an item out of this release with a reason; if it has a feature flag the page reminds you
   to keep that flag off.
 - **Merge order.** Yoda proposes an order with a reason per item (fixes first, items that share no files with the
   others being merged first, fewer files first, breaking changes last). Move items, skip one (with a reason) or mark one *done on the
   host*, then **ยืนยันแผนและให้ Yoda merge**. Yoda merges one item at a time through GitLab or GitHub, waits for a
   running pipeline, and stops at the first problem with the reason. Protected branches and the host's approvals
-  still apply. If an item's code review is still open, the person confirming must hold the reviewer's role.
+  still apply. An item is *ready to merge* only when every review and approval up to the code is done, by people
+  other than the one who wrote it, of the commits the merge request is at now; confirming never stands in for a
+  review. Only a PM (or an admin) confirms, never for an item they implemented. The confirmation is of the commits the
+  page shows: if anything is pushed to the merge request or its target branch, or after an hour, Yoda stops and asks
+  for a new confirmation. On a production workflow (or the branch an admin checked for production readiness) the
+  repository's production readiness check must pass and the confirmer must be someone other than the reviewer. A
+  merge never approves a code review: if one is still open the item is held as *merged by a release, review missing*.
 - **Freeze, version, changelog, tag.** **ล็อกรุ่น** freezes the list (and cuts `release/x.y` when the project uses
   release branches). Yoda suggests the version from the last release (breaking → major, any feature → minor, else
-  patch) and drafts the changelog in Thai and English (**ให้ Yoda ร่าง**; a sensitive defect gets a neutral line).
-  Edit both, then a PM presses **ติดแท็กและออกรุ่น**: Yoda tags `v<version>` in every repository and creates the
-  release page on the host with the changelog. A tag made by hand on the host can be recorded instead. The page's
+  patch) and drafts the changelog in Thai and English (**ให้ Yoda ร่าง**; a sensitive defect, and an item of a
+  patient-data or access workflow, gets a neutral line, and the tag refuses notes that name one). Edit both, then a PM
+  presses **ติดแท็กและออกรุ่น**: Yoda tags `v<version>` in every repository at the exact commit of the release's last
+  merge there (if the branch has moved on, that repository is not tagged: check it, tag by hand and record it) and
+  creates the release page on the host with the changelog. A public repository asks you to acknowledge first that the
+  changelog will be public. A tag made by hand on the host can be recorded instead. The page's
   audit lists every action and who did it.
 
 ### Shared work (งานส่วนกลาง) (1.43)

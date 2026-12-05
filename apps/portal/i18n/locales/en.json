@@ -650,7 +650,8 @@
       "auto_fix": "Failed pipeline sent to the AI to fix",
       "auto_fix_skipped": "Automatic pipeline fix skipped",
       "branch_updated": "Main merged into the item's branch",
-      "branch_update_failed": "Branch update failed"
+      "branch_update_failed": "Branch update failed",
+      "review_missing": "Merged by a release, code review missing; the item is held"
     },
     "agent_task": {
       "created": "Runner task requested",
@@ -5766,7 +5767,21 @@
       "cancelled": "The item was cancelled",
       "host": "The code host refused (a protected branch or approvals missing)",
       "stopped_by_person": "Stopped by a person",
-      "not_supported": "Not supported on this host yet"
+      "not_supported": "Not supported on this host yet",
+      "rework_active": "The code is still being reworked",
+      "review_pending": "Waiting for a review or approval",
+      "review_missing": "Nobody has reviewed the code or approved yet",
+      "floor_missing": "A policy approval is missing",
+      "review_stale": "Reviewed at an earlier commit; needs a new review",
+      "not_independent": "The reviewer or approver must not be the implementer or the requester",
+      "head_moved": "A new push reached the merge request after the confirmation; confirm again",
+      "target_moved": "The target branch moved after the confirmation; confirm again",
+      "confirmation_expired": "The confirmation expired; confirm again",
+      "confirmer_role": "The person who confirmed no longer holds the PM role",
+      "not_confirmed": "No commits were confirmed; confirm again",
+      "merged_outside": "Merged on the host outside Yoda; confirm again",
+      "production_gate": "The production gate is not met (production readiness and two people)",
+      "not_in_release": "The item is no longer in this release"
     },
     "hold": "Hold",
     "unhold": "Back into the release",
@@ -5856,7 +5871,15 @@
       "not_in_release": "The item is not in this release",
       "tag_not_found": "The host has no such tag",
       "not_running": "No merge is running",
-      "host": "The code host refused ({code})"
+      "host": "The code host refused ({code})",
+      "stale_plan": "New commits arrived since this page loaded; reload and check before confirming",
+      "not_independent": "You implemented this item (or requested a policy item), so you cannot confirm its merge",
+      "production_gate": "Merging into a production branch needs a passing production readiness check and two people (the approver and the confirmer must differ)",
+      "public_repo": "These repositories are public: {repos}. The changelog will be visible to anyone; tick the acknowledgement and try again",
+      "restricted_title": "The changelog names an item whose details are restricted (patient data or access); use the neutral line",
+      "empty_repo": "The repository is empty",
+      "branch_moved": "The branch has commits after the release’s last merge; not tagged. Check, tag on the host by hand and record it",
+      "unknown_commit": "Yoda cannot tell which commit this release is; tag on the host by hand and record it"
     },
     "audit": {
       "created": "Created release v{version}",
@@ -5873,6 +5896,10 @@
       "tagged": "Tagged {tag}",
       "tag_recorded": "Recorded the tag {tag} made by hand",
       "released": "Released {tag}"
-    }
+    },
+    "confirmPmOnly": "A PM or an admin confirms the merge",
+    "confirmCommits": "You confirm the commits shown. If anything is pushed, or after {minutes} minutes, Yoda stops and asks again",
+    "publicAck": "I understand the changelog will be public",
+    "tagPinned": "The tag points only at the commit of this release’s last merge"
   }
 }

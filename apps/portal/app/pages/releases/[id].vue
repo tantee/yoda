@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ProjectDetail, Repo, ReleaseItem, ReleaseItemStatus, ReleaseState, ReleaseView, Stream, WorkItem } from '@yoda/shared'
+import { MERGE_CONFIRMATION_MINUTES } from '@yoda/shared'
 import { projectName } from '~/utils/projects'
 
 /**
@@ -46,9 +47,9 @@ const whyText = (w: string) => {
   return te(`releases.why.${w}`) ? t(`releases.why.${w}`) : w
 }
 const failText = (e: unknown) => {
-  const d = (e as { data?: { error?: string; reason?: string } })?.data
+  const d = (e as { data?: { error?: string; reason?: string; ids?: string[] } })?.data
   const r = d?.reason
-  if (r && te(`releases.fail.${r}`)) return t(`releases.fail.${r}`)
+  if (r && te(`releases.fail.${r}`)) return t(`releases.fail.${r}`, { repos: (d?.ids ?? []).join(', ') })
   if (r?.startsWith('host_')) return t('releases.fail.host', { code: r.slice(5) })
   if (d?.error === 'name_taken') return t('releases.versionTaken')
   return t(errorKey(e))
@@ -136,6 +137,8 @@ async function confirmPlan() {
         order: toMerge.value.map(p => p.workItemId),
         skip: plan.value.filter(p => p.skip).map(p => ({ workItemId: p.workItemId, reason: p.skipReason.trim() })),
         manual: plan.value.filter(p => p.manual && !p.skip).map(p => p.workItemId),
+        // Security review of #113: the confirmation binds to the commits shown here; a push since stops the merge.
+        heads: toMerge.value.flatMap(p => (itemById.value.get(p.workItemId)?.mrs ?? []).filter(m => m.state === 'opened' && m.headSha).map(m => ({ mergeRequestId: m.id, headSha: m.headSha! }))),
       },
     }), t('releases.planConfirmed'))
   confirmOpen.value = false
@@ -221,17 +224,27 @@ const saveChangelog = () => run('changelog', () => api<ReleaseView>(`/releases/$
 const tagOpen = ref(false)
 const tagVersion = ref('')
 const tagResults = ref<{ repoPath: string; ok: boolean; error: string | null }[]>([])
+/** Public repositories the host reported: the person acknowledges the changelog goes public before Yoda tags. */
+const tagPublic = ref<string[]>([])
+const tagAck = ref(false)
 watch(tagOpen, (v) => {
   if (v && view.value) {
     tagVersion.value = view.value.release.version
     tagResults.value = []
+    tagPublic.value = []
+    tagAck.value = false
   }
 })
+const tagError = (code: string) => (te(`releases.fail.${code}`) ? t(`releases.fail.${code}`, { repos: '' }) : code)
 async function tag() {
   await run('tag', async () => {
     const r = await api<{ repos: { repoPath: string; ok: boolean; error: string | null }[]; view: ReleaseView }>(`/releases/${id}/tag`, {
       method: 'POST',
-      body: { version: tagVersion.value.trim(), changelogTh: changelogTh.value, changelogEn: changelogEn.value },
+      body: { version: tagVersion.value.trim(), changelogTh: changelogTh.value, changelogEn: changelogEn.value, acknowledgePublic: tagAck.value },
+    }).catch((e: unknown) => {
+      const d = (e as { data?: { reason?: string; ids?: string[] } })?.data
+      if (d?.reason === 'public_repo') tagPublic.value = d.ids ?? []
+      throw e
     })
     tagResults.value = r.repos
     if (r.repos.every(x => x.ok)) tagOpen.value = false
@@ -373,7 +386,8 @@ useLiveEvents((e) => {
                 </li>
               </ol>
               <div class="d-flex justify-end mt-3">
-                <v-btn color="primary" variant="flat" prepend-icon="mdi-source-merge" :disabled="!planValid || running" data-testid="release-plan-confirm" @click="confirmOpen = true">{{ t('releases.planConfirm', { n: toMerge.length }) }}</v-btn>
+                <v-btn v-if="view.can.tag" color="primary" variant="flat" prepend-icon="mdi-source-merge" :disabled="!planValid || running" data-testid="release-plan-confirm" @click="confirmOpen = true">{{ t('releases.planConfirm', { n: toMerge.length }) }}</v-btn>
+                <span v-else class="text-caption text-medium-emphasis" data-testid="release-plan-pm-only">{{ t('releases.confirmPmOnly') }}</span>
               </div>
             </div>
           </v-card>
@@ -440,8 +454,12 @@ useLiveEvents((e) => {
           <v-card-text>
             <p class="text-body-2">{{ t('releases.confirmText') }}</p>
             <ol class="pl-5">
-              <li v-for="p in toMerge" :key="p.workItemId" class="text-body-2">{{ itemById.get(p.workItemId)?.title }}</li>
+              <li v-for="p in toMerge" :key="p.workItemId" class="text-body-2">
+                {{ itemById.get(p.workItemId)?.title }}
+                <span v-for="m in (itemById.get(p.workItemId)?.mrs ?? []).filter(x => x.state === 'opened')" :key="m.id" class="text-caption text-medium-emphasis font-mono" data-testid="release-confirm-sha"> {{ m.repoPath }}@{{ (m.headSha ?? '').slice(0, 8) }}</span>
+              </li>
             </ol>
+            <p class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('releases.confirmCommits', { minutes: MERGE_CONFIRMATION_MINUTES }) }}</p>
             <p v-if="plan.some(p => p.skip)" class="text-body-2 mt-2 mb-0">{{ t('releases.confirmSkip', { n: plan.filter(p => p.skip).length }) }}</p>
           </v-card-text>
           <v-card-actions>
@@ -513,8 +531,13 @@ useLiveEvents((e) => {
             <v-text-field v-model="tagVersion" :label="t('releases.version')" :hint="t('releases.tagVersionHint', { version: view.suggestion.version })" persistent-hint density="compact" prefix="v" data-testid="release-tag-version" />
             <v-textarea v-model="changelogTh" :label="t('releases.changelogTh')" rows="4" auto-grow density="compact" data-testid="release-tag-changelog-th" />
             <v-textarea v-model="changelogEn" :label="t('releases.changelogEn')" rows="4" auto-grow density="compact" data-testid="release-tag-changelog-en" />
+            <p class="text-caption text-medium-emphasis mb-0">{{ t('releases.tagPinned') }}</p>
+            <v-alert v-if="tagPublic.length" type="warning" variant="tonal" density="compact" data-testid="release-tag-public">
+              {{ t('releases.fail.public_repo', { repos: tagPublic.join(', ') }) }}
+              <v-checkbox v-model="tagAck" :label="t('releases.publicAck')" density="compact" hide-details data-testid="release-tag-public-ack" />
+            </v-alert>
             <div v-for="r in tagResults" :key="r.repoPath" class="text-body-2" data-testid="release-tag-result">
-              <v-icon :icon="r.ok ? 'mdi-check' : 'mdi-alert-outline'" :color="r.ok ? 'success' : 'warning'" size="16" /> {{ r.repoPath }}<span v-if="r.error"> — {{ r.error }}</span>
+              <v-icon :icon="r.ok ? 'mdi-check' : 'mdi-alert-outline'" :color="r.ok ? 'success' : 'warning'" size="16" /> {{ r.repoPath }}<span v-if="r.error"> — {{ tagError(r.error) }}</span>
             </div>
           </v-card-text>
           <v-card-actions>
