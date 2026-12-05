@@ -6009,12 +6009,21 @@
       "item_moved": "The item branch moved since the proposal: ask the AI again",
       "confirmation_expired": "The confirmation expired: confirm again",
       "confirmer_role": "The confirmer no longer has the role",
-      "stale_resolution": "You saw an older commit: reload"
+      "stale_resolution": "You saw an older commit: reload",
+      "diff_incomplete": "The diff is cut or could not be read: confirm only what you can see in full (or resolve on the host)",
+      "editor_unknown": "The resolve branch has commits Yoda cannot match to a person (by email): it cannot be confirmed"
     },
     "audit": "Log",
     "noAudit": "Nothing logged yet",
     "back": "Back to the item",
-    "openMr": "Open MR"
+    "openMr": "Open MR",
+    "editedBy": "Edited by {names}",
+    "scopeOk": "This resolution changes only the conflicted files: once applied, the item's earlier code review still counts",
+    "scopeOutside": "This resolution changes files beyond the conflicted ones ({n}: {files}): once applied, the item needs a new code review",
+    "scopeUnknown": "Yoda could not tell whether this resolution changes only the conflicted files: once applied, the item needs a new code review",
+    "diffDelta": "What the resolution changes against git's own merge of the two sides (the conflict markers it resolved included)",
+    "diffCompare": "The diff from the item's commit to the resolve branch (the target branch's changes included)",
+    "outside": "Outside the conflicts"
   },
   "trains": {
     "title": "Release trains",

@@ -173,16 +173,25 @@ creates a `conflict_resolutions` row and a `resolve-conflicts` agent task with w
 `yoda/<8 hex>-resolve-<n>`. Runner 1.46 (`apps/runner/src/resolve.ts`, `git.ts` `startMerge`/`finishMerge`) merges
 the target into that branch, lets the agent resolve the conflicted files, refuses to commit while markers remain,
 runs the dev-profile checks in its sandbox and opens a merge request into the item's branch; the submission carries
-`resolution` (commit, conflicted files, notes, checks, sandbox). Core sets `proposed` only when the checks passed in
-a sandbox at the pushed commit and confidence is not low, else `needs_attention`. The page reads the diff through
-the host's `compareDiff` (item commit → resolution commit). Confirming binds both heads with a 60-minute expiry and
+`resolution` (commit, conflicted files, notes, checks, sandbox). The runner also sends the
+**resolution delta** (`git merge-tree --write-tree` of the item and target commits, then `git diff` of that tree,
+markers included, against the head; capped at 100 000 characters), and a checks-only run computes it again. Core
+sets `proposed` only when the checks passed in a sandbox at the pushed commit and confidence is not low, else
+`needs_attention`. The page shows the delta (falling back to the host's `compareDiff` item → head without one); a
+cut or unreadable diff blocks confirm (`diff_incomplete`). The scope is `known` and clean only when the delta lists
+nothing but conflicted files and the host's lists agree (item → head ⊆ the target's merge-base compare ∪ conflicted);
+the confirmation records `scoped`, and `releases/gate.ts` follows only scoped resolutions. Editors are the people
+whose emails match the commits after the agent's head (`editors`); they, the latest checks' requester and the owners
+of the runners that ran either task do not confirm, and an unmatched commit blocks it (`editor_unknown`). Confirming binds both heads with a 60-minute expiry and
 queues `conflict-resolution-apply`, which re-checks the confirmer, the expiry and both heads, then merges the
-resolution's merge request sha-pinned (`mergeChangeRequest`). Reject closes it (`closeChangeRequest`); *recheck*
+resolution's merge request sha-pinned (`mergeChangeRequest`); the merge commit comes from the host's answer or the
+merged change request (`getChangeRequest`), never the branch head. Reject closes it (`closeChangeRequest`); *recheck*
 runs a checks-only task on the same branch. The merge gate counts an earlier review across an applied resolution
 (`releases/gate.ts` `reaches`) when someone independent confirmed it. Trains (`release_trains`) are ticked by
 `release-train-tick` (`*/15 * * * *`, `apps/core/src/releases/trains.ts`): `leadDays` before a departure it opens a
-release with the ready items and carries over held or unmerged ones (`release_items.carried_from`), then on departure
-notifies and advances `next_departure`. Code lives in `apps/core/src/conflicts/` and `apps/core/src/releases/`.
+release with the ready items and carries over held or unmerged ones (`release_items.carried_from`), keeping a
+person's hold (`held_reason`), then on departure notifies and advances `next_departure`. Code lives in
+`apps/core/src/conflicts/` and `apps/core/src/releases/`.
 
 **Local try-out (DEV ONLY).** `FAKE_GITLAB_PORT=4100 FAKE_GITLAB_PROJECTS=demo/app pnpm --filter @yoda/core fake-gitlab`
 runs the in-memory FakeGitLab used by the tests. Start core with `GITLAB_URL=http://127.0.0.1:4100`,

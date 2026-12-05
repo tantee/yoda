@@ -372,20 +372,25 @@ project without streams works as before.
 ### Conflict resolution and release trains (1.46)
 
 **When a merge request conflicts**, its Code card (and the release page) shows **ให้ AI แก้ conflict**. Press it (a
-DEV, the PM or the stream lead) and a runner agent:
+DEV, the PM or the stream lead; the repository must be on the project's agent-write list) and a runner agent:
 
 1. copies the item's branch to `yoda/<id>-resolve-<n>` and merges the target (`main` or the stream branch) into it;
 2. edits each conflicted file so both sides' intent is kept, and writes one line per file on how it did it;
 3. runs the repository's checks in the runner's sandbox, pushes, and opens a **resolution merge request into the
    item's branch** (never into `main`).
 
-Nothing reaches the item's branch yet. The **resolution page** shows the diff (the conflicted files first, each with
-the AI's note), the commits, the AI's confidence and the checks with where they ran.
+Nothing reaches the item's branch yet. The **resolution page** shows the **resolution delta**: exactly what the
+resolution changes against git's own merge of the two sides (the conflict markers it resolved, each conflicted file
+with the AI's note), so the target's own changes are not in the way. It also shows the commits, the AI's confidence,
+the checks with where they ran, and whether the resolution stays within the conflicted files.
 
 ![A proposed resolution: the diff with the AI's note per file, the sandboxed checks and Confirm](../images/staff-conflict-resolution.webp)
 
-- **ยืนยันและใช้วิธีแก้นี้** is open when the checks passed in a sandbox at the commit shown, and only to someone who
-  did not write the item's code (nor requested it, on a policy workflow, nor edited this resolution). Yoda then merges
+- **ยืนยันและใช้วิธีแก้นี้** is open when the checks passed in a sandbox at the commit shown and the whole diff is on
+  the page (a cut or unreadable diff keeps it off: resolve on the host instead), and only to someone who did not write
+  the item's code (nor requested it, on a policy workflow, nor pushed an edit to the resolve branch, nor asked for the
+  latest checks, nor owns the runner that made or checked it). Yoda knows who edited by the commits' emails; a commit
+  it cannot match to a person keeps confirm off. Yoda then merges
   the resolution merge request into the item's branch at exactly that commit. If anyone pushes to either branch, or
   an hour passes, it stops and asks you to confirm again. Into a production branch the PM or stream lead confirms,
   and the repository's production readiness check must have passed.
@@ -395,8 +400,9 @@ the AI's note), the commits, the AI's confidence and the checks with where they 
   hand on GitLab or GitHub. You can ask the AI again afterwards.
 - When the checks failed, did not run, or the AI was unsure, the page says *ต้องให้คนดู* with the reason and confirm
   stays off until an edit passes the checks.
-- After a resolution is applied, the code review still counts: Yoda knows the new commit came from a resolution a
-  second person confirmed.
+- After a resolution is applied, the item's code review still counts **only if the resolution changed nothing beyond
+  the conflicted files** (checked on the delta and on the host's file lists; the page says so before you confirm).
+  Anything else, or a scope Yoda could not check, and the item needs a new code review before it merges.
 
 **Release trains** (*รถไฟรุ่น*) ship on a schedule. On the **รุ่น** tab a PM (or a stream lead, for their stream) sets
 **ตั้งรถไฟรุ่น**: weekly, every two weeks or monthly, the day, the departure time (Thai time) and how many days ahead
@@ -406,7 +412,7 @@ the release opens.
 
 - That many days before each departure Yoda opens the train's release (the next version) with the items of the
   project or stream that are ready to merge or already merged and not in a release, and **carries over** what the
-  last release held or did not merge (marked *ยกมาจาก vX*; its hold is lifted, decide again).
+  last release held or did not merge (marked *ยกมาจาก vX*). A held item stays held, with its reason, until someone lifts the hold.
 - The PM and the stream lead get a notification when the release opens and when the train departs.
 - The train only plans: you still confirm the merge order and the tag on the release page as before.
 

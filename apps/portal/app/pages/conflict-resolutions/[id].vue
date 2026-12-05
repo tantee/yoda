@@ -25,6 +25,8 @@ const reasonOpen = ref<null | 'reject' | 'manual'>(null)
 const reason = ref('')
 
 const r = computed(() => view.value?.resolution ?? null)
+/** The resolution changes only the conflicted files: the item's earlier code review still counts after it. */
+const scopeOk = computed(() => !!r.value && r.value.scope.known && r.value.scope.outside.length === 0)
 useBreadcrumb(() => (r.value ? [{ label: r.value.workItemTitle, to: `/work-items/${r.value.workItemId}` }, { label: t('conflicts.title') }] : []))
 
 const STATE_COLOR: Record<string, string> = { requested: 'info', checking: 'info', proposed: 'primary', needs_attention: 'warning', applying: 'info', applied: 'success', rejected: 'default', manual: 'default', failed: 'error', superseded: 'default' }
@@ -111,6 +113,7 @@ useLiveEvents((e) => {
           <span>{{ t('conflicts.attempt', { n: r.attempt }) }}</span>
           <NuxtLink :to="`/work-items/${r.workItemId}`">{{ r.workItemTitle }}</NuxtLink>
           <span v-if="r.requestedByName" class="text-medium-emphasis">{{ t('conflicts.requestedBy', { name: r.requestedByName }) }}</span>
+          <span v-if="r.editorNames.length" class="text-medium-emphasis" data-testid="cr-editors">{{ t('conflicts.editedBy', { names: r.editorNames.join(', ') }) }}</span>
         </template>
       </PageHeader>
 
@@ -125,6 +128,17 @@ useLiveEvents((e) => {
         data-testid="cr-blocked"
       >{{ blockedText(r.confirmBlocked) }}</v-alert>
       <v-alert v-else-if="r.reason && !['proposed', 'applied'].includes(r.state)" type="info" variant="tonal" density="compact" class="mb-3" data-testid="cr-reason">{{ blockedText(r.reason) }}</v-alert>
+      <v-alert
+        v-if="r.state !== 'superseded' && r.state !== 'rejected' && r.state !== 'manual' && r.state !== 'failed' && r.state !== 'requested'"
+        :type="scopeOk ? 'success' : 'warning'"
+        variant="tonal"
+        density="compact"
+        class="mb-3"
+        data-testid="cr-scope"
+        :data-scoped="scopeOk"
+      >
+        {{ scopeOk ? t('conflicts.scopeOk') : r.scope.outside.length ? t('conflicts.scopeOutside', { files: r.scope.outside.slice(0, 5).join(', '), n: r.scope.outside.length }) : t('conflicts.scopeUnknown') }}
+      </v-alert>
       <v-alert v-if="r.confirmation" type="success" variant="tonal" density="compact" class="mb-3" data-testid="cr-confirmation">
         {{ r.state === 'applying' ? t('conflicts.confirmed') : '' }}
         {{ t('conflicts.confirmedBy', { name: r.confirmation.byName, when: relative(r.confirmation.at), expires: dateTime(r.confirmation.expiresAt) }) }}
@@ -186,6 +200,7 @@ useLiveEvents((e) => {
       <v-card class="mb-4" data-testid="cr-files">
         <v-card-title class="text-subtitle-1">{{ t('conflicts.files', { n: view.files.length }) }}</v-card-title>
         <v-card-text>
+          <p class="text-caption text-medium-emphasis" data-testid="cr-diff-source">{{ t(r.diffSource === 'delta' ? 'conflicts.diffDelta' : 'conflicts.diffCompare') }}</p>
           <v-alert v-if="view.filesError" type="info" variant="tonal" density="compact" class="mb-2">
             {{ view.filesError === 'truncated' ? t('conflicts.filesTruncated', { n: view.files.length }) : t('conflicts.filesError', { reason: view.filesError }) }}
           </v-alert>
@@ -194,6 +209,7 @@ useLiveEvents((e) => {
             <summary class="d-flex align-center flex-wrap ga-2">
               <code class="cr-path">{{ f.oldPath ? `${f.oldPath} → ` : '' }}{{ f.path }}</code>
               <v-chip v-if="f.conflicted" size="x-small" color="warning" variant="tonal">{{ t('conflicts.conflicted') }}</v-chip>
+              <v-chip v-else-if="r.diffSource === 'delta'" size="x-small" color="error" variant="tonal" data-testid="cr-outside">{{ t('conflicts.outside') }}</v-chip>
             </summary>
             <div v-if="f.note" class="cr-note" data-testid="cr-note">
               <span class="text-caption text-medium-emphasis">{{ t('conflicts.noteLabel') }}:</span> {{ f.note }}

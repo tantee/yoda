@@ -1,5 +1,5 @@
 {
-  "id": "545c9e57-6e86-49db-ac40-335493e8cf20",
+  "id": "e6279848-e3cf-4b33-8d8c-bacebf77aa48",
   "prevId": "7998e154-312b-4731-9e29-90ac89580260",
   "version": "7",
   "dialect": "postgresql",
@@ -2766,6 +2766,25 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "delta": {
+          "name": "delta",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_head_sha": {
+          "name": "agent_head_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "editors": {
+          "name": "editors",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
         },
         "reason": {
           "name": "reason",

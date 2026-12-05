@@ -1,5 +1,5 @@
 import { type Me, type ReleaseTrain, type ReleaseTrainInput, type ReleaseTrainPatch, bumpVersion, compareSemver, nextDeparture } from '@yoda/shared'
-import { and, asc, eq, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm'
 import { HttpError, forbidden, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { mergeRequests, releaseItems, releaseTrains, releases, streams, workItems } from '../db/schema.js'
@@ -201,7 +201,8 @@ async function carryOver(ctx: WorkCtx, t: TrainRow, into: typeof releases.$infer
     .select()
     .from(releases)
     .where(and(eq(releases.trainId, t.id), ne(releases.id, into.id), lt(releases.departure, into.departure!)))
-    .orderBy(asc(releases.departure))
+    // The latest earlier release first: an item comes from where it was last planned.
+    .orderBy(desc(releases.departure))
   const moved: string[] = []
   for (const old of earlier) {
     if (old.merge.state === 'running' || old.merge.state === 'waiting') continue
@@ -212,6 +213,12 @@ async function carryOver(ctx: WorkCtx, t: TrainRow, into: typeof releases.$infer
       const unmerged = st === 'pending' || st === 'blocked' || st === 'ready_to_merge'
       const take = st === 'held' || (old.state !== 'released' && unmerged)
       if (!take || f.item.state === 'cancelled' || moved.includes(f.item.id)) continue
+      // Already in this release (carried on an earlier tick, held or not): nothing to do.
+      const [here] = await tx
+        .select({ one: sql<number>`1` })
+        .from(releaseItems)
+        .where(and(eq(releaseItems.releaseId, into.id), eq(releaseItems.workItemId, f.item.id)))
+      if (here) continue
       // Already planned in another open release (not the one it leaves): it stays there.
       const elsewhere = await tx
         .select({ id: releaseItems.releaseId })
@@ -220,7 +227,11 @@ async function carryOver(ctx: WorkCtx, t: TrainRow, into: typeof releases.$infer
         .where(and(eq(releaseItems.workItemId, f.item.id), ne(releases.id, old.id), ne(releases.state, 'released'), sql`${releaseItems.heldReason} is null`))
       if (elsewhere.length) continue
       if (old.state !== 'released') await tx.delete(releaseItems).where(and(eq(releaseItems.releaseId, old.id), eq(releaseItems.workItemId, f.item.id)))
-      await tx.insert(releaseItems).values({ releaseId: into.id, workItemId: f.item.id, addedBy: null, carriedFrom: old.id }).onConflictDoNothing()
+      // A person's hold goes with the item: it stays out of the merge plan until someone lifts it.
+      await tx
+        .insert(releaseItems)
+        .values({ releaseId: into.id, workItemId: f.item.id, addedBy: null, carriedFrom: old.id, heldReason: f.link.heldReason, heldBy: f.link.heldBy })
+        .onConflictDoNothing()
       await recordEvent(ctx, {
         type: 'release.item_carried_over',
         projectId: t.projectId,

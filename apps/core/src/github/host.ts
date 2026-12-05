@@ -1,5 +1,5 @@
 import type { PipelineStatus } from '@yoda/shared'
-import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile } from '../code-hosts/host.js'
+import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile, type HostCompare, emailsOf } from '../code-hosts/host.js'
 import { CORE_PERMISSIONS, GitHubError, type GitHubAs, type GitHubClient } from './client.js'
 
 /**
@@ -439,9 +439,11 @@ export class GitHubHost implements CodeHost {
     return ref.object.sha
   }
 
-  async compareDiff(repo: HostRepoRef, from: string, to: string, maxFiles: number): Promise<{ files: HostDiffFile[]; truncated: boolean }> {
+  async compareDiff(repo: HostRepoRef, from: string, to: string, maxFiles: number): Promise<HostCompare> {
+    // GitHub's compare is always against the merge base (`from...to`); for `from` an ancestor of `to` that is `from..to`.
     type GhFile = { filename: string; previous_filename?: string; status: string; patch?: string }
-    const cmp = (await this.client.request<{ files?: GhFile[] }>('GET', `/repos/${enc(repo.path)}/compare/${encodeURIComponent(from)}...${encodeURIComponent(to)}`, undefined, { as: this.as(repo) })).data
+    type GhCommit = { sha: string; commit?: { author?: { email?: string | null } | null; committer?: { email?: string | null } | null } | null }
+    const cmp = (await this.client.request<{ files?: GhFile[]; commits?: GhCommit[]; total_commits?: number }>('GET', `/repos/${enc(repo.path)}/compare/${encodeURIComponent(from)}...${encodeURIComponent(to)}`, undefined, { as: this.as(repo) })).data
     const list = cmp.files ?? []
     const files = list.slice(0, maxFiles).map(
       (f): HostDiffFile => ({
@@ -451,8 +453,9 @@ export class GitHubHost implements CodeHost {
         diff: f.patch ?? '',
       }),
     )
-    // GitHub lists at most 300 files in a compare.
-    return { files, truncated: list.length > maxFiles || list.length >= 300 }
+    const commits = (cmp.commits ?? []).map((c) => ({ sha: c.sha.toLowerCase(), emails: emailsOf(c.commit?.author?.email, c.commit?.committer?.email) }))
+    // GitHub lists at most 300 files and 250 commits in a compare.
+    return { files, truncated: list.length > maxFiles || list.length >= 300, commits, commitsTruncated: (cmp.total_commits ?? commits.length) > commits.length }
   }
 
   async closeChangeRequest(repo: HostRepoRef, n: number): Promise<void> {

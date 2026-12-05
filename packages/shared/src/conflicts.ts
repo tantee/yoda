@@ -37,6 +37,14 @@ export type ResolutionState = z.infer<typeof ResolutionState>
 
 export const LIVE_RESOLUTION_STATES: readonly ResolutionState[] = ['requested', 'checking', 'proposed', 'needs_attention', 'applying']
 
+export const ResolutionDeltaReport = z.object({
+  files: z.array(z.string().max(500)).max(500),
+  diff: z.string().max(100_000),
+  /** The diff or the file list was cut: a person cannot confirm what they cannot see. */
+  truncated: z.boolean(),
+})
+export type ResolutionDeltaReport = z.infer<typeof ResolutionDeltaReport>
+
 /** What the runner reports with a resolve run (runner 1.46+): the commits, the files, the checks at the head. */
 export const ResolutionReport = z.object({
   /** The commit the runner pushed (the resolve branch head the checks ran on). */
@@ -54,6 +62,12 @@ export const ResolutionReport = z.object({
   sandbox: z.enum(['container', 'host', 'off']),
   /** A checks-only run after a person's edit (no merge, no agent). */
   checksOnly: z.boolean().default(false),
+  /**
+   * The resolution delta: what `headSha` changes against git's own merge of `itemSha` and `targetSha` (conflict
+   * markers included). Null when the runner could not compute it. Only a delta limited to the conflicted files lets
+   * the item's earlier code review count after the resolution is applied.
+   */
+  delta: ResolutionDeltaReport.nullable().default(null),
 })
 export type ResolutionReport = z.infer<typeof ResolutionReport>
 
@@ -100,11 +114,20 @@ export const ConflictResolution = z.object({
   checks: z
     .object({ sha: z.string(), status: z.enum(['passing', 'failing', 'not_run']), sandbox: z.enum(['container', 'host', 'off']), current: z.boolean(), items: RunTests.shape.checks })
     .nullable(),
-  /** Why confirm is off (`checks_failed`, `checks_stale`, `checks_not_run`, `low_confidence`, `not_independent`, …), or null. */
+  /** Why confirm is off (`checks_failed`, `checks_stale`, `checks_not_run`, `low_confidence`, `not_independent`, `diff_incomplete`, `editor_unknown`, …), or null. */
   confirmBlocked: z.string().nullable(),
   confirmation: z.object({ by: z.string(), byName: z.string(), at: z.string(), expiresAt: z.string() }).nullable(),
   reason: z.string().nullable(),
   requestedByName: z.string().nullable(),
+  /** People who pushed edits to the resolve branch (they do not confirm it). */
+  editorNames: z.array(z.string()).default([]),
+  /** `delta`: the files are the resolution delta (against git's own merge); `compare`: the item commit → the head. */
+  diffSource: z.enum(['delta', 'compare']).default('compare'),
+  /**
+   * Whether the resolution changes anything beyond the conflicted files. `known` false: Yoda could not tell. Only a
+   * known, empty `outside` lets the item's earlier code review count after it is applied; else it needs a new review.
+   */
+  scope: z.object({ known: z.boolean(), outside: z.array(z.string()) }).default({ known: false, outside: [] }),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** What the viewer may do: confirm, reject, mark manual, run the checks again. */

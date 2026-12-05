@@ -10,6 +10,7 @@ import {
   credentialedGitEnv,
   filesWithMarkers,
   finishMerge,
+  resolutionDelta,
   startMerge,
   credentialHint,
   EnvironmentError,
@@ -490,6 +491,9 @@ describe('conflict resolution (phase D)', () => {
     const itemSha = git(other, 'rev-parse', 'HEAD')
     git(other, 'checkout', '-q', 'main')
     writeFileSync(join(other, 'shared.txt'), 'main\n')
+    // A change of main's that merges cleanly: never part of the resolution delta.
+    writeFileSync(join(other, 'main-only.txt'), 'clean\n')
+    git(other, 'add', 'main-only.txt')
     git(other, 'commit', '-q', '-am', 'main change')
     git(other, 'push', '-q', 'origin', 'main')
     const targetSha = git(other, 'rev-parse', 'HEAD')
@@ -509,6 +513,20 @@ describe('conflict resolution (phase D)', () => {
       await finishMerge(ws, 'Merge main into yoda/abcd1234-dose', m.conflicted)
       expect(git(ws.dir, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1)).toEqual([itemSha, targetSha])
       expect(await hasNewCommits(ws, 'origin/yoda/abcd1234-dose')).toBe(true)
+      // The delta against git's own merge: only the conflicted file, the markers resolved.
+      const head = git(ws.dir, 'rev-parse', 'HEAD')
+      const d = await resolutionDelta(ws, itemSha, targetSha, head)
+      expect(d).toMatchObject({ files: ['shared.txt'], truncated: false })
+      expect(d!.diff).toMatch(/^diff --git a\/shared.txt b\/shared.txt/)
+      expect(d!.diff).toContain('-<<<<<<< ')
+      expect(d!.diff).toContain('+item and main')
+      expect(d!.diff).not.toContain('main-only.txt')
+      // A change beyond the conflicts shows in the delta.
+      writeFileSync(join(ws.dir, 'extra.txt'), 'sneaky\n')
+      git(ws.dir, 'add', 'extra.txt')
+      git(ws.dir, 'commit', '-q', '-m', 'extra')
+      expect((await resolutionDelta(ws, itemSha, targetSha, git(ws.dir, 'rev-parse', 'HEAD')))!.files.sort()).toEqual(['extra.txt', 'shared.txt'])
+      git(ws.dir, 'reset', '-q', '--hard', head)
       await pushBranch(ws, branch, 'main')
       expect(git(origin, 'rev-parse', branch)).toBe(git(ws.dir, 'rev-parse', 'HEAD'))
     } finally {
@@ -521,6 +539,7 @@ describe('conflict resolution (phase D)', () => {
     git(clone, 'config', 'merge.evil.driver', 'touch /tmp/pwned')
     try {
       await expect(startMerge(ws, 'main')).rejects.toBeInstanceOf(EnvironmentError)
+      await expect(resolutionDelta(ws, 'HEAD', 'origin/main', 'HEAD')).rejects.toBeInstanceOf(EnvironmentError)
     } finally {
       git(clone, 'config', '--unset', 'merge.evil.driver')
       await ws.cleanup()

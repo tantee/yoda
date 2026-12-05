@@ -96,7 +96,9 @@ const Outputs = {
         /** Repo write (core 1.26+): the one repository the agent may change and the branch the runner pushes. */
         write: z.object({ repoId: z.string(), path: z.string(), branch: z.string() }).nullable().default(null),
         /** A conflict resolution (core 1.46+): start the write branch from `itemBranch`, merge `targetBranch` in; or only run the checks. */
-        resolve: z.object({ itemBranch: z.string(), targetBranch: z.string(), checksOnly: z.boolean() }).optional(),
+        resolve: z
+          .object({ itemBranch: z.string(), targetBranch: z.string(), checksOnly: z.boolean(), itemSha: z.string().nullable().default(null), targetSha: z.string().nullable().default(null) })
+          .optional(),
         /** Its files for in/ (core 1.30+): input files and the template (under `templates/`), labelled; absent: `inputs`. */
         files: z.array(StepFile).optional(),
         filesLeftOut: z.array(StepFileLeftOut).default([]),

@@ -4,7 +4,7 @@ import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, releaseWorktree, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
@@ -546,9 +546,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           const head = await headCommit(writable.ws)
           const c = await resolveChecks(cfg, pack.code, writable.repo, writable.ws, { runId, signal, base: `origin/${resolve.itemBranch}` })
           log(`run ${runId}: checks on ${write!.branch} at ${head.slice(0, 12)}: ${c.tests.status}${c.why ? ` (${c.why})` : ''}`)
+          // The delta again: a person's edit may reach beyond the conflicted files.
+          const delta = resolve.itemSha && resolve.targetSha ? await resolutionDelta(writable.ws, resolve.itemSha, resolve.targetSha, head) : null
           await session?.close()
           const text = `Checks on \`${write!.branch}\` at ${head.slice(0, 12)}: ${c.tests.status}${c.why ? ` (${c.why})` : ''}.`
-          const structured: AgentResult = { ...splitAgentResult(text, { withPatch: false }), resolution: { headSha: head, itemSha: null, targetSha: null, conflicted: [], notes: [], checks: c.tests, sandbox: c.sandbox, checksOnly: true } }
+          const structured: AgentResult = { ...splitAgentResult(text, { withPatch: false }), resolution: { headSha: head, itemSha: null, targetSha: null, conflicted: [], notes: [], checks: c.tests, sandbox: c.sandbox, checksOnly: true, delta } }
           const { outcome } = await onRun(() => core.submitResult({ runId, text, agent: structured }))
           return { status: 'submitted', runId, outcome, mrUrl: null }
         }
@@ -648,8 +650,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         await finishMerge(ws, `Merge ${resolve.targetBranch} into ${resolve.itemBranch} (conflicts resolved by a Yoda agent)`, merge.conflicted)
         const c = await resolveChecks(cfg, pack.code, writable.repo, ws, { runId, signal, base: `origin/${resolve.itemBranch}` })
         log(`run ${runId}: resolution checks ${c.tests.status}${c.why ? ` (${c.why})` : ''}`)
+        const headSha = await headCommit(ws)
         structured.resolution = {
-          headSha: await headCommit(ws),
+          headSha,
           itemSha: merge.itemSha,
           targetSha: merge.targetSha,
           conflicted: merge.conflicted.slice(0, 500),
@@ -657,6 +660,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           checks: c.tests,
           sandbox: c.sandbox,
           checksOnly: false,
+          delta: merge.targetSha ? await resolutionDelta(ws, merge.itemSha, merge.targetSha, headSha) : null,
         }
         if (c.tests.status !== 'passing') {
           const note = `\n\nChecks: ${c.tests.status}${c.why ? ` (${c.why})` : ''}.`

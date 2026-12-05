@@ -37,15 +37,10 @@ export async function canGrantWrite(db: Conn, me: Me, projectId: string): Promis
 }
 
 /**
- * Is the repo linked to the project and among those its agent tasks may write? A conflict resolution (phase D,
- * `resolve-conflicts`) writes only its own resolve branch of an item's repo and reaches nothing without a person's
- * confirmation in Yoda: any repo linked to the project.
+ * Is the repo linked to the project and among those its agent tasks may write (the project's agent-write list)?
+ * Every write preset, a conflict resolution (`resolve-conflicts`, phase D) included, needs the repo on the list.
  */
-export async function writeAllowed(db: Conn, projectId: string, repoId: string, presetKey?: string): Promise<boolean> {
-  if (presetKey === 'resolve-conflicts') {
-    const [linked] = await db.select({ one: sql<number>`1` }).from(projectRepos).where(and(eq(projectRepos.projectId, projectId), eq(projectRepos.id, repoId)))
-    return !!linked
-  }
+export async function writeAllowed(db: Conn, projectId: string, repoId: string, _presetKey?: string): Promise<boolean> {
   const [row] = await db
     .select({ one: sql<number>`1` })
     .from(projects)

@@ -231,12 +231,13 @@ export function credentialedGitEnv(config: [string, string][], env: NodeJS.Proce
  * push credentials (`YODA_GIT_*` and its askpass, the SSH agent), and the operator's git config as first seen
  * (`credentialedGitEnv`); the rest run with `localGitEnv`.
  */
-async function git(cwd: string, args: string[], opts: { remote?: boolean; input?: string } = {}): Promise<string> {
+async function git(cwd: string, args: string[], opts: { remote?: boolean; input?: string; okExit?: number[] } = {}): Promise<string> {
   const env = opts.remote ? credentialedGitEnv(await trustedGitConfig()) : localGitEnv()
   return new Promise((resolve, reject) => {
     const child = execFile('git', [...SAFE_GIT_CONFIG, ...args], { cwd, maxBuffer: 16 * 1024 * 1024, env }, (err, stdout, stderr) => {
       const name = args.find((a) => !a.startsWith('-') && !a.includes('=') && !a.startsWith('/')) ?? args[0]
-      if (err) reject(new GitError(scrub(`git ${name} failed: ${String(stderr).trim() || err.message}`)))
+      if (err && typeof err.code === 'number' && opts.okExit?.includes(err.code)) resolve(String(stdout).trim())
+      else if (err) reject(new GitError(scrub(`git ${name} failed: ${String(stderr).trim() || err.message}`)))
       else resolve(String(stdout).trim())
     })
     if (opts.input !== undefined) child.stdin?.end(opts.input)
@@ -438,7 +439,7 @@ export async function restoreDotGit(ws: Pick<Workspace, 'dir' | 'gitDir'>): Prom
  * dir and work tree named explicitly (repository discovery never reads the worktree's `.git`), the safe settings and
  * no secrets in its environment unless it talks to the remote.
  */
-async function inWorktree(ws: Pick<Workspace, 'dir' | 'gitDir'>, args: string[], opts: { remote?: boolean } = {}): Promise<string> {
+async function inWorktree(ws: Pick<Workspace, 'dir' | 'gitDir'>, args: string[], opts: { remote?: boolean; okExit?: number[] } = {}): Promise<string> {
   await restoreDotGit(ws)
   return git(ws.dir, ['--git-dir', ws.gitDir, '--work-tree', ws.dir, ...args], opts)
 }
@@ -697,6 +698,37 @@ export async function startMerge(ws: Pick<Workspace, 'dir' | 'gitDir'>, target: 
     if (ahead > 0) throw new GitError(`git merge of origin/${target} could not start`)
   }
   return { itemSha, targetSha, conflicted: await unmerged(ws) }
+}
+
+/** Characters of the resolution delta's diff sent to core; past it the delta is `truncated` (a person cannot confirm). */
+export const DELTA_MAX_CHARS = 100_000
+
+export type ResolutionDelta = { files: string[]; diff: string; truncated: boolean }
+
+/**
+ * The resolution delta (phase D): what the resolution at `head` changes against git's own merge of `itemSha` and
+ * `targetSha`, conflict markers and all (`git merge-tree --write-tree`, git 2.38+). A clean resolution touches only the
+ * files git left conflicted; anything else is a change a reviewer has not seen. Null when git cannot say (too old).
+ */
+export async function resolutionDelta(ws: Pick<Workspace, 'dir' | 'gitDir'>, itemSha: string, targetSha: string, head: string): Promise<ResolutionDelta | null> {
+  const drivers = await inWorktree(ws, ['config', '--get-regexp', '^merge\\..*\\.driver$']).catch(() => '')
+  if (drivers.trim()) throw new EnvironmentError('the clone configures a git merge driver; the runner does not run it')
+  let out: string
+  try {
+    // Exit 1: the merge has conflicts (the tree holds them, with markers); that is the expected case.
+    out = await inWorktree(ws, ['merge-tree', '--write-tree', '--no-messages', itemSha, targetSha], { okExit: [1] })
+  } catch {
+    return null
+  }
+  const tree = out.split('\n')[0]?.trim() ?? ''
+  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tree)) return null
+  // No rename detection and no quoted paths: core reads each file by its `diff --git a/<path> b/<path>` header.
+  const opts = ['-c', 'core.quotepath=off', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames']
+  const names = await inWorktree(ws, [...opts, '--name-only', '-z', tree, head])
+  const files = names.split('\0').filter(Boolean)
+  const full = files.length ? await inWorktree(ws, [...opts, '--no-color', tree, head]) : ''
+  const truncated = full.length > DELTA_MAX_CHARS
+  return { files: files.slice(0, 500), diff: truncated ? full.slice(0, DELTA_MAX_CHARS) : full, truncated: truncated || files.length > 500 }
 }
 
 const MARKER = /^(<{7}|>{7})( |$)|^={7}$/m

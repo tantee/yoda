@@ -205,8 +205,8 @@ const isWriteTask = (a: Pick<AgentTaskRow, 'writeRepoId' | 'outputs'>) => !!a.wr
  * checks): a write task not granted, or whose repo the project no longer lets agents write.
  */
 export function agentTaskBlock(a: GateTask, _repos: unknown, writeRepos: string[]): WaitReason | null {
-  // A conflict resolution writes its own resolve branch of any linked repo (phase D): the list does not apply.
-  const listed = a.presetKey === 'resolve-conflicts' || (!!a.writeRepoId && writeRepos.includes(a.writeRepoId))
+  // Every write task, a conflict resolution (phase D) included, needs its repo on the project's agent-write list.
+  const listed = !!a.writeRepoId && writeRepos.includes(a.writeRepoId)
   if (isWriteTask(a) && (!a.writeRepoId || !a.writeApprovedBy || !listed)) return { code: 'write_not_granted' }
   return null
 }
@@ -356,7 +356,7 @@ export type AgentPackInfo = {
    * it), merges `targetBranch` in, lets the agent resolve the conflicts, runs the checks in its sandbox and reports
    * them. `checksOnly`: after a person's edit, run the checks on the branch head only (no merge, no agent).
    */
-  resolve?: { itemBranch: string; targetBranch: string; checksOnly: boolean }
+  resolve?: { itemBranch: string; targetBranch: string; checksOnly: boolean; itemSha: string | null; targetSha: string | null }
   /** Its files for in/ (runner 1.30+; the template under `templates/`), and what was left out. */
   files: StepFile[]
   filesLeftOut: StepFileLeftOut[]

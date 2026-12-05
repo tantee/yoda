@@ -31,7 +31,10 @@ const ACTIVE = new Set<string>(ACTIVE_TASK_STATES)
 
 type Applied = { from: string; to: string; by: string }
 
-/** Phase D: the conflict resolutions applied to each merge request (item commit before → after, who confirmed). */
+/**
+ * Phase D: the conflict resolutions applied to each merge request (item commit before → after, who confirmed) that
+ * changed nothing beyond the conflicted files against git's own merge of the two sides.
+ */
 async function appliedChains(db: Conn, mrIds: string[]): Promise<Map<string, Applied[]>> {
   const out = new Map<string, Applied[]>()
   if (!mrIds.length) return out
@@ -41,7 +44,8 @@ async function appliedChains(db: Conn, mrIds: string[]): Promise<Map<string, App
     .where(and(inArray(conflictResolutions.mergeRequestId, mrIds), eq(conflictResolutions.state, 'applied')))
   for (const r of rows) {
     const c = r.confirmation
-    if (!c?.appliedSha) continue
+    // Only a resolution limited to the conflicted files (`scoped`) carries the review; anything else needs a new one.
+    if (!c?.appliedSha || c.scoped !== true) continue
     out.set(r.mrId, [...(out.get(r.mrId) ?? []), { from: c.itemSha.toLowerCase(), to: c.appliedSha.toLowerCase(), by: c.by }])
   }
   return out

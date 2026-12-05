@@ -13,9 +13,10 @@ import {
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../auth/plugin.js'
 import { type CodeHostDeps, hostForRepo, repoRef } from '../code-hosts/connections.js'
-import { HostError } from '../code-hosts/host.js'
+import { type CodeHost, type HostDiffFile, HostError } from '../code-hosts/host.js'
 import type { Db, Tx } from '../db/client.js'
 import {
+  agentRuns,
   agentTasks,
   conflictResolutions,
   events,
@@ -26,6 +27,7 @@ import {
   workItems,
   type ResolutionChecks,
   type ResolutionConfirmation,
+  type ResolutionDelta,
 } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
 import { notify } from '../notifications/service.js'
@@ -63,6 +65,8 @@ export const RESOLVE_RUNNER_VERSION = '1.46.0'
 /** Files and characters per file the resolution page shows. */
 export const DIFF_MAX_FILES = 100
 export const DIFF_MAX_CHARS = 20_000
+/** Files of the host's lists when checking the resolution's scope; a longer list leaves the scope unknown. */
+const SCOPE_MAX_FILES = 3000
 
 const LIVE = new Set<string>(LIVE_RESOLUTION_STATES)
 const hostCode = (err: unknown) => (err instanceof HostError ? err.code : 'unavailable')
@@ -83,10 +87,14 @@ export async function resolutionOfTask(db: Conn, agentTaskId: string): Promise<R
 }
 
 /** What the runner's pack says about a resolve run: the branches, and whether it only runs the checks again. */
-export async function resolvePackInfo(db: Conn, agentTaskId: string): Promise<{ itemBranch: string; targetBranch: string; checksOnly: boolean } | undefined> {
+export async function resolvePackInfo(
+  db: Conn,
+  agentTaskId: string,
+): Promise<{ itemBranch: string; targetBranch: string; checksOnly: boolean; itemSha: string | null; targetSha: string | null } | undefined> {
   const r = await resolutionOfTask(db, agentTaskId)
   if (!r) return undefined
-  return { itemBranch: r.itemBranch, targetBranch: r.targetBranch, checksOnly: r.checkTaskId === agentTaskId }
+  // A checks-only run computes the delta again against the same two sides.
+  return { itemBranch: r.itemBranch, targetBranch: r.targetBranch, checksOnly: r.checkTaskId === agentTaskId, itemSha: r.itemSha, targetSha: r.targetSha }
 }
 
 /** core opened the resolution merge request (into the item branch) for the resolve run. */
@@ -124,7 +132,7 @@ export async function resolutionSubmitted(ctx: WorkCtx, task: Pick<AgentTaskRow,
     const ok = checksPassed(checks, report.headSha)
     await ctx.tx
       .update(conflictResolutions)
-      .set({ checks, headSha: report.headSha.toLowerCase(), state: ok ? 'proposed' : 'needs_attention', reason: ok ? null : checksReason(checks), updatedAt: sql`now()` })
+      .set({ checks, delta: deltaOf(report), headSha: report.headSha.toLowerCase(), state: ok ? 'proposed' : 'needs_attention', reason: ok ? null : checksReason(checks), updatedAt: sql`now()` })
       .where(eq(conflictResolutions.id, r.id))
     await ev(ctx, r, 'conflict.resolution_proposed', { headSha: report.headSha, checks: checks.status, sandbox: checks.sandbox, checksOnly: true }, ok ? null : checksReason(checks))
     await tellPeople(ctx, r, ok ? 'proposed' : 'needs_attention')
@@ -142,6 +150,8 @@ export async function resolutionSubmitted(ctx: WorkCtx, task: Pick<AgentTaskRow,
       state: reason ? 'needs_attention' : 'proposed',
       reason,
       headSha: report.headSha.toLowerCase(),
+      agentHeadSha: report.headSha.toLowerCase(),
+      delta: deltaOf(report),
       itemSha: report.itemSha?.toLowerCase() ?? null,
       targetSha: report.targetSha?.toLowerCase() ?? null,
       conflicted: report.conflicted,
@@ -155,6 +165,9 @@ export async function resolutionSubmitted(ctx: WorkCtx, task: Pick<AgentTaskRow,
   await ev(ctx, r, 'conflict.resolution_proposed', { headSha: report.headSha, itemSha: report.itemSha, targetSha: report.targetSha, files: report.conflicted.length, checks: checks.status, sandbox: checks.sandbox, confidence: result.confidence }, reason)
   await tellPeople(ctx, r, reason ? 'needs_attention' : 'proposed')
 }
+
+const deltaOf = (report: NonNullable<AgentResult['resolution']>): ResolutionDelta | null =>
+  report.delta ? { sha: report.headSha.toLowerCase(), files: report.delta.files, diff: report.delta.diff, truncated: report.delta.truncated } : null
 
 function checksReason(c: ResolutionChecks): string {
   if (c.sandbox === 'off') return 'checks_unsandboxed'
@@ -342,7 +355,7 @@ async function lockRow(tx: Tx, id: string): Promise<Row> {
  * requester where a policy floor applies. A production-bound target also needs the PM or lead and the repo's
  * production readiness check passed for it. Returns why not, or null.
  */
-async function confirmerGap(db: Conn, me: Me, r: Row, item: typeof workItems.$inferSelect): Promise<string | null> {
+async function confirmerGap(db: Conn, me: Me, r: Row, item: typeof workItems.$inferSelect, editors: readonly string[] = []): Promise<string | null> {
   if (!(await mayWork(db, me, item))) return 'role'
   const def = await definitionOf(db as Tx, item)
   const gate = await mergeGate(db, item, def, [])
@@ -350,6 +363,9 @@ async function confirmerGap(db: Conn, me: Me, r: Row, item: typeof workItems.$in
   if (def.policyTags.length > 0 && item.requesterId === me.id) return 'not_independent'
   const checksBy = await checksRequestedBy(db, r)
   if (checksBy && checksBy === me.id) return 'not_independent'
+  // Who pushed edits to the resolve branch, and whose machines made it or checked it, do not confirm it either.
+  if (r.editors.includes(me.id) || editors.includes(me.id)) return 'not_independent'
+  if ((await runnerOwners(db, r)).includes(me.id)) return 'not_independent'
   if (await productionBound(db, r, def.policyTags)) {
     if (!(await isPmOrLead(db, me, item))) return 'production_gate'
     const [ready] = await db.select().from(infraProdReadiness).where(eq(infraProdReadiness.repoId, r.repoId))
@@ -363,6 +379,30 @@ async function productionBound(db: Conn, r: Row, policyTags: readonly string[]):
   if (ready && ready.branch === r.targetBranch) return true
   const [repo] = await db.select({ defaultBranch: projectRepos.defaultBranch }).from(projectRepos).where(eq(projectRepos.id, r.repoId))
   return policyTags.includes('production') && r.targetBranch === repo?.defaultBranch
+}
+
+/** The owners of the runners that ran the resolution and its latest checks (their machines made what is confirmed). */
+async function runnerOwners(db: Conn, r: Row): Promise<string[]> {
+  const ids = [r.agentTaskId, r.checkTaskId].filter((x): x is string => !!x)
+  if (!ids.length) return []
+  const rows = await db.selectDistinct({ ownerId: agentRuns.ownerId }).from(agentRuns).where(inArray(agentRuns.agentTaskId, ids))
+  return rows.map((x) => x.ownerId).filter((x): x is string => !!x)
+}
+
+/**
+ * People who pushed edits to the resolve branch: the commits after the agent's head, matched to people by their
+ * author and committer emails. `unknown`: a commit whose emails match no one, or a list the host cut; then Yoda
+ * cannot tell who edited, and the resolution is not confirmed.
+ */
+async function editorsOf(db: Conn, host: CodeHost, repo: typeof projectRepos.$inferSelect, r: Row, head: string): Promise<{ ids: string[]; unknown: boolean }> {
+  if (!r.agentHeadSha || same(r.agentHeadSha, head)) return { ids: [], unknown: false }
+  if (!host.compareDiff) return { ids: [], unknown: true }
+  const cmp = await host.compareDiff(repoRef(repo), r.agentHeadSha, head, 1)
+  const emails = [...new Set(cmp.commits.flatMap((c) => c.emails))]
+  const found = emails.length ? await db.select({ id: people.id, email: people.email }).from(people).where(inArray(sql`lower(${people.email})`, emails)) : []
+  const known = new Set(found.map((p) => (p.email ?? '').toLowerCase()))
+  const unknown = cmp.commitsTruncated || !cmp.commits.length || cmp.commits.some((c) => !c.emails.some((e) => known.has(e)))
+  return { ids: [...new Set(found.map((p) => p.id))], unknown }
 }
 
 /** The person who asked for the latest checks-only run (after their edit), or null. */
@@ -396,19 +436,28 @@ export async function confirmResolution(deps: CodeHostDeps & WorkDeps, me: Me, i
   if (!host?.branchHead || !host.mergeChangeRequest || !r.resolutionMr) throw invalidState('not_supported')
   let head: string
   let itemHead: string
+  let diff: DiffView
+  let scope: Scope
+  let editors: { ids: string[]; unknown: boolean }
   try {
     head = await host.branchHead(repoRef(repo), r.branch)
     itemHead = await host.branchHead(repoRef(repo), r.itemBranch)
+    diff = await diffOf(host, repo, r, head)
+    scope = await scopeOf(host, repo, r, head)
+    editors = await editorsOf(deps.db, host, repo, r, head)
   } catch (err) {
     throw invalidState(`host_${hostCode(err)}`)
   }
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const cur = await lockRow(ctx.tx, id)
-    const gap = await confirmerGap(ctx.tx, me, cur, item)
+    const gap = await confirmerGap(ctx.tx, me, cur, item, editors.ids)
     if (gap === 'role' || gap === 'not_independent') throw new HttpError(403, { error: 'forbidden', reason: gap })
     if (gap) throw invalidState(gap)
     const blocked = confirmBlockedOf(cur, head)
     if (blocked) throw invalidState(blocked)
+    // What the person saw must be all of it, and Yoda must know who edited it.
+    if (diff.incomplete) throw invalidState('diff_incomplete')
+    if (editors.unknown) throw invalidState('editor_unknown')
     // The commits the person saw are the ones Yoda knows and the host has now.
     if (!same(input.headSha, cur.headSha) || !same(input.headSha, head)) throw invalidState('stale_resolution')
     if (!same(input.itemSha, cur.itemSha) || !same(input.itemSha, itemHead)) throw invalidState('item_moved')
@@ -419,9 +468,20 @@ export async function confirmResolution(deps: CodeHostDeps & WorkDeps, me: Me, i
       expiresAt: new Date(now.getTime() + RESOLUTION_CONFIRMATION_MINUTES * 60_000).toISOString(),
       headSha: head.toLowerCase(),
       itemSha: itemHead.toLowerCase(),
+      scoped: scope.known && scope.outside.length === 0,
+      outside: scope.outside.slice(0, 100),
     }
-    await ctx.tx.update(conflictResolutions).set({ state: 'applying', confirmation, reason: null, updatedAt: sql`now()` }).where(eq(conflictResolutions.id, id))
-    await ev(ctx, cur, 'conflict.resolution_confirmed', { headSha: confirmation.headSha, itemSha: confirmation.itemSha, expiresAt: confirmation.expiresAt, checks: cur.checks?.status ?? null })
+    const editorIds = [...new Set([...cur.editors, ...editors.ids])]
+    await ctx.tx.update(conflictResolutions).set({ state: 'applying', confirmation, editors: editorIds, reason: null, updatedAt: sql`now()` }).where(eq(conflictResolutions.id, id))
+    await ev(ctx, cur, 'conflict.resolution_confirmed', {
+      headSha: confirmation.headSha,
+      itemSha: confirmation.itemSha,
+      expiresAt: confirmation.expiresAt,
+      checks: cur.checks?.status ?? null,
+      scoped: confirmation.scoped,
+      outside: confirmation.outside,
+      editors: editorIds,
+    })
     ctx.jobs.push({ name: 'conflict-resolution-apply', id })
   })
 }
@@ -448,11 +508,17 @@ export async function runResolutionApply(deps: CodeHostDeps & WorkDeps, run: Pic
     const cur = await lockRow(ctx.tx, r.id)
     if (cur.state !== 'applying') return
     if (outcome.ok) {
-      const confirmation = { ...cur.confirmation!, appliedSha: outcome.after }
+      const confirmation = { ...cur.confirmation!, ...(outcome.after ? { appliedSha: outcome.after } : {}) }
       await ctx.tx.update(conflictResolutions).set({ state: 'applied', confirmation, reason: null, updatedAt: sql`now()` }).where(eq(conflictResolutions.id, cur.id))
-      await ev(ctx, cur, 'conflict.resolution_applied', { headSha: cur.confirmation!.headSha, itemBefore: outcome.before, itemAfter: outcome.after, mrIid: cur.resolutionMr?.iid ?? null })
+      await ev(ctx, cur, 'conflict.resolution_applied', {
+        headSha: cur.confirmation!.headSha,
+        itemBefore: outcome.before,
+        itemAfter: outcome.after,
+        mrIid: cur.resolutionMr?.iid ?? null,
+        scoped: !!cur.confirmation!.scoped,
+      })
       // The item's merge request has new commits and should no longer conflict: look again.
-      await ctx.tx.update(mergeRequests).set({ headSha: outcome.after, updatedAt: sql`now()` }).where(eq(mergeRequests.id, cur.mergeRequestId))
+      if (outcome.after) await ctx.tx.update(mergeRequests).set({ headSha: outcome.after, updatedAt: sql`now()` }).where(eq(mergeRequests.id, cur.mergeRequestId))
       queueHealth(ctx, [cur.mergeRequestId])
       await tellPeople(ctx, cur, 'applied')
     } else {
@@ -463,7 +529,7 @@ export async function runResolutionApply(deps: CodeHostDeps & WorkDeps, run: Pic
   })
 }
 
-type ApplyOutcome = { ok: true; before: string; after: string } | { ok: false; reason: string; retry: boolean; detail?: string }
+type ApplyOutcome = { ok: true; before: string; after: string | null } | { ok: false; reason: string; retry: boolean; detail?: string }
 
 async function applyOnce(deps: CodeHostDeps & WorkDeps, r: Row, item: typeof workItems.$inferSelect, repo: typeof projectRepos.$inferSelect): Promise<ApplyOutcome> {
   const c = r.confirmation
@@ -483,8 +549,10 @@ async function applyOnce(deps: CodeHostDeps & WorkDeps, r: Row, item: typeof wor
     const before = await host.branchHead(ref, r.itemBranch)
     if (!same(before, c.itemSha)) return { ok: false, reason: 'item_moved', retry: false }
     const out = await host.mergeChangeRequest(ref, r.resolutionMr.iid, c.headSha)
-    const after = (out.sha ?? (await host.branchHead(ref, r.itemBranch))).toLowerCase()
-    return { ok: true, before: before.toLowerCase(), after }
+    // The merge commit, from the host's answer or the merged change request; never the branch head, which someone
+    // may have moved since. Unknown: the resolution is applied, but no review counts across it (no chain to follow).
+    const sha = out.sha ?? (host.getChangeRequest ? ((await host.getChangeRequest(ref, r.resolutionMr.iid).catch(() => null))?.mergeCommitSha ?? null) : null)
+    return { ok: true, before: before.toLowerCase(), after: sha ? sha.toLowerCase() : null }
   } catch (err) {
     return { ok: false, reason: `host_${hostCode(err)}`, retry: true, detail: err instanceof Error ? err.message.slice(0, 300) : undefined }
   }
@@ -535,9 +603,20 @@ async function endByPerson(deps: WorkDeps, me: Me, id: string, state: 'rejected'
  * confirm stays off. The person who asks cannot then confirm (who edits does not also confirm).
  */
 export async function recheckResolution(deps: CodeHostDeps & WorkDeps, me: Me, id: string): Promise<void> {
-  const { r, item } = await loadFor(deps.db, me, id)
+  const { r, item, repo } = await loadFor(deps.db, me, id)
   if (!(await mayWork(deps.db, me, item)) || !(await canGrantWrite(deps.db, me, item.projectId))) throw forbidden()
   if (r.state !== 'proposed' && r.state !== 'needs_attention') throw invalidState(`state_${r.state}`)
+  // Who pushed the edit being checked (by the commits' emails); they do not confirm it. Best effort here: confirm
+  // looks again and refuses while Yoda cannot tell.
+  const host = await hostForRepo(deps, repo)
+  let pushed: string[] = []
+  if (host?.branchHead) {
+    try {
+      pushed = (await editorsOf(deps.db, host, repo, r, await host.branchHead(repoRef(repo), r.branch))).ids
+    } catch {
+      pushed = []
+    }
+  }
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     await lockProject(ctx.tx, r.projectId)
     const cur = await lockRow(ctx.tx, id)
@@ -556,9 +635,94 @@ export async function recheckResolution(deps: CodeHostDeps & WorkDeps, me: Me, i
       writeBranch: cur.branch,
       timeoutMinutes: 20,
     })
-    await ctx.tx.update(conflictResolutions).set({ state: 'checking', checkTaskId, reason: null, confirmation: null, updatedAt: sql`now()` }).where(eq(conflictResolutions.id, id))
-    await ev(ctx, cur, 'conflict.checks_requested', { checkTaskId })
+    const editors = [...new Set([...cur.editors, ...pushed])]
+    await ctx.tx.update(conflictResolutions).set({ state: 'checking', checkTaskId, editors, reason: null, confirmation: null, updatedAt: sql`now()` }).where(eq(conflictResolutions.id, id))
+    await ev(ctx, cur, 'conflict.checks_requested', { checkTaskId, editors })
   })
+}
+
+/* ------------------------------------------------------------------ the diff and its scope */
+
+type DiffView = { files: ResolutionFile[]; filesError: string | null; source: 'delta' | 'compare'; incomplete: boolean }
+type Scope = { known: boolean; outside: string[] }
+
+/** One file's part of a unified diff (`git diff` output), by its `diff --git` header. */
+export function splitUnifiedDiff(diff: string): { path: string; oldPath: string | null; status: HostDiffFile['status']; diff: string }[] {
+  const out: { path: string; oldPath: string | null; status: HostDiffFile['status']; diff: string }[] = []
+  const parts = diff.split(/^(?=diff --git )/m).filter((p) => p.startsWith('diff --git '))
+  for (const part of parts) {
+    const lines = part.split('\n')
+    const head = /^diff --git a\/(.+) b\/(.+)$/.exec(lines[0] ?? '')
+    if (!head) continue
+    const at = lines.findIndex((l) => l.startsWith('@@') || l.startsWith('Binary files'))
+    const meta = lines.slice(1, at < 0 ? lines.length : at)
+    const status: HostDiffFile['status'] = meta.some((l) => l.startsWith('new file mode'))
+      ? 'added'
+      : meta.some((l) => l.startsWith('deleted file mode'))
+        ? 'deleted'
+        : meta.some((l) => l.startsWith('rename from'))
+          ? 'renamed'
+          : 'modified'
+    out.push({ path: head[2]!, oldPath: status === 'renamed' ? head[1]! : null, status, diff: at < 0 ? '' : lines.slice(at).join('\n').replace(/\n$/, '') })
+  }
+  return out
+}
+
+/**
+ * The diff a person confirms. The resolution delta when the runner computed it at this head: exactly what the
+ * resolution changes against git's own merge of the two sides. Else the host's compare of the item commit and the
+ * head (all of the target's changes too). `incomplete`: a file or the list was cut, or it could not be read; a person
+ * cannot confirm what they cannot see.
+ */
+async function diffOf(host: CodeHost, repo: typeof projectRepos.$inferSelect, r: Row, head: string | null): Promise<DiffView> {
+  const notes = new Map(r.notes.map((n) => [n.path, n.note]))
+  const conflicted = new Set(r.conflicted)
+  const toFile = (f: { path: string; oldPath: string | null; status: HostDiffFile['status']; diff: string }, cut = false): ResolutionFile => ({
+    path: f.path,
+    oldPath: f.oldPath,
+    status: f.status,
+    diff: f.diff.length > DIFF_MAX_CHARS ? f.diff.slice(0, DIFF_MAX_CHARS) : f.diff,
+    truncated: cut || f.diff.length > DIFF_MAX_CHARS,
+    conflicted: conflicted.has(f.path),
+    note: notes.get(f.path) ?? null,
+  })
+  const order = (a: ResolutionFile, b: ResolutionFile) => Number(b.conflicted) - Number(a.conflicted) || a.path.localeCompare(b.path)
+  if (r.delta && head && same(r.delta.sha, head)) {
+    const parts = splitUnifiedDiff(r.delta.diff)
+    const seen = new Set(parts.map((p) => p.path))
+    // A file the delta lists but its diff does not show (the diff was cut) is shown as cut.
+    const missing = r.delta.files.filter((f) => !seen.has(f)).map((path) => toFile({ path, oldPath: null, status: 'modified', diff: '' }, true))
+    const files = [...parts.map((p) => toFile(p)), ...missing].sort(order)
+    const filesError = r.delta.truncated ? 'truncated' : null
+    return { files, filesError, source: 'delta', incomplete: !!filesError || files.some((f) => f.truncated) }
+  }
+  if (!r.itemSha || !head) return { files: [], filesError: 'not_ready', source: 'compare', incomplete: true }
+  if (!host.compareDiff) return { files: [], filesError: 'not_supported', source: 'compare', incomplete: true }
+  const out = await host.compareDiff(repoRef(repo), r.itemSha, head, DIFF_MAX_FILES)
+  const files = out.files.map((f) => toFile(f)).sort(order)
+  const filesError = out.truncated ? 'truncated' : null
+  return { files, filesError, source: 'compare', incomplete: !!filesError || files.some((f) => f.truncated) }
+}
+
+/**
+ * Does the resolution at `head` change anything beyond the conflicted files? `known` only when both say so: the
+ * runner's delta (against git's own merge) at this head, and the host's file lists (the files the resolution changes
+ * on the item branch are the target's own changes or conflicted files). `outside`: the files beyond. Only a known,
+ * empty `outside` lets the item's earlier review count across the resolution.
+ */
+async function scopeOf(host: CodeHost, repo: typeof projectRepos.$inferSelect, r: Row, head: string): Promise<Scope> {
+  const conflicted = new Set(r.conflicted)
+  if (!r.delta || !same(r.delta.sha, head) || r.delta.truncated || !r.itemSha || !r.targetSha || !host.compareDiff) {
+    return { known: false, outside: r.delta && same(r.delta.sha, head) ? r.delta.files.filter((f) => !conflicted.has(f)) : [] }
+  }
+  const outside = new Set(r.delta.files.filter((f) => !conflicted.has(f)))
+  const ref = repoRef(repo)
+  const changed = await host.compareDiff(ref, r.itemSha, head, SCOPE_MAX_FILES)
+  const theirs = await host.compareDiff(ref, r.itemSha, r.targetSha, SCOPE_MAX_FILES, { mergeBase: true })
+  if (changed.truncated || theirs.truncated) return { known: false, outside: [...outside] }
+  const target = new Set(theirs.files.flatMap((f) => [f.path, f.oldPath].filter((x): x is string => !!x)))
+  for (const f of changed.files) for (const p of [f.path, f.oldPath]) if (p && !target.has(p) && !conflicted.has(p)) outside.add(p)
+  return { known: true, outside: [...outside].sort() }
 }
 
 /* ------------------------------------------------------------------ the view */
@@ -568,40 +732,29 @@ export async function resolutionView(deps: CodeHostDeps & WorkDeps, me: Me, id: 
   const { r, item, repo, mr } = await loadFor(deps.db, me, id)
   const host = await hostForRepo(deps, repo)
   let head: string | null = null
-  let files: ResolutionFile[] = []
-  let filesError: string | null = null
+  let diff: DiffView = { files: [], filesError: null, source: 'compare', incomplete: true }
+  let scope: Scope = { known: false, outside: [] }
+  let editors: { ids: string[]; unknown: boolean } = { ids: [], unknown: false }
   if (host && r.resolutionMr && r.state !== 'superseded') {
     try {
       head = host.branchHead && !['applied', 'rejected', 'manual'].includes(r.state) ? (await host.branchHead(repoRef(repo), r.branch)).toLowerCase() : r.headSha
-      const from = r.itemSha
-      const to = head ?? r.headSha
-      if (from && to && host.compareDiff) {
-        const out = await host.compareDiff(repoRef(repo), from, to, DIFF_MAX_FILES)
-        const notes = new Map(r.notes.map((n) => [n.path, n.note]))
-        const conflicted = new Set(r.conflicted)
-        files = out.files
-          .map((f) => ({
-            path: f.path,
-            oldPath: f.oldPath,
-            status: f.status,
-            diff: f.diff.length > DIFF_MAX_CHARS ? f.diff.slice(0, DIFF_MAX_CHARS) : f.diff,
-            truncated: f.diff.length > DIFF_MAX_CHARS,
-            conflicted: conflicted.has(f.path),
-            note: notes.get(f.path) ?? null,
-          }))
-          .sort((a, b) => Number(b.conflicted) - Number(a.conflicted) || a.path.localeCompare(b.path))
-        if (out.truncated) filesError = 'truncated'
-      } else if (!host.compareDiff) filesError = 'not_supported'
+      diff = await diffOf(host, repo, r, head ?? r.headSha)
+      if (LIVE.has(r.state) && head) {
+        scope = await scopeOf(host, repo, r, head)
+        editors = await editorsOf(deps.db, host, repo, r, head)
+      } else if (r.confirmation) scope = { known: r.confirmation.scoped !== undefined, outside: r.confirmation.outside ?? [] }
     } catch (err) {
-      filesError = `host_${hostCode(err)}`
+      diff = { ...diff, filesError: `host_${hostCode(err)}` }
     }
-  } else if (!host) filesError = 'not_connected'
-  const gap = await confirmerGap(deps.db, me, r, item)
-  const blocked = confirmBlockedOf(r, head) ?? gap
+  } else if (!host) diff = { ...diff, filesError: 'not_connected' }
+  const { files, filesError } = diff
+  const gap = await confirmerGap(deps.db, me, r, item, editors.ids)
+  const blocked = confirmBlockedOf(r, head) ?? (diff.incomplete ? 'diff_incomplete' : null) ?? (editors.unknown ? 'editor_unknown' : null) ?? gap
   const work = await mayWork(deps.db, me, item)
   const grant = work && (await canGrantWrite(deps.db, me, item.projectId))
   const names = new Map<string, string>()
-  const ids = [r.requestedBy, r.confirmation?.by].filter((x): x is string => !!x)
+  const editorIds = [...new Set([...r.editors, ...editors.ids])]
+  const ids = [r.requestedBy, r.confirmation?.by, ...editorIds].filter((x): x is string => !!x)
   if (ids.length) for (const p of await deps.db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, ids))) names.set(p.id, p.name)
   const audit = await deps.db
     .select({ e: events, actorName: people.displayName })
@@ -639,6 +792,9 @@ export async function resolutionView(deps: CodeHostDeps & WorkDeps, me: Me, id: 
     confirmation: r.confirmation ? { by: r.confirmation.by, byName: names.get(r.confirmation.by) ?? '', at: r.confirmation.at, expiresAt: r.confirmation.expiresAt } : null,
     reason: r.reason,
     requestedByName: r.requestedBy ? (names.get(r.requestedBy) ?? null) : null,
+    editorNames: editorIds.map((x) => names.get(x) ?? '').filter(Boolean),
+    diffSource: diff.source,
+    scope,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
     can: {

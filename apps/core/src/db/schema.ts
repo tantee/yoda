@@ -2580,6 +2580,12 @@ export const conflictResolutions = pgTable(
     /** The sandboxed checks and the commit they ran on. */
     checks: jsonb('checks').$type<ResolutionChecks>(),
     confirmation: jsonb('confirmation').$type<ResolutionConfirmation>(),
+    /** The resolution delta at `delta.sha` (the head against git's own merge of the two sides), from the runner. */
+    delta: jsonb('delta').$type<ResolutionDelta>(),
+    /** The head the agent pushed; commits after it are people's edits. */
+    agentHeadSha: text('agent_head_sha'),
+    /** People who pushed edits to the resolve branch (by their commits' emails); they do not confirm. */
+    editors: uuid('editors').array().notNull().default(sql`'{}'::uuid[]`),
     reason: text('reason'),
     requestedBy: uuid('requested_by').references(() => people.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2594,4 +2600,11 @@ export const conflictResolutions = pgTable(
 
 export type ResolutionChecks = { sha: string; status: 'passing' | 'failing' | 'not_run'; sandbox: 'container' | 'host' | 'off'; items: { name: string; command: string; ok: boolean; output: string }[] }
 /** A person's confirmation of the diff they saw: the resolve and item branch commits, until `expiresAt`. */
-export type ResolutionConfirmation = { by: string; at: string; expiresAt: string; headSha: string; itemSha: string; appliedSha?: string }
+/**
+ * A person's confirmation of the diff they saw: the resolve and item branch commits, until `expiresAt`. `scoped`: the
+ * resolution changes nothing but the conflicted files against git's own merge (checked on the runner's delta and on
+ * the host's file lists); only then does the item's earlier code review count across it (`releases/gate.ts`).
+ */
+export type ResolutionConfirmation = { by: string; at: string; expiresAt: string; headSha: string; itemSha: string; appliedSha?: string; scoped?: boolean; outside?: string[] }
+/** The resolution delta the runner computed at `sha`: the files and the diff against git's own merge. */
+export type ResolutionDelta = { sha: string; files: string[]; diff: string; truncated: boolean }

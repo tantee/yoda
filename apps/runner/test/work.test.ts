@@ -703,10 +703,10 @@ describe('workTask (agent task)', () => {
     return { itemSha, targetSha: git(other, 'rev-parse', 'HEAD') }
   }
 
-  const resolveSetup = (checksOnly = false) => {
+  const resolveSetup = (checksOnly = false, shas: { itemSha: string | null; targetSha: string | null } = { itemSha: null, targetSha: null }) => {
     const write = { repoId: REPO_ID, path: 'group/demo', branch: 'yoda/abcd1234-resolve-1' }
     fake.capability = 'agent'
-    fake.agent = { presetKey: 'resolve-conflicts', outputs: ['report', 'merge_request'], exec: false, timeoutMinutes: 30, maxCostUsd: 2, write, resolve: { itemBranch: 'yoda/abcd1234-dose', targetBranch: 'main', checksOnly } }
+    fake.agent = { presetKey: 'resolve-conflicts', outputs: ['report', 'merge_request'], exec: false, timeoutMinutes: 30, maxCostUsd: 2, write, resolve: { itemBranch: 'yoda/abcd1234-dose', targetBranch: 'main', checksOnly, ...shas } }
     fake.code = {
       ...fake.code,
       branch: 'yoda/abcd1234-agent',
@@ -753,6 +753,8 @@ describe('workTask (agent task)', () => {
       checks: { status: 'passing', profile: 'settings' },
       sandbox: 'host',
       checksOnly: false,
+      // Against git's own merge: only the conflicted file changed, its markers resolved.
+      delta: { files: ['shared.txt'], truncated: false, diff: expect.stringContaining('+item and main') },
     })
     expect(runDirs()).toEqual([])
   })
@@ -767,14 +769,14 @@ describe('workTask (agent task)', () => {
   })
 
   it('a checks-only run after a person\'s edit: no agent, no merge, no push; the checks at the branch head', async () => {
-    conflictingBranches()
+    const shas = conflictingBranches()
     const other = join(tmp.dir, 'conflict-src')
     git(other, 'checkout', '-q', '-b', 'yoda/abcd1234-resolve-1', 'origin/yoda/abcd1234-dose')
     writeFileSync(join(other, 'shared.txt'), 'item and main\n')
     git(other, 'commit', '-q', '-am', 'person edit')
     git(other, 'push', '-q', 'origin', 'yoda/abcd1234-resolve-1')
     const head = git(other, 'rev-parse', 'HEAD')
-    const { cfg: c } = resolveSetup(true)
+    const { cfg: c } = resolveSetup(true, shas)
     let ran = false
     const res = await workTask(
       {
@@ -792,7 +794,8 @@ describe('workTask (agent task)', () => {
     expect(git(origin, 'rev-parse', 'yoda/abcd1234-resolve-1')).toBe(head)
     const submit = fake.named('submit_result')[0]!.args as { branch?: string; agent: { resolution: Record<string, unknown> } }
     expect(submit.branch).toBeUndefined()
-    expect(submit.agent.resolution).toMatchObject({ headSha: head, checksOnly: true, checks: { status: 'passing' }, sandbox: 'host' })
+    // The delta again, against git's own merge of the same two sides: the person's edit touched only shared.txt.
+    expect(submit.agent.resolution).toMatchObject({ headSha: head, checksOnly: true, checks: { status: 'passing' }, sandbox: 'host', delta: { files: ['shared.txt'], truncated: false } })
   })
 
   it('a write task with no change opens no MR and pushes nothing; a runner without agentWrite gives it back', async () => {

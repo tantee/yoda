@@ -1,4 +1,4 @@
-import { decodeFile, HostError, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile } from '../code-hosts/host.js'
+import { decodeFile, HostError, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile, type HostCompare, emailsOf } from '../code-hosts/host.js'
 import { GitLabError, type GitLabClient } from './client.js'
 
 /**
@@ -144,8 +144,9 @@ export class GitLabHost implements CodeHost {
     return b.commit.id
   }
 
-  async compareDiff(repo: HostRepoRef, from: string, to: string, maxFiles: number): Promise<{ files: HostDiffFile[]; truncated: boolean }> {
-    const diffs = (await this.client.compare(repo.externalId, from, to)).diffs ?? []
+  async compareDiff(repo: HostRepoRef, from: string, to: string, maxFiles: number, opts: { mergeBase?: boolean } = {}): Promise<HostCompare> {
+    const cmp = await this.client.compare(repo.externalId, from, to, !opts.mergeBase)
+    const diffs = cmp.diffs ?? []
     const files = diffs.slice(0, maxFiles).map(
       (d): HostDiffFile => ({
         path: d.new_path,
@@ -154,7 +155,8 @@ export class GitLabHost implements CodeHost {
         diff: d.diff ?? '',
       }),
     )
-    return { files, truncated: diffs.length > maxFiles }
+    const commits = (cmp.commits ?? []).map((c) => ({ sha: c.id.toLowerCase(), emails: emailsOf(c.author_email, c.committer_email) }))
+    return { files, truncated: diffs.length > maxFiles || !!cmp.compare_timeout, commits, commitsTruncated: !!cmp.compare_timeout }
   }
 
   async closeChangeRequest(repo: HostRepoRef, n: number): Promise<void> {

@@ -50,6 +50,7 @@ const host = {
   openChangeRequest: vi.fn(),
   compareDiff: vi.fn(),
   closeChangeRequest: vi.fn(),
+  getChangeRequest: vi.fn(),
 }
 
 let branches: Record<string, string> = {}
@@ -75,7 +76,7 @@ const drain = () => (deps.jobs as InlineJobQueue).drain()
 const sha = (c: string) => c.repeat(40)
 
 async function person(username: string): Promise<Me> {
-  const [p] = await (await db()).insert(people).values({ keycloakSub: `sub-${username}`, username, displayName: username, lastSeenStaff: true }).returning()
+  const [p] = await (await db()).insert(people).values({ keycloakSub: `sub-${username}`, username, displayName: username, email: `${username}@example.test`, lastSeenStaff: true }).returning()
   return meFromPerson(p!)
 }
 
@@ -148,8 +149,28 @@ function report(over: Partial<ResolutionReport> = {}): ResolutionReport {
     checks: { status: 'passing', profile: 'repo', checks: [{ name: 'test', command: 'pnpm test', ok: true, output: 'ok' }], retries: 0, evidence: [] },
     sandbox: 'container',
     checksOnly: false,
+    delta: delta(['src/a.ts']),
     ...over,
   }
+}
+
+/** A resolution delta (against git's own merge) touching `files`; each shows the conflict markers resolved. */
+function delta(files: string[], truncated = false): NonNullable<ResolutionReport['delta']> {
+  const diff = files
+    .map((f) => `diff --git a/${f} b/${f}\nindex 1111111..2222222 100644\n--- a/${f}\n+++ b/${f}\n@@ -1,5 +1 @@\n-<<<<<<< ours\n-x\n-=======\n-y\n->>>>>>> theirs\n+xy\n`)
+    .join('')
+  return { files, diff, truncated }
+}
+
+/** The host's compare: `item→head` lists `changed`, the target's side lists `theirs`; `commits` for edits. */
+function compareWith(o: { changed?: string[]; theirs?: string[]; commits?: { sha: string; emails: string[] }[]; truncated?: boolean } = {}) {
+  const f = (path: string) => ({ path, oldPath: null, status: 'modified' as const, diff: '@@ -1 +1 @@\n-a\n+b' })
+  host.compareDiff.mockImplementation(async (_r: unknown, _from: string, to: string, _max: number, opts?: { mergeBase?: boolean }) => ({
+    files: (opts?.mergeBase ? (o.theirs ?? ['docs/z.md', 'src/a.ts']) : (o.changed ?? ['docs/z.md', 'src/a.ts'])).map(f),
+    truncated: o.truncated ?? false,
+    commits: o.commits ?? [],
+    commitsTruncated: false,
+  }))
 }
 
 const result = (r: ResolutionReport, confidence: 'high' | 'medium' | 'low' = 'high'): AgentResult => ({
@@ -158,10 +179,10 @@ const result = (r: ResolutionReport, confidence: 'high' | 'medium' | 'low' = 'hi
 })
 
 /** dev asks; dev's 1.46 runner claims, pushes, opens the resolution MR and submits `r`. */
-async function proposed(mrId: string, r: ResolutionReport = report(), confidence: 'high' | 'medium' | 'low' = 'high'): Promise<string> {
+async function proposed(mrId: string, r: ResolutionReport = report(), confidence: 'high' | 'medium' | 'low' = 'high', owner: Me = dev): Promise<string> {
   const id = await requestResolution(deps, dev, mrId)
   const row = await resolution(id)
-  const rc = await runner(dev)
+  const rc = await runner(owner)
   const { runId } = await claimAgentTask(deps, rc, row.agentTaskId!)
   await openMergeRequest(deps, rc, { runId, repoId, sourceBranch: row.branch, commit: r.headSha, title: 'Resolve', description: 'x' })
   await agentSubmit(deps, rc, { runId, text: 'Resolved.', agent: result(r, confidence), branch: row.branch })
@@ -179,13 +200,7 @@ beforeEach(async () => {
   branches = { main: sha('b') }
   host.branchHead.mockImplementation(async (_r: unknown, b: string) => branches[b] ?? sha('0'))
   host.openChangeRequest.mockImplementation(async () => ({ number: 900, url: 'https://code.example/lab/app/-/merge_requests/900', state: 'opened', headSha: null }))
-  host.compareDiff.mockResolvedValue({
-    files: [
-      { path: 'docs/z.md', oldPath: null, status: 'modified', diff: '@@ -1 +1 @@\n-a\n+b' },
-      { path: 'src/a.ts', oldPath: null, status: 'modified', diff: '@@ -1 +1 @@\n-x\n+y' },
-    ],
-    truncated: false,
-  })
+  compareWith()
   host.closeChangeRequest.mockResolvedValue(undefined)
   host.mergeChangeRequest.mockImplementation(async () => ({ sha: sha('d') }))
   pm = await person('pm')
@@ -204,6 +219,8 @@ beforeEach(async () => {
   ])
   const [repo] = await d.insert(projectRepos).values({ projectId, externalId: 7, pathWithNamespace: 'lab/app', webUrl: 'https://code.example/lab/app', defaultBranch: 'main' }).returning()
   repoId = repo!.id
+  // Agents may write this repo (the project's agent-write list); a resolution needs it like any write task.
+  await d.update(projects).set({ agentWriteRepoIds: [repoId] }).where(eq(projects.id, projectId))
   templateId = (await latestTemplate(d, 'bug-fix'))!.id
   await d.insert(infraProdReadiness).values({ repoId, environment: 'production', branch: 'main', ok: true, detail: [], checkedBy: pm.id })
 })
@@ -229,6 +246,17 @@ describe('phase D: asking for a resolution', () => {
     expect(await typesOf('conflict.')).toEqual(['conflict.resolution_requested'])
   })
 
+  it('the repo must be on the project\'s agent-write list, as for any write task', async () => {
+    const m = await mr(await item('Dose check'))
+    await (await db()).update(projects).set({ agentWriteRepoIds: [] }).where(eq(projects.id, projectId))
+    await expect(requestResolution(deps, dev, m)).rejects.toMatchObject({ statusCode: 409, body: { reason: 'repo_write_not_allowed' } })
+    // Taken off the list after the request: no runner may take it.
+    await (await db()).update(projects).set({ agentWriteRepoIds: [repoId] }).where(eq(projects.id, projectId))
+    const id = await requestResolution(deps, dev, m)
+    await (await db()).update(projects).set({ agentWriteRepoIds: [] }).where(eq(projects.id, projectId))
+    await expect(claimAgentTask(deps, await runner(dev), (await resolution(id)).agentTaskId!)).rejects.toMatchObject({ statusCode: 409 })
+  })
+
   it('only a 1.46 runner claims it; its pack names the branches and the sandbox policy', async () => {
     const m = await mr(await item('Dose check'))
     const id = await requestResolution(deps, dev, m)
@@ -237,7 +265,7 @@ describe('phase D: asking for a resolution', () => {
     const rc = await runner(dev)
     const { runId } = await claimAgentTask(deps, rc, r.agentTaskId!)
     const pack = await getAgentContextPack(deps, rc, runId)
-    expect(pack.agent.resolve).toEqual({ itemBranch: r.itemBranch, targetBranch: 'main', checksOnly: false })
+    expect(pack.agent.resolve).toEqual({ itemBranch: r.itemBranch, targetBranch: 'main', checksOnly: false, itemSha: null, targetSha: null })
     expect(pack.agent.write).toMatchObject({ repoId, branch: r.branch })
     expect(pack.code.checks).toEqual({ allowUnsandboxed: false, previewHosts: [] })
   })
@@ -267,16 +295,20 @@ describe('phase D: the proposal', () => {
     expect(view.items[0]!.mrs[0]!.health.resolution).toEqual({ id, state: 'proposed' })
   })
 
-  it('the view: the diff with the conflicted files first and their notes; confirm only for someone independent', async () => {
+  it('the view: the resolution delta (against git\'s own merge) with its notes; confirm only for someone independent', async () => {
     const w = await item('Dose check')
     const m = await mr(w)
     branches[(await (await db()).select().from(mergeRequests).where(eq(mergeRequests.id, m)))[0]!.sourceBranch] = sha('1')
     await reviewed(w)
     const id = await proposed(m)
+    expect((await resolution(id))).toMatchObject({ agentHeadSha: sha('c'), delta: { sha: sha('c'), files: ['src/a.ts'], truncated: false } })
     const v = await resolutionView(deps, pm, id)
-    expect(v.files.map((f) => f.path)).toEqual(['src/a.ts', 'docs/z.md'])
-    expect(v.files[0]).toMatchObject({ conflicted: true, note: expect.stringContaining('kept both') })
-    expect(host.compareDiff).toHaveBeenCalledWith(expect.anything(), sha('1'), sha('c'), 100)
+    // Exactly the delta: the target's own changes (docs/z.md) are not part of what a person confirms.
+    expect(v.files.map((f) => f.path)).toEqual(['src/a.ts'])
+    expect(v.files[0]).toMatchObject({ conflicted: true, status: 'modified', note: expect.stringContaining('kept both'), diff: expect.stringContaining('-<<<<<<< ours') })
+    expect(v.resolution).toMatchObject({ diffSource: 'delta', scope: { known: true, outside: [] } })
+    // The scope is checked on the host too: the item → head files against the target's side.
+    expect(host.compareDiff).toHaveBeenCalledWith(expect.anything(), sha('1'), sha('b'), 3000, { mergeBase: true })
     expect(v.resolution).toMatchObject({ state: 'proposed', confirmBlocked: null, can: { confirm: true, reject: true, manual: true, recheck: true } })
     expect(v.resolution.checks).toMatchObject({ current: true, status: 'passing' })
     // dev implemented the item: never confirms its resolution.
@@ -368,6 +400,98 @@ describe('phase D: confirm and apply', () => {
     expect(await typesOf('conflict.resolution_apply_stopped')).toHaveLength(2)
   })
 
+  it('a resolution that changes files beyond the conflicted ones applies, but the earlier review no longer counts', async () => {
+    const w = await item('Dose check')
+    const m = await mr(w, { headSha: sha('1') })
+    await reviewed(w)
+    const id = await proposed(m, report({ delta: delta(['src/a.ts', 'src/extra.ts']) }))
+    const itemBranch = (await resolution(id)).itemBranch
+    branches[itemBranch] = sha('1')
+    const v = await resolutionView(deps, pm, id)
+    expect(v.resolution.scope).toEqual({ known: true, outside: ['src/extra.ts'] })
+    expect(v.files.find((f) => f.path === 'src/extra.ts')).toMatchObject({ conflicted: false })
+    // Confirming is still the person's call; the page says the item needs a new review.
+    await confirmResolution(deps, pm, id, { headSha: sha('c'), itemSha: sha('1') })
+    await drain()
+    expect(await resolution(id)).toMatchObject({ state: 'applied', confirmation: { scoped: false, outside: ['src/extra.ts'], appliedSha: sha('d') } })
+    const relId = await act(pm, async (ctx) => {
+      const [rel] = await ctx.tx.insert(releases).values({ projectId, version: '0.1.0' }).returning()
+      await ctx.tx.insert(releaseItems).values({ releaseId: rel!.id, workItemId: w })
+      return rel!.id
+    })
+    await (await db()).update(mergeRequests).set({ hasConflicts: false }).where(eq(mergeRequests.id, m))
+    expect((await releaseView(deps.db, pm, relId)).items[0]).toMatchObject({ gate: 'review_stale' })
+  })
+
+  it('the host\'s file lists catch a change the delta does not show; an unknown scope never carries the review', async () => {
+    const w = await item('Dose check')
+    const m = await mr(w, { headSha: sha('1') })
+    await reviewed(w)
+    const id = await proposed(m)
+    branches[(await resolution(id)).itemBranch] = sha('1')
+    // The resolution changes src/sneaky.ts, which the target's side never touched.
+    compareWith({ changed: ['docs/z.md', 'src/a.ts', 'src/sneaky.ts'] })
+    expect((await resolutionView(deps, pm, id)).resolution.scope).toEqual({ known: true, outside: ['src/sneaky.ts'] })
+    // The host cut a list: Yoda cannot tell.
+    compareWith({ truncated: true })
+    expect((await resolutionView(deps, pm, id)).resolution.scope).toMatchObject({ known: false })
+  })
+
+  it('confirm is off while the diff a person sees is cut or could not be read', async () => {
+    // The delta itself was cut by the runner.
+    const w = await item('Dose check')
+    const m = await mr(w, { headSha: sha('1') })
+    const id = await proposed(m, report({ delta: delta(['src/a.ts'], true) }))
+    branches[(await resolution(id)).itemBranch] = sha('1')
+    expect((await resolutionView(deps, pm, id)).resolution).toMatchObject({ confirmBlocked: 'diff_incomplete', can: { confirm: false } })
+    await expect(confirmResolution(deps, pm, id, { headSha: sha('c'), itemSha: sha('1') })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'diff_incomplete' } })
+    // One file too long to show.
+    const big = report({ delta: { files: ['src/a.ts'], diff: `diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n${'+x\n'.repeat(8000)}`, truncated: false } })
+    const id2 = await proposed(await mr(await item('Big'), { headSha: sha('1') }), big)
+    branches[(await resolution(id2)).itemBranch] = sha('1')
+    expect((await resolutionView(deps, pm, id2)).resolution.confirmBlocked).toBe('diff_incomplete')
+    // No delta from the runner: the host's compare, which here is cut.
+    const id3 = await proposed(await mr(await item('Old git'), { headSha: sha('1') }), report({ delta: null }))
+    branches[(await resolution(id3)).itemBranch] = sha('1')
+    compareWith({ truncated: true })
+    const v3 = await resolutionView(deps, pm, id3)
+    expect(v3).toMatchObject({ filesError: 'truncated', resolution: { diffSource: 'compare', confirmBlocked: 'diff_incomplete', scope: { known: false } } })
+    // The compare could not be read at all.
+    host.compareDiff.mockRejectedValue(new Error('down'))
+    expect((await resolutionView(deps, pm, id3)).resolution.confirmBlocked).toBe('diff_incomplete')
+  })
+
+  it('without a merge commit in the host\'s answer, Yoda asks the merged change request, never the branch head', async () => {
+    const { id, itemBranch } = await ready()
+    host.mergeChangeRequest.mockImplementation(async () => {
+      branches[itemBranch] = sha('9') // someone else pushed right after
+      return { sha: null }
+    })
+    host.getChangeRequest.mockResolvedValue({ mergeCommitSha: sha('d') })
+    await confirmResolution(deps, pm, id, { headSha: sha('c'), itemSha: sha('1') })
+    await drain()
+    expect(host.getChangeRequest).toHaveBeenCalledWith(expect.anything(), 900)
+    expect((await resolution(id)).confirmation).toMatchObject({ appliedSha: sha('d') })
+    // Still unknown: applied, but no chain for a review to follow.
+    const second = await ready()
+    host.getChangeRequest.mockResolvedValue({ mergeCommitSha: null })
+    await confirmResolution(deps, pm, second.id, { headSha: sha('c'), itemSha: sha('1') })
+    await drain()
+    const r = await resolution(second.id)
+    expect(r.state).toBe('applied')
+    expect(r.confirmation!.appliedSha).toBeUndefined()
+  })
+
+  it('the owner of the runner that made the resolution does not confirm it', async () => {
+    const w = await item('Dose check')
+    const m = await mr(w, { headSha: sha('1') })
+    const id = await proposed(m, report(), 'high', dev2)
+    branches[(await resolution(id)).itemBranch] = sha('1')
+    expect((await resolutionView(deps, dev2, id)).resolution.confirmBlocked).toBe('not_independent')
+    await expect(confirmResolution(deps, dev2, id, { headSha: sha('c'), itemSha: sha('1') })).rejects.toMatchObject({ statusCode: 403, body: { reason: 'not_independent' } })
+    expect((await resolutionView(deps, pm, id)).resolution.confirmBlocked).toBeNull()
+  })
+
   it('a review the resolution chain does not reach stays stale', () => {
     const independent = (by: string) => by !== 'dev'
     expect(reaches('a', 'c', [{ from: 'a', to: 'c', by: 'pm' }], independent)).toBe(true)
@@ -397,13 +521,15 @@ describe('phase D: overrides', () => {
     await recheckResolution(deps, dev2, id)
     const r = await resolution(id)
     expect(r.state).toBe('checking')
+    // The check run computes the delta again against the same two sides.
     // dev2's edit is at sha('f'); the checks-only run reports it.
     branches[r.branch] = sha('f')
+    compareWith({ commits: [{ sha: sha('f'), emails: ['dev2@example.test'] }] })
     const rc = await runner(dev2)
     const { runId } = await claimAgentTask(deps, rc, r.checkTaskId!)
-    expect((await getAgentContextPack(deps, rc, runId)).agent.resolve).toMatchObject({ checksOnly: true })
+    expect((await getAgentContextPack(deps, rc, runId)).agent.resolve).toMatchObject({ checksOnly: true, itemSha: sha('1'), targetSha: sha('b') })
     await agentSubmit(deps, rc, { runId, text: 'Checks passing.', agent: result(report({ headSha: sha('f'), itemSha: null, targetSha: null, conflicted: [], notes: [], checksOnly: true }), 'low') })
-    expect(await resolution(id)).toMatchObject({ state: 'proposed', headSha: sha('f'), checks: { sha: sha('f'), status: 'passing' } })
+    expect(await resolution(id)).toMatchObject({ state: 'proposed', headSha: sha('f'), checks: { sha: sha('f'), status: 'passing' }, delta: { sha: sha('f'), files: ['src/a.ts'] } })
     expect(await typesOf('conflict.checks_requested')).toHaveLength(1)
     // dev2 edited: they do not also confirm; pm does.
     expect((await resolutionView(deps, dev2, id)).resolution.confirmBlocked).toBe('not_independent')
@@ -411,6 +537,36 @@ describe('phase D: overrides', () => {
     await confirmResolution(deps, pm, id, { headSha: sha('f'), itemSha: sha('1') })
     await drain()
     expect(host.mergeChangeRequest).toHaveBeenCalledWith(expect.anything(), 900, sha('f'))
+  })
+
+  it('who pushed edits (by the commits\' emails) does not confirm; an edit Yoda cannot attribute blocks confirm', async () => {
+    const w = await item('Dose check')
+    const m = await mr(w)
+    await reviewed(w)
+    const id = await proposed(m)
+    const r0 = await resolution(id)
+    branches[r0.itemBranch] = sha('1')
+    // lead's commit on the resolve branch (lead is not a DEV here, so the role check alone would not stop them).
+    await (await db()).update(projectMembers).set({ roles: ['DEV'] }).where(eq(projectMembers.personId, lead.id))
+    branches[r0.branch] = sha('f')
+    compareWith({ commits: [{ sha: sha('f'), emails: ['lead@example.test'] }] })
+    // dev (the implementer) asks for the checks; the edit is recorded as lead's.
+    await recheckResolution(deps, dev, id)
+    expect((await resolution(id)).editors).toEqual([lead.id])
+    const rc = await runner(dev)
+    const { runId } = await claimAgentTask(deps, rc, (await resolution(id)).checkTaskId!)
+    await agentSubmit(deps, rc, { runId, text: 'ok', agent: result(report({ headSha: sha('f'), itemSha: null, targetSha: null, conflicted: [], notes: [], checksOnly: true }), 'high') })
+    const v = await resolutionView(deps, lead, id)
+    expect(v.resolution).toMatchObject({ confirmBlocked: 'not_independent', editorNames: ['lead'] })
+    await expect(confirmResolution(deps, lead, id, { headSha: sha('f'), itemSha: sha('1') })).rejects.toMatchObject({ statusCode: 403 })
+    // A commit whose email matches no one: nobody confirms until it is attributed (or resolved on the host).
+    compareWith({ commits: [{ sha: sha('f'), emails: ['lead@example.test'] }, { sha: sha('e'), emails: ['someone@else.test'] }] })
+    expect((await resolutionView(deps, pm, id)).resolution.confirmBlocked).toBe('editor_unknown')
+    await expect(confirmResolution(deps, pm, id, { headSha: sha('f'), itemSha: sha('1') })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'editor_unknown' } })
+    compareWith({ commits: [{ sha: sha('f'), emails: ['lead@example.test'] }] })
+    await confirmResolution(deps, pm, id, { headSha: sha('f'), itemSha: sha('1') })
+    const [ev] = await (await db()).select().from(events).where(eq(events.type, 'conflict.resolution_confirmed'))
+    expect(ev!.payload).toMatchObject({ editors: [lead.id], scoped: true })
   })
 
   it('reject closes the resolution MR; manual sets it aside; both are recorded with the reason', async () => {
@@ -481,7 +637,8 @@ describe('phase D: release trains', () => {
     expect(view.train).toMatchObject({ id: tid, name: 'Weekly' })
     const byId = new Map(view.items.map((i) => [i.workItemId, i]))
     expect(byId.get(ready)).toMatchObject({ status: 'ready_to_merge', carriedFrom: null })
-    expect(byId.get(heldItem)).toMatchObject({ carriedFrom: { id: old, version: '0.1.0' }, heldReason: null })
+    // The person's hold goes with it: still held, with the reason, until someone lifts it.
+    expect(byId.get(heldItem)).toMatchObject({ carriedFrom: { id: old, version: '0.1.0' }, heldReason: 'flag not ready', status: 'held' })
     expect(byId.has(notReady)).toBe(false)
     const told = await deps.db.select().from(notifications).where(eq(notifications.kind, 'release_update'))
     expect(told.map((n) => n.personId)).toEqual([pm.id])
@@ -489,8 +646,9 @@ describe('phase D: release trains', () => {
     expect(await typesOf('release.item_carried_over')).toHaveLength(1)
     expect((await listTrains(deps.db, pm, projectId))[0]!.openRelease).toMatchObject({ id: out.opened[0], version: '0.2.0', itemCount: 2 })
 
-    // Again before the departure: nothing new.
+    // Again before the departure: nothing new, and the held item is not carried twice.
     expect(await runTrainTick(deps, at('2026-12-08T03:30:00Z'))).toEqual({ opened: [], departed: [] })
+    expect(await typesOf('release.item_carried_over')).toHaveLength(1)
     // The departure: recorded, people told, the next one a week later.
     const dep = await runTrainTick(deps, at('2026-12-09T03:05:00Z'))
     expect(dep.departed).toEqual([tid])

@@ -16,7 +16,8 @@ release items' carry-over, and the new preset, notification kind and write-branc
 runners 1.46.0 with `agentWrite` on; nothing else changes for older runners.
 
 - **AI proposes, a person decides (D5).** A conflicting merge request shows **ให้ AI แก้ conflict** on the item's Code
-  card and on the release page (a DEV, the PM or the stream lead who may grant agent writes). A runner copies the item
+  card and on the release page (a DEV, the PM or the stream lead who may grant agent writes; the repository must be on
+  the project's agent-write list, as for any write task). A runner copies the item
   branch to `yoda/<id8>-resolve-<n>`, merges the target in (a merge commit, never a rebase or force push), lets the
   agent resolve each conflicted file (no git, no commands; one note per file on how it was resolved), refuses to
   commit while any conflict marker is left, runs the repository's dev profile checks in its sandbox (as for a code
@@ -24,29 +25,36 @@ runners 1.46.0 with `agentWrite` on; nothing else changes for older runners.
   driver configured in the clone is refused. One live resolution per merge request; a run that fails or expires marks
   it failed and a new attempt may be asked.
 - **The resolution page.** `/conflict-resolutions/<id>` shows the item, both merge requests, the commits (item, target,
-  resolve), the AI's confidence and summary, the checks (where they ran and at which commit), and the diff from the
-  item branch to the resolve branch with the conflicted files first and the AI's note on each. It is *proposed* only
+  resolve), the AI's confidence and summary, the checks (where they ran and at which commit), and the **resolution
+  delta**: what the resolution changes against git's own merge of the two sides (`git merge-tree`, computed by the
+  runner, again after each edit), with the AI's note on each conflicted file and any other file marked; without a
+  delta, the host's compare of the item and resolve commits. It is *proposed* only
   when the checks passed in a sandbox (a container, or the runner machine where an admin allows it) at the pushed
   commit and the AI is not unsure; otherwise *needs a person* with the reason.
-- **Confirm or override (D6 guards).** Confirm is open to a DEV, the PM or the stream lead who did not implement the
-  item, did not request it on a policy workflow, and did not ask for the last checks after editing. The confirmation
+- **Confirm or override (D6 guards).** Confirm is open only when the whole diff is on the page (a cut or unreadable
+  diff blocks it) and to a DEV, the PM or the stream lead who did not implement the item, did not request it on a
+  policy workflow, did not ask for the last checks, did not push an edit to the resolve branch (people matched by the
+  commits' emails; a commit matching no one blocks confirm), and does not own a runner that made or checked it. The confirmation
   binds the resolve branch head and the item branch head shown, re-read from the host; it expires after an hour.
   Yoda then merges the resolution merge request at exactly that commit (sha-pinned) after checking again that
   neither branch moved; a push, an expired confirmation or a host refusal stops it with the reason. A
   production-bound target also needs the PM or lead and a passed production readiness check. Overrides: **แก้เอง**
   (push to the resolve branch, then **ตรวจใหม่** runs the checks only, no agent, and confirm waits for them to pass at
   the new head), **ไม่รับ** (Yoda closes the resolution merge request), **แก้เองบนโฮสต์**. Every step is a
-  `conflict.*` event with its actor and reason. The code review still counts after an applied resolution: a reviewed
-  head advances only through resolutions confirmed by someone independent of the code and the review.
+  `conflict.*` event with its actor and reason. The code review still counts after an applied resolution only when the
+  resolution changed nothing beyond the conflicted files (on the delta and on the host's file lists) and someone
+  independent of the code and the review confirmed it; otherwise the item needs a new code review. The merge commit
+  is taken from the host's answer or the merged change request, never the branch head.
 - **Release trains.** The project's **รุ่น** tab has **รถไฟรุ่น**: a train for the project or a stream departs weekly,
   every two weeks or monthly at a Bangkok time. `leadDays` before a departure (job `release-train-tick`, every
   15 minutes) Yoda opens the train's release (next minor version, the departure as its target) with the items of its
   scope that are ready to merge or merged and in no release yet, and carries over what the train's earlier releases
-  held or did not merge (shown as *ยกมาจาก vX*; the hold is lifted for the new release to decide). The PM and the
+  held or did not merge (shown as *ยกมาจาก vX*; a held item stays held, with its reason, until someone lifts it). The PM and the
   stream lead get a **ความคืบหน้ารุ่นและรถไฟรุ่น** notification when it opens and when it departs. People still
   confirm every merge and the tag.
-- **Hosts.** New host calls: the compare of two commits (GitLab `repository/compare?straight=true`, GitHub
-  `compare/base...head`, at most 100 files shown, 20,000 characters each) and closing a change request.
+- **Hosts.** New host calls: the compare of two commits (GitLab `repository/compare`, straight or against the merge
+  base; GitHub `compare/base...head`; with the commits' emails; at most 100 files shown, 20,000 characters each) and
+  closing a change request. Runners need git 2.38 or later for the resolution delta.
 
 ## 1.45.0 — 2026-12-05
 

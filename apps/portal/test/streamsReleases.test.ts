@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { MrHealth } from '@yoda/shared'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -89,5 +91,24 @@ describe('MrHealth', () => {
     // A rejected one: ask again.
     w = mountIt({ health: health({ conflicts: true, resolution: { id: 'r1', state: 'rejected' } }), canUpdate: true })
     expect(w.find('[data-testid="mr-resolve-conflicts"]').exists()).toBe(true)
+  })
+})
+
+describe('the conflict resolution page (phase D review)', () => {
+  const page = readFileSync(resolve(process.cwd(), 'app/pages/conflict-resolutions/[id].vue'), 'utf8')
+  const th = JSON.parse(readFileSync(resolve(process.cwd(), 'i18n/locales/th.json'), 'utf8'))
+  const en = JSON.parse(readFileSync(resolve(process.cwd(), 'i18n/locales/en.json'), 'utf8'))
+
+  it('says whether the earlier review still counts, which diff it shows, and who edited it', () => {
+    expect(page).toContain('data-testid="cr-scope"')
+    expect(page).toContain('r.value.scope.known && r.value.scope.outside.length === 0')
+    expect(page).toContain('data-testid="cr-diff-source"')
+    expect(page).toContain('data-testid="cr-outside"')
+    expect(page).toContain('data-testid="cr-editors"')
+  })
+
+  it.each([th, en])('has the scope, diff and blocked texts', (l) => {
+    for (const k of ['scopeOk', 'scopeOutside', 'scopeUnknown', 'diffDelta', 'diffCompare', 'outside', 'editedBy']) expect(l.conflicts[k]).toBeTruthy()
+    for (const k of ['diff_incomplete', 'editor_unknown']) expect(l.conflicts.blocked[k]).toBeTruthy()
   })
 })
