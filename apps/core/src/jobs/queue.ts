@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'release-merge'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -30,6 +30,9 @@ export const JOB_NAMES: readonly JobName[] = [
   'chat-agent-result',
   'step-suggest',
   'code-auto-fix',
+  'code-mr-health',
+  'code-mr-health-sweep',
+  'release-merge',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -46,6 +49,8 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'knowledge-refresh': '0 2 * * *',
   // Infrastructure (infra assets §3.6): compose and code-host imports that are due, certificate and backup reminders.
   'infra-daily': '0 4 * * *',
+  // Large projects §4.3: every open merge request's health (behind, conflicts, files), so the chips stay current.
+  'code-mr-health-sweep': '45 4 * * *',
 }
 
 /** `attempt` starts at 1; with RETRY_LIMIT 2 the 3rd attempt is final (`retryLimit(name)` per queue). */
@@ -105,8 +110,13 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'knowledge-refresh': 'exclusive',
   // One automatic fix per merge request at a time (D10).
   'code-auto-fix': 'exclusive',
+  // One health check per merge request running, one queued behind it (a burst of events).
+  'code-mr-health': 'stately',
+  'code-mr-health-sweep': 'exclusive',
+  // One merge run per release at a time (D6): merges are sequential; a waiting run queues its next look behind it.
+  'release-merge': 'stately',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6

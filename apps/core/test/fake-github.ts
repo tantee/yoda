@@ -15,6 +15,8 @@ export type FakePull = { number: number; title: string; body: string; state: 'op
 export class FakeGitHub {
   url = ''
   private server!: Server
+  /** Canned answers: method, path (or a pattern), status and body (or a function of the request body). */
+  stubs: { method: string; path: string | RegExp; status: number; body?: unknown }[] = []
   readonly requests: { method: string; path: string; auth: string; body: unknown }[] = []
   readonly repos: FakeRepo[] = []
   readonly issues = new Map<number, FakeIssue[]>()
@@ -132,6 +134,9 @@ export class FakeGitHub {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(data === undefined ? '' : JSON.stringify(data))
     }
+    // Canned answers a test sets for endpoints the fake does not model (phase C: health, merge, branches, tags).
+    const stub = this.stubs.find((x) => x.method === method && (typeof x.path === 'string' ? x.path === path : x.path.test(path!)))
+    if (stub) return send(stub.status, typeof stub.body === 'function' ? (stub.body as (b: unknown) => unknown)(body) : stub.body)
     if (this.failNext && this.failNext.count > 0) {
       this.failNext.count--
       return send(this.failNext.status, { message: 'injected failure' })

@@ -41,7 +41,7 @@ import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
 import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
-import { agentRuns, discussions, events, people, projectMembers, projects, proposals, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { agentRuns, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, workflowTemplates, workItems } from '../db/schema.js'
 
 type Conn = Db | Tx
 type TaskRow = typeof tasks.$inferSelect
@@ -397,6 +397,7 @@ const workItemCols = {
   definition: workflowTemplates.definition,
   ownerName: people.displayName,
   requesterName: requester.displayName,
+  streamName: streams.nameTh,
 }
 
 function workItemQuery(db: Conn) {
@@ -406,6 +407,7 @@ function workItemQuery(db: Conn) {
     .innerJoin(workflowTemplates, eq(workflowTemplates.id, workItems.templateId))
     .innerJoin(people, eq(people.id, workItems.ownerId))
     .leftJoin(requester, eq(requester.id, workItems.requesterId))
+    .leftJoin(streams, eq(streams.id, workItems.streamId))
 }
 
 type WorkItemJoined = Awaited<ReturnType<ReturnType<typeof workItemQuery>['execute']>>[number]
@@ -485,6 +487,10 @@ function toWorkItem(r: WorkItemJoined, state: AdvanceState): WorkItem {
     awaitingAdvance: state.awaiting.has(w.id),
     openDiscussions: state.openDiscussions.get(w.id) ?? 0,
     sendBack: w.sendBack ?? null,
+    streamId: w.streamId,
+    streamName: r.streamName ?? null,
+    featureFlag: w.featureFlag,
+    breaking: w.breaking,
     createdAt: w.createdAt.toISOString(),
     updatedAt: w.updatedAt.toISOString(),
   })

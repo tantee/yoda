@@ -9,7 +9,9 @@ import { OutboundError, outboundFetch, type OutboundPolicy } from '../settings/o
  * Credentials: a personal access token (fine-grained or classic), or a GitHub App: an RS256 JWT signed with the App's
  * private key (10 minutes) for `/app` calls, and installation tokens (1 hour, cached until 5 minutes before they
  * expire) for everything else. Core asks for installation tokens without `contents: write`, so core itself cannot
- * push (only phase 3's runner tokens carry it, narrowed to one repository).
+ * push (only phase 3's runner tokens carry it, narrowed to one repository). The one exception is the release
+ * actions a person confirms (large-project phase C: update a branch, merge, create a branch, tag, release): those
+ * calls ask for `contents: write` for their one repository (`GitHubHost.asWrite`).
  */
 
 export class GitHubError extends HostError {

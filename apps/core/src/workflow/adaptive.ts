@@ -241,7 +241,7 @@ export async function applySuggestion(
       reason: s.reason.th,
       payload: { step: step.key, name: step.name, library: s.target, after: s.stepKey, suggestionId, reason: s.reason },
     })
-    for (const personId of await projectPms(ctx, item.projectId)) {
+    for (const personId of await projectPms(ctx, item.projectId, item.id)) {
       await notify(ctx, {
         personId,
         kind: 'secretary_message',

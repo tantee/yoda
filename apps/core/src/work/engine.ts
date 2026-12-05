@@ -43,6 +43,7 @@ import {
   projects,
   proposals,
   runners,
+  streams,
   tasks,
   workItems,
 } from '../db/schema.js'
@@ -112,9 +113,27 @@ export async function memberRoles(tx: Db | Tx, projectId: string, personId: stri
   return row?.roles ?? null
 }
 
-export async function isPmOrAdmin(tx: Tx, me: Me, projectId: string): Promise<boolean> {
+export async function isPmOrAdmin(tx: Db | Tx, me: Me, projectId: string): Promise<boolean> {
   if (me.isAdmin) return true
   return (await memberRoles(tx, projectId, me.id))?.includes('PM') ?? false
+}
+
+/**
+ * Large projects D2: the PM (or admin), or the lead of the item's stream while still a project member. A lead acts
+ * like a PM on the items of their stream (assign, advance, send back past the limit, edit), never on policy floor
+ * approvals: those stay with their roles, as for a PM.
+ */
+export async function isPmOrLead(tx: Db | Tx, me: Me, item: { projectId: string; streamId: string | null }): Promise<boolean> {
+  if (await isPmOrAdmin(tx, me, item.projectId)) return true
+  return isStreamLead(tx, me, item)
+}
+
+/** `me` leads the item's stream and is still a member of its project. */
+export async function isStreamLead(tx: Db | Tx, me: Me, item: { projectId: string; streamId: string | null }): Promise<boolean> {
+  if (!item.streamId) return false
+  const [s] = await tx.select({ leadId: streams.leadId, projectId: streams.projectId }).from(streams).where(eq(streams.id, item.streamId))
+  if (!s || s.leadId !== me.id || s.projectId !== item.projectId) return false
+  return (await memberRoles(tx, item.projectId, me.id)) !== null
 }
 
 /**
@@ -634,7 +653,7 @@ export async function applyStepAdvance(ctx: WorkCtx, item: WorkItemRow, status: 
 export async function advanceWorkItem(ctx: WorkCtx, me: Me, workItemId: string): Promise<void> {
   const { tx } = ctx
   const item = await lockItem(tx, workItemId)
-  if (!(await isPmOrAdmin(tx, me, item.projectId))) throw forbidden()
+  if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   const status = await stepAdvanceReady(tx, item, item.currentStepKey, undefined)
   if (!status) throw invalidState()
   await supersedePending(ctx, workItemId, 'step_advance')
@@ -653,7 +672,7 @@ export async function advanceWorkItem(ctx: WorkCtx, me: Me, workItemId: string):
 export async function reopenWorkItem(ctx: WorkCtx, me: Me, workItemId: string, stepKey: string): Promise<void> {
   const { tx } = ctx
   const item = await lockItem(tx, workItemId)
-  if (!(await isPmOrAdmin(tx, me, item.projectId))) throw forbidden()
+  if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   if (item.state !== 'active') throw invalidState()
   const def = await definitionOf(tx, item)
   const current = def.steps.findIndex((s) => s.key === item.currentStepKey)
@@ -791,7 +810,7 @@ export async function sendBackWorkItem(ctx: WorkCtx, me: Me, workItemId: string,
   if (!step || target < 0 || target >= current || !(step.sendBackTo ?? []).includes(input.toStep)) {
     throw new HttpError(422, { error: 'invalid_state', reason: 'not_a_send_back_step' })
   }
-  const pm = await isPmOrAdmin(tx, me, item.projectId)
+  const pm = await isPmOrLead(tx, me, item)
   if (!pm) {
     // Staff (a project member) assigned to an active task of this step; never a requester.
     if (!(await memberRoles(tx, item.projectId, me.id))) throw forbidden()
@@ -1119,7 +1138,7 @@ export async function recordAcceptedKnowledge(ctx: WorkCtx, item: WorkItemRow, t
 export async function assignTask(ctx: WorkCtx, me: Me, taskId: string, personId: string): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
-  if (!(await isPmOrAdmin(tx, me, task.projectId))) throw forbidden()
+  if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   if (!isActive(task.state)) throw invalidState()
   // A REQUESTER task may also go (back) to the work item's requester, who is usually not a member.
   const toRequester = task.role === 'REQUESTER' && personId === item.requesterId
@@ -1150,7 +1169,7 @@ export async function assignTask(ctx: WorkCtx, me: Me, taskId: string, personId:
 export async function confirmTask(ctx: WorkCtx, me: Me, taskId: string): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
-  if (!(await isPmOrAdmin(tx, me, task.projectId))) throw forbidden()
+  if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   if (task.state !== 'proposed' || !task.proposedAssigneeId) throw invalidState()
   const assigneeId = task.proposedAssigneeId
   if (!(await memberRoles(tx, task.projectId, assigneeId))) throw notMember()
@@ -1267,25 +1286,61 @@ export async function cancelWorkItem(ctx: WorkCtx, me: Me, workItemId: string): 
 }
 
 /**
- * The PM (or admin) or the item's owner, while still a member, edits an active item. Only the target date
- * so far: records `work_item.target_date_changed` when it changes (past dates are allowed).
+ * Edits an active item: the target date (the PM, the stream lead, or the owner while still a member), its stream
+ * (D1), its feature flag and "breaking" (§4.4, D7). Each change records its event; unchanged fields do nothing.
  */
 export async function patchWorkItem(ctx: WorkCtx, me: Me, workItemId: string, patch: WorkItemPatch): Promise<void> {
   const { tx } = ctx
-  if (patch.targetDate === undefined) throw emptyPatch()
+  if (patch.targetDate === undefined && patch.streamId === undefined && patch.featureFlag === undefined && patch.breaking === undefined) throw emptyPatch()
   const item = await lockItem(tx, workItemId)
-  const ownerStillMember = item.ownerId === me.id && (await memberRoles(tx, item.projectId, me.id)) !== null
-  if (!ownerStillMember && !(await isPmOrAdmin(tx, me, item.projectId))) throw forbidden()
+  const roles = await memberRoles(tx, item.projectId, me.id)
+  const ownerStillMember = item.ownerId === me.id && roles !== null
+  const pmOrLead = await isPmOrLead(tx, me, item)
   if (item.state !== 'active') throw invalidState()
-  if (patch.targetDate === item.targetDate) return
-  await tx.update(workItems).set({ targetDate: patch.targetDate, updatedAt: sql`now()` }).where(eq(workItems.id, workItemId))
-  await recordEvent(ctx, {
-    type: 'work_item.target_date_changed',
-    projectId: item.projectId,
-    workItemId,
-    taskId: null,
-    payload: { from: item.targetDate, to: patch.targetDate },
-  })
+
+  if (patch.targetDate !== undefined && patch.targetDate !== item.targetDate) {
+    if (!ownerStillMember && !pmOrLead) throw forbidden()
+    await tx.update(workItems).set({ targetDate: patch.targetDate, updatedAt: sql`now()` }).where(eq(workItems.id, workItemId))
+    await recordEvent(ctx, {
+      type: 'work_item.target_date_changed',
+      projectId: item.projectId,
+      workItemId,
+      taskId: null,
+      payload: { from: item.targetDate, to: patch.targetDate },
+    })
+  }
+
+  // D1: into or out of a stream of the same project. The PM, or a lead of both the stream it leaves and the one it joins.
+  if (patch.streamId !== undefined && patch.streamId !== item.streamId) {
+    if (patch.streamId) {
+      const [target] = await tx.select({ projectId: streams.projectId }).from(streams).where(eq(streams.id, patch.streamId))
+      if (!target || target.projectId !== item.projectId) throw new HttpError(422, { error: 'invalid_state', reason: 'stream_not_in_project' })
+    }
+    const pm = await isPmOrAdmin(tx, me, item.projectId)
+    const leadsFrom = !item.streamId || (await isStreamLead(tx, me, item))
+    const leadsTo = !patch.streamId || (await isStreamLead(tx, me, { projectId: item.projectId, streamId: patch.streamId }))
+    if (!pm && !(leadsFrom && leadsTo && (item.streamId || patch.streamId))) throw forbidden()
+    await tx.update(workItems).set({ streamId: patch.streamId, updatedAt: sql`now()` }).where(eq(workItems.id, workItemId))
+    await recordEvent(ctx, { type: 'work_item.stream_changed', projectId: item.projectId, workItemId, taskId: null, payload: { from: item.streamId, to: patch.streamId } })
+  }
+
+  // §4.4 / D7: the feature flag and "breaking": the PM or lead, the owner, or a DEV of the project.
+  const flagChanged = patch.featureFlag !== undefined && patch.featureFlag !== item.featureFlag
+  const breakingChanged = patch.breaking !== undefined && patch.breaking !== item.breaking
+  if (flagChanged || breakingChanged) {
+    if (!pmOrLead && !ownerStillMember && !roles?.includes('DEV')) throw forbidden()
+    await tx
+      .update(workItems)
+      .set({ ...(flagChanged ? { featureFlag: patch.featureFlag } : {}), ...(breakingChanged ? { breaking: patch.breaking } : {}), updatedAt: sql`now()` })
+      .where(eq(workItems.id, workItemId))
+    await recordEvent(ctx, {
+      type: 'work_item.flags_changed',
+      projectId: item.projectId,
+      workItemId,
+      taskId: null,
+      payload: { ...(flagChanged ? { featureFlag: { from: item.featureFlag, to: patch.featureFlag } } : {}), ...(breakingChanged ? { breaking: patch.breaking } : {}) },
+    })
+  }
 }
 
 /** The AI runner may still act on the task: open, unassigned and executed by the AI. */
@@ -1447,7 +1502,7 @@ export async function failAiTask(ctx: WorkCtx, taskId: string, reason: string): 
 export async function retryAiTask(ctx: WorkCtx, me: Me, taskId: string): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
-  if (!(await isPmOrAdmin(tx, me, task.projectId))) throw forbidden()
+  if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   if (item.state !== 'active' || !awaitingAi(task)) throw invalidState()
   const def = await definitionOf(tx, item)
   const templateTask = def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)

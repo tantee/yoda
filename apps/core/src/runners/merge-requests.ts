@@ -16,6 +16,7 @@ import { asOwner, lockRunTask, nowOf, type RunnerCtx, type RunnerDeps } from './
 import { lockLiveRun, workable } from './work.js'
 import { isAgentRun } from '../agent-tasks/runs.js'
 import { agentOpenMergeRequest } from '../agent-tasks/write.js'
+import { baseBranchFor } from '../streams/service.js'
 
 export type MrDeps = RunnerDeps & { gitlab: GitLabClient | null; settings?: SettingsStore; outbound?: OutboundPolicy }
 
@@ -89,7 +90,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
       .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, input.repoId)))
     if (!link) throw repoNotFound()
-    return { runId: run.id, taskId: task.id, workItemId: item.id, repo: link.repo, issueIid: link.issueIid }
+    return { runId: run.id, taskId: task.id, workItemId: item.id, repo: link.repo, issueIid: link.issueIid, baseBranch: await baseBranchFor(ctx.tx, item) }
   })
   if ('mrIid' in read) return read
   const { repo } = read
@@ -102,8 +103,10 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
 
   const title = runnerMrText(input.title) || input.sourceBranch
   let created: { number: number; url: string; state: string; headSha: string | null }
+  let target: string | null
   try {
-    const target = repo.defaultBranch ?? (await host.getRepo(repo.externalId)).defaultBranch
+    // D3: a stream-mode item merges into its stream branch.
+    target = read.baseBranch ?? repo.defaultBranch ?? (await host.getRepo(repo.externalId)).defaultBranch
     if (!target) throw invalidBranch('no_default_branch')
     if (input.sourceBranch === target) throw invalidBranch()
     const text = runnerMrText(input.description)
@@ -147,6 +150,8 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       .where(and(eq(mergeRequests.repoId, repo.id), eq(mergeRequests.mrIid, created.number)))
     // The repo was unlinked from the project meanwhile: GitLab has the MR, the portal has nowhere to keep it.
     if (!mr) throw repoNotFound()
+    // §4.3: the branch it merges into, for the health chips until the host is asked.
+    if (!mr.targetBranch && target) await tx.update(mergeRequests).set({ targetBranch: target }).where(eq(mergeRequests.id, mr.id))
     // The run's branch is a record; it is kept even when the run ended while GitLab answered.
     await tx.update(agentRuns).set({ branch: input.sourceBranch }).where(eq(agentRuns.id, read.runId))
     const [seen] = await tx

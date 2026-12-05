@@ -8,7 +8,7 @@ import type { HostFailedCheck } from '../code-hosts/host.js'
 import type { SyncDeps } from '../gitlab/sync.js'
 import type { JobRun } from '../jobs/queue.js'
 import { recordEvent, runWork, type WorkCtx } from './context.js'
-import { definitionOf, isPmOrAdmin, lockItem, memberRoles, progressWorkItem, type WorkItemRow } from './engine.js'
+import { definitionOf, isPmOrLead, lockItem, memberRoles, progressWorkItem, type WorkItemRow } from './engine.js'
 import { createTaskAttempt } from './tasks.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
@@ -81,7 +81,7 @@ export async function reworkCode(ctx: WorkCtx, item: WorkItemRow, cr: CodeReview
 
 /** May `me` send review comments of the item to the AI: a DEV of the project, a PM or admin, or the open review's assignee. */
 export async function maySendComments(tx: Db | Tx, me: Me, item: WorkItemRow, cr: CodeReview | null): Promise<boolean> {
-  if (await isPmOrAdmin(tx as Tx, me, item.projectId)) return true
+  if (await isPmOrLead(tx as Tx, me, item)) return true
   const roles = await memberRoles(tx, item.projectId, me.id)
   if (!roles) return false
   if (roles.includes('DEV')) return true

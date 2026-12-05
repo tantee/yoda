@@ -305,6 +305,61 @@ export class GitLabClient {
     }
   }
 
+  /** A merge request with its target, conflict flag and commits behind its target (large projects §4.3). */
+  mergeRequestHealth(projectId: number, iid: number): Promise<{ target_branch: string; source_branch: string; has_conflicts?: boolean; detailed_merge_status?: string; merge_status?: string; diverged_commits_count?: number | null; sha?: string | null; state: string }> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/merge_requests/${iid}?include_diverged_commits_count=true`)
+  }
+
+  /** Opens a merge request (no source removal) and returns it; used to merge a target into an item branch (D4). */
+  openUpdateMergeRequest(projectId: number, input: { sourceBranch: string; targetBranch: string; title: string }): Promise<{ iid: number }> {
+    return this.request('POST', `/projects/${this.proj(projectId)}/merge_requests`, {
+      source_branch: input.sourceBranch,
+      target_branch: input.targetBranch,
+      title: input.title,
+      remove_source_branch: false,
+      squash: false,
+    })
+  }
+
+  closeMergeRequest(projectId: number, iid: number): Promise<unknown> {
+    return this.request('PUT', `/projects/${this.proj(projectId)}/merge_requests/${iid}`, { state_event: 'close' })
+  }
+
+  /** Merges a merge request (at `sha` when given); GitLab's approval rules and protected branches apply. */
+  mergeMergeRequest(projectId: number, iid: number, input: { sha?: string | null; removeSource: boolean }): Promise<{ state: string; merge_commit_sha?: string | null; sha?: string | null }> {
+    return this.request('PUT', `/projects/${this.proj(projectId)}/merge_requests/${iid}/merge`, {
+      ...(input.sha ? { sha: input.sha } : {}),
+      should_remove_source_branch: input.removeSource,
+      squash: false,
+    })
+  }
+
+  async createBranch(projectId: number, branch: string, ref: string): Promise<{ created: boolean }> {
+    try {
+      await this.request('POST', `/projects/${this.proj(projectId)}/repository/branches?branch=${encodeURIComponent(branch)}&ref=${encodeURIComponent(ref)}`)
+      return { created: true }
+    } catch (err) {
+      if (err instanceof GitLabError && err.status === 400) {
+        // "Branch already exists" is the usual 400: check it is there.
+        await this.request('GET', `/projects/${this.proj(projectId)}/repository/branches/${encodeURIComponent(branch)}`)
+        return { created: false }
+      }
+      throw err
+    }
+  }
+
+  createTag(projectId: number, tag: string, ref: string, message: string): Promise<{ commit?: { id?: string } | null }> {
+    return this.request('POST', `/projects/${this.proj(projectId)}/repository/tags`, { tag_name: tag, ref, message })
+  }
+
+  getTag(projectId: number, tag: string): Promise<{ commit?: { id?: string } | null }> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/repository/tags/${encodeURIComponent(tag)}`)
+  }
+
+  createRelease(projectId: number, input: { tag: string; name: string; description: string }): Promise<{ _links?: { self?: string } | null }> {
+    return this.request('POST', `/projects/${this.proj(projectId)}/releases`, { tag_name: input.tag, name: input.name, description: input.description })
+  }
+
   /** Approves a merge request (at `sha` when given: GitLab refuses if the head moved). */
   async approveMergeRequest(projectId: number, iid: number, sha: string | null): Promise<void> {
     await this.request('POST', `/projects/${this.proj(projectId)}/merge_requests/${iid}/approve`, sha ? { sha } : {})

@@ -16,6 +16,7 @@ import { templateById } from '../workflow/seed.js'
 import { upsertDeployment } from './environments.js'
 import { queueSweepForRepos } from '../test-env/service.js'
 import { inScope, type RepoScope } from '../code-hosts/connections.js'
+import { queueHealth, queueTargetHealth } from '../streams/health.js'
 
 export type WebhookResult = { ok: true; duplicate?: true; ignored?: true }
 
@@ -400,6 +401,10 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
     }
     const mr = row!
     rows.push(mr.id)
+    // Large projects §4.3: an open merge request's health (behind, conflicts, files) follows every event of it.
+    if (mr.state === 'opened') queueHealth(ctx, [mr.id])
+    // A merge moves its target: the other open ones into it are now behind.
+    else if (mr.state === 'merged' && prev?.state !== 'merged') await queueTargetHealth(ctx, repo.id, mr.targetBranch)
     if (!mr.workItemId) continue
     const stateChanged = !prev || prev.state !== mr.state
     const newlyLinked = !prev || prev.workItemId !== mr.workItemId

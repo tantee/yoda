@@ -129,7 +129,27 @@ export interface CodeHost {
   listDir?(repo: HostRepoRef, path: string, ref: string, max: number): Promise<{ entries: HostTreeEntry[]; truncated: boolean }>
   /** Code search in one repo (the host's own index: default branch), at most `max` hits with a short fragment each. */
   searchCode?(repo: HostRepoRef, query: string, max: number): Promise<HostCodeHit[]>
+  /* Large projects phase C (§4.3, §4.4): branch health, update branch (D4), and Yoda's merges, branches and tags (D6). */
+  /** A change request's target branch, how far its branch is behind it, and whether it conflicts (null: not known yet). */
+  changeRequestHealth?(repo: HostRepoRef, n: number): Promise<HostChangeRequestHealth>
+  /**
+   * D4: merges the target into the change request's branch (a merge commit, no force push). `conflicts` when the host
+   * could not merge cleanly (nothing changed then); a host refusal is a `HostError`.
+   */
+  updateChangeRequestBranch?(repo: HostRepoRef, n: number, input: { sourceBranch: string; targetBranch: string; headSha: string | null }): Promise<{ updated: boolean; conflicts: boolean }>
+  /** D6: merges a change request (at `sha` when given). The host's approval rules and protected branches apply: a refusal is a `HostError`. */
+  mergeChangeRequest?(repo: HostRepoRef, n: number, sha: string | null): Promise<{ sha: string | null }>
+  /** Creates `name` from `ref` (stream and release branches); `created: false` when it already exists. */
+  createBranch?(repo: HostRepoRef, name: string, ref: string): Promise<{ created: boolean }>
+  /** Creates the tag `tag` at `ref` (a branch or a commit); returns the commit it points at. */
+  createTag?(repo: HostRepoRef, tag: string, ref: string, message: string): Promise<{ sha: string | null }>
+  /** Creates the host release of an existing tag, with its notes; returns its page. */
+  createRelease?(repo: HostRepoRef, tag: string, name: string, notes: string): Promise<{ url: string | null }>
+  /** The commit a tag points at (a tag a person made by hand); `not_found` when there is no such tag. */
+  tagCommit?(repo: HostRepoRef, tag: string): Promise<string>
 }
+
+export type HostChangeRequestHealth = { targetBranch: string; behindBy: number | null; conflicts: boolean | null; headSha: string | null; state: string }
 
 export type HostFailedCheck = { name: string; url: string | null; log: string }
 

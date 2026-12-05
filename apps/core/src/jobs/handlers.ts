@@ -28,6 +28,8 @@ import { infraReminders } from '../infra/alerts.js'
 import { maintainConversation } from '../secretary/memory.js'
 import { postAgentResult } from '../secretary/agent-result.js'
 import { suggestSteps } from '../workflow/adaptive.js'
+import { refreshMrHealth, sweepMrHealth } from '../streams/health.js'
+import { runReleaseMerge } from '../releases/service.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
@@ -52,6 +54,12 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('gitlab-mr-reconcile', (run) => reconcileMergeRequests(deps, run))
   await deps.jobs.work('code-checks-refresh', (run) => refreshChecks(deps, run))
   await deps.jobs.work('code-auto-fix', (run) => autoFixPipeline(deps, run))
+  await deps.jobs.work('code-mr-health', (run) => refreshMrHealth(deps, run))
+  await deps.jobs.work('code-mr-health-sweep', async (run) => {
+    const n = await sweepMrHealth(deps, run)
+    if (n) console.info(`code-mr-health-sweep: queued ${n} merge request health checks`)
+  })
+  await deps.jobs.work('release-merge', (run) => runReleaseMerge(deps, run))
   await deps.jobs.work('runner-lease-sweep', () => expireLeases(deps))
   await deps.jobs.work('weekly-summary', () => fanOutWeeklySummaries(deps))
   await deps.jobs.work('weekly-summary-project', (run) => weeklySummaryJob(deps, run))

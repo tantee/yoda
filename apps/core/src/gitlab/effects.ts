@@ -204,7 +204,7 @@ async function implementText(tx: Tx, workItemId: string): Promise<string> {
 /** Closed without merge: nothing in the workflow changes; the PMs and whoever does the code hear about it. */
 async function notifyClosed(ctx: WorkCtx, item: WorkItemRow, mr: MrRow): Promise<void> {
   if (item.state !== 'active') return
-  const people = new Set(await projectPms(ctx, item.projectId))
+  const people = new Set(await projectPms(ctx, item.projectId, item.id))
   const impl = await implementTask(ctx.tx, item.id)
   if (impl?.assigneeId) people.add(impl.assigneeId)
   const title = Array.from(`Merge request ถูกปิดโดยไม่ได้ merge: ${mr.path}!${mr.mrIid} ${mr.title}`).slice(0, 300).join('')

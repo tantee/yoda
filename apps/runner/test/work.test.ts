@@ -320,6 +320,34 @@ describe('workTask', () => {
     expect(fake.named('release_task')).toHaveLength(0)
   })
 
+  it('D3: a stream-mode item starts from its stream branch and leaves that branch alone', async () => {
+    // origin has stream/billing one commit ahead of main.
+    git(origin, 'branch', 'stream/billing', 'main')
+    const seed = join(tmp.dir, 'stream-seed')
+    git(tmp.dir, 'clone', '-q', origin, seed)
+    git(seed, 'checkout', '-q', 'stream/billing')
+    writeFileSync(join(seed, 'stream.txt'), 'stream\n')
+    git(seed, 'add', 'stream.txt')
+    git(seed, 'commit', '-q', '-m', 'stream work')
+    git(seed, 'push', '-q', 'origin', 'stream/billing')
+    const streamHead = git(origin, 'rev-parse', 'stream/billing')
+    fake.code = { ...fake.code, repos: [{ ...fake.code.repos[0]!, baseBranch: 'stream/billing' }] }
+    const res = await workTask(
+      {
+        cfg: cfg(),
+        core,
+        executor: fakeExecutor((input) => {
+          expect(git(input.dir, 'show', 'HEAD:stream.txt')).toBe('stream')
+          return commitFile(input)
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res.status).toBe('submitted')
+    expect(git(origin, 'rev-parse', `${BRANCH}~1`)).toBe(streamHead)
+    expect(git(origin, 'rev-parse', 'stream/billing')).toBe(streamHead)
+  })
+
   it('continues the branch a previous run pushed: the next run builds on origin/<branch>', async () => {
     let failMr = true
     fake.override.open_merge_request = () => (failMr ? { error: { code: 'gitlab_unavailable' } } : undefined)
