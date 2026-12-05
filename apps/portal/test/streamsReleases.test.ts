@@ -1,0 +1,74 @@
+// @vitest-environment happy-dom
+import type { MrHealth } from '@yoda/shared'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { computed, onMounted, ref, watch } from 'vue'
+import { createVuetify } from 'vuetify'
+import * as components from 'vuetify/components'
+import * as directives from 'vuetify/directives'
+import MrHealthView from '../app/components/workItem/MrHealth.vue'
+import { useI18n } from './support/imports'
+
+/** Large projects phase C, portal: a merge request's branch health and "อัปเดตจาก main" (D4). */
+
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as never
+
+const health = (o: Partial<MrHealth> = {}): MrHealth => ({ targetBranch: 'main', behindBy: 0, conflicts: false, overlaps: [], checkedAt: '2026-12-05T01:00:00Z', ...o })
+
+function stubApi(handler: (url: string, opts?: { method?: string }) => unknown) {
+  const api = vi.fn(async (url: string, opts?: { method?: string }) => handler(url, opts))
+  vi.stubGlobal('useApi', () => api)
+  vi.stubGlobal('useDateFormat', () => ({ relative: (s: string) => s }))
+  vi.stubGlobal('errorKey', () => 'errors.generic')
+  for (const [k, v] of Object.entries({ ref, computed, watch, onMounted, useI18n })) vi.stubGlobal(k, v)
+  return api
+}
+
+const mountIt = (props: Record<string, unknown>) =>
+  mount(MrHealthView as never, { props: { mergeRequestId: 'm1', open: true, ...props }, global: { plugins: [createVuetify({ components, directives })] }, attachTo: document.body })
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  document.body.innerHTML = ''
+})
+
+describe('MrHealth', () => {
+  it('shows up to date, behind, conflicts and overlaps, and nothing for a closed merge request', async () => {
+    stubApi(() => ({}))
+    let w = mountIt({ health: health() })
+    expect(w.find('[data-testid="mr-health"]').attributes('data-state')).toBe('up_to_date')
+    expect(w.find('[data-testid="mr-update-branch"]').exists()).toBe(false)
+    w = mountIt({ health: health({ behindBy: 4 }), canUpdate: true })
+    expect(w.find('[data-testid="mr-health-chip"]').text()).toBe('health.behind(n=4,branch=main)')
+    expect(w.find('[data-testid="mr-update-branch"]').text()).toBe('health.update(branch=main)')
+    w = mountIt({ health: health({ conflicts: true, overlaps: [{ mergeRequestId: 'x', mrIid: 9, url: 'https://code.example/9', workItemId: null, files: ['src/a.ts'] }] }) })
+    expect(w.find('[data-testid="mr-health"]').attributes('data-state')).toBe('conflicts')
+    expect(w.find('[data-testid="mr-health-overlaps"]').text()).toContain('src/a.ts')
+    const overlap = [{ mergeRequestId: 'x', mrIid: 9, url: 'https://code.example/9', workItemId: null, files: ['src/a.ts'] }]
+    w = mountIt({ health: health({ overlaps: overlap }), canUpdate: true })
+    expect(w.find('[data-testid="mr-health"]').attributes('data-state')).toBe('overlap')
+    expect(w.find('[data-testid="mr-update-branch"]').exists()).toBe(false)
+    w = mountIt({ health: health({ overlaps: overlap, behindBy: 3 }), canUpdate: true })
+    expect(w.find('[data-testid="mr-update-branch"]').exists()).toBe(true)
+    // Behind as well: said too, next to the overlap.
+    expect(w.find('[data-testid="mr-health-behind"]').text()).toBe('health.behind(n=3,branch=main)')
+    w = mountIt({ health: health({ behindBy: 2 }), open: false })
+    expect(w.find('[data-testid="mr-health"]').exists()).toBe(false)
+    w = mountIt({ health: health({ checkedAt: null }) })
+    expect(w.find('[data-testid="mr-health"]').attributes('data-state')).toBe('unknown')
+  })
+
+  it('updates the branch from its target and says when it conflicts', async () => {
+    const api = stubApi(() => ({ updated: false, conflicts: true }))
+    const w = mountIt({ health: health({ behindBy: 1, targetBranch: 'stream/billing' }), canUpdate: true })
+    await w.find('[data-testid="mr-update-branch"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/merge-requests/m1/update-branch', { method: 'POST' })
+    expect(w.find('[data-testid="mr-update-result"]').text()).toBe('health.updateConflicts(branch=stream/billing)')
+    expect(w.emitted('updated')).toHaveLength(1)
+  })
+})
