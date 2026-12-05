@@ -19,7 +19,7 @@ import { and, asc, eq, inArray, lt, sql, type SQL } from 'drizzle-orm'
 import { projectContextBlock } from '../ai/project-context.js'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { agentRuns, agentTasks, aiCalls, codeHostConnections, people, projectMembers, projectRepos, projects, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, aiCalls, codeHostConnections, people, projectMembers, projectRepos, projects, runnerSettings, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { currentEntries, fence, SYSTEM_ME, type RunCode } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
@@ -43,9 +43,11 @@ import { agentTaskFiles } from '../runners/step-files.js'
 import { publicFile } from '../runners/run-files.js'
 import { ownerMayWrite, recordWriteRefused, writeAllowed, writeRunner } from './write.js'
 import { infraChangeBrief, infraPlanSubmitted } from '../infra/changes.js'
+import { RESOLVE_RUNNER_VERSION, resolutionSubmitted, resolvePackInfo } from '../conflicts/service.js'
 
 /** May this runner plan infra changes (its agent gets `propose_infra_change`, runner 1.29+)? */
 const infraPlanRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, INFRA_CHANGE_RUNNER_VERSION)
+const resolveRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, RESOLVE_RUNNER_VERSION)
 import { renderStepFiles, type Me, type StepFile, type StepFileLeftOut } from '@yoda/shared'
 
 type RunRow = typeof agentRuns.$inferSelect
@@ -203,7 +205,9 @@ const isWriteTask = (a: Pick<AgentTaskRow, 'writeRepoId' | 'outputs'>) => !!a.wr
  * checks): a write task not granted, or whose repo the project no longer lets agents write.
  */
 export function agentTaskBlock(a: GateTask, _repos: unknown, writeRepos: string[]): WaitReason | null {
-  if (isWriteTask(a) && (!a.writeRepoId || !a.writeApprovedBy || !writeRepos.includes(a.writeRepoId))) return { code: 'write_not_granted' }
+  // A conflict resolution writes its own resolve branch of any linked repo (phase D): the list does not apply.
+  const listed = a.presetKey === 'resolve-conflicts' || (!!a.writeRepoId && writeRepos.includes(a.writeRepoId))
+  if (isWriteTask(a) && (!a.writeRepoId || !a.writeApprovedBy || !listed)) return { code: 'write_not_granted' }
   return null
 }
 
@@ -218,6 +222,8 @@ export function agentRunnerBlock(a: GateTask, repos: Pick<RepoRow, 'path' | 'web
   if (!a.workItemId && !r.unanchored) return { code: 'runner_version', version: '1.21' }
   // An infra change's plan needs a runner that offers its agent `propose_infra_change` (1.29+).
   if (a.presetKey === 'infra-change' && !infraPlanRunner(r)) return { code: 'runner_version', version: INFRA_CHANGE_RUNNER_VERSION }
+  // A conflict resolution needs a runner that merges, runs the checks and reports them (1.46+).
+  if (a.presetKey === 'resolve-conflicts' && !resolveRunner(r)) return { code: 'runner_version', version: RESOLVE_RUNNER_VERSION }
   // A write task: a runner that may write (`agent-write`, 1.27+, asking for them); its owner a DEV or PM of the project.
   if (isWriteTask(a)) {
     if (!r.write || !writeRunner(r)) return { code: 'runner_no_write' }
@@ -271,6 +277,7 @@ export async function claimAgentTask(
     // A light run (§5.1) is core's own: never a runner's.
     if (row.state !== 'queued' || row.route !== 'runner') throw invalidState('task_unavailable')
     if (row.presetKey === 'infra-change' && !infraPlanRunner(runner)) throw invalidState('task_unavailable')
+    if (row.presetKey === 'resolve-conflicts' && !resolveRunner(runner)) throw invalidState('task_unavailable')
     // A template needs a runner that copies it into in/templates/ (runner 1.30+), unless run text only.
     if (!opts.files && row.fileTemplateId && !row.textOnly) throw invalidState('runner_no_files')
     if (row.workItemId) {
@@ -280,7 +287,7 @@ export async function claimAgentTask(
     // Phase 5: a write task only for a runner that may write, while the project still lets agent tasks write its repo.
     if (row.writeRepoId || row.outputs.includes('merge_request')) {
       if (!writeRunner(runner) || !row.writeRepoId || !row.writeApprovedBy) throw invalidState('task_unavailable')
-      if (!(await writeAllowed(tx, row.projectId, row.writeRepoId))) throw invalidState('repo_write_not_allowed')
+      if (!(await writeAllowed(tx, row.projectId, row.writeRepoId, row.presetKey))) throw invalidState('repo_write_not_allowed')
       if (!(await ownerMayWrite(tx, rc.owner, row.projectId))) throw invalidState('owner_cannot_write')
     }
     const refusal = await checkSafeguards(tx, { runner, owner: rc.owner }, { unattended: runner.mode === 'unattended', projectId: row.projectId, now })
@@ -344,6 +351,12 @@ export type AgentPackInfo = {
   agendaId: string | null
   /** Repo write (phase 5): the one repository the agent may change and the branch the runner pushes; null: read-only. */
   write: { repoId: string; path: string; branch: string } | null
+  /**
+   * A conflict resolution (phase D, runner 1.46+): the runner starts the write branch from `itemBranch` (or continues
+   * it), merges `targetBranch` in, lets the agent resolve the conflicts, runs the checks in its sandbox and reports
+   * them. `checksOnly`: after a person's edit, run the checks on the branch head only (no merge, no agent).
+   */
+  resolve?: { itemBranch: string; targetBranch: string; checksOnly: boolean }
   /** Its files for in/ (runner 1.30+; the template under `templates/`), and what was left out. */
   files: StepFile[]
   filesLeftOut: StepFileLeftOut[]
@@ -376,6 +389,14 @@ export async function getAgentContextPack(
     repos: repos.map((r) => ({ repoId: r.id, path: r.path, webUrl: r.webUrl, defaultBranch: r.defaultBranch, issueIid: null, issueUrl: null, host: hostOf(r.webUrl), connection: r.connection })),
     branch: agentBranch(a.id),
   }
+  const resolve = a.presetKey === 'resolve-conflicts' ? await resolvePackInfo(deps.db, a.id) : undefined
+  if (resolve) {
+    // A conflict resolution runs the repository's checks in the runner's sandbox (D12): the same policy and profile as a code run.
+    const [settings] = await deps.db.select({ allow: runnerSettings.allowUnsandboxedChecks }).from(runnerSettings).where(eq(runnerSettings.id, 1))
+    const profiles = await deps.db.select({ id: projectRepos.id, devProfile: projectRepos.devProfile }).from(projectRepos).where(inArray(projectRepos.id, a.repoIds.length ? a.repoIds : ['00000000-0000-0000-0000-000000000000']))
+    code.repos = code.repos.map((r) => ({ ...r, devProfile: profiles.find((p) => p.id === r.repoId)?.devProfile ?? null }))
+    code.checks = { allowUnsandboxed: settings?.allow ?? false, previewHosts: [] }
+  }
   return {
     text: brief.text,
     code,
@@ -394,6 +415,7 @@ export async function getAgentContextPack(
       filesLeftOut: stepFiles.leftOut,
       agendaId: a.agendaId,
       write: a.writeRepoId && a.writeBranch && a.writeApprovedBy ? { repoId: a.writeRepoId, path: repos.find((r) => r.id === a.writeRepoId)?.path ?? '', branch: a.writeBranch } : null,
+      ...(resolve ? { resolve } : {}),
     },
   }
 }
@@ -702,6 +724,8 @@ export async function agentSubmit(deps: RunnerDeps, rc: RunnerCtx, input: Submit
     })
     // An infra change's plan run (infra assets §6.1): its plan goes to the dry run or to approval.
     await infraPlanSubmitted(ctx, task)
+    // A conflict resolution's run (phase D): its commits, files and checks go on the resolution.
+    await resolutionSubmitted(ctx, task, result)
     return { outcome: 'accepted' as const }
   })
   if (out.refused) {

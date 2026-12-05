@@ -80,6 +80,8 @@ export const MrHealth = z.object({
   /** Other open merge requests into the same target that change the same files ("เสี่ยงชนกัน"). */
   overlaps: z.array(z.object({ mergeRequestId: uuid, mrIid: z.number().int(), url: z.string(), workItemId: uuid.nullable(), files: z.array(z.string()) })),
   checkedAt: z.string().nullable(),
+  /** Phase D (§4.6): the latest assisted conflict resolution of this merge request, if any. */
+  resolution: z.object({ id: uuid, state: z.string() }).nullable().optional(),
 })
 export type MrHealth = z.infer<typeof MrHealth>
 
@@ -181,6 +183,8 @@ export const ReleaseItem = z.object({
   position: z.number().int().nullable(),
   /** Done by hand on the host: Yoda will not merge it. */
   manual: z.boolean(),
+  /** Phase D: carried over from an earlier release of the train (its version), else null. */
+  carriedFrom: z.object({ id: uuid, version: z.string() }).nullable().optional(),
   mrs: z.array(ReleaseMr),
 })
 export type ReleaseItem = z.infer<typeof ReleaseItem>
@@ -216,6 +220,9 @@ export const Release = z.object({
     expiresAt: z.string().nullable(),
   }),
   itemCount: z.number().int(),
+  /** Phase D: the release train that opened it and the departure it is for (ISO), else null. */
+  trainId: uuid.nullable().optional(),
+  departure: z.string().nullable().optional(),
   createdAt: z.string(),
   releasedAt: z.string().nullable(),
 })
@@ -316,5 +323,7 @@ export const ReleaseView = z.object({
   tagBlocked: z.string().nullable(),
   /** The project cuts release branches at freeze. */
   releaseBranches: z.boolean(),
+  /** Phase D: the release train it belongs to. */
+  train: z.object({ id: uuid, name: z.string() }).nullable().optional(),
 })
 export type ReleaseView = z.infer<typeof ReleaseView>

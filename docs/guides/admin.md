@@ -257,6 +257,26 @@ admin checks:
 - **Branch health** is refreshed from webhooks and by a nightly sweep (04:45, `code-mr-health-sweep`); without
   webhooks it is at most a day old.
 
+### Conflict resolution and release trains (1.46)
+
+Both need no setup beyond the runners ([staff guide](staff.md#conflict-resolution-and-release-trains-146)). What an
+admin checks:
+
+- **Runners 1.46 with agent write.** *ให้ AI แก้ conflict* is offered only to runners 1.46.0 or later whose config
+  has `agentWrite` on, as for infrastructure tasks. The agent merges the target into a copy of the item's branch
+  (`yoda/<id>-resolve-<n>`), resolves the conflicted files and opens a merge request into the item's branch, never
+  into `main`. A repository whose git config defines a custom merge driver is refused.
+- **Sandboxed checks.** A person can confirm a resolution only when the repository's dev-profile checks passed in a
+  sandbox at the commit shown. Set `verify` and `verifySandbox` (container) on those runners; host checks count
+  only when **Admin → Runners** allows unsandboxed checks. Without either the resolution stays *needs a person*.
+- **Who confirms.** Not the person who wrote the item's code, nor the requester on a policy workflow, nor whoever
+  asked for the latest checks; into a production-bound branch only a PM or stream lead, and only after the
+  production readiness check passed. The confirmation is bound to both branches' commits and expires after an
+  hour; Yoda merges the resolution's merge request pinned to that commit with the same host token as release
+  merges (Developer, `contents: write`).
+- **Release trains** are set by PMs (or a stream lead for their stream) on the **รุ่น** tab. The
+  `release-train-tick` job runs every 15 minutes; a train never merges or tags by itself.
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat

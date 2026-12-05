@@ -480,7 +480,7 @@ export async function prepareWorkspace(
   cfg: RunnerConfig,
   repo: Repo,
   branch: string,
-  opts: { runId?: string; detach?: boolean } = {},
+  opts: { runId?: string; detach?: boolean; base?: string } = {},
 ): Promise<Workspace> {
   if (!repo.defaultBranch) throw new Error(`${repo.path} has no default branch`)
   checkRunnerBranch(branch, repo.defaultBranch)
@@ -512,7 +512,14 @@ export async function prepareWorkspace(
       () => true,
       () => false,
     ))
-  const base = continued ? remoteBranch : defaultBase
+  // A conflict resolution (phase D) starts from the item branch it resolves, not the default branch.
+  const from = opts.base ? `refs/remotes/origin/${opts.base}` : defaultBase
+  if (opts.base) {
+    await git(clone, ['rev-parse', '--verify', '--quiet', `${from}^{commit}`]).catch(() => {
+      throw new EnvironmentError(`origin/${opts.base} not found in ${repo.path}`)
+    })
+  }
+  const base = continued ? remoteBranch : from
   if (!detach) await env(freeBranch(cfg, clone, branch))
 
   const runDir = join(cfg.workRoot, runId)
@@ -651,6 +658,72 @@ export async function pushBranch(ws: Pick<Workspace, 'dir' | 'gitDir' | 'clone' 
   ).catch(async (err: unknown) => {
     throw await withCredentialHint(err, ws.remoteUrl)
   })
+}
+
+/* ------------------------------------------------ conflict resolution (phase D, runner 1.46) */
+
+export type MergeStart = { itemSha: string; targetSha: string | null; conflicted: string[] }
+
+const unmerged = async (ws: Pick<Workspace, 'dir' | 'gitDir'>) =>
+  (await inWorktree(ws, ['diff', '--name-only', '--diff-filter=U'])).split('\n').filter(Boolean)
+
+const mergeHead = (ws: Pick<Workspace, 'dir' | 'gitDir'>) =>
+  inWorktree(ws, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']).then(
+    (x) => x || null,
+    () => null,
+  )
+
+/**
+ * Merges `origin/<target>` into the worktree's branch without committing (a merge commit later, never a rebase) and
+ * returns the commits and the files git left conflicted. A merge driver configured in the clone is refused: it would
+ * run a command a task could have written there. A worktree already mid-merge (a run continued after a restart) is
+ * read as it is.
+ */
+export async function startMerge(ws: Pick<Workspace, 'dir' | 'gitDir'>, target: string): Promise<MergeStart> {
+  const drivers = await inWorktree(ws, ['config', '--get-regexp', '^merge\\..*\\.driver$']).catch(() => '')
+  if (drivers.trim()) throw new EnvironmentError('the clone configures a git merge driver; the runner does not run it')
+  const itemSha = await inWorktree(ws, ['rev-parse', 'HEAD'])
+  const already = await mergeHead(ws)
+  if (already) return { itemSha, targetSha: already, conflicted: await unmerged(ws) }
+  const targetSha = await inWorktree(ws, ['rev-parse', '--verify', `refs/remotes/origin/${target}^{commit}`])
+  try {
+    await inWorktree(ws, ['merge', '--no-commit', '--no-ff', '--quiet', '--no-edit', targetSha])
+  } catch {
+    // Conflicts end `git merge` with an error; what is unmerged says which files.
+  }
+  if (!(await mergeHead(ws))) {
+    // Nothing to merge (already up to date) or the merge could not start.
+    const ahead = Number(await inWorktree(ws, ['rev-list', '--count', `HEAD..${targetSha}`]))
+    if (ahead > 0) throw new GitError(`git merge of origin/${target} could not start`)
+  }
+  return { itemSha, targetSha, conflicted: await unmerged(ws) }
+}
+
+const MARKER = /^(<{7}|>{7})( |$)|^={7}$/m
+
+/** Files of `paths` that still hold git conflict markers (a resolution that is not finished). */
+export async function filesWithMarkers(dir: string, paths: string[]): Promise<string[]> {
+  const left: string[] = []
+  for (const p of paths) {
+    const text = await readFile(join(dir, p), 'utf8').catch(() => null)
+    if (text !== null && MARKER.test(text)) left.push(p)
+  }
+  return left
+}
+
+/**
+ * Stages everything and makes the merge commit (or a plain commit when git had nothing to merge). Refused while a file
+ * git left conflicted still holds markers or is still unmerged: staging would mark it resolved as it is.
+ */
+export async function finishMerge(ws: Pick<Workspace, 'dir' | 'gitDir'>, message: string, conflicted: string[]): Promise<void> {
+  const marked = await filesWithMarkers(ws.dir, [...new Set([...conflicted, ...(await unmerged(ws))])])
+  if (marked.length) throw new GitError(`conflict markers left in ${marked.slice(0, 5).join(', ')}`)
+  await inWorktree(ws, ['add', '-A'])
+  const left = await unmerged(ws)
+  if (left.length) throw new GitError(`files still unmerged: ${left.slice(0, 5).join(', ')}`)
+  const merging = !!(await mergeHead(ws))
+  if (!merging && !(await inWorktree(ws, ['status', '--porcelain']))) return
+  await inWorktree(ws, ['commit', '--quiet', '--no-verify', '-m', message])
 }
 
 /** Whether HEAD has commits that `base` (e.g. `origin/main`) does not. */

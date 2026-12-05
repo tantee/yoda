@@ -151,7 +151,17 @@ export interface CodeHost {
   branchHead?(repo: HostRepoRef, branch: string): Promise<string>
   /** Whether anyone can read the repository (its releases and their notes): GitLab `public`, GitHub not private. */
   repoIsPublic?(repo: HostRepoRef): Promise<boolean>
+  /* Large projects phase D (§4.5): conflict resolutions. */
+  /**
+   * What `to` changes against `from` (`from..to`, the resolution's own diff), at most `maxFiles` files; `truncated`
+   * when the host or the cap cut the list.
+   */
+  compareDiff?(repo: HostRepoRef, from: string, to: string, maxFiles: number): Promise<{ files: HostDiffFile[]; truncated: boolean }>
+  /** Closes a change request without merging (a rejected resolution). */
+  closeChangeRequest?(repo: HostRepoRef, n: number): Promise<void>
 }
+
+export type HostDiffFile = { path: string; oldPath: string | null; status: 'added' | 'modified' | 'deleted' | 'renamed'; diff: string }
 
 export type HostChangeRequestHealth = { targetBranch: string; behindBy: number | null; conflicts: boolean | null; headSha: string | null; state: string }
 

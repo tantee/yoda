@@ -86,6 +86,8 @@ export type AgentTaskSpec = {
    */
   writeRepoId?: string | null
   writeGrantedBy?: string | null
+  /** The branch it pushes, when the caller names it (a conflict resolution's `yoda/<id8>-resolve-<n>`). */
+  writeBranch?: string
   /** A library template the workflow step names (wins over the preset's). */
   fileTemplateKey?: string | null
 }
@@ -109,7 +111,7 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
   if (writes && (spec.origin !== 'person' || !spec.createdBy)) throw invalidState('write_needs_person')
   if (writes && !writeRepoId) throw unprocessable('write_repo_required')
   if (!writes && spec.writeRepoId) throw unprocessable('write_not_offered')
-  if (writeRepoId && !(await writeAllowed(tx, spec.projectId, writeRepoId))) throw invalidState('repo_write_not_allowed')
+  if (writeRepoId && !(await writeAllowed(tx, spec.projectId, writeRepoId, p.presetKey))) throw invalidState('repo_write_not_allowed')
   const repoIds = p.repos ? (writeRepoId ? [writeRepoId, ...spec.repoIds.filter((r) => r !== writeRepoId)].slice(0, 10) : spec.repoIds) : []
   const exec = (spec.exec ?? p.exec) && p.exec && project.agentExec
   const web = (spec.web ?? p.web) && p.web
@@ -133,7 +135,7 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
   const granted = writeRepoId ? (spec.writeGrantedBy ?? null) : null
   const state = writeRepoId && !granted ? 'approval' : (spec.state ?? 'queued')
   const id = randomUUID()
-  const writeBranch = writeRepoId ? agentWriteBranch(id, spec.goal, p.presetKey) : null
+  const writeBranch = writeRepoId ? (spec.writeBranch ?? agentWriteBranch(id, spec.goal, p.presetKey)) : null
   const timeoutMinutes = Math.min(spec.timeoutMinutes ?? p.timeoutMinutes, AGENT_MAX_TIMEOUT_MINUTES)
   const [row] = await tx
     .insert(agentTasks)

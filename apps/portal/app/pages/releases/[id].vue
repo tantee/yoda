@@ -267,7 +267,7 @@ async function recordManual() {
 const auditText = (e: ReleaseView['audit'][number]) => {
   const p = e.payload as Record<string, unknown>
   const item = e.workItemId ? itemById.value.get(e.workItemId)?.title : null
-  return t(`releases.audit.${e.type.replace('release.', '')}`, { item: item ?? '', version: String(p.version ?? ''), reason: String(p.reason ?? ''), tag: String(p.tag ?? ''), branch: String(p.branch ?? '') })
+  return t(`releases.audit.${e.type.replace('release.', '')}`, { item: item ?? '', version: String(p.version ?? ''), reason: String(p.reason ?? ''), tag: String(p.tag ?? ''), branch: String(p.branch ?? ''), added: String(p.added ?? 0), carried: String(p.carried ?? 0), from: String(p.fromVersion ?? '') })
 }
 
 onMounted(load)
@@ -292,6 +292,8 @@ useLiveEvents((e) => {
         </template>
         <template #meta>
           <v-chip size="small" :color="STATE_COLOR[release.state]" variant="tonal" data-testid="release-state">{{ t(`releases.state.${release.state}`) }}</v-chip>
+          <v-chip v-if="view.train" size="small" variant="outlined" prepend-icon="mdi-train" data-testid="release-train">{{ t('trains.trainChip', { name: view.train.name }) }}</v-chip>
+          <span v-if="release.departure">{{ t('trains.departure', { when: dateTime(release.departure) }) }}</span>
           <span v-if="release.branch" class="d-inline-flex align-center ga-1"><v-icon icon="mdi-source-branch" size="16" aria-hidden="true" /><code>{{ release.branch }}</code></span>
           <span v-if="release.targetDate">{{ t('releases.target', { date: date(release.targetDate) }) }}</span>
           <span v-if="release.releasedAt">{{ t('releases.releasedOn', { date: date(release.releasedAt) }) }}</span>
@@ -334,6 +336,7 @@ useLiveEvents((e) => {
                     <v-chip v-if="i.featureFlag" size="x-small" variant="tonal" prepend-icon="mdi-flag-outline"><code>{{ i.featureFlag }}</code></v-chip>
                     <v-chip v-if="i.breaking" size="x-small" color="warning" variant="tonal">{{ t('streams.breakingChip') }}</v-chip>
                     <v-chip v-if="i.manual" size="x-small" variant="tonal">{{ t('releases.manualChip') }}</v-chip>
+                    <v-chip v-if="i.carriedFrom" size="x-small" variant="tonal" color="info" prepend-icon="mdi-redo" data-testid="release-item-carried">{{ t('trains.carried', { version: i.carriedFrom.version }) }}</v-chip>
                     <span v-if="i.stepName" class="text-caption text-medium-emphasis">{{ t('releases.inStep', { step: i.stepName }) }}</span>
                   </div>
                 </div>

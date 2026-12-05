@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ResolutionReport } from './conflicts.js'
 
 const uuid = z.string().uuid()
 const Localized = z.object({ th: z.string(), en: z.string() })
@@ -121,6 +122,7 @@ export const AgentPresetKey = z.enum([
   'tests',
   'research',
   'infra-change',
+  'resolve-conflicts',
 ])
 export type AgentPresetKey = z.infer<typeof AgentPresetKey>
 
@@ -455,6 +457,26 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     maxCostUsd: 2,
     write: true,
   },
+  'resolve-conflicts': {
+    key: 'resolve-conflicts',
+    title: { th: 'แก้ conflict ด้วย AI', en: 'Resolve conflicts' },
+    description: {
+      th: 'รวมสาขาปลายทางเข้าสำเนาของสาขางานแล้วแก้ไฟล์ที่ชนกัน รันการตรวจในแซนด์บ็อกซ์ และเปิด merge request ของการแก้ให้คนดูและยืนยันก่อน Yoda จะ merge',
+      en: 'Merge the target into a copy of the item branch, resolve the conflicted files, run the checks in the sandbox and open a resolution merge request for a person to review and confirm before Yoda merges it.',
+    },
+    instructions: [
+      'You resolve merge conflicts in one repository. The runner has already merged the target branch into your branch: the conflicted files contain conflict markers (<<<<<<<, =======, >>>>>>>). Edit only those files, unless a change elsewhere is needed for the merged code to build.',
+      'Keep the intent of both sides. Read both merge requests and both work items in your context: the item branch is the work being delivered, the target branch is what others already merged. Prefer keeping both changes; when they cannot both stay, keep the target\'s behaviour unless the item exists to change it, and say why.',
+      'Remove every conflict marker. Do not reformat, rename or refactor anything else; do not change tests to make them pass. Do not run git commands: the runner commits, runs the checks and pushes.',
+      'Report, for every conflicted file, one line `path: how you resolved it` (for example "kept both: …", "took main\'s version because …"). If you are not sure a resolution is right, say so and set confidence to low: a person then decides.',
+    ].join('\n'),
+    outputs: ['report', 'merge_request'],
+    exec: false,
+    repos: true,
+    timeoutMinutes: 30,
+    maxCostUsd: 2,
+    write: true,
+  },
   research: {
     key: 'research',
     title: { th: 'ค้นคว้าข้อมูล', en: 'Research' },
@@ -496,7 +518,7 @@ export function agentWriteBranch(taskId: string, goal: string, presetKey: string
   return `yoda/${presetKey === 'infra-change' ? 'infra' : 'agent'}-${hex}-${slug}`
 }
 /** The branches a write task may push: `yoda/agent-<8 hex>-<slug>`, or `yoda/infra-…` for an infra change (core checks it). */
-export const AGENT_WRITE_BRANCH = /^yoda\/(agent|infra)-[0-9a-f]{8}-[a-z0-9-]{1,60}$/
+export const AGENT_WRITE_BRANCH = /^yoda\/((agent|infra)-[0-9a-f]{8}-[a-z0-9-]{1,60}|[0-9a-f]{8}-resolve-[0-9]{1,3})$/
 
 /** The formats a built-in preset may hand back (the first is its default). */
 export const presetFormats = (key: AgentPresetKey): ArtifactFormat[] => AGENT_PRESETS[key].formats ?? []
@@ -671,6 +693,8 @@ export const AgentResult = z.object({
    * a proposal a person records on its discussion; never recorded directly.
    */
   decisions: z.array(AgentDecision).max(20).default([]),
+  /** A `resolve-conflicts` run (phase D, runner 1.46+): the commits, the resolved files and the checks at the head. */
+  resolution: ResolutionReport.optional(),
 })
 export type AgentResult = z.infer<typeof AgentResult>
 

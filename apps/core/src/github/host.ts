@@ -1,5 +1,5 @@
 import type { PipelineStatus } from '@yoda/shared'
-import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth } from '../code-hosts/host.js'
+import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile } from '../code-hosts/host.js'
 import { CORE_PERMISSIONS, GitHubError, type GitHubAs, type GitHubClient } from './client.js'
 
 /**
@@ -437,6 +437,26 @@ export class GitHubHost implements CodeHost {
   async branchHead(repo: HostRepoRef, branch: string): Promise<string> {
     const ref = (await this.client.request<{ object: { sha: string } }>('GET', `/repos/${enc(repo.path)}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, undefined, { as: this.as(repo) })).data
     return ref.object.sha
+  }
+
+  async compareDiff(repo: HostRepoRef, from: string, to: string, maxFiles: number): Promise<{ files: HostDiffFile[]; truncated: boolean }> {
+    type GhFile = { filename: string; previous_filename?: string; status: string; patch?: string }
+    const cmp = (await this.client.request<{ files?: GhFile[] }>('GET', `/repos/${enc(repo.path)}/compare/${encodeURIComponent(from)}...${encodeURIComponent(to)}`, undefined, { as: this.as(repo) })).data
+    const list = cmp.files ?? []
+    const files = list.slice(0, maxFiles).map(
+      (f): HostDiffFile => ({
+        path: f.filename,
+        oldPath: f.previous_filename ?? null,
+        status: f.status === 'added' ? 'added' : f.status === 'removed' ? 'deleted' : f.status === 'renamed' ? 'renamed' : 'modified',
+        diff: f.patch ?? '',
+      }),
+    )
+    // GitHub lists at most 300 files in a compare.
+    return { files, truncated: list.length > maxFiles || list.length >= 300 }
+  }
+
+  async closeChangeRequest(repo: HostRepoRef, n: number): Promise<void> {
+    await this.client.request('PATCH', `/repos/${enc(repo.path)}/pulls/${n}`, { state: 'closed' }, { as: this.asWrite(repo) })
   }
 
   async repoIsPublic(repo: HostRepoRef): Promise<boolean> {

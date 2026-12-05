@@ -8,6 +8,9 @@ import type { RunCode } from '../src/core.js'
 import {
   commitLeftovers,
   credentialedGitEnv,
+  filesWithMarkers,
+  finishMerge,
+  startMerge,
   credentialHint,
   EnvironmentError,
   hasNewCommits,
@@ -467,6 +470,60 @@ describe('continuing a pushed branch', () => {
       expect(git(origin, 'rev-parse', `${branch}~1`)).toBe(pushed)
     } finally {
       await second.cleanup()
+    }
+  })
+})
+
+describe('conflict resolution (phase D)', () => {
+  it('starts the resolve branch from the item branch, merges the target in, lists the conflicts, commits once they are resolved', async () => {
+    // The item branch and main both change shared.txt: a conflict.
+    const other = join(tmp.dir, 'resolve-src')
+    git(tmp.dir, 'clone', '-q', origin, other)
+    writeFileSync(join(other, 'shared.txt'), 'base\n')
+    git(other, 'add', 'shared.txt')
+    git(other, 'commit', '-q', '-m', 'base')
+    git(other, 'push', '-q', 'origin', 'main')
+    git(other, 'checkout', '-q', '-b', 'yoda/abcd1234-dose')
+    writeFileSync(join(other, 'shared.txt'), 'item\n')
+    git(other, 'commit', '-q', '-am', 'item change')
+    git(other, 'push', '-q', 'origin', 'yoda/abcd1234-dose')
+    const itemSha = git(other, 'rev-parse', 'HEAD')
+    git(other, 'checkout', '-q', 'main')
+    writeFileSync(join(other, 'shared.txt'), 'main\n')
+    git(other, 'commit', '-q', '-am', 'main change')
+    git(other, 'push', '-q', 'origin', 'main')
+    const targetSha = git(other, 'rev-parse', 'HEAD')
+
+    const branch = 'yoda/abcd1234-resolve-1'
+    const ws = await prepareWorkspace(cfgWith({ 'group/demo': { clonePath: clone } }), repo(), branch, { runId: '00000000-0000-4000-8000-0000000000d1', base: 'yoda/abcd1234-dose' })
+    try {
+      expect(git(ws.dir, 'rev-parse', 'HEAD')).toBe(itemSha)
+      const m = await startMerge(ws, 'main')
+      expect(m).toEqual({ itemSha, targetSha, conflicted: ['shared.txt'] })
+      // A run continued mid-merge reads the same.
+      expect(await startMerge(ws, 'main')).toEqual(m)
+      expect(await filesWithMarkers(ws.dir, m.conflicted)).toEqual(['shared.txt'])
+      await expect(finishMerge(ws, 'merge', m.conflicted)).rejects.toThrow(/conflict markers left in shared.txt/)
+      writeFileSync(join(ws.dir, 'shared.txt'), 'item and main\n')
+      expect(await filesWithMarkers(ws.dir, m.conflicted)).toEqual([])
+      await finishMerge(ws, 'Merge main into yoda/abcd1234-dose', m.conflicted)
+      expect(git(ws.dir, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1)).toEqual([itemSha, targetSha])
+      expect(await hasNewCommits(ws, 'origin/yoda/abcd1234-dose')).toBe(true)
+      await pushBranch(ws, branch, 'main')
+      expect(git(origin, 'rev-parse', branch)).toBe(git(ws.dir, 'rev-parse', 'HEAD'))
+    } finally {
+      await ws.cleanup()
+    }
+  })
+
+  it('refuses a merge driver configured in the clone (a command a task could have written)', async () => {
+    const ws = await prepareWorkspace(cfgWith({ 'group/demo': { clonePath: clone } }), repo(), 'yoda/abcd1234-resolve-2', { runId: '00000000-0000-4000-8000-0000000000d2', base: 'yoda/abcd1234-dose' })
+    git(clone, 'config', 'merge.evil.driver', 'touch /tmp/pwned')
+    try {
+      await expect(startMerge(ws, 'main')).rejects.toBeInstanceOf(EnvironmentError)
+    } finally {
+      git(clone, 'config', '--unset', 'merge.evil.driver')
+      await ws.cleanup()
     }
   })
 })

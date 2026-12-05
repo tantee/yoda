@@ -737,7 +737,23 @@
       "merge_done": "merge ของรุ่นครบ",
       "tagged": "ติดแท็กรุ่น",
       "tag_recorded": "บันทึกแท็กที่ทำเอง",
-      "released": "ออกรุ่นแล้ว"
+      "released": "ออกรุ่นแล้ว",
+      "train_created": "สร้างรถไฟรุ่น",
+      "train_updated": "แก้ไขรถไฟรุ่น",
+      "train_opened": "รถไฟรุ่นเปิดรุ่นใหม่",
+      "item_carried_over": "ยกงานมาจากรุ่นก่อน",
+      "train_departing": "รถไฟรุ่นถึงเวลาออก"
+    },
+    "conflict": {
+      "resolution_requested": "ขอให้ AI แก้ conflict",
+      "resolution_proposed": "AI เสนอวิธีแก้ conflict",
+      "checks_requested": "สั่งตรวจวิธีแก้ conflict ใหม่",
+      "resolution_confirmed": "ยืนยันวิธีแก้ conflict",
+      "resolution_applied": "Yoda ใช้วิธีแก้ conflict กับสาขาของงานแล้ว",
+      "resolution_apply_stopped": "การใช้วิธีแก้ conflict หยุด",
+      "resolution_rejected": "ไม่รับวิธีแก้ conflict",
+      "resolution_manual": "แก้ conflict เองบนโฮสต์",
+      "resolution_failed": "AI แก้ conflict ไม่สำเร็จ"
     }
   },
   "knowledge": {
@@ -1105,7 +1121,8 @@
       "budget_alert": "แจ้งเตือนงบประมาณ AI",
       "discussion": "ประเด็นหารือ",
       "security_alert": "แจ้งเตือนความปลอดภัย (การใช้บัญชีฉุกเฉิน)",
-      "infra_alert": "แจ้งเตือนโครงสร้างพื้นฐาน (ค่าไม่ตรง ใบรับรอง สำรองข้อมูล)"
+      "infra_alert": "แจ้งเตือนโครงสร้างพื้นฐาน (ค่าไม่ตรง ใบรับรอง สำรองข้อมูล)",
+      "release_update": "ความคืบหน้ารุ่นและรถไฟรุ่น"
     },
     "channels": {
       "email": "อีเมล",
@@ -5647,7 +5664,11 @@
     "updateConflicts": "รวม {branch} ไม่ได้เพราะไฟล์ชนกัน — ให้ DEV แก้ conflict ในสาขาของงาน",
     "updateNothing": "ไม่มีอะไรต้องอัปเดต",
     "updateHostError": "โฮสต์โค้ดไม่ยอมอัปเดตสาขา (สิทธิ์หรือสาขาที่ป้องกันไว้)",
-    "overlapWith": "แก้ไฟล์เดียวกับ"
+    "overlapWith": "แก้ไฟล์เดียวกับ",
+    "resolve": "ให้ AI แก้ conflict",
+    "resolveRequested": "ส่งให้ AI แก้ conflict แล้ว — runner จะเสนอวิธีแก้ให้คนตรวจ",
+    "resolution": "วิธีแก้ conflict: {state}",
+    "openResolution": "ดูวิธีแก้"
   },
   "streams": {
     "general": "ทั่วไป (ไม่มีสายงาน)",
@@ -5781,7 +5802,8 @@
       "not_confirmed": "ยังไม่ได้ยืนยัน commit — ต้องยืนยันใหม่",
       "merged_outside": "merge บนโฮสต์ไปแล้วนอก Yoda — ต้องยืนยันใหม่",
       "production_gate": "ยังไม่ผ่านด่าน production (ตรวจความพร้อม production และต้องมีสองคน)",
-      "not_in_release": "งานไม่อยู่ในรุ่นนี้แล้ว"
+      "not_in_release": "งานไม่อยู่ในรุ่นนี้แล้ว",
+      "resolution_proposed": "AI เสนอวิธีแก้ conflict แล้ว รอคนยืนยัน"
     },
     "hold": "พักไว้",
     "unhold": "นำกลับเข้ารุ่น",
@@ -5895,11 +5917,144 @@
       "merge_done": "merge ครบตามแผน",
       "tagged": "ติดแท็ก {tag}",
       "tag_recorded": "บันทึกแท็กที่ทำเอง {tag}",
-      "released": "ออกรุ่น {tag}"
+      "released": "ออกรุ่น {tag}",
+      "train_opened": "รถไฟเปิดรุ่นนี้ (พร้อม {added}, ยกมา {carried})",
+      "item_carried_over": "ยก {item} มาจาก v{from}",
+      "train_departing": "ถึงเวลาออกของรถไฟ"
     },
     "confirmPmOnly": "PM หรือผู้ดูแลระบบเป็นคนยืนยัน merge",
     "confirmCommits": "ยืนยันที่ commit ที่แสดงอยู่ ถ้ามี push ใหม่หรือเกิน {minutes} นาที Yoda จะหยุดและให้ยืนยันใหม่",
     "publicAck": "รับทราบว่า changelog จะเปิดเผยต่อสาธารณะ",
     "tagPinned": "แท็กจะชี้ที่ commit ของการ merge ล่าสุดของรุ่นนี้เท่านั้น"
+  },
+  "conflicts": {
+    "title": "วิธีแก้ conflict",
+    "intro": "AI ของ runner รวม {target} เข้าสำเนาของสาขางาน แก้ไฟล์ที่ชน และรันการตรวจใน sandbox — คนตรวจ diff แล้วยืนยัน แก้เอง ไม่รับ หรือแก้เองบนโฮสต์ Yoda จะ merge วิธีแก้เข้าสาขาของงานก็ต่อเมื่อมีคนยืนยันเท่านั้น",
+    "attempt": "ครั้งที่ {n}",
+    "mr": "MR ของงาน",
+    "resolutionMr": "MR วิธีแก้",
+    "branches": "{branch} → {item}",
+    "requestedBy": "ขอโดย {name}",
+    "state": {
+      "requested": "AI กำลังแก้",
+      "checking": "กำลังตรวจใหม่",
+      "proposed": "รอคนยืนยัน",
+      "needs_attention": "ต้องให้คนดู",
+      "applying": "กำลังใช้วิธีแก้",
+      "applied": "ใช้แล้ว",
+      "rejected": "ไม่รับ",
+      "manual": "แก้เองบนโฮสต์",
+      "failed": "ไม่สำเร็จ",
+      "superseded": "มีครั้งใหม่แทน"
+    },
+    "confidence": {
+      "high": "AI มั่นใจสูง",
+      "medium": "AI มั่นใจปานกลาง",
+      "low": "AI ไม่มั่นใจ"
+    },
+    "checks": "การตรวจใน sandbox",
+    "checksAt": "ที่ commit {sha}",
+    "checksStale": "มี commit ใหม่หลังการตรวจ — ต้องตรวจใหม่",
+    "sandbox": {
+      "container": "container แยก",
+      "host": "เครื่อง runner (แอดมินอนุญาต)",
+      "off": "ไม่ได้รัน"
+    },
+    "checkStatus": {
+      "passing": "ผ่าน",
+      "failing": "ไม่ผ่าน",
+      "not_run": "ไม่ได้รัน"
+    },
+    "files": "ไฟล์ที่เปลี่ยน ({n})",
+    "conflicted": "เคยชน",
+    "noteLabel": "AI แก้อย่างไร",
+    "noFiles": "ไม่มีไฟล์ให้แสดง",
+    "diffCut": "diff ยาวเกิน แสดงบางส่วน — ดูทั้งหมดใน MR",
+    "filesTruncated": "ไฟล์มากเกิน แสดง {n} ไฟล์แรก",
+    "filesError": "อ่าน diff จากโฮสต์ไม่ได้ ({reason})",
+    "summary": "สรุปจาก AI",
+    "confirm": "ยืนยันและใช้วิธีแก้นี้",
+    "confirmTitle": "ยืนยันวิธีแก้ conflict",
+    "confirmText": "Yoda จะ merge MR !{iid} ({sha}) เข้า {item} ตรงตาม commit ที่เห็นนี้ ภายใน {minutes} นาที หากมี push ใหม่ต้องยืนยันใหม่",
+    "confirmGo": "ยืนยัน",
+    "edit": "แก้เอง",
+    "editHint": "push การแก้ของคุณเข้า {branch} แล้วกด “ตรวจใหม่” — ยืนยันได้เมื่อการตรวจผ่านที่ commit ล่าสุด และคนยืนยันต้องไม่ใช่คนแก้",
+    "recheck": "ตรวจใหม่",
+    "reject": "ไม่รับ",
+    "rejectTitle": "ไม่รับวิธีแก้นี้",
+    "manual": "แก้เองบนโฮสต์",
+    "manualTitle": "แก้ conflict เองบนโฮสต์",
+    "reason": "เหตุผล",
+    "reasonRequired": "ต้องระบุเหตุผล",
+    "send": "บันทึก",
+    "confirmed": "ยืนยันแล้ว — Yoda กำลัง merge",
+    "confirmedBy": "ยืนยันโดย {name} เมื่อ {when} (หมดอายุ {expires})",
+    "agentTask": "งาน AI",
+    "blocked": {
+      "checks_failed": "การตรวจไม่ผ่าน",
+      "checks_not_run": "ยังไม่ได้รันการตรวจ",
+      "checks_stale": "มี commit ใหม่หลังการตรวจ — กด “ตรวจใหม่”",
+      "checks_unsandboxed": "การตรวจไม่ได้รันใน sandbox",
+      "low_confidence": "AI ไม่มั่นใจ — แก้เองแล้วตรวจใหม่ หรือแก้บนโฮสต์",
+      "not_independent": "คนยืนยันต้องไม่ใช่คนเขียนโค้ด ผู้ขอ หรือคนที่แก้วิธีนี้",
+      "role": "ต้องเป็น DEV, PM หรือหัวหน้าสายงาน",
+      "production_gate": "สาขาปลายทางเป็น production: ต้องเป็น PM/หัวหน้าสายงาน และผ่านการตรวจความพร้อม production",
+      "head_unknown": "อ่าน commit ล่าสุดจากโฮสต์ไม่ได้",
+      "not_ready": "ยังไม่มี MR วิธีแก้",
+      "needs_attention": "ต้องให้คนดู",
+      "no_report": "runner ไม่ได้ส่งผลการแก้",
+      "no_merge_request": "ไม่ได้เปิด MR วิธีแก้",
+      "checks_run_failed": "การตรวจใหม่ล้มเหลว",
+      "head_moved": "มี push ใหม่หลังยืนยัน — ยืนยันใหม่",
+      "item_moved": "สาขาของงานเปลี่ยนหลังเสนอ — ขอให้ AI แก้ใหม่",
+      "confirmation_expired": "การยืนยันหมดอายุ — ยืนยันใหม่",
+      "confirmer_role": "คนที่ยืนยันไม่มีสิทธิ์แล้ว",
+      "stale_resolution": "commit ที่เห็นไม่ใช่ล่าสุด — โหลดหน้าใหม่"
+    },
+    "audit": "บันทึก",
+    "noAudit": "ยังไม่มีบันทึก",
+    "back": "กลับไปที่งาน",
+    "openMr": "เปิด MR"
+  },
+  "trains": {
+    "title": "รถไฟรุ่น",
+    "intro": "ตั้งรอบออกรุ่นตามตาราง — ก่อนถึงเวลาออก Yoda เปิดรุ่นพร้อมงานที่พร้อมแล้ว ยกงานที่รุ่นก่อนพักไว้หรือยังไม่ merge มาด้วย และแจ้ง PM กับหัวหน้าสายงาน การ merge และติดแท็กยังต้องให้คนยืนยันเหมือนเดิม",
+    "new": "ตั้งรถไฟรุ่น",
+    "empty": "ยังไม่มีรถไฟรุ่น",
+    "name": "ชื่อ",
+    "stream": "สายงาน",
+    "wholeProject": "ทั้งโครงการ",
+    "cadence": "รอบ",
+    "cadences": {
+      "weekly": "ทุกสัปดาห์",
+      "biweekly": "ทุกสองสัปดาห์",
+      "monthly": "ทุกเดือน"
+    },
+    "day": "วัน",
+    "dayOfMonth": "วันที่",
+    "time": "เวลาออก (เวลาไทย)",
+    "leadDays": "เปิดรุ่นก่อนออก (วัน)",
+    "active": "เปิดใช้",
+    "paused": "หยุดไว้",
+    "next": "ออกครั้งถัดไป {when}",
+    "open": "รุ่นที่เปิดอยู่: v{version} ({n} งาน)",
+    "weekdays": {
+      "1": "จันทร์",
+      "2": "อังคาร",
+      "3": "พุธ",
+      "4": "พฤหัสบดี",
+      "5": "ศุกร์",
+      "6": "เสาร์",
+      "7": "อาทิตย์"
+    },
+    "every": "{cadence} วัน{day} {time}",
+    "everyMonth": "ทุกเดือน วันที่ {day} {time}",
+    "save": "บันทึก",
+    "pause": "หยุด",
+    "resume": "เปิดใช้",
+    "edit": "แก้ไข",
+    "carried": "ยกมาจาก v{version}",
+    "trainChip": "รถไฟ {name}",
+    "departure": "ออก {when}"
   }
 }

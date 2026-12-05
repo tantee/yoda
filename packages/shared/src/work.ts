@@ -800,6 +800,11 @@ export const EventType = z.enum([
   'release.created', 'release.updated', 'release.item_added', 'release.item_removed', 'release.item_held', 'release.item_unheld',
   'release.frozen', 'release.plan_confirmed', 'release.merged', 'release.merge_stopped', 'release.merge_done',
   'release.tagged', 'release.tag_recorded', 'release.released',
+  // Large projects phase D: assisted conflict resolution (§4.6, D5 as the owner changed it) and the release train.
+  'conflict.resolution_requested', 'conflict.resolution_proposed', 'conflict.checks_requested', 'conflict.resolution_confirmed',
+  'conflict.resolution_applied', 'conflict.resolution_apply_stopped', 'conflict.resolution_rejected', 'conflict.resolution_manual',
+  'conflict.resolution_failed',
+  'release.train_created', 'release.train_updated', 'release.train_opened', 'release.item_carried_over', 'release.train_departing',
 ])
 export type EventType = z.infer<typeof EventType>
 

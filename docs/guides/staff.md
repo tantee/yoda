@@ -336,7 +336,7 @@ project without streams works as before.
   *conflicts with main*, or *may conflict with other work* (another open merge request changes the same files, listed
   under it). It is checked when the merge request changes, when something merges into its target, and every night.
   **อัปเดตจาก main** (DEV, PM or the stream lead) merges the target into the item's branch, and the pipeline runs
-  again. A conflict is shown, not fixed: a DEV resolves it on the branch.
+  again. A conflict is shown; since 1.46 an AI can propose its resolution for a person to confirm (below).
 
 ![Branch health on the Code card: overlap, commits behind and the update button](../images/staff-mr-health.webp)
 
@@ -368,6 +368,47 @@ project without streams works as before.
   creates the release page on the host with the changelog. A public repository asks you to acknowledge first that the
   changelog will be public. A tag made by hand on the host can be recorded instead. The page's
   audit lists every action and who did it.
+
+### Conflict resolution and release trains (1.46)
+
+**When a merge request conflicts**, its Code card (and the release page) shows **ให้ AI แก้ conflict**. Press it (a
+DEV, the PM or the stream lead) and a runner agent:
+
+1. copies the item's branch to `yoda/<id>-resolve-<n>` and merges the target (`main` or the stream branch) into it;
+2. edits each conflicted file so both sides' intent is kept, and writes one line per file on how it did it;
+3. runs the repository's checks in the runner's sandbox, pushes, and opens a **resolution merge request into the
+   item's branch** (never into `main`).
+
+Nothing reaches the item's branch yet. The **resolution page** shows the diff (the conflicted files first, each with
+the AI's note), the commits, the AI's confidence and the checks with where they ran.
+
+![A proposed resolution: the diff with the AI's note per file, the sandboxed checks and Confirm](../images/staff-conflict-resolution.webp)
+
+- **ยืนยันและใช้วิธีแก้นี้** is open when the checks passed in a sandbox at the commit shown, and only to someone who
+  did not write the item's code (nor requested it, on a policy workflow, nor edited this resolution). Yoda then merges
+  the resolution merge request into the item's branch at exactly that commit. If anyone pushes to either branch, or
+  an hour passes, it stops and asks you to confirm again. Into a production branch the PM or stream lead confirms,
+  and the repository's production readiness check must have passed.
+- **แก้เอง**: push your fix to the resolve branch, then press **ตรวจใหม่**. The runner runs the checks again (no AI) and
+  confirm waits for them to pass at your commit; someone else confirms.
+- **ไม่รับ** closes the resolution merge request (with your reason); **แก้เองบนโฮสต์** records that you resolve it by
+  hand on GitLab or GitHub. You can ask the AI again afterwards.
+- When the checks failed, did not run, or the AI was unsure, the page says *ต้องให้คนดู* with the reason and confirm
+  stays off until an edit passes the checks.
+- After a resolution is applied, the code review still counts: Yoda knows the new commit came from a resolution a
+  second person confirmed.
+
+**Release trains** (*รถไฟรุ่น*) ship on a schedule. On the **รุ่น** tab a PM (or a stream lead, for their stream) sets
+**ตั้งรถไฟรุ่น**: weekly, every two weeks or monthly, the day, the departure time (Thai time) and how many days ahead
+the release opens.
+
+![Release trains on the releases tab: schedule, next departure and the open release](../images/staff-release-trains.webp)
+
+- That many days before each departure Yoda opens the train's release (the next version) with the items of the
+  project or stream that are ready to merge or already merged and not in a release, and **carries over** what the
+  last release held or did not merge (marked *ยกมาจาก vX*; its hold is lifted, decide again).
+- The PM and the stream lead get a notification when the release opens and when the train departs.
+- The train only plans: you still confirm the merge order and the tag on the release page as before.
 
 ### Shared work (งานส่วนกลาง) (1.43)
 

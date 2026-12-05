@@ -6,6 +6,10 @@ import {
   ReleaseItemsAdd,
   ReleasePatch,
   ReleaseTagInput,
+  ReleaseTrainInput,
+  ReleaseTrainPatch,
+  ResolutionConfirmInput,
+  ResolutionReasonInput,
   StreamCreate,
   StreamPatch,
 } from '@yoda/shared'
@@ -15,6 +19,8 @@ import { requireStaff } from '../auth/plugin.js'
 import { draftChangelog } from '../releases/changelog.js'
 import { addItems, confirmPlan, createRelease, freezeRelease, holdItem, patchRelease, recordManualTag, removeItem, stopMerge, tagRelease } from '../releases/service.js'
 import { listReleases, releaseView } from '../releases/view.js'
+import { createTrain, getTrain, listTrains, patchTrain } from '../releases/trains.js'
+import { confirmResolution, markManual, recheckResolution, rejectResolution, requestResolution, resolutionView } from '../conflicts/service.js'
 import { updateBranch } from '../streams/health.js'
 import { createStream, createStreamBranch, getStream, listStreams, patchStream } from '../streams/service.js'
 import { runWork } from '../work/context.js'
@@ -65,6 +71,79 @@ export function streamReleaseRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     return updateBranch(app.deps, request.me, id)
+  })
+
+  /* ------------------------------------------- conflict resolutions (phase D) */
+  /** A runner agent proposes a resolution of the merge request's conflicts (a resolve branch and its MR). */
+  app.post('/merge-requests/:id/resolve-conflicts', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const rid = await requestResolution(app.deps, request.me, id)
+    return reply.status(201).send(await resolutionView(app.deps, request.me, rid))
+  })
+
+  app.get('/conflict-resolutions/:id', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return resolutionView(app.deps, request.me, id)
+  })
+
+  /** A person confirms the diff they saw (its commits); Yoda then merges it into the item branch (job). */
+  app.post('/conflict-resolutions/:id/confirm', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = ResolutionConfirmInput.parse(request.body)
+    await confirmResolution(app.deps, request.me, id, body)
+    return resolutionView(app.deps, request.me, id)
+  })
+
+  app.post('/conflict-resolutions/:id/reject', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = ResolutionReasonInput.parse(request.body)
+    await rejectResolution(app.deps, request.me, id, body.reason)
+    return resolutionView(app.deps, request.me, id)
+  })
+
+  app.post('/conflict-resolutions/:id/manual', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = ResolutionReasonInput.parse(request.body)
+    await markManual(app.deps, request.me, id, body.reason)
+    return resolutionView(app.deps, request.me, id)
+  })
+
+  /** After a person's edit on the resolve branch: the sandboxed checks run again at its head. */
+  app.post('/conflict-resolutions/:id/recheck', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await recheckResolution(app.deps, request.me, id)
+    return resolutionView(app.deps, request.me, id)
+  })
+
+  /* ------------------------------------------------ release trains (phase D) */
+  app.get('/projects/:id/release-trains', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return listTrains(db(), request.me, id)
+  })
+
+  app.post('/projects/:id/release-trains', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = ReleaseTrainInput.parse(request.body)
+    const me = request.me
+    const tid = await runWork(app.deps, asPerson(me.id), (ctx) => createTrain(ctx, me, id, body))
+    return reply.status(201).send(await getTrain(db(), me, tid))
+  })
+
+  app.patch('/release-trains/:id', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = ReleaseTrainPatch.parse(request.body)
+    const me = request.me
+    await runWork(app.deps, asPerson(me.id), (ctx) => patchTrain(ctx, me, id, body))
+    return getTrain(db(), me, id)
   })
 
   /* ----------------------------------------------------------- releases */

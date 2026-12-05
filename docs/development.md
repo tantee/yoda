@@ -168,6 +168,22 @@ closes it on a conflict; on GitHub it is `PUT /pulls/{n}/update-branch`. A confi
 `createRelease` and `tagCommit`. On a GitHub App these write calls ask for `contents: write` for their one
 repository.
 
+**Conflict resolution and release trains (1.46).** *ให้ AI แก้ conflict* (`POST /merge-requests/:id/resolve-conflicts`)
+creates a `conflict_resolutions` row and a `resolve-conflicts` agent task with write access to
+`yoda/<8 hex>-resolve-<n>`. Runner 1.46 (`apps/runner/src/resolve.ts`, `git.ts` `startMerge`/`finishMerge`) merges
+the target into that branch, lets the agent resolve the conflicted files, refuses to commit while markers remain,
+runs the dev-profile checks in its sandbox and opens a merge request into the item's branch; the submission carries
+`resolution` (commit, conflicted files, notes, checks, sandbox). Core sets `proposed` only when the checks passed in
+a sandbox at the pushed commit and confidence is not low, else `needs_attention`. The page reads the diff through
+the host's `compareDiff` (item commit → resolution commit). Confirming binds both heads with a 60-minute expiry and
+queues `conflict-resolution-apply`, which re-checks the confirmer, the expiry and both heads, then merges the
+resolution's merge request sha-pinned (`mergeChangeRequest`). Reject closes it (`closeChangeRequest`); *recheck*
+runs a checks-only task on the same branch. The merge gate counts an earlier review across an applied resolution
+(`releases/gate.ts` `reaches`) when someone independent confirmed it. Trains (`release_trains`) are ticked by
+`release-train-tick` (`*/15 * * * *`, `apps/core/src/releases/trains.ts`): `leadDays` before a departure it opens a
+release with the ready items and carries over held or unmerged ones (`release_items.carried_from`), then on departure
+notifies and advances `next_departure`. Code lives in `apps/core/src/conflicts/` and `apps/core/src/releases/`.
+
 **Local try-out (DEV ONLY).** `FAKE_GITLAB_PORT=4100 FAKE_GITLAB_PROJECTS=demo/app pnpm --filter @yoda/core fake-gitlab`
 runs the in-memory FakeGitLab used by the tests. Start core with `GITLAB_URL=http://127.0.0.1:4100`,
 any placeholder `GITLAB_TOKEN` (e.g. `fake-dev-token`) and a placeholder `GITLAB_WEBHOOK_SECRET`, then

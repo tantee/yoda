@@ -269,6 +269,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/projects/[id]/index.vue SkeletonDetail': 'caption',
       'app/pages/shared.vue SkeletonDetail': 'caption',
       'app/pages/releases/[id].vue SkeletonDetail': 'caption',
+      'app/pages/conflict-resolutions/[id].vue SkeletonDetail': 'caption',
       'app/pages/work-items/[id].vue SkeletonDetail': 'caption',
       'app/pages/discussions/index.vue SkeletonList': 'caption',
       'app/pages/discussions/[id].vue SkeletonDetail': 'caption',
@@ -304,6 +305,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/components/workflow/MoveDialog.vue SkeletonList': 'quiet',
       'app/components/project/StreamsTab.vue SkeletonDetail': 'quiet',
       'app/components/project/ReleasesTab.vue SkeletonDetail': 'quiet',
+      'app/components/project/TrainsCard.vue SkeletonDetail': 'quiet',
       // system settings: no fun lines in settings forms (owner rule)
       'app/pages/admin/settings/[page].vue SkeletonList': 'quiet',
       'app/components/settings/AiDepartment.vue SkeletonList': 'quiet',

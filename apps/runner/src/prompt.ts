@@ -81,6 +81,8 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
     meeting?: boolean
     /** A write task (phase 5): the one repository the agent may change, its folder and the branch it is on. */
     write?: { path: string; dir: string; branch: string } | null
+    /** A conflict resolution (phase D): the branches and the files git left conflicted. */
+    resolve?: { itemBranch: string; targetBranch: string; conflicted: string[] } | null
   },
 ): string {
   const where = opts.repoDirs.length
@@ -121,6 +123,11 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
         ]
       : []),
     ...(opts.meeting ? ['3d. The task is about a meeting: read_meeting gives its agenda, briefs, responses and recorded decisions.'] : []),
+    ...(opts.resolve && opts.write
+      ? [
+          `3e. Conflict resolution: the runner merged \`${opts.resolve.targetBranch}\` into a copy of \`${opts.resolve.itemBranch}\` in ./${opts.write.dir}. Git left these files conflicted (with <<<<<<< ======= >>>>>>> markers): ${opts.resolve.conflicted.length ? opts.resolve.conflicted.map((f) => `\`${f}\``).join(', ') : '(none: the merge was clean; check it still makes sense)'}. Edit each of them so both sides' intent is kept and no marker is left. Do not run git (the merge is in progress: the runner commits it), and change nothing else unless the merge needs it to build. In the report, give one line per file: \`path: how it was resolved\`. If you are not sure a resolution is right, set confidence low and say why: a person reviews the diff before Yoda applies it.`,
+        ]
+      : []),
     '4. Never ask a person: when something is unclear, take the sensible reading, say so in the report, and say what is left open.',
     '5. Your final message is the report, in Markdown, in the language of the goal (Thai or English). Start with the direct answer. Cite code as `repo/path:line`.',
     opts.withPatch
