@@ -57,6 +57,7 @@ import { packFiles } from './run-files.js'
 import { keepsSessions, packSession, recordSession } from './sessions.js'
 
 import { baseBranchFor } from '../streams/service.js'
+import { importedBranchOf } from '../imports/service.js'
 export type { RunCode }
 
 /** Runner calls that read knowledge may embed the query. */
@@ -119,9 +120,14 @@ async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' |
   const previewHost = testEnv ? hostnameOf(testEnv.url) : null
   // D3: a stream-mode item starts from and merges into its stream branch.
   const baseBranch = await baseBranchFor(db, item)
+  // 1.47.0: an imported branch is the item's branch; its repo comes first (a runner works one repo per run).
+  const imported = await importedBranchOf(db, item.id)
+  const repos = rows.map((r) => ({ ...r, host: hostOf(r.webUrl), ...(baseBranch ? { baseBranch } : {}) }))
+  if (imported) repos.sort((a, b) => Number(b.repoId === imported.repoId) - Number(a.repoId === imported.repoId))
   return {
-    repos: rows.map((r) => ({ ...r, host: hostOf(r.webUrl), ...(baseBranch ? { baseBranch } : {}) })),
-    branch: branchFor(item.id, await aiTitleOf(db, item, 'en')),
+    repos,
+    branch: imported?.branch ?? branchFor(item.id, await aiTitleOf(db, item, 'en')),
+    ...(imported ? { imported: { repoId: imported.repoId, branch: imported.branch } } : {}),
     ...(item.featureFlag ? { featureFlag: item.featureFlag } : {}),
     checks: { allowUnsandboxed: settings?.allow ?? false, previewHosts: previewHost ? [previewHost] : [] },
   }
@@ -472,6 +478,16 @@ export async function askHuman(deps: RunnerDeps, rc: RunnerCtx, input: AskHumanI
       .set({ parkedDiscussionId: discussionId, state: 'open', updatedAt: sql`now()`, ...(home ? { homeRunnerId: rc.runner.id, homeUntil: null } : {}) })
       .where(eq(tasks.id, task.id))
     await endRun(ctx, run.id, { state: 'parked', event: 'run.parked', reason: 'asked_human', payload: { discussionId }, reopen: false })
+    // 1.47.0: the runner held back its push (someone else pushed to the branch since it fetched): audited.
+    if (input.pushHeld) {
+      await recordEvent(ctx, {
+        type: 'code.push_held',
+        projectId: task.projectId,
+        workItemId: task.workItemId,
+        taskId: task.id,
+        payload: { runId: run.id, runnerId: rc.runner.id, discussionId, ...input.pushHeld },
+      })
+    }
     // The PMs hear of a raise, never the raiser; the owner's own runner asked, so they are told too.
     await notify(ctx, {
       personId: rc.owner.id,

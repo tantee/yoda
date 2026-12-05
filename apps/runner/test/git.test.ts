@@ -24,6 +24,8 @@ import {
   prepareWorkspace,
   pushBranch,
   PushRefused,
+  RemoteMoved,
+  refreshKeptWorkspace,
   repoSource,
   reuseWorkspace,
   repoSlug,
@@ -471,6 +473,94 @@ describe('continuing a pushed branch', () => {
       expect(git(origin, 'rev-parse', `${branch}~1`)).toBe(pushed)
     } finally {
       await second.cleanup()
+    }
+  })
+})
+
+describe('an imported branch (1.47.0)', () => {
+  const IMPORTED = 'feature/export-csv'
+
+  it('works on a branch made outside Yoda only when the task says it is imported; never the default, a release or a stream branch', async () => {
+    const c = cfgWith({ 'group/demo': { clonePath: clone } })
+    await expect(prepareWorkspace(c, repo(), IMPORTED)).rejects.toBeInstanceOf(PushRefused)
+    await expect(prepareWorkspace(c, repo(), 'main', { imported: true })).rejects.toMatchObject({ reason: 'default_branch' })
+    await expect(prepareWorkspace(c, repo(), 'release/1.2', { imported: true })).rejects.toBeInstanceOf(PushRefused)
+    await expect(prepareWorkspace(c, repo(), 'stream/big', { imported: true })).rejects.toBeInstanceOf(PushRefused)
+    await expect(prepareWorkspace(c, repo(), 'bad..name', { imported: true })).rejects.toBeInstanceOf(PushRefused)
+
+    // Someone pushed the branch by hand: the runner continues on top of their commits.
+    const person = join(tmp.dir, 'person-import')
+    git(tmp.dir, 'clone', '-q', origin, person)
+    git(person, 'checkout', '-q', '-b', IMPORTED)
+    commitFile(person, 'theirs.txt')
+    git(person, 'push', '-q', 'origin', IMPORTED)
+    const theirs = git(origin, 'rev-parse', IMPORTED)
+
+    const ws = await prepareWorkspace(c, repo(), IMPORTED, { imported: true })
+    try {
+      expect(ws.fetchedHead).toBe(theirs)
+      expect(git(ws.dir, 'rev-parse', 'HEAD')).toBe(theirs)
+      commitFile(ws.dir, 'mine.txt')
+      await expect(pushBranch(ws, IMPORTED, 'main')).rejects.toMatchObject({ reason: 'not_runner_branch' })
+      await pushBranch(ws, IMPORTED, 'main', { imported: true, expect: ws.fetchedHead })
+      expect(git(origin, 'rev-parse', `${IMPORTED}~1`)).toBe(theirs)
+    } finally {
+      await ws.cleanup()
+    }
+  })
+
+  it('holds its push when someone pushed after it fetched: nothing is sent, never a force push', async () => {
+    const branch = 'feature/held-push'
+    const c = cfgWith({ 'group/demo': { clonePath: clone } })
+    const person = join(tmp.dir, 'person-held')
+    git(tmp.dir, 'clone', '-q', origin, person)
+    git(person, 'checkout', '-q', '-b', branch)
+    commitFile(person, 'start.txt')
+    git(person, 'push', '-q', 'origin', branch)
+
+    const ws = await prepareWorkspace(c, repo(), branch, { imported: true })
+    try {
+      const fetched = ws.fetchedHead
+      commitFile(ws.dir, 'runner.txt')
+      // Meanwhile the person pushes again.
+      commitFile(person, 'meanwhile.txt')
+      git(person, 'push', '-q', 'origin', branch)
+      const theirs = git(origin, 'rev-parse', branch)
+
+      const err = await pushBranch(ws, branch, 'main', { imported: true, expect: fetched }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(RemoteMoved)
+      expect(err).toMatchObject({ branch, expected: fetched, found: theirs })
+      expect(git(origin, 'rev-parse', branch)).toBe(theirs)
+
+      // Continued later: their commits are merged in (a merge commit), the runner's are kept, and the push fast-forwards.
+      const note = await refreshKeptWorkspace(ws, branch)
+      expect(note).toMatch(/merged into your worktree/)
+      expect(ws.fetchedHead).toBe(theirs)
+      expect(existsSync(join(ws.dir, 'meanwhile.txt'))).toBe(true)
+      expect(existsSync(join(ws.dir, 'runner.txt'))).toBe(true)
+      await pushBranch(ws, branch, 'main', { imported: true, expect: ws.fetchedHead })
+      expect(git(origin, 'rev-list', '--count', `${theirs}..${branch}`)).toBe('2')
+    } finally {
+      await ws.cleanup()
+    }
+  })
+
+  it('a branch deleted on the server since the fetch also holds the push', async () => {
+    const branch = 'feature/gone-meanwhile'
+    const c = cfgWith({ 'group/demo': { clonePath: clone } })
+    const person = join(tmp.dir, 'person-gone')
+    git(tmp.dir, 'clone', '-q', origin, person)
+    git(person, 'checkout', '-q', '-b', branch)
+    commitFile(person, 'gone.txt')
+    git(person, 'push', '-q', 'origin', branch)
+    const ws = await prepareWorkspace(c, repo(), branch, { imported: true })
+    try {
+      commitFile(ws.dir, 'after.txt')
+      git(person, 'push', '-q', 'origin', '--delete', branch)
+      await expect(pushBranch(ws, branch, 'main', { imported: true, expect: ws.fetchedHead })).rejects.toMatchObject({ found: null })
+      expect(git(origin, 'branch', '--list', branch)).toBe('')
+    } finally {
+      await ws.cleanup()
     }
   })
 })

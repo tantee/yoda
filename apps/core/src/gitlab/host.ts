@@ -1,5 +1,6 @@
 import { decodeFile, HostError, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile, type HostCompare, emailsOf } from '../code-hosts/host.js'
-import { GitLabError, type GitLabClient } from './client.js'
+import { GitLabError, type GitLabClient, type GitLabMergeRequestFull } from './client.js'
+import { PIPELINE_STATES, type HostBranch, type HostReviewNote } from '../code-hosts/host.js'
 
 /**
  * The `CodeHost` adapter over `GitLabClient` (behaviour as before 1.14: the same calls, the same retries). GitLab
@@ -155,8 +156,67 @@ export class GitLabHost implements CodeHost {
         diff: d.diff ?? '',
       }),
     )
-    const commits = (cmp.commits ?? []).map((c) => ({ sha: c.id.toLowerCase(), emails: emailsOf(c.author_email, c.committer_email) }))
+    const commits = (cmp.commits ?? []).map((c) => ({ sha: c.id.toLowerCase(), emails: emailsOf(c.author_email, c.committer_email), title: c.title ?? '', author: c.author_name ?? null }))
     return { files, truncated: diffs.length > maxFiles || !!cmp.compare_timeout, commits, commitsTruncated: !!cmp.compare_timeout }
+  }
+
+  /* 1.47.0: imports. */
+
+  private changeRequestOf(m: GitLabMergeRequestFull): HostChangeRequest {
+    const pipeline = m.head_pipeline?.status ? (PIPELINE_STATES[m.head_pipeline.status] ?? null) : 'none'
+    return {
+      repoExternalId: m.project_id,
+      number: m.iid,
+      title: m.title,
+      url: m.web_url,
+      state: m.state,
+      sourceBranch: m.source_branch,
+      body: m.description ?? '',
+      sourceRepoExternalId: m.source_project_id ?? null,
+      headSha: m.sha ?? null,
+      mergeCommitSha: m.merge_commit_sha ?? m.squash_commit_sha ?? null,
+      draft: !!(m.draft ?? m.work_in_progress),
+      author: m.author?.username ?? null,
+      authorId: m.author?.id ?? null,
+      targetBranch: m.target_branch,
+      pipeline,
+    }
+  }
+
+  async readChangeRequest(repo: HostRepoRef, n: number): Promise<HostChangeRequest> {
+    return this.changeRequestOf(await this.client.getMergeRequest(repo.externalId, n))
+  }
+
+  async changeRequestForBranch(repo: HostRepoRef, branch: string): Promise<HostChangeRequest | null> {
+    const list = (await this.client.mergeRequestsForBranch(repo.externalId, branch)).filter((m) => (m.source_project_id ?? m.project_id) === repo.externalId && m.source_branch === branch)
+    const pick = list.find((m) => m.state === 'opened') ?? list[0]
+    // The list leaves out the head pipeline: read the one picked.
+    return pick ? this.readChangeRequest(repo, pick.iid) : null
+  }
+
+  async branchInfo(repo: HostRepoRef, branch: string): Promise<HostBranch> {
+    const b = await this.client.branchDetail(repo.externalId, branch)
+    if (!b.commit?.id) throw new HostError('branch without a commit', 404, 'not_found')
+    return { name: b.name, sha: b.commit.id, protected: !!b.protected, author: b.commit.author_name ?? null }
+  }
+
+  listBranches(repo: HostRepoRef, search: string, max: number): Promise<string[]> {
+    return this.client.searchBranches(repo.externalId, search, max)
+  }
+
+  async changeRequestComments(repo: HostRepoRef, n: number, max: number): Promise<HostReviewNote[]> {
+    const notes = await this.client.mergeRequestNotes(repo.externalId, n, max * 2)
+    return notes
+      .filter((x) => !x.system)
+      .slice(0, max)
+      .map((x) => ({
+        id: String(x.id),
+        body: x.body,
+        author: { id: x.author.id, login: x.author.username },
+        path: x.position?.new_path ?? x.position?.old_path ?? null,
+        line: x.position?.new_line ?? x.position?.old_line ?? null,
+        url: null,
+      }))
   }
 
   async closeChangeRequest(repo: HostRepoRef, n: number): Promise<void> {

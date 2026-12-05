@@ -280,6 +280,33 @@ admin checks:
 - **Release trains** are set by PMs (or a stream lead for their stream) on the **รุ่น** tab. The
   `release-train-tick` job runs every 15 minutes; a train never merges or tags by itself.
 
+### Importing a branch or merge request (1.47)
+
+DEVs and PMs import work started outside Yoda into a work item ([staff guide](staff.md#importing-a-branch-or-merge-request-147)).
+What an admin checks:
+
+- **Runners 1.47.** Code tasks of an item with an imported branch are offered only to runners 1.47.0 or later; an
+  older runner never sees them. The runner pushes to the imported branch only when its repository is on the project's
+  agent-write list (**Repository** tab); otherwise the import still tracks the branch and its request, and people push.
+- **The host token reads more.** The preview reads the merge/pull request, its notes or reviews, the branch (with its
+  protection) and the compare against the target, with the project's existing code-host connection; nothing is
+  written to the host by an import or an unlink.
+- **Guards.** Only repositories linked to the project; never a fork, the default, a protected, a `release/` or a
+  `stream/` branch, a merged or closed request, or a branch another item has, in this project or any other linking the
+  same repository (one imported branch per item and per code-host repository branch, enforced by the database).
+  Before each push the runner asks core whether the run is live, the branch still imported and the repository still
+  on the agent-write list, then reads the branch on the server: when someone pushed after it fetched, it pushes
+  nothing and asks a person (`code.push_held` on the timeline). It never force-pushes. Unlinking releases a run under
+  way.
+- **Required approvals.** Starting an import past a required review or approval not yet done needs a PM of the
+  project or an admin and a reason; the timeline records each one as waived (`work_item.approval_waived`), and the
+  merge gate counts it as waived, never done. Policy floors are never passed.
+- **Writers, not names.** The branch's writers are matched to people by commit email or code-host login: a person's
+  email in Yoda (from Keycloak) and their username should match their code-host account for the independence rule to
+  recognise them. A writer nobody matches is flagged on the Code card, and the importer then counts as a writer.
+- **Audit.** `code.branch_imported` and `code.branch_unlinked` events record who, which branch and request, its head
+  and its writers.
+
 ### Images in the chat
 
 The secretary sends images people attach in the chat to its model (the *Fast jobs* role) when the provider's chat

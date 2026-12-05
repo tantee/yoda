@@ -1,3 +1,4 @@
+import { importedView } from '../imports/service.js'
 import type { Repo, WorkItemCode } from '@yoda/shared'
 import { and, asc, eq, isNotNull } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
@@ -96,6 +97,7 @@ export async function workItemCode(db: Conn, item: typeof workItems.$inferSelect
       health: health.get(m.id),
     })),
     connected,
+    imported: await importedView(db, item),
   }
 }
 

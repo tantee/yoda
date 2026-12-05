@@ -31,6 +31,7 @@ import {
   ReportInfraStepInput,
   ReportSnapshotInput,
   KeptSessionsInput,
+  CheckPushInput,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
@@ -38,7 +39,7 @@ import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
 import { claimTask, heartbeat, listAvailableTasks, myRuns, nowOf, releaseRun, type RunnerCtx } from '../runners/claims.js'
 import { keptSessions } from '../runners/sessions.js'
-import { openMergeRequest } from '../runners/merge-requests.js'
+import { checkPush, openMergeRequest } from '../runners/merge-requests.js'
 import { agentHeartbeat, agentProgress, agentProjectContext, agentRelease, agentSearch, agentSubmit, claimAgentTask, getAgentContextPack, isAgentRun, isAgentTask } from '../agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../agent-tasks/web.js'
 import { agentArtifactTemplate, agentAttachArtifact, agentReadAttachment, agentReadMeeting } from '../agent-tasks/artifact-tools.js'
@@ -237,6 +238,12 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
       input: ProposeInfraChangeInput,
       run: (i) => proposeInfraChange(deps, rc, i),
     }),
+    check_push: tool({
+      description:
+        'Runner only (1.47+): right before pushing an imported branch, ask whether the run may still push it (the run is live, the branch is still imported into the item in that repo, and the project still lets the AI write the repo). Refused otherwise; then push nothing. Returns { ok }.',
+      input: CheckPushInput,
+      run: (i) => checkPush(deps, rc, i),
+    }),
     kept_sessions: tool({
       description:
         "Runner housekeeping (D9): list the agent sessions whose worktrees you keep for follow-ups (and those you dropped yourself to stay under your disk cap). Core answers which to drop now: the work item closed, its merge request merged or closed, idle for 7 days, or another runner holds it. Returns { drop }.",
@@ -312,7 +319,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.46.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.47.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

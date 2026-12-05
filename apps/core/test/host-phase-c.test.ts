@@ -116,7 +116,7 @@ describe('phase D on the hosts: the resolution diff, closing a rejected resoluti
           { path: 'new.ts', oldPath: 'old.ts', status: 'renamed', diff: '' },
         ],
         truncated: true,
-        commits: [{ sha: 'abc', emails: ['dev2@example.test'] }],
+        commits: [{ sha: 'abc', emails: ['dev2@example.test'], title: '', author: null }],
         commitsTruncated: false,
       })
       // Against the merge base (the target's own side): not straight.
@@ -144,7 +144,7 @@ describe('phase D on the hosts: the resolution diff, closing a rejected resoluti
           status: 200,
           body: {
             files: [{ filename: 'src/a.ts', status: 'modified', patch: '@@' }, { filename: 'b.ts', status: 'removed' }],
-            commits: [{ sha: 'DEF', commit: { author: { email: 'lead@example.test' }, committer: { email: 'noreply@github.com' } } }],
+            commits: [{ sha: 'DEF', author: { login: 'lead', id: 31 }, commit: { author: { email: 'lead@example.test' }, committer: { email: 'noreply@github.com' } } }],
             total_commits: 2,
           },
         },
@@ -156,7 +156,7 @@ describe('phase D on the hosts: the resolution diff, closing a rejected resoluti
           { path: 'b.ts', oldPath: null, status: 'deleted', diff: '' },
         ],
         truncated: false,
-        commits: [{ sha: 'def', emails: ['lead@example.test', 'noreply@github.com'] }],
+        commits: [{ sha: 'def', emails: ['lead@example.test', 'noreply@github.com'], title: '', author: 'lead', authorLogin: 'lead', authorId: 31 }],
         // GitHub said two commits and listed one.
         commitsTruncated: true,
       })
@@ -241,5 +241,65 @@ describe('GitHubHost', () => {
     await app.createBranch(appRepo, 'stream/billing', 'c'.repeat(40))
     const perms = [...fake.issued.values()].map((t) => ({ repos: t.repositoryIds, contents: t.permissions?.contents }))
     expect(perms).toEqual([{ repos: [1_300_000_001], contents: 'read' }, { repos: [1_300_000_001], contents: 'write' }])
+  })
+})
+
+describe('imports on the hosts (1.47.0)', () => {
+  it('GitLab: a merge request with its author, target and pipeline; the open one of a branch, own repo only; the branch, its protection and head; branch search; comments without system notes', async () => {
+    const fake = await startFakeGitLab()
+    try {
+      fake.requireToken(TOKEN)
+      fake.addProject('group/app', 42)
+      const host = new GitLabHost(new GitLabClient({ baseUrl: fake.url, policy: { allowLoopback: true }, token: TOKEN, retryBaseMs: 1, timeoutMs: 500 }))
+      const repo = { externalId: 42, path: 'group/app', installationId: null }
+      const full = (o: Record<string, unknown> = {}) => ({ iid: 12, project_id: 42, source_project_id: 42, title: 'CSV export', web_url: 'https://code.example/group/app/-/merge_requests/12', state: 'opened', source_branch: 'feature/csv', target_branch: 'main', description: 'Adds CSV', sha: 'h1', draft: true, author: { username: 'somchai' }, head_pipeline: { status: 'failed' }, ...o })
+      fake.stubs.push(
+        { method: 'GET', path: '/api/v4/projects/42/merge_requests/12', status: 200, body: full() },
+        { method: 'GET', path: '/api/v4/projects/42/merge_requests', status: 200, body: [full({ iid: 11, state: 'closed' }), full({ iid: 13, source_project_id: 77 }), full()] },
+        { method: 'GET', path: '/api/v4/projects/42/repository/branches/feature%2Fcsv', status: 200, body: { name: 'feature/csv', protected: false, commit: { id: 'h1', author_name: 'Somchai' } } },
+        { method: 'GET', path: '/api/v4/projects/42/repository/branches', status: 200, body: [{ name: 'feature/csv' }, { name: 'feature/pdf' }] },
+        {
+          method: 'GET',
+          path: '/api/v4/projects/42/merge_requests/12/notes',
+          status: 200,
+          body: [
+            { id: 1, body: 'added 2 commits', system: true, author: { id: 5, username: 'somchai' } },
+            { id: 2, body: 'Please add a header row', system: false, author: { id: 6, username: 'malee' }, position: { new_path: 'src/csv.ts', new_line: 10 } },
+          ],
+        },
+      )
+      expect(await host.readChangeRequest(repo, 12)).toMatchObject({ number: 12, author: 'somchai', targetBranch: 'main', pipeline: 'failed', draft: true, headSha: 'h1', body: 'Adds CSV' })
+      expect(await host.changeRequestForBranch(repo, 'feature/csv')).toMatchObject({ number: 12, state: 'opened' })
+      expect(await host.branchInfo(repo, 'feature/csv')).toEqual({ name: 'feature/csv', sha: 'h1', protected: false, author: 'Somchai' })
+      expect(await host.listBranches(repo, 'feat', 20)).toEqual(['feature/csv', 'feature/pdf'])
+      expect(await host.changeRequestComments(repo, 12, 50)).toEqual([{ id: '2', body: 'Please add a header row', author: { id: 6, login: 'malee' }, path: 'src/csv.ts', line: 10, url: null }])
+    } finally {
+      await fake.stop()
+    }
+  })
+
+  it('GitHub: the pull request of a branch (own repo, open first), the branch and its protection, branch names filtered, and comments with the webhook ids', async () => {
+    const fake = await startFakeGitHub()
+    try {
+      fake.tokens.set(PAT, { id: 4242, login: 'somchai-dev' })
+      fake.addRepo('acme/app', 1_300_000_001)
+      const host = new GitHubHost(new GitHubClient({ apiUrl: fake.url, auth: { kind: 'token', token: PAT }, policy: { allowLoopback: true }, retryBaseMs: 1 }))
+      const repo = { externalId: 1_300_000_001, path: 'acme/app', installationId: null }
+      const pull = (o: Record<string, unknown> = {}) => ({ number: 5, state: 'open', merged_at: null, html_url: 'https://github.example/acme/app/pull/5', title: 'CSV', body: '', draft: false, user: { login: 'somchai' }, head: { ref: 'feature/csv', sha: 'h1', repo: { id: 1_300_000_001 } }, base: { ref: 'main', repo: { id: 1_300_000_001 } }, ...o })
+      fake.stubs.push(
+        { method: 'GET', path: '/repos/acme/app/pulls', status: 200, body: [pull({ number: 4, state: 'closed' }), pull({ number: 6, head: { ref: 'feature/csv', sha: 'f1', repo: { id: 99 } } }), pull()] },
+        { method: 'GET', path: '/repos/acme/app/branches/feature/csv', status: 200, body: { name: 'feature/csv', protected: true, commit: { sha: 'h1', author: { login: 'somchai' } } } },
+        { method: 'GET', path: '/repos/acme/app/branches', status: 200, body: [{ name: 'main' }, { name: 'feature/CSV-2' }, { name: 'fix/x' }] },
+        { method: 'GET', path: '/repos/acme/app/issues/5/comments', status: 200, body: [{ id: 31, body: 'LGTM?', user: { id: 7, login: 'malee' }, created_at: '2026-12-01T10:00:00Z' }] },
+        { method: 'GET', path: '/repos/acme/app/pulls/5/reviews', status: 200, body: [{ id: 41, body: '', user: { id: 7, login: 'malee' }, submitted_at: '2026-12-01T09:00:00Z' }, { id: 42, body: 'Needs tests', user: { id: 7, login: 'malee' }, submitted_at: '2026-12-01T11:00:00Z' }] },
+        { method: 'GET', path: '/repos/acme/app/pulls/5/comments', status: 200, body: [{ id: 51, body: 'nit', user: { id: 8, login: 'dang' }, created_at: '2026-12-01T08:00:00Z', path: 'a.ts', line: 3 }] },
+      )
+      expect(await host.changeRequestForBranch(repo, 'feature/csv')).toMatchObject({ number: 5, author: 'somchai', targetBranch: 'main', state: 'opened' })
+      expect(await host.branchInfo(repo, 'feature/csv')).toEqual({ name: 'feature/csv', sha: 'h1', protected: true, author: 'somchai' })
+      expect(await host.listBranches(repo, 'csv', 20)).toEqual(['feature/CSV-2'])
+      expect((await host.changeRequestComments(repo, 5, 50)).map((n) => n.id)).toEqual(['51', 'comment:31', 'review:42'])
+    } finally {
+      await fake.stop()
+    }
   })
 })

@@ -4,6 +4,62 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.47.0 — 2026-12-05
+
+**Import a branch or merge request made outside Yoda**: a work item can take over a branch someone pushed by hand, or
+a merge/pull request opened outside Yoda, and a runner continues it. Yoda records the branch and its merge request on
+the item, reads the request's state, head, pipeline and comments, and writes an AI summary of what the branch already
+does; the item's code tasks then work on that branch instead of a `yoda/…` one. Upgrading runs one migration
+(`0063_imported_branches`: the imported branch, its head, its writers, the code host repository it is on, who
+imported it and when, on the item's repository link, with one imported branch per item and per code host repository
+branch). Runners continue an imported
+branch from 1.47.0; older runners never take those tasks, and nothing else changes for them.
+
+- **From a work item or a merge request.** **นำเข้า branch / MR** on the item's Code card (a DEV or the PM of the
+  project, or an admin) takes a merge/pull request URL, or one of the project's repositories and a branch. The
+  Repositories tab has **นำเข้าจาก MR / branch**, which makes a new work item from one, with the workflow and title
+  chosen there. A preview shows the request, its author, the commits and files the base does not have, and anything
+  that blocks the import; the person picks the step to start from (up to the code step, never past a step that holds
+  a policy floor). Going back reopens the item there; going forward records the steps passed by.
+- **Required approvals are not skipped silently.** A start step after a required review or approval not yet done
+  (not optional, in a step that is not optional) is open only to a PM of the project or an admin, with a reason
+  (403 `waiver_needs_pm`, 422 `waive_reason_required`); each approval passed is recorded as
+  `work_item.approval_waived` (the reason, the task), never as done. A new item starts by default at the furthest
+  step that passes none. On an item an import moved forward, the merge gate treats a required review or approval up to
+  the code step that was never started as missing (`review_missing`) unless a PM waived it; a policy floor is never waived. The steps endpoint
+  lists what each step waives and whether the caller may (`waives`, `canWaive`).
+- **What is refused.** Only repositories linked to the project; never a fork's branch, the default branch, a
+  protected branch, a release or stream branch, a merged or closed request, or a branch (or request) another work item
+  has. A branch that moved since the preview is refused too (`head_moved`): look again.
+- **What it records.** The request is linked to the item (its implement task stays open for the runner; the request
+  does not finish it), with its pipeline, target branch and existing review comments (the review-comments flow, as for
+  a request Yoda opened). Its writers are kept: every commit author and committer the host lists (emails, and the
+  host login and id where the host links the commit to an account) and the request's author. They are matched to
+  people by email or host login, never by display name, and every one matched is an implementer for the merge gate's
+  independence rule; when a writer matches nobody or the host cut the commit list, the importer counts as one too, and
+  the Code card flags it. The import and the unlink are audit events (`code.branch_imported`, `code.branch_unlinked`). The
+  AI summary is a knowledge entry on the item (a plain list of commits and files when AI is off for the project or the
+  item is a sensitive defect). The branch's text (the request's title and description, commit messages, file names,
+  the diff) goes to the model between markers carrying a random id it cannot close, as data, never instructions; the
+  stored summary says where it comes from. A new item's description links to the request instead of copying its text,
+  so the AI developer never reads it as the request.
+- **Runners continue the branch.** The context pack names the imported branch; the runner fetches its commits and
+  works on top. A runner writes only where the project's agent-write policy and repository list allow: a repository
+  not on the list is still tracked, but its code tasks are left to people. Before each push the runner reads the
+  branch on the server, and when someone pushed after it fetched, it pushes nothing and asks a person instead
+  (`code.push_held`); answered, a kept session merges their commits in (a merge commit, never a rebase) and continues.
+  The runner never force-pushes. Right before each push it also asks core (`check_push`) whether the run is still
+  live, the branch still imported into the item and the repository still on the agent-write list; refused, it pushes
+  nothing and releases the task.
+- **Tracking.** Imported requests show in branch health and the release view like Yoda's own, and phase C/D's merge,
+  update and conflict-resolution gates apply to them.
+- **Unlink.** **ยกเลิกการเชื่อม** detaches the branch and its request from the item without touching the code host;
+  the item's next code task goes back to a `yoda/…` branch. A run under way on the item is released
+  (`import_unlinked`).
+- **One branch, one item, across projects.** Two projects may link the same repository: a branch imported in one is
+  `linked_elsewhere` in the other (the key is the code host and its repository id, not the project's link). A repository with an imported branch cannot be removed
+  from the item until it is unlinked.
+
 ## 1.46.0 — 2026-12-05
 
 **Assisted conflict resolution and release trains** (large-project phase D, with the owner's D5/D6 change): when

@@ -442,6 +442,14 @@ export type ProgressInput = z.infer<typeof ProgressInput>
 
 
 
+/**
+ * 1.47.0: the runner asks right before each push to an imported branch whether it still may: the run is live, the
+ * item still has that branch imported in that repo, and the project still lets the AI write that repo. Refused with
+ * `run_not_active`, `branch_unlinked` or `import_not_writable`; the runner then pushes nothing.
+ */
+export const CheckPushInput = RunRef.extend({ repoId: uuid, branch: z.string().min(1).max(255) })
+export type CheckPushInput = z.infer<typeof CheckPushInput>
+
 export const OpenMrInput = RunRef.extend({
   repoId: uuid,
   sourceBranch: z.string().min(1),
@@ -478,6 +486,11 @@ export const AskHumanInput = RunRef.extend({
   question: z.string().min(1).max(500),
   details: z.string().max(4000),
   options: z.array(z.string()).max(5).optional(),
+  /**
+   * 1.47.0: the runner itself asks because it held back a push: someone else pushed to the branch after it fetched
+   * (`expected` is what it fetched, `found` what the remote has now). Core records `code.push_held`.
+   */
+  pushHeld: z.object({ branch: z.string().max(255), expected: z.string().max(64).nullable(), found: z.string().max(64).nullable() }).optional(),
 })
 export type AskHumanInput = z.infer<typeof AskHumanInput>
 

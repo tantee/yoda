@@ -335,6 +335,9 @@ export function gitlabRoutes(app: FastifyInstance): void {
       // A repo whose issue already exists stays linked (the issue would be orphaned).
       const withIssue = await tx.select({ r: workItemRepos.repoId }).from(workItemRepos).where(and(dropped, isNotNull(workItemRepos.issueIid))).limit(1)
       if (withIssue.length) throw invalidState()
+      // 1.47.0: the repo of an imported branch stays while the branch is imported (unlink it first).
+      const withImport = await tx.select({ r: workItemRepos.repoId }).from(workItemRepos).where(and(dropped, isNotNull(workItemRepos.importedBranch))).limit(1)
+      if (withImport.length) throw invalidState('imported_branch')
       await tx.delete(workItemRepos).where(dropped)
       const added = wanted.length
         ? await tx.insert(workItemRepos).values(wanted.map((repoId) => ({ workItemId: id, repoId }))).onConflictDoNothing().returning({ r: workItemRepos.repoId })

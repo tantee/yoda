@@ -61,6 +61,25 @@ export type GitLabMergeRequest = {
   squash_commit_sha?: string | null
 }
 
+/** A merge request as `GET …/merge_requests/:iid` returns it (the fields imports read). */
+export type GitLabMergeRequestFull = GitLabMergeRequest & {
+  target_branch: string
+  sha?: string | null
+  draft?: boolean
+  work_in_progress?: boolean
+  author?: { id?: number | null; username?: string | null } | null
+  head_pipeline?: { status?: string | null } | null
+  description: string | null
+}
+
+export type GitLabNote = {
+  id: number
+  body: string
+  system?: boolean
+  author: { id: number; username: string }
+  position?: { new_path?: string | null; old_path?: string | null; new_line?: number | null; old_line?: number | null } | null
+}
+
 export class GitLabClient {
   private readonly api: string
   private readonly token: string
@@ -363,7 +382,7 @@ export class GitLabClient {
     straight = true,
   ): Promise<{
     diffs?: { old_path: string; new_path: string; new_file?: boolean; deleted_file?: boolean; renamed_file?: boolean; diff?: string }[]
-    commits?: { id: string; author_email?: string | null; committer_email?: string | null }[]
+    commits?: { id: string; title?: string | null; author_name?: string | null; author_email?: string | null; committer_email?: string | null }[]
     compare_timeout?: boolean
   }> {
     return this.request('GET', `/projects/${this.proj(projectId)}/repository/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&straight=${straight}`)
@@ -414,6 +433,40 @@ export class GitLabClient {
       `/projects/${this.proj(projectId)}/issues/${iid}/related_merge_requests?per_page=100`,
     )
     return list.map((m) => ({ ...m, description: m.description ?? '' }))
+  }
+
+  /* 1.47.0: importing a branch or merge request made outside Yoda. */
+
+  /** One merge request with its author, target and head pipeline. */
+  getMergeRequest(projectId: number, iid: number): Promise<GitLabMergeRequestFull> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/merge_requests/${iid}`)
+  }
+
+  /** Merge requests from `branch` into this project, newest first (at most 20). */
+  mergeRequestsForBranch(projectId: number, branch: string): Promise<GitLabMergeRequestFull[]> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/merge_requests?source_branch=${encodeURIComponent(branch)}&order_by=updated_at&sort=desc&per_page=20`)
+  }
+
+  /** A branch with its protection (wildcard rules included) and its head commit. */
+  branchDetail(projectId: number, branch: string): Promise<{ name: string; protected?: boolean; commit?: { id?: string; author_name?: string | null } | null }> {
+    return this.request('GET', `/projects/${this.proj(projectId)}/repository/branches/${encodeURIComponent(branch)}`)
+  }
+
+  /** Branch names matching `search` (at most `max`, one page). */
+  async searchBranches(projectId: number, search: string, max: number): Promise<string[]> {
+    const rows = await this.request<{ name: string }[]>('GET', `/projects/${this.proj(projectId)}/repository/branches?per_page=${Math.min(100, max)}${search ? `&search=${encodeURIComponent(search)}` : ''}`)
+    return rows.map((r) => r.name).slice(0, max)
+  }
+
+  /** A merge request's notes (system notes included; the caller drops them), oldest first, up to `max`. */
+  async mergeRequestNotes(projectId: number, iid: number, max: number): Promise<GitLabNote[]> {
+    const out: GitLabNote[] = []
+    for (let page = 1; out.length < max && page <= 10; page++) {
+      const rows = await this.request<GitLabNote[]>('GET', `/projects/${this.proj(projectId)}/merge_requests/${iid}/notes?sort=asc&order_by=created_at&per_page=100&page=${page}`)
+      out.push(...rows)
+      if (rows.length < 100) break
+    }
+    return out.slice(0, max)
   }
 
   async importIssue(projectId: number, iid: number): Promise<{ title: string; description: string; web_url: string; iid: number }> {

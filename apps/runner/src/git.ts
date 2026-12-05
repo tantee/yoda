@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { RunnerConfig } from './config.js'
 import type { RunCode } from './core.js'
+import { IMPORT_BRANCH } from '@yoda/shared'
 
 type Repo = RunCode['repos'][number]
 
@@ -15,7 +16,29 @@ type Repo = RunCode['repos'][number]
  */
 export const RUNNER_BRANCH = /^yoda\/(?:agent-)?[0-9a-f]{8}-[a-z0-9-]{1,60}$/
 
+/**
+ * Core 1.47+: a branch imported into the work item (someone started it outside Yoda). The runner takes it from core's
+ * pack only when its name is a plain git branch name (`IMPORT_BRANCH`) and not one of Yoda's own, a stream or a release
+ * branch (core refuses those at the import, and refuses protected and default branches too).
+ */
+const NOT_IMPORTABLE = /^(?:yoda|stream|release|releases)\//i
+
 export type PushRefusal = 'default_branch' | 'not_runner_branch' | 'detached_head' | 'head_not_on_branch'
+
+/**
+ * Someone else pushed to the branch after the runner fetched it (`expected`; null: it did not exist then) and the
+ * remote is at `found` now. Nothing was pushed: the runner asks a person instead of overwriting their work.
+ */
+export class RemoteMoved extends Error {
+  override name = 'RemoteMoved'
+  constructor(
+    readonly branch: string,
+    readonly expected: string | null,
+    readonly found: string | null,
+  ) {
+    super(`the remote branch ${branch} moved since the runner fetched it (${expected?.slice(0, 12) ?? 'absent'} → ${found?.slice(0, 12) ?? 'deleted'})`)
+  }
+}
 
 /** The runner refused to create or push a branch. Nothing was sent to the remote. */
 export class PushRefused extends Error {
@@ -328,8 +351,12 @@ export const repoSlug = (path: string) => {
   return RESERVED_RUN_FOLDERS.has(slug.toLowerCase()) ? `${slug}-repo` : slug
 }
 
-function checkRunnerBranch(branch: string, defaultBranch: string | null): void {
+function checkRunnerBranch(branch: string, defaultBranch: string | null, imported = false): void {
   if (branch === defaultBranch) throw new PushRefused('default_branch', branch)
+  if (imported) {
+    if (!IMPORT_BRANCH.test(branch) || NOT_IMPORTABLE.test(branch)) throw new PushRefused('not_runner_branch', branch)
+    return
+  }
   if (!RUNNER_BRANCH.test(branch)) throw new PushRefused('not_runner_branch', branch)
 }
 
@@ -375,6 +402,11 @@ export type Workspace = {
   /** The repo's clone and the URL the runner pushes to (`originUrl`), never the clone's `origin` as it is now. */
   clone: string
   remoteUrl: string
+  /**
+   * 1.47.0: the branch's commit on origin when the runner last fetched it (null: origin did not have it). Before a
+   * push the runner checks origin is still there, so it never pushes over someone else's push.
+   */
+  fetchedHead?: string | null
   cleanup(): Promise<void>
 }
 
@@ -481,10 +513,10 @@ export async function prepareWorkspace(
   cfg: RunnerConfig,
   repo: Repo,
   branch: string,
-  opts: { runId?: string; detach?: boolean; base?: string } = {},
+  opts: { runId?: string; detach?: boolean; base?: string; imported?: boolean } = {},
 ): Promise<Workspace> {
   if (!repo.defaultBranch) throw new Error(`${repo.path} has no default branch`)
-  checkRunnerBranch(branch, repo.defaultBranch)
+  checkRunnerBranch(branch, repo.defaultBranch, opts.imported)
   const runId = opts.runId ?? randomUUID()
   if (!/^[A-Za-z0-9-]+$/.test(runId)) throw new Error('invalid run id')
   const detach = opts.detach ?? false
@@ -507,12 +539,11 @@ export async function prepareWorkspace(
   // A previous run of this work item may have pushed the branch (then failed before its MR, or was parked):
   // continue from it, so new commits fast-forward and the push succeeds.
   const remoteBranch = `refs/remotes/origin/${branch}`
-  const continued =
-    !detach &&
-    (await git(clone, ['rev-parse', '--verify', '--quiet', `${remoteBranch}^{commit}`]).then(
-      () => true,
-      () => false,
-    ))
+  const fetchedHead = await git(clone, ['rev-parse', '--verify', '--quiet', `${remoteBranch}^{commit}`]).then(
+    (sha) => sha || null,
+    () => null,
+  )
+  const continued = !detach && fetchedHead !== null
   // A conflict resolution (phase D) starts from the item branch it resolves, not the default branch.
   const from = opts.base ? `refs/remotes/origin/${opts.base}` : defaultBase
   if (opts.base) {
@@ -549,7 +580,7 @@ export async function prepareWorkspace(
     await cleanup()
     throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
   }
-  return { dir, gitDir, clone, remoteUrl: url, cleanup }
+  return { dir, gitDir, clone, remoteUrl: url, fetchedHead: detach ? null : fetchedHead, cleanup }
 }
 
 /**
@@ -584,7 +615,9 @@ export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: stri
     if (added && !detach) await git(clone, ['branch', '-D', branch]).catch(() => undefined)
     added = false
   }
-  return { dir, gitDir, clone, remoteUrl, cleanup }
+  // What the clone last fetched of the branch (the run was prepared, or its kept worktree refreshed, from it).
+  const fetchedHead = detach ? null : await git(clone, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => null)
+  return { dir, gitDir, clone, remoteUrl, fetchedHead: fetchedHead || null, cleanup }
 }
 
 /**
@@ -594,11 +627,14 @@ export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: stri
  * changed. A failed fetch is an `EnvironmentError`.
  */
 export async function refreshKeptWorkspace(ws: Workspace, branch: string): Promise<string | null> {
+  // What the clone had of the branch before this fetch: a later origin that contains it was pushed on top, not rewritten.
+  const before = await git(ws.clone, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => null)
   await fetchOrigin(ws.clone, ws.remoteUrl).catch(async (err: unknown) => {
     const e = await withCredentialHint(err, ws.remoteUrl)
     throw e instanceof EnvironmentError ? e : new EnvironmentError(e instanceof Error ? e.message : String(e))
   })
   const remote = await git(ws.clone, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => null)
+  ws.fetchedHead = remote || null
   if (!remote) return null
   const local = await inWorktree(ws, ['rev-parse', '--verify', 'HEAD^{commit}'])
   if (local === remote) return null
@@ -612,9 +648,24 @@ export async function refreshKeptWorkspace(ws: Workspace, branch: string): Promi
     await inWorktree(ws, ['merge', '--ff-only', '--quiet', remote]).catch(() => inWorktree(ws, ['reset', '--hard', '--quiet', remote]))
     return `Someone pushed ${n} commit(s) on top of your last push to ${branch}; your worktree now has them (\`git log ${local.slice(0, 12)}..HEAD\`). Read them before you change anything.`
   }
+  // 1.47.0: the runner held back its push because someone pushed on top meanwhile (both sides have new commits): their
+  // commits are merged into the worktree (a merge commit, never a rebase), so nobody's work is dropped.
+  if (before && (await ancestor(before, remote))) {
+    const n = await inWorktree(ws, ['rev-list', '--count', `${local}..${remote}`]).catch(() => '?')
+    await commitLeftovers(ws, LEFTOVERS_BEFORE_MERGE)
+    try {
+      await inWorktree(ws, ['merge', '--no-ff', '--no-edit', '--quiet', remote])
+      return `Someone pushed ${n} commit(s) to ${branch} while you worked; they are merged into your worktree now (\`git log --merges -1\`). Your own commits are kept. Read theirs before you change anything.`
+    } catch {
+      await inWorktree(ws, ['merge', '--abort']).catch(() => undefined)
+      return `Someone pushed ${n} commit(s) to ${branch} while you worked, and they conflict with yours. Your worktree still has only your commits: run \`git merge origin/${branch}\`, resolve the conflicts, commit, and continue.`
+    }
+  }
   await inWorktree(ws, ['reset', '--hard', '--quiet', remote])
   return `The branch ${branch} was rewritten on the server since your last push (your last commit was ${local.slice(0, 12)}); your worktree now matches the server. Check \`git log\` before you change anything.`
 }
+
+const LEFTOVERS_BEFORE_MERGE = 'Work in progress (kept by the Yoda runner before merging the branch)'
 
 /**
  * D9: removes a kept worktree (`dir` under workRoot, of the clone at `clone`) and its local branch. Never one a run
@@ -647,18 +698,45 @@ export function releaseWorktree(ws: Workspace): void {
  * Refused, before anything is sent, for the default branch, a non-runner branch, a detached HEAD, or a HEAD
  * that is on another branch.
  */
-export async function pushBranch(ws: Pick<Workspace, 'dir' | 'gitDir' | 'clone' | 'remoteUrl'>, branch: string, defaultBranch: string): Promise<void> {
-  checkRunnerBranch(branch, defaultBranch)
+export async function pushBranch(
+  ws: Pick<Workspace, 'dir' | 'gitDir' | 'clone' | 'remoteUrl'>,
+  branch: string,
+  defaultBranch: string,
+  opts: {
+    imported?: boolean
+    /**
+     * 1.47.0: the commit origin had when the runner fetched (null: no branch then). Given, the runner reads origin first
+     * and throws `RemoteMoved` (nothing pushed) when it is somewhere else now. Never a force push either way.
+     */
+    expect?: string | null
+  } = {},
+): Promise<void> {
+  checkRunnerBranch(branch, defaultBranch, opts.imported)
   const head = await inWorktree(ws, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => null)
   if (head === null) throw new PushRefused('detached_head')
   if (head !== `refs/heads/${branch}`) throw new PushRefused('head_not_on_branch', head)
   const sha = await inWorktree(ws, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  if (opts.expect !== undefined) {
+    const found = await remoteHead(ws, branch)
+    if ((found ?? null) !== (opts.expect ?? null) && found !== sha) throw new RemoteMoved(branch, opts.expect, found)
+  }
   // From a scratch git dir to the runner's own URL: the clone's config (which a task's commands could edit) is not read.
   await withScratchGitDir(ws.clone, (gitDir, cwd) =>
     git(cwd, ['--git-dir', gitDir, 'push', '--quiet', '--no-verify', '--', ws.remoteUrl, `${sha}:refs/heads/${branch}`], { remote: true }),
   ).catch(async (err: unknown) => {
     throw await withCredentialHint(err, ws.remoteUrl)
   })
+}
+
+/** The commit `refs/heads/<branch>` is at on the runner's remote now (`git ls-remote`), or null when it has no such branch. */
+export async function remoteHead(ws: Pick<Workspace, 'clone' | 'remoteUrl'>, branch: string): Promise<string | null> {
+  const out = await withScratchGitDir(ws.clone, (gitDir, cwd) => git(cwd, ['--git-dir', gitDir, 'ls-remote', '--heads', '--', ws.remoteUrl, `refs/heads/${branch}`], { remote: true })).catch(
+    async (err: unknown) => {
+      throw await withCredentialHint(err, ws.remoteUrl)
+    },
+  )
+  const line = out.split('\n').find((l) => l.endsWith(`\trefs/heads/${branch}`))
+  return line ? line.split('\t')[0]!.trim() : null
 }
 
 /* ------------------------------------------------ conflict resolution (phase D, runner 1.46) */

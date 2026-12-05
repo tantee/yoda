@@ -247,6 +247,12 @@ export type RunCode = {
     devProfile?: DevProfile | null
   }[]
   branch: string
+  /**
+   * 1.47.0: the branch is one imported into the work item (someone started it outside Yoda): `branch` is its name, its
+   * repo is `repoId` (the runner works that repo), and the runner pushes to it only after checking nobody else pushed
+   * since it fetched. Absent: Yoda's own `yoda/…` branch.
+   */
+  imported?: { repoId: string; branch: string } | null
   /** §4.4: the feature flag the item's change hides behind (set by a person on the item), or absent. */
   featureFlag?: string | null
   /**
@@ -263,6 +269,11 @@ export function renderCode(code: RunCode): string {
     '# Code',
     '',
     `Branch: \`${code.branch}\` (core opens the merge request; never push the default branch${base ? ` or \`${base}\`` : ''})`,
+    ...(code.imported
+      ? [
+          'This branch was started outside Yoda and imported into this work item: its commits are already there. Read them (`git log`, the summary under "What the imported branch already does") and continue the work on top; never rewrite or drop them. If someone else pushes to it while you work, the runner stops and asks a person before pushing.',
+        ]
+      : []),
     ...(base ? [`Base: \`${base}\`: this work item's stream works on its own branch; start from it and merge into it.`] : []),
     ...(code.featureFlag ? [`Feature flag: \`${code.featureFlag}\`. Put the new behaviour behind this flag, off by default, so the change can merge before it is released.`] : []),
     '',

@@ -1,4 +1,4 @@
-import type { OpenMrInput } from '@yoda/shared'
+import type { CheckPushInput, OpenMrInput } from '@yoda/shared'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { gitlabNotConnected, gitlabUnavailable, invalidBranch, invalidState, repoNotFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -17,6 +17,7 @@ import { lockLiveRun, workable } from './work.js'
 import { isAgentRun } from '../agent-tasks/runs.js'
 import { agentOpenMergeRequest } from '../agent-tasks/write.js'
 import { baseBranchFor } from '../streams/service.js'
+import { writableRepo } from '../imports/service.js'
 
 export type MrDeps = RunnerDeps & { gitlab: GitLabClient | null; settings?: SettingsStore; outbound?: OutboundPolicy }
 
@@ -56,6 +57,33 @@ async function alreadyOpened(tx: Tx, rc: RunnerCtx, input: OpenMrInput): Promise
 }
 
 /**
+ * 1.47.0 (`check_push`): may the run push `branch` to the repo now? Asked by the runner right before every push to an
+ * imported branch (and harmless for its own branch): the run must be live and its task workable, the item must still
+ * have that branch imported in that repo (an unlink meanwhile: `branch_unlinked`), and the project must still let the
+ * AI write the repo (`import_not_writable`). Reads only.
+ */
+export async function checkPush(deps: RunnerDeps, rc: RunnerCtx, input: CheckPushInput): Promise<{ ok: true }> {
+  const now = nowOf(deps)
+  return runWork(deps, asOwner(rc), async (ctx) => {
+    const { task, item } = await lockLiveRun(ctx.tx, rc, input.runId, now)
+    if (!workable(rc, item, task)) throw invalidState('task_unavailable')
+    const [link] = await ctx.tx
+      .select({ importedBranch: workItemRepos.importedBranch })
+      .from(workItemRepos)
+      .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, input.repoId)))
+    if (!link) throw repoNotFound()
+    if (link.importedBranch === null) {
+      // The item's own branch: fine while the run is live. A branch that is neither was imported and is gone.
+      if (runnerBranchPattern(item.id).test(input.branch)) return { ok: true as const }
+      throw invalidState('branch_unlinked')
+    }
+    if (link.importedBranch !== input.branch) throw invalidState('branch_unlinked')
+    if (!(await writableRepo(ctx.tx, item.projectId, input.repoId))) throw invalidState('import_not_writable')
+    return { ok: true as const }
+  })
+}
+
+/**
  * Opens the run's MR in GitLab (409 `not_code_change` unless the run's template task is a `code-change`), from the branch the runner pushed to the repo's default branch, with
  * `Closes #<issue>` added when the work item has an issue in that repo. Reads in one transaction, calls GitLab
  * outside any, then records the MR in a short one: the `merge_requests` row is upserted the way the MR webhook
@@ -85,12 +113,21 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     const tt = def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)
     if (tt?.capability !== 'code-change') throw invalidState('not_code_change')
     const [link] = await ctx.tx
-      .select({ repo: projectRepos, issueIid: workItemRepos.issueIid })
+      .select({ repo: projectRepos, issueIid: workItemRepos.issueIid, importedBranch: workItemRepos.importedBranch })
       .from(workItemRepos)
       .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
       .where(and(eq(workItemRepos.workItemId, item.id), eq(workItemRepos.repoId, input.repoId)))
     if (!link) throw repoNotFound()
-    return { runId: run.id, taskId: task.id, workItemId: item.id, repo: link.repo, issueIid: link.issueIid, baseBranch: await baseBranchFor(ctx.tx, item) }
+    return {
+      runId: run.id,
+      taskId: task.id,
+      workItemId: item.id,
+      repo: link.repo,
+      issueIid: link.issueIid,
+      baseBranch: await baseBranchFor(ctx.tx, item),
+      // 1.47.0: the branch imported into the item, in this repo (the only other branch a run may open a merge request from).
+      imported: link.importedBranch,
+    }
   })
   if ('mrIid' in read) return read
   const { repo } = read
@@ -99,7 +136,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
   if (!host) throw gitlabNotConnected()
   const ref = repoRef(repo)
   const scope = await repoScope(deps, repo.connectionId)
-  if (!runnerBranchPattern(read.workItemId).test(input.sourceBranch)) throw invalidBranch()
+  if (read.imported ? input.sourceBranch !== read.imported : !runnerBranchPattern(read.workItemId).test(input.sourceBranch)) throw invalidBranch()
 
   const title = runnerMrText(input.title) || input.sourceBranch
   let created: { number: number; url: string; state: string; headSha: string | null }

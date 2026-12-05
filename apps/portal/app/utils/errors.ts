@@ -11,6 +11,7 @@ const CODES: Record<string, string> = {
   invalid_prefs: 'errors.invalidPrefs',
   channel_not_configured: 'errors.channelNotConfigured',
   channel_unavailable: 'errors.channelUnavailable',
+  import_not_found: 'branchImport.notFound',
 }
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */
@@ -33,6 +34,23 @@ const REASONS: Record<string, string> = {
   not_tests_failing: 'errors.notTestsFailing',
   send_back_limit: 'errors.sendBackLimit',
   not_a_send_back_step: 'errors.notASendBackStep',
+  // 1.47.0: importing a branch or merge request (422 `import_refused` names the first problem).
+  repo_not_linked: 'branchImport.problem.repo_not_linked',
+  fork: 'branchImport.problem.fork',
+  default_branch: 'branchImport.problem.default_branch',
+  protected_branch: 'branchImport.problem.protected_branch',
+  release_branch: 'branchImport.problem.release_branch',
+  linked_elsewhere: 'branchImport.problem.linked_elsewhere',
+  branch_missing: 'branchImport.problem.branch_missing',
+  mr_not_open: 'branchImport.problem.mr_not_open',
+  head_moved: 'branchImport.headMoved',
+  already_imported: 'branchImport.alreadyImported',
+  not_imported: 'branchImport.notImported',
+  not_a_start_step: 'branchImport.notAStartStep',
+  no_code_step: 'branchImport.noCodeStep',
+  imported_branch: 'branchImport.repoLocked',
+  waiver_needs_pm: 'branchImport.waiverNeedsPm',
+  waive_reason_required: 'branchImport.waiveReasonRequired',
 }
 
 export function errorKey(e: unknown): string {
