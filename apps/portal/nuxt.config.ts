@@ -28,6 +28,12 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/task-views/TaskViewsMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        pages.push({
+          name: 'mockup-task-page',
+          path: '/_mockups/task-page/:view?',
+          file: fileURLToPath(new URL('./app/mockups/task-page/TaskPageMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
       })
     },
     // Tree-shaken Vuetify: only the components and directives the templates use are bundled.

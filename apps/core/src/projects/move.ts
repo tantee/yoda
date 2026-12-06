@@ -7,6 +7,7 @@ import { memberRoles } from '../work/engine.js'
 import { floorGaps, requiredTags } from '../workflow/policy.js'
 import { projectWorkflows } from '../workflow/select.js'
 import { lockProject } from './access.js'
+import { dropTaskDrafts } from '../work/drafts.js'
 
 /**
  * Move work items of the shared space (งานส่วนกลาง) to a real project (1.43.0), all or none. Each item keeps its whole
@@ -178,6 +179,7 @@ export async function moveWorkItems(
         ),
       )
       .returning({ id: tasks.id })
+    await dropTaskDrafts(tx, cleared.map((t) => t.id))
     unassigned += cleared.length
     for (const t of cleared.sort((a, b) => a.id.localeCompare(b.id))) {
       await recordEvent(ctx, { type: 'task.unassigned', projectId: targetId, workItemId: w.id, taskId: t.id, reason: 'moved', payload: {} })

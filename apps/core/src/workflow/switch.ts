@@ -7,6 +7,7 @@ import { recordEvent, type WorkCtx } from '../work/context.js'
 import { definitionOf, isPmOrAdmin, lockItem, memberRoles, progressWorkItem } from '../work/engine.js'
 import { floorGaps, requiredTags } from './policy.js'
 import { projectWorkflows, recordChoice } from './select.js'
+import { dropTaskDrafts } from '../work/drafts.js'
 
 /**
  * Moving a work item to another workflow (workflow library D9). A PM or admin switches it at once; a project member
@@ -89,6 +90,7 @@ export async function switchWorkflow(
     .where(and(eq(tasks.workItemId, workItemId), inArray(tasks.state, [...ACTIVE_TASK_STATES])))
     .returning({ id: tasks.id })
   rejected.sort((a, b) => a.id.localeCompare(b.id))
+  await dropTaskDrafts(tx, rejected.map((r) => r.id))
   for (const r of rejected) await recordEvent(ctx, { type: 'task.rejected', projectId: item.projectId, workItemId, taskId: r.id, reason: 'workflow_switched' })
   const keep = [...carriedIds]
   const notCarried = keep.length ? sql`${tasks.id} not in (${sql.join(keep.map((id) => sql`${id}::uuid`), sql`, `)})` : sql`true`

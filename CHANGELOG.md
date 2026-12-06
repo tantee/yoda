@@ -4,6 +4,45 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.51.0 — 2026-12-06
+
+**Task views, phase A** ([proposal](docs/design/task-views-proposal.md), decisions D1–D13 approved 2026-12-06): a
+person's task opens on a page made for its kind of work. Upgrading runs one migration (`0067_task_drafts`: the
+`task_drafts` table, one draft per task and person). Runners and the extension need no update.
+
+### Added
+
+- **The common frame** on the task page: progress (the work item's steps, this task's done-when count and the one
+  next action), a plain task brief built from the template and the inputs without AI (D6), done-when items, a
+  good example, and a **Text** tab that is always there.
+- **Four views**: **Requirements** (user stories with acceptance criteria, out of scope, questions for the
+  requester), **Questions** (the requester answers the team's questions one by one, or leaves one to the team),
+  **Testing** (the test-case checklist, now the view's data) and **Approval** (what is being approved with each
+  input's test counts; asking for changes takes a reason).
+- **`result.data`** beside the result text (D1): the view's fields as structured JSON (at most 64 KB). The server
+  always writes `result.text` from them and the person's own text, in the language they use, so the next step, the
+  AI and every reader of the text keep working. Requesters get the text only, not `data`. Asking for changes
+  still needs the person's own words; a reason alone is refused (422 `comment_required`). A form whose view does not fit the task is refused (422
+  `view_mismatch`).
+- **Template `view`** (D3): a workflow task may name its page (**Task page** in the workflow editor); left out, it
+  follows from the task's key and type. Validation rejects a view the task cannot show (`view_ai`,
+  `view_decision`, `view_not_decision`, `view_requester`). Templates may also give a task `checklist` items and an
+  `example`.
+- **Server-side drafts** (D12): `GET` and `PUT /api/tasks/:id/draft` keep the assignee's unsent form, text and
+  ticked items; the page saves a second after typing stops. A draft goes when the task is submitted, accepted
+  (including from the AI's draft or skipped), rejected or cancelled, or taken from its person (reassigned,
+  unassigned, the person leaving the project, the item moved).
+- **Submit preview**: the composed text and any done-when item not met, which warns and never blocks (D7).
+
+### Changed
+
+- Requester task pages use the requester's words throughout (D11): "what we need from you", "before you send",
+  "write freely".
+- A testing task's checklist is the Testing view: the marks go back as `result.data` and, as before, as
+  `result.cases` and a table in the text.
+
+Screenshots: [docs/design/screenshots/task-page](docs/design/screenshots/task-page).
+
 ## 1.50.1 — 2026-12-06
 
 **A code task whose runner attached evidence opens again, and so do chat proposal cards.** From 1.42.0 a runner's run stores its evidence

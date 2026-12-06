@@ -1,6 +1,7 @@
 export * from './people.js'
 export * from './projects.js'
 export * from './work.js'
+export * from './task-views.js'
 export * from './knowledge.js'
 export * from './actors.js'
 export * from './chat.js'

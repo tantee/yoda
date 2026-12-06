@@ -16,6 +16,10 @@ import {
   NO_ADAPTATIONS,
   floorApprovalKeys,
   isExtensionOnlyTemplate,
+  composeResultText,
+  findTemplateTask,
+  viewMisfit,
+  type ViewLang,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, like, or, sql } from 'drizzle-orm'
 import {
@@ -64,6 +68,7 @@ import { createTaskAttempt } from './tasks.js'
 import { lateInputsFollowUp } from './late-inputs.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 import { sendBackCount } from './send-back.js'
+import { dropTaskDrafts } from './drafts.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
   notifyChangesRequested,
@@ -308,6 +313,7 @@ export async function jumpToStepForImport(ctx: WorkCtx, workItemId: string, step
     .where(and(eq(tasks.workItemId, workItemId), inArray(tasks.state, [...ACTIVE_STATES]), inArray(tasks.stepKey, passed)))
     .returning({ id: tasks.id })
   rejected.sort((a, b) => a.id.localeCompare(b.id))
+  await dropTaskDrafts(tx, rejected.map((r) => r.id))
   for (const r of rejected) await recordEvent(ctx, { type: 'task.rejected', projectId: item.projectId, workItemId, taskId: r.id, reason: 'imported' })
   await supersedePending(ctx, workItemId, 'step_advance')
   await recordSkippedForImport(ctx, item, def, current, target)
@@ -751,6 +757,7 @@ export async function reopenWorkItem(ctx: WorkCtx, me: Me, workItemId: string, s
     )
     .returning({ id: tasks.id })
   rejected.sort((a, b) => a.id.localeCompare(b.id))
+  await dropTaskDrafts(tx, rejected.map((r) => r.id))
   for (const r of rejected) await recordEvent(ctx, { type: 'task.rejected', ...base, taskId: r.id, reason: 'reopened' })
   await supersedePending(ctx, workItemId, 'step_advance')
 
@@ -897,6 +904,7 @@ export async function sendBackWorkItem(ctx: WorkCtx, me: Me, workItemId: string,
     .where(and(eq(tasks.workItemId, workItemId), inArray(tasks.state, [...ACTIVE_STATES]), inArray(tasks.stepKey, span)))
     .returning({ id: tasks.id })
   rejected.sort((a, b) => a.id.localeCompare(b.id))
+  await dropTaskDrafts(tx, rejected.map((r) => r.id))
   for (const r of rejected) await recordEvent(ctx, { type: 'task.rejected', ...base, taskId: r.id, reason: 'sent_back' })
   await supersedePending(ctx, workItemId, 'step_advance')
 
@@ -982,6 +990,8 @@ export async function submitTask(
   taskId: string,
   result: TaskResult,
   via?: RunnerResultVia,
+  /** Task views (D1): the language the text composed from `result.data` is written in. */
+  lang: ViewLang = 'th',
 ): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
@@ -992,8 +1002,10 @@ export async function submitTask(
   if (task.role === 'OWNER') requireOwnerApprover(item, await memberRoles(tx, task.projectId, me.id), me.id)
   if (decides) {
     if (!result.decision) throw decisionRequired()
+    // The person's own words, not the text composed from a reason chip: asking for changes says what to change.
     if (result.decision === 'changes' && !result.text.trim()) throw commentRequired()
   }
+  if (result.data) result = await withViewText(tx, item, task, result, lang)
   if (decides && result.decision === 'approve') await requireNoBlockingDefects(tx, item, task)
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId }
   // confidence / missing are the AI drafter's own note; a person's submission never carries them.
@@ -1040,7 +1052,23 @@ export async function submitTask(
       if (comments.length) await markSent(tx, comments.map((c) => c.id), newId, me.id)
     }
   }
+  // The draft is sent (D12): every person's draft of this task goes, the task is no longer theirs to work on.
+  await dropTaskDrafts(tx, [taskId])
   await progressWorkItem(ctx, task.workItemId)
+}
+
+/**
+ * Task views D1: a result with a view's fields gets its text written from them (then the person's own text), and a
+ * testing view's rows are also kept as `cases`. The fields must belong to a view that fits the task (422 otherwise).
+ */
+async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult, lang: ViewLang): Promise<TaskResult> {
+  const data = result.data!
+  const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
+  const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
+  if (!tt || viewMisfit(tt, data.view)) throw new HttpError(422, { error: 'view_mismatch' })
+  const text = composeResultText(data, result.text, lang, result.decision)
+  if (text.length > 50000) throw new HttpError(422, { error: 'result_too_long' })
+  return { ...result, text, ...(data.view === 'verify' ? { cases: data.cases } : {}) }
 }
 
 /**
@@ -1086,6 +1114,7 @@ async function acceptTask(
   ev: { reason?: string; payload?: Record<string, unknown>; noKnowledge?: boolean } = {},
 ): Promise<void> {
   await ctx.tx.update(tasks).set({ state: 'accepted', result, updatedAt: sql`now()` }).where(eq(tasks.id, task.id))
+  await dropTaskDrafts(ctx.tx, [task.id])
   await recordEvent(ctx, {
     type: 'task.accepted',
     projectId: task.projectId,
@@ -1300,6 +1329,8 @@ export async function assignTask(ctx: WorkCtx, me: Me, taskId: string, personId:
       updatedAt: sql`now()`,
     })
     .where(eq(tasks.id, taskId))
+  // The person it was taken from loses their unsent work on it.
+  await dropTaskDrafts(tx, [taskId], personId)
   await recordEvent(ctx, {
     type: 'task.assigned',
     projectId: task.projectId,
@@ -1387,6 +1418,7 @@ export async function unassignMemberTasks(
       ),
     )
     .returning({ id: tasks.id, workItemId: tasks.workItemId })
+  await dropTaskDrafts(tx, cleared.map((t) => t.id))
   cleared.sort((a, b) => (a.workItemId + a.id).localeCompare(b.workItemId + b.id))
   for (const t of cleared) {
     await recordEvent(ctx, {
@@ -1413,6 +1445,7 @@ export async function cancelWorkItem(ctx: WorkCtx, me: Me, workItemId: string): 
     .set({ state: 'rejected', updatedAt: sql`now()` })
     .where(and(eq(tasks.workItemId, workItemId), inArray(tasks.state, [...ACTIVE_STATES])))
     .returning({ id: tasks.id })
+  await dropTaskDrafts(tx, rejected.map((r) => r.id))
   for (const r of rejected) {
     await recordEvent(ctx, {
       type: 'task.rejected',
@@ -1617,6 +1650,7 @@ async function acceptAiTask(
   const result: TaskResult = { text, attachmentIds: [], confidence: o.confidence ?? 'high', missing: o.missing ?? [], ...(o.tests ? { tests: o.tests } : {}) }
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId: task.id }
   await tx.update(tasks).set({ state: 'accepted', result, updatedAt: sql`now()` }).where(eq(tasks.id, task.id))
+  await dropTaskDrafts(tx, [task.id])
   await recordEvent(ctx, { type: 'ai.drafted', ...base, payload: o.drafted })
   await recordEvent(ctx, { type: 'task.accepted', ...base, reason: o.accepted?.reason ?? null, payload: o.accepted?.payload })
   await recordAcceptedKnowledge(ctx, item, task, result)

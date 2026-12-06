@@ -12,6 +12,8 @@ const CODES: Record<string, string> = {
   channel_not_configured: 'errors.channelNotConfigured',
   channel_unavailable: 'errors.channelUnavailable',
   import_not_found: 'branchImport.notFound',
+  view_mismatch: 'errors.viewMismatch',
+  result_too_long: 'errors.resultTooLong',
 }
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */

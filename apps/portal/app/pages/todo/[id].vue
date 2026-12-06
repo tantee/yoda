@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import type { Attachment, Conversation, ProjectDetail, TaskInput, TaskWithContext, TestCaseMark, WorkItemDetail } from '@yoda/shared'
+import { APPROVAL_REASONS, approvalReasonLabel, composeResultText, type ApprovalReason, type Attachment, type Conversation, type ProjectDetail, type TaskInput, type TaskViewData, type TaskWithContext, type VerifyData, type WorkItemDetail } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { requesterTaskKind, taskViewFor } from '~/utils/requests'
 import { shownTaskState, waitingFor, workingRunner } from '~/utils/runners'
 import { waitSummary } from '~/utils/runnerQueue'
 import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
-import { checklistCases, checklistCounts, checklistText } from '~/utils/testCases'
+import { checklistCases } from '~/utils/testCases'
+import { checkItems, formViewOf, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing } from '~/utils/taskView'
 
 // The trail comes from the task itself (staff: project › work item; requesters: their request).
 definePageMeta({ crumbs: [] })
 
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 const { me } = useMe()
 const route = useRoute()
 const api = useApi()
@@ -39,6 +40,7 @@ const assignOpen = ref(false)
 const changesOpen = ref(false)
 const changesReason = ref('')
 const changesError = ref('')
+const changesKind = ref<ApprovalReason | null>(null)
 
 /**
  * Requesters, and staff who see this task only as its requester (outside the project), get a trimmed view:
@@ -150,30 +152,104 @@ const start = () => act('start')
 const attachmentIds = () => attached.value.map(a => a.id)
 
 /**
- * A testing task (verify, UAT: a person's task with a test-case input) checks each case: the marks go back with the
- * result (`cases`, and as a table in its text), so the verify result is the checklist.
+ * Task views phase A (docs/design/task-views-proposal.md): the task's form (requirements, questions, test cases), the
+ * done-when items, the one next action and the plain briefing. The form's fields go back as `result.data`; the server
+ * composes `result.text` from them and the person's own text (D1). What is typed is saved as a draft (D12).
  */
-const cases = computed(() => (task.value?.type === 'human' ? checklistCases(task.value.inputs, !staff.value) : []))
-const marks = ref<TestCaseMark[]>([])
-watch(cases, (list) => {
-  // Keep what was marked for cases still listed; new ones start "not run".
-  marks.value = list.map(c => marks.value.find(m => m.id === c.id) ?? { id: c.id, title: c.title, status: 'not-run', note: '' })
-}, { immediate: true })
-function resultBody() {
-  if (!cases.value.length) return { text: text.value, attachmentIds: attachmentIds() }
-  const n = checklistCounts(marks.value)
-  const words = {
-    summary: t('task.checklist.summary', { pass: n.pass, fail: n.fail, notRun: n.notRun, total: marks.value.length }),
-    head: [t('task.checklist.case'), t('task.checklist.result'), t('task.checklist.note')] as [string, string, string],
-    status: { pass: t('task.checklist.status.pass'), fail: t('task.checklist.status.fail'), 'not-run': t('task.checklist.status.not-run') },
+const lang = computed(() => (locale.value === 'en' ? 'en' : 'th'))
+const formView = computed(() => (task.value ? formViewOf(task.value, !staff.value) : null))
+const viewData = ref<TaskViewData | null>(null)
+const ticked = ref<number[]>([])
+const workTab = ref<'form' | 'text'>('form')
+const items = computed(() => (task.value && task.value.type !== 'ai' ? checkItems(task.value, viewData.value, ticked.value, locale.value) : []))
+const nextText = computed(() => {
+  const n = task.value && task.value.type !== 'ai' ? nextAction(task.value, items.value, { assignee: isAssignee.value, requester: !staff.value }) : null
+  return n ? t(n.key, n.params ?? {}) : null
+})
+/** The how-to steps of the task's view, from i18n (`taskView.how.<view>.s1…`). */
+const howSteps = computed(() => {
+  const v = formView.value ?? (task.value && (task.value.type === 'review' || task.value.type === 'approval') ? 'approval' : 'text')
+  const who = staff.value ? '' : '.requester'
+  return [1, 2, 3, 4].map(n => `taskView.how.${v}${who}.s${n}`).filter(k => te(k)).map(k => t(k))
+})
+const briefing = computed(() =>
+  task.value
+    ? plainBriefing(task.value, { description: staff.value ? workItem.value?.description : null, items: items.value, how: howSteps.value, locale: locale.value })
+    : null,
+)
+const exampleText = computed(() => {
+  if (!task.value) return ''
+  if (task.value.example) return localized(task.value.example, locale.value)
+  const k = `taskView.example.${formView.value ?? 'none'}.text`
+  return te(k) ? t(k) : ''
+})
+const exampleTips = computed(() => [1, 2, 3].map(n => `taskView.example.${formView.value ?? 'none'}.tip${n}`).filter(k => te(k)).map(k => t(k)))
+
+const draft = useTaskDraft(id, () => (isAssignee.value && workable.value ? { data: viewData.value, text: text.value, checks: ticked.value } : null))
+let setUpFor = '' // the task (and its round) the work card was filled for
+let armed = false // draft saving starts once the card is filled
+async function setUpWork() {
+  const tk = task.value
+  if (!tk || !isAssignee.value || !workable.value) return
+  const round = `${tk.id}:${tk.feedback ?? ''}`
+  if (setUpFor === round) return
+  setUpFor = round
+  armed = false
+  const saved = await draft.load()
+  if (task.value?.id !== tk.id) return
+  // A task sent back starts from what was sent last time; a saved draft wins over both.
+  viewData.value = mergeDraft(mergeDraft(initialViewData(tk, !staff.value), tk.result?.data), saved?.data)
+  if (saved) {
+    if (!text.value.trim()) text.value = saved.text
+    ticked.value = saved.checks.filter(i => i < tk.checklist.length)
   }
-  return { text: checklistText(marks.value, text.value, words), attachmentIds: attachmentIds(), cases: marks.value }
+  workTab.value = formView.value ? 'form' : 'text'
+  await nextTick()
+  armed = true
 }
-async function submit() {
-  const ok = await act('submit', resultBody())
-  if (ok) marks.value = cases.value.map(c => ({ id: c.id, title: c.title, status: 'not-run', note: '' }))
+watch(() => [task.value?.id, task.value?.state, isAssignee.value, staff.value], () => void setUpWork())
+watch([viewData, text, ticked], () => {
+  if (armed) draft.schedule()
+}, { deep: true })
+function resetWork() {
+  draft.reset()
+  setUpFor = ''
+  armed = false
+  viewData.value = null
+  ticked.value = []
 }
-const approve = () => act('submit', { text: text.value, decision: 'approve', attachmentIds: attachmentIds() })
+function toggleCheck(i: number) {
+  ticked.value = ticked.value.includes(i) ? ticked.value.filter(x => x !== i) : [...ticked.value, i].sort((a, b) => a - b)
+}
+
+/** Verify: the checklist edits the view's cases. */
+const cases = computed(() => (formView.value === 'verify' && task.value ? checklistCases(task.value.inputs, !staff.value) : []))
+const verifyMarks = computed({
+  get: () => (viewData.value?.view === 'verify' ? viewData.value.cases : []),
+  set: (marks) => {
+    viewData.value = { ...(viewData.value as VerifyData), cases: marks }
+  },
+})
+
+const previewOpen = ref(false)
+const previewText = computed(() => composeResultText(viewData.value, text.value, lang.value))
+const unmet = computed(() => items.value.filter(i => !i.done))
+/** A form, or any done-when item, shows what will be sent first; plain text goes straight away. */
+function submit() {
+  if (viewData.value || items.value.length) previewOpen.value = true
+  else void send()
+}
+async function send() {
+  const body: Record<string, unknown> = { text: text.value, attachmentIds: attachmentIds() }
+  if (viewData.value && viewData.value.view !== 'approval') Object.assign(body, { data: viewData.value, lang: lang.value })
+  const ok = await act('submit', body)
+  previewOpen.value = false
+  if (ok) resetWork()
+}
+async function approve() {
+  if (await act('submit', { text: text.value, decision: 'approve', attachmentIds: attachmentIds() })) resetWork()
+}
+const reasonChips = computed(() => (staff.value && isDecision.value ? APPROVAL_REASONS.map(r => ({ value: r, label: approvalReasonLabel(r, lang.value) })) : []))
 const copyInput = (input: TaskInput) => {
   text.value = input.result.text
 }
@@ -181,6 +257,7 @@ const confirmTask = () => act('confirm')
 
 function openChanges() {
   changesReason.value = text.value
+  changesKind.value = null
   changesError.value = ''
   changesOpen.value = true
 }
@@ -191,8 +268,14 @@ async function sendChanges() {
   }
   changesError.value = ''
   text.value = changesReason.value
-  const ok = await act('submit', { text: changesReason.value, decision: 'changes', attachmentIds: attachmentIds() })
-  if (ok) changesOpen.value = false
+  const body: Record<string, unknown> = { text: changesReason.value, decision: 'changes', attachmentIds: attachmentIds() }
+  // อนุมัติ view: the reason chosen goes with it, and leads the text the requester of the change reads (D1).
+  if (changesKind.value) Object.assign(body, { data: { view: 'approval', version: 1, reason: changesKind.value }, lang: lang.value })
+  const ok = await act('submit', body)
+  if (ok) {
+    changesOpen.value = false
+    resetWork()
+  }
   else {
     // Shown once, in the dialog the person is looking at.
     changesError.value = error.value
@@ -313,7 +396,17 @@ useLiveEvents((e) => {
 
           <v-alert v-if="staff && task.gate && active" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-gate">{{ t('testEnv.gateHint') }}</v-alert>
 
-          <v-card class="mb-4" data-testid="task-instructions">
+          <TaskProgress
+            v-if="task.type !== 'ai'"
+            :steps="staff ? workItem?.steps : undefined"
+            :done="items.filter(i => i.done).length"
+            :total="items.length"
+            :next="nextText"
+            :requester="!staff"
+          />
+
+          <TaskBriefing v-if="briefing && task.type !== 'ai'" :briefing="briefing" :requester="!staff" data-testid="task-instructions" />
+          <v-card v-else class="mb-4" data-testid="task-instructions">
             <div class="task-card-head"><h2 class="text-subtitle-1">{{ t('task.instructions') }}</h2></div>
             <div class="task-card-body text-body-1" style="white-space: pre-wrap">{{ localized(task.instructions, locale) }}</div>
           </v-card>
@@ -323,7 +416,7 @@ useLiveEvents((e) => {
             <h2 class="text-subtitle-1 task-section-title">
               {{ staff ? t('task.fromPrevious') : askKind === 'delivery' ? t('task.requester.delivered') : t('task.requester.question') }}
             </h2>
-            <v-card v-for="input in task.inputs" :key="input.templateTaskKey" class="mb-3" data-testid="task-input">
+            <v-card v-for="input in task.inputs" :id="inputAnchor(input.templateTaskKey)" :key="input.templateTaskKey" class="mb-3 task-input" data-testid="task-input">
               <div class="task-card-head">
                 <h3 class="text-subtitle-2">
                   {{ localized(input.title, locale) }}
@@ -393,17 +486,35 @@ useLiveEvents((e) => {
                 <template v-else>{{ isDecision ? t('task.requester.deliveryAsk') : t('task.requester.answerLabel') }}</template>
               </h2>
             </div>
+            <v-tabs v-if="formView && formView !== 'approval'" v-model="workTab" class="task-work__tabs" data-testid="work-tabs">
+              <v-tab value="form" prepend-icon="mdi-form-select" data-testid="work-tab-form">{{ t(`taskView.tab.${formView}`) }}</v-tab>
+              <v-tab value="text" prepend-icon="mdi-text" data-testid="work-tab-text">{{ staff ? t('taskView.tab.text') : t('taskView.tab.requesterText') }}</v-tab>
+            </v-tabs>
             <div class="task-card-body">
-              <TodoTestChecklist
-                v-if="cases.length"
-                v-model="marks"
-                :cases="cases"
-                :disabled="busy"
-                :staff="staff"
-                :work-item-id="task.workItemId"
-                class="mb-4"
+              <template v-if="formView && formView !== 'approval' && viewData">
+                <div v-show="workTab === 'form'">
+                  <TaskRequirementsForm v-if="viewData.view === 'requirements'" v-model="viewData" :disabled="busy" />
+                  <TaskQuestionsForm v-else-if="viewData.view === 'questions'" v-model="viewData" :disabled="busy" />
+                  <TodoTestChecklist
+                    v-else-if="viewData.view === 'verify'"
+                    v-model="verifyMarks"
+                    :cases="cases"
+                    :disabled="busy"
+                    :staff="staff"
+                    :work-item-id="task.workItemId"
+                  />
+                </div>
+                <p v-show="workTab === 'text'" class="text-body-2 text-medium-emphasis mb-3" data-testid="text-tab-hint">{{ t('taskView.tab.textHint') }}</p>
+              </template>
+              <TaskApprovalSummary v-if="formView === 'approval'" :inputs="task.inputs" :requester="!staff" class="mb-4" />
+              <v-textarea
+                v-show="!formView || formView === 'approval' || workTab === 'text'"
+                v-model="text"
+                :label="staff ? t('task.comment') : t('task.requester.answerLabel')"
+                rows="3"
+                auto-grow
+                data-testid="result-input"
               />
-              <v-textarea v-model="text" :label="staff ? t('task.comment') : t('task.requester.answerLabel')" rows="3" auto-grow data-testid="result-input" />
               <AttachmentList :attachments="attached" class="mt-2" />
               <template v-if="staff || intakeId">
                 <v-btn
@@ -424,6 +535,10 @@ useLiveEvents((e) => {
               </template>
             </div>
             <div class="task-card-actions">
+              <span v-if="draft.savedAt.value || draft.failed.value" class="task-work__saved me-auto" role="status" data-testid="draft-saved">
+                <template v-if="draft.failed.value">{{ t('taskView.draft.failed') }}</template>
+                <template v-else>{{ t('taskView.draft.saved', { time: relative(draft.savedAt.value!) }) }}</template>
+              </span>
               <template v-if="isDecision">
                 <v-btn variant="outlined" :disabled="busy" data-testid="changes-btn" @click="openChanges">
                   {{ staff ? t('task.requestChangesEllipsis') : t('task.requester.notYet') }}
@@ -440,6 +555,10 @@ useLiveEvents((e) => {
               <v-btn v-else color="primary" :loading="busy" data-testid="submit-btn" @click="submit">{{ t('task.submit') }}</v-btn>
             </div>
           </v-card>
+          <template v-if="!staff && isAssignee && workable">
+            <TaskChecks v-if="items.length" :items="items" editable requester @toggle="toggleCheck" />
+            <TaskExample v-if="exampleText" :example="exampleText" :tips="exampleTips" />
+          </template>
           <PanelBoundary v-if="staff && me?.isStaff && task.workItemId" :title="t('task.panelError.knowledge')">
             <KnowledgeCapturePanel class="mt-6" :work-item-id="task.workItemId" :task-id="task.id" />
           </PanelBoundary>
@@ -460,6 +579,8 @@ useLiveEvents((e) => {
         </div>
 
         <aside v-if="staff" class="task-side" :aria-label="t('task.side.label')">
+          <TaskChecks v-if="items.length && active" :items="items" :editable="isAssignee && workable" @toggle="toggleCheck" />
+          <TaskExample v-if="exampleText && isAssignee && workable" :example="exampleText" :tips="exampleTips" />
           <PanelBoundary v-if="task.type !== 'ai'" :title="t('task.panelError.testEnv')">
             <WorkItemTestEnvPanel :work-item-id="task.workItemId" compact />
           </PanelBoundary>
@@ -528,6 +649,8 @@ useLiveEvents((e) => {
         </aside>
       </div>
 
+      <TaskSubmitPreview v-model="previewOpen" :text="previewText" :unmet="unmet" :busy="busy" :requester="!staff" @send="send" />
+
       <TaskAssignDialog v-if="canManage && project" v-model="assignOpen" :task="task" :members="project.members" @assigned="onAssigned" />
 
       <AppDialog
@@ -538,6 +661,12 @@ useLiveEvents((e) => {
         data-testid="changes-dialog"
       >
         <p class="text-body-2 text-medium-emphasis mb-3">{{ staff ? t('task.changesHint') : t('task.requester.changesHint') }}</p>
+        <div v-if="reasonChips.length" class="mb-3" data-testid="changes-kinds">
+          <div class="text-subtitle-2 mb-1">{{ t('taskView.approval.reason') }}</div>
+          <v-chip-group v-model="changesKind" color="primary" column>
+            <v-chip v-for="r in reasonChips" :key="r.value" :value="r.value" filter :data-testid="`changes-kind-${r.value}`">{{ r.label }}</v-chip>
+          </v-chip-group>
+        </div>
         <v-textarea
           v-model="changesReason"
           :label="staff ? t('task.changesReason') : t('task.requester.changesReason')"
@@ -567,7 +696,10 @@ useLiveEvents((e) => {
 }
 .task-card-head h2, .task-card-head h3 { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .task-card-body { padding: 16px; min-width: 0; overflow-wrap: anywhere; }
-.task-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
+.task-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
+.task-work__tabs { border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.task-work__saved { font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.task-input { scroll-margin-top: 72px; }
 .task-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
 .task-facts { display: flex; flex-direction: column; gap: 12px; }
 .task-facts__title { font-weight: 500; color: inherit; }
