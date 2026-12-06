@@ -1,5 +1,5 @@
 import type { Me, MoveWorkItems, MoveWorkItemsResult, WorkflowTemplateDef } from '@yoda/shared'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import { agentTasks, infraChanges, projectMembers, projects, tasks, workflowTemplates, workItemRepos, workItems } from '../db/schema.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
@@ -102,6 +102,14 @@ export async function moveWorkItems(
     .orderBy(asc(workItems.id))
     .for('no key update', { of: workItems })
   if (items.length !== ids.length || items.some((w) => w.projectId !== sourceId)) throw notFound()
+  // Development phases: a phase item and its work item stay together in one project; neither moves (a phase is
+  // planned and finished in its work item's project).
+  const phaseLinked = await tx
+    .select({ id: workItems.id })
+    .from(workItems)
+    .where(or(and(inArray(workItems.id, ids), isNotNull(workItems.parentId)), inArray(workItems.parentId, ids)))
+    .limit(1)
+  if (phaseLinked.length) throw refuse('phase_item')
   // The shared space's coordinator (PM) or an administrator moves any item; anyone else only items they own.
   if (!sourcePm && items.some((w) => w.ownerId !== me.id)) throw forbidden()
 

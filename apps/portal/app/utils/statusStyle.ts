@@ -82,6 +82,16 @@ const LOOKS = {
     canceled: icon('neutral', 'mdi-cancel'),
     none: dot('neutral'),
   },
+  // Development phases (1.53.0): a phase of a work item.
+  phase: {
+    planned: dot('neutral'),
+    waiting: icon('neutral', 'mdi-clock-outline'),
+    running: spin('info'),
+    held: icon('warning', 'mdi-pause'),
+    done: icon('success', 'mdi-check'),
+    cancelled: icon('neutral', 'mdi-cancel'),
+  },
+  phasePlan: { planning: spin('ai'), proposed: dot('warning'), confirmed: dot('success'), single: dot('neutral') },
   mr: { opened: dot('info'), merged: icon('success', 'mdi-source-merge'), closed: dot('neutral') },
   discussion: {
     open: dot('info'),

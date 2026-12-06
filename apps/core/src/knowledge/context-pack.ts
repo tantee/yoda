@@ -1,4 +1,5 @@
 import { ContextPack, type DevProfile, type Me, type PackEntry } from '@yoda/shared'
+import { phaseInputs } from '../work/phases.js'
 import { and, desc, eq, getTableColumns, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
@@ -111,6 +112,8 @@ export async function buildContextPack(
     }
     return { title: oneLine(i.title.en), text: parts.filter(Boolean).join('\n\n'), kind: i.kind }
   })
+  // Development phases: a phase item also gets its work item's approved design, its own scope and the earlier phases.
+  if (!withheld) inputs.push(...(await phaseInputs(db, item)).map((x) => ({ title: oneLine(x.title), text: x.text, kind: x.kind })))
 
   const scope = { workItemId: t.workItemId, projectId: t.projectId }
   // What Yoda knows about the project (repos, team, approvals, knowledge model), so the AI does not ask for it.

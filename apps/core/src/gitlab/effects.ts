@@ -46,6 +46,8 @@ async function mrEffect(ctx: WorkCtx, mergeRequestId: string): Promise<void> {
   // Re-read under the work item lock: a relink in between is handled by the job it queued.
   const mr = await mrOf(tx, mergeRequestId)
   if (!mr || mr.workItemId !== item.id) return
+  // Development phases: a phase's merge may let the next phase start (after-merge), whatever the phase item's state.
+  if (mr.state === 'merged' && item.parentId) ctx.jobs.push({ name: 'phase-sync', id: item.parentId })
   if (mr.state === 'closed') return notifyClosed(ctx, item, mr)
   // Knowledge capture (1.48): the item's code merged (a release merge too); a no-op unless its workflow asks.
   if (mr.state === 'merged') await captureOnMerge(ctx, item, mr)

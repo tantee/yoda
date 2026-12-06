@@ -1,8 +1,8 @@
 import type { GuardReason, TaskResult, TemplateStep } from '@yoda/shared'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { monthUsage } from '../ai/gateway.js'
 import type { Tx } from '../db/client.js'
-import { projectMembers, projects, tasks } from '../db/schema.js'
+import { projectMembers, projects, tasks, workItemPhases } from '../db/schema.js'
 import type { WorkItemRow } from './engine.js'
 
 /**
@@ -64,6 +64,15 @@ export async function reworkCount(tx: Tx, workItemId: string, step: TemplateStep
   return rows.reduce((sum, r) => sum + r.n, 0)
 }
 
+/** The work items of the item's phases that still count (not cancelled). */
+async function phaseItems(tx: Tx, workItemId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ id: workItemPhases.childItemId })
+    .from(workItemPhases)
+    .where(and(eq(workItemPhases.workItemId, workItemId), ne(workItemPhases.state, 'cancelled')))
+  return rows.map((r) => r.id).filter((x): x is string => !!x)
+}
+
 /**
  * Evaluated when `step` of an `auto-assign` work item is complete and `next` follows. First match wins, in the
  * order G8, G2, G1, G3, G4, G5, G7; null lets the item advance automatically.
@@ -90,18 +99,22 @@ export async function checkAdvanceGuards(
   `)
   if (requesterChanges.length) return { reason: 'requester_changes' }
 
+  // Development phases: a step its phases ran is their work: the phase items' tasks at the step count too (G1-G3).
+  const stepItems = [item.id, ...(step.repeatPerPhase && !item.parentId ? await phaseItems(tx, item.id) : [])]
+
   // G2 / G1: change requests in this step's current round. G2 counts per task the same way as at assignment
-  // (reworkCount: its own change requests plus those of the tasks that depend on it).
+  // (reworkCount: its own change requests plus those of the tasks that depend on it), per item.
   const rejected = await tx
-    .select({ key: tasks.templateTaskKey, n: sql<number>`count(*)::int` })
+    .select({ itemId: tasks.workItemId, key: tasks.templateTaskKey, n: sql<number>`count(*)::int` })
     .from(tasks)
-    .where(and(eq(tasks.workItemId, item.id), eq(tasks.stepKey, step.key), isNull(tasks.supersededAt), changesRequested))
-    .groupBy(tasks.templateTaskKey)
+    .where(and(inArray(tasks.workItemId, stepItems), eq(tasks.stepKey, step.key), isNull(tasks.supersededAt), changesRequested))
+    .groupBy(tasks.workItemId, tasks.templateTaskKey)
   if (rejected.length) {
-    const count = new Map(rejected.map((r) => [r.key, r.n]))
-    const sentBack = (key: string) =>
-      reworkKeys(step, key).reduce((n, k) => n + (count.get(k) ?? 0), 0)
-    if (step.tasks.some((t) => sentBack(t.key) >= REPEATED_REWORK)) return { reason: 'repeated_rework' }
+    for (const id of stepItems) {
+      const count = new Map(rejected.filter((r) => r.itemId === id).map((r) => [r.key, r.n]))
+      const sentBack = (key: string) => reworkKeys(step, key).reduce((n, k) => n + (count.get(k) ?? 0), 0)
+      if (step.tasks.some((t) => sentBack(t.key) >= REPEATED_REWORK)) return { reason: 'repeated_rework' }
+    }
     return { reason: 'rework' }
   }
 
@@ -111,7 +124,7 @@ export async function checkAdvanceGuards(
     .from(tasks)
     .where(
       and(
-        eq(tasks.workItemId, item.id),
+        inArray(tasks.workItemId, stepItems),
         eq(tasks.stepKey, step.key),
         isNull(tasks.supersededAt),
         eq(tasks.state, 'accepted'),

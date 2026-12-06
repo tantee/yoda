@@ -36,6 +36,7 @@ import {
   inferTaskView,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { phaseRef } from './phases.js'
 import { alias } from 'drizzle-orm/pg-core'
 import { forbidden, notFound } from '../auth/plugin.js'
 import { attachmentsByTask } from '../attachments/service.js'
@@ -577,6 +578,7 @@ function toWorkItem(r: WorkItemJoined, state: AdvanceState): WorkItem {
     streamName: r.streamName ?? null,
     featureFlag: w.featureFlag,
     breaking: w.breaking,
+    parentId: w.parentId,
     createdAt: w.createdAt.toISOString(),
     updatedAt: w.updatedAt.toISOString(),
   })
@@ -680,6 +682,8 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
     })),
     defect: await defectView(db, id),
     sendBackOptions: await sendBackOptions(db, def, r.w),
+    repeatStepKey: r.w.parentId ? null : (def.steps.find((s) => s.repeatPerPhase)?.key ?? null),
+    phase: await phaseRef(db, r.w, def),
   }, 'WorkItemDetail')
 }
 

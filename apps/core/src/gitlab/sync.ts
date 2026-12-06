@@ -28,6 +28,9 @@ export type SyncDeps = WorkDeps & {
  */
 export async function queueIssueSync(ctx: WorkCtx, workItemId: string, opts: { withIssues: boolean }): Promise<void> {
   if (ctx.jobs.some((j) => j.name === 'gitlab-issue-sync' && j.id === workItemId)) return
+  // Development phases: a phase item has no issue of its own (its merge request must not close its work item's).
+  const [w] = await ctx.tx.select({ parentId: workItems.parentId }).from(workItems).where(eq(workItems.id, workItemId))
+  if (w?.parentId) return
   const [row] = await ctx.tx
     .select({ w: workItemRepos.workItemId })
     .from(workItemRepos)

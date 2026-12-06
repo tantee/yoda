@@ -39,6 +39,7 @@ const assignOpen = ref(false)
 const raiseOpen = ref(false)
 const discussions = ref<Discussion[]>([])
 const codePanel = ref<{ reload: () => Promise<void> } | null>(null)
+const phasePanel = ref<{ reload: () => Promise<void> } | null>(null)
 const agentPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const expanded = ref<Record<string, boolean>>({})
 /** The task whose runner session is open ("การทำงานของ agent"). */
@@ -60,14 +61,22 @@ const isMember = computed(() => !!project.value?.members.some(m => m.personId ==
 const canRaise = computed(() => !!item.value && item.value.state === 'active' && (!!me.value?.isAdmin || isMember.value))
 const isActive = computed(() => item.value?.state === 'active')
 /** PM/admin may send an active item back to an earlier step (e.g. the requester asked for changes). */
-const reopenSteps = computed(() => (canManage.value && isActive.value && item.value ? reopenTargets(item.value.steps) : []))
+/** A phase item reopens only within its own steps (from the repeated step on); its design is its work item's. */
+const reopenSteps = computed(() => {
+  if (!canManage.value || !isActive.value || !item.value) return []
+  const all = reopenTargets(item.value.steps)
+  const from = item.value.phase?.stepKey ? item.value.steps.findIndex(s => s.key === item.value!.phase!.stepKey) : -1
+  return from < 0 ? all : all.filter(s => item.value!.steps.findIndex(x => x.key === s.key) >= from)
+})
 const reopenItems = computed(() => reopenSteps.value.map(s => ({ value: s.key, title: localized(s.name, locale.value) })))
 const reopenName = computed(() => reopenItems.value.find(x => x.value === reopenStep.value)?.title ?? '')
-const canCancel = computed(() => isActive.value && (canManage.value || item.value?.ownerId === me.value?.id))
+/** A phase item is cancelled, moved or switched only through its work item's phase card. */
+const isPhaseItem = computed(() => !!item.value?.parentId)
+const canCancel = computed(() => isActive.value && !isPhaseItem.value && (canManage.value || item.value?.ownerId === me.value?.id))
 /** PM/admin switch the workflow at once; another member asks (D9). */
-const canSwitch = computed(() => isActive.value && (canManage.value || isMember.value))
+const canSwitch = computed(() => isActive.value && !isPhaseItem.value && (canManage.value || isMember.value))
 /** An item of the shared space (งานส่วนกลาง) moves to a project: its coordinators, admins, or its owner. */
-const canMove = computed(() => isActive.value && project.value?.kind === 'shared' && (canManage.value || item.value?.ownerId === me.value?.id))
+const canMove = computed(() => isActive.value && !isPhaseItem.value && project.value?.kind === 'shared' && (canManage.value || item.value?.ownerId === me.value?.id))
 const moveOpen = ref(false)
 function onMoved(_r: MoveWorkItemsResult) {
   switchNotice.value = t('move.done', { n: 1 })
@@ -152,6 +161,7 @@ async function load() {
     loadError.value = ''
     notFound.value = false
     void codePanel.value?.reload()
+    void phasePanel.value?.reload()
     void agentPanel.value?.reload()
     try {
       const all = await api<Discussion[]>('/discussions', { query: { projectId: loaded.projectId } })
@@ -398,6 +408,21 @@ useLiveEvents((e) => {
       <v-alert v-if="error && !cancelOpen && !reopenOpen && !sendBackOpen" type="error" variant="tonal" class="mb-4" closable data-testid="action-error" @click:close="error = ''">{{ error }}</v-alert>
 
       <v-alert
+        v-if="item.phase"
+        color="info-soft"
+        variant="flat"
+        icon="mdi-file-tree-outline"
+        class="mb-4 wi-banner"
+        data-testid="phase-banner"
+      >
+        <div class="font-weight-medium">{{ t('phases.banner', { n: item.phase.position, total: item.phase.total, title: item.phase.title }) }}</div>
+        <div class="text-body-2">
+          {{ t('phases.bannerOf') }} <NuxtLink :to="`/work-items/${item.phase.parentId}#phases`" data-testid="phase-parent-link">{{ item.phase.parentTitle }}</NuxtLink>
+          · {{ item.phase.shipsSeparately ? t('phases.bannerShipsAlone') : t('phases.bannerShipsTogether') }}
+        </div>
+      </v-alert>
+
+      <v-alert
         v-if="item.sendBack && isActive"
         color="info-soft"
         variant="flat"
@@ -428,6 +453,7 @@ useLiveEvents((e) => {
       <div class="wi-layout">
         <div class="wi-main">
           <WorkItemDefectCard v-if="item.defect" :work-item-id="item.id" :project-id="item.projectId" :defect="item.defect" :me-id="me?.id ?? ''" :can-manage="canManage" />
+          <WorkItemPhasePanel v-if="me?.isStaff && item.repeatStepKey" ref="phasePanel" :work-item-id="item.id" :active="isActive" @changed="load" />
           <section class="mb-6" :aria-labelledby="'wi-tasks-title'">
             <h2 id="wi-tasks-title" class="text-subtitle-1 wi-section-title">
               {{ t('workItems.tasks') }} <span class="wi-count tabular-nums">{{ item.tasks.length }}</span>

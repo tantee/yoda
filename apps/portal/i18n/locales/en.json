@@ -281,7 +281,20 @@
     "captureNoAi": "The project is no longer sent to AI, so this AI draft was not recorded. It stays in Needs review, marked \"do not send to AI\", for a person to judge.",
     "captureSensitive": "This work item became sensitive, so this AI draft was not recorded. It stays in Needs review, marked \"do not send to AI\", for a person to judge.",
     "viewMismatch": "This task's form has changed. Reload the page and try again.",
-    "resultTooLong": "The result is too long. Shorten the text or the form."
+    "resultTooLong": "The result is too long. Shorten the text or the form.",
+    "phase": {
+      "dev_started": "Someone is already working on development as one phase. Reopen the step first, or keep it as one phase.",
+      "phase_started": "A phase that started keeps its content and order of dependencies; cancel it instead.",
+      "phases_started": "A phase has already started.",
+      "reason_required": "Give a reason for the change.",
+      "step_passed": "The work item is past development.",
+      "flag_required": "A phase that ships on its own needs a feature flag.",
+      "phase_finished": "The phase is already done or cancelled.",
+      "no_ai": "This project does not send data to the AI; plan the phases by hand.",
+      "phase_item": "This is a phase of another work item: cancel, move or change it from that item's Development phases card.",
+      "defect_item": "A defect is not split into phases.",
+      "ships_alone_on_shared": "A phase that ships on its own cannot depend on a phase that ships with the work item."
+    }
   },
   "todo": {
     "myTasks": "My tasks",
@@ -575,7 +588,16 @@
       "moved": "Moved from Shared work to a project",
       "stream_changed": "Moved to another stream",
       "flags_changed": "Feature flag / compatibility changed",
-      "approval_waived": "Required approval waived by a PM (branch import)"
+      "approval_waived": "Required approval waived by a PM (branch import)",
+      "phase_plan_proposed": "The AI proposed a phase plan",
+      "phase_plan_confirmed": "Phase plan confirmed",
+      "phases_changed": "Phase plan changed",
+      "phase_plan_single": "Development runs as one phase",
+      "phase_started": "A phase started",
+      "phase_done": "A phase is done",
+      "phase_held": "A phase is on hold",
+      "phase_resumed": "A phase resumed",
+      "phase_cancelled": "A phase was cancelled"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -634,7 +656,13 @@
       "moved": "Moved to a project the person is not a member of",
       "daily_limit": "today's automatic fixes are used up",
       "imported": "The imported branch already covers this step",
-      "import_unlinked": "The imported branch was unlinked"
+      "import_unlinked": "The imported branch was unlinked",
+      "phased": "Development moved to phases",
+      "phase_held": "The work item went back to an earlier step",
+      "phase_cancelled": "The phase was cancelled",
+      "auto_ships_separately": "Not applied at once: a phase would ship on its own, which a PM or SA confirms",
+      "auto_dev_started": "Not applied at once: development had already started as one phase",
+      "phase_redo": "The phase is redone"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -2162,6 +2190,20 @@
       "cancelled": "Cancelled",
       "recorded": "Emergency record",
       "merged_unapproved": "Merged without approval"
+    },
+    "phase": {
+      "planned": "Planned",
+      "waiting": "Waiting",
+      "running": "In progress",
+      "held": "On hold",
+      "done": "Done",
+      "cancelled": "Cancelled"
+    },
+    "phasePlan": {
+      "planning": "AI drafting",
+      "proposed": "Awaiting confirmation",
+      "confirmed": "Confirmed",
+      "single": "One phase"
     }
   },
   "stateView": {
@@ -5456,7 +5498,12 @@
       "view_ai": "Task {task}: an AI task shows its text only; it cannot have the view {view}",
       "view_decision": "Task {task}: the view {view} needs a review or approval task",
       "view_not_decision": "Task {task}: the view {view} is for work, not for a decision",
-      "view_requester": "Task {task}: the view {view} is for the requester"
+      "view_requester": "Task {task}: the view {view} is for the requester",
+      "repeat_first_step": "The first step ({step}) cannot repeat per phase.",
+      "repeat_needs_code": "Step {step} repeats per phase but has no code change task.",
+      "repeat_twice": "Only one step may repeat per phase ({step}).",
+      "repeat_optional": "Step {step} repeats per phase and cannot be optional.",
+      "repeat_defect": "A defect workflow cannot repeat a step per phase ({step})."
     },
     "policy": {
       "title": "Department workflow policy",
@@ -5493,7 +5540,9 @@
       "approval": "Approval",
       "deploy": "Deploy",
       "acceptance": "Acceptance"
-    }
+    },
+    "repeatPerPhase": "Repeat per phase",
+    "repeatPerPhaseHint": "When the item has a confirmed phase plan, this step runs once per phase, each in its own work item, branch and merge request."
   },
   "workflowReport": {
     "open": "Overview",
@@ -6576,5 +6625,77 @@
       "saved": "Draft saved {time}",
       "failed": "Draft not saved; keep this page open"
     }
+  },
+  "phases": {
+    "title": "Development phases",
+    "progress": "{done}/{total} done",
+    "none": "The step \"{step}\" runs as one. When the approved design splits development into phases, Yoda proposes a phase plan; you can also ask for one or plan it by hand.",
+    "planning": "The AI is drafting a phase plan from the approved design. Development waits for it.",
+    "single": "Development runs as one phase.",
+    "proposed": "The AI proposed a phase plan. Development waits until a PM or SA confirms or changes it.",
+    "stepStarted": "Development already started as one phase: confirming stops the open tasks nobody has started, or fails if someone is working on them.",
+    "confirmedBy": "Confirmed by {name}",
+    "confirmedByAi": "Applied by the AI (auto-assign project)",
+    "label": "Phase {n}/{total}",
+    "cancelledLabel": "Cancelled",
+    "phaseN": "Phase {n}",
+    "shipsAlone": "Ships on its own · {flag}",
+    "stackedChip": "Stacked",
+    "openItem": "Open the phase",
+    "cancel": "Cancel phase",
+    "cancelTitle": "Cancel phase \"{title}\"",
+    "cancelHint": "A phase under way has its work item cancelled. Phases that waited for it no longer wait. The reason goes on the timeline.",
+    "cancelReason": "Cancelled: {reason}",
+    "itemCancelled": "its work item was cancelled",
+    "confirm": "Confirm plan",
+    "change": "Change plan",
+    "editFirst": "Edit before confirming",
+    "planByHand": "Plan phases",
+    "askAi": "Ask the AI for a plan",
+    "runAsOne": "Run as one phase",
+    "singleHint": "The step runs on this work item as before: one branch, one merge request.",
+    "planTitle": "Phase plan",
+    "changeTitle": "Change the phase plan",
+    "editorHint": "Each phase runs implement → tests → code review in its own work item, branch and merge request. Phases that started keep their content; the others can be added, split, reordered or removed.",
+    "branchMode": "How a phase starts after the one it depends on",
+    "branchHint": "After merge is the default; stacked starts sooner from the earlier phase's branch.",
+    "branch": {
+      "after-merge": "From the default branch, after the earlier phase merged",
+      "stacked": "Stacked on the earlier phase's branch (faster)",
+      "plan": "As the plan says"
+    },
+    "lockedChip": "Started",
+    "splitChip": "Split",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "split": "Split this phase",
+    "remove": "Remove",
+    "add": "Add a phase",
+    "fieldTitle": "Title",
+    "fieldScope": "Scope",
+    "fieldAcceptance": "Acceptance criteria",
+    "fieldTests": "Test cases for this phase",
+    "fieldDepends": "Waits for",
+    "dependsHint": "Empty: may run in parallel on another runner",
+    "fieldBranch": "Start",
+    "fieldShips": "Ships in its own release",
+    "fieldFlag": "Feature flag",
+    "flagNeeded": "A phase that ships on its own needs a feature flag (letters, digits, . _ : -)",
+    "reason": "Reason",
+    "reasonOptional": "Reason (optional)",
+    "reasonHint": "Required: it goes on the timeline with the change",
+    "saveChange": "Save the change",
+    "banner": "Phase {n}/{total}: {title}",
+    "bannerOf": "A phase of",
+    "bannerShipsAlone": "ships in its own release behind its feature flag",
+    "bannerShipsTogether": "ships together with its work item",
+    "wait": {
+      "plan_unconfirmed": "Waits for the plan to be confirmed",
+      "step_not_reached": "Starts when the work item reaches development",
+      "parent_away": "On hold while the work item is at another step",
+      "depends_on": "Waits for {phases}",
+      "merge": "Waits for {phases} to merge"
+    },
+    "replanHint": "The confirmed plan is replaced by a new one from the AI, which a PM or SA confirms again. Give a reason: it is recorded on the timeline."
   }
 }

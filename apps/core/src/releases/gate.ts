@@ -1,5 +1,5 @@
 import { ACTIVE_TASK_STATES, floorApprovalKeys, type WorkflowTemplateDef } from '@yoda/shared'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { conflictResolutions, events, tasks, type workItems } from '../db/schema.js'
 import { ownerFloorBarred } from '../work/assign.js'
@@ -84,10 +84,14 @@ export async function mergeGate(db: Conn, item: ItemRow, def: WorkflowTemplateDe
   const keys = [...new Set([...codeKeys, ...gating.map((t) => t.key)])]
 
   // The item's own attempts (not superseded, not left behind by a workflow switch); the latest per task.
+  // Development phases: a phase item runs only the code step; the reviews and approvals before it are its work item's.
+  const own = item.parentId ? codeStep.tasks.map((t) => t.key) : keys
+  const parentKeys = item.parentId ? keys.filter((k) => !own.includes(k)) : []
+  const pick = (id: string, ks: string[]) => and(eq(tasks.workItemId, id), inArray(tasks.templateTaskKey, ks.length ? ks : ['']), isNull(tasks.supersededAt), isNull(tasks.templateId))
   const rows = await db
     .select({ id: tasks.id, key: tasks.templateTaskKey, attempt: tasks.attempt, state: tasks.state, assigneeId: tasks.assigneeId, result: tasks.result })
     .from(tasks)
-    .where(and(eq(tasks.workItemId, item.id), inArray(tasks.templateTaskKey, keys), isNull(tasks.supersededAt), isNull(tasks.templateId)))
+    .where(item.parentId ? or(pick(item.id, own), pick(item.parentId, parentKeys)) : pick(item.id, keys))
   const latest = new Map<string, (typeof rows)[number]>()
   for (const r of rows) if ((latest.get(r.key)?.attempt ?? 0) < r.attempt) latest.set(r.key, r)
 

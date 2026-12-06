@@ -1,5 +1,6 @@
 import { type Me, type ReleaseTrain, type ReleaseTrainInput, type ReleaseTrainPatch, bumpVersion, compareSemver, nextDeparture } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm'
+import { shipsWithParent } from '../work/phases.js'
 import { HttpError, forbidden, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { mergeRequests, releaseItems, releaseTrains, releases, streams, workItems } from '../db/schema.js'
@@ -269,11 +270,14 @@ async function addReadyItems(ctx: WorkCtx, t: TrainRow, into: typeof releases.$i
         sql`(${workItems.state} = 'active' or ${workItems.updatedAt} > coalesce((select max(r2.released_at) from ${releases} r2 where r2.train_id = ${t.id}), ${t.createdAt.toISOString()}::timestamptz))`,
       ),
     )
-  if (!rows.length) return []
+  // Development phases: a phase that ships with its work item waits until that item is past its release approvals.
+  const withParent = await shipsWithParent(tx, rows.map((r) => r.id))
+  const candidates = rows.filter((r) => withParent.get(r.id)?.parentApproved ?? true)
+  if (!candidates.length) return []
   const ids = (
     await tx
       .insert(releaseItems)
-      .values(rows.map((r) => ({ releaseId: into.id, workItemId: r.id, addedBy: null })))
+      .values(candidates.map((r) => ({ releaseId: into.id, workItemId: r.id, addedBy: null })))
       .onConflictDoNothing()
       .returning({ id: releaseItems.workItemId })
   ).map((r) => r.id)

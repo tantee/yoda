@@ -179,6 +179,12 @@ export const TemplateStep = z.object({
   sendBackTo: z.array(z.string().regex(keyRe)).max(10).optional(),
   /** How often the item may be sent back along one edge before only a PM may do it again (default 3). */
   maxSendBacks: z.number().int().min(1).max(10).optional(),
+  /**
+   * Development phases (1.53.0): when the item has a confirmed phase plan, this step runs once per phase, each phase
+   * as its own work item with its own branch and merge request; the step is done when every phase is. Only a step
+   * with a `code-change` task, at most one per workflow.
+   */
+  repeatPerPhase: z.boolean().optional(),
   tasks: z.array(TemplateTask).min(1),
 })
 export type TemplateStep = z.infer<typeof TemplateStep>
@@ -412,6 +418,13 @@ export function workflowProblems(
     for (const to of targets) {
       const ti = def.steps.findIndex((s) => s.key === to)
       if (ti < 0 || ti >= si) err('send_back_not_earlier', `step ${step.key} may only send back to an earlier step, not ${to}`, { step: step.key, params: { to } })
+    }
+    if (step.repeatPerPhase) {
+      if (si === 0) err('repeat_first_step', `the first step (${step.key}) cannot repeat per phase`, { step: step.key })
+      if (!step.tasks.some((t) => t.capability === 'code-change')) err('repeat_needs_code', `step ${step.key} repeats per phase but has no code-change task`, { step: step.key })
+      if (def.steps.findIndex((s) => s.repeatPerPhase) !== si) err('repeat_twice', `only one step may repeat per phase (${step.key})`, { step: step.key })
+      if (step.optional) err('repeat_optional', `step ${step.key} repeats per phase and cannot be optional`, { step: step.key })
+      if (def.key === 'defect') err('repeat_defect', `a defect workflow cannot repeat a step per phase (${step.key})`, { step: step.key })
     }
     const earlierInStep = new Set<string>()
     step.tasks.forEach((task, i) => {
@@ -748,6 +761,8 @@ export const WorkItem = z.object({
   featureFlag: z.string().nullable().default(null),
   /** D7: the change breaks compatibility (the release suggests a major version). */
   breaking: z.boolean().default(false),
+  /** Development phases (1.53.0): the work item this one is a phase of; null for an ordinary item. */
+  parentId: uuid.nullable().default(null),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -815,6 +830,14 @@ export const EventType = z.enum([
    * reason as the event reason), and it returned to the step that sent it (payload `{ from, to }`).
    */
   'work_item.sent_back', 'work_item.returned',
+  /**
+   * Development phases (1.53.0, payload `{ phases, branchMode, … }`): the AI proposed a phase plan, a person (or the AI in
+   * an auto-assign project) confirmed it, a person changed it (payload `{ ops }`, the reason as the event reason), ran
+   * the step as one phase, a phase started (its own work item, payload `{ phaseId, childId, position }`), finished,
+   * was put on hold (its parent went back to an earlier step), resumed, or was cancelled (the reason as event reason).
+   */
+  'work_item.phase_plan_proposed', 'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single',
+  'work_item.phase_started', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_resumed', 'work_item.phase_cancelled',
   /** D12: a DEV or PM accepted a runner's result whose tests fail (payload `{ runId }`, the reason as the event reason). */
   'task.tests_overridden',
   /**
@@ -968,6 +991,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.sent_back', 'work_item.returned', 'task.tests_overridden',
   'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'work_item.moved',
+  'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_cancelled',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'code.mr_opened', 'code.mr_merged', 'code.branch_imported', 'code.branch_unlinked', 'work_item.approval_waived',
   'task.accepted', 'task.rejected',
@@ -1017,6 +1041,13 @@ export const WorkItemDetail = WorkItem.extend({
   defect: DefectReportView.nullable().default(null),
   /** Where the current step may send the item back to (D14), with each edge's use; empty when none. */
   sendBackOptions: z.array(SendBackOption).default([]),
+  /** Development phases (1.53.0): the workflow's step that repeats per phase, when it has one (never on a phase item). */
+  repeatStepKey: z.string().nullable().default(null),
+  /** A phase item: which phase of which work item it is; null otherwise. */
+  phase: z
+    .object({ id: uuid, parentId: uuid, parentTitle: z.string(), position: z.number().int(), total: z.number().int(), title: z.string(), shipsSeparately: z.boolean(), stepKey: z.string().nullable() })
+    .nullable()
+    .default(null),
 })
 export type WorkItemDetail = z.infer<typeof WorkItemDetail>
 
