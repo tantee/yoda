@@ -1,3 +1,4 @@
+import { NOTE_ESCAPE_RULE } from '@yoda/shared'
 import { LOOKUP_FIRST_RULES } from './project-context.js'
 
 /** System prompt for `draft-text` AI tasks. The user prompt is the rendered context pack. */
@@ -12,6 +13,7 @@ export const SYSTEM_PROMPT = [
   'Output Markdown only, with no preamble or closing remarks.',
   'End with exactly one final line, a machine-readable note that is removed before anyone reads the draft:',
   '<!--meta {"confidence":"high","missing":[]}-->',
+  NOTE_ESCAPE_RULE,
   'Use "low" when you are unsure the draft is right; list in "missing" each piece of information you needed, did not have and Yoda cannot know (never a default you assumed, and never something the project context answers), as short phrases in the language of the draft (an empty list when nothing was missing).',
 ].join('\n')
 
@@ -26,3 +28,27 @@ export const WEEKLY_SUMMARY_SYSTEM = [
   'Output Markdown with exactly these sections, in this order: Progress, Decisions, Risks, Next (in Thai: ความคืบหน้า, การตัดสินใจ, ความเสี่ยง, งานถัดไป).',
   'Write "-" under a section with nothing to report. Keep the whole summary under 400 words, with no preamble or closing remarks.',
 ].join('\n')
+
+/**
+ * §7.3 (task views phase D): for a task that produces requirements or test cases, the drafter also writes the view's
+ * fields as one JSON line, so the person reviewing it starts from a filled form. The server keeps them only when they
+ * validate (else the draft is text only, as before).
+ */
+const VIEW_EXAMPLES = {
+  requirements:
+    '{"view":"requirements","version":1,"stories":[{"id":"US-1","role":"…","want":"…","so":"…","ac":[{"id":"AC-1.1","text":"…"}]}],"outOfScope":["…"],"openQuestions":["…"]}',
+  'test-cases':
+    '{"view":"test-cases","version":1,"cases":[{"id":"TC-1","title":"…","steps":"…","expected":"…","priority":"medium","ac":["AC-1.1"],"uat":false}]}',
+} as const
+
+export function viewPrompt(view: keyof typeof VIEW_EXAMPLES): string {
+  return [
+    '',
+    `This task produces ${view === 'requirements' ? 'requirements (user stories with acceptance criteria)' : 'test cases'}. Before the meta note, add exactly one more machine-readable line with the same content as fields, as compact JSON on one line:`,
+    `<!--yoda-view ${VIEW_EXAMPLES[view]}-->`,
+    view === 'requirements'
+      ? 'Ids are US-1, US-2… and AC-<story>.<n>; every story has at least one acceptance criterion that can be tested.'
+      : 'Ids are TC-1, TC-2…; "ac" lists the acceptance criteria ids each case covers; priority is high, medium or low; "uat" marks cases for the requester to try.',
+    `Write the field text in the language of the draft. Keep the JSON under 40 000 characters. ${NOTE_ESCAPE_RULE}`,
+  ].join('\n')
+}

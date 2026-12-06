@@ -4,6 +4,39 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.56.0 — 2026-12-07
+
+**Task views phase D: ทำได้ดี, my progress and learning tips.** Phase D of
+[the task views proposal](docs/design/task-views-proposal.md) (D9, D10). Everything here is private: no ranking, no
+comparison, nothing in reports or on status pages. Migration `0071_task_kudos` adds the `task_kudos` table, the
+`department_settings.badges` switch and the `kudos` notification kind.
+
+- **ทำได้ดี (well done).** A reviewer or approver who approves can add up to five fixed tags and a short note. It goes
+  to the people whose accepted work fed the decision (never to themself; a send-back gives none). The receiver gets
+  a portal notification only. A requester accepting the delivery can **Thank the team** (ขอบคุณทีม) the same way,
+  with four tags. Kudos are stored apart from `result`, so the AI and later steps never read them.
+- **Who can read it.** `GET /tasks/:id/kudos` returns only kudos where the caller is the receiver or the giver, or
+  all of a project where the caller is a PM. Admins get nothing extra.
+- **My progress (`/progress`).** Tasks done, accepted the first time, and kudos received, this month and the five
+  before, with the latest kudos; a **My month** card on the to-do page links to it. `GET /me/stats` takes no person:
+  nobody can read another person's numbers through the API.
+- **Badges and streaks (D10).** Off by default; an admin turns them on in **System settings → AI**, card **Fun
+  touches**. Four craft badges and a weekly streak, shown only to the person themself.
+- **Learning tips.** A task shows up to three confirmed department or project knowledge entries tagged for its page
+  (`#tip-requirements`, `#tip-code-review`, …), only those the viewer may read; after a send-back the card reads
+  **Learn more** (เรียนรู้ต่อ). Staff only.
+- **The drafter returns the form (§7.3).** An AI draft of requirements or test cases now carries the page's JSON as a
+  `<!--yoda-view-->` note. The server checks it exactly like a person's submit (schema, view, cleaning) and drops it
+  when it does not fit, so the text alone remains. The note is stripped from the text, and requesters never see the
+  data. When the fields validate, the stored text is composed from them (then the draft), like a person's submit,
+  within the 50,000-character result limit; over it, the fields are dropped. `noAi` projects run no AI tasks, so
+  nothing changes there. A task whose workflow template is missing drafts text only and shows no tips.
+- **Machine notes read by their JSON.** A `<!--meta-->`, `<!--yoda-result-->` or `<!--yoda-view-->` note now ends
+  after its JSON object, so a `-->` inside a string (`"Menu --> Settings"`) no longer cuts it short and leaks the
+  rest into the text. Models are also asked to write `-->` in the JSON as `--\u003e`. `stripMachineNotes` now also
+  strips `yoda-view`.
+- **Requesters' own thanks** show the receivers' names only, never the team's internal task titles.
+
 ## 1.55.0 — 2026-12-07
 
 **Task views phase C: every kind of task has its own page.** Phase C of

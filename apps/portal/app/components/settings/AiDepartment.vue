@@ -101,6 +101,27 @@ async function saveFun(on: boolean | null) {
   }
 }
 
+/** Badges and streaks on each person's own progress page (task views D10): off by default, saved at once. */
+const badgesBusy = ref(false)
+const badgesError = ref('')
+const badgesSaved = ref(false)
+async function saveBadges(on: boolean | null) {
+  if (!settings.value || on === null) return
+  badgesBusy.value = true
+  badgesError.value = ''
+  badgesSaved.value = false
+  try {
+    const body: DepartmentAiSettingsPatch = { badges: !!on }
+    const s = await api<DepartmentAiSettings>('/admin/ai-settings', { method: 'PATCH', body })
+    settings.value = { ...settings.value, badges: s.badges }
+    badgesSaved.value = true
+  } catch (e) {
+    badgesError.value = t(errorKey(e))
+  } finally {
+    badgesBusy.value = false
+  }
+}
+
 /** The secretary's working limits per reply (1.41.0). */
 const agentBusy = ref(false)
 const agentSaved = ref(false)
@@ -210,6 +231,21 @@ onMounted(load)
         <p class="setting-meta">{{ t('ai.funHint') }}</p>
         <p v-if="funSaved" class="text-caption text-success d-flex align-center ga-1 mt-1 mb-0" role="status" data-testid="fun-saved"><v-icon icon="mdi-check" size="14" aria-hidden="true" />{{ settings.funMode ? t('ai.funOn') : t('ai.funOff') }}</p>
         <p v-if="funError" class="text-caption text-error mt-1 mb-0" role="alert" data-testid="fun-error">{{ funError }}</p>
+        <v-divider class="my-4" />
+        <v-switch
+          :model-value="settings.badges"
+          :label="t('ai.badges.label')"
+          :loading="badgesBusy"
+          :disabled="badgesBusy"
+          color="primary"
+          inset
+          hide-details
+          data-testid="badges-switch"
+          @update:model-value="saveBadges"
+        />
+        <p class="setting-meta">{{ t('ai.badges.hint') }}</p>
+        <p v-if="badgesSaved" class="text-caption text-success d-flex align-center ga-1 mt-1 mb-0" role="status" data-testid="badges-saved"><v-icon icon="mdi-check" size="14" aria-hidden="true" />{{ settings.badges ? t('ai.badges.on') : t('ai.badges.off') }}</p>
+        <p v-if="badgesError" class="text-caption text-error mt-1 mb-0" role="alert">{{ badgesError }}</p>
       </div>
     </v-card>
   </template>

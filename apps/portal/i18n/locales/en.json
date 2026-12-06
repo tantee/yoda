@@ -1062,7 +1062,13 @@
       "briefing": "Task briefings",
       "task-ask": "Ask AI on tasks"
     },
-    "featureLine": "{calls} calls · {cost}"
+    "featureLine": "{calls} calls · {cost}",
+    "badges": {
+      "label": "Badges and streaks",
+      "hint": "Shows badges (for craft, not volume) and a weekly streak on each person's own progress page. Only the person sees them and nobody is ranked. Off by default.",
+      "on": "Badges on",
+      "off": "Badges off"
+    }
   },
   "chat": {
     "threads": "Conversations",
@@ -1221,7 +1227,8 @@
       "discussion": "Discussions",
       "security_alert": "Security alerts (break-glass use)",
       "infra_alert": "Infrastructure alerts (drift, certificates, backups)",
-      "release_update": "Release and release train updates"
+      "release_update": "Release and release train updates",
+      "kudos": "Well done and thanks"
     },
     "channels": {
       "email": "Email",
@@ -6999,5 +7006,101 @@
       "merge": "Waits for {phases} to merge"
     },
     "replanHint": "The confirmed plan is replaced by a new one from the AI, which a PM or SA confirms again. Give a reason: it is recorded on the timeline."
+  },
+  "motivation": {
+    "private": "Only you see this. Nobody is ranked or compared, and it is in no report.",
+    "kudos": {
+      "toggle": {
+        "kudos": "Well done",
+        "thanks": "Thank the team"
+      },
+      "hint": {
+        "kudos": "Tell the person who did this what was good. Only they, you and the project's PMs see it.",
+        "thanks": "Thank the team who did this work. They will see your note."
+      },
+      "tagsLabel": "What was good",
+      "note": "A short note (optional)",
+      "empty": "Pick at least one or write a note, otherwise nothing is sent.",
+      "listLabel": "Well done and thanks",
+      "fromTo": {
+        "kudos": "Well done, from {giver}",
+        "thanks": "Thanks from {giver}"
+      },
+      "youGave": {
+        "kudos": "You said well done to {receiver}",
+        "thanks": "You thanked {receiver}"
+      },
+      "between": {
+        "kudos": "{giver} said well done to {receiver}",
+        "thanks": "{giver} thanked {receiver}"
+      }
+    },
+    "tag": {
+      "clear": "Clear",
+      "complete": "Complete",
+      "testable": "Testable",
+      "well-tested": "Well tested",
+      "clean-code": "Clean code",
+      "well-written": "Well written",
+      "quick": "Quick",
+      "helpful": "Helpful"
+    },
+    "tips": {
+      "title": "Read more",
+      "afterSendBack": "Learn more",
+      "department": "Department guide",
+      "project": "Project knowledge"
+    },
+    "card": {
+      "label": "My progress this month, open for more",
+      "title": "My month",
+      "done": "done",
+      "firstTime": "first time",
+      "kudos": "well done"
+    },
+    "page": {
+      "title": "My progress",
+      "lead": "The tasks you finished, those accepted the first time and the praise you received. Only you see this.",
+      "failed": "Could not load your progress.",
+      "retry": "Try again"
+    },
+    "month": {
+      "label": "Numbers for {month}",
+      "title": "{month}",
+      "done": "Tasks done",
+      "firstTime": "Accepted first time",
+      "kudos": "Well done received"
+    },
+    "months": {
+      "title": "The last six months",
+      "bar": "{month}: {done} done, {first} first time"
+    },
+    "recent": {
+      "title": "Latest praise",
+      "none": "None yet. When a reviewer or requester says well done or thanks, it shows here."
+    },
+    "badges": {
+      "title": "Badges and streak",
+      "streak": "{n}-week streak",
+      "earned": "Earned"
+    },
+    "badge": {
+      "first-criteria": {
+        "name": "Complete criteria",
+        "how": "Send requirements where every user story has acceptance criteria"
+      },
+      "first-pass-10": {
+        "name": "Ten first-time passes",
+        "how": "Tasks accepted without being sent back"
+      },
+      "first-kudos": {
+        "name": "First well done",
+        "how": "Receive a well done or thanks"
+      },
+      "evidence": {
+        "name": "Evidence complete",
+        "how": "Every failed test case has evidence or a defect"
+      }
+    }
   }
 }

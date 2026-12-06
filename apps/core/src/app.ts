@@ -41,6 +41,7 @@ import { branchImportRoutes } from './routes/branch-imports.js'
 import { agentTaskRoutes } from './routes/agent-tasks.js'
 import { notificationRoutes } from './routes/notifications.js'
 import { adminRoutes } from './routes/admin.js'
+import { motivationRoutes } from './routes/motivation.js'
 import { adminSettingsRoutes } from './routes/admin-settings.js'
 import { gitlabRoutes } from './routes/gitlab.js'
 import { runnerRoutes } from './routes/runners.js'
@@ -248,6 +249,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   notificationChannelRoutes(app)
   channelWebhookRoutes(app)
   adminRoutes(app)
+  motivationRoutes(app)
   adminSettingsRoutes(app)
   gitlabRoutes(app)
   codeHostRoutes(app)

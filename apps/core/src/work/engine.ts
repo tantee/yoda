@@ -4,7 +4,8 @@ import {
   type Me,
   type SkipRule,
   type TaskResult,
-  type TaskViewData,
+  type KudosInput,
+  TaskViewData,
   type RunTests,
   type TemplateTask,
   type TaskState,
@@ -20,6 +21,7 @@ import {
   cleanViewData,
   composeResultText,
   findTemplateTask,
+  inferTaskView,
   viewMisfit,
   type ViewLang,
 } from '@yoda/shared'
@@ -71,6 +73,7 @@ import { lateInputsFollowUp } from './late-inputs.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 import { sendBackCount } from './send-back.js'
 import { dropTaskDrafts, myDraftData } from './drafts.js'
+import { recordKudos } from '../motivation/kudos.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
   notifyChangesRequested,
@@ -175,6 +178,16 @@ async function requireCanActOn(tx: Tx, me: Me, task: TaskRow): Promise<{ asReque
   }
   if (task.role === 'REQUESTER') return { asRequester: true }
   throw forbidden()
+}
+
+/**
+ * The task's own saved template, else its item's workflow; null when that template is gone (phase D: tips, the
+ * drafter's view and kudos then fall back instead of failing).
+ */
+export async function taskDefinition(db: Db | Tx, task: Pick<TaskRow, 'templateId'>, item: Pick<WorkItemRow, 'templateId' | 'adaptations'>): Promise<WorkflowTemplateDef | null> {
+  if (task.templateId) return templateById(db, task.templateId)
+  const def = await templateById(db, item.templateId)
+  return def ? adaptDefinition(def, item.adaptations) : null
 }
 
 export async function definitionOf(tx: Tx, item: WorkItemRow): Promise<WorkflowTemplateDef> {
@@ -1053,6 +1066,8 @@ export async function submitTask(
   via?: RunnerResultVia,
   /** Task views (D1): the language the text composed from `result.data` is written in. */
   lang: ViewLang = 'th',
+  /** Task views phase D (D9): ทำได้ดี / ขอบคุณทีม given with an approval (ignored otherwise). */
+  kudos?: KudosInput,
 ): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
@@ -1079,6 +1094,11 @@ export async function submitTask(
   if (!decides || result.decision === 'approve') {
     const heads = await reviewedHeads(tx, item, task)
     await acceptTask(ctx, item, task, result, via ? { reason: 'runner_result', payload: { ...heads, ...via } } : { payload: heads })
+    // ทำได้ดี / ขอบคุณทีม go with a person's approval only (never a runner's), stored apart from the result.
+    if (kudos && decides && !via) {
+      const def = await taskDefinition(tx, task, item)
+      await recordKudos(ctx, me, task, def, kudos)
+    }
   } else {
     const comment = result.text
     await tx.update(tasks).set({ state: 'rejected', result, updatedAt: sql`now()` }).where(eq(tasks.id, taskId))
@@ -1122,6 +1142,9 @@ export async function submitTask(
  * Task views D1: a result with a view's fields gets its text written from them (then the person's own text), and a
  * testing view's rows are also kept as `cases`. The fields must belong to a view that fits the task (422 otherwise).
  */
+/** The longest result text stored (a person's submit is refused over it; an AI draft is cut). */
+const RESULT_MAX = 50000
+
 async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult, lang: ViewLang, previous: TaskViewData | null): Promise<TaskResult> {
   const data = result.data!
   const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
@@ -1133,7 +1156,7 @@ async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: Ta
   // A runbook's tick and rollback times are stamped here against the person's saved draft, not taken from the browser.
   const clean = cleanViewData(data, { attachmentIds: result.attachmentIds ?? [], defectIds, previous })
   const text = composeResultText(clean, result.text, lang, result.decision)
-  if (text.length > 50000) throw new HttpError(422, { error: 'result_too_long' })
+  if (text.length > RESULT_MAX) throw new HttpError(422, { error: 'result_too_long' })
   return { ...result, data: clean, text, ...(clean.view === 'verify' ? { cases: clean.cases } : {}) }
 }
 
@@ -1602,11 +1625,25 @@ export async function submitAiResult(
   ctx: WorkCtx,
   taskId: string,
   text: string,
-  meta: { model: string; overBudget?: boolean; confidence?: 'high' | 'low'; missing?: string[] },
+  meta: { model: string; overBudget?: boolean; confidence?: 'high' | 'low'; missing?: string[]; view?: unknown },
 ): Promise<boolean> {
   const { item, task } = await lockTask(ctx.tx, taskId)
   if (item.state !== 'active' || !awaitingAi(task)) return false
-  await acceptAiTask(ctx, item, task, text, {
+  // §7.3: the drafter's view fields are kept only when they validate as the view this task produces (else text only).
+  // With them, the stored text is composed from the fields like a person's submit, so later steps read what the form
+  // holds; over the result limit, the fields are dropped and the draft stays text only.
+  const def = meta.view === undefined ? null : await taskDefinition(ctx.tx, task, item)
+  let data = meta.view === undefined ? undefined : draftViewData(def, task.stepKey, task.templateTaskKey, meta.view)
+  let stored = text
+  if (data) {
+    stored = composeResultText(data, text, /[\u0E00-\u0E7F]/.test(text) ? 'th' : 'en')
+    if (stored.length > RESULT_MAX) {
+      data = undefined
+      stored = text
+    }
+  }
+  await acceptAiTask(ctx, item, task, stored.slice(0, RESULT_MAX), {
+    ...(data ? { data } : {}),
     confidence: meta.confidence,
     missing: meta.missing,
     drafted: meta.overBudget ? { model: meta.model, overBudget: true } : { model: meta.model },
@@ -1713,11 +1750,20 @@ async function acceptAiTask(
     drafted: Record<string, unknown>
     accepted?: { reason: string; payload: Record<string, unknown> }
     tests?: RunTests
+    /** The drafter's fields for the view its task produces (§7.3), already checked by `draftViewData`. */
+    data?: TaskViewData
   },
 ): Promise<void> {
   const { tx } = ctx
   // The drafter's confidence note (guard G3 reads it when the step completes).
-  const result: TaskResult = { text, attachmentIds: [], confidence: o.confidence ?? 'high', missing: o.missing ?? [], ...(o.tests ? { tests: o.tests } : {}) }
+  const result: TaskResult = {
+    text,
+    attachmentIds: [],
+    confidence: o.confidence ?? 'high',
+    missing: o.missing ?? [],
+    ...(o.tests ? { tests: o.tests } : {}),
+    ...(o.data ? { data: o.data } : {}),
+  }
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId: task.id }
   await tx.update(tasks).set({ state: 'accepted', result, updatedAt: sql`now()` }).where(eq(tasks.id, task.id))
   await dropTaskDrafts(tx, [task.id])
@@ -1827,4 +1873,36 @@ export async function resumeProjectAi(ctx: WorkCtx, projectId: string): Promise<
       ),
     )
   for (const e of unembedded) ctx.jobs.push({ name: 'embed-entry', id: e.id })
+}
+
+type DraftView = 'requirements' | 'test-cases'
+const DRAFT_VIEWS: readonly string[] = ['requirements', 'test-cases']
+
+/**
+ * The view an AI draft may fill as fields (§7.3): the requirements or test cases its task produces, else the one a
+ * task of its step that depends on it shows (draft-requirements → clarify-requirements); else none.
+ */
+export function draftView(def: WorkflowTemplateDef | null | undefined, stepKey: string, taskKey: string): DraftView | null {
+  const step = def?.steps.find((s) => s.key === stepKey)
+  const tt = step?.tasks.find((t) => t.key === taskKey)
+  if (!step || !tt) return null
+  if (tt.produces && DRAFT_VIEWS.includes(tt.produces)) return tt.produces as DraftView
+  for (const t of step.tasks) {
+    if (!t.dependsOn.includes(taskKey) || t.type === 'ai') continue
+    const v = t.view ?? inferTaskView(t)
+    if (DRAFT_VIEWS.includes(v)) return v as DraftView
+  }
+  return null
+}
+
+/**
+ * The drafter's `<!--yoda-view {...}-->` fields, kept only when they are exactly the view its task produces and pass
+ * the same checks as a person's submit (schema, size limit, `cleanViewData`); anything else is dropped (text only).
+ */
+export function draftViewData(def: WorkflowTemplateDef | null | undefined, stepKey: string, taskKey: string, raw: unknown): TaskViewData | undefined {
+  const view = draftView(def, stepKey, taskKey)
+  if (!view) return undefined
+  const parsed = TaskViewData.safeParse(raw)
+  if (!parsed.success || parsed.data.view !== view) return undefined
+  return cleanViewData(parsed.data, { attachmentIds: [], defectIds: [] })
 }

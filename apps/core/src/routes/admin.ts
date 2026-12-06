@@ -7,6 +7,7 @@ import { departmentMinutesBudget, monthMinutes } from '../agent-tasks/budget.js'
 import type { Db } from '../db/client.js'
 import { departmentSettings } from '../db/schema.js'
 import { chatAgentLimits } from '../secretary/agentic.js'
+import { badgesOn } from '../motivation/stats.js'
 
 export async function funMode(db: Db): Promise<boolean> {
   const [row] = await db.select({ funMode: departmentSettings.funMode }).from(departmentSettings).where(eq(departmentSettings.id, 1))
@@ -14,14 +15,15 @@ export async function funMode(db: Db): Promise<boolean> {
 }
 
 async function aiSettings(db: Db): Promise<DepartmentAiSettings> {
-  const [usage, fun, runnerMinutesBudget, runnerMinutes, chatAgent] = await Promise.all([
+  const [usage, fun, badges, runnerMinutesBudget, runnerMinutes, chatAgent] = await Promise.all([
     departmentMonthUsage(db),
     funMode(db),
+    badgesOn(db),
     departmentMinutesBudget(db),
     monthMinutes(db, null),
     chatAgentLimits(db, null),
   ])
-  return DepartmentAiSettings.parse({ aiBudgetUsd: usage.budgetUsd, funMode: fun, usage, runnerMinutesBudget, runnerMinutes, chatAgent })
+  return DepartmentAiSettings.parse({ aiBudgetUsd: usage.budgetUsd, funMode: fun, badges, usage, runnerMinutesBudget, runnerMinutes, chatAgent })
 }
 
 export function adminRoutes(app: FastifyInstance): void {
@@ -36,6 +38,7 @@ export function adminRoutes(app: FastifyInstance): void {
     const values = {
       ...(body.aiBudgetUsd !== undefined && { aiBudgetUsd: body.aiBudgetUsd === null ? null : body.aiBudgetUsd.toFixed(2) }),
       ...(body.funMode !== undefined && { funMode: body.funMode }),
+      ...(body.badges !== undefined && { badges: body.badges }),
       ...(body.runnerMinutesBudget !== undefined && { runnerMinutesBudget: body.runnerMinutesBudget }),
       ...(body.chatAgent !== undefined && { chatAgent: body.chatAgent }),
       updatedBy: request.me.id,

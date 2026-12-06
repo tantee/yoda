@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify'
-import type { Task, TaskWithContext, Todo, WorkItemDetail } from '@yoda/shared'
+import { composeResultText, type Task, type TaskWithContext, type Todo, type WorkItemDetail } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import { DRAFT_MAX_OUTPUT_TOKENS, runDraft } from '../src/ai/drafter.js'
 import { AiGateway } from '../src/ai/gateway.js'
 import type { ModelSet } from '../src/ai/models.js'
-import { aiCalls, events, knowledgeEntries, projects } from '../src/db/schema.js'
+import { aiCalls, events, knowledgeEntries, projects, tasks, workItems } from '../src/db/schema.js'
+import { draftView, draftViewData, taskDefinition } from '../src/work/engine.js'
 import { InlineJobQueue, type JobName } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { textStream } from './ai-mocks.js'
@@ -169,6 +170,86 @@ describe('AI drafter', () => {
     expect(progress).toHaveLength(1)
     expect(progress[0]).toMatchObject({ status: 'draft', body: DRAFT })
     expect(await callsFor(draft.id)).toMatchObject([{ ok: true, job: 'draft' }])
+  }, 15_000)
+
+  it('§7.3: the drafter also writes the requirements form for the BA; invalid fields leave the draft as text only', async () => {
+    // A "-->" inside a field (here a menu path) must not end the note early (1.56 security review).
+    const fields = { view: 'requirements', version: 1, stories: [{ id: 'US-1', role: 'แพทย์', want: 'ดู HbA1c ที่ Menu --> Settings', so: 'ติดตามเบาหวาน', ac: [{ id: 'AC-1.1', text: 'แสดง 12 เดือน' }] }], outOfScope: [], openQuestions: [] }
+    const m = draftModel(`${DRAFT}\n\n<!--yoda-view ${JSON.stringify(fields)}-->\n<!--meta {"confidence":"high","missing":[]}-->`)
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const wi = await createItem(p)
+    await approveIntake(wi.id)
+    await queue.drain()
+    expect(m.state.prompts[0]).toContain('yoda-view')
+    expect(m.state.prompts[0]).toContain('--\\\\u003e')
+    const draft = await active(wi.id, 'draft-requirements')
+    // The stored text is composed from the validated fields, then the draft, like a person's submit of the form.
+    expect(draft.result!.data).toMatchObject({ view: 'requirements', stories: [{ id: 'US-1', want: 'ดู HbA1c ที่ Menu --> Settings' }] })
+    expect(draft.result!.text).toBe(composeResultText(draft.result!.data, DRAFT, 'th'))
+    expect(draft.result!.text.endsWith(DRAFT)).toBe(true)
+    expect(draft.result!.text).toContain('AC-1.1')
+    expect(draft.result!.text).not.toMatch(/<!--|"version"|Settings"/)
+    // The requester answering questions never gets the fields; the BA does, to start the form from.
+    const answer = await active(wi.id, 'answer-questions')
+    const asRequester = (await call(requester, 'GET', `/tasks/${answer.id}`)).json() as TaskWithContext
+    expect(asRequester.inputs.every((i) => i.result.data === undefined)).toBe(true)
+    await drive(wi.id, 'answer-questions', requester, { text: 'คำตอบ' })
+    const clarify = await active(wi.id, 'clarify-requirements')
+    const forBa = (await call(ba, 'GET', `/tasks/${clarify.id}`)).json() as TaskWithContext
+    expect(forBa.inputs.find((i) => i.templateTaskKey === 'draft-requirements')!.result.data).toMatchObject({ view: 'requirements' })
+  }, 15_000)
+
+  it('§7.3: fields that would take the text over 50,000 characters are dropped; the draft stays text only', async () => {
+    const long = `${DRAFT}\n${'ก'.repeat(49_900)}`
+    const fields = { view: 'requirements', version: 1, stories: [{ id: 'US-1', role: 'แพทย์', want: 'ดู HbA1c', so: 'ติดตาม', ac: [{ id: 'AC-1.1', text: 'แสดง 12 เดือน' }] }], outOfScope: [], openQuestions: [] }
+    const m = draftModel(`${long}\n<!--yoda-view ${JSON.stringify(fields)}-->`)
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const wi = await createItem(p)
+    await approveIntake(wi.id)
+    await queue.drain()
+    const draft = await active(wi.id, 'draft-requirements')
+    expect(draft.result!.data).toBeUndefined()
+    expect(draft.result!.text).toBe(long)
+  }, 15_000)
+
+  it('§7.3: a task whose workflow template is gone has no form to ask for, and its tips are empty, never an error', async () => {
+    const m = draftModel()
+    const held = new HeldQueue()
+    await boot(mockModels({ draft: m.model }), held)
+    const p = await project()
+    const wi = await createItem(p)
+    await approveIntake(wi.id)
+    const db = await testDb()
+    const [t] = await db.select().from(tasks).where(and(eq(tasks.workItemId, wi.id), eq(tasks.templateTaskKey, 'draft-requirements')))
+    // A template id no row has (the foreign key is bypassed for this one statement): the lookups return null.
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`set local session_replication_role = replica`)
+      await tx.update(tasks).set({ templateId: crypto.randomUUID() }).where(eq(tasks.id, t!.id))
+    })
+    const tips = await call(ba, 'GET', `/tasks/${t!.id}/tips`)
+    expect(tips.statusCode).toBe(200)
+    expect(tips.json()).toEqual({ tips: [] })
+    // The drafter's view lookup falls back to none (text only) instead of throwing.
+    const [row] = await db.select().from(tasks).where(eq(tasks.id, t!.id))
+    const [item] = await db.select().from(workItems).where(eq(workItems.id, wi.id))
+    expect(await taskDefinition(db, row!, item!)).toBeNull()
+    expect(draftView(null, row!.stepKey, row!.templateTaskKey)).toBeNull()
+    expect(draftViewData(null, row!.stepKey, row!.templateTaskKey, { view: 'requirements' })).toBeUndefined()
+    held.held.splice(0)
+  }, 15_000)
+
+  it('§7.3: fields for the wrong view or that do not validate are dropped', async () => {
+    const m = draftModel(`${DRAFT}\n<!--yoda-view {"view":"design","version":1,"sections":[]}-->`)
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const wi = await createItem(p)
+    await approveIntake(wi.id)
+    await queue.drain()
+    const draft = await active(wi.id, 'draft-requirements')
+    expect(draft.result!.text.trim()).toBe(DRAFT)
+    expect(draft.result!.data).toBeUndefined()
   }, 15_000)
 
   it('the prompt carries the work item title but never a noAi document body', async () => {

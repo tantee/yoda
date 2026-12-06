@@ -703,6 +703,10 @@ notifications or email. They are on by default.
 
 What each touch is and why it is original: [jedi-touch.md](../design/jedi-touch.md).
 
+**Badges and streaks (1.56).** The same card has **Badges and streaks**, off by default. When on, each person's
+**My progress** page also shows their badges and weekly streak. Only the person sees their own; there is no
+ranking, they are not in reports, and no API returns another person's. Turning it off hides them again.
+
 ## Shared work (งานส่วนกลาง) (1.43)
 
 Every install has one **Shared work** space (*งานส่วนกลาง*) for work that belongs to no project

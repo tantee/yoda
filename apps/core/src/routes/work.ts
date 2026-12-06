@@ -290,7 +290,7 @@ export function workRoutes(app: FastifyInstance): void {
 
   const none = () => undefined
   taskAction('start', 'requesterTask', none, (ctx, me, id) => startTask(ctx, me, id))
-  taskAction('submit', 'requesterTask', (b) => TaskSubmit.parse(b ?? {}), (ctx, me, id, { lang, ...result }) => submitTask(ctx, me, id, result, undefined, lang))
+  taskAction('submit', 'requesterTask', (b) => TaskSubmit.parse(b ?? {}), (ctx, me, id, { lang, kudos, ...result }) => submitTask(ctx, me, id, result, undefined, lang, kudos))
 
   /** Task views D12: the caller's unsent work on a task (`{ draft }`, null when none). Requester tasks included. */
   app.get('/tasks/:id/draft', async (request) => {
