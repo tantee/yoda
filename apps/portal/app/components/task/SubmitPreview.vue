@@ -6,7 +6,7 @@ import type { CheckItem } from '~/utils/taskView'
  * Before a form is sent (task views §3.4, D1, D7): the text the next step will read, composed from the form and the
  * person's own words, and the done-when items still unmet. They warn; sending stays possible.
  */
-defineProps<{ text: string; unmet: CheckItem[]; busy?: boolean; requester?: boolean }>()
+defineProps<{ text: string; unmet: CheckItem[]; busy?: boolean; requester?: boolean; /** The button approves (a decision view's form goes with it). */ approve?: boolean }>()
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ send: [] }>()
 const { t } = useI18n()
@@ -23,7 +23,8 @@ const { t } = useI18n()
     <template #actions>
       <v-btn variant="text" :disabled="busy" data-testid="preview-back" @click="open = false">{{ t('taskView.preview.back') }}</v-btn>
       <v-btn color="primary" variant="flat" :loading="busy" data-testid="preview-send" @click="emit('send')">
-        {{ unmet.length ? t('taskView.preview.sendAnyway') : requester ? t('task.requester.send') : t('task.submit') }}
+        <template v-if="approve">{{ unmet.length ? t('taskView.preview.approveAnyway') : requester ? t('task.requester.accept') : t('task.approve') }}</template>
+        <template v-else>{{ unmet.length ? t('taskView.preview.sendAnyway') : requester ? t('task.requester.send') : t('task.submit') }}</template>
       </v-btn>
     </template>
   </AppDialog>

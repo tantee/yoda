@@ -95,6 +95,8 @@ export async function workItemCode(db: Conn, item: typeof workItems.$inferSelect
       pipeline: m.pipeline as 'none' | 'pending' | 'running' | 'success' | 'failed' | 'canceled',
       updatedAt: m.updatedAt.toISOString(),
       health: health.get(m.id),
+      // The code review view's file list (task views phase C): the paths the host last reported, at most 300.
+      changedFiles: m.changedFiles.slice(0, 300),
     })),
     connected,
     imported: await importedView(db, item),

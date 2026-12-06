@@ -18,6 +18,13 @@ const keyRe = /^[a-z0-9-]+$/
 export const LocalizedText = z.object({ th: z.string().min(1), en: z.string().min(1) })
 export type LocalizedText = z.infer<typeof LocalizedText>
 
+/** Text the workflow editor fills in Thai, English or both (each up to `max` characters). */
+const EditorText = (max: number) => z.object({ th: z.string().trim().max(max).default(''), en: z.string().trim().max(max).default('') })
+/** Editor text with one language missing falls back to the other; with neither it is nothing. */
+function filledText(x: { th: string; en: string }): LocalizedText | null {
+  return x.th || x.en ? { th: x.th || x.en, en: x.en || x.th } : null
+}
+
 export const TaskType = z.enum(['ai', 'human', 'review', 'approval'])
 export type TaskType = z.infer<typeof TaskType>
 export const TaskExecutor = z.enum(['ai', 'human'])
@@ -100,10 +107,15 @@ export const TemplateTask = z.object({
    * Absent: inferred from the task's key and type (`inferTaskView`).
    */
   view: TaskViewKey.optional(),
-  /** Done-when items the person ticks by hand, shown with the view's own checks (at most ten). */
-  checklist: z.array(LocalizedText).max(10).optional(),
-  /** A short example of a good result, for the "ตัวอย่างคำตอบที่ดี" card (else the view's default). */
-  example: LocalizedText.optional(),
+  /**
+   * Done-when items the person ticks by hand, shown with the view's own checks (at most ten, 300 characters a
+   * language). An item written in one language shows that text in both; an empty item is dropped.
+   */
+  checklist: z.array(EditorText(300)).max(10).transform((list) => list.map(filledText).filter((x): x is LocalizedText => !!x)).optional(),
+  /** A short example of a good result, for the "ตัวอย่างคำตอบที่ดี" card (else the view's default); 2,000 a language. */
+  example: EditorText(2000).transform((x) => filledText(x) ?? undefined).optional(),
+  /** `false`: no AI briefing for this task (the plain one stays; task views §7.5). */
+  briefing: z.literal(false).optional(),
   capability: TaskCapability.optional(),
   /**
    * `capability: "agent"` only: the agent task queued when the step opens (agent tasks §4). `preset` is a built-in
@@ -627,6 +639,11 @@ export const Task = z.object({
   checklist: z.array(LocalizedText).default([]),
   /** The template's example of a good result, null for the view's default. */
   example: LocalizedText.nullable().default(null),
+  /**
+   * ส่งมอบ / ตรวจรับ (phase C): what the item was agreed to deliver, composed by the server from the requirements'
+   * stories as plain text (never the form's fields), so a requester's view can tick each. Acceptance tasks only.
+   */
+  delivery: z.object({ items: z.array(z.string()), outOfScope: z.array(z.string()) }).nullable().optional(),
   /** The template task's gate (Yoda completes it itself); null for ordinary tasks. Absent from older responses. */
   gate: TaskGate.nullable().optional(),
   /** 1.52: the template task offers "ให้ runner ออกแบบหน้าจอ" (`TemplateTask.uiMockup`). Staff views only. */

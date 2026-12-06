@@ -124,7 +124,8 @@ describe('viewChecks', () => {
 describe('TaskViewData and TaskResult', () => {
   it('parses a result with data and refuses oversized data', () => {
     expect(TaskResult.parse({ text: '', data: reqs }).data).toEqual(reqs)
-    expect(TaskResult.safeParse({ text: '', data: { view: 'design', version: 1 } }).success).toBe(false)
+    expect(TaskResult.safeParse({ text: '', data: { view: 'gantt', version: 1 } }).success).toBe(false)
+    expect(TaskResult.safeParse({ text: '', data: { view: 'design', version: 2 } }).success).toBe(false)
     const huge = { ...reqs, outOfScope: Array.from({ length: 50 }, () => 'x'.repeat(1000)), openQuestions: Array.from({ length: 50 }, () => 'y'.repeat(2000)) }
     expect(TaskViewData.safeParse(huge).success).toBe(false)
   })

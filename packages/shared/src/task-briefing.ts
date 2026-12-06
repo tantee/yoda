@@ -130,9 +130,9 @@ export const requesterBriefing = (b: TaskBriefing): TaskBriefing => ({ ...b, fac
 /**
  * Why the page shows the plain briefing: the project does not use AI, the item is a sensitive defect or a
  * restricted request (patient data, access; D6), the AI budget is spent, AI is not set up, the day's briefings are
- * used up, or the call failed.
+ * used up, the call failed, or the template turned the AI briefing off for this task (`off`).
  */
-export const BRIEFING_PLAIN_REASONS = ['no_ai', 'sensitive', 'restricted', 'budget', 'unavailable', 'limit', 'failed'] as const
+export const BRIEFING_PLAIN_REASONS = ['no_ai', 'sensitive', 'restricted', 'budget', 'unavailable', 'limit', 'failed', 'off'] as const
 export const BriefingPlainReason = z.enum(BRIEFING_PLAIN_REASONS)
 export type BriefingPlainReason = z.infer<typeof BriefingPlainReason>
 

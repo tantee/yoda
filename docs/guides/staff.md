@@ -130,6 +130,51 @@ sources, AI labels or refresh, and no Ask AI.
 
 ![The AI brief and Ask AI beside the requirements form](../design/screenshots/task-page-ai/requirements-ai-1-desktop.png)
 
+### More task pages (1.55)
+
+Every kind of task now has its own page; only general tasks keep the plain text box. The page still writes the
+text that later steps and the AI read, and the **Text** tab is always there as a fallback. Missing items warn but
+never block: you can still submit, and the preview lists what is missing.
+
+- **Accept the request (intake).** The summary the requester confirmed with the AI secretary appears as chips
+  (type, urgency, system, users, wanted by). Click a chip to fix it; an empty one has a dashed amber border. Under
+  **Still missing**, tick the gaps to send to the requester as questions.
+- **Design review.** A section list (overview, screens, data, API, risks) shows each part of the design with a
+  verdict per section: **Feasible**, **Has comments** or **Not feasible**. A comment is needed when it is not a
+  plain yes. Screens from a runner (1.52) and image files from earlier steps open in a gallery. A small diagram
+  editor draws boxes and arrows (at most 10 boxes and 12 arrows).
+- **Test cases.** Cases start from the accepted requirements' criteria. Chips show which criteria have no case
+  yet. The testing step later reads these cases.
+- **Code review.** Shows the merge request, its pipeline and the changed files, a four-item checklist (matches the
+  design, has tests, no patient data in logs, pipeline passed) and comments per file and line. With comments,
+  **Send N comments to the AI** sends them back to the AI that wrote the code; when a person wrote it, the button
+  is **Send back to the developer**.
+- **Testing (verify/UAT).** Each case has pass, fail or not tested, a note, and **Evidence**: link files attached
+  to the result and defects already reported through Yoda Tester. A failed case has **Report a defect**, which opens
+  Yoda Tester.
+- **Deploy and release.** Shows whether the release was approved, the runbook as a checklist (each tick records the
+  time, taken by the server when the draft is saved or the task is sent), links (only `http` and `https` addresses are accepted) and **Roll back…**, which records a rollback with
+  its reason.
+- **Accept the delivery.** The requester ticks what was delivered (from the accepted requirements), sees what was
+  out of scope, and says whether they tried it.
+
+![Accept the request: confirmed summary chips and the gaps to ask](../design/screenshots/task-page-c/intake-desktop.png)
+
+![Design review: sections with verdicts, and the diagram](../design/screenshots/task-page-c/design-desktop.png)
+
+![Code review: changed files, checklist and comments for the AI](../design/screenshots/task-page-c/code-review-desktop.png)
+
+![Testing: pass, fail, notes and evidence per case](../design/screenshots/task-page-c/verify-desktop.png)
+
+![Deploy: approvals, timed runbook, links and roll back](../design/screenshots/task-page-c/deploy-desktop.png)
+
+**Task page in the workflow editor.** Each task in **Workflows → Edit** has a **Task page** section: choose the page
+(only pages that fit the task are offered; clear it to let Yoda choose), switch **AI briefing** off for tasks that
+should keep the plain brief, add up to 10 **Done when** items (people tick these by hand), and write an **Example of a good result**. Both can be
+written in Thai, English or both: text in one language shows in both, and an empty item is dropped on save.
+
+![The task page section in the workflow editor](../design/screenshots/task-page-c/editor-desktop.png)
+
 ## Work items and projects
 
 A **work item** is one piece of business value, for example "SMS reminder one day before the appointment". It

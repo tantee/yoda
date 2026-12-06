@@ -79,6 +79,8 @@ export const MergeRequest = z.object({
   updatedAt: z.string(),
   /** Large projects §4.3: behind, conflicts, overlaps with other open merge requests (absent from older responses). */
   health: MrHealth.optional(),
+  /** The paths it changes, as the host last reported them (the code review view's file list; absent from older responses). */
+  changedFiles: z.array(z.string()).optional(),
 })
 export type MergeRequest = z.infer<typeof MergeRequest>
 

@@ -381,6 +381,7 @@ export async function tasksWithContext(
     if (!cur || a.attempt > cur.attempt) latestAccepted.set(k, a)
   }
   const files = await attachmentsByTask(db, [...rows.map((r) => r.t.id), ...[...latestAccepted.values()].map((a) => a.id)])
+  const delivery = await deliveries(db, rows.filter((r) => inferTaskView(templateTask(defOf(r), r.t)) === 'acceptance').map((r) => r.t.workItemId))
 
   return rows.map((r) => {
     const def = defOf(r)
@@ -429,9 +430,37 @@ export async function tasksWithContext(
       projectName: r.projectName,
       inputs,
       viewerIsRequester: requesterView,
+      ...(view === 'acceptance' ? { delivery: delivery.get(r.t.workItemId) ?? null } : {}),
       attachments: requesterView ? forRequester(files.get(r.t.id) ?? [], viewer!.id) : (files.get(r.t.id) ?? []),
     }, 'TaskWithContext')
   })
+}
+
+/**
+ * ส่งมอบ / ตรวจรับ (task views phase C): per work item, what it was agreed to deliver, from the latest accepted
+ * requirements form: each story's "I want" (with its role when there is one) and what is out of scope, as plain one-line
+ * text. Requesters get this text, never the form's fields (`data` stays staff-only).
+ */
+async function deliveries(db: Conn, workItemIds: string[]): Promise<Map<string, { items: string[]; outOfScope: string[] }>> {
+  const out = new Map<string, { items: string[]; outOfScope: string[] }>()
+  const ids = [...new Set(workItemIds)]
+  if (!ids.length) return out
+  const rows = await db
+    .select({ workItemId: tasks.workItemId, result: tasks.result })
+    .from(tasks)
+    .where(and(inArray(tasks.workItemId, ids), eq(tasks.state, 'accepted'), isNull(tasks.supersededAt), sql`${tasks.result}->'data'->>'view' = 'requirements'`))
+    .orderBy(desc(tasks.updatedAt))
+  const one = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 300)
+  for (const r of rows) {
+    if (out.has(r.workItemId)) continue
+    const data = r.result?.data
+    if (data?.view !== 'requirements') continue
+    out.set(r.workItemId, {
+      items: data.stories.map((s) => one(s.want)).filter(Boolean).slice(0, 50),
+      outOfScope: data.outOfScope.map(one).filter(Boolean).slice(0, 50),
+    })
+  }
+  return out
 }
 
 /**

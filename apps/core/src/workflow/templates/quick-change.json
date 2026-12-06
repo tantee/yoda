@@ -22,6 +22,7 @@
           "key": "accept-intake",
           "type": "approval",
           "role": "PM",
+          "view": "intake",
           "title": {
             "th": "รับเรื่องเข้าระบบ",
             "en": "Accept the request"
@@ -64,6 +65,7 @@
           "key": "review-code",
           "type": "review",
           "role": "DEV",
+          "view": "code-review",
           "title": {
             "th": "ตรวจโค้ด",
             "en": "Review the code"
@@ -92,6 +94,7 @@
           "key": "deploy-test",
           "type": "human",
           "role": "DEV",
+          "view": "text",
           "title": {
             "th": "นำขึ้นระบบทดสอบ",
             "en": "Deploy to test"
@@ -107,6 +110,7 @@
           "key": "requester-check",
           "type": "human",
           "role": "REQUESTER",
+          "view": "verify",
           "title": {
             "th": "ตรวจผลบนระบบทดสอบ",
             "en": "Check it on test"
@@ -132,6 +136,7 @@
           "key": "close",
           "type": "approval",
           "role": "PM",
+          "view": "approval",
           "title": {
             "th": "ปิดงาน",
             "en": "Close the work item"

@@ -1,7 +1,8 @@
 # Task views: a page made for each kind of task, with the text box as fallback (proposal)
 
-Status: **approved 2026-12-06**: the owner approved every §10 recommendation (D1–D13) as written. Phase A is next
-(`feat/task-views`). The mockup pages used for the screenshots are dev-only (`nuxt dev`) and are not in production
+Status: **approved 2026-12-06**: the owner approved every §10 recommendation (D1–D13) as written. Phase A shipped in
+1.51.0, phase B (the AI task brief) in 1.54.0 and phase C (the remaining pages and the workflow editor's task page
+section) in 1.55.0; the drafter returning view JSON (§7.3) is still open. The mockup pages used for the screenshots are dev-only (`nuxt dev`) and are not in production
 builds. Main was at 1.47.2 when it was written.
 
 Owner request: "In each working step, showing a plain textbox to respond doesn't make the job fun and doesn't

@@ -1,5 +1,11 @@
 import {
+  DESIGN_SECTIONS,
+  type DesignData,
+  type DesignSectionKey,
   emptyViewData,
+  intakeChipsFromText,
+  testCasesFromRequirements,
+  type Attachment,
   type BriefingDiagram,
   type BriefingSource,
   questionsFromText,
@@ -13,6 +19,7 @@ import {
   type TaskViewKey,
   type TaskWithContext,
   type VerifyData,
+  type ViewDiagram,
 } from '@yoda/shared'
 import { checklistCases } from '~/utils/testCases'
 
@@ -21,7 +28,19 @@ import { checklistCases } from '~/utils/testCases'
  * form a task shows, the data it starts from, its done-when items, the one next action and the plain briefing.
  */
 
-type ViewTask = Pick<TaskWithContext, 'view' | 'type' | 'inputs' | 'checklist'>
+type ViewTask = Pick<TaskWithContext, 'view' | 'type' | 'inputs' | 'checklist'> & Partial<Pick<TaskWithContext, 'delivery'>>
+
+/** The key of the input that carries the request summary the requester confirmed (core `INTAKE_INPUT_KEY`). */
+export const INTAKE_INPUT = 'ai-intake'
+
+/** What a form needs from the page to start (labels and default steps in the reader's language). */
+export type ViewStart = {
+  lang: 'th' | 'en'
+  /** รับเรื่อง without a confirmed summary: the chips to fill (key → label). */
+  intakeChips?: { key: string; label: string }[]
+  /** นำขึ้นระบบ: the runbook's default steps. */
+  deploySteps?: string[]
+}
 
 /** The questions a ถาม-ตอบ task asks: an input's open questions (a requirements form), else those in the inputs' text. */
 export function questionsOf(inputs: readonly TaskInput[]): string[] {
@@ -52,11 +71,41 @@ export function formViewOf(task: ViewTask, requester: boolean): TaskViewKey | nu
 
 const story = (n: number) => ({ id: `US-${n}`, role: '', want: '', so: '', ac: [{ id: `AC-${n}.1`, text: '' }, { id: `AC-${n}.2`, text: '' }] })
 
+/** The latest input's data of a view, when an earlier task filled that form. */
+function inputData<V extends TaskViewData['view']>(inputs: readonly TaskInput[], view: V): Extract<TaskViewData, { view: V }> | undefined {
+  return [...inputs].reverse().map(i => i.result.data).find((d): d is Extract<TaskViewData, { view: V }> => d?.view === view)
+}
+
 /** The data a form starts from: the earlier result's fields when there are some, else what the inputs give. */
-export function initialViewData(task: ViewTask, requester: boolean): TaskViewData | null {
+export function initialViewData(task: ViewTask, requester: boolean, start: ViewStart = { lang: 'th' }): TaskViewData | null {
   const view = formViewOf(task, requester)
   if (!view) return null
   switch (view) {
+    case 'intake': {
+      const summary = task.inputs.find(i => i.templateTaskKey === INTAKE_INPUT)
+      const fields = summary ? intakeChipsFromText(summary.result.text, start.lang) : []
+      return {
+        view,
+        version: 1,
+        fields: fields.length ? fields : (start.intakeChips ?? []).map(c => ({ ...c, value: '' })),
+        gaps: (summary?.result.missing ?? []).filter(m => m.trim()).slice(0, 20).map(text => ({ text: text.slice(0, 500), ask: true })),
+      }
+    }
+    case 'design': {
+      const earlier = inputData(task.inputs, 'design')
+      return { ...(emptyViewData('design') as DesignData), diagram: earlier?.diagram ? structuredClone(earlier.diagram) : null }
+    }
+    case 'test-cases': {
+      const earlier = inputData(task.inputs, 'test-cases')
+      if (earlier) return structuredClone(earlier)
+      const req = inputData(task.inputs, 'requirements')
+      const cases = req ? testCasesFromRequirements(req) : []
+      return { view, version: 1, cases: cases.length ? cases : [{ id: 'TC-1', title: '', steps: '', expected: '', priority: 'medium', ac: [], uat: false }] }
+    }
+    case 'deploy':
+      return { view, version: 1, steps: (start.deploySteps ?? []).map(text => ({ text, doneAt: null })), links: [], rollback: null }
+    case 'acceptance':
+      return { view, version: 1, items: (task.delivery?.items ?? []).map(text => ({ text: text.slice(0, 500), ok: false })), tried: false }
     case 'requirements': {
       const earlier = task.inputs.map(i => i.result.data).find((d): d is RequirementsData => d?.view === 'requirements')
       return earlier ? structuredClone(earlier) : { ...(emptyViewData('requirements') as RequirementsData), stories: [story(1)] }
@@ -84,6 +133,10 @@ export function mergeDraft(fresh: TaskViewData | null, draft: TaskViewData | nul
   if (fresh.view === 'verify') {
     const saved = (draft as VerifyData).cases
     return { ...fresh, cases: fresh.cases.map(c => saved.find(s => s.id === c.id) ?? c) }
+  }
+  if (fresh.view === 'acceptance' && draft.view === 'acceptance' && fresh.items.length) {
+    // The agreed list comes from the requirements: keep the ticks of the items still there.
+    return { ...draft, items: fresh.items.map(i => draft.items.find(s => s.text === i.text) ?? i) }
   }
   return draft
 }
@@ -196,4 +249,57 @@ export function diagramLayout(d: BriefingDiagram): { nodes: (BriefingDiagram['no
     return { ...n, col, row }
   })
   return { nodes, cols: Math.max(...nodes.map(n => n.col)) + 1, rows: Math.max(...rowsUsed.values()) }
+}
+
+/** The parts of a design text, by its headings (การออกแบบ §4.4): text before any known heading is the overview. */
+const SECTION_WORDS: Record<DesignSectionKey, RegExp> = {
+  overview: /ภาพรวม|overview|summary|สรุป|บทนำ|introduction/i,
+  screens: /หน้าจอ|screen|\bui\b|ux|mockup|wireframe/i,
+  data: /ข้อมูล|data|database|ตาราง|schema|model/i,
+  api: /api|ระบบที่เชื่อม|integration|เชื่อมต่อ|interface|endpoint|service/i,
+  risks: /ความเสี่ยง|risk|ข้อควรระวัง|concern/i,
+}
+export function designSections(text: string): Record<DesignSectionKey, string> {
+  const out = Object.fromEntries(DESIGN_SECTIONS.map(k => [k, ''])) as Record<DesignSectionKey, string>
+  let current: DesignSectionKey = 'overview'
+  for (const line of text.split(/\r?\n/)) {
+    const h = /^\s{0,3}#{1,4}\s+(.+?)\s*#*\s*$/.exec(line)
+    if (h) {
+      // Risks before data: "ความเสี่ยงของข้อมูล" is a risk; API before data: "ข้อมูลที่ส่งผ่าน API" is an API part.
+      const key = (['risks', 'screens', 'api', 'data', 'overview'] as const).find(k => SECTION_WORDS[k].test(h[1]!))
+      if (key) {
+        current = key
+        continue
+      }
+    }
+    out[current] += `${line}\n`
+  }
+  for (const k of DESIGN_SECTIONS) out[k] = out[k].trim()
+  return out
+}
+
+/** Pictures a design view shows as its gallery: the image files of the inputs (UI mockups, 1.52) and of this result. */
+const IMAGE = /^image\/(png|jpe?g|gif|webp|svg\+xml)$/i
+export function galleryImages(inputs: readonly TaskInput[], own: readonly Attachment[] = []): Attachment[] {
+  const seen = new Set<string>()
+  return [...inputs.flatMap(i => i.attachments), ...own].filter(a => IMAGE.test(a.contentType) && !seen.has(a.id) && seen.add(a.id)).slice(0, 24)
+}
+
+/** A diagram worth drawing: two or more boxes (the editor keeps half-made ones in the draft). */
+export const drawable = (d: ViewDiagram | null | undefined): d is ViewDiagram => !!d && d.nodes.filter(n => n.label.trim()).length >= 2
+
+/** The diagram as the drawing component takes it: labelled boxes only, arrows between them. */
+export function drawnDiagram(d: ViewDiagram): ViewDiagram {
+  const nodes = d.nodes.filter(n => n.label.trim())
+  const ids = new Set(nodes.map(n => n.id))
+  return { nodes, edges: d.edges.filter(e => ids.has(e.from) && ids.has(e.to) && e.from !== e.to) }
+}
+
+/**
+ * Whether a code review's comments go back to a person (the implementer's tasks among the inputs, those that are not
+ * requirements, design or test cases, were all done by people): the page then says "ส่งกลับให้ผู้พัฒนา", not "send to AI".
+ */
+export function implementerIsPerson(inputs: readonly Pick<TaskInput, 'kind' | 'executor'>[]): boolean {
+  const code = inputs.filter(i => !i.kind)
+  return code.length > 0 && code.every(i => i.executor === 'human')
 }

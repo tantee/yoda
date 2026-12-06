@@ -28,7 +28,7 @@ describe('formViewOf', () => {
   const tests = input('- TC-1: เข้าสู่ระบบ', { kind: 'test-cases', templateTaskKey: 'draft-tests' })
   it('shows the form of a built view, the text box otherwise', () => {
     expect(formViewOf(task({ view: 'requirements' }), false)).toBe('requirements')
-    expect(formViewOf(task({ view: 'deploy' }), false)).toBeNull()
+    expect(formViewOf(task({ view: 'deploy' }), false)).toBe('deploy')
     expect(formViewOf(task({ view: 'text' }), false)).toBeNull()
   })
   it('needs questions for ถาม-ตอบ and test cases for verify', () => {
@@ -38,7 +38,8 @@ describe('formViewOf', () => {
     expect(formViewOf(task({ view: 'verify', inputs: [tests] }), false)).toBe('verify')
   })
   it('a person\'s task handed test cases checks them even when its view has no form', () => {
-    expect(formViewOf(task({ view: 'deploy', inputs: [tests] }), false)).toBe('verify')
+    expect(formViewOf(task({ view: 'text', inputs: [tests] }), false)).toBe('verify')
+    expect(formViewOf(task({ view: 'deploy', inputs: [tests] }), false)).toBe('deploy')
     expect(formViewOf(task({ view: 'text', type: 'review', inputs: [tests] }), false)).toBeNull()
   })
   it('approval only on a decision task', () => {

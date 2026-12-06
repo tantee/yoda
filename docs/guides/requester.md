@@ -120,6 +120,10 @@ request and press **Accept delivery**.
 - If something is not right, press **Not yet — tell us what to fix**, describe what needs fixing and press
   **Send to the team**. The request goes back to the team with your notes.
 
+Since 1.55 the page lists what was delivered. Tick each item that works, look at what was agreed to be left out,
+and switch on **I tried it** once you have used it. Unticked items are not a blocker: the team sees which ones
+you did not tick.
+
 ## Notifications
 
 The bell at the top shows updates on your requests and new questions. To also get them by email, LINE or
