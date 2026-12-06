@@ -108,7 +108,10 @@
             "th": "อนุมัติช่วงเวลานำขึ้นระบบที่ไม่กระทบช่วงให้บริการผู้ป่วยหนาแน่น",
             "en": "Approve a deployment window outside clinic peaks"
           },
-          "dependsOn": []
+          "dependsOn": [],
+          "inputs": [
+            "release-notes"
+          ]
         },
         {
           "key": "deploy-production",
@@ -124,6 +127,9 @@
           },
           "dependsOn": [
             "approve-window"
+          ],
+          "inputs": [
+            "release-notes"
           ]
         }
       ]
@@ -150,7 +156,11 @@
             "th": "ตรวจการทำงานหลักบนระบบจริง แล้วบันทึกผล",
             "en": "Check the main functions on production and record the result"
           },
-          "dependsOn": []
+          "dependsOn": [],
+          "inputs": [
+            "release-notes",
+            "deploy-production"
+          ]
         },
         {
           "key": "close",

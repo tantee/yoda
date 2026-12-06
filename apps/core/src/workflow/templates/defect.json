@@ -53,7 +53,10 @@
             "th": "แก้ไขข้อบกพร่องตามรายงานบนงาน แล้วบันทึกสิ่งที่แก้ไขและเวอร์ชันที่มีการแก้ไข",
             "en": "Fix the defect described in the report on the work item, then record what changed and the build that has the fix"
           },
-          "dependsOn": []
+          "dependsOn": [],
+          "inputs": [
+            "triage-defect"
+          ]
         },
         {
           "key": "review-fix",

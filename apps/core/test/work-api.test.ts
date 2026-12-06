@@ -337,7 +337,7 @@ describe('work API', () => {
     const res = await call(dev, 'GET', `/tasks/${review.id}`)
     expect(res.statusCode).toBe(200)
     const body = res.json() as TaskWithContext
-    expect(body.inputs).toHaveLength(1)
+    // dependsOn first (implement), then the template's inputs that are accepted (investigate, draft-tests).
     expect(body.inputs[0]).toMatchObject({
       templateTaskKey: 'implement',
       title: { th: 'พัฒนาโค้ด' },
@@ -349,7 +349,8 @@ describe('work API', () => {
     // To-do lists carry the same inputs.
     const lists = await todo(pm)
     const listed = [...lists.tasks, ...lists.confirmations].find((t) => t.id === review.id)!
-    expect(listed.inputs.map((i) => i.result.text)).toEqual(['แก้แล้ว'])
+    expect(listed.inputs.map((i) => i.templateTaskKey)).toEqual(body.inputs.map((i) => i.templateTaskKey))
+    expect(listed.inputs[0]!.result.text).toBe('แก้แล้ว')
   })
 
   it('submitting with an attachment of another project is 404 and changes nothing', async () => {

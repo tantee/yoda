@@ -76,6 +76,9 @@
             "en": "Grant what was approved and record what you granted. Never put a password in Yoda"
           },
           "dependsOn": [],
+          "inputs": [
+            "approve-access"
+          ],
           "sla": {
             "completeHours": 24
           }

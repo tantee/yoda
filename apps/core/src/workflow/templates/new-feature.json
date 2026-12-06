@@ -90,7 +90,8 @@
           "dependsOn": [
             "draft-requirements",
             "answer-questions"
-          ]
+          ],
+          "produces": "requirements"
         },
         {
           "key": "signoff-scope",
@@ -133,6 +134,9 @@
             "en": "Have a runner explore the code the requirements touch"
           },
           "dependsOn": [],
+          "inputs": [
+            "clarify-requirements"
+          ],
           "capability": "agent",
           "agent": {
             "preset": "explore",
@@ -158,6 +162,10 @@
           "dependsOn": [
             "explore-existing"
           ],
+          "inputs": [
+            "clarify-requirements"
+          ],
+          "produces": "design",
           "capability": "draft-text"
         },
         {
@@ -174,6 +182,10 @@
           },
           "dependsOn": [
             "draft-design"
+          ],
+          "inputs": [
+            "clarify-requirements",
+            "explore-existing"
           ]
         },
         {
@@ -190,6 +202,9 @@
           },
           "dependsOn": [
             "review-feasibility"
+          ],
+          "inputs": [
+            "draft-design"
           ]
         }
       ]
@@ -214,10 +229,16 @@
             "en": "Implement the design"
           },
           "instructions": {
-            "th": "พัฒนาตามข้อกำหนดและการออกแบบที่อนุมัติแล้ว แล้วเปิด merge request",
-            "en": "Build what the approved requirements and design describe, and open a merge request"
+            "th": "พัฒนาตามข้อกำหนดและการออกแบบที่อนุมัติแล้ว แล้วเปิด merge request ใช้กรณีทดสอบจากขั้นตอนก่อนหน้า (ถ้ามี) เป็นรายการตรวจรับ เขียนการทดสอบอัตโนมัติให้แต่ละกรณีเท่าที่ทำได้ และรายงานผลของแต่ละกรณี",
+            "en": "Build what the approved requirements and design describe, and open a merge request. Use the test cases from the earlier steps (when there are any) as the acceptance checklist: write an automated test for each case where feasible, and report each case's result."
           },
           "dependsOn": [],
+          "inputs": [
+            "clarify-requirements",
+            "draft-design",
+            "explore-existing",
+            "draft-tests"
+          ],
           "capability": "code-change"
         },
         {
@@ -229,10 +250,15 @@
             "en": "Draft test cases"
           },
           "instructions": {
-            "th": "ร่างกรณีทดสอบจากข้อกำหนดที่ยืนยันแล้ว",
-            "en": "Draft test cases from the confirmed requirements"
+            "th": "ร่างกรณีทดสอบจากข้อกำหนดที่ยืนยันแล้ว เขียนแต่ละกรณีเป็นรายการขึ้นต้นด้วยรหัส เช่น \"TC-1: ชื่อกรณี\" ตามด้วยขั้นตอนและผลที่คาดหวัง ระบุกรณีที่ผู้ใช้ควรทดสอบเอง (UAT) ด้วยคำว่า [UAT]",
+            "en": "Draft test cases from the confirmed requirements. Write each case as a list item starting with its id, e.g. \"TC-1: name of the case\", then its steps and the expected result. Mark the cases the requester should try themselves (UAT) with [UAT]."
           },
           "dependsOn": [],
+          "inputs": [
+            "clarify-requirements",
+            "draft-design"
+          ],
+          "produces": "test-cases",
           "capability": "draft-text"
         },
         {
@@ -249,6 +275,10 @@
           },
           "dependsOn": [
             "implement"
+          ],
+          "inputs": [
+            "draft-design",
+            "draft-tests"
           ]
         }
       ]
@@ -287,11 +317,15 @@
             "en": "Test"
           },
           "instructions": {
-            "th": "ทดสอบตามกรณีทดสอบ และแจ้งข้อบกพร่องที่พบ",
-            "en": "Test with the test cases and report any defects"
+            "th": "ทดสอบตามกรณีทดสอบ และแจ้งข้อบกพร่องที่พบ บันทึกผลของแต่ละกรณีทดสอบ (ผ่าน/ไม่ผ่าน/หมายเหตุ) ในรายการตรวจบนหน้างาน และแนบหลักฐาน",
+            "en": "Test with the test cases and report any defects. Record each test case (pass, fail, notes) in the checklist on the task and attach the evidence."
           },
           "dependsOn": [
             "deploy-test"
+          ],
+          "inputs": [
+            "draft-tests",
+            "clarify-requirements"
           ]
         },
         {
@@ -303,11 +337,15 @@
             "en": "User acceptance test"
           },
           "instructions": {
-            "th": "ลองใช้งานจริงบนระบบทดสอบ แล้วบันทึกผลที่พบ",
-            "en": "Use it on the test environment as you would for real, and record what you found"
+            "th": "ลองใช้งานจริงบนระบบทดสอบ แล้วบันทึกผลที่พบ กรณีทดสอบที่ทีมเตรียมไว้ (โดยเฉพาะที่มีเครื่องหมาย [UAT]) แสดงเป็นรายการตรวจ บันทึกผลของแต่ละกรณี",
+            "en": "Use it on the test environment as you would for real, and record what you found. The test cases the team prepared (those marked [UAT] first) show as a checklist: record the result of each."
           },
           "dependsOn": [
             "verify"
+          ],
+          "inputs": [
+            "draft-tests",
+            "clarify-requirements"
           ]
         },
         {
@@ -379,7 +417,10 @@
             "th": "ตรวจว่าได้ตามที่ขอ แล้วตรวจรับหรือขอให้แก้ไข",
             "en": "Check you got what you asked for, then accept it or ask for changes"
           },
-          "dependsOn": []
+          "dependsOn": [],
+          "inputs": [
+            "clarify-requirements"
+          ]
         },
         {
           "key": "close",

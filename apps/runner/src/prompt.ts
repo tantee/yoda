@@ -163,6 +163,7 @@ function devRules(dev: { profile: DevProfile | null; source: 'repo' | 'settings'
     '',
     'Definition of done (all must hold before you finish):',
     ' D1. Every acceptance criterion of the task (from the task, the inputs from previous steps and the confirmed documents) is met, and each has at least one automated test that checks it. A bug fix starts with a test that fails before your change and passes after it.',
+    ' D1a. When the inputs include test cases (an input marked "test cases: the acceptance checklist"), each case (TC-1, TC-2, …) is an acceptance criterion: write an automated test for it where feasible. A case a test cannot check (it needs a person, real hardware or another system) is not faked: say why.',
     ` D2. The tests pass: ${cmd(p?.test, `the project's test command (${find})`)}${p?.testChanged ? ` (while you work, the changed files first: \`${p.testChanged}\`)` : ''}.`,
     ` D3. Lint and typecheck pass: ${[p?.lint && `\`${p.lint}\``, p?.typecheck && `\`${p.typecheck}\``].filter(Boolean).join(' and ') || `whatever the project has (${find})`}.`,
     ' D4. You did not delete, skip or weaken an existing test to make it pass. If a test is wrong, fix it and say why in the summary.',
@@ -181,7 +182,7 @@ function devRules(dev: { profile: DevProfile | null; source: 'repo' | 'settings'
     `Evidence (files in ${dev.evidencePrefix}, outside the repository; the runner attaches them to the task):`,
     ` - test-output.txt: the end of your last test run (passed and failed counts, the failing tests)${p?.coverage ? `, and coverage.txt from \`${p.coverage}\`` : ''}.`,
     ` - A change to the user interface${ui ? ` (${ui})` : ''}: when a headless browser is available (for example Playwright), start the app${p?.start ? ` with \`${p.start}\`${p.url ? ` at ${p.url}` : ''}` : ''}${p?.seed ? ` on test data (\`${p.seed}\`)` : ' on test data'} and save one screenshot per acceptance criterion with a visible result (PNG, the criterion number in the file name, e.g. ac1-login.png); a short video (WebM, at most 30 seconds) of the main flow is welcome. Only localhost or a preview address the task gives; never a production address, never real patient data. No browser: say so in the summary.`,
-    ' - End your summary with a short "Tests" line (command, passed / failed) and one line per acceptance criterion: met or not, and the test that checks it.',
+    ' - End your summary with a short "Tests" line (command, passed / failed) and one line per acceptance criterion: met or not, and the test that checks it. With test cases, one line per case: `TC-n: pass | fail | not automated (why)` and its test; put the same lines in test-cases.txt.',
   ]
 }
 

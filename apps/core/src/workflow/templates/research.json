@@ -108,7 +108,10 @@
             "th": "ตรวจข้อสรุป แล้วอนุมัติหรือส่งกลับ หากควรทำงานต่อ ให้สร้างงานใหม่ด้วยขั้นตอนที่เหมาะสม",
             "en": "Review the conclusion, then approve or send back. If follow-up work is needed, create a new work item with the right workflow"
           },
-          "dependsOn": []
+          "dependsOn": [],
+          "inputs": [
+            "findings"
+          ]
         },
         {
           "key": "accept-delivery",

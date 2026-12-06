@@ -71,6 +71,10 @@ export type SkipRule = z.infer<typeof SkipRule>
 export const SKIP_FACTS = ['request-type', 'priority', 'no-repository', 'no-test-environment', 'intake-confirmed'] as const
 export type SkipFact = (typeof SKIP_FACTS)[number]
 
+/** The key outputs a template task may produce (`TemplateTask.produces`). */
+export const TaskOutput = z.enum(['requirements', 'design', 'test-cases'])
+export type TaskOutput = z.infer<typeof TaskOutput>
+
 export const TemplateTask = z.object({
   key: z.string().regex(keyRe),
   type: TaskType,
@@ -78,6 +82,18 @@ export const TemplateTask = z.object({
   title: LocalizedText,
   instructions: LocalizedText,
   dependsOn: z.array(z.string()).default([]),
+  /**
+   * What this task reads without waiting for it: the keys of tasks of an earlier step, or of another task of its own
+   * step, whose latest accepted results it gets as inputs (beside its `dependsOn` ones). A task of the same step may
+   * still be running when this one opens: its result shows (and goes to a runner) once accepted (see `taskInputKeys`).
+   */
+  inputs: z.array(z.string()).max(20).optional(),
+  /**
+   * The key output this task's result is: the requirements, the design or the test cases. A task with no inputs of
+   * its own reads the earlier steps' requirements and design (`taskInputKeys`); test cases are the acceptance checklist
+   * of the code change and of the tests that verify it.
+   */
+  produces: TaskOutput.optional(),
   capability: TaskCapability.optional(),
   /**
    * `capability: "agent"` only: the agent task queued when the step opens (agent tasks §4). `preset` is a built-in
@@ -383,6 +399,14 @@ export function workflowProblems(
           err('bad_dependency', `task ${task.key} depends on ${dep}, which is not an earlier task in step ${step.key}`, { ...at, params: { dep } })
         }
       }
+      for (const key of task.inputs ?? []) {
+        const at2 = { ...at, params: { input: key } }
+        const where = def.steps.findIndex((s) => s.tasks.some((t) => t.key === key))
+        if (key === task.key) err('input_self', `task ${task.key} cannot read its own result`, at2)
+        else if (where < 0 || where > si) err('bad_input', `task ${task.key} reads ${key}, which is not a task of step ${step.key} or an earlier step`, at2)
+        else if (task.dependsOn.includes(key)) err('input_duplicate', `task ${task.key} already reads ${key}: it starts after it`, at2)
+      }
+      if (new Set(task.inputs ?? []).size !== (task.inputs ?? []).length) err('input_duplicate', `task ${task.key} names an input twice`, at)
       if ((task.type === 'review' || task.type === 'approval') && task.dependsOn.length === 0 && i > 0) {
         err('review_needs_dependency', `${task.type} task ${task.key} must depend on an earlier task unless it is first in step ${step.key}`, { ...at, params: { type: task.type } })
       }
@@ -432,7 +456,53 @@ export function workflowProblems(
 
 /** Returns a list of problems; empty means the template is valid. */
 export function validateTemplate(def: WorkflowTemplateDef): string[] {
-  return workflowProblems(def).map((p) => p.message)
+  return workflowProblems(def).filter((p) => p.severity === 'error').map((p) => p.message)
+}
+
+/**
+ * Key outputs of workflow versions from before `produces` (1.48): the built-in task keys that were the requirements,
+ * the design and the test cases, so work items that keep such a version (D8) still get the fallback inputs.
+ */
+const LEGACY_OUTPUTS: Record<string, TaskOutput> = {
+  'draft-requirements': 'requirements',
+  'clarify-requirements': 'requirements',
+  'approve-requirements': 'requirements',
+  'draft-design': 'design',
+  investigate: 'design',
+  'draft-tests': 'test-cases',
+}
+
+/** What a task of `def` produces: its `produces`, or (a definition that declares none) its legacy built-in key's. */
+export function taskOutput(def: WorkflowTemplateDef, task: TemplateTask): TaskOutput | null {
+  if (task.produces) return task.produces
+  const declares = def.steps.some((s) => s.tasks.some((t) => t.produces))
+  return declares ? null : (LEGACY_OUTPUTS[task.key] ?? null)
+}
+
+/**
+ * The keys of the tasks whose accepted results `taskKey` (of `stepKey`) reads, in order: its `dependsOn`, then its
+ * `inputs`. An AI task with neither (custom workflows, versions from before inputs) falls back to the key outputs of
+ * the earlier steps: the requirements and the design, and for a code change the test cases too (the same step's
+ * included). Approvals and reviews carry no result of their own, so a key output is read from the task that wrote it.
+ */
+export function taskInputKeys(def: WorkflowTemplateDef | null | undefined, stepKey: string, taskKey: string): string[] {
+  if (!def) return []
+  const si = def.steps.findIndex((s) => s.key === stepKey)
+  const task = def.steps[si]?.tasks.find((t) => t.key === taskKey)
+  if (!task) return []
+  const own = [...new Set([...task.dependsOn, ...(task.inputs ?? [])])]
+  if (own.length || task.type !== 'ai') return own
+  const wanted = new Set<TaskOutput>(['requirements', 'design', ...(task.capability === 'code-change' ? (['test-cases'] as const) : [])])
+  const out: string[] = []
+  def.steps.forEach((s, i) => {
+    if (i > si) return
+    for (const t of s.tasks) {
+      if (t.key === task.key || t.type === 'approval' || t.type === 'review') continue
+      const o = taskOutput(def, t)
+      if (o && wanted.has(o) && (i < si || o === 'test-cases')) out.push(t.key)
+    }
+  })
+  return out
 }
 
 export const WorkflowTemplateSummary = z.object({
@@ -452,6 +522,15 @@ export const WorkflowTemplateSummary = z.object({
 export type WorkflowTemplateSummary = z.infer<typeof WorkflowTemplateSummary>
 
 
+/** One test case as a tester marked it (`TaskResult.cases`). */
+export const TestCaseMark = z.object({
+  id: z.string().min(1).max(40),
+  title: z.string().max(500).default(''),
+  status: z.enum(['pass', 'fail', 'not-run']),
+  note: z.string().max(2000).default(''),
+})
+export type TestCaseMark = z.infer<typeof TestCaseMark>
+
 export const TaskResult = z.object({
   text: z.string().max(50000).default(''),
   decision: z.enum(['approve', 'changes']).optional(),
@@ -462,6 +541,11 @@ export const TaskResult = z.object({
   missing: z.array(z.string()).optional(),
   /** A runner's code result: its own check of the tests (D12) and the evidence it attached (D13). */
   tests: RunTests.optional(),
+  /**
+   * A testing task's checklist (verify, UAT): one row per test case of its test-case input (`TC-1`, …), as the person
+   * marked it. The same rows are in `text` as a table, so the result reads the same wherever it shows.
+   */
+  cases: z.array(TestCaseMark).max(200).optional(),
 })
 export type TaskResult = z.infer<typeof TaskResult>
 
@@ -514,6 +598,8 @@ export type Task = z.infer<typeof Task>
 
 export const TaskInput = z.object({
   templateTaskKey: z.string(),
+  /** The key output this input is (its task's `produces`): test cases show as a checklist on a testing task. */
+  kind: TaskOutput.nullable().default(null),
   title: LocalizedText,
   executor: TaskExecutor,
   result: TaskResult,

@@ -4,6 +4,7 @@ import {
   STEP_FILES_MAX_BYTES,
   STEP_FILES_MAX_TOTAL_BYTES,
   redactLog,
+  taskInputKeys,
   stepFileName,
   uniqueFileName,
   type StepFile,
@@ -152,7 +153,7 @@ async function workItemFiles(db: Conn, workItemId: string): Promise<AttachmentRo
 }
 
 /**
- * Files of the work item's earlier steps' results: the files on each accepted (current) task the step depends on, and
+ * Files of the work item's earlier steps' results: the files on each accepted (current) task the step reads (taskInputKeys), and
  * the kept files of workflow agent tasks anchored on them. `depKeys` are the template task keys it depends on.
  */
 async function earlierStepFiles(
@@ -226,7 +227,7 @@ export async function stepFilesOfTask(db: Conn, taskId: string, opts: { ignoreTe
   const withheld = (await sensitiveDefectIds(db, [t.task.workItemId])).has(t.task.workItemId)
   if (!withheld) {
     candidates.push(...(await withoutWithheldFiles(db, await workItemFiles(db, t.task.workItemId))).map(ownFile))
-    candidates.push(...(await earlierStepFiles(db, { id: t.task.workItemId }, tt?.dependsOn ?? [], def)))
+    candidates.push(...(await earlierStepFiles(db, { id: t.task.workItemId }, taskInputKeys(def, t.task.stepKey, t.task.templateTaskKey), def)))
   }
   return assemble(candidates)
 }
