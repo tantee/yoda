@@ -85,6 +85,8 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
     resolve?: { itemBranch: string; targetBranch: string; conflicted: string[] } | null
     /** A UI mockup (1.52): pages in mock/, rendered by the runner. */
     mockup?: boolean
+    /** The earlier round's prototype was unpacked into mock/ (a revision that starts a fresh session). */
+    mockupUnpacked?: boolean
   },
 ): string {
   const where = opts.repoDirs.length
@@ -117,6 +119,7 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
     ...(opts.mockup
       ? [
           '3b. This task designs screens. Write the pages and mock/screens.json in ./mock/ and the design note in ./out/design-note.md (create the folders); you may not write anywhere else. When you finish, the runner renders every screen of mock/screens.json at desktop and phone widths in its sandbox (no network), attaches the screenshots, mock/ as prototype.zip and a click-through video, plus everything in out/. Call get_artifact_template (format html) for the Yoda style only when the project has no UI of its own to follow.',
+          ...(opts.mockupUnpacked ? ["   The earlier round's prototype is already unpacked in ./mock/ (with its screens.json): change those pages as this round asks instead of starting over."] : []),
         ]
       : opts.files
       ? [

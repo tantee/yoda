@@ -286,7 +286,8 @@ async function copyPatch() {
     <div v-if="canDecide && (live || task.state === 'submitted')" class="agent-card__actions">
       <v-btn v-if="offerGateway" variant="text" size="small" color="primary" :disabled="busy" data-testid="agent-gateway-run" @click="emit('gateway')">{{ t('agentTasks.card.tryGateway') }}</v-btn>
       <v-btn v-if="live" variant="text" size="small" color="error" :loading="busy" data-testid="agent-cancel" @click="emit('cancel')">{{ t('agentTasks.card.cancel') }}</v-btn>
-      <template v-if="task.state === 'submitted'">
+      <span v-if="task.state === 'submitted' && task.revisionInProgress" class="text-caption text-medium-emphasis" data-testid="agent-revision-in-progress">{{ t('agentTasks.mockup.revising') }}</span>
+      <template v-if="task.state === 'submitted' && !task.revisionInProgress">
         <v-btn variant="text" size="small" :disabled="busy" data-testid="agent-discard" @click="emit('discard')">{{ t('agentTasks.card.discard') }}</v-btn>
         <v-btn variant="flat" size="small" color="primary" :loading="busy" data-testid="agent-accept" @click="emit('accept')">{{ t('agentTasks.card.keep') }}</v-btn>
       </template>

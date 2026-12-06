@@ -1,14 +1,14 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
-import { UI_MOCKUP_VIEWPORTS, UiMockupScreens } from '@yoda/shared'
+import { UI_MOCKUP_INSTALL_MINUTES, UI_MOCKUP_VIEWPORTS, UiMockupScreens } from '@yoda/shared'
 import { z } from 'zod'
 import type { RunnerConfig } from './config.js'
 import { runProcess, type ProcessResult } from './executors/process.js'
 import { childEnv } from './executors/types.js'
 import { containerArgs } from './verify.js'
-import { zipDir } from './zip.js'
+import { unzipSafe, zipDir } from './zip.js'
 
 /**
  * UI mockups (1.52): after the agent of a `ui-mockup` task wrote its pages in `mock/` and listed them in
@@ -155,14 +155,18 @@ export async function captureMockups(
     out.problems.push('no sandbox container engine on this runner (docker or podman): the screens were not rendered')
     return out
   }
-  // The capture folder sits in the run folder (the only mount); its node_modules never reach the zip (hidden).
+  // The capture folder is the containers' only writable mount (never the run folder: in/ and the repositories stay
+  // out of them). The install sees only it; the capture also reads mock/ (read-only) and writes the shots into it,
+  // which the runner then checks and moves to out/.
   const capDir = join(runDir, '.yoda-capture')
+  const shotsDir = join(capDir, 'shots')
   await rm(capDir, { recursive: true, force: true })
   await mkdir(join(capDir, 'video'), { recursive: true })
+  await mkdir(shotsDir, { recursive: true })
   await writeFile(join(capDir, 'capture.mjs'), CAPTURE_SCRIPT)
   const plan = {
     mock: mockDir,
-    out: outDir,
+    out: shotsDir,
     videoDir: join(capDir, 'video'),
     screens: screens.screens,
     flow: screens.flow,
@@ -173,8 +177,8 @@ export async function captureMockups(
   await writeFile(join(capDir, 'plan.json'), JSON.stringify(plan))
   const base = {
     image: cfg.mockupImage,
-    dir: runDir,
-    readOnly: [],
+    dir: capDir,
+    readOnly: [] as string[],
     memory: cfg.verifyMemory,
     cpus: cfg.verifyCpus,
     pass: [],
@@ -183,13 +187,13 @@ export async function captureMockups(
   const name = (step: string) => `yoda-mockup-${opts.runId}-${step}`.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 120)
   // Install Playwright into the capture folder when the image has no package for it (the only step with a network).
   const install = `cd '${capDir}' && (node -e "import('playwright').then(()=>process.exit(0),()=>process.exit(1))" 2>/dev/null || npm install --no-save --no-audit --no-fund --loglevel=error playwright@${cfg.mockupPlaywright})`
-  const inst = await run(engine, containerArgs({ ...base, name: name('install'), network: cfg.verifyInstallNetwork, command: install }), { cwd: runDir, timeoutMs: 10 * 60_000, signal: opts.signal })
+  const inst = await run(engine, containerArgs({ ...base, name: name('install'), network: cfg.verifyInstallNetwork, command: install }), { cwd: runDir, timeoutMs: UI_MOCKUP_INSTALL_MINUTES * 60_000, signal: opts.signal })
   if (inst.code !== 0) {
     out.problems.push(`could not prepare the renderer (${engine} ${cfg.mockupImage}): ${(inst.spawnError ?? (inst.stderr || inst.stdout)).trim().slice(-300) || `exit ${inst.code}`}`)
     if (inst.timedOut || inst.aborted) await run(engine, ['rm', '-f', name('install')], { cwd: runDir, timeoutMs: 30_000 })
     return out
   }
-  const cap = await run(engine, containerArgs({ ...base, name: name('capture'), network: false, command: `cd '${capDir}' && node capture.mjs plan.json` }), {
+  const cap = await run(engine, containerArgs({ ...base, readOnly: [mockDir], name: name('capture'), network: false, command: `cd '${capDir}' && node capture.mjs plan.json` }), {
     cwd: runDir,
     timeoutMs: opts.timeoutMs,
     signal: opts.signal,
@@ -207,7 +211,11 @@ export async function captureMockups(
         out.problems.push(`${d.file}: ${d.error ?? 'not rendered'}`)
         continue
       }
-      if (!existsSync(join(outDir, d.file))) continue
+      // Only the files the plan names, as regular files (never a link the container made), go to out/.
+      if (!SHOT_NAME.test(d.file) || !(await takeShot(join(shotsDir, d.file), join(outDir, d.file)))) {
+        if (SHOT_NAME.test(d.file)) out.problems.push(`${d.file}: not a file the renderer may hand back`)
+        continue
+      }
       out.files.push(d.file)
       const m = /^(.+)-(desktop|phone)\.png$/.exec(d.file)
       out.titles[d.file] = d.file === 'flow.webm' ? 'วิดีโอการใช้งาน (click-through)' : m ? `${titleOf.get(m[1]!) ?? m[1]} (${m[2] === 'desktop' ? 'เดสก์ท็อป' : 'มือถือ'})` : d.file
@@ -215,6 +223,39 @@ export async function captureMockups(
   }
   await rm(capDir, { recursive: true, force: true }).catch(() => undefined)
   return out
+}
+
+const SHOT_NAME = /^(?:[a-z0-9][a-z0-9-]{0,39}-(?:desktop|phone)\.png|flow\.webm)$/
+const SHOT_MAX_BYTES = 15 * 1024 * 1024
+
+/** Moves one capture output to out/ when it is a regular file of a sane size (false otherwise). */
+async function takeShot(from: string, to: string): Promise<boolean> {
+  const st = await lstat(from).catch(() => null)
+  if (!st || !st.isFile() || st.size > SHOT_MAX_BYTES) return false
+  await copyFile(from, to)
+  return true
+}
+
+/**
+ * A revision on a runner that kept nothing of the earlier round: unpacks its prototype zip (from the round's files in
+ * in/) into the empty mock/ folder, safely (`unzipSafe`). True when something was unpacked.
+ */
+export async function unpackPrototype(inDir: string, inputs: string[], mockDir: string, log: (m: string) => void = () => undefined): Promise<boolean> {
+  const zipPath = inputs.find((p) => /(^|\/)prototype\.zip$/i.test(p)) ?? inputs.find((p) => p.toLowerCase().endsWith('.zip'))
+  if (!zipPath) return false
+  try {
+    const full = join(inDir, zipPath)
+    const st = await lstat(full)
+    if (!st.isFile() || st.size > 20 * 1024 * 1024) return false
+    if ((await readdir(mockDir)).length) return false
+    const r = await unzipSafe(await readFile(full), mockDir, { strip: 'prototype' })
+    if (r.skipped.length) log(`the earlier prototype: ${r.skipped.length} entr${r.skipped.length === 1 ? 'y' : 'ies'} left out`)
+    log(`unpacked the earlier round's prototype into mock/ (${r.written.length} file(s))`)
+    return r.written.length > 0
+  } catch (err) {
+    log(`could not unpack the earlier prototype: ${err instanceof Error ? err.message : String(err)}`)
+    return false
+  }
 }
 
 /** The rendering problems as a short report section (empty when none). */

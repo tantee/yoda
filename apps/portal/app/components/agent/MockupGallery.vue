@@ -135,7 +135,7 @@ const { me } = useMe()
     <p class="text-caption text-medium-emphasis mb-1">{{ t('agentTasks.mockup.syntheticNote') }}</p>
     <div v-if="canDecide" class="d-flex flex-wrap ga-2 justify-end">
       <v-btn
-        v-if="task.state === 'submitted'"
+        v-if="task.state === 'submitted' && !task.revisionInProgress"
         variant="outlined"
         size="small"
         color="primary"

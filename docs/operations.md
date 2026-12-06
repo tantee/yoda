@@ -1637,17 +1637,22 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   and workflow steps; never the secretary) designs screens as static HTML in the run folder's `mock/`; the runner
   then renders every screen of `mock/screens.json` at 1440×900 and 390×844 in a throwaway container
   (`mockupImage`, default `mcr.microsoft.com/playwright:v1.49.1-noble`; the checks' `verifySandbox`, `verifyMemory`,
-  `verifyCpus`; only the run folder mounted; `--network none` while rendering, the network only for the
-  `npm install playwright@<mockupPlaywright>` step when `verifyInstallNetwork` allows it; pages may load only
-  `file:` and `data:` URLs). It hands back `<screen>-desktop.png`, `<screen>-phone.png`, `prototype.zip` (mock/),
+  `verifyCpus`; the containers mount only `<run>/.yoda-capture`, plus `mock/` read-only while capturing, never the
+  run folder; `--network none` while rendering, the network only for the `npm install playwright@<mockupPlaywright>`
+  step when `verifyInstallNetwork` allows it, so pre-pull an image with Playwright to skip it; pages may load only
+  `file:` and `data:` URLs; only regular files the capture named are taken). Core adds the render time (10 + 10
+  minutes) to a UI mockup run's timeout grace. It hands back `<screen>-desktop.png`, `<screen>-phone.png`, `prototype.zip` (mock/),
   `flow.webm` and the agent's `design-note.md`, up to 30 files a task. The task needs the `browser` tool tag
   (`"agentTools": { "browser": [] }` in the runner config) and a runner 1.52+; with no container engine (or
   `verifySandbox: "none"`) it hands back the zip and the note only and says why: screens are never rendered on the
   runner's own machine. Reviewers comment per picture (`artifact_comments`); **แก้ตามคอมเมนต์**
   (`POST /agent-tasks/:id/revise`, event `agent_task.revised`) opens the next round (at most 6) offered first to the
   same runner for the runner-affinity window (`agent_tasks.home_runner_id` / `home_until`); that runner keeps the
-  round's folder and agent session in `<workRoot>/kept-mockups.json` for 7 days. A kept mockup can be saved as a
-  project knowledge document (`POST /agent-tasks/:id/save-spec`, event `agent_task.spec_saved`).
+  round's folder and agent session in `<workRoot>/kept-mockups.json` for 7 days (another runner unpacks the earlier
+  `prototype.zip` into `mock/`, safely). The earlier round stays `submitted` until the new round hands back
+  (`revision_in_progress` meanwhile); a new round that fails, expires or is cancelled leaves it as it was. A kept
+  mockup can be saved as a draft knowledge document on its work item (`POST /agent-tasks/:id/save-spec`, event
+  `agent_task.spec_saved`).
 - `RUNNER_LEASE_SECONDS` (600) is how long a claim survives without a heartbeat; `MCP_ENABLED=false` turns
   the runner endpoint off.
 - **Held runs** (1.25): past the lease, a run is held for its runner for `RUNNER_HOLD_HOURS` (24) from its last

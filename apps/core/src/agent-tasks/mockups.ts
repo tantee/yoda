@@ -2,7 +2,7 @@ import { AgentTaskRevise, ArtifactComment, ArtifactCommentInput, UI_MOCKUP_MAX_R
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { forbidden, invalidState, notFound, HttpError } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, agentTasks, artifactComments, attachments, people, runnerSettings, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, artifactComments, attachments, people, projects, runnerSettings, workItems } from '../db/schema.js'
 import { createEntry } from '../knowledge/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -153,8 +153,11 @@ export async function earlierRounds(tx: Conn, row: Pick<AgentTaskRow, 'revisionO
  * the note) as a new round on the same work item and step, started as the round was (a workflow step's round stays
  * the step's). The new round reads the earlier round's files (the prototype zip and the note) and is offered first to
  * the runner that made it, which keeps the mockup folder and the agent session (affinity, the admin's window). The
- * earlier round is set aside (`discarded`, reason `revised`) without giving its step back to people, and its files
- * stay drafts until the chain is kept or discarded. Who may: those who may keep or discard it. Returns the new id.
+ * earlier round stays shown (`submitted`) while the new one runs: only when the new round hands back its result is the
+ * earlier one set aside (`discarded`, reason `revised`, without giving its step back to people). When the new round
+ * fails, expires or is cancelled, the earlier round can be kept, discarded or revised again, and its comments are open
+ * again. Files of earlier rounds stay drafts until the chain is kept or discarded. Who may: those who may keep or
+ * discard it. Returns the new id.
  */
 export async function reviseMockup(deps: WorkDeps, me: Me, id: string, input: AgentTaskRevise = {}): Promise<string> {
   const body = AgentTaskRevise.parse(input)
@@ -164,6 +167,7 @@ export async function reviseMockup(deps: WorkDeps, me: Me, id: string, input: Ag
     await requireDecider(tx, me, row)
     if (row.presetKey !== 'ui-mockup') throw invalidState('not_a_mockup')
     if (row.state !== 'submitted') throw invalidState('not_submitted')
+    await requireNoLiveRevision(tx, row)
     if (row.round >= UI_MOCKUP_MAX_ROUNDS) throw invalidState('too_many_rounds')
     if (row.workItemId) {
       const [item] = await tx.select({ state: workItems.state }).from(workItems).where(eq(workItems.id, row.workItemId))
@@ -219,10 +223,6 @@ export async function reviseMockup(deps: WorkDeps, me: Me, id: string, input: Ag
       })
       .where(eq(agentTasks.id, newId))
     if (open.length) await tx.update(artifactComments).set({ addressedBy: newId }).where(inArray(artifactComments.id, open.map((c) => c.id)))
-    await tx
-      .update(agentTasks)
-      .set({ state: 'discarded', reason: 'revised', decidedBy: me.id, decidedAt: sql`now()`, updatedAt: sql`now()` })
-      .where(eq(agentTasks.id, row.id))
     await recordEvent(ctx, {
       type: 'agent_task.revised',
       projectId: row.projectId,
@@ -248,7 +248,7 @@ export async function saveScreenSpec(deps: WorkDeps, me: Me, id: string): Promis
     const [ev] = await tx.execute<{ one: number }>(sql`select 1 as one from events where type = 'agent_task.spec_saved' and payload->>'agentTaskId' = ${row.id} limit 1`)
     if (ev) throw invalidState('spec_already_saved')
     const files = await tx
-      .select({ id: attachments.id, title: attachments.title, fileName: attachments.fileName, format: attachments.format, text: attachments.extractedText })
+      .select({ id: attachments.id, title: attachments.title, fileName: attachments.fileName, format: attachments.format, text: attachments.extractedText, noAi: attachments.noAi })
       .from(attachments)
       .where(and(eq(attachments.agentTaskId, row.id), isNull(attachments.purgedAt)))
       .orderBy(asc(attachments.createdAt))
@@ -267,12 +267,17 @@ export async function saveScreenSpec(deps: WorkDeps, me: Me, id: string): Promis
       '',
       `ที่มา: agent task ${row.id} รอบที่ ${row.round}`,
     ].join('\n')
+    // As the runner's own knowledge is: a draft (AI-made) on the work item (or the project) that people confirm, kept
+    // from the AI when the project or any of its files is "do not send to AI".
+    const [project] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, row.projectId))
     const entryId = await createEntry(ctx, me, {
-      // The project's: later work on these screens finds it too.
-      scope: 'project',
+      scope: row.workItemId ? 'work_item' : 'project',
       projectId: row.projectId,
+      ...(row.workItemId ? { workItemId: row.workItemId } : {}),
       type: 'document',
-      noAi: false,
+      noAi: !!project?.noAi || files.some((f) => f.noAi),
+      status: 'draft',
+      sourceKind: 'ai',
       title,
       body: [...body].slice(0, 100_000).join(''),
       sourceRef: `agent-task:${row.id}:spec`,
@@ -298,4 +303,53 @@ export async function settleEarlierRounds(ctx: WorkCtx, row: Pick<AgentTaskRow, 
     .where(and(inArray(attachments.agentTaskId, ids), eq(attachments.draft, true)))
     .returning({ key: attachments.storageKey })
   return rows.map((r) => r.key)
+}
+
+/** States in which a round is still on its way (asked, waiting for approval, queued or running). */
+const LIVE_STATES = ['proposed', 'approval', 'queued', 'running'] as const
+
+/** Ids of UI mockup rounds that revise one of `ids` and are still on their way. */
+export async function liveRevisions(db: Conn, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set()
+  const rows = await db
+    .select({ of: agentTasks.revisionOf })
+    .from(agentTasks)
+    .where(and(inArray(agentTasks.revisionOf, ids), inArray(agentTasks.state, [...LIVE_STATES])))
+  return new Set(rows.flatMap((r) => (r.of ? [r.of] : [])))
+}
+
+/** A round whose revision is on its way waits for it: it is kept, discarded or revised again only after it ends. */
+export async function requireNoLiveRevision(db: Conn, row: Pick<AgentTaskRow, 'id' | 'presetKey'>): Promise<void> {
+  if (row.presetKey !== 'ui-mockup') return
+  if ((await liveRevisions(db, [row.id])).has(row.id)) throw invalidState('revision_in_progress')
+}
+
+/**
+ * A revision round ended (`recordAgentEvent`). Handed back: the earlier round, still shown, is set aside (`discarded`,
+ * reason `revised`, its step not given back to people; its files stay drafts until the chain settles). Failed, expired
+ * or cancelled: the earlier round stays as it was and its comments are open again. Returns true when the earlier round
+ * is still the shown result (the caller then leaves the workflow step alone).
+ */
+export async function revisionEnded(ctx: WorkCtx, row: Pick<AgentTaskRow, 'id' | 'revisionOf' | 'presetKey'>, outcome: 'submitted' | 'failed' | 'expired' | 'cancelled'): Promise<boolean> {
+  if (row.presetKey !== 'ui-mockup' || !row.revisionOf) return false
+  const [earlier] = await ctx.tx.select().from(agentTasks).where(eq(agentTasks.id, row.revisionOf)).for('update')
+  if (!earlier || earlier.state !== 'submitted') return false
+  if (outcome === 'submitted') {
+    await ctx.tx
+      .update(agentTasks)
+      .set({
+        state: 'discarded',
+        reason: 'revised',
+        decidedAt: sql`now()`,
+        updatedAt: sql`now()`,
+        // A draft apply of the earlier round goes with it (as a discard does).
+        ...(earlier.apply && (earlier.apply.state === 'draft' || earlier.apply.state === 'scheduled')
+          ? { apply: { ...earlier.apply, state: 'discarded' as const, closedAt: new Date().toISOString() }, applyDueAt: null }
+          : {}),
+      })
+      .where(eq(agentTasks.id, earlier.id))
+    return false
+  }
+  await ctx.tx.update(artifactComments).set({ addressedBy: null }).where(eq(artifactComments.addressedBy, row.id))
+  return true
 }

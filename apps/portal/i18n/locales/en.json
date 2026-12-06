@@ -4301,6 +4301,7 @@
       "not_a_mockup": "Only a UI mockup can do this.",
       "too_many_rounds": "This mockup has had the most rounds allowed: keep or discard it.",
       "nothing_to_revise": "Add a comment on a screen or a note first.",
+      "revision_in_progress": "A new round from the comments is on its way: wait for it, or cancel it first.",
       "spec_already_saved": "This mockup was already saved as the screen spec.",
       "waiting_for_home_runner": "Waiting for the runner that made the earlier round.",
       "revised": "Revised: a newer round replaces it."
@@ -4444,6 +4445,7 @@
     },
     "loadError": "Could not load the agent tasks",
     "mockup": {
+      "revising": "A new round is being made from the comments: this one stays until it is ready.",
       "ask": "Have a runner design the screens",
       "dialogNote": "The runner designs the screens to match the project's UI, renders them at desktop and phone widths in its sandbox, and hands back the screenshots, the prototype (zip), a design note and a short video. Sample data only.",
       "gallery": "Screens",
@@ -4457,7 +4459,7 @@
       "addressed": "sent to a later round",
       "revise": "Revise from the comments ({n})",
       "reviseTitle": "Revise from the comments",
-      "reviseIntro": "{n} open comment(s) go back to the same runner and agent session, which changes the mockup and renders it again as a new round. This round is set aside.",
+      "reviseIntro": "{n} open comment(s) go back to the same runner and agent session, which changes the mockup and renders it again as a new round. This round stays until the new one is ready, then it is set aside.",
       "reviseNote": "Anything else to change (optional)",
       "reviseSend": "Send to the runner",
       "saveSpec": "Save as the screen spec",

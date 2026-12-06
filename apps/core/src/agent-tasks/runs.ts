@@ -5,6 +5,7 @@ import {
   AGENT_RUN_STRIKES,
   AvailableTask,
   INFRA_CHANGE_RUNNER_VERSION,
+  UI_MOCKUP_RENDER_MINUTES,
   UI_MOCKUP_RUNNER_VERSION,
   olderVersion,
   splitAgentResult,
@@ -711,8 +712,11 @@ export async function agentSearch(deps: RunnerWorkDeps, rc: RunnerCtx, input: Se
 
 /** Has the run passed its task's timeout plus the grace? */
 /** Past the task's timeout (plus the grace), not counting the time the run was held (its runner silent). */
-const timedOut = (run: Pick<RunRow, 'startedAt' | 'heldSeconds' | 'holdUntil' | 'leaseExpiresAt'>, task: Pick<AgentTaskRow, 'timeoutMinutes'>, now: Date) =>
-  now.getTime() > run.startedAt.getTime() + heldSecondsAt(run, now) * 1000 + (task.timeoutMinutes + TIMEOUT_GRACE_MINUTES) * 60_000
+const timedOut = (run: Pick<RunRow, 'startedAt' | 'heldSeconds' | 'holdUntil' | 'leaseExpiresAt'>, task: Pick<AgentTaskRow, 'timeoutMinutes' | 'presetKey'>, now: Date) =>
+  now.getTime() > run.startedAt.getTime() + heldSecondsAt(run, now) * 1000 + (task.timeoutMinutes + graceMinutes(task)) * 60_000
+
+/** The grace after a task's timeout: a UI mockup renders after its agent (1.52), so it gets the render time too. */
+export const graceMinutes = (task: Pick<AgentTaskRow, 'presetKey'>): number => TIMEOUT_GRACE_MINUTES + (task.presetKey === 'ui-mockup' ? UI_MOCKUP_RENDER_MINUTES : 0)
 
 /**
  * Extends a live agent run's lease. A task no longer `running` (cancelled) or a run past its timeout ends the
@@ -927,6 +931,7 @@ export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
       holdUntil: agentRuns.holdUntil,
       heldSeconds: agentRuns.heldSeconds,
       timeout: agentTasks.timeoutMinutes,
+      presetKey: agentTasks.presetKey,
     })
     .from(agentRuns)
     .innerJoin(agentTasks, eq(agentTasks.id, agentRuns.agentTaskId))
@@ -934,7 +939,7 @@ export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
   for (const r of running) {
     const expired = !isLive(r, now)
     // A held run is not working (its runner is silent): its timeout waits until it is back.
-    const late = !isHeld(r, now) && timedOut(r, { timeoutMinutes: r.timeout }, now)
+    const late = !isHeld(r, now) && timedOut(r, { timeoutMinutes: r.timeout, presetKey: r.presetKey }, now)
     if (!expired && !late) continue
     try {
       await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {

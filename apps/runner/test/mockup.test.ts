@@ -1,14 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
 import type { CoreClient } from '../src/core.js'
 import { fakeExecutor } from '../src/executors/index.js'
 import type { ProcessResult } from '../src/executors/process.js'
-import { captureMockups, keepMockup, readScreens, takeMockup, type RunContainer } from '../src/mockup.js'
+import { captureMockups, keepMockup, readScreens, takeMockup, unpackPrototype, type RunContainer } from '../src/mockup.js'
 import { workTask } from '../src/work.js'
-import { crc32, zipStore } from '../src/zip.js'
+import { crc32, safeEntryName, unzipSafe, zipDir, zipStore } from '../src/zip.js'
 import { FakeCore } from './fake-core.js'
 import { isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
@@ -34,7 +34,7 @@ const ok = (stdout = ''): ProcessResult => ({ code: 0, signal: null, stdout, std
  * A fake docker: `version` answers; the install step succeeds; the capture step reads the plan the runner wrote and
  * "renders" each screen at both widths (a PNG header), the flow as a video, and prints the result line.
  */
-function fakeEngine(calls: string[][], opts: { failScreen?: string; noEngine?: boolean } = {}): RunContainer {
+function fakeEngine(calls: string[][], opts: { failScreen?: string; noEngine?: boolean; linkScreen?: string } = {}): RunContainer {
   return async (_engine, args) => {
     calls.push(args)
     if (args[0] === 'version') return opts.noEngine ? { ...ok(), code: 1, spawnError: 'ENOENT' } : ok('27.0.0')
@@ -48,7 +48,11 @@ function fakeEngine(calls: string[][], opts: { failScreen?: string; noEngine?: b
       for (const w of ['desktop', 'phone']) {
         const file = `${s.key}-${w}.png`
         if (s.key === opts.failScreen) done.push({ file, ok: false, error: 'net::ERR_FILE_NOT_FOUND' })
-        else {
+        else if (s.key === opts.linkScreen) {
+          // A hostile page or renderer: the "screenshot" is a link to a file elsewhere on the host.
+          symlinkSync('/etc/hosts', join(plan.out, file))
+          done.push({ file, ok: true })
+        } else {
           writeFileSync(join(plan.out, file), PNG)
           done.push({ file, ok: true })
         }
@@ -100,13 +104,18 @@ describe('captureMockups', () => {
     expect(c.titles['form-phone.png']).toBe('แบบฟอร์มคำขอ (มือถือ)')
     expect(c.titles['list-desktop.png']).toBe('รายการคำขอ (เดสก์ท็อป)')
     const [install, capture] = calls.filter((a) => a[0] === 'run')
-    // Install may use the network (the registry); the capture never does. Only the run folder is mounted.
+    // Install may use the network (the registry) and sees only the capture folder; the capture never has a network and
+    // also reads mock/ (read-only). Neither mounts the run folder (in/, the repositories).
+    const cap = join(run, '.yoda-capture')
+    const mounts = (args: string[]) => args.filter((a, i) => args[i - 1] === '-v')
     expect(install!.join(' ')).toContain('--network bridge')
     expect(install!.join(' ')).toContain('playwright@1.49.1')
+    expect(mounts(install!)).toEqual([`${cap}:${cap}`])
+    expect(install![install!.indexOf('-w') + 1]).toBe(cap)
     expect(capture!.join(' ')).toContain('--network none')
     expect(capture).toContain('mcr.microsoft.com/playwright:v1.49.1-noble')
     expect(capture).toContain('--cap-drop')
-    expect(capture!.filter((a) => a.includes(':') && a.startsWith('/')).filter((a) => a.includes(run))).toEqual([`${run}:${run}`])
+    expect(mounts(capture!)).toEqual([`${cap}:${cap}`, `${join(run, 'mock')}:${join(run, 'mock')}:ro`])
     expect(capture).toContain('501:20')
     expect(existsSync(join(run, '.yoda-capture'))).toBe(false)
     // The prototype zip holds mock/ (the agent's pages and assets).
@@ -145,6 +154,17 @@ describe('captureMockups', () => {
   })
 })
 
+describe('captureMockups: what the container hands back', () => {
+  it('takes only regular files it named from the capture folder: a link the container made is refused', async () => {
+    const run = join(tmp.dir, 'run-5')
+    writeMock(run)
+    const c = await captureMockups(mockCfg(), run, { runId: 'run-5', timeoutMs: 60_000, run: fakeEngine([], { linkScreen: 'form' }) })
+    expect(c.files).toEqual(['prototype.zip', 'list-desktop.png', 'list-phone.png', 'flow.webm'])
+    expect(c.problems).toEqual(['form-desktop.png: not a file the renderer may hand back', 'form-phone.png: not a file the renderer may hand back'])
+    expect(existsSync(join(run, 'out', 'form-desktop.png'))).toBe(false)
+  })
+})
+
 describe('kept mockups', () => {
   it('keeps a round under its task id, hands it back once, and sweeps folders older than a week', async () => {
     const cfg = mockCfg()
@@ -157,6 +177,88 @@ describe('kept mockups', () => {
     expect(existsSync(join(workRoot, 'run-a', 'out'))).toBe(false)
     expect(await takeMockup(cfg, MOCK_TASK)).toMatchObject({ runKey: 'run-a', sessionId: '00000000-0000-4000-8000-0000000000e3' })
     expect(await takeMockup(cfg, MOCK_TASK)).toBeNull()
+  })
+})
+
+describe('zip entry names (L2)', () => {
+  it('refuses backslashes, colons, control characters, absolute paths and dot segments', () => {
+    for (const ok of ['prototype/list.html', 'prototype/assets/app.css', 'p/หน้าแรก.html']) expect(safeEntryName(ok), ok).toBe(true)
+    for (const bad of ['', '/etc/passwd', 'p/../x', 'p/./x', 'p//x', 'p\\x.html', 'C:x', 'p/a:b', 'p/a\u0001b', 'p/a\nb', 'p/a\u007fb'])
+      expect(safeEntryName(bad), JSON.stringify(bad)).toBe(false)
+    expect(() => zipStore([{ path: 'p\\evil.html', data: Buffer.from('x') }])).toThrow(/unsafe zip entry name/)
+  })
+
+  it('zipDir leaves out files whose names another system would read differently', async () => {
+    const dir = join(tmp.dir, 'names')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'ok.html'), 'ok')
+    writeFileSync(join(dir, 'a\\b.html'), 'backslash')
+    writeFileSync(join(dir, 'c:d.html'), 'colon')
+    writeFileSync(join(dir, 'e\u0001f.html'), 'control')
+    const zip = join(tmp.dir, 'names.zip')
+    writeFileSync(zip, await zipDir(dir, 'prototype'))
+    const listing = execFileSync('python3', ['-I', '-c', 'import sys, zipfile; print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))', zip], { encoding: 'utf8' }).trim()
+    expect(listing).toBe('prototype/ok.html')
+  })
+})
+
+describe('unzipSafe and unpackPrototype (L1)', () => {
+  /** A zip made by Python, with whatever names and file types an attacker likes. */
+  function hostileZip(path: string): void {
+    const script = [
+      'import sys, zipfile, stat',
+      'z = zipfile.ZipFile(sys.argv[1], "w")',
+      'z.writestr("prototype/list.html", "<h1>list</h1>")',
+      'z.writestr(zipfile.ZipInfo("prototype/assets/app.css"), "body{}", compress_type=zipfile.ZIP_DEFLATED)',
+      'z.writestr("prototype/../escape.html", "x")',
+      'z.writestr("../../escape.html", "x")',
+      'z.writestr("/abs.html", "x")',
+      'z.writestr("prototype/a\\\\b.html", "x")',
+      'z.writestr("other/outside.html", "x")',
+      'l = zipfile.ZipInfo("prototype/link.html"); l.create_system = 3; l.external_attr = (stat.S_IFLNK | 0o777) << 16',
+      'z.writestr(l, "/etc/hosts")',
+      'z.close()',
+    ].join('\n')
+    execFileSync('python3', ['-I', '-c', script, path])
+  }
+
+  it('unpacks stored and deflated files inside the folder only, never a link, a parent path or another folder', async () => {
+    const zip = join(tmp.dir, 'hostile.zip')
+    hostileZip(zip)
+    const dest = join(tmp.dir, 'u', 'mock')
+    const r = await unzipSafe(readFileSync(zip), dest, { strip: 'prototype' })
+    expect(r.written.sort()).toEqual(['assets/app.css', 'list.html'])
+    expect(r.skipped.sort()).toEqual(['../../escape.html', '/abs.html', 'other/outside.html', 'prototype/../escape.html', 'prototype/a\\b.html', 'prototype/link.html'])
+    expect(readFileSync(join(dest, 'assets', 'app.css'), 'utf8')).toBe('body{}')
+    expect(existsSync(join(tmp.dir, 'u', 'escape.html'))).toBe(false)
+    expect(existsSync(join(tmp.dir, 'escape.html'))).toBe(false)
+    expect(existsSync(join(dest, 'link.html'))).toBe(false)
+  })
+
+  it('stops at the size and count limits, and refuses a damaged archive', async () => {
+    const zip = zipStore([
+      { path: 'prototype/a.html', data: Buffer.alloc(600, 97) },
+      { path: 'prototype/b.html', data: Buffer.alloc(600, 98) },
+      { path: 'prototype/c.html', data: Buffer.from('c') },
+    ])
+    const r = await unzipSafe(zip, join(tmp.dir, 'lim'), { strip: 'prototype', maxBytes: 1000, maxFiles: 2 })
+    expect(r.written).toEqual(['a.html', 'c.html'])
+    expect(r.skipped).toEqual(['prototype/b.html'])
+    await expect(unzipSafe(Buffer.from('not a zip'), join(tmp.dir, 'bad'))).rejects.toThrow(/not a zip/)
+    const broken = Buffer.from(zip)
+    broken[50] = broken[50]! ^ 0xff
+    await expect(unzipSafe(broken, join(tmp.dir, 'bad2'), { strip: 'prototype' })).rejects.toThrow(/damaged/)
+  })
+
+  it('unpackPrototype fills an empty mock/ from the round\'s prototype zip in in/, and only an empty one', async () => {
+    const run = join(tmp.dir, 'fresh')
+    mkdirSync(join(run, 'in'), { recursive: true })
+    mkdirSync(join(run, 'mock'), { recursive: true })
+    writeFileSync(join(run, 'in', 'prototype.zip'), zipStore([{ path: 'prototype/list.html', data: Buffer.from('<h1>รายการ</h1>') }, { path: 'prototype/screens.json', data: Buffer.from('{}') }]))
+    expect(await unpackPrototype(join(run, 'in'), ['design-note.md', 'prototype.zip'], join(run, 'mock'))).toBe(true)
+    expect(readdirSync(join(run, 'mock')).sort()).toEqual(['list.html', 'screens.json'])
+    expect(await unpackPrototype(join(run, 'in'), ['prototype.zip'], join(run, 'mock'))).toBe(false)
+    expect(await unpackPrototype(join(run, 'in'), ['design-note.md'], join(run, 'mock'))).toBe(false)
   })
 })
 
@@ -242,5 +344,39 @@ describe('workTask: a ui-mockup task', () => {
     expect(second!.hadMock).toBe(true)
     expect(second!.session).toEqual({ id: runId, resume: true })
     expect(second!.prompt).toContain('The reviewers looked at the screenshots')
+  })
+
+  it('a revision this runner did not keep: the earlier prototype from the round\'s files is unpacked into mock/ before a fresh session', async () => {
+    const ZIP = '00000000-0000-4000-8000-0000000000f7'
+    fake.files.set(ZIP, { fileName: 'prototype.zip', bytes: zipStore([{ path: 'prototype/list.html', data: Buffer.from('<h1>รอบ 1</h1>') }, { path: 'prototype/screens.json', data: Buffer.from('{"screens":[{"key":"list","title":"รายการ","path":"list.html"}]}') }]) })
+    fake.agent = {
+      presetKey: 'ui-mockup',
+      outputs: ['report', 'artifact'],
+      exec: false,
+      timeoutMinutes: 45,
+      maxCostUsd: 3,
+      artifactFormat: 'png',
+      needs: ['browser'],
+      inputs: [{ id: ZIP, fileName: 'prototype.zip' }],
+      mockup: { taskId: '00000000-0000-4000-8000-0000000000d3', round: 2, revisionOf: '00000000-0000-4000-8000-0000000000d9' },
+    }
+    let seen: { prompt: string; session: unknown; page: string | null } | undefined
+    const res = await workTask(
+      {
+        cfg: cfg(),
+        core,
+        container: fakeEngine([]),
+        executor: fakeExecutor((input) => {
+          const page = join(input.dir, 'mock', 'list.html')
+          seen = { prompt: input.prompt, session: input.session, page: existsSync(page) ? readFileSync(page, 'utf8') : null }
+          return { ok: true, summary: 'แก้แล้ว', needsHuman: false }
+        }),
+      },
+      { taskId: TASK_ID },
+    )
+    expect(res).toMatchObject({ status: 'submitted' })
+    expect(seen!.page).toBe('<h1>รอบ 1</h1>')
+    expect(seen!.prompt).toContain("The earlier round's prototype is already unpacked in ./mock/")
+    expect(seen!.session).toMatchObject({ resume: false })
   })
 })

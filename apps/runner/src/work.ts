@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type SessionDigest, type RunnerCapability, type RunTests, type RunUsage, type StepFile } from '@yoda/shared'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type SessionDigest, type RunnerCapability, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
@@ -13,7 +13,7 @@ import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 import { resolutionNotes, resolveChecks } from './resolve.js'
-import { captureMockups, captureNote, keepMockup, revisionPrompt, takeMockup, type MockupCapture, type RunContainer } from './mockup.js'
+import { captureMockups, captureNote, keepMockup, revisionPrompt, takeMockup, unpackPrototype, type MockupCapture, type RunContainer } from './mockup.js'
 
 export type WorkDeps = {
   cfg: RunnerConfig
@@ -604,6 +604,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
       if (withFiles) await mkdir(join(runDir, 'out'), { recursive: true })
       if (mockup) await mkdir(join(runDir, 'mock'), { recursive: true })
+      // A revision this runner did not keep starts a fresh session: the earlier round's prototype (in in/) is unpacked
+      // into mock/ first, safely (the agent cannot run unzip), so the agent changes those pages instead of starting over.
+      const unpacked = mockup?.revisionOf && !keptMock ? await unpackPrototype(join(runDir, 'in'), inputs, join(runDir, 'mock'), (m) => log(`run ${runId}: ${m}`)) : false
       const toolRules = (agent.needs ?? []).flatMap((t) => cfg.agentTools?.[t] ?? [])
       const agentInput = {
           dir: runDir,
@@ -619,6 +622,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             write: write && writable ? { path: write.path, dir: writable.dir, branch: write.branch } : null,
             resolve: resolve && merge ? { itemBranch: resolve.itemBranch, targetBranch: resolve.targetBranch, conflicted: merge.conflicted } : null,
             ...(mockup ? { mockup: true } : {}),
+            ...(unpacked ? { mockupUnpacked: true } : {}),
           }),
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
@@ -662,7 +666,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       if (mockup) {
         // Render mock/ headless in the sandbox: screenshots, the video and the prototype zip go to out/.
         await onRun(() => core.postProgress({ runId, note: 'กำลังเรนเดอร์หน้าจอ (rendering the screens)' })).catch(() => undefined)
-        capture = await captureMockups(cfg, runDir, { runId, timeoutMs: 10 * 60_000, signal, ...(deps.container ? { run: deps.container } : {}), ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}) })
+        capture = await captureMockups(cfg, runDir, { runId, timeoutMs: UI_MOCKUP_CAPTURE_MINUTES * 60_000, signal, ...(deps.container ? { run: deps.container } : {}), ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}) })
         log(`run ${runId}: mockup captured ${capture.files.length} file(s)${capture.problems.length ? `; ${capture.problems.length} problem(s)` : ''}`)
         const note = captureNote(capture)
         if (note) {

@@ -34,7 +34,7 @@ import { monthMinutes, runMinutes } from './budget.js'
 import { canSeeProject } from '../work/queries.js'
 import { postMessage } from '../chat/service.js'
 import { workflowAgentDropped, workflowAgentKept } from './workflow.js'
-import { commentCounts, settleEarlierRounds } from './mockups.js'
+import { commentCounts, liveRevisions, requireNoLiveRevision, revisionEnded, settleEarlierRounds } from './mockups.js'
 import { builtIn, personMayStart, presetById, rolesOf, type ResolvedPreset } from './presets.js'
 import { agentTaskFiles, filesState, templateByKey } from '../runners/step-files.js'
 import { canGrantWrite, notifyWriteApprovers, writeAllowed, writeViews } from './write.js'
@@ -390,7 +390,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
   const personIds = [...new Set(rows.flatMap((r) => [r.createdBy, r.decidedBy, r.apply?.appliedById ?? null]).filter((x): x is string => !!x))]
   const repoIds = [...new Set(rows.flatMap((r) => r.repoIds))]
   const inputIds = [...new Set(rows.flatMap((r) => r.attachmentIds))]
-  const [names, repos, latest, totals, progress, files, inputs, shares, requests, writes, comments] = await Promise.all([
+  const [names, repos, latest, totals, progress, files, inputs, shares, requests, writes, comments, revising] = await Promise.all([
     db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, personIds)),
     repoIds.length
       ? db.select({ id: projectRepos.id, path: projectRepos.pathWithNamespace }).from(projectRepos).where(inArray(projectRepos.id, repoIds))
@@ -438,6 +438,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
     requestItems(db, [...new Set(rows.flatMap((r) => (r.workItemId ? [r.workItemId] : [])))]),
     writeViews(db, rows),
     commentCounts(db, ids),
+    liveRevisions(db, ids),
   ])
   const inputName = new Map(inputs.map((i) => [i.id, i.fileName]))
   const templateIds = [...new Set(rows.flatMap((r) => (r.fileTemplateId ? [r.fileTemplateId] : [])))]
@@ -512,6 +513,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       revisionOf: r.revisionOf,
       round: r.round,
       commentCount: comments.get(r.id) ?? 0,
+      revisionInProgress: revising.has(r.id),
       decidedByName: r.decidedBy ? (nameOf.get(r.decidedBy) ?? null) : null,
       decidedAt: r.decidedAt?.toISOString() ?? null,
       reason: r.reason,
@@ -696,9 +698,17 @@ export async function recordAgentEvent(
   }
   // 1.50.0: a result on a work item may be applied to it; `auto-assign` projects draft it at once (agent-apply-auto).
   if (type === 'agent_task.submitted' && row.workItemId && row.origin !== 'workflow') ctx.jobs.push({ name: 'agent-apply-auto', id: row.id })
+  // A UI mockup revision round that ended (1.52): handed back, it replaces the earlier round; otherwise the earlier round
+  // stays the step's result.
+  let earlierStays = false
+  if (row.revisionOf && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired' || type === 'agent_task.cancelled')) {
+    earlierStays = await revisionEnded(ctx, row, type.slice('agent_task.'.length) as 'submitted' | 'failed' | 'expired' | 'cancelled')
+  }
   if (row.origin === 'workflow' && row.taskId) {
     if (type === 'agent_task.accepted') await workflowAgentKept(ctx, row)
-    else if (type === 'agent_task.discarded' || type === 'agent_task.cancelled' || type === 'agent_task.failed' || type === 'agent_task.expired') {
+    else if (earlierStays) {
+      // The earlier round is still shown: the step keeps waiting for a person to keep, discard or revise it.
+    } else if (type === 'agent_task.discarded' || type === 'agent_task.cancelled' || type === 'agent_task.failed' || type === 'agent_task.expired') {
       await workflowAgentDropped(ctx, row, type.slice('agent_task.'.length))
     }
   }
@@ -744,6 +754,7 @@ export async function decideAgentTask(deps: WorkDeps & { storage?: Storage }, me
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
     if (row.state !== 'submitted') throw invalidState('not_submitted')
+    await requireNoLiveRevision(ctx.tx, row)
     // A UI mockup's last round settles its chain: the earlier rounds' draft files go (1.52).
     const earlier = row.revisionOf ? await settleEarlierRounds(ctx, row) : []
     if (decision === 'accept') {

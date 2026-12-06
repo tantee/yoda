@@ -1,12 +1,12 @@
-import { AGENT_PRESETS, type Me } from '@yoda/shared'
+import { AGENT_PRESETS, UI_MOCKUP_RENDER_MINUTES, type Me } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { agentAttachArtifact } from '../src/agent-tasks/artifact-tools.js'
 import { addArtifactComment, deleteArtifactComment, listArtifactComments, reviseMockup, revisionGoal, saveScreenSpec } from '../src/agent-tasks/mockups.js'
 import { listPresets } from '../src/agent-tasks/presets.js'
-import { agentSubmit, claimAgentTask, getAgentContextPack } from '../src/agent-tasks/runs.js'
-import { createAgentTask, decideAgentTask, getAgentTask, runOnGateway } from '../src/agent-tasks/service.js'
+import { agentHeartbeat, agentRelease, agentSubmit, claimAgentTask, getAgentContextPack, graceMinutes, TIMEOUT_GRACE_MINUTES } from '../src/agent-tasks/runs.js'
+import { cancelAgentTask, createAgentTask, decideAgentTask, getAgentTask, runOnGateway } from '../src/agent-tasks/service.js'
 import { queueWorkflowAgentTask } from '../src/agent-tasks/workflow.js'
 import { listAttachments } from '../src/attachments/service.js'
 import { agentTasks, attachments, knowledgeEntries, people, projectMembers, projects, runners, tasks, workItems } from '../src/db/schema.js'
@@ -152,13 +152,17 @@ describe('the gallery, comments and revision rounds', () => {
     expect(round2.goal).toContain('รอบแก้ไขที่ 2')
     expect(round2.goal).toContain('qc: ปุ่ม "ขอเตียง" ควรอยู่มุมขวาบน')
     expect(round2.goal).toContain('ใช้สีตามธีมของระบบ')
-    // The earlier prototype and note are its inputs; the earlier round is set aside, its files still drafts.
+    // The earlier prototype and note are its inputs; the earlier round stays shown (submitted) while round 2 runs,
+    // and waits for it: it is not kept, discarded or revised meanwhile.
     const inputs = await deps.db.select({ fileName: attachments.fileName }).from(attachments).where(eq(attachments.agentTaskId, id))
     expect((await getAgentTask(deps.db, sa, r2)).attachments.map((a) => a.fileName).sort()).toEqual(['design-note.md', 'prototype.zip'])
     expect(inputs).toHaveLength(4)
-    expect(await row(id)).toMatchObject({ state: 'discarded', reason: 'revised' })
+    expect(await row(id)).toMatchObject({ state: 'submitted', reason: null })
+    expect(await getAgentTask(deps.db, sa, id)).toMatchObject({ state: 'submitted', revisionInProgress: true })
     expect((await listArtifactComments(deps.db, sa, id)).every((c) => c.addressedBy === r2)).toBe(true)
-    await expect(reviseMockup(deps, sa, id, { note: 'again' })).rejects.toMatchObject({ body: { reason: 'not_submitted' } })
+    await expect(reviseMockup(deps, sa, id, { note: 'again' })).rejects.toMatchObject({ body: { reason: 'revision_in_progress' } })
+    await expect(decideAgentTask(deps, sa, id, 'accept')).rejects.toMatchObject({ body: { reason: 'revision_in_progress' } })
+    await expect(decideAgentTask(deps, sa, id, 'discard')).rejects.toMatchObject({ body: { reason: 'revision_in_progress' } })
 
     // Affinity: the home runner gets it; another runner waits while the window lasts.
     expect(await listed(away)).toEqual([])
@@ -169,6 +173,9 @@ describe('the gallery, comments and revision rounds', () => {
     expect(pack.agent.mockup).toEqual({ taskId: r2, round: 2, revisionOf: id })
     await agentAttachArtifact(deps, home, { runId, fileName: 'list-desktop.png', contentBase64: PNG })
     await agentSubmit(deps, home, { runId, text: 'แก้แล้ว\n<!--yoda-result {"summary":"แก้ตามคอมเมนต์","confidence":"high"}-->' })
+    // Round 2 handed back: only now is round 1 set aside (its files still drafts until the chain settles).
+    expect(await row(id)).toMatchObject({ state: 'discarded', reason: 'revised' })
+    expect(await deps.db.select().from(attachments).where(eq(attachments.agentTaskId, id))).toHaveLength(4)
 
     // Keeping the last round settles the chain: its files are kept, the earlier round's drafts go.
     await decideAgentTask(deps, sa, r2, 'accept')
@@ -194,11 +201,99 @@ describe('the gallery, comments and revision rounds', () => {
     await decideAgentTask(deps, sa, id, 'accept')
     const entryId = await saveScreenSpec(deps, sa, id)
     const [e] = await deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, entryId))
-    expect(e).toMatchObject({ type: 'document', scope: 'project', projectId, status: 'confirmed', title: 'สเปกหน้าจอ: หน้ารายการคำขอ' })
+    // As the runner's own knowledge: an AI draft on the work item, for people to confirm.
+    expect(e).toMatchObject({ type: 'document', scope: 'work_item', projectId, workItemId: itemId, status: 'draft', sourceKind: 'ai', noAi: false, title: 'สเปกหน้าจอ: หน้ารายการคำขอ' })
     expect(e!.body).toContain('บันทึกการออกแบบ')
     expect(e!.body).toContain('รายการคำขอ (มือถือ)')
     expect(e!.body).toContain('prototype.zip')
     await expect(saveScreenSpec(deps, sa, id)).rejects.toMatchObject({ body: { reason: 'spec_already_saved' } })
+  })
+
+  it('a screen spec from a "do not send to AI" file stays out of the AI', async () => {
+    const id = await createAgentTask(deps, sa, itemId, { presetKey: 'ui-mockup', goal: 'ออกแบบหน้าขอเตียง' })
+    await runRound(id, await runner(pm, 'home'))
+    await decideAgentTask(deps, sa, id, 'accept')
+    await deps.db.update(attachments).set({ noAi: true }).where(eq(attachments.agentTaskId, id))
+    const [e] = await deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, await saveScreenSpec(deps, sa, id)))
+    expect(e).toMatchObject({ noAi: true, status: 'draft' })
+  })
+})
+
+describe('a revision round that does not hand back (M3)', () => {
+  it('cancelled: the earlier round stays shown, its comments are open again, and it can be revised again or kept', async () => {
+    const id = await createAgentTask(deps, sa, itemId, { presetKey: 'ui-mockup', goal: 'ออกแบบหน้าขอเตียง' })
+    const home = await runner(pm, 'home')
+    await runRound(id, home)
+    const [desktop] = (await getAgentTask(deps.db, sa, id)).artifacts
+    await addArtifactComment(deps, qc, id, { attachmentId: desktop!.id, body: 'ปุ่มเล็กไป' })
+    const r2 = await reviseMockup(deps, sa, id, {})
+    await cancelAgentTask(deps, sa, r2)
+    expect(await row(r2)).toMatchObject({ state: 'cancelled' })
+    expect(await getAgentTask(deps.db, sa, id)).toMatchObject({ state: 'submitted', revisionInProgress: false })
+    expect((await listArtifactComments(deps.db, sa, id)).map((c) => c.addressedBy)).toEqual([null])
+    // Revised again (the same comment goes), then that round fails on the runner: still the earlier round.
+    const r3 = await reviseMockup(deps, sa, id, {})
+    expect(await row(r3)).toMatchObject({ round: 2, revisionOf: id })
+    const { runId } = await claimAgentTask(deps, home, r3)
+    for (let i = 0; i < 3; i++) {
+      await agentRelease(deps, home, { runId: i ? (await claimAgentTask(deps, home, r3)).runId : runId, reason: 'renderer crashed', failed: true })
+    }
+    expect(await row(r3)).toMatchObject({ state: 'failed' })
+    expect(await row(id)).toMatchObject({ state: 'submitted' })
+    expect((await listArtifactComments(deps.db, sa, id)).map((c) => c.addressedBy)).toEqual([null])
+    // Kept: its own files are kept; nothing of the failed rounds is left behind.
+    await decideAgentTask(deps, sa, id, 'accept')
+    expect((await listAttachments(deps.db, projectId, { workItemId: itemId })).map((f) => f.fileName).sort()).toEqual(['design-note.md', 'list-desktop.png', 'list-phone.png', 'prototype.zip'])
+    expect(await deps.db.select().from(attachments).where(eq(attachments.draft, true))).toEqual([])
+  })
+
+  it("a workflow step's round: a cancelled revision leaves the step waiting on the earlier round, which then completes it", async () => {
+    const home = await runner(pm, 'home')
+    const [t] = await deps.db
+      .insert(tasks)
+      .values({ workItemId: itemId, projectId, stepKey: 'sa', attempt: 1, templateTaskKey: 'draft-design', type: 'ai', role: 'SA', executor: 'ai', state: 'open' })
+      .returning()
+    await runWork(deps, { id: null, kind: 'system' } as never, async (ctx) =>
+      queueWorkflowAgentTask(ctx, {
+        taskId: t!.id,
+        workItemId: itemId,
+        projectId,
+        feedback: null,
+        task: { key: 'draft-design', type: 'ai', role: 'SA', title: { th: 'ร่าง', en: 'Draft' }, instructions: { th: 'ร่าง', en: 'Draft' }, dependsOn: [], capability: 'agent', agent: { preset: 'ui-mockup', goal: { th: 'ออกแบบหน้าจอ', en: 'Design the screens' }, web: true } },
+      }),
+    )
+    const [a] = await deps.db.select().from(agentTasks).where(eq(agentTasks.taskId, t!.id))
+    await runRound(a!.id, home)
+    const before = (await deps.db.select().from(tasks).where(eq(tasks.id, t!.id)))[0]!
+    const r2 = await reviseMockup(deps, pm, a!.id, { note: 'ใช้การ์ดบนมือถือ' })
+    expect(await row(r2)).toMatchObject({ origin: 'workflow', taskId: t!.id })
+    await cancelAgentTask(deps, pm, r2)
+    const after = (await deps.db.select().from(tasks).where(eq(tasks.id, t!.id)))[0]!
+    expect(after).toEqual(before)
+    expect(await row(a!.id)).toMatchObject({ state: 'submitted' })
+  })
+})
+
+describe('the render time (M1)', () => {
+  it('a UI mockup run is not timed out while the runner may still be rendering (its grace adds the render time)', async () => {
+    expect(graceMinutes({ presetKey: 'ui-mockup' })).toBe(TIMEOUT_GRACE_MINUTES + UI_MOCKUP_RENDER_MINUTES)
+    expect(graceMinutes({ presetKey: 'explore' })).toBe(TIMEOUT_GRACE_MINUTES)
+    const start = new Date()
+    let clock = start
+    const d = { ...deps, now: () => clock }
+    const id = await createAgentTask(deps, sa, itemId, { presetKey: 'ui-mockup', goal: 'ออกแบบหน้าขอเตียง' })
+    const rc = await runner(pm, 'home')
+    const { runId } = await claimAgentTask(d, rc, id)
+    const timeout = (await row(id)).timeoutMinutes
+    // Rendering after the agent's time and the usual grace: the run goes on.
+    for (let m = 5; m <= timeout + TIMEOUT_GRACE_MINUTES + UI_MOCKUP_RENDER_MINUTES - 1; m += 5) {
+      clock = new Date(start.getTime() + m * 60_000)
+      await agentHeartbeat(d, rc, runId)
+    }
+    expect(await row(id)).toMatchObject({ state: 'running' })
+    clock = new Date(start.getTime() + (timeout + TIMEOUT_GRACE_MINUTES + UI_MOCKUP_RENDER_MINUTES + 1) * 60_000)
+    await expect(agentHeartbeat(d, rc, runId)).rejects.toMatchObject({ statusCode: 409 })
+    expect(await row(id)).toMatchObject({ state: 'failed', reason: 'timeout' })
   })
 })
 

@@ -25,21 +25,31 @@ render mockups from 1.52.0 with the `browser` tool tag and Docker or Podman; old
   A step configured as a `ui-mockup` agent step runs it even when the project has no repository linked.
 - **Rendering (runner).** The agent writes `mock/<screen>.html` and `mock/screens.json` (screens, an optional flow) and
   `out/design-note.md`; the runner renders each screen at 1440×900 and 390×844 with Playwright's Chromium in a
-  throwaway container (`mockupImage`, `mockupPlaywright`; the checks' sandbox limits; only the run folder mounted; no
-  network while rendering and only `file:`/`data:` requests), records the flow as `flow.webm`, zips `mock/` as
-  `prototype.zip`, and attaches them titled per screen and width. Never on the runner's own machine: without a
-  container engine it hands back the zip and the note and says why.
+  throwaway container (`mockupImage`, `mockupPlaywright`; the checks' sandbox limits; the containers mount only a
+  capture folder, plus `mock/` read-only while capturing, never the run folder with `in/` and the repositories; the
+  Playwright install is the only step with a network; no network while rendering and only `file:`/`data:`
+  requests), records the flow as `flow.webm`, zips `mock/` as `prototype.zip`, and attaches them titled per screen
+  and width (only regular files the capture named, never a link). Never on the runner's own machine: without a
+  container engine it hands back the zip and the note and says why. Core gives a UI mockup run its render time
+  (10 minutes to prepare, 10 to capture) on top of the usual timeout grace, so it never ends a run still rendering.
 - **Gallery and comments.** The task card shows the screens desktop and phone side by side; a picture opens large
   with its comments (`GET`/`POST /agent-tasks/:id/artifact-comments`, `DELETE /artifact-comments/:id`; event
   `agent_task.commented`). The preview shows PNG and WebM files; a zip is download only.
 - **Revision rounds.** `POST /agent-tasks/:id/revise` (who may keep or discard it; needs an open comment or a note)
   opens the next round (at most 6) with the comments per picture in its goal and the earlier prototype and note as
-  inputs, set aside the earlier round (`discarded`, reason `revised`, without handing its workflow step back) and
-  marks its comments sent (event `agent_task.revised`). The round waits for the runner that made the earlier one for
-  the runner-affinity window (`waiting_for_home_runner` in the queue); that runner keeps the folder and agent session
-  for 7 days and resumes it. Keeping or discarding the last round removes the earlier rounds' draft files.
-- **Screen spec.** `POST /agent-tasks/:id/save-spec` saves a kept mockup to the project's knowledge as a confirmed
-  document (the design note, the screens and the prototype), once per task (event `agent_task.spec_saved`). Kept
+  inputs and marks its comments sent (event `agent_task.revised`). The earlier round stays shown (`submitted`) and waits
+  for the new one (`revision_in_progress`): only when the new round hands back its result is the earlier one set aside
+  (`discarded`, reason `revised`, without handing its workflow step back). When the new round fails, expires or is
+  cancelled, the earlier round is still the result (its workflow step untouched), its comments are open again, and it
+  can be kept, discarded or revised again. The round waits for the runner that made the earlier one for the
+  runner-affinity window (`waiting_for_home_runner` in the queue); that runner keeps the folder and agent session for
+  7 days and resumes it. Another runner starts a fresh session with the earlier `prototype.zip` unpacked safely into
+  `mock/` (regular files only, names checked, inside the folder, size and count limits). Keeping or discarding the last
+  round removes the earlier rounds' draft files.
+- **Screen spec.** `POST /agent-tasks/:id/save-spec` saves a kept mockup to knowledge as the runner's own knowledge
+  is saved: a draft (`sourceKind` ai) document on the work item (or the project) for people to confirm, kept from the
+  AI when the project or any of its files is "do not send to AI" (the design note, the screens and the prototype),
+  once per task (event `agent_task.spec_saved`). Kept
   files are the work item's files, so later runner steps (implement, review, verify) get them as inputs.
 - **Guard rails.** Synthetic data only and Thai labels for Thai projects (the preset's instructions), nothing in a
   "do not send to AI" project, the project's runner-minute budget and the task's cost cap apply to every round.

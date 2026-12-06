@@ -854,6 +854,14 @@ export const UI_MOCKUP_MAX_ROUNDS = 6
 
 /** Runners that render and capture UI mockups in their sandbox and keep the session for a revision (1.52). */
 export const UI_MOCKUP_RUNNER_VERSION = '1.52.0'
+/**
+ * After its agent, a UI mockup run renders: at most this long to prepare the renderer (install Playwright when the
+ * image has none) and this long to capture. Core adds both to the run's timeout grace, so it never ends a run that is
+ * still rendering.
+ */
+export const UI_MOCKUP_INSTALL_MINUTES = 10
+export const UI_MOCKUP_CAPTURE_MINUTES = 10
+export const UI_MOCKUP_RENDER_MINUTES = UI_MOCKUP_INSTALL_MINUTES + UI_MOCKUP_CAPTURE_MINUTES
 
 /** The widths the runner captures each screen at. */
 export const UI_MOCKUP_VIEWPORTS = {
@@ -937,6 +945,8 @@ export const AgentTask = z.object({
   round: z.number().int().min(1).default(1),
   /** Comments people left on its files (UI mockup gallery, 1.52). */
   commentCount: z.number().int().min(0).default(0),
+  /** A later round revising this one is on its way: this one waits for it (it stays shown meanwhile, 1.52). */
+  revisionInProgress: z.boolean().default(false),
 
   decidedByName: z.string().nullable(),
   decidedAt: z.string().nullable(),

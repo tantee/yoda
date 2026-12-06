@@ -589,10 +589,13 @@ The design step can ask a runner to design the screens and show them as pictures
 - **แก้ตามคอมเมนต์.** Press it (the person who asked, a PM, an admin, or for a workflow step its role) to send the open
   comments, and an optional note, back as a new round (*รอบที่ 2*, …, at most 6). The runner that made the round
   gets it first and continues the same folder and agent session; after the runner-affinity window any runner may
-  take it and starts from the earlier prototype. The earlier round is set aside, its comments marked as sent.
+  take it and starts from the earlier prototype. The earlier round stays shown until the new one is ready (*A new
+  round is being made from the comments*) and is set aside only then; if the new round fails or is cancelled, the
+  earlier round is still there to keep, discard or revise again, and its comments are open again.
 - **Keep, flow on, save.** Keeping the last round keeps its files on the work item (the earlier rounds' drafts go),
   so the implement, review and verify steps get the approved screens with the item's files. **บันทึกเป็นสเปกหน้าจอ**
-  saves a kept mockup to the project's knowledge as the screen spec (a document with the design note and the screens).
+  saves a kept mockup to knowledge as the screen spec: a draft document on the work item (the design note and the
+  screens) that people confirm, like other knowledge a runner writes.
 - **Guard rails.** Mockups use invented sample data only, never patient or staff data, and Thai labels when the
   project is Thai. Nothing runs in a "do not send to AI" project, the rounds count against the project's runner
   minutes and cost cap, and the work waits for a runner (1.52 or later) with the `browser` tool tag and a container
