@@ -108,7 +108,10 @@
             "th": "ตรวจความถูกต้องและความเหมาะสม แล้วอนุมัติหรือส่งกลับ",
             "en": "Check it is correct and fit for its readers, then approve or send back"
           },
-          "dependsOn": []
+          "dependsOn": [],
+          "inputs": [
+            "finish-document"
+          ]
         },
         {
           "key": "accept-delivery",

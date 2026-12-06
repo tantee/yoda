@@ -426,6 +426,29 @@
       "changesHint": "Tell the team what still does not match your request. They fix it and send it back to you.",
       "changesReason": "What needs fixing",
       "sendChanges": "Send to the team"
+    },
+    "inputKind": {
+      "requirements": "Requirements",
+      "design": "Design",
+      "test-cases": "Test cases"
+    },
+    "checklist": {
+      "title": "Test cases",
+      "counts": "{pass} passed · {fail} failed · {notRun} not run · {total} in all",
+      "resultOf": "Result of {id}",
+      "status": {
+        "pass": "Pass",
+        "fail": "Fail",
+        "not-run": "Not run"
+      },
+      "note": "Notes",
+      "case": "Case",
+      "result": "Result",
+      "summary": "Test cases: {pass} of {total} passed, {fail} failed, {notRun} not run.",
+      "reportFailed": "Failed: {ids}. Report each defect with @:{'tester.name'}, choosing this work item as the one being tested.",
+      "tester": "@:{'tester.name'}",
+      "workItem": "The work item",
+      "evidence": "Attach the evidence (screenshots, recordings, logs) below. The checklist and your comment go back as the result."
     }
   },
   "priority": {
@@ -5272,7 +5295,11 @@
       "role_unstaffed": "Nobody in the project holds the role {role}",
       "preset_not_workflow": "A workflow step cannot start agent preset \"{preset}\" (a write preset only a person starts) ({task})",
       "duplicate_send_back": "Step “{step}” lists the same send-back step twice",
-      "send_back_not_earlier": "Step “{step}” may only send back to an earlier step"
+      "send_back_not_earlier": "Step “{step}” may only send back to an earlier step",
+      "bad_input": "Task {task} reads {input}, which is not a task of its step or an earlier step",
+      "input_self": "Task {task} cannot read its own result",
+      "input_duplicate": "Task {task} already reads {input} (it starts after it, or it is listed twice)",
+      "code_without_inputs": "Code task {task} reads no earlier results: give it the requirements, design and test cases as inputs"
     },
     "policy": {
       "title": "Department workflow policy",
@@ -5284,7 +5311,16 @@
     },
     "sendBackTo": "Can send back to",
     "sendBackToHint": "Earlier steps people in this step may send the item back to, with a reason",
-    "maxSendBacks": "Max send backs"
+    "maxSendBacks": "Max send backs",
+    "inputs": "Reads (without waiting)",
+    "inputsHint": "Results of earlier steps, or of other tasks of this step, it gets as inputs once accepted: requirements, design, test cases",
+    "produces": "Key output",
+    "producesHint": "What its result is: tasks with no inputs of their own read the requirements and design; test cases become the testing checklist",
+    "output": {
+      "requirements": "Requirements",
+      "design": "Design",
+      "test-cases": "Test cases"
+    }
   },
   "workflowReport": {
     "open": "Overview",

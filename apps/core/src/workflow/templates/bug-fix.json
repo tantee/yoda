@@ -57,6 +57,7 @@
             "en": "Have a runner find the root cause from the code, logs and tests, and propose a fix, before the change is implemented"
           },
           "dependsOn": [],
+          "produces": "design",
           "capability": "agent",
           "agent": {
             "preset": "investigate",
@@ -76,11 +77,14 @@
             "en": "Implement the change"
           },
           "instructions": {
-            "th": "เขียนโค้ดแก้ไขข้อผิดพลาดตามรายงานบนงาน โดยใช้ผลการตรวจหาสาเหตุ (ถ้ามี)",
-            "en": "Write the code that fixes the bug described in the bug report on the work item, using the investigation's findings (when there are any)"
+            "th": "เขียนโค้ดแก้ไขข้อผิดพลาดตามรายงานบนงาน โดยใช้ผลการตรวจหาสาเหตุ (ถ้ามี) ใช้กรณีทดสอบจากขั้นตอนก่อนหน้า (ถ้ามี) เป็นรายการตรวจรับ เขียนการทดสอบอัตโนมัติให้แต่ละกรณีเท่าที่ทำได้ และรายงานผลของแต่ละกรณี",
+            "en": "Write the code that fixes the bug described in the bug report on the work item, using the investigation's findings (when there are any). Use the test cases from the earlier steps (when there are any) as the acceptance checklist: write an automated test for each case where feasible, and report each case's result."
           },
           "dependsOn": [
             "investigate"
+          ],
+          "inputs": [
+            "draft-tests"
           ],
           "capability": "code-change"
         },
@@ -93,10 +97,14 @@
             "en": "Draft test cases"
           },
           "instructions": {
-            "th": "ร่างกรณีทดสอบจากรายงานข้อผิดพลาดบนงาน",
-            "en": "Draft test cases from the bug report on the work item"
+            "th": "ร่างกรณีทดสอบจากรายงานข้อผิดพลาดบนงาน เขียนแต่ละกรณีเป็นรายการขึ้นต้นด้วยรหัส เช่น \"TC-1: ชื่อกรณี\" ตามด้วยขั้นตอนและผลที่คาดหวัง ระบุกรณีที่ผู้ใช้ควรทดสอบเอง (UAT) ด้วยคำว่า [UAT]",
+            "en": "Draft test cases from the bug report on the work item. Write each case as a list item starting with its id, e.g. \"TC-1: name of the case\", then its steps and the expected result. Mark the cases the requester should try themselves (UAT) with [UAT]."
           },
           "dependsOn": [],
+          "inputs": [
+            "investigate"
+          ],
+          "produces": "test-cases",
           "capability": "draft-text"
         },
         {
@@ -113,6 +121,10 @@
           },
           "dependsOn": [
             "implement"
+          ],
+          "inputs": [
+            "investigate",
+            "draft-tests"
           ]
         }
       ]
@@ -151,11 +163,15 @@
             "en": "Verify the change"
           },
           "instructions": {
-            "th": "เปิดระบบทดสอบจากงานนี้ ทดสอบตามกรณีทดสอบ และบันทึกผลที่พบ รายงานข้อบกพร่องด้วย Yoda Tester โดยเลือกงานนี้เป็นงานที่ทดสอบ",
-            "en": "Open the test site from this work item, run the test cases and record the findings. Report defects with Yoda Tester, choosing this work item as the one being tested."
+            "th": "เปิดระบบทดสอบจากงานนี้ ทดสอบตามกรณีทดสอบ และบันทึกผลที่พบ รายงานข้อบกพร่องด้วย Yoda Tester โดยเลือกงานนี้เป็นงานที่ทดสอบ บันทึกผลของแต่ละกรณีทดสอบ (ผ่าน/ไม่ผ่าน/หมายเหตุ) ในรายการตรวจบนหน้างาน และแนบหลักฐาน",
+            "en": "Open the test site from this work item, run the test cases and record the findings. Report defects with Yoda Tester, choosing this work item as the one being tested. Record each test case (pass, fail, notes) in the checklist on the task and attach the evidence."
           },
           "dependsOn": [
             "deploy-test"
+          ],
+          "inputs": [
+            "draft-tests",
+            "investigate"
           ]
         },
         {

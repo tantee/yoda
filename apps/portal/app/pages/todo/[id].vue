@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import type { Attachment, Conversation, ProjectDetail, TaskInput, TaskWithContext, WorkItemDetail } from '@yoda/shared'
+import type { Attachment, Conversation, ProjectDetail, TaskInput, TaskWithContext, TestCaseMark, WorkItemDetail } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { requesterTaskKind, taskViewFor } from '~/utils/requests'
 import { shownTaskState, waitingFor, workingRunner } from '~/utils/runners'
 import { waitSummary } from '~/utils/runnerQueue'
 import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
+import { checklistCases, checklistCounts, checklistText } from '~/utils/testCases'
 
 // The trail comes from the task itself (staff: project › work item; requesters: their request).
 definePageMeta({ crumbs: [] })
@@ -130,7 +131,31 @@ async function act(path: string, body?: Record<string, unknown>): Promise<boolea
 
 const start = () => act('start')
 const attachmentIds = () => attached.value.map(a => a.id)
-const submit = () => act('submit', { text: text.value, attachmentIds: attachmentIds() })
+
+/**
+ * A testing task (verify, UAT: a person's task with a test-case input) checks each case: the marks go back with the
+ * result (`cases`, and as a table in its text), so the verify result is the checklist.
+ */
+const cases = computed(() => (task.value?.type === 'human' ? checklistCases(task.value.inputs, !staff.value) : []))
+const marks = ref<TestCaseMark[]>([])
+watch(cases, (list) => {
+  // Keep what was marked for cases still listed; new ones start "not run".
+  marks.value = list.map(c => marks.value.find(m => m.id === c.id) ?? { id: c.id, title: c.title, status: 'not-run', note: '' })
+}, { immediate: true })
+function resultBody() {
+  if (!cases.value.length) return { text: text.value, attachmentIds: attachmentIds() }
+  const n = checklistCounts(marks.value)
+  const words = {
+    summary: t('task.checklist.summary', { pass: n.pass, fail: n.fail, notRun: n.notRun, total: marks.value.length }),
+    head: [t('task.checklist.case'), t('task.checklist.result'), t('task.checklist.note')] as [string, string, string],
+    status: { pass: t('task.checklist.status.pass'), fail: t('task.checklist.status.fail'), 'not-run': t('task.checklist.status.not-run') },
+  }
+  return { text: checklistText(marks.value, text.value, words), attachmentIds: attachmentIds(), cases: marks.value }
+}
+async function submit() {
+  const ok = await act('submit', resultBody())
+  if (ok) marks.value = cases.value.map(c => ({ id: c.id, title: c.title, status: 'not-run', note: '' }))
+}
 const approve = () => act('submit', { text: text.value, decision: 'approve', attachmentIds: attachmentIds() })
 const copyInput = (input: TaskInput) => {
   text.value = input.result.text
@@ -282,7 +307,10 @@ useLiveEvents((e) => {
             </h2>
             <v-card v-for="input in task.inputs" :key="input.templateTaskKey" class="mb-3" data-testid="task-input">
               <div class="task-card-head">
-                <h3 class="text-subtitle-2">{{ localized(input.title, locale) }}</h3>
+                <h3 class="text-subtitle-2">
+                  {{ localized(input.title, locale) }}
+                  <v-chip v-if="input.kind" size="x-small" variant="tonal" class="ms-1" data-testid="input-kind">{{ t(`task.inputKind.${input.kind}`) }}</v-chip>
+                </h3>
                 <v-btn
                   v-if="isAssignee && workable && input.result.text"
                   size="small"
@@ -345,6 +373,15 @@ useLiveEvents((e) => {
               </h2>
             </div>
             <div class="task-card-body">
+              <TodoTestChecklist
+                v-if="cases.length"
+                v-model="marks"
+                :cases="cases"
+                :disabled="busy"
+                :staff="staff"
+                :work-item-id="task.workItemId"
+                class="mb-4"
+              />
               <v-textarea v-model="text" :label="staff ? t('task.comment') : t('task.requester.answerLabel')" rows="3" auto-grow data-testid="result-input" />
               <AttachmentList :attachments="attached" class="mt-2" />
               <template v-if="staff || intakeId">

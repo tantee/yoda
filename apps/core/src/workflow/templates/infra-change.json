@@ -60,6 +60,9 @@
             "en": "Use \"Request a change\" on the Infrastructure tab or the asset's page and pick this work item; the plan is approved under the infrastructure rules. Yoda completes this task once the change is applied and verified. Production changes go through code and the pipeline only"
           },
           "dependsOn": [],
+          "inputs": [
+            "accept-intake"
+          ],
           "gate": "infra-change"
         }
       ]

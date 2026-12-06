@@ -160,7 +160,8 @@ export const ContextPack = z.object({
   workItem: z.object({ id: uuid, title: z.string(), description: z.string(), priority: z.string() }),
   /** `context`: what Yoda knows about the project (repos, team, approvals, knowledge model), see core's project-context. */
   project: z.object({ id: uuid, name: z.string(), description: z.string(), context: z.string().default('') }),
-  inputs: z.array(z.object({ title: z.string(), text: z.string() })),
+  /** `kind`: the key output an input is (requirements, design, test cases); null for any other result. */
+  inputs: z.array(z.object({ title: z.string(), text: z.string(), kind: z.enum(['requirements', 'design', 'test-cases']).nullable().default(null) })),
   documents: z.array(PackEntry),
   decisions: z.array(PackEntry),
   progress: z.array(PackEntry),

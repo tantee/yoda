@@ -97,6 +97,10 @@ export function checkWorkflow(def: WorkflowTemplateDef, ctx: WorkflowCheckContex
       } else if (ctx.presets && t.agent && !ctx.presets.includes(t.agent.preset)) {
         out.push({ code: 'unknown_preset', severity: 'error', ...at, params: { preset: t.agent.preset }, message: `task ${t.key}: no agent preset ${t.agent.preset} here` })
       }
+      // A code change that reads nothing writes code blind: no requirements, no design, no test cases.
+      if (t.capability === 'code-change' && !t.dependsOn.length && !t.inputs?.length) {
+        out.push({ code: 'code_without_inputs', severity: 'warning', ...at, message: `code task ${t.key} reads no earlier results: give it the requirements, design and test cases as inputs` })
+      }
       if (ctx.fileTemplates && t.fileTemplate && !ctx.fileTemplates.includes(t.fileTemplate)) {
         out.push({ code: 'unknown_file_template', severity: 'error', ...at, params: { template: t.fileTemplate }, message: `task ${t.key}: no file template ${t.fileTemplate} here` })
       }

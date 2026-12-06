@@ -80,6 +80,9 @@
             "en": "Have a runner look for the cause in the code, logs and infrastructure"
           },
           "dependsOn": [],
+          "inputs": [
+            "acknowledge"
+          ],
           "capability": "agent",
           "agent": {
             "preset": "investigate",
@@ -103,6 +106,10 @@
             "en": "Bring the service back, keeping a timeline of what happened and what you did"
           },
           "dependsOn": [],
+          "inputs": [
+            "acknowledge",
+            "investigate"
+          ],
           "sla": {
             "completeHours": 4
           }
@@ -135,7 +142,10 @@
             "th": "ตรวจว่าระบบกลับมาใช้งานได้ตามปกติ แล้วบันทึกผล",
             "en": "Check the service works normally again and record it"
           },
-          "dependsOn": []
+          "dependsOn": [],
+          "inputs": [
+            "restore-service"
+          ]
         }
       ]
     },
@@ -163,6 +173,12 @@
             "en": "Draft the review: timeline, cause, impact and follow-up work"
           },
           "dependsOn": [],
+          "inputs": [
+            "acknowledge",
+            "investigate",
+            "restore-service",
+            "confirm-restored"
+          ],
           "capability": "draft-text"
         },
         {
