@@ -53,7 +53,13 @@ async function confirm(c: KnowledgeCaptureView, edits?: { title: string; body: s
     editing.value = null
     await load()
   } catch (e) {
-    error.value = t(errorKey(e))
+    const key = errorKey(e)
+    // A blocked confirm (no-AI project, sensitive item) recorded the skip: show it moved, then say why.
+    if (key === 'errors.captureNoAi' || key === 'errors.captureSensitive') {
+      editing.value = null
+      await load()
+    }
+    error.value = t(key)
   } finally {
     busyId.value = null
   }

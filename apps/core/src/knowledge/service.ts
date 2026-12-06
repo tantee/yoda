@@ -501,15 +501,30 @@ export async function markChecked(ctx: WorkCtx, me: Me | null, id: string, how: 
 export async function proposeVersion(
   ctx: WorkCtx,
   me: Me | null,
-  input: { targetId: string; projectId: string; title: string; body: string; sources?: KnowledgeSource[]; sourceRef: string },
+  input: {
+    targetId: string
+    projectId: string
+    title: string
+    body: string
+    sources?: KnowledgeSource[]
+    sourceRef: string
+    /**
+     * Knowledge capture: replace only the waiting proposals this work item's captures wrote; any other proposal (a
+     * refresh run's, another item's) stays for its reviewer and the new one waits beside it.
+     */
+    replaceOnlyCapturesOf?: string
+  },
 ): Promise<string> {
   const [target] = await ctx.tx.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, input.targetId)).for('update')
   if (!target || target.projectId !== input.projectId) throw notFound()
   if (target.supersededAt || target.status !== 'confirmed' || target.noAi) throw invalidState('not_current')
+  const own = input.replaceOnlyCapturesOf
+    ? sql`exists (select 1 from knowledge_captures kc where kc.entry_id = ${knowledgeEntries.id} and kc.work_item_id = ${input.replaceOnlyCapturesOf})`
+    : undefined
   const replaced = await ctx.tx
     .update(knowledgeEntries)
     .set({ supersededAt: new Date() })
-    .where(and(eq(knowledgeEntries.supersedesId, target.id), eq(knowledgeEntries.status, 'draft'), isNull(knowledgeEntries.supersededAt)))
+    .where(and(eq(knowledgeEntries.supersedesId, target.id), eq(knowledgeEntries.status, 'draft'), isNull(knowledgeEntries.supersededAt), own))
     .returning({ id: knowledgeEntries.id })
   // A capture waiting on an older proposal of this entry: the newer one replaces it (the capture job re-points its own).
   for (const r of replaced) await settleCaptures(ctx, r.id, 'skipped', { reason: 'replaced' })

@@ -14,6 +14,7 @@ CREATE TABLE "knowledge_captures" (
 	"confidence" text,
 	"decided_by" uuid,
 	"decided_at" timestamp with time zone,
+	"called_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "knowledge_captures_source_unique" UNIQUE("work_item_id","kind","source_ref"),
@@ -30,4 +31,5 @@ ALTER TABLE "knowledge_captures" ADD CONSTRAINT "knowledge_captures_entry_id_kno
 ALTER TABLE "knowledge_captures" ADD CONSTRAINT "knowledge_captures_target_id_knowledge_entries_id_fk" FOREIGN KEY ("target_id") REFERENCES "public"."knowledge_entries"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "knowledge_captures" ADD CONSTRAINT "knowledge_captures_decided_by_people_id_fk" FOREIGN KEY ("decided_by") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "knowledge_captures_entry_idx" ON "knowledge_captures" USING btree ("entry_id") WHERE "knowledge_captures"."entry_id" is not null;--> statement-breakpoint
-CREATE INDEX "knowledge_captures_queued_idx" ON "knowledge_captures" USING btree ("work_item_id") WHERE "knowledge_captures"."state" = 'queued';
+CREATE INDEX "knowledge_captures_queued_idx" ON "knowledge_captures" USING btree ("work_item_id") WHERE "knowledge_captures"."state" = 'queued';--> statement-breakpoint
+CREATE INDEX "knowledge_captures_called_idx" ON "knowledge_captures" USING btree ("project_id","called_at") WHERE "knowledge_captures"."called_at" is not null;

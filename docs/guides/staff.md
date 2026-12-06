@@ -164,8 +164,15 @@ Yoda now drafts project knowledge at the stable points of the work, not only whe
   ![Needs review in the Knowledge tab, with the drafts marked From work](../images/staff-knowledge-capture-review.webp)
 - **Sources.** Every captured entry cites its work item and task, and a code capture the changed files at the
   merged commit, so a later push to those files marks it as possibly out of date.
-- **Auto-assign projects** confirm a draft by themselves only when the AI is highly confident and every source is
-  cited; everything else waits for a person.
+- **Auto-assign projects** confirm a draft by themselves only when it is a new entry (a new version of existing
+  knowledge always waits for a person), the AI is highly confident and the sources are complete for its kind: staff
+  results and a staff sign-off for requirements and design, the changed files at the merged commit for code, staff
+  test results and the test cases for tests, a staff decider for decisions. Text written by the requester never
+  counts; when it is in the material, the draft waits for a person. Everything else waits for a person.
+- **Checked again on confirm.** If the project stopped sending to AI or the work item became sensitive after the
+  draft was written, **Confirm** records nothing: the panel says why, and the draft stays in Needs review marked
+  "do not send to AI" for a person to judge. A project drafts at most 40 batches a day; later captures that day are
+  skipped with the reason shown.
 - **Never captured:** projects not sent to AI, sensitive defects, requests that need the patient-data or access
   policy, and material marked "do not send to AI". Capture uses the project's AI budget; once it is used up the
   panel says so and nothing is drafted.

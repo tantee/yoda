@@ -56,6 +56,18 @@ type CaptureDeps = WorkDeps & CodeHostDeps & { ai: AiGateway }
 export const CAPTURE_DEBOUNCE_SECONDS = 45
 /** Captures one job drafts; more wait for the next run. */
 export const CAPTURE_BATCH_MAX = 8
+/** AI calls the capture job makes per project and day (Asia/Bangkok); captures past it are skipped (`daily_limit`). */
+export const CAPTURE_DAILY_CALLS = 40
+const TODAY_START = sql`date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'`
+
+/** Capture AI calls the project made today: distinct call times, one per batch. */
+export async function captureCallsToday(db: Db | Tx, projectId: string): Promise<number> {
+  const [r] = await db
+    .select({ n: sql<number>`count(distinct ${knowledgeCaptures.calledAt})::int` })
+    .from(knowledgeCaptures)
+    .where(and(eq(knowledgeCaptures.projectId, projectId), sql`${knowledgeCaptures.calledAt} >= ${TODAY_START}`))
+  return r?.n ?? 0
+}
 const CAPTURE_MAX_OUTPUT_TOKENS = 12000
 const MATERIAL_CHARS = 6000
 const CANDIDATE_CHARS = 5000
@@ -221,7 +233,7 @@ const SYSTEM = [
 ].join(' ')
 
 type ItemRow = typeof workItems.$inferSelect
-type Candidate = { id: string; lineageId: string; title: string; body: string; status: string; supersedesId: string | null; sources: KnowledgeSource[] }
+type Candidate = { id: string; lineageId: string; title: string; body: string; status: string; supersedesId: string | null; sourceRef: string | null; sources: KnowledgeSource[] }
 
 /** Whether the item may never feed project knowledge: a sensitive defect, or a request needing the patient-data / access floor. */
 async function sensitiveItem(tx: Db | Tx, item: ItemRow, def: WorkflowTemplateDef): Promise<boolean> {
@@ -230,24 +242,50 @@ async function sensitiveItem(tx: Db | Tx, item: ItemRow, def: WorkflowTemplateDe
   return tags.has('patient-data') || tags.has('access')
 }
 
+/** The entry's file (if any) is not marked "do not send to AI". */
+const noAiAttachment = (attachmentId: typeof knowledgeEntries.attachmentId) => sql`not exists (select 1 from attachments a where a.id = ${attachmentId} and a.no_ai)`
+
 /** Work item knowledge the AI may read: live, not noAi (nor its file), not an unreviewed host draft. */
-const sendableItemEntry = () =>
-  and(
-    isNull(knowledgeEntries.supersededAt),
-    sql`not ${knowledgeEntries.noAi}`,
-    notGitLabDraft(),
-    sql`not exists (select 1 from attachments a where a.id = ${knowledgeEntries.attachmentId} and a.no_ai)`,
-  )
+const sendableItemEntry = () => and(isNull(knowledgeEntries.supersededAt), sql`not ${knowledgeEntries.noAi}`, notGitLabDraft(), noAiAttachment(knowledgeEntries.attachmentId))
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
+/**
+ * Where a capture's material came from, for auto-confirm (never for drafting): staff results count as sources,
+ * requester-authored text never does, and any of it in the material rules auto-confirm out.
+ */
+type Provenance = {
+  /** Accepted results of staff tasks (not REQUESTER, not ai) by a staff assignee. */
+  staffResults: number
+  /** QC task results by staff (verify / UAT), and every QC-task entry (test cases included). */
+  qcStaffResults: number
+  qcEntries: number
+  /** Requester-authored text is in the material (a REQUESTER task's work or note, a decision by a non-staff person). */
+  requesterText: boolean
+  /** The capture's own decision was made by staff: the accepting task is a staff task accepted by staff, or the decider is staff. */
+  decidedByStaff: boolean
+}
+type Material = { text: string; prov: Provenance }
+
+/** `people` is staff: an admin, or staff by override or last sign-in. */
+const staffSql = sql<boolean>`(${people.isAdmin} or coalesce(${people.staffOverride}, ${people.lastSeenStaff}, false))`
+
+async function isStaffPerson(db: Db | Tx, id: string | null): Promise<boolean> {
+  if (!id) return false
+  const [p] = await db.select({ staff: staffSql }).from(people).where(eq(people.id, id))
+  return !!p?.staff
+}
+
 /** The text a capture rests on: the accepted work of its step (and the earlier QC drafts for tests), or its own material. */
-async function captureMaterial(db: Db, item: ItemRow, c: CaptureRow): Promise<string> {
+async function captureMaterial(db: Db, item: ItemRow, c: CaptureRow): Promise<Material> {
   const parts: string[] = []
+  const prov: Provenance = { staffResults: 0, qcStaffResults: 0, qcEntries: 0, requesterText: false, decidedByStaff: false }
   if (c.kind === 'decision') {
     const m = c.material as { what?: string; text?: string }
     if (m.text) parts.push(`${m.what ?? 'Decision'}:\n${m.text}`)
-    return clip(parts.join('\n\n'), MATERIAL_CHARS)
+    prov.decidedByStaff = await isStaffPerson(db, c.actorId)
+    prov.requesterText = !prov.decidedByStaff
+    return { text: clip(parts.join('\n\n'), MATERIAL_CHARS), prov }
   }
   const [task] = c.taskId ? await db.select().from(tasks).where(eq(tasks.id, c.taskId)) : []
   const stepKey = task?.stepKey ?? null
@@ -255,24 +293,39 @@ async function captureMaterial(db: Db, item: ItemRow, c: CaptureRow): Promise<st
   const conds = [eq(knowledgeEntries.workItemId, item.id), eq(knowledgeEntries.sourceKind, 'task'), sendableItemEntry()]
   const stepTasks =
     c.kind === 'tests'
-      ? sql`(t.step_key = ${stepKey} or t.role = 'QC')`
+      ? sql`(${tasks.stepKey} = ${stepKey} or ${tasks.role} = 'QC')`
       : c.kind === 'code'
-        ? sql`(t.id = ${c.taskId})`
-        : sql`(t.step_key = ${stepKey})`
+        ? sql`(${tasks.id} = ${c.taskId})`
+        : sql`(${tasks.stepKey} = ${stepKey})`
   const rows = await db
-    .select({ title: knowledgeEntries.title, body: knowledgeEntries.body, type: knowledgeEntries.type })
+    .select({ title: knowledgeEntries.title, body: knowledgeEntries.body, role: tasks.role, type: tasks.type, staff: staffSql })
     .from(knowledgeEntries)
-    .where(and(...conds, sql`exists (select 1 from tasks t where t.id::text = ${knowledgeEntries.sourceRef} and ${stepTasks})`))
+    .innerJoin(tasks, sql`${tasks.id}::text = ${knowledgeEntries.sourceRef}`)
+    .leftJoin(people, eq(people.id, tasks.assigneeId))
+    .where(and(...conds, stepTasks))
     .orderBy(asc(knowledgeEntries.createdAt))
     .limit(12)
-  for (const r of rows) parts.push(`## ${r.title}\n${clip(r.body, 3000)}`)
+  for (const r of rows) {
+    parts.push(`## ${r.title}\n${clip(r.body, 3000)}`)
+    const staffResult = r.role !== 'REQUESTER' && r.type !== 'ai' && !!r.staff
+    if (r.role === 'REQUESTER') prov.requesterText = true
+    if (staffResult) prov.staffResults++
+    if (r.role === 'QC') {
+      prov.qcEntries++
+      if (staffResult) prov.qcStaffResults++
+    }
+  }
   const result = task?.result as { text?: string } | null | undefined
-  if (task && c.kind !== 'code' && result?.text?.trim()) parts.push(`## Reviewer's note on accepting\n${clip(result.text, 1500)}`)
+  if (task && c.kind !== 'code' && result?.text?.trim()) {
+    parts.push(`## Reviewer's note on accepting\n${clip(result.text, 1500)}`)
+    if (task.role === 'REQUESTER') prov.requesterText = true
+  }
+  if (task && c.kind !== 'code') prov.decidedByStaff = task.role !== 'REQUESTER' && task.type !== 'ai' && (await isStaffPerson(db, c.actorId))
   if (c.kind === 'code') {
     const m = c.material as { repo?: string; commit?: string | null; title?: string | null; files?: string[] }
     parts.unshift(`Merged change: ${m.repo ?? ''} ${m.title ?? ''} at commit ${m.commit ?? 'unknown'}${m.files?.length ? `\nChanged files:\n${m.files.slice(0, 80).join('\n')}` : ''}`)
   }
-  return clip(parts.join('\n\n'), MATERIAL_CHARS)
+  return { text: clip(parts.join('\n\n'), MATERIAL_CHARS), prov }
 }
 
 /** Best effort: the merged change's files (stored by the health check, else asked of the host). */
@@ -318,19 +371,19 @@ async function candidatesFor(deps: CaptureDeps, item: ItemRow, captures: Capture
   const citing = await deps.db
     .select({ id: k.id })
     .from(k)
-    .where(and(eq(k.projectId, item.projectId), eq(k.scope, 'project'), isNull(k.supersededAt), sql`not ${k.noAi}`, notGitLabDraft(), cites))
+    .where(and(eq(k.projectId, item.projectId), eq(k.scope, 'project'), isNull(k.supersededAt), sql`not ${k.noAi}`, noAiAttachment(k.attachmentId), notGitLabDraft(), cites))
     .orderBy(desc(k.createdAt))
     .limit(CANDIDATES_MAX)
   for (const r of citing) ids.add(r.id)
   if (!ids.size) return []
   const rows = await deps.db
-    .select({ id: k.id, lineageId: k.lineageId, title: k.title, body: k.body, status: k.status, supersedesId: k.supersedesId, sources: k.sources, noAi: k.noAi, superseded: k.supersededAt })
+    .select({ id: k.id, lineageId: k.lineageId, title: k.title, body: k.body, status: k.status, supersedesId: k.supersedesId, sourceRef: k.sourceRef, sources: k.sources, noAi: k.noAi, superseded: k.supersededAt })
     .from(k)
-    .where(inArray(k.id, [...ids]))
+    .where(and(inArray(k.id, [...ids]), noAiAttachment(k.attachmentId)))
   return rows
     .filter((r) => !r.noAi && !r.superseded)
     .slice(0, CANDIDATES_MAX * 2)
-    .map((r) => ({ id: r.id, lineageId: r.lineageId, title: r.title, body: r.body, status: r.status, supersedesId: r.supersedesId, sources: r.sources }))
+    .map((r) => ({ id: r.id, lineageId: r.lineageId, title: r.title, body: r.body, status: r.status, supersedesId: r.supersedesId, sourceRef: r.sourceRef, sources: r.sources }))
 }
 
 async function markCaptures(db: Db, ids: string[], state: KnowledgeCaptureState, reason: string | null): Promise<void> {
@@ -370,6 +423,7 @@ export async function captureKnowledge(deps: CaptureDeps, run: JobRun): Promise<
 
   // Material per capture (code: with its changed files, kept on the capture for the entry's sources).
   const material = new Map<string, string>()
+  const provenance = new Map<string, Provenance>()
   const repoFiles = new Map<string, { repo: string; path: string; commit?: string }[]>()
   for (const c of queued) {
     if (c.kind === 'code') {
@@ -378,7 +432,8 @@ export async function captureKnowledge(deps: CaptureDeps, run: JobRun): Promise<
       c.material = { ...c.material, files }
       if (m.repo) repoFiles.set(c.id, files.slice(0, 20).map((path) => ({ repo: m.repo!, path, ...(m.commit ? { commit: m.commit } : {}) })))
     }
-    const text = await captureMaterial(db, item, c)
+    const { text, prov } = await captureMaterial(db, item, c)
+    provenance.set(c.id, prov)
     if (text.trim()) material.set(c.id, text)
   }
   const empty = queued.filter((c) => !material.has(c.id)).map((c) => c.id)
@@ -404,6 +459,10 @@ export async function captureKnowledge(deps: CaptureDeps, run: JobRun): Promise<
       ? candidates.map((e) => `## entry ${e.id}${e.status === 'draft' ? ' (a draft waiting for review: update it if it is the same topic)' : ''}\nTitle: ${e.title}\n${fence(clip(e.body, CANDIDATE_CHARS))}`)
       : ['(none)']),
   ].join('\n')
+
+  // The project's daily cap on capture calls (each run counts, a retried one too).
+  if ((await captureCallsToday(db, item.projectId)) >= CAPTURE_DAILY_CALLS) return markCaptures(db, work.map((c) => c.id), 'skipped', 'daily_limit')
+  await db.update(knowledgeCaptures).set({ calledAt: new Date() }).where(inArray(knowledgeCaptures.id, work.map((c) => c.id)))
 
   let out: DraftOut
   try {
@@ -439,6 +498,15 @@ export async function captureKnowledge(deps: CaptureDeps, run: JobRun): Promise<
     const byId = new Map(still.map((c) => [c.id, c]))
     const done = new Set<string>()
     const byCandidate = new Map(candidates.map((e) => [e.id, e]))
+    // Drafts this item's own captures wrote: the only drafts a capture may redraft or replace.
+    const ownDrafts = new Set<string>()
+    if (candidates.length) {
+      const own = await ctx.tx
+        .select({ entryId: knowledgeCaptures.entryId })
+        .from(knowledgeCaptures)
+        .where(and(eq(knowledgeCaptures.workItemId, item.id), inArray(knowledgeCaptures.entryId, candidates.map((e) => e.id))))
+      for (const r of own) if (r.entryId && byCandidate.get(r.entryId)?.sourceRef?.startsWith('capture:')) ownDrafts.add(r.entryId)
+    }
     for (const d of out.drafts) {
       const caps = [...new Set(d.captureIds)].map((id) => byId.get(id)).filter((c): c is CaptureRow => !!c && !done.has(c.id))
       if (!caps.length) continue
@@ -455,39 +523,35 @@ export async function captureKnowledge(deps: CaptureDeps, run: JobRun): Promise<
       const title = d.title.trim().slice(0, 300)
       let draftId: string
       let targetId: string | null = null
-      if (target && target.status === 'confirmed') {
+      let created = false
+      if (target && (target.status === 'confirmed' || (target.status === 'draft' && target.supersedesId))) {
+        // A proposed new version of the confirmed entry (of the one a waiting proposal changes). It replaces only this
+        // item's own earlier capture proposals; a proposal someone else is reviewing stays, and this one waits beside it.
+        const base = target.status === 'confirmed' ? target.id : target.supersedesId!
         draftId = await proposeVersion(ctx, null, {
-          targetId: target.id,
+          targetId: base,
           projectId: item.projectId,
           title,
           body: d.body,
           sources: [...target.sources, ...sources].slice(0, 30),
           sourceRef: `capture:${first.id}`,
-        })
-        targetId = target.id
-      } else if (target && target.status === 'draft' && !target.supersedesId) {
-        // An earlier capture's draft on the same topic, still waiting: its next draft version (the old capture follows).
+          replaceOnlyCapturesOf: item.id,
+        }).catch(() => '')
+        targetId = base
+        if (!draftId) {
+          await setCaptures(ctx.tx, ids, { state: 'skipped', reason: 'nothing_new' })
+          continue
+        }
+      } else if (target && target.status === 'draft' && ownDrafts.has(target.id)) {
+        // This item's earlier capture draft on the same topic, still waiting: its next draft version (the old capture follows).
         draftId = await redraftEntry(ctx, target.id, { title, body: d.body, sources: [...target.sources, ...sources].slice(0, 30) })
         await ctx.tx
           .update(knowledgeCaptures)
           .set({ state: 'skipped', reason: 'replaced', updatedAt: new Date() })
           .where(and(eq(knowledgeCaptures.entryId, target.id), eq(knowledgeCaptures.state, 'drafted')))
-      } else if (target && target.status === 'draft' && target.supersedesId) {
-        // A proposal waiting for a person: a newer proposal of the same entry replaces it.
-        draftId = await proposeVersion(ctx, null, {
-          targetId: target.supersedesId,
-          projectId: item.projectId,
-          title,
-          body: d.body,
-          sources: [...target.sources, ...sources].slice(0, 30),
-          sourceRef: `capture:${first.id}`,
-        }).catch(() => '')
-        targetId = target.supersedesId
-        if (!draftId) {
-          await setCaptures(ctx.tx, ids, { state: 'skipped', reason: 'nothing_new' })
-          continue
-        }
       } else {
+        // A new entry (also when the target is someone else's draft: never written over).
+        created = true
         draftId = await createEntry(ctx, null, {
           scope: 'project',
           projectId: item.projectId,
@@ -502,8 +566,9 @@ export async function captureKnowledge(deps: CaptureDeps, run: JobRun): Promise<
         })
       }
       await setCaptures(ctx.tx, ids, { state: 'drafted', entryId: draftId, targetId, confidence: d.confidence })
-      if (row.autonomy === 'auto-assign' && d.confidence === 'high' && fullSources(caps, sources)) {
-        // Auto projects: a confident draft with full sources is confirmed by the system (never as a person's check).
+      // Auto projects: only a brand-new entry, at high confidence, with full sources, is confirmed by the system (never
+      // as a person's check). A new version of existing knowledge always waits for a person.
+      if (created && row.autonomy === 'auto-assign' && d.confidence === 'high' && fullSources(caps, sources, provenance)) {
         const confirmed = await confirmEntry(ctx, null, draftId)
         await setCaptures(ctx.tx, ids, { state: 'auto_confirmed', entryId: confirmed })
       }
@@ -540,14 +605,31 @@ function captureSources(caps: CaptureRow[], repoFiles: Map<string, { repo: strin
   return cleanSources(out).slice(0, 30)
 }
 
-/** Full sources: every capture's task is cited, and a code capture cites its files at the merged commit. */
-function fullSources(caps: CaptureRow[], sources: KnowledgeSource[]): boolean {
+/**
+ * Full sources for auto-confirm, per kind; requester-authored text never counts (and any in the material rules it out):
+ * requirements / design: the accepting task is a staff task accepted by staff, and the step has staff results;
+ * code: the changed files at the merged commit; tests: staff QC results (verify / UAT) and the test cases (another QC
+ * entry); decisions: a staff decider. Every capture cites its work item, and its task when it has one.
+ */
+function fullSources(caps: CaptureRow[], sources: KnowledgeSource[], provenance: Map<string, Provenance>): boolean {
   return caps.every((c) => {
-    if (c.kind === 'decision') return sources.some((s) => 'workItemId' in s && s.workItemId === c.workItemId)
-    if (!c.taskId || !sources.some((s) => 'taskId' in s && s.taskId === c.taskId)) return false
-    if (c.kind !== 'code') return true
-    const m = c.material as { repo?: string; commit?: string | null }
-    return !!m.commit && sources.some((s) => 'repo' in s && s.commit === m.commit)
+    const p = provenance.get(c.id)
+    if (!p || p.requesterText) return false
+    if (!sources.some((s) => 'workItemId' in s && s.workItemId === c.workItemId)) return false
+    if (c.taskId && !sources.some((s) => 'taskId' in s && s.taskId === c.taskId)) return false
+    switch (c.kind as KnowledgeCaptureKind) {
+      case 'requirements':
+      case 'design':
+        return p.decidedByStaff && p.staffResults > 0
+      case 'code': {
+        const m = c.material as { commit?: string | null }
+        return !!m.commit && sources.some((s) => 'repo' in s && !!s.path && s.commit === m.commit)
+      }
+      case 'tests':
+        return p.qcStaffResults > 0 && p.qcEntries >= 2
+      case 'decision':
+        return p.decidedByStaff
+    }
   })
 }
 
@@ -633,12 +715,36 @@ async function lockDrafted(ctx: WorkCtx, me: Me, id: string): Promise<CaptureRow
 }
 
 /**
+ * Why a capture may no longer become knowledge, checked again when a person confirms: the project stopped sending to
+ * AI, or the item became sensitive (a sensitive defect, the patient-data or access floor) after the draft was written.
+ */
+async function blockedNow(tx: Tx, c: CaptureRow): Promise<'no_ai' | 'sensitive' | null> {
+  const [row] = await tx.select({ item: workItems, noAi: projects.noAi }).from(workItems).innerJoin(projects, eq(projects.id, workItems.projectId)).where(eq(workItems.id, c.workItemId))
+  if (!row || row.noAi) return 'no_ai'
+  return (await sensitiveItem(tx, row.item, await definitionOf(tx, row.item))) ? 'sensitive' : null
+}
+
+export type ConfirmOutcome = { entryId: string } | { blocked: 'no_ai' | 'sensitive' }
+
+/**
  * ยืนยัน: the draft becomes knowledge, as written or with the person's edits (a new entry is confirmed; a proposed
  * version is accepted into the entry it updates). Returns the confirmed entry's id.
+ * Blocked (the project is no longer sent to AI, or the item became sensitive): nothing is confirmed; the AI draft is
+ * marked "do not send to AI" and stays in Needs review for a person to judge, and the capture is skipped with the reason.
  */
-export async function confirmCapture(ctx: WorkCtx, me: Me, id: string, edits: KnowledgeCaptureConfirm = {}): Promise<string> {
+export async function confirmCapture(ctx: WorkCtx, me: Me, id: string, edits: KnowledgeCaptureConfirm = {}): Promise<ConfirmOutcome> {
   const c = await lockDrafted(ctx, me, id)
   const draftId = c.entryId!
+  const blocked = await blockedNow(ctx.tx, c)
+  if (blocked) {
+    await ctx.tx.update(knowledgeEntries).set({ noAi: true }).where(eq(knowledgeEntries.id, draftId))
+    ctx.jobs.push({ name: 'embed-entry', id: draftId })
+    await ctx.tx
+      .update(knowledgeCaptures)
+      .set({ state: 'skipped', reason: blocked, decidedBy: me.id, decidedAt: new Date(), updatedAt: new Date() })
+      .where(eq(knowledgeCaptures.id, c.id))
+    return { blocked }
+  }
   const [draft] = await ctx.tx.select({ supersedesId: knowledgeEntries.supersedesId }).from(knowledgeEntries).where(eq(knowledgeEntries.id, draftId))
   const edited = edits.title !== undefined || edits.body !== undefined
   let entryId: string
@@ -650,7 +756,7 @@ export async function confirmCapture(ctx: WorkCtx, me: Me, id: string, edits: Kn
     .update(knowledgeCaptures)
     .set({ state: 'confirmed', entryId, decidedBy: me.id, decidedAt: new Date(), updatedAt: new Date() })
     .where(eq(knowledgeCaptures.id, c.id))
-  return entryId
+  return { entryId }
 }
 
 /** ไม่บันทึก: the draft is dropped (a proposal: the current entry is kept and counts as checked). */

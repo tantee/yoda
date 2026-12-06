@@ -277,7 +277,9 @@
     "devProfileUrl": "The app address must be localhost or the project's test environment.",
     "notTestsFailing": "This task is no longer waiting because of failing tests.",
     "sendBackLimit": "The send-back limit is reached: only a PM can send it back now.",
-    "notASendBackStep": "This step cannot send the item back to the chosen step."
+    "notASendBackStep": "This step cannot send the item back to the chosen step.",
+    "captureNoAi": "The project is no longer sent to AI, so this AI draft was not recorded. It stays in Needs review, marked \"do not send to AI\", for a person to judge.",
+    "captureSensitive": "This work item became sensitive, so this AI draft was not recorded. It stays in Needs review, marked \"do not send to AI\", for a person to judge."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -6188,6 +6190,7 @@
       "no_material": "nothing to record",
       "ai_unavailable": "AI unavailable",
       "budget": "AI budget used up",
+      "daily_limit": "the project reached today's capture limit",
       "nothing_new": "nothing new",
       "replaced": "replaced by a newer draft"
     },

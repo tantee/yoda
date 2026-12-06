@@ -16,6 +16,8 @@ const CODES: Record<string, string> = {
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */
 const REASONS: Record<string, string> = {
+  capture_no_ai: 'errors.captureNoAi',
+  capture_sensitive: 'errors.captureSensitive',
   blocking_defects: 'errors.blockingDefects',
   production_url: 'errors.productionUrl',
   defect_file_kept_from_ai: 'errors.defectFileKeptFromAi',

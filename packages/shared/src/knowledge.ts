@@ -49,7 +49,7 @@ export const KnowledgeCaptureState = z.enum(['queued', 'drafted', 'confirmed', '
 export type KnowledgeCaptureState = z.infer<typeof KnowledgeCaptureState>
 
 /** Why nothing was recorded. */
-export const KnowledgeCaptureSkip = z.enum(['no_ai', 'sensitive', 'no_material', 'ai_unavailable', 'budget', 'nothing_new', 'replaced'])
+export const KnowledgeCaptureSkip = z.enum(['no_ai', 'sensitive', 'no_material', 'ai_unavailable', 'budget', 'daily_limit', 'nothing_new', 'replaced'])
 export type KnowledgeCaptureSkip = z.infer<typeof KnowledgeCaptureSkip>
 
 /** Why an entry is due for review: older than the review period, or a source it cites changed. */

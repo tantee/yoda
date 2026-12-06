@@ -1,7 +1,7 @@
 import { KnowledgeAcceptVersion, KnowledgeCaptureConfirm, KnowledgeCreate, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { notFound, requireStaff } from '../auth/plugin.js'
+import { invalidState, notFound, requireStaff } from '../auth/plugin.js'
 import { requestEntryRefresh } from '../agent-tasks/refresh.js'
 import { getAgentTask } from '../agent-tasks/service.js'
 import { searchKnowledge } from '../knowledge/search.js'
@@ -173,8 +173,10 @@ export function knowledgeRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const edits = KnowledgeCaptureConfirm.parse(request.body ?? {})
     const me = request.me
-    const entryId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => confirmCapture(ctx, me, id, edits))
-    return entryOr404(request, entryId)
+    const out = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => confirmCapture(ctx, me, id, edits))
+    // Blocked: the skip is recorded (committed above); the person is told why nothing was confirmed.
+    if ('blocked' in out) throw invalidState(out.blocked === 'no_ai' ? 'capture_no_ai' : 'capture_sensitive')
+    return entryOr404(request, out.entryId)
   })
 
   /** ไม่บันทึก: drop the draft (a proposed version: the current entry is kept). */

@@ -10,6 +10,7 @@ import type { AppDeps } from '../src/app.js'
 import type { Db } from '../src/db/client.js'
 import {
   agentTasks,
+  attachments,
   knowledgeCaptures,
   knowledgeEntries,
   people,
@@ -21,8 +22,8 @@ import {
 } from '../src/db/schema.js'
 import { LiveBus } from '../src/live/bus.js'
 import { createDiscussion, decideDiscussion } from '../src/discussions/service.js'
-import { captureKnowledge, captureOnMerge, confirmCapture, dropCapture, listCaptures, queueCapture } from '../src/knowledge/capture.js'
-import { confirmEntry } from '../src/knowledge/service.js'
+import { CAPTURE_DAILY_CALLS, captureKnowledge, captureOnMerge, confirmCapture, dropCapture, listCaptures, queueCapture } from '../src/knowledge/capture.js'
+import { confirmEntry, proposeVersion } from '../src/knowledge/service.js'
 import { decideProposal } from '../src/proposals/service.js'
 import { runWork } from '../src/work/context.js'
 import { assignTask, createWorkItem, sendBackWorkItem, submitTask } from '../src/work/engine.js'
@@ -121,6 +122,13 @@ async function signedOff(over: Record<string, unknown> = {}): Promise<string> {
 const captures = (wi: string) => db.select().from(knowledgeCaptures).where(eq(knowledgeCaptures.workItemId, wi)).orderBy(knowledgeCaptures.createdAt)
 const entry = async (id: string) => (await db.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, id)))[0]!
 const job = (wi: string) => captureKnowledge(deps as never, { id: wi, attempt: 1, isFinalAttempt: true })
+
+/** Confirms a capture and returns the confirmed entry (fails the test when the confirm was blocked). */
+async function confirmed(me: Me, captureId: string, edits?: { title?: string; body?: string }): Promise<string> {
+  const out = await run(me, (ctx) => confirmCapture(ctx, me, captureId, edits))
+  if ('blocked' in out) throw new Error(`blocked: ${out.blocked}`)
+  return out.entryId
+}
 
 async function confirmedEntry(title: string, body: string, sources: unknown[] = []): Promise<string> {
   const [e] = await db
@@ -369,7 +377,7 @@ describe('deciding captures', () => {
     const { wi, captureId } = await drafted()
     await expect(run(qc, (ctx) => confirmCapture(ctx, qc, captureId))).rejects.toMatchObject({ statusCode: 403 })
     await expect(run(outsider, (ctx) => confirmCapture(ctx, outsider, captureId))).rejects.toMatchObject({ statusCode: 404 })
-    const id = await run(ba, (ctx) => confirmCapture(ctx, ba, captureId))
+    const id = await confirmed(ba, captureId)
     expect(await entry(id)).toMatchObject({ status: 'confirmed', title: 'ระบบนัดหมายผู้ป่วย' })
     const [view] = await listCaptures(db, pm, wi)
     expect(view).toMatchObject({ state: 'confirmed', decidedByName: 'ba', canDecide: false })
@@ -378,7 +386,7 @@ describe('deciding captures', () => {
 
   it('confirming a proposal with edits accepts it into the existing entry', async () => {
     const { captureId, existing } = await drafted('update')
-    const id = await run(pm, (ctx) => confirmCapture(ctx, pm, captureId, { body: 'แก้แล้ว' }))
+    const id = await confirmed(pm, captureId, { body: 'แก้แล้ว' })
     const e = await entry(id)
     expect(e).toMatchObject({ lineageId: (await entry(existing!)).lineageId, version: 2, body: 'แก้แล้ว', status: 'confirmed' })
   })
@@ -407,6 +415,159 @@ describe('deciding captures', () => {
     const id = await run(pm, (ctx) => createDiscussion(ctx, pm, { projectId, workItemId: wi, question: 'ใช้ SMS หรือ LINE?', details: '', priority: 'normal', options: [], requestBrief: false }))
     await run(pm, (ctx) => decideDiscussion(ctx, pm, id, { decision: 'ใช้ LINE' }))
     expect((await captures(wi)).find((c) => c.kind === 'decision')).toMatchObject({ sourceRef: `discussion:${id}`, actorId: pm.id })
+  })
+})
+
+describe('review guard rails', () => {
+  const create = (id: string, over: Record<string, unknown> = {}) => ({ captureIds: [id], action: 'create', targetId: null, title: 'ความต้องการ: จองคิว', body: 'จองล่วงหน้า 30 วัน', confidence: 'high', files: [], ...over })
+  const auto = () => db.update(projects).set({ autonomy: 'auto-assign' }).where(eq(projects.id, projectId))
+
+  it('auto projects never auto-confirm a new version of a confirmed entry, even at high confidence', async () => {
+    await auto()
+    const existing = await confirmedEntry('ระบบนัดหมายผู้ป่วย: ความต้องการ', 'จองล่วงหน้าได้ 14 วัน')
+    const wi = await signedOff()
+    const [c] = await captures(wi)
+    answers.push({ drafts: [create(c!.id, { action: 'update', targetId: existing, body: 'จองล่วงหน้าได้ 30 วัน' })] })
+    await job(wi)
+    const [after] = await captures(wi)
+    expect(after).toMatchObject({ state: 'drafted', targetId: existing })
+    expect(await entry(existing)).toMatchObject({ supersededAt: null, body: 'จองล่วงหน้าได้ 14 วัน', status: 'confirmed' })
+  })
+
+  it('requester-authored material, or no staff result, rules out auto-confirm', async () => {
+    await auto()
+    // The spec was written by a requester task: its text is in the material, so the draft waits for a person.
+    const wi = await signedOff()
+    await db.update(tasks).set({ role: 'REQUESTER' }).where(and(eq(tasks.workItemId, wi), eq(tasks.templateTaskKey, 'write-spec')))
+    const [c] = await captures(wi)
+    answers.push({ drafts: [create(c!.id)] })
+    await job(wi)
+    expect((await captures(wi))[0]!.state).toBe('drafted')
+
+    // A decision by someone who is not staff: never auto-confirmed; the same by a staff PM is.
+    const requester = await person('requester')
+    await db.update(people).set({ lastSeenStaff: false }).where(eq(people.id, requester.id))
+    const wi2 = await newItem({ title: 'งานสอง' })
+    await run(pm, (ctx) => queueCapture(ctx, { projectId, workItemId: wi2, kind: 'decision', sourceRef: 'manual:r', actorId: requester.id, material: { what: 'ตอบคำถาม', text: 'ให้แก้ข้อมูลที่ยืนยันแล้วได้เลย' } }))
+    await run(pm, (ctx) => queueCapture(ctx, { projectId, workItemId: wi2, kind: 'decision', sourceRef: 'manual:p', actorId: pm.id, material: { what: 'PM', text: 'ใช้ LINE แจ้งเตือน' } }))
+    const [byRequester, byPm] = await captures(wi2)
+    answers.push({ drafts: [create(byRequester!.id, { title: 'ข้อตัดสินใจ: แก้ข้อมูล' }), create(byPm!.id, { title: 'ข้อตัดสินใจ: แจ้งเตือน' })] })
+    await job(wi2)
+    const after = await captures(wi2)
+    expect(after.find((x) => x.id === byRequester!.id)!.state).toBe('drafted')
+    expect(after.find((x) => x.id === byPm!.id)!.state).toBe('auto_confirmed')
+  })
+
+  it('a code capture auto-confirms only with the changed files at the merged commit', async () => {
+    await auto()
+    const wi = await run(pm, (ctx) => createWorkItem(ctx, pm, projectId, { title: 'แก้คิว', description: '', templateKey: 'bug-fix', priority: 'normal' }))
+    await run(null, (ctx) => queueCapture(ctx, { projectId, workItemId: wi, kind: 'code', sourceRef: 'mr:nocommit', material: { repo: 'opd/booking', commit: null, title: 'Fix', files: ['src/a.ts'] } }))
+    await run(null, (ctx) => queueCapture(ctx, { projectId, workItemId: wi, kind: 'code', sourceRef: 'mr:commit', material: { repo: 'opd/booking', commit: 'c0ffee', title: 'Fix', files: ['src/b.ts'] } }))
+    const [noCommit, withCommit] = await captures(wi)
+    answers.push({ drafts: [create(noCommit!.id, { title: 'โมดูลและแนวทางโค้ด: a' }), create(withCommit!.id, { title: 'โมดูลและแนวทางโค้ด: b' })] })
+    await job(wi)
+    const after = await captures(wi)
+    expect(after.find((x) => x.id === noCommit!.id)!.state).toBe('drafted')
+    expect(after.find((x) => x.id === withCommit!.id)!.state).toBe('auto_confirmed')
+  })
+
+  it('never redrafts someone else’s draft, nor replaces another reviewer’s pending proposal', async () => {
+    // Someone else's AI draft on the topic (not this item's capture): a new draft is made beside it.
+    const [other] = await db
+      .insert(knowledgeEntries)
+      .values({ lineageId: crypto.randomUUID(), version: 1, scope: 'project', projectId, type: 'document', title: 'ระบบนัดหมายผู้ป่วย: ร่างของคนอื่น', body: 'ร่างเดิม', status: 'draft', sourceKind: 'ai', sourceRef: crypto.randomUUID(), sources: [] })
+      .returning()
+    const existing = await confirmedEntry('ระบบนัดหมายผู้ป่วย: ความต้องการ', 'จองล่วงหน้าได้ 14 วัน')
+    const wi = await signedOff()
+    // A refresh run's proposal waiting on the confirmed entry (citing this item, so the capture sees it).
+    const theirs = await run(null, (ctx) =>
+      proposeVersion(ctx, null, { targetId: existing, projectId, title: 'ระบบนัดหมายผู้ป่วย: ความต้องการ', body: 'ข้อเสนอของ refresh', sourceRef: crypto.randomUUID(), sources: [{ workItemId: wi }] }),
+    )
+    await run(pm, (ctx) => queueCapture(ctx, { projectId, workItemId: wi, kind: 'decision', sourceRef: 'manual:1', actorId: pm.id, material: { what: 'PM', text: 'ยกเลิกได้ก่อน 12 ชั่วโมง' } }))
+    const [req, dec] = await captures(wi)
+    answers.push({
+      drafts: [
+        create(req!.id, { action: 'update', targetId: other!.id, body: 'ของใหม่' }),
+        create(dec!.id, { action: 'update', targetId: theirs, body: 'ข้อเสนอจากงาน', confidence: 'medium' }),
+      ],
+    })
+    await job(wi)
+    expect(await entry(other!.id)).toMatchObject({ supersededAt: null, body: 'ร่างเดิม', version: 1 })
+    const after = await captures(wi)
+    const newDraft = await entry(after.find((x) => x.id === req!.id)!.entryId!)
+    expect(newDraft.lineageId).not.toBe(other!.lineageId)
+    expect(newDraft.supersedesId).toBeNull()
+    // Their proposal still waits; ours is a second proposal of the same entry.
+    expect((await entry(theirs)).supersededAt).toBeNull()
+    const ours = after.find((x) => x.id === dec!.id)!
+    expect(ours).toMatchObject({ state: 'drafted', targetId: existing })
+    expect(await entry(ours.entryId!)).toMatchObject({ supersedesId: existing, status: 'draft', body: 'ข้อเสนอจากงาน' })
+
+    // This item's own later proposal of the entry replaces its earlier one, still never theirs.
+    await run(pm, (ctx) => queueCapture(ctx, { projectId, workItemId: wi, kind: 'decision', sourceRef: 'manual:2', actorId: pm.id, material: { what: 'PM', text: 'ยกเลิกได้ก่อน 6 ชั่วโมง' } }))
+    const next = (await captures(wi)).find((x) => x.sourceRef === 'manual:2')!
+    answers.push({ drafts: [create(next.id, { action: 'update', targetId: existing, body: 'ข้อเสนอใหม่จากงาน', confidence: 'medium' })] })
+    await job(wi)
+    expect((await entry(ours.entryId!)).supersededAt).not.toBeNull()
+    expect((await entry(theirs)).supersededAt).toBeNull()
+  })
+
+  it('confirming rechecks the project and the item: no-AI or sensitive now → nothing confirmed, the draft kept from AI', async () => {
+    const wi = await signedOff()
+    const [c] = await captures(wi)
+    answers.push({ drafts: [create(c!.id, { confidence: 'medium' })] })
+    await job(wi)
+    const draftId = (await captures(wi))[0]!.entryId!
+    await db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+    expect(await run(ba, (ctx) => confirmCapture(ctx, ba, c!.id))).toEqual({ blocked: 'no_ai' })
+    expect((await captures(wi))[0]).toMatchObject({ state: 'skipped', reason: 'no_ai', decidedBy: ba.id })
+    expect(await entry(draftId)).toMatchObject({ status: 'draft', noAi: true, supersededAt: null })
+
+    await db.update(projects).set({ noAi: false }).where(eq(projects.id, projectId))
+    const wi2 = await signedOff({ title: 'งานสอง' })
+    const [c2] = await captures(wi2)
+    answers.push({ drafts: [create(c2!.id, { confidence: 'medium' })] })
+    await job(wi2)
+    // The item became a data request (the patient-data floor) after the draft was written.
+    await db.update(workItems).set({ requestType: 'data' }).where(eq(workItems.id, wi2))
+    expect(await run(pm, (ctx) => confirmCapture(ctx, pm, c2!.id))).toEqual({ blocked: 'sensitive' })
+    expect((await captures(wi2))[0]).toMatchObject({ state: 'skipped', reason: 'sensitive' })
+  })
+
+  it('an entry whose file is marked "do not send to AI" is never a candidate', async () => {
+    const wi = await signedOff()
+    const [file] = await db
+      .insert(attachments)
+      .values({ projectId, storageKey: `k-${crypto.randomUUID()}`, fileName: 'secret.pdf', contentType: 'application/pdf', sizeBytes: 1, noAi: true, uploadedBy: pm.id })
+      .returning()
+    const [cited] = await db
+      .insert(knowledgeEntries)
+      .values({ lineageId: crypto.randomUUID(), version: 1, scope: 'project', projectId, type: 'document', title: 'ไฟล์ลับ', body: 'เนื้อหาลับห้ามส่ง AI', status: 'confirmed', sourceKind: 'upload', attachmentId: file!.id, sources: [{ workItemId: wi }] as never })
+      .returning()
+    const [c] = await captures(wi)
+    answers.push({ drafts: [create(c!.id, { confidence: 'medium' })] })
+    await job(wi)
+    expect(prompts[0]).not.toContain('เนื้อหาลับห้ามส่ง AI')
+    expect(prompts[0]).not.toContain(cited!.id)
+  })
+
+  it('a project past its daily capture calls skips with daily_limit and calls no AI', async () => {
+    const wi = await signedOff()
+    const now = Date.now()
+    await db.insert(knowledgeCaptures).values(
+      Array.from({ length: CAPTURE_DAILY_CALLS }, (_, i) => ({ projectId, workItemId: wi, kind: 'decision', sourceRef: `old:${i}`, state: 'skipped', calledAt: new Date(now - i * 1000) })),
+    )
+    await job(wi)
+    expect(prompts).toHaveLength(0)
+    expect((await captures(wi)).find((x) => x.kind === 'requirements')).toMatchObject({ state: 'skipped', reason: 'daily_limit' })
+  })
+
+  it('every capture taken to the AI is stamped with the call time', async () => {
+    const wi = await signedOff()
+    const [c] = await captures(wi)
+    answers.push({ drafts: [create(c!.id, { confidence: 'medium' })] })
+    await job(wi)
+    expect((await captures(wi))[0]!.calledAt).not.toBeNull()
   })
 })
 

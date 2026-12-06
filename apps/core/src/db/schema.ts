@@ -823,6 +823,8 @@ export const knowledgeCaptures = pgTable(
     confidence: text('confidence'),
     decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
+    /** When the job sent this capture to the AI (one value per call, shared by its batch): the project's daily call cap counts these. */
+    calledAt: timestamp('called_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -833,6 +835,7 @@ export const knowledgeCaptures = pgTable(
     unique('knowledge_captures_source_unique').on(t.workItemId, t.kind, t.sourceRef),
     index('knowledge_captures_entry_idx').on(t.entryId).where(sql`${t.entryId} is not null`),
     index('knowledge_captures_queued_idx').on(t.workItemId).where(sql`${t.state} = 'queued'`),
+    index('knowledge_captures_called_idx').on(t.projectId, t.calledAt).where(sql`${t.calledAt} is not null`),
   ],
 )
 

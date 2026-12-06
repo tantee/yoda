@@ -1,5 +1,5 @@
 {
-  "id": "400b73e1-fb5f-470e-8d92-d84d889e2da2",
+  "id": "913a28fa-3d6a-457b-91c2-bf860190f42f",
   "prevId": "000e1516-bbcb-4f86-9b8c-d8214b48ec2b",
   "version": "7",
   "dialect": "postgresql",
@@ -6667,6 +6667,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "called_at": {
+          "name": "called_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -6711,6 +6717,28 @@
           ],
           "isUnique": false,
           "where": "\"knowledge_captures\".\"state\" = 'queued'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "knowledge_captures_called_idx": {
+          "name": "knowledge_captures_called_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "called_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"knowledge_captures\".\"called_at\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
