@@ -443,6 +443,7 @@ onBeforeUnmount(() => {
             :progress="progress"
             :now="now"
             @load-older="loadOlder"
+            @new-conversation="createConversation"
             @decided="refreshProposals"
             @answer="answer"
             @confirm-intake="confirmIntake"

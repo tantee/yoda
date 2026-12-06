@@ -33,25 +33,32 @@ import { secretarySystemPrompt } from './prompt.js'
 import { projectContextBlock } from '../ai/project-context.js'
 import { logLine, secretaryTools, type PendingAction } from './tools.js'
 import { aiTitle, aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
-import { sourcesBlock } from '@yoda/shared'
+import { sourcesBlock, stripMachineNotes } from '@yoda/shared'
 import { createWebLookup, type WebLookup } from '../web/lookup.js'
 import { needsMaintenance, summaryBlock } from './memory.js'
+import { selectHistory, type HistoryStats } from './history.js'
 import { projectTools, requestableProject } from './project-tools.js'
 import { webPolicy } from '../web/policy.js'
 import { webTools } from '../web/tools.js'
 import { viewerAwayMs } from '../live/viewers.js'
-import { agentRules, chatAgentLimits, fallbackAnswer, planTool, ProgressTracker, runSeconds, wrapUpNote } from './agentic.js'
+import { agentRules, chatAgentLimits, fallbackAnswer, planTool, ProgressTracker, runSeconds, truncatedNote, wrapUpNote } from './agentic.js'
 
 export type SecretaryDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'storage'> & Pick<Partial<AppDeps>, 'outbound' | 'gitlab' | 'settings'> & { githubApiUrl?: string }
 
 /** Messages of the conversation the model sees (newest last). */
 export const HISTORY_LIMIT = 30
+/** Messages looked at to pick the history from (1.47.1: by relevance and freshness, `selectHistory`). */
+export const HISTORY_SCAN = 80
 /** Each history message is clipped to this many characters. */
 export const HISTORY_MESSAGE_CHARS = 4000
 /** Total characters of history sent to the model: the oldest messages are dropped first (never the trigger). */
 export const HISTORY_TOTAL_CHARS = 30000
 export const TRUNCATED_MARKER = '…[truncated]'
-/** Output tokens per model call (the answer step's text; reasoning budgets come on top). */
+/**
+ * Output tokens per model call for the answer's text. The gateway adds room for thinking at the reply's reasoning
+ * level (`REASONING_OUTPUT_ROOM`): adaptive thinking, OpenAI and OpenRouter (DeepSeek) models count their thinking
+ * against this same limit, and a long many-part question once spent all of it thinking (1.47.1).
+ */
 export const SECRETARY_MAX_OUTPUT_TOKENS = 4000
 
 export type FailureReason = ChatFailureReason
@@ -215,7 +222,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
         console.warn(`secretary-chat ${run.id}: retrying without images (${logLine(err)})`)
       }
     }
-    const { out, pending } = attempt
+    const { out, pending, newTopic } = attempt
 
 
     async function modelTurn(images: boolean) {
@@ -242,7 +249,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
       })
       const withRunner = me!.isStaff && !audience.requesterVisible && !audience.hideStaffNames
       const agentSystem = `${system}\n\n${agentRules(limits, { runner: withRunner }).join('\n')}`
-      const { messages: history, lastPersonId, sentImages } = await loadHistory(deps, me!, conversation!, audience, trigger, { images })
+      const { messages: history, lastPersonId, sentImages, history: historyStats } = await loadHistory(deps, me!, conversation!, audience, trigger, { images })
       if (!team && lastPersonId) replyToId = lastPersonId
       const pending: PendingAction[] = []
       const repos = withRepos
@@ -261,7 +268,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
       if (turn) Object.assign(tools, projectTools(db, me!, pending, { conversationId: conversation!.id, thai: turn.turn.thai }))
       if (web && withWeb) Object.assign(tools, webTools(web))
       Object.assign(tools, planTool((items) => progress.setPlan(items)))
-      attempt = { out: null as never, pending, sentImages }
+      attempt = { out: null as never, pending, sentImages, newTopic: historyStats.newTopic }
       const out = await deps.ai.chat({
         feature: conversation!.kind === 'intake' ? 'intake' : team ? 'chat' : 'secretary',
         conversationId: conversation!.id,
@@ -280,12 +287,20 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
           wrapUp: wrapUpNote,
         },
         onEvent: (e) => progress.onEvent(e),
+        history: historyStats,
       })
-      return { out, pending, sentImages }
+      return { out, pending, sentImages, newTopic: historyStats.newTopic }
     }
     modelDone = true
     // A limit may end the loop without any text: say what is left, from the plan.
-    const answer = out.text.trim() || fallbackAnswer(progress.plan, out.stop, writesThaiText(m.text), generic)
+    // A machine note the model copied from a draft or result never reaches the chat (1.47.1).
+    const answered = stripMachineNotes(out.text).trim()
+    // An incomplete answer (cut at the output limit, or what the model wrote before it stopped) says so.
+    const answer = answered
+      ? out.truncated
+        ? `${answered}\n\n${truncatedNote(writesThaiText(m.text))}`
+        : answered
+      : fallbackAnswer(progress.plan, out.stop, writesThaiText(m.text), generic)
     // A run that ended without the model's final answer (the hard stop, a failed wrap-up) applies nothing it staged.
     const unapplied = out.failure ? pending.length : 0
     const trace = progress.trace(
@@ -301,6 +316,8 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
       // The reasoning summary stays only where the asker alone reads the reply (their own conversation).
       !team,
     )
+    // A question unlike the conversation so far went without the older messages: the reply offers a new conversation.
+    if (newTopic) trace.newTopic = true
     await runWork(deps, { id: me.id, kind: 'ai' }, async (ctx) => {
       if (await lockAndCheck(ctx.tx, trigger)) return
       const { actions, failed } = out.failure ? { actions: [], failed: 0 } : await applyActions(ctx, pending)
@@ -575,9 +592,9 @@ async function loadHistory(
   a: ThreadAudience,
   trigger: Trigger,
   opts: { images: boolean },
-): Promise<{ messages: ModelMessage[]; lastPersonId: string | null; sentImages: boolean }> {
+): Promise<{ messages: ModelMessage[]; lastPersonId: string | null; sentImages: boolean; history: HistoryStats }> {
   const { db } = deps
-  const rows = (
+  const scanned = (
     await db
       .select({ m: messages, name: people.displayName })
       .from(messages)
@@ -592,8 +609,22 @@ async function loadHistory(
         ),
       )
       .orderBy(desc(messages.seq))
-      .limit(HISTORY_LIMIT)
+      .limit(HISTORY_SCAN)
   ).reverse()
+  // By relevance and freshness, not just the last N (1.47.1): the open turn and the last few messages always go.
+  const lastScannedReply = scanned.findLastIndex((r) => r.m.authorKind === 'ai')
+  const triggerAt = scanned.findIndex((r) => r.m.id === trigger.id)
+  const selected = selectHistory(
+    scanned.map((r) => ({ id: r.m.id, authorKind: r.m.authorKind, text: r.m.text, createdAt: r.m.createdAt, actions: r.m.actions })),
+    {
+      turnStart: trigger.team ? (triggerAt < 0 ? scanned.length : triggerAt) : lastScannedReply + 1,
+      triggerId: trigger.id,
+      question: scanned.filter((r, i) => r.m.authorKind === 'person' && (trigger.team ? r.m.id === trigger.id : i > lastScannedReply)).map((r) => r.m.text).join('\n'),
+      team: trigger.team,
+    },
+  )
+  const keptIds = new Set(selected.rows.map((r) => r.id))
+  const rows = scanned.filter((r) => keptIds.has(r.m.id)).slice(-HISTORY_LIMIT)
   const ids = [...new Set(rows.flatMap((r) => r.m.attachmentIds))]
   type File = { id: string; fileName: string; noAi: boolean; contentType: string; sizeBytes: number; storageKey: string; extractedText: string | null }
   const files = ids.length
@@ -691,7 +722,14 @@ async function loadHistory(
     }
     return { role: 'user', content: parts }
   })
-  return { messages: asMessages, lastPersonId: items.findLast((x) => x.role === 'user')?.id ?? null, sentImages: sentImages && items.some((x) => x.extra.some((p) => p.type === 'image')) }
+  // What went and what did not (the AI call log; dropped also counts the oldest cut to fit the character limit).
+  const history: HistoryStats = { ...selected.stats, sent: items.length, dropped: scanned.length - items.length, chars: total }
+  return {
+    messages: asMessages,
+    lastPersonId: items.findLast((x) => x.role === 'user')?.id ?? null,
+    sentImages: sentImages && items.some((x) => x.extra.some((p) => p.type === 'image')),
+    history,
+  }
 }
 
 /** `s` cut to `n` characters, marked when cut. */

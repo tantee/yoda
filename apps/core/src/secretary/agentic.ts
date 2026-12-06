@@ -104,6 +104,13 @@ export function fallbackAnswer(plan: ChatPlanItem[], reason: ChatStopReason, tha
   return thai ? `${head} สิ่งที่ยังเหลือ:\n${left.join('\n')}` : `${head} Still left:\n${left.join('\n')}`
 }
 
+/** Under an answer that is incomplete (cut at the output limit, or the run stopped before its final answer), 1.47.1. */
+export function truncatedNote(thai: boolean): string {
+  return thai
+    ? '_(คำตอบนี้ยังไม่ครบ: ถูกตัดเพราะยาวเกินขีดจำกัด ขอให้ "ตอบต่อ" หรือถามทีละส่วนได้)_'
+    : '_(This answer is incomplete: it hit the output limit. Ask me to continue, or ask one part at a time.)_'
+}
+
 /** A plan as threads a requester reads keep it: its shape and states, not its text ("ขั้นที่ 1"). */
 export function genericPlan(plan: ChatPlanItem[]): ChatPlanItem[] {
   return plan.map((p, i) => ({ text: `ขั้นที่ ${i + 1}`, status: p.status }))

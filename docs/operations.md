@@ -1467,11 +1467,6 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   made outside Yoda) are offered only to runners 1.47.0 or later, and only for a repository on the project's
   agent-write list. The runner checks the branch on the server before each push and asks a person instead of
   pushing when someone else pushed meanwhile; it never force-pushes.
-- **Knowledge capture (1.48).** No runner update. The `knowledge-capture` job (one per work item, 45 seconds after a
-  capture point, on the draft model) drafts project knowledge and counts against the project's AI budget; when the
-  budget is used up the drafts are skipped and the work item says so. A merged change whose workflow captures code
-  also queues one `refresh` agent task for the entries citing the changed files, within the same runner minutes and
-  10 entries a day as the refresh schedule.
 - **Staff machines.** Each staff member adds a runner for their own machine in the Runners page, which shows a
   one-time pairing code and the command to run on the machine (`install-runner.sh --pair <portal URL> <code>`,
   [install guide, Install a runner](guides/install.md#install-a-runner)); the machine gets its token from core and

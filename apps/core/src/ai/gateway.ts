@@ -1,4 +1,4 @@
-import { embedMany, isStepCount, Output, streamText, type ModelMessage, type ToolSet } from 'ai'
+import { embedMany, isStepCount, Output, streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai'
 import { AiErrorClass, minReasoning, type AiUsage, type ChatStopReason, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
 import { providerErrorClass, recordAiFailure } from './failures.js'
 import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
@@ -10,7 +10,7 @@ import { aiCalls, events, people, projects } from '../db/schema.js'
 import type { LiveBus } from '../live/bus.js'
 import { notify } from '../notifications/service.js'
 import { recordEvent, runWork } from '../work/context.js'
-import { EMBEDDING_DIMENSIONS, parseModelId, type AiJob, type ModelJob, type ModelSet } from './models.js'
+import { EMBEDDING_DIMENSIONS, parseModelId, type AiJob, type ModelJob, type ModelSet, type ReasoningKind } from './models.js'
 import prices from './prices.json' with { type: 'json' }
 import searchPrices from './search-prices.json' with { type: 'json' }
 
@@ -128,6 +128,11 @@ export type ChatResult = {
    */
   failure: { errorClass: AiErrorClass; message: string } | null
   failureId: string | null
+  /**
+   * The answer is incomplete (1.47.1): it was cut at the output limit, or the run ended without a final answer and
+   * `text` is what the model wrote along the way. The caller says so under the answer.
+   */
+  truncated: boolean
 }
 
 /** Tool results older than the last `TOOL_RESULTS_KEPT` steps are cut to this many characters (agentic runs). */
@@ -158,7 +163,10 @@ export function trimToolResults(messages: ModelMessage[], keep = TOOL_RESULTS_KE
   })
 }
 
-type RunStats = { steps: number | null; durationMs: number; stopReason: string | null }
+type RunStats = { steps: number | null; durationMs: number; stopReason: string | null; history?: ChatHistoryStats | null }
+
+/** What a chat reply sent of its conversation history (logged on its AI call row, 1.47.1). */
+export type ChatHistoryStats = Record<string, number | boolean>
 
 /** How long past its time limit a chat run may go before it is aborted (a hung tool or provider). */
 export const HARD_STOP_GRACE_MS = 90_000
@@ -172,9 +180,118 @@ function isErrorOutput(output: unknown): boolean {
  * Provider options that go with reasoning: OpenAI (Responses API) keeps nothing on its side and returns reasoning
  * summaries; Anthropic shows summarized thinking (never the raw text where the model hides it).
  */
-export function reasoningProviderOptions(kind: 'anthropic' | 'openai' | undefined) {
+export function reasoningProviderOptions(kind: ReasoningKind | undefined) {
   if (kind === 'openai') return { openai: { store: false, reasoningSummary: 'auto' } }
   return undefined
+}
+
+/**
+ * The call options for a reasoning level (`off`: none). Anthropic and OpenAI take the AI SDK's `reasoning`;
+ * OpenRouter takes its own `reasoning` object in the request body (1.47.1), as an effort.
+ */
+export function reasoningCallOptions(kind: ReasoningKind | undefined, level: ReasoningLevel | 'none') {
+  if (level === 'off') return {}
+  if (kind === 'openrouter') return { providerOptions: { openrouter: { reasoning: { effort: level === 'none' ? 'low' : level } } } }
+  return { reasoning: level, providerOptions: reasoningProviderOptions(kind) }
+}
+
+/**
+ * Output tokens added for thinking when reasoning is on (1.47.1). Adaptive thinking (Claude 4.6 and later), OpenAI
+ * reasoning and OpenRouter models (DeepSeek) count their thinking against the same output limit as the answer: a
+ * long, many-part question could spend all of it thinking and end ("length") without a word of answer. Budget-based
+ * Anthropic thinking adds its own budget on top as well; tokens are billed as used, not as allowed.
+ */
+export const REASONING_OUTPUT_ROOM: Record<ReasoningLevel, number> = { off: 0, low: 4000, medium: 12000, high: 24000 }
+
+/** The output limit of a call: the answer's, plus room for thinking at the run's level. */
+export function outputLimit(maxOutputTokens: number | undefined, level: ReasoningLevel): number | undefined {
+  return maxOutputTokens === undefined ? undefined : maxOutputTokens + REASONING_OUTPUT_ROOM[level]
+}
+
+/** How long the extra answer step (a run that ended without text) may take. */
+export const ANSWER_STEP_MS = 60_000
+
+/** The instruction of the extra answer step: tools are off; answer now, from the conversation and the results. */
+export const ANSWER_STEP_NOTE =
+  "ANSWER NOW: your last step ended without an answer. You cannot call tools any more. Write your answer to the person's last message now, in their language, from what the conversation and the tool results already hold. Keep the thinking short. For a large, many-part request: answer each part briefly, say what needs more work, and offer to create work items or to ask a runner to research the rest."
+
+/**
+ * A run's response messages without the assistant messages at the end that carry no text and no tool call (a step
+ * that only reasoned): the extra answer step goes on from the last tool results or the person's message.
+ */
+export function withoutEmptyTail(messages: ModelMessage[]): ModelMessage[] {
+  let end = messages.length
+  while (end > 0) {
+    const m = messages[end - 1]!
+    if (m.role !== 'assistant') break
+    const useful = typeof m.content === 'string' ? !!m.content.trim() : m.content.some((p) => (p.type === 'text' && !!p.text.trim()) || p.type === 'tool-call')
+    if (useful) break
+    end--
+  }
+  return messages.slice(0, end)
+}
+
+/** What one step of a chat run did, for the failure log and the AI call log (never its text). */
+export type StepSummary = { finish: string; raw: string | null; text: number; reasoning: number; reasoningTokens: number | null; toolCalls: number; outputTokens: number | null }
+
+type StepLike = {
+  finishReason: string
+  rawFinishReason?: string | undefined
+  text: string
+  reasoningText?: string | undefined
+  reasoning?: readonly unknown[]
+  toolCalls: readonly unknown[]
+  usage: { outputTokens?: number | undefined; outputTokenDetails?: { reasoningTokens?: number | undefined } }
+}
+
+export function summarizeStep(step: StepLike): StepSummary {
+  return {
+    finish: step.finishReason,
+    raw: step.rawFinishReason ?? null,
+    text: step.text.trim().length,
+    reasoning: step.reasoningText?.length ?? 0,
+    reasoningTokens: step.usage.outputTokenDetails?.reasoningTokens ?? null,
+    toolCalls: step.toolCalls.length,
+    outputTokens: step.usage.outputTokens ?? null,
+  }
+}
+
+/** What kind of step it was: `text`, `tool-calls`, `reasoning-only` or `empty`. */
+export function stepKind(s: StepSummary): string {
+  if (s.toolCalls) return 'tool-calls'
+  if (s.text) return 'text'
+  return s.reasoning || s.reasoningTokens ? 'reasoning-only' : 'empty'
+}
+
+/**
+ * One line that explains a run without an answer (the AI failure log, 1.47.1): the steps, how the last ones
+ * ended, the tokens (thinking included), the output limit and the reasoning level, the model the provider served
+ * (an OpenRouter `~` alias resolves to a dated model) and how the extra answer step went.
+ */
+export function runDiagnostics(d: {
+  steps: StepSummary[]
+  inputTokens: number
+  outputTokens: number
+  maxOutputTokens: number | undefined
+  reasoning: ReasoningLevel
+  servedModel: string | null
+  answerStep: string | null
+  history?: ChatHistoryStats | null
+}): string {
+  const reasoningTokens = d.steps.reduce((n, s) => n + (s.reasoningTokens ?? 0), 0)
+  const kinds = d.steps.map((s) => `${stepKind(s)}/${s.finish}${s.raw && s.raw !== s.finish ? `(${s.raw})` : ''}`)
+  const tail = kinds.length > 4 ? ['…', ...kinds.slice(-4)] : kinds
+  return [
+    `no answer text after ${d.steps.length} step(s)`,
+    `steps: ${tail.join(', ') || 'none'}`,
+    `tokens in ${d.inputTokens} out ${d.outputTokens}${reasoningTokens ? ` (reasoning ${reasoningTokens})` : ''}`,
+    `max output ${d.maxOutputTokens ?? 'default'} per step, reasoning ${d.reasoning}`,
+    d.servedModel ? `served by ${d.servedModel}` : null,
+    d.answerStep ? `answer step: ${d.answerStep}` : null,
+    d.history ? `history sent ${d.history.sent} message(s), ${d.history.chars} chars, dropped ${d.history.dropped}${d.history.newTopic ? ', new topic' : ''}` : null,
+  ]
+    .filter(Boolean)
+    .join('; ')
 }
 
 const billedProject = (b: BillingTarget): string | null => ('projectId' in b ? b.projectId : null)
@@ -459,6 +576,8 @@ export class AiGateway {
     reasoning?: ReasoningLevel
     limits?: { seconds: number; tokens?: number; wrapUp: (reason: ChatLimitReason) => string; graceMs?: number }
     onEvent?: (e: ChatEvent) => void
+    /** What the caller sent of the conversation history, for the AI call log and the failure log. */
+    history?: ChatHistoryStats
   }, me: symbol): Promise<ChatResult> {
     const { models } = this.deps
     const spec = models.ids[input.job]
@@ -489,6 +608,10 @@ export class AiGateway {
     let outTok: number
     let toolCalls: ChatToolCall[]
     let stepCount: number
+    let summaries: StepSummary[] = []
+    let earlierText = ''
+    let servedModel: string | null = null
+    let responseMessages: ModelMessage[] = []
     let streamError: unknown
     let stop: ChatStopReason = 'answered'
     let wrapUpAt: number | null = null
@@ -543,10 +666,10 @@ export class AiGateway {
         tools: input.tools,
         // With limits, one more step than the tool budget: the last one answers with tools off.
         stopWhen: isStepCount(Math.max(1, input.maxSteps) + (limits ? 1 : 0)),
-        maxOutputTokens: input.maxOutputTokens,
+        maxOutputTokens: outputLimit(input.maxOutputTokens, level),
         maxRetries: 1,
         abortSignal: signal,
-        ...(level !== 'off' ? { reasoning: level, providerOptions: reasoningProviderOptions(models.reasoningKinds?.[input.job]) } : {}),
+        ...reasoningCallOptions(models.reasoningKinds?.[input.job], level),
         ...(limits
           ? {
               prepareStep: async ({ stepNumber, messages }: { stepNumber: number; messages: ModelMessage[] }) => {
@@ -590,6 +713,15 @@ export class AiGateway {
       inTok = usage.inputTokens ?? 0
       outTok = usage.outputTokens ?? 0
       stepCount = steps.length
+      summaries = steps.map(summarizeStep)
+      // What the model wrote before its last step ("let me check…"), kept in case no answer comes.
+      earlierText = steps
+        .slice(0, -1)
+        .map((st) => st.text.trim())
+        .filter(Boolean)
+        .join('\n\n')
+      servedModel = steps.at(-1)?.response.modelId ?? null
+      responseMessages = steps.flatMap((st) => st.response.messages)
       // Without limits, a loop cut by the step count ends on tool calls.
       if (!limits && steps.at(-1)?.finishReason === 'tool-calls') stop = 'step_limit'
       toolCalls = steps.flatMap((step) =>
@@ -605,7 +737,7 @@ export class AiGateway {
     } catch (err) {
       const billed = stepIn > 0 || stepOut > 0
       const [doneIn, doneOut] = billed ? [stepIn, stepOut] : [null, null]
-      const run = { durationMs: Date.now() - startedAt, steps: started || null, stopReason: hardStopped ? 'timeout' : wrapUpAt !== null ? stop : null }
+      const run = { durationMs: Date.now() - startedAt, steps: started || null, stopReason: hardStopped ? 'timeout' : wrapUpAt !== null ? stop : null, history: input.history ?? null }
       const partial = (stopReason: ChatStopReason, failure: NonNullable<ChatResult['failure']>): ChatResult => ({
         text: '',
         steps: started,
@@ -617,6 +749,7 @@ export class AiGateway {
         reasoning: level,
         failure,
         failureId: null,
+        truncated: false,
       })
       // Long past its time limit (a hung tool or provider): stopped; the caller answers with what is left, from
       // the plan, and the run is in the failure log.
@@ -643,18 +776,124 @@ export class AiGateway {
     } finally {
       if (hardTimer) clearTimeout(hardTimer)
     }
-    const ms = Date.now() - startedAt
-    const run = { durationMs: ms, steps: stepCount, stopReason: stop }
     // An abort can also end the loop early without an error: never return a partial result as success.
-    if (input.signal?.aborted) return this.abort(logInput, provider, model, inTok, outTok, run)
+    if (input.signal?.aborted) return this.abort(logInput, provider, model, inTok, outTok, { durationMs: Date.now() - startedAt, steps: stepCount, stopReason: stop })
+    // Cut at the output limit: the answer is there but incomplete.
+    let truncated = !!text.trim() && summaries.at(-1)?.finish === 'length'
+    let answerStep: string | null = null
+    // The run ended without an answer (a step that only reasoned until the output limit, an empty last step, tool
+    // calls at the step limit): one more step, tools off and thinking at its lowest, answers from what the run has.
+    // Never past the AI budget.
+    if (!text.trim() && (stop as ChatStopReason) !== 'budget_limit') {
+      const kind = models.reasoningKinds?.[input.job]
+      const answerLevel: ReasoningLevel = level === 'off' ? 'off' : 'low'
+      const extra = await this.answerStep({
+        model: runModel,
+        system: `${input.system}\n\n${ANSWER_STEP_NOTE}`,
+        messages: [...input.messages, ...withoutEmptyTail(responseMessages)],
+        tools: input.tools,
+        maxOutputTokens: outputLimit(input.maxOutputTokens, answerLevel),
+        callOptions: reasoningCallOptions(kind, level === 'off' ? 'off' : 'none'),
+        signal: input.signal,
+        emit,
+        stepNumber: () => started++,
+      })
+      if (input.signal?.aborted) {
+        return this.abort(logInput, provider, model, inTok + extra.inputTokens, outTok + extra.outputTokens, { durationMs: Date.now() - startedAt, steps: started, stopReason: stop })
+      }
+      inTok += extra.inputTokens
+      outTok += extra.outputTokens
+      stepIn += extra.inputTokens
+      stepOut += extra.outputTokens
+      if (extra.summary) {
+        summaries.push(extra.summary)
+        stepCount++
+      }
+      answerStep = extra.error ? `failed (${extra.error})` : extra.summary ? `${stepKind(extra.summary)}/${extra.summary.finish}` : 'not run'
+      if (extra.text.trim()) {
+        text = extra.text
+        truncated = extra.summary?.finish === 'length'
+      }
+    }
+    // Still nothing: what the model wrote along the way is a partial answer, never a generic failure.
+    if (!text.trim() && earlierText) {
+      text = earlierText
+      truncated = true
+    }
+    const ms = Date.now() - startedAt
+    const run = { durationMs: ms, steps: stepCount, stopReason: stop, history: input.history ?? null }
     // A run a limit cut short may end without text (the caller says what is left); otherwise no text is a failure.
     if (!text.trim() && (!limits || stop === 'answered')) {
       await this.log(logInput, provider, model, inTok, outTok, false, 'empty_output', run)
-      throw new AiFailed('empty_output')
+      const why = runDiagnostics({
+        steps: summaries,
+        inputTokens: inTok,
+        outputTokens: outTok,
+        maxOutputTokens: outputLimit(input.maxOutputTokens, level),
+        reasoning: level,
+        servedModel,
+        answerStep,
+        history: input.history ?? null,
+      })
+      throw Object.assign(new AiFailed('empty_output', why), { run: { steps: stepCount, stopReason: stop, tokens: inTok + outTok } })
     }
     await this.log(logInput, provider, model, inTok, outTok, true, null, run)
     await this.warnIfNeeded(projectId, null)
-    return { text, steps: stepCount, toolCalls, model, stop, usage: { inputTokens: inTok, outputTokens: outTok }, ms, reasoning: level, failure: null, failureId: null }
+    return { text, steps: stepCount, toolCalls, model, stop, usage: { inputTokens: inTok, outputTokens: outTok }, ms, reasoning: level, failure: null, failureId: null, truncated }
+  }
+
+  /**
+   * The extra answer step of a run that ended without text (1.47.1): tools stay declared (a conversation with tool
+   * calls needs them) but cannot run, and the model is told to answer now. Never throws: a failure is reported.
+   */
+  private async answerStep(a: {
+    model: LanguageModel
+    system: string
+    messages: ModelMessage[]
+    tools: ToolSet
+    maxOutputTokens: number | undefined
+    callOptions: ReturnType<typeof reasoningCallOptions>
+    signal?: AbortSignal
+    emit: (e: ChatEvent) => void
+    stepNumber: () => number
+  }): Promise<{ text: string; inputTokens: number; outputTokens: number; summary: StepSummary | null; error: string | null }> {
+    let inputTokens = 0
+    let outputTokens = 0
+    let streamError: unknown
+    const timeout = AbortSignal.timeout(ANSWER_STEP_MS)
+    try {
+      const inert = Object.fromEntries(Object.entries(a.tools).map(([name, t]) => [name, { ...t, execute: undefined }])) as ToolSet
+      const result = streamText({
+        model: a.model,
+        system: a.system,
+        messages: a.messages,
+        tools: inert,
+        toolChoice: 'none',
+        stopWhen: isStepCount(1),
+        maxOutputTokens: a.maxOutputTokens,
+        maxRetries: 1,
+        abortSignal: a.signal ? AbortSignal.any([a.signal, timeout]) : timeout,
+        ...a.callOptions,
+        onError: ({ error }) => {
+          streamError = error
+        },
+        onLanguageModelCallEnd: (call) => {
+          inputTokens += call.usage.inputTokens ?? 0
+          outputTokens += call.usage.outputTokens ?? 0
+        },
+      })
+      for await (const part of result.fullStream) {
+        if (part.type === 'start-step') a.emit({ type: 'step-start', step: a.stepNumber() })
+        else if (part.type === 'text-delta') a.emit({ type: 'text', delta: part.text })
+        else if (part.type === 'finish-step') a.emit({ type: 'step-end', finishReason: part.finishReason })
+      }
+      const steps = await result.steps
+      if (streamError) throw streamError
+      const last = steps.at(-1)
+      return { text: last?.text ?? '', inputTokens, outputTokens, summary: last ? summarizeStep(last) : null, error: null }
+    } catch (err) {
+      return { text: '', inputTokens, outputTokens, summary: null, error: errorSummary(streamError ?? err) }
+    }
   }
 
   /** The reasoning level a call on `job` gets: the wish, capped by the provider's setting; off where unsupported. */
@@ -851,7 +1090,7 @@ export class AiGateway {
     run?: RunStats,
   ): Promise<void> {
     await this.deps.db.insert(aiCalls).values({
-      ...(run ? { steps: run.steps, durationMs: run.durationMs, stopReason: run.stopReason } : {}),
+      ...(run ? { steps: run.steps, durationMs: run.durationMs, stopReason: run.stopReason, history: run.history ?? null } : {}),
       projectId: input.projectId,
       taskId: input.taskId ?? null,
       job: input.job,
