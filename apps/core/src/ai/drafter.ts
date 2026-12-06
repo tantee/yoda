@@ -1,3 +1,4 @@
+import { machineNotes, stripMachineNotes } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { tasks } from '../db/schema.js'
@@ -14,35 +15,27 @@ export type DrafterDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config'>
 
 export type DraftMeta = { confidence: 'high' | 'low'; missing: string[] }
 
-/** Matched against the tail from the last `<!--`: only a note that ends the draft is the meta note. */
-const META_NOTE = /^<!--\s*meta\b([\s\S]*?)-->\s*$/
 const MAX_MISSING = 10
 const MAX_MISSING_LENGTH = 200
 
 /**
- * Splits the drafter's final `<!--meta {...}-->` note (see SYSTEM_PROMPT) from the draft. The note is always
- * stripped; a missing or unreadable one counts as high confidence with nothing missing.
+ * Splits the drafter's `<!--meta {...}-->` note (see SYSTEM_PROMPT) from the draft. Every note is stripped wherever
+ * the model put it (1.47.1: also inside a code fence, before more text, twice, or cut off), and the last one is read;
+ * a missing or unreadable one counts as high confidence with nothing missing.
  */
 export function parseDraftMeta(raw: string): { text: string; meta: DraftMeta } {
   const fallback: DraftMeta = { confidence: 'high', missing: [] }
-  const start = raw.lastIndexOf('<!--')
-  const m = start >= 0 ? META_NOTE.exec(raw.slice(start)) : null
-  if (!m) return { text: raw, meta: fallback }
-  const text = raw.slice(0, start).trimEnd()
-  try {
-    const v = JSON.parse(m[1]!.trim()) as { confidence?: unknown; missing?: unknown }
-    if (v === null || typeof v !== 'object') return { text, meta: fallback }
-    const missing = Array.isArray(v.missing)
-      ? v.missing
-          .filter((x): x is string => typeof x === 'string')
-          .map((x) => x.trim().slice(0, MAX_MISSING_LENGTH))
-          .filter(Boolean)
-          .slice(0, MAX_MISSING)
-      : []
-    return { text, meta: { confidence: v.confidence === 'low' ? 'low' : 'high', missing } }
-  } catch {
-    return { text, meta: fallback }
-  }
+  const text = stripMachineNotes(raw)
+  const v = machineNotes(raw, 'meta').at(-1)
+  if (!v) return { text, meta: fallback }
+  const missing = Array.isArray(v.missing)
+    ? v.missing
+        .filter((x): x is string => typeof x === 'string')
+        .map((x) => x.trim().slice(0, MAX_MISSING_LENGTH))
+        .filter(Boolean)
+        .slice(0, MAX_MISSING)
+    : []
+  return { text, meta: { confidence: v.confidence === 'low' ? 'low' : 'high', missing } }
 }
 
 /** Failures that retrying cannot fix: the task goes back to people at once with this reason. */

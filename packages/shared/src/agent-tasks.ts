@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { machineNotes, stripMachineNotes } from './machine-notes.js'
 import { ResolutionReport } from './conflicts.js'
 
 const uuid = z.string().uuid()
@@ -901,18 +902,9 @@ function firstParagraph(text: string): string {
  * ```diff block is the patch when `withPatch`. Never throws.
  */
 export function splitAgentResult(message: string, opts: { withPatch?: boolean } = {}): AgentResult {
-  let meta: Record<string, unknown> = {}
-  const notes = [...message.matchAll(META_RE)]
-  const last = notes.at(-1)
-  if (last) {
-    try {
-      const v = JSON.parse(last[1]!.trim()) as unknown
-      if (v && typeof v === 'object' && !Array.isArray(v)) meta = v as Record<string, unknown>
-    } catch {
-      meta = {}
-    }
-  }
-  const report = message.replace(META_RE, '').trim()
+  const meta: Record<string, unknown> = machineNotes(message, 'yoda-result').at(-1) ?? {}
+  // Every machine note goes, wherever it is (a stray `<!--meta …-->` too, or one cut off), 1.47.1.
+  const report = stripMachineNotes(message).trim()
   const diffs = opts.withPatch ? [...report.matchAll(DIFF_RE)] : []
   const patch = diffs.at(-1)?.[1]?.trim() || null
   const evidence = Array.isArray(meta.evidence)

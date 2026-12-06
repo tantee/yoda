@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it'
+import { stripMachineNotes } from '@yoda/shared'
 import { headingSlug, type KnowledgeHeading } from './knowledgeView'
 
 // `html: false` escapes any raw HTML in the source, so the output is safe to bind with v-html.
@@ -40,8 +41,12 @@ md.core.ruler.after('inline', 'task_lists', (state) => {
   }
 })
 
+/**
+ * Machine notes (`<!--meta …-->`, `<!--yoda-result …-->`) are removed on the server; text stored before 1.47.1, or
+ * a note a model put where the server did not look, is stripped here too, so a raw note never shows.
+ */
 export function renderMarkdown(src: string): string {
-  return md.render(src)
+  return md.render(stripMachineNotes(src ?? ''))
 }
 
 /**
@@ -50,7 +55,7 @@ export function renderMarkdown(src: string): string {
  */
 export function renderMarkdownDoc(src: string): { html: string; headings: KnowledgeHeading[] } {
   const env = {}
-  const tokens = md.parse(src ?? '', env)
+  const tokens = md.parse(stripMachineNotes(src ?? ''), env)
   const taken = new Set<string>()
   const headings: KnowledgeHeading[] = []
   tokens.forEach((tok, i) => {

@@ -261,12 +261,15 @@ describe('reasoning per provider', () => {
     expect(reasoningKind('openai', 'o4-mini')).toBe('openai')
     expect(reasoningKind('openai', 'gpt-4o')).toBeNull()
     expect(reasoningKind('openai', 'gpt-5-chat-latest')).toBeNull()
-    expect(reasoningKind('openrouter', 'anthropic/claude-sonnet-4.5')).toBeNull()
+    // OpenRouter takes its unified `reasoning` parameter for every model (1.47.1).
+    expect(reasoningKind('openrouter', 'anthropic/claude-sonnet-4.5')).toBe('openrouter')
+    expect(reasoningKind('openrouter', '~deepseek/deepseek-pro-latest')).toBe('openrouter')
     expect(reasoningKind('vllm', 'qwen3')).toBeNull()
     // Only summaries are shown: Claude 3.7 Sonnet returns its raw thinking.
     expect(reasoningSummarized('anthropic', 'claude-3-7-sonnet-latest')).toBe(false)
     expect(reasoningSummarized('anthropic', 'claude-sonnet-4-5')).toBe(true)
     expect(reasoningSummarized('openai', 'o4-mini')).toBe(true)
+    expect(reasoningSummarized('openrouter', 'deepseek/deepseek-r1')).toBe(false)
   })
 
   it('sends the level capped by the provider; nothing when the model has none or the level is off', async () => {

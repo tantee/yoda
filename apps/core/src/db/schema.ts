@@ -824,6 +824,11 @@ export const aiCalls = pgTable(
     steps: integer('steps'),
     durationMs: integer('duration_ms'),
     stopReason: text('stop_reason'),
+    /**
+     * Secretary replies (1.47.1): the conversation history sent with the question: messages looked at, sent and
+     * dropped (retries, stale, unrelated, old cards), characters sent, and whether it started a new topic.
+     */
+    history: jsonb('history').$type<Record<string, number | boolean>>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('ai_calls_project_created_idx').on(t.projectId, t.createdAt)],

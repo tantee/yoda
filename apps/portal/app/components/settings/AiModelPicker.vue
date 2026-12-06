@@ -2,6 +2,7 @@
 import type { AiModelInfo, AiModelList } from '@yoda/shared'
 import { computed, ref, useI18n, useId, watch } from '#imports'
 import { formatDateTime } from '~/utils/dates'
+import { isReasoningHeavyModel } from '@yoda/shared'
 import { formatContext, modelListed, searchModels } from '~/utils/aiProviders'
 import AppDialog from '../AppDialog.vue'
 
@@ -26,6 +27,8 @@ const props = defineProps<{
   disabled?: boolean
   errorMessages?: string[]
   testid?: string
+  /** A chat role (draft, fast): warn when the model is one that thinks at length (1.47.1). */
+  chatRole?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; load: [refresh: boolean] }>()
 const { t, locale } = useI18n()
@@ -39,6 +42,7 @@ const results = computed(() => searchModels(models.value, query.value))
 const listed = computed(() => modelListed(models.value, props.modelValue))
 const current = computed(() => byId.value.get(props.modelValue.trim()) ?? null)
 const fetchedAt = computed(() => (props.list?.fetchedAt ? formatDateTime(props.list.fetchedAt, locale.value) : ''))
+const reasoningHeavy = computed(() => !!props.chatRole && isReasoningHeavyModel(props.modelValue))
 const queryIsNew = computed(() => !!query.value.trim() && !byId.value.has(query.value.trim()))
 
 function browse() {
@@ -95,6 +99,10 @@ watch(() => props.canLoad, (can) => {
         {{ t('settings.aiProviders.modelNotListed') }}
       </template>
       <template v-else>{{ t('settings.aiProviders.modelHint') }}</template>
+    </p>
+    <p v-if="!disabled && reasoningHeavy" class="model-picker__hint text-caption mb-0" :data-testid="testid ? `${testid}-reasoning` : undefined">
+      <v-icon icon="mdi-head-cog-outline" size="14" color="warning" aria-hidden="true" />
+      {{ t('settings.aiProviders.reasoningHeavy') }}
     </p>
 
     <AppDialog v-model="open" :title="t('settings.aiProviders.browseTitle', { name: providerName })" size="editor" :data-testid="testid ? `${testid}-dialog` : undefined">

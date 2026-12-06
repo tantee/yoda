@@ -257,3 +257,15 @@ export function splitModelId(id: string): { provider: string; model: string } {
 }
 
 export const isAiProviderSlot = (s: string): s is AiProviderSlot => (AI_PROVIDER_SLOTS as readonly string[]).includes(s)
+
+/**
+ * Models known to think at length before they answer (1.47.1): DeepSeek reasoners, R1 and "pro" models, QwQ and other
+ * `-thinking` / `-reasoner` / `-r1` ids, OpenAI o-series. On a chat role their thinking shares the output limit with
+ * the answer and makes replies slow, so the settings page says so. A hint only: any model may be chosen.
+ */
+export function isReasoningHeavyModel(model: string): boolean {
+  const m = model.trim().toLowerCase().replace(/^~/, '')
+  if (!m) return false
+  const name = m.split('/').at(-1)!
+  return /deepseek-(?:r\d|reasoner|pro)|qwq|thinking|reasoner|(?:^|[-_.])r1(?:$|[-_.:])|magistral/.test(name) || /^o[1-9](?:$|-)/.test(name)
+}

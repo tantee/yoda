@@ -408,9 +408,9 @@ describe('parseDraftMeta', () => {
     expect(parseDraftMeta('# A\n<!--meta not json-->')).toEqual({ text: '# A', meta: { confidence: 'high', missing: [] } })
     expect(parseDraftMeta('# A\n<!--meta {"confidence":"maybe"}-->')).toEqual({ text: '# A', meta: { confidence: 'high', missing: [] } })
     expect(parseDraftMeta('# A')).toEqual({ text: '# A', meta: { confidence: 'high', missing: [] } })
-    // Two notes: only the trailing one is stripped and read; the earlier text stays.
+    // Two notes: both stripped (1.47.1: a note never shows), the last one read.
     expect(parseDraftMeta('# A\n<!--meta {"confidence":"high"}-->\nbody\n<!--meta {"confidence":"low","missing":["z"]}-->')).toEqual({
-      text: '# A\n<!--meta {"confidence":"high"}-->\nbody',
+      text: '# A\n\nbody',
       meta: { confidence: 'low', missing: ['z'] },
     })
     // A quoted `<!--meta` earlier in the body with a valid trailing note: the body is intact.
@@ -419,6 +419,8 @@ describe('parseDraftMeta', () => {
       meta: { confidence: 'low', missing: [] },
     })
     // A note that is not at the end is left in place.
-    expect(parseDraftMeta('<!--meta {"confidence":"low"}-->\n# A').text).toBe('<!--meta {"confidence":"low"}-->\n# A')
+    // A note before more text (or in a code fence) is stripped too, and read (1.47.1).
+    expect(parseDraftMeta('<!--meta {"confidence":"low"}-->\n# A')).toEqual({ text: '\n# A', meta: { confidence: 'low', missing: [] } })
+    expect(parseDraftMeta('# A\n\n```html\n<!--meta {"confidence":"low","missing":["q"]}-->\n```')).toEqual({ text: '# A', meta: { confidence: 'low', missing: ['q'] } })
   })
 })

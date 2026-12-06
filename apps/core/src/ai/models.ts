@@ -1,5 +1,6 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import {
   AI_EMBEDDING_DIMENSIONS,
   mergeProviders,
@@ -44,30 +45,38 @@ export type ModelSet = {
    */
   reasoning?: Partial<Record<'draft' | 'fast', ReasoningLevel>>
   /** The API family that reasoning goes through, per job (its provider options differ). */
-  reasoningKinds?: Partial<Record<'draft' | 'fast', 'anthropic' | 'openai'>>
+  reasoningKinds?: Partial<Record<'draft' | 'fast', ReasoningKind>>
   /** A job's model to use when reasoning is on, where it differs (OpenAI: the Responses API, for summaries with tools). */
   reasoningModels?: Partial<Record<'draft' | 'fast', LanguageModel>>
   /** Whether a job's reasoning text may be shown: false where the model returns its raw thinking, not a summary. */
   reasoningShown?: Partial<Record<'draft' | 'fast', boolean>>
 }
 
+/** The API family a job's reasoning goes through: each takes its own parameters. */
+export type ReasoningKind = 'anthropic' | 'openai' | 'openrouter'
+
 /**
  * Which provider-native reasoning a model has, by its provider type and id: Anthropic extended / adaptive thinking
  * (Claude 3.7 Sonnet and Claude 4 and later), OpenAI reasoning effort (o-series, GPT-5 and later, not the `-chat`
- * models). Other OpenAI-compatible services get none: their parameters differ, and sending them may fail the call.
+ * models), and OpenRouter's unified `reasoning` parameter (1.47.1: every model there; OpenRouter ignores it for
+ * models that do not reason, and DeepSeek and others reason by default, so its effort must be set). Other
+ * OpenAI-compatible services get none: their parameters differ, and sending them may fail the call.
  */
-export function reasoningKind(type: AiProviderType, model: string): 'anthropic' | 'openai' | null {
+export function reasoningKind(type: AiProviderType, model: string): ReasoningKind | null {
   const m = model.toLowerCase()
   if (type === 'anthropic') return /^claude-(?:3-7-sonnet|(?:opus|sonnet|haiku|fable)-(?:[4-9]|\d{2}))/.test(m) ? 'anthropic' : null
   if (type === 'openai') return /^(?:o[1-9]|gpt-(?:[5-9]|\d{2}))/.test(m) && !/-chat\b/.test(m) ? 'openai' : null
+  if (type === 'openrouter') return 'openrouter'
   return null
 }
 
 /**
  * Whether the reasoning text a model returns is a summary people may read: OpenAI reasoning summaries and Claude 4
- * and later (summarized thinking) are; Claude 3.7 Sonnet returns its full raw thinking, which is never shown or kept.
+ * and later (summarized thinking) are; Claude 3.7 Sonnet returns its full raw thinking, which is never shown or kept,
+ * and so may any model behind OpenRouter (DeepSeek returns its raw chain of thought).
  */
-export function reasoningSummarized(kind: 'anthropic' | 'openai', model: string): boolean {
+export function reasoningSummarized(kind: ReasoningKind, model: string): boolean {
+  if (kind === 'openrouter') return false
   return !(kind === 'anthropic' && /^claude-3-7-sonnet/.test(model.toLowerCase()))
 }
 
@@ -143,8 +152,14 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     } else {
       // A keyless server (Ollama) ignores the header, but the SDK needs a value (else it reads OPENAI_API_KEY).
       const o = createOpenAI({ apiKey: p.apiKey || 'none', baseURL: p.url ?? undefined })
+      // Other OpenAI-compatible services (OpenRouter, DeepSeek, vLLM, Ollama, ...) chat through the compatible client
+      // (1.47.1): it reads the reasoning they return beside the answer (`reasoning_content` / `reasoning`, which
+      // OpenAI's client drops, so a step that only reasoned looked empty), sends it back on tool steps (DeepSeek's
+      // thinking mode needs it) and passes provider options (OpenRouter's `reasoning`) into the request body.
+      const compatible =
+        p.type === 'openai' ? null : createOpenAICompatible({ name: p.type, apiKey: p.apiKey || 'none', baseURL: p.url ?? '', includeUsage: true })
       c = {
-        chat: (m) => o.chat(m),
+        chat: (m) => (compatible ? compatible.chatModel(m) : o.chat(m)),
         // Reasoning with tools, and its summaries, need the Responses API (Chat Completions drops one or the other).
         ...(p.type === 'openai' ? { reasoning: (m: string) => o.responses(m) } : {}),
         embedding: (m) => o.embedding(m),

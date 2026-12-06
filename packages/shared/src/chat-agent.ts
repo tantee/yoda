@@ -109,6 +109,11 @@ export const ChatTrace = z.object({
   steps: z.array(ChatStep).default([]),
   reasoning: z.string().nullable().default(null),
   stats: ChatTraceStats,
+  /**
+   * The question looked like a new topic, so the older messages were not sent (1.47.1): the portal offers to start
+   * a new conversation under the reply.
+   */
+  newTopic: z.boolean().optional(),
 })
 export type ChatTrace = z.infer<typeof ChatTrace>
 

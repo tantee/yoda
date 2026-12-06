@@ -313,6 +313,7 @@ const savedEmbed = computed(() => !!view(ROLE_KEYS.embed)?.value)
           :disabled="!editable(ROLE_KEYS[role]) || !roles[role].provider"
           :error-messages="roleNeedsModel(draft.values[ROLE_KEYS[role]]) ? [t('settings.aiProviders.modelRequired')] : errorOf(ROLE_KEYS[role]) ? [errorOf(ROLE_KEYS[role])!] : []"
           :testid="`ai-role-model-${role}`"
+          :chat-role="role !== 'embed'"
           @update:model-value="(m: string) => pickRoleModel(role, m)"
           @load="(refresh: boolean) => roles[role].provider && loadList(roles[role].provider!, refresh)"
         />

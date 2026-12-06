@@ -1112,6 +1112,8 @@
       "hint": "The project this chat is about; the assistant starts from it"
     },
     "retry": "Try again",
+    "newTopicHint": "This looks like a new topic, so I answered without the earlier messages. A new conversation keeps topics apart.",
+    "newTopicStart": "Start a new conversation",
     "failureLog": "Open the error log"
   },
   "notifications": {
@@ -3223,6 +3225,7 @@
       "useTypedHint": "For IDs not in the list, such as aliases like ~vendor/model-latest",
       "modelListed": "In the provider's list",
       "modelNotListed": "Not in the provider's list: fine for an alias or an ID the provider accepts (test the connection to check).",
+      "reasoningHeavy": "This model thinks at length before it answers: replies are slower and use more tokens. Yoda gives its thinking room on top of the answer; for the chat a faster model often suits better.",
       "context": "{n} context",
       "modelRequired": "Pick a model for this job (use the list button, or type a model ID)",
       "reasoning": "Most reasoning (thinking) allowed",
