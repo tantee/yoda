@@ -198,10 +198,10 @@ describe('docs/operations.md commands', () => {
 describe('docs/operations.md installer (installer proposal §3.4, §13.2)', () => {
   it('gives the one-line install, and the pinned download that checks install.sh before running it', () => {
     expect(runbook).toContain(`   ${ONE_LINER}\n`)
-    expect(runbook).toContain(`${ONE_LINER} -s -- --version 1.54.0 --dir /srv/yoda`)
+    expect(runbook).toContain(`${ONE_LINER} -s -- --version 1.54.1 --dir /srv/yoda`)
     expect(runbook).toContain("Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked")
-    expect(runbook).toContain('curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.54.0/install.sh')
-    expect(runbook).toContain('sh install.sh --version 1.54.0 --dir /srv/yoda')
+    expect(runbook).toContain('curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.54.1/install.sh')
+    expect(runbook).toContain('sh install.sh --version 1.54.1 --dir /srv/yoda')
     expect(runbook).toMatch(/minisign -Vm SHA256SUMS/)
     // No other download is ever piped into a shell.
     expect(otherPipes(runbook)).toEqual([])
@@ -235,7 +235,7 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
       // The one-liner (the latest release), then options after `sh -s --` with a pinned version.
       const one = text.indexOf(`\n${ONE_LINER}\n`)
       expect(one, name).toBeGreaterThan(-1)
-      expect(text, name).toContain(`${ONE_LINER.replace(/ sh$/, '')}\n  sh -s -- --version 1.54.0 --dir /srv/yoda\n`)
+      expect(text, name).toContain(`${ONE_LINER.replace(/ sh$/, '')}\n  sh -s -- --version 1.54.1 --dir /srv/yoda\n`)
       // The proxy is on by default: no install-time domain or certificate (they are set in the wizard).
       expect(text, name).not.toMatch(/(sh -s --|sh install\.sh)[^\n]*--(with-proxy|domain|cert-mode)/)
       // The long form, collapsed, after it.
@@ -243,9 +243,9 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
       expect(details, name).toBeGreaterThan(one)
       const block = text.slice(details, text.indexOf('</details>', details))
       for (const f of ['install.sh', 'SHA256SUMS', 'SHA256SUMS.minisig']) {
-        expect(block, `${name} ${f}`).toContain(`curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.54.0/${f}\n`)
+        expect(block, `${name} ${f}`).toContain(`curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.54.1/${f}\n`)
       }
-      expect(block, name).toContain('sh install.sh --version 1.54.0 --dir /srv/yoda')
+      expect(block, name).toContain('sh install.sh --version 1.54.1 --dir /srv/yoda')
       expect(text, name).toMatch(/latest release/)
       expect(text, name).toContain('--image-prefix')
       // The requirements, which install.sh checks and offers to install.
@@ -321,8 +321,8 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
       'docker buildx imagetools inspect',
       '## <version> — unreleased',
       'Change visibility → Public',
-      'git tag -s v1.54.0',
-      'git push origin v1.54.0',
+      'git tag -s v1.54.1',
+      'git push origin v1.54.1',
       '## Verifying releases',
       'C73EF0AF404BAE84',
       'keys/yoda-release.pub',
@@ -341,7 +341,7 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
     // 1.12.0, the chat composer, 1.13.0, Yoda Reporter in the stores, 1.14.0, GitHub (code hosts phase 2), and 1.15.0,
     // the rename to Yoda Tester with its own menu, 1.15.1, a store review in progress as a warning and the Stores
     // workflow, 1.16.0, the project context for the AI, 1.16.1, the runner's project_context tool, 1.17.0, Telegram
-    // long polling, 1.18.0, agent tasks (phase 1), 1.19.0, test environments (phase 1); 1.20.0, web lookup for the AI; 1.21.0, agent tasks phase 2 (knowledge refresh); 1.21.1, runners through the portal's /api again; 1.21.2, the runner upgrading in place; 1.22.0, agent tasks phase 3 (presets, light runs, the assistant, workflow steps); 1.23.0, the agent session on the task page; 1.24.0, agent tasks phase 4 (files: meetings, decks, reports); 1.24.1, a finished run no longer reported failed; 1.25.0, runs wait for their runner and resume; 1.26.0, sharing runner results with the requester (D9); 1.27.0, agent tasks phase 5 (write access); 1.27.1, the runner's credentialed git isolated from repo and global config; 1.28.0, infrastructure assets phases A and B; 1.28.1, the runner keeping the git config Apple's and other gits read besides the system and global files; 1.29.0, infrastructure changes (phase C); 1.30.0, real files for every runner step and the file template library; 1.31.0, several chat conversations, read-only repository tools and project resolution; 1.31.1, the Yoda Tester update notice comparing package content; 1.32.1, production changes as code (phase D); 1.33.0, Keycloak links on Admin → People; 1.34.0, the workflow library (phase A); 1.35.0, Yoda Tester standalone mode, video trim and crop; 1.36.0, the workflow editor (phase B); 1.37.0, adaptive steps, learning and the workflow overview (phase C); 1.37.1, the adaptive-step follow-ups; 1.38.0, several screenshots and videos per Yoda Tester report; 1.39.0, the knowledge reader; 1.40.0, the AI error log and the runner queue; 1.41.0, the assistant's agentic loop (plans, multi-step work, reasoning, visible progress); 1.41.1, editing a runner's capabilities; 1.42.0, send back and the runner's checks and evidence; 1.43.0, the shared space (งานส่วนกลาง); 1.44.0, runner continuity (follow-ups resume the agent session, review comments, pipeline auto-fix); 1.45.0, streams and release management (stream leads, stream branches, branch health, the release view); 1.46.0, assisted conflict resolution and release trains; 1.47.0, importing a branch or merge request made outside Yoda; 1.47.1, chat answers instead of failing on long requests (reasoning models, history by relevance, machine notes stripped); 1.47.2, a step task shows the runner working on it; 1.48.0, what each step reads (task inputs across steps, test cases as the acceptance checklist); 1.49.0, knowledge captured during work; 1.50.0, applying a runner's result to its work item; 1.50.1, the task page and chat proposal cards loading with runner evidence; 1.51.0, task views phase A (a page per kind of task, drafts); 1.52.0, UI mockups from a runner; 1.53.0, development in phases; 1.54.0, task views phase B (the AI task brief and Ask AI), is the newest section (not "Unreleased").
+    // long polling, 1.18.0, agent tasks (phase 1), 1.19.0, test environments (phase 1); 1.20.0, web lookup for the AI; 1.21.0, agent tasks phase 2 (knowledge refresh); 1.21.1, runners through the portal's /api again; 1.21.2, the runner upgrading in place; 1.22.0, agent tasks phase 3 (presets, light runs, the assistant, workflow steps); 1.23.0, the agent session on the task page; 1.24.0, agent tasks phase 4 (files: meetings, decks, reports); 1.24.1, a finished run no longer reported failed; 1.25.0, runs wait for their runner and resume; 1.26.0, sharing runner results with the requester (D9); 1.27.0, agent tasks phase 5 (write access); 1.27.1, the runner's credentialed git isolated from repo and global config; 1.28.0, infrastructure assets phases A and B; 1.28.1, the runner keeping the git config Apple's and other gits read besides the system and global files; 1.29.0, infrastructure changes (phase C); 1.30.0, real files for every runner step and the file template library; 1.31.0, several chat conversations, read-only repository tools and project resolution; 1.31.1, the Yoda Tester update notice comparing package content; 1.32.1, production changes as code (phase D); 1.33.0, Keycloak links on Admin → People; 1.34.0, the workflow library (phase A); 1.35.0, Yoda Tester standalone mode, video trim and crop; 1.36.0, the workflow editor (phase B); 1.37.0, adaptive steps, learning and the workflow overview (phase C); 1.37.1, the adaptive-step follow-ups; 1.38.0, several screenshots and videos per Yoda Tester report; 1.39.0, the knowledge reader; 1.40.0, the AI error log and the runner queue; 1.41.0, the assistant's agentic loop (plans, multi-step work, reasoning, visible progress); 1.41.1, editing a runner's capabilities; 1.42.0, send back and the runner's checks and evidence; 1.43.0, the shared space (งานส่วนกลาง); 1.44.0, runner continuity (follow-ups resume the agent session, review comments, pipeline auto-fix); 1.45.0, streams and release management (stream leads, stream branches, branch health, the release view); 1.46.0, assisted conflict resolution and release trains; 1.47.0, importing a branch or merge request made outside Yoda; 1.47.1, chat answers instead of failing on long requests (reasoning models, history by relevance, machine notes stripped); 1.47.2, a step task shows the runner working on it; 1.48.0, what each step reads (task inputs across steps, test cases as the acceptance checklist); 1.49.0, knowledge captured during work; 1.50.0, applying a runner's result to its work item; 1.50.1, the task page and chat proposal cards loading with runner evidence; 1.51.0, task views phase A (a page per kind of task, drafts); 1.52.0, UI mockups from a runner; 1.53.0, development in phases; 1.54.0, task views phase B (the AI task brief and Ask AI); 1.54.1, AI meeting-topic summaries and other structured AI output read leniently, is the newest section (not "Unreleased").
     expect(read('CHANGELOG.md')).toMatch(/^## 1\.2\.0 — 2026-11-28$/m)
     expect(read('CHANGELOG.md')).toMatch(/^## 1\.3\.0 — 2026-11-29$/m)
     expect(read('CHANGELOG.md')).toMatch(/^## 1\.4\.0 — 2026-11-30$/m)
@@ -362,10 +362,10 @@ describe('release docs (GitHub Releases + GHCR, D1)', () => {
     expect(read('CHANGELOG.md')).not.toMatch(/^## 1\.0\.0\b/m)
     expect(read('CHANGELOG.md')).toContain('Version 1.0.0\nwas tagged but never published')
     for (const f of ['package.json', 'apps/core/package.json', 'apps/portal/package.json', 'apps/runner/package.json', 'packages/shared/package.json', 'apps/extension/package.json'])
-      expect(JSON.parse(read(f)).version, f).toBe('1.54.0')
-    expect(read('apps/core/src/mcp/server.ts')).toContain("{ name: 'yoda-core', version: '1.54.0' }")
+      expect(JSON.parse(read(f)).version, f).toBe('1.54.1')
+    expect(read('apps/core/src/mcp/server.ts')).toContain("{ name: 'yoda-core', version: '1.54.1' }")
     // The extension's manifest version follows Yoda's: the final release is <x.y.z>.1000.
-    expect(manifestVersion(JSON.parse(read('apps/extension/package.json')).version)).toEqual({ version: '1.54.0.1000', versionName: '1.54.0' })
+    expect(manifestVersion(JSON.parse(read('apps/extension/package.json')).version)).toEqual({ version: '1.54.1.1000', versionName: '1.54.1' })
     // Work in progress sits under "## Unreleased", above the released sections; it is never a release's notes.
     const changelog = read('CHANGELOG.md')
     const headings = [...changelog.matchAll(/^## (.+)$/gm)].map((m) => m[1]!)
@@ -487,7 +487,7 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
     expect(spawnSync('sh', ['ops/install/release-notes.sh', 'Unreleased'], { cwd: root }).status).not.toBe(0)
     // The dry run's "newest released section" skips it too (the same sed as release.yml).
     const latest = spawnSync('sh', ['-c', "sed -n 's/^## \\([0-9][0-9A-Za-z.-]*\\).*$/\\1/p' CHANGELOG.md | head -n 1"], { cwd: root, encoding: 'utf8' })
-    expect(latest.stdout.trim()).toBe('1.54.0')
+    expect(latest.stdout.trim()).toBe('1.54.1')
     expect(read('.github/workflows/release.yml')).toContain("latest=$(sed -n 's/^## \\([0-9][0-9A-Za-z.-]*\\).*$/\\1/p' CHANGELOG.md | head -n 1)")
   })
 
@@ -532,7 +532,7 @@ describe('the built-in HTTPS proxy docs (docs/operations.md, section 4b)', () =>
     expect(readme).toContain('## Yoda Tester')
     for (const link of ['docs/guides/extension-admin.md', 'docs/guides/staff.md#reporting-a-defect-with-yoda-tester', 'docs/guides/admin.md#yoda-tester-browser-extension', 'docs/operations.md#7a-yoda-tester-browser-extension'])
       expect(readme, link).toContain(`(${link})`)
-    expect(readme).toContain('version-1.54.0-1F5FBF')
+    expect(readme).toContain('version-1.54.1-1F5FBF')
   })
 
   it('names only example.org hosts in the proxy files', () => {

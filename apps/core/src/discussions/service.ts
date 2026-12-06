@@ -259,7 +259,7 @@ export async function editBrief(ctx: WorkCtx, me: Me, id: string, input: Discuss
   await requireDiscussionVisible(tx, me, d)
   if (!(await canManage(tx, me, d))) throw forbidden()
   if (!isUndecided(d.state)) throw invalidState()
-  const brief: DiscussionBrief = { ...input, source: 'person', status: 'ready', failReason: null }
+  const brief: DiscussionBrief = { ...input, source: 'person', status: 'ready', failReason: null, failClass: null, failureId: null }
   await tx.update(discussions).set({ brief, updatedAt: sql`now()` }).where(eq(discussions.id, id))
   await resetStaleVotes(ctx, d, briefOptions(d), brief.options, { sameTitle: false })
 }
@@ -296,7 +296,7 @@ export async function retryBrief(ctx: WorkCtx, me: Me, id: string): Promise<void
     const [project] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, d.projectId))
     if (project?.noAi) throw invalidState()
   }
-  const next: DiscussionBrief = { ...brief, source: 'ai', status: 'pending', failReason: null }
+  const next: DiscussionBrief = { ...brief, source: 'ai', status: 'pending', failReason: null, failClass: null, failureId: null }
   await tx.update(discussions).set({ brief: next, updatedAt: sql`now()` }).where(eq(discussions.id, id))
   ctx.jobs.push({ name: 'discussion-brief', id })
 }

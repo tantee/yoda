@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, DiscussionResponse } from '@yoda/shared'
-import { briefFailKey, sortDiscussions, voteShares, votersByOption } from '../app/utils/discussions'
+import { briefFailDetail, briefFailKey, sortDiscussions, voteShares, votersByOption } from '../app/utils/discussions'
 
 let n = 0
 function d(over: Partial<Discussion>): Discussion {
@@ -82,5 +82,20 @@ describe('votersByOption', () => {
   it('counts each person once, at their latest vote, and skips opinions', () => {
     expect(votersByOption([r('1', 'vote', 'a'), r('2', 'vote', 'a'), r('1', 'opinion', null), r('1', 'vote', 'b')])).toEqual({ a: ['N2'], b: ['N1'] })
     expect(votersByOption([])).toEqual({})
+  })
+})
+
+describe('briefFailDetail', () => {
+  it('gives the failure log class label key and the log link', () => {
+    const id = '0b6c2a3e-7f1d-4c55-9a2b-0f1e2d3c4b5a'
+    expect(briefFailDetail({ failClass: 'invalid_output', failureId: id })).toEqual({
+      classKey: 'aiErrors.class.invalid_output',
+      logUrl: `/admin/ai-errors?id=${id}`,
+    })
+  })
+  it('older briefs and odd values give nothing', () => {
+    expect(briefFailDetail({})).toEqual({ classKey: null, logUrl: null })
+    expect(briefFailDetail(null)).toEqual({ classKey: null, logUrl: null })
+    expect(briefFailDetail({ failClass: 'x.y<script>' }).classKey).toBeNull()
   })
 })

@@ -41,21 +41,34 @@ describe('AiGateway.generateText', () => {
     expect(Number(rows[0]!.costUsd)).toBeCloseTo(0.014, 6)
   })
 
-  it('wraps provider errors as AiFailed and logs a failed row', async () => {
+  it('wraps provider errors as AiFailed and logs a failed row per attempt (one retry, 1.52.1)', async () => {
     const db = await testDb()
     const g = await gateway(mockModels({ draft: failingModel('claude-opus-5-5', 'boom upstream') }))
-    await expect(gen(g)).rejects.toMatchObject({ name: 'AiFailed', reason: 'provider_error' })
+    await expect(gen(g)).rejects.toMatchObject({ name: 'AiFailed', reason: 'provider_error', message: expect.stringContaining('after 2 attempts') })
     const rows = await db.select().from(aiCalls)
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ ok: false, costUsd: null })
-    expect(rows[0]!.error).toContain('boom upstream')
+    expect(rows).toHaveLength(2)
+    expect(rows.every((r) => !r.ok && r.costUsd === null && r.error!.includes('boom upstream'))).toBe(true)
+  })
+
+  it('a 4xx provider error is not retried', async () => {
+    const db = await testDb()
+    const bad = new MockLanguageModelV4({
+      modelId: 'claude-opus-5-5',
+      doStream: async () => {
+        throw Object.assign(new Error('bad request'), { statusCode: 400 })
+      },
+    })
+    const g = await gateway(mockModels({ draft: bad }))
+    await expect(gen(g)).rejects.toMatchObject({ reason: 'provider_error' })
+    expect(await db.select().from(aiCalls)).toHaveLength(1)
   })
 
   it('empty output logs a billed failed row and throws AiFailed(empty_output)', async () => {
     const db = await testDb()
     const g = await gateway(mockModels({ draft: textModel('claude-opus-5-5', '') }))
     await expect(gen(g)).rejects.toMatchObject({ reason: 'empty_output' })
-    const [row] = await db.select().from(aiCalls)
+    const [row, retry] = await db.select().from(aiCalls)
+    expect(retry).toMatchObject({ ok: false, error: 'empty_output' })
     expect(row).toMatchObject({ ok: false, error: 'empty_output', inputTokens: 1000, outputTokens: 500 })
     expect(Number(row!.costUsd)).toBeCloseTo(0.014, 6)
   })

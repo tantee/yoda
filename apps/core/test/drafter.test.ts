@@ -227,7 +227,7 @@ describe('AI drafter', () => {
     expect(await callsFor(draft.id)).toHaveLength(0)
   })
 
-  it('a model failing every time → ai_failed after the final retry, 3 failed calls, no result', async () => {
+  it('a model failing every time → ai_failed after the final retry, 6 failed calls (3 attempts × 1 gateway retry), no result', async () => {
     const m = draftModel()
     m.state.fail = true
     await boot(mockModels({ draft: m.model }))
@@ -241,7 +241,7 @@ describe('AI drafter', () => {
     const failed = (await taskEvents(draft.id)).filter((e) => e.type === 'ai.failed')
     expect(failed.map((e) => e.reason)).toEqual(['ai_failed'])
     const calls = await callsFor(draft.id)
-    expect(calls).toHaveLength(3)
+    expect(calls).toHaveLength(6)
     expect(calls.every((c) => !c.ok)).toBe(true)
     expect(await confirmations()).toContain(draft.id)
   })
@@ -476,7 +476,7 @@ describe('AI drafter', () => {
     expect((await taskEvents(design2.id)).map((e) => e.type)).toContain('ai.drafted')
   })
 
-  it('empty model output → ai_failed at once, no retry', async () => {
+  it('empty model output → one gateway retry, then ai_failed at once (no queue retry)', async () => {
     const m = draftModel('')
     await boot(mockModels({ draft: m.model }))
     const p = await project()
@@ -484,11 +484,14 @@ describe('AI drafter', () => {
     await approveIntake(wi.id)
     await queue.drain()
 
-    expect(m.state.calls).toBe(1)
+    expect(m.state.calls).toBe(2)
     const draft = await active(wi.id, 'draft-requirements')
     expect(draft).toMatchObject({ state: 'open', assigneeId: null, result: null })
     const failed = (await taskEvents(draft.id)).filter((e) => e.type === 'ai.failed')
     expect(failed.map((e) => e.reason)).toEqual(['ai_failed'])
-    expect(await callsFor(draft.id)).toMatchObject([{ ok: false, error: 'empty_output' }])
+    expect(await callsFor(draft.id)).toMatchObject([
+      { ok: false, error: 'empty_output' },
+      { ok: false, error: 'empty_output' },
+    ])
   })
 })

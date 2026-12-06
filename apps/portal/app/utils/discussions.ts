@@ -67,6 +67,18 @@ export function votersByOption(responses: readonly DiscussionResponse[]): Record
 }
 
 const FAIL_REASONS = ['no_ai', 'budget_exceeded', 'ai_unavailable', 'ai_failed']
+
+/**
+ * What an admin sees under a failed AI brief (1.54.1): the AI failure log's class as a short label key
+ * (`aiErrors.class.*`) and a link to the log entry. Null fields where the brief has none (older rows, person briefs).
+ */
+export function briefFailDetail(brief: { failClass?: string | null; failureId?: string | null } | null | undefined): { classKey: string | null; logUrl: string | null } {
+  const cls = brief?.failClass
+  return {
+    classKey: cls && /^[a-z_]{1,40}$/.test(cls) ? `aiErrors.class.${cls}` : null,
+    logUrl: brief?.failureId ? `/admin/ai-errors?id=${encodeURIComponent(brief.failureId)}` : null,
+  }
+}
 export function briefFailKey(reason: string | null): string {
   return `discussions.failReason.${reason && FAIL_REASONS.includes(reason) ? reason : 'ai_failed'}`
 }

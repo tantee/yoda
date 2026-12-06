@@ -2,7 +2,8 @@ import type { DiscussionBrief, DiscussionOption, PackEntry } from '@yoda/shared'
 import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AppDeps } from '../app.js'
-import { AiFailed, AiRefused, errorSummary, type BillingTarget } from '../ai/gateway.js'
+import { recordAiFailure } from '../ai/failures.js'
+import { AiFailed, AiRefused, errorSummary, retryableAiFailure, type BillingTarget } from '../ai/gateway.js'
 import { discussions, projects, workItems } from '../db/schema.js'
 import { currentEntries, SYSTEM_ME } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
@@ -26,40 +27,61 @@ export type BriefDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config'>
 const KEYS = ['a', 'b', 'c', 'd', 'e'] as const
 
 /**
- * What the model must return. Counts and key rules are refinements: checked on parse, not sent to the
- * provider (some providers reject `minItems` above 1). Lengths are clipped on store rather than refused.
+ * Tidies what a model sent before it is checked (1.54.1): options are re-keyed a, b, c, … by position (a missing,
+ * capitalised, duplicate or unknown key no longer fails the brief), missing pros / cons become empty, options past
+ * the fifth are dropped, and the recommended key follows its option (case-insensitive; unknown → null). Anything
+ * that is not an object passes through unchanged, for the schema to refuse.
  */
-export const BriefOutput = z
-  .object({
-    context: z.string().describe('Background a decider needs: the situation, constraints and what is at stake.'),
-    options: z
-      .array(
-        z.object({
-          key: z.enum(KEYS),
-          title: z.string(),
-          pros: z.string(),
-          cons: z.string(),
-        }),
-      )
-      .describe('2 to 5 options, keys a, b, c, … in order.'),
-    recommendation: z.string().describe('Which option you recommend and why, or why none can be recommended yet.'),
-    recommendedKey: z.enum(KEYS).nullable().describe('Key of the recommended option, or null.'),
-  })
-  .superRefine((v, ctx) => {
-    const keys = v.options.map((o) => o.key)
-    if (keys.length < 2 || keys.length > 5) ctx.addIssue({ code: 'custom', path: ['options'], message: '2 to 5 options' })
-    if (new Set(keys).size !== keys.length) ctx.addIssue({ code: 'custom', path: ['options'], message: 'duplicate keys' })
-    if (v.options.some((o) => !o.title.trim())) ctx.addIssue({ code: 'custom', path: ['options'], message: 'empty title' })
-    if (v.recommendedKey !== null && !keys.includes(v.recommendedKey)) {
-      ctx.addIssue({ code: 'custom', path: ['recommendedKey'], message: 'not an option key' })
-    }
-  })
+function normalizeBrief(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+  const v = raw as Record<string, unknown>
+  if (!Array.isArray(v.options)) return raw
+  const str = (x: unknown) => (typeof x === 'string' ? x : x == null ? '' : String(x))
+  const given = v.options.slice(0, KEYS.length).map((o) => (o && typeof o === 'object' ? (o as Record<string, unknown>) : { title: str(o) }))
+  const rec = typeof v.recommendedKey === 'string' ? v.recommendedKey.trim().toLowerCase() : null
+  const recIndex = rec ? given.findIndex((o) => str(o.key).trim().toLowerCase() === rec) : -1
+  return {
+    ...v,
+    options: given.map((o, i) => ({ key: KEYS[i], title: str(o.title), pros: str(o.pros), cons: str(o.cons) })),
+    recommendedKey: recIndex >= 0 ? KEYS[recIndex] : null,
+  }
+}
+
+/**
+ * What the model must return. Counts are refinements: checked on parse, not sent to the provider (some providers
+ * reject `minItems` above 1). Keys are tidied first (normalizeBrief); lengths are clipped on store rather than refused.
+ */
+export const BriefOutput = z.preprocess(
+  normalizeBrief,
+  z
+    .object({
+      context: z.string().describe('Background a decider needs: the situation, constraints and what is at stake.'),
+      options: z
+        .array(
+          z.object({
+            key: z.enum(KEYS),
+            title: z.string(),
+            pros: z.string(),
+            cons: z.string(),
+          }),
+        )
+        .describe('2 to 5 options, keys a, b, c, … in order.'),
+      recommendation: z.string().describe('Which option you recommend and why, or why none can be recommended yet.'),
+      recommendedKey: z.enum(KEYS).nullable().describe('Key of the recommended option, or null.'),
+    })
+    .superRefine((v, ctx) => {
+      const keys = v.options.map((o) => o.key)
+      if (keys.length < 2 || keys.length > 5) ctx.addIssue({ code: 'custom', path: ['options'], message: '2 to 5 options' })
+      if (v.options.some((o) => !o.title.trim())) ctx.addIssue({ code: 'custom', path: ['options'], message: 'empty title' })
+    }),
+)
 export type BriefOutput = z.infer<typeof BriefOutput>
 
 export const BRIEF_SYSTEM_PROMPT = [
   "You are the department's meeting assistant. Prepare a decision brief for the question below so the team can decide quickly.",
   'Write in the language of the question: Thai if the question is Thai, otherwise English.',
   'Use only the provided context. Do not invent facts, systems, people or requirements that are not in it.',
+  'The context may be only the question and a few details, with no discussion yet: that is enough. Base the options on the question, the details and common professional practice, state your assumptions in the context, and say what would help decide.',
   'Content marked [UNVERIFIED DRAFT] has not been confirmed by the team: treat it as unconfirmed.',
   'Give 2 to 5 distinct, realistic options with keys a, b, c, d, e in order, each with concrete pros and cons.',
   'Options already proposed by people are hints: keep, merge or refine them as you see fit.',
@@ -186,16 +208,32 @@ function toBrief(o: BriefOutput): DiscussionBrief {
     source: 'ai',
     status: 'ready',
     failReason: null,
+    failClass: null,
+    failureId: null,
   }
 }
 
-/** Failures that retrying cannot fix: the brief fails at once with this reason. */
-function permanentReason(err: unknown): string | null {
-  if (err instanceof AiRefused) return err.reason === 'unpriced_model' ? 'ai_unavailable' : err.reason
-  if (err instanceof AiFailed && err.reason === 'not_configured') return 'ai_unavailable'
-  // Cut off at the output limit: a retry would cost as much and end the same way.
-  if (err instanceof AiFailed && err.reason === 'truncated') return 'ai_failed'
-  return null
+/**
+ * What people see for a failure (`failReason`) and whether the job should leave it to the queue to try again later.
+ * The gateway already retried an unusable answer or a short provider hiccup once (1.54.1), so only a transient
+ * provider error (timeout, rate limit, overload, network, 5xx) goes back to the queue; anything else fails at once.
+ */
+function failureOf(err: unknown): { reason: string; errorClass: string | null; failureId: string | null; transient: boolean } {
+  if (err instanceof AiRefused) {
+    return { reason: err.reason === 'unpriced_model' ? 'ai_unavailable' : err.reason, errorClass: err.errorClass, failureId: err.failureId, transient: false }
+  }
+  if (err instanceof AiFailed) {
+    const cls = err.errorClass
+    const unavailable = cls === 'not_configured' || cls === 'auth' || cls === 'unpriced_model'
+    return {
+      reason: unavailable ? 'ai_unavailable' : 'ai_failed',
+      errorClass: cls,
+      failureId: err.failureId,
+      transient: err.reason === 'provider_error' && retryableAiFailure(err),
+    }
+  }
+  // Not an AI error (a database hiccup while building the prompt): the queue retries it.
+  return { reason: 'ai_failed', errorClass: 'internal', failureId: null, transient: true }
 }
 
 /**
@@ -223,10 +261,15 @@ async function settle(
   })
 }
 
-const failBrief = (deps: BriefDeps, id: string, reason: string) =>
-  settle(deps, id, { id: null, kind: 'system' }, (b) => ({ ...b, status: 'failed', failReason: reason }), 'discussion.brief_failed', {
-    reason,
-  })
+const failBrief = (deps: BriefDeps, id: string, f: { reason: string; errorClass: string | null; failureId: string | null }) =>
+  settle(
+    deps,
+    id,
+    { id: null, kind: 'system' },
+    (b) => ({ ...b, status: 'failed', failReason: f.reason, failClass: f.errorClass, failureId: f.failureId }),
+    'discussion.brief_failed',
+    { reason: f.reason, payload: { errorClass: f.errorClass, failureId: f.failureId } },
+  )
 
 /**
  * `discussion-brief` job: prepares the AI brief (context, 2–5 options with pros / cons, recommendation) of an
@@ -256,10 +299,13 @@ export async function runBrief(
     const brief = toBrief(object)
     await settle(deps, id, { id: null, kind: 'ai' }, () => brief, 'discussion.brief_ready', { payload: { model } })
   } catch (err) {
-    const reason = permanentReason(err)
-    if (reason) return failBrief(deps, id, reason)
-    if (!run.isFinalAttempt) throw err
-    console.warn(`discussion-brief ${id}: giving up after the final attempt: ${errorSummary(err)}`)
-    await failBrief(deps, id, 'ai_failed')
+    const f = failureOf(err)
+    if (f.transient && !run.isFinalAttempt) throw err
+    console.warn(`discussion-brief ${id}: failed (${f.errorClass ?? 'unknown'}${f.failureId ? `, request ${f.failureId}` : ''}): ${errorSummary(err)}`)
+    // An error outside the gateway is not in the AI failure log yet: record it, so the brief still links to a reason.
+    if (!f.failureId && !(err instanceof AiFailed) && !(err instanceof AiRefused)) {
+      f.failureId = await recordAiFailure(deps.db, { feature: 'brief', job: 'draft', projectId: d.projectId }, { errorClass: 'internal', message: errorSummary(err) })
+    }
+    await failBrief(deps, id, f)
   }
 }

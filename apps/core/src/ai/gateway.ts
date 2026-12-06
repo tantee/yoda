@@ -1,6 +1,7 @@
-import { embedMany, isStepCount, Output, streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai'
+import { asSchema, embedMany, isStepCount, Output, streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai'
 import { AiErrorClass, minReasoning, USAGE_FEATURES, type AiUsage, type ChatStopReason, type ProjectAiUsage, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
 import { providerErrorClass, recordAiFailure } from './failures.js'
+import { cleanThinking, jsonInstruction, parseObject } from './json-output.js'
 import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
 import type { Config } from '../config.js'
@@ -294,6 +295,21 @@ export function runDiagnostics(d: {
     .join('; ')
 }
 
+/**
+ * Whether one more attempt of a text or structured-output call may succeed (1.54.1): an unusable answer (empty, no object
+ * that fits, cut off) or a transient provider error (timeout, rate limit, overload, network, a 5xx or no status).
+ * Never a 4xx (a bad request stays bad), auth, configuration or abort.
+ */
+export function retryableAiFailure(err: AiFailed): boolean {
+  if (err.reason === 'empty_output' || err.reason === 'invalid_output' || err.reason === 'truncated') return true
+  if (err.reason !== 'provider_error') return false
+  const cls = err.errorClass
+  if (cls === 'timeout' || cls === 'rate_limited' || cls === 'overloaded' || cls === 'network') return true
+  if (cls !== 'provider_error') return false
+  const status = (err.providerError as { statusCode?: unknown; status?: unknown } | undefined)?.statusCode ?? (err.providerError as { status?: unknown } | undefined)?.status
+  return typeof status !== 'number' || status >= 500
+}
+
 const billedProject = (b: BillingTarget): string | null => ('projectId' in b ? b.projectId : null)
 
 /** Cost and call count for the current Asia/Bangkok calendar month. */
@@ -378,9 +394,42 @@ export class AiGateway {
     return !!this.deps.models.ids[job] && !!this.deps.models[job]
   }
 
-  /** One text answer. `feature` names the caller in the failure log. */
+  /**
+   * One text answer. `feature` names the caller in the failure log. Like generateObject (1.54.1): room and a low
+   * effort for models that think by default, `<think>` blocks stripped, and one retry of an empty answer or a
+   * transient provider error.
+   */
   generateText(input: Parameters<AiGateway['generateTextCall']>[0] & CallSite): Promise<{ text: string; model: string }> {
-    return this.tracked(input, input.job, input.projectId, () => this.generateTextCall(input))
+    return this.tracked(input, input.job, input.projectId, () => this.retryOnce(input.signal, (extraRoom) => this.generateTextCall(input, { extraRoom })))
+  }
+
+  /** Runs `call`, and once more when the first attempt failed in a way a retry may fix (retryableAiFailure). */
+  private async retryOnce<T>(signal: AbortSignal | undefined, call: (extraRoom: boolean) => Promise<T>): Promise<T> {
+    let first: AiFailed | null = null
+    for (;;) {
+      try {
+        return await call(first?.reason === 'truncated')
+      } catch (err) {
+        if (first === null && err instanceof AiFailed && retryableAiFailure(err) && !signal?.aborted) {
+          first = err
+          continue
+        }
+        if (first && err instanceof AiFailed) err.message = `${err.message}; after 2 attempts (first: ${first.message})`
+        throw err
+      }
+    }
+  }
+
+  /** How a call on `job` handles thinking it was not asked for: room on top of the answer, OpenRouter a low effort. */
+  private implicitThinking(job: 'draft' | 'fast', maxOutputTokens: number | undefined, extraRoom: boolean) {
+    const kind = this.deps.models.reasoningKinds?.[job]
+    const thinks = kind === 'openrouter' || kind === 'openai'
+    const level: ReasoningLevel = thinks ? (extraRoom ? 'medium' : 'low') : 'off'
+    return {
+      maxOutputTokens: outputLimit(maxOutputTokens, level),
+      callOptions: kind === 'openrouter' ? reasoningCallOptions(kind, 'low') : {},
+      label: kind === 'openrouter' ? 'low' : thinks ? 'default' : 'off',
+    }
   }
 
   private async generateTextCall(input: {
@@ -391,35 +440,43 @@ export class AiGateway {
     prompt: string
     maxOutputTokens?: number
     signal?: AbortSignal
-  }): Promise<{ text: string; model: string }> {
+  }, attempt: { extraRoom?: boolean } = {}): Promise<{ text: string; model: string }> {
     const { models } = this.deps
     const spec = models.ids[input.job]
     const lm = models[input.job]
     if (!spec || !lm) throw new AiFailed('not_configured')
     const { provider, model } = parseModelId(spec)
     await this.guard(input.projectId, input.taskId ?? null, model, input.job)
+    const thinking = this.implicitThinking(input.job, input.maxOutputTokens, !!attempt.extraRoom)
 
     let text: string
+    let reasoningLength: number
     let inTok: number
     let outTok: number
+    let reasoningTok: number | null
+    let finishReason: string
     let streamError: unknown
     try {
       const result = streamText({
         model: lm,
         system: input.system,
         prompt: input.prompt,
-        maxOutputTokens: input.maxOutputTokens,
+        maxOutputTokens: thinking.maxOutputTokens,
         maxRetries: 1,
         abortSignal: input.signal,
+        ...thinking.callOptions,
         onError: ({ error }) => {
           streamError = error
         },
       })
-      text = await result.text
+      text = cleanThinking(await result.text)
+      reasoningLength = ((await result.reasoningText) ?? '').length
       const usage = await result.totalUsage
+      finishReason = await result.finishReason
       if (streamError) throw streamError
       inTok = usage.inputTokens ?? 0
       outTok = usage.outputTokens ?? 0
+      reasoningTok = usage.outputTokenDetails?.reasoningTokens ?? null
     } catch (err) {
       if (input.signal?.aborted) return this.abort(input, provider, model, null, null)
       const e = streamError ?? err
@@ -432,8 +489,13 @@ export class AiGateway {
     // Past this point errors (e.g. DB failures while logging) are not provider errors.
     if (!text.trim()) {
       // Billed even though unusable: keep tokens and cost.
-      await this.log(input, provider, model, inTok, outTok, false, 'empty_output')
-      throw new AiFailed('empty_output')
+      // Thought until the limit without a word of answer: `truncated` (retried once with more room).
+      const reason = finishReason === 'length' ? 'truncated' : 'empty_output'
+      await this.log(input, provider, model, inTok, outTok, false, reason)
+      throw new AiFailed(
+        reason,
+        `${reason}: no answer text; reasoning ${reasoningLength} chars; finish ${finishReason}; tokens in ${inTok} out ${outTok}${reasoningTok ? ` (reasoning ${reasoningTok})` : ''}; max output ${thinking.maxOutputTokens ?? 'default'}, reasoning ${thinking.label}`,
+      )
     }
     await this.log(input, provider, model, inTok, outTok, true, null)
     await this.warnIfNeeded(input.projectId, input.taskId ?? null)
@@ -442,27 +504,36 @@ export class AiGateway {
 
   /**
    * Structured output: the model answers with JSON for `schema` (its refinements are checked too, though they
-   * are not sent to the provider). Output that does not parse or validate is billed and logged as
-   * `invalid_output` (AiFailed('invalid_output'): retrying may help); output cut off at `maxOutputTokens` as
- * `truncated` (AiFailed('truncated'): retrying would not help). Same guard, abort and logging as
-   * generateText.
+   * are not sent to the provider). The answer is read leniently (1.54.1, see json-output.ts): the schema goes in the
+   * system prompt as well (OpenAI-compatible providers such as OpenRouter get no schema otherwise), a code fence, text
+   * around the object, a `<think>` block or an answer only in the reasoning field still parse. Models that think by
+   * default (OpenRouter, OpenAI reasoning models) get room for it on top of `maxOutputTokens`, and OpenRouter a low
+   * effort. Failures: `empty_output` (no answer), `invalid_output` (no object that fits), `truncated` (cut off at the
+   * limit with no usable object) and provider errors. Retrying may help with all of these but a 4xx / auth error,
+   * so one failed attempt is retried at once (after a truncation, with more room). Every attempt is an ai_calls row;
+   * the AI failure log gets the final failure, with a message that says what happened (never the model's text).
    */
   generateObject<T>(input: Parameters<AiGateway['generateObjectCall']>[0] & { schema: ZodType<T, ZodTypeDef, unknown> } & CallSite): Promise<{ object: T; model: string }> {
-    return this.tracked(input, input.job, billedProject(input.billing), () => this.generateObjectCall<T>(input))
+    return this.tracked(input, input.job, billedProject(input.billing), () =>
+      this.retryOnce(input.signal, (extraRoom) => this.generateObjectCall<T>(input, { extraRoom })),
+    )
   }
 
-  private async generateObjectCall<T>(input: {
-    job: 'draft' | 'fast'
-    billing: BillingTarget
-    system: string
-    prompt: string
-    schema: ZodType<T, ZodTypeDef, unknown>
-    maxOutputTokens?: number
-    signal?: AbortSignal
-    /** The task it is about (task views phase B), logged with the call. */
-    taskId?: string | null
-    feature?: string
-  }): Promise<{ object: T; model: string }> {
+  private async generateObjectCall<T>(
+    input: {
+      job: 'draft' | 'fast'
+      billing: BillingTarget
+      system: string
+      prompt: string
+      schema: ZodType<T, ZodTypeDef, unknown>
+      maxOutputTokens?: number
+      signal?: AbortSignal
+      /** The task it is about (task views phase B), logged with the call. */
+      taskId?: string | null
+      feature?: string
+    },
+    attempt: { extraRoom?: boolean } = {},
+  ): Promise<{ object: T; model: string }> {
     const { models } = this.deps
     const spec = models.ids[input.job]
     const lm = models[input.job]
@@ -472,30 +543,42 @@ export class AiGateway {
     await this.guard(projectId, input.taskId ?? null, model, input.job)
     const logInput = { job: input.job, projectId, taskId: input.taskId ?? null, feature: input.feature ?? null }
 
+    // Models that think by default count it against the output limit: give them room, and OpenRouter a low effort.
+    const { maxOutputTokens, callOptions, label } = this.implicitThinking(input.job, input.maxOutputTokens, !!attempt.extraRoom)
+    const jsonSchema = await asSchema(input.schema).jsonSchema
+
     let result
+    let text: string
+    let reasoningText: string
     let inTok: number
     let outTok: number
+    let reasoningTok: number | null
     let finishReason: string
+    let servedModel: string | null
     let streamError: unknown
     try {
       result = streamText({
         model: lm,
-        system: input.system,
+        system: `${input.system}\n\n${jsonInstruction(jsonSchema)}`,
         prompt: input.prompt,
         output: Output.object({ schema: input.schema }),
-        maxOutputTokens: input.maxOutputTokens,
+        maxOutputTokens,
         maxRetries: 1,
         abortSignal: input.signal,
+        ...callOptions,
         onError: ({ error }) => {
           streamError = error
         },
       })
-      await result.text
+      text = await result.text
+      reasoningText = (await result.reasoningText) ?? ''
       const usage = await result.totalUsage
       finishReason = await result.finishReason
+      servedModel = (await result.response).modelId ?? null
       if (streamError) throw streamError
       inTok = usage.inputTokens ?? 0
       outTok = usage.outputTokens ?? 0
+      reasoningTok = usage.outputTokenDetails?.reasoningTokens ?? null
     } catch (err) {
       if (input.signal?.aborted) return this.abort(logInput, provider, model, null, null)
       const e = streamError ?? err
@@ -504,22 +587,30 @@ export class AiGateway {
       throw new AiFailed('provider_error', message, e)
     }
     if (input.signal?.aborted) return this.abort(logInput, provider, model, inTok, outTok)
-    if (finishReason === 'length') {
-      // Hit maxOutputTokens: asking again with the same limit would cost as much and end the same way.
-      await this.log(logInput, provider, model, inTok, outTok, false, 'truncated')
-      throw new AiFailed('truncated')
-    }
-    let object: T
-    try {
-      object = await result.output
-    } catch {
-      // Billed even though unusable: keep tokens and cost. The parse error may quote model output: not logged.
-      await this.log(logInput, provider, model, inTok, outTok, false, 'invalid_output')
-      throw new AiFailed('invalid_output')
+    // Past this point errors (e.g. DB failures while logging) are not provider errors.
+    const parsed = parseObject(input.schema, text, reasoningText)
+    if (!parsed.ok) {
+      // Cut off at the limit: whatever came is unusable. Billed even though unusable: keep tokens and cost.
+      const reason = finishReason === 'length' ? 'truncated' : parsed.problem === 'empty' ? 'empty_output' : 'invalid_output'
+      const why = reason === 'truncated' ? `cut off at the output limit (${parsed.detail})` : parsed.detail
+      await this.log(logInput, provider, model, inTok, outTok, false, reason)
+      throw new AiFailed(
+        reason,
+        [
+          `${reason}: ${why}`,
+          `text ${text.trim().length} chars, reasoning ${reasoningText.length} chars`,
+          `finish ${finishReason}`,
+          `tokens in ${inTok} out ${outTok}${reasoningTok ? ` (reasoning ${reasoningTok})` : ''}`,
+          `max output ${maxOutputTokens ?? 'default'}, reasoning ${label}`,
+          servedModel && servedModel !== model ? `served by ${servedModel}` : null,
+        ]
+          .filter(Boolean)
+          .join('; '),
+      )
     }
     await this.log(logInput, provider, model, inTok, outTok, true, null)
     await this.warnIfNeeded(projectId, input.taskId ?? null)
-    return { object, model }
+    return { object: parsed.object, model }
   }
 
   /**

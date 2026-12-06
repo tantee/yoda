@@ -226,7 +226,7 @@ describe('discussions', () => {
     expect(bad.statusCode).toBe(422)
     const ok = await call(dev, 'PUT', `/discussions/${d.id}/brief`, edit)
     expect(ok.statusCode).toBe(200)
-    expect(ok.json().brief).toEqual({ ...edit, source: 'person', status: 'ready', failReason: null })
+    expect(ok.json().brief).toEqual({ ...edit, source: 'person', status: 'ready', failReason: null, failClass: null, failureId: null })
     expect((await call(pm, 'PUT', `/discussions/${d.id}/brief`, { ...edit, recommendedKey: null })).statusCode).toBe(200)
     expect((await call(admin, 'PUT', `/discussions/${d.id}/brief`, edit)).statusCode).toBe(200)
   })
