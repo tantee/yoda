@@ -6,7 +6,8 @@ import type { PublicConfig } from '@yoda/shared'
  */
 
 /** Pages that never touch Keycloak, so they work while sign-in is unset, wrong or down (spike §2.3). */
-const LOCAL_AUTH_PREFIXES = ['/setup', '/recovery']
+// `/_mockups`: the dev server's design mockups (nuxt.config.ts), which have no sign-in and no data from core.
+const LOCAL_AUTH_PREFIXES = ['/setup', '/recovery', ...(import.meta.env.DEV ? ['/_mockups'] : [])]
 
 export function isLocalAuthPath(path: string): boolean {
   return LOCAL_AUTH_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))

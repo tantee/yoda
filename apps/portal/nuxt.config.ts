@@ -17,6 +17,19 @@ export default defineNuxtConfig({
   },
   modules: [
     '@nuxtjs/i18n',
+    // Design mockups (docs/design/task-views-proposal.md): /_mockups/... pages with sample data and no sign-in, for
+    // screenshots. Registered by `nuxt dev` only, never in a build.
+    (_options, nuxt) => {
+      if (!nuxt.options.dev) return
+      nuxt.hook('pages:extend', (pages) => {
+        pages.push({
+          name: 'mockup-task-views',
+          path: '/_mockups/task-views/:view?',
+          file: fileURLToPath(new URL('./app/mockups/task-views/TaskViewsMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
+      })
+    },
     // Tree-shaken Vuetify: only the components and directives the templates use are bundled.
     // Styles compile from SASS with the design settings (fonts, type scale, no uppercase).
     (_options, nuxt) => {
