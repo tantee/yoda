@@ -15,7 +15,7 @@ import type { Db, Tx } from '../db/client.js'
 import { agentRuns, agentTasks, codeHostConnections, discussions, events, people, projectMembers, projectRepos, projects, runners, runnerSettings, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { monthUsage } from '../ai/gateway.js'
 import { minutesUse, overBudget } from '../agent-tasks/budget.js'
-import { agentRunnerBlock, agentTaskBlock, endAgentRun, lockAgentTask, type GateRunner } from '../agent-tasks/runs.js'
+import { agentRunnerBlock, agentTaskBlock, endAgentRun, lockAgentTask, mockupWaitsForHome, type GateRunner } from '../agent-tasks/runs.js'
 import { requireDecider } from '../agent-tasks/service.js'
 import { ownerMayWrite } from '../agent-tasks/write.js'
 import { runWork, type WorkDeps } from '../work/context.js'
@@ -274,9 +274,13 @@ export async function runnerQueue(db: Db, me: Me, now = new Date()): Promise<Run
           ? { code: 'work_item_not_active' as const }
           : (agentTaskBlock(a, repos, row.writeRepos) ??
             ((await spentMinutes(a.projectId)) ? { code: 'minutes_budget' as const } : (await spentAi(a.projectId)) ? { code: 'ai_budget' as const } : null))
+      // A UI mockup revision waits for the runner that holds the earlier round (1.52).
+      const home = own ? null : await mockupWaitsForHome(db, a, null, now)
       reasons = own
         ? [own]
-        : await runnerReasons(list, globalPaused, allowPersonal, now, async (r) => {
+        : home
+          ? [{ code: 'waiting_for_home_runner', runner: home.runner, runnerId: home.runnerId, until: home.until.toISOString() }]
+          : await runnerReasons(list, globalPaused, allowPersonal, now, async (r) => {
             if (!r.row.capabilities.includes('agent')) return { code: 'runner_no_capability', capability: 'agent' }
             if (!ownerSees(r, a.projectId)) return { code: 'runner_not_member' }
             if (r.row.mode === 'on-demand') return { code: 'runner_on_demand' }

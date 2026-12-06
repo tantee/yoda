@@ -19,6 +19,8 @@ const props = defineProps<{
   /** May start an agent task: staff who can see the project (the page decides; the server checks again). */
   canAsk: boolean
   canManage: boolean
+  /** The task designs screens (1.52, `TemplateTask.uiMockup`): offer "ให้ runner ออกแบบหน้าจอ". */
+  uiMockup?: boolean
 }>()
 
 const emit = defineEmits<{ applied: [] }>()
@@ -32,6 +34,13 @@ const error = ref('')
 const loadFailure = ref<unknown>(null)
 const busyId = ref<string | null>(null)
 const dialogOpen = ref(false)
+/** The preset the dialog opens with (the design action preselects the UI mockup). */
+const dialogPreset = ref<string | null>(null)
+const offerMockup = computed(() => !!props.uiMockup && presets.value.some(p => !p.id && p.key === 'ui-mockup'))
+function ask(preset: string | null) {
+  dialogPreset.value = preset
+  dialogOpen.value = true
+}
 const editing = ref<AgentTask | null>(null)
 /** The result being applied to the work item ("ใช้ผลนี้กับงาน", 1.50.0). */
 const applying = ref<AgentTask | null>(null)
@@ -95,9 +104,14 @@ watch(() => props.workItemId, load)
       <h2 id="agent-panel-title" class="text-subtitle-1 mb-0">
         {{ t('agentTasks.title') }} <span v-if="tasks.length" class="agent-panel__count tabular-nums">{{ tasks.length }}</span>
       </h2>
-      <v-btn v-if="showAsk" variant="outlined" color="primary" size="small" prepend-icon="mdi-robot-outline" data-testid="agent-ask" @click="dialogOpen = true">
-        {{ t('agentTasks.ask') }}
-      </v-btn>
+      <div v-if="showAsk" class="d-flex flex-wrap ga-2">
+        <v-btn v-if="offerMockup" variant="outlined" color="primary" size="small" prepend-icon="mdi-monitor-cellphone" data-testid="agent-ask-mockup" @click="ask('ui-mockup')">
+          {{ t('agentTasks.mockup.ask') }}
+        </v-btn>
+        <v-btn variant="outlined" color="primary" size="small" prepend-icon="mdi-robot-outline" data-testid="agent-ask" @click="ask(null)">
+          {{ t('agentTasks.ask') }}
+        </v-btn>
+      </div>
     </div>
     <v-card>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="ma-3" closable data-testid="agent-error" @click:close="error = ''">{{ error }}</v-alert>
@@ -133,7 +147,7 @@ watch(() => props.workItemId, load)
     </v-card>
  <AgentConfirmDialog v-if="editing" v-model="editOpen" :task="editing" @confirm="(b) => { const x = editing!; editing = null; void act(x, 'confirm', b) }" />
     <AgentApplyDialog v-if="applying" v-model="applyOpen" :task="applying" @applied="() => { void load(); emit('applied') }" />
-    <AgentTaskDialog v-model="dialogOpen" :work-item-id="workItemId" :project-id="projectId" :task-id="taskId" @created="created" />
+    <AgentTaskDialog v-model="dialogOpen" :work-item-id="workItemId" :project-id="projectId" :task-id="taskId" :initial-preset="dialogPreset" @created="created" />
   </section>
 </template>
 

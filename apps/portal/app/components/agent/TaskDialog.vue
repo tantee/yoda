@@ -25,6 +25,8 @@ const props = defineProps<{
   projects?: { id: string; name: string }[]
   /** From the agenda page: the meeting, preselected (with the agenda preset). */
   agendaId?: string | null
+  /** A built-in preset to preselect (the design step's "ให้ runner ออกแบบหน้าจอ": `ui-mockup`). */
+  initialPreset?: string | null
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; created: [task: AgentTask] }>()
 
@@ -82,7 +84,9 @@ watch(preset, (p) => {
 })
 const isMeeting = computed(() => !!preset.value && !preset.value.id && (MEETING_AGENT_PRESETS as readonly string[]).includes(preset.value.key))
 const needsFiles = computed(() => !!preset.value && !preset.value.id && (FILE_INPUT_AGENT_PRESETS as readonly string[]).includes(preset.value.key))
-const formatItems = computed(() => (preset.value?.formats ?? []).map(f => ({ value: f, title: t(`agentTasks.format.${f}`) })))
+/** A UI mockup hands back all its formats (screenshots, zip, note, video): no format to choose. */
+const isMockup = computed(() => !!preset.value && !preset.value.id && preset.value.key === 'ui-mockup')
+const formatItems = computed(() => (isMockup.value ? [] : (preset.value?.formats ?? [])).map(f => ({ value: f, title: t(`agentTasks.format.${f}`) })))
 const fileItems = computed(() => files.value.filter(f => !f.noAi).map(f => ({ value: f.id, title: f.fileName })))
 const meetingItems = computed(() => meetings.value.map(a => ({ value: a.id, title: `${a.title} · ${new Date(a.meetingAt).toLocaleDateString(locale.value === 'th' ? 'th-TH' : 'en-GB')}` })))
 const inputsOk = computed(() => (!needsFiles.value || inputIds.value.length > 0) && (!isMeeting.value || !!meeting.value))
@@ -129,7 +133,7 @@ async function prepare() {
     repos.value = rs
     files.value = fs
     meetings.value = ms.slice(0, 30)
-    const first = props.agendaId && ps.some(p => p.key === 'agenda' && !p.id) ? 'agenda' : 'explore'
+    const first = props.initialPreset && ps.some(p => p.key === props.initialPreset && !p.id) ? props.initialPreset : props.agendaId && ps.some(p => p.key === 'agenda' && !p.id) ? 'agenda' : 'explore'
     presetKey.value = ps.some(p => p.key === first && !p.id) ? first : (ps[0] ? choiceOf(ps[0]) : 'custom')
     const p = ps.find(x => choiceOf(x) === presetKey.value)
     if (p) {
@@ -258,6 +262,7 @@ async function submit() {
       :error-messages="tried && !goalOk ? [t('agentTasks.dialog.goalMissing')] : []"
       data-testid="agent-goal"
     />
+    <v-alert v-if="isMockup" type="info" variant="tonal" density="compact" class="mb-3" data-testid="agent-mockup-note">{{ t('agentTasks.mockup.dialogNote') }}</v-alert>
     <v-select
       v-if="formatItems.length"
       v-model="format"

@@ -38,7 +38,7 @@ export type AgentRoute = z.infer<typeof AgentRoute>
  * Files an agent task may hand back (§9, phase 4): text formats any runner (and, for Markdown, the gateway) can
  * write; office formats and PDF renders need a runner with the `office` tool tag (LibreOffice or similar).
  */
-export const ArtifactFormat = z.enum(['md', 'html', 'svg', 'mermaid', 'csv', 'pdf', 'docx', 'pptx', 'xlsx'])
+export const ArtifactFormat = z.enum(['md', 'html', 'svg', 'mermaid', 'csv', 'pdf', 'docx', 'pptx', 'xlsx', 'png', 'zip', 'webm'])
 export type ArtifactFormat = z.infer<typeof ArtifactFormat>
 export const OFFICE_ARTIFACT_FORMATS = ['pdf', 'docx', 'pptx', 'xlsx'] as const satisfies readonly ArtifactFormat[]
 /** The content type an artifact of each format is stored with. */
@@ -52,7 +52,13 @@ export const ARTIFACT_CONTENT_TYPES: Record<ArtifactFormat, string> = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  png: 'image/png',
+  zip: 'application/zip',
+  webm: 'video/webm',
 }
+/** Formats shown as pictures in a task's gallery (UI mockup screenshots, 1.52). */
+export const IMAGE_ARTIFACT_FORMATS = ['png', 'svg'] as const satisfies readonly ArtifactFormat[]
+export const isImageArtifact = (format: string): boolean => (IMAGE_ARTIFACT_FORMATS as readonly string[]).includes(format)
 /** The format a file name's extension stands for (`.mmd` / `.mermaid` → mermaid, `.markdown` → md); null when none. */
 export function artifactFormatOf(fileName: string): ArtifactFormat | null {
   const ext = /\.([a-z0-9]+)$/i.exec(fileName)?.[1]?.toLowerCase() ?? ''
@@ -63,6 +69,10 @@ export function artifactFormatOf(fileName: string): ArtifactFormat | null {
 /** One artifact file: at most 20 MB (§7); at most this many files per task. */
 export const ARTIFACT_MAX_BYTES = 20 * 1024 * 1024
 export const ARTIFACT_MAX_FILES = 10
+/** A UI mockup hands back two screenshots per screen, the prototype, a note and a video: more files (1.52). */
+export const UI_MOCKUP_MAX_FILES = 30
+/** The most files a task of this preset may hand back. */
+export const artifactMaxFiles = (presetKey: string): number => (presetKey === 'ui-mockup' ? UI_MOCKUP_MAX_FILES : ARTIFACT_MAX_FILES)
 
 /**
  * Runner tool tags (§5.2): what the agent can use on a runner, as its operator declares them (`agentTools` in the
@@ -125,6 +135,7 @@ export const AgentPresetKey = z.enum([
   'research',
   'infra-change',
   'resolve-conflicts',
+  'ui-mockup',
 ])
 export type AgentPresetKey = z.infer<typeof AgentPresetKey>
 
@@ -151,6 +162,7 @@ export const STAFF_AGENT_PRESETS = [
   'analysis',
   'tests',
   'research',
+  'ui-mockup',
 ] as const satisfies readonly AgentPresetKey[]
 /**
  * Presets that write to a repository (phase 5, D4): a `yoda/agent-*` branch and a merge request in one repository
@@ -199,6 +211,8 @@ export type AgentPreset = {
   needs?: string[]
   /** Writes to one repository (a `yoda/agent-*` branch and a merge request): see `WRITE_AGENT_PRESETS`. */
   write?: boolean
+  /** Who may start it (default: staff, the secretary and workflow steps; a write preset: staff only). */
+  startableBy?: ('staff' | 'PM' | 'DEV' | 'SA' | 'secretary' | 'workflow')[]
 }
 
 /** Thai first, the portal's look: told to every agent that builds a file (§9). Details come from `get_artifact_template`. */
@@ -479,6 +493,33 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     maxCostUsd: 2,
     write: true,
   },
+  'ui-mockup': {
+    key: 'ui-mockup',
+    title: { th: 'ออกแบบหน้าจอ (UI mockup)', en: 'Design screens (UI mockup)' },
+    description: {
+      th: 'ออกแบบหน้าจอจากข้อกำหนดและการออกแบบ ให้เข้ากับหน้าตาและส่วนประกอบของระบบจริง แล้วส่งภาพหน้าจอ (เดสก์ท็อปและมือถือ) ต้นแบบ (zip) และบันทึกการออกแบบกลับมา ไม่แก้โค้ดใน repo',
+      en: 'Design the screens from the requirements and the design, matching the real app\'s look and components, and hand back screenshots (desktop and phone), the prototype (zip) and a design note. The repositories are read only.',
+    },
+    instructions: [
+      'You design the user interface the goal asks for, as a clickable static mockup. You never change the repositories: read them only.',
+      'First read the inputs: the requirements and design of the work item (the brief and the files in in/), then the UI stack and conventions of the repositories: the framework (e.g. Nuxt/Vue with Vuetify, or the project\'s component library), the design tokens (colours, spacing, fonts), the layout shell and two or three existing pages most like the new one. Use the project\'s knowledge for the team\'s UI rules. The mockup must look like it belongs in the real app.',
+      'Build the mockup in mock/ (next to in/ and out/): one self-contained HTML page per screen (mock/<screen-key>.html), plain HTML/CSS (and a little inline JS for tabs, dialogs or states) that mimics the project\'s components closely. Copy what you need (CSS variables, icon font names) inline: the pages are rendered with no network at all, so no CDN links, no external fonts or images (inline SVG or data: URLs instead). Pages must fit both 1440 px and 390 px widths.',
+      'Write mock/screens.json: {"screens":[{"key":"list","title":"รายการคำขอ","path":"list.html"}, …], "flow":["list","form","done"]}. Keys are lowercase words with dashes; at most 12 screens; "flow" (optional, at most 12 keys) is the click-through order for a short video. Show important states as their own screens or with ?state=… in the path (empty, error, validation, loading).',
+      'Synthetic data only: invented Thai names, numbers and dates that are obviously samples (e.g. "นายสมมติ ตัวอย่าง", HN 0000001). Never copy real patient, customer or staff data from any input, knowledge, log or database, even when it is in front of you.',
+      'Thai first: labels, buttons, messages and sample text in Thai when the project is Thai (English terms in parentheses where the team uses them), Thai dates (2 ธ.ค. 2569).',
+      'The runner renders mock/screens.json headless at desktop (1440×900) and phone (390×844) widths in its sandbox after you finish, and hands back the screenshots, mock/ as a zip and the video. Do not try to take screenshots yourself; do not install anything.',
+      'Write out/design-note.md (Thai first): the screens and what each is for, the fields (name, type, required, validation, sample), the states and messages, the navigation between screens, which existing components or pages you followed (`repo/path`), and the open questions for the team.',
+      'Report: a summary of the screens, the components you reused, and the open questions. Add every screen to the result note\'s "artifacts" with its title.',
+    ].join('\n'),
+    outputs: ['report', 'artifact'],
+    exec: false,
+    repos: true,
+    timeoutMinutes: 45,
+    maxCostUsd: 3,
+    formats: ['png', 'zip', 'md', 'webm'],
+    needs: ['browser'],
+    startableBy: ['DEV', 'SA', 'PM', 'workflow'],
+  },
   research: {
     key: 'research',
     title: { th: 'ค้นคว้าข้อมูล', en: 'Research' },
@@ -596,7 +637,7 @@ export const AgentPresetScope = z.enum(['built-in', 'department', 'project'])
 export type AgentPresetScope = z.infer<typeof AgentPresetScope>
 
 /** Who may start a preset (§3): staff by hand, or only PMs / DEVs of the project, the secretary, a workflow step. */
-export const AgentPresetStarter = z.enum(['staff', 'PM', 'DEV', 'secretary', 'workflow'])
+export const AgentPresetStarter = z.enum(['staff', 'PM', 'DEV', 'SA', 'secretary', 'workflow'])
 export type AgentPresetStarter = z.infer<typeof AgentPresetStarter>
 
 /** One box of a preset's form; its answer fills `{{key}}` in the goal template. */
@@ -783,6 +824,71 @@ export const AgentTaskShareInput = z
   .refine((v) => v.attachmentIds.length > 0 || !!v.summary, { message: 'share a file or a summary', path: ['summary'] })
 export type AgentTaskShareInput = z.input<typeof AgentTaskShareInput>
 
+/** A comment on one file a task handed back (a UI mockup screenshot, 1.52): reviewers comment per image. */
+export const ArtifactComment = z.object({
+  id: uuid,
+  agentTaskId: uuid,
+  attachmentId: uuid,
+  authorId: uuid,
+  authorName: z.string(),
+  body: z.string(),
+  /** The later round that was asked to address it ("แก้ตามคอมเมนต์"); null: still open. */
+  addressedBy: uuid.nullable(),
+  createdAt: z.string(),
+})
+export type ArtifactComment = z.infer<typeof ArtifactComment>
+
+/** `POST /agent-tasks/:id/artifact-comments`: a comment on one of the task's files. */
+export const ArtifactCommentInput = z.object({ attachmentId: uuid, body: z.string().trim().min(1).max(2000) })
+export type ArtifactCommentInput = z.infer<typeof ArtifactCommentInput>
+
+/**
+ * `POST /agent-tasks/:id/revise` ("แก้ตามคอมเมนต์", 1.52): a submitted UI mockup goes back to the same runner and
+ * agent session (affinity) with the open comments and an optional note, as a new round. Needs a comment or the note.
+ */
+export const AgentTaskRevise = z.object({ note: z.string().trim().max(2000).optional() })
+export type AgentTaskRevise = z.infer<typeof AgentTaskRevise>
+
+/** The most rounds a UI mockup may go through (each round costs runner minutes). */
+export const UI_MOCKUP_MAX_ROUNDS = 6
+
+/** Runners that render and capture UI mockups in their sandbox and keep the session for a revision (1.52). */
+export const UI_MOCKUP_RUNNER_VERSION = '1.52.0'
+/**
+ * After its agent, a UI mockup run renders: at most this long to prepare the renderer (install Playwright when the
+ * image has none) and this long to capture. Core adds both to the run's timeout grace, so it never ends a run that is
+ * still rendering.
+ */
+export const UI_MOCKUP_INSTALL_MINUTES = 10
+export const UI_MOCKUP_CAPTURE_MINUTES = 10
+export const UI_MOCKUP_RENDER_MINUTES = UI_MOCKUP_INSTALL_MINUTES + UI_MOCKUP_CAPTURE_MINUTES
+
+/** The widths the runner captures each screen at. */
+export const UI_MOCKUP_VIEWPORTS = {
+  desktop: { width: 1440, height: 900 },
+  phone: { width: 390, height: 844 },
+} as const
+
+/** `mock/screens.json`, written by the agent: the screens to capture and an optional click-through order. */
+export const UiMockupScreens = z.object({
+  screens: z
+    .array(
+      z.object({
+        key: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+        title: z.string().trim().min(1).max(120),
+        /** A page under mock/ (with an optional `?state=…`), never outside it. */
+        path: z
+          .string()
+          .max(200)
+          .regex(/^(?!\/)(?!.*\.\.)[A-Za-z0-9._\/-]+\.html(\?[A-Za-z0-9=&_-]{0,80})?$/),
+      }),
+    )
+    .min(1)
+    .max(12),
+  flow: z.array(z.string()).max(12).default([]),
+})
+export type UiMockupScreens = z.infer<typeof UiMockupScreens>
+
 export const AgentTask = z.object({
   id: uuid,
   projectId: uuid,
@@ -834,6 +940,13 @@ export const AgentTask = z.object({
   mergeRequest: AgentTaskMergeRequest.nullable().default(null),
   /** Its result applied to the work item ("ใช้ผลนี้กับงาน", 1.48.0): the draft, scheduled, applied, …; null: never drafted. */
   apply: AgentApplySummary.nullable().default(null),
+  /** A UI mockup round made from people's comments on an earlier round (1.52): that round, and this one's number. */
+  revisionOf: uuid.nullable().default(null),
+  round: z.number().int().min(1).default(1),
+  /** Comments people left on its files (UI mockup gallery, 1.52). */
+  commentCount: z.number().int().min(0).default(0),
+  /** A later round revising this one is on its way: this one waits for it (it stays shown meanwhile, 1.52). */
+  revisionInProgress: z.boolean().default(false),
 
   decidedByName: z.string().nullable(),
   decidedAt: z.string().nullable(),

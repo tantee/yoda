@@ -567,6 +567,40 @@ cases. Now:
 - **Editor checks.** The task panel shows what each task reads and its key output; an input from a later step, the
   task itself or one it already starts after is an error, and a code task that reads nothing is a warning.
 
+### Screen mockups from a runner (1.52)
+
+The design step can ask a runner to design the screens and show them as pictures, instead of describing them in text.
+
+![A mockup the preset rendered: a desktop screenshot of a list page with synthetic data](../images/ui-mockup-list-desktop.webp)
+
+- **Where.** On **ร่างการออกแบบ** (*Draft the design*) of the new-feature and software-change workflows (and any task
+  whose template sets `uiMockup`), the runner panel has **ให้ runner ออกแบบหน้าจอ**. It opens the runner dialog with
+  the **ออกแบบหน้าจอ (UI mockup)** preset; write what the screens are for. A DEV, SA or PM of the project may start it
+  (also from **ให้ runner ช่วย** anywhere on the item). A workflow can run it on every item: in the workflow editor,
+  make the task an agent step with the preset `ui-mockup`.
+- **What the runner does.** It reads the requirements and design inputs, the project's UI stack and conventions
+  (the framework and component library, design tokens, similar existing pages) and the knowledge, and builds the
+  screens as small static HTML pages that mimic the real app. It never changes the repositories. The runner then
+  opens every screen in a headless browser at desktop (1440 px) and phone (390 px) widths **in its sandbox
+  container**, with no network and no credentials, and hands back the screenshots, the prototype as a zip, a short
+  click-through video and a design note (screens, fields, states, validations, open questions).
+- **The gallery.** The result shows the screens desktop and phone side by side. Click a picture to see it large with
+  its comments; anyone on the project can comment on a picture while the result is shown.
+- **แก้ตามคอมเมนต์.** Press it (the person who asked, a PM, an admin, or for a workflow step its role) to send the open
+  comments, and an optional note, back as a new round (*รอบที่ 2*, …, at most 6). The runner that made the round
+  gets it first and continues the same folder and agent session; after the runner-affinity window any runner may
+  take it and starts from the earlier prototype. The earlier round stays shown until the new one is ready (*A new
+  round is being made from the comments*) and is set aside only then; if the new round fails or is cancelled, the
+  earlier round is still there to keep, discard or revise again, and its comments are open again.
+- **Keep, flow on, save.** Keeping the last round keeps its files on the work item (the earlier rounds' drafts go),
+  so the implement, review and verify steps get the approved screens with the item's files. **บันทึกเป็นสเปกหน้าจอ**
+  saves a kept mockup to knowledge as the screen spec: a draft document on the work item (the design note and the
+  screens) that people confirm, like other knowledge a runner writes.
+- **Guard rails.** Mockups use invented sample data only, never patient or staff data, and Thai labels when the
+  project is Thai. Nothing runs in a "do not send to AI" project, the rounds count against the project's runner
+  minutes and cost cap, and the work waits for a runner (1.52 or later) with the `browser` tool tag and a container
+  engine. Without a container the runner hands back the prototype and the note only, and says why.
+
 ### Shared work (งานส่วนกลาง) (1.43)
 
 Not every job belongs to a project: a report for the director, a question to look into, slides for a meeting, an

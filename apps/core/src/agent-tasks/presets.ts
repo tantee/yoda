@@ -66,7 +66,8 @@ export function builtIn(key: AgentPresetKey): ResolvedPreset {
     maxCostUsd: p.maxCostUsd,
     // `refresh` is the schedule's; a write preset only a person starts (phase 5: the secretary and workflow steps never
     // write); the other staff presets are open to everyone.
-    startableBy: key === 'refresh' ? [] : p.write ? ['staff'] : ['staff', 'secretary', 'workflow'],
+    // A preset may name its own starters (UI mockup: DEV, SA, PM and workflow steps).
+    startableBy: p.startableBy ?? (key === 'refresh' ? [] : p.write ? ['staff'] : ['staff', 'secretary', 'workflow']),
     formats: p.formats ?? [],
     needs: p.needs ?? [],
     fileTemplateKey: null,
@@ -122,7 +123,8 @@ function view(r: PresetRow): AgentPresetView {
 
 function builtInView(key: AgentPresetKey): AgentPresetView {
   const { title, description, outputs, exec, repos, timeoutMinutes, maxCostUsd, formats, needs } = AGENT_PRESETS[key]
-  return AgentPresetView.parse({ key, title, description, outputs, exec, repos, web: true, timeoutMinutes, maxCostUsd, formats: formats ?? [], needs: needs ?? [] })
+  const { startableBy } = builtIn(key)
+  return AgentPresetView.parse({ key, title, description, outputs, exec, repos, web: true, timeoutMinutes, maxCostUsd, formats: formats ?? [], needs: needs ?? [], startableBy })
 }
 
 /** The project's roles for `me` (admins count as PM). */
@@ -140,7 +142,8 @@ export function personMayStart(p: Pick<ResolvedPreset, 'startableBy'>, roles: st
   return (
     p.startableBy.includes('staff') ||
     (p.startableBy.includes('PM') && roles.includes('PM')) ||
-    (p.startableBy.includes('DEV') && roles.includes('DEV'))
+    (p.startableBy.includes('DEV') && roles.includes('DEV')) ||
+    (p.startableBy.includes('SA') && roles.includes('SA'))
   )
 }
 
@@ -153,14 +156,16 @@ const live = (projectId: string | null) =>
  */
 export async function listPresets(db: Conn, me: Me, projectId?: string): Promise<AgentPresetView[]> {
   if (!me.isStaff) throw forbidden()
-  const out = STAFF_AGENT_PRESETS.map(builtInView)
   if (projectId && !(await canSeeProject(db, me, projectId))) throw notFound()
+  const roles = projectId ? await rolesOf(db, me, projectId) : me.isAdmin ? ['PM'] : []
+  // In a project, a built-in preset with its own starters (UI mockup: DEV, SA, PM) is offered to those roles only;
+  // without one every built-in is listed (starting one checks the roles in the item's project).
+  const out = STAFF_AGENT_PRESETS.filter((k) => !projectId || personMayStart(builtIn(k), roles)).map(builtInView)
   const rows = await db
     .select()
     .from(agentPresets)
     .where(live(projectId ?? null))
     .orderBy(sql`${agentPresets.projectId} is not null`, asc(agentPresets.key))
-  const roles = projectId ? await rolesOf(db, me, projectId) : me.isAdmin ? ['PM'] : []
   for (const r of rows) if (personMayStart(fromRow(r), roles)) out.push(view(r))
   return out
 }

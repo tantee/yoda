@@ -725,7 +725,10 @@
       "apply_cancelled": "Automatic apply of the runner's result cancelled",
       "apply_discarded": "Draft apply of the runner's result discarded",
       "applied": "Runner's result applied to the work",
-      "apply_failed": "Automatic apply of the runner's result failed"
+      "apply_failed": "Automatic apply of the runner's result failed",
+      "commented": "Comment on a runner mockup screen",
+      "revised": "Runner mockup sent back from the comments",
+      "spec_saved": "Mockup saved as the screen spec"
     },
     "agent_preset": {
       "saved": "Agent preset saved",
@@ -4291,7 +4294,17 @@
       "file_used_twice": "One file cannot go on two tasks.",
       "question_not_open": "That question is closed.",
       "not_a_send_back_step": "The item cannot be sent back to that step.",
-      "not_scheduled": "No automatic apply is waiting."
+      "not_scheduled": "No automatic apply is waiting.",
+      "not_commentable": "Comments are open while the result is shown (submitted or kept).",
+      "not_a_task_file": "That file is not one of this task's files.",
+      "comment_addressed": "That comment was already sent to a later round.",
+      "not_a_mockup": "Only a UI mockup can do this.",
+      "too_many_rounds": "This mockup has had the most rounds allowed: keep or discard it.",
+      "nothing_to_revise": "Add a comment on a screen or a note first.",
+      "revision_in_progress": "A new round from the comments is on its way: wait for it, or cancel it first.",
+      "spec_already_saved": "This mockup was already saved as the screen spec.",
+      "waiting_for_home_runner": "Waiting for the runner that made the earlier round.",
+      "revised": "Revised: a newer round replaces it."
     },
     "monthMinutesOf": "Runner time this month: {n} of {budget} min",
     "presets": {
@@ -4308,7 +4321,8 @@
       "analysis": "Data analysis",
       "tests": "Write tests",
       "research": "Research",
-      "infra-change": "Infrastructure change"
+      "infra-change": "Infrastructure change",
+      "ui-mockup": "Design screens (UI mockup)"
     },
     "confirm": {
       "title": "Edit before starting",
@@ -4333,7 +4347,10 @@
       "pdf": "PDF",
       "docx": "Word (docx)",
       "pptx": "PowerPoint (pptx)",
-      "xlsx": "Excel (xlsx)"
+      "xlsx": "Excel (xlsx)",
+      "png": "Screenshots (PNG)",
+      "zip": "Prototype (zip)",
+      "webm": "Video (WebM)"
     },
     "agenda": {
       "title": "Runner help for this meeting",
@@ -4426,7 +4443,29 @@
         "cancelled": "Automatic apply cancelled: the draft waits for a person."
       }
     },
-    "loadError": "Could not load the agent tasks"
+    "loadError": "Could not load the agent tasks",
+    "mockup": {
+      "revising": "A new round is being made from the comments: this one stays until it is ready.",
+      "ask": "Have a runner design the screens",
+      "dialogNote": "The runner designs the screens to match the project's UI, renders them at desktop and phone widths in its sandbox, and hands back the screenshots, the prototype (zip), a design note and a short video. Sample data only.",
+      "gallery": "Screens",
+      "none": "No screenshot yet: see the report for why the screens were not rendered.",
+      "open": "Open {title} with its comments",
+      "round": "Round {n}",
+      "comments": "Comments",
+      "noComments": "No comments on this screen yet.",
+      "addComment": "Comment on this screen",
+      "send": "Comment",
+      "addressed": "sent to a later round",
+      "revise": "Revise from the comments ({n})",
+      "reviseTitle": "Revise from the comments",
+      "reviseIntro": "{n} open comment(s) go back to the same runner and agent session, which changes the mockup and renders it again as a new round. This round stays until the new one is ready, then it is set aside.",
+      "reviseNote": "Anything else to change (optional)",
+      "reviseSend": "Send to the runner",
+      "saveSpec": "Save as the screen spec",
+      "specSaved": "Saved to the project's knowledge",
+      "syntheticNote": "Mockups use sample data only. Comment on a screen to ask for changes."
+    }
   },
   "testEnv": {
     "title": "Test environment",

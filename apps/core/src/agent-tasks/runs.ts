@@ -5,6 +5,8 @@ import {
   AGENT_RUN_STRIKES,
   AvailableTask,
   INFRA_CHANGE_RUNNER_VERSION,
+  UI_MOCKUP_RENDER_MINUTES,
+  UI_MOCKUP_RUNNER_VERSION,
   olderVersion,
   splitAgentResult,
   type AgentResult,
@@ -28,6 +30,7 @@ import { asOwner, leaseFrom, nowOf, requireAnyLiveRun, type RunnerCtx, type Runn
 import { previousAttempts } from '../runners/handover.js'
 import { contactAt, deadAt, heldSecondsAt, heldThrough, holdAt, isHeld, isLive, liveAt } from '../runners/hold.js'
 import { checkSafeguards } from '../runners/safeguards.js'
+import { homeReady } from '../runners/sessions.js'
 import type { RunnerWorkDeps } from '../runners/work.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
@@ -45,11 +48,13 @@ import { publicFile } from '../runners/run-files.js'
 import { ownerMayWrite, recordWriteRefused, writeAllowed, writeRunner } from './write.js'
 import { infraChangeBrief, infraPlanSubmitted } from '../infra/changes.js'
 import { RESOLVE_RUNNER_VERSION, resolutionSubmitted, resolvePackInfo } from '../conflicts/service.js'
+import { applySkipReason, floorApprovalKeys, renderStepFiles, type Me, type StepFile, type StepFileLeftOut } from '@yoda/shared'
 
 /** May this runner plan infra changes (its agent gets `propose_infra_change`, runner 1.29+)? */
 const infraPlanRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, INFRA_CHANGE_RUNNER_VERSION)
 const resolveRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, RESOLVE_RUNNER_VERSION)
-import { applySkipReason, floorApprovalKeys, renderStepFiles, type Me, type StepFile, type StepFileLeftOut } from '@yoda/shared'
+/** May this runner capture UI mockups (render in its sandbox, keep the session for a revision; runner 1.52+)? */
+const mockupRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, UI_MOCKUP_RUNNER_VERSION)
 
 type RunRow = typeof agentRuns.$inferSelect
 /** A run of an agent task. */
@@ -163,6 +168,7 @@ export async function listAvailableAgentTasks(
     if (agentTaskBlock(a, own, writeRepos) || agentRunnerBlock(a, own, runner, ownerWrites.get(a.projectId) ?? false)) continue
     if (!spent.has(a.projectId)) spent.set(a.projectId, overBudget(await minutesUse(deps.db, a.projectId)))
     if (spent.get(a.projectId)) continue
+    if (await mockupWaitsForHome(deps.db, a, rc.runner.id, nowOf(deps))) continue
     const preset = taskPreset(a)
     out.push(
       AvailableTask.parse({
@@ -225,6 +231,8 @@ export function agentRunnerBlock(a: GateTask, repos: Pick<RepoRow, 'path' | 'web
   if (a.presetKey === 'infra-change' && !infraPlanRunner(r)) return { code: 'runner_version', version: INFRA_CHANGE_RUNNER_VERSION }
   // A conflict resolution needs a runner that merges, runs the checks and reports them (1.46+).
   if (a.presetKey === 'resolve-conflicts' && !resolveRunner(r)) return { code: 'runner_version', version: RESOLVE_RUNNER_VERSION }
+  // A UI mockup needs a runner that renders and captures it in its sandbox (1.52+).
+  if (a.presetKey === 'ui-mockup' && !mockupRunner(r)) return { code: 'runner_version', version: UI_MOCKUP_RUNNER_VERSION }
   // A write task: a runner that may write (`agent-write`, 1.27+, asking for them); its owner a DEV or PM of the project.
   if (isWriteTask(a)) {
     if (!r.write || !writeRunner(r)) return { code: 'runner_no_write' }
@@ -239,6 +247,21 @@ export function agentRunnerBlock(a: GateTask, repos: Pick<RepoRow, 'path' | 'web
   // A template to fill needs a runner that copies it into in/templates/ (runner-step-files §4, 1.30+), unless run text only.
   if (!r.files && a.fileTemplateId && !a.textOnly) return { code: 'runner_version', version: '1.30' }
   return null
+}
+
+/**
+ * A UI mockup revision (1.52) waits for the runner that made the earlier round (it keeps the mockup folder and the
+ * agent session) while its window lasts and that runner could take it now; any runner after that. Who and until when.
+ */
+export async function mockupWaitsForHome(
+  db: RunnerDeps['db'] | Tx,
+  a: Pick<AgentTaskRow, 'homeRunnerId' | 'homeUntil' | 'projectId'>,
+  runnerId: string | null,
+  now: Date,
+): Promise<{ runner: string; runnerId: string; until: Date } | null> {
+  if (!a.homeRunnerId || a.homeRunnerId === runnerId || !a.homeUntil || a.homeUntil <= now) return null
+  const home = await homeReady(db, a.homeRunnerId, a.projectId, now, 'agent')
+  return home ? { runner: home.name, runnerId: home.id, until: a.homeUntil } : null
 }
 
 /** Locks the agent task's project (share) and the task row, in that order. */
@@ -279,6 +302,9 @@ export async function claimAgentTask(
     if (row.state !== 'queued' || row.route !== 'runner') throw invalidState('task_unavailable')
     if (row.presetKey === 'infra-change' && !infraPlanRunner(runner)) throw invalidState('task_unavailable')
     if (row.presetKey === 'resolve-conflicts' && !resolveRunner(runner)) throw invalidState('task_unavailable')
+    if (row.presetKey === 'ui-mockup' && !mockupRunner(runner)) throw invalidState('task_unavailable')
+    // A revision round goes to the runner that holds the earlier round's session first (affinity, 1.52).
+    if (await mockupWaitsForHome(tx, row, runner.id, now)) throw invalidState('waiting_for_home_runner')
     // A template needs a runner that copies it into in/templates/ (runner 1.30+), unless run text only.
     if (!opts.files && row.fileTemplateId && !row.textOnly) throw invalidState('runner_no_files')
     if (row.workItemId) {
@@ -361,6 +387,13 @@ export type AgentPackInfo = {
   /** Its files for in/ (runner 1.30+; the template under `templates/`), and what was left out. */
   files: StepFile[]
   filesLeftOut: StepFileLeftOut[]
+  /**
+   * A UI mockup (1.52): the runner renders `mock/screens.json` headless in its sandbox and hands back the screenshots,
+   * the prototype zip and a video (only in a container: never on the runner's own machine). `revisionOf`: the earlier
+   * round whose mockup folder and agent session the runner continues when it kept them (else it starts fresh from that
+   * round's prototype, among the input files).
+   */
+  mockup?: { taskId: string; round: number; revisionOf: string | null }
 }
 
 /** The people a run's reads are for (D8): the starter and the runner's owner; a workflow or schedule task acts as the project. */
@@ -417,9 +450,11 @@ export async function getAgentContextPack(
       agendaId: a.agendaId,
       write: a.writeRepoId && a.writeBranch && a.writeApprovedBy ? { repoId: a.writeRepoId, path: repos.find((r) => r.id === a.writeRepoId)?.path ?? '', branch: a.writeBranch } : null,
       ...(resolve ? { resolve } : {}),
+      ...(a.presetKey === 'ui-mockup' ? { mockup: { taskId: a.id, round: a.round, revisionOf: a.revisionOf } } : {}),
     },
   }
 }
+
 
 /** The preset's title and instructions as the task recorded them (a department or project preset), else the built-in's. */
 export function taskPreset(a: Pick<AgentTaskRow, 'presetKey' | 'presetTitle' | 'instructions'>) {
@@ -677,8 +712,11 @@ export async function agentSearch(deps: RunnerWorkDeps, rc: RunnerCtx, input: Se
 
 /** Has the run passed its task's timeout plus the grace? */
 /** Past the task's timeout (plus the grace), not counting the time the run was held (its runner silent). */
-const timedOut = (run: Pick<RunRow, 'startedAt' | 'heldSeconds' | 'holdUntil' | 'leaseExpiresAt'>, task: Pick<AgentTaskRow, 'timeoutMinutes'>, now: Date) =>
-  now.getTime() > run.startedAt.getTime() + heldSecondsAt(run, now) * 1000 + (task.timeoutMinutes + TIMEOUT_GRACE_MINUTES) * 60_000
+const timedOut = (run: Pick<RunRow, 'startedAt' | 'heldSeconds' | 'holdUntil' | 'leaseExpiresAt'>, task: Pick<AgentTaskRow, 'timeoutMinutes' | 'presetKey'>, now: Date) =>
+  now.getTime() > run.startedAt.getTime() + heldSecondsAt(run, now) * 1000 + (task.timeoutMinutes + graceMinutes(task)) * 60_000
+
+/** The grace after a task's timeout: a UI mockup renders after its agent (1.52), so it gets the render time too. */
+export const graceMinutes = (task: Pick<AgentTaskRow, 'presetKey'>): number => TIMEOUT_GRACE_MINUTES + (task.presetKey === 'ui-mockup' ? UI_MOCKUP_RENDER_MINUTES : 0)
 
 /**
  * Extends a live agent run's lease. A task no longer `running` (cancelled) or a run past its timeout ends the
@@ -893,6 +931,7 @@ export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
       holdUntil: agentRuns.holdUntil,
       heldSeconds: agentRuns.heldSeconds,
       timeout: agentTasks.timeoutMinutes,
+      presetKey: agentTasks.presetKey,
     })
     .from(agentRuns)
     .innerJoin(agentTasks, eq(agentTasks.id, agentRuns.agentTaskId))
@@ -900,7 +939,7 @@ export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
   for (const r of running) {
     const expired = !isLive(r, now)
     // A held run is not working (its runner is silent): its timeout waits until it is back.
-    const late = !isHeld(r, now) && timedOut(r, { timeoutMinutes: r.timeout }, now)
+    const late = !isHeld(r, now) && timedOut(r, { timeoutMinutes: r.timeout, presetKey: r.presetKey }, now)
     if (!expired && !late) continue
     try {
       await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {

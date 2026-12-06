@@ -56,8 +56,9 @@ export async function queueWorkflowAgentTask(
   const preset = await presetByKey(tx, input.projectId, spec.preset)
   if (!preset || !preset.startableBy.includes('workflow')) return skip('unknown_preset')
   const repoIds = preset.repos ? await taskRepos(tx, input.projectId, input.workItemId) : []
-  if (preset.repos && !repoIds.length) return skip('no_repo')
-  const light = !repoIds.length && !preset.exec
+  // A UI mockup reads the code for the app's look when there is some; without, it still designs from the requirements.
+  if (preset.repos && !repoIds.length && preset.presetKey !== 'ui-mockup') return skip('no_repo')
+  const light = !repoIds.length && !preset.exec && !preset.needs.length
   if (!light && !(await hasAgentRunner(tx, input.projectId))) return skip('no_agent_runner')
   const goal = input.feedback ? `${spec.goal.th}\n\nคำแนะนำจากรอบก่อน: ${input.feedback}` : spec.goal.th
   await insertAgentTask(ctx, {

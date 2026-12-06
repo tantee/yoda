@@ -105,6 +105,8 @@ const Outputs = {
         /** Its files for in/ (core 1.30+): input files and the template (under `templates/`), labelled; absent: `inputs`. */
         files: z.array(StepFile).optional(),
         filesLeftOut: z.array(StepFileLeftOut).default([]),
+        /** A UI mockup (core 1.52+): the runner renders mock/ and keeps the session; `revisionOf`: the round it continues. */
+        mockup: z.object({ taskId: z.string().uuid(), round: z.number().int(), revisionOf: z.string().uuid().nullable() }).optional(),
       })
       .optional(),
     /** A workflow step's real files for in/ (core 1.30+), and what was left out; absent from older cores. */

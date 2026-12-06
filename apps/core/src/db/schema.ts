@@ -1486,6 +1486,15 @@ export const agentTasks = pgTable(
     apply: jsonb('apply').$type<AgentApply>(),
     /** A scheduled automatic apply (`auto-assign`) lands at this time unless cancelled; null otherwise. */
     applyDueAt: timestamp('apply_due_at', { withTimezone: true }),
+    /**
+     * A UI mockup round made from comments on an earlier round (1.52, "แก้ตามคอมเมนต์"): that round (the runner keeps
+     * its mockup folder and agent session under that round's id), and this round's number.
+     */
+    revisionOf: uuid('revision_of').references((): AnyPgColumn => agentTasks.id, { onDelete: 'set null' }),
+    round: integer('round').notNull().default(1),
+    /** Affinity: the runner that made the earlier round gets the revision first, until `homeUntil`. */
+    homeRunnerId: uuid('home_runner_id').references((): AnyPgColumn => runners.id, { onDelete: 'set null' }),
+    homeUntil: timestamp('home_until', { withTimezone: true }),
     decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1506,7 +1515,32 @@ export const agentTasks = pgTable(
     index('agent_tasks_queued_idx').on(t.createdAt).where(sql`${t.state} = 'queued'`),
     index('agent_tasks_project_idx').on(t.projectId, t.createdAt),
     index('agent_tasks_apply_due_idx').on(t.applyDueAt).where(sql`${t.applyDueAt} is not null`),
+    index('agent_tasks_revision_idx').on(t.revisionOf).where(sql`${t.revisionOf} is not null`),
   ],
+)
+
+/**
+ * Reviewers' comments on one file an agent task handed back (1.52: a UI mockup screenshot in the gallery). A later
+ * round made "แก้ตามคอมเมนต์" marks the comments it was given (`addressed_by`). Removed with the task or the file.
+ */
+export const artifactComments = pgTable(
+  'artifact_comments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    agentTaskId: uuid('agent_task_id')
+      .notNull()
+      .references(() => agentTasks.id, { onDelete: 'cascade' }),
+    attachmentId: uuid('attachment_id')
+      .notNull()
+      .references(() => attachments.id, { onDelete: 'cascade' }),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => people.id),
+    body: text('body').notNull(),
+    addressedBy: uuid('addressed_by').references(() => agentTasks.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('artifact_comments_task_idx').on(t.agentTaskId, t.createdAt), check('artifact_comments_body_check', sql`length(${t.body}) between 1 and 2000`)],
 )
 
 /**

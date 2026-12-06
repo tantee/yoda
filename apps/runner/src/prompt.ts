@@ -83,6 +83,10 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
     write?: { path: string; dir: string; branch: string } | null
     /** A conflict resolution (phase D): the branches and the files git left conflicted. */
     resolve?: { itemBranch: string; targetBranch: string; conflicted: string[] } | null
+    /** A UI mockup (1.52): pages in mock/, rendered by the runner. */
+    mockup?: boolean
+    /** The earlier round's prototype was unpacked into mock/ (a revision that starts a fresh session). */
+    mockupUnpacked?: boolean
   },
 ): string {
   const where = opts.repoDirs.length
@@ -99,7 +103,7 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
           '   Never create, change or delete files outside the writable folder.',
         ]
       : [
-          `${opts.files ? '1. This task does not change code: it reads, and writes only its files in ./out/.' : '1. This task is READ-ONLY.'} Each repository is checked out (detached, on its default branch) in a folder of the current directory:`,
+          `${opts.mockup ? '1. This task does not change code: it reads, and writes only its mockup pages in ./mock/ and its files in ./out/.' : opts.files ? '1. This task does not change code: it reads, and writes only its files in ./out/.' : '1. This task is READ-ONLY.'} Each repository is checked out (detached, on its default branch) in a folder of the current directory:`,
           where,
           '   Never create, change or delete files there; never commit, push, or create or switch branches.',
         ]),
@@ -112,7 +116,12 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
           '3a. This task hands back knowledge: list_stale_knowledge gives the entries to review. For each one, mark_knowledge_checked (with the commit you checked) when it is still correct, or write_knowledge with supersedes set to its id and the full corrected text, plus sources ({repo, path, commit} or {url}) for what you relied on. Never edit files to do this.',
         ]
       : []),
-    ...(opts.files
+    ...(opts.mockup
+      ? [
+          '3b. This task designs screens. Write the pages and mock/screens.json in ./mock/ and the design note in ./out/design-note.md (create the folders); you may not write anywhere else. When you finish, the runner renders every screen of mock/screens.json at desktop and phone widths in its sandbox (no network), attaches the screenshots, mock/ as prototype.zip and a click-through video, plus everything in out/. Call get_artifact_template (format html) for the Yoda style only when the project has no UI of its own to follow.',
+          ...(opts.mockupUnpacked ? ["   The earlier round's prototype is already unpacked in ./mock/ (with its screens.json): change those pages as this round asks instead of starting over."] : []),
+        ]
+      : opts.files
       ? [
           `3b. This task hands back a file (${opts.files}). Call get_artifact_template first and follow its style guide. Write the file(s) in ./out/ only (create the folder); you may not write anywhere else. The runner attaches everything in out/ when you finish. Name them in the result line as "artifacts": [{"file": "out/<name>", "title": "<short Thai title>"}], and a PDF render of a docx/pptx/xlsx with "previewOf": "out/<original>".`,
         ]
