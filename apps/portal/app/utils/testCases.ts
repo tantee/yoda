@@ -1,6 +1,6 @@
 import type { TaskInput, TestCaseMark } from '@yoda/shared'
 
-/** One test case read from a test-case input (`TC-1: …`). `uat`: marked for the requester to try ([UAT]). */
+/** One test case read from a test-case input (`TC-1: …`). `uat`: marked for the requester to try ([UAT] in its own title, not elsewhere in the row). */
 export type TestCase = { id: string; title: string; uat: boolean }
 
 const LIST = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:#{1,6}\s+)?(?:\*\*|__)?\s*(TC[-\s]?\d+[a-z]?)\s*(?:\*\*|__)?\s*[:.)–—-]\s*(.*)$/i
@@ -22,7 +22,7 @@ export function parseTestCases(text: string): TestCase[] {
     if (seen.has(id)) continue
     seen.add(id)
     const title = clean(m[2] ?? '').slice(0, 500)
-    out.push({ id, title: title.replace(/\s*\[UAT\]\s*/gi, ' ').trim(), uat: /\[UAT\]/i.test(line) })
+    out.push({ id, title: title.replace(/\s*\[UAT\]\s*/gi, ' ').trim(), uat: /\[UAT\]/i.test(m[2] ?? '') })
   }
   return out
 }

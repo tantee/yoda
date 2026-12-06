@@ -4,6 +4,7 @@ import {
   type Me,
   type SkipRule,
   type TaskResult,
+  type TaskViewData,
   type RunTests,
   type TemplateTask,
   type TaskState,
@@ -69,7 +70,7 @@ import { createTaskAttempt } from './tasks.js'
 import { lateInputsFollowUp } from './late-inputs.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 import { sendBackCount } from './send-back.js'
-import { dropTaskDrafts } from './drafts.js'
+import { dropTaskDrafts, myDraftData } from './drafts.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
   notifyChangesRequested,
@@ -1065,7 +1066,7 @@ export async function submitTask(
     // The person's own words, not the text composed from a reason chip: asking for changes says what to change.
     if (result.decision === 'changes' && !result.text.trim()) throw commentRequired()
   }
-  if (result.data) result = await withViewText(tx, item, task, result, lang)
+  if (result.data) result = await withViewText(tx, item, task, result, lang, await myDraftData(tx, taskId, me.id))
   if (decides && result.decision === 'approve') await requireNoBlockingDefects(tx, item, task)
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId }
   // confidence / missing are the AI drafter's own note; a person's submission never carries them.
@@ -1121,7 +1122,7 @@ export async function submitTask(
  * Task views D1: a result with a view's fields gets its text written from them (then the person's own text), and a
  * testing view's rows are also kept as `cases`. The fields must belong to a view that fits the task (422 otherwise).
  */
-async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult, lang: ViewLang): Promise<TaskResult> {
+async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult, lang: ViewLang, previous: TaskViewData | null): Promise<TaskResult> {
   const data = result.data!
   const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
   const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
@@ -1129,7 +1130,8 @@ async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: Ta
   // Evidence only from this result's files and the defects found testing this item (task views phase C).
   const wantsDefects = data.view === 'verify' && data.cases.some((c) => c.defects?.length)
   const defectIds = wantsDefects ? (await foundDefects(tx, item.id)).map((d) => d.workItemId) : []
-  const clean = cleanViewData(data, { attachmentIds: result.attachmentIds ?? [], defectIds })
+  // A runbook's tick and rollback times are stamped here against the person's saved draft, not taken from the browser.
+  const clean = cleanViewData(data, { attachmentIds: result.attachmentIds ?? [], defectIds, previous })
   const text = composeResultText(clean, result.text, lang, result.decision)
   if (text.length > 50000) throw new HttpError(422, { error: 'result_too_long' })
   return { ...result, data: clean, text, ...(clean.view === 'verify' ? { cases: clean.cases } : {}) }

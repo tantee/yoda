@@ -353,7 +353,7 @@ const WORDS = {
     priorities: { high: 'สูง', medium: 'กลาง', low: 'ต่ำ' },
     reviewChecks: { design: 'ตรงกับแบบระบบ', tests: 'มีเทสต์', noPatientData: 'ไม่มีข้อมูลผู้ป่วยในล็อก', pipeline: 'pipeline ผ่าน' },
     reviewList: 'รายการตรวจ',
-    reviewComments: 'ความเห็นที่ส่งให้ AI แก้',
+    reviewComments: 'ความเห็นที่ต้องแก้',
     deploySteps: 'ขั้นตอนนำขึ้นระบบ',
     doneAt: 'เสร็จ',
     links: 'ลิงก์',
@@ -392,7 +392,7 @@ const WORDS = {
     priorities: { high: 'High', medium: 'Medium', low: 'Low' },
     reviewChecks: { design: 'Matches the design', tests: 'Has tests', noPatientData: 'No patient data in logs', pipeline: 'Pipeline passed' },
     reviewList: 'Checklist',
-    reviewComments: 'Comments for the AI to fix',
+    reviewComments: 'Comments to fix',
     deploySteps: 'Deployment steps',
     doneAt: 'done',
     links: 'Links',
@@ -471,7 +471,7 @@ export function viewText(data: TaskViewData, lang: ViewLang = 'th'): string {
     case 'test-cases': {
       if (!data.cases.length) return ''
       const h = w.caseHead
-      const rows = data.cases.map((c) => `| ${cell(c.id)} | ${cell(c.title)}${c.uat ? ' [UAT]' : ''} | ${cell(c.steps)} | ${cell(c.expected)} | ${w.priorities[c.priority]} | ${cell(c.ac.join(', '))} |`)
+      const rows = data.cases.map((c) => `| ${cell(c.id)} | ${cell(c.title.replace(/\[UAT\]/gi, ''))}${c.uat ? ' [UAT]' : ''} | ${cell(c.steps)} | ${cell(c.expected)} | ${w.priorities[c.priority]} | ${cell(c.ac.join(', '))} |`)
       return [`| ${h.join(' | ')} |`, `|${' --- |'.repeat(h.length)}`, ...rows].join('\n')
     }
     case 'code-review': {
@@ -714,19 +714,56 @@ export function uncoveredCriteria(req: RequirementsData | null | undefined, case
   return req.stories.flatMap((s) => s.ac.filter((a) => a.text.trim() && !covered.has(a.id)).map((a) => a.id))
 }
 
+/** Keeps the first of each test case id (`TC-1` and `tc-1 ` are the same case). */
+function firstOfEach<T extends { id: string }>(list: readonly T[]): T[] {
+  const seen = new Set<string>()
+  return list.filter((c) => {
+    const id = c.id.trim().toUpperCase()
+    return !seen.has(id) && !!seen.add(id)
+  })
+}
+
 /**
- * A view's data made safe to keep (the server runs it on submit and on drafts): a test case's evidence must be among
- * the result's attachments and its defects among those found testing the item; a diagram keeps unique boxes and only
- * arrows between them; checklist ticks are unique.
+ * A runbook's times come from the server, never the browser (security review of PR #128): a step ticked now gets
+ * `now`, a step that stays ticked keeps the time it was ticked before (the earlier step with the same text), and an
+ * unticked one has none. A rollback keeps its time while its reason is unchanged; a new or edited one gets `now`.
  */
-export function cleanViewData(data: TaskViewData, opts: { attachmentIds: readonly string[]; defectIds: readonly string[] }): TaskViewData {
+export function stampDeploy(next: DeployData, previous: DeployData | null | undefined, now: string): DeployData {
+  const before = (previous?.steps ?? []).filter((s) => s.doneAt)
+  const used = new Set<number>()
+  const steps = next.steps.map((s) => {
+    if (!s.doneAt) return { ...s, doneAt: null }
+    const i = before.findIndex((b, n) => !used.has(n) && b.text.trim() === s.text.trim())
+    if (i < 0) return { ...s, doneAt: now }
+    used.add(i)
+    return { ...s, doneAt: before[i]!.doneAt }
+  })
+  const was = previous?.rollback
+  const rollback = next.rollback ? { reason: next.rollback.reason, at: was && was.reason.trim() === next.rollback.reason.trim() ? was.at : now } : null
+  return { ...next, steps, rollback }
+}
+
+/**
+ * A view's data made safe to keep (the server runs it on submit and on every draft save): a test case's evidence must
+ * be among the given files and its defects among those found testing the item; test case ids are unique (the first
+ * kept); a diagram keeps unique boxes and only arrows between them; checklist ticks are unique; a runbook's times are
+ * the server's (`stampDeploy`, against `previous`, at `now`).
+ */
+export function cleanViewData(
+  data: TaskViewData,
+  opts: { attachmentIds: readonly string[]; defectIds: readonly string[]; previous?: TaskViewData | null; now?: string },
+): TaskViewData {
   switch (data.view) {
+    case 'test-cases':
+      return { ...data, cases: firstOfEach(data.cases) }
+    case 'deploy':
+      return stampDeploy(data, opts.previous?.view === 'deploy' ? opts.previous : null, opts.now ?? new Date().toISOString())
     case 'verify': {
       const files = new Set(opts.attachmentIds)
       const defects = new Set(opts.defectIds)
       return {
         ...data,
-        cases: data.cases.map((c) => {
+        cases: firstOfEach(data.cases).map((c) => {
           const { evidence, defects: found, ...rest } = c
           const ev = [...new Set(evidence ?? [])].filter((id) => files.has(id))
           const df = [...new Set(found ?? [])].filter((id) => defects.has(id))

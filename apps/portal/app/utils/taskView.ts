@@ -294,3 +294,12 @@ export function drawnDiagram(d: ViewDiagram): ViewDiagram {
   const ids = new Set(nodes.map(n => n.id))
   return { nodes, edges: d.edges.filter(e => ids.has(e.from) && ids.has(e.to) && e.from !== e.to) }
 }
+
+/**
+ * Whether a code review's comments go back to a person (the implementer's tasks among the inputs, those that are not
+ * requirements, design or test cases, were all done by people): the page then says "ส่งกลับให้ผู้พัฒนา", not "send to AI".
+ */
+export function implementerIsPerson(inputs: readonly Pick<TaskInput, 'kind' | 'executor'>[]): boolean {
+  const code = inputs.filter(i => !i.kind)
+  return code.length > 0 && code.every(i => i.executor === 'human')
+}

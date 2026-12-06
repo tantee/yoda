@@ -7,7 +7,7 @@ import { CODE_REVIEW_CHECKS, safeUrl, type CodeReviewComment, type CodeReviewDat
  * reviewer's checklist, and the comments to send to the AI: each tied to a file and line. "ส่งความเห็นให้ AI แก้" (the
  * page's request-changes button) sends them as the change request, so the AI implementer gets them as feedback.
  */
-const props = defineProps<{ modelValue: CodeReviewData; workItemId: string; disabled?: boolean; /** Mockups: the code as given. */ code?: WorkItemCode | null }>()
+const props = defineProps<{ modelValue: CodeReviewData; workItemId: string; disabled?: boolean; /** The implementer is a person: comments go back to the developer, not the AI. */ toPerson?: boolean; /** Mockups: the code as given. */ code?: WorkItemCode | null }>()
 const emit = defineEmits<{ 'update:modelValue': [CodeReviewData] }>()
 const { t } = useI18n()
 const api = useApi()
@@ -83,8 +83,8 @@ function setLine(i: number, v: string) {
     </section>
 
     <section class="mt-6" data-testid="code-review-comments">
-      <h3 class="vf__h">{{ t('taskView.codeReview.comments') }}</h3>
-      <p class="vf__hint">{{ t('taskView.codeReview.commentsHint') }}</p>
+      <h3 class="vf__h">{{ t(toPerson ? 'taskView.codeReview.commentsDev' : 'taskView.codeReview.comments') }}</h3>
+      <p class="vf__hint">{{ t(toPerson ? 'taskView.codeReview.commentsHintDev' : 'taskView.codeReview.commentsHint') }}</p>
       <div v-for="(c, i) in modelValue.comments" :key="i" class="cr__comment" data-testid="code-review-comment">
         <div class="cr__where">
           <v-combobox :model-value="c.file" :items="files" :label="t('taskView.codeReview.file')" :disabled="disabled" hide-details density="compact" maxlength="500" @update:model-value="(v: string | null) => setComment(i, { file: (v ?? '').slice(0, 500) })" />

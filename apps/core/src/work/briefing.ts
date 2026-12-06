@@ -7,6 +7,7 @@ import {
   BriefingModelOutput,
   cleanAnswer,
   cleanBriefing,
+  findTemplateTask,
   requesterBriefing,
   type BriefingPlainReason,
   type BriefingSource,
@@ -25,6 +26,7 @@ import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { restrictedRequest } from '../knowledge/capture.js'
 import { currentEntries, fence } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
+import { templateById } from '../workflow/seed.js'
 import { definitionOf } from './engine.js'
 import { tasksWithContext } from './queries.js'
 
@@ -98,7 +100,7 @@ export type BriefingMaterial = {
  * no knowledge search, so computing the hash costs nothing).
  */
 export async function briefingMaterial(db: Db, taskId: string, opts: { maxChars?: number } = {}): Promise<BriefingMaterial | { withheld: Withheld }> {
-  const [row] = await db.select({ role: tasks.role, assigneeId: tasks.assigneeId, type: tasks.type }).from(tasks).where(eq(tasks.id, taskId))
+  const [row] = await db.select({ role: tasks.role, assigneeId: tasks.assigneeId, type: tasks.type, templateId: tasks.templateId }).from(tasks).where(eq(tasks.id, taskId))
   if (!row) throw new Error(`task ${taskId} not found`)
   if (row.type === 'ai') return { withheld: 'ai_task' }
   const requester = row.role === 'REQUESTER'
@@ -115,7 +117,9 @@ export async function briefingMaterial(db: Db, taskId: string, opts: { maxChars?
   if ((await sensitiveDefectIds(db, [item.id])).has(item.id)) return { withheld: 'sensitive' }
   const def = await db.transaction((tx) => definitionOf(tx, item))
   if (restrictedRequest(item, def)) return { withheld: 'restricted' }
-  const off = def.steps.find((st) => st.key === t.stepKey)?.tasks.find((x) => x.key === t.templateTaskKey)?.briefing === false
+  // The task's own saved template (as a form submit reads it), else the item's: a briefing switched off there stays off.
+  const own = row.templateId ? await templateById(db, row.templateId) : null
+  const off = findTemplateTask(own ?? def, t.stepKey, t.templateTaskKey)?.briefing === false
 
   const lang: 'th' | 'en' = /[฀-๿]/.test(`${item.title}\n${item.description}`) ? 'th' : 'en'
   const sources: BriefingSource[] = []

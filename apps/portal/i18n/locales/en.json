@@ -6882,7 +6882,10 @@
       "commentText": "What to fix",
       "addComment": "Add a comment",
       "sendToAi": "Send {n} comments to the AI",
-      "sendReason": "Please fix the {n} comments below."
+      "sendReason": "Please fix the {n} comments below.",
+      "commentsDev": "Comments for the developer to fix",
+      "commentsHintDev": "Each goes back to the developer when you press \"Send back to the developer\".",
+      "sendToDev": "Send back to the developer ({n})"
     },
     "deploy": {
       "approved": "Approved: {title}",

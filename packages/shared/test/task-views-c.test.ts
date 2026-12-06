@@ -7,6 +7,7 @@ import {
   emptyViewData,
   intakeChipsFromText,
   safeUrl,
+  stampDeploy,
   TaskViewData,
   testCasesFromRequirements,
   uncoveredCriteria,
@@ -75,7 +76,7 @@ describe('phase C views', () => {
       { attachmentIds: [], defectIds: [] },
     )
     expect(data.view === 'code-review' && data.checks).toEqual(['tests'])
-    expect(viewText(data, 'en')).toBe('### Checklist\n\n- [ ] Matches the design\n- [x] Has tests\n- [ ] No patient data in logs\n- [ ] Pipeline passed\n\n### Comments for the AI to fix\n\n- `a\'b.ts:3` fix')
+    expect(viewText(data, 'en')).toBe('### Checklist\n\n- [ ] Matches the design\n- [x] Has tests\n- [ ] No patient data in logs\n- [ ] Pipeline passed\n\n### Comments to fix\n\n- `a\'b.ts:3` fix')
   })
 
   it('accepts only http and https links, and writes the runbook with Bangkok times', () => {
@@ -127,5 +128,40 @@ describe('phase C views', () => {
     const base = { key: 'x', type: 'human', role: 'BA', title: { th: 'x', en: 'x' }, instructions: { th: 'x', en: 'x' }, dependsOn: [] }
     expect(TemplateTask.parse({ ...base, briefing: false }).briefing).toBe(false)
     expect(TemplateTask.safeParse({ ...base, briefing: true }).success).toBe(false)
+  })
+
+  it('keeps a half-filled done-when item or example in the other language, drops empty ones, and caps their length', () => {
+    const base = { key: 'x', type: 'human', role: 'BA', title: { th: 'x', en: 'x' }, instructions: { th: 'x', en: 'x' }, dependsOn: [] }
+    const t = TemplateTask.parse({ ...base, checklist: [{ th: 'มีเทสต์', en: '' }, { th: ' ', en: '' }, { en: 'Logged' }], example: { th: '', en: 'Like this' } })
+    expect(t.checklist).toEqual([{ th: 'มีเทสต์', en: 'มีเทสต์' }, { th: 'Logged', en: 'Logged' }])
+    expect(t.example).toEqual({ th: 'Like this', en: 'Like this' })
+    expect(TemplateTask.parse({ ...base, example: { th: '', en: '' } }).example).toBeUndefined()
+    expect(TemplateTask.safeParse({ ...base, checklist: [{ th: 'x'.repeat(301), en: '' }] }).success).toBe(false)
+    expect(TemplateTask.safeParse({ ...base, example: { th: 'x'.repeat(2001), en: '' } }).success).toBe(false)
+    expect(TemplateTask.parse(TemplateTask.parse({ ...base, checklist: [{ th: 'a', en: 'b' }] })).checklist).toEqual([{ th: 'a', en: 'b' }])
+  })
+
+  it('stamps runbook times on the server: kept while ticked, now when newly ticked or the rollback changes', () => {
+    const old = '2026-12-07T01:00:00.000Z'
+    const now = '2026-12-07T02:00:00.000Z'
+    const prev = TaskViewData.parse({ view: 'deploy', version: 1, steps: [{ text: 'a', doneAt: old }, { text: 'b', doneAt: old }], rollback: { reason: 'slow', at: old } })
+    if (prev.view !== 'deploy') throw new Error('deploy')
+    const forged = '2020-01-01T00:00:00.000Z'
+    const next = TaskViewData.parse({ view: 'deploy', version: 1, steps: [{ text: 'a', doneAt: forged }, { text: 'b', doneAt: null }, { text: 'c', doneAt: forged }], rollback: { reason: 'slow', at: forged } })
+    if (next.view !== 'deploy') throw new Error('deploy')
+    const out = stampDeploy(next, prev, now)
+    expect(out.steps.map((x) => x.doneAt)).toEqual([old, null, now])
+    expect(out.rollback).toEqual({ reason: 'slow', at: old })
+    expect(stampDeploy({ ...next, rollback: { reason: 'slower', at: forged } }, prev, now).rollback?.at).toBe(now)
+    expect(stampDeploy(next, null, now).steps.map((x) => x.doneAt)).toEqual([now, null, now])
+  })
+
+  it('keeps the first of each test case id, and writes [UAT] only from the case’s own flag', () => {
+    const data = cleanViewData(
+      TaskViewData.parse({ view: 'test-cases', version: 1, cases: [{ id: 'TC-1', title: 'a [UAT]' }, { id: ' tc-1', title: 'b' }] }),
+      { attachmentIds: [], defectIds: [] },
+    )
+    expect(data.view === 'test-cases' && data.cases.map((c) => c.title)).toEqual(['a [UAT]'])
+    expect(viewText(data, 'en')).not.toContain('[UAT]')
   })
 })

@@ -147,12 +147,13 @@ never block: you can still submit, and the preview lists what is missing.
   yet. The testing step later reads these cases.
 - **Code review.** Shows the merge request, its pipeline and the changed files, a four-item checklist (matches the
   design, has tests, no patient data in logs, pipeline passed) and comments per file and line. With comments,
-  **Send N comments to the AI** sends them back to the AI that wrote the code.
+  **Send N comments to the AI** sends them back to the AI that wrote the code; when a person wrote it, the button
+  is **Send back to the developer**.
 - **Testing (verify/UAT).** Each case has pass, fail or not tested, a note, and **Evidence**: link files attached
   to the result and defects already reported through Yoda Tester. A failed case has **Report a defect**, which opens
   Yoda Tester.
 - **Deploy and release.** Shows whether the release was approved, the runbook as a checklist (each tick records the
-  time), links (only `http` and `https` addresses are accepted) and **Roll back…**, which records a rollback with
+  time, taken by the server when the draft is saved or the task is sent), links (only `http` and `https` addresses are accepted) and **Roll back…**, which records a rollback with
   its reason.
 - **Accept the delivery.** The requester ticks what was delivered (from the accepted requirements), sees what was
   out of scope, and says whether they tried it.
@@ -169,8 +170,8 @@ never block: you can still submit, and the preview lists what is missing.
 
 **Task page in the workflow editor.** Each task in **Workflows → Edit** has a **Task page** section: choose the page
 (only pages that fit the task are offered; clear it to let Yoda choose), switch **AI briefing** off for tasks that
-should keep the plain brief, add up to 10 **Done when** items in Thai and English (people tick these by hand), and
-write an **Example of a good result** in Thai and English.
+should keep the plain brief, add up to 10 **Done when** items (people tick these by hand), and write an **Example of a good result**. Both can be
+written in Thai, English or both: text in one language shows in both, and an empty item is dropped on save.
 
 ![The task page section in the workflow editor](../design/screenshots/task-page-c/editor-desktop.png)
 

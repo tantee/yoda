@@ -7,7 +7,7 @@ import { waitSummary } from '~/utils/runnerQueue'
 import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 import { checklistCases } from '~/utils/testCases'
-import { checkItems, formViewOf, galleryImages, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
+import { checkItems, formViewOf, galleryImages, implementerIsPerson, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
 
 // The trail comes from the task itself (staff: project › work item; requesters: their request).
 definePageMeta({ crumbs: [] })
@@ -251,6 +251,7 @@ const designText = computed(() => {
 const images = computed(() => (task.value ? galleryImages(task.value.inputs, attached.value) : []))
 const requirementsInput = computed(() => (task.value?.inputs ?? []).map(i => i.result.data).find((d): d is RequirementsData => d?.view === 'requirements') ?? null)
 /** ตรวจโค้ด: the comments the reviewer wrote, sent to the AI with "request changes". */
+const toDeveloper = computed(() => implementerIsPerson(task.value?.inputs ?? []))
 const reviewComments = computed(() => (viewData.value?.view === 'code-review' ? viewData.value.comments.filter(c => c.text.trim()).length : 0))
 /** A decision view's fields go with the decision (approve and request changes alike); the อนุมัติ view sends its reason chip only. */
 const decisionData = computed(() => (viewData.value && viewData.value.view !== 'approval' ? viewData.value : null))
@@ -570,7 +571,7 @@ useLiveEvents((e) => {
                   <TaskIntakeForm v-else-if="viewData.view === 'intake'" v-model="viewData" :disabled="busy" />
                   <TaskDesignForm v-else-if="viewData.view === 'design'" v-model="viewData" :design-text="designText" :images="images" :disabled="busy" />
                   <TaskTestCasesForm v-else-if="viewData.view === 'test-cases'" v-model="viewData" :requirements="requirementsInput" :disabled="busy" />
-                  <TaskCodeReviewForm v-else-if="viewData.view === 'code-review'" v-model="viewData" :work-item-id="task.workItemId" :disabled="busy" />
+                  <TaskCodeReviewForm v-else-if="viewData.view === 'code-review'" v-model="viewData" :work-item-id="task.workItemId" :to-person="toDeveloper" :disabled="busy" />
                   <TaskDeployForm v-else-if="viewData.view === 'deploy'" v-model="viewData" :inputs="task.inputs" :disabled="busy" />
                   <TaskAcceptanceForm v-else-if="viewData.view === 'acceptance'" v-model="viewData" :title="task.workItemTitle" :out-of-scope="task.delivery?.outOfScope" :disabled="busy" />
                 </div>
@@ -610,8 +611,8 @@ useLiveEvents((e) => {
                 <template v-else>{{ t('taskView.draft.saved', { time: relative(draft.savedAt.value!) }) }}</template>
               </span>
               <template v-if="isDecision">
-                <v-btn v-if="reviewComments" variant="outlined" color="warning" prepend-icon="mdi-robot-outline" :disabled="busy" data-testid="send-to-ai-btn" @click="openChanges">
-                  {{ t('taskView.codeReview.sendToAi', { n: reviewComments }) }}
+                <v-btn v-if="reviewComments" variant="outlined" color="warning" :prepend-icon="toDeveloper ? 'mdi-account-arrow-left-outline' : 'mdi-robot-outline'" :disabled="busy" data-testid="send-to-ai-btn" @click="openChanges">
+                  {{ t(toDeveloper ? 'taskView.codeReview.sendToDev' : 'taskView.codeReview.sendToAi', { n: reviewComments }) }}
                 </v-btn>
                 <v-btn v-else variant="outlined" :disabled="busy" data-testid="changes-btn" @click="openChanges">
                   {{ staff ? t('task.requestChangesEllipsis') : t('task.requester.notYet') }}

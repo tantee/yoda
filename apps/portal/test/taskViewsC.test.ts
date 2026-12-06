@@ -8,7 +8,8 @@ import IntakeForm from '../app/components/task/IntakeForm.vue'
 import TestCasesForm from '../app/components/task/TestCasesForm.vue'
 import TaskViewEditor from '../app/components/workflow/TaskViewEditor.vue'
 import { checklistCases } from '../app/utils/testCases'
-import { designSections, drawable, drawnDiagram, formViewOf, galleryImages, INTAKE_INPUT, initialViewData, mergeDraft } from '../app/utils/taskView'
+import { parseTestCases } from '../app/utils/testCases'
+import { designSections, drawable, drawnDiagram, formViewOf, galleryImages, implementerIsPerson, INTAKE_INPUT, initialViewData, mergeDraft } from '../app/utils/taskView'
 import { render } from './support/render'
 
 const input = (over: Partial<TaskInput> = {}): TaskInput =>
@@ -147,5 +148,24 @@ describe('phase C pages render no raw HTML', () => {
       const src = readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8')
       expect(src, f).not.toMatch(/v-html|innerHTML/)
     }
+  })
+})
+
+describe('security review of PR #128', () => {
+  it('marks a drafted case UAT only from [UAT] in its own title, not elsewhere in the row', () => {
+    const text = '| TC-1 | จองนัด [UAT] | เปิด LINE | ok |\n| TC-2 | ยกเลิก | ผู้ขอลอง [UAT] ทีหลัง | ok |\n- TC-3: แจ้งเตือน [UAT]'
+    expect(parseTestCases(text).map(c => [c.id, c.title, c.uat])).toEqual([['TC-1', 'จองนัด', true], ['TC-2', 'ยกเลิก', false], ['TC-3', 'แจ้งเตือน', true]])
+  })
+  it('sends review comments back to the developer when people wrote the code', async () => {
+    expect(implementerIsPerson([input({ executor: 'human' }), input({ kind: 'design', executor: 'ai' })])).toBe(true)
+    expect(implementerIsPerson([input({ executor: 'ai' })])).toBe(false)
+    expect(implementerIsPerson([input({ kind: 'requirements' })])).toBe(false)
+    const props = { modelValue: { view: 'code-review' as const, version: 1 as const, checks: [], comments: [] }, workItemId: crypto.randomUUID(), code: { repos: [], issues: [], connected: true, imported: null, mergeRequests: [] } }
+    const person = await render(CodeReviewForm, { ...props, toPerson: true })
+    expect(person).toContain('taskView.codeReview.commentsDev')
+    expect(person).toContain('taskView.codeReview.commentsHintDev')
+    const ai = await render(CodeReviewForm, props)
+    expect(ai).not.toContain('commentsDev')
+    expect(ai).toContain('taskView.codeReview.commentsHint')
   })
 })

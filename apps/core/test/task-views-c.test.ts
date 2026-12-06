@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import { viewMisfit, type Task, type TaskBriefingResponse, type TaskWithContext, type WorkflowTemplateDef, type WorkItemDetail } from '@yoda/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { attachments, workflowTemplates } from '../src/db/schema.js'
+import { eq } from 'drizzle-orm'
+import { attachments, tasks, workflowTemplates } from '../src/db/schema.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
@@ -194,11 +195,31 @@ describe('task views phase C', () => {
     expect(brief).toMatchObject({ state: 'plain', reason: 'off', briefing: null })
     const bad = await call(ba, 'POST', `/tasks/${deploy.id}/submit`, { text: '', data: { view: 'deploy', version: 1, links: [{ title: 'x', url: 'javascript:alert(1)' }] } })
     expect(bad.statusCode).toBe(400)
+    // The times are the server's (security review of PR #128): a tick saved in a draft keeps the draft's time, a new
+    // tick and a new rollback get the time of the submit, whatever the browser sent.
+    const forged = '2020-01-01T00:00:00.000Z'
+    const t0 = Date.now()
+    const drafted = await call(ba, 'PUT', `/tasks/${deploy.id}/draft`, { data: { view: 'deploy', version: 1, steps: [{ text: 'สำรองข้อมูล', doneAt: forged }, { text: 'แจ้งผู้ใช้', doneAt: null }] } })
+    expect(drafted.statusCode, drafted.body).toBe(200)
+    const draftAt = drafted.json().draft.data.steps[0].doneAt as string
+    expect(Date.parse(draftAt)).toBeGreaterThanOrEqual(t0 - 1000)
     const deployed = await submit(id, 'deploy-production', ba, {
       text: '',
-      data: { view: 'deploy', version: 1, steps: [{ text: 'สำรองข้อมูล', doneAt: '2026-12-07T03:02:00.000Z' }, { text: 'แจ้งผู้ใช้', doneAt: null }], links: [{ title: 'Pipeline', url: 'https://ci.example/1' }] },
+      data: {
+        view: 'deploy',
+        version: 1,
+        steps: [{ text: 'สำรองข้อมูล', doneAt: forged }, { text: 'แจ้งผู้ใช้', doneAt: forged }, { text: 'ปิดระบบเก่า', doneAt: null }],
+        links: [{ title: 'Pipeline', url: 'https://ci.example/1' }],
+        rollback: { reason: 'ช้า', at: forged },
+      },
     })
-    expect(deployed.result!.text).toBe('### ขั้นตอนนำขึ้นระบบ\n\n- [x] สำรองข้อมูล (เสร็จ 2026-12-07 10:02)\n- [ ] แจ้งผู้ใช้\n\n### ลิงก์\n\n- Pipeline: <https://ci.example/1>')
+    const kept = deployed.result!.data
+    if (kept?.view !== 'deploy') throw new Error('no deploy data')
+    expect(kept.steps.map((x) => x.doneAt)).toEqual([draftAt, expect.any(String), null])
+    expect(Date.parse(kept.steps[1]!.doneAt!)).toBeGreaterThanOrEqual(t0 - 1000)
+    expect(Date.parse(kept.rollback!.at)).toBeGreaterThanOrEqual(t0 - 1000)
+    expect(deployed.result!.text).not.toContain('2020-01-01')
+    expect(deployed.result!.text).toContain('- [ ] ปิดระบบเก่า\n\n### ลิงก์\n\n- Pipeline: <https://ci.example/1>')
 
     // ส่งมอบ: the requester gets what was agreed as text (never the requirements' fields) and ticks it.
     const accept = await active(id, 'accept-delivery')
@@ -231,6 +252,49 @@ describe('task views phase C', () => {
     // A draft of a new view is kept for its person (and validated like a submit).
     expect((await call(ba, 'PUT', `/tasks/${t.id}/draft`, { data: { view: 'deploy', version: 1, links: [{ title: '', url: 'file:///etc/passwd' }] } })).statusCode).toBe(400)
     expect((await call(ba, 'PUT', `/tasks/${t.id}/draft`, { data: REQS })).statusCode).toBe(200)
+  })
+
+  it('cleans a draft like a submit: evidence only from the person’s own loose files, no other item’s defects, unique case ids', async () => {
+    const id = await newItem()
+    await submit(id, 'accept-intake', pm, { text: '', decision: 'approve' })
+    await submit(id, 'clarify-requirements', ba, { text: '', data: REQS })
+    await submit(id, 'draft-design', ba, { text: 'แบบ' })
+    await submit(id, 'approve-design', ba, { text: '', decision: 'approve' })
+    await submit(id, 'implement', ba, { text: 'MR !1' })
+    await submit(id, 'review-code', ba, { text: '', decision: 'approve' })
+    const tc = await assigned(id, 'write-tests', ba)
+    const dup = { view: 'test-cases', version: 1, cases: [{ id: 'TC-1', title: 'a' }, { id: 'tc-1 ', title: 'b' }, { id: 'TC-2', title: 'c' }] }
+    const saved = (await call(ba, 'PUT', `/tasks/${tc.id}/draft`, { data: dup })).json()
+    expect(saved.draft.data.cases.map((c: { title: string }) => c.title)).toEqual(['a', 'c'])
+    const written = await submit(id, 'write-tests', ba, { text: '', data: dup })
+    expect(written.result!.data?.view === 'test-cases' && written.result!.data.cases.map((c) => c.id)).toEqual(['TC-1', 'TC-2'])
+
+    const verify = await assigned(id, 'verify', ba)
+    const mine = await upload(id, 'mine.png')
+    const [theirs] = await (await testDb())
+      .insert(attachments)
+      .values({ projectId, workItemId: id, storageKey: `projects/${projectId}/t/${crypto.randomUUID()}/x.png`, fileName: 'x.png', contentType: 'image/png', sizeBytes: 1, uploadedBy: pm.id })
+      .returning()
+    const res = await call(ba, 'PUT', `/tasks/${verify.id}/draft`, {
+      data: { view: 'verify', version: 1, cases: [{ id: 'TC-1', status: 'fail', evidence: [mine, theirs!.id, crypto.randomUUID()], defects: [crypto.randomUUID()] }, { id: 'TC-1', status: 'pass' }] },
+    })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json().draft.data.cases).toEqual([{ id: 'TC-1', title: '', status: 'fail', note: '', evidence: [mine] }])
+  })
+
+  it('reads the AI briefing switch from the task’s own saved template, as a submit does', async () => {
+    const id = await newItem()
+    await submit(id, 'accept-intake', pm, { text: '', decision: 'approve' })
+    const t = await assigned(id, 'clarify-requirements', ba)
+    // A later version turns the briefing off for this task, and the task was moved onto it (its own template).
+    const db = await testDb()
+    const cur = (await latestTemplate(db, 'quick-task'))!
+    const def = structuredClone(cur.definition) as WorkflowTemplateDef
+    def.steps.find((x) => x.key === 'ba')!.tasks[0]!.briefing = false
+    const [next] = await db.insert(workflowTemplates).values({ key: 'quick-task', version: cur.version + 1, definition: def }).returning()
+    await db.update(tasks).set({ templateId: next!.id }).where(eq(tasks.id, t.id))
+    const brief = (await call(ba, 'GET', `/tasks/${t.id}/briefing`)).json() as TaskBriefingResponse
+    expect(brief).toMatchObject({ state: 'plain', reason: 'off', briefing: null })
   })
 
   it('every person’s task of the built-in templates names a view that fits it', () => {

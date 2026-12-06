@@ -23,23 +23,27 @@ requester's page uses requester wording (D11). No migration: the data lives in t
   are flagged, and the testing step's checklist now reads these cases first.
 - **Code review (`code-review`).** The merge request, its pipeline and up to 300 changed files, a four-item checklist,
   and comments per file and line. **Send N comments to the AI** sends the change request with the comments as the
-  result data, so the AI that wrote the code fixes them.
+  result data, so the AI that wrote the code fixes them. When a person wrote the code the button says **Send back to
+  the developer** (ส่งกลับให้ผู้พัฒนา).
 - **Testing (`verify`).** Each case can link evidence: files attached to the result and defects already reported
   through Yoda Tester on this work item. A failed case links to Yoda Tester to report one. The server keeps only
   evidence that is attached to the result and defects of the same work item.
 - **Deploy (`deploy`).** Approvals from earlier steps, the runbook as a checklist that records when each step was
-  ticked, links, and a rollback with its reason.
+  ticked, links, and a rollback with its reason. The server stamps those times (on draft save and submit); a time
+  sent by the browser is ignored.
 - **Accept the delivery (`acceptance`).** The requester ticks what was delivered (from the accepted requirements'
   stories), sees what was left out, and says whether they tried it. The delivery list reaches the requester as
   plain text; requirement data stays staff-only.
 - **Workflow editor: task page section.** Per task: the page (only pages that fit the task), an **AI briefing** switch
-  (`briefing: false` keeps the plain brief), up to 10 done-when items in Thai and English, and an example of a good
-  result. Every built-in template now names the page of each task.
+  (`briefing: false` keeps the plain brief, read from the task's own saved template), up to 10 done-when items and an
+  example of a good result, in Thai, English or both (one language shows in both, empty items are dropped; 300 and
+  2,000 characters, checked on the server too). Every built-in template now names the page of each task.
 - **Decisions with a page.** Approve and send-back on intake, design and code-review pages show the preview first and
   send the page's data with the decision.
 - **Security.** No `v-html` anywhere in the new pages. Links are `http`/`https` only (checked on the server and the
   page) and open with `rel="noopener noreferrer"`. `result.data` is still stripped for requesters, all view data stays
-  under 64 KB, and drafts are dropped on submit.
+  under 64 KB, and drafts are dropped on submit. Drafts are cleaned like a submit (evidence only from the person's own
+  loose files, defects of the item, unique test case ids), and a case is UAT only from its own flag.
 - Docs: [staff guide](docs/guides/staff.md#more-task-pages-155) ([ไทย](docs/guides/staff.th.md)) and the requester
   guide's "Accept the delivery". Screenshots in `docs/design/screenshots/task-page-c/`.
 - Not in this release: the AI drafter returning view JSON directly (proposal §7.3); drafts still come in as text.
