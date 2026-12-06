@@ -37,6 +37,7 @@ import {
   AgentTaskState,
   type AgentResult,
   type AgentTaskMergeRequest,
+  type AgentApply,
   type RunnerPoll,
   type SessionDigest,
   ReviewCommentState,
@@ -1459,6 +1460,10 @@ export const agentTasks = pgTable(
     writeApprovedAt: timestamp('write_approved_at', { withTimezone: true }),
     /** The merge request it opened through core. */
     mergeRequest: jsonb('merge_request').$type<AgentTaskMergeRequest>(),
+    /** Its result applied to the work item (1.50.0, "ใช้ผลนี้กับงาน"): the draft, its state and who applied it. */
+    apply: jsonb('apply').$type<AgentApply>(),
+    /** A scheduled automatic apply (`auto-assign`) lands at this time unless cancelled; null otherwise. */
+    applyDueAt: timestamp('apply_due_at', { withTimezone: true }),
     decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1478,6 +1483,7 @@ export const agentTasks = pgTable(
     index('agent_tasks_work_item_idx').on(t.workItemId, t.createdAt),
     index('agent_tasks_queued_idx').on(t.createdAt).where(sql`${t.state} = 'queued'`),
     index('agent_tasks_project_idx').on(t.projectId, t.createdAt),
+    index('agent_tasks_apply_due_idx').on(t.applyDueAt).where(sql`${t.applyDueAt} is not null`),
   ],
 )
 

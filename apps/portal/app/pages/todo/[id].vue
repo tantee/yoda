@@ -431,6 +431,7 @@ useLiveEvents((e) => {
             :no-ai="project?.noAi"
             :can-ask="!!me?.isAdmin || isProjectMember"
             :can-manage="canManage"
+            @applied="load"
           />
         </div>
 

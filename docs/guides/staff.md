@@ -1005,6 +1005,34 @@ the chat with its reason: **Start**, **Edit first** (reword the goal or take per
 auto-assign projects a task without the web may start at once (at most 5 a day per project and 3 per person). If a
 task waits with no runner online, **Try the built-in AI** runs it without the code.
 
+### Use a runner's result on the work item
+
+![The preview of a runner's result applied to the work item: the task's result with what changes, an answer to an open question, follow-up work](../images/staff-apply-runner-result.webp)
+
+Since 1.50.0 a result does not have to be read and redone by hand. On a result of a work item's runner task,
+**ใช้ผลนี้กับงาน** (Use this result) asks the AI to map it onto the item's current step, and shows a preview:
+
+- **Task results**: for each open task of the step the result answers, the text that task's result needs, ready to
+  submit, with the runner's files attached as the task's outputs. **Show what changes** compares it with the task's
+  result now.
+- **Answers** to the item's open questions, **a send-back** to an earlier step when information is missing (D14),
+  and **follow-up work** the result found (a proposal a PM decides).
+
+Edit any part, untick what you do not want, then **Confirm and apply**. Only a task's assignee confirms its result
+(as if they submitted it); a send-back needs an assignee of the step or a PM. Approvals and reviews are never done by
+the AI: the preview lists them under **Not done by the AI**, together with gates, policy approvals and the
+requester's or system owner's tasks. If the item moved to another step, draft again. **Discard draft** drops it.
+
+The runner now knows the step it helps with: its brief lists the step's open tasks and what each needs, so its report
+is shaped to finish them, and it looks things up in the code, merge requests and knowledge instead of asking.
+
+In **auto-assign** projects a low-risk result (only results for people's ordinary tasks, the run and the AI both
+confident, nothing missing, the run complete) applies on its own 10 minutes after it arrives. The assignee and the
+person who asked are told, and the card shows when, with **Cancel the automatic apply**, which leaves it a draft.
+Anything else waits for a person, and the card says why. The timeline records who applied what, from which run.
+
+![In an auto-assign project: the card says when the result applies, with the undo](../images/staff-apply-runner-auto.webp)
+
 ### Runner queue: why a task waits
 
 ![The runner queue: each item says why it waits](../images/runner-queue.webp)

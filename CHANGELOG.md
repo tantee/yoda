@@ -4,6 +4,42 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.50.0 — 2026-12-06
+
+**Apply a runner's result to the work item ("ใช้ผลนี้กับงาน")**: when a "ให้ runner ช่วย" task on a work item hands
+back its result, people no longer read it and redo the step by hand. **ใช้ผลนี้กับงาน** on the result asks the AI to
+map it onto the item's current step: the result each open task needs (with the runner's files as its outputs),
+answers to the item's open questions, a send-back (D14) when information from an earlier step is missing, and
+follow-up work. A preview shows what will change (each task's result now and after, as a diff); people edit, keep or
+leave out each part, then confirm. Upgrading runs one migration (`0066_runner_result_apply`: the draft and its state
+on the agent task, and when a scheduled automatic apply lands). Runners need no update; a 1.50.0 runner also reports
+what it could not find out (`"missing"` in its result note), which keeps such a result from applying on its own.
+
+- **Who applies what.** A task's result is applied only by that task's assignee, through the same submit as by hand
+  (role, OWNER independence and the rest apply); an answer is posted as the person's opinion on the question; a
+  send-back follows D14's rules (an assignee of the step or a PM); a follow-up becomes a `create_work_item` proposal a
+  PM decides. The person who asked, a PM or an assignee of an open task of the step may make or discard the draft.
+  Everything applies together or not at all (409 `work_item_moved` when the item left the step the draft was made
+  for: draft again).
+- **What the AI never does.** Approvals and reviews are never targets (409 `approval_not_applicable`), nor gates, tasks
+  a policy floor rests on, a requester's or an OWNER's task, or AI tasks with their own run. The preview lists them as
+  "ไม่ทำแทน" with the reason. A workflow step's own agent task keeps its "เก็บไว้" flow. Without a model (or when the AI
+  fails) the draft is the whole report on the step's one open task, marked unsure.
+- **`auto-assign` projects.** After a result is submitted the draft is made at once. A low-risk one (only results for
+  plain people's tasks, the run and the mapping confident, nothing missing, the run complete, not a sensitive defect)
+  is scheduled to land after 10 minutes: the assignees and the person who asked are told, and the card shows the time
+  with **ยกเลิก ไม่ต้องใช้อัตโนมัติ** (the undo, which leaves it a draft). It then lands as the system (task accepted
+  with reason `runner_result`); a task taken or done meanwhile fails the apply and changes nothing. Anything else
+  waits for a person, and the card says why. `propose` projects never apply on their own.
+- **The runner knows the step.** A person's or the assistant's agent task on a work item now gets the item's current
+  step in its brief: the open tasks with what each needs (approvals and reviews marked as people's), the open
+  questions, the send-back steps, and how to shape the result to finish them, looking things up in the repositories,
+  merge requests and knowledge instead of asking.
+- **Audit.** `agent_task.apply_drafted`, `.apply_scheduled`, `.apply_cancelled`, `.apply_discarded`, `.applied` (who,
+  the run, whether it was edited, what it changed) and `.apply_failed` on the item's timeline; each accepted task names
+  the agent task and run it came from. API: `GET /agent-tasks/:id/apply`, `POST /agent-tasks/:id/apply/draft`,
+  `POST /agent-tasks/:id/apply`, `POST /agent-tasks/:id/apply/discard`, `POST /agent-tasks/:id/apply/cancel`.
+
 ## 1.49.0 — 2026-12-06
 
 **Knowledge captured during work**: Yoda drafts project knowledge at the stable points of a work item's work, not

@@ -867,6 +867,13 @@ export const EventType = z.enum([
    */
   'agent_task.write_requested', 'agent_task.write_approved', 'agent_task.write_declined', 'agent_task.merge_request',
   'agent_task.write_refused', 'agent_task.pushed', 'project.agent_write_changed', 'project.infra_policy_changed',
+  /**
+   * 1.48.0, a runner's result applied to its work item ("ใช้ผลนี้กับงาน"): the AI drafted it, an `auto-assign` project
+   * scheduled it (payload `applyAt`) and someone cancelled that (the undo), a person discarded the draft, it was applied
+   * (payload `{ runId, auto, actions }`), or a scheduled apply could not land (reason).
+   */
+  'agent_task.apply_drafted', 'agent_task.apply_scheduled', 'agent_task.apply_cancelled', 'agent_task.apply_discarded',
+  'agent_task.applied', 'agent_task.apply_failed',
   /** Live-only (never stored in `events`): a message was posted in `conversationId`. */
   'message.created',
   /** Live-only (never stored in `events`): a notification was created for `personId`. */

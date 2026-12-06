@@ -382,7 +382,7 @@ async function projectWriteGrant(tx: Tx, me: Me, projectId: string, writeRepoId:
 export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask[]> {
   if (!rows.length) return []
   const ids = rows.map((r) => r.id)
-  const personIds = [...new Set(rows.flatMap((r) => [r.createdBy, r.decidedBy]).filter((x): x is string => !!x))]
+  const personIds = [...new Set(rows.flatMap((r) => [r.createdBy, r.decidedBy, r.apply?.appliedById ?? null]).filter((x): x is string => !!x))]
   const repoIds = [...new Set(rows.flatMap((r) => r.repoIds))]
   const inputIds = [...new Set(rows.flatMap((r) => r.attachmentIds))]
   const [names, repos, latest, totals, progress, files, inputs, shares, requests, writes] = await Promise.all([
@@ -491,6 +491,18 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       shares: shares.get(r.id) ?? [],
       write: writes.get(r.id) ?? null,
       mergeRequest: r.mergeRequest ?? null,
+      apply: r.apply
+        ? {
+            state: r.apply.state,
+            actions: r.apply.actions.length,
+            applyAt: r.apply.applyAt ?? null,
+            appliedByName: r.apply.appliedById ? (nameOf.get(r.apply.appliedById) ?? null) : null,
+            appliedAt: r.apply.appliedAt ?? null,
+            auto: r.apply.auto ?? false,
+            hold: r.apply.hold ?? null,
+            error: r.apply.error ?? null,
+          }
+        : null,
       decidedByName: r.decidedBy ? (nameOf.get(r.decidedBy) ?? null) : null,
       decidedAt: r.decidedAt?.toISOString() ?? null,
       reason: r.reason,
@@ -644,6 +656,12 @@ export type AgentEventType =
   | 'agent_task.write_declined'
   | 'agent_task.merge_request'
   | 'agent_task.pushed'
+  | 'agent_task.apply_drafted'
+  | 'agent_task.apply_scheduled'
+  | 'agent_task.apply_cancelled'
+  | 'agent_task.apply_discarded'
+  | 'agent_task.applied'
+  | 'agent_task.apply_failed'
 
 /**
  * Records an agent task event. A workflow step's task that ends follows through to its step task: a kept result
@@ -667,6 +685,8 @@ export async function recordAgentEvent(
   if (row.conversationId && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired')) {
     ctx.jobs.push({ name: 'chat-agent-result', id: row.id })
   }
+  // 1.50.0: a result on a work item may be applied to it; `auto-assign` projects draft it at once (agent-apply-auto).
+  if (type === 'agent_task.submitted' && row.workItemId && row.origin !== 'workflow') ctx.jobs.push({ name: 'agent-apply-auto', id: row.id })
   if (row.origin === 'workflow' && row.taskId) {
     if (type === 'agent_task.accepted') await workflowAgentKept(ctx, row)
     else if (type === 'agent_task.discarded' || type === 'agent_task.cancelled' || type === 'agent_task.failed' || type === 'agent_task.expired') {
@@ -715,43 +735,60 @@ export async function decideAgentTask(deps: WorkDeps & { storage?: Storage }, me
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
     if (row.state !== 'submitted') throw invalidState('not_submitted')
-    const state = decision === 'accept' ? 'accepted' : 'discarded'
+    if (decision === 'accept') {
+      await keepAgentResult(ctx, me.id, row)
+      return []
+    }
     await ctx.tx
       .update(agentTasks)
-      .set({ state, decidedBy: me.id, decidedAt: sql`now()`, updatedAt: sql`now()` })
+      .set({ state: 'discarded', decidedBy: me.id, decidedAt: sql`now()`, updatedAt: sql`now()` })
       .where(eq(agentTasks.id, id))
-    let dropped: string[] = []
-    let proposed = 0
-    if (decision === 'accept') {
-      await keepArtifacts(ctx.tx, id)
-      const decisions = (row.result as AgentResult | null)?.decisions ?? []
-      if (row.agendaId && decisions.length) {
-        const open = await undecidedOfMeeting(ctx.tx, row.agendaId)
-        for (const d of decisions) {
-          const disc = open.get(d.discussionId)
-          if (!disc?.projectId) continue
-          open.delete(d.discussionId)
-          await createProposal(ctx, {
-            projectId: disc.projectId,
-            workItemId: disc.workItemId,
-            kind: 'record_decision',
-            summary: [...disc.question].slice(0, 300).join(''),
-            reason: 'มติจากบันทึกการประชุมที่ runner จัดทำ',
-            payload: { discussionId: d.discussionId, decision: d.text, agentTaskId: id },
-            onBehalfOf: me.id,
-          })
-          proposed++
-        }
-      }
-    } else {
-      dropped = await dropArtifacts(ctx.tx, id)
+    // A draft nobody applied goes with the result (a scheduled automatic apply too).
+    if (row.apply && (row.apply.state === 'draft' || row.apply.state === 'scheduled')) {
+      await ctx.tx
+        .update(agentTasks)
+        .set({ apply: { ...row.apply, state: 'discarded', closedById: me.id, closedAt: new Date().toISOString() }, applyDueAt: null })
+        .where(eq(agentTasks.id, id))
     }
-    await recordAgentEvent(ctx, row, decision === 'accept' ? 'agent_task.accepted' : 'agent_task.discarded', {
-      payload: { ...(proposed ? { decisionsProposed: proposed } : {}), ...(dropped.length ? { filesRemoved: dropped.length } : {}) },
-    })
+    const dropped = await dropArtifacts(ctx.tx, id)
+    await recordAgentEvent(ctx, row, 'agent_task.discarded', { payload: dropped.length ? { filesRemoved: dropped.length } : {} })
     return dropped
   })
   if (deps.storage && keys.length) await removeObjects(deps.storage, keys)
+}
+
+/**
+ * Keeps a submitted result (the row locked, `submitted`): its files are no longer drafts, and each decision the
+ * minutes found for an undecided discussion of the meeting becomes a `record_decision` proposal a PM records on its
+ * discussion (D14, never recorded directly). `by`: the person who keeps it (null: the system, an automatic apply).
+ */
+export async function keepAgentResult(ctx: WorkCtx, by: string | null, row: AgentTaskRow): Promise<void> {
+  await ctx.tx
+    .update(agentTasks)
+    .set({ state: 'accepted', decidedBy: by, decidedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(eq(agentTasks.id, row.id))
+  await keepArtifacts(ctx.tx, row.id)
+  let proposed = 0
+  const decisions = (row.result as AgentResult | null)?.decisions ?? []
+  if (row.agendaId && decisions.length) {
+    const open = await undecidedOfMeeting(ctx.tx, row.agendaId)
+    for (const d of decisions) {
+      const disc = open.get(d.discussionId)
+      if (!disc?.projectId) continue
+      open.delete(d.discussionId)
+      await createProposal(ctx, {
+        projectId: disc.projectId,
+        workItemId: disc.workItemId,
+        kind: 'record_decision',
+        summary: [...disc.question].slice(0, 300).join(''),
+        reason: 'มติจากบันทึกการประชุมที่ runner จัดทำ',
+        payload: { discussionId: d.discussionId, decision: d.text, agentTaskId: row.id },
+        onBehalfOf: by,
+      })
+      proposed++
+    }
+  }
+  await recordAgentEvent(ctx, row, 'agent_task.accepted', { payload: proposed ? { decisionsProposed: proposed } : {} })
 }
 
 /**

@@ -15,11 +15,11 @@ import {
   type SubmitInput,
   type WaitReason,
 } from '@yoda/shared'
-import { and, asc, eq, inArray, lt, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm'
 import { projectContextBlock } from '../ai/project-context.js'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { agentRuns, agentTasks, aiCalls, codeHostConnections, people, projectMembers, projectRepos, projects, runnerSettings, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, aiCalls, codeHostConnections, discussions, people, projectMembers, projectRepos, projects, runnerSettings, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { currentEntries, fence, SYSTEM_ME, type RunCode } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
@@ -32,6 +32,7 @@ import type { RunnerWorkDeps } from '../runners/work.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
 import { canSeeProject, tasksWithContext } from '../work/queries.js'
+import { definitionOf } from '../work/engine.js'
 import { recordAgentEvent, type AgentTaskRow } from './service.js'
 import { minutesUse, overBudget, warnMinutes } from './budget.js'
 import { webPolicy } from '../web/policy.js'
@@ -48,7 +49,7 @@ import { RESOLVE_RUNNER_VERSION, resolutionSubmitted, resolvePackInfo } from '..
 /** May this runner plan infra changes (its agent gets `propose_infra_change`, runner 1.29+)? */
 const infraPlanRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, INFRA_CHANGE_RUNNER_VERSION)
 const resolveRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, RESOLVE_RUNNER_VERSION)
-import { renderStepFiles, type Me, type StepFile, type StepFileLeftOut } from '@yoda/shared'
+import { applySkipReason, floorApprovalKeys, renderStepFiles, type Me, type StepFile, type StepFileLeftOut } from '@yoda/shared'
 
 type RunRow = typeof agentRuns.$inferSelect
 /** A run of an agent task. */
@@ -533,6 +534,12 @@ export async function agentBrief(
           }
         }
       }
+      // 1.50.0: a person's (or the assistant's) task on a work item knows the item's current step, so its result can
+      // finish that step's open tasks directly ("ใช้ผลนี้กับงาน"); a workflow step's own task already has its task above.
+      if (a.origin !== 'workflow') {
+        const block = await currentStepBrief(deps.db, item, hidden.has(item.id))
+        if (block) lines.push(block)
+      }
       const scope = { workItemId: item.id, projectId: a.projectId }
       const [documents, decisions] = await Promise.all([
         currentEntries(deps.db, scope, 'document', { confirmedOnly: true, limit: 10 }),
@@ -595,6 +602,53 @@ export async function agentBrief(
   }
   const text = [...lines.join('\n')].slice(0, opts.light ? LIGHT_CONTEXT_CHARS : 60_000).join('')
   return { text, web }
+}
+
+/**
+ * The current step of the work item for an agent task's brief (1.50.0): its open tasks (what each needs, who does it,
+ * which ones only a person decides), its open questions and send-back steps, and how to shape the result so a person
+ * can apply it to those tasks. Null when the item is not active.
+ */
+export async function currentStepBrief(db: RunnerWorkDeps['db'], item: typeof workItems.$inferSelect, sensitive: boolean): Promise<string | null> {
+  if (item.state !== 'active' || !item.currentStepKey) return null
+  const def = await definitionOf(db as unknown as Tx, item)
+  const step = def.steps.find((s) => s.key === item.currentStepKey)
+  if (!step) return null
+  const floors = floorApprovalKeys(def)
+  const rows = await db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.workItemId, item.id), eq(tasks.stepKey, step.key), isNull(tasks.supersededAt), inArray(tasks.state, ['proposed', 'open', 'in_progress', 'submitted'])))
+  const lines = [`## The current step: ${step.name.en} / ${step.name.th}`, '']
+  for (const d of step.tasks) {
+    const r = rows.find((x) => x.templateTaskKey === d.key)
+    if (!r) continue
+    const skip = applySkipReason(r, d, floors)
+    const who = skip === 'approval' || skip === 'review' ? ' (a person decides this: never write it as done)' : skip ? ' (not yours to finish)' : ''
+    lines.push(`### Open task: ${d.title.en} / ${d.title.th} (${d.type}, role ${d.role})${who}`, '', d.instructions.en, '')
+    const text = sensitive ? '' : (r.result as { text?: string } | null)?.text?.trim()
+    if (text) lines.push('Its result so far:', '', fence([...text].slice(0, 3000).join('')), '')
+  }
+  const open = await db
+    .select({ question: discussions.question })
+    .from(discussions)
+    .where(and(eq(discussions.workItemId, item.id), inArray(discussions.state, ['open', 'scheduled'])))
+  if (open.length) {
+    lines.push('### Open questions on the work item', '')
+    for (const d of open) lines.push(`- ${d.question.replace(/\s+/g, ' ')}`)
+    lines.push('')
+  }
+  const back = (step.sendBackTo ?? []).flatMap((k) => def.steps.filter((s) => s.key === k).map((s) => s.name.en))
+  lines.push(
+    '### Shape the result so it finishes this step',
+    '',
+    '- People apply your result to the open tasks above ("ใช้ผลนี้กับงาน"). Write, for each task you can finish, a section headed with the task\'s title holding exactly what its result needs (as its instructions ask), complete and ready to submit; answer the open questions you can.',
+    '- Look things up yourself (the repositories, merge requests, Yoda\'s knowledge, project_context) instead of asking. Never write an approval or a review as done: a person decides those.',
+    `- If the step cannot be finished because information from an earlier step is missing, say exactly what is missing${back.length ? ` (the item can be sent back to: ${back.join(', ')})` : ''}.`,
+    '- Add to the result note `"missing": ["..."]` with only the facts a person must supply (an empty list when nothing is missing).',
+    '',
+  )
+  return lines.join('\n')
 }
 
 /** `project_context` for an agent run: its project unless `projectId` names another the owner sees. */

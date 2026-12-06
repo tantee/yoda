@@ -12,6 +12,7 @@ import { expireLeases } from '../runners/claims.js'
 import { secretaryChat } from '../secretary/chat.js'
 import { secretaryEvent } from '../secretary/events.js'
 import { secretarySweep } from '../secretary/sweep.js'
+import { applyDueResults, autoApplyAfterSubmit } from '../agent-tasks/apply.js'
 import { slaSweep } from '../workflow/sla.js'
 import { fanOutWeeklySummaries, weeklySummaryJob } from '../status/weekly.js'
 import { syncEnvironmentsJob } from '../gitlab/environments.js'
@@ -40,6 +41,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('embed-entry', (run) => embedEntry(deps, run))
   await deps.jobs.work('draft-task', (run) => runDraft(deps, run.id, run))
   await deps.jobs.work('agent-light-run', (run) => runLightAgentTask(deps, run.id, run))
+  // 1.50.0: an `auto-assign` project drafts the apply of a runner's result at once (and schedules a low-risk one).
+  await deps.jobs.work('agent-apply-auto', (run) => autoApplyAfterSubmit(deps, run.id))
   await deps.jobs.work('secretary-chat', (run) => secretaryChat(deps, run))
   await deps.jobs.work('secretary-event', (run) => secretaryEvent(deps, run))
   await deps.jobs.work('chat-maintain', (run) => maintainConversation(deps, run))
@@ -71,7 +74,12 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     const out = await runTrainTick(deps)
     if (out.opened.length || out.departed.length) console.info(`release-train-tick: opened ${out.opened.length}, departed ${out.departed.length}`)
   })
-  await deps.jobs.work('runner-lease-sweep', () => expireLeases(deps))
+  await deps.jobs.work('runner-lease-sweep', async () => {
+    await expireLeases(deps)
+    // Automatic applies of runner results whose undo window has passed (1.50.0).
+    const n = await applyDueResults(deps)
+    if (n) console.info(`runner-lease-sweep: applied ${n} runner result(s) to their work items`)
+  })
   await deps.jobs.work('weekly-summary', () => fanOutWeeklySummaries(deps))
   await deps.jobs.work('weekly-summary-project', (run) => weeklySummaryJob(deps, run))
   await deps.jobs.work('notify-deliver', (run) => deliver(deps, run.id, run))
