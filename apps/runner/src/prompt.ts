@@ -129,6 +129,7 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode }, runId: s
         ]
       : []),
     '4. Never ask a person: when something is unclear, take the sensible reading, say so in the report, and say what is left open.',
+    '4a. Before you list anything as an open question, look it up with your tools: earlier issues and merge requests (their numbers, branches and what they changed, e.g. an earlier change to the same page), code, history, knowledge entries and the work item. Put what you found in the report with its reference; list only what no tool can answer (intent, business rules, priorities, facts only people hold).',
     '5. Your final message is the report, in Markdown, in the language of the goal (Thai or English). Start with the direct answer. Cite code as `repo/path:line`.',
     opts.withPatch
       ? '6. When you have a fix, add a "Proposed patch" section with one ```diff fenced block (a unified diff against the default branch). It is shown to people only; do not apply it.'

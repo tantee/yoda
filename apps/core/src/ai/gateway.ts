@@ -163,7 +163,10 @@ export function trimToolResults(messages: ModelMessage[], keep = TOOL_RESULTS_KE
   })
 }
 
-type RunStats = { steps: number | null; durationMs: number; stopReason: string | null }
+type RunStats = { steps: number | null; durationMs: number; stopReason: string | null; history?: ChatHistoryStats | null }
+
+/** What a chat reply sent of its conversation history (logged on its AI call row, 1.47.1). */
+export type ChatHistoryStats = Record<string, number | boolean>
 
 /** How long past its time limit a chat run may go before it is aborted (a hung tool or provider). */
 export const HARD_STOP_GRACE_MS = 90_000
@@ -273,6 +276,7 @@ export function runDiagnostics(d: {
   reasoning: ReasoningLevel
   servedModel: string | null
   answerStep: string | null
+  history?: ChatHistoryStats | null
 }): string {
   const reasoningTokens = d.steps.reduce((n, s) => n + (s.reasoningTokens ?? 0), 0)
   const kinds = d.steps.map((s) => `${stepKind(s)}/${s.finish}${s.raw && s.raw !== s.finish ? `(${s.raw})` : ''}`)
@@ -284,6 +288,7 @@ export function runDiagnostics(d: {
     `max output ${d.maxOutputTokens ?? 'default'} per step, reasoning ${d.reasoning}`,
     d.servedModel ? `served by ${d.servedModel}` : null,
     d.answerStep ? `answer step: ${d.answerStep}` : null,
+    d.history ? `history sent ${d.history.sent} message(s), ${d.history.chars} chars, dropped ${d.history.dropped}${d.history.newTopic ? ', new topic' : ''}` : null,
   ]
     .filter(Boolean)
     .join('; ')
@@ -571,6 +576,8 @@ export class AiGateway {
     reasoning?: ReasoningLevel
     limits?: { seconds: number; tokens?: number; wrapUp: (reason: ChatLimitReason) => string; graceMs?: number }
     onEvent?: (e: ChatEvent) => void
+    /** What the caller sent of the conversation history, for the AI call log and the failure log. */
+    history?: ChatHistoryStats
   }, me: symbol): Promise<ChatResult> {
     const { models } = this.deps
     const spec = models.ids[input.job]
@@ -730,7 +737,7 @@ export class AiGateway {
     } catch (err) {
       const billed = stepIn > 0 || stepOut > 0
       const [doneIn, doneOut] = billed ? [stepIn, stepOut] : [null, null]
-      const run = { durationMs: Date.now() - startedAt, steps: started || null, stopReason: hardStopped ? 'timeout' : wrapUpAt !== null ? stop : null }
+      const run = { durationMs: Date.now() - startedAt, steps: started || null, stopReason: hardStopped ? 'timeout' : wrapUpAt !== null ? stop : null, history: input.history ?? null }
       const partial = (stopReason: ChatStopReason, failure: NonNullable<ChatResult['failure']>): ChatResult => ({
         text: '',
         steps: started,
@@ -814,7 +821,7 @@ export class AiGateway {
       truncated = true
     }
     const ms = Date.now() - startedAt
-    const run = { durationMs: ms, steps: stepCount, stopReason: stop }
+    const run = { durationMs: ms, steps: stepCount, stopReason: stop, history: input.history ?? null }
     // A run a limit cut short may end without text (the caller says what is left); otherwise no text is a failure.
     if (!text.trim() && (!limits || stop === 'answered')) {
       await this.log(logInput, provider, model, inTok, outTok, false, 'empty_output', run)
@@ -826,6 +833,7 @@ export class AiGateway {
         reasoning: level,
         servedModel,
         answerStep,
+        history: input.history ?? null,
       })
       throw Object.assign(new AiFailed('empty_output', why), { run: { steps: stepCount, stopReason: stop, tokens: inTok + outTok } })
     }
@@ -1082,7 +1090,7 @@ export class AiGateway {
     run?: RunStats,
   ): Promise<void> {
     await this.deps.db.insert(aiCalls).values({
-      ...(run ? { steps: run.steps, durationMs: run.durationMs, stopReason: run.stopReason } : {}),
+      ...(run ? { steps: run.steps, durationMs: run.durationMs, stopReason: run.stopReason, history: run.history ?? null } : {}),
       projectId: input.projectId,
       taskId: input.taskId ?? null,
       job: input.job,

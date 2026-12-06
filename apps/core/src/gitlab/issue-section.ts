@@ -1,3 +1,4 @@
+import { stripMachineNotes } from '@yoda/shared'
 import { createHash } from 'node:crypto'
 
 /** The portal owns only the text between these markers in an issue body. */
@@ -55,7 +56,7 @@ export type IssueDefect = {
 }
 
 /** Content never carries HTML comments, so it cannot fake or break the markers. */
-const clean = (s: string) => s.replace(/<!--/g, '&lt;!--').replace(/-->/g, '--&gt;').trim()
+const clean = (s: string) => stripMachineNotes(s).replace(/<!--/g, '&lt;!--').replace(/-->/g, '--&gt;').trim()
 const oneLine = (s: string) => clean(s).replace(/\s*\n\s*/g, ' ')
 
 function clip(text: string, more: string): string {

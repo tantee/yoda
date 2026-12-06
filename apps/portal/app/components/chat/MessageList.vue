@@ -23,7 +23,7 @@ const props = defineProps<{
   /** A clock for the live panel. */
   now?: number
 }>()
-const emit = defineEmits<{ loadOlder: []; decided: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
+const emit = defineEmits<{ loadOlder: []; decided: []; newConversation: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
 /** The newest message, when it asks an intake question: only its answer buttons are live. */
 const latestQuestionId = computed(() => liveQuestionId(props.messages))
 const { t } = useI18n()
@@ -153,6 +153,10 @@ function onScroll() {
               </div>
               <ChatThinkingPanel v-if="m.authorKind === 'ai' && hasTrace(m)" :plan="m.trace!.plan" :steps="m.trace!.steps" :reasoning="m.trace!.reasoning" :stats="m.trace!.stats" />
               <MarkdownView v-if="m.authorKind === 'ai'" :source="m.text" />
+              <div v-if="m.authorKind === 'ai' && m.trace?.newTopic && m.id === messages.at(-1)?.id" class="failure-actions" data-testid="chat-new-topic">
+                <span class="text-caption text-medium-emphasis">{{ t('chat.newTopicHint') }}</span>
+                <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-chat-plus-outline" data-testid="chat-new-topic-start" @click="emit('newConversation')">{{ t('chat.newTopicStart') }}</v-btn>
+              </div>
               <div v-else class="message-text"><template v-for="(p, i) in segments(text(m))" :key="i"><span v-if="'chip' in p" class="message-chip"><v-icon :icon="p.kind === 'image' ? 'mdi-image-outline' : 'mdi-file-outline'" size="12" aria-hidden="true" />{{ p.chip.slice(1, -1) }}</span><template v-else>{{ p.text }}</template></template></div>
               <div v-if="failureOf(m)" class="failure-actions" data-testid="chat-failure-actions">
                 <v-btn

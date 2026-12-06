@@ -4,6 +4,44 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.47.1 — 2026-12-06
+
+**The chat answers a long, many-part request instead of failing.** A long Thai request (five numbered requirements
+about patient registration, coverage, insurance and the cashier page) failed twice with "ผู้ช่วยตอบไม่สำเร็จ", and the
+AI error log said only `empty_output`. Root cause: on the OpenRouter provider (DeepSeek models) the model returns its
+thinking in a separate `reasoning` field, and that thinking counts against the same output limit as the answer
+(4,000 tokens). On a large request it thought until the limit and stopped (`finish_reason: length`) with no answer
+text; the OpenAI client Yoda used for OpenAI-compatible providers dropped the thinking, so the step looked empty and
+the reply failed. Upgrading runs one migration (`0064_ai_call_history`: a `history` column on the AI call log).
+
+- **Room to think, and an answer anyway.** When reasoning is on, each step gets room for thinking on top of the
+  answer's 4,000 tokens (low +4,000, medium +12,000, high +24,000; billed as used). A run whose last step has no answer
+  text (it only thought, it was empty, or it stopped on tool calls) gets one more step with tools off and thinking at
+  its lowest, told to answer from what it has; for a big request it answers each part briefly and offers to create
+  work items or ask a runner. An answer cut at the output limit is kept and says it is incomplete; if no answer comes,
+  what the model wrote along the way is shown as a partial answer, never the generic failure.
+- **OpenAI-compatible providers.** Providers other than OpenAI itself (OpenRouter, DeepSeek, vLLM, Ollama, …) now chat
+  through the AI SDK's OpenAI-compatible client: the thinking they return (`reasoning` / `reasoning_content`) is read,
+  and sent back on tool steps (DeepSeek's thinking mode needs it). OpenRouter models get the reasoning level as
+  OpenRouter's own `reasoning.effort` (the provider's reasoning ceiling applies); their raw thinking is never shown.
+  An OpenRouter `~` alias is sent as is; the error log names the dated model it resolved to.
+- **A self-explaining error log.** An `empty_output` failure now records its steps and stop reason, and its message
+  says what happened: each step's kind and finish reason, input, output and reasoning tokens, the output limit and
+  reasoning level, the model the provider served, how the extra answer step went, and the history sent.
+- **History by relevance and freshness.** The reply no longer sends the last 30 messages as they are. The open turn and
+  the last 8 messages always go; older ones (of the last 80) only when they share enough with the question
+  (character trigrams, which work for Thai) and are under 24 hours old, or share a lot whatever their age. Repeated
+  questions (retries) go once, and older cards that asked for a pick are left out; the rolling summary covers the
+  rest. A long question unlike everything before it is a new topic: only it (and the summary) goes, and the reply
+  offers **เริ่มบทสนทนาใหม่**. The AI call log records what was sent and dropped (`ai_calls.history`).
+- **Machine notes never show.** `<!--meta …-->` and `<!--yoda-result …-->` notes are stripped wherever a model put
+  them (inside a code fence, before more text, twice, cut off at the limit) from drafts, agent reports, chat answers
+  and GitLab issue text, and the portal strips any left in older text before rendering.
+- **Look it up, don't ask.** The drafter, the chat and runners are told to search for earlier issues, merge requests
+  (their numbers and what they changed), work items and knowledge before listing anything as an open question.
+- **Settings hint.** System settings › AI warns under a chat role's model when it is one that thinks at length
+  (DeepSeek R1 / reasoner / pro, QwQ, `-thinking`, o-series).
+
 ## 1.47.0 — 2026-12-05
 
 **Import a branch or merge request made outside Yoda**: a work item can take over a branch someone pushed by hand, or
