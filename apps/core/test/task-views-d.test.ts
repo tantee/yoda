@@ -114,7 +114,12 @@ describe('task views phase D', () => {
     expect(n).toMatchObject({ title: 'ทำได้ดี จาก วิภา', link: `/todo/${impl.id}` })
 
     // The requester thanks the team: everyone who did a task of the item, not themself.
-    await submit(id, 'accept-delivery', nurse, { text: 'ขอบคุณครับ', decision: 'approve', kudos: { tags: ['helpful'], note: '' } })
+    const { task: acc } = await submit(id, 'accept-delivery', nurse, { text: 'ขอบคุณครับ', decision: 'approve', kudos: { tags: ['helpful'], note: '' } })
+    // The requester reads their own thanks with the receivers' names, never the team's internal task titles.
+    const mine = await seen(nurse, acc.id)
+    expect(mine.length).toBeGreaterThan(0)
+    for (const x of mine) expect(x).toMatchObject({ kind: 'thanks', taskId: acc.id, taskTitle: { th: '', en: '' }, giver: { id: nurse.id } })
+    expect(mine.map((x) => x.receiver.id)).toContain(dev.id)
     const thanks = (await seen(dev, impl.id)).filter((x) => x.kind === 'thanks')
     expect(thanks).toHaveLength(1)
     expect(thanks[0]!.giver.id).toBe(nurse.id)

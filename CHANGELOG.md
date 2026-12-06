@@ -28,7 +28,14 @@ comparison, nothing in reports or on status pages. Migration `0071_task_kudos` a
 - **The drafter returns the form (§7.3).** An AI draft of requirements or test cases now carries the page's JSON as a
   `<!--yoda-view-->` note. The server checks it exactly like a person's submit (schema, view, cleaning) and drops it
   when it does not fit, so the text alone remains. The note is stripped from the text, and requesters never see the
-  data. `noAi` projects run no AI tasks, so nothing changes there. `stripMachineNotes` now also strips `yoda-view`.
+  data. When the fields validate, the stored text is composed from them (then the draft), like a person's submit,
+  within the 50,000-character result limit; over it, the fields are dropped. `noAi` projects run no AI tasks, so
+  nothing changes there. A task whose workflow template is missing drafts text only and shows no tips.
+- **Machine notes read by their JSON.** A `<!--meta-->`, `<!--yoda-result-->` or `<!--yoda-view-->` note now ends
+  after its JSON object, so a `-->` inside a string (`"Menu --> Settings"`) no longer cuts it short and leaks the
+  rest into the text. Models are also asked to write `-->` in the JSON as `--\u003e`. `stripMachineNotes` now also
+  strips `yoda-view`.
+- **Requesters' own thanks** show the receivers' names only, never the team's internal task titles.
 
 ## 1.55.0 — 2026-12-07
 

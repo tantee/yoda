@@ -102,18 +102,21 @@ async function taskTitles(db: Conn, ids: string[]): Promise<Map<string, { title:
   )
 }
 
-/** Kudos rows as their readers see them (names, task and item titles). */
-export async function kudosView(db: Conn, rows: (typeof taskKudos.$inferSelect)[]): Promise<TaskKudos[]> {
+/**
+ * Kudos rows as their readers see them (names, task and item titles). A requester (`staff: false`) reading the thanks
+ * they gave sees no internal task: the title is left empty and the task is their own acceptance task.
+ */
+export async function kudosView(db: Conn, rows: (typeof taskKudos.$inferSelect)[], viewer: { staff: boolean } = { staff: true }): Promise<TaskKudos[]> {
   if (!rows.length) return []
   const ids = [...new Set(rows.flatMap((r) => [r.giverId, r.receiverId]))]
   const names = new Map((await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, ids))).map((p) => [p.id, p.name]))
-  const titles = await taskTitles(db, [...new Set(rows.map((r) => r.taskId))])
+  const titles = viewer.staff ? await taskTitles(db, [...new Set(rows.map((r) => r.taskId))]) : new Map()
   return rows.map((r) =>
     TaskKudos.parse({
       id: r.id,
       kind: r.kind,
-      taskId: r.taskId,
-      taskTitle: titles.get(r.taskId)?.title ?? { th: '', en: '' },
+      taskId: viewer.staff ? r.taskId : r.fromTaskId,
+      taskTitle: (viewer.staff && titles.get(r.taskId)?.title) || { th: '', en: '' },
       workItemTitle: titles.get(r.taskId)?.item ?? '',
       giver: { id: r.giverId, displayName: names.get(r.giverId) ?? '' },
       receiver: { id: r.receiverId, displayName: names.get(r.receiverId) ?? '' },
@@ -144,7 +147,7 @@ export async function taskKudosFor(db: Conn, me: Me, taskId: string): Promise<Ta
     )
     .orderBy(desc(taskKudos.createdAt))
     .limit(50)
-  return kudosView(db, rows)
+  return kudosView(db, rows, { staff: me.isStaff })
 }
 
 /** `project_members.roles` holds PM. */

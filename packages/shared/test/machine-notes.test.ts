@@ -39,3 +39,24 @@ describe('isReasoningHeavyModel (settings hint, 1.47.1)', () => {
     for (const m of ['deepseek/deepseek-v4.1-flash', 'claude-haiku-5-5', 'gpt-6-luna', 'qwen3:8b', 'llama3.1:8b', '']) expect(isReasoningHeavyModel(m), m).toBe(false)
   })
 })
+
+describe('machine notes with "-->" inside their JSON (1.56)', () => {
+  const VIEW = '<!--yoda-view {"view":"requirements","stories":[{"id":"US-1","want":"Menu --> Settings แล้วเปิด {การแจ้งเตือน}"}]}-->'
+  it('ends a note after its JSON, not at a "-->" inside a string, for every note name', () => {
+    const text = `# ร่าง\nไปที่ Menu --> Settings\n${VIEW}\n<!--meta {"confidence":"high","missing":["a --> b"]}-->`
+    expect(stripMachineNotes(text)).toBe('# ร่าง\nไปที่ Menu --> Settings')
+    expect(machineNotes(text, 'yoda-view')).toEqual([{ view: 'requirements', stories: [{ id: 'US-1', want: 'Menu --> Settings แล้วเปิด {การแจ้งเตือน}' }] }])
+    expect(machineNotes(text, 'meta')).toEqual([{ confidence: 'high', missing: ['a --> b'] }])
+    const agent = splitAgentResult('รายงาน\n<!--yoda-result {"summary":"Menu --> Settings ใช้ได้","confidence":"high"}-->')
+    expect(agent).toMatchObject({ summary: 'Menu --> Settings ใช้ได้', report: 'รายงาน' })
+  })
+  it('reads the escaped form the models are asked for, and quotes and escapes inside strings', () => {
+    expect(machineNotes('<!--meta {"missing":["Menu --\\u003e Settings","say \\"}\\" -->"]}-->', 'meta')).toEqual([{ missing: ['Menu --> Settings', 'say "}" -->'] }])
+  })
+  it('still strips a fenced note, a cut-off note, and a broken string up to the next "-->"', () => {
+    expect(stripMachineNotes(`# A\n\n\`\`\`html\n${VIEW}\n\`\`\`\n`)).toBe('# A')
+    expect(stripMachineNotes('# A\n<!--yoda-view {"view":"requirements","stories":[{"want":"Menu --> Sett')).toBe('# A')
+    expect(stripMachineNotes('# A\n<!--meta {"missing":["x}-->\nต่อ')).toBe('# A\n\nต่อ')
+    expect(stripMachineNotes('# A\n<!--meta {"a":1} trailing-->\nต่อ')).toBe('# A\n\nต่อ')
+  })
+})

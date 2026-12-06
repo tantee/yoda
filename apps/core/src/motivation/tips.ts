@@ -3,8 +3,7 @@ import { and, desc, eq, ilike, isNull, or } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import { knowledgeEntries, tasks, workItems } from '../db/schema.js'
 import { visibleTo } from '../knowledge/service.js'
-import { templateById } from '../workflow/seed.js'
-import { definitionOf } from '../work/engine.js'
+import { taskDefinition } from '../work/engine.js'
 
 /** At most this many tips on a task. */
 export const TIPS_MAX = 3
@@ -24,9 +23,11 @@ export async function taskTips(db: Db, me: Me, taskId: string): Promise<TaskTips
     .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
     .where(eq(tasks.id, taskId))
   if (!row) return { tips: [] }
-  const def = row.task.templateId ? await templateById(db, row.task.templateId) : await db.transaction((tx) => definitionOf(tx, row.item))
+  // A missing template means no view to tag for: no tips, never an error.
+  const def = await taskDefinition(db, row.task, row.item)
   const tt = findTemplateTask(def ?? undefined, row.task.stepKey, row.task.templateTaskKey)
-  const view = tt ? (tt.view ?? inferTaskView(tt)) : 'text'
+  if (!tt) return { tips: [] }
+  const view = tt.view ?? inferTaskView(tt)
   const tag = `%${tipTag(view)}%`
   const rows = await db
     .select({ id: knowledgeEntries.id, title: knowledgeEntries.title, body: knowledgeEntries.body, projectId: knowledgeEntries.projectId })

@@ -180,6 +180,16 @@ async function requireCanActOn(tx: Tx, me: Me, task: TaskRow): Promise<{ asReque
   throw forbidden()
 }
 
+/**
+ * The task's own saved template, else its item's workflow; null when that template is gone (phase D: tips, the
+ * drafter's view and kudos then fall back instead of failing).
+ */
+export async function taskDefinition(db: Db | Tx, task: Pick<TaskRow, 'templateId'>, item: Pick<WorkItemRow, 'templateId' | 'adaptations'>): Promise<WorkflowTemplateDef | null> {
+  if (task.templateId) return templateById(db, task.templateId)
+  const def = await templateById(db, item.templateId)
+  return def ? adaptDefinition(def, item.adaptations) : null
+}
+
 export async function definitionOf(tx: Tx, item: WorkItemRow): Promise<WorkflowTemplateDef> {
   const def = await templateById(tx, item.templateId)
   if (!def) throw new Error(`workflow template ${item.templateId} missing`)
@@ -1086,7 +1096,7 @@ export async function submitTask(
     await acceptTask(ctx, item, task, result, via ? { reason: 'runner_result', payload: { ...heads, ...via } } : { payload: heads })
     // ทำได้ดี / ขอบคุณทีม go with a person's approval only (never a runner's), stored apart from the result.
     if (kudos && decides && !via) {
-      const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
+      const def = await taskDefinition(tx, task, item)
       await recordKudos(ctx, me, task, def, kudos)
     }
   } else {
@@ -1132,6 +1142,9 @@ export async function submitTask(
  * Task views D1: a result with a view's fields gets its text written from them (then the person's own text), and a
  * testing view's rows are also kept as `cases`. The fields must belong to a view that fits the task (422 otherwise).
  */
+/** The longest result text stored (a person's submit is refused over it; an AI draft is cut). */
+const RESULT_MAX = 50000
+
 async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult, lang: ViewLang, previous: TaskViewData | null): Promise<TaskResult> {
   const data = result.data!
   const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
@@ -1143,7 +1156,7 @@ async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: Ta
   // A runbook's tick and rollback times are stamped here against the person's saved draft, not taken from the browser.
   const clean = cleanViewData(data, { attachmentIds: result.attachmentIds ?? [], defectIds, previous })
   const text = composeResultText(clean, result.text, lang, result.decision)
-  if (text.length > 50000) throw new HttpError(422, { error: 'result_too_long' })
+  if (text.length > RESULT_MAX) throw new HttpError(422, { error: 'result_too_long' })
   return { ...result, data: clean, text, ...(clean.view === 'verify' ? { cases: clean.cases } : {}) }
 }
 
@@ -1617,9 +1630,19 @@ export async function submitAiResult(
   const { item, task } = await lockTask(ctx.tx, taskId)
   if (item.state !== 'active' || !awaitingAi(task)) return false
   // §7.3: the drafter's view fields are kept only when they validate as the view this task produces (else text only).
-  const def = meta.view === undefined ? null : task.templateId ? await templateById(ctx.tx, task.templateId) : await definitionOf(ctx.tx, item)
-  const data = meta.view === undefined ? undefined : draftViewData(def, task.stepKey, task.templateTaskKey, meta.view)
-  await acceptAiTask(ctx, item, task, text, {
+  // With them, the stored text is composed from the fields like a person's submit, so later steps read what the form
+  // holds; over the result limit, the fields are dropped and the draft stays text only.
+  const def = meta.view === undefined ? null : await taskDefinition(ctx.tx, task, item)
+  let data = meta.view === undefined ? undefined : draftViewData(def, task.stepKey, task.templateTaskKey, meta.view)
+  let stored = text
+  if (data) {
+    stored = composeResultText(data, text, /[\u0E00-\u0E7F]/.test(text) ? 'th' : 'en')
+    if (stored.length > RESULT_MAX) {
+      data = undefined
+      stored = text
+    }
+  }
+  await acceptAiTask(ctx, item, task, stored.slice(0, RESULT_MAX), {
     ...(data ? { data } : {}),
     confidence: meta.confidence,
     missing: meta.missing,

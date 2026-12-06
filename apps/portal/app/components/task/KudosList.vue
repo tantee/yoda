@@ -37,7 +37,7 @@ const whose = (k: TaskKudos) => {
       <v-icon :icon="k.kind === 'thanks' ? 'mdi-hand-heart-outline' : 'mdi-star-circle-outline'" color="success" size="22" aria-hidden="true" />
       <div class="kl__body">
         <div class="kl__who">{{ whose(k) }}</div>
-        <div class="kl__task">{{ localized(k.taskTitle, locale) }}</div>
+        <div v-if="localized(k.taskTitle, locale)" class="kl__task">{{ localized(k.taskTitle, locale) }}</div>
         <div v-if="k.tags.length" class="kl__tags">
           <v-chip v-for="tag in k.tags" :key="tag" size="x-small" color="success" variant="tonal">{{ t(`motivation.tag.${tag}`) }}</v-chip>
         </div>

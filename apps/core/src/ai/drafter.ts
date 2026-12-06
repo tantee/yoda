@@ -4,8 +4,7 @@ import type { AppDeps } from '../app.js'
 import { tasks, workItems } from '../db/schema.js'
 import { buildContextPack, renderContextPack } from '../knowledge/context-pack.js'
 import { runWork } from '../work/context.js'
-import { definitionOf, draftView, failAiTask, submitAiResult } from '../work/engine.js'
-import { templateById } from '../workflow/seed.js'
+import { draftView, failAiTask, submitAiResult, taskDefinition } from '../work/engine.js'
 import { AiFailed, AiRefused, errorSummary } from './gateway.js'
 import { SYSTEM_PROMPT, viewPrompt } from './prompts.js'
 
@@ -96,6 +95,6 @@ export async function runDraft(
 async function producedView(deps: DrafterDeps, task: typeof tasks.$inferSelect) {
   const [item] = await deps.db.select().from(workItems).where(eq(workItems.id, task.workItemId))
   if (!item) return null
-  const def = task.templateId ? await templateById(deps.db, task.templateId) : await deps.db.transaction((tx) => definitionOf(tx, item))
-  return draftView(def, task.stepKey, task.templateTaskKey)
+  // A missing template means no form: the draft stays text only.
+  return draftView(await taskDefinition(deps.db, task, item), task.stepKey, task.templateTaskKey)
 }

@@ -1,3 +1,4 @@
+import { NOTE_ESCAPE_RULE } from '@yoda/shared'
 import { LOOKUP_FIRST_RULES } from './project-context.js'
 
 /** System prompt for `draft-text` AI tasks. The user prompt is the rendered context pack. */
@@ -12,6 +13,7 @@ export const SYSTEM_PROMPT = [
   'Output Markdown only, with no preamble or closing remarks.',
   'End with exactly one final line, a machine-readable note that is removed before anyone reads the draft:',
   '<!--meta {"confidence":"high","missing":[]}-->',
+  NOTE_ESCAPE_RULE,
   'Use "low" when you are unsure the draft is right; list in "missing" each piece of information you needed, did not have and Yoda cannot know (never a default you assumed, and never something the project context answers), as short phrases in the language of the draft (an empty list when nothing was missing).',
 ].join('\n')
 
@@ -47,6 +49,6 @@ export function viewPrompt(view: keyof typeof VIEW_EXAMPLES): string {
     view === 'requirements'
       ? 'Ids are US-1, US-2… and AC-<story>.<n>; every story has at least one acceptance criterion that can be tested.'
       : 'Ids are TC-1, TC-2…; "ac" lists the acceptance criteria ids each case covers; priority is high, medium or low; "uat" marks cases for the requester to try.',
-    'Write the field text in the language of the draft. Keep the JSON under 40 000 characters.',
+    `Write the field text in the language of the draft. Keep the JSON under 40 000 characters. ${NOTE_ESCAPE_RULE}`,
   ].join('\n')
 }
