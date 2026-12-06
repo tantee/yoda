@@ -140,7 +140,9 @@ describe('defects', () => {
     expect(DEFECT_TYPES.console).toEqual(['application/json'])
     expect(DEFECT_TYPES.screenshot).toEqual(['image/png', 'image/jpeg', 'image/webp'])
     expect(EXTENSION_ONLY_TEMPLATES).toEqual(['defect'])
-    expect(Attachment.shape.role.removeDefault().unwrap().options).toEqual(AttachmentRole.options)
+    // A stored attachment may also be a runner's evidence (D13), which the extension never uploads.
+    expect(Attachment.shape.role.removeDefault().unwrap().options).toEqual([...AttachmentRole.options, 'evidence'])
+    expect(AttachmentRole.options).not.toContain('evidence')
     expect(DEFECT_SENSITIVE_TITLE.en).toBe('Defect report (sensitive)')
     expect(DEFECT_WITHHELD_DESCRIPTION.th).toBe('[รายงานข้อบกพร่อง: ข้อความเก็บแยก ไม่ส่งให้ AI]')
   })
