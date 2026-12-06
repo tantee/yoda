@@ -2,7 +2,8 @@
 
 Status: **approved 2026-12-06**: the owner approved every §10 recommendation (D1–D13) as written. Phase A shipped in
 1.51.0, phase B (the AI task brief) in 1.54.0 and phase C (the remaining pages and the workflow editor's task page
-section) in 1.55.0; the drafter returning view JSON (§7.3) is still open. The mockup pages used for the screenshots are dev-only (`nuxt dev`) and are not in production
+section) in 1.55.0, and phase D (ทำได้ดี, my progress, optional badges, learning tips and the drafter returning view
+JSON, §7.3) in 1.56.0. Tips are tagged with a `#tip-<view>` hashtag in a knowledge entry's title or body. The mockup pages used for the screenshots are dev-only (`nuxt dev`) and are not in production
 builds. Main was at 1.47.2 when it was written.
 
 Owner request: "In each working step, showing a plain textbox to respond doesn't make the job fun and doesn't

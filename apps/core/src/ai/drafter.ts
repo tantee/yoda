@@ -1,12 +1,13 @@
 import { machineNotes, stripMachineNotes } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
-import { tasks } from '../db/schema.js'
+import { tasks, workItems } from '../db/schema.js'
 import { buildContextPack, renderContextPack } from '../knowledge/context-pack.js'
 import { runWork } from '../work/context.js'
-import { failAiTask, submitAiResult } from '../work/engine.js'
+import { definitionOf, draftView, failAiTask, submitAiResult } from '../work/engine.js'
+import { templateById } from '../workflow/seed.js'
 import { AiFailed, AiRefused, errorSummary } from './gateway.js'
-import { SYSTEM_PROMPT } from './prompts.js'
+import { SYSTEM_PROMPT, viewPrompt } from './prompts.js'
 
 /** Upper bound for one draft: long documents fit, a runaway generation does not run up the bill. */
 export const DRAFT_MAX_OUTPUT_TOKENS = 16_000
@@ -64,13 +65,14 @@ export async function runDraft(
   const [task] = await deps.db.select().from(tasks).where(eq(tasks.id, taskId))
   if (!task || task.state !== 'open' || task.executor !== 'ai' || task.assigneeId !== null) return
   try {
+    const view = await producedView(deps, task)
     const { pack, overBudget } = await buildContextPack(deps, taskId)
     const { text: raw, model } = await deps.ai.generateText({
       feature: 'drafter',
       job: 'draft',
       projectId: task.projectId,
       taskId,
-      system: SYSTEM_PROMPT,
+      system: view ? SYSTEM_PROMPT + viewPrompt(view) : SYSTEM_PROMPT,
       prompt: renderContextPack(pack),
       maxOutputTokens: DRAFT_MAX_OUTPUT_TOKENS,
       signal: run.signal,
@@ -78,7 +80,9 @@ export async function runDraft(
     const { text, meta } = parseDraftMeta(raw)
     // Only the note came back: nothing usable to show (same as an empty answer).
     if (!text.trim()) throw new AiFailed('empty_output', 'draft was empty after its meta note')
-    await runWork(deps, { id: null, kind: 'ai' }, (ctx) => submitAiResult(ctx, taskId, text, { model, overBudget, ...meta }))
+    // §7.3: the view's fields when asked for (validated again on the server; missing or invalid means text only).
+    const fields = view ? (machineNotes(raw, 'yoda-view').at(-1) ?? null) : undefined
+    await runWork(deps, { id: null, kind: 'ai' }, (ctx) => submitAiResult(ctx, taskId, text, { model, overBudget, ...meta, ...(fields !== undefined ? { view: fields } : {}) }))
   } catch (err) {
     const reason = permanentReason(err)
     if (reason) return fail(deps, taskId, reason)
@@ -86,4 +90,12 @@ export async function runDraft(
     console.warn(`draft-task ${taskId}: giving up after the final attempt: ${errorSummary(err)}`)
     await fail(deps, taskId, 'ai_failed')
   }
+}
+
+/** The view whose fields the drafter is asked for: the requirements or test cases the task produces (§7.3). */
+async function producedView(deps: DrafterDeps, task: typeof tasks.$inferSelect) {
+  const [item] = await deps.db.select().from(workItems).where(eq(workItems.id, task.workItemId))
+  if (!item) return null
+  const def = task.templateId ? await templateById(deps.db, task.templateId) : await deps.db.transaction((tx) => definitionOf(tx, item))
+  return draftView(def, task.stepKey, task.templateTaskKey)
 }

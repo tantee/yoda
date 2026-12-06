@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import type { Attachment, BriefingSource, FoundDefect, RequirementsData, TaskBriefingResponse, TaskInput, TaskViewData, TaskWithContext, TemplateTask, WorkItemCode } from '@yoda/shared'
+import type { Attachment, BriefingSource, TaskKudos, TaskTip, FoundDefect, RequirementsData, TaskBriefingResponse, TaskInput, TaskViewData, TaskWithContext, TemplateTask, WorkItemCode } from '@yoda/shared'
 import { composeResultText } from '@yoda/shared'
 import MockShell from '../task-views/MockShell.vue'
 import { checkItems, formViewOf, galleryImages, initialViewData, nextAction, plainBriefing } from '~/utils/taskView'
 import { checklistCases } from '~/utils/testCases'
+import type { KudosDraft } from '~/utils/motivation'
 
 /**
  * Phase A screenshots (docs/design/task-views-proposal.md): the task page's real phase-A components (progress, plain
@@ -13,6 +14,8 @@ import { checklistCases } from '~/utils/testCases'
  * `?ai=noai` a project without AI, `?ai=open` the AI briefing unfolded.
  * Phase C: intake, design, test-cases, code-review, verify (with evidence), deploy and acceptance, and `editor` (the
  * workflow editor's task page section).
+ * Phase D: `?d=1` adds ทำได้ดี (or ขอบคุณทีม for the requester) above the decision buttons, the kudos already given
+ * on the task under the work card, and the learning tips in the side column (`?d=sent` as after a send-back).
  */
 const route = useRoute()
 const { t, te, locale } = useI18n()
@@ -280,6 +283,19 @@ const crumbs = computed(() => (requester.value
   ? [{ label: 'คำขอของฉัน', to: '#' }, { label: task.value.workItemTitle, to: '#' }, { label: t('requests.kind.question') }]
   : [{ label: 'งานของฉัน', to: '#' }, { label: task.value.projectName, to: '#' }, { label: task.value.title.th }]))
 useHead({ title: () => `${task.value.title.th} · mockup` })
+
+const phaseD = computed(() => typeof route.query.d === 'string')
+const kudosDraft = ref<KudosDraft>({ on: true, tags: ['clean-code', 'well-tested'], note: 'แยกฟังก์ชันจองคิวอ่านง่าย เทสต์ครอบคลุมกรณีวันเต็ม' })
+watch(requester, (r) => { if (r) kudosDraft.value = { on: true, tags: ['complete', 'helpful'], note: 'ทีมงานตอบคำถามเร็ว ใช้งานได้ตามที่ตกลงไว้' } }, { immediate: true })
+const person = (id: string, displayName: string) => ({ id, displayName })
+const sampleKudos: TaskKudos[] = [
+  { id: 'k1', kind: 'kudos', taskId: 't', taskTitle: L('เขียนข้อกำหนด', 'Write the requirements'), workItemTitle: 'นัดและเลื่อนนัดผ่าน LINE', giver: person('g1', 'วิภา ทองดี'), receiver: person('mock', 'สมหญิง ใจดี'), tags: ['clear', 'testable'], note: 'เกณฑ์ยอมรับชัด ทดสอบได้ทุกข้อ', createdAt: '2026-12-07T03:00:00.000Z' },
+  { id: 'k2', kind: 'thanks', taskId: 't', taskTitle: L('เขียนข้อกำหนด', 'Write the requirements'), workItemTitle: 'นัดและเลื่อนนัดผ่าน LINE', giver: person('g2', 'วรรณา (ผู้ขอ)'), receiver: person('mock', 'สมหญิง ใจดี'), tags: ['helpful'], note: '', createdAt: '2026-12-07T05:00:00.000Z' },
+]
+const sampleTips: TaskTip[] = [
+  { entryId: 'e1', title: 'เขียนเกณฑ์ยอมรับให้ทดสอบได้', teaser: 'ทุกข้อควรบอกได้ว่าผ่านหรือไม่ผ่าน ใช้ตัวเลขแทนคำว่า "เร็ว" หรือ "ง่าย"', department: true, projectId: null },
+  { entryId: 'e2', title: 'คำศัพท์ของระบบนัดหมาย OPD', teaser: 'นัด เลื่อนนัด และยกเลิกนัด ใช้คำเดียวกับหน้าจอของเวชระเบียน', department: false, projectId: 'p' },
+]
 </script>
 
 <template>
@@ -318,6 +334,7 @@ useHead({ title: () => `${task.value.title.th} · mockup` })
             <TaskApprovalSummary v-if="formView === 'approval'" :inputs="task.inputs" class="mb-4" />
             <v-textarea v-if="formView === 'approval' || workTab === 'text'" v-model="text" :label="t('task.comment')" rows="3" auto-grow />
           </div>
+          <TaskKudosForm v-if="phaseD && decides" v-model="kudosDraft" :kind="requester ? 'thanks' : 'kudos'" class="mx-4" />
           <div class="actions">
             <span class="saved">{{ t('taskView.draft.saved', { time: 'เมื่อสักครู่' }) }}</span>
             <template v-if="decides">
@@ -328,6 +345,7 @@ useHead({ title: () => `${task.value.title.th} · mockup` })
             <v-btn v-else color="primary" @click="previewOpen = true">{{ requester ? t('task.requester.send') : t('task.submit') }}</v-btn>
           </div>
         </v-card>
+        <TaskKudosList v-if="phaseD && !decides" task-id="mock" :kudos="sampleKudos" />
         <section class="mb-4">
           <h2 class="text-subtitle-1 font-weight-bold mb-2">{{ requester ? t('task.requester.question') : t('task.fromPrevious') }}</h2>
           <v-card v-for="i in task.inputs" :id="`input-${i.templateTaskKey}`" :key="i.templateTaskKey" class="mb-3">
@@ -343,6 +361,7 @@ useHead({ title: () => `${task.value.title.th} · mockup` })
       <aside v-if="!requester" class="side">
         <TaskChecks v-if="items.length" :items="items" editable @toggle="toggle" />
         <TaskExample :example="exampleText" :tips="exampleTips" />
+        <TaskTipsCard v-if="phaseD" task-id="mock" project-id="p" :tips="sampleTips" :sent-back="route.query.d === 'sent'" />
         <TaskAskAi v-if="aiBriefing?.canAsk" task-id="mock" :suggestions="aiBriefing.briefing?.questions" :context="{ workItemId: 'w', projectId: 'p' }" :seed="aiMode === '1' ? askSeed : []" />
       </aside>
     </div>

@@ -8,6 +8,7 @@ import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 import { checklistCases } from '~/utils/testCases'
 import { checkItems, formViewOf, galleryImages, implementerIsPerson, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
+import { kudosPayload as kudosToSend, type KudosDraft } from '~/utils/motivation'
 
 // The trail comes from the task itself (staff: project › work item; requesters: their request).
 definePageMeta({ crumbs: [] })
@@ -295,10 +296,22 @@ function approve() {
 async function approveNow() {
   const body: Record<string, unknown> = { text: text.value, decision: 'approve', attachmentIds: attachmentIds() }
   if (decisionData.value) Object.assign(body, { data: decisionData.value, lang: lang.value })
+  if (kudosPayload.value) body.kudos = kudosPayload.value
   const ok = await act('submit', body)
   previewOpen.value = false
   if (ok) resetWork()
 }
+/**
+ * ทำได้ดี / ขอบคุณทีม (task views §6.2, D9): offered with an approval when there is someone to praise (an earlier task
+ * done by a person; the requester thanks the team), sent only when switched on with a tag or a note.
+ */
+const kudos = ref<KudosDraft>({ on: false, tags: [], note: '' })
+const kudosKind = computed<'kudos' | 'thanks'>(() => (staff.value ? 'kudos' : 'thanks'))
+const canPraise = computed(() => isDecision.value && (!staff.value || (task.value?.inputs ?? []).some(i => i.executor === 'human')))
+const kudosPayload = computed(() => (canPraise.value ? kudosToSend(kudos.value) : null))
+watch(() => task.value?.id, () => {
+  kudos.value = { on: false, tags: [], note: '' }
+})
 const reasonChips = computed(() => (staff.value && isDecision.value && !decisionData.value ? APPROVAL_REASONS.map(r => ({ value: r, label: approvalReasonLabel(r, lang.value) })) : []))
 const copyInput = (input: TaskInput) => {
   text.value = input.result.text
@@ -541,6 +554,7 @@ useLiveEvents((e) => {
             </div>
           </v-card>
           </PanelBoundary>
+          <TaskKudosList v-if="!active" :task-id="task.id" />
 
           <v-card v-if="isAssignee && workable" class="mb-4 task-work" data-testid="task-work">
             <div class="task-card-head">
@@ -605,6 +619,7 @@ useLiveEvents((e) => {
                 </div>
               </template>
             </div>
+            <TaskKudosForm v-if="canPraise" v-model="kudos" :kind="kudosKind" :disabled="busy" class="mx-4" />
             <div class="task-card-actions">
               <span v-if="draft.savedAt.value || draft.failed.value" class="task-work__saved me-auto" role="status" data-testid="draft-saved">
                 <template v-if="draft.failed.value">{{ t('taskView.draft.failed') }}</template>
@@ -656,6 +671,7 @@ useLiveEvents((e) => {
         <aside v-if="staff" class="task-side" :aria-label="t('task.side.label')">
           <TaskChecks v-if="items.length && active" :items="items" :editable="isAssignee && workable" @toggle="toggleCheck" />
           <TaskExample v-if="exampleText && isAssignee && workable" :example="exampleText" :tips="exampleTips" />
+          <TaskTipsCard v-if="isAssignee && workable" :task-id="task.id" :project-id="task.projectId" :sent-back="!!task.feedback" />
           <TaskAskAi
             v-if="me?.isStaff && active && briefingContext && aiBrief.data.value?.canAsk"
             :task-id="task.id"

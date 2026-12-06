@@ -25,6 +25,8 @@ import {
   ActorKind,
   KnowledgeCaptureKind,
   KnowledgeCaptureState,
+  KudosKind,
+  type KudosTag,
   AgentOrigin,
   AgentOutput,
   type AgentPresetField,
@@ -597,6 +599,49 @@ export const tasks = pgTable(
  * A person's unsent work on a task (task views D12): the view's fields, their own text and the done-when items they
  * ticked by hand, saved as they type so a reload or another device finds it. Deleted when the task is submitted.
  */
+/**
+ * ทำได้ดี and ขอบคุณทีม (task views phase D, D9): praise for one person's task, given with an approval (`kudos`, by a
+ * reviewer or approver) or at acceptance (`thanks`, by the requester). Read only by the receiver, the giver and the
+ * project's PMs; never ranked and never in a report. One per giver, approving task and praised task.
+ */
+export const taskKudos = pgTable(
+  'task_kudos',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').notNull(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    /** The praised task (the receiver's). */
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    /** The approval or acceptance it came with. */
+    fromTaskId: uuid('from_task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    giverId: uuid('giver_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    receiverId: uuid('receiver_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    tags: jsonb('tags').$type<KudosTag[]>().notNull().default(sql`'[]'::jsonb`),
+    note: text('note').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('task_kudos_kind_check', sql`${t.kind} in (${list(KudosKind.options)})`),
+    check('task_kudos_not_self_check', sql`${t.giverId} <> ${t.receiverId}`),
+    unique('task_kudos_once').on(t.fromTaskId, t.taskId, t.giverId),
+    index('task_kudos_receiver_idx').on(t.receiverId, t.createdAt),
+    index('task_kudos_task_idx').on(t.taskId),
+  ],
+)
+
 export const taskDrafts = pgTable(
   'task_drafts',
   {
@@ -1054,6 +1099,8 @@ export const departmentSettings = pgTable(
     aiBudgetUsd: numeric('ai_budget_usd', { precision: 12, scale: 2 }),
     /** The optional fun touches in the portal (mark, wise-master microcopy, easter egg); cosmetic only. */
     funMode: boolean('fun_mode').notNull().default(true),
+    /** Badges and streaks on each person's own progress panel (task views D10): off until an admin turns them on. */
+    badges: boolean('badges').notNull().default(false),
     /** Monthly runner minutes for agent tasks across the department (D10, null = no limit). */
     runnerMinutesBudget: integer('runner_minutes_budget'),
     /** Workflow policy (workflow customization D5, admins): extra request type floors and hidden built-ins. */

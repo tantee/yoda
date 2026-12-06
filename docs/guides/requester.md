@@ -124,6 +124,11 @@ Since 1.55 the page lists what was delivered. Tick each item that works, look at
 and switch on **I tried it** once you have used it. Unticked items are not a blocker: the team sees which ones
 you did not tick.
 
+Since 1.56 you can also switch on **Thank the team** before you accept, pick what you liked (clear, complete, quick,
+helpful) and add a short note. Only the people who did the work and the project's PM see it.
+
+![Thank the team when you accept the delivery](../design/screenshots/task-page-d/accept-thanks-desktop.png)
+
 ## Notifications
 
 The bell at the top shows updates on your requests and new questions. To also get them by email, LINE or

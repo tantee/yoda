@@ -10,6 +10,8 @@ import { AiBudgetUsd, RunnerMinutesBudget } from './projects.js'
 export const DepartmentAiSettings = z.object({
   aiBudgetUsd: z.number().nullable(),
   funMode: z.boolean(),
+  /** Badges and streaks on each person's own progress panel (task views D10): off by default. */
+  badges: z.boolean().default(false),
   usage: AiUsage,
   /** Runner minutes a month for agent tasks across the department (D10, null = no limit), and this month's use. */
   runnerMinutesBudget: z.number().int().nullable().default(null),
@@ -24,10 +26,11 @@ export const DepartmentAiSettingsPatch = z
   .object({
     aiBudgetUsd: AiBudgetUsd.nullable().optional(),
     funMode: z.boolean().optional(),
+    badges: z.boolean().optional(),
     runnerMinutesBudget: RunnerMinutesBudget.nullable().optional(),
     chatAgent: ChatAgentSettings.optional(),
   })
-  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined || p.runnerMinutesBudget !== undefined || p.chatAgent !== undefined, {
+  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined || p.badges !== undefined || p.runnerMinutesBudget !== undefined || p.chatAgent !== undefined, {
     message: 'empty_patch',
   })
 export type DepartmentAiSettingsPatch = z.infer<typeof DepartmentAiSettingsPatch>

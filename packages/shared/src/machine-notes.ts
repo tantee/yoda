@@ -1,13 +1,15 @@
 /**
- * Machine notes models end their output with (1.47.1): the drafter's `<!--meta {...}-->` and an agent's
- * `<!--yoda-result {...}-->`. They are parsed and removed before anything is stored or shown; since Markdown is
+ * Machine notes models end their output with (1.47.1): the drafter's `<!--meta {...}-->` (and, for a task that
+ * feeds a form, `<!--yoda-view {...}-->`, 1.56) and an agent's `<!--yoda-result {...}-->`. They are parsed and removed before anything is stored or shown; since Markdown is
  * rendered with raw HTML escaped (1.39), a note left in the text shows as a raw line. Models do not always place
  * them as asked: inside a code fence, followed by more text, twice, or cut off at the output limit. These helpers
  * find them anywhere.
  */
 
 /** The note names models are asked to write. */
-const NOTE_NAMES = 'meta|yoda-result'
+const NOTE_NAMES = 'meta|yoda-result|yoda-view'
+/** Whether the text has any note at all (the quick check before stripping). */
+const ANY_NOTE = new RegExp(String.raw`<!--\s*(?:${NOTE_NAMES})\b`, 'i')
 
 /** A complete note anywhere, optionally alone in a code fence (```` ```html\n<!--meta …-->\n``` ````). */
 const BODY = String.raw`((?:(?!<!--)[\s\S])*?)`
@@ -18,7 +20,7 @@ const NOTE = new RegExp(String.raw`<!--\s*(${NOTE_NAMES})\b${BODY}-->`, 'gi')
 const OPEN_NOTE = new RegExp(String.raw`<!--\s*(?:${NOTE_NAMES})\s*\{(?![\s\S]*-->)[\s\S]*$`, 'i')
 
 /** The JSON bodies of the complete notes named `name`, in order (unparsable ones skipped). */
-export function machineNotes(text: string, name: 'meta' | 'yoda-result'): Record<string, unknown>[] {
+export function machineNotes(text: string, name: 'meta' | 'yoda-result' | 'yoda-view'): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = []
   for (const m of text.matchAll(NOTE)) {
     if (m[1]!.toLowerCase() !== name) continue
@@ -34,7 +36,7 @@ export function machineNotes(text: string, name: 'meta' | 'yoda-result'): Record
 
 /** The text without any machine note (complete, fenced or cut off), trailing blank lines trimmed. */
 export function stripMachineNotes(text: string): string {
-  if (!/<!--\s*(?:meta|yoda-result)\b/i.test(text)) return text
+  if (!ANY_NOTE.test(text)) return text
   return text
     .replace(FENCED_NOTE, '')
     .replace(NOTE, '')

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ProjectRole } from './projects.js'
 import { Attachment, TaskCaptureKind } from './knowledge.js'
 import { ActorKind } from './actors.js'
+import { KudosInput } from './motivation.js'
 import { Proposal } from './proposals.js'
 import { TaskRunSummary } from './runners.js'
 import { DefectReportView } from './extension.js'
@@ -601,7 +602,11 @@ export const TaskResult = z.object({
 export type TaskResult = z.infer<typeof TaskResult>
 
 /** POST /tasks/:id/submit: a result, and the language the view's fields are written in as text (default Thai). */
-export const TaskSubmit = TaskResult.extend({ lang: z.enum(['th', 'en']).optional() })
+export const TaskSubmit = TaskResult.extend({
+  lang: z.enum(['th', 'en']).optional(),
+  /** With an approval: ทำได้ดี for the people whose work it approves (requester: ขอบคุณทีม). Never stored in the result. */
+  kudos: KudosInput.optional(),
+})
 export type TaskSubmit = z.infer<typeof TaskSubmit>
 
 export const Task = z.object({

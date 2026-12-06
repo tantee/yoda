@@ -175,6 +175,41 @@ written in Thai, English or both: text in one language shows in both, and an emp
 
 ![The task page section in the workflow editor](../design/screenshots/task-page-c/editor-desktop.png)
 
+### Well done, my progress and tips (1.56)
+
+Small, private ways to see that good work is noticed. There is no ranking or leaderboard, and none of it appears in
+reports.
+
+- **Well done.** When you approve a review or an approval task, switch on **Well done** above the buttons, pick up
+  to five tags (clear, complete, testable, well tested, clean code, well written, quick, helpful) and add a short
+  note if you like. It goes to the people whose work you approved, never to yourself, and only when you approve:
+  sending work back gives none. The receiver gets a portal notification (no email).
+- **Thank the team.** A requester accepting the delivery can do the same as **Thank the team**, with four tags. It
+  goes to the staff who did the work.
+- **Who sees it.** A well done on a task is shown under the work card only to the receiver, the giver and the
+  project's PMs. Admins see nothing extra. It is stored apart from the task result, so the AI and later steps
+  never read it.
+- **My progress.** The card **My month** on **To-do** opens **My progress** (`/progress`): tasks done, tasks
+  accepted the first time, and well done received, for this month and the five before it, with the latest
+  messages. Only you see your own numbers; the server has no way to ask for someone else's.
+- **Badges and streak.** Off by default. When an admin turns them on, **My progress** also shows four badges
+  (first full acceptance criteria, ten tasks accepted the first time, a first well done, full evidence on failed
+  test cases) and how many weeks in a row you finished a task. They are private too.
+- **Learning tips.** On your task, a **Read more** card (**Learn more** after a send-back) lists up to three confirmed knowledge entries of the
+  department or the project that are tagged for that kind of task, and only ones you may read. To tag an entry,
+  put `#tip-<page>` in its title or body, for example `#tip-requirements`, `#tip-test-cases`, `#tip-code-review` or
+  `#tip-verify`. The tag is hidden on the card.
+- **The AI fills the form.** When an AI drafter writes requirements or test cases, it now also returns them in the
+  page's form, so a person reviewing opens a filled form instead of only text. The server checks the form the same
+  way as a person's submit and drops it when it does not fit. Projects with **No AI** are not affected: no AI task
+  runs there.
+
+![Well done above the approve button on a code review](../design/screenshots/task-page-d/review-kudos-desktop.png)
+
+![Well done on a finished task, and Learn more in the side column after a send-back](../design/screenshots/task-page-d/done-kudos-tips-desktop.png)
+
+![My progress with badges switched on](../design/screenshots/task-page-d/progress-badges-desktop.png)
+
 ## Work items and projects
 
 A **work item** is one piece of business value, for example "SMS reminder one day before the appointment". It

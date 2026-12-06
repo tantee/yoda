@@ -171,6 +171,40 @@ describe('AI drafter', () => {
     expect(await callsFor(draft.id)).toMatchObject([{ ok: true, job: 'draft' }])
   }, 15_000)
 
+  it('§7.3: the drafter also writes the requirements form for the BA; invalid fields leave the draft as text only', async () => {
+    const fields = { view: 'requirements', version: 1, stories: [{ id: 'US-1', role: 'แพทย์', want: 'ดู HbA1c', so: 'ติดตามเบาหวาน', ac: [{ id: 'AC-1.1', text: 'แสดง 12 เดือน' }] }], outOfScope: [], openQuestions: [] }
+    const m = draftModel(`${DRAFT}\n\n<!--yoda-view ${JSON.stringify(fields)}-->\n<!--meta {"confidence":"high","missing":[]}-->`)
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const wi = await createItem(p)
+    await approveIntake(wi.id)
+    await queue.drain()
+    expect(m.state.prompts[0]).toContain('yoda-view')
+    const draft = await active(wi.id, 'draft-requirements')
+    expect(draft.result!.text).toBe(DRAFT)
+    expect(draft.result!.data).toMatchObject({ view: 'requirements', stories: [{ id: 'US-1', want: 'ดู HbA1c' }] })
+    // The requester answering questions never gets the fields; the BA does, to start the form from.
+    const answer = await active(wi.id, 'answer-questions')
+    const asRequester = (await call(requester, 'GET', `/tasks/${answer.id}`)).json() as TaskWithContext
+    expect(asRequester.inputs.every((i) => i.result.data === undefined)).toBe(true)
+    await drive(wi.id, 'answer-questions', requester, { text: 'คำตอบ' })
+    const clarify = await active(wi.id, 'clarify-requirements')
+    const forBa = (await call(ba, 'GET', `/tasks/${clarify.id}`)).json() as TaskWithContext
+    expect(forBa.inputs.find((i) => i.templateTaskKey === 'draft-requirements')!.result.data).toMatchObject({ view: 'requirements' })
+  }, 15_000)
+
+  it('§7.3: fields for the wrong view or that do not validate are dropped', async () => {
+    const m = draftModel(`${DRAFT}\n<!--yoda-view {"view":"design","version":1,"sections":[]}-->`)
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const wi = await createItem(p)
+    await approveIntake(wi.id)
+    await queue.drain()
+    const draft = await active(wi.id, 'draft-requirements')
+    expect(draft.result!.text.trim()).toBe(DRAFT)
+    expect(draft.result!.data).toBeUndefined()
+  }, 15_000)
+
   it('the prompt carries the work item title but never a noAi document body', async () => {
     const m = draftModel()
     await boot(mockModels({ draft: m.model }))
