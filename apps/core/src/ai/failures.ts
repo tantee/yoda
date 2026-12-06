@@ -9,6 +9,8 @@ import { aiFailures, projects } from '../db/schema.js'
  */
 
 export type FailureMeta = {
+  /** The row id; an API error (feature `api`) uses its request id, so the id the portal shows finds the row. */
+  id?: string
   /** What called the AI: chat, secretary, intake, adaptive, brief, light-run, … */
   feature: string
   job?: string | null
@@ -19,6 +21,7 @@ export type FailureMeta = {
 }
 
 const MESSAGE_CHARS = 500
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
  * Removes what may be secret from a provider's error line: API keys (`sk-…`, `key-…`, `AIza…`), bearer tokens,
@@ -109,6 +112,7 @@ export async function recordAiFailure(
     const [row] = await db
       .insert(aiFailures)
       .values({
+        ...(meta.id && UUID.test(meta.id) ? { id: meta.id } : {}),
         feature: meta.feature.slice(0, 40),
         job: meta.job ?? null,
         projectId: meta.projectId ?? null,

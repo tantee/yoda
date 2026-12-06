@@ -28,6 +28,7 @@ import { newRunnerToken } from '../src/runners/tokens.js'
 import { getContextPack, submitResult } from '../src/runners/work.js'
 import { runWork } from '../src/work/context.js'
 import { overrideFailingTests } from '../src/work/engine.js'
+import { getTask, getTodo, getWorkItemDetail } from '../src/work/queries.js'
 import { checkEvidenceUrl } from '../src/test-env/service.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
@@ -182,6 +183,38 @@ describe('evidence (D13)', () => {
       ['runner-checks.txt', 'evidence', 'text/plain'],
     ])
     expect(rows.find((r) => r.id === attachmentId)!.runId).toBe(runId)
+  })
+
+  // Before 1.50.1 a code task whose run attached evidence could not be opened (GET /tasks/:id answered 400 `validation`):
+  // the evidence rows' `role: evidence` was missing from the Attachment schema. The review task that takes the code
+  // task as its input carries the same files and failed too.
+  it('the task with evidence, and the review task taking it as input, still load', async () => {
+    const runId = await claim()
+    await attachTaskRunFile(deps, rc, { runId, fileName: 'runner-checks.txt', content: 'PASS test', evidence: true })
+    await attachTaskRunFile(deps, rc, { runId, fileName: 'ac1.png', contentBase64: Buffer.from([0x89, 0x50]).toString('base64'), evidence: true })
+    expect(await submitResult(deps, rc, { runId, text: 'Fixed', tests: passing })).toEqual({ outcome: 'accepted' })
+    const db = await testDb()
+    const task = await getTask(db, pm, implement.id)
+    expect(task.state).toBe('accepted')
+    expect(task.attachments.map((a) => [a.fileName, a.role]).sort()).toEqual([
+      ['ac1.png', 'evidence'],
+      ['runner-checks.txt', 'evidence'],
+    ])
+    const [existing] = await db.select().from(tasks).where(and(eq(tasks.workItemId, itemId), eq(tasks.templateTaskKey, 'review-code')))
+    const review =
+      existing ??
+      (await db
+        .insert(tasks)
+        .values({ workItemId: itemId, projectId, stepKey: 'dev', attempt: 1, type: 'review', role: 'DEV', executor: 'human', state: 'open', templateTaskKey: 'review-code' })
+        .returning())[0]
+    const reviewTask = await getTask(db, pm, review!.id)
+    expect(reviewTask.inputs[0]!.attachments.map((a) => a.role)).toEqual(['evidence', 'evidence'])
+    // The reviewer's to-do (/me/todo, which the chat also reads for its proposal cards) carries the same input.
+    await db.update(tasks).set({ assigneeId: pm.id }).where(eq(tasks.id, review!.id))
+    const todo = await getTodo(db, pm)
+    expect(todo.tasks.find((t) => t.id === review!.id)!.inputs[0]!.attachments).toHaveLength(2)
+    // The work item page lists both, as before.
+    expect((await getWorkItemDetail(db, pm, itemId)).tasks.map((t) => t.templateTaskKey)).toEqual(expect.arrayContaining(['implement', 'review-code']))
   })
 })
 

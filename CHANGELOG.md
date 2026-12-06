@@ -4,6 +4,32 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.50.1 — 2026-12-06
+
+**A code task whose runner attached evidence opens again, and so do chat proposal cards.** From 1.42.0 a runner's run stores its evidence
+(screenshots, the check summary, logs; D13) as files on the task with the role `evidence`. The database accepted
+that role, but the shared Attachment shape did not, so `GET /tasks/:id` for any such task, and for the review task
+that takes it as its input, answered 400 `validation` (logged nowhere). The task page showed only "โหลดข้อมูลไม่สำเร็จ ·
+เกิดข้อผิดพลาด กรุณาลองใหม่". The work item page did not list task files, so it kept working. No migration.
+
+- **The fix.** `evidence` is one of the attachment roles an Attachment may carry (`StoredAttachmentRole`; the
+  extension still uploads only its defect roles). A stored role this build does not know now reads as none instead of
+  failing the response.
+- **Server errors are no longer silent or mislabelled.** A response core built that does not fit its own schema is a
+  500, not a 400. Every unexpected error is logged with its request id and written to the admin error log
+  (ผู้ดูแล → AI → บันทึกข้อผิดพลาด, feature **ข้อผิดพลาดของเซิร์ฟเวอร์ (API)**, with the route) under that id. The 500 carries the id
+  (`{ error: 'internal', requestId }` and `X-Request-Id`). Request ids are UUIDs. A request that fails validation
+  (400) is logged at warn level with its request id and the failing field paths, never the values.
+- **One failing panel no longer fails the task page.** The status, step files, earlier results, result, agent tasks,
+  test environment, work item and project panels each show their own error and **ลองใหม่** when their data or render
+  fails; the rest of the page keeps working. The agent-task panel says so when its list cannot load instead of
+  disappearing. For admins, an error box shows the request id, linked to its entry in the error log.
+- **Chat proposal cards open again.** The chat loads its proposal cards from `/proposals` and `/me/todo` together;
+  `/me/todo` failed the same way for anyone with a task carrying evidence on their list (a review task takes the
+  code task's evidence as its input), and that dropped the proposals too. Every card, e.g. **ยืนยันการเปิดประเด็นพูดคุย**
+  (raise a discussion), then showed only "ข้อเสนอ", with nothing to open, confirm or decline. `/me/todo` loads again. The
+  two requests now load apart, and a card whose proposal cannot load says so, with **ลองใหม่** and, for admins, the
+  request id.
 ## 1.50.0 — 2026-12-06
 
 **Apply a runner's result to the work item ("ใช้ผลนี้กับงาน")**: when a "ให้ runner ช่วย" task on a work item hands

@@ -45,6 +45,7 @@ import { defectView } from '../defects/view.js'
 import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
 import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { shaped } from '../response-shape.js'
 
 type Conn = Db | Tx
 type TaskRow = typeof tasks.$inferSelect
@@ -277,7 +278,7 @@ const mayWaitForRunner = (t: { executor: string; assigneeId: string | null; stat
 
 function toTask(row: TaskRow, def: WorkflowTemplateDef | undefined, who: Map<string, string>, ai: Map<string, AiState>): Task {
   const tt = templateTask(def, row)
-  return Task.parse({
+  return shaped(Task, {
     id: row.id,
     workItemId: row.workItemId,
     projectId: row.projectId,
@@ -303,7 +304,7 @@ function toTask(row: TaskRow, def: WorkflowTemplateDef | undefined, who: Map<str
     gate: tt.gate ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-  })
+  }, 'Task')
 }
 
 /** `TaskInput.templateTaskKey` of the confirmed chat intake summary shown on the intake step's tasks. */
@@ -408,7 +409,7 @@ export async function tasksWithContext(
       })
     }
     const task = toTask(r.t, def, who, ai)
-    return TaskWithContext.parse({
+    return shaped(TaskWithContext, {
       ...task,
       result: requesterView && task.result ? forRequesterResult(task.result) : task.result,
       // Requesters see no template internals (which tasks run on AI runners).
@@ -419,7 +420,7 @@ export async function tasksWithContext(
       inputs,
       viewerIsRequester: requesterView,
       attachments: requesterView ? forRequester(files.get(r.t.id) ?? [], viewer!.id) : (files.get(r.t.id) ?? []),
-    })
+    }, 'TaskWithContext')
   })
 }
 
@@ -653,7 +654,7 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
   const reasons = await waitReasonsOf(db, me, id, built.filter((t) => mayWaitForRunner(t, runs.get(t.id))).map((t) => t.id))
   const files = new Map<string, StepFilesState | null>()
   for (const t of taskRows) files.set(t.id, await taskFilesState(db, t, def))
-  return WorkItemDetail.parse({
+  return shaped(WorkItemDetail, {
     ...toWorkItem(r, await advanceState(db, [r])),
     steps,
     tasks: built.map((t) => ({
@@ -665,7 +666,7 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
     })),
     defect: await defectView(db, id),
     sendBackOptions: await sendBackOptions(db, def, r.w),
-  })
+  }, 'WorkItemDetail')
 }
 
 /** D14: the steps the item's current step may send it back to, each with how often that edge was used. */
@@ -817,13 +818,13 @@ export async function getTodo(db: Conn, me: Me): Promise<Todo> {
       ...awaitingAdvance.map((w) => w.projectId),
     ],
   )
-  return Todo.parse({
+  return shaped(Todo, {
     tasks: mine,
     confirmations,
     proposals: proposalList,
     awaitingAdvance,
     ...context,
-  })
+  }, 'Todo')
 }
 
 /** "Things I need to answer": my active REQUESTER tasks, oldest first (any signed-in person). */

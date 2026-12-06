@@ -3,7 +3,10 @@ import { githubRoutes } from './routes/github.js'
 import multipart from '@fastify/multipart'
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import type { JWTVerifyGetKey } from 'jose'
+import { randomUUID } from 'node:crypto'
 import { ZodError } from 'zod'
+import { recordAiFailure } from './ai/failures.js'
+import { ResponseShapeError } from './response-shape.js'
 import { HttpError, registerAuth } from './auth/plugin.js'
 import { MAX_UPLOAD_BYTES } from './attachments/service.js'
 import type { Config } from './config.js'
@@ -164,7 +167,8 @@ export function outerProxyHint(peer: string, forwardedFor: string | string[] | u
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const hops = deps.config.trustedProxyHops ?? 1
-  const app = Fastify({ logger: process.env.VITEST ? false : LOGGER_OPTIONS, trustProxy: trustProxy(hops) })
+  // Request ids are UUIDs: an unexpected error's id is also its row id in the admin error log (`requestId` in the 500).
+  const app = Fastify({ logger: process.env.VITEST ? false : LOGGER_OPTIONS, trustProxy: trustProxy(hops), genReqId: () => randomUUID() })
   app.decorate('deps', deps)
   let proxyWarned = false
   app.addHook('onRequest', async (request) => {
@@ -175,11 +179,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     )
   })
 
-  app.setErrorHandler((err, _req, reply) => {
+  app.setErrorHandler(async (err, request, reply) => {
     if (err instanceof HttpError) {
       return reply.status(err.statusCode).send(err.body)
     }
     if (err instanceof ZodError) {
+      // Logged (warn, with the request id) so a 400 is never silent: field paths and codes only, never the values.
+      request.log.warn({ requestId: String(request.id), issues: err.issues.slice(0, 10).map((i) => ({ path: i.path.join('.'), code: i.code })) }, 'request failed validation')
       return reply.status(400).send({ error: 'validation', issues: err.issues })
     }
     // Fastify-generated client errors (bad JSON, 404-ish, etc.) keep their status; no internals leak.
@@ -187,8 +193,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (status && status >= 400 && status < 500) {
       return reply.status(status).send({ error: (err as { code?: string }).code ?? 'bad_request' })
     }
-    app.log.error(err)
-    return reply.status(500).send({ error: 'internal' })
+    // Unexpected (a bug, or a response that does not fit its schema): logged with the request id, and written to the
+    // admin error log (ผู้ดูแล → AI → บันทึกข้อผิดพลาด, feature `api`) under that id, which the 500 carries so the
+    // portal can show it to admins. Never the stack or the message to the caller.
+    const requestId = String(request.id)
+    request.log.error({ err, requestId, ...(err instanceof ResponseShapeError ? { schema: err.schema, issues: err.issues } : {}) }, 'unexpected error')
+    await recordAiFailure(
+      app.deps.db,
+      { id: requestId, feature: 'api', job: `${request.method} ${request.routeOptions?.url ?? request.url.split('?')[0]}` },
+      { errorClass: 'internal', message: err instanceof Error ? `${err.name}: ${err.message}` : String(err) },
+    )
+    return reply.status(500).header('x-request-id', requestId).send({ error: 'internal', requestId })
   })
 
   registerAuth(app)

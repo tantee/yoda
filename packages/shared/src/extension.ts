@@ -65,6 +65,7 @@ export const DefectSeverity = z.enum(['blocker', 'critical', 'major', 'minor', '
 export type DefectSeverity = z.infer<typeof DefectSeverity>
 export const DefectKind = z.enum(['defect', 'bug_fix_request'])
 export type DefectKind = z.infer<typeof DefectKind>
+/** The defect file roles the extension may upload (a subset of `StoredAttachmentRole`; never `evidence`). */
 export const AttachmentRole = z.enum(['screenshot', 'screenshot_full', 'video', 'buffer', 'console', 'network'])
 export type AttachmentRole = z.infer<typeof AttachmentRole>
 export const BuildSource = z.enum(['meta', 'well-known', 'header', 'gitlab', 'manual'])

@@ -83,7 +83,7 @@ import {
   type TaskResult,
   type WorkingHours,
   GrantRevokeReason,
-  AttachmentRole,
+  StoredAttachmentRole,
   DefectKind,
   DefectSeverity,
   type DefectBackendBuild,
@@ -735,7 +735,7 @@ export const attachments = pgTable(
     check('attachments_owner_check', sql`${t.projectId} is not null or ${t.conversationId} is not null`),
     check('attachments_format_check', sql`${t.format} in (${list(ArtifactFormat.options)})`),
     index('attachments_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
-    check('attachments_role_check', sql`${t.role} in (${list([...AttachmentRole.options, 'evidence'])})`),
+    check('attachments_role_check', sql`${t.role} in (${list(StoredAttachmentRole.options)})`),
   ],
 )
 
