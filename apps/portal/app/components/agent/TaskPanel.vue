@@ -28,6 +28,8 @@ const api = useApi()
 const list = ref<AgentTaskList | null>(null)
 const presets = ref<AgentPresetView[]>([])
 const error = ref('')
+/** The list itself could not load (nothing to show yet): the panel says so instead of disappearing. */
+const loadFailure = ref<unknown>(null)
 const busyId = ref<string | null>(null)
 const dialogOpen = ref(false)
 const editing = ref<AgentTask | null>(null)
@@ -54,8 +56,11 @@ async function load() {
     list.value = l
     presets.value = ps
     error.value = ''
+    loadFailure.value = null
   } catch (e) {
-    if (mine === seq) error.value = t(errorKey(e))
+    if (mine !== seq) return
+    if (list.value) error.value = t(errorKey(e))
+    else loadFailure.value = e
   }
 }
 
@@ -84,7 +89,8 @@ watch(() => props.workItemId, load)
 </script>
 
 <template>
-  <section v-if="list && (tasks.length || showAsk)" class="mb-6" aria-labelledby="agent-panel-title" data-testid="agent-panel">
+  <ErrorState v-if="!list && loadFailure" :error="loadFailure" :title="t('agentTasks.loadError')" compact class="mb-6" data-testid="agent-load-error" @retry="load" />
+  <section v-else-if="list && (tasks.length || showAsk)" class="mb-6" aria-labelledby="agent-panel-title" data-testid="agent-panel">
     <div class="agent-panel__head">
       <h2 id="agent-panel-title" class="text-subtitle-1 mb-0">
         {{ t('agentTasks.title') }} <span v-if="tasks.length" class="agent-panel__count tabular-nums">{{ tasks.length }}</span>

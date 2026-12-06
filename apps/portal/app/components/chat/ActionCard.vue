@@ -19,8 +19,10 @@ const props = defineProps<{
   /** This message holds the newest question: only its answer buttons are live. */
   latestQuestion?: boolean
   busy?: boolean
+  /** A proposal card whose proposal could not load: its error (shown to staff, with a retry). */
+  loadFailure?: unknown
 }>()
-const emit = defineEmits<{ decided: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
+const emit = defineEmits<{ decided: []; retry: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
 const { t, locale } = useI18n()
 const { me } = useMe()
 
@@ -208,6 +210,15 @@ const stateLabel = computed(() => {
           data-testid="proposal-state"
         />
       </div>
+      <ErrorState
+        v-if="!proposal && staff && loadFailure"
+        :error="loadFailure"
+        :title="t('chat.card.loadError')"
+        compact
+        class="mt-2"
+        data-testid="proposal-load-error"
+        @retry="emit('retry')"
+      />
       <div v-if="proposal" class="action-card__body">
         <div v-if="proposalSummary" class="text-body-2">{{ proposalSummary }}</div>
         <ProposalPreview :proposal="proposal" />

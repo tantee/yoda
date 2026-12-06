@@ -13,6 +13,8 @@ const props = defineProps<{
   typing: boolean
   proposals: Record<string, Proposal>
   decidable: string[]
+  /** The proposals could not load: a proposal card without its proposal says so, with a retry. */
+  proposalsFailure?: unknown
   /** Own conversations: the current intake, for the question / summary buttons. */
   intake?: IntakeView | null
   intakeBusy?: boolean
@@ -23,7 +25,7 @@ const props = defineProps<{
   /** A clock for the live panel. */
   now?: number
 }>()
-const emit = defineEmits<{ loadOlder: []; decided: []; newConversation: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
+const emit = defineEmits<{ loadOlder: []; decided: []; retryProposals: []; newConversation: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
 /** The newest message, when it asks an intake question: only its answer buttons are live. */
 const latestQuestionId = computed(() => liveQuestionId(props.messages))
 const { t } = useI18n()
@@ -184,11 +186,13 @@ function onScroll() {
                 :card="card"
                 :proposal="card.type === 'proposal' ? proposals[card.proposalId] : undefined"
                 :can-decide="card.type === 'proposal' && decidable.includes(card.proposalId)"
+                :load-failure="card.type === 'proposal' && !proposals[card.proposalId] ? proposalsFailure : null"
                 :conversation-kind="kind"
                 :intake="intake"
                 :latest-question="m.id === latestQuestionId"
                 :busy="intakeBusy"
                 @decided="emit('decided')"
+                @retry="emit('retryProposals')"
                 @answer="emit('answer', $event)"
                 @confirm-intake="(id, v) => emit('confirmIntake', id, v)"
                 @edit-intake="(id, v) => emit('editIntake', id, v)"

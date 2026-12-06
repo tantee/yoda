@@ -17,6 +17,10 @@ export function useState<T>(key: string, init?: () => T): Ref<T> {
   if (!states.has(key)) states.set(key, ref(init ? init() : undefined))
   return states.get(key) as Ref<T>
 }
+/** `useMe` stand-in: the signed-in person lives in the `me` state, as in the app. */
+export function useMe() {
+  return { me: useState<{ isAdmin?: boolean; isStaff?: boolean } | null>('me', () => null), refresh: async () => undefined }
+}
 export function resetStates() {
   states.clear()
 }

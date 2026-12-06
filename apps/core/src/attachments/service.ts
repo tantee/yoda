@@ -1,4 +1,4 @@
-import { MAX_UPLOAD_BYTES, UPLOAD_ALLOWED_TYPES, type Attachment } from '@yoda/shared'
+import { MAX_UPLOAD_BYTES, StoredAttachmentRole, UPLOAD_ALLOWED_TYPES, type Attachment } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { attachments, people } from '../db/schema.js'
@@ -64,7 +64,8 @@ function toAttachment(r: {
     ...r,
     hasText: r.hasText != null,
     createdAt: r.createdAt.toISOString(),
-    role: r.role as Attachment['role'],
+    // A role this build does not know (a newer writer, an old row) reads as none: a file label never fails a page.
+    role: StoredAttachmentRole.safeParse(r.role).success ? (r.role as Attachment['role']) : null,
     purgedAt: r.purgedAt?.toISOString() ?? null,
   }
 }

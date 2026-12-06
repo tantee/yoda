@@ -24,6 +24,9 @@ const project = ref<ProjectDetail | null>(null)
 const workItem = ref<WorkItemDetail | null>(null)
 const loadError = ref('')
 const loadFailure = ref<unknown>(null)
+/** The side panels' own requests: a failure shows in that panel, never on the whole page. */
+const projectFailure = ref<unknown>(null)
+const workItemFailure = ref<unknown>(null)
 const notFound = ref(false)
 const error = ref('')
 const busy = ref(false)
@@ -73,17 +76,31 @@ async function load() {
     if (mine !== seq) return
     task.value = loaded
     loadError.value = ''
+    loadFailure.value = null
     notFound.value = false
     if (!staff.value) void loadIntake()
     else {
       // Staff only: the project (members, PM role) and the work item (steps, dates) for the side panel.
+      let pFail: unknown = null
+      let wFail: unknown = null
       const [p, w] = await Promise.all([
-        project.value ? Promise.resolve(project.value) : api<ProjectDetail>(`/projects/${loaded.projectId}`).catch(() => null),
-        api<WorkItemDetail>(`/work-items/${loaded.workItemId}`).catch(() => null),
+        project.value
+          ? Promise.resolve(project.value)
+          : api<ProjectDetail>(`/projects/${loaded.projectId}`).catch((e: unknown) => {
+              pFail = e
+              return null
+            }),
+        api<WorkItemDetail>(`/work-items/${loaded.workItemId}`).catch((e: unknown) => {
+          wFail = e
+          return null
+        }),
       ])
       if (mine !== seq) return
       project.value = p
-      workItem.value = w
+      // A reload that fails keeps what the panel showed and says so.
+      if (w || !workItem.value) workItem.value = w
+      projectFailure.value = pFail
+      workItemFailure.value = wFail
       void agentPanel.value?.reload()
     }
   } catch (e) {
@@ -271,10 +288,8 @@ useLiveEvents((e) => {
 
           <v-alert v-if="error" type="error" class="mb-4" closable data-testid="action-error" @click:close="error = ''">{{ error }}</v-alert>
 
-          <div
-            v-if="staff && (task.aiStatus || task.run || waitingFor(task) === 'runner')"
-            class="task-status mb-4"
-          >
+          <PanelBoundary v-if="staff && (task.aiStatus || task.run || waitingFor(task) === 'runner')" :title="t('task.panelError.status')">
+          <div class="task-status mb-4">
             <div v-if="task.aiStatus" data-testid="ai-status">
               <AiStatus :task="task" :can-retry="canManage" :can-override="canManage || (staff && isDev)" @retried="load" />
             </div>
@@ -284,15 +299,17 @@ useLiveEvents((e) => {
               <span v-if="waitingFor(task) === 'runner' && task.waitReasons?.length" class="text-body-2 text-medium-emphasis" data-testid="waiting-reason">{{ waitSummary({ reasons: task.waitReasons, state: 'queued' }, t) }}</span>
             </div>
           </div>
+          </PanelBoundary>
 
-          <RunnerStepFilesNote
-            v-if="staff && task.stepFiles"
-            class="mb-4"
-            :state="task.stepFiles"
-            :endpoint="`/tasks/${task.id}/text-only`"
-            :can-choose="canManage && active && task.state === 'open'"
-            @changed="load"
-          />
+          <PanelBoundary v-if="staff && task.stepFiles" :title="t('task.panelError.files')">
+            <RunnerStepFilesNote
+              class="mb-4"
+              :state="task.stepFiles"
+              :endpoint="`/tasks/${task.id}/text-only`"
+              :can-choose="canManage && active && task.state === 'open'"
+              @changed="load"
+            />
+          </PanelBoundary>
 
           <v-alert v-if="staff && task.gate && active" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-gate">{{ t('testEnv.gateHint') }}</v-alert>
 
@@ -301,7 +318,8 @@ useLiveEvents((e) => {
             <div class="task-card-body text-body-1" style="white-space: pre-wrap">{{ localized(task.instructions, locale) }}</div>
           </v-card>
 
-          <section v-if="task.inputs.length" class="mb-4">
+          <PanelBoundary v-if="task.inputs.length" :title="t('task.panelError.inputs')">
+          <section class="mb-4">
             <h2 class="text-subtitle-1 task-section-title">
               {{ staff ? t('task.fromPrevious') : askKind === 'delivery' ? t('task.requester.delivered') : t('task.requester.question') }}
             </h2>
@@ -337,13 +355,15 @@ useLiveEvents((e) => {
               </div>
             </v-card>
           </section>
+          </PanelBoundary>
 
-          <section v-else-if="!staff && askKind === 'delivery' && active" class="mb-4">
+          <section v-if="!task.inputs.length && !staff && askKind === 'delivery' && active" class="mb-4">
             <h2 class="text-subtitle-1 task-section-title">{{ t('task.requester.delivered') }}</h2>
             <v-card class="task-card-body text-body-2 text-medium-emphasis" data-testid="no-delivery">{{ t('task.requester.noDelivery') }}</v-card>
           </section>
 
-          <v-card v-if="!active && task.result" class="mb-4 task-result" data-testid="task-result">
+          <PanelBoundary v-if="!active && task.result" :title="t('task.panelError.result')">
+          <v-card class="mb-4 task-result" data-testid="task-result">
             <div class="task-card-head">
               <h2 class="text-subtitle-1">{{ staff ? t('task.result') : t('task.requester.answerLabel') }}</h2>
               <v-chip
@@ -364,6 +384,7 @@ useLiveEvents((e) => {
               <AttachmentList :attachments="task.attachments" class="mt-2" />
             </div>
           </v-card>
+          </PanelBoundary>
 
           <v-card v-if="isAssignee && workable" class="mb-4 task-work" data-testid="task-work">
             <div class="task-card-head">
@@ -419,9 +440,11 @@ useLiveEvents((e) => {
               <v-btn v-else color="primary" :loading="busy" data-testid="submit-btn" @click="submit">{{ t('task.submit') }}</v-btn>
             </div>
           </v-card>
-          <KnowledgeCapturePanel v-if="staff && me?.isStaff && task.workItemId" class="mt-6" :work-item-id="task.workItemId" :task-id="task.id" />
+          <PanelBoundary v-if="staff && me?.isStaff && task.workItemId" :title="t('task.panelError.knowledge')">
+            <KnowledgeCapturePanel class="mt-6" :work-item-id="task.workItemId" :task-id="task.id" />
+          </PanelBoundary>
+          <PanelBoundary v-if="staff && me?.isStaff && task.workItemId" :title="t('task.panelError.agent')">
           <AgentTaskPanel
-            v-if="staff && me?.isStaff && task.workItemId"
             ref="agentPanel"
             class="mt-6"
             :work-item-id="task.workItemId"
@@ -433,10 +456,14 @@ useLiveEvents((e) => {
             :can-manage="canManage"
             @applied="load"
           />
+          </PanelBoundary>
         </div>
 
         <aside v-if="staff" class="task-side" :aria-label="t('task.side.label')">
-          <WorkItemTestEnvPanel v-if="task.type !== 'ai'" :work-item-id="task.workItemId" compact />
+          <PanelBoundary v-if="task.type !== 'ai'" :title="t('task.panelError.testEnv')">
+            <WorkItemTestEnvPanel :work-item-id="task.workItemId" compact />
+          </PanelBoundary>
+          <PanelBoundary :error="workItemFailure && !workItem ? workItemFailure : null" :title="t('task.panelError.workItem')" @retry="load">
           <v-card class="mb-4" data-testid="side-work-item">
             <div class="task-card-head"><h2 class="text-subtitle-2">{{ t('todo.workItem') }}</h2></div>
             <div class="task-card-body task-facts">
@@ -458,6 +485,7 @@ useLiveEvents((e) => {
               </dl>
             </div>
           </v-card>
+          </PanelBoundary>
 
           <v-card class="mb-4" data-testid="side-people">
             <div class="task-card-head"><h2 class="text-subtitle-2">{{ t('task.assignee') }}</h2></div>
@@ -469,6 +497,14 @@ useLiveEvents((e) => {
               <div v-if="task.proposedAssigneeName && task.state === 'proposed'" class="text-body-2 text-medium-emphasis" data-testid="proposed-assignee">
                 {{ t('task.proposedAssignee') }}: {{ task.proposedAssigneeName }}
               </div>
+              <ErrorState
+                v-if="projectFailure && !project"
+                :error="projectFailure"
+                :title="t('task.panelError.project')"
+                compact
+                data-testid="side-project-error"
+                @retry="load"
+              />
               <div v-if="canManage && active" class="task-side__actions">
                 <v-btn v-if="project" variant="outlined" size="small" data-testid="assign-open-btn" @click="assignOpen = true">
                   {{ task.assigneeId || task.proposedAssigneeId ? t('todo.changePerson') : t('todo.assignPerson') }}

@@ -1,13 +1,17 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { readFileSync } from 'node:fs'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { loadConfig } from '../src/config.js'
 import { buildApp } from '../src/app.js'
+import { aiFailures } from '../src/db/schema.js'
+import { shaped } from '../src/response-shape.js'
 import { jwksUrl, remoteJwks } from '../src/auth/jwks.js'
 import { readiness } from '../src/readiness.js'
 import { SettingsStore } from '../src/settings/store.js'
-import { resetDb, testDeps } from './helpers.js'
+import { resetDb, testDb, testDeps } from './helpers.js'
 import { signToken, testJwksDocument, TEST_ISSUER } from './jwt.js'
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string
@@ -135,7 +139,27 @@ describe('app', () => {
     })
     const res = await app.inject({ url: '/boom' })
     expect(res.statusCode).toBe(500)
-    expect(res.json()).toEqual({ error: 'internal' })
+    const body = res.json() as { error: string; requestId: string }
+    expect(body).toEqual({ error: 'internal', requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    expect(res.headers['x-request-id']).toBe(body.requestId)
+    // The admin error log has the row under the request id the portal shows.
+    const [row] = await (await testDb()).select().from(aiFailures).where(eq(aiFailures.id, body.requestId))
+    expect(row).toMatchObject({ feature: 'api', job: 'GET /boom', errorClass: 'internal' })
+    expect(row!.message).toContain('secret_table')
+    await app.close()
+  })
+  it('a response that does not fit its schema is a logged 500, not a 400 validation error', async () => {
+    const app = await buildApp(await testDeps())
+    app.get('/shape/:id', { config: { public: true } }, async () => shaped(z.object({ role: z.enum(['a']) }), { role: 'evidence' }, 'Thing'))
+    app.get('/input', { config: { public: true } }, async (req) => z.object({ n: z.coerce.number().int() }).parse(req.query))
+    const res = await app.inject({ url: '/shape/1' })
+    expect(res.statusCode).toBe(500)
+    const { requestId } = res.json() as { requestId: string }
+    const [row] = await (await testDb()).select().from(aiFailures).where(eq(aiFailures.id, requestId))
+    expect(row).toMatchObject({ feature: 'api', job: 'GET /shape/:id' })
+    expect(row!.message).toContain("Thing response does not fit its schema: role: Invalid enum value")
+    // Request input that fails its schema stays a 400.
+    expect((await app.inject({ url: '/input?n=1.5' })).statusCode).toBe(400)
     await app.close()
   })
 })

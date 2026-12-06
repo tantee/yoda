@@ -451,6 +451,17 @@
       "tester": "@:{'tester.name'}",
       "workItem": "The work item",
       "evidence": "Attach the evidence (screenshots, recordings, logs) below. The checklist and your comment go back as the result."
+    },
+    "panelError": {
+      "status": "Could not load the AI status",
+      "files": "Could not load the step's files",
+      "inputs": "Could not load the earlier tasks’ results",
+      "result": "Could not show the result",
+      "agent": "Could not load the agent tasks",
+      "testEnv": "Could not load the test environment",
+      "workItem": "Could not load the work item",
+      "project": "Could not load the project",
+      "knowledge": "Could not load the knowledge captured during the work"
     }
   },
   "priority": {
@@ -1057,7 +1068,8 @@
       "openRequest": "View request",
       "requestSent": "Request sent to the IT team",
       "myRequests": "My requests",
-      "sentToTeam": "Sent to the IT team"
+      "sentToTeam": "Sent to the IT team",
+      "loadError": "Could not load the proposal"
     },
     "textRequired": "Add a message to send the attached files",
     "marker": {
@@ -2153,7 +2165,9 @@
     "errorServer": "The server returned an error ({status})",
     "errorNetwork": "Cannot reach the server. Check the network connection.",
     "errorGeneric": "Something went wrong. Please try again.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "requestId": "Request id",
+    "openLog": "Open in the error log"
   },
   "aiDraft": {
     "label": "AI draft",
@@ -4409,7 +4423,8 @@
         "not_starter": "The target task is assigned to someone other than who asked the runner: its assignee confirms it.",
         "cancelled": "Automatic apply cancelled: the draft waits for a person."
       }
-    }
+    },
+    "loadError": "Could not load the agent tasks"
   },
   "testEnv": {
     "title": "Test environment",
@@ -5563,7 +5578,7 @@
   },
   "aiErrors": {
     "title": "AI error log",
-    "meta": "Failed or refused AI calls, kept {days} days. Provider messages have keys and secrets redacted; nothing sent to the AI is stored.",
+    "meta": "Failed or refused AI calls and unexpected server (API) errors, kept {days} days. Messages have keys and secrets redacted; nothing sent to the AI is stored.",
     "search": "Search (message, model, project or request id)",
     "empty": "No errors",
     "emptyText": "No failed AI calls match these filters",
@@ -5613,7 +5628,8 @@
       "knowledge-search": "Knowledge search",
       "knowledge-index": "Knowledge indexing",
       "embed": "Embedding",
-      "web": "Web search"
+      "web": "Web search",
+      "api": "Server error (API)"
     },
     "stepsValue": "{n} steps"
   },

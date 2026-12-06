@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest'
 import AiDraft from '../app/components/AiDraft.vue'
 import EmptyState from '../app/components/EmptyState.vue'
 import ErrorState from '../app/components/ErrorState.vue'
+import PanelBoundary from '../app/components/PanelBoundary.vue'
 import PageHeader from '../app/components/PageHeader.vue'
 import PriorityMark from '../app/components/PriorityMark.vue'
 import StatusChip from '../app/components/StatusChip.vue'
 import StepTrack from '../app/components/StepTrack.vue'
 import RunChip from '../app/components/runner/RunChip.vue'
-import { errorKind } from '../app/utils/stateView'
+import { errorKind, errorRequestId } from '../app/utils/stateView'
+import { defineComponent, h } from 'vue'
+import { resetStates, useState } from './support/imports'
 import { stepProgress } from '../app/utils/steps'
 import { render } from './support/render'
 
@@ -109,6 +112,54 @@ describe('errorKind / ErrorState', () => {
     expect(html).toContain('stateView.errorTitle')
     expect(html).toContain('stateView.errorServer(status=502)')
     expect(html).toContain('stateView.retry')
+  })
+  const failure = { statusCode: 500, data: { error: 'internal', requestId: '0b6c3f0e-6f5c-4d4b-9a51-2f6a2b0c9d11' } }
+  it('shows a server error\'s request id, linked to the error log, to admins only', async () => {
+    resetStates()
+    useState('me', () => ({ isAdmin: false, isStaff: true }))
+    expect(await render(ErrorState, { error: failure })).not.toContain('error-request-id')
+    useState<{ isAdmin: boolean } | null>('me').value = { isAdmin: true }
+    const html = await render(ErrorState, { error: failure })
+    expect(html).toContain('data-testid="error-request-id"')
+    expect(html).toContain('0b6c3f0e-6f5c-4d4b-9a51-2f6a2b0c9d11')
+    expect(html).toContain('stateView.openLog')
+    resetStates()
+  })
+  it('reads the request id only from a well-formed body; an in-page failure is neither network nor server', () => {
+    expect(errorRequestId(failure)).toBe('0b6c3f0e-6f5c-4d4b-9a51-2f6a2b0c9d11')
+    expect(errorRequestId({ statusCode: 400, data: { error: 'validation' } })).toBeNull()
+    expect(errorRequestId({ data: { requestId: '<script>' } })).toBeNull()
+    expect(errorKind({ inPage: true })).toEqual({ kind: 'other', status: null })
+  })
+})
+
+describe('PanelBoundary', () => {
+  it('renders its panel, or the failure it was given with the panel title', async () => {
+    expect(await render(PanelBoundary, {}, { default: '<p>panel body</p>' })).toContain('panel body')
+    const html = await render(PanelBoundary, { error: { statusCode: 503 }, title: 'task.panelError.workItem' }, { default: '<p>panel body</p>' })
+    expect(html).not.toContain('panel body')
+    expect(html).toContain('data-testid="panel-error"')
+    expect(html).toContain('task.panelError.workItem')
+    expect(html).toContain('stateView.errorServer(status=503)')
+  })
+  it('keeps a panel that throws while rendering inside the panel: the page around it still renders', async () => {
+    const Broken = defineComponent({ render: () => { throw new Error('cannot read properties of undefined') } })
+    const Page = defineComponent({
+      render: () => h('div', [h('p', 'page header'), h(PanelBoundary, { title: 'task.panelError.result' }, { default: () => h(Broken) }), h('p', 'page footer')]),
+    })
+    const errors: unknown[] = []
+    const original = console.error
+    console.error = (...a: unknown[]) => void errors.push(a)
+    try {
+      // A string render is one pass: the panel's error state shows on the next render in the browser; here what
+      // counts is that the failure stayed in the panel and the page around it rendered.
+      const html = await render(Page)
+      expect(html).toContain('page header')
+      expect(html).toContain('page footer')
+      expect(errors.some((e) => String((e as unknown[])[0]) === '[panel]')).toBe(true)
+    } finally {
+      console.error = original
+    }
   })
 })
 
