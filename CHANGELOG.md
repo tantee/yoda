@@ -4,6 +4,50 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.49.0 — 2026-12-06
+
+**Knowledge captured during work**: Yoda drafts project knowledge at the stable points of a work item's work, not
+only when it closes, and people confirm it on the work item. Upgrading runs one migration (`0065_knowledge_capture`:
+the `knowledge_captures` table, one row per capture point reached, with its draft and the entry it updates). Runners
+and the extension need no update.
+
+- **Capture points.** A workflow task names what it records (`capture`): `requirements` when the scope is signed
+  off, `design` when the design is approved (a design document, and new versions of the module or system entries it
+  changes), `tests` when tests pass (the feature's test case set, a regression suite), all on a review, approval or
+  human task; and `code` on the code-change task, drafted when the item's code merges (new versions of the changed
+  modules' entries and new conventions, citing the changed files at the merged commit; entries citing those files go
+  to one `refresh` agent task, the 1.21 machinery). Answers to questions (a discussion decided), send-backs and PM
+  decisions given with a reason become ข้อตัดสินใจ drafts unless the workflow sets `captureDecisions: false`. The
+  built-in New feature, Software change, Bug fix and Quick change workflows capture at those points; the workflow
+  editor has **บันทึกความรู้ / Record knowledge** on each task and a switch for decisions.
+- **No noise.** The `knowledge-capture` job (one per work item, 45 seconds after a trigger) drafts every waiting
+  capture of the item in one AI call. It looks for entries on the same topic first (the hybrid trigram and embedding
+  search, and entries citing the same work item or files) and proposes a new version of one of them rather than a
+  duplicate; a later capture on the same topic updates the item's own earlier draft still waiting. Someone else's
+  draft is never written over, and a proposal another reviewer is looking at is never replaced (the new proposal
+  waits beside it). Drafts are AI drafts (รอตรวจ). `auto-assign` projects confirm a draft by themselves only when it
+  is a brand-new entry (never a new version of existing knowledge), at high confidence, with full sources for its
+  kind: requirements and design rest on staff results and a staff sign-off; code on the changed files at the merged
+  commit; tests on staff QC results and the test cases; decisions on a staff decider. Requester-authored text never
+  counts as a source, and any of it in the material leaves the draft for a person.
+- **ความรู้ที่จะบันทึก / Knowledge to record.** The work item page and each task's page list the waiting drafts: a
+  new entry's text, or the change side by side with the current entry. The people of the step (its roles and
+  assignee, the person who decided), the project's PMs and admins **ยืนยัน / Confirm** in one click, edit before
+  confirming, or **ไม่บันทึก / Do not record** (`GET /work-items/:id/knowledge-captures`,
+  `POST /knowledge-captures/:id/confirm`, `POST /knowledge-captures/:id/drop`). The drafts are in the knowledge page's
+  **Needs review** too, marked **จากงาน / From work**; deciding them there updates the work item.
+- **Guard rails.** Never for no-AI projects, sensitive defects or requests that need the patient-data or access
+  policy, and never from material marked "do not send to AI". Every captured entry cites its work item and task
+  (a new `{ workItemId, taskId }` source, linked from the reader) and, for code, the files at the merged commit.
+  Capture uses the project's AI budget: refused calls are recorded as skipped (งบ AI หมด) and nothing is retried. At
+  most 40 capture calls per project and day (Asia/Bangkok, `CAPTURE_DAILY_CALLS`); captures past it are skipped
+  (`daily_limit`). Entries whose file is marked "do not send to AI" are never read as candidates. Confirming checks
+  again: when the project stopped sending to AI or the item became sensitive since the draft, nothing is confirmed
+  (409 `capture_no_ai` / `capture_sensitive`), the capture is skipped with the reason and the draft is marked "do not
+  send to AI" and stays in Needs review for a person.
+- **Fix: the workflow editor went blank** on a workflow carrying a policy tag (`production`, …): working out the
+  🔒 tasks cloned the editor's reactive copy, which the browser refuses (`DataCloneError`).
+
 ## 1.48.0 — 2026-12-06
 
 **What each step reads**: a task now gets the accepted results of the earlier steps it needs, not only of the task it

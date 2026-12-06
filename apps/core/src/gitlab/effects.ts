@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
 import { agentRuns, events, mergeRequests, projectRepos, tasks, workItemRepos } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
+import { captureOnMerge } from '../knowledge/capture.js'
 import { notify, projectPms } from '../notifications/service.js'
 import { endRun } from '../runners/records.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
@@ -46,6 +47,8 @@ async function mrEffect(ctx: WorkCtx, mergeRequestId: string): Promise<void> {
   const mr = await mrOf(tx, mergeRequestId)
   if (!mr || mr.workItemId !== item.id) return
   if (mr.state === 'closed') return notifyClosed(ctx, item, mr)
+  // Knowledge capture (1.48): the item's code merged (a release merge too); a no-op unless its workflow asks.
+  if (mr.state === 'merged') await captureOnMerge(ctx, item, mr)
   if (item.state !== 'active' || !item.currentStepKey) return
   const def = await definitionOf(tx, item)
   const step = def.steps.find((s) => s.key === item.currentStepKey)

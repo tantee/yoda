@@ -23,6 +23,8 @@ import {
 import {
   AccountType,
   ActorKind,
+  KnowledgeCaptureKind,
+  KnowledgeCaptureState,
   AgentOrigin,
   AgentOutput,
   type AgentPresetField,
@@ -784,6 +786,56 @@ export const knowledgeEntries = pgTable(
     index('knowledge_entries_title_trgm_idx').using('gin', t.title.op('gin_trgm_ops')),
     index('knowledge_entries_body_trgm_idx').using('gin', t.body.op('gin_trgm_ops')),
     index('knowledge_entries_supersedes_idx').on(t.supersedesId).where(sql`${t.supersedesId} is not null`),
+  ],
+)
+
+/**
+ * Knowledge capture (1.48): a stable point of a work item's work (a task the workflow marks with `capture`, the code
+ * merging, a decision) that Yoda turns into project knowledge. The `knowledge-capture` job (one per work item, batched)
+ * drafts each queued capture as a new project entry or a proposed new version of an existing one (`entry_id`, with
+ * `target_id` the entry it updates); people confirm or drop it on the work item. `source_ref` makes a trigger
+ * idempotent (a task id, `mr:<id>`, `discussion:<id>`, an event id).
+ */
+export const knowledgeCaptures = pgTable(
+  'knowledge_captures',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    /** The task whose acceptance captured (its role decides who confirms); null for decisions and merges without one. */
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    kind: text('kind').notNull(),
+    sourceRef: text('source_ref').notNull(),
+    state: text('state').notNull().default('queued'),
+    reason: text('reason'),
+    /** Small material taken when it was queued (a decision's text, a send-back reason, a merged commit). */
+    material: jsonb('material').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** Who triggered it (a decision's maker); may confirm it too. */
+    actorId: uuid('actor_id').references(() => people.id, { onDelete: 'set null' }),
+    /** The current version of the AI draft (a new entry, or a proposal with supersedes_id). */
+    entryId: uuid('entry_id').references(() => knowledgeEntries.id, { onDelete: 'set null' }),
+    /** The live entry the draft updates (its lineage's version when drafted); null for a new entry. */
+    targetId: uuid('target_id').references(() => knowledgeEntries.id, { onDelete: 'set null' }),
+    confidence: text('confidence'),
+    decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    /** When the job sent this capture to the AI (one value per call, shared by its batch): the project's daily call cap counts these. */
+    calledAt: timestamp('called_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('knowledge_captures_kind_check', sql`${t.kind} in (${list(KnowledgeCaptureKind.options)})`),
+    check('knowledge_captures_state_check', sql`${t.state} in (${list(KnowledgeCaptureState.options)})`),
+    check('knowledge_captures_confidence_check', sql`${t.confidence} is null or ${t.confidence} in ('high', 'medium', 'low')`),
+    unique('knowledge_captures_source_unique').on(t.workItemId, t.kind, t.sourceRef),
+    index('knowledge_captures_entry_idx').on(t.entryId).where(sql`${t.entryId} is not null`),
+    index('knowledge_captures_queued_idx').on(t.workItemId).where(sql`${t.state} = 'queued'`),
+    index('knowledge_captures_called_idx').on(t.projectId, t.calledAt).where(sql`${t.calledAt} is not null`),
   ],
 )
 

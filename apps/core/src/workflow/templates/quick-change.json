@@ -57,7 +57,8 @@
           "inputs": [
             "accept-intake"
           ],
-          "capability": "code-change"
+          "capability": "code-change",
+          "capture": "code"
         },
         {
           "key": "review-code",

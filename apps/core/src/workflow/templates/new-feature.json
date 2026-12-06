@@ -107,7 +107,8 @@
           },
           "dependsOn": [
             "clarify-requirements"
-          ]
+          ],
+          "capture": "requirements"
         }
       ]
     },
@@ -205,7 +206,8 @@
           ],
           "inputs": [
             "draft-design"
-          ]
+          ],
+          "capture": "design"
         }
       ]
     },
@@ -239,7 +241,8 @@
             "explore-existing",
             "draft-tests"
           ],
-          "capability": "code-change"
+          "capability": "code-change",
+          "capture": "code"
         },
         {
           "key": "draft-tests",
@@ -363,7 +366,8 @@
           "dependsOn": [
             "uat"
           ],
-          "heldByBlockingDefects": true
+          "heldByBlockingDefects": true,
+          "capture": "tests"
         }
       ]
     },

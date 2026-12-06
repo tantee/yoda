@@ -145,7 +145,8 @@ export function floorTaskKeys(def: WorkflowTemplateDef): Set<string> {
     if (!POLICY_FLOORS[tag].check(def)) continue
     def.steps.forEach((s, si) => {
       for (const t of s.tasks) {
-        const without = structuredClone(def)
+        // A JSON round-trip, not structuredClone: the editor passes its reactive (Proxy) copy, which cannot be cloned.
+        const without = JSON.parse(JSON.stringify(def)) as WorkflowTemplateDef
         without.steps[si]!.tasks = without.steps[si]!.tasks.filter(x => x.key !== t.key)
         if (!POLICY_FLOORS[tag].check(without)) out.add(t.key)
       }

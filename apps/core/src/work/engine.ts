@@ -56,6 +56,7 @@ import { latestTemplate, templateById } from '../workflow/seed.js'
 import { holdingRule, skipFacts, skipRuleText, type SkipFacts } from '../workflow/skip.js'
 import { floorGaps, requiredTags } from '../workflow/policy.js'
 import { calibrationOf, projectWorkflows, settleSuggestion } from '../workflow/select.js'
+import { captureDecision, captureOnAccept } from '../knowledge/capture.js'
 import { recordEvent, type WorkCtx } from './context.js'
 import { checkAdvanceGuards, guardText, type GuardTrip } from './guards.js'
 import { ownerFloorBarred } from './assign.js'
@@ -923,6 +924,15 @@ export async function sendBackWorkItem(ctx: WorkCtx, me: Me, workItemId: string,
     reason: input.reason,
     payload: { from: step.key, to: input.toStep, count: used + 1, redoBetween: input.redoBetween },
   })
+  // Knowledge capture (1.48): why the work went back is a decision worth keeping.
+  await captureDecision(ctx, {
+    projectId: item.projectId,
+    workItemId,
+    sourceRef: `sendback:${step.key}>${input.toStep}:${used + 1}`,
+    what: `Sent back from step "${step.name.en}" to "${def.steps[target]!.name.en}"`,
+    text: input.reason,
+    actorId: me.id,
+  })
 
   const to = def.steps[target]!
   const feedback = `ส่งกลับจากขั้น ${step.name.th} / Sent back from ${step.name.en}:\n\n${input.reason}`
@@ -1069,7 +1079,13 @@ async function acceptTask(
     reason: ev.reason ?? null,
     payload: ev.payload,
   })
-  if (!ev.noKnowledge) await recordAcceptedKnowledge(ctx, item, task, result)
+  if (!ev.noKnowledge) {
+    await recordAcceptedKnowledge(ctx, item, task, result)
+    // Knowledge capture (1.48): a task the workflow marks `capture` drafts project knowledge (batched, a little later).
+    const def = await definitionOf(ctx.tx, item)
+    const templateTask = def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)
+    await captureOnAccept(ctx, task, templateTask)
+  }
 }
 
 /**

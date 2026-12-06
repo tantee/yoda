@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { SKIP_FACTS, starterWorkflow, type WorkflowTemplateDef } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
+import { reactive } from 'vue'
 import {
   customKey,
   floorTaskKeys,
@@ -86,6 +87,8 @@ describe('workflow editor helpers', () => {
     const locked = floorTaskKeys(d)
     expect(locked.has('qc-ok')).toBe(true)
     expect(locked.has('a')).toBe(false)
+    // The editor page passes its reactive copy; cloning a Proxy must not throw (it blanked the page before).
+    expect(floorTaskKeys(reactive(d) as WorkflowTemplateDef).has('qc-ok')).toBe(true)
   })
   it('words problems, rules and errors from the editor keys, else the server message', () => {
     expect(problemText({ code: 'policy_floor', severity: 'error', params: { tag: 'production' }, message: 'm' }, t)).toContain('policyTag.production')

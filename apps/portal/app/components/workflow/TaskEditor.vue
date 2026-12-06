@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TaskCapability, TaskOutput, TaskType, WORKFLOW_ROLES, type LocalizedText, type SkipRule, type TemplateTask, type WorkflowProblemView } from '@yoda/shared'
+import { TaskCapability, TaskCaptureKind, TaskOutput, TaskType, WORKFLOW_ROLES, type LocalizedText, type SkipRule, type TemplateTask, type WorkflowProblemView } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { problemText, retype, runnerBacked } from '~/utils/workflowEditor'
 
@@ -33,6 +33,17 @@ const roleItems = computed(() => WORKFLOW_ROLES
 const capabilityItems = computed(() => TaskCapability.options.map(x => ({ value: x, title: t(`workflowEditor.capability.${x}`) })))
 const presetItems = computed(() => props.presets.map(p => ({ value: p.key, title: `${localized(p.name, locale.value)} (${p.key})` })))
 const fileItems = computed(() => props.fileTemplates.map(f => ({ value: f.key, title: `${f.name} (${f.key})` })))
+/** Knowledge capture (1.48): `code` on a code-change task (drafted when the code merges); the others when people accept work. */
+const captureItems = computed(() => {
+  const kinds = props.task.capability === 'code-change' ? ['code'] : props.task.type === 'ai' ? [] : TaskCaptureKind.options.filter(k => k !== 'code')
+  return kinds.length ? [{ value: null, title: t('capture.editor.none') }, ...kinds.map(k => ({ value: k, title: t(`capture.kind.${k}`) }))] : []
+})
+function setCapture(v: TemplateTask['capture'] | null) {
+  const n = { ...props.task }
+  if (v) n.capture = v
+  else delete n.capture
+  emit('update', n)
+}
 const dependItems = computed(() => props.earlier.map(e => ({ value: e.key, title: localized(e.title, locale.value) })))
 const inputItems = computed(() => (props.readable ?? []).map(e => ({ value: e.key, title: `${localized(e.title, locale.value)} · ${localized(e.step, locale.value)}` })))
 const outputItems = computed(() => TaskOutput.options.map(x => ({ value: x, title: t(`workflowEditor.output.${x}`) })))
@@ -198,6 +209,20 @@ function commitKey() {
       density="compact"
       hide-details
       @update:model-value="(v: boolean | null) => { const n = { ...task }; if (v) n.heldByBlockingDefects = true; else delete n.heldByBlockingDefects; emit('update', n) }"
+    />
+
+    <v-select
+      v-if="captureItems.length || task.capture"
+      :model-value="task.capture ?? null"
+      :items="captureItems"
+      :label="t('capture.editor.label')"
+      :hint="t('capture.editor.hint')"
+      persistent-hint
+      :readonly="readonly"
+      prepend-inner-icon="mdi-book-plus-outline"
+      data-testid="task-capture"
+      class="mt-3"
+      @update:model-value="setCapture"
     />
 
     <template v-if="task.role !== 'REQUESTER'">

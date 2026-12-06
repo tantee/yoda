@@ -210,3 +210,29 @@ describe('knowledge components', () => {
     expect(panel).toContain('isNavKey(e)')
   })
 })
+
+describe('knowledge capture (1.48)', () => {
+  it('a captured entry cites its work item or task, linked inside the portal', () => {
+    expect(sourceHref({ workItemId: 'w1' } as never, [], 'p1')).toBe('/work-items/w1')
+    expect(sourceHref({ workItemId: 'w1', taskId: 't1' } as never, [], 'p1')).toBe('/todo/t1')
+  })
+  it('the knowledge card marks an AI draft captured during work', async () => {
+    const e = entry({ status: 'draft', sourceKind: 'ai', sources: [{ workItemId: '00000000-0000-4000-8000-000000000001' }] as never })
+    expect(await render(KnowledgeCard, { entry: e, href: '/x' })).toContain('data-testid="captured-chip"')
+    expect(await render(KnowledgeCard, { entry: entry({ status: 'draft', sourceKind: 'ai' }), href: '/x' })).not.toContain('captured-chip')
+  })
+  it('the capture panel, the work item and task pages and every kind, state and reason have words in both languages', () => {
+    const en = JSON.parse(readFileSync(new URL('../i18n/locales/en.json', import.meta.url), 'utf8'))
+    const th = JSON.parse(readFileSync(new URL('../i18n/locales/th.json', import.meta.url), 'utf8'))
+    for (const loc of [en, th]) {
+      for (const k of ['requirements', 'design', 'code', 'tests', 'decision']) expect(loc.capture.kind[k]).toBeTruthy()
+      for (const k of ['queued', 'drafted', 'confirmed', 'auto_confirmed', 'dropped', 'skipped']) expect(loc.capture.state[k]).toBeTruthy()
+      for (const k of ['no_ai', 'sensitive', 'no_material', 'ai_unavailable', 'budget', 'nothing_new', 'replaced']) expect(loc.capture.reason[k]).toBeTruthy()
+    }
+    expect(th.capture.title).toBe('ความรู้ที่จะบันทึก')
+    const page = readFileSync(new URL('../app/pages/work-items/[id].vue', import.meta.url), 'utf8')
+    const task = readFileSync(new URL('../app/pages/todo/[id].vue', import.meta.url), 'utf8')
+    expect(page).toContain('<KnowledgeCapturePanel')
+    expect(task).toContain(':task-id="task.id"')
+  })
+})

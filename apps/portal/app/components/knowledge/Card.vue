@@ -15,6 +15,8 @@ const emit = defineEmits<{ open: [id: string] }>()
 const { t, locale } = useI18n()
 const excerpt = computed(() => plainExcerpt(props.snippet || props.entry.body, 200))
 const proposal = computed(() => props.entry.status === 'draft' && !!props.entry.supersedesId)
+/** Captured during work (1.49): it cites the work item it came from. */
+const captured = computed(() => props.entry.sourceKind === 'ai' && props.entry.sources.some(s => 'workItemId' in s))
 const ai = computed(() => authorOf(props.entry) === 'ai')
 const updated = computed(() => formatDate(props.entry.createdAt, locale.value))
 
@@ -36,6 +38,7 @@ function onClick(e: MouseEvent) {
       <span v-if="showType" class="kb-card__type">{{ t(`knowledge.types.${entry.type}`) }}</span>
       <StatusChip kind="knowledge" :value="entry.status" :label="t(`knowledge.statuses.${entry.status}`)" size="x-small" data-testid="status-chip" />
       <v-chip v-if="proposal" size="x-small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="proposal-chip">{{ t('knowledge.review.proposalChip') }}</v-chip>
+      <v-chip v-if="captured && entry.status === 'draft'" size="x-small" variant="tonal" prepend-icon="mdi-clipboard-text-outline" data-testid="captured-chip">{{ t('capture.fromWork') }}</v-chip>
       <v-chip v-if="entry.due" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-clock-alert-outline" data-testid="due-chip">{{ t('knowledge.review.due') }}</v-chip>
       <v-chip v-if="entry.noAi" size="x-small" color="warning" data-testid="no-ai-chip">{{ t('knowledge.noAi') }}</v-chip>
       <span class="kb-card__when">{{ t('knowledge.list.updated', { date: updated }) }}<template v-if="entry.createdByName"> · {{ entry.createdByName }}</template></span>

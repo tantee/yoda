@@ -156,11 +156,13 @@ export const repoOf = (s: KnowledgeSource, repos: Repo[]): Repo | undefined =>
 
 /**
  * A link to what a source cites: the file at its commit (or the default branch) in GitLab or GitHub, the web page,
- * or the other entry's reader page. Null when the repository is not linked to the project (no web address known).
+ * the other entry's reader page, or the work item / task it was captured from. Null when the repository is not linked to the project (no web address known).
  */
 export function sourceHref(s: KnowledgeSource, repos: Repo[], projectId: string): string | null {
   if ('url' in s) return /^https?:\/\//i.test(s.url) ? s.url : null
   if ('knowledgeId' in s) return `/projects/${projectId}/knowledge/${s.knowledgeId}`
+  // Knowledge capture (1.49): the work item (and task) the entry was captured from.
+  if ('workItemId' in s) return s.taskId ? `/todo/${s.taskId}` : `/work-items/${s.workItemId}`
   const repo = repoOf(s, repos)
   if (!repo) return null
   const ref = s.commit || repo.defaultBranch

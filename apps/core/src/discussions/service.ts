@@ -12,6 +12,7 @@ import {
   type EventType,
   type Me,
 } from '@yoda/shared'
+import { captureDecision } from '../knowledge/capture.js'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -522,6 +523,17 @@ export async function decideDiscussion(ctx: WorkCtx, me: Me, id: string, input: 
     text: input.decision,
     responders: await responderIds(tx, id),
   })
+  if (d.workItemId && d.projectId) {
+    // Knowledge capture (1.48): the answer to a question asked during the work becomes a ข้อตัดสินใจ draft.
+    await captureDecision(ctx, {
+      projectId: d.projectId,
+      workItemId: d.workItemId,
+      sourceRef: `discussion:${d.id}`,
+      what: `Question: ${d.question.slice(0, 250)}`,
+      text: decisionBody(d, input.decision, option),
+      actorId: me.id,
+    })
+  }
   if (d.workItemId) {
     // Its decision goes into the work item's GitLab issues (deduplicated with the knowledge entry's request).
     await queueIssueSync(ctx, d.workItemId, { withIssues: true })

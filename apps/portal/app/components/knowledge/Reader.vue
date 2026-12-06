@@ -295,7 +295,7 @@ watch([() => doc.value.headings, bodyEl, editing], async () => {
 onBeforeUnmount(() => observer?.disconnect())
 
 const sourceLabel = (s: KnowledgeEntry['sources'][number]) =>
-  'repo' in s ? `${s.repo}/${s.path.replace(/^\.?\//, '')}` : 'url' in s ? s.url.replace(/^https?:\/\//, '') : (props.entries?.find(e => e.id === s.knowledgeId)?.title ?? t('knowledge.review.otherEntry'))
+  'repo' in s ? `${s.repo}/${s.path.replace(/^\.?\//, '')}` : 'url' in s ? s.url.replace(/^https?:\/\//, '') : 'workItemId' in s ? t(s.taskId ? 'capture.sourceTask' : 'capture.source') : (props.entries?.find(e => e.id === s.knowledgeId)?.title ?? t('knowledge.review.otherEntry'))
 const versionPrev = (v: KnowledgeEntry) => versions.value.find(x => x.version === v.version - 1) ?? null
 const sourceKindText = (e: KnowledgeEntry) => t(`knowledge.sources.${e.sourceKind}`)
 
@@ -413,7 +413,7 @@ defineExpose({ cancelEdit, editing, dirty, entry })
             <h3>{{ t('knowledge.review.sources') }}</h3>
             <ul v-if="entry.sources.length" class="kr__sources">
               <li v-for="(s, i) in entry.sources" :key="i">
-                <v-icon :icon="'repo' in s ? 'mdi-source-branch' : 'url' in s ? 'mdi-web' : 'mdi-book-open-variant'" size="16" aria-hidden="true" />
+                <v-icon :icon="'repo' in s ? 'mdi-source-branch' : 'url' in s ? 'mdi-web' : 'workItemId' in s ? 'mdi-clipboard-text-outline' : 'mdi-book-open-variant'" size="16" aria-hidden="true" />
                 <div class="min-w-0">
                   <a v-if="sourceHref(s, repos, projectId)" :href="sourceHref(s, repos, projectId)!" target="_blank" rel="noopener noreferrer" class="kr__source-link">{{ sourceLabel(s) }}</a>
                   <span v-else class="kr__source-link">{{ sourceLabel(s) }}</span>

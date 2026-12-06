@@ -138,7 +138,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /** What changed from `a` to `b`, step by step and task by task (keys identify them). */
 export function diffWorkflows(a: WorkflowTemplateDef, b: WorkflowTemplateDef): WorkflowChange[] {
   const out: WorkflowChange[] = []
-  const meta = (d: WorkflowTemplateDef) => ({ name: d.name, description: d.description, weight: d.weight, policyTags: d.policyTags, fastTrack: d.fastTrack, intake: d.intake })
+  const meta = (d: WorkflowTemplateDef) => ({ name: d.name, description: d.description, weight: d.weight, policyTags: d.policyTags, fastTrack: d.fastTrack, captureDecisions: d.captureDecisions, intake: d.intake })
   if (!same(meta(a), meta(b))) out.push({ kind: 'meta' })
   const aSteps = new Map(a.steps.map((s, i) => [s.key, { s, i }]))
   const bSteps = new Map(b.steps.map((s, i) => [s.key, { s, i }]))
