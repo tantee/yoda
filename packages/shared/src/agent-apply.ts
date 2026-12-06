@@ -59,9 +59,10 @@ export type AgentApplyState = z.infer<typeof AgentApplyState>
  * `not_auto`: the project confirms each step (`propose`); `sensitive`: a sensitive defect; `send_back` / `answers` /
  * `follow_ups`: more than results; `no_result`: nothing to apply; `low_confidence`: the run or the mapping was unsure;
  * `missing`: information only a person has; `partial`: the run stopped early; `not_eligible`: a target is not a plain
- * person's task, or the draft was made without AI; `cancelled`: someone cancelled the automatic apply (the undo).
+ * person's task, or the draft was made without AI; `not_starter`: a target task is not assigned to the person who
+ * asked the runner (its assignee confirms it); `cancelled`: someone cancelled the automatic apply (the undo).
  */
-export const ApplyHold = z.enum(['not_auto', 'sensitive', 'send_back', 'answers', 'follow_ups', 'no_result', 'low_confidence', 'missing', 'partial', 'not_eligible', 'cancelled'])
+export const ApplyHold = z.enum(['not_auto', 'sensitive', 'send_back', 'answers', 'follow_ups', 'no_result', 'low_confidence', 'missing', 'partial', 'not_eligible', 'not_starter', 'cancelled'])
 export type ApplyHold = z.infer<typeof ApplyHold>
 
 /** Why a task of the current step is not a target (shown in the preview). */
@@ -91,6 +92,8 @@ export function applySkipReason(
 
 /** What is stored on the agent task (`apply` column). */
 export const AgentApply = z.object({
+  /** This draft's id (audit: the task.accepted and agent_task.applied events name it). */
+  id: uuid.nullable().default(null),
   state: AgentApplyState,
   /** The step the draft was made for: a draft for a step the item has left is stale. */
   stepKey: z.string(),
@@ -109,6 +112,11 @@ export const AgentApply = z.object({
   hold: ApplyHold.nullable().default(null),
   /** Scheduled: when it lands. */
   applyAt: z.string().nullable().default(null),
+  /**
+   * Scheduled: each target task as it was when scheduled (assignee, state, last change). The automatic apply lands
+   * only on tasks still exactly so; anything else (reassigned, started, changed) fails it for people to look at.
+   */
+  guard: z.array(z.object({ taskId: uuid, assigneeId: uuid.nullable(), state: z.string(), updatedAt: z.string() })).max(APPLY_MAX_ACTIONS).default([]),
   appliedById: uuid.nullable().default(null),
   appliedAt: z.string().nullable().default(null),
   /** Landed without a person (`auto-assign`, after the undo window). */
@@ -190,7 +198,8 @@ export type AgentApplyInput = z.input<typeof AgentApplyInput>
 
 /**
  * Why a draft may not land on its own in an `auto-assign` project (null: it may): only results for low-risk tasks
- * (the caller checked each target), the run and the mapping confident, nothing missing, the run complete. Never a
+ * (the caller checked each target) assigned to the person who asked the runner, the run and the mapping confident,
+ * nothing missing, the run complete. Never a
  * send-back, an answer or a follow-up: those always wait for a person.
  */
 export function applyHold(input: {
@@ -203,6 +212,8 @@ export function applyHold(input: {
   partial: boolean
   /** Every task_result target is eligible for an automatic apply. */
   eligible: boolean
+  /** Every task_result target is assigned to the person who asked the runner (their consent); else its assignee confirms. */
+  starterIsAssignee: boolean
 }): ApplyHold | null {
   if (input.autonomy !== 'auto-assign') return 'not_auto'
   if (input.sensitive) return 'sensitive'
@@ -215,5 +226,6 @@ export function applyHold(input: {
   if (input.missing.length) return 'missing'
   if (input.partial) return 'partial'
   if (!input.eligible) return 'not_eligible'
+  if (!input.starterIsAssignee) return 'not_starter'
   return null
 }

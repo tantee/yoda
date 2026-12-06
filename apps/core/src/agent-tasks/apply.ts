@@ -15,6 +15,7 @@ import {
   type TemplateStep,
   type WorkflowTemplateDef,
 } from '@yoda/shared'
+import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
@@ -31,7 +32,7 @@ import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { acceptRunnerResultAsSystem, definitionOf, isPmOrLead, lockItem, memberRoles, sendBackWorkItem, submitTask, type WorkItemRow } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
 import { artifactsOf } from './artifacts.js'
-import { keepAgentResult, recordAgentEvent, type AgentTaskRow } from './service.js'
+import { keepAgentResult, recordAgentEvent, requireDecider, type AgentTaskRow } from './service.js'
 
 type Conn = Db | Tx
 type TaskRow = typeof tasks.$inferSelect
@@ -304,6 +305,7 @@ export async function draftApply(deps: ApplyDeps, me: Me | null, id: string): Pr
     if (locked.apply?.state === 'scheduled') throw invalidState('apply_scheduled')
     if (now.currentStepKey !== c.step.key || now.state !== 'active') throw invalidState('work_item_moved')
     const apply = AgentApply.parse({
+      id: randomUUID(),
       state: 'draft',
       stepKey: c.step.key,
       actions,
@@ -377,8 +379,8 @@ function checkActions(actions: ApplyAction[], c: ApplyContext): void {
 }
 
 /** Applies the actions (under the locks); the caller records the event and the new state. */
-async function applyActions(ctx: WorkCtx, me: Me, row: AgentTaskRow, item: WorkItemRow, actions: ApplyAction[], runId: string | null): Promise<void> {
-  const via = { agentTaskId: row.id, runId }
+async function applyActions(ctx: WorkCtx, me: Me, row: AgentTaskRow, item: WorkItemRow, actions: ApplyAction[], apply: AgentApply): Promise<void> {
+  const via = { agentTaskId: row.id, runId: apply.runId, applyId: apply.id, startedBy: row.createdBy }
   for (const a of actions) {
     if (a.kind === 'answer') await respond(ctx, me, a.discussionId, { kind: 'opinion', text: a.text })
   }
@@ -433,11 +435,13 @@ export async function applyResult(deps: ApplyDeps, me: Me, id: string, input: Ag
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const { row, item } = await lockAll(ctx.tx, me, id)
     requireApplicable(row)
+    const c = await applyContext(ctx.tx, row, item)
+    // Who may apply at all: the person who asked, a PM (or stream lead), or the assignee of an open task of the step.
+    if (!(await mayDraft(ctx.tx, me, row, item, c))) throw forbidden()
     const apply = row.apply ? AgentApply.parse(row.apply) : null
     if (!apply) throw invalidState('no_draft')
     if (apply.state === 'applied') throw invalidState('already_applied')
     if (apply.state !== 'draft') throw invalidState('no_draft')
-    const c = await applyContext(ctx.tx, row, item)
     if (!c || c.step.key !== apply.stepKey) throw invalidState('work_item_moved')
     checkActions(body.actions, c)
     // Only the assignee applies a task's result: as they would submit it themselves.
@@ -447,12 +451,18 @@ export async function applyResult(deps: ApplyDeps, me: Me, id: string, input: Ag
       }
     }
     if (body.actions.some((a) => a.kind === 'send_back') && !(await maySendBack(ctx.tx, me, item, c))) throw forbidden()
-    if (row.state === 'submitted') await keepAgentResult(ctx, me.id, row)
-    await applyActions(ctx, me, row, item, body.actions, apply.runId)
+    // Keeping the result is the decider's (who asked, a PM, an admin); an assignee who is none of them applies it to
+    // their own task and leaves the keep or discard to them.
+    const decider = await requireDecider(ctx.tx, me, row).then(
+      () => true,
+      () => false,
+    )
+    if (row.state === 'submitted' && decider) await keepAgentResult(ctx, me.id, row)
+    await applyActions(ctx, me, row, item, body.actions, apply)
     const done = AgentApply.parse({ ...apply, state: 'applied', actions: body.actions, appliedById: me.id, appliedAt: new Date().toISOString(), hold: null, applyAt: null })
     await ctx.tx.update(agentTasks).set({ apply: done, applyDueAt: null, updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
     await recordAgentEvent(ctx, row, 'agent_task.applied', {
-      payload: { runId: apply.runId, auto: false, step: apply.stepKey, edited: JSON.stringify(body.actions) !== JSON.stringify(apply.actions), actions: summaryOf(body.actions) },
+      payload: { runId: apply.runId, applyId: apply.id, auto: false, step: apply.stepKey, edited: JSON.stringify(body.actions) !== JSON.stringify(apply.actions), actions: summaryOf(body.actions) },
     })
   })
 }
@@ -515,13 +525,16 @@ export async function autoApplyAfterSubmit(deps: ApplyDeps, id: string): Promise
       missing: apply.missing,
       partial: !!result.partial,
       eligible: apply.source === 'ai' && targets.every((t) => !!t && !t.skip),
+      // Consent: it lands on its own only on the asker's own tasks; a task of someone else waits for its assignee.
+      starterIsAssignee: !!locked.createdBy && targets.every((t) => t?.row.assigneeId === locked.createdBy),
     })
     if (hold) {
       await ctx.tx.update(agentTasks).set({ apply: { ...apply, hold } }).where(eq(agentTasks.id, id))
       return
     }
     const due = new Date((deps.now?.() ?? new Date()).getTime() + AGENT_APPLY_UNDO_MINUTES * 60_000)
-    await ctx.tx.update(agentTasks).set({ apply: { ...apply, state: 'scheduled', applyAt: due.toISOString() }, applyDueAt: due, updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
+    const guard = targets.map((t) => ({ taskId: t!.row.id, assigneeId: t!.row.assigneeId, state: t!.row.state, updatedAt: t!.row.updatedAt.toISOString() }))
+    await ctx.tx.update(agentTasks).set({ apply: { ...apply, state: 'scheduled', applyAt: due.toISOString(), guard }, applyDueAt: due, updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
     await recordAgentEvent(ctx, locked, 'agent_task.apply_scheduled', { payload: { runId: apply.runId, applyAt: due.toISOString(), actions: summaryOf(apply.actions) } })
     const recipients = new Set<string>([...(locked.createdBy ? [locked.createdBy] : []), ...targets.flatMap((t) => (t?.row.assigneeId ? [t.row.assigneeId] : []))])
     for (const personId of [...recipients].sort()) {
@@ -539,45 +552,77 @@ export async function autoApplyAfterSubmit(deps: ApplyDeps, id: string): Promise
 
 /**
  * The automatic applies whose undo window has passed (`runner-lease-sweep`, every minute): each lands as the system
- * (acceptRunnerResultAsSystem), all of its results or none. One whose task was taken, done or left meanwhile fails
- * (`agent_task.apply_failed`) and stays for people to look at. Returns how many landed.
+ * (acceptRunnerResultAsSystem), all of its results or none, after checking again what scheduling checked: the project
+ * is not no-AI, the item is not sensitive, and each target task is exactly as it was (same assignee, not started, not
+ * changed). One that no longer fits fails (`agent_task.apply_failed`, the asker and the assignees are told) and stays
+ * for people to look at. One row's error fails that row only; the sweep goes on. Returns how many landed.
  */
 export async function applyDueResults(deps: ApplyDeps, now = deps.now?.() ?? new Date()): Promise<number> {
-  const due = await deps.db.select({ id: agentTasks.id }).from(agentTasks).where(lte(agentTasks.applyDueAt, now)).limit(20)
+  const due = await deps.db.select({ id: agentTasks.id }).from(agentTasks).where(lte(agentTasks.applyDueAt, now)).orderBy(agentTasks.applyDueAt).limit(20)
   let landed = 0
   for (const { id } of due) {
-    const failed = await runWork(deps, { id: null, kind: 'system' }, async (ctx): Promise<string | null> => {
-      const { row, item } = await lockAll(ctx.tx, null, id)
-      const apply = row.apply ? AgentApply.parse(row.apply) : null
-      if (!apply || apply.state !== 'scheduled' || !row.applyDueAt || row.applyDueAt > now) return null
-      if (row.state !== 'submitted' && row.state !== 'accepted') return 'result_discarded'
-      const c = await applyContext(ctx.tx, row, item)
-      if (!c || c.step.key !== apply.stepKey) return 'work_item_moved'
-      if (apply.actions.some((a) => a.kind !== 'task_result')) return 'not_eligible'
+    let failed: string | null
+    try {
+      failed = await landDue(deps, id, now)
+      if (!failed) landed++
+    } catch (err) {
+      if (err instanceof ApplyAborted) failed = err.reason
+      else {
+        console.error(`agent-apply: automatic apply of ${id} failed`, err)
+        failed = 'error'
+      }
+    }
+    if (failed && failed !== 'skip') {
       try {
-        checkActions(apply.actions, c)
-      } catch {
-        return 'task_changed'
+        await markFailed(deps, id, failed)
+      } catch (err) {
+        console.error(`agent-apply: could not mark ${id} failed`, err)
       }
-      if (row.state === 'submitted') await keepAgentResult(ctx, null, row)
-      for (const a of apply.actions) {
-        if (a.kind !== 'task_result') continue
-        const ok = await acceptRunnerResultAsSystem(ctx, a.taskId, { text: a.text, attachmentIds: a.attachmentIds }, { agentTaskId: row.id, runId: apply.runId })
-        // A task that could not take it: nothing of this apply may stay (the whole transaction is undone).
-        if (!ok) throw new ApplyAborted('task_changed')
-      }
-      const done = AgentApply.parse({ ...apply, state: 'applied', auto: true, appliedAt: now.toISOString(), applyAt: null })
-      await ctx.tx.update(agentTasks).set({ apply: done, applyDueAt: null, updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
-      await recordAgentEvent(ctx, row, 'agent_task.applied', { payload: { runId: apply.runId, auto: true, step: apply.stepKey, actions: summaryOf(apply.actions) } })
-      landed++
-      return null
-    }).catch((err: unknown) => {
-      if (err instanceof ApplyAborted) return err.reason
-      throw err
-    })
-    if (failed) await markFailed(deps, id, failed)
+    }
   }
   return landed
+}
+
+/** Lands one due automatic apply; null when it landed, `skip` when it is not due (any more), else the failure reason. */
+async function landDue(deps: ApplyDeps, id: string, now: Date): Promise<string | null> {
+  return runWork(deps, { id: null, kind: 'system' }, async (ctx): Promise<string | null> => {
+    const { row, item } = await lockAll(ctx.tx, null, id)
+    const apply = row.apply ? AgentApply.parse(row.apply) : null
+    if (!apply || apply.state !== 'scheduled' || !row.applyDueAt || row.applyDueAt > now) return 'skip'
+    if (row.state !== 'submitted' && row.state !== 'accepted') return 'result_discarded'
+    const [project] = await ctx.tx.select({ noAi: projects.noAi, autonomy: projects.autonomy }).from(projects).where(eq(projects.id, row.projectId))
+    if (!project || project.noAi) return 'no_ai'
+    if (project.autonomy !== 'auto-assign') return 'not_auto'
+    const c = await applyContext(ctx.tx, row, item)
+    if (!c || c.step.key !== apply.stepKey) return 'work_item_moved'
+    if (c.sensitive) return 'sensitive'
+    if (apply.actions.some((a) => a.kind !== 'task_result')) return 'not_eligible'
+    try {
+      checkActions(apply.actions, c)
+    } catch {
+      return 'task_changed'
+    }
+    const results = apply.actions.flatMap((a) => (a.kind === 'task_result' ? [a] : []))
+    for (const a of results) {
+      const g = apply.guard.find((x) => x.taskId === a.taskId)
+      const t = c.tasks.find((x) => x.row.id === a.taskId)
+      if (!g || !t) return 'task_changed'
+      if (t.row.assigneeId !== g.assigneeId) return 'assignee_changed'
+      if (t.row.state !== g.state || t.row.updatedAt.toISOString() !== g.updatedAt) return 'task_changed'
+    }
+    if (row.state === 'submitted') await keepAgentResult(ctx, null, row)
+    const via = { agentTaskId: row.id, runId: apply.runId, applyId: apply.id, startedBy: row.createdBy }
+    for (const a of results) {
+      const g = apply.guard.find((x) => x.taskId === a.taskId)!
+      const ok = await acceptRunnerResultAsSystem(ctx, a.taskId, { text: a.text, attachmentIds: a.attachmentIds }, via, g)
+      // A task that could not take it: nothing of this apply may stay (the whole transaction is undone).
+      if (!ok) throw new ApplyAborted('task_changed')
+    }
+    const done = AgentApply.parse({ ...apply, state: 'applied', auto: true, appliedAt: now.toISOString(), applyAt: null })
+    await ctx.tx.update(agentTasks).set({ apply: done, applyDueAt: null, updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
+    await recordAgentEvent(ctx, row, 'agent_task.applied', { payload: { runId: apply.runId, applyId: apply.id, auto: true, step: apply.stepKey, actions: summaryOf(apply.actions) } })
+    return null
+  })
 }
 
 class ApplyAborted extends Error {
@@ -586,12 +631,37 @@ class ApplyAborted extends Error {
   }
 }
 
+/** Fails a scheduled automatic apply with `reason`, and tells the person who asked and the target tasks' assignees. */
 async function markFailed(deps: ApplyDeps, id: string, reason: string): Promise<void> {
   await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     const [row] = await ctx.tx.select().from(agentTasks).where(eq(agentTasks.id, id)).for('update')
-    const apply = row?.apply ? AgentApply.parse(row.apply) : null
-    if (!row || apply?.state !== 'scheduled') return
+    // A row that cannot be read as an apply any more (its stored draft is broken) still leaves the sweep's queue.
+    const parsed = AgentApply.safeParse(row?.apply)
+    if (!row) return
+    if (!parsed.success) {
+      await ctx.tx.update(agentTasks).set({ applyDueAt: null, updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
+      await recordAgentEvent(ctx, row, 'agent_task.apply_failed', { reason, payload: { runId: null } })
+      return
+    }
+    const apply = parsed.data
+    if (apply.state !== 'scheduled') {
+      if (row.applyDueAt) await ctx.tx.update(agentTasks).set({ applyDueAt: null }).where(eq(agentTasks.id, id))
+      return
+    }
     await ctx.tx.update(agentTasks).set({ apply: { ...apply, state: 'failed', error: reason, applyAt: null }, applyDueAt: null, updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
-    await recordAgentEvent(ctx, row, 'agent_task.apply_failed', { reason, payload: { runId: apply.runId } })
+    await recordAgentEvent(ctx, row, 'agent_task.apply_failed', { reason, payload: { runId: apply.runId, applyId: apply.id } })
+    if (!row.workItemId) return
+    const [item] = await ctx.tx.select({ title: workItems.title }).from(workItems).where(eq(workItems.id, row.workItemId))
+    const recipients = new Set<string>([...(row.createdBy ? [row.createdBy] : []), ...apply.guard.flatMap((g) => (g.assigneeId ? [g.assigneeId] : []))])
+    for (const personId of [...recipients].sort()) {
+      await notify(ctx, {
+        personId,
+        kind: 'task_assigned',
+        title: `ใช้ผลจาก runner กับงานอัตโนมัติไม่สำเร็จ: ${item?.title ?? ''}`,
+        body: 'งาน ผู้รับงาน หรือการตั้งค่าเปลี่ยนไประหว่างรอ จึงไม่ได้ใช้ผลอัตโนมัติ เปิดงานเพื่อดูร่างและทำเองได้',
+        link: `/work-items/${row.workItemId}`,
+        dedupeKey: `agent-apply-failed:${id}:${personId}`,
+      })
+    }
   })
 }

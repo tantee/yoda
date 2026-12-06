@@ -1026,9 +1026,11 @@ requester's or system owner's tasks. If the item moved to another step, draft ag
 The runner now knows the step it helps with: its brief lists the step's open tasks and what each needs, so its report
 is shaped to finish them, and it looks things up in the code, merge requests and knowledge instead of asking.
 
-In **auto-assign** projects a low-risk result (only results for people's ordinary tasks, the run and the AI both
-confident, nothing missing, the run complete) applies on its own 10 minutes after it arrives. The assignee and the
-person who asked are told, and the card shows when, with **Cancel the automatic apply**, which leaves it a draft.
+In **auto-assign** projects a low-risk result (only results for ordinary tasks assigned to the person who asked the
+runner, the run and the AI both confident, nothing missing, the run complete) applies on its own 10 minutes after it
+arrives; a task of someone else always waits for its assignee. The assignee and the person who asked are told, and
+the card shows when, with **Cancel the automatic apply**, which leaves it a draft. If the task is reassigned, started
+or changed, or the project turns no-AI or the item sensitive in those 10 minutes, it does not apply and they are told.
 Anything else waits for a person, and the card says why. The timeline records who applied what, from which run.
 
 ![In an auto-assign project: the card says when the result applies, with the undo](../images/staff-apply-runner-auto.webp)

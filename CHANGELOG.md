@@ -26,11 +26,14 @@ what it could not find out (`"missing"` in its result note), which keeps such a 
   "ไม่ทำแทน" with the reason. A workflow step's own agent task keeps its "เก็บไว้" flow. Without a model (or when the AI
   fails) the draft is the whole report on the step's one open task, marked unsure.
 - **`auto-assign` projects.** After a result is submitted the draft is made at once. A low-risk one (only results for
-  plain people's tasks, the run and the mapping confident, nothing missing, the run complete, not a sensitive defect)
-  is scheduled to land after 10 minutes: the assignees and the person who asked are told, and the card shows the time
-  with **ยกเลิก ไม่ต้องใช้อัตโนมัติ** (the undo, which leaves it a draft). It then lands as the system (task accepted
-  with reason `runner_result`); a task taken or done meanwhile fails the apply and changes nothing. Anything else
-  waits for a person, and the card says why. `propose` projects never apply on their own.
+  plain people's tasks assigned to the person who asked the runner, the run and the mapping confident, nothing
+  missing, the run complete, not a sensitive defect) is scheduled to land after 10 minutes: the assignees and the
+  person who asked are told, and the card shows the time with **ยกเลิก ไม่ต้องใช้อัตโนมัติ** (the undo, which leaves
+  it a draft). A task of someone else always waits for its assignee to confirm. When it lands it checks everything
+  again: the project not no-AI, the item not sensitive, and each task exactly as it was scheduled (same assignee, not
+  started, not changed); otherwise the apply fails, changes nothing, and the asker and assignees are told. It lands as
+  the system (task accepted with reason `runner_result`, naming the run, the apply and who asked the runner).
+  Anything else waits for a person, and the card says why. `propose` projects never apply on their own.
 - **The runner knows the step.** A person's or the assistant's agent task on a work item now gets the item's current
   step in its brief: the open tasks with what each needs (approvals and reviews marked as people's), the open
   questions, the send-back steps, and how to shape the result to finish them, looking things up in the repositories,

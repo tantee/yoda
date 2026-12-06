@@ -4395,7 +4395,7 @@
       "undo": "Cancel the automatic apply",
       "appliedBy": "Applied by {name} · {time}",
       "appliedAuto": "Applied automatically · {time}",
-      "failed": "The automatic apply failed because the task changed meanwhile. Open the draft to do it by hand.",
+      "failed": "The automatic apply failed because the task, its assignee or the settings changed meanwhile. Open the draft to do it by hand.",
       "hold": {
         "sensitive": "Sensitive work: the draft waits for a person.",
         "send_back": "The draft proposes a send-back: it waits for a person.",
@@ -4406,6 +4406,7 @@
         "missing": "Information is missing: the draft waits for a person.",
         "partial": "The runner stopped early: the draft waits for a person.",
         "not_eligible": "The target task is a person's to do: the draft waits for a person.",
+        "not_starter": "The target task is assigned to someone other than who asked the runner: its assignee confirms it.",
         "cancelled": "Automatic apply cancelled: the draft waits for a person."
       }
     }

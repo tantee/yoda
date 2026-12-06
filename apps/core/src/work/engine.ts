@@ -969,16 +969,19 @@ export async function startTask(ctx: WorkCtx, me: Me, taskId: string): Promise<v
   await recordEvent(ctx, { type: 'task.started', projectId: task.projectId, workItemId: task.workItemId, taskId })
 }
 
+/** Where an applied runner's result came from (1.50.0): the agent task, its run, the apply draft and who asked the runner. */
+export type RunnerResultVia = { agentTaskId: string; runId: string | null; applyId?: string | null; startedBy?: string | null }
+
 /**
  * `via`: the submit applies a runner's result (1.50.0, "ใช้ผลนี้กับงาน"): recorded on `task.accepted` (reason
- * `runner_result`, the agent task and run) so the timeline says where the result came from.
+ * `runner_result`, the agent task, run and apply) so the timeline says where the result came from.
  */
 export async function submitTask(
   ctx: WorkCtx,
   me: Me,
   taskId: string,
   result: TaskResult,
-  via?: { agentTaskId: string; runId: string | null },
+  via?: RunnerResultVia,
 ): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
@@ -1125,19 +1128,22 @@ export async function acceptTaskAsSystem(
 /**
  * An `auto-assign` project's automatic apply of a runner's result (1.50.0): accepts a person's task of the current
  * step with `result` on the system's behalf, linking the runner's files of the work item (`attachmentIds`, not yet on
- * another task). Only a plain `human` task that is still active, not REQUESTER or OWNER; the caller has checked
- * floors and gates. Returns false (nothing changed) when the task is no longer there to take it.
+ * another task). Only a plain `human` task that is still active, not REQUESTER or OWNER, and still exactly as it was
+ * when the apply was scheduled (`expect`: same assignee, same state, no change since); the caller has checked floors
+ * and gates. Returns false (nothing changed) when the task is no longer there to take it.
  */
 export async function acceptRunnerResultAsSystem(
   ctx: WorkCtx,
   taskId: string,
   result: TaskResult,
-  via: { agentTaskId: string; runId: string | null },
+  via: RunnerResultVia,
+  expect: { assigneeId: string | null; state: string; updatedAt: string },
 ): Promise<boolean> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
   if (item.state !== 'active' || task.stepKey !== item.currentStepKey || task.supersededAt || !isActive(task.state)) return false
   if (task.type !== 'human' || task.executor !== 'human' || task.role === 'REQUESTER' || task.role === 'OWNER') return false
+  if (task.assigneeId !== expect.assigneeId || task.state !== expect.state || task.updatedAt.toISOString() !== expect.updatedAt) return false
   const ids = [...new Set(result.attachmentIds)]
   if (ids.length) {
     const rows = await tx

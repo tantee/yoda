@@ -7,7 +7,7 @@ import { applyDueResults, applyResult, autoApplyAfterSubmit, closeApply, draftAp
 import { agentBrief } from '../src/agent-tasks/runs.js'
 import { createAgentTask, decideAgentTask, getAgentTask } from '../src/agent-tasks/service.js'
 import { AiGateway } from '../src/ai/gateway.js'
-import { agentTasks, discussionResponses, discussions, events, people, projectMembers, projectRepos, projects, proposals, tasks, workItemRepos, workItems } from '../src/db/schema.js'
+import { agentTasks, defectReports, discussionResponses, discussions, events, notifications, people, projectMembers, projectRepos, projects, proposals, tasks, workItemRepos, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { latestTemplate } from '../src/workflow/seed.js'
@@ -128,6 +128,25 @@ describe('draft and apply by a person', () => {
     expect((await task(doTaskId)).state).toBe('open')
   })
 
+  it('applying needs who may draft: a member who neither asked nor holds a task of the step cannot even answer', async () => {
+    const [q] = await deps.db.insert(discussions).values({ projectId, workItemId: itemId, question: 'Which server?', raisedBy: pm.id }).returning()
+    mapping = { confidence: 'high', missing: [], results: [], answers: [{ discussionId: q!.id, text: 'ops-cron-01' }], sendBack: null, followUps: [] }
+    const id = await submitted()
+    await draftApply(deps, ba, id)
+    await expect(applyResult(deps, dev, id, { actions: [{ kind: 'answer', discussionId: q!.id, text: 'ops-cron-01' }] })).rejects.toMatchObject({ statusCode: 403 })
+    // Nothing happened: no answer, the result not kept.
+    expect(await deps.db.select().from(discussionResponses).where(eq(discussionResponses.discussionId, q!.id))).toHaveLength(0)
+    expect((await getAgentTask(deps.db, ba, id)).state).toBe('submitted')
+  })
+
+  it('an assignee who did not ask applies to their own task but leaves keeping the result to who asked', async () => {
+    const id = await submitted(RESULT, pm)
+    await draftApply(deps, ba, id)
+    await applyResult(deps, ba, id, { actions: [{ kind: 'task_result', taskId: doTaskId, text: 'Nightly at 02:00.', attachmentIds: [] }] })
+    expect((await task(doTaskId)).state).toBe('accepted')
+    expect((await getAgentTask(deps.db, pm, id))).toMatchObject({ state: 'submitted', apply: { state: 'applied' } })
+  })
+
   it('falls back to the report as the one open task\'s result when the AI cannot map it', async () => {
     mapping = 'not json'
     const id = await submitted()
@@ -222,7 +241,73 @@ describe('auto-assign: low-risk results land after the undo window', () => {
     expect(await task(doTaskId)).toMatchObject({ state: 'accepted', result: { text: 'The export runs nightly at 02:00 from ops/cron.' } })
     expect((await getAgentTask(deps.db, ba, id))).toMatchObject({ state: 'accepted', apply: { state: 'applied', auto: true } })
     const [ev] = await deps.db.select().from(events).where(and(eq(events.taskId, doTaskId), eq(events.type, 'task.accepted')))
-    expect(ev).toMatchObject({ actorKind: 'system', reason: 'runner_result', payload: { agentTaskId: id, auto: true } })
+    const applyId = (row.apply as { id: string }).id
+    expect(applyId).toMatch(/^[0-9a-f-]{36}$/)
+    // Audit: the accept names the run, the apply draft and who asked the runner.
+    expect(ev).toMatchObject({ actorKind: 'system', reason: 'runner_result', payload: { agentTaskId: id, auto: true, applyId, startedBy: ba.id } })
+  })
+
+  it('stores each target task as it was; a reassigned task fails it and the asker and assignees are told', async () => {
+    const id = await submitted()
+    await autoApplyAfterSubmit(deps, id)
+    const row = (await deps.db.select().from(agentTasks).where(eq(agentTasks.id, id)))[0]!
+    expect((row.apply as { guard: unknown[] }).guard).toEqual([expect.objectContaining({ taskId: doTaskId, assigneeId: ba.id, state: 'open' })])
+    await deps.db.update(tasks).set({ assigneeId: pm.id }).where(eq(tasks.id, doTaskId))
+    expect(await applyDueResults(deps, new Date(START.getTime() + 11 * 60_000))).toBe(0)
+    expect((await getAgentTask(deps.db, ba, id)).apply).toMatchObject({ state: 'failed', error: 'assignee_changed' })
+    expect(await task(doTaskId)).toMatchObject({ state: 'open', assigneeId: pm.id })
+    const told = await deps.db.select().from(notifications).where(eq(notifications.dedupeKey, `agent-apply-failed:${id}:${ba.id}`))
+    expect(told).toHaveLength(1)
+  })
+
+  it('a task started (or changed) since it was scheduled fails it', async () => {
+    const id = await submitted()
+    await autoApplyAfterSubmit(deps, id)
+    await deps.db.update(tasks).set({ state: 'in_progress', updatedAt: new Date(START.getTime() + 60_000) }).where(eq(tasks.id, doTaskId))
+    expect(await applyDueResults(deps, new Date(START.getTime() + 11 * 60_000))).toBe(0)
+    expect((await getAgentTask(deps.db, ba, id)).apply).toMatchObject({ state: 'failed', error: 'task_changed' })
+    expect((await task(doTaskId)).state).toBe('in_progress')
+  })
+
+  it('never lands on its own on a task of someone other than who asked the runner (they confirm it)', async () => {
+    // The PM asked the runner; the task is the BA's: it waits for the BA.
+    const id = await submitted(RESULT, pm)
+    await autoApplyAfterSubmit(deps, id)
+    expect((await getAgentTask(deps.db, pm, id)).apply).toMatchObject({ state: 'draft', hold: 'not_starter' })
+    expect(await applyDueResults(deps, new Date(START.getTime() + 60 * 60_000))).toBe(0)
+    expect((await task(doTaskId)).state).toBe('open')
+  })
+
+  it('a project flagged no-AI, or the item turned sensitive, before it lands fails it', async () => {
+    const id = await submitted()
+    await autoApplyAfterSubmit(deps, id)
+    await deps.db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+    expect(await applyDueResults(deps, new Date(START.getTime() + 11 * 60_000))).toBe(0)
+    expect((await getAgentTask(deps.db, ba, id)).apply).toMatchObject({ state: 'failed', error: 'no_ai' })
+    expect((await task(doTaskId)).state).toBe('open')
+
+    await deps.db.update(projects).set({ noAi: false }).where(eq(projects.id, projectId))
+    const second = await submitted()
+    await autoApplyAfterSubmit(deps, second)
+    await deps.db.insert(defectReports).values({ workItemId: itemId, kind: 'defect', severity: 'major', steps: [], pageUrl: 'https://app.example.org/', backendBuilds: [], client: {} as never, capturedAt: new Date(), reportedBy: ba.id, sensitive: true })
+    expect(await applyDueResults(deps, new Date(START.getTime() + 11 * 60_000))).toBe(0)
+    expect((await getAgentTask(deps.db, ba, second)).apply).toMatchObject({ state: 'failed', error: 'sensitive' })
+    expect((await task(doTaskId)).state).toBe('open')
+  })
+
+  it('one broken row fails on its own and the sweep goes on to land the next', async () => {
+    const broken = await submitted()
+    await autoApplyAfterSubmit(deps, broken)
+    // Its stored draft can no longer be read (e.g. written by a bad release): the sweep must not stall on it.
+    await deps.db.update(agentTasks).set({ apply: { state: 'scheduled', nonsense: true } as never, applyDueAt: new Date(START.getTime() + 60_000) }).where(eq(agentTasks.id, broken))
+    const good = await submitted()
+    await autoApplyAfterSubmit(deps, good)
+    expect(await applyDueResults(deps, new Date(START.getTime() + 11 * 60_000))).toBe(1)
+    expect(await task(doTaskId)).toMatchObject({ state: 'accepted' })
+    const [b] = await deps.db.select().from(agentTasks).where(eq(agentTasks.id, broken))
+    expect(b!.applyDueAt).toBeNull()
+    const [failed] = await deps.db.select().from(events).where(and(eq(events.type, 'agent_task.apply_failed'), eq(events.reason, 'error')))
+    expect(failed).toBeTruthy()
   })
 
   it('cancel (the undo) turns it back into a draft a person applies', async () => {
@@ -271,7 +356,7 @@ describe('auto-assign: low-risk results land after the undo window', () => {
 })
 
 describe('applyHold', () => {
-  const base = { autonomy: 'auto-assign', sensitive: false, actions: [{ kind: 'task_result' as const, taskId: crypto.randomUUID(), text: 't', attachmentIds: [] }], runConfidence: 'high' as const, mapConfidence: 'high' as const, missing: [], partial: false, eligible: true }
+  const base = { autonomy: 'auto-assign', sensitive: false, actions: [{ kind: 'task_result' as const, taskId: crypto.randomUUID(), text: 't', attachmentIds: [] }], runConfidence: 'high' as const, mapConfidence: 'high' as const, missing: [], partial: false, eligible: true, starterIsAssignee: true }
   it('lets only confident, complete results for eligible tasks through', () => {
     expect(applyHold(base)).toBeNull()
     expect(applyHold({ ...base, autonomy: 'propose' })).toBe('not_auto')
@@ -282,5 +367,6 @@ describe('applyHold', () => {
     expect(applyHold({ ...base, runConfidence: 'medium' })).toBe('low_confidence')
     expect(applyHold({ ...base, partial: true })).toBe('partial')
     expect(applyHold({ ...base, eligible: false })).toBe('not_eligible')
+    expect(applyHold({ ...base, starterIsAssignee: false })).toBe('not_starter')
   })
 })
