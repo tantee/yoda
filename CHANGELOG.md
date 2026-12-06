@@ -35,6 +35,8 @@ and the extension need no update.
   policy, and never from material marked "do not send to AI". Every captured entry cites its work item and task
   (a new `{ workItemId, taskId }` source, linked from the reader) and, for code, the files at the merged commit.
   Capture uses the project's AI budget: refused calls are recorded as skipped (งบ AI หมด) and nothing is retried.
+- **Fix: the workflow editor went blank** on a workflow carrying a policy tag (`production`, …): working out the
+  🔒 tasks cloned the editor's reactive copy, which the browser refuses (`DataCloneError`).
 
 ## 1.47.0 — 2026-12-05
 

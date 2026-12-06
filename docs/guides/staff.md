@@ -158,6 +158,10 @@ Yoda now drafts project knowledge at the stable points of the work, not only whe
   lists the drafts waiting: a new entry's text, or the change side by side with the current entry. The people of
   the step, the project's PMs and admins **Confirm** in one click, **Edit before confirming**, or **Do not record**.
   The same drafts are in the Knowledge tab's **Needs review**, marked **From work**; deciding them there counts too.
+
+  ![Knowledge to record on a work item: a new requirements entry, and a design draft shown side by side with the current entry](../images/staff-knowledge-capture.webp)
+  ![On a task page the panel shows that task's own drafts](../images/staff-knowledge-capture-task.webp)
+  ![Needs review in the Knowledge tab, with the drafts marked From work](../images/staff-knowledge-capture-review.webp)
 - **Sources.** Every captured entry cites its work item and task, and a code capture the changed files at the
   merged commit, so a later push to those files marks it as possibly out of date.
 - **Auto-assign projects** confirm a draft by themselves only when the AI is highly confident and every source is
@@ -169,6 +173,8 @@ Yoda now drafts project knowledge at the stable points of the work, not only whe
   the release approval after testing). In the workflow editor each task has **Record knowledge** (requirements,
   design or tests on a review, approval or human task; code on a code-change task), and the workflow has a switch
   for recording decisions (on by default).
+
+  ![The workflow editor: Record knowledge on the scope sign-off task](../images/workflow-editor-capture.webp)
 
 ### Workflows (1.34)
 
