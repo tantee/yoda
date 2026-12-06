@@ -519,6 +519,7 @@ useLiveEvents((e) => {
             :no-ai="project?.noAi"
             :can-ask="!!me?.isAdmin || isMember"
             :can-manage="canManage"
+            @applied="load"
           />
 
           <section :aria-labelledby="'wi-timeline-title'">

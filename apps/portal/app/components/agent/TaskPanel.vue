@@ -21,6 +21,7 @@ const props = defineProps<{
   canManage: boolean
 }>()
 
+const emit = defineEmits<{ applied: [] }>()
 const { t, te } = useI18n()
 const { me } = useMe()
 const api = useApi()
@@ -30,6 +31,9 @@ const error = ref('')
 const busyId = ref<string | null>(null)
 const dialogOpen = ref(false)
 const editing = ref<AgentTask | null>(null)
+/** The result being applied to the work item ("ใช้ผลนี้กับงาน", 1.50.0). */
+const applying = ref<AgentTask | null>(null)
+const applyOpen = computed({ get: () => !!applying.value, set: (v: boolean) => { if (!v) applying.value = null } })
 const editOpen = computed({ get: () => !!editing.value, set: (v: boolean) => { if (!v) editing.value = null } })
 
 const tasks = computed(() => agentTasksFor(list.value?.tasks ?? [], props.taskId))
@@ -55,7 +59,7 @@ async function load() {
   }
 }
 
-async function act(x: AgentTask, what: 'cancel' | 'accept' | 'discard' | 'confirm' | 'decline' | 'gateway' | 'approve-write' | 'decline-write', body: Record<string, unknown> = {}) {
+async function act(x: AgentTask, what: 'cancel' | 'accept' | 'discard' | 'confirm' | 'decline' | 'gateway' | 'approve-write' | 'decline-write' | 'apply/cancel', body: Record<string, unknown> = {}) {
   busyId.value = x.id
   error.value = ''
   try {
@@ -111,6 +115,9 @@ watch(() => props.workItemId, load)
         @decline-write="act(x, 'decline-write')"
         :can-grant-write="list.canGrantWrite"
         @edit="editing = x"
+        :can-apply="active && !noAi"
+        @apply="applying = x"
+        @cancel-apply="act(x, 'apply/cancel')"
         @changed="load"
         :no-runner="!list.runnersOnline"
       />
@@ -119,6 +126,7 @@ watch(() => props.workItemId, load)
       </p>
     </v-card>
  <AgentConfirmDialog v-if="editing" v-model="editOpen" :task="editing" @confirm="(b) => { const x = editing!; editing = null; void act(x, 'confirm', b) }" />
+    <AgentApplyDialog v-if="applying" v-model="applyOpen" :task="applying" @applied="() => { void load(); emit('applied') }" />
     <AgentTaskDialog v-model="dialogOpen" :work-item-id="workItemId" :project-id="projectId" :task-id="taskId" @created="created" />
   </section>
 </template>

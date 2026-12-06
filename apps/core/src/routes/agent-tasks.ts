@@ -1,4 +1,4 @@
-import { AgentPresetInput, AgentPresetKey, AgentTaskConfirm, AgentTaskCreate, AgentTaskShareInput, ProjectAgentTaskCreate } from '@yoda/shared'
+import { AgentApplyInput, AgentPresetInput, AgentPresetKey, AgentTaskConfirm, AgentTaskCreate, AgentTaskShareInput, ProjectAgentTaskCreate } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requireStaff } from '../auth/plugin.js'
@@ -17,6 +17,7 @@ import {
   runOnGateway,
 } from '../agent-tasks/service.js'
 import { shareAgentTask, withdrawShare } from '../agent-tasks/shares.js'
+import { applyResult, closeApply, draftApply, getApplyView } from '../agent-tasks/apply.js'
 import { approveWrite, declineWrite } from '../agent-tasks/write.js'
 import { setAgentTaskTextOnly } from '../runners/text-only.js'
 import { archivePreset, listEditablePresets, listPresets, savePreset } from '../agent-tasks/presets.js'
@@ -198,6 +199,41 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     await withdrawShare(app.deps, request.me, id)
     return reply.status(204).send()
+  })
+
+  /**
+   * "ใช้ผลนี้กับงาน" (1.50.0): the draft of applying a result to its work item's current step (GET: with what it would
+   * change and what the viewer may do), a new draft (`/apply/draft`, the AI maps it), applying it as kept or edited
+   * (`/apply`), discarding the draft, and cancelling a scheduled automatic apply (the undo).
+   */
+  app.get('/agent-tasks/:id/apply', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return getApplyView(app.deps.db, request.me, id)
+  })
+  app.post('/agent-tasks/:id/apply/draft', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await draftApply(app.deps, request.me, id)
+    return getApplyView(app.deps.db, request.me, id)
+  })
+  app.post('/agent-tasks/:id/apply', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await applyResult(app.deps, request.me, id, AgentApplyInput.parse(request.body ?? {}))
+    return getAgentTask(app.deps.db, request.me, id)
+  })
+  app.post('/agent-tasks/:id/apply/discard', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await closeApply(app.deps, request.me, id, 'discard')
+    return getAgentTask(app.deps.db, request.me, id)
+  })
+  app.post('/agent-tasks/:id/apply/cancel', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await closeApply(app.deps, request.me, id, 'cancel')
+    return getAgentTask(app.deps.db, request.me, id)
   })
 
   app.post('/agent-tasks/:id/discard', async (request) => {

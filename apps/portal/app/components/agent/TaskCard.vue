@@ -2,6 +2,7 @@
 import type { AgentArtifact, AgentTask } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { agentErrorText, agentReasonText, artifactPreview, fileSize, isLiveAgentTask, listedArtifacts } from '~/utils/agentTasks'
+import { canOfferApply } from '~/utils/agentApply'
 
 /**
  * One agent task: state, who asked, the goal, the latest progress while it runs, and the result as a draft
@@ -19,12 +20,14 @@ const props = defineProps<{
   noRunner?: boolean
   /** The viewer is a DEV or PM of the project: may approve a write task waiting for approval (phase 5). */
   canGrantWrite?: boolean
+  /** On the work item's page: offer "ใช้ผลนี้กับงาน" (1.50.0); the server decides who may apply what. */
+  canApply?: boolean
 }>()
-const emit = defineEmits<{ cancel: []; accept: []; discard: []; confirm: []; edit: []; decline: []; gateway: []; changed: []; approveWrite: []; declineWrite: [] }>()
+const emit = defineEmits<{ cancel: []; accept: []; discard: []; confirm: []; edit: []; decline: []; gateway: []; changed: []; approveWrite: []; declineWrite: []; apply: []; cancelApply: [] }>()
 
 const { t, te, locale } = useI18n()
 const api = useApi()
-const { relative, dateTime } = useDateFormat()
+const { relative, dateTime, time } = useDateFormat()
 const showReport = ref(false)
 const showGoal = ref(false)
 const copied = ref(false)
@@ -76,6 +79,9 @@ const live = computed(() => isLiveAgentTask(props.task))
 /** Waiting for (or on) a runner: the state chip opens its row in the runner queue, with why it waits (1.40). */
 const inQueue = computed(() => props.task.route === 'runner' && ['queued', 'approval', 'running'].includes(props.task.state))
 const result = computed(() => props.task.result)
+/** "ใช้ผลนี้กับงาน": a result of a work item's task, not applied yet (or about to land on its own). */
+const offerApply = computed(() => !!props.canApply && canOfferApply(props.task))
+const applyState = computed(() => props.task.apply)
 const why = computed(() => agentReasonText(props.task.reason ?? props.task.run?.error ?? null, t, te))
 /** A long goal is folded; a short one shows in full. */
 const longGoal = computed(() => props.task.goal.length > 240 || props.task.goal.includes('\n'))
@@ -214,6 +220,19 @@ async function copyPatch() {
       @click="sessionOpen = true"
     >{{ t('runners.session.open') }}</v-btn>
 
+    <v-alert v-if="applyState?.state === 'scheduled'" type="info" variant="tonal" density="compact" class="mt-2" data-testid="agent-apply-scheduled">
+      <div class="agent-card__apply-note">
+        <span>{{ t('agentTasks.apply.scheduled', { time: applyState.applyAt ? time(applyState.applyAt) : '' }) }}</span>
+        <v-btn v-if="canApply" variant="outlined" size="small" :loading="busy" data-testid="agent-apply-cancel" @click="emit('cancelApply')">{{ t('agentTasks.apply.undo') }}</v-btn>
+      </div>
+    </v-alert>
+    <p v-else-if="applyState?.state === 'applied'" class="text-caption mt-2 mb-0 agent-card__applied" data-testid="agent-applied">
+      <v-icon icon="mdi-check-decagram-outline" size="14" color="success" aria-hidden="true" />
+      {{ applyState.auto ? t('agentTasks.apply.appliedAuto', { time: applyState.appliedAt ? relative(applyState.appliedAt) : '' }) : t('agentTasks.apply.appliedBy', { name: applyState.appliedByName ?? '', time: applyState.appliedAt ? relative(applyState.appliedAt) : '' }) }}
+    </p>
+    <p v-else-if="applyState?.state === 'failed'" class="text-caption text-warning mt-2 mb-0" data-testid="agent-apply-failed">{{ t('agentTasks.apply.failed') }}</p>
+    <p v-else-if="applyState?.state === 'draft' && applyState.hold && applyState.hold !== 'not_auto'" class="text-caption text-medium-emphasis mt-2 mb-0" data-testid="agent-apply-held">{{ t(`agentTasks.apply.hold.${applyState.hold}`) }}</p>
+
     <p v-if="task.decidedByName && task.decidedAt && (task.state === 'accepted' || task.state === 'discarded' || task.state === 'cancelled')" class="text-caption text-medium-emphasis mt-2 mb-0">
       {{ t('agentTasks.card.decided', { name: task.decidedByName, time: relative(task.decidedAt) }) }}
     </p>
@@ -255,6 +274,11 @@ async function copyPatch() {
       <v-btn variant="text" size="small" color="primary" :disabled="busy" data-testid="agent-edit" @click="emit('edit')">{{ t('agentTasks.card.edit') }}</v-btn>
       <v-btn variant="flat" size="small" color="primary" :loading="busy" data-testid="agent-confirm" @click="emit('confirm')">{{ t('agentTasks.card.confirm') }}</v-btn>
     </div>
+    <div v-if="offerApply" class="agent-card__actions" :class="{ 'mb-n2': canDecide && task.state === 'submitted' }">
+      <v-btn variant="tonal" size="small" color="primary" prepend-icon="mdi-clipboard-check-outline" :disabled="busy" data-testid="agent-apply-open" @click="emit('apply')">
+        {{ applyState?.state === 'draft' ? t('agentTasks.apply.openDraft') : t('agentTasks.apply.open') }}
+      </v-btn>
+    </div>
     <div v-if="canDecide && (live || task.state === 'submitted')" class="agent-card__actions">
       <v-btn v-if="offerGateway" variant="text" size="small" color="primary" :disabled="busy" data-testid="agent-gateway-run" @click="emit('gateway')">{{ t('agentTasks.card.tryGateway') }}</v-btn>
       <v-btn v-if="live" variant="text" size="small" color="error" :loading="busy" data-testid="agent-cancel" @click="emit('cancel')">{{ t('agentTasks.card.cancel') }}</v-btn>
@@ -292,5 +316,7 @@ async function copyPatch() {
 .agent-card__proposed { padding: 8px 12px; background: rgba(var(--v-theme-warning), 0.08); border-radius: 4px; }
 .agent-card__write code, .agent-card__write { overflow-wrap: anywhere; }
 .agent-card__mr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.agent-card__apply-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-card__applied { display: flex; align-items: center; gap: 4px; }
 .agent-card__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 </style>

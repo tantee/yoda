@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { machineNotes, stripMachineNotes } from './machine-notes.js'
 import { ResolutionReport } from './conflicts.js'
+import { AgentApplySummary } from './agent-apply.js'
 
 const uuid = z.string().uuid()
 const Localized = z.object({ th: z.string(), en: z.string() })
@@ -694,6 +695,11 @@ export const AgentResult = z.object({
    * a proposal a person records on its discussion; never recorded directly.
    */
   decisions: z.array(AgentDecision).max(20).default([]),
+  /**
+   * What the run needed and only a person can tell (1.48.0, `"missing"` in the result note): a result with anything
+   * here never lands on the work item on its own.
+   */
+  missing: z.array(z.string().trim().min(1).max(200)).max(10).optional(),
   /** A `resolve-conflicts` run (phase D, runner 1.46+): the commits, the resolved files and the checks at the head. */
   resolution: ResolutionReport.optional(),
 })
@@ -826,6 +832,8 @@ export const AgentTask = z.object({
   write: AgentTaskWrite.nullable().default(null),
   /** The merge request it opened (phase 5). */
   mergeRequest: AgentTaskMergeRequest.nullable().default(null),
+  /** Its result applied to the work item ("ใช้ผลนี้กับงาน", 1.48.0): the draft, scheduled, applied, …; null: never drafted. */
+  apply: AgentApplySummary.nullable().default(null),
 
   decidedByName: z.string().nullable(),
   decidedAt: z.string().nullable(),
@@ -922,6 +930,13 @@ export function splitAgentResult(message: string, opts: { withPatch?: boolean } 
         })
         .slice(0, 20)
     : []
+  const missing = Array.isArray(meta.missing)
+    ? meta.missing
+        .filter((x): x is string => typeof x === 'string')
+        .map((x) => [...x.trim()].slice(0, 200).join(''))
+        .filter(Boolean)
+        .slice(0, 10)
+    : []
   const summaryRaw = typeof meta.summary === 'string' && meta.summary.trim() ? meta.summary.trim() : firstParagraph(report)
   return AgentResult.parse({
     summary: [...(summaryRaw || 'Done.')].slice(0, 2000).join(''),
@@ -931,6 +946,7 @@ export function splitAgentResult(message: string, opts: { withPatch?: boolean } 
     patch: patch ? [...patch].slice(0, 50000).join('') : null,
     partial: typeof meta.partial === 'string' && meta.partial.trim() ? meta.partial.trim().slice(0, 500) : null,
     decisions,
+    missing,
   })
 }
 

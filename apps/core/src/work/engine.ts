@@ -969,7 +969,20 @@ export async function startTask(ctx: WorkCtx, me: Me, taskId: string): Promise<v
   await recordEvent(ctx, { type: 'task.started', projectId: task.projectId, workItemId: task.workItemId, taskId })
 }
 
-export async function submitTask(ctx: WorkCtx, me: Me, taskId: string, result: TaskResult): Promise<void> {
+/** Where an applied runner's result came from (1.50.0): the agent task, its run, the apply draft and who asked the runner. */
+export type RunnerResultVia = { agentTaskId: string; runId: string | null; applyId?: string | null; startedBy?: string | null }
+
+/**
+ * `via`: the submit applies a runner's result (1.50.0, "ใช้ผลนี้กับงาน"): recorded on `task.accepted` (reason
+ * `runner_result`, the agent task, run and apply) so the timeline says where the result came from.
+ */
+export async function submitTask(
+  ctx: WorkCtx,
+  me: Me,
+  taskId: string,
+  result: TaskResult,
+  via?: RunnerResultVia,
+): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
   const { asRequester } = await requireCanActOn(tx, me, task)
@@ -989,8 +1002,10 @@ export async function submitTask(ctx: WorkCtx, me: Me, taskId: string, result: T
   // A requester may only attach files they uploaded themselves, never other project files.
   await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
 
+  if (via && decides) throw invalidState('approval_not_applicable')
   if (!decides || result.decision === 'approve') {
-    await acceptTask(ctx, item, task, result, { payload: await reviewedHeads(tx, item, task) })
+    const heads = await reviewedHeads(tx, item, task)
+    await acceptTask(ctx, item, task, result, via ? { reason: 'runner_result', payload: { ...heads, ...via } } : { payload: heads })
   } else {
     const comment = result.text
     await tx.update(tasks).set({ state: 'rejected', result, updatedAt: sql`now()` }).where(eq(tasks.id, taskId))
@@ -1106,6 +1121,47 @@ export async function acceptTaskAsSystem(
   const decides = task.type === 'review' || task.type === 'approval'
   if (decides && result.decision !== 'approve') throw new Error('acceptTaskAsSystem: a deciding task needs decision approve')
   await acceptTask(ctx, item, task, result, ev)
+  await progressWorkItem(ctx, task.workItemId)
+  return true
+}
+
+/**
+ * An `auto-assign` project's automatic apply of a runner's result (1.50.0): accepts a person's task of the current
+ * step with `result` on the system's behalf, linking the runner's files of the work item (`attachmentIds`, not yet on
+ * another task). Only a plain `human` task that is still active, not REQUESTER or OWNER, and still exactly as it was
+ * when the apply was scheduled (`expect`: same assignee, same state, no change since); the caller has checked floors
+ * and gates. Returns false (nothing changed) when the task is no longer there to take it.
+ */
+export async function acceptRunnerResultAsSystem(
+  ctx: WorkCtx,
+  taskId: string,
+  result: TaskResult,
+  via: RunnerResultVia,
+  expect: { assigneeId: string | null; state: string; updatedAt: string },
+): Promise<boolean> {
+  const { tx } = ctx
+  const { item, task } = await lockTask(tx, taskId)
+  if (item.state !== 'active' || task.stepKey !== item.currentStepKey || task.supersededAt || !isActive(task.state)) return false
+  if (task.type !== 'human' || task.executor !== 'human' || task.role === 'REQUESTER' || task.role === 'OWNER') return false
+  if (task.assigneeId !== expect.assigneeId || task.state !== expect.state || task.updatedAt.toISOString() !== expect.updatedAt) return false
+  const ids = [...new Set(result.attachmentIds)]
+  if (ids.length) {
+    const rows = await tx
+      .select({ id: attachments.id })
+      .from(attachments)
+      .where(
+        and(
+          inArray(attachments.id, ids),
+          eq(attachments.projectId, task.projectId),
+          eq(attachments.workItemId, task.workItemId),
+          or(isNull(attachments.taskId), eq(attachments.taskId, task.id)),
+        ),
+      )
+      .for('update')
+    if (rows.length !== ids.length) return false
+    await tx.update(attachments).set({ taskId: task.id }).where(inArray(attachments.id, ids))
+  }
+  await acceptTask(ctx, item, task, { ...result, attachmentIds: ids }, { reason: 'runner_result', payload: { ...via, auto: true } })
   await progressWorkItem(ctx, task.workItemId)
   return true
 }

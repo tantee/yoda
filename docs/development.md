@@ -494,6 +494,17 @@ the agent's own web tools, other git commands and every other yoda tool are deni
 refuses the write tools for an agent run too (`open_merge_request`, `ask_human`, and `write_knowledge` unless the
 task hands back knowledge: `invalid_state` `read_only_task`).
 
+**Applying a result to the work item (1.50.0).** `apps/core/src/agent-tasks/apply.ts`: a submitted or kept result of
+a person's (or the assistant's) agent task on a work item is mapped onto the item's current step by one structured AI
+call (`generateObject`, job `draft`, feature `agent-apply`; without a model, the report on the step's one target task)
+and stored as a draft on `agent_tasks.apply` (`AgentApply` in `packages/shared/src/agent-apply.ts`). Targets are
+filtered by `applySkipReason` (never approvals, reviews, gates, floor tasks, REQUESTER / OWNER tasks or AI tasks);
+applying runs each part through the normal path as the person (`submitTask` with `via`, `respond`,
+`sendBackWorkItem`, `createProposal`) in one transaction. In `auto-assign` projects the `agent-apply-auto` job drafts
+at once and `applyHold` decides whether it is scheduled (`apply_due_at`, 10 minutes); the `runner-lease-sweep` job
+lands due ones with `acceptRunnerResultAsSystem`. The brief (`currentStepBrief` in `runs.ts`) gives the agent the
+step's open tasks and asks for `"missing"` in its result note (`AgentResult.missing`).
+
 **Knowledge refresh (1.21.0).** The `refresh` preset (*ทบทวนความรู้*) is started by core's daily `knowledge-refresh`
 job, never by staff: one task per project with knowledge due for review (at most 10 entries a day), with no work
 item, reading every repository of the project. Its outputs include `knowledge`, so the runner also gives the agent
