@@ -404,14 +404,17 @@ describe('AiGateway.chat', () => {
     expect(row).toMatchObject({ inputTokens: 2000, outputTokens: 1000 })
   })
 
-  it('a step-limited run with no final text is a billed empty_output failure', async () => {
+  it('a step-limited run with no final text is a billed empty_output failure (after one extra answer step, 1.47.1)', async () => {
     const model = scriptedModel('claude-haiku-5-5', [{ toolCalls: [{ name: 'echo', input: { text: 'x' } }] }])
     const g = await gateway(mockModels({ fast: model }))
     await expect(
       g.chat({ job: 'fast', billing: { department: true }, system: 's', messages, tools: { echo }, maxSteps: 2 }),
     ).rejects.toMatchObject({ name: 'AiFailed', reason: 'empty_output' })
+    // The answer step (tools off) still called a tool: nothing ran, and it is billed with the run.
+    expect(model.doStreamCalls).toHaveLength(3)
+    expect(model.doStreamCalls[2]!.toolChoice).toEqual({ type: 'none' })
     const [row] = await (await testDb()).select().from(aiCalls)
-    expect(row).toMatchObject({ ok: false, error: 'empty_output', inputTokens: 2000 })
+    expect(row).toMatchObject({ ok: false, error: 'empty_output', inputTokens: 3000 })
   })
 
   it('aborted after the first step → AiFailed(aborted), completed steps logged as a failed row', async () => {

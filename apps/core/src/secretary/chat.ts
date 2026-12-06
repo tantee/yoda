@@ -40,7 +40,7 @@ import { projectTools, requestableProject } from './project-tools.js'
 import { webPolicy } from '../web/policy.js'
 import { webTools } from '../web/tools.js'
 import { viewerAwayMs } from '../live/viewers.js'
-import { agentRules, chatAgentLimits, fallbackAnswer, planTool, ProgressTracker, runSeconds, wrapUpNote } from './agentic.js'
+import { agentRules, chatAgentLimits, fallbackAnswer, planTool, ProgressTracker, runSeconds, truncatedNote, wrapUpNote } from './agentic.js'
 
 export type SecretaryDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'storage'> & Pick<Partial<AppDeps>, 'outbound' | 'gitlab' | 'settings'> & { githubApiUrl?: string }
 
@@ -51,7 +51,11 @@ export const HISTORY_MESSAGE_CHARS = 4000
 /** Total characters of history sent to the model: the oldest messages are dropped first (never the trigger). */
 export const HISTORY_TOTAL_CHARS = 30000
 export const TRUNCATED_MARKER = '…[truncated]'
-/** Output tokens per model call (the answer step's text; reasoning budgets come on top). */
+/**
+ * Output tokens per model call for the answer's text. The gateway adds room for thinking at the reply's reasoning
+ * level (`REASONING_OUTPUT_ROOM`): adaptive thinking, OpenAI and OpenRouter (DeepSeek) models count their thinking
+ * against this same limit, and a long many-part question once spent all of it thinking (1.47.1).
+ */
 export const SECRETARY_MAX_OUTPUT_TOKENS = 4000
 
 export type FailureReason = ChatFailureReason
@@ -285,7 +289,13 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
     }
     modelDone = true
     // A limit may end the loop without any text: say what is left, from the plan.
-    const answer = out.text.trim() || fallbackAnswer(progress.plan, out.stop, writesThaiText(m.text), generic)
+    const answered = out.text.trim()
+    // An incomplete answer (cut at the output limit, or what the model wrote before it stopped) says so.
+    const answer = answered
+      ? out.truncated
+        ? `${answered}\n\n${truncatedNote(writesThaiText(m.text))}`
+        : answered
+      : fallbackAnswer(progress.plan, out.stop, writesThaiText(m.text), generic)
     // A run that ended without the model's final answer (the hard stop, a failed wrap-up) applies nothing it staged.
     const unapplied = out.failure ? pending.length : 0
     const trace = progress.trace(
