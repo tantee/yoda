@@ -50,6 +50,7 @@ export class FakeCore {
         agendaId?: string | null
         write?: { repoId: string; path: string; branch: string } | null
         resolve?: { itemBranch: string; targetBranch: string; checksOnly: boolean; itemSha?: string | null; targetSha?: string | null }
+        mockup?: { taskId: string; round: number; revisionOf: string | null }
       }
     | undefined = undefined
   /** Input files read_attachment serves (by id). */

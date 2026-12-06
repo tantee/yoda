@@ -188,6 +188,14 @@ The files stay drafts until someone keeps the result, and are never shown to req
 decision themselves: keeping them proposes each decision on its discussion for a PM to record. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
+**UI mockups (1.52).** The **ออกแบบหน้าจอ (UI mockup)** preset (DEV, SA and PM of a project, and workflow steps) hands
+back screenshots, a prototype zip, a video and a design note. It runs on runners 1.52+ whose owner declared the
+`browser` tool tag (`"agentTools": { "browser": [] }`) and has Docker or Podman: the runner renders the pages in its
+checks sandbox (`verifySandbox`, `verifyMemory`, `verifyCpus`) from the `mockupImage` image (default
+`mcr.microsoft.com/playwright:v1.49.1-noble`), with the network only to install Playwright (`verifyInstallNetwork`)
+and never while rendering. A revision round (*แก้ตามคอมเมนต์*) goes to the runner of the earlier round first, for the
+runner-affinity window (**Runners → settings**), which keeps that folder and agent session for 7 days.
+
 ### File templates
 
 Since 1.30.0 **AI** has a **template library** (แม่แบบไฟล์ของแผนก): upload a file once with a name, a key and a

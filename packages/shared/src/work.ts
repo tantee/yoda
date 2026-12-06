@@ -146,6 +146,12 @@ export const TemplateTask = z.object({
     })
     .refine((v) => v.respondMinutes !== undefined || v.completeHours !== undefined, 'sla needs a limit')
     .optional(),
+  /**
+   * 1.52: the task designs screens: its page offers "ให้ runner ออกแบบหน้าจอ" (the `ui-mockup` agent preset, started on
+   * this task; its screenshots show as a gallery here). To have every run design them, make the task an agent step
+   * with `agent.preset: "ui-mockup"` instead.
+   */
+  uiMockup: z.boolean().optional(),
   /** May be skipped by its rules (`skipWhen`, any holds): accepted at once with a note, its dependents go on. */
   optional: z.boolean().optional(),
   skipWhen: z.array(SkipRule).max(5).optional(),
@@ -610,6 +616,8 @@ export const Task = z.object({
   example: LocalizedText.nullable().default(null),
   /** The template task's gate (Yoda completes it itself); null for ordinary tasks. Absent from older responses. */
   gate: TaskGate.nullable().optional(),
+  /** 1.52: the template task offers "ให้ runner ออกแบบหน้าจอ" (`TemplateTask.uiMockup`). Staff views only. */
+  uiMockup: z.boolean().optional(),
   /** Work item detail and task detail (staff only): the task's latest runner run, null when none. Absent elsewhere. */
   run: TaskRunSummary.nullable().optional(),
   /** Alongside `run` (staff only): the task waits on a runner's question (an undecided parked discussion). */
@@ -879,6 +887,12 @@ export const EventType = z.enum([
   'agent_task.artifact',
   'agent_task.shared',
   'agent_task.share_withdrawn',
+  /**
+   * 1.52 (UI mockup): a reviewer commented on one of a task's files (payload `{ agentTaskId, attachmentId }`); a
+   * submitted round went back to its runner with the comments (`{ agentTaskId, revisionId, comments }`); a kept
+   * mockup was saved to knowledge as the screen spec (`{ agentTaskId, entryId }`).
+   */
+  'agent_task.commented', 'agent_task.revised', 'agent_task.spec_saved',
   /**
    * Phase 5 (repo write): a write task was asked for (payload `{ agentTaskId, repoId, branch, needsApproval }`), a DEV
    * or PM approved or declined the write, the task opened its merge request, core refused a write (an MR or a pushed

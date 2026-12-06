@@ -34,6 +34,7 @@ import { monthMinutes, runMinutes } from './budget.js'
 import { canSeeProject } from '../work/queries.js'
 import { postMessage } from '../chat/service.js'
 import { workflowAgentDropped, workflowAgentKept } from './workflow.js'
+import { commentCounts, settleEarlierRounds } from './mockups.js'
 import { builtIn, personMayStart, presetById, rolesOf, type ResolvedPreset } from './presets.js'
 import { agentTaskFiles, filesState, templateByKey } from '../runners/step-files.js'
 import { canGrantWrite, notifyWriteApprovers, writeAllowed, writeViews } from './write.js'
@@ -227,7 +228,11 @@ export async function taskRepos(tx: Conn, projectId: string, workItemId: string 
 
 /** The preset a person asked for: a built-in staff preset, or a department / project preset they may start (D3). */
 async function personPreset(tx: Tx, me: Me, projectId: string, body: { presetKey: AgentTaskCreate['presetKey']; presetId?: string }): Promise<ResolvedPreset> {
-  if (!body.presetId) return builtIn(body.presetKey ?? 'custom')
+  if (!body.presetId) {
+    const b = builtIn(body.presetKey ?? 'custom')
+    if (!personMayStart(b, await rolesOf(tx, me, projectId))) throw forbidden()
+    return b
+  }
   const p = await presetById(tx, projectId, body.presetId)
   if (!personMayStart(p, await rolesOf(tx, me, projectId))) throw forbidden()
   return p
@@ -385,7 +390,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
   const personIds = [...new Set(rows.flatMap((r) => [r.createdBy, r.decidedBy, r.apply?.appliedById ?? null]).filter((x): x is string => !!x))]
   const repoIds = [...new Set(rows.flatMap((r) => r.repoIds))]
   const inputIds = [...new Set(rows.flatMap((r) => r.attachmentIds))]
-  const [names, repos, latest, totals, progress, files, inputs, shares, requests, writes] = await Promise.all([
+  const [names, repos, latest, totals, progress, files, inputs, shares, requests, writes, comments] = await Promise.all([
     db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, personIds)),
     repoIds.length
       ? db.select({ id: projectRepos.id, path: projectRepos.pathWithNamespace }).from(projectRepos).where(inArray(projectRepos.id, repoIds))
@@ -432,6 +437,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
     sharesOf(db, ids),
     requestItems(db, [...new Set(rows.flatMap((r) => (r.workItemId ? [r.workItemId] : [])))]),
     writeViews(db, rows),
+    commentCounts(db, ids),
   ])
   const inputName = new Map(inputs.map((i) => [i.id, i.fileName]))
   const templateIds = [...new Set(rows.flatMap((r) => (r.fileTemplateId ? [r.fileTemplateId] : [])))]
@@ -503,6 +509,9 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
             error: r.apply.error ?? null,
           }
         : null,
+      revisionOf: r.revisionOf,
+      round: r.round,
+      commentCount: comments.get(r.id) ?? 0,
       decidedByName: r.decidedBy ? (nameOf.get(r.decidedBy) ?? null) : null,
       decidedAt: r.decidedAt?.toISOString() ?? null,
       reason: r.reason,
@@ -735,9 +744,11 @@ export async function decideAgentTask(deps: WorkDeps & { storage?: Storage }, me
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
     if (row.state !== 'submitted') throw invalidState('not_submitted')
+    // A UI mockup's last round settles its chain: the earlier rounds' draft files go (1.52).
+    const earlier = row.revisionOf ? await settleEarlierRounds(ctx, row) : []
     if (decision === 'accept') {
       await keepAgentResult(ctx, me.id, row)
-      return []
+      return earlier
     }
     await ctx.tx
       .update(agentTasks)
@@ -752,7 +763,7 @@ export async function decideAgentTask(deps: WorkDeps & { storage?: Storage }, me
     }
     const dropped = await dropArtifacts(ctx.tx, id)
     await recordAgentEvent(ctx, row, 'agent_task.discarded', { payload: dropped.length ? { filesRemoved: dropped.length } : {} })
-    return dropped
+    return [...dropped, ...earlier]
   })
   if (deps.storage && keys.length) await removeObjects(deps.storage, keys)
 }
@@ -855,7 +866,7 @@ export async function runOnGateway(deps: WorkDeps, me: Me, id: string): Promise<
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
     // Knowledge refresh and write tasks need the code (a write task's result is its merge request).
-    if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh' || row.writeRepoId || row.outputs.includes('merge_request')) {
+    if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh' || row.presetKey === 'ui-mockup' || row.writeRepoId || row.outputs.includes('merge_request')) {
       throw invalidState('not_reroutable')
     }
     await ctx.tx

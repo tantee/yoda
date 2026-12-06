@@ -157,8 +157,8 @@
             "en": "Draft design"
           },
           "instructions": {
-            "th": "ร่างแบบระบบจากข้อกำหนดที่อนุมัติแล้ว และผลการสำรวจระบบเดิม (ถ้ามี)",
-            "en": "Draft the system design from the approved requirements and the exploration of the existing system (when there is one)"
+            "th": "ร่างแบบระบบจากข้อกำหนดที่อนุมัติแล้ว และผลการสำรวจระบบเดิม (ถ้ามี) (มีหน้าจอ: ให้ runner ออกแบบหน้าจอเป็นภาพตัวอย่างได้)",
+            "en": "Draft the system design from the approved requirements and the exploration of the existing system (when there is one) (with screens: a runner can design them as mockup images)"
           },
           "dependsOn": [
             "explore-existing"
@@ -167,7 +167,8 @@
             "clarify-requirements"
           ],
           "produces": "design",
-          "capability": "draft-text"
+          "capability": "draft-text",
+          "uiMockup": true
         },
         {
           "key": "approve-design",

@@ -1,4 +1,4 @@
-import { AgentApplyInput, AgentPresetInput, AgentPresetKey, AgentTaskConfirm, AgentTaskCreate, AgentTaskShareInput, ProjectAgentTaskCreate } from '@yoda/shared'
+import { AgentApplyInput, AgentPresetInput, AgentPresetKey, AgentTaskConfirm, AgentTaskCreate, AgentTaskRevise, AgentTaskShareInput, ArtifactCommentInput, ProjectAgentTaskCreate } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requireStaff } from '../auth/plugin.js'
@@ -18,6 +18,7 @@ import {
 } from '../agent-tasks/service.js'
 import { shareAgentTask, withdrawShare } from '../agent-tasks/shares.js'
 import { applyResult, closeApply, draftApply, getApplyView } from '../agent-tasks/apply.js'
+import { addArtifactComment, deleteArtifactComment, listArtifactComments, reviseMockup, saveScreenSpec } from '../agent-tasks/mockups.js'
 import { approveWrite, declineWrite } from '../agent-tasks/write.js'
 import { setAgentTaskTextOnly } from '../runners/text-only.js'
 import { archivePreset, listEditablePresets, listPresets, savePreset } from '../agent-tasks/presets.js'
@@ -241,5 +242,41 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     await decideAgentTask(app.deps, request.me, id, 'discard')
     return getAgentTask(app.deps.db, request.me, id)
+  })
+
+  /** UI mockups (1.52): comments per file, "แก้ตามคอมเมนต์" (a new round), and saving a kept mockup as the screen spec. */
+  app.get('/agent-tasks/:id/artifact-comments', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return listArtifactComments(app.deps.db, request.me, id)
+  })
+
+  app.post('/agent-tasks/:id/artifact-comments', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const c = await addArtifactComment(app.deps, request.me, id, ArtifactCommentInput.parse(request.body ?? {}))
+    return reply.status(201).send(c)
+  })
+
+  app.delete('/artifact-comments/:id', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await deleteArtifactComment(app.deps, request.me, id)
+    return reply.status(204).send()
+  })
+
+  /** → the new round. */
+  app.post('/agent-tasks/:id/revise', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const newId = await reviseMockup(app.deps, request.me, id, AgentTaskRevise.parse(request.body ?? {}))
+    return reply.status(201).send(await getAgentTask(app.deps.db, request.me, newId))
+  })
+
+  /** → `{ entryId }`. */
+  app.post('/agent-tasks/:id/save-spec', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return reply.status(201).send({ entryId: await saveScreenSpec(app.deps, request.me, id) })
   })
 }

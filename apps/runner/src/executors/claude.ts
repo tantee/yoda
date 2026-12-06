@@ -1,5 +1,5 @@
 import { RunUsage } from '@yoda/shared'
-import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_OUT_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { runProcess } from './process.js'
 import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
@@ -96,6 +96,8 @@ export function agentTools(
   write: string | null = null,
   /** An infra change task: the plan tool (`propose_infra_change`) is allowed. */
   infraChange = false,
+  /** A UI mockup (1.52): its pages are written in mock/ too. */
+  mockup = false,
 ): { allowed: string[]; disallowed: string[]; mode: 'dontAsk' } {
   // The yoda web, knowledge and file tools the operator did not deny; only the fixed agent denials of them are
   // lifted, never the config's.
@@ -108,7 +110,7 @@ export function agentTools(
     (t) => `mcp__yoda__${t}`,
   )
   // A task with files writes under out/ only: the blanket Write / Edit denials give way to path rules for out/.
-  const writeRules = [...(files ? AGENT_OUT_RULES : []), ...(write ? agentWriteRules(write) : [])]
+  const writeRules = [...(files ? AGENT_OUT_RULES : []), ...(files && mockup ? AGENT_MOCK_RULES : []), ...(write ? agentWriteRules(write) : [])]
   const lifted = new Set([...webRules, ...(files || write ? ['Write', 'Edit', 'MultiEdit'] : [])])
   const allowed = [...AGENT_ALLOWED_TOOLS, ...(exec ? (cfg.agentExecTools ?? []) : []), ...toolRules, ...webRules, ...writeRules]
   // Claude Code's own WebSearch / WebFetch stay denied: the web goes through core (filter, guard, log).
@@ -132,7 +134,7 @@ export function claudeExecutor(
     name: 'claude',
     async run(input) {
       const tools = input.agent
-        ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false)
+        ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
       const args = [
         '-p',

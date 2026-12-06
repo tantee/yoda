@@ -3,7 +3,7 @@ import { artifactTemplate, inlineArtifactFonts, type ArtifactTemplate } from '@y
 import {
   ARTIFACT_CONTENT_TYPES,
   ARTIFACT_MAX_BYTES,
-  ARTIFACT_MAX_FILES,
+  artifactMaxFiles,
   AgentArtifact,
   artifactFormatOf,
   type ArtifactFormat,
@@ -24,10 +24,13 @@ import type { AgentTaskRow } from './service.js'
 
 type Conn = Db | Tx
 
+/** Pictures, archives and video carry no searchable text. */
+const BINARY_FORMATS: ReadonlySet<ArtifactFormat> = new Set(['png', 'zip', 'webm'])
 const TEXT_FORMATS: ReadonlySet<ArtifactFormat> = new Set(['md', 'html', 'svg', 'mermaid', 'csv'])
 
 /** Searchable text of an artifact: text formats as they are (HTML without its tags and fonts), PDF and docx extracted. */
 async function artifactText(format: ArtifactFormat, buf: Buffer, contentType: string, fileName: string): Promise<string | null> {
+  if (BINARY_FORMATS.has(format)) return null
   if (!TEXT_FORMATS.has(format)) return extractText(buf, contentType, fileName)
   let text = new TextDecoder('utf-8').decode(buf).replace(/^﻿/, '')
   if (format === 'html' || format === 'svg') {
@@ -71,7 +74,7 @@ export async function storeArtifact(ctx: WorkCtx, storage: Storage, task: AgentT
   if (format === 'html') bytes = Buffer.from(inlineArtifactFonts(bytes.toString('utf8')), 'utf8')
   if (bytes.length > ARTIFACT_MAX_BYTES) throw invalidState('artifact_too_large')
   const [count] = await tx.select({ n: sql<number>`count(*)::int` }).from(attachments).where(eq(attachments.agentTaskId, task.id))
-  if ((count?.n ?? 0) >= ARTIFACT_MAX_FILES) throw invalidState('artifact_limit')
+  if ((count?.n ?? 0) >= artifactMaxFiles(task.presetKey)) throw invalidState('artifact_limit')
   const contentType = ARTIFACT_CONTENT_TYPES[format]
   const storageKey = `projects/${task.projectId}/agent/${task.id}/${randomUUID()}/${fileName}`
   const text = await artifactText(format, bytes, contentType, fileName)
@@ -204,7 +207,9 @@ export async function inputFiles(db: Conn, task: Pick<AgentTaskRow, 'projectId' 
 /** The `get_artifact_template` answer for a task: its format and the preset's kind unless asked otherwise. */
 export function templateFor(task: Pick<AgentTaskRow, 'presetKey' | 'artifactFormat'>, format?: ArtifactFormat, kind?: string): ArtifactTemplate {
   const presetKind = ['agenda', 'minutes', 'deck', 'report'].includes(task.presetKey) ? task.presetKey : null
-  return artifactTemplate(format ?? (task.artifactFormat as ArtifactFormat | null) ?? 'md', kind ?? presetKind)
+  const f = format ?? (task.artifactFormat as ArtifactFormat | null) ?? 'md'
+  // Screenshots, the prototype zip and the video come from HTML pages: the HTML style guide applies.
+  return artifactTemplate(BINARY_FORMATS.has(f) ? 'html' : (f as Exclude<ArtifactFormat, 'png' | 'zip' | 'webm'>), kind ?? presetKind)
 }
 
 const fence = (s: string) => {

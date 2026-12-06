@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AgentArtifact, AgentTask } from '@yoda/shared'
+import { isImageArtifact, type AgentArtifact, type AgentTask } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { agentErrorText, agentReasonText, artifactPreview, fileSize, isLiveAgentTask, listedArtifacts } from '~/utils/agentTasks'
 import { canOfferApply } from '~/utils/agentApply'
@@ -53,9 +53,11 @@ async function withdraw(shareId: string) {
 const previewing = ref<AgentArtifact | null>(null)
 const showPreview = ref(false)
 /** The files to list: originals, each with its PDF preview (a preview is not listed on its own). */
-const files = computed(() => listedArtifacts(props.task.artifacts ?? []))
+const files = computed(() => listedArtifacts(props.task.artifacts ?? []).filter(a => !(mockup.value && isImageArtifact(a.format))))
+/** A UI mockup (1.52): its screenshots show as a gallery with comments; the other files are listed as usual. */
+const mockup = computed(() => props.task.presetKey === 'ui-mockup')
 const previewOf = (a: AgentArtifact | null) => artifactPreview(props.task.artifacts ?? [], a)
-const FILE_ICONS: Record<string, string> = { md: 'mdi-language-markdown-outline', html: 'mdi-presentation', svg: 'mdi-vector-square', mermaid: 'mdi-sitemap-outline', csv: 'mdi-table', pdf: 'mdi-file-pdf-box', docx: 'mdi-file-word-outline', pptx: 'mdi-file-powerpoint-outline', xlsx: 'mdi-file-excel-outline' }
+const FILE_ICONS: Record<string, string> = { md: 'mdi-language-markdown-outline', html: 'mdi-presentation', svg: 'mdi-vector-square', mermaid: 'mdi-sitemap-outline', csv: 'mdi-table', pdf: 'mdi-file-pdf-box', docx: 'mdi-file-word-outline', pptx: 'mdi-file-powerpoint-outline', xlsx: 'mdi-file-excel-outline', png: 'mdi-image-outline', zip: 'mdi-folder-zip-outline', webm: 'mdi-movie-open-outline' }
 function open(a: AgentArtifact) {
   previewing.value = a
   showPreview.value = true
@@ -104,6 +106,7 @@ async function copyPatch() {
       <div class="agent-card__title">
         <v-icon icon="mdi-robot-outline" size="18" aria-hidden="true" />
         <span class="font-weight-medium">{{ title }}</span>
+        <v-chip v-if="task.round > 1" size="x-small" variant="tonal" data-testid="agent-round">{{ t('agentTasks.mockup.round', { n: task.round }) }}</v-chip>
         <NuxtLink
           v-if="inQueue"
           :to="`/runner-queue?task=${task.id}`"
@@ -180,6 +183,7 @@ async function copyPatch() {
           </ul>
         </template>
       </div>
+      <AgentMockupGallery v-if="mockup" :task="task" :can-decide="canDecide" @changed="emit('changed')" @revised="emit('changed')" />
       <template v-if="files.length">
         <h3 class="agent-card__label">{{ t('agentTasks.files.title') }}</h3>
         <ul class="agent-card__files" data-testid="agent-files">

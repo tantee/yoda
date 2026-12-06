@@ -21,9 +21,12 @@ const shown = computed(() => {
   const a = props.artifact
   if (!a) return null
   if (['docx', 'pptx', 'xlsx'].includes(a.format)) return props.preview ?? null
+  // A zip (a UI mockup's prototype) is download only.
+  if (a.format === 'zip') return null
   return a
 })
 const kind = computed(() => shown.value?.format ?? null)
+const MEDIA_TYPES: Record<string, string> = { pdf: 'application/pdf', svg: 'image/svg+xml', png: 'image/png', webm: 'video/webm' }
 
 function clear() {
   if (url.value) URL.revokeObjectURL(url.value)
@@ -40,7 +43,7 @@ async function load() {
   try {
     const blob = await fetchBlob(a.id)
     if (['md', 'html', 'mermaid', 'csv'].includes(a.format)) text.value = await blob.text()
-    else url.value = URL.createObjectURL(new Blob([blob], { type: a.format === 'pdf' ? 'application/pdf' : 'image/svg+xml' }))
+    else url.value = URL.createObjectURL(new Blob([blob], { type: MEDIA_TYPES[a.format] ?? 'image/svg+xml' }))
   } catch (e) {
     error.value = t((e as { key?: string }).key ?? 'errors.generic')
   } finally {
@@ -82,7 +85,8 @@ async function save() {
     <template v-else-if="shown">
       <MarkdownView v-if="kind === 'md'" :source="text" data-testid="artifact-md" />
       <iframe v-else-if="kind === 'html'" :srcdoc="text" sandbox="" class="artifact-frame" :title="artifact?.title" data-testid="artifact-html" />
-      <img v-else-if="kind === 'svg' && url" :src="url" :alt="artifact?.title" class="artifact-img" data-testid="artifact-svg">
+      <img v-else-if="(kind === 'svg' || kind === 'png') && url" :src="url" :alt="artifact?.title" class="artifact-img" :data-testid="`artifact-${kind}`">
+      <video v-else-if="kind === 'webm' && url" :src="url" controls class="artifact-img" data-testid="artifact-video" />
       <iframe v-else-if="kind === 'pdf' && url" :src="url" class="artifact-frame" :title="artifact?.title" data-testid="artifact-pdf" />
       <pre v-else class="artifact-text" data-testid="artifact-text">{{ text }}</pre>
       <p v-if="shown !== artifact" class="text-caption text-medium-emphasis mt-1 mb-0">{{ t('agentTasks.files.previewNote') }}</p>

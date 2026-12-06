@@ -306,6 +306,7 @@ function toTask(row: TaskRow, def: WorkflowTemplateDef | undefined, who: Map<str
     view: inferTaskView(tt),
     checklist: tt.checklist ?? [],
     example: tt.example ?? null,
+    ...(tt.uiMockup ? { uiMockup: true } : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }, 'Task')
@@ -421,6 +422,7 @@ export async function tasksWithContext(
       result: requesterView && task.result ? forRequesterResult(task.result) : task.result,
       // Requesters see no template internals (which tasks run on AI runners).
       capability: requesterView ? null : task.capability,
+      uiMockup: requesterView ? undefined : task.uiMockup,
       workItemTitle: r.workItemTitle,
       workItemPriority: r.workItemPriority,
       projectName: r.projectName,

@@ -4,6 +4,46 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.52.0 — 2026-12-06
+
+**A runner designs the screens and shows them as pictures**: the design step can ask a runner to design the UI. The
+new built-in preset **ออกแบบหน้าจอ (UI mockup)** reads the requirements and the project's UI stack and conventions,
+builds the screens as static HTML that mimics the real app, and the runner renders them headless at desktop and phone
+widths in its sandbox container, handing back the screenshots, the prototype as a zip, a click-through video and a
+design note. Reviewers comment per picture; **แก้ตามคอมเมนต์** sends the comments back to the same runner and agent
+session as a new round. Upgrading runs one migration (`0064_ui_mockup`: comments on a task's files, the round and its
+earlier round on agent tasks, the runner a revision waits for, and the `png`, `zip` and `webm` file formats). Runners
+render mockups from 1.52.0 with the `browser` tool tag and Docker or Podman; older runners never take them.
+
+- **The preset.** `ui-mockup`: reads the repositories (never writes them), no commands, report and files out
+  (`png`, `zip`, `md`, `webm`), up to 30 files, 45 minutes and USD 3 by default, needs the `browser` tool tag. Started
+  by a DEV, SA or PM of the project (the preset list and `POST …/agent-tasks` refuse other roles with 403) and by
+  workflow steps (the workflow editor offers it for agent steps); never by the secretary, never moved to the built-in
+  AI. A built-in preset may now name its starters, and `SA` is a starter role for presets.
+- **The design step.** A template task may set `uiMockup: true`; **ร่างการออกแบบ** of `new-feature` and
+  `software-change` does. Its page offers **ให้ runner ออกแบบหน้าจอ** (the runner dialog with the preset chosen).
+  A step configured as a `ui-mockup` agent step runs it even when the project has no repository linked.
+- **Rendering (runner).** The agent writes `mock/<screen>.html` and `mock/screens.json` (screens, an optional flow) and
+  `out/design-note.md`; the runner renders each screen at 1440×900 and 390×844 with Playwright's Chromium in a
+  throwaway container (`mockupImage`, `mockupPlaywright`; the checks' sandbox limits; only the run folder mounted; no
+  network while rendering and only `file:`/`data:` requests), records the flow as `flow.webm`, zips `mock/` as
+  `prototype.zip`, and attaches them titled per screen and width. Never on the runner's own machine: without a
+  container engine it hands back the zip and the note and says why.
+- **Gallery and comments.** The task card shows the screens desktop and phone side by side; a picture opens large
+  with its comments (`GET`/`POST /agent-tasks/:id/artifact-comments`, `DELETE /artifact-comments/:id`; event
+  `agent_task.commented`). The preview shows PNG and WebM files; a zip is download only.
+- **Revision rounds.** `POST /agent-tasks/:id/revise` (who may keep or discard it; needs an open comment or a note)
+  opens the next round (at most 6) with the comments per picture in its goal and the earlier prototype and note as
+  inputs, set aside the earlier round (`discarded`, reason `revised`, without handing its workflow step back) and
+  marks its comments sent (event `agent_task.revised`). The round waits for the runner that made the earlier one for
+  the runner-affinity window (`waiting_for_home_runner` in the queue); that runner keeps the folder and agent session
+  for 7 days and resumes it. Keeping or discarding the last round removes the earlier rounds' draft files.
+- **Screen spec.** `POST /agent-tasks/:id/save-spec` saves a kept mockup to the project's knowledge as a confirmed
+  document (the design note, the screens and the prototype), once per task (event `agent_task.spec_saved`). Kept
+  files are the work item's files, so later runner steps (implement, review, verify) get them as inputs.
+- **Guard rails.** Synthetic data only and Thai labels for Thai projects (the preset's instructions), nothing in a
+  "do not send to AI" project, the project's runner-minute budget and the task's cost cap apply to every round.
+
 ## 1.51.0 — 2026-12-06
 
 **Task views, phase A** ([proposal](docs/design/task-views-proposal.md), decisions D1–D13 approved 2026-12-06): a

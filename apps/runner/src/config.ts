@@ -162,6 +162,8 @@ export const agentFileTools = (cfg: Pick<RunnerConfig, 'disallowedTools'>): stri
  * nothing else (Claude Code path rules relative to the cwd).
  */
 export const AGENT_OUT_RULES = ['Write(./out/**)', 'Edit(./out/**)', 'MultiEdit(./out/**)']
+/** A UI mockup (1.52) also writes its pages in mock/, which the runner renders and zips. */
+export const AGENT_MOCK_RULES = ['Write(./mock/**)', 'Edit(./mock/**)', 'MultiEdit(./mock/**)']
 
 /** Where a write task's agent may change files: the worktree of its one writable repository (a folder of the cwd). */
 export const agentWriteRules = (dir: string): string[] => {
@@ -309,6 +311,14 @@ export const RunnerConfig = z.object({
    * the `agent-write` capability on this runner (set in the portal). Off by default.
    */
   agentWrite: z.boolean().default(false),
+  /**
+   * UI mockups (1.52, the `browser` tool tag): the container image the runner renders the agent's mockup pages in, with
+   * Chromium for Playwright (the sandbox of the checks: `verifySandbox`, `verifyMemory`, `verifyCpus`; no network while
+   * rendering). `mockupPlaywright`: the Playwright version installed into the run folder when the image has none
+   * (`npm`, with the network only when `verifyInstallNetwork` allows it); match the image's version.
+   */
+  mockupImage: z.string().min(1).max(300).default('mcr.microsoft.com/playwright:v1.49.1-noble'),
+  mockupPlaywright: z.string().regex(/^\d+\.\d+\.\d+$/).default('1.49.1'),
   /** Infra runners only: the credentials the collectors use (see `InfraConfig`). */
   infra: InfraConfig.optional(),
 })

@@ -29,6 +29,8 @@ export type ExecutorInput = {
     write?: string | null
     /** An infra change task (core 1.29+): the agent may record its plan (`propose_infra_change`). */
     infraChange?: boolean
+    /** A UI mockup (1.52): the agent writes its pages in mock/ as well as out/. */
+    mockup?: boolean
   }
   /**
    * Folders outside `dir` the agent uses (a workflow step's `in/` with its files, and `out/` for a filled template):

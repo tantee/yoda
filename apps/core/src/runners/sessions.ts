@@ -52,10 +52,10 @@ export async function startHomeWindow(tx: Tx, discussionIds: string[]): Promise<
  * and the usual safeguards passing: no pause, within its working hours, a free slot, AI allowed and budget left.
  * Otherwise nobody waits for it.
  */
-export async function homeReady(db: Conn, homeRunnerId: string, projectId: string, now: Date): Promise<typeof runners.$inferSelect | null> {
+export async function homeReady(db: Conn, homeRunnerId: string, projectId: string, now: Date, capability: 'code-change' | 'agent' = 'code-change'): Promise<typeof runners.$inferSelect | null> {
   const [home] = await db.select().from(runners).where(eq(runners.id, homeRunnerId))
   if (!home || home.revokedAt || home.paused || !home.lastSeenAt || now.getTime() - home.lastSeenAt.getTime() >= HOME_ONLINE_MS) return null
-  if (home.mode !== 'unattended' || !home.capabilities.includes('code-change')) return null
+  if (home.mode !== 'unattended' || !home.capabilities.includes(capability)) return null
   const [owner] = await db.select({ isAdmin: people.isAdmin }).from(people).where(eq(people.id, home.ownerId))
   if (!owner) return null
   if (!owner.isAdmin) {

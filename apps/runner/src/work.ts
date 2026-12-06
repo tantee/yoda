@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type SessionDigest, type RunnerCapability, type RunTests, type RunUsage, type StepFile } from '@yoda/shared'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type SessionDigest, type RunnerCapability, type RunTests, type RunUsage, type StepFile } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
@@ -13,6 +13,7 @@ import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
 import { resolutionNotes, resolveChecks } from './resolve.js'
+import { captureMockups, captureNote, keepMockup, revisionPrompt, takeMockup, type MockupCapture, type RunContainer } from './mockup.js'
 
 export type WorkDeps = {
   cfg: RunnerConfig
@@ -30,6 +31,8 @@ export type WorkDeps = {
   holdOnStop?: boolean
   /** Waits between retries (tests replace it). */
   sleep?: Sleep
+  /** Runs the UI mockup renderer's container commands (tests pass a fake engine). */
+  container?: RunContainer
 }
 
 /** A task to claim, or a run the loop already claimed. `capability` (from the task list) is a fallback for the pack's. */
@@ -181,17 +184,21 @@ export async function uploadOutFiles(
   runDir: string,
   report: string,
   log: (line: string) => void,
+  /** A UI mockup (1.52): more files, and the titles the runner gave the files it captured. */
+  opts: { maxFiles?: number; titles?: Record<string, string> } = {},
 ): Promise<{ attached: string[]; skipped: string[] }> {
   const outDir = join(runDir, 'out')
+  const maxFiles = opts.maxFiles ?? ARTIFACT_MAX_FILES
   const notes = new Map(artifactNotes(report).map((n) => [n.file.replace(/^\.?\/?out\//, '').replace(/^\.\//, ''), n]))
+  for (const [file, title] of Object.entries(opts.titles ?? {})) if (!notes.has(file)) notes.set(file, { file, title })
   const files = (await listFiles(outDir)).filter((f) => artifactFormatOf(f))
   const skipped = (await listFiles(outDir)).filter((f) => !artifactFormatOf(f)).map((f) => `${f} (unknown format)`)
   // Originals first, PDF renders after.
   files.sort((a, b) => Number(!!notes.get(a)?.previewOf) - Number(!!notes.get(b)?.previewOf) || a.localeCompare(b))
   const attached: string[] = []
   for (const f of files) {
-    if (attached.length >= ARTIFACT_MAX_FILES) {
-      skipped.push(`${f} (over ${ARTIFACT_MAX_FILES} files)`)
+    if (attached.length >= maxFiles) {
+      skipped.push(`${f} (over ${maxFiles} files)`)
       continue
     }
     const path = join(outDir, f)
@@ -392,6 +399,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
   /** An agent task's worktrees (one per repository) and its run folder. */
   const agentSpaces: { key: string; ws: Workspace }[] = []
   let agentRunDir: string | undefined
+  /** A UI mockup's run folder kept for a revision round (1.52). */
+  let keptMockDir: string | undefined
   let lockKey = ''
   /** Kept for this runner to continue after a restart: nothing is removed. */
   let kept = false
@@ -516,7 +525,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if ((pack.capability ?? target.capability) === 'agent') {
       // An agent task: read-only worktrees of every repository, the agent profile, a report back. Nothing is pushed.
       const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: null, needs: [] as string[], inputs: [] as { id: string; fileName: string }[], agendaId: null, write: null, files: undefined as StepFile[] | undefined }
-      const runDir = join(cfg.workRoot, runId)
+      // A UI mockup revision (1.52): continue the earlier round's folder and agent session when this runner kept them.
+      const mockup = 'mockup' in agent ? (agent.mockup ?? null) : null
+      const keptMock = !resuming && mockup?.revisionOf ? await takeMockup(cfg, mockup.revisionOf) : null
+      if (keptMock) {
+        worktreeKey = keptMock.runKey
+        agentSession = keptMock.sessionId
+        log(`run ${runId}: continuing the kept mockup session of round ${mockup!.round - 1}`)
+      }
+      const runDir = join(cfg.workRoot, worktreeKey)
       agentRunDir = runDir
       // A write task (phase 5): this runner must have opted in; its one repository gets a worktree on the task's branch.
       const write = agent.write ?? null
@@ -531,8 +548,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         const own = !!write && r.repoId === write.repoId
         const branch = own ? write!.branch : pack.code.branch
         const ws = resuming
-          ? await reuseWorkspace(cfg, r, branch, { runId, detach: !own })
-          : await withRepoLock(r.path, () => prepareWorkspace(cfg, r, branch, { runId, detach: !own, ...(own && resolve ? { base: resolve.itemBranch } : {}) }))
+          ? await reuseWorkspace(cfg, r, branch, { runId: worktreeKey, detach: !own })
+          : await withRepoLock(r.path, () => prepareWorkspace(cfg, r, branch, { runId: worktreeKey, detach: !own, ...(own && resolve ? { base: resolve.itemBranch } : {}) }))
         if (!ws) return await lost(`the worktree of ${r.path} is gone`)
         agentSpaces.push({ key: r.path, ws })
         repoDirs.push({ path: r.path, dir: relative(runDir, ws.dir) })
@@ -586,9 +603,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         }
       }
       if (withFiles) await mkdir(join(runDir, 'out'), { recursive: true })
+      if (mockup) await mkdir(join(runDir, 'mock'), { recursive: true })
       const toolRules = (agent.needs ?? []).flatMap((t) => cfg.agentTools?.[t] ?? [])
-      const result: ExecutorResult = await runAgent(
-        {
+      const agentInput = {
           dir: runDir,
           prompt: buildAgentPrompt(pack, runId, {
             exec: agent.exec,
@@ -601,6 +618,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             meeting: !!agent.agendaId,
             write: write && writable ? { path: write.path, dir: writable.dir, branch: write.branch } : null,
             resolve: resolve && merge ? { itemBranch: resolve.itemBranch, targetBranch: resolve.targetBranch, conflicted: merge.conflicted } : null,
+            ...(mockup ? { mockup: true } : {}),
           }),
           timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
           signal,
@@ -612,10 +630,18 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             toolRules,
             write: writable?.dir ?? null,
             infraChange: agent.presetKey === 'infra-change',
+            ...(mockup ? { mockup: true } : {}),
           },
-        },
-        !!state?.sessionStarted,
-      )
+        }
+      // A kept mockup session continues with the reviewers' comments (the goal of this round, in the pack).
+      const followUp = keptMock && !state?.sessionStarted ? revisionPrompt(pack.text) : undefined
+      let result: ExecutorResult = await runAgent(agentInput, !!state?.sessionStarted || !!keptMock, followUp)
+      if (keptMock && result.sessionLost && !state?.sessionStarted) {
+        // The agent's session file is gone: a fresh session in the same folder (mock/ is still there).
+        log(`run ${runId}: the kept mockup session is gone; starting a fresh session in its folder`)
+        agentSession = runId
+        result = await runAgent(agentInput, false)
+      }
       await session?.close()
       if (result.notStarted) throw new EnvironmentError(result.summary, true)
       if (result.sessionLost) return await lost('the agent session is gone')
@@ -632,8 +658,23 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       let report = result.summary.trim() || 'Done.'
       const usage: RunUsage | undefined = result.usage
       const structured: AgentResult = splitAgentResult(report, { withPatch })
+      let capture: MockupCapture | null = null
+      if (mockup) {
+        // Render mock/ headless in the sandbox: screenshots, the video and the prototype zip go to out/.
+        await onRun(() => core.postProgress({ runId, note: 'กำลังเรนเดอร์หน้าจอ (rendering the screens)' })).catch(() => undefined)
+        capture = await captureMockups(cfg, runDir, { runId, timeoutMs: 10 * 60_000, signal, ...(deps.container ? { run: deps.container } : {}), ...(process.getuid ? { uid: process.getuid(), gid: process.getgid?.() } : {}) })
+        log(`run ${runId}: mockup captured ${capture.files.length} file(s)${capture.problems.length ? `; ${capture.problems.length} problem(s)` : ''}`)
+        const note = captureNote(capture)
+        if (note) {
+          report += note
+          structured.report = [...(structured.report + note)].slice(0, 50000).join('')
+        }
+        if (!capture.files.some((f) => f.endsWith('.png'))) structured.partial = structured.partial ?? 'No screen was rendered (see the report).'
+      }
       if (withFiles) {
-        const { attached, skipped } = await onRun(() => uploadOutFiles(core, runId, runDir, report, log))
+        const { attached, skipped } = await onRun(() =>
+          uploadOutFiles(core, runId, runDir, report, log, { maxFiles: artifactMaxFiles(agent.presetKey), ...(capture ? { titles: capture.titles } : {}) }),
+        )
         if (skipped.length) {
           const note = `\n\nFiles not attached: ${skipped.join('; ')}`
           report += note
@@ -705,6 +746,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         core.submitResult({ runId, text: report.slice(0, 50000), agent: structured, ...(usage ? { usage } : {}), ...(pushed ? { branch: pushed } : {}) }),
       )
       log(`run ${runId}: report submitted (${outcome})`)
+      if (mockup) {
+        // Keep the folder (mock/) and the agent session: a revision round ("แก้ตามคอมเมนต์") continues here.
+        await keepMockup(cfg, { taskId: mockup.taskId, runKey: worktreeKey, sessionId: agentSession }).catch((err: unknown) => log(`run ${runId}: could not keep the mockup: ${shortError(err)}`))
+        keptMockDir = runDir
+      }
       return { status: 'submitted', runId, outcome, mrUrl }
     }
     const { repo, note } = pickRepo(pack.code)
@@ -1023,7 +1069,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       }
       if (scratch) await rm(join(cfg.workRoot, runId), { recursive: true, force: true }).catch(() => undefined)
       for (const { key, ws } of agentSpaces) await withRepoLock(key, () => ws.cleanup())
-      if (agentRunDir) await rm(agentRunDir, { recursive: true, force: true }).catch(() => undefined)
+      if (agentRunDir && agentRunDir !== keptMockDir) await rm(agentRunDir, { recursive: true, force: true }).catch(() => undefined)
     }
     if (continued) markIdle(continued)
     // A session core thinks this runner holds, which it did not keep: core stops waiting for this runner.

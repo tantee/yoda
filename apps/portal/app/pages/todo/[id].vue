@@ -574,6 +574,7 @@ useLiveEvents((e) => {
             :can-ask="!!me?.isAdmin || isProjectMember"
             :can-manage="canManage"
             @applied="load"
+            :ui-mockup="task.uiMockup"
           />
           </PanelBoundary>
         </div>
