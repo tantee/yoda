@@ -22,6 +22,12 @@ export const DiscussionBrief = z.object({
   source: z.enum(['ai', 'person']),
   status: z.enum(['pending', 'ready', 'failed']),
   failReason: z.string().nullable(),
+  /**
+   * A failed AI brief (1.54.1): the AI failure log's class (`timeout`, `invalid_output`, `empty_output`, …) and the
+   * log row's id (the request id), so admins see the real reason and can open the entry. Missing on older rows.
+   */
+  failClass: z.string().max(40).nullable().optional(),
+  failureId: uuid.nullable().optional(),
 })
 export type DiscussionBrief = z.infer<typeof DiscussionBrief>
 

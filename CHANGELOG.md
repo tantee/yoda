@@ -4,6 +4,45 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.54.1 — 2026-12-07
+
+**AI summaries of meeting topics work on OpenRouter, and a failure says why.** The topic "T-HIS mobile clinic
+(offline) ควรใช้สถาปัตยกรรมแบบไหน?" (การประชุม › ประเด็นหารือ) showed only "สรุปประเด็นไม่สำเร็จ: AI เตรียมสรุปไม่สำเร็จ".
+Root cause: every structured AI answer (topic summaries, a runner result's mapping onto its work item, knowledge drafts,
+workflow choice, adaptive steps) asked the model for JSON through the AI SDK's `Output.object`. For OpenAI-compatible
+providers (OpenRouter, DeepSeek, vLLM, Ollama) the SDK sends only `response_format: json_object`. It drops the
+schema, so the model was never told the field names. The prompt never said "JSON" either, and DeepSeek's JSON mode
+refuses a prompt without that word. The answer was then read strictly. A code fence, a sentence before or after the
+object, a `<think>` block, an answer left in the reasoning field, or an option key written `A` instead of `a` all
+failed as `invalid_output`. DeepSeek also thinks by default on OpenRouter, and that thinking counts against the
+same 6,000-token limit, so a long think ended `length` and was treated as final without a retry. Every one of these
+reached people as the same generic "AI เตรียมสรุปไม่สำเร็จ". A reproduction with a fake provider
+(`test/ai-object-shapes.test.ts`) showed that only plain, exact JSON got through. No migration.
+
+- **Structured answers read leniently** (`apps/core/src/ai/json-output.ts`). The JSON Schema and the word "JSON" go in
+  the system prompt for every provider. The answer is found in a code fence, with text around it, after a `<think>`
+  block, or in the reasoning field. A complete object that ends exactly at the limit is used. The model's text is
+  never logged.
+- **Room to think.** On OpenRouter (and OpenAI reasoning models), structured and plain-text AI calls get 4,000 output
+  tokens for thinking on top of their own limit, and OpenRouter gets a low reasoning effort. Workflow choice (600
+  tokens) and adaptive steps (400) on a fast role that thinks used to run out of room and quietly fall back.
+- **One retry inside the call.** An empty answer, an answer with no usable object, a cut-off answer (retried with
+  12,000 tokens of thinking room), or a timeout, rate limit, overload, network error or 5xx is tried once more right
+  away. A 4xx or auth error is not. Each attempt is its own AI call log row.
+- **Topic summaries.** Option keys are re-lettered a, b, c… by position. Missing pros and cons are left empty, a sixth
+  option or more is dropped, and the recommended option follows its key whatever its case. The prompt says that a
+  question with its details and no discussion yet is enough. It asks the model to state its assumptions and say what
+  would help decide. An unusable answer now fails after the gateway's retry instead of three queue attempts (six
+  billed calls). A provider outage still goes back to the queue.
+- **Diagnosable failures.** The AI error log (ผู้ดูแล › AI › บันทึกข้อผิดพลาด) records the real class with a message that
+  says what happened: the field that did not fit, text and reasoning length, finish reason, tokens, the output limit
+  and reasoning, the model the provider served, and "after 2 attempts". A failed brief keeps the class and the log
+  entry's id (`failClass`, `failureId`; also on the `discussion.brief_failed` event). Admins see "สาเหตุ: …" and
+  **ดูบันทึกข้อผิดพลาด** under the warning. An error outside the AI call (building the prompt) is logged as `internal`.
+- **Plain-text drafting** (the drafter, weekly status, chat summaries and titles, changelogs): `<think>` blocks are
+  stripped from the answer. Thinking until the limit with no answer is `truncated` (retried with more room), not
+  `empty_output`, and its log message gives the reasoning and token counts.
+
 ## 1.54.0 — 2026-12-06
 
 **Task views, phase B** ([proposal](docs/design/task-views-proposal.md) §5, decisions D4–D6 and D8): the task

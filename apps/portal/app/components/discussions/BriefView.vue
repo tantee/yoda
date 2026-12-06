@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Discussion } from '@yoda/shared'
-import { briefFailKey } from '~/utils/discussions'
+import { briefFailDetail, briefFailKey } from '~/utils/discussions'
 
 /**
  * The brief of a discussion: context and recommendation. An AI brief sits in the AI container ("ร่างโดย AI");
@@ -9,11 +9,19 @@ import { briefFailKey } from '~/utils/discussions'
  */
 const props = defineProps<{ discussion: Discussion; canEdit?: boolean; canRetry?: boolean; busy?: boolean }>()
 const emit = defineEmits<{ edit: []; retry: [] }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
+const { me } = useMe()
 const brief = computed(() => props.discussion.brief)
 const undecided = computed(() => props.discussion.state === 'open' || props.discussion.state === 'scheduled')
 const ai = computed(() => brief.value?.status === 'ready' && brief.value.source === 'ai')
 const recommendedTitle = computed(() => brief.value?.options.find(o => o.key === brief.value?.recommendedKey)?.title ?? '')
+/** Admins see the real reason (the AI failure log's class) and a link to its entry (1.54.1). */
+const failDetail = computed(() => {
+  if (!me.value?.isAdmin || brief.value?.status !== 'failed') return null
+  const d = briefFailDetail(brief.value)
+  const label = d.classKey && te(d.classKey) ? t(d.classKey) : null
+  return label || d.logUrl ? { label, logUrl: d.logUrl } : null
+})
 const editable = computed(() => props.canEdit && undecided.value && brief.value?.status !== 'pending')
 </script>
 
@@ -35,6 +43,17 @@ const editable = computed(() => props.canEdit && undecided.value && brief.value?
     </v-card>
     <v-alert v-else-if="brief?.status === 'failed'" type="warning" variant="tonal" density="compact" class="brief-failed" data-testid="brief-failed">
       {{ t('discussions.brief.failed', { reason: t(briefFailKey(brief.failReason)) }) }}
+      <div v-if="failDetail" class="text-caption mt-1" data-testid="brief-fail-detail">
+        <span v-if="failDetail.label">{{ t('discussions.brief.failCause', { cause: failDetail.label }) }}</span>
+        <v-btn
+          v-if="failDetail.logUrl"
+          size="x-small"
+          variant="text"
+          prepend-icon="mdi-alert-circle-outline"
+          :to="failDetail.logUrl"
+          data-testid="brief-failure-log"
+        >{{ t('chat.failureLog') }}</v-btn>
+      </div>
       <template #append>
         <v-btn v-if="canRetry && undecided" size="small" variant="outlined" :loading="busy" data-testid="brief-retry" @click="emit('retry')">{{ t('discussions.brief.retry') }}</v-btn>
       </template>

@@ -1433,6 +1433,7 @@
       "personWritten": "Written by a person",
       "preparing": "AI is preparing a brief…",
       "failed": "Brief failed: {reason}",
+      "failCause": "Cause: {cause}",
       "none": "No brief yet",
       "context": "Context",
       "options": "Options",

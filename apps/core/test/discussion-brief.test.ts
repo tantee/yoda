@@ -7,7 +7,7 @@ import { BRIEF_MAX_OUTPUT_TOKENS } from '../src/discussions/brief.js'
 import { BRIEF_STUCK_MINUTES } from '../src/discussions/service.js'
 import { AiGateway } from '../src/ai/gateway.js'
 import type { ModelSet } from '../src/ai/models.js'
-import { aiCalls, departmentSettings, discussionResponses, discussions, events, knowledgeEntries, notifications, projects } from '../src/db/schema.js'
+import { aiCalls, aiFailures, departmentSettings, discussionResponses, discussions, events, knowledgeEntries, notifications, projects } from '../src/db/schema.js'
 import { InlineJobQueue, POLICY, SINGLETON, type JobName } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { textStream } from './ai-mocks.js'
@@ -182,7 +182,7 @@ describe('AI discussion briefs', () => {
     expect(prompt).not.toContain('UNCONFIRMED-DOC')
 
     const after = await get(d.id)
-    expect(after.brief).toEqual({ ...GOOD, options: GOOD.options, source: 'ai', status: 'ready', failReason: null })
+    expect(after.brief).toEqual({ ...GOOD, options: GOOD.options, source: 'ai', status: 'ready', failReason: null, failClass: null, failureId: null })
     const evs = await discussionEvents(d.id)
     expect(evs.filter((e) => e.type === 'discussion.brief_ready')).toHaveLength(1)
     expect(evs.find((e) => e.type === 'discussion.brief_ready')).toMatchObject({ actorKind: 'ai', workItemId: wi.id })
@@ -249,14 +249,8 @@ describe('AI discussion briefs', () => {
     ])
   })
 
-  it('malformed model output is retried, then the brief fails with ai_failed', async () => {
-    const bad = [
-      'not json at all',
-      { ...GOOD, options: GOOD.options.slice(0, 1) },
-      { ...GOOD, recommendedKey: 'e' },
-      { ...GOOD, options: [GOOD.options[0], { ...GOOD.options[1], key: 'a' }] },
-      { ...GOOD, options: [{ ...GOOD.options[0], key: 'z' }, GOOD.options[1]] },
-    ]
+  it('unusable model output is retried once by the gateway, then the brief fails at once with its class and log entry', async () => {
+    const bad = ['not json at all', { ...GOOD, options: GOOD.options.slice(0, 1) }, { ...GOOD, options: [] }, '']
     for (const output of bad) {
       await resetDb(await testDb())
       const m = briefModel(output)
@@ -264,18 +258,81 @@ describe('AI discussion briefs', () => {
       const p = await project()
       const d = await raise(dev, { projectId: p, question: 'เลือกแนวทาง' })
       await queue.drain()
-      expect(m.state.calls, JSON.stringify(output)).toBe(3)
-      expect((await get(d.id)).brief).toMatchObject({ source: 'ai', status: 'failed', failReason: 'ai_failed', options: [] })
+      // One attempt and one retry inside the gateway; the queue does not try again (it would cost the same).
+      expect(m.state.calls, JSON.stringify(output)).toBe(2)
+      const cls = output === '' ? 'empty_output' : 'invalid_output'
+      const brief = (await get(d.id)).brief!
+      expect(brief).toMatchObject({ source: 'ai', status: 'failed', failReason: 'ai_failed', failClass: cls, options: [] })
       const db = await testDb()
       const rows = await db.select().from(aiCalls).where(eq(aiCalls.projectId, p))
-      expect(rows).toHaveLength(3)
+      expect(rows).toHaveLength(2)
       // Billed though unusable: tokens are kept.
-      expect(rows.every((r) => !r.ok && r.error === 'invalid_output' && r.inputTokens === 1000)).toBe(true)
+      expect(rows.every((r) => !r.ok && r.error === cls && r.inputTokens === 1000)).toBe(true)
+      // The brief links to the AI failure log's entry, whose message says what happened.
+      const [f] = await db.select().from(aiFailures).where(eq(aiFailures.id, brief.failureId!))
+      expect(f).toMatchObject({ feature: 'brief', errorClass: cls, projectId: p })
+      expect(f!.message).toMatch(/after 2 attempts/)
+      const ev = (await discussionEvents(d.id)).find((e) => e.type === 'discussion.brief_failed')
+      expect(ev?.payload).toMatchObject({ errorClass: cls, failureId: brief.failureId })
       await queue.drain()
       await app.close()
     }
     // afterEach closes the last app again: boot a fresh one so it has something to close.
     await boot(mockModels())
+  })
+
+  it('lenient output: a fenced answer with loose keys and text around it still makes a brief', async () => {
+    const loose = {
+      ...GOOD,
+      options: [
+        { key: 'A', title: 'ใช้ระบบเดิม', pros: 'เร็ว', cons: 'ขยายยาก' },
+        { key: 'a', title: 'สร้างระบบใหม่' },
+        { key: 'z', title: 'ซื้อระบบสำเร็จรูป', pros: 'p', cons: 'c' },
+      ],
+      recommendedKey: 'Z',
+    }
+    const m = briefModel('นี่คือสรุป:\n```json\n' + JSON.stringify(loose) + '\n```\nจบ')
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const d = await raise(dev, { projectId: p, question: 'เลือกแนวทาง' })
+    await queue.drain()
+    expect(m.state.calls).toBe(1)
+    expect((await get(d.id)).brief).toMatchObject({
+      status: 'ready',
+      options: [{ key: 'a' }, { key: 'b', pros: '', cons: '' }, { key: 'c', title: 'ซื้อระบบสำเร็จรูป' }],
+      recommendedKey: 'c',
+    })
+  })
+
+  it('a new topic with only its question and details (no discussion yet) gets a brief', async () => {
+    const m = briefModel()
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const d = await raise(dev, {
+      projectId: p,
+      question: 'T-HIS mobile clinic (offline) ควรใช้สถาปัตยกรรมแบบไหน?',
+      details: 'T-HIS ใช้ Spring Boot, GraphQL, MySQL, Nuxt 4 PWA และ Keycloak ต้องทำงานออฟไลน์ได้',
+      requestBrief: true,
+    })
+    await queue.drain()
+    expect(m.state.calls).toBe(1)
+    expect((await get(d.id)).brief).toMatchObject({ status: 'ready', source: 'ai' })
+    expect(m.state.prompts[0]).toContain('Nuxt 4 PWA')
+    expect(m.state.prompts[0]).toContain('no discussion yet')
+  })
+
+  it('a provider error that keeps failing goes back to the queue; the final attempt fails with its class', async () => {
+    const m = briefModel()
+    m.state.before = async () => {
+      throw Object.assign(new Error('Service unavailable'), { statusCode: 503 })
+    }
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const d = await raise(dev, { projectId: p, question: 'เลือกแนวทาง' })
+    await queue.drain()
+    // 3 queue attempts × (1 + 1 gateway retry).
+    expect(m.state.calls).toBe(6)
+    expect((await get(d.id)).brief).toMatchObject({ status: 'failed', failReason: 'ai_failed', failClass: 'overloaded' })
   })
 
   it('retry: raiser / PM / admin re-queue a failed brief; anything else → 409', async () => {
@@ -305,19 +362,30 @@ describe('AI discussion briefs', () => {
     expect((await call(pm, 'POST', `/discussions/${d2.id}/brief/retry`)).statusCode).toBe(409)
   })
 
-  it('output cut off at the token limit fails at once with ai_failed (no retry)', async () => {
+  it('output cut off at the token limit is retried once with more room, then fails with truncated', async () => {
+    const m = briefModel(JSON.stringify(GOOD).slice(0, 60))
+    m.state.finish = 'length'
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const d = await raise(dev, { projectId: p, question: 'เลือกแนวทาง' })
+    await queue.drain()
+    expect(m.state.calls).toBe(2)
+    expect((await get(d.id)).brief).toMatchObject({ status: 'failed', failReason: 'ai_failed', failClass: 'truncated' })
+    const db = await testDb()
+    expect(await db.select().from(aiCalls).where(eq(aiCalls.projectId, p))).toMatchObject([
+      { ok: false, error: 'truncated', inputTokens: 1000, outputTokens: 500 },
+      { ok: false, error: 'truncated', inputTokens: 1000, outputTokens: 500 },
+    ])
+  })
+
+  it('a complete answer that happens to end at the token limit is used', async () => {
     const m = briefModel()
     m.state.finish = 'length'
     await boot(mockModels({ draft: m.model }))
     const p = await project()
     const d = await raise(dev, { projectId: p, question: 'เลือกแนวทาง' })
     await queue.drain()
-    expect(m.state.calls).toBe(1)
-    expect((await get(d.id)).brief).toMatchObject({ status: 'failed', failReason: 'ai_failed' })
-    const db = await testDb()
-    expect(await db.select().from(aiCalls).where(eq(aiCalls.projectId, p))).toMatchObject([
-      { ok: false, error: 'truncated', inputTokens: 1000, outputTokens: 500 },
-    ])
+    expect((await get(d.id)).brief).toMatchObject({ status: 'ready' })
   })
 
   it('options are re-keyed a, b, … in order; the recommendation follows its option', async () => {
