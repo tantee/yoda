@@ -3,10 +3,10 @@ import type { PhasePlanView, Task, WorkItemDetail } from '@yoda/shared'
 import { workflowProblems, type WorkflowTemplateDef } from '@yoda/shared'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { and, eq, inArray } from 'drizzle-orm'
-import { defectReports, mergeRequests, phasePlans, projectRepos, projects, proposals, releaseTrains, tasks, workItemPhases, workItems } from '../src/db/schema.js'
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { defectReports, mergeRequests, phasePlans, projectRepos, projects, proposals, releaseTrains, tasks, workflowTemplates, workItemPhases, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
-import { pastReleaseApprovals, phaseBaseBranch, runPhasePlan } from '../src/work/phases.js'
+import { closeCancelledPhaseMrs, pastReleaseApprovals, phaseBaseBranch, runPhasePlan, shipsWithParent } from '../src/work/phases.js'
 import { progressWorkItem } from '../src/work/engine.js'
 import { runWork } from '../src/work/context.js'
 import { sensitiveDefectIds } from '../src/defects/ai-view.js'
@@ -275,9 +275,12 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     const db = await testDb()
     const v = (await call(pm, 'PUT', `/work-items/${id}/phases`, plan(['ข้อมูล', 'API']))).json() as PhasePlanView
     const c1 = v.phases[0]!.child!.id
-    // Held between the check and the finish (another transaction held it).
+    await drive(c1, 'implement', dev, { text: 'สร้างแล้ว' })
+    await drive(c1, 'draft-tests', qc, { text: 'กรณีทดสอบ' })
+    // Held between the check and the finish (another transaction held it): the last review does not finish it.
     await db.update(workItemPhases).set({ state: 'held' }).where(eq(workItemPhases.id, v.phases[0]!.id))
-    await finishPhase(c1)
+    await drive(c1, 'review-code', dev2, approve)
+    await drain()
     expect((await phasesOf(id)).phases[0]!.state).toBe('held')
     expect((await detail(c1)).state).toBe('active')
     // Resumed with the item at dev: redone from the start of the step.
@@ -376,5 +379,92 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     await progress(c1)
     expect((await phasesOf(id)).phases[0]!.state).toBe('done')
     expect((await detail(c1)).state).toBe('done')
+  })
+
+  it('re-review #1: a held phase whose item was done, cancelled, never ships and its merge request is closed', async () => {
+    const { id, projectId } = await designed(DESIGN)
+    const db = await testDb()
+    // Two phases in parallel: the item stays at dev while phase 1 is done.
+    const v = (await call(pm, 'PUT', `/work-items/${id}/phases`, plan(['ข้อมูล', 'API'], [{}, { dependsOn: [] }]))).json() as PhasePlanView
+    const c1 = v.phases[0]!.child!.id
+    const [repo] = await db.insert(projectRepos).values({ projectId, externalId: 9, pathWithNamespace: 'fin/pay', webUrl: 'https://git.example.invalid/fin/pay', defaultBranch: 'main' }).returning()
+    const [mr] = await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 7, workItemId: c1, title: 'phase 1', url: 'https://git.example.invalid/fin/pay/-/merge_requests/7', state: 'opened', sourceBranch: 'yoda/abc-phase-1' }).returning()
+    await finishPhase(c1)
+    expect((await detail(c1)).state).toBe('done')
+    // The item goes back to design: phase 1 (done) is held; the planner then cancels it.
+    expect((await call(pm, 'POST', `/work-items/${id}/reopen`, { stepKey: 'sa' })).statusCode).toBe(200)
+    expect((await phasesOf(id)).phases[0]!.state).toBe('held')
+    const res = await call(pm, 'POST', `/work-items/${id}/phases/${v.phases[0]!.id}/cancel`, { reason: 'ตัดออกจากขอบเขต' })
+    expect(res.statusCode, res.body).toBe(200)
+    expect((await detail(c1)).state).toBe('cancelled')
+    expect((await shipsWithParent(db, [c1])).get(c1)).toMatchObject({ parentApproved: false })
+    // Its open merge request is closed on the host (phase-sync).
+    const closedOn: number[] = []
+    const gitlab = { closeMergeRequest: async (_p: number, iid: number) => void closedOn.push(iid) }
+    expect(await closeCancelledPhaseMrs({ ...deps(), gitlab: gitlab as never }, id)).toBe(1)
+    expect(closedOn).toEqual([7])
+    expect((await db.select().from(mergeRequests).where(eq(mergeRequests.id, mr!.id)))[0]!.state).toBe('closed')
+    expect((await timelineOf(app, pm, id)).map((e) => e.type)).toContain('work_item.phase_mr_closed')
+    // Nothing left to close.
+    expect(await closeCancelledPhaseMrs({ ...deps(), gitlab: gitlab as never }, id)).toBe(0)
+  })
+
+  it('re-review #2: a separate phase sent back from its own QC never touches the work item', async () => {
+    const { id } = await designed(DESIGN)
+    const v = (await call(pm, 'PUT', `/work-items/${id}/phases`, plan(['ข้อมูล', 'หน้าจอ'], [{}, { shipsSeparately: true, featureFlag: 'cashier.new', dependsOn: [] }]))).json() as PhasePlanView
+    const alone = v.phases[1]!.child!.id
+    await finishPhase(v.phases[0]!.child!.id)
+    await finishPhase(alone)
+    await acceptStepAdvance(app, pm, id)
+    expect((await detail(id)).currentStepKey).toBe('qc')
+    expect((await detail(alone)).currentStepKey).toBe('qc')
+    const res = await call(pm, 'POST', `/work-items/${alone}/send-back`, { toStep: 'dev', reason: 'ปุ่มชำระเงินกดไม่ได้' })
+    expect(res.statusCode, res.body).toBe(200)
+    // The phase's own item went back; the work item is still at QC, its phases untouched.
+    expect((await detail(alone)).currentStepKey).toBe('dev')
+    expect((await detail(id)).currentStepKey).toBe('qc')
+    expect((await phasesOf(id)).phases.map((p) => p.state)).toEqual(['done', 'done'])
+  })
+
+  it('re-review #4: a held phase has no live attempts and its item opens none', async () => {
+    const { id } = await designed(DESIGN)
+    const db = await testDb()
+    const v = (await call(pm, 'PUT', `/work-items/${id}/phases`, plan(['ข้อมูล', 'API']))).json() as PhasePlanView
+    const c1 = v.phases[0]!.child!.id
+    expect((await call(pm, 'POST', `/work-items/${id}/reopen`, { stepKey: 'sa' })).statusCode).toBe(200)
+    expect((await phasesOf(id)).phases[0]!.state).toBe('held')
+    const live = () => db.select().from(tasks).where(and(eq(tasks.workItemId, c1), isNull(tasks.supersededAt)))
+    expect(await live()).toEqual([])
+    await progress(c1)
+    expect(await live()).toEqual([])
+    expect((await detail(c1)).state).toBe('active')
+  })
+
+  it('re-review #3: cancelling a running phase still cancels its item (child locked, row read again)', async () => {
+    const { id } = await designed(DESIGN)
+    const v = (await call(pm, 'PUT', `/work-items/${id}/phases`, plan(['ข้อมูล', 'API']))).json() as PhasePlanView
+    const c1 = v.phases[0]!.child!.id
+    expect((await call(pm, 'POST', `/work-items/${id}/phases/${v.phases[0]!.id}/cancel`, { reason: 'รวมกับเฟส 2' })).statusCode).toBe(200)
+    expect((await detail(c1)).state).toBe('cancelled')
+    // A done phase cannot be cancelled.
+    await finishPhase((await phasesOf(id)).phases[1]!.child!.id)
+    const done = await call(pm, 'POST', `/work-items/${id}/phases/${v.phases[1]!.id}/cancel`, { reason: 'x' })
+    expect([409, 422]).toContain(done.statusCode)
+  })
+
+  it('re-review #6: items in phases stay on their workflow version when the new one repeats no step', async () => {
+    const { id } = await designed(DESIGN)
+    const db = await testDb()
+    const v = (await call(pm, 'PUT', `/work-items/${id}/phases`, plan(['ข้อมูล', 'API']))).json() as PhasePlanView
+    const c1 = v.phases[0]!.child!.id
+    const [cur] = await db.select().from(workflowTemplates).where(eq(workflowTemplates.key, 'new-feature')).orderBy(desc(workflowTemplates.version)).limit(1)
+    const def = cur!.definition as WorkflowTemplateDef
+    await db.insert(workflowTemplates).values({ key: 'new-feature', version: cur!.version + 1, definition: { ...def, steps: def.steps.map((s) => ({ ...s, repeatPerPhase: undefined })) } })
+    const movePlan = (await call(admin, 'GET', '/workflows/new-feature/move')).json() as { items: { workItemId: string; unsafe: string | null; unsafeAt: string | null }[] }
+    for (const x of [id, c1]) expect(movePlan.items.find((i) => i.workItemId === x)).toMatchObject({ unsafe: 'phases', unsafeAt: 'dev' })
+    const moved = await call(admin, 'POST', '/workflows/new-feature/move', { workItemIds: [id, c1] })
+    expect(moved.statusCode, moved.body).toBe(200)
+    const rows = await db.select({ t: workItems.templateId }).from(workItems).where(inArray(workItems.id, [id, c1]))
+    expect(rows.every((r) => r.t === cur!.id)).toBe(true)
   })
 })

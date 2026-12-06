@@ -597,7 +597,8 @@
       "phase_done": "A phase is done",
       "phase_held": "A phase is on hold",
       "phase_resumed": "A phase resumed",
-      "phase_cancelled": "A phase was cancelled"
+      "phase_cancelled": "A phase was cancelled",
+      "phase_mr_closed": "A cancelled phase's merge request was closed"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -5438,7 +5439,8 @@
         "approval_dropped": "Can't move: the approval {at} already given would be dropped",
         "task_behind": "Can't move: task {at} would sit in a step already passed without being done",
         "floor_behind": "Can't move: the policy approval {at} would sit in a step already passed without being given",
-        "adapted": "Cannot move: steps were added to this item"
+        "adapted": "Cannot move: steps were added to this item",
+        "phases": "Can't move: the item runs in development phases at step {at}, and the new version repeats another step or none"
       }
     },
     "error": {

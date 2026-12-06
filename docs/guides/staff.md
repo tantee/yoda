@@ -639,7 +639,8 @@ screen"), Yoda runs each phase as its own line of development instead of one big
 - **Changing the plan.** A PM, SA or the stream lead can add, split, reorder, edit or remove phases that have not
   started, and cancel any phase that is not done (its work item is cancelled; phases waiting for it go on). Once the plan
   is confirmed every change needs a reason and is recorded on the item's timeline with what changed, asking the AI for a
-  new plan too. A phase's work item is cancelled only this way, not with **ยกเลิก** on the phase item itself, and it
+  new plan too. Cancelling a phase whose work was done (on hold after the item went back) cancels that work: it never
+  goes into a release and its open merge request is closed. A phase's work item is cancelled only this way, not with **ยกเลิก** on the phase item itself, and it
   cannot be moved to another project or workflow (nor can its item once a phase started).
 - **Back to design, back to development.** Someone working a phase can send it back (ส่งกลับ) to the requirements or the
   design: the item itself goes back. Whenever the item goes back to development or before it (a send-back from QC, a

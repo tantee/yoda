@@ -27,7 +27,7 @@ import {
   type WorkflowScope,
   floorApprovalKeys,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import {
@@ -36,6 +36,7 @@ import {
   fileTemplates,
   people,
   projectMembers,
+  phasePlans,
   projects,
   settingsAudit,
   tasks,
@@ -634,11 +635,20 @@ async function candidates(db: Conn, key: string, ids?: string[]): Promise<{ plan
     .orderBy(asc(workItems.createdAt))
     .limit(500)
   const allTasks = items.length ? await db.select().from(tasks).where(inArray(tasks.workItemId, items.map((i) => i.w.id))) : []
+  // Development phases: an item planned in phases (or a phase's item) runs its phases at the version's repeated step.
+  const planned = items.length
+    ? new Set((await db.select({ id: phasePlans.workItemId }).from(phasePlans).where(and(inArray(phasePlans.workItemId, items.map((i) => i.w.id)), ne(phasePlans.state, 'single')))).map((r) => r.id))
+    : new Set<string>()
+  const repeatKey = (d: WorkflowTemplateDef) => d.steps.find((s) => s.repeatPerPhase)?.key ?? null
   const out: WorkflowMoveCandidate[] = items.map((i) => {
     // An item with steps added to it (adaptive steps) stays on its version: the additions are anchored to its steps.
+    // An item in phases stays too when the new version repeats another step, or none: its phases would be orphaned.
+    const phased = (!!i.w.parentId || planned.has(i.w.id)) && repeatKey(i.def as WorkflowTemplateDef) !== repeatKey(latest.definition as WorkflowTemplateDef)
     const s = i.w.adaptations?.added?.length
       ? { unsafe: 'adapted', at: null }
-      : moveSafety(i.def as WorkflowTemplateDef, latest.definition as WorkflowTemplateDef, i.w.currentStepKey, allTasks.filter((t) => t.workItemId === i.w.id))
+      : phased
+        ? { unsafe: 'phases', at: repeatKey(i.def as WorkflowTemplateDef) }
+        : moveSafety(i.def as WorkflowTemplateDef, latest.definition as WorkflowTemplateDef, i.w.currentStepKey, allTasks.filter((t) => t.workItemId === i.w.id))
     return {
       workItemId: i.w.id,
       title: i.w.title,

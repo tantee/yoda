@@ -39,6 +39,7 @@ import {
   workItems,
   workSessions,
 } from '../db/schema.js'
+import { hostForRepo, repoRef, type CodeHostDeps } from '../code-hosts/connections.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { notify } from '../notifications/service.js'
 import { supersedePending } from '../proposals/service.js'
@@ -316,11 +317,13 @@ export async function finishPhaseItem(ctx: WorkCtx, child: WorkItemRow): Promise
  */
 export async function phaseItemPassed(ctx: WorkCtx, child: WorkItemRow, def: WorkflowTemplateDef): Promise<'stop' | 'go'> {
   if (!child.parentId) return 'go'
+  const [row] = await ctx.tx.select({ state: workItemPhases.state }).from(workItemPhases).where(eq(workItemPhases.childItemId, child.id))
+  // A held phase waits for its work item to be back at the step (resumePhaseItem): its item opens no new attempts.
+  if (row?.state === 'held') return 'stop'
   const at = def.steps.findIndex((s) => s.repeatPerPhase)
   const cur = def.steps.findIndex((s) => s.key === child.currentStepKey)
   if (at < 0 || cur <= at) return 'go'
-  const [row] = await ctx.tx.select({ state: workItemPhases.state }).from(workItemPhases).where(eq(workItemPhases.childItemId, child.id))
-  if (row?.state !== 'running' && row?.state !== 'held') return 'go'
+  if (row?.state !== 'running') return 'go'
   return finishPhaseItem(ctx, child)
 }
 
@@ -364,7 +367,12 @@ export async function redoPhases(
     const child = await lockItem(ctx.tx, p.childItemId)
     const [row] = await ctx.tx.select().from(workItemPhases).where(eq(workItemPhases.id, p.id))
     if (!row || row.state === 'cancelled' || row.state === 'planned') continue
-    if (child.state === 'active') await stopPhaseTasks(ctx, child, 'phase_held')
+    if (child.state === 'active') {
+      await stopPhaseTasks(ctx, child, 'phase_held')
+      // Set aside, not only rejected: nothing reopens them while the phase is held; the redo starts new attempts.
+      await supersedePending(ctx, child.id)
+      await ctx.tx.update(tasks).set({ supersededAt: sql`now()` }).where(and(eq(tasks.workItemId, child.id), isNull(tasks.supersededAt), eq(tasks.state, 'rejected')))
+    }
     await ctx.tx
       .update(workItemPhases)
       .set({ state: 'held', ...(feedback ? { redoFeedback: feedback } : {}), updatedAt: sql`now()` })
@@ -420,10 +428,15 @@ export async function cancelPhases(ctx: WorkCtx, item: WorkItemRow): Promise<voi
   }
 }
 
+/**
+ * Cancels a phase's work item (locked here, after its work item). A finished one too (a held phase whose item was
+ * done): its code must not ship, so it leaves every release plan and its open merge requests are closed by the work
+ * item's `phase-sync` (closeCancelledPhaseMrs).
+ */
 async function cancelPhaseChild(ctx: WorkCtx, childId: string, reason: string): Promise<void> {
   const child = await lockItem(ctx.tx, childId)
-  if (child.state !== 'active') return
-  await stopPhaseTasks(ctx, child, reason)
+  if (child.state === 'cancelled') return
+  if (child.state === 'active') await stopPhaseTasks(ctx, child, reason)
   await ctx.tx.update(workItems).set({ state: 'cancelled', updatedAt: sql`now()` }).where(eq(workItems.id, child.id))
   await recordEvent(ctx, { type: 'work_item.cancelled', projectId: child.projectId, workItemId: child.id, taskId: null, reason })
   await supersedePending(ctx, child.id)
@@ -541,17 +554,21 @@ export async function phaseBaseBranch(db: Conn, item: { id: string; parentId: st
 
 /**
  * For release planning: phase items that ship with their work item (not on their own) and whether that item is past
- * its release approvals yet. Absent ids are ordinary items or phases that ship separately.
+ * its release approvals yet. A cancelled phase never ships (`parentApproved` false), whichever way it was to ship.
+ * Absent ids are ordinary items or phases that ship separately.
  */
 export async function shipsWithParent(db: Conn, itemIds: string[]): Promise<Map<string, { parentId: string; parentApproved: boolean }>> {
   const out = new Map<string, { parentId: string; parentApproved: boolean }>()
   if (!itemIds.length) return out
   const rows = await db
-    .select({ childId: workItemPhases.childItemId, parent: workItems })
+    .select({ childId: workItemPhases.childItemId, state: workItemPhases.state, alone: workItemPhases.shipsSeparately, parent: workItems })
     .from(workItemPhases)
     .innerJoin(workItems, eq(workItems.id, workItemPhases.workItemId))
-    .where(and(inArray(workItemPhases.childItemId, itemIds), eq(workItemPhases.shipsSeparately, false)))
-  for (const r of rows) out.set(r.childId!, { parentId: r.parent.id, parentApproved: await pastReleaseApprovals(db, r.parent) })
+    .where(inArray(workItemPhases.childItemId, itemIds))
+  for (const r of rows) {
+    if (r.state === 'cancelled') out.set(r.childId!, { parentId: r.parent.id, parentApproved: false })
+    else if (!r.alone) out.set(r.childId!, { parentId: r.parent.id, parentApproved: await pastReleaseApprovals(db, r.parent) })
+  }
   return out
 }
 
@@ -741,10 +758,18 @@ export async function runAsOnePhase(ctx: WorkCtx, me: Me, itemId: string, reason
 export async function cancelPhase(ctx: WorkCtx, me: Me, itemId: string, phaseId: string, reason: string): Promise<void> {
   const { tx } = ctx
   const { item, atStep } = await planTarget(ctx, me, itemId)
-  const [p] = await tx.select().from(workItemPhases).where(and(eq(workItemPhases.id, phaseId), eq(workItemPhases.workItemId, item.id)))
+  const [seen] = await tx.select().from(workItemPhases).where(and(eq(workItemPhases.id, phaseId), eq(workItemPhases.workItemId, item.id)))
+  if (!seen) throw notFound()
+  // Lock order: the work item (planTarget), its phase's item, then the phase row, read again under those locks (a
+  // finish racing this cancel is seen).
+  if (seen.childItemId) await lockItem(tx, seen.childItemId)
+  const [p] = await tx.select().from(workItemPhases).where(eq(workItemPhases.id, seen.id))
   if (!p) throw notFound()
   if (p.state === 'done' || p.state === 'cancelled') throw invalidState('phase_finished')
-  if (p.childItemId) await cancelPhaseChild(ctx, p.childItemId, 'phase_cancelled')
+  if (p.childItemId) {
+    await cancelPhaseChild(ctx, p.childItemId, 'phase_cancelled')
+    ctx.jobs.push({ name: 'phase-sync', id: item.id })
+  }
   await tx.update(workItemPhases).set({ state: 'cancelled', cancelReason: reason, updatedAt: sql`now()` }).where(eq(workItemPhases.id, p.id))
   await recordEvent(ctx, { type: 'work_item.phase_cancelled', projectId: item.projectId, workItemId: item.id, taskId: null, reason, payload: { phaseId: p.id, childId: p.childItemId, position: p.position + 1, title: p.title } })
   if (atStep) await progressWorkItem(ctx, item.id)
@@ -1061,9 +1086,45 @@ async function planners(tx: Tx, item: WorkItemRow): Promise<string[]> {
 }
 
 /** Job `phase-sync` (id = work item id): a phase finished, merged or was cancelled; the item re-checks its step. */
-export async function runPhaseSync(deps: WorkDeps, run: { id: string }): Promise<void> {
+export async function runPhaseSync(deps: WorkDeps & Partial<Pick<CodeHostDeps, 'gitlab' | 'settings' | 'outbound'>>, run: { id: string }): Promise<void> {
   await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     const item = await lockItem(ctx.tx, run.id)
     if (item.state === 'active') await progressWorkItem(ctx, item.id)
   })
+  await closeCancelledPhaseMrs(deps, run.id)
+}
+
+/**
+ * The open merge requests of the item's cancelled phases are closed on their code host (a cancelled phase's code never
+ * merges; release planning leaves it out already: shipsWithParent). A host that cannot be reached leaves the merge
+ * request open; the next phase-sync tries again. Returns how many were closed.
+ */
+export async function closeCancelledPhaseMrs(deps: WorkDeps & Partial<Pick<CodeHostDeps, 'gitlab' | 'settings' | 'outbound'>>, itemId: string): Promise<number> {
+  const open = await deps.db
+    .select({ mr: mergeRequests, repo: projectRepos, phase: workItemPhases.id })
+    .from(workItemPhases)
+    .innerJoin(mergeRequests, eq(mergeRequests.workItemId, workItemPhases.childItemId))
+    .innerJoin(projectRepos, eq(projectRepos.id, mergeRequests.repoId))
+    .where(and(eq(workItemPhases.workItemId, itemId), eq(workItemPhases.state, 'cancelled'), eq(mergeRequests.state, 'opened')))
+  let closed = 0
+  for (const r of open) {
+    const host = await hostForRepo({ ...deps, gitlab: deps.gitlab ?? null } as CodeHostDeps, r.repo).catch(() => null)
+    const ok = host?.closeChangeRequest
+      ? await host.closeChangeRequest(repoRef(r.repo), r.mr.mrIid).then(
+          () => true,
+          () => false,
+        )
+      : false
+    if (!ok) continue
+    await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+      const [row] = await ctx.tx
+        .update(mergeRequests)
+        .set({ state: 'closed', updatedAt: sql`now()` })
+        .where(and(eq(mergeRequests.id, r.mr.id), eq(mergeRequests.state, 'opened')))
+        .returning({ id: mergeRequests.id })
+      if (row) await recordEvent(ctx, { type: 'work_item.phase_mr_closed', projectId: r.repo.projectId, workItemId: itemId, taskId: null, reason: 'phase_cancelled', payload: { phaseId: r.phase, childId: r.mr.workItemId, mrIid: r.mr.mrIid, repoPath: r.repo.pathWithNamespace } })
+    })
+    closed++
+  }
+  return closed
 }

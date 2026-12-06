@@ -5,6 +5,7 @@ import type { AppDeps } from '../src/app.js'
 import {
   agentRuns,
   attachments,
+  defectReports,
   events,
   mergeRequests,
   people,
@@ -183,6 +184,18 @@ describe('evidence (D13)', () => {
       ['runner-checks.txt', 'evidence', 'text/plain'],
     ])
     expect(rows.find((r) => r.id === attachmentId)!.runId).toBe(runId)
+  })
+
+  it('evidence of a phase of a sensitive defect is kept from AI (1.53.0)', async () => {
+    const runId = await claim()
+    const db = await testDb()
+    const templateId = (await latestTemplate(db, 'bug-fix'))!.id
+    const [parent] = await db.insert(workItems).values({ projectId, templateId, title: 'Parent', ownerId: dev.id, currentStepKey: 'dev' }).returning()
+    await db.update(workItems).set({ parentId: parent!.id }).where(eq(workItems.id, itemId))
+    await db.insert(defectReports).values({ workItemId: parent!.id, kind: 'defect', severity: 'major', steps: [], pageUrl: 'https://app.example.org/', backendBuilds: [], client: {} as never, capturedAt: new Date(), reportedBy: dev.id, sensitive: true })
+    const { attachmentId } = await attachTaskRunFile(deps, rc, { runId, fileName: 'runner-checks.txt', content: 'PASS test', evidence: true })
+    const [row] = await db.select({ noAi: attachments.noAi }).from(attachments).where(eq(attachments.id, attachmentId))
+    expect(row!.noAi).toBe(true)
   })
 
   // Before 1.50.1 a code task whose run attached evidence could not be opened (GET /tasks/:id answered 400 `validation`):

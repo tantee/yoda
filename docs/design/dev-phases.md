@@ -57,7 +57,14 @@ evidence, release item) and the work item moves on when all phases are done.
   re-checked): done children are reactivated, their tasks superseded and redone with the feedback, so the parent never
   passes the step again without rework. A child reopens or is sent back only within its phase (`phase_item`).
 - Cancelling the parent cancels its children; a child is cancelled only through `…/phases/:phaseId/cancel` (a planner,
-  a reason, audited). Asking the AI for a new plan over a confirmed one needs a reason and records `phases_changed`
+  a reason, audited; the child item locked and the row read again). A held phase whose item had finished is cancelled
+  too: the item is cancelled, `shipsWithParent` reports every cancelled phase as never approved (release view and
+  trains), and `phase-sync` closes its open merge requests on the host (`closeCancelledPhaseMrs`,
+  `work_item.phase_mr_closed`). A held phase's item opens no attempts (its stopped tasks are superseded).
+- A phase that ships separately and went on past the repeat step (QC) sends back within its own steps; only a child at
+  its repeat step, with the parent there too, sends the parent back.
+- Moving items to a newer workflow version refuses (`unsafe: phases`) an item in phases, or a phase item, when the new
+  version repeats another step or none. Asking the AI for a new plan over a confirmed one needs a reason and records `phases_changed`
   (`replan`). Children and parents with started phases cannot be moved or switched to another workflow; a child past
   the repeat step by any route still finishes its phase (`phaseItemPassed`).
 - Guard rails G1-G3 at the repeat step count the phase items' tasks too.

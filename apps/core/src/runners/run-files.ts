@@ -16,7 +16,8 @@ import { and, eq, sql } from 'drizzle-orm'
 import { inlineArtifactFonts } from '@yoda/artifact-templates'
 import { invalidState } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { attachments, defectReports, projects, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { attachments, projects, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { extractText } from '../attachments/extract.js'
 import { sanitizeFileName } from '../attachments/service.js'
 import type { Storage } from '../storage/s3.js'
@@ -153,16 +154,10 @@ async function attachEvidence(deps: FileDeps, rc: RunnerCtx, input: AttachArtifa
       .from(attachments)
       .where(and(eq(attachments.runId, run.id), eq(attachments.role, 'evidence')))
     if ((count?.n ?? 0) >= ARTIFACT_MAX_FILES) throw invalidState('artifact_limit')
-    // Evidence of a "do not send to AI" project, or of a sensitive defect, is never given to AI.
+    // Evidence of a "do not send to AI" project, or of a sensitive defect (a phase of one too), is never given to AI.
     const [project] = await ctx.tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, task.projectId))
-    const [sensitive] = task.workItemId
-      ? await ctx.tx
-          .select({ id: defectReports.workItemId })
-          .from(defectReports)
-          .where(and(eq(defectReports.workItemId, task.workItemId), eq(defectReports.sensitive, true)))
-          .limit(1)
-      : []
-    const noAi = !!project?.noAi || !!sensitive
+    const sensitive = task.workItemId ? (await sensitiveDefectIds(ctx.tx, [task.workItemId])).has(task.workItemId) : false
+    const noAi = !!project?.noAi || sensitive
     const storageKey = `projects/${task.projectId}/runs/${run.id}/${randomUUID()}/${fileName}`
     await deps.storage.put(storageKey, bytes, contentType)
     let id: string

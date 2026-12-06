@@ -880,13 +880,14 @@ async function arrivedBack(ctx: WorkCtx, item: WorkItemRow, def: WorkflowTemplat
  */
 export async function sendBackWorkItem(ctx: WorkCtx, me: Me, workItemId: string, input: { toStep: string; reason: string; redoBetween: boolean }): Promise<void> {
   const { tx } = ctx
-  // Development phases: a phase item sends its work item back (its design), never itself (parent_id never changes).
-  // A phase that ships on its own and went on past the step sends itself back within its own steps.
-  const [ref] = await tx.select({ parentId: workItems.parentId }).from(workItems).where(eq(workItems.id, workItemId))
+  // Development phases: a phase item at its repeated step sends its work item back (its design), never itself
+  // (parent_id never changes). A phase that ships on its own and went on past the step (QC, acceptance) sends itself
+  // back within its own steps, even while its work item is at the same step: the work item is not touched.
+  const [ref] = await tx.select().from(workItems).where(eq(workItems.id, workItemId))
   if (ref?.parentId) {
+    const repeat = (await definitionOf(tx, ref)).steps.find((s) => s.repeatPerPhase)?.key
     const [parent] = await tx.select({ step: workItems.currentStepKey }).from(workItems).where(eq(workItems.id, ref.parentId))
-    const [self] = await tx.select({ step: workItems.currentStepKey }).from(workItems).where(eq(workItems.id, workItemId))
-    if (self?.step === parent?.step) return sendBackFromPhase(ctx, me, ref.parentId, workItemId, input)
+    if (repeat && ref.currentStepKey === repeat && parent?.step === repeat) return sendBackFromPhase(ctx, me, ref.parentId, workItemId, input)
   }
   return sendBackLocked(ctx, me, await lockItem(tx, workItemId), input, false)
 }
@@ -900,6 +901,7 @@ async function sendBackFromPhase(ctx: WorkCtx, me: Me, parentId: string, childId
   const parent = await lockItem(tx, parentId)
   const child = await lockItem(tx, childId)
   if (child.state !== 'active' || parent.state !== 'active' || parent.currentStepKey !== child.currentStepKey) throw invalidState()
+  if (!(await definitionOf(tx, child)).steps.find((s) => s.key === child.currentStepKey)?.repeatPerPhase) throw invalidState()
   let authorized = await isPmOrLead(tx, me, parent)
   if (!authorized && (await memberRoles(tx, child.projectId, me.id))) {
     const [mine] = await tx

@@ -834,10 +834,12 @@ export const EventType = z.enum([
    * Development phases (1.53.0, payload `{ phases, branchMode, … }`): the AI proposed a phase plan, a person (or the AI in
    * an auto-assign project) confirmed it, a person changed it (payload `{ ops }`, the reason as the event reason), ran
    * the step as one phase, a phase started (its own work item, payload `{ phaseId, childId, position }`), finished,
-   * was put on hold (its parent went back to an earlier step), resumed, or was cancelled (the reason as event reason).
+   * was put on hold (its parent went back to an earlier step), resumed, or was cancelled (the reason as event reason);
+   * a cancelled phase's open merge request was closed (payload `{ phaseId, childId, mrIid, repoPath }`).
    */
   'work_item.phase_plan_proposed', 'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single',
   'work_item.phase_started', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_resumed', 'work_item.phase_cancelled',
+  'work_item.phase_mr_closed',
   /** D12: a DEV or PM accepted a runner's result whose tests fail (payload `{ runId }`, the reason as the event reason). */
   'task.tests_overridden',
   /**
@@ -991,7 +993,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.sent_back', 'work_item.returned', 'task.tests_overridden',
   'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'work_item.moved',
-  'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_cancelled',
+  'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_cancelled', 'work_item.phase_mr_closed',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'code.mr_opened', 'code.mr_merged', 'code.branch_imported', 'code.branch_unlinked', 'work_item.approval_waived',
   'task.accepted', 'task.rejected',

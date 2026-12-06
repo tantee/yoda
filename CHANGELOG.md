@@ -46,7 +46,10 @@ tables).
   after a phase that ships with the item instead of waiting for a merge that waits for the release. Phase items are as
   sensitive as their item. A phase item is cancelled only as a phase (a reason, audited), cannot be moved or switched
   to another workflow, and reopens only within its phase; replacing a confirmed plan by the AI needs a reason. Defect
-  items get no phases.
+  items get no phases. Cancelling a phase whose work was already done cancels that work too: it never goes into a
+  release and its open merge request is closed. A phase that ships on its own and is sent back from its own QC goes
+  back by itself, without the item. Items in phases stay on their workflow version when a newer one repeats no step
+  (or another). Runner evidence of a phase of a sensitive defect is kept from AI.
 - **Workflow editor.** A step with a code change task can be marked **Repeat per phase** (`repeatPerPhase`, one per
   workflow, not the first step, not optional). The built-in *New feature* and *Software change* workflows set it on
   their development step.
