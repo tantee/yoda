@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AccountType, AgentRunState, capabilitiesForKind, RunnerCapability, RunnerKind, RunnerMode, validInfraCapabilities } from '@yoda/shared'
-import { capabilityNotes, DEFAULT_CAPABILITIES, heartbeatAgeMinutes, heldInfo, RUNNER_UPGRADE_COMMAND, runnerOutdated, runnerStatus, sortRunners, waitingFor, withinHours } from '../app/utils/runners'
+import { capabilityNotes, DEFAULT_CAPABILITIES, heartbeatAgeMinutes, heldInfo, RUNNER_UPGRADE_COMMAND, runnerOutdated, runnerStatus, sessionSource, shownTaskState, sortRunners, waitingFor, withinHours, workingRunner } from '../app/utils/runners'
 import { isStaffPath, navItemsFor } from '../app/utils/nav'
 
 const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8'))
@@ -205,5 +205,31 @@ describe('runner capabilities (1.41.1)', () => {
         expect(typeof lookup(l, `runners.edit.${k}`)).toBe('string')
       }
     }
+  })
+})
+
+describe('a step task whose runner works on it (1.47.2)', () => {
+  const run = (state: 'running' | 'held' | 'finished', agentTaskId?: string) =>
+    ({ state, runnerName: 'MacBook Claude', heartbeatAt: null, branch: null, error: null, ...(agentTaskId ? { agentTaskId } : {}) }) as never
+  const agentId = '00000000-0000-4000-8000-000000000001'
+
+  it('shows an open task as in progress with the runner while its run runs', () => {
+    expect(shownTaskState({ state: 'open', run: run('running', agentId) })).toBe('in_progress')
+    expect(shownTaskState({ state: 'open', run: run('held') })).toBe('open')
+    expect(shownTaskState({ state: 'open', run: null })).toBe('open')
+    expect(shownTaskState({ state: 'accepted', run: run('running') })).toBe('accepted')
+    expect(workingRunner({ executor: 'ai', run: run('running', agentId) })).toBe('MacBook Claude')
+    expect(workingRunner({ executor: 'ai', run: run('held') })).toBeNull()
+    expect(workingRunner({ executor: 'human', run: run('running') })).toBeNull()
+  })
+
+  it('opens the agent task session when the run belongs to the step agent task', () => {
+    expect(sessionSource({ id: 't1', run: run('running', agentId) })).toEqual({ kind: 'agentTask', id: agentId })
+    expect(sessionSource({ id: 't1', run: run('running') })).toEqual({ kind: 'task', id: 't1' })
+    expect(sessionSource({ id: 't1', run: null })).toEqual({ kind: 'task', id: 't1' })
+  })
+
+  it('has the working-runner label in both locales', () => {
+    for (const l of Object.values(LOCALES)) expect(lookup(l, 'workItems.workingRunner')).toMatch(/\{name\}/)
   })
 })

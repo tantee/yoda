@@ -24,6 +24,7 @@ import { newRunnerToken } from '../src/runners/tokens.js'
 import { secretaryTools, type PendingAction } from '../src/secretary/tools.js'
 import { runWork } from '../src/work/context.js'
 import { assignTask, createWorkItem, retryAiTask, submitTask } from '../src/work/engine.js'
+import { getTask, getWorkItemDetail } from '../src/work/queries.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 
@@ -268,6 +269,23 @@ describe('workflow steps with "capability": "agent"', () => {
     await run(pm, (ctx) => retryAiTask(ctx, pm, inv.id))
     const all = await deps.db.select().from(agentTasks).where(eq(agentTasks.taskId, inv.id)).orderBy(asc(agentTasks.createdAt))
     expect(all.map((x) => x.state)).toEqual(['discarded', 'queued'])
+  })
+
+  it('the step task shows its agent run: waiting reasons while queued, the runner while it runs (1.47.2)', async () => {
+    const rc = await runner(dev)
+    const wi = await toDev()
+    const inv = (await latest(wi, 'investigate'))!
+    const [a] = await deps.db.select().from(agentTasks).where(eq(agentTasks.taskId, inv.id))
+    const queued = (await getWorkItemDetail(deps.db, dev, wi)).tasks.find((t) => t.id === inv.id)!
+    expect(queued.run ?? null).toBeNull()
+    expect(queued.waitReasons).toEqual([{ code: 'no_runner_online' }])
+    expect((await getTask(deps.db, dev, inv.id)).waitReasons).toEqual([{ code: 'no_runner_online' }])
+    await claimAgentTask(deps, rc, a!.id)
+    const step = (await getWorkItemDetail(deps.db, dev, wi)).tasks.find((t) => t.id === inv.id)!
+    expect(step.state).toBe('open')
+    expect(step.run).toMatchObject({ state: 'running', runnerName: 'dev-runner', agentTaskId: a!.id })
+    expect(step.waitReasons).toBeUndefined()
+    expect((await getTask(deps.db, dev, inv.id)).run).toMatchObject({ state: 'running', runnerName: 'dev-runner', agentTaskId: a!.id })
   })
 
   it('is skipped with a note when the project has no agent runner, so the work goes on', async () => {
