@@ -34,6 +34,15 @@ function setMaxSendBacks(v: string | number) {
   emit('update', next)
 }
 
+// Development phases: the step runs once per phase when the item has a confirmed phase plan.
+const hasCode = computed(() => props.step.tasks.some(x => x.capability === 'code-change'))
+function setRepeat(on: boolean | null) {
+  const next = { ...props.step }
+  if (on) next.repeatPerPhase = true
+  else delete next.repeatPerPhase
+  emit('update', next)
+}
+
 const setName = (lang: 'th' | 'en', v: string) => emit('update', { ...props.step, name: { ...props.step.name, [lang]: v } })
 function setRequester(lang: 'th' | 'en', v: string) {
   const cur = { ...(props.step.requesterName ?? { th: '', en: '' }), [lang]: v }
@@ -72,6 +81,19 @@ function setRules(optional: boolean, rules: SkipRule[]) {
       @update:optional="(v: boolean) => setRules(v, step.skipWhen ?? [])"
       @update:rules="(r: SkipRule[]) => setRules(!!step.optional || r.length > 0, r)"
     />
+    <template v-if="hasCode || step.repeatPerPhase">
+      <v-switch
+        :model-value="!!step.repeatPerPhase"
+        :readonly="readonly"
+        color="primary"
+        inset
+        hide-details
+        :label="t('workflowEditor.repeatPerPhase')"
+        data-testid="step-repeat-per-phase"
+        @update:model-value="setRepeat"
+      />
+      <p class="text-caption text-medium-emphasis mb-2">{{ t('workflowEditor.repeatPerPhaseHint') }}</p>
+    </template>
     <template v-if="earlierSteps.length">
       <div class="text-body-2 font-weight-medium mt-4 mb-1">{{ t('workflowEditor.sendBackTo') }}</div>
       <p class="text-caption text-medium-emphasis mb-2">{{ t('workflowEditor.sendBackToHint') }}</p>

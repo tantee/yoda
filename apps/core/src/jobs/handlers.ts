@@ -1,4 +1,5 @@
 import type { AppDeps } from '../app.js'
+import { runPhasePlan, runPhaseSync } from '../work/phases.js'
 import { runDraft } from '../ai/drafter.js'
 import { runBrief } from '../discussions/brief.js'
 import { runMrEffect } from '../gitlab/effects.js'
@@ -84,6 +85,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('weekly-summary-project', (run) => weeklySummaryJob(deps, run))
   await deps.jobs.work('notify-deliver', (run) => deliver(deps, run.id, run))
   await deps.jobs.work('step-suggest', (run) => suggestSteps(deps, run))
+  await deps.jobs.work('phase-plan', (run) => runPhasePlan(deps, run))
+  await deps.jobs.work('phase-sync', (run) => runPhaseSync(deps, run))
   await deps.jobs.work('gitlab-env-sync', (run) => syncEnvironmentsJob(deps, run.id, run.signal))
   await deps.jobs.work('channel-chat-flush', (run) => flushBatch(deps, run))
   await deps.jobs.work('test-env-check', (run) => checkWorkItem(deps, run.id))

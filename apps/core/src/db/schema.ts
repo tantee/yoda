@@ -317,6 +317,8 @@ export const workItems = pgTable(
     featureFlag: text('feature_flag'),
     /** D7: the change breaks compatibility (major version). */
     breaking: boolean('breaking').notNull().default(false),
+    /** Development phases (1.53.0): the item this one is a phase of (it runs only the repeated step). */
+    parentId: uuid('parent_id').references((): AnyPgColumn => workItems.id, { onDelete: 'cascade' }),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -325,6 +327,66 @@ export const workItems = pgTable(
     check('work_items_priority_check', sql`${t.priority} in (${list(Priority.options)})`),
     check('work_items_state_check', sql`${t.state} in (${list(WorkItemState.options)})`),
     index('work_items_stream_idx').on(t.streamId),
+    index('work_items_parent_idx').on(t.parentId),
+  ],
+)
+
+/**
+ * Development phases (1.53.0): the phase plan of a work item. `planning` while the AI drafts it, `proposed` until a
+ * person confirms it, `confirmed`, or `single` (the step runs as one, as before).
+ */
+export const phasePlans = pgTable(
+  'phase_plans',
+  {
+    workItemId: uuid('work_item_id')
+      .primaryKey()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    state: text('state').notNull(),
+    branchMode: text('branch_mode').notNull().default('after-merge'),
+    source: text('source').notNull().default('ai'),
+    reason: jsonb('reason').$type<{ th: string; en: string }>(),
+    confirmedBy: uuid('confirmed_by').references(() => people.id, { onDelete: 'set null' }),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('phase_plans_state_check', sql`${t.state} in ('planning', 'proposed', 'confirmed', 'single')`),
+    check('phase_plans_branch_mode_check', sql`${t.branchMode} in ('after-merge', 'stacked')`),
+    check('phase_plans_source_check', sql`${t.source} in ('ai', 'person')`),
+  ],
+)
+
+/** One phase of a plan; once it starts, `childItemId` is its own work item. `dependsOn`: ids of earlier phases. */
+export const workItemPhases = pgTable(
+  'work_item_phases',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    title: text('title').notNull(),
+    scope: text('scope').notNull().default(''),
+    acceptance: text('acceptance').notNull().default(''),
+    testCases: text('test_cases').notNull().default(''),
+    dependsOn: uuid('depends_on').array().notNull().default(sql`'{}'::uuid[]`),
+    shipsSeparately: boolean('ships_separately').notNull().default(false),
+    featureFlag: text('feature_flag'),
+    branchMode: text('branch_mode'),
+    state: text('state').notNull().default('planned'),
+    childItemId: uuid('child_item_id').references(() => workItems.id, { onDelete: 'set null' }),
+    cancelReason: text('cancel_reason'),
+    /** Why a done or running phase is redone (a send back or reopen of its item): the next attempt's feedback. */
+    redoFeedback: text('redo_feedback'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('work_item_phases_item_idx').on(t.workItemId),
+    uniqueIndex('work_item_phases_child_unique').on(t.childItemId),
+    check('work_item_phases_state_check', sql`${t.state} in ('planned', 'running', 'held', 'done', 'cancelled')`),
+    check('work_item_phases_branch_mode_check', sql`${t.branchMode} is null or ${t.branchMode} in ('after-merge', 'stacked')`),
   ],
 )
 

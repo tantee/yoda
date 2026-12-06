@@ -1,7 +1,7 @@
 import { ACTIVE_TASK_STATES, type Me, type PolicyTag, type WorkflowSwitchResult, type WorkItemSwitchWorkflow } from '@yoda/shared'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
-import { tasks, workflowChoices, workflowTemplates, workItems } from '../db/schema.js'
+import { phasePlans, tasks, workflowChoices, workflowTemplates, workItemPhases, workItems } from '../db/schema.js'
 import { createProposal, supersedePending } from '../proposals/service.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import { definitionOf, isPmOrAdmin, lockItem, memberRoles, progressWorkItem } from '../work/engine.js'
@@ -30,6 +30,11 @@ export async function switchWorkflow(
   const { tx } = ctx
   const item = await lockItem(tx, workItemId)
   if (item.state !== 'active') throw invalidState()
+  // Development phases: a phase item runs its work item's workflow; a work item whose phases started keeps it (their
+  // items run it). A plan not started yet goes with the old workflow (below).
+  if (item.parentId) throw new HttpError(422, { error: 'invalid_state', reason: 'phase_item' })
+  const [started] = await tx.select({ id: workItemPhases.id }).from(workItemPhases).where(and(eq(workItemPhases.workItemId, item.id), isNotNull(workItemPhases.childItemId))).limit(1)
+  if (started) throw new HttpError(422, { error: 'invalid_state', reason: 'phases_started' })
   const pm = !opts.asRequester && (await isPmOrAdmin(tx, me, item.projectId))
   if (!pm && item.requesterId !== me.id && !(await memberRoles(tx, item.projectId, me.id))) throw notFound()
 
@@ -115,6 +120,9 @@ export async function switchWorkflow(
   await supersedePending(ctx, workItemId, 'adapt_steps')
 
   const resume = target.def.steps.find((s) => !s.tasks.every((t) => carriedKeys.has(t.key))) ?? target.def.steps[target.def.steps.length - 1]!
+  // A phase plan belongs to the old workflow's repeated step (no phase started: checked above).
+  await tx.delete(workItemPhases).where(eq(workItemPhases.workItemId, item.id))
+  await tx.delete(phasePlans).where(eq(phasePlans.workItemId, item.id))
   await tx
     .update(workItems)
     .set({ templateId: target.id, currentStepKey: resume.key, sendBack: null, adaptations: { added: [], skipped: [], autoSkipped: [] }, updatedAt: sql`now()` })

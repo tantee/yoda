@@ -11,7 +11,10 @@ import { defectReports, projectMembers, workItems } from '../db/schema.js'
 
 type Conn = Db | Tx
 
-/** The ids, among `workItemIds`, of sensitive defects. */
+/**
+ * The ids, among `workItemIds`, of sensitive defects, and of work items made from one (a development phase's item
+ * inherits its work item's: `parent_id`), so every AI path treats them alike.
+ */
 export async function sensitiveDefectIds(db: Conn, workItemIds: readonly string[]): Promise<Set<string>> {
   const ids = [...new Set(workItemIds)]
   if (!ids.length) return new Set()
@@ -19,7 +22,21 @@ export async function sensitiveDefectIds(db: Conn, workItemIds: readonly string[
     .select({ id: defectReports.workItemId })
     .from(defectReports)
     .where(and(inArray(defectReports.workItemId, ids), eq(defectReports.sensitive, true)))
-  return new Set(rows.map((r) => r.id))
+  const children = await db
+    .select({ id: workItems.id })
+    .from(workItems)
+    .innerJoin(defectReports, and(eq(defectReports.workItemId, workItems.parentId), eq(defectReports.sensitive, true)))
+    .where(inArray(workItems.id, ids))
+  return new Set([...rows, ...children].map((r) => r.id))
+}
+
+/** For each of `ids` that is a phase item, its work item (whose defect report, if any, applies to it too). */
+async function reportOwners(db: Conn, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map(ids.map((id) => [id, id]))
+  if (!ids.length) return out
+  const rows = await db.select({ id: workItems.id, parentId: workItems.parentId }).from(workItems).where(and(inArray(workItems.id, ids), sql`${workItems.parentId} is not null`))
+  for (const r of rows) out.set(r.id, r.parentId!)
+  return out
 }
 
 /**
@@ -29,13 +46,14 @@ export async function sensitiveDefectIds(db: Conn, workItemIds: readonly string[
 export async function withoutWithheldFiles<T extends { workItemId: string | null; role: string | null }>(db: Conn, rows: T[]): Promise<T[]> {
   const ids = [...new Set(rows.flatMap((r) => (r.workItemId ? [r.workItemId] : [])))]
   if (!ids.length) return rows
+  const owner = await reportOwners(db, ids)
   const reports = await db
     .select({ id: defectReports.workItemId, sensitive: defectReports.sensitive, production: defectReports.productionSite })
     .from(defectReports)
-    .where(inArray(defectReports.workItemId, ids))
+    .where(inArray(defectReports.workItemId, [...new Set(owner.values())]))
   const by = new Map(reports.map((r) => [r.id, r]))
   return rows.filter((r) => {
-    const d = r.workItemId ? by.get(r.workItemId) : undefined
+    const d = r.workItemId ? by.get(owner.get(r.workItemId) ?? r.workItemId) : undefined
     return !d || !(d.sensitive || (d.production && r.role))
   })
 }

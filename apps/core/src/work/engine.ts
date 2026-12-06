@@ -82,6 +82,7 @@ import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { blockingDefectCount } from '../test-env/defects.js'
 import { getTestEnvironment, NO_TEST_ENVIRONMENT_RESULT } from '../test-env/service.js'
 import { agentTaskSkipped, queueWorkflowAgentTask, skippedResult } from '../agent-tasks/workflow.js'
+import { cancelPhases, finishPhaseItem, maybeStartPlanning, phasedStepComplete, phaseItemPassed, phaseTurn, redoPhases } from './phases.js'
 
 const ACTIVE_STATES: readonly TaskState[] = ACTIVE_TASK_STATES
 const isActive = (state: string) => (ACTIVE_STATES as readonly string[]).includes(state)
@@ -369,7 +370,8 @@ async function stepStatus(tx: Tx, item: WorkItemRow): Promise<StepStatus> {
     if (!cur || r.attempt > cur.attempt) latest.set(r.templateTaskKey, r)
   }
   const satisfied = (key: string) => latest.get(key)?.state === 'accepted'
-  const complete = step.tasks.every((t) => satisfied(t.key))
+  // Development phases: a step the phases run is done when they are (phases.ts).
+  const complete = (await phasedStepComplete(tx, item, step, latest, active)) ?? step.tasks.every((t) => satisfied(t.key))
   // Only a finished step can be held back, so the count is read only then.
   const openDiscussions = complete ? await openDiscussionCount(tx, item.id) : 0
   return { def, step, next, latest, lastAttempt, active, satisfied, complete, openDiscussions }
@@ -413,6 +415,8 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
     if (item.state !== 'active') return
     const status = await stepStatus(tx, item)
     const { step, next, latest, lastAttempt, active, satisfied } = status
+    // Development phases: a phase item past its repeated step (a skip, a workflow edit) still finishes its phase.
+    if (item.parentId && (await phaseItemPassed(ctx, item, status.def)) === 'stop') return
     if (item.sendBack && item.currentStepKey === item.sendBack.from) {
       await arrivedBack(ctx, item, status.def)
       continue
@@ -424,6 +428,11 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       // An open discussion holds the finished step: no advance, no proposal, no guard check. Deciding or
       // withdrawing it re-runs this (resumeAfterDiscussion), so the item continues exactly once.
       if (status.openDiscussions > 0) return
+      // Development phases: a phase item ends with its repeated step; the design approved before a repeated step may
+      // ask the AI for a phase plan (phases.ts).
+      // One that ships on its own goes on through the later steps (QC, acceptance, the release approvals) itself.
+      if (item.parentId && step.repeatPerPhase && (await finishPhaseItem(ctx, item)) === 'stop') return
+      if (next?.repeatPerPhase && !item.parentId) await maybeStartPlanning(ctx, item)
       // D14: an item sent back goes on towards the step that sent it without a step-advance proposal (that move was
       // decided when it was sent back). Steps in between whose tasks are still accepted pass at once; an approval in
       // between was superseded, so its step waits for it again.
@@ -451,6 +460,9 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       if (!next) return
       continue
     }
+
+    // Development phases: the repeated step of an item with a phase plan runs as phase items, not here.
+    if ((await phaseTurn(ctx, item, status)) === 'wait') return
 
     // An optional step whose skip rule holds, reached with nothing done in it yet (a reopen redoes it), is passed by
     // (workflow customization §8.1). Its step was entered by a normal advance, so no second proposal is asked for.
@@ -741,6 +753,9 @@ export async function reopenWorkItem(ctx: WorkCtx, me: Me, workItemId: string, s
   // Not an earlier step: a bad request about this item's template rather than a race.
   if (current < 0 || target < 0 || target >= current) throw new HttpError(422, { error: 'invalid_state' })
   const base = { projectId: item.projectId, workItemId, taskId: null }
+  // A phase item is reopened only within its own steps (from its repeated step on): its design is its work item's.
+  const repeatAt = def.steps.findIndex((s) => s.repeatPerPhase)
+  if (item.parentId && target < repeatAt) throw new HttpError(422, { error: 'invalid_state', reason: 'phase_item' })
   // The steps they were raised on are redone: whatever they asked is moot.
   await withdrawItemDiscussions(ctx, workItemId, 'work_item_reopened')
 
@@ -789,12 +804,14 @@ export async function reopenWorkItem(ctx: WorkCtx, me: Me, workItemId: string, s
     .orderBy(desc(tasks.updatedAt), desc(tasks.id))
     .limit(1)
   const comment = change?.result?.text?.trim() ? change.result.text : null
+  // Development phases: a repeated step in the span is redone by its phases (the item opens none of its tasks).
+  const phased = await redoPhases(ctx, item, def, target, current, 'reopened', comment)
 
   const step = def.steps[target]!
   // Roots, and tasks that wait only on an agent task (investigate before implement): the change request reaches
   // the people who did the work last time, while the agent task runs again beside them.
   const agentKeys = new Set(step.tasks.filter((x) => x.capability === 'agent').map((x) => x.key))
-  for (const t of step.tasks.filter((x) => x.dependsOn.every((d) => agentKeys.has(d)))) {
+  for (const t of phased && step.repeatPerPhase ? [] : step.tasks.filter((x) => x.dependsOn.every((d) => agentKeys.has(d)))) {
     const [prev] = await tx
       .select()
       .from(tasks)
@@ -863,7 +880,45 @@ async function arrivedBack(ctx: WorkCtx, item: WorkItemRow, def: WorkflowTemplat
  */
 export async function sendBackWorkItem(ctx: WorkCtx, me: Me, workItemId: string, input: { toStep: string; reason: string; redoBetween: boolean }): Promise<void> {
   const { tx } = ctx
-  const item = await lockItem(tx, workItemId)
+  // Development phases: a phase item at its repeated step sends its work item back (its design), never itself
+  // (parent_id never changes). A phase that ships on its own and went on past the step (QC, acceptance) sends itself
+  // back within its own steps, even while its work item is at the same step: the work item is not touched.
+  const [ref] = await tx.select().from(workItems).where(eq(workItems.id, workItemId))
+  if (ref?.parentId) {
+    const repeat = (await definitionOf(tx, ref)).steps.find((s) => s.repeatPerPhase)?.key
+    const [parent] = await tx.select({ step: workItems.currentStepKey }).from(workItems).where(eq(workItems.id, ref.parentId))
+    if (repeat && ref.currentStepKey === repeat && parent?.step === repeat) return sendBackFromPhase(ctx, me, ref.parentId, workItemId, input)
+  }
+  return sendBackLocked(ctx, me, await lockItem(tx, workItemId), input, false)
+}
+
+/**
+ * Send back from a phase: the parent (locked first), from its repeated step, to one of that step's send-back steps. Who
+ * may: as for the parent's step, or someone working an active task of the phase item. Every phase under way is held.
+ */
+async function sendBackFromPhase(ctx: WorkCtx, me: Me, parentId: string, childId: string, input: { toStep: string; reason: string; redoBetween: boolean }): Promise<void> {
+  const { tx } = ctx
+  const parent = await lockItem(tx, parentId)
+  const child = await lockItem(tx, childId)
+  if (child.state !== 'active' || parent.state !== 'active' || parent.currentStepKey !== child.currentStepKey) throw invalidState()
+  if (!(await definitionOf(tx, child)).steps.find((s) => s.key === child.currentStepKey)?.repeatPerPhase) throw invalidState()
+  let authorized = await isPmOrLead(tx, me, parent)
+  if (!authorized && (await memberRoles(tx, child.projectId, me.id))) {
+    const [mine] = await tx
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.workItemId, child.id), eq(tasks.assigneeId, me.id), inArray(tasks.state, [...ACTIVE_STATES]), sql`${tasks.role} <> 'REQUESTER'`))
+      .limit(1)
+    authorized = !!mine
+  }
+  if (!authorized) throw forbidden()
+  await recordEvent(ctx, { type: 'work_item.sent_back', projectId: child.projectId, workItemId: child.id, taskId: null, reason: input.reason, payload: { from: child.currentStepKey, to: input.toStep, parentId, phase: true } })
+  await sendBackLocked(ctx, me, parent, input, true)
+}
+
+async function sendBackLocked(ctx: WorkCtx, me: Me, item: WorkItemRow, input: { toStep: string; reason: string; redoBetween: boolean }, authorized: boolean): Promise<void> {
+  const { tx } = ctx
+  const workItemId = item.id
   if (item.state !== 'active' || !item.currentStepKey) throw invalidState()
   const def = await definitionOf(tx, item)
   const current = def.steps.findIndex((s) => s.key === item.currentStepKey)
@@ -873,7 +928,7 @@ export async function sendBackWorkItem(ctx: WorkCtx, me: Me, workItemId: string,
     throw new HttpError(422, { error: 'invalid_state', reason: 'not_a_send_back_step' })
   }
   const pm = await isPmOrLead(tx, me, item)
-  if (!pm) {
+  if (!pm && !authorized) {
     // Staff (a project member) assigned to an active task of this step; never a requester.
     if (!(await memberRoles(tx, item.projectId, me.id))) throw forbidden()
     const [mine] = await tx
@@ -895,8 +950,13 @@ export async function sendBackWorkItem(ctx: WorkCtx, me: Me, workItemId: string,
   const max = step.maxSendBacks ?? DEFAULT_MAX_SEND_BACKS
   if (used >= max && !pm) throw new HttpError(403, { error: 'forbidden', reason: 'send_back_limit', count: used })
 
+  if (item.parentId && target < def.steps.findIndex((s) => s.repeatPerPhase)) throw new HttpError(422, { error: 'invalid_state', reason: 'phase_item' })
+
   const base = { projectId: item.projectId, workItemId, taskId: null }
   await withdrawItemDiscussions(ctx, workItemId, 'work_item_sent_back')
+  const feedback = `ส่งกลับจากขั้น ${step.name.th} / Sent back from ${step.name.en}:\n\n${input.reason}`
+  // Development phases: a repeated step in the span is redone by its phases, with the reason (none of its tasks here).
+  const phased = await redoPhases(ctx, item, def, target, current, 'sent_back', feedback)
   const span = def.steps.slice(target, current + 1).map((s) => s.key)
   const rejected = await tx
     .update(tasks)
@@ -943,10 +1003,9 @@ export async function sendBackWorkItem(ctx: WorkCtx, me: Me, workItemId: string,
   })
 
   const to = def.steps[target]!
-  const feedback = `ส่งกลับจากขั้น ${step.name.th} / Sent back from ${step.name.en}:\n\n${input.reason}`
   const agentKeys = new Set(to.tasks.filter((x) => x.capability === 'agent').map((x) => x.key))
   const people: string[] = []
-  for (const t of to.tasks.filter((x) => x.dependsOn.every((d) => agentKeys.has(d)))) {
+  for (const t of phased && to.repeatPerPhase ? [] : to.tasks.filter((x) => x.dependsOn.every((d) => agentKeys.has(d)))) {
     const [prev] = await tx
       .select()
       .from(tasks)
@@ -1435,6 +1494,8 @@ export async function unassignMemberTasks(
 export async function cancelWorkItem(ctx: WorkCtx, me: Me, workItemId: string): Promise<void> {
   const { tx } = ctx
   const item = await lockItem(tx, workItemId)
+  // A phase item is cancelled as a phase of its work item (a planner, with a reason, recorded there): phases.ts.
+  if (item.parentId) throw invalidState('phase_item')
   const ownerStillMember = item.ownerId === me.id && (await memberRoles(tx, item.projectId, me.id)) !== null
   if (!ownerStillMember && !(await isPmOrAdmin(tx, me, item.projectId))) throw forbidden()
   if (item.state !== 'active') throw invalidState()
@@ -1457,6 +1518,8 @@ export async function cancelWorkItem(ctx: WorkCtx, me: Me, workItemId: string): 
   }
   await tx.update(workItems).set({ state: 'cancelled', updatedAt: sql`now()` }).where(eq(workItems.id, workItemId))
   await recordEvent(ctx, { type: 'work_item.cancelled', projectId: item.projectId, workItemId, taskId: null })
+  // Development phases: an item's phases go with it.
+  await cancelPhases(ctx, item)
   await notifyRequestEnded(ctx, item, 'cancelled')
   // Nothing left to decide for a cancelled item (work item lock held, so proposals are locked after it).
   await supersedePending(ctx, workItemId)

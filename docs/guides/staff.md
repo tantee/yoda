@@ -601,6 +601,60 @@ The design step can ask a runner to design the screens and show them as pictures
   minutes and cost cap, and the work waits for a runner (1.52 or later) with the `browser` tool tag and a container
   engine. Without a container the runner hands back the prototype and the note only, and says why.
 
+### Development in phases (1.53)
+
+When the approved design splits development into phases ("phase 1: data model, phase 2: API, phase 3: cashier
+screen"), Yoda runs each phase as its own line of development instead of one big change.
+
+- **The plan.** When the design is approved and it names phases, the AI drafts a phase plan from it: the phases in
+  order, each with its scope, acceptance criteria and its share of the test cases, what it waits for (the phase before,
+  or nothing: it may run in parallel on another runner), and whether it may ship on its own. The development step waits
+  for the plan. In a *propose* project a PM or SA confirms it (or edits it first) on the item's **เฟสการพัฒนา** card; in
+  an *auto-assign* project it applies at once and the PMs and SAs are told, unless a phase would ship on its own (only a
+  PM or SA confirms that) or the step was already started: then it waits as proposed, and the timeline says why. **ให้ AI เสนอแผน** asks for a plan at any
+  time before a phase starts (designs that do not name phases too), **วางแผนเฟส** plans it by hand, and **ทำเป็นเฟสเดียว**
+  runs development as one, as before. A "do not send to AI" project plans by hand only.
+- **Each phase is its own work item.** A confirmed phase starts as a work item of its own (*ระบบชำระเงิน · เฟส 1/3:
+  โครงสร้างข้อมูล*) that runs the development step only: implement, draft the tests, code review. So every phase has its
+  own branch, merge request, runner checks and evidence, and its own reviewer. Nothing is skipped: every phase runs every
+  task of the step, and the item's later steps (QC, UAT, release, their approvals) still run on the item once all phases
+  are done. A phase that *ships on its own* runs those later steps itself as well (its own QC, UAT and release
+  approvals) before it can go into a release. In an auto-assign project the item's guard rails count the phases' work
+  too: change requests or an unsure AI draft in any phase make the move to QC a proposal for the PM.
+- **When the next phase starts.** By default a phase that waits for another starts from the default branch after that
+  phase's merge requests merged. For speed a phase can be *stacked* instead: it starts from the earlier phase's branch as
+  soon as that phase's code review is done (its merge request then also shows the earlier phase's commits until those
+  merge). Phases with nothing to wait for start at once, on any free runner. In a project with release trains, a phase
+  waiting for a phase that ships with the item is stacked (its merge waits for the item's release, so waiting for it
+  would never end). A phase that ships on its own never builds on a phase that ships with the item.
+- **What a phase's AI gets.** The approved requirements and design of the item, the phase's own scope, acceptance
+  criteria and test cases, and the earlier phases' results and merge requests. A phase's code task goes first to the
+  runner that worked the phase before it (session affinity), with the digest of that session.
+- **Following it.** The card shows the phases as a timeline (*เฟส 1/3*, *เฟส 2/3*…) with each phase's state (waiting,
+  and for what; in progress; on hold; done; cancelled), its work item, its merge requests with their pipelines, and its
+  checks (the step's tasks and their states). A phase item shows which item it belongs to.
+
+![The development phases card: three phases, the first done, its merge request and checks](../images/staff-dev-phases.webp)
+
+- **Changing the plan.** A PM, SA or the stream lead can add, split, reorder, edit or remove phases that have not
+  started, and cancel any phase that is not done (its work item is cancelled; phases waiting for it go on). Once the plan
+  is confirmed every change needs a reason and is recorded on the item's timeline with what changed, asking the AI for a
+  new plan too. Cancelling a phase whose work was done (on hold after the item went back) cancels that work: it never
+  goes into a release and its open merge request is closed. A phase's work item is cancelled only this way, not with **ยกเลิก** on the phase item itself, and it
+  cannot be moved to another project or workflow (nor can its item once a phase started).
+- **Back to design, back to development.** Someone working a phase can send it back (ส่งกลับ) to the requirements or the
+  design: the item itself goes back. Whenever the item goes back to development or before it (a send-back from QC, a
+  reopen), its phases, done ones included, are put on hold and done again from the start of the step when the item is
+  back at development, with the reason as feedback for the next attempt. The item never passes development again without
+  that rework. A phase item itself reopens only within its phase.
+- **Releases.** Each phase's merge request shows in branch health and on the release page like any other item, and the
+  same merge gate applies (its code review is its own; the design approvals are the item's). A phase marked *ships on
+  its own* goes into a release by itself behind its feature flag (required). Other phases ship with the item: a release
+  train adds them only once the item is past its release approvals. Defect reports run as one; they never get phases.
+- **Workflows.** In the workflow editor a step with a code change task can be marked **ทำซ้ำต่อเฟส / Repeat per
+  phase** (one step per workflow). The built-in *New feature* and *Software change* workflows have it on their
+  development step.
+
 ### Shared work (งานส่วนกลาง) (1.43)
 
 Not every job belongs to a project: a report for the director, a question to look into, slides for a meeting, an

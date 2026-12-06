@@ -55,6 +55,17 @@ const REASONS: Record<string, string> = {
   imported_branch: 'branchImport.repoLocked',
   waiver_needs_pm: 'branchImport.waiverNeedsPm',
   waive_reason_required: 'branchImport.waiveReasonRequired',
+  // 1.53.0: development phases.
+  dev_started: 'errors.phase.dev_started',
+  phase_started: 'errors.phase.phase_started',
+  phases_started: 'errors.phase.phases_started',
+  reason_required: 'errors.phase.reason_required',
+  step_passed: 'errors.phase.step_passed',
+  flag_required: 'errors.phase.flag_required',
+  phase_finished: 'errors.phase.phase_finished',
+  phase_item: 'errors.phase.phase_item',
+  defect_item: 'errors.phase.defect_item',
+  ships_alone_on_shared: 'errors.phase.ships_alone_on_shared',
 }
 
 export function errorKey(e: unknown): string {

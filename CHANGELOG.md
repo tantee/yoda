@@ -4,6 +4,56 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.53.0 — 2026-12-06
+
+**Development in phases.** When the approved design splits development into phases, Yoda runs each phase as its own
+line of development: its own branch, merge request, checks, evidence and release item. Design:
+[docs/design/dev-phases.md](docs/design/dev-phases.md); guide: [staff guide](docs/guides/staff.md#development-in-phases-153).
+Upgrading runs one migration (`0069_dev_phases`: `work_items.parent_id`, and the `phase_plans` and `work_item_phases`
+tables).
+
+- **A phase plan.** When the step before a *repeat per phase* step completes and the approved text names at least two
+  phases (`เฟส 1`, `ระยะที่ 2`, `phase 1`…), the AI drafts a plan: ordered phases with scope, acceptance criteria, test
+  cases, what each waits for (the phase before, or nothing: parallel), and whether it may ship on its own. The step
+  waits for it. A PM or SA confirms or edits it (propose); an auto-assign project applies it at once. **Ask the AI for
+  a plan**, **Plan phases** by hand and **Run as one phase** are on the item's new **Development phases** card. A
+  "do not send to AI" project plans by hand only.
+- **Each phase is a work item.** A confirmed phase starts a child work item (same workflow, starting at the repeated
+  step and finishing when that step is done), so every phase runs every task of the step (implement, tests, code
+  review) with its own branch and merge request. The item's step completes when every phase is done or cancelled (at
+  least one done); later steps run on the item as before.
+- **When phases start.** A dependent phase starts from the default branch once the earlier phase's merge requests
+  merged (default), or, if *stacked*, from the earlier phase's branch as soon as its code review is done. Phases with
+  nothing to wait for start at once, in parallel.
+- **Context between phases.** Each phase's AI gets the item's approved design, "this phase: n of m" with its scope,
+  acceptance and test cases, and the earlier phases' results, merge requests and session digest. Its code task goes to
+  the runner that worked the previous phase first.
+- **Timeline.** The card shows *เฟส 1/3*, *เฟส 2/3*… with each phase's state (and what a waiting phase waits for),
+  work item, merge requests with pipelines, and checks. A phase's page names the item it belongs to.
+- **Changes are audited.** Add, split, reorder, edit, remove (not started) and cancel (not done) phases; once the plan
+  is confirmed every change needs a reason and is recorded on the item's timeline with what changed.
+- **Send back.** Sending a phase back to requirements or design sends the item back and holds the phases under way;
+  they are redone from the start of the step when the item returns.
+- **Releases.** Phase merge requests show in branch health and on the release page like other items, under the same
+  merge gate (the phase's own code review; the item's design approvals). A phase that ships on its own needs a feature
+  flag; other phases ship with the item: release trains add them once the item is past its release approvals. Phases
+  get no issue of their own, so a phase merge request never closes the item's issue.
+- **Safety rules (review).** A phase that ships on its own runs its own QC, UAT and release approvals before it can be
+  released, and only a PM or SA confirms one (an auto-assign project leaves such a plan proposed, as when the step
+  already started; the timeline says why); it never builds on a phase that ships with the item. The item's guard rails
+  count its phases' change requests and unsure AI drafts. Sending the item back to development or before it (or
+  reopening it) redoes every phase, done ones too, with the reason as feedback. Release-train projects stack a phase
+  after a phase that ships with the item instead of waiting for a merge that waits for the release. Phase items are as
+  sensitive as their item. A phase item is cancelled only as a phase (a reason, audited), cannot be moved or switched
+  to another workflow, and reopens only within its phase; replacing a confirmed plan by the AI needs a reason. Defect
+  items get no phases. Cancelling a phase whose work was already done cancels that work too: it never goes into a
+  release and its open merge request is closed. A phase that ships on its own and is sent back from its own QC goes
+  back by itself, without the item. Items in phases stay on their workflow version when a newer one repeats no step
+  (or another). Runner evidence of a phase of a sensitive defect is kept from AI.
+- **Workflow editor.** A step with a code change task can be marked **Repeat per phase** (`repeatPerPhase`, one per
+  workflow, not the first step, not optional). The built-in *New feature* and *Software change* workflows set it on
+  their development step.
+
 ## 1.52.0 — 2026-12-06
 
 **A runner designs the screens and shows them as pictures**: the design step can ask a runner to design the UI. The

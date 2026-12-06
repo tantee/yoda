@@ -58,6 +58,7 @@ import { keepsSessions, packSession, recordSession } from './sessions.js'
 
 import { baseBranchFor } from '../streams/service.js'
 import { importedBranchOf } from '../imports/service.js'
+import { phaseBaseBranch } from '../work/phases.js'
 export type { RunCode }
 
 /** Runner calls that read knowledge may embed the query. */
@@ -90,7 +91,7 @@ async function capabilityOf(tx: Tx, item: WorkItemRow, task: { stepKey: string; 
   return def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.capability ?? null
 }
 
-async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' | 'title' | 'projectId' | 'streamId' | 'featureFlag'>): Promise<RunCode> {
+async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' | 'title' | 'projectId' | 'streamId' | 'featureFlag' | 'parentId'>): Promise<RunCode> {
   const rows = await db
     .select({
       repoId: projectRepos.id,
@@ -122,7 +123,12 @@ async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' |
   const baseBranch = await baseBranchFor(db, item)
   // 1.47.0: an imported branch is the item's branch; its repo comes first (a runner works one repo per run).
   const imported = await importedBranchOf(db, item.id)
-  const repos = rows.map((r) => ({ ...r, host: hostOf(r.webUrl), ...(baseBranch ? { baseBranch } : {}) }))
+  const repos = []
+  for (const r of rows) {
+    // Development phases: a stacked phase starts from the branch of the phase it follows, until that merges.
+    const base = (await phaseBaseBranch(db, item, r.repoId)) ?? baseBranch
+    repos.push({ ...r, host: hostOf(r.webUrl), ...(base ? { baseBranch: base } : {}) })
+  }
   if (imported) repos.sort((a, b) => Number(b.repoId === imported.repoId) - Number(a.repoId === imported.repoId))
   return {
     repos,

@@ -11,6 +11,7 @@ import {
   suggestBump,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { shipsWithParent } from '../work/phases.js'
 import { notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { events, mergeRequests, people, projectRepos, projects, releaseItems, releaseTrains, releases, streams, workItems, workflowTemplates } from '../db/schema.js'
@@ -118,6 +119,8 @@ export async function itemFacts(db: Conn, releaseId: string): Promise<ItemFacts[
     .where(inArray(mergeRequests.workItemId, ids))
     .orderBy(asc(projectRepos.pathWithNamespace), asc(mergeRequests.mrIid))
   const health = await healthOf(db, mrs.map((m) => m.mr))
+  // Development phases: a phase that ships with its work item is approved only once that item is.
+  const withParent = await shipsWithParent(db, ids)
   const out: ItemFacts[] = []
   for (const r of rows) {
     const def = await definitionOf(db as Tx, r.item)
@@ -130,7 +133,8 @@ export async function itemFacts(db: Conn, releaseId: string): Promise<ItemFacts[
       if (i > codeIdx && i < last && s.tasks.some((t) => t.type === 'approval' && t.role !== 'REQUESTER')) lastApproval = i
     })
     const cur = idx(r.item.currentStepKey)
-    const approved = r.item.state === 'done' || (cur >= 0 && cur > lastApproval && cur > codeIdx)
+    const ownApproved = r.item.state === 'done' || (cur >= 0 && cur > lastApproval && cur > codeIdx)
+    const approved = ownApproved && (withParent.get(r.item.id)?.parentApproved ?? true)
     const step = cur >= 0 ? def.steps[cur] : null
     const itemMrs = mrs.filter((m) => m.mr.workItemId === r.item.id)
     const openMrs = itemMrs.filter((m) => m.mr.state === 'opened').map((m) => ({ id: m.mr.id, headSha: m.mr.headSha }))
