@@ -1,7 +1,8 @@
 # Task views: a page made for each kind of task, with the text box as fallback (proposal)
 
-Status: **proposal, waiting for the owner's decisions (§10)**. Nothing in this document is built beyond the dev-only
-mockup pages used for the screenshots. Main was at 1.47.2 when it was written.
+Status: **approved 2026-12-06**: the owner approved every §10 recommendation (D1–D13) as written. Phase A is next
+(`feat/task-views`). The mockup pages used for the screenshots are dev-only (`nuxt dev`) and are not in production
+builds. Main was at 1.47.2 when it was written.
 
 Owner request: "In each working step, showing a plain textbox to respond doesn't make the job fun and doesn't
 motivate low-skill juniors. Can we design a dedicated display for each task (may use AI to create a presentation),
@@ -428,7 +429,9 @@ tests; each view gets a component test and an accessibility pass) and a minor ve
 
 ## 10. Decisions
 
-| # | Decision | Recommendation |
+All approved by the owner on 2026-12-06 as recommended.
+
+| # | Decision | Approved (2026-12-06) |
 |---|---|---|
 | D1 | Where the structured result lives | In `result.data` beside `text`; `text` is always written from `data`, plus the person's own text (§7) |
 | D2 | Who defines views | A fixed set in the portal (eleven, §4); departments choose among them, they do not build new ones |
