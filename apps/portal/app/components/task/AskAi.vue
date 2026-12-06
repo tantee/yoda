@@ -1,0 +1,180 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, useApi, useI18n } from '#imports'
+import { ASK_DAILY_LIMIT, ASK_HISTORY_TURNS, type BriefingSource, type TaskAskResponse } from '@yoda/shared'
+import { useDisplay } from 'vuetify'
+import { VBottomSheet } from 'vuetify/components'
+import { SOURCE_ICONS, sourceLink } from '~/utils/taskView'
+
+/**
+ * ถาม AI (task views §3.4, phase B): a short chat that only knows this task: its briefing sources and the knowledge
+ * the question finds. Answers are plain text with the sources they rest on; a question that needs the code or a long
+ * look is handed to the agent task panel. A card in the side column; on a phone a floating button opens a sheet.
+ */
+const props = defineProps<{
+  taskId: string
+  suggestions?: string[]
+  context: { workItemId: string; projectId: string }
+  /** Turns to start with (the dev mockup's screenshots). */
+  seed?: { question: string; answer: string[]; sources: BriefingSource[]; handoff: boolean }[]
+}>()
+const emit = defineEmits<{ handoff: [question: string] }>()
+const { t } = useI18n()
+const api = useApi()
+const { smAndDown } = useDisplay()
+
+type Turn = { question: string; answer: string[]; sources: BriefingSource[]; handoff: boolean }
+const turns = ref<Turn[]>([...(props.seed ?? [])])
+const question = ref('')
+const busy = ref(false)
+const error = ref('')
+const left = ref<number | null>(null)
+const sheet = ref(false)
+const list = ref<HTMLElement | null>(null)
+
+const shownSuggestions = computed(() => {
+  const own = (props.suggestions ?? []).filter(Boolean)
+  return (own.length ? own : [t('taskView.ask.suggest1'), t('taskView.ask.suggest2')]).slice(0, 3)
+})
+
+const reasonOf = (e: unknown) => (e as { data?: { reason?: string }; statusCode?: number; status?: number })
+async function ask(text = question.value) {
+  const q = text.trim()
+  if (!q || busy.value) return
+  busy.value = true
+  error.value = ''
+  const history = turns.value.slice(-ASK_HISTORY_TURNS).map(x => ({ question: x.question.slice(0, 500), answer: x.answer.join('\n\n').slice(0, 2000) }))
+  try {
+    const r = await api<TaskAskResponse>(`/tasks/${props.taskId}/ask`, { method: 'POST', body: { question: q.slice(0, 500), history } })
+    turns.value.push({ question: q, answer: r.answer, sources: r.sources, handoff: r.handoff })
+    left.value = r.left
+    question.value = ''
+    await nextTick()
+    list.value?.scrollTo({ top: list.value.scrollHeight })
+  } catch (e) {
+    const r = reasonOf(e)
+    const reason = r.data?.reason
+    error.value = reason === 'ask_limit' ? t('taskView.ask.error.limit', { n: ASK_DAILY_LIMIT })
+      : reason === 'ask_person_limit' ? t('taskView.ask.error.personLimit')
+      : reason === 'budget_exceeded' ? t('taskView.ask.error.budget')
+        : reason === 'ai_unavailable' || reason === 'ask_unavailable' ? t('taskView.ask.error.unavailable')
+          : t('taskView.ask.error.failed')
+    if (reason === 'ask_limit' || reason === 'ask_person_limit') left.value = 0
+  } finally {
+    busy.value = false
+  }
+}
+function handoff(q: string) {
+  sheet.value = false
+  emit('handoff', q)
+}
+</script>
+
+<template>
+  <div>
+    <v-btn
+      v-if="smAndDown"
+      class="ask__fab"
+      color="primary"
+      size="large"
+      rounded="pill"
+      prepend-icon="mdi-creation-outline"
+      data-testid="ask-fab"
+      @click="sheet = true"
+    >{{ t('taskView.ask.title') }}</v-btn>
+    <component :is="smAndDown ? VBottomSheet : 'div'" v-bind="smAndDown ? { modelValue: sheet, 'onUpdate:modelValue': (v: boolean) => (sheet = v), scrollable: true } : {}">
+      <v-card class="ask" :class="{ 'mb-4': !smAndDown }" data-testid="task-ask">
+        <div class="card-head">
+          <h2 class="text-subtitle-2 d-flex align-center ga-2"><v-icon icon="mdi-creation-outline" size="18" color="ai" aria-hidden="true" />{{ t('taskView.ask.title') }}</h2>
+          <v-btn v-if="smAndDown" icon="mdi-close" size="small" variant="text" class="ml-auto" :aria-label="t('common.close')" @click="sheet = false" />
+        </div>
+        <div class="card-body">
+          <p class="text-body-2 text-medium-emphasis mb-2">{{ t('taskView.ask.hint') }}</p>
+          <div v-if="!turns.length" class="ask__suggest">
+            <v-chip
+              v-for="s in shownSuggestions"
+              :key="s"
+              size="small"
+              variant="outlined"
+              :disabled="busy"
+              data-testid="ask-suggestion"
+              @click="ask(s)"
+            >{{ s }}</v-chip>
+          </div>
+          <div ref="list" class="ask__turns" aria-live="polite">
+            <div v-for="(x, i) in turns" :key="i" class="ask__turn" data-testid="ask-turn">
+              <div class="ask__q">{{ x.question }}</div>
+              <div class="ask__a">
+                <p v-for="(p, j) in x.answer" :key="j">{{ p }}</p>
+                <div v-if="x.sources.length" class="ask__sources">
+                  <template v-for="s in x.sources" :key="s.id">
+                    <NuxtLink v-if="sourceLink(s, context).to" :to="sourceLink(s, context).to!" class="ask__src" data-testid="ask-source">
+                      <v-icon :icon="SOURCE_ICONS[s.kind]" size="14" aria-hidden="true" />{{ s.title }}
+                    </NuxtLink>
+                    <a v-else :href="sourceLink(s, context).href" class="ask__src" data-testid="ask-source" @click="sheet = false">
+                      <v-icon :icon="SOURCE_ICONS[s.kind]" size="14" aria-hidden="true" />{{ s.title }}
+                    </a>
+                  </template>
+                </div>
+                <v-btn
+                  v-if="x.handoff"
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  class="mt-2"
+                  prepend-icon="mdi-robot-outline"
+                  data-testid="ask-handoff"
+                  @click="handoff(x.question)"
+                >{{ t('taskView.ask.handoff') }}</v-btn>
+              </div>
+            </div>
+          </div>
+          <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="ask-error">{{ error }}</v-alert>
+          <form class="ask__form" @submit.prevent="ask()">
+            <v-textarea
+              v-model="question"
+              :placeholder="t('taskView.ask.placeholder')"
+              :aria-label="t('taskView.ask.placeholder')"
+              rows="1"
+              auto-grow
+              max-rows="4"
+              density="compact"
+              hide-details
+              maxlength="500"
+              :disabled="left === 0"
+              data-testid="ask-input"
+              @keydown.enter.exact.prevent="ask()"
+            />
+            <v-btn
+              type="submit"
+              icon="mdi-send"
+              color="primary"
+              variant="flat"
+              size="small"
+              :loading="busy"
+              :disabled="!question.trim() || left === 0"
+              :aria-label="t('taskView.ask.send')"
+              data-testid="ask-send"
+            />
+          </form>
+          <p v-if="left !== null" class="text-caption text-medium-emphasis mt-1 mb-0" data-testid="ask-left">{{ t('taskView.ask.left', { n: left }) }}</p>
+        </div>
+      </v-card>
+    </component>
+  </div>
+</template>
+
+<style scoped>
+.ask { border-top: 3px solid rgb(var(--v-theme-ai)) !important; }
+.ask__fab { position: fixed; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 5; }
+.ask__suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ask__suggest :deep(.v-chip) { height: auto; min-height: 28px; white-space: normal; padding-block: 4px; }
+.ask__turns { max-height: 50vh; overflow-y: auto; display: grid; gap: 10px; }
+.ask__q { justify-self: end; margin-left: 24px; padding: 6px 10px; border-radius: 10px 10px 2px 10px; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); font-size: .875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask__a { margin-right: 12px; padding: 8px 10px; border-radius: 10px 10px 10px 2px; background: rgb(var(--v-theme-surface-light)); font-size: .875rem; line-height: 1.55; overflow-wrap: anywhere; }
+.ask__a p { margin: 0 0 6px; white-space: pre-wrap; }
+.ask__a p:last-of-type { margin-bottom: 0; }
+.ask__turn { display: grid; gap: 6px; }
+.ask__sources { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.ask__src { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: .6875rem; padding: 1px 6px; border-radius: 4px; background: rgb(var(--v-theme-ai-soft)); color: rgb(var(--v-theme-ai)); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask__form { display: flex; align-items: flex-end; gap: 6px; margin-top: 10px; }
+</style>

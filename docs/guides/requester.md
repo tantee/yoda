@@ -105,6 +105,9 @@ see the text the team will read.
 
 ![Answering the team's questions one by one](../design/screenshots/task-page/questions-mobile.png)
 
+Since 1.54, **What we need from you** at the top may be written for this request: what the team asks, why, and
+when you are done, in a few plain sentences made from your request and the team's questions only.
+
 ## Accept the delivery
 
 When the work is done, the team sends it to you to check. Try it out the way you would use it, then open the

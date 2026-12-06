@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TaskInput, TaskViewData, TaskWithContext } from '@yoda/shared'
+import type { BriefingSource, TaskBriefingResponse, TaskInput, TaskViewData, TaskWithContext } from '@yoda/shared'
 import { composeResultText } from '@yoda/shared'
 import MockShell from '../task-views/MockShell.vue'
 import { checkItems, formViewOf, initialViewData, nextAction, plainBriefing } from '~/utils/taskView'
@@ -9,6 +9,8 @@ import { checklistCases } from '~/utils/testCases'
  * Phase A screenshots (docs/design/task-views-proposal.md): the task page's real phase-A components (progress, plain
  * briefing, the four forms, done-when items, example, submit preview) laid out as on /todo/:id, with sample data.
  * Registered by `nuxt dev` only (nuxt.config.ts): /_mockups/task-page/<view>[?preview=1]. Nothing calls core.
+ * Phase B: `?ai=1` shows the AI briefing (and ถาม AI with one answer), `?ai=pending` the plain one being summarized,
+ * `?ai=noai` a project without AI, `?ai=open` the AI briefing unfolded.
  */
 const route = useRoute()
 const { t, te, locale } = useI18n()
@@ -121,6 +123,41 @@ watch(preview, (v) => { previewOpen.value = v }, { immediate: true })
 const previewText = computed(() => composeResultText(viewData.value, text.value, locale.value === 'en' ? 'en' : 'th'))
 const toggle = (i: number) => { ticked.value = ticked.value.includes(i) ? ticked.value.filter(x => x !== i) : [...ticked.value, i] }
 
+const aiMode = computed(() => (typeof route.query.ai === 'string' ? route.query.ai : ''))
+const S = (id: string, kind: BriefingSource['kind'], title: string, key: string | null = null): BriefingSource => ({ id, kind, title, key, attachmentId: null, entryId: null, department: false })
+const aiSources = [S('S1', 'request', 'ผู้ป่วยนัดและเลื่อนนัดเองผ่าน LINE'), S('S2', 'input', 'ร่างข้อกำหนด (AI)', 'draft-requirements'), S('S3', 'knowledge', 'นโยบายการนัดหมายผู้ป่วยนอก'), S('S4', 'knowledge', 'LINE Official Account ของโรงพยาบาล')]
+const aiBriefing = computed<TaskBriefingResponse | null>(() => {
+  if (!aiMode.value) return null
+  if (aiMode.value === 'noai') return { state: 'plain', reason: 'no_ai', briefing: null, stale: false, sources: [], updatedAt: null, refreshesLeft: 0, canAsk: false }
+  if (aiMode.value === 'pending') return { state: 'pending', reason: null, briefing: null, stale: false, sources: [], updatedAt: null, refreshesLeft: 2, canAsk: true }
+  if (requester.value) {
+    return {
+      state: 'ready', reason: null, stale: false, sources: [], updatedAt: '2026-12-06T03:42:00Z', refreshesLeft: 0, canAsk: false,
+      briefing: { what: 'ทีมขอให้คุณตอบ 3 คำถามเรื่องการนัดผ่าน LINE เพื่อให้ระบบทำงานตรงกับที่คลินิกใช้จริง', why: 'คำตอบนี้กำหนดว่าผู้ป่วยนัดล่วงหน้าได้กี่วันและเลื่อนได้กี่ครั้ง', doneWhen: 'ตอบครบทุกข้อ หรือเลือกให้ทีมตัดสินใจแทน', how: ['อ่านคำถามทีละข้อ', 'ตอบตามที่คลินิกทำอยู่ตอนนี้', 'ข้อไหนไม่แน่ใจ เลือกให้ทีมตัดสินใจ'], facts: [], links: [], next: null, questions: [], diagram: null },
+    }
+  }
+  return {
+    state: 'ready', reason: null, stale: false, sources: aiSources, updatedAt: '2026-12-06T03:42:00Z', refreshesLeft: 2, canAsk: true,
+    briefing: {
+      what: 'เขียนเรื่องผู้ใช้ของการนัดและเลื่อนนัดผ่าน LINE ให้ครบ พร้อมเกณฑ์ยอมรับที่ทดสอบได้',
+      why: 'คลินิกรับสายขอเลื่อนนัดวันละกว่า 80 สาย การให้ผู้ป่วยทำเองจะลดภาระและเวลารอสาย',
+      doneWhen: 'ทุกเรื่องมีเกณฑ์ยอมรับที่ทดสอบได้ และคำถามที่เหลือส่งถึงผู้ขอแล้ว',
+      how: ['อ่านคำขอและร่างจาก AI', 'เขียนเรื่องผู้ใช้ทีละเรื่อง', 'ใส่เกณฑ์ยอมรับที่วัดได้', 'ระบุสิ่งที่ไม่ทำในรอบนี้', 'รวบรวมคำถามถึงผู้ขอ'],
+      facts: [
+        { text: 'คลินิกรับสายขอเลื่อนนัดวันละกว่า 80 สาย', source: 'S1' },
+        { text: 'ร่างยังไม่ได้ระบุว่าผู้ป่วยเลื่อนนัดได้กี่ครั้ง', source: 'S2' },
+        { text: 'นัดผู้ป่วยนอกล่วงหน้าได้ไม่เกิน 30 วัน', source: 'S3' },
+        { text: 'โรงพยาบาลมี LINE OA ที่ผู้ป่วยผูกบัญชีไว้แล้ว', source: 'S4' },
+      ],
+      links: ['S2', 'S3', 'S1'],
+      next: 'เติมเกณฑ์ยอมรับของ US-2 ก่อน',
+      questions: ['เรื่องไหนยังขาดเกณฑ์ยอมรับ', 'ช่วยร่างเกณฑ์ของการยกเลิกนัด'],
+      diagram: { nodes: [{ id: 'line', label: 'ผู้ป่วยใน LINE' }, { id: 'pick', label: 'เลือกวันนัด' }, { id: 'full', label: 'วันเต็ม: เสนอ 3 วัน' }, { id: 'ok', label: 'ยืนยันนัด' }, { id: 'remind', label: 'เตือนก่อน 1 วัน' }], edges: [{ from: 'line', to: 'pick', label: null }, { from: 'pick', to: 'ok', label: 'ว่าง' }, { from: 'pick', to: 'full', label: 'เต็ม' }, { from: 'full', to: 'ok', label: null }, { from: 'ok', to: 'remind', label: null }] },
+    },
+  }
+})
+const askSeed = [{ question: 'เรื่องไหนยังขาดเกณฑ์ยอมรับ', answer: ['US-2 (ข้อความเตือนก่อนวันนัด) ยังไม่มีเกณฑ์ยอมรับ ลองระบุเวลาที่ส่งและช่องทาง เช่น ส่งทาง LINE ก่อนวันนัด 1 วัน เวลา 09:00', 'US-1 มีเกณฑ์ครบแล้ว และสอดคล้องกับนโยบายนัดล่วงหน้าไม่เกิน 30 วัน'], sources: [aiSources[1]!, aiSources[2]!], handoff: false }]
+
 const crumbs = computed(() => (requester.value
   ? [{ label: 'คำขอของฉัน', to: '#' }, { label: task.value.workItemTitle, to: '#' }, { label: t('requests.kind.question') }]
   : [{ label: 'งานของฉัน', to: '#' }, { label: task.value.projectName, to: '#' }, { label: task.value.title.th }]))
@@ -138,7 +175,7 @@ useHead({ title: () => `${task.value.title.th} · mockup` })
     <div class="layout" :class="{ 'layout--side': !requester }">
       <div class="main">
         <TaskProgress :steps="requester ? undefined : steps(sample.step)" :done="items.filter(i => i.done).length" :total="items.length" :next="nextText" :requester="requester" />
-        <TaskBriefing :briefing="briefing" :requester="requester" />
+        <TaskBriefing :briefing="briefing" :requester="requester" :ai="aiBriefing" :context="{ workItemId: 'w', projectId: 'p' }" :start-open="aiMode === 'open'" />
         <v-card class="mb-4">
           <div class="card-head"><h2>{{ requester ? t('task.requester.answerLabel') : task.type === 'approval' ? t('task.yourDecision') : t('task.yourWork') }}</h2></div>
           <v-tabs v-if="formView && formView !== 'approval'" v-model="workTab" class="tabs">
@@ -178,6 +215,7 @@ useHead({ title: () => `${task.value.title.th} · mockup` })
       <aside v-if="!requester" class="side">
         <TaskChecks v-if="items.length" :items="items" editable @toggle="toggle" />
         <TaskExample :example="exampleText" :tips="exampleTips" />
+        <TaskAskAi v-if="aiBriefing?.canAsk" task-id="mock" :suggestions="aiBriefing.briefing?.questions" :context="{ workItemId: 'w', projectId: 'p' }" :seed="aiMode === '1' ? askSeed : []" />
       </aside>
     </div>
     <TaskSubmitPreview v-model="previewOpen" :text="previewText" :unmet="items.filter(i => !i.done)" :requester="requester" />

@@ -4,6 +4,50 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.54.0 — 2026-12-06
+
+**Task views, phase B** ([proposal](docs/design/task-views-proposal.md) §5, decisions D4–D6 and D8): the task
+brief written by AI and **Ask AI** on the task page. Upgrading runs one migration (`0070_task_briefings`: the
+`task_briefings` and `task_asks` tables, and a `feature` column with a task index on `ai_calls`). Runners and the extension need no
+update.
+
+### Added
+
+- **AI task brief** (บรีฟงาน, D4): made on the light model the first time someone opens a task, cached under a hash
+  of what it read (the request, the earlier results and their text attachments, feedback, the confirmed documents
+  and decisions), and made again when that changes or on the refresh button, at most three times per task per day.
+  The page shows the plain brief at once and swaps in the AI one when it arrives. `GET /api/tasks/:id/briefing`,
+  `POST /api/tasks/:id/briefing/refresh` (staff).
+- The AI answers with data our page draws (D8): the tiles, three to five steps, key facts each citing one of the
+  sources it was given (a fact or link citing anything else is dropped), the links worth opening, and a small
+  diagram drawn by our own SVG. Never HTML or markdown.
+- **Ask AI** (ถาม AI): `POST /api/tasks/:id/ask` answers a question about one task from its brief's sources and the
+  knowledge entries the question finds (those the asker may see), as plain paragraphs with their sources; a
+  question that needs the code points to the agent task panel. 30 questions per task and 100 per person per
+  day (429 `rate_limited`, reason `ask_limit` or `ask_person_limit`), taken before the model is called so
+  parallel requests cannot pass them. Staff tasks only; AI tasks get no brief and no ถาม AI.
+- Department knowledge in a brief or an answer links to the shared space's knowledge tab.
+- The project's **AI** usage card shows **Task briefings** and **Ask AI on tasks** on their own lines
+  (`features` in `GET /api/projects/:id/ai-usage`).
+
+### Security
+
+- Task material goes to the model as untrusted data inside fences, which the prompt tells it never to obey;
+  titles are flattened to one line.
+- Never sent to the AI (D6): projects without AI, sensitive defect reports and restricted requests (the
+  patient-data and access floors). Their brief is the plain one, tagged **No AI**, and Ask AI is refused (409
+  `invalid_state`, reason `ask_unavailable`). An item that becomes sensitive while its brief is made keeps none of
+  it.
+- Over budget (D5), the plain brief shows without a call; a failed call is not retried, on its own or by the
+  queue (retry limit 0), and an open whose job was dropped as a duplicate does not use one of the day's briefs.
+- A stored brief that read an attachment or knowledge entry since marked "do not send to AI" is dropped, not
+  shown as stale.
+- The material of a brief (30,000 characters of sources) and of a question (48,000 characters in all) is capped.
+- A requester's task is briefed only from what its requester sees (no project knowledge), and anyone viewing it
+  gets the four tiles without sources, model, refresh or Ask AI.
+
+Screenshots: [docs/design/screenshots/task-page-ai](docs/design/screenshots/task-page-ai).
+
 ## 1.53.0 — 2026-12-06
 
 **Development in phases.** When the approved design splits development into phases, Yoda runs each phase as its own

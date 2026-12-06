@@ -6,6 +6,9 @@ import {
   TaskDiscussionCreate,
   TaskSubmit,
   TaskDraftInput,
+  TaskAskInput,
+  TaskAskResponse,
+  TaskBriefingResponse,
   WorkflowSuggestion,
   WorkflowSuggestRequest,
   WorkflowSwitchResult,
@@ -30,6 +33,7 @@ import { setTaskTextOnly } from '../runners/text-only.js'
 import { sendReviewComments, sendState } from '../work/followups.js'
 import { reviewCommentsOf } from '../work/review-comments.js'
 import { getTaskDraft, saveTaskDraft } from '../work/drafts.js'
+import { askTask, taskBriefing } from '../work/briefing.js'
 import { projectWorkflows, recordChoice, suggestWorkflow } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
 import {
@@ -302,6 +306,32 @@ export function workRoutes(app: FastifyInstance): void {
     const input = TaskDraftInput.parse(request.body ?? {})
     await requireTaskVisible(db(), request.me, id, { requesterTask: true })
     return db().transaction((tx) => saveTaskDraft(tx, request.me, id, input))
+  })
+
+  /**
+   * The AI briefing (task views phase B, D4-D6): the current one, or `pending` while a new one is made (the page
+   * shows the plain briefing meanwhile). A requester's task gets the four tiles only, without AI internals.
+   */
+  app.get('/tasks/:id/briefing', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id, { requesterTask: true })
+    return TaskBriefingResponse.parse(await taskBriefing(app.deps, request.me, id))
+  })
+  /** The refresh button: a new briefing now, within the day's limit (staff). */
+  app.post('/tasks/:id/briefing/refresh', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id)
+    return TaskBriefingResponse.parse(await taskBriefing(app.deps, request.me, id, { refresh: true }))
+  })
+  /** ถาม AI: one question about this task, answered from its sources (staff tasks; not for withheld items). */
+  app.post('/tasks/:id/ask', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const input = TaskAskInput.parse(request.body ?? {})
+    await requireTaskVisible(db(), request.me, id)
+    return TaskAskResponse.parse(await askTask(app.deps, request.me, id, input))
   })
   taskAction('confirm', 'staff', none, (ctx, me, id) => confirmTask(ctx, me, id))
   taskAction('assign', 'staff', (b) => TaskAssign.parse(b), (ctx, me, id, { personId }) => assignTask(ctx, me, id, personId))

@@ -62,7 +62,7 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
 }
 
 /** Job `code-mr-health-sweep` (nightly; `{ id: projectId }` or `all`): queues a health check of every open merge request. */
-export async function sweepMrHealth(deps: { db: Db; jobs: { send: (n: 'code-mr-health', d: { id: string }) => Promise<void> } }, run: Pick<JobRun, 'id'>): Promise<number> {
+export async function sweepMrHealth(deps: { db: Db; jobs: { send: (n: 'code-mr-health', d: { id: string }) => Promise<unknown> } }, run: Pick<JobRun, 'id'>): Promise<number> {
   const rows = await deps.db
     .select({ id: mergeRequests.id })
     .from(mergeRequests)

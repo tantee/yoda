@@ -1,5 +1,5 @@
 import { embedMany, isStepCount, Output, streamText, type LanguageModel, type ModelMessage, type ToolSet } from 'ai'
-import { AiErrorClass, minReasoning, type AiUsage, type ChatStopReason, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
+import { AiErrorClass, minReasoning, USAGE_FEATURES, type AiUsage, type ChatStopReason, type ProjectAiUsage, type ReasoningLevel, type WebSearchResult } from '@yoda/shared'
 import { providerErrorClass, recordAiFailure } from './failures.js'
 import { and, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { ZodType, ZodTypeDef } from 'zod'
@@ -301,6 +301,19 @@ export async function monthUsage(db: Db | Tx, projectId: string): Promise<AiUsag
   return usageOf(db, eq(aiCalls.projectId, projectId), sql`(select ai_budget_usd from projects where id = ${projectId})`)
 }
 
+/** This Asia/Bangkok month's calls and cost of the features with their own usage line (`USAGE_FEATURES`). */
+export async function featureMonthUsage(db: Db | Tx, projectId: string): Promise<ProjectAiUsage['features']> {
+  const rows = await db
+    .select({ feature: aiCalls.feature, calls: sql<number>`count(*)::int`, cost: sql<string>`coalesce(sum(${aiCalls.costUsd}), 0)` })
+    .from(aiCalls)
+    .where(and(eq(aiCalls.projectId, projectId), inArray(aiCalls.feature, [...USAGE_FEATURES]), gte(aiCalls.createdAt, MONTH_START)))
+    .groupBy(aiCalls.feature)
+  return USAGE_FEATURES.flatMap((f) => {
+    const r = rows.find((x) => x.feature === f)
+    return r ? [{ feature: f, calls: r.calls, costUsd: Number(r.cost) }] : []
+  })
+}
+
 /** Department usage this Asia/Bangkok month: every project-less call, against the department budget. */
 export async function departmentMonthUsage(db: Db): Promise<AiUsage> {
   return usageOf(db, isNull(aiCalls.projectId), sql`(select ai_budget_usd from department_settings where id = 1)`)
@@ -446,6 +459,9 @@ export class AiGateway {
     schema: ZodType<T, ZodTypeDef, unknown>
     maxOutputTokens?: number
     signal?: AbortSignal
+    /** The task it is about (task views phase B), logged with the call. */
+    taskId?: string | null
+    feature?: string
   }): Promise<{ object: T; model: string }> {
     const { models } = this.deps
     const spec = models.ids[input.job]
@@ -453,8 +469,8 @@ export class AiGateway {
     if (!spec || !lm) throw new AiFailed('not_configured')
     const { provider, model } = parseModelId(spec)
     const projectId = billedProject(input.billing)
-    await this.guard(projectId, null, model, input.job)
-    const logInput = { job: input.job, projectId, taskId: null }
+    await this.guard(projectId, input.taskId ?? null, model, input.job)
+    const logInput = { job: input.job, projectId, taskId: input.taskId ?? null, feature: input.feature ?? null }
 
     let result
     let inTok: number
@@ -502,7 +518,7 @@ export class AiGateway {
       throw new AiFailed('invalid_output')
     }
     await this.log(logInput, provider, model, inTok, outTok, true, null)
-    await this.warnIfNeeded(projectId, null)
+    await this.warnIfNeeded(projectId, input.taskId ?? null)
     return { object, model }
   }
 
@@ -1068,7 +1084,7 @@ export class AiGateway {
 
   /** The caller aborted: log what was billed (ok false, error 'aborted') and throw AiFailed('aborted'). */
   private async abort(
-    input: { job: AiJob; projectId: string | null; taskId?: string | null },
+    input: { job: AiJob; projectId: string | null; taskId?: string | null; feature?: string | null },
     provider: string,
     model: string,
     inputTokens: number | null,
@@ -1080,7 +1096,7 @@ export class AiGateway {
   }
 
   private async log(
-    input: { job: AiJob; projectId: string | null; taskId?: string | null },
+    input: { job: AiJob; projectId: string | null; taskId?: string | null; feature?: string | null },
     provider: string,
     model: string,
     inputTokens: number | null,
@@ -1094,6 +1110,7 @@ export class AiGateway {
       projectId: input.projectId,
       taskId: input.taskId ?? null,
       job: input.job,
+      feature: input.feature ?? null,
       provider,
       model,
       inputTokens,

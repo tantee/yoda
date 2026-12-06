@@ -238,6 +238,11 @@ type Candidate = { id: string; lineageId: string; title: string; body: string; s
 /** Whether the item may never feed project knowledge: a sensitive defect, or a request needing the patient-data / access floor. */
 async function sensitiveItem(tx: Db | Tx, item: ItemRow, def: WorkflowTemplateDef): Promise<boolean> {
   if ((await sensitiveDefectIds(tx, [item.id])).has(item.id)) return true
+  return restrictedRequest(item, def)
+}
+
+/** A request needing the patient-data or access floor: a restricted item (also for the task briefing, D6). */
+export function restrictedRequest(item: Pick<ItemRow, 'requestType' | 'title' | 'description'>, def: Pick<WorkflowTemplateDef, 'policyTags'>): boolean {
   const tags = new Set([...def.policyTags, ...requiredTags({ type: item.requestType, text: `${item.title}\n${item.description}` })])
   return tags.has('patient-data') || tags.has('access')
 }

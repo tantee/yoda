@@ -38,3 +38,9 @@ export function useApi() {
     return undefined
   }
 }
+
+/** `useDateFormat` stand-in: ISO strings as they are. */
+export function useDateFormat() {
+  const same = (v: unknown) => String(v ?? '')
+  return { dateTime: same, dateTimeLong: same, date: same, relative: same }
+}
