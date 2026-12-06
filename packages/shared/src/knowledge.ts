@@ -6,7 +6,7 @@ const uuid = z.string().uuid()
 /**
  * Every `attachments.role` a row may hold (the database check uses this list): the extension's defect file roles
  * (`AttachmentRole`, which uploads may name) and `evidence`, which only a runner's run stores (D13). An Attachment
- * read back must accept all of them: a role missing here made every task carrying evidence fail to load (fixed in 1.47.3).
+ * read back must accept all of them: a role missing here made every task carrying evidence fail to load (fixed in 1.50.1).
  */
 export const StoredAttachmentRole = z.enum(['screenshot', 'screenshot_full', 'video', 'buffer', 'console', 'network', 'evidence'])
 export type StoredAttachmentRole = z.infer<typeof StoredAttachmentRole>

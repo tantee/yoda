@@ -6,7 +6,7 @@ const p = (id: string) => ({ id, kind: 'raise_discussion', summary: 'ยืน�
 const ok = <T>(value: T): PromiseSettledResult<T> => ({ status: 'fulfilled', value })
 const failed = (reason: unknown): PromiseSettledResult<never> => ({ status: 'rejected', reason })
 
-describe('chat proposal cards (1.47.3)', () => {
+describe('chat proposal cards (1.50.1)', () => {
   it('a failing /me/todo no longer drops the proposals: the cards keep their content', () => {
     const r = settleProposals(ok([p('a'), p('b')]), failed({ statusCode: 400, data: { error: 'validation' } }))
     expect(Object.keys(r.byId!)).toEqual(['a', 'b'])

@@ -185,7 +185,7 @@ describe('evidence (D13)', () => {
     expect(rows.find((r) => r.id === attachmentId)!.runId).toBe(runId)
   })
 
-  // Before 1.47.3 a code task whose run attached evidence could not be opened (GET /tasks/:id answered 400 `validation`):
+  // Before 1.50.1 a code task whose run attached evidence could not be opened (GET /tasks/:id answered 400 `validation`):
   // the evidence rows' `role: evidence` was missing from the Attachment schema. The review task that takes the code
   // task as its input carries the same files and failed too.
   it('the task with evidence, and the review task taking it as input, still load', async () => {

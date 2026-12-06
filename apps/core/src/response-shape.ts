@@ -3,7 +3,7 @@ import type { ZodIssue, ZodTypeAny, z } from 'zod'
 /**
  * Data core built for a response does not fit its shared schema: a bug on our side, not a bad request. Kept apart from
  * a `ZodError` (which the error handler answers with 400 `validation`, for request input), so it is answered 500,
- * logged, and written to the admin error log under the request id. Before 1.47.3 such a failure answered 400 and was
+ * logged, and written to the admin error log under the request id. Before 1.50.1 such a failure answered 400 and was
  * logged nowhere: a task whose runner attached evidence just showed "something went wrong" (the role was missing
  * from the Attachment schema).
  */

@@ -4,7 +4,7 @@ import { settleProposals } from '~/utils/proposalsLoad'
 /**
  * Proposals for chat action cards. Staff only: requesters cannot list proposals, so their cards show no
  * detail. `decidable` comes from /me/todo, which lists exactly the pending proposals this person may decide.
- * The two load apart: before 1.47.3 a failing /me/todo (a task with runner evidence) also dropped the proposals, and
+ * The two load apart: before 1.50.1 a failing /me/todo (a task with runner evidence) also dropped the proposals, and
  * every card showed only "ข้อเสนอ" with nothing to open. `failure` is the error of the list the cards need.
  */
 export function useProposals() {

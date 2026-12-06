@@ -327,7 +327,7 @@ redacted from the message, and nothing sent to the AI is stored. Entries are kep
 removes older ones). When the assistant cannot answer in a chat, admins see **ดูบันทึกข้อผิดพลาด** under the
 message, which opens its entry; other people see only the reason category.
 
-Since 1.47.3 the log also holds unexpected server errors (feature **ข้อผิดพลาดของเซิร์ฟเวอร์ (API)**, class
+Since 1.50.1 the log also holds unexpected server errors (feature **ข้อผิดพลาดของเซิร์ฟเวอร์ (API)**, class
 `internal`): the route (`GET /tasks/:id`) and the error's one-line message, under the request id the server
 answered with. When a page or one of its panels fails with a server error, admins see that **รหัสคำขอ** (request id)
 in the error box, linked to its entry here; other people see only "try again".
