@@ -223,6 +223,11 @@ export const TaskRunSummary = z.object({
   runId: uuid.optional(),
   leaseExpiresAt: z.string().optional(),
   holdUntil: z.string().nullable().optional(),
+  /**
+   * The run is a workflow agent step's (1.47.2): the agent task the step opened, which the runner works. Its session
+   * is the agent task's (`/agent-tasks/:id/runs`).
+   */
+  agentTaskId: uuid.optional(),
 })
 export type TaskRunSummary = z.infer<typeof TaskRunSummary>
 

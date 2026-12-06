@@ -7,6 +7,7 @@ import { TaskRunSummary } from './runners.js'
 import { DefectReportView } from './extension.js'
 import { StepFilesState } from './agent-tasks.js'
 import { RunTests } from './run-tests.js'
+import { WaitReason } from './runner-queue.js'
 
 export { ActorKind }
 
@@ -509,6 +510,11 @@ export const Task = z.object({
   run: TaskRunSummary.nullable().optional(),
   /** Alongside `run` (staff only): the task waits on a runner's question (an undecided parked discussion). */
   parked: z.boolean().optional(),
+  /**
+   * Alongside `run` (staff only, 1.47.2): why the task waits for a runner, as the runner queue decides it (the
+   * task's own reason first, else one per online runner). Absent when it does not wait or no runner is involved.
+   */
+  waitReasons: z.array(WaitReason).optional(),
   /** Alongside `run` (staff only, runner-backed tasks): its files for the runner's `in/`, and the old-runner warning. */
   stepFiles: StepFilesState.nullable().optional(),
   createdAt: z.string(),

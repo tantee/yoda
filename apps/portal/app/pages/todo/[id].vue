@@ -2,7 +2,8 @@
 import type { Attachment, Conversation, ProjectDetail, TaskInput, TaskWithContext, WorkItemDetail } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { requesterTaskKind, taskViewFor } from '~/utils/requests'
-import { waitingFor } from '~/utils/runners'
+import { shownTaskState, waitingFor, workingRunner } from '~/utils/runners'
+import { waitSummary } from '~/utils/runnerQueue'
 import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 
@@ -193,7 +194,7 @@ useLiveEvents((e) => {
     <template v-if="task">
       <PageHeader :title="pageTitle">
         <template v-if="staff" #context>
-          <StatusChip kind="task" :value="task.state" data-testid="state-chip" />
+          <StatusChip kind="task" :value="shownTaskState(task)" data-testid="state-chip" />
           <StatusChip kind="taskType" :value="task.type" />
           <PriorityMark :priority="task.workItemPriority" data-testid="priority-chip" />
           <StepTrack v-if="workItem?.steps.length" :steps="workItem.steps" compact data-testid="task-step-track" />
@@ -212,7 +213,7 @@ useLiveEvents((e) => {
           </template>
           <template v-else>
             <span class="d-inline-flex align-center ga-1">
-              <v-icon icon="mdi-account-outline" size="16" aria-hidden="true" />{{ task.assigneeName ?? t('task.unassigned') }}
+              <v-icon :icon="workingRunner(task) ? 'mdi-server-network-outline' : 'mdi-account-outline'" size="16" aria-hidden="true" /><span data-testid="task-assignee">{{ task.assigneeName ?? (workingRunner(task) ? t('workItems.workingRunner', { name: workingRunner(task) }) : t('task.unassigned')) }}</span>
             </span>
             <span v-if="workItem?.targetDate" class="d-inline-flex align-center ga-1">
               <v-icon icon="mdi-calendar-outline" size="16" aria-hidden="true" />{{ t('todo.due', { date: date(workItem.targetDate) }) }}
@@ -255,6 +256,7 @@ useLiveEvents((e) => {
             <div v-if="task.run || waitingFor(task) === 'runner'" class="d-flex align-center flex-wrap ga-2" data-testid="run-status">
               <RunnerRunChip v-if="task.run" :run="task.run" />
               <StatusChip v-if="waitingFor(task) === 'runner'" kind="waiting" value="runner" data-testid="waiting-runner" />
+              <span v-if="waitingFor(task) === 'runner' && task.waitReasons?.length" class="text-body-2 text-medium-emphasis" data-testid="waiting-reason">{{ waitSummary({ reasons: task.waitReasons, state: 'queued' }, t) }}</span>
             </div>
           </div>
 

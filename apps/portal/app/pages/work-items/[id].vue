@@ -3,7 +3,8 @@ import type { Discussion, MoveWorkItemsResult, ProjectDetail, Stream, Task, Work
 import { useDisplay } from 'vuetify'
 import { localized } from '~/utils/localized'
 import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
-import { waitingFor } from '~/utils/runners'
+import { sessionSource, shownTaskState, waitingFor, workingRunner } from '~/utils/runners'
+import { waitSummary } from '~/utils/runnerQueue'
 import { bangkokToday, isOverdue } from '~/utils/status'
 import { statusStyle } from '~/utils/statusStyle'
 import { appendOlder, mergeTimeline } from '~/utils/timeline'
@@ -463,7 +464,7 @@ useLiveEvents((e) => {
                         <div class="wi-task__meta text-body-2 text-medium-emphasis">
                           <span class="d-inline-flex align-center ga-1" data-testid="executor-chip">
                             <v-icon :icon="task.executor === 'ai' ? 'mdi-creation-outline' : 'mdi-account-outline'" size="14" aria-hidden="true" />
-                            {{ task.executor === 'ai' ? t('workItems.executorAi') : (task.assigneeName ?? task.proposedAssigneeName ?? t('task.unassigned')) }}
+                            {{ workingRunner(task) ? t('workItems.workingRunner', { name: workingRunner(task) }) : task.executor === 'ai' ? t('workItems.executorAi') : (task.assigneeName ?? task.proposedAssigneeName ?? t('task.unassigned')) }}
                           </span>
                           <span v-if="task.state === 'proposed' && task.proposedAssigneeName">{{ t('task.proposedAssignee') }}: {{ task.proposedAssigneeName }}</span>
                           <RunnerRunChip v-if="task.run" :run="task.run" />
@@ -477,6 +478,7 @@ useLiveEvents((e) => {
                             @click="openSession(task)"
                           >{{ t('runners.session.open') }}</v-btn>
                           <StatusChip v-if="waitingFor(task) === 'runner'" kind="waiting" value="runner" size="x-small" data-testid="waiting-runner" />
+                          <span v-if="waitingFor(task) === 'runner' && task.waitReasons?.length" class="text-caption" data-testid="waiting-reason">{{ waitSummary({ reasons: task.waitReasons, state: 'queued' }, t) }}</span>
                           <StatusChip v-else-if="waitingFor(task) === 'ai'" kind="waiting" value="ai" size="x-small" data-testid="waiting-ai" />
                           <AiStatus v-if="task.aiStatus" :task="task" :can-retry="canManage && isActive" :can-override="(canManage || isDev) && isActive" @retried="load" />
                         </div>
@@ -490,7 +492,7 @@ useLiveEvents((e) => {
                         />
                       </div>
                       <div class="wi-task__side">
-                        <StatusChip kind="task" :value="task.state" size="x-small" data-testid="task-state" />
+                        <StatusChip kind="task" :value="shownTaskState(task)" size="x-small" data-testid="task-state" />
                         <div v-if="showConfirm(task) || showAssign(task)" class="wi-task__actions">
                           <v-btn v-if="showAssign(task)" size="small" variant="text" color="primary" data-testid="assign-toggle" @click="openAssign(task)">
                             {{ waitingForAi(task) ? t('workItems.assignToPerson') : (task.assigneeId || task.proposedAssigneeId ? t('todo.changePerson') : t('task.assign')) }}
@@ -661,7 +663,7 @@ useLiveEvents((e) => {
 
       <RunnerSessionDialog
         v-model="sessionOpen"
-        :source="sessionTask ? { kind: 'task', id: sessionTask.id } : null"
+        :source="sessionTask ? sessionSource(sessionTask) : null"
         :subtitle="sessionTask ? localized(sessionTask.title, locale) : null"
       />
 

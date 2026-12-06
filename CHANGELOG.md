@@ -38,6 +38,25 @@ and the extension need no update.
 - **Fix: the workflow editor went blank** on a workflow carrying a policy tag (`production`, …): working out the
   🔒 tasks cloned the editor's reactive copy, which the browser refuses (`DataCloneError`).
 
+## 1.47.2 — 2026-12-06
+
+**A step task shows the runner working on it.** On a work item whose step was being worked by a runner (a workflow
+step with `"capability": "agent"`: its agent task running on a runner), the page said "not started" and
+"unassigned", and the step's chip said "waiting for a free runner". Root cause: a workflow agent step runs as its own
+agent task, and its run is recorded on that agent task (`agent_runs.agent_task_id`), not on the step task; the task
+summary only looked for runs of the task itself, so it found none. The step task itself stays `open` while the agent
+works, by design (the result comes back through it). No migration.
+
+- **The run of a step's agent task counts as the step's run.** The work item page and the task page
+  read a step task's latest run from its own runs and from those of its agent tasks (whichever started last). While
+  it runs, the step shows "In progress · runner <name>" (in Thai "กำลังทำ · runner <name>") instead of "not started"
+  and "unassigned", and the "waiting for a free runner" chip goes away. The session button opens the agent task's
+  session.
+- **Waiting shows why.** An AI step task still waiting for a runner now shows the same reason the runner queue gives
+  (no runner online, runners paused, a budget used up, and so on), under its "waiting for a free runner" chip.
+- **Live.** Run claims, heartbeats and ends already notify the work item, so both pages update without a reload, for
+  workflow task runs and agent task runs alike.
+
 ## 1.47.1 — 2026-12-06
 
 **The chat answers a long, many-part request instead of failing.** A long Thai request (five numbered requirements

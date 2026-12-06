@@ -25,6 +25,7 @@ import {
   type RequestStatus,
   type TaskInput,
   type TaskRunSummary,
+  type WaitReason,
   type TemplateTask,
   type WorkItemStep,
   type StepFilesState,
@@ -41,7 +42,7 @@ import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
 import { sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
-import { agentRuns, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, workflowTemplates, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, workflowTemplates, workItems } from '../db/schema.js'
 
 type Conn = Db | Tx
 type TaskRow = typeof tasks.$inferSelect
@@ -188,37 +189,89 @@ async function parkedTasks(db: Conn, taskIds: string[]): Promise<Set<string>> {
   return new Set(rows.map((r) => r.id))
 }
 
-/** The latest runner run of each task (work item detail, staff only). */
+/**
+ * The latest runner run of each task (work item detail, task detail; staff only): the task's own runs, and the runs
+ * of the agent tasks a workflow step opened for it (`agent_tasks.task_id`, 1.47.2). A workflow agent step's runner
+ * works the agent task, not the step task, so before this the step showed no run and "waiting for a runner" while it
+ * ran. `agentTaskId` names the agent task when the run is one of those.
+ */
 async function latestRuns(db: Conn, taskIds: string[]): Promise<Map<string, TaskRunSummary>> {
   if (!taskIds.length) return new Map()
-  const rows = await db
-    .selectDistinctOn([agentRuns.taskId], {
-      taskId: agentRuns.taskId,
-      state: agentRuns.state,
-      runnerName: runners.name,
-      heartbeatAt: agentRuns.heartbeatAt,
-      branch: agentRuns.branch,
-      error: agentRuns.error,
-      runId: agentRuns.id,
-      leaseExpiresAt: agentRuns.leaseExpiresAt,
-      holdUntil: agentRuns.holdUntil,
-    })
+  const cols = {
+    state: agentRuns.state,
+    runnerName: runners.name,
+    heartbeatAt: agentRuns.heartbeatAt,
+    branch: agentRuns.branch,
+    error: agentRuns.error,
+    runId: agentRuns.id,
+    leaseExpiresAt: agentRuns.leaseExpiresAt,
+    holdUntil: agentRuns.holdUntil,
+    startedAt: agentRuns.startedAt,
+  }
+  const own = await db
+    .selectDistinctOn([agentRuns.taskId], { taskId: agentRuns.taskId, agentTaskId: sql<string | null>`null`, ...cols })
     .from(agentRuns)
     .innerJoin(runners, eq(runners.id, agentRuns.runnerId))
     .where(inArray(agentRuns.taskId, taskIds))
     .orderBy(agentRuns.taskId, desc(agentRuns.startedAt), desc(agentRuns.id))
+  const viaAgent = await db
+    .selectDistinctOn([agentTasks.taskId], { taskId: agentTasks.taskId, agentTaskId: agentTasks.id, ...cols })
+    .from(agentRuns)
+    .innerJoin(agentTasks, eq(agentTasks.id, agentRuns.agentTaskId))
+    .innerJoin(runners, eq(runners.id, agentRuns.runnerId))
+    .where(inArray(agentTasks.taskId, taskIds))
+    .orderBy(agentTasks.taskId, desc(agentRuns.startedAt), desc(agentRuns.id))
+  const latest = new Map<string, (typeof own)[number]>()
+  for (const r of [...own, ...viaAgent]) {
+    const known = latest.get(r.taskId!)
+    if (!known || r.startedAt > known.startedAt) latest.set(r.taskId!, r)
+  }
   return new Map(
-    rows.map((r) => [
+    [...latest.values()].map((r) => [
       r.taskId!,
-      { state: r.state as TaskRunSummary['state'], runnerName: r.runnerName, heartbeatAt: r.heartbeatAt.toISOString(), branch: r.branch,
+      {
+        state: r.state as TaskRunSummary['state'],
+        runnerName: r.runnerName,
+        heartbeatAt: r.heartbeatAt.toISOString(),
+        branch: r.branch,
         error: r.state === 'failed' ? r.error : null,
         runId: r.runId,
         leaseExpiresAt: r.leaseExpiresAt.toISOString(),
         holdUntil: r.holdUntil?.toISOString() ?? null,
+        ...(r.agentTaskId ? { agentTaskId: r.agentTaskId } : {}),
       },
     ]),
   )
 }
+
+/**
+ * Why each waiting runner task of a work item waits (1.47.2): the runner queue's reasons, as a claim would decide
+ * them, for the step tasks that wait for a runner (their own workflow run, or the agent task a step opened). Only
+ * computed when some task may be waiting: the queue reads every runner.
+ */
+async function waitReasonsOf(db: Conn, me: Me, workItemId: string, candidates: string[]): Promise<Map<string, WaitReason[]>> {
+  if (!candidates.length || !me.isStaff) return new Map()
+  const { runnerQueue } = await import('../runners/queue.js')
+  const queue = await runnerQueue(db as Db, me)
+  const items = queue.items.filter((i) => i.workItemId === workItemId && i.state !== 'running')
+  const agentIds = items.filter((i) => i.kind === 'agent').map((i) => i.id)
+  const stepOf = new Map(
+    agentIds.length
+      ? (await db.select({ id: agentTasks.id, taskId: agentTasks.taskId }).from(agentTasks).where(inArray(agentTasks.id, agentIds))).map((r) => [r.id, r.taskId])
+      : [],
+  )
+  const out = new Map<string, WaitReason[]>()
+  const wanted = new Set(candidates)
+  for (const i of items) {
+    const taskId = i.kind === 'workflow' ? i.id : stepOf.get(i.id)
+    if (taskId && wanted.has(taskId) && !out.has(taskId)) out.set(taskId, i.reasons)
+  }
+  return out
+}
+
+/** An open, unassigned AI task with a runner capability and no live run: it may be waiting for a runner. */
+const mayWaitForRunner = (t: { executor: string; assigneeId: string | null; state: string; capability: string | null }, run: TaskRunSummary | undefined) =>
+  t.executor === 'ai' && !t.assigneeId && t.state === 'open' && !!t.capability && run?.state !== 'running'
 
 function toTask(row: TaskRow, def: WorkflowTemplateDef | undefined, who: Map<string, string>, ai: Map<string, AiState>): Task {
   const tt = templateTask(def, row)
@@ -578,12 +631,20 @@ export async function getWorkItemDetail(db: Conn, me: Me, id: string): Promise<W
   const ai = await aiStates(db, taskRows.map((row) => ({ row, def })))
   const runs = await latestRuns(db, taskRows.map((t) => t.id))
   const parked = await parkedTasks(db, taskRows.map((t) => t.id))
+  const built = taskRows.map((t) => toTask(t, def, who, ai))
+  const reasons = await waitReasonsOf(db, me, id, built.filter((t) => mayWaitForRunner(t, runs.get(t.id))).map((t) => t.id))
   const files = new Map<string, StepFilesState | null>()
   for (const t of taskRows) files.set(t.id, await taskFilesState(db, t, def))
   return WorkItemDetail.parse({
     ...toWorkItem(r, await advanceState(db, [r])),
     steps,
-    tasks: taskRows.map((t) => ({ ...toTask(t, def, who, ai), run: runs.get(t.id) ?? null, parked: parked.has(t.id), stepFiles: files.get(t.id) ?? null })),
+    tasks: built.map((t) => ({
+      ...t,
+      run: runs.get(t.id) ?? null,
+      parked: parked.has(t.id),
+      stepFiles: files.get(t.id) ?? null,
+      ...(reasons.has(t.id) ? { waitReasons: reasons.get(t.id) } : {}),
+    })),
     defect: await defectView(db, id),
     sendBackOptions: await sendBackOptions(db, def, r.w),
   })
@@ -672,7 +733,8 @@ export async function getTask(db: Conn, me: Me, id: string): Promise<TaskWithCon
   const [row] = await db.select().from(tasks).where(eq(tasks.id, t.id))
   const [tpl] = row ? await db.select({ definition: workflowTemplates.definition }).from(workItems).innerJoin(workflowTemplates, eq(workflowTemplates.id, workItems.templateId)).where(eq(workItems.id, row.workItemId)) : []
   const stepFiles = row && tpl ? await taskFilesState(db, row, tpl.definition as WorkflowTemplateDef) : null
-  return { ...t, run: runs.get(t.id) ?? null, parked: parked.has(t.id), stepFiles }
+  const reasons = mayWaitForRunner(t, runs.get(t.id)) ? await waitReasonsOf(db, me, t.workItemId, [t.id]) : new Map<string, WaitReason[]>()
+  return { ...t, run: runs.get(t.id) ?? null, parked: parked.has(t.id), stepFiles, ...(reasons.has(t.id) ? { waitReasons: reasons.get(t.id) } : {}) }
 }
 
 export async function getTodo(db: Conn, me: Me): Promise<Todo> {

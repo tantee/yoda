@@ -451,6 +451,7 @@
     "timeline": "Timeline",
     "attempt": "Attempt {n}",
     "executorAi": "AI",
+    "workingRunner": "In progress · runner {name}",
     "waitingForAi": "Waiting for AI",
     "assignToPerson": "Assign to person",
     "cancel": "Cancel work item",

@@ -451,6 +451,7 @@
     "timeline": "ไทม์ไลน์",
     "attempt": "ครั้งที่ {n}",
     "executorAi": "AI",
+    "workingRunner": "กำลังทำ · runner {name}",
     "waitingForAi": "รอ AI",
     "assignToPerson": "มอบหมายให้บุคคล",
     "cancel": "ยกเลิกงาน",
