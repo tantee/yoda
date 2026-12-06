@@ -1,0 +1,151 @@
+import type { Attachment, DeployData, DesignData, IntakeData, RequirementsData, TaskInput, TaskWithContext, TestCasesData } from '@yoda/shared'
+import { describe, expect, it } from 'vitest'
+import AcceptanceForm from '../app/components/task/AcceptanceForm.vue'
+import CodeReviewForm from '../app/components/task/CodeReviewForm.vue'
+import DeployForm from '../app/components/task/DeployForm.vue'
+import DesignForm from '../app/components/task/DesignForm.vue'
+import IntakeForm from '../app/components/task/IntakeForm.vue'
+import TestCasesForm from '../app/components/task/TestCasesForm.vue'
+import TaskViewEditor from '../app/components/workflow/TaskViewEditor.vue'
+import { checklistCases } from '../app/utils/testCases'
+import { designSections, drawable, drawnDiagram, formViewOf, galleryImages, INTAKE_INPUT, initialViewData, mergeDraft } from '../app/utils/taskView'
+import { render } from './support/render'
+
+const input = (over: Partial<TaskInput> = {}): TaskInput =>
+  ({ templateTaskKey: 'x', kind: null, title: { th: 'x', en: 'x' }, executor: 'human', result: { text: '', attachmentIds: [] }, attachments: [], ...over }) as TaskInput
+type T = Pick<TaskWithContext, 'view' | 'type' | 'inputs' | 'checklist'> & Partial<Pick<TaskWithContext, 'delivery'>>
+const task = (over: Partial<T> = {}): T => ({ view: 'text', type: 'human', inputs: [], checklist: [], ...over })
+const file = (id: string, contentType: string, fileName = `${id}.png`) => ({ id, contentType, fileName }) as Attachment
+
+const reqs: RequirementsData = {
+  view: 'requirements',
+  version: 1,
+  stories: [{ id: 'US-1', role: 'r', want: 'w', so: 's', ac: [{ id: 'AC-1.1', text: 'one' }, { id: 'AC-1.2', text: 'two' }] }],
+  outOfScope: [],
+  openQuestions: [],
+}
+
+describe('phase C start data', () => {
+  it('intake: the confirmed summary as chips and its gaps, else the chips to fill', () => {
+    const summary = input({ templateTaskKey: INTAKE_INPUT, result: { text: 'ระบบ / System:\n> OPD', attachmentIds: [], missing: ['how many clinics'] } })
+    const data = initialViewData(task({ view: 'intake', type: 'approval', inputs: [summary] }), false, { lang: 'en' }) as IntakeData
+    expect(data.fields).toEqual([{ key: 'system', label: 'System', value: 'OPD' }])
+    expect(data.gaps).toEqual([{ text: 'how many clinics', ask: true }])
+    const blank = initialViewData(task({ view: 'intake', type: 'approval' }), false, { lang: 'th', intakeChips: [{ key: 'system', label: 'ระบบ' }] }) as IntakeData
+    expect(blank.fields).toEqual([{ key: 'system', label: 'ระบบ', value: '' }])
+  })
+  it('test cases: an earlier form, else one case per criterion, else one empty case', () => {
+    const fromReqs = initialViewData(task({ view: 'test-cases', inputs: [input({ result: { text: '', attachmentIds: [], data: reqs } })] }), false) as TestCasesData
+    expect(fromReqs.cases.map(c => c.ac)).toEqual([['AC-1.1'], ['AC-1.2']])
+    expect((initialViewData(task({ view: 'test-cases' }), false) as TestCasesData).cases.map(c => c.id)).toEqual(['TC-1'])
+  })
+  it('deploy starts from the default steps; acceptance from what was agreed, keeping ticks of a draft', () => {
+    const d = initialViewData(task({ view: 'deploy' }), false, { lang: 'th', deploySteps: ['backup', 'run'] }) as DeployData
+    expect(d.steps).toEqual([{ text: 'backup', doneAt: null }, { text: 'run', doneAt: null }])
+    const t = task({ view: 'acceptance', type: 'approval', delivery: { items: ['a', 'b'], outOfScope: [] } })
+    const fresh = initialViewData(t, true)
+    expect(fresh).toEqual({ view: 'acceptance', version: 1, items: [{ text: 'a', ok: false }, { text: 'b', ok: false }], tried: false })
+    const merged = mergeDraft(fresh, { view: 'acceptance', version: 1, items: [{ text: 'b', ok: true }, { text: 'gone', ok: true }], tried: true })
+    expect(merged).toEqual({ view: 'acceptance', version: 1, items: [{ text: 'a', ok: false }, { text: 'b', ok: true }], tried: true })
+  })
+  it('design: an earlier design form’s diagram carries over; every decision view has a form', () => {
+    const diagram = { nodes: [{ id: 'B1', label: 'a' }, { id: 'B2', label: 'b' }], edges: [] }
+    const earlier = input({ result: { text: '', attachmentIds: [], data: { view: 'design', version: 1, sections: [], diagram } } })
+    expect((initialViewData(task({ view: 'design', type: 'approval', inputs: [earlier] }), false) as DesignData).diagram).toEqual(diagram)
+    for (const v of ['design', 'code-review', 'intake', 'acceptance'] as const) expect(formViewOf(task({ view: v, type: 'review' }), false)).toBe(v)
+  })
+})
+
+describe('phase C helpers', () => {
+  it('splits a design by its headings, overview first', () => {
+    const parts = designSections('intro\n## หน้าจอ\nscreen A\n### Data model\ntable\n## API ที่เชื่อม\nGET /x\n## ความเสี่ยงของข้อมูล\nPDPA\n## Other\nmore')
+    expect(parts).toEqual({ overview: 'intro', screens: 'screen A', data: 'table', api: 'GET /x', risks: 'PDPA\n## Other\nmore' })
+  })
+  it('shows image files of the inputs and the result only, once each', () => {
+    const shots = galleryImages([input({ attachments: [file('a', 'image/png'), file('b', 'text/plain', 'b.txt'), file('c', 'image/svg+xml')] })], [file('a', 'image/png'), file('d', 'image/jpeg')])
+    expect(shots.map(a => a.id)).toEqual(['a', 'c', 'd'])
+  })
+  it('draws a diagram with two labelled boxes, arrows between them only', () => {
+    const d = { nodes: [{ id: 'B1', label: 'a' }, { id: 'B2', label: ' ' }, { id: 'B3', label: 'c' }], edges: [{ from: 'B1', to: 'B2', label: null }, { from: 'B1', to: 'B3', label: null }] }
+    expect(drawable(d)).toBe(true)
+    expect(drawnDiagram(d).edges).toEqual([{ from: 'B1', to: 'B3', label: null }])
+    expect(drawable({ nodes: [{ id: 'B1', label: 'a' }], edges: [] })).toBe(false)
+  })
+  it('testing reads a test-case form’s cases as they were written', () => {
+    const data: TestCasesData = { view: 'test-cases', version: 1, cases: [{ id: 'TC-7', title: 'จอง\nนัด', steps: '', expected: '', priority: 'high', ac: [], uat: true }] }
+    expect(checklistCases([input({ kind: 'test-cases', result: { text: '', attachmentIds: [], data } })], false)).toEqual([{ id: 'TC-7', title: 'จอง นัด', uat: true }])
+  })
+})
+
+describe('phase C forms', () => {
+  it('IntakeForm marks an empty chip and lists the gaps', async () => {
+    const html = await render(IntakeForm, { modelValue: { view: 'intake', version: 1, fields: [{ key: 'a', label: 'ระบบ', value: 'OPD' }, { key: 'b', label: 'ผู้ใช้', value: '' }], gaps: [{ text: 'กี่คลินิก', ask: true }] } })
+    expect(html.split('data-testid="intake-chip"').length - 1).toBe(2)
+    expect(html.split('ik__chip--empty').length - 1).toBe(1)
+    expect(html).toContain('data-testid="intake-gap"')
+  })
+  it('DesignForm shows the sections with their verdicts, the gallery and the diagram editor', async () => {
+    const html = await render(DesignForm, {
+      modelValue: { view: 'design', version: 1, sections: [{ key: 'overview', verdict: 'ok', comment: '' }], diagram: null },
+      designText: '## ภาพรวม\nนัดผ่าน LINE',
+      images: [file('a', 'image/png', 'login.png')],
+    })
+    for (const k of ['overview', 'screens', 'data', 'api', 'risks']) expect(html).toContain(`data-testid="design-tab-${k}"`)
+    expect(html).toContain('data-testid="design-verdict-ok"')
+    expect(html).toContain('data-testid="design-node-add"')
+    expect(html).not.toContain('v-html')
+  })
+  it('TestCasesForm shows the coverage of the criteria', async () => {
+    const html = await render(TestCasesForm, { modelValue: { view: 'test-cases', version: 1, cases: [{ id: 'TC-1', title: 't', steps: '', expected: '', priority: 'medium', ac: ['AC-1.1'], uat: false }] }, requirements: reqs })
+    expect(html.split('data-testid="test-coverage-ok"').length - 1).toBe(1)
+    expect(html.split('data-testid="test-coverage-missing"').length - 1).toBe(1)
+  })
+  it('CodeReviewForm links only http(s) merge requests and lists the changed files', async () => {
+    const mr = (iid: number, url: string) => ({ id: crypto.randomUUID(), repoId: crypto.randomUUID(), mrIid: iid, title: `MR ${iid}`, url, state: 'opened', sourceBranch: 'b', pipeline: 'failed', updatedAt: '', changedFiles: ['src/a.ts'] })
+    const html = await render(CodeReviewForm, {
+      modelValue: { view: 'code-review', version: 1, checks: ['tests'], comments: [{ file: 'src/a.ts', line: 3, text: 'fix' }] },
+      workItemId: crypto.randomUUID(),
+      code: { repos: [], issues: [], connected: true, imported: null, mergeRequests: [mr(1, 'https://git.example/mr/1'), mr(2, 'javascript:alert(1)')] },
+    })
+    expect(html).toContain('href="https://git.example/mr/1"')
+    expect(html).not.toContain('javascript:')
+    expect(html.split('data-testid="code-review-mr"').length - 1).toBe(2)
+    expect(html).toContain('data-testid="code-review-file"')
+    expect(html).toContain('data-testid="code-review-comment"')
+  })
+  it('DeployForm shows approvals, timed steps and only safe links', async () => {
+    const html = await render(DeployForm, {
+      modelValue: { view: 'deploy', version: 1, steps: [{ text: 'backup', doneAt: '2026-12-07T03:00:00Z' }, { text: 'run', doneAt: null }], links: [{ title: 'CI', url: 'https://ci.example/1' }], rollback: null },
+      inputs: [input({ templateTaskKey: 'approve-window', result: { text: '', attachmentIds: [], decision: 'approve' } })],
+    })
+    expect(html).toContain('data-testid="deploy-approvals"')
+    expect(html.split('data-testid="deploy-step"').length - 1).toBe(2)
+    expect(html.split('data-testid="deploy-step-at"').length - 1).toBe(1)
+    expect(html).toContain('href="https://ci.example/1"')
+    expect(html).toContain('rel="noopener noreferrer"')
+  })
+  it('AcceptanceForm lists what was delivered and what is out of scope', async () => {
+    const html = await render(AcceptanceForm, { modelValue: { view: 'acceptance', version: 1, items: [{ text: 'นัดผ่าน LINE', ok: true }], tried: false }, outOfScope: ['ชำระเงิน'], title: 'งาน' })
+    expect(html).toContain('นัดผ่าน LINE')
+    expect(html).toContain('data-testid="acceptance-out"')
+    expect(html).toContain('data-testid="acceptance-tried"')
+  })
+  it('TaskViewEditor offers only views that fit and edits the checklist and example', async () => {
+    const base = { key: 'check', type: 'human', role: 'QC', title: { th: 'x', en: 'x' }, instructions: { th: 'x', en: 'x' }, dependsOn: [] }
+    const html = await render(TaskViewEditor, { task: { ...base, checklist: [{ th: 'ก', en: 'a' }], briefing: false }, readonly: false })
+    expect(html).toContain('data-testid="task-view"')
+    expect(html.split('data-testid="task-checklist-item"').length - 1).toBe(1)
+    expect(html).toContain('data-testid="task-example-th"')
+  })
+})
+
+describe('phase C pages render no raw HTML', () => {
+  it('none of the new components uses v-html or innerHTML', async () => {
+    const { readFileSync } = await import('node:fs')
+    const files = ['task/IntakeForm', 'task/DesignForm', 'task/TestCasesForm', 'task/CodeReviewForm', 'task/DeployForm', 'task/AcceptanceForm', 'workflow/TaskViewEditor', 'todo/TestChecklist']
+    for (const f of files) {
+      const src = readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8')
+      expect(src, f).not.toMatch(/v-html|innerHTML/)
+    }
+  })
+})

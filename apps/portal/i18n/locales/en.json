@@ -465,7 +465,14 @@
       "reportFailed": "Failed: {ids}. Report each defect with @:{'tester.name'}, choosing this work item as the one being tested.",
       "tester": "@:{'tester.name'}",
       "workItem": "The work item",
-      "evidence": "Attach the evidence (screenshots, recordings, logs) below. The checklist and your comment go back as the result."
+      "evidence": "Attach the evidence (screenshots, recordings, logs) below. The checklist and your comment go back as the result.",
+      "file": "File",
+      "defect": "Defect",
+      "linkEvidence": "Evidence",
+      "files": "Files of this result",
+      "defects": "Defects found testing this item",
+      "reportDefect": "Report a defect",
+      "evidenceLink": "Attach screenshots below, then link them to a case with Evidence; defects you report with @:{'tester.name'} can be linked too."
     },
     "panelError": {
       "status": "Could not load the AI status",
@@ -5535,7 +5542,6 @@
     },
     "view": "Task page",
     "viewHint": "Automatic: {view}",
-    "viewLater": "text for now",
     "viewName": {
       "text": "Text",
       "intake": "Intake",
@@ -5550,7 +5556,29 @@
       "acceptance": "Acceptance"
     },
     "repeatPerPhase": "Repeat per phase",
-    "repeatPerPhaseHint": "When the item has a confirmed phase plan, this step runs once per phase, each in its own work item, branch and merge request."
+    "repeatPerPhaseHint": "When the item has a confirmed phase plan, this step runs once per phase, each in its own work item, branch and merge request.",
+    "viewSection": "Task page",
+    "briefing": "AI briefing",
+    "briefingHint": "Off: the person sees the plain briefing only (ask AI stays).",
+    "checklist": "Done when (ticked by hand)",
+    "checklistHint": "Up to 10 items, shown with the checks of the {view} page.",
+    "addChecklist": "Add an item",
+    "example": "Example of a good result",
+    "exampleHint": "Shown to the person doing the task. Empty: the page's own example.",
+    "removeItem": "Remove",
+    "viewAbout": {
+      "text": "A text box and attachments",
+      "intake": "The request summary as chips and the gaps to ask about",
+      "requirements": "User stories with acceptance criteria",
+      "questions": "The requester answers each question",
+      "design": "A verdict per part of the design, screens and a diagram",
+      "test-cases": "Test cases with their criteria",
+      "code-review": "Changed files, a checklist and comments for the AI",
+      "verify": "Pass or fail per test case, with evidence",
+      "approval": "The evidence, then approve or not",
+      "deploy": "A timed runbook, links and rollback",
+      "acceptance": "The requester ticks what was delivered"
+    }
   },
   "workflowReport": {
     "open": "Overview",
@@ -6522,6 +6550,36 @@
         "text": "Approved: the tests passed and the risk is low. Please deploy after 18:00.",
         "tip1": "Look at the test results before approving.",
         "tip2": "When not approving, say what must change."
+      },
+      "intake": {
+        "text": "System: OPD appointments. Urgency: normal. Wanted by: end of March. Asked the requester: how many clinics use it?",
+        "tip1": "Fill what the requester told you; never guess a date.",
+        "tip2": "Ask only what you need to start."
+      },
+      "design": {
+        "text": "Data: has comments: the appointment table needs an index on clinic and date. Risks: feasible.",
+        "tip1": "A comment says what to change, not only that something is wrong.",
+        "tip2": "Draw the flow when words get long."
+      },
+      "test-cases": {
+        "text": "TC-4 Cancel an appointment: open My appointments, press Cancel, confirm. Expected: the slot is free again and a LINE message is sent. Covers AC-3.1.",
+        "tip1": "One thing to check per case.",
+        "tip2": "Write the expected result so anyone can tell pass from fail."
+      },
+      "code-review": {
+        "text": "src/appointments/cancel.ts:88: the log line prints the patient's HN; log the appointment id instead.",
+        "tip1": "Point at the file and line.",
+        "tip2": "Say what to do, so the AI can fix it in one round."
+      },
+      "deploy": {
+        "text": "10:02 backup taken · 10:05 pipeline started · 10:14 smoke check passed · release notes linked.",
+        "tip1": "Tick each step when you do it, not at the end.",
+        "tip2": "A rollback always gets a reason."
+      },
+      "acceptance": {
+        "text": "Booking through LINE works; I tried two clinics. The reminder message is not there yet.",
+        "tip1": "Try it before you accept.",
+        "tip2": "Say exactly what is missing."
       }
     },
     "how": {
@@ -6563,6 +6621,44 @@
         "s1": "Read the brief and the earlier work",
         "s2": "Do the work",
         "s3": "Write what you did and attach the evidence"
+      },
+      "intake": {
+        "s1": "Read the requester's own words below",
+        "s2": "Check each field of the summary; fix or fill the dashed ones",
+        "s3": "Tick the gaps to ask the requester",
+        "s4": "Accept, or send it back with what you need"
+      },
+      "design": {
+        "s1": "Read the design part by part",
+        "s2": "Look at the screens and the diagram",
+        "s3": "Give each part a verdict, with a comment when it is not simply feasible",
+        "s4": "Approve, or send it back"
+      },
+      "test-cases": {
+        "s1": "Start from the acceptance criteria",
+        "s2": "Write one case per thing to check: steps and the expected result",
+        "s3": "Mark the cases the requester should try as UAT",
+        "s4": "Check that every criterion is covered, then send"
+      },
+      "code-review": {
+        "s1": "Open the merge request and look at the changed files",
+        "s2": "Go through the checklist",
+        "s3": "Write a comment for each thing the AI must fix, with its file and line",
+        "s4": "Approve, or send the comments to the AI"
+      },
+      "deploy": {
+        "s1": "Check that the release is approved",
+        "s2": "Follow the runbook and tick each step as you do it",
+        "s3": "Add the links (pipeline, release notes)",
+        "s4": "If it goes wrong, roll back and record why"
+      },
+      "acceptance": {
+        "requester": {
+          "s1": "Read what was delivered",
+          "s2": "Try it",
+          "s3": "Tick what works",
+          "s4": "Accept it, or say what is not there yet"
+        }
       }
     },
     "next": {
@@ -6584,7 +6680,13 @@
       "verify": "Test cases",
       "text": "Text",
       "requesterText": "Write freely",
-      "textHint": "Anything you write here is added below the form's content."
+      "textHint": "Anything you write here is added below the form's content.",
+      "intake": "Request",
+      "design": "Design review",
+      "test-cases": "Test cases",
+      "code-review": "Code review",
+      "deploy": "Runbook",
+      "acceptance": "Delivery"
     },
     "requirements": {
       "stories": "User stories",
@@ -6627,7 +6729,8 @@
       "empty": "(empty)",
       "unmet": "{n} item(s) not done yet:",
       "back": "Back to edit",
-      "sendAnyway": "Send anyway"
+      "sendAnyway": "Send anyway",
+      "approveAnyway": "Approve anyway"
     },
     "draft": {
       "saved": "Draft saved {time}",
@@ -6645,7 +6748,8 @@
         "budget": "This month's AI budget is used up, so this is the plain briefing",
         "unavailable": "AI is not set up, so this is the plain briefing",
         "limit": "This task has had its 3 briefings today",
-        "failed": "The AI briefing failed; you can try again"
+        "failed": "The AI briefing failed; you can try again",
+        "off": "This workflow turns the AI briefing off for this task"
       },
       "noAi": "No AI",
       "pending": "Summarizing…",
@@ -6675,6 +6779,150 @@
         "failed": "The AI could not answer; try again",
         "personLimit": "You have asked 100 questions today"
       }
+    },
+    "intake": {
+      "summary": "Request summary",
+      "summaryHint": "From what the requester confirmed with the assistant. Press a field to fix it; a dashed one is still empty.",
+      "editChip": "Edit {label}",
+      "missingValue": "not given",
+      "noSummary": "There is no confirmed summary for this request: write what you need in the text tab.",
+      "gaps": "Still missing",
+      "gapsHint": "The ticked ones go to the requester as questions with your decision.",
+      "askThis": "Ask the requester",
+      "addGap": "Add something missing",
+      "chip": {
+        "type": "Type",
+        "system": "System",
+        "requester": "Requester",
+        "urgency": "Urgency",
+        "users": "Users",
+        "wantedBy": "Wanted by"
+      }
+    },
+    "design": {
+      "sections": "Parts of the design",
+      "section": {
+        "overview": "Overview",
+        "screens": "Screens",
+        "data": "Data",
+        "api": "APIs and connected systems",
+        "risks": "Risks"
+      },
+      "verdict": {
+        "ok": "Feasible",
+        "comments": "Has comments",
+        "no": "Not feasible"
+      },
+      "noVerdict": "No verdict yet",
+      "verdictOf": "Verdict on {part}",
+      "comment": "Comment",
+      "noText": "The design says nothing under this heading.",
+      "noImages": "No screen pictures yet. A runner's UI mockup, or images attached to the design, show here.",
+      "openImage": "Open {name}",
+      "diagram": "Diagram",
+      "diagramHint": "A small picture of the flow or the parts: up to 10 boxes and 12 arrows.",
+      "boxes": "Boxes",
+      "boxLabel": "Label of {id}",
+      "addBox": "Add a box",
+      "arrows": "Arrows",
+      "from": "From",
+      "to": "To",
+      "arrowLabel": "Label",
+      "addArrow": "Add an arrow"
+    },
+    "testCases": {
+      "coverage": "Acceptance criteria covered",
+      "coverageAll": "All {total} criteria have a case.",
+      "coverageMissing": "{n} of {total} criteria have no case yet; press one to add a case for it.",
+      "cases": "Test cases",
+      "casesHint": "One thing to check per case. Testing reads these as its checklist.",
+      "title": "Test case",
+      "steps": "Steps",
+      "expected": "Expected result",
+      "priorityLabel": "Priority",
+      "priority": {
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low"
+      },
+      "criteria": "Criteria",
+      "uat": "For the requester (UAT)",
+      "add": "Add a case",
+      "remove": "Remove {id}"
+    },
+    "codeReview": {
+      "changes": "What changed",
+      "loadFailed": "The merge requests could not be loaded.",
+      "noMrs": "There is no merge request for this work yet.",
+      "pipeline": "Pipeline: {status}",
+      "pipelineStatus": {
+        "none": "none",
+        "pending": "waiting",
+        "running": "running",
+        "success": "passed",
+        "failed": "failed",
+        "canceled": "canceled"
+      },
+      "files": "{n} files changed",
+      "noFiles": "The file list is not known yet.",
+      "allFiles": "Show all {n} files",
+      "comment": "Comment",
+      "commentOn": "Comment on {file}",
+      "checklist": "Checklist",
+      "check": {
+        "design": "Matches the design",
+        "tests": "Has tests",
+        "noPatientData": "No patient data in logs",
+        "pipeline": "Pipeline passed"
+      },
+      "comments": "Comments for the AI to fix",
+      "commentsHint": "Each goes back to the AI implementer as feedback when you press \"Send to the AI\".",
+      "file": "File",
+      "line": "Line",
+      "commentText": "What to fix",
+      "addComment": "Add a comment",
+      "sendToAi": "Send {n} comments to the AI",
+      "sendReason": "Please fix the {n} comments below."
+    },
+    "deploy": {
+      "approved": "Approved: {title}",
+      "notApproved": "Not approved: {title}",
+      "runbook": "Runbook",
+      "runbookHint": "Tick each step as you do it: the time is recorded.",
+      "count": "{done} of {total} done",
+      "step": "Step",
+      "addStep": "Add a step",
+      "links": "Links",
+      "linksHint": "Pipeline, release notes, rollback plan. Only http and https links.",
+      "linkTitle": "Name",
+      "linkUrl": "Address",
+      "linkInvalid": "Use an http or https address",
+      "addLink": "Add",
+      "rollback": "Roll back…",
+      "editRollback": "Edit the rollback",
+      "clearRollback": "Remove the rollback",
+      "rolledBack": "Rolled back at {time}",
+      "rollbackTitle": "Roll back",
+      "rollbackHint": "Record that the change was rolled back and why. It goes with the result.",
+      "rollbackReason": "Why",
+      "rollbackSave": "Record the rollback",
+      "default": {
+        "s1": "Take a backup",
+        "s2": "Announce the change window",
+        "s3": "Run the deployment pipeline",
+        "s4": "Run the smoke check",
+        "s5": "Announce that it is done"
+      }
+    },
+    "acceptance": {
+      "what": "Delivered",
+      "items": "What you get",
+      "itemsHint": "Tick each one that works for you.",
+      "noItems": "Read what was delivered below, then tell us whether it works.",
+      "outOfScope": "Not included, as agreed",
+      "try": "Try it",
+      "tryHint": "Use it the way you will every day before you accept.",
+      "tried": "I tried it"
     }
   },
   "phases": {

@@ -16,6 +16,7 @@ import {
   NO_ADAPTATIONS,
   floorApprovalKeys,
   isExtensionOnlyTemplate,
+  cleanViewData,
   composeResultText,
   findTemplateTask,
   viewMisfit,
@@ -79,7 +80,7 @@ import {
   notifyTaskAssigned,
 } from '../notifications/service.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
-import { blockingDefectCount } from '../test-env/defects.js'
+import { blockingDefectCount, foundDefects } from '../test-env/defects.js'
 import { getTestEnvironment, NO_TEST_ENVIRONMENT_RESULT } from '../test-env/service.js'
 import { agentTaskSkipped, queueWorkflowAgentTask, skippedResult } from '../agent-tasks/workflow.js'
 import { cancelPhases, finishPhaseItem, maybeStartPlanning, phasedStepComplete, phaseItemPassed, phaseTurn, redoPhases } from './phases.js'
@@ -1125,9 +1126,13 @@ async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: Ta
   const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
   const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
   if (!tt || viewMisfit(tt, data.view)) throw new HttpError(422, { error: 'view_mismatch' })
-  const text = composeResultText(data, result.text, lang, result.decision)
+  // Evidence only from this result's files and the defects found testing this item (task views phase C).
+  const wantsDefects = data.view === 'verify' && data.cases.some((c) => c.defects?.length)
+  const defectIds = wantsDefects ? (await foundDefects(tx, item.id)).map((d) => d.workItemId) : []
+  const clean = cleanViewData(data, { attachmentIds: result.attachmentIds ?? [], defectIds })
+  const text = composeResultText(clean, result.text, lang, result.decision)
   if (text.length > 50000) throw new HttpError(422, { error: 'result_too_long' })
-  return { ...result, text, ...(data.view === 'verify' ? { cases: data.cases } : {}) }
+  return { ...result, data: clean, text, ...(clean.view === 'verify' ? { cases: clean.cases } : {}) }
 }
 
 /**

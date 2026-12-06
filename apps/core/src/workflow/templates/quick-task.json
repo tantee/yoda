@@ -16,6 +16,7 @@
           "key": "accept-intake",
           "type": "approval",
           "role": "PM",
+          "view": "intake",
           "title": { "th": "รับเรื่องเข้าระบบ", "en": "Accept the request" },
           "instructions": {
             "th": "ยืนยันว่าเป็นงานเล็กที่ไม่แก้ระบบ แล้วมอบหมายผู้ทำ หากต้องแก้โค้ดหรือเป็นงานของระบบใด ให้ย้ายงานเข้าโครงการนั้น",
@@ -46,6 +47,7 @@
           "key": "do-task",
           "type": "human",
           "role": "BA",
+          "view": "text",
           "title": { "th": "ดำเนินการ", "en": "Do the task" },
           "instructions": {
             "th": "ทำงานตามคำขอ แล้วบันทึกผลหรือแนบหลักฐาน",
@@ -63,6 +65,7 @@
           "key": "accept-delivery",
           "type": "approval",
           "role": "REQUESTER",
+          "view": "acceptance",
           "title": { "th": "ตรวจรับงาน", "en": "Accept the work" },
           "instructions": {
             "th": "ตรวจว่าได้ตามที่ขอ แล้วตรวจรับหรือขอให้แก้ไข",

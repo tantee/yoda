@@ -86,6 +86,8 @@ export type BriefingMaterial = {
   active: boolean
   lang: 'th' | 'en'
   sources: BriefingSource[]
+  /** The template turned the AI briefing off for this task (`briefing: false`, task views §7.5): the plain one shows. */
+  off: boolean
   /** The task and its sources, rendered for the prompt. */
   material: string
   hash: string
@@ -113,6 +115,7 @@ export async function briefingMaterial(db: Db, taskId: string, opts: { maxChars?
   if ((await sensitiveDefectIds(db, [item.id])).has(item.id)) return { withheld: 'sensitive' }
   const def = await db.transaction((tx) => definitionOf(tx, item))
   if (restrictedRequest(item, def)) return { withheld: 'restricted' }
+  const off = def.steps.find((st) => st.key === t.stepKey)?.tasks.find((x) => x.key === t.templateTaskKey)?.briefing === false
 
   const lang: 'th' | 'en' = /[฀-๿]/.test(`${item.title}\n${item.description}`) ? 'th' : 'en'
   const sources: BriefingSource[] = []
@@ -173,7 +176,7 @@ export async function briefingMaterial(db: Db, taskId: string, opts: { maxChars?
   const hash = createHash('sha256')
     .update(JSON.stringify({ v: PROMPT_VERSION, lang, requester, material, sources }))
     .digest('hex')
-  return { taskId, projectId: t.projectId, requester, active: t.state === 'open' || t.state === 'in_progress', lang, sources, material, hash }
+  return { taskId, projectId: t.projectId, requester, active: t.state === 'open' || t.state === 'in_progress', lang, sources, off, material, hash }
 }
 
 const LANGUAGE = { th: 'Thai (technical terms may stay in English)', en: 'English' }
@@ -239,10 +242,15 @@ export async function taskBriefing(deps: BriefingDeps, me: Me, taskId: string, o
     const [t] = await db.select({ role: tasks.role }).from(tasks).where(eq(tasks.id, taskId))
     return plain(t?.role === 'REQUESTER' || m.withheld === 'ai_task' ? null : m.withheld)
   }
+  const aiOk = deps.ai.available('fast')
+  if (m.off) {
+    // No AI briefing for this task (nothing kept from before); ถาม AI stays for staff.
+    await db.delete(taskBriefings).where(eq(taskBriefings.taskId, taskId))
+    return { ...plain(!m.requester && me.isStaff ? 'off' : null), canAsk: !m.requester && me.isStaff && aiOk }
+  }
   const today = bangkokDay()
   const now = new Date()
   let send = false
-  const aiOk = deps.ai.available('fast')
   const out = await db.transaction(async (tx) => {
     await tx.insert(taskBriefings).values({ taskId, state: 'new', hash: '', day: today, runs: 0 }).onConflictDoNothing()
     let [row] = await tx.select().from(taskBriefings).where(eq(taskBriefings.taskId, taskId)).for('update')
@@ -359,7 +367,7 @@ export async function runBriefing(deps: Pick<AppDeps, 'db' | 'ai'>, taskId: stri
   } catch {
     return // the task is gone
   }
-  if ('withheld' in m) {
+  if ('withheld' in m || m.off) {
     // The item became sensitive or restricted (or the project stopped using AI) since: nothing of it is kept.
     await db.delete(taskBriefings).where(eq(taskBriefings.taskId, taskId))
     return

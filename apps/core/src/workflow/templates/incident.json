@@ -27,6 +27,7 @@
           "key": "acknowledge",
           "type": "human",
           "role": "DEV",
+          "view": "intake",
           "title": {
             "th": "รับทราบเหตุขัดข้อง",
             "en": "Acknowledge the incident"
@@ -57,6 +58,7 @@
           "key": "pm-review",
           "type": "approval",
           "role": "PM",
+          "view": "approval",
           "title": {
             "th": "PM ตรวจสอบเหตุขัดข้อง",
             "en": "PM reviews the incident"
@@ -97,6 +99,7 @@
           "key": "restore-service",
           "type": "human",
           "role": "DEV",
+          "view": "text",
           "title": {
             "th": "กู้ระบบ",
             "en": "Restore service"
@@ -134,6 +137,7 @@
           "key": "confirm-restored",
           "type": "human",
           "role": "QC",
+          "view": "verify",
           "title": {
             "th": "ยืนยันว่าระบบกลับมาใช้งานได้",
             "en": "Confirm service is back"
@@ -185,6 +189,7 @@
           "key": "approve-review",
           "type": "approval",
           "role": "PM",
+          "view": "approval",
           "title": {
             "th": "อนุมัติรายงานทบทวน",
             "en": "Approve the review"

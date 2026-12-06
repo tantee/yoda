@@ -24,6 +24,7 @@
           "key": "accept-intake",
           "type": "approval",
           "role": "PM",
+          "view": "intake",
           "title": {
             "th": "รับเรื่องเข้าระบบ",
             "en": "Accept the request"
@@ -51,6 +52,7 @@
           "key": "infra-change",
           "type": "human",
           "role": "OPS",
+          "view": "deploy",
           "title": {
             "th": "ขอและดำเนินการเปลี่ยนแปลง",
             "en": "Request and carry out the change"
@@ -81,6 +83,7 @@
           "key": "confirm-effect",
           "type": "human",
           "role": "REQUESTER",
+          "view": "acceptance",
           "title": {
             "th": "ยืนยันผล",
             "en": "Confirm the effect"
@@ -95,6 +98,7 @@
           "key": "close",
           "type": "approval",
           "role": "PM",
+          "view": "approval",
           "title": {
             "th": "ปิดงาน",
             "en": "Close the work item"

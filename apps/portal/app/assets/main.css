@@ -64,3 +64,10 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
 .setting-label { display: block; margin-bottom: 6px; font-size: .875rem; font-weight: 500; }
 .setting-meta { margin: 4px 0 0; font-size: .75rem; line-height: 1.5; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); overflow-wrap: anywhere; }
 .setting-meta code, .setting-code { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; padding: 0 4px; border-radius: 4px; background: rgb(var(--v-theme-neutral-soft)); }
+
+/* Task views forms (phase C): a section's heading and hint, and a row of one field with its buttons. */
+.vf__h { font-size: .9375rem; font-weight: 600; margin: 0 0 2px; }
+.vf__hint { font-size: .8125rem; color: rgba(var(--v-theme-on-surface), .72); margin: 0 0 10px; }
+.vf__line { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.vf__line > .v-input { flex: 1; min-width: 0; }
+.vf__line > .v-selection-control { flex: none; }

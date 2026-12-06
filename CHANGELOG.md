@@ -4,6 +4,46 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.55.0 — 2026-12-07
+
+**Task views phase C: every kind of task has its own page.** Phase C of
+[the task views proposal](docs/design/task-views-proposal.md) builds the remaining pages and the workflow editor's
+task page section (D3). Each page saves structured data in `result.data` and the server writes the text that later
+steps, the AI and the plain-text fallback read (D1). A missing item warns but never blocks a submit (D7). The
+requester's page uses requester wording (D11). No migration: the data lives in the existing jsonb columns.
+
+- **Accept the request (`intake`).** The summary the requester confirmed with the AI secretary is read into chips
+  (type, urgency, system, users, wanted by); each chip can be fixed and an empty one is marked. The ticked gaps go to
+  the requester as questions.
+- **Design review (`design`, version 1).** Overview, screens, data, API and risks, each with a verdict (feasible,
+  has comments, not feasible) and a comment when it is not a plain yes. Runner screens from 1.52 and image files from
+  earlier steps open in a gallery (images only, fetched as blobs). A small diagram editor (10 boxes, 12 arrows) draws
+  with the same component as the AI brief.
+- **Test cases (`test-cases`).** Cases start from the accepted requirements' acceptance criteria, uncovered criteria
+  are flagged, and the testing step's checklist now reads these cases first.
+- **Code review (`code-review`).** The merge request, its pipeline and up to 300 changed files, a four-item checklist,
+  and comments per file and line. **Send N comments to the AI** sends the change request with the comments as the
+  result data, so the AI that wrote the code fixes them.
+- **Testing (`verify`).** Each case can link evidence: files attached to the result and defects already reported
+  through Yoda Tester on this work item. A failed case links to Yoda Tester to report one. The server keeps only
+  evidence that is attached to the result and defects of the same work item.
+- **Deploy (`deploy`).** Approvals from earlier steps, the runbook as a checklist that records when each step was
+  ticked, links, and a rollback with its reason.
+- **Accept the delivery (`acceptance`).** The requester ticks what was delivered (from the accepted requirements'
+  stories), sees what was left out, and says whether they tried it. The delivery list reaches the requester as
+  plain text; requirement data stays staff-only.
+- **Workflow editor: task page section.** Per task: the page (only pages that fit the task), an **AI briefing** switch
+  (`briefing: false` keeps the plain brief), up to 10 done-when items in Thai and English, and an example of a good
+  result. Every built-in template now names the page of each task.
+- **Decisions with a page.** Approve and send-back on intake, design and code-review pages show the preview first and
+  send the page's data with the decision.
+- **Security.** No `v-html` anywhere in the new pages. Links are `http`/`https` only (checked on the server and the
+  page) and open with `rel="noopener noreferrer"`. `result.data` is still stripped for requesters, all view data stays
+  under 64 KB, and drafts are dropped on submit.
+- Docs: [staff guide](docs/guides/staff.md#more-task-pages-155) ([ไทย](docs/guides/staff.th.md)) and the requester
+  guide's "Accept the delivery". Screenshots in `docs/design/screenshots/task-page-c/`.
+- Not in this release: the AI drafter returning view JSON directly (proposal §7.3); drafts still come in as text.
+
 ## 1.54.1 — 2026-12-07
 
 **AI summaries of meeting topics work on OpenRouter, and a failure says why.** The topic "T-HIS mobile clinic

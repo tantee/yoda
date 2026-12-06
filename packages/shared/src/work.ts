@@ -104,6 +104,8 @@ export const TemplateTask = z.object({
   checklist: z.array(LocalizedText).max(10).optional(),
   /** A short example of a good result, for the "ตัวอย่างคำตอบที่ดี" card (else the view's default). */
   example: LocalizedText.optional(),
+  /** `false`: no AI briefing for this task (the plain one stays; task views §7.5). */
+  briefing: z.literal(false).optional(),
   capability: TaskCapability.optional(),
   /**
    * `capability: "agent"` only: the agent task queued when the step opens (agent tasks §4). `preset` is a built-in
@@ -627,6 +629,11 @@ export const Task = z.object({
   checklist: z.array(LocalizedText).default([]),
   /** The template's example of a good result, null for the view's default. */
   example: LocalizedText.nullable().default(null),
+  /**
+   * ส่งมอบ / ตรวจรับ (phase C): what the item was agreed to deliver, composed by the server from the requirements'
+   * stories as plain text (never the form's fields), so a requester's view can tick each. Acceptance tasks only.
+   */
+  delivery: z.object({ items: z.array(z.string()), outOfScope: z.array(z.string()) }).nullable().optional(),
   /** The template task's gate (Yoda completes it itself); null for ordinary tasks. Absent from older responses. */
   gate: TaskGate.nullable().optional(),
   /** 1.52: the template task offers "ให้ runner ออกแบบหน้าจอ" (`TemplateTask.uiMockup`). Staff views only. */

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { BriefingSource, TaskBriefingResponse, TaskInput, TaskViewData, TaskWithContext } from '@yoda/shared'
+import type { Attachment, BriefingSource, FoundDefect, RequirementsData, TaskBriefingResponse, TaskInput, TaskViewData, TaskWithContext, TemplateTask, WorkItemCode } from '@yoda/shared'
 import { composeResultText } from '@yoda/shared'
 import MockShell from '../task-views/MockShell.vue'
-import { checkItems, formViewOf, initialViewData, nextAction, plainBriefing } from '~/utils/taskView'
+import { checkItems, formViewOf, galleryImages, initialViewData, nextAction, plainBriefing } from '~/utils/taskView'
 import { checklistCases } from '~/utils/testCases'
 
 /**
@@ -11,6 +11,8 @@ import { checklistCases } from '~/utils/testCases'
  * Registered by `nuxt dev` only (nuxt.config.ts): /_mockups/task-page/<view>[?preview=1]. Nothing calls core.
  * Phase B: `?ai=1` shows the AI briefing (and ถาม AI with one answer), `?ai=pending` the plain one being summarized,
  * `?ai=noai` a project without AI, `?ai=open` the AI briefing unfolded.
+ * Phase C: intake, design, test-cases, code-review, verify (with evidence), deploy and acceptance, and `editor` (the
+ * workflow editor's task page section).
  */
 const route = useRoute()
 const { t, te, locale } = useI18n()
@@ -37,9 +39,117 @@ const tests = `- TC-1: ผู้ป่วยเลือกวันว่าง
 - TC-3: เลื่อนนัดเกิน 2 ครั้งระบบแจ้งให้โทรหาคลินิก
 - TC-4: ข้อความเตือนส่งก่อนวันนัด 1 วัน`
 
+const REQS: RequirementsData = {
+  view: 'requirements', version: 1,
+  stories: [
+    { id: 'US-1', role: 'ผู้ป่วยที่ผูก LINE แล้ว', want: 'เลือกวันและเวลานัดเอง', so: 'ไม่ต้องโทรมาที่คลินิก', ac: [{ id: 'AC-1.1', text: 'เมื่อวันที่เลือกเต็ม ระบบเสนอวันว่างถัดไป 3 วัน' }, { id: 'AC-1.2', text: 'นัดได้ 1 วันทำการถึง 30 วันข้างหน้า' }] },
+    { id: 'US-2', role: 'ผู้ป่วยที่นัดแล้ว', want: 'ได้รับข้อความเตือนก่อนวันนัด 1 วัน', so: 'ไม่ลืมมาตามนัด', ac: [{ id: 'AC-2.1', text: 'ส่งทาง LINE เวลา 09:00 ของวันก่อนนัด' }] },
+  ],
+  outOfScope: ['การชำระเงินออนไลน์'], openQuestions: [],
+}
+const intakeText = `ผู้ป่วยโทรมาขอเลื่อนนัดวันละกว่า 80 สาย อยากให้ผู้ป่วยนัดและเลื่อนนัดเองผ่าน LINE
+
+ประเภท / Type: ขอปรับปรุงระบบ / Change to a system
+ความเร่งด่วน / Urgency: ปกติ / normal
+
+ระบบที่เกี่ยวข้อง / System:
+> ระบบนัดหมาย OPD และ LINE OA ของโรงพยาบาล
+
+ผู้ใช้ / Users:
+> ผู้ป่วยนอกคลินิกอายุรกรรม
+
+ต้องการภายใน / Wanted by:
+(ผู้ขอไม่ทราบ / not known)`
+const designText = `## ภาพรวม
+ผู้ป่วยนัดผ่าน LINE OA โดยเรียก API ของระบบนัดหมาย OPD
+
+## หน้าจอ
+หน้าเลือกวัน หน้าเลือกเวลา และหน้ายืนยัน (ดูภาพ)
+
+## ข้อมูล
+เพิ่มตาราง \`line_bookings\` เก็บ LINE user id กับเลขนัด
+
+## API และระบบที่เชื่อม
+- \`GET /slots?clinic=&date=\`
+- \`POST /appointments\`
+
+## ความเสี่ยง
+ผู้ป่วยผูก LINE ผิดคน: ต้องยืนยันด้วยวันเกิดและเลข HN 4 หลักท้าย`
+const shot = (id: string, name: string): Attachment => ({ id, projectId: 'p', conversationId: null, workItemId: 'w', taskId: null, fileName: name, contentType: 'image/svg+xml', sizeBytes: 1, noAi: false, hasText: false, uploadedById: null, uploadedByName: '', createdAt: '' }) as Attachment
+const screen = (title: string, color: string) => `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="390" height="300"><rect width="390" height="300" fill="#f4f6fb"/><rect width="390" height="48" fill="${color}"/><text x="16" y="30" font-family="sans-serif" font-size="16" fill="#fff">${title}</text><rect x="16" y="72" width="358" height="40" rx="8" fill="#fff" stroke="#ccd"/><rect x="16" y="124" width="358" height="40" rx="8" fill="#fff" stroke="#ccd"/><rect x="16" y="236" width="358" height="44" rx="22" fill="${color}"/></svg>`)}`
+const shots = [shot('m1', 'เลือกวัน-mobile.png'), shot('m2', 'เลือกเวลา-mobile.png'), shot('m3', 'ยืนยันนัด-mobile.png')]
+const shotUrls: Record<string, string> = { m1: screen('เลือกวันนัด', '#06c755'), m2: screen('เลือกเวลา', '#06c755'), m3: screen('ยืนยันนัด', '#3949ab') }
+const files = [shot('e1', 'tc3-เลื่อนครั้งที่3.png'), shot('e2', 'tc1-ยืนยัน.png')]
+const defects: FoundDefect[] = [{ workItemId: 'd1', title: 'เลื่อนนัดครั้งที่ 3 ไม่มีข้อความแจ้ง', severity: 'major', blocksRelease: false, blocking: false, state: 'active', createdAt: '' }]
+const code: WorkItemCode = {
+  repos: [], issues: [], connected: true, imported: null,
+  mergeRequests: [{ id: 'mr1', repoId: 'r', mrIid: 42, title: 'นัดผ่าน LINE: เลือกวัน เลื่อนนัด และเตือนนัด', url: 'https://git.example/opd/-/merge_requests/42', state: 'opened', sourceBranch: 'yoda/line-booking', pipeline: 'success', updatedAt: '', changedFiles: ['src/appointments/cancel.ts', 'src/appointments/slots.ts', 'src/line/webhook.ts', 'src/line/reminder.job.ts', 'test/appointments/slots.test.ts'] }],
+}
+
 type Sample = { task: TaskWithContext; requester?: boolean; step: number; data?: (d: TaskViewData) => TaskViewData; text?: string; ticked?: number[] }
 const base = { id: 'mock', state: 'in_progress', projectId: 'p', projectName: 'ระบบนัดหมายผู้ป่วยนอก', workItemId: 'w', workItemTitle: 'ผู้ป่วยนัดและเลื่อนนัดเองผ่าน LINE', checklist: [], example: null, feedback: null } as const
 const SAMPLES: Record<string, Sample> = {
+  intake: {
+    step: 0,
+    task: {
+      ...base, key: 'accept-intake', type: 'approval', view: 'intake', title: L('รับเรื่องเข้าระบบ'),
+      instructions: L('ตรวจสรุปคำขอที่ผู้ขอยืนยันแล้ว เติมสิ่งที่ขาด แล้วรับเรื่องหรือขอข้อมูลเพิ่ม'),
+      inputs: [inp('ai-intake', 'สรุปคำขอจากผู้ช่วย AI (ผู้ขอยืนยันแล้ว)', intakeText, { result: { text: intakeText, attachmentIds: [], missing: ['มีกี่คลินิกที่จะใช้', 'ต้องรองรับผู้ป่วยที่ไม่มี LINE ไหม'] } })],
+    } as unknown as TaskWithContext,
+    data: d => (d.view === 'intake' ? { ...d, gaps: d.gaps.map((g, i) => (i === 1 ? { ...g, ask: false } : g)) } : d),
+  },
+  design: {
+    step: 2,
+    task: {
+      ...base, key: 'approve-design', type: 'approval', view: 'design', title: L('อนุมัติแบบระบบ'),
+      instructions: L('ตรวจแบบระบบทีละส่วน ให้ผลแต่ละส่วน แล้วอนุมัติหรือส่งกลับ'),
+      inputs: [inp('draft-design', 'แบบระบบ (AI)', designText, { kind: 'design', attachments: shots })],
+    } as unknown as TaskWithContext,
+    data: d => (d.view === 'design'
+      ? { ...d, sections: d.sections.map(x => (x.key === 'overview' ? { ...x, verdict: 'ok' } : x.key === 'data' ? { ...x, verdict: 'comments', comment: 'ตาราง line_bookings ต้องมี index ที่ line_user_id' } : x.key === 'screens' ? { ...x, verdict: 'ok' } : x)),
+          diagram: { nodes: [{ id: 'B1', label: 'ผู้ป่วยใน LINE' }, { id: 'B2', label: 'LINE OA webhook' }, { id: 'B3', label: 'API นัดหมาย OPD' }, { id: 'B4', label: 'ฐานข้อมูลนัด' }], edges: [{ from: 'B1', to: 'B2', label: 'เลือกวัน' }, { from: 'B2', to: 'B3', label: 'POST' }, { from: 'B3', to: 'B4', label: null }] } }
+      : d),
+  },
+  'test-cases': {
+    step: 3,
+    task: {
+      ...base, key: 'write-tests', type: 'human', view: 'test-cases', title: L('ทำกรณีทดสอบ'),
+      instructions: L('เขียนกรณีทดสอบจากเกณฑ์ยอมรับให้ครบ ระบุข้อที่ให้ผู้ขอลองเอง'),
+      inputs: [inp('clarify-requirements', 'ข้อกำหนด', 'US-1, US-2', { executor: 'human', kind: 'requirements', result: { text: 'US-1, US-2', attachmentIds: [], data: REQS } })],
+    } as unknown as TaskWithContext,
+    data: d => (d.view === 'test-cases'
+      ? { ...d, cases: d.cases.slice(0, 2).map((c, i) => (i === 0 ? { ...c, steps: 'เปิด LINE OA › นัดหมาย › เลือกวันที่เต็ม', expected: 'แสดงวันว่างถัดไป 3 วัน', priority: 'high' as const, uat: true } : { ...c, steps: 'เลือกวันที่ 31 วันข้างหน้า', expected: 'ระบบไม่ให้เลือก' })) }
+      : d),
+  },
+  'code-review': {
+    step: 3,
+    task: {
+      ...base, key: 'review-code', type: 'review', view: 'code-review', title: L('ตรวจโค้ด'),
+      instructions: L('ตรวจโค้ดที่ AI เขียนตามแบบระบบ ถ้าต้องแก้ ให้เขียนความเห็นพร้อมไฟล์และบรรทัดแล้วส่งให้ AI แก้'),
+      inputs: [inp('implement', 'โค้ดจาก AI', 'เพิ่มการนัดผ่าน LINE ใน MR !42 เทสต์ผ่าน 48 ข้อ')],
+    } as unknown as TaskWithContext,
+    data: d => (d.view === 'code-review' ? { ...d, checks: ['design', 'pipeline'], comments: [{ file: 'src/appointments/cancel.ts', line: 88, text: 'บรรทัดล็อกพิมพ์ HN ผู้ป่วย ให้ล็อกเลขนัดแทน' }, { file: 'src/line/reminder.job.ts', line: null, text: 'ยังไม่มีเทสต์ของการส่งข้อความเตือน' }] } : d),
+  },
+  deploy: {
+    step: 5,
+    task: {
+      ...base, key: 'deploy-production', type: 'human', view: 'deploy', title: L('นำขึ้นระบบจริง'),
+      instructions: L('นำขึ้นระบบจริงตามขั้นตอน ติ๊กทีละขั้น และแนบลิงก์ pipeline กับ release notes'),
+      inputs: [inp('approve-release', 'อนุมัติขึ้นระบบจริง', 'อนุมัติ หลัง 18:00 น.', { executor: 'human', result: { text: 'อนุมัติ หลัง 18:00 น.', attachmentIds: [], decision: 'approve' } })],
+    } as unknown as TaskWithContext,
+    data: d => (d.view === 'deploy' ? { ...d, steps: d.steps.map((x, i) => (i < 3 ? { ...x, doneAt: `2026-12-07T11:0${i * 3}:00.000Z` } : x)), links: [{ title: 'Pipeline #1287', url: 'https://git.example/opd/-/pipelines/1287' }, { title: 'Release notes 2.4.0', url: 'https://git.example/opd/-/releases/2.4.0' }] } : d),
+  },
+  acceptance: {
+    step: 5,
+    requester: true,
+    task: {
+      ...base, key: 'accept-delivery', type: 'approval', view: 'acceptance', title: L('ตรวจรับงาน'),
+      instructions: L('ลองใช้งานสิ่งที่ส่งมอบ แล้วรับงานหรือบอกว่ายังขาดอะไร'),
+      inputs: [inp('release-notes', 'สิ่งที่ส่งมอบ', 'ผู้ป่วยนัดและเลื่อนนัดผ่าน LINE ได้แล้ว และได้ข้อความเตือนก่อนวันนัด 1 วัน', { executor: 'human' })],
+      delivery: { items: ['เลือกวันและเวลานัดเอง', 'ได้รับข้อความเตือนก่อนวันนัด 1 วัน'], outOfScope: ['การชำระเงินออนไลน์'] },
+    } as unknown as TaskWithContext,
+    data: d => (d.view === 'acceptance' ? { ...d, items: d.items.map((x, i) => (i === 0 ? { ...x, ok: true } : x)) } : d),
+  },
   requirements: {
     step: 1,
     task: {
@@ -73,7 +183,7 @@ const SAMPLES: Record<string, Sample> = {
       inputs: [inp('draft-tests', 'กรณีทดสอบ', tests, { kind: 'test-cases' })],
       checklist: [L('แนบภาพหน้าจอของข้อที่ไม่ผ่านแล้ว', 'Screenshots of failures attached')],
     } as unknown as TaskWithContext,
-    data: d => (d.view === 'verify' ? { ...d, cases: d.cases.map((c, i) => (i === 0 ? { ...c, status: 'pass' } : i === 2 ? { ...c, status: 'fail', note: 'เลื่อนครั้งที่ 3 ยังทำได้ ไม่มีข้อความแจ้ง' } : c)) } : d),
+    data: d => (d.view === 'verify' ? { ...d, cases: d.cases.map((c, i) => (i === 0 ? { ...c, status: 'pass', evidence: ['e2'] } : i === 2 ? { ...c, status: 'fail', note: 'เลื่อนครั้งที่ 3 ยังทำได้ ไม่มีข้อความแจ้ง', evidence: ['e1'], defects: ['d1'] } : c)) } : d),
   },
   approval: {
     step: 5,
@@ -98,7 +208,8 @@ const text = ref('')
 const ticked = ref<number[]>([])
 const workTab = ref<'form' | 'text'>('form')
 watch(key, () => {
-  const fresh = initialViewData(task.value, requester.value)
+  const lang = locale.value === 'en' ? 'en' : 'th'
+  const fresh = initialViewData(task.value, requester.value, { lang, deploySteps: [1, 2, 3, 4, 5].map(n => t(`taskView.deploy.default.s${n}`)), intakeChips: [] })
   viewData.value = fresh && sample.value.data ? sample.value.data(fresh) : fresh
   text.value = sample.value.text ?? ''
   ticked.value = sample.value.ticked ?? []
@@ -118,9 +229,16 @@ const verifyMarks = computed({
   get: () => (viewData.value?.view === 'verify' ? viewData.value.cases : []),
   set: (cases) => { if (viewData.value?.view === 'verify') viewData.value = { ...viewData.value, cases } },
 })
+const images = computed(() => galleryImages(task.value.inputs))
+const decides = computed(() => task.value.type === 'approval' || task.value.type === 'review')
+const reviewComments = computed(() => (viewData.value?.view === 'code-review' ? viewData.value.comments.length : 0))
+const editorTask = ref<TemplateTask>({
+  key: 'deploy-production', type: 'human', role: 'DEV', title: L('นำขึ้นระบบจริง', 'Deploy to production'), instructions: L('นำขึ้นระบบจริงตามขั้นตอน', 'Deploy following the runbook'), dependsOn: [],
+  view: 'deploy', checklist: [L('แจ้งผู้ใช้ล่วงหน้าแล้ว', 'Users told in advance'), L('มีแผนถอยกลับ', 'A rollback plan exists')], example: L('10:02 สำรองข้อมูล · 10:14 smoke check ผ่าน', '10:02 backup · 10:14 smoke check passed'),
+} as TemplateTask)
 const previewOpen = ref(false)
 watch(preview, (v) => { previewOpen.value = v }, { immediate: true })
-const previewText = computed(() => composeResultText(viewData.value, text.value, locale.value === 'en' ? 'en' : 'th'))
+const previewText = computed(() => composeResultText(viewData.value, text.value, locale.value === 'en' ? 'en' : 'th', decides.value ? 'approve' : undefined))
 const toggle = (i: number) => { ticked.value = ticked.value.includes(i) ? ticked.value.filter(x => x !== i) : [...ticked.value, i] }
 
 const aiMode = computed(() => (typeof route.query.ai === 'string' ? route.query.ai : ''))
@@ -172,7 +290,10 @@ useHead({ title: () => `${task.value.title.th} · mockup` })
         <StatusChip kind="taskType" :value="task.type" />
       </template>
     </PageHeader>
-    <div class="layout" :class="{ 'layout--side': !requester }">
+    <v-card v-if="key === 'editor'" class="pa-4" max-width="760">
+      <WorkflowTaskViewEditor :task="editorTask" :readonly="false" @update="(n: TemplateTask) => (editorTask = n)" />
+    </v-card>
+    <div v-else class="layout" :class="{ 'layout--side': !requester }">
       <div class="main">
         <TaskProgress :steps="requester ? undefined : steps(sample.step)" :done="items.filter(i => i.done).length" :total="items.length" :next="nextText" :requester="requester" />
         <TaskBriefing :briefing="briefing" :requester="requester" :ai="aiBriefing" :context="{ workItemId: 'w', projectId: 'p' }" :start-open="aiMode === 'open'" />
@@ -186,16 +307,23 @@ useHead({ title: () => `${task.value.title.th} · mockup` })
             <template v-if="viewData && workTab === 'form'">
               <TaskRequirementsForm v-if="viewData.view === 'requirements'" v-model="viewData" />
               <TaskQuestionsForm v-else-if="viewData.view === 'questions'" v-model="viewData" />
-              <TodoTestChecklist v-else-if="viewData.view === 'verify'" v-model="verifyMarks" :cases="cases" staff work-item-id="w" />
+              <TodoTestChecklist v-else-if="viewData.view === 'verify'" v-model="verifyMarks" :cases="cases" staff work-item-id="w" :files="files" :defects="defects" evidence />
+              <TaskIntakeForm v-else-if="viewData.view === 'intake'" v-model="viewData" />
+              <TaskDesignForm v-else-if="viewData.view === 'design'" v-model="viewData" :design-text="designText" :images="images" :previews="shotUrls" />
+              <TaskTestCasesForm v-else-if="viewData.view === 'test-cases'" v-model="viewData" :requirements="REQS" />
+              <TaskCodeReviewForm v-else-if="viewData.view === 'code-review'" v-model="viewData" work-item-id="w" :code="code" />
+              <TaskDeployForm v-else-if="viewData.view === 'deploy'" v-model="viewData" :inputs="task.inputs" />
+              <TaskAcceptanceForm v-else-if="viewData.view === 'acceptance'" v-model="viewData" :title="task.workItemTitle" :out-of-scope="task.delivery?.outOfScope" />
             </template>
             <TaskApprovalSummary v-if="formView === 'approval'" :inputs="task.inputs" class="mb-4" />
             <v-textarea v-if="formView === 'approval' || workTab === 'text'" v-model="text" :label="t('task.comment')" rows="3" auto-grow />
           </div>
           <div class="actions">
             <span class="saved">{{ t('taskView.draft.saved', { time: 'เมื่อสักครู่' }) }}</span>
-            <template v-if="formView === 'approval'">
-              <v-btn variant="outlined">{{ t('task.requestChangesEllipsis') }}</v-btn>
-              <v-btn color="primary" prepend-icon="mdi-check">{{ t('task.approve') }}</v-btn>
+            <template v-if="decides">
+              <v-btn v-if="reviewComments" variant="outlined" color="warning" prepend-icon="mdi-robot-outline">{{ t('taskView.codeReview.sendToAi', { n: reviewComments }) }}</v-btn>
+              <v-btn v-else variant="outlined">{{ requester ? t('task.requester.notYet') : t('task.requestChangesEllipsis') }}</v-btn>
+              <v-btn color="primary" prepend-icon="mdi-check" @click="previewOpen = true">{{ requester ? t('task.requester.accept') : t('task.approve') }}</v-btn>
             </template>
             <v-btn v-else color="primary" @click="previewOpen = true">{{ requester ? t('task.requester.send') : t('task.submit') }}</v-btn>
           </div>
@@ -218,7 +346,7 @@ useHead({ title: () => `${task.value.title.th} · mockup` })
         <TaskAskAi v-if="aiBriefing?.canAsk" task-id="mock" :suggestions="aiBriefing.briefing?.questions" :context="{ workItemId: 'w', projectId: 'p' }" :seed="aiMode === '1' ? askSeed : []" />
       </aside>
     </div>
-    <TaskSubmitPreview v-model="previewOpen" :text="previewText" :unmet="items.filter(i => !i.done)" :requester="requester" />
+    <TaskSubmitPreview v-model="previewOpen" :text="previewText" :unmet="items.filter(i => !i.done)" :requester="requester" :approve="decides" />
   </MockShell>
 </template>
 

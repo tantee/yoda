@@ -32,9 +32,13 @@ export function parseTestCases(text: string): TestCase[] {
  * [UAT] when there are any, else all of them.
  */
 export function checklistCases(inputs: readonly TaskInput[], requester: boolean): TestCase[] {
-  const input = inputs.find(i => i.kind === 'test-cases' && i.result.text.trim())
+  const input = inputs.find(i => i.kind === 'test-cases' && (i.result.text.trim() || i.result.data?.view === 'test-cases'))
   if (!input) return []
-  const all = parseTestCases(input.result.text)
+  // A กรณีทดสอบ form's cases as they were written (staff; a requester reads the text, composed from them).
+  const data = input.result.data
+  const all = data?.view === 'test-cases'
+    ? data.cases.map(c => ({ id: c.id, title: c.title.replace(/\s+/g, ' ').trim(), uat: c.uat }))
+    : parseTestCases(input.result.text)
   const uat = all.filter(c => c.uat)
   return requester && uat.length ? uat : all
 }

@@ -25,6 +25,7 @@
           "key": "accept-bug",
           "type": "approval",
           "role": "PM",
+          "view": "intake",
           "title": {
             "th": "รับเรื่องเข้าระบบ",
             "en": "Accept the request"
@@ -112,6 +113,7 @@
           "key": "review-code",
           "type": "review",
           "role": "DEV",
+          "view": "code-review",
           "title": {
             "th": "ตรวจโค้ด",
             "en": "Review the code"
@@ -144,6 +146,7 @@
           "key": "deploy-test",
           "type": "human",
           "role": "DEV",
+          "view": "text",
           "title": {
             "th": "ขึ้นระบบทดสอบ",
             "en": "Ready on the test environment"
@@ -159,6 +162,7 @@
           "key": "verify",
           "type": "human",
           "role": "QC",
+          "view": "verify",
           "title": {
             "th": "ทดสอบระบบ",
             "en": "Verify the change"
@@ -179,6 +183,7 @@
           "key": "approve-release",
           "type": "approval",
           "role": "QC",
+          "view": "approval",
           "title": {
             "th": "อนุมัติการปล่อยใช้งาน",
             "en": "Approve the release"
@@ -206,6 +211,7 @@
           "key": "accept-delivery",
           "type": "approval",
           "role": "REQUESTER",
+          "view": "acceptance",
           "title": {
             "th": "ตรวจรับงาน",
             "en": "Accept the delivery"
@@ -220,6 +226,7 @@
           "key": "close-bug",
           "type": "approval",
           "role": "PM",
+          "view": "approval",
           "title": {
             "th": "ปิดงาน",
             "en": "Close the work item"

@@ -22,6 +22,7 @@
           "key": "triage-defect",
           "type": "approval",
           "role": "QC",
+          "view": "intake",
           "title": {
             "th": "คัดกรองข้อบกพร่อง",
             "en": "Triage the defect"
@@ -45,6 +46,7 @@
           "key": "fix-defect",
           "type": "human",
           "role": "DEV",
+          "view": "text",
           "title": {
             "th": "แก้ไขข้อบกพร่อง",
             "en": "Fix the defect"
@@ -62,6 +64,7 @@
           "key": "review-fix",
           "type": "review",
           "role": "DEV",
+          "view": "code-review",
           "title": {
             "th": "ตรวจการแก้ไข",
             "en": "Review the fix"
@@ -90,6 +93,7 @@
           "key": "retest",
           "type": "human",
           "role": "REQUESTER",
+          "view": "verify",
           "title": {
             "th": "ทดสอบซ้ำ",
             "en": "Retest"
@@ -104,6 +108,7 @@
           "key": "close-defect",
           "type": "approval",
           "role": "QC",
+          "view": "approval",
           "title": {
             "th": "ปิดข้อบกพร่อง",
             "en": "Close the defect"

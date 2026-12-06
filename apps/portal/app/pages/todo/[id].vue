@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { APPROVAL_REASONS, approvalReasonLabel, composeResultText, type ApprovalReason, type Attachment, type Conversation, type ProjectDetail, type TaskInput, type TaskViewData, type TaskWithContext, type VerifyData, type WorkItemDetail } from '@yoda/shared'
+import { APPROVAL_REASONS, approvalReasonLabel, composeResultText, type ApprovalReason, type Attachment, type Conversation, type ProjectDetail, type RequirementsData, type TaskInput, type TaskViewData, type TaskWithContext, type VerifyData, type WorkItemDetail } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { requesterTaskKind, taskViewFor } from '~/utils/requests'
 import { shownTaskState, waitingFor, workingRunner } from '~/utils/runners'
@@ -7,7 +7,7 @@ import { waitSummary } from '~/utils/runnerQueue'
 import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 import { checklistCases } from '~/utils/testCases'
-import { checkItems, formViewOf, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing } from '~/utils/taskView'
+import { checkItems, formViewOf, galleryImages, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
 
 // The trail comes from the task itself (staff: project › work item; requesters: their request).
 definePageMeta({ crumbs: [] })
@@ -209,7 +209,7 @@ async function setUpWork() {
   const saved = await draft.load()
   if (task.value?.id !== tk.id) return
   // A task sent back starts from what was sent last time; a saved draft wins over both.
-  viewData.value = mergeDraft(mergeDraft(initialViewData(tk, !staff.value), tk.result?.data), saved?.data)
+  viewData.value = mergeDraft(mergeDraft(initialViewData(tk, !staff.value, viewStart()), tk.result?.data), saved?.data)
   if (saved) {
     if (!text.value.trim()) text.value = saved.text
     ticked.value = saved.checks.filter(i => i < tk.checklist.length)
@@ -233,6 +233,28 @@ function toggleCheck(i: number) {
   ticked.value = ticked.value.includes(i) ? ticked.value.filter(x => x !== i) : [...ticked.value, i].sort((a, b) => a - b)
 }
 
+/** What a form starts from in the reader's language: the intake chips to fill and the runbook's default steps. */
+function viewStart(): ViewStart {
+  const keys = ['type', 'system', 'requester', 'urgency', 'users', 'wantedBy']
+  return {
+    lang: lang.value,
+    intakeChips: keys.map(key => ({ key, label: t(`taskView.intake.chip.${key}`) })),
+    deploySteps: [1, 2, 3, 4, 5].map(n => `taskView.deploy.default.s${n}`).filter(k => te(k)).map(k => t(k)),
+  }
+}
+
+/** Phase C views: what each form shows beside its fields, all read from the task as the viewer sees it. */
+const designText = computed(() => {
+  const inputs = task.value?.inputs ?? []
+  return (inputs.find(i => i.kind === 'design') ?? inputs[inputs.length - 1])?.result.text ?? ''
+})
+const images = computed(() => (task.value ? galleryImages(task.value.inputs, attached.value) : []))
+const requirementsInput = computed(() => (task.value?.inputs ?? []).map(i => i.result.data).find((d): d is RequirementsData => d?.view === 'requirements') ?? null)
+/** ตรวจโค้ด: the comments the reviewer wrote, sent to the AI with "request changes". */
+const reviewComments = computed(() => (viewData.value?.view === 'code-review' ? viewData.value.comments.filter(c => c.text.trim()).length : 0))
+/** A decision view's fields go with the decision (approve and request changes alike); the อนุมัติ view sends its reason chip only. */
+const decisionData = computed(() => (viewData.value && viewData.value.view !== 'approval' ? viewData.value : null))
+
 /** Verify: the checklist edits the view's cases. */
 const cases = computed(() => (formView.value === 'verify' && task.value ? checklistCases(task.value.inputs, !staff.value) : []))
 const verifyMarks = computed({
@@ -243,31 +265,48 @@ const verifyMarks = computed({
 })
 
 const previewOpen = ref(false)
-const previewText = computed(() => composeResultText(viewData.value, text.value, lang.value))
+/** The preview is of an approval (a decision view's fields go with it) rather than a submit. */
+const previewApprove = ref(false)
+const previewText = computed(() => composeResultText(viewData.value, text.value, lang.value, previewApprove.value ? 'approve' : undefined))
 const unmet = computed(() => items.value.filter(i => !i.done))
 /** A form, or any done-when item, shows what will be sent first; plain text goes straight away. */
 function submit() {
+  previewApprove.value = false
   if (viewData.value || items.value.length) previewOpen.value = true
   else void send()
 }
 async function send() {
+  if (previewApprove.value) return void approveNow()
   const body: Record<string, unknown> = { text: text.value, attachmentIds: attachmentIds() }
-  if (viewData.value && viewData.value.view !== 'approval') Object.assign(body, { data: viewData.value, lang: lang.value })
+  if (decisionData.value) Object.assign(body, { data: decisionData.value, lang: lang.value })
   const ok = await act('submit', body)
   previewOpen.value = false
   if (ok) resetWork()
 }
-async function approve() {
-  if (await act('submit', { text: text.value, decision: 'approve', attachmentIds: attachmentIds() })) resetWork()
+/** A decision view (design, code review, intake, acceptance) shows what goes with the approval first; unmet items warn (D7). */
+function approve() {
+  if (decisionData.value) {
+    previewApprove.value = true
+    previewOpen.value = true
+  }
+  else void approveNow()
 }
-const reasonChips = computed(() => (staff.value && isDecision.value ? APPROVAL_REASONS.map(r => ({ value: r, label: approvalReasonLabel(r, lang.value) })) : []))
+async function approveNow() {
+  const body: Record<string, unknown> = { text: text.value, decision: 'approve', attachmentIds: attachmentIds() }
+  if (decisionData.value) Object.assign(body, { data: decisionData.value, lang: lang.value })
+  const ok = await act('submit', body)
+  previewOpen.value = false
+  if (ok) resetWork()
+}
+const reasonChips = computed(() => (staff.value && isDecision.value && !decisionData.value ? APPROVAL_REASONS.map(r => ({ value: r, label: approvalReasonLabel(r, lang.value) })) : []))
 const copyInput = (input: TaskInput) => {
   text.value = input.result.text
 }
 const confirmTask = () => act('confirm')
 
 function openChanges() {
-  changesReason.value = text.value
+  // ตรวจโค้ด: the comments go as the change request; a short line of the reviewer's own leads them.
+  changesReason.value = text.value || (reviewComments.value ? t('taskView.codeReview.sendReason', { n: reviewComments.value }) : '')
   changesKind.value = null
   changesError.value = ''
   changesOpen.value = true
@@ -280,8 +319,10 @@ async function sendChanges() {
   changesError.value = ''
   text.value = changesReason.value
   const body: Record<string, unknown> = { text: changesReason.value, decision: 'changes', attachmentIds: attachmentIds() }
-  // อนุมัติ view: the reason chosen goes with it, and leads the text the requester of the change reads (D1).
-  if (changesKind.value) Object.assign(body, { data: { view: 'approval', version: 1, reason: changesKind.value }, lang: lang.value })
+  // อนุมัติ view: the reason chosen goes with it, and leads the text the requester of the change reads (D1). Another
+  // decision view sends its fields (the design's verdicts, the review's comments for the AI…).
+  if (decisionData.value) Object.assign(body, { data: decisionData.value, lang: lang.value })
+  else if (changesKind.value) Object.assign(body, { data: { view: 'approval', version: 1, reason: changesKind.value }, lang: lang.value })
   const ok = await act('submit', body)
   if (ok) {
     changesOpen.value = false
@@ -523,7 +564,15 @@ useLiveEvents((e) => {
                     :disabled="busy"
                     :staff="staff"
                     :work-item-id="task.workItemId"
+                    :files="attached"
+                    evidence
                   />
+                  <TaskIntakeForm v-else-if="viewData.view === 'intake'" v-model="viewData" :disabled="busy" />
+                  <TaskDesignForm v-else-if="viewData.view === 'design'" v-model="viewData" :design-text="designText" :images="images" :disabled="busy" />
+                  <TaskTestCasesForm v-else-if="viewData.view === 'test-cases'" v-model="viewData" :requirements="requirementsInput" :disabled="busy" />
+                  <TaskCodeReviewForm v-else-if="viewData.view === 'code-review'" v-model="viewData" :work-item-id="task.workItemId" :disabled="busy" />
+                  <TaskDeployForm v-else-if="viewData.view === 'deploy'" v-model="viewData" :inputs="task.inputs" :disabled="busy" />
+                  <TaskAcceptanceForm v-else-if="viewData.view === 'acceptance'" v-model="viewData" :title="task.workItemTitle" :out-of-scope="task.delivery?.outOfScope" :disabled="busy" />
                 </div>
                 <p v-show="workTab === 'text'" class="text-body-2 text-medium-emphasis mb-3" data-testid="text-tab-hint">{{ t('taskView.tab.textHint') }}</p>
               </template>
@@ -561,7 +610,10 @@ useLiveEvents((e) => {
                 <template v-else>{{ t('taskView.draft.saved', { time: relative(draft.savedAt.value!) }) }}</template>
               </span>
               <template v-if="isDecision">
-                <v-btn variant="outlined" :disabled="busy" data-testid="changes-btn" @click="openChanges">
+                <v-btn v-if="reviewComments" variant="outlined" color="warning" prepend-icon="mdi-robot-outline" :disabled="busy" data-testid="send-to-ai-btn" @click="openChanges">
+                  {{ t('taskView.codeReview.sendToAi', { n: reviewComments }) }}
+                </v-btn>
+                <v-btn v-else variant="outlined" :disabled="busy" data-testid="changes-btn" @click="openChanges">
                   {{ staff ? t('task.requestChangesEllipsis') : t('task.requester.notYet') }}
                 </v-btn>
                 <v-btn color="primary" prepend-icon="mdi-check" :loading="busy" data-testid="approve-btn" @click="approve">
@@ -678,7 +730,7 @@ useLiveEvents((e) => {
         </aside>
       </div>
 
-      <TaskSubmitPreview v-model="previewOpen" :text="previewText" :unmet="unmet" :busy="busy" :requester="!staff" @send="send" />
+      <TaskSubmitPreview v-model="previewOpen" :text="previewText" :unmet="unmet" :busy="busy" :requester="!staff" :approve="previewApprove" @send="send" />
 
       <TaskAssignDialog v-if="canManage && project" v-model="assignOpen" :task="task" :members="project.members" @assigned="onAssigned" />
 

@@ -44,3 +44,8 @@ export function useDateFormat() {
   const same = (v: unknown) => String(v ?? '')
   return { dateTime: same, dateTimeLong: same, date: same, relative: same }
 }
+
+/** Files: nothing is fetched in a server render (a gallery shows its file names). */
+export function useUpload() {
+  return { fetchBlob: async (_id: string): Promise<Blob> => { throw new Error('no files in tests') } }
+}

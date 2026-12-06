@@ -22,6 +22,7 @@
           "key": "accept-intake",
           "type": "approval",
           "role": "PM",
+          "view": "intake",
           "title": {
             "th": "รับเรื่องเข้าระบบ",
             "en": "Accept the request"
@@ -72,6 +73,7 @@
           "key": "finish-document",
           "type": "human",
           "role": "BA",
+          "view": "text",
           "title": {
             "th": "แก้ไขให้สมบูรณ์",
             "en": "Finish the document"
@@ -100,6 +102,7 @@
           "key": "review-document",
           "type": "review",
           "role": "PM",
+          "view": "approval",
           "title": {
             "th": "ตรวจเอกสาร",
             "en": "Review the document"
@@ -117,6 +120,7 @@
           "key": "accept-delivery",
           "type": "approval",
           "role": "REQUESTER",
+          "view": "acceptance",
           "title": {
             "th": "ตรวจรับเอกสาร",
             "en": "Accept the document"

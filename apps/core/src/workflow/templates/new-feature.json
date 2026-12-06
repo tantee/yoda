@@ -25,6 +25,7 @@
           "key": "accept-intake",
           "type": "approval",
           "role": "PM",
+          "view": "intake",
           "title": {
             "th": "รับเรื่องเข้าระบบ",
             "en": "Accept the request"
@@ -63,6 +64,7 @@
           "key": "answer-questions",
           "type": "human",
           "role": "REQUESTER",
+          "view": "questions",
           "title": {
             "th": "ตอบคำถามเพิ่มเติม",
             "en": "Answer the questions"
@@ -79,6 +81,7 @@
           "key": "clarify-requirements",
           "type": "human",
           "role": "BA",
+          "view": "requirements",
           "title": {
             "th": "ทำข้อกำหนดให้ชัดเจน",
             "en": "Clarify requirements"
@@ -97,6 +100,7 @@
           "key": "signoff-scope",
           "type": "approval",
           "role": "REQUESTER",
+          "view": "approval",
           "title": {
             "th": "ยืนยันขอบเขตงาน",
             "en": "Sign off the scope"
@@ -174,6 +178,7 @@
           "key": "review-feasibility",
           "type": "review",
           "role": "DEV",
+          "view": "design",
           "title": {
             "th": "ตรวจความเป็นไปได้",
             "en": "Review feasibility"
@@ -194,6 +199,7 @@
           "key": "approve-design",
           "type": "approval",
           "role": "SA",
+          "view": "design",
           "title": {
             "th": "อนุมัติการออกแบบ",
             "en": "Approve the design"
@@ -270,6 +276,7 @@
           "key": "review-code",
           "type": "review",
           "role": "DEV",
+          "view": "code-review",
           "title": {
             "th": "ตรวจโค้ด",
             "en": "Review the code"
@@ -302,6 +309,7 @@
           "key": "deploy-test",
           "type": "human",
           "role": "DEV",
+          "view": "text",
           "title": {
             "th": "นำขึ้นระบบทดสอบ",
             "en": "Deploy to test"
@@ -317,6 +325,7 @@
           "key": "verify",
           "type": "human",
           "role": "QC",
+          "view": "verify",
           "title": {
             "th": "ทดสอบ",
             "en": "Test"
@@ -337,6 +346,7 @@
           "key": "uat",
           "type": "human",
           "role": "REQUESTER",
+          "view": "verify",
           "title": {
             "th": "ทดสอบโดยผู้ใช้",
             "en": "User acceptance test"
@@ -357,6 +367,7 @@
           "key": "approve-release",
           "type": "approval",
           "role": "QC",
+          "view": "approval",
           "title": {
             "th": "อนุมัติขึ้นระบบจริง",
             "en": "Approve the release"
@@ -392,6 +403,7 @@
           "key": "deploy-production",
           "type": "human",
           "role": "DEV",
+          "view": "deploy",
           "title": {
             "th": "นำขึ้นระบบจริง",
             "en": "Deploy to production"
@@ -415,6 +427,7 @@
           "key": "accept-delivery",
           "type": "approval",
           "role": "REQUESTER",
+          "view": "acceptance",
           "title": {
             "th": "ตรวจรับงาน",
             "en": "Accept the delivery"
@@ -432,6 +445,7 @@
           "key": "close",
           "type": "approval",
           "role": "PM",
+          "view": "approval",
           "title": {
             "th": "ปิดงาน",
             "en": "Close the work item"

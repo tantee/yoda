@@ -24,6 +24,7 @@
           "key": "accept-intake",
           "type": "approval",
           "role": "PM",
+          "view": "intake",
           "title": {
             "th": "รับเรื่องเข้าระบบ",
             "en": "Accept the request"
@@ -38,6 +39,7 @@
           "key": "approve-access",
           "type": "approval",
           "role": "OWNER",
+          "view": "approval",
           "title": {
             "th": "เจ้าของระบบอนุมัติ",
             "en": "System owner approval"
@@ -67,6 +69,7 @@
           "key": "grant-access",
           "type": "human",
           "role": "DEV",
+          "view": "text",
           "title": {
             "th": "ให้สิทธิ์",
             "en": "Grant the access"
@@ -99,6 +102,7 @@
           "key": "confirm-access",
           "type": "approval",
           "role": "REQUESTER",
+          "view": "acceptance",
           "title": {
             "th": "ยืนยันว่าใช้งานได้",
             "en": "Confirm it works"
