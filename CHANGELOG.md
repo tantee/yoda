@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.48.0 — 2026-12-06
+## 1.49.0 — 2026-12-06
 
 **Knowledge captured during work**: Yoda drafts project knowledge at the stable points of a work item's work, not
 only when it closes, and people confirm it on the work item. Upgrading runs one migration (`0065_knowledge_capture`:
@@ -47,6 +47,48 @@ and the extension need no update.
   send to AI" and stays in Needs review for a person.
 - **Fix: the workflow editor went blank** on a workflow carrying a policy tag (`production`, …): working out the
   🔒 tasks cloned the editor's reactive copy, which the browser refuses (`DataCloneError`).
+
+## 1.48.0 — 2026-12-06
+
+**What each step reads**: a task now gets the accepted results of the earlier steps it needs, not only of the task it
+starts after in its own step. Before, a developer's code task (and its runner) never saw the approved design, the
+clarified requirements or the signed-off scope, and the drafted test cases were used by nothing. No migration; the
+built-in workflows get new versions on upgrade (work items in flight keep theirs, D8, and read the key outputs through
+the fallback below). Runners 1.48 report each test case; older runners still read the inputs.
+
+- **Inputs across steps.** A template task may list `inputs`: tasks of an earlier step, or other tasks of its own
+  step, whose latest accepted results it reads without waiting for them (`dependsOn` still orders a step). New
+  feature and Software change: the design reads the clarified requirements and the exploration; the code task reads
+  the requirements, the design, the exploration and the test cases; the test cases are drafted from the requirements
+  and the design; the code review reads the design and the test cases; testing and UAT read the test cases and the
+  requirements; the delivery acceptance reads the requirements. Bug fix feeds the investigation to the test cases, the
+  code, its review and the testing. The other built-ins pass each result on (the approval note to the work, the work
+  to its review, an incident's investigation to the restore and the post-incident review). Approvals and policy floors
+  are unchanged.
+- **Key outputs and the fallback.** A task may say its result is the `requirements`, the `design` or the `test-cases`
+  (`produces`); inputs carry that `kind` (a chip on the task page, a label in the runner's context). An AI task with
+  no inputs of its own (a custom workflow, or a version from before 1.48: the built-in keys stand in) reads the earlier
+  steps' requirements and design, and a code task the test cases too. Agent steps (exploration, investigation) now get
+  their inputs' text in the agent's prompt, and a runner step's files include its inputs' files.
+- **Test cases are the acceptance checklist.** The test cases are drafted as `TC-1: …` items (`[UAT]` for the
+  requester's). The runner's definition of done (D1a) treats each case as an acceptance criterion: an automated test
+  for each where feasible, and one line per case in the summary and in `test-cases.txt` (pass, fail, or not automated
+  and why).
+- **Test cases accepted late.** The test cases are drafted beside the code, which does not wait for them. Accepted
+  before the runner starts, they are in its context; accepted after it started, once its change is done and its review
+  is open, Yoda sends the code back to the same agent session (session affinity) with a note to check the change
+  against them; the open review is set back and opens again when the code is done. Never twice for one acceptance.
+- **The testing checklist.** A person's testing task (Test / Verify, UAT) with test cases shows them as a checklist:
+  pass, fail or not run and a note per case, evidence attached below. It goes back as the result: a table in the text
+  and `cases` on the result (`{ id, title, status, note }`); a failed case points to Yoda Tester to report the defect
+  on the work item. A requester's UAT lists the `[UAT]` cases, or all when none is marked.
+- **Requesters see only what they confirm.** A requester's task reads the last task it follows (as before) and, of
+  its inputs, only the requirements and the test cases: never staff notes such as code, test results or the design.
+  `cases` never reaches a requester's view of a staff result.
+- **Workflow editor.** The task panel shows and edits what a task reads (*Reads*) and its *Key output*. An input that
+  is not a task of the same or an earlier step, the task itself, or one it already starts after is an error
+  (`bad_input`, `input_self`, `input_duplicate`); a code task that reads nothing is a warning (`code_without_inputs`).
+  Renaming, removing or moving tasks and steps keeps inputs valid.
 
 ## 1.47.2 — 2026-12-06
 

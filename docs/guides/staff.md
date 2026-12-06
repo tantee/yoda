@@ -139,7 +139,7 @@ development, testing, close), and each step holds tasks for people and AI.
 ![An entry in the side panel](../images/knowledge-after-panel.webp)
 ![The editor: Markdown and preview side by side](../images/knowledge-after-edit.webp)
 
-#### Knowledge captured during work (1.48)
+#### Knowledge captured during work (1.49)
 
 Yoda now drafts project knowledge at the stable points of the work, not only when an item closes:
 
@@ -504,6 +504,41 @@ GitHub) can be handed to a work item, and the AI continues it there.
   agent-write list: if not, it pushes nothing.
 - **One branch, one item.** A branch belongs to one work item across all projects, even when two projects link the
   same repository.
+
+### What each step reads (1.48)
+
+A task reads the accepted results of earlier tasks as **inputs** (shown on the task under *From previous steps*, and
+sent to the AI or the runner with the task). Before 1.48 a task read only what it starts after, inside its own step,
+so a developer's code task never saw the approved design or the signed-off requirements, and nothing used the test
+cases. Now:
+
+- **Inputs across steps.** A task can read results of earlier steps, or of other tasks of its own step, without
+  waiting for them (*Reads* in the workflow editor). The built-in workflows are wired: in **New feature** and
+  **Software change** the design reads the clarified requirements and the exploration; the code task reads the
+  requirements, the design, the exploration and the test cases; the test cases are drafted from the requirements and
+  the design; the code review reads the design and the test cases; testing reads the test cases and the requirements;
+  UAT reads the test cases and the requirements; the delivery acceptance reads the requirements. **Bug fix** feeds the
+  investigation to the test cases, the code, its review and the testing. The other workflows pass each person's
+  result to the next (the approval note to the work, the work to its review, an incident's investigation to the
+  restore and the post-incident review). Approvals and policy floors are unchanged.
+- **Key outputs.** A task may say what its result is: the **requirements**, the **design** or the **test cases**
+  (*Key output* in the editor); inputs show it as a chip. An AI task with no inputs of its own (a custom workflow, or a
+  work item still on a version from before 1.48) reads the earlier steps' requirements and design anyway, and a code
+  task the test cases too, so items already running get them without moving to a new version.
+- **Test cases are the acceptance checklist.** The test cases are drafted as `TC-1: …` items (`[UAT]` marks the ones
+  for the requester). The runner treats each case as an acceptance criterion: it writes an automated test for each
+  where it can, and its summary (and `test-cases.txt` in the evidence) gives one line per case: pass, fail or not
+  automated, and why. The test cases are drafted beside the code: if they are accepted before the runner starts, it
+  reads them; if they are accepted after it started, once its change is done and the review is open Yoda sends the
+  code back to the same runner session as a follow-up (the review opens again when it is done).
+- **The testing checklist.** A testing task (Test / Verify, UAT) with test cases shows them as a checklist: pass,
+  fail or not run and a note per case, with the evidence attached below. The checklist goes back as the result (a
+  table in its text, and each case's mark); for a failed case it points to Yoda Tester to report the defect on this
+  work item. A requester's UAT lists the `[UAT]` cases, or all of them when none is marked.
+- **Requesters see only what they confirm.** A requester's task reads the last task it follows and, of its inputs,
+  only the requirements and the test cases: never staff notes such as code, test results or the design.
+- **Editor checks.** The task panel shows what each task reads and its key output; an input from a later step, the
+  task itself or one it already starts after is an error, and a code task that reads nothing is a warning.
 
 ### Shared work (งานส่วนกลาง) (1.43)
 

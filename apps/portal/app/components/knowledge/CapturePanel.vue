@@ -2,7 +2,7 @@
 import type { KnowledgeCaptureView, KnowledgeEntry } from '@yoda/shared'
 
 /**
- * ความรู้ที่จะบันทึก (knowledge capture, 1.48): what Yoda drafted for the project's knowledge from this work item's
+ * ความรู้ที่จะบันทึก (knowledge capture, 1.49): what Yoda drafted for the project's knowledge from this work item's
  * stable points (scope signed off, design approved, code merged, tests passed, decisions). A draft that updates an
  * existing entry shows the change side by side; the step's people confirm it in one click, edit it first, or drop it.
  * With `taskId` (the task page) only that task's captures show. Hidden when there is nothing to show.

@@ -54,6 +54,9 @@
             "en": "Make the change the work item asks for, as small and focused as possible, and open a merge request"
           },
           "dependsOn": [],
+          "inputs": [
+            "accept-intake"
+          ],
           "capability": "code-change",
           "capture": "code"
         },
@@ -137,7 +140,10 @@
             "th": "ตรวจว่างานครบถ้วนตามที่ตกลง แล้วปิดงาน",
             "en": "Check the work is complete as agreed, then close it"
           },
-          "dependsOn": []
+          "dependsOn": [],
+          "inputs": [
+            "requester-check"
+          ]
         }
       ]
     }

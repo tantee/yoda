@@ -20,14 +20,14 @@ export const KnowledgeSource = z.union([
   z.object({ repo: z.string().trim().min(1).max(300), path: z.string().trim().min(1).max(1000), commit: z.string().trim().max(64).optional() }),
   z.object({ url: z.string().trim().url().max(2000), fetchedAt: z.string().max(40).optional() }),
   z.object({ knowledgeId: uuid }),
-  /** The work item (and task) an entry captured during work comes from (knowledge capture, 1.48). */
+  /** The work item (and task) an entry captured during work comes from (knowledge capture, 1.49). */
   z.object({ workItemId: uuid, taskId: uuid.optional() }),
 ])
 export type KnowledgeSource = z.infer<typeof KnowledgeSource>
 export const KnowledgeSources = z.array(KnowledgeSource).max(30)
 
 /**
- * Knowledge capture (1.48): the stable points of the work where Yoda drafts project knowledge. A workflow task names
+ * Knowledge capture (1.49): the stable points of the work where Yoda drafts project knowledge. A workflow task names
  * its kind (`capture`); decisions (answers to questions, send-backs, PM decisions) are captured for the whole item.
  * - `requirements`: scope signed off → a feature requirements entry.
  * - `design`: design approved → a design document, and updates to related module / system entries.
@@ -218,7 +218,8 @@ export const ContextPack = z.object({
   workItem: z.object({ id: uuid, title: z.string(), description: z.string(), priority: z.string() }),
   /** `context`: what Yoda knows about the project (repos, team, approvals, knowledge model), see core's project-context. */
   project: z.object({ id: uuid, name: z.string(), description: z.string(), context: z.string().default('') }),
-  inputs: z.array(z.object({ title: z.string(), text: z.string() })),
+  /** `kind`: the key output an input is (requirements, design, test cases); null for any other result. */
+  inputs: z.array(z.object({ title: z.string(), text: z.string(), kind: z.enum(['requirements', 'design', 'test-cases']).nullable().default(null) })),
   documents: z.array(PackEntry),
   decisions: z.array(PackEntry),
   progress: z.array(PackEntry),

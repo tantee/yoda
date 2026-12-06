@@ -82,6 +82,24 @@ export function removeTask(def: WorkflowTemplateDef, stepIndex: number, key: str
     if (!t.dependsOn.includes(key)) continue
     t.dependsOn = [...new Set([...t.dependsOn.filter(d => d !== key), ...(gone?.dependsOn ?? [])])]
   }
+  pruneInputs(def)
+}
+
+/**
+ * Drops the inputs (`inputs`) that no longer name a task of the same or an earlier step, or that name the task itself
+ * or one it already starts after (after a task or step is removed or moved); an empty list goes.
+ */
+export function pruneInputs(def: WorkflowTemplateDef): void {
+  const seen = new Set<string>()
+  for (const s of def.steps) {
+    for (const t of s.tasks) seen.add(t.key)
+    for (const t of s.tasks) {
+      if (!t.inputs) continue
+      const keep = [...new Set(t.inputs.filter(k => seen.has(k) && k !== t.key && !t.dependsOn.includes(k)))]
+      if (keep.length) t.inputs = keep
+      else delete t.inputs
+    }
+  }
 }
 
 /** Moves a task up or down within its step; a dependency that would point forward is dropped. */
@@ -104,14 +122,16 @@ export function moveStep(def: WorkflowTemplateDef, index: number, by: -1 | 1): v
   const [s] = def.steps.splice(index, 1)
   def.steps.splice(to, 0, s!)
   if (def.intake) def.intake.step = def.steps[0]!.key
+  pruneInputs(def)
 }
 
-/** Renames a task key everywhere it is named (dependencies). */
+/** Renames a task key everywhere it is named (dependencies, inputs). */
 export function renameTask(def: WorkflowTemplateDef, from: string, to: string): void {
   for (const s of def.steps) {
     for (const t of s.tasks) {
       if (t.key === from) t.key = to
       t.dependsOn = t.dependsOn.map(d => (d === from ? to : d))
+      if (t.inputs) t.inputs = t.inputs.map(d => (d === from ? to : d))
     }
   }
 }

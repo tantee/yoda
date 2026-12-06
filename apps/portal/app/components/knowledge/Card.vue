@@ -15,7 +15,7 @@ const emit = defineEmits<{ open: [id: string] }>()
 const { t, locale } = useI18n()
 const excerpt = computed(() => plainExcerpt(props.snippet || props.entry.body, 200))
 const proposal = computed(() => props.entry.status === 'draft' && !!props.entry.supersedesId)
-/** Captured during work (1.48): it cites the work item it came from. */
+/** Captured during work (1.49): it cites the work item it came from. */
 const captured = computed(() => props.entry.sourceKind === 'ai' && props.entry.sources.some(s => 'workItemId' in s))
 const ai = computed(() => authorOf(props.entry) === 'ai')
 const updated = computed(() => formatDate(props.entry.createdAt, locale.value))

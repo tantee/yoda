@@ -158,7 +158,7 @@ export function knowledgeRoutes(app: FastifyInstance): void {
     return reply.status(201).send(await getAgentTask(app.deps.db, me, taskId))
   })
 
-  // ---------- knowledge capture (1.48) ----------
+  // ---------- knowledge capture (1.49) ----------
 
   /** ความรู้ที่จะบันทึก: the item's captures with their drafts and the entries they would change. */
   app.get('/work-items/:id/knowledge-captures', async (request) => {

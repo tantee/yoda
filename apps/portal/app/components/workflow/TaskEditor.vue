@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { TaskCapability, TaskCaptureKind, TaskType, WORKFLOW_ROLES, type LocalizedText, type SkipRule, type TemplateTask, type WorkflowProblemView } from '@yoda/shared'
+import { TaskCapability, TaskCaptureKind, TaskOutput, TaskType, WORKFLOW_ROLES, type LocalizedText, type SkipRule, type TemplateTask, type WorkflowProblemView } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { problemText, retype, runnerBacked } from '~/utils/workflowEditor'
 
 /**
  * One task (งานย่อย) of a step (§6.3): type, role, title and instructions (Thai and English), what it follows
- * (ทำต่อจาก; tasks without one run side by side), the AI capability or runner agent with its preset, a file template,
+ * (ทำต่อจาก; tasks without one run side by side), what it reads without waiting (ข้อมูลที่ใช้), the key output it produces, the AI capability or runner agent with its preset, a file template,
  * a service level, and skip rules. A task a policy floor rests on is locked 🔒 (its type and role stay).
  */
 const props = defineProps<{
   task: TemplateTask
   /** Earlier tasks of the same step: what it may follow. */
   earlier: { key: string; title: LocalizedText }[]
+  /** Tasks it may read without waiting (inputs): earlier steps' and the other tasks of its step. */
+  readable?: { key: string; title: LocalizedText; step: LocalizedText }[]
   presets: { key: string; name: LocalizedText }[]
   fileTemplates: { key: string; name: string }[]
   floor: boolean
@@ -43,6 +45,28 @@ function setCapture(v: TemplateTask['capture'] | null) {
   emit('update', n)
 }
 const dependItems = computed(() => props.earlier.map(e => ({ value: e.key, title: localized(e.title, locale.value) })))
+const inputItems = computed(() => (props.readable ?? []).map(e => ({ value: e.key, title: `${localized(e.title, locale.value)} · ${localized(e.step, locale.value)}` })))
+const outputItems = computed(() => TaskOutput.options.map(x => ({ value: x, title: t(`workflowEditor.output.${x}`) })))
+/** Starting after a task already reads its result: it leaves the inputs. */
+function setDepends(v: string[]) {
+  const next: TemplateTask = { ...props.task, dependsOn: v }
+  const inputs = (props.task.inputs ?? []).filter(k => !v.includes(k))
+  if (inputs.length) next.inputs = inputs
+  else delete next.inputs
+  emit('update', next)
+}
+function setInputs(v: string[]) {
+  const next = { ...props.task }
+  if (v.length) next.inputs = v
+  else delete next.inputs
+  emit('update', next)
+}
+function setProduces(v: TemplateTask['produces'] | null) {
+  const next = { ...props.task }
+  if (v) next.produces = v
+  else delete next.produces
+  emit('update', next)
+}
 
 function setCapability(c: TemplateTask['capability']) {
   const next: TemplateTask = { ...props.task, capability: c }
@@ -112,7 +136,34 @@ function commitKey() {
       :disabled="!dependItems.length"
       data-testid="task-depends"
       class="mb-3"
-      @update:model-value="(v: string[]) => set({ dependsOn: v })"
+      @update:model-value="setDepends"
+    />
+    <v-select
+      :model-value="task.inputs ?? []"
+      :items="inputItems"
+      :label="t('workflowEditor.inputs')"
+      :hint="t('workflowEditor.inputsHint')"
+      persistent-hint
+      multiple
+      chips
+      :readonly="readonly"
+      :disabled="!inputItems.length && !task.inputs?.length"
+      data-testid="task-inputs"
+      class="mb-3"
+      @update:model-value="setInputs"
+    />
+    <v-select
+      v-if="task.type === 'ai' || task.type === 'human'"
+      :model-value="task.produces ?? null"
+      :items="outputItems"
+      :label="t('workflowEditor.produces')"
+      :hint="t('workflowEditor.producesHint')"
+      persistent-hint
+      clearable
+      :readonly="readonly"
+      data-testid="task-produces"
+      class="mb-3"
+      @update:model-value="setProduces"
     />
 
     <template v-if="task.type === 'ai'">

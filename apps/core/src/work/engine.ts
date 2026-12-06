@@ -61,6 +61,7 @@ import { recordEvent, type WorkCtx } from './context.js'
 import { checkAdvanceGuards, guardText, type GuardTrip } from './guards.js'
 import { ownerFloorBarred } from './assign.js'
 import { createTaskAttempt } from './tasks.js'
+import { lateInputsFollowUp } from './late-inputs.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 import { sendBackCount } from './send-back.js'
 import { queueIssueSync } from '../gitlab/sync.js'
@@ -410,6 +411,8 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       await arrivedBack(ctx, item, status.def)
       continue
     }
+    // An input a code change reads arrived after its runner started (test cases accepted late): a follow-up to it.
+    if (!status.complete && (await lateInputsFollowUp(ctx, item, status.def))) continue
 
     if (status.complete) {
       // An open discussion holds the finished step: no advance, no proposal, no guard check. Deciding or

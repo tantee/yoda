@@ -40,7 +40,7 @@ import {
 } from './service.js'
 
 /**
- * Knowledge capture (1.48): Yoda drafts project knowledge at the stable points of a work item's work. A trigger
+ * Knowledge capture (1.49): Yoda drafts project knowledge at the stable points of a work item's work. A trigger
  * (`queueCapture`) records a capture and queues the `knowledge-capture` job for the item; the job, a little later,
  * takes every queued capture of the item at once (small updates batch together), finds the project entries on the
  * same topic, and asks the AI for one draft per topic: a new entry, or a proposed new version of the existing one

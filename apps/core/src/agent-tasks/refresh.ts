@@ -92,7 +92,7 @@ export async function queueRefresh(ctx: WorkCtx, projectId: string): Promise<str
 }
 
 /**
- * Knowledge capture, code merged (1.48): the project's live confirmed entries citing `files` (marked due by the push
+ * Knowledge capture, code merged (1.49): the project's live confirmed entries citing `files` (marked due by the push
  * of the merge) go to one `refresh` task, so a runner agent checks them against the merged code and proposes new
  * versions. The schedule's limits hold (not no-AI, no refresh task live, the runner minutes and the daily entry cap),
  * whether or not the refresh schedule is on: the workflow's `capture: code` asked for it. Returns the task id or null.

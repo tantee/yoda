@@ -309,7 +309,7 @@ async function lockCurrent(ctx: WorkCtx, me: Me | null, id: string): Promise<Ent
 }
 
 /**
- * Knowledge capture (1.48): a capture's AI draft was decided where it lives (the knowledge page, the capture panel,
+ * Knowledge capture (1.49): a capture's AI draft was decided where it lives (the knowledge page, the capture panel,
  * an automatic confirm), or replaced by a newer proposal. Captures still `drafted` on that draft follow it.
  */
 export async function settleCaptures(

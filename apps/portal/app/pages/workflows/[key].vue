@@ -20,6 +20,7 @@ import {
   newTask,
   problemsAt,
   problemText,
+  pruneInputs,
   removeTask,
   renameTask,
   taskIcon,
@@ -101,6 +102,13 @@ const earlier = computed(() => {
   const i = step.value.tasks.findIndex(x => x.key === task.value!.key)
   return step.value.tasks.slice(0, i).map(x => ({ key: x.key, title: x.title }))
 })
+/** What the task may read without waiting (`inputs`): the tasks of earlier steps and the other tasks of its own step. */
+const readable = computed(() => {
+  if (!def.value || !selected.value || !task.value) return []
+  return def.value.steps.slice(0, selected.value.step + 1).flatMap(s => s.tasks
+    .filter(x => x.key !== task.value!.key && !task.value!.dependsOn.includes(x.key))
+    .map(x => ({ key: x.key, title: x.title, step: s.name })))
+})
 const earlierSteps = computed(() => (def.value && selected.value ? def.value.steps.slice(0, selected.value.step) : []))
 function select(s: { step: number; task?: string }) {
   selected.value = s
@@ -121,6 +129,7 @@ function deleteStep(i: number) {
   mutate((d) => {
     d.steps.splice(i, 1)
     if (d.intake && i === 0 && d.steps[0]) d.intake.step = d.steps[0].key
+    pruneInputs(d)
   })
   selected.value = { step: Math.max(0, i - 1) }
 }
@@ -460,6 +469,7 @@ const scopeLine = computed(() => {
                 :key="task.key"
                 :task="task"
                 :earlier="earlier"
+                :readable="readable"
                 :presets="detail.presets"
                 :file-templates="detail.fileTemplates"
                 :floor="floorKeys.has(task.key)"
@@ -488,6 +498,7 @@ const scopeLine = computed(() => {
           :key="task.key"
           :task="task"
           :earlier="earlier"
+          :readable="readable"
           :presets="detail.presets"
           :file-templates="detail.fileTemplates"
           :floor="floorKeys.has(task.key)"

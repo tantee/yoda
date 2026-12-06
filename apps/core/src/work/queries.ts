@@ -31,6 +31,8 @@ import {
   type StepFilesState,
   isExtensionOnlyTemplate,
   RUNNER_STEP_FILES_VERSION,
+  taskInputKeys,
+  taskOutput,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
@@ -309,8 +311,10 @@ export const INTAKE_INPUT_KEY = 'ai-intake'
 
 /**
  * Tasks joined with their work item / project, in the order the `where`/`orderBy` give.
- * With `viewer`, tasks of projects the viewer cannot see as staff (a requester's own REQUESTER tasks) get the
- * requester view: inputs only from the immediately preceding dependency (the last `dependsOn` key).
+ * Inputs are the latest accepted results of the tasks `taskInputKeys` names (`dependsOn`, then `inputs`, else the
+ * earlier steps' key outputs). With `viewer`, tasks of projects the viewer cannot see as staff (a requester's own
+ * REQUESTER tasks) get the requester view: the immediately preceding dependency (the last `dependsOn` key) and those
+ * of the template's explicit `inputs` that are the requirements or the test cases (never the fallback, never staff notes).
  */
 export async function tasksWithContext(
   db: Conn,
@@ -331,11 +335,22 @@ export async function tasksWithContext(
   const ai = await aiStates(db, rows.map((r) => ({ row: r.t, def: defOf(r) })))
 
   const restricted = viewer ? await projectsHiddenFrom(db, viewer, rows.map((r) => r.t.projectId)) : new Set<string>()
-  // Inputs: for each dependsOn key, the latest accepted attempt of that task in the same work item.
+  // Inputs: for each input key, the latest accepted attempt of that task in the same work item.
   const depsOf = new Map(
     rows.map((r) => {
-      const deps = templateTask(defOf(r), r.t).dependsOn
-      return [r.t.id, restricted.has(r.t.projectId) ? deps.slice(-1) : deps]
+      const tt = templateTask(defOf(r), r.t)
+      const def = defOf(r)
+      // A requester reads staff work only through the last dependency, as before; of the template's inputs only the
+      // requirements and the test cases (what they confirm and try), never staff notes such as code or test results.
+      const forRequester = (k: string) => {
+        const src = def?.steps.flatMap((s) => s.tasks).find((x) => x.key === k)
+        const o = def && src ? taskOutput(def, src) : null
+        return o === 'requirements' || o === 'test-cases'
+      }
+      const keys = restricted.has(r.t.projectId)
+        ? [...new Set([...tt.dependsOn.slice(-1), ...(tt.inputs ?? []).filter(forRequester)])]
+        : taskInputKeys(def, r.t.stepKey, r.t.templateTaskKey)
+      return [r.t.id, keys]
     }),
   )
   const withDeps = rows.filter((r) => depsOf.get(r.t.id)!.length)
@@ -368,6 +383,7 @@ export async function tasksWithContext(
     if (r.intake && !requesterView && def?.intake?.step === r.t.stepKey) {
       inputs.push({
         templateTaskKey: INTAKE_INPUT_KEY,
+        kind: null,
         title: { th: 'สรุปคำขอจากผู้ช่วย AI (ผู้ขอยืนยันแล้ว)', en: 'AI intake summary (confirmed by the requester)' },
         executor: 'ai',
         result: { text: r.intake.text, attachmentIds: [], confidence: r.intake.confidence, missing: r.intake.missing },
@@ -377,11 +393,13 @@ export async function tasksWithContext(
     for (const key of depsOf.get(r.t.id)!) {
       const dep = latestAccepted.get(`${r.t.workItemId}/${key}`)
       if (!dep) continue
-      const depTask = templateTask(defs.get(dep.templateId ?? r.templateId), dep)
+      const depDef = defs.get(dep.templateId ?? r.templateId)
+      const depTask = templateTask(depDef, dep)
       const result = (dep.result ?? { text: '' }) as TaskInput['result']
       const depFiles = requesterView ? forRequester(files.get(dep.id) ?? [], viewer!.id, { onlyOwn: true }) : (files.get(dep.id) ?? [])
       inputs.push({
         templateTaskKey: key,
+        kind: depDef ? taskOutput(depDef, depTask) : null,
         title: depTask.title,
         executor: dep.executor as TaskInput['executor'],
         // A requester never learns the ids of staff files they cannot see.
@@ -417,8 +435,8 @@ function forRequester(list: Attachment[], viewerId: string, opts: { onlyOwn?: bo
 }
 
 /** A task result as a requester sees it: without the AI drafter's internal `confidence` / `missing` notes. */
-function forRequesterResult<T extends { confidence?: unknown; missing?: unknown }>(result: T): Omit<T, 'confidence' | 'missing'> {
-  const { confidence: _confidence, missing: _missing, ...rest } = result
+function forRequesterResult<T extends { confidence?: unknown; missing?: unknown; cases?: unknown }>(result: T): Omit<T, 'confidence' | 'missing' | 'cases'> {
+  const { confidence: _confidence, missing: _missing, cases: _cases, ...rest } = result
   return rest
 }
 

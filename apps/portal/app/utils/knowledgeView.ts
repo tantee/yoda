@@ -161,7 +161,7 @@ export const repoOf = (s: KnowledgeSource, repos: Repo[]): Repo | undefined =>
 export function sourceHref(s: KnowledgeSource, repos: Repo[], projectId: string): string | null {
   if ('url' in s) return /^https?:\/\//i.test(s.url) ? s.url : null
   if ('knowledgeId' in s) return `/projects/${projectId}/knowledge/${s.knowledgeId}`
-  // Knowledge capture (1.48): the work item (and task) the entry was captured from.
+  // Knowledge capture (1.49): the work item (and task) the entry was captured from.
   if ('workItemId' in s) return s.taskId ? `/todo/${s.taskId}` : `/work-items/${s.workItemId}`
   const repo = repoOf(s, repos)
   if (!repo) return null

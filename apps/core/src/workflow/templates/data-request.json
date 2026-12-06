@@ -76,6 +76,9 @@
             "en": "Have a runner draft the query from the documented data structure"
           },
           "dependsOn": [],
+          "inputs": [
+            "approve-data-use"
+          ],
           "capability": "agent",
           "agent": {
             "preset": "analysis",
@@ -130,7 +133,10 @@
             "th": "ตรวจตัวเลขกับแหล่งข้อมูล และตรวจว่าปิดบังข้อมูลที่ระบุตัวผู้ป่วยแล้วตามที่กำหนด",
             "en": "Check the numbers against the source and that patient-identifying data was removed as required"
           },
-          "dependsOn": []
+          "dependsOn": [],
+          "inputs": [
+            "run-query"
+          ]
         }
       ]
     },

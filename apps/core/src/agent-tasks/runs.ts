@@ -31,7 +31,7 @@ import { checkSafeguards } from '../runners/safeguards.js'
 import type { RunnerWorkDeps } from '../runners/work.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
-import { canSeeProject } from '../work/queries.js'
+import { canSeeProject, tasksWithContext } from '../work/queries.js'
 import { recordAgentEvent, type AgentTaskRow } from './service.js'
 import { minutesUse, overBudget, warnMinutes } from './budget.js'
 import { webPolicy } from '../web/policy.js'
@@ -524,6 +524,13 @@ export async function agentBrief(
           lines.push(`## The task this is about: ${tt.title.en}`, '', tt.instructions.en, '')
           const text = hidden.has(item.id) ? '' : (t?.result as { text?: string } | null)?.text?.trim()
           if (text) lines.push('Its result so far:', '', fence(text), '')
+          // The earlier steps' results the step reads (its dependsOn and inputs, e.g. the confirmed requirements).
+          const [step] = hidden.has(item.id) ? [] : await tasksWithContext(deps.db, eq(tasks.id, a.taskId), [])
+          const inputs = (step?.inputs ?? []).filter((i) => i.result.text.trim())
+          if (inputs.length) {
+            lines.push('## Inputs from previous steps', '')
+            for (const i of inputs) lines.push(`### ${i.title.en.replace(/\s+/g, ' ')}`, '', fence([...i.result.text.trim()].slice(0, 8000).join('')), '')
+          }
         }
       }
       const scope = { workItemId: item.id, projectId: a.projectId }

@@ -109,7 +109,7 @@ export async function buildContextPack(
       const text = a.noAi ? '' : textOf.get(a.id)?.trim()
       if (text) parts.push(`File ${oneLine(a.fileName)}:\n${text}`)
     }
-    return { title: oneLine(i.title.en), text: parts.filter(Boolean).join('\n\n') }
+    return { title: oneLine(i.title.en), text: parts.filter(Boolean).join('\n\n'), kind: i.kind }
   })
 
   const scope = { workItemId: t.workItemId, projectId: t.projectId }
@@ -286,6 +286,13 @@ export function renderCode(code: RunCode): string {
   return lines.join('\n') + '\n'
 }
 
+/** What a key output input is, after its heading: the test cases are the acceptance checklist (runner D1). */
+const INPUT_LABEL: Record<string, string> = {
+  requirements: ' (requirements)',
+  design: ' (design)',
+  'test-cases': ' (test cases: the acceptance checklist)',
+}
+
 /**
  * Markdown for the prompt. Sections: task, work item, project, inputs, documents, decisions, progress, memory,
  * related. Stored text (descriptions, feedback, inputs, knowledge) is fenced; `code` appends a `# Code` section.
@@ -309,7 +316,7 @@ export function renderContextPack(pack: ContextPack, code?: RunCode): string {
   if (project.context) lines.push('## What Yoda knows about this project (look here before asking)', '', project.context, '')
   if (pack.inputs.length) {
     lines.push('## Inputs from previous steps', '')
-    for (const i of pack.inputs) lines.push(`### ${oneLine(i.title)}`, '', fence(i.text.trimEnd()), '')
+    for (const i of pack.inputs) lines.push(`### ${oneLine(i.title)}${INPUT_LABEL[i.kind ?? ''] ?? ''}`, '', fence(i.text.trimEnd()), '')
   }
   lines.push(
     ...section('Confirmed documents', pack.documents),
