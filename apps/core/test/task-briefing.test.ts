@@ -181,7 +181,8 @@ describe('task briefing (task views phase B)', () => {
     expect(await made(ba, taskId)).toMatchObject({ state: 'plain', reason: 'failed', briefing: null })
     expect(await briefing(ba, taskId)).toMatchObject({ state: 'plain', reason: 'failed' })
     await jobs.drain()
-    expect(prompts).toHaveLength(1)
+    // The gateway's one immediate retry of an unusable answer (1.54.1); nothing is queued to try again later.
+    expect(prompts).toHaveLength(2)
   })
 
   it('never calls the AI for a noAi project, a spent budget, a sensitive defect or a restricted request', async () => {

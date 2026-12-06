@@ -9,7 +9,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 **AI summaries of meeting topics work on OpenRouter, and a failure says why.** The topic "T-HIS mobile clinic
 (offline) ควรใช้สถาปัตยกรรมแบบไหน?" (การประชุม › ประเด็นหารือ) showed only "สรุปประเด็นไม่สำเร็จ: AI เตรียมสรุปไม่สำเร็จ".
 Root cause: every structured AI answer (topic summaries, a runner result's mapping onto its work item, knowledge drafts,
-workflow choice, adaptive steps) asked the model for JSON through the AI SDK's `Output.object`. For OpenAI-compatible
+workflow choice, adaptive steps, and since 1.54.0 the AI task brief) asked the model for JSON through the AI SDK's `Output.object`. For OpenAI-compatible
 providers (OpenRouter, DeepSeek, vLLM, Ollama) the SDK sends only `response_format: json_object`. It drops the
 schema, so the model was never told the field names. The prompt never said "JSON" either, and DeepSeek's JSON mode
 refuses a prompt without that word. The answer was then read strictly. A code fence, a sentence before or after the
