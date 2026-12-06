@@ -67,6 +67,25 @@ export function waitingFor(t: WaitingTask): 'runner' | 'ai' | null {
   return 'ai'
 }
 
+/**
+ * The state a task shows (1.47.2): an open task whose runner run is going shows as in progress. A workflow agent
+ * step's runner works the agent task the step opened, so its step task stays `open` (core completes it from the
+ * agent's result) while the run goes; without this it read "ยังไม่เริ่ม" during the run.
+ */
+export function shownTaskState(t: Pick<Task, 'state' | 'run'>): Task['state'] {
+  return t.state === 'open' && t.run?.state === 'running' ? 'in_progress' : t.state
+}
+
+/** Who works an AI task right now: the runner of its live run, else null (1.47.2). */
+export function workingRunner(t: Pick<Task, 'executor' | 'run'>): string | null {
+  return t.executor === 'ai' && t.run?.state === 'running' ? t.run.runnerName : null
+}
+
+/** The runs to show for a task's session: the agent task's when its run came from one (a workflow agent step). */
+export function sessionSource(t: Pick<Task, 'id' | 'run'>): { kind: 'task' | 'agentTask'; id: string } {
+  return t.run?.agentTaskId ? { kind: 'agentTask', id: t.run.agentTaskId } : { kind: 'task', id: t.id }
+}
+
 /** Where install-runner.sh is published (an internal mirror serves its own copy: docs/guides/install.md). */
 export const RUNNER_INSTALL_URL = 'https://github.com/tantee/yoda/releases/latest/download/install-runner.sh'
 
