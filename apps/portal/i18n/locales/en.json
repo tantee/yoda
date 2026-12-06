@@ -279,7 +279,9 @@
     "sendBackLimit": "The send-back limit is reached: only a PM can send it back now.",
     "notASendBackStep": "This step cannot send the item back to the chosen step.",
     "captureNoAi": "The project is no longer sent to AI, so this AI draft was not recorded. It stays in Needs review, marked \"do not send to AI\", for a person to judge.",
-    "captureSensitive": "This work item became sensitive, so this AI draft was not recorded. It stays in Needs review, marked \"do not send to AI\", for a person to judge."
+    "captureSensitive": "This work item became sensitive, so this AI draft was not recorded. It stays in Needs review, marked \"do not send to AI\", for a person to judge.",
+    "viewMismatch": "This task's form has changed. Reload the page and try again.",
+    "resultTooLong": "The result is too long. Shorten the text or the form."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -5411,7 +5413,11 @@
       "bad_input": "Task {task} reads {input}, which is not a task of its step or an earlier step",
       "input_self": "Task {task} cannot read its own result",
       "input_duplicate": "Task {task} already reads {input} (it starts after it, or it is listed twice)",
-      "code_without_inputs": "Code task {task} reads no earlier results: give it the requirements, design and test cases as inputs"
+      "code_without_inputs": "Code task {task} reads no earlier results: give it the requirements, design and test cases as inputs",
+      "view_ai": "Task {task}: an AI task shows its text only; it cannot have the view {view}",
+      "view_decision": "Task {task}: the view {view} needs a review or approval task",
+      "view_not_decision": "Task {task}: the view {view} is for work, not for a decision",
+      "view_requester": "Task {task}: the view {view} is for the requester"
     },
     "policy": {
       "title": "Department workflow policy",
@@ -5432,6 +5438,22 @@
       "requirements": "Requirements",
       "design": "Design",
       "test-cases": "Test cases"
+    },
+    "view": "Task page",
+    "viewHint": "Automatic: {view}",
+    "viewLater": "text for now",
+    "viewName": {
+      "text": "Text",
+      "intake": "Intake",
+      "requirements": "Requirements",
+      "questions": "Questions for the requester",
+      "design": "Design",
+      "test-cases": "Test cases",
+      "code-review": "Code review",
+      "verify": "Testing",
+      "approval": "Approval",
+      "deploy": "Deploy",
+      "acceptance": "Acceptance"
     }
   },
   "workflowReport": {
@@ -6348,5 +6370,172 @@
       "decisions": "Record decisions (answers to questions, send-backs, PM decisions) as knowledge drafts"
     },
     "fromWork": "From work"
+  },
+  "taskView": {
+    "remove": "Remove",
+    "progress": {
+      "label": "Progress",
+      "request": "Your request",
+      "steps": "Work item steps",
+      "thisTask": "This task",
+      "count": "{done} of {total} done",
+      "next": "Next:"
+    },
+    "briefing": {
+      "staff": {
+        "title": "Task brief",
+        "what": "What to do",
+        "why": "Why",
+        "doneWhen": "Done when"
+      },
+      "requester": {
+        "title": "What we need from you",
+        "what": "What we ask",
+        "why": "Why",
+        "doneWhen": "Done when"
+      },
+      "more": "How to do it and where it comes from",
+      "less": "Show less",
+      "how": "How to do it",
+      "sources": "Earlier work this task uses"
+    },
+    "checks": {
+      "title": "Done when",
+      "auto": "checked from the form",
+      "requesterTitle": "Before you send"
+    },
+    "example": {
+      "title": "A good example",
+      "requirements": {
+        "text": "US-1: As a ward nurse, I want to see the patients waiting for a bed, so that I can plan admissions.\nAC-1.1: The list shows each patient's name, ward and waiting time.\nAC-1.2: The list updates within one minute.",
+        "tip1": "One story per need; who, what and why.",
+        "tip2": "Each criterion is something a tester can check.",
+        "tip3": "Put what you will not do under Out of scope."
+      },
+      "questions": {
+        "text": "Q: Who should see the report?\nA: The ward heads and the quality team. Nurses do not need it.",
+        "tip1": "Short answers are fine.",
+        "tip2": "Not sure? Tick \"Let the team decide\"."
+      },
+      "verify": {
+        "text": "TC-3 Fail: the Save button stays grey after filling every field. Screenshot attached.",
+        "tip1": "Mark every case; leave it Not run only if you could not test it.",
+        "tip2": "For a failure, write what you did and what you saw."
+      },
+      "approval": {
+        "text": "Approved: the tests passed and the risk is low. Please deploy after 18:00.",
+        "tip1": "Look at the test results before approving.",
+        "tip2": "When not approving, say what must change."
+      }
+    },
+    "how": {
+      "requirements": {
+        "s1": "Read the request and the earlier work",
+        "s2": "Write one story per need, with criteria a tester can check",
+        "s3": "List what is out of scope",
+        "s4": "Write the questions the requester must answer"
+      },
+      "questions": {
+        "s1": "Read each question",
+        "s2": "Answer in plain words",
+        "s3": "Not sure? Let the team decide",
+        "requester": {
+          "s1": "Read each question from the team",
+          "s2": "Answer in your own words; short is fine",
+          "s3": "Not sure? Tick \"Let the team decide\"",
+          "s4": "Press Send"
+        }
+      },
+      "verify": {
+        "s1": "Open the test environment",
+        "s2": "Run each test case",
+        "s3": "Mark pass or fail, with a note for each failure",
+        "s4": "Attach the evidence",
+        "requester": {
+          "s1": "Try each item on the list",
+          "s2": "Mark whether it works",
+          "s3": "Write what went wrong when it does not",
+          "s4": "Press Send"
+        }
+      },
+      "approval": {
+        "s1": "Look at what is being approved",
+        "s2": "Check the test results and the risk",
+        "s3": "Approve, or say what must change"
+      },
+      "text": {
+        "s1": "Read the brief and the earlier work",
+        "s2": "Do the work",
+        "s3": "Write what you did and attach the evidence"
+      }
+    },
+    "next": {
+      "notYours": "This task is someone else's; you can follow it here.",
+      "staff": {
+        "finish": "Finish \"{item}\"",
+        "decide": "Everything is ready: approve, or say what must change",
+        "send": "Everything is ready: submit your work"
+      },
+      "requester": {
+        "finish": "Still to do: \"{item}\"",
+        "decide": "Everything is ready: accept, or tell us what is not right",
+        "send": "Everything is ready: press Send"
+      }
+    },
+    "tab": {
+      "requirements": "Requirements",
+      "questions": "Answers",
+      "verify": "Test cases",
+      "text": "Text",
+      "requesterText": "Write freely",
+      "textHint": "Anything you write here is added below the form's content."
+    },
+    "requirements": {
+      "stories": "User stories",
+      "storiesHint": "Who needs what, and why; each with criteria a tester can check.",
+      "role": "As a",
+      "rolePh": "ward nurse",
+      "want": "I want",
+      "wantPh": "to see the patients waiting for a bed",
+      "so": "So that",
+      "soPh": "I can plan admissions",
+      "ac": "Acceptance criteria",
+      "acPh": "Something a tester can check",
+      "addAc": "Add criterion",
+      "addStory": "Add story",
+      "removeStory": "Remove story {id}",
+      "removeAc": "Remove criterion {id}",
+      "outOfScope": "Out of scope",
+      "outOfScopeHint": "What this work will not do.",
+      "openQuestions": "Questions for the requester",
+      "openQuestionsHint": "Each one becomes a question the requester answers.",
+      "addLine": "Add"
+    },
+    "questions": {
+      "count": "{done} of {total} answered",
+      "answer": "Your answer",
+      "teamDecides": "Not sure: let the team decide"
+    },
+    "approval": {
+      "what": "What you are approving",
+      "requesterWhat": "What was done for you",
+      "noInputs": "No earlier results to show.",
+      "counts": "{pass} of {total} passed, {fail} failed",
+      "reason": "Why not yet?"
+    },
+    "preview": {
+      "title": "Check before you submit",
+      "requesterTitle": "Check before you send",
+      "hint": "The next step reads this text:",
+      "requesterHint": "The team will read this:",
+      "empty": "(empty)",
+      "unmet": "{n} item(s) not done yet:",
+      "back": "Back to edit",
+      "sendAnyway": "Send anyway"
+    },
+    "draft": {
+      "saved": "Draft saved {time}",
+      "failed": "Draft not saved; keep this page open"
+    }
   }
 }

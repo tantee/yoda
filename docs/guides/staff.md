@@ -73,6 +73,33 @@ the right, the work item, owner, requester and due date.
 - **Change assignee** moves a task to someone else. **Raise discussion** (top right) turns a question the task
   cannot settle into a [discussion](#discussions-and-meeting-agendas).
 
+### Task pages (1.51)
+
+A person's task now opens on a page made for its kind of work, not only a text box:
+
+- **Progress** at the top: the work item's steps, how many of this task's done-when items are met, and the one
+  **Next** thing to do.
+- **Task brief**: what to do, why (the first paragraph of the work item's description) and when it is done. **How
+  to do it and where it comes from** opens the steps and links to each earlier result below.
+- **The form** for the task: **Requirements** (user stories with acceptance criteria, out of scope, questions for
+  the requester), **Test cases** (pass, fail or not run with a note, for verify and UAT tasks) and, on approvals,
+  **What you are approving** (each earlier result with its test counts). **Requests changes…** on an approval also
+  asks why (tests, risk, timing, scope, other). The **Text** tab is always there for anything the form does not hold.
+- **Done when** and **A good example** on the right. Items marked "checked from the form" tick themselves; the
+  template's own items are ticked by hand.
+- **Submit** first shows the text the next step will read, composed from the form and your own text, and lists any
+  done-when item not met yet. It warns; you can still send.
+
+What you type is saved as a draft on the server about a second after you stop (**Draft saved** under the form), so
+it is still there on another device or after a reload, until you submit. Only the task's assignee saves a draft.
+
+Workflow templates may name a task's page (**Task page** in the workflow editor); left on automatic, Yoda picks it
+from the task's key and type. Tasks without a form yet, and AI tasks, keep the text box.
+
+![A requirements task: progress, brief, the form, done-when items and an example](../design/screenshots/task-page/requirements-desktop.png)
+
+![Checking before submitting a testing task](../design/screenshots/task-page/verify-preview-desktop.png)
+
 ## Work items and projects
 
 A **work item** is one piece of business value, for example "SMS reminder one day before the appointment". It

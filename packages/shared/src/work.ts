@@ -8,6 +8,7 @@ import { DefectReportView } from './extension.js'
 import { StepFilesState } from './agent-tasks.js'
 import { RunTests } from './run-tests.js'
 import { WaitReason } from './runner-queue.js'
+import { TaskViewData, TaskViewKey, TestCaseMark, viewMisfit } from './task-views.js'
 
 export { ActorKind }
 
@@ -94,6 +95,15 @@ export const TemplateTask = z.object({
    * of the code change and of the tests that verify it.
    */
   produces: TaskOutput.optional(),
+  /**
+   * The page this task shows (task views D3): a form made for its kind of work, the text box always one tab away.
+   * Absent: inferred from the task's key and type (`inferTaskView`).
+   */
+  view: TaskViewKey.optional(),
+  /** Done-when items the person ticks by hand, shown with the view's own checks (at most ten). */
+  checklist: z.array(LocalizedText).max(10).optional(),
+  /** A short example of a good result, for the "ตัวอย่างคำตอบที่ดี" card (else the view's default). */
+  example: LocalizedText.optional(),
   capability: TaskCapability.optional(),
   /**
    * `capability: "agent"` only: the agent task queued when the step opens (agent tasks §4). `preset` is a built-in
@@ -415,6 +425,10 @@ export function workflowProblems(
         else if (task.dependsOn.includes(key)) err('input_duplicate', `task ${task.key} already reads ${key}: it starts after it`, at2)
       }
       if (new Set(task.inputs ?? []).size !== (task.inputs ?? []).length) err('input_duplicate', `task ${task.key} names an input twice`, at)
+      if (task.view) {
+        const misfit = viewMisfit(task, task.view)
+        if (misfit) err(misfit, `task ${task.key} cannot show the ${task.view} view`, { ...at, params: { view: task.view } })
+      }
       if ((task.type === 'review' || task.type === 'approval') && task.dependsOn.length === 0 && i > 0) {
         err('review_needs_dependency', `${task.type} task ${task.key} must depend on an earlier task unless it is first in step ${step.key}`, { ...at, params: { type: task.type } })
       }
@@ -532,15 +546,6 @@ export const WorkflowTemplateSummary = z.object({
 export type WorkflowTemplateSummary = z.infer<typeof WorkflowTemplateSummary>
 
 
-/** One test case as a tester marked it (`TaskResult.cases`). */
-export const TestCaseMark = z.object({
-  id: z.string().min(1).max(40),
-  title: z.string().max(500).default(''),
-  status: z.enum(['pass', 'fail', 'not-run']),
-  note: z.string().max(2000).default(''),
-})
-export type TestCaseMark = z.infer<typeof TestCaseMark>
-
 export const TaskResult = z.object({
   text: z.string().max(50000).default(''),
   decision: z.enum(['approve', 'changes']).optional(),
@@ -556,8 +561,17 @@ export const TaskResult = z.object({
    * marked it. The same rows are in `text` as a table, so the result reads the same wherever it shows.
    */
   cases: z.array(TestCaseMark).max(200).optional(),
+  /**
+   * The task view's fields (task views D1): what the person filled in the view's form. `text` is always written from
+   * it (plus the person's own text), so readers of `text` are unchanged. Absent for text-only results.
+   */
+  data: TaskViewData.optional(),
 })
 export type TaskResult = z.infer<typeof TaskResult>
+
+/** POST /tasks/:id/submit: a result, and the language the view's fields are written in as text (default Thai). */
+export const TaskSubmit = TaskResult.extend({ lang: z.enum(['th', 'en']).optional() })
+export type TaskSubmit = z.infer<typeof TaskSubmit>
 
 export const Task = z.object({
   id: uuid,
@@ -588,6 +602,12 @@ export const Task = z.object({
   aiFailTests: z.object({ tests: RunTests, text: z.string() }).nullable().default(null),
   /** The template task's capability (AI tasks only; null for people's tasks). */
   capability: TaskCapability.nullable(),
+  /** The page the task shows (task views D3: the template's `view`, else inferred). Absent from older responses. */
+  view: TaskViewKey.default('text'),
+  /** The template's hand-ticked done-when items. */
+  checklist: z.array(LocalizedText).default([]),
+  /** The template's example of a good result, null for the view's default. */
+  example: LocalizedText.nullable().default(null),
   /** The template task's gate (Yoda completes it itself); null for ordinary tasks. Absent from older responses. */
   gate: TaskGate.nullable().optional(),
   /** Work item detail and task detail (staff only): the task's latest runner run, null when none. Absent elsewhere. */

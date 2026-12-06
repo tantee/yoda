@@ -12,6 +12,7 @@ import { definitionOf, isPmOrLead, lockItem, memberRoles, progressWorkItem, type
 import { createTaskAttempt } from './tasks.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
+import { dropTaskDrafts } from './drafts.js'
 
 type TaskRow = typeof tasks.$inferSelect
 
@@ -63,6 +64,7 @@ export async function reworkCode(ctx: WorkCtx, item: WorkItemRow, cr: CodeReview
       .update(tasks)
       .set({ state: 'rejected', result: { text: feedback, decision: 'changes', attachmentIds: [] }, updatedAt: sql`now()` })
       .where(eq(tasks.id, r.id))
+    await dropTaskDrafts(tx, [r.id])
     await recordEvent(ctx, { type: 'task.rejected', projectId: item.projectId, workItemId: item.id, taskId: r.id, reason: [...feedback].slice(0, 2000).join(''), payload: { via } })
   }
   const taskId = await createTaskAttempt(ctx, {

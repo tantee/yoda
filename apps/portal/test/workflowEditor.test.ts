@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { SKIP_FACTS, starterWorkflow, type WorkflowTemplateDef } from '@yoda/shared'
+import { SKIP_FACTS, starterWorkflow, type TemplateTask, type WorkflowTemplateDef } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { reactive } from 'vue'
 import {
@@ -106,5 +106,13 @@ describe('workflow editor helpers', () => {
       for (const c of codes) expect(typeof lookup(LOCALES[lang], `workflowEditor.problem.${c}`), `${lang} ${c}`).toBe('string')
       for (const f of SKIP_FACTS) expect(typeof lookup(LOCALES[lang], `workflowEditor.fact.${f}`), `${lang} ${f}`).toBe('string')
     }
+  })
+})
+
+describe('retype and the task view (D3)', () => {
+  it('drops a view the new type cannot show', () => {
+    const task = { key: 'approve-design', title: { th: 'อนุมัติ', en: 'Approve' }, instructions: { th: '', en: '' }, type: 'approval', role: 'PM', view: 'approval' } as TemplateTask
+    expect(retype(task, 'review').view).toBe('approval')
+    expect(retype(task, 'human').view).toBeUndefined()
   })
 })

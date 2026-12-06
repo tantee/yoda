@@ -3,6 +3,7 @@ import { and, eq, inArray, isNull, min, sql } from 'drizzle-orm'
 import { agentRuns, tasks } from '../db/schema.js'
 import { recordEvent, type WorkCtx } from './context.js'
 import { createTaskAttempt } from './tasks.js'
+import { dropTaskDrafts } from './drafts.js'
 
 type TaskRow = typeof tasks.$inferSelect
 
@@ -65,6 +66,7 @@ export async function lateInputsFollowUp(
         .update(tasks)
         .set({ state: 'rejected', result: { text: feedback, decision: 'changes', attachmentIds: [] }, updatedAt: sql`now()` })
         .where(eq(tasks.id, r.id))
+      await dropTaskDrafts(tx, [r.id])
       await recordEvent(ctx, { type: 'task.rejected', projectId: item.projectId, workItemId: item.id, taskId: r.id, reason: feedback, payload: { via: 'late_input' } })
     }
     await createTaskAttempt(ctx, {

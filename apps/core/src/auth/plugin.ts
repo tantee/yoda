@@ -62,6 +62,8 @@ export class HttpError extends Error {
         | 'alias_taken'
         | 'import_refused'
         | 'import_not_found'
+        | 'view_mismatch'
+        | 'result_too_long'
       /** The alias an `alias_taken` error is about. */
       alias?: string
       /** Machine-readable detail for some errors (runner claims: why `invalid_state`; a setting's lock reason). */

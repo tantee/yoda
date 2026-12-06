@@ -4,7 +4,8 @@ import {
   SendReviewCommentsInput,
   TaskAssign,
   TaskDiscussionCreate,
-  TaskResult,
+  TaskSubmit,
+  TaskDraftInput,
   WorkflowSuggestion,
   WorkflowSuggestRequest,
   WorkflowSwitchResult,
@@ -28,6 +29,7 @@ import { runWork, type WorkCtx } from '../work/context.js'
 import { setTaskTextOnly } from '../runners/text-only.js'
 import { sendReviewComments, sendState } from '../work/followups.js'
 import { reviewCommentsOf } from '../work/review-comments.js'
+import { getTaskDraft, saveTaskDraft } from '../work/drafts.js'
 import { projectWorkflows, recordChoice, suggestWorkflow } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
 import {
@@ -284,7 +286,23 @@ export function workRoutes(app: FastifyInstance): void {
 
   const none = () => undefined
   taskAction('start', 'requesterTask', none, (ctx, me, id) => startTask(ctx, me, id))
-  taskAction('submit', 'requesterTask', (b) => TaskResult.parse(b ?? {}), (ctx, me, id, result) => submitTask(ctx, me, id, result))
+  taskAction('submit', 'requesterTask', (b) => TaskSubmit.parse(b ?? {}), (ctx, me, id, { lang, ...result }) => submitTask(ctx, me, id, result, undefined, lang))
+
+  /** Task views D12: the caller's unsent work on a task (`{ draft }`, null when none). Requester tasks included. */
+  app.get('/tasks/:id/draft', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id, { requesterTask: true })
+    return getTaskDraft(db(), request.me, id)
+  })
+  /** Saves the draft: the assignee of an open task only (409 `invalid_state` otherwise). Deleted on submit. */
+  app.put('/tasks/:id/draft', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    const input = TaskDraftInput.parse(request.body ?? {})
+    await requireTaskVisible(db(), request.me, id, { requesterTask: true })
+    return db().transaction((tx) => saveTaskDraft(tx, request.me, id, input))
+  })
   taskAction('confirm', 'staff', none, (ctx, me, id) => confirmTask(ctx, me, id))
   taskAction('assign', 'staff', (b) => TaskAssign.parse(b), (ctx, me, id, { personId }) => assignTask(ctx, me, id, personId))
   taskAction('retry-ai', 'staff', none, (ctx, me, id) => retryAiTask(ctx, me, id))

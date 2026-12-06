@@ -81,6 +81,7 @@ import {
   type NotificationPrefs,
   type RunUsage,
   type TaskResult,
+  type TaskViewData,
   type WorkingHours,
   GrantRevokeReason,
   StoredAttachmentRole,
@@ -526,6 +527,27 @@ export const tasks = pgTable(
     index('tasks_assignee_state_idx').on(t.assigneeId, t.state),
     index('tasks_project_state_idx').on(t.projectId, t.state),
   ],
+)
+
+/**
+ * A person's unsent work on a task (task views D12): the view's fields, their own text and the done-when items they
+ * ticked by hand, saved as they type so a reload or another device finds it. Deleted when the task is submitted.
+ */
+export const taskDrafts = pgTable(
+  'task_drafts',
+  {
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    data: jsonb('data').$type<TaskViewData>(),
+    text: text('text').notNull().default(''),
+    checks: jsonb('checks').$type<number[]>().notNull().default([]),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.taskId, t.personId] })],
 )
 
 export const events = pgTable(

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TaskCapability, TaskCaptureKind, TaskOutput, TaskType, WORKFLOW_ROLES, type LocalizedText, type SkipRule, type TemplateTask, type WorkflowProblemView } from '@yoda/shared'
+import { BUILT_TASK_VIEWS, TASK_VIEWS, TaskCapability, TaskCaptureKind, TaskOutput, TaskType, WORKFLOW_ROLES, inferTaskView, viewMisfit, type LocalizedText, type SkipRule, type TemplateTask, type WorkflowProblemView } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { problemText, retype, runnerBacked } from '~/utils/workflowEditor'
 
@@ -65,6 +65,17 @@ function setProduces(v: TemplateTask['produces'] | null) {
   const next = { ...props.task }
   if (v) next.produces = v
   else delete next.produces
+  emit('update', next)
+}
+
+/** Task views D3: the page a person works on; left empty, it follows from the task's key and type. */
+const viewName = (v: string) => t(`workflowEditor.viewName.${v}`) + (BUILT_TASK_VIEWS.includes(v as never) || v === 'text' ? '' : ` · ${t('workflowEditor.viewLater')}`)
+const viewItems = computed(() => TASK_VIEWS.filter(v => !viewMisfit(props.task, v)).map(v => ({ value: v, title: viewName(v) })))
+const viewHint = computed(() => t('workflowEditor.viewHint', { view: viewName(inferTaskView({ ...props.task, view: undefined })) }))
+function setView(v: TemplateTask['view'] | null) {
+  const next = { ...props.task }
+  if (v) next.view = v
+  else delete next.view
   emit('update', next)
 }
 
@@ -164,6 +175,20 @@ function commitKey() {
       data-testid="task-produces"
       class="mb-3"
       @update:model-value="setProduces"
+    />
+
+    <v-select
+      v-if="task.type !== 'ai'"
+      :model-value="task.view ?? null"
+      :items="viewItems"
+      :label="t('workflowEditor.view')"
+      :hint="task.view ? undefined : viewHint"
+      persistent-hint
+      clearable
+      :readonly="readonly"
+      data-testid="task-view"
+      class="mb-3"
+      @update:model-value="setView"
     />
 
     <template v-if="task.type === 'ai'">

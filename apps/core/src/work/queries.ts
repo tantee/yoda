@@ -33,6 +33,7 @@ import {
   RUNNER_STEP_FILES_VERSION,
   taskInputKeys,
   taskOutput,
+  inferTaskView,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
@@ -302,6 +303,9 @@ function toTask(row: TaskRow, def: WorkflowTemplateDef | undefined, who: Map<str
     aiFailTests: ai.get(row.id)?.tests ?? null,
     capability: tt.capability ?? null,
     gate: tt.gate ?? null,
+    view: inferTaskView(tt),
+    checklist: tt.checklist ?? [],
+    example: tt.example ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }, 'Task')
@@ -409,8 +413,11 @@ export async function tasksWithContext(
       })
     }
     const task = toTask(r.t, def, who, ai)
+    // A person's task with test cases to check is a testing task (the verify view) unless its template says otherwise.
+    const view = inferTaskView(templateTask(def, r.t), { testCases: inputs.some((i) => i.kind === 'test-cases' && i.result.text.trim()) })
     return shaped(TaskWithContext, {
       ...task,
+      view,
       result: requesterView && task.result ? forRequesterResult(task.result) : task.result,
       // Requesters see no template internals (which tasks run on AI runners).
       capability: requesterView ? null : task.capability,
@@ -435,9 +442,14 @@ function forRequester(list: Attachment[], viewerId: string, opts: { onlyOwn?: bo
     .map((a) => ({ ...a, uploadedById: a.uploadedById === viewerId ? a.uploadedById : null, uploadedByName: '' }))
 }
 
-/** A task result as a requester sees it: without the AI drafter's internal `confidence` / `missing` notes. */
-function forRequesterResult<T extends { confidence?: unknown; missing?: unknown; cases?: unknown }>(result: T): Omit<T, 'confidence' | 'missing' | 'cases'> {
-  const { confidence: _confidence, missing: _missing, cases: _cases, ...rest } = result
+/**
+ * A task result as a requester sees it: without the AI drafter's internal `confidence` / `missing` notes, the test
+ * marks and the view's structured fields (`data`); the text, composed from them, is what they read.
+ */
+function forRequesterResult<T extends { confidence?: unknown; missing?: unknown; cases?: unknown; data?: unknown }>(
+  result: T,
+): Omit<T, 'confidence' | 'missing' | 'cases' | 'data'> {
+  const { confidence: _confidence, missing: _missing, cases: _cases, data: _data, ...rest } = result
   return rest
 }
 

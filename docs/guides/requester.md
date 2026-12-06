@@ -98,6 +98,13 @@ listed at the end. Type your answer, attach files if they help (a sample report,
 
 Tip: **Copy into my result** copies the team's draft into your answer so you can reply point by point.
 
+Since 1.51, when the team's questions are listed, the page asks them one by one: answer each in your own words, or
+tick **Not sure: let the team decide**. **Next** at the top says what is still missing, and **Write freely** is there
+for anything else. What you type is kept as a draft until you send it, even on another device. Before it goes, you
+see the text the team will read.
+
+![Answering the team's questions one by one](../design/screenshots/task-page/questions-mobile.png)
+
 ## Accept the delivery
 
 When the work is done, the team sends it to you to check. Try it out the way you would use it, then open the

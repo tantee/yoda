@@ -2,6 +2,7 @@ import { errorKey } from './errors'
 import {
   CUSTOM_KEY_PREFIX,
   POLICY_FLOORS,
+  viewMisfit,
   type PolicyTag,
   type SkipRule,
   type TemplateStep,
@@ -69,6 +70,8 @@ export function retype(task: TemplateTask, type: TemplateTask['type']): Template
   if (type !== 'human') delete t.gate
   if (type !== 'approval') delete t.heldByBlockingDefects
   if (t.role === 'REQUESTER' && type !== 'human' && type !== 'approval') t.role = 'DEV'
+  // A view the new type cannot show goes back to automatic (task views D3).
+  if (t.view && viewMisfit(t, t.view)) delete t.view
   return t
 }
 
