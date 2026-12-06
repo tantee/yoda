@@ -2,7 +2,7 @@ import type { ActorKind, ChannelName, EventType, LiveEvent } from '@yoda/shared'
 import type { Config } from '../config.js'
 import type { Db, Tx } from '../db/client.js'
 import { events } from '../db/schema.js'
-import type { JobName, JobQueue } from '../jobs/queue.js'
+import type { JobName, JobQueue, SendOptions } from '../jobs/queue.js'
 import type { LiveBus } from '../live/bus.js'
 import { configuredChannels } from '../notifications/channels/index.js'
 
@@ -13,7 +13,7 @@ export type WorkCtx = {
   actorKind: ActorKind
   emitted: LiveEvent[]
   /** Jobs to send once the transaction has committed. */
-  jobs: { name: JobName; id: string }[]
+  jobs: { name: JobName; id: string; opts?: SendOptions }[]
   /** Daily cap on automatic task assignments per person (config `dailyTaskCap`). */
   dailyTaskCap: number
   /** Outside notification channels configured in env; `notify` queues delivery only when one may apply. */
@@ -55,7 +55,7 @@ export async function runWork<T>(
   for (const j of jobs) {
     // Committed work stays committed: a queue outage loses the job (it is logged), not the request.
     try {
-      await deps.jobs.send(j.name, { id: j.id })
+      await deps.jobs.send(j.name, { id: j.id }, j.opts)
     } catch (err) {
       console.error(`jobs: failed to send ${j.name} ${j.id}`, err)
     }

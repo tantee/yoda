@@ -106,7 +106,8 @@
           },
           "dependsOn": [
             "clarify-requirements"
-          ]
+          ],
+          "capture": "requirements"
         }
       ]
     },
@@ -190,7 +191,8 @@
           },
           "dependsOn": [
             "review-feasibility"
-          ]
+          ],
+          "capture": "design"
         }
       ]
     },
@@ -218,7 +220,8 @@
             "en": "Build what the approved requirements and design describe, and open a merge request"
           },
           "dependsOn": [],
-          "capability": "code-change"
+          "capability": "code-change",
+          "capture": "code"
         },
         {
           "key": "draft-tests",
@@ -325,7 +328,8 @@
           "dependsOn": [
             "uat"
           ],
-          "heldByBlockingDefects": true
+          "heldByBlockingDefects": true,
+          "capture": "tests"
         }
       ]
     },

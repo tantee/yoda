@@ -33,6 +33,7 @@ import { runReleaseMerge } from '../releases/service.js'
 import { runTrainTick } from '../releases/trains.js'
 import { runResolutionApply } from '../conflicts/service.js'
 import { summarizeImport } from '../imports/service.js'
+import { captureKnowledge } from '../knowledge/capture.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
@@ -59,6 +60,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('code-auto-fix', (run) => autoFixPipeline(deps, run))
   await deps.jobs.work('code-mr-health', (run) => refreshMrHealth(deps, run))
   await deps.jobs.work('branch-import-summary', (run) => summarizeImport(deps, run))
+  await deps.jobs.work('knowledge-capture', (run) => captureKnowledge(deps, run))
   await deps.jobs.work('code-mr-health-sweep', async (run) => {
     const n = await sweepMrHealth(deps, run)
     if (n) console.info(`code-mr-health-sweep: queued ${n} merge request health checks`)

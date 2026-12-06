@@ -20,9 +20,37 @@ export const KnowledgeSource = z.union([
   z.object({ repo: z.string().trim().min(1).max(300), path: z.string().trim().min(1).max(1000), commit: z.string().trim().max(64).optional() }),
   z.object({ url: z.string().trim().url().max(2000), fetchedAt: z.string().max(40).optional() }),
   z.object({ knowledgeId: uuid }),
+  /** The work item (and task) an entry captured during work comes from (knowledge capture, 1.48). */
+  z.object({ workItemId: uuid, taskId: uuid.optional() }),
 ])
 export type KnowledgeSource = z.infer<typeof KnowledgeSource>
 export const KnowledgeSources = z.array(KnowledgeSource).max(30)
+
+/**
+ * Knowledge capture (1.48): the stable points of the work where Yoda drafts project knowledge. A workflow task names
+ * its kind (`capture`); decisions (answers to questions, send-backs, PM decisions) are captured for the whole item.
+ * - `requirements`: scope signed off → a feature requirements entry.
+ * - `design`: design approved → a design document, and updates to related module / system entries.
+ * - `code`: the code merged (on the code-change task) → entries for the changed modules and new conventions.
+ * - `tests`: tests passed → the feature's test case set (the regression suite).
+ * - `decision`: ข้อตัดสินใจ entries.
+ */
+export const KnowledgeCaptureKind = z.enum(['requirements', 'design', 'code', 'tests', 'decision'])
+export type KnowledgeCaptureKind = z.infer<typeof KnowledgeCaptureKind>
+/** The kinds a workflow task may name (decisions are not tied to a task). */
+export const TaskCaptureKind = z.enum(['requirements', 'design', 'code', 'tests'])
+export type TaskCaptureKind = z.infer<typeof TaskCaptureKind>
+
+/**
+ * `queued`: waiting for the batch job; `drafted`: an AI draft (a new entry or a proposed new version) waits for a
+ * person; `confirmed` / `auto_confirmed` / `dropped`: decided; `skipped`: nothing recorded (`reason` says why).
+ */
+export const KnowledgeCaptureState = z.enum(['queued', 'drafted', 'confirmed', 'auto_confirmed', 'dropped', 'skipped'])
+export type KnowledgeCaptureState = z.infer<typeof KnowledgeCaptureState>
+
+/** Why nothing was recorded. */
+export const KnowledgeCaptureSkip = z.enum(['no_ai', 'sensitive', 'no_material', 'ai_unavailable', 'budget', 'nothing_new', 'replaced'])
+export type KnowledgeCaptureSkip = z.infer<typeof KnowledgeCaptureSkip>
 
 /** Why an entry is due for review: older than the review period, or a source it cites changed. */
 export const KnowledgeDueReason = z.enum(['review_period', 'source_changed'])
@@ -96,6 +124,36 @@ export const KnowledgeUpdate = z
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'at least one field is required' })
 export type KnowledgeUpdate = z.infer<typeof KnowledgeUpdate>
+
+/** A capture as the "ความรู้ที่จะบันทึก" panel shows it: the draft and, for an update, the entry it would change. */
+export const KnowledgeCaptureView = z.object({
+  id: uuid,
+  projectId: uuid,
+  workItemId: uuid,
+  taskId: uuid.nullable(),
+  taskTitle: z.object({ th: z.string(), en: z.string() }).nullable(),
+  stepKey: z.string().nullable(),
+  kind: KnowledgeCaptureKind,
+  state: KnowledgeCaptureState,
+  reason: z.string().nullable(),
+  confidence: z.enum(['high', 'medium', 'low']).nullable(),
+  /** The AI draft (a new entry, or a proposed new version of `target`). */
+  draft: KnowledgeEntry.nullable(),
+  /** The live entry the draft updates (shown as a diff); null for a new entry. */
+  target: KnowledgeEntry.nullable(),
+  /** May `me` confirm or drop it (the step's people, PMs and admins). */
+  canDecide: z.boolean(),
+  decidedByName: z.string().nullable(),
+  decidedAt: z.string().nullable(),
+  createdAt: z.string(),
+})
+export type KnowledgeCaptureView = z.infer<typeof KnowledgeCaptureView>
+
+/** One-click confirm, optionally with the person's edits. */
+export const KnowledgeCaptureConfirm = z
+  .object({ title: z.string().trim().min(1).max(300), body: z.string().max(200000) })
+  .partial()
+export type KnowledgeCaptureConfirm = z.infer<typeof KnowledgeCaptureConfirm>
 
 export const KnowledgeSearchHit = KnowledgeEntry.extend({ score: z.number(), snippet: z.string() })
 export type KnowledgeSearchHit = z.infer<typeof KnowledgeSearchHit>

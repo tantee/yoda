@@ -1,4 +1,5 @@
 import { switchWorkflow } from '../workflow/switch.js'
+import { captureDecision } from '../knowledge/capture.js'
 import { settleChoice } from '../workflow/select.js'
 import { decideAdaptation } from '../workflow/adaptive.js'
 import {
@@ -201,6 +202,26 @@ export type DecideResult = { superseded: boolean }
  * marked `superseded` and `{ superseded: true }` is returned: the caller commits, then answers 409.
  */
 export async function decideProposal(ctx: WorkCtx, me: Me, id: string, decision: ProposalDecision): Promise<DecideResult> {
+  const result = await decideProposalInner(ctx, me, id, decision)
+  // Knowledge capture (1.48): a PM's decision on a work item, with the reason they gave, becomes a ข้อตัดสินใจ draft.
+  const note = decision.note?.trim()
+  if (!result.superseded && note) {
+    const [p] = await ctx.tx.select().from(proposals).where(eq(proposals.id, id))
+    if (p?.workItemId && p.projectId) {
+      await captureDecision(ctx, {
+        projectId: p.projectId,
+        workItemId: p.workItemId,
+        sourceRef: `proposal:${p.id}`,
+        what: `PM decision on a ${p.kind.replace(/_/g, ' ')} proposal: ${decision.decision === 'accept' ? 'accepted' : 'rejected'}`,
+        text: note,
+        actorId: me.id,
+      })
+    }
+  }
+  return result
+}
+
+async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: ProposalDecision): Promise<DecideResult> {
   const { tx } = ctx
   // project_id / work_item_id only change on accepting a create_work_item proposal, which the row lock
   // below serialises (a concurrent decider then finds it no longer pending).

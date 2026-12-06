@@ -16,7 +16,7 @@ import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import { AiRefused, errorSummary, type AiGateway } from '../ai/gateway.js'
 import type { AttachmentRow } from '../attachments/service.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, knowledgeChunks, knowledgeEntries, people, projectMembers, projects, workItems } from '../db/schema.js'
+import { attachments, knowledgeCaptures, knowledgeChunks, knowledgeEntries, people, projectMembers, projects, workItems } from '../db/schema.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import type { JobRun } from '../jobs/queue.js'
 import { canSeeProject } from '../work/queries.js'
@@ -308,6 +308,28 @@ async function lockCurrent(ctx: WorkCtx, me: Me | null, id: string): Promise<Ent
   return row
 }
 
+/**
+ * Knowledge capture (1.48): a capture's AI draft was decided where it lives (the knowledge page, the capture panel,
+ * an automatic confirm), or replaced by a newer proposal. Captures still `drafted` on that draft follow it.
+ */
+export async function settleCaptures(
+  ctx: WorkCtx,
+  draftId: string,
+  state: 'confirmed' | 'dropped' | 'skipped',
+  opts: { entryId?: string; reason?: string } = {},
+): Promise<void> {
+  await ctx.tx
+    .update(knowledgeCaptures)
+    .set({
+      state,
+      reason: opts.reason ?? null,
+      ...(opts.entryId ? { entryId: opts.entryId } : {}),
+      ...(state === 'skipped' ? {} : { decidedBy: ctx.actorKind === 'person' ? ctx.actorId : null, decidedAt: new Date() }),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(knowledgeCaptures.entryId, draftId), eq(knowledgeCaptures.state, 'drafted')))
+}
+
 type VersionChanges = Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status' | 'sources'>>
 
 /**
@@ -362,16 +384,34 @@ export async function updateEntry(ctx: WorkCtx, me: Me | null, id: string, patch
   if (patch.body !== undefined) changes.body = patch.body
   if (patch.noAi !== undefined) changes.noAi = patch.noAi
   if (me) changes.status = 'confirmed'
-  return insertNextVersion(ctx, old, changes, 'knowledge.updated')
+  const newId = await insertNextVersion(ctx, old, changes, 'knowledge.updated')
+  if (old.status === 'draft' && changes.status === 'confirmed') await settleCaptures(ctx, old.id, 'confirmed', { entryId: newId })
+  return newId
 }
 
 /**
  * System rewrite of an AI-authored entry (a regenerated weekly summary): a new version with the new text, back
  * to `draft` whatever the old status, so AI text never carries a person's confirmation.
  */
-export async function redraftEntry(ctx: WorkCtx, id: string, changes: { title: string; body: string }): Promise<string> {
+export async function redraftEntry(ctx: WorkCtx, id: string, changes: { title: string; body: string; sources?: KnowledgeSource[] }): Promise<string> {
   const old = await lockCurrent(ctx, null, id)
-  return insertNextVersion(ctx, old, { ...changes, status: 'draft' }, 'knowledge.updated')
+  const { sources, ...text } = changes
+  return insertNextVersion(ctx, old, { ...text, ...(sources ? { sources: cleanSources(sources) } : {}), status: 'draft' }, 'knowledge.updated')
+}
+
+/**
+ * Drops an AI draft that is not a proposal (ไม่บันทึก on a capture): it stays in the history, superseded, and is never
+ * listed or searched. Returns nothing; 409 unless it is a live draft.
+ */
+export async function discardDraft(ctx: WorkCtx, me: Me | null, id: string): Promise<void> {
+  const row = await lockCurrent(ctx, me, id)
+  if (row.status !== 'draft') throw invalidState()
+  if (row.supersedesId) {
+    await keepVersion(ctx, me, id)
+    return
+  }
+  await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, row.id))
+  await settleCaptures(ctx, row.id, 'dropped')
 }
 
 /** draft → confirmed as a new version; a proposed new version is accepted into the entry it replaces. */
@@ -379,7 +419,9 @@ export async function confirmEntry(ctx: WorkCtx, me: Me | null, id: string): Pro
   const old = await lockCurrent(ctx, me, id)
   if (old.status !== 'draft') throw invalidState()
   if (old.supersedesId) return acceptLocked(ctx, me, old, {})
-  return insertNextVersion(ctx, old, { status: 'confirmed' }, 'knowledge.confirmed')
+  const newId = await insertNextVersion(ctx, old, { status: 'confirmed' }, 'knowledge.confirmed')
+  await settleCaptures(ctx, old.id, 'confirmed', { entryId: newId })
+  return newId
 }
 
 // ---------- review (agent tasks §5.4, §8.4) ----------
@@ -412,6 +454,7 @@ async function acceptLocked(ctx: WorkCtx, me: Me | null, draft: EntryRow, edits:
     'knowledge.confirmed',
   )
   await retireProposal(ctx, draft)
+  await settleCaptures(ctx, draft.id, 'confirmed', { entryId: id })
   return id
 }
 
@@ -431,6 +474,7 @@ export async function keepVersion(ctx: WorkCtx, me: Me | null, draftId: string):
   if (draft.status !== 'draft' || !draft.supersedesId) throw invalidState()
   const target = await lockTarget(ctx, me, draft)
   await retireProposal(ctx, draft)
+  await settleCaptures(ctx, draft.id, 'dropped')
   await ctx.tx.update(knowledgeEntries).set({ checkedAt: new Date(), dueAt: null, dueReason: null }).where(eq(knowledgeEntries.id, target.id))
   return target.id
 }
@@ -462,10 +506,13 @@ export async function proposeVersion(
   const [target] = await ctx.tx.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, input.targetId)).for('update')
   if (!target || target.projectId !== input.projectId) throw notFound()
   if (target.supersededAt || target.status !== 'confirmed' || target.noAi) throw invalidState('not_current')
-  await ctx.tx
+  const replaced = await ctx.tx
     .update(knowledgeEntries)
     .set({ supersededAt: new Date() })
     .where(and(eq(knowledgeEntries.supersedesId, target.id), eq(knowledgeEntries.status, 'draft'), isNull(knowledgeEntries.supersededAt)))
+    .returning({ id: knowledgeEntries.id })
+  // A capture waiting on an older proposal of this entry: the newer one replaces it (the capture job re-points its own).
+  for (const r of replaced) await settleCaptures(ctx, r.id, 'skipped', { reason: 'replaced' })
   return createEntry(ctx, me, {
     scope: target.scope as KnowledgeScope,
     projectId: target.projectId ?? undefined,

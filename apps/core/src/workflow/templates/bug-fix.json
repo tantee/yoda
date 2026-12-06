@@ -82,7 +82,8 @@
           "dependsOn": [
             "investigate"
           ],
-          "capability": "code-change"
+          "capability": "code-change",
+          "capture": "code"
         },
         {
           "key": "draft-tests",
@@ -173,7 +174,8 @@
           "dependsOn": [
             "verify"
           ],
-          "heldByBlockingDefects": true
+          "heldByBlockingDefects": true,
+          "capture": "tests"
         }
       ]
     },

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { ProjectRole } from './projects.js'
-import { Attachment } from './knowledge.js'
+import { Attachment, TaskCaptureKind } from './knowledge.js'
 import { ActorKind } from './actors.js'
 import { Proposal } from './proposals.js'
 import { TaskRunSummary } from './runners.js'
@@ -122,6 +122,12 @@ export const TemplateTask = z.object({
   /** May be skipped by its rules (`skipWhen`, any holds): accepted at once with a note, its dependents go on. */
   optional: z.boolean().optional(),
   skipWhen: z.array(SkipRule).max(5).optional(),
+  /**
+   * Knowledge capture (1.48): when this task is accepted, Yoda drafts project knowledge of this kind from the step's
+   * work (`requirements`, `design`, `tests` on a review, approval or human task); `code` on a code-change task drafts
+   * when the item's code merges.
+   */
+  capture: TaskCaptureKind.optional(),
 })
 export type TemplateTask = z.infer<typeof TemplateTask>
 
@@ -215,6 +221,8 @@ export const WorkflowTemplateDef = z.object({
    * and leaves its first step without a step-advance proposal; the project's PMs are told.
    */
   fastTrack: z.boolean().optional(),
+  /** Knowledge capture (1.48): answers to questions, send-backs and PM decisions become ข้อตัดสินใจ drafts (default on). */
+  captureDecisions: z.boolean().optional(),
   steps: z.array(TemplateStep).min(1),
   intake: TemplateIntake.optional(),
 })
@@ -399,6 +407,8 @@ export function workflowProblems(
         err('requester_task_type', `REQUESTER task ${task.key} must be a human or approval task`, at)
       }
       if (task.skipWhen?.length && !task.optional) err('skip_not_optional', `task ${task.key} has skip rules but is not optional`, at)
+      if (task.capture === 'code' && task.capability !== 'code-change') err('capture_code_not_code', `task ${task.key}: only a code-change task may capture code knowledge`, at)
+      if (task.capture && task.capture !== 'code' && task.type === 'ai') err('capture_on_ai', `task ${task.key}: knowledge is captured when people accept work (a review, approval or human task), not on an ai task`, at)
       earlierInStep.add(task.key)
     })
   })

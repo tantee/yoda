@@ -505,6 +505,8 @@ useLiveEvents((e) => {
             </v-card>
           </section>
 
+          <KnowledgeCapturePanel v-if="me?.isStaff" :work-item-id="item.id" />
+
           <AgentTaskPanel
             v-if="me?.isStaff"
             ref="agentPanel"

@@ -106,7 +106,8 @@
           },
           "dependsOn": [
             "clarify-requirements"
-          ]
+          ],
+          "capture": "requirements"
         }
       ]
     },
@@ -174,7 +175,8 @@
           },
           "dependsOn": [
             "draft-design"
-          ]
+          ],
+          "capture": "design"
         }
       ]
     },
@@ -202,7 +204,8 @@
             "en": "Write the code according to the approved requirements and design"
           },
           "dependsOn": [],
-          "capability": "code-change"
+          "capability": "code-change",
+          "capture": "code"
         },
         {
           "key": "draft-tests",
@@ -293,7 +296,8 @@
           "dependsOn": [
             "verify"
           ],
-          "heldByBlockingDefects": true
+          "heldByBlockingDefects": true,
+          "capture": "tests"
         }
       ]
     },

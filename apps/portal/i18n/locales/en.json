@@ -5268,7 +5268,9 @@
       "role_unstaffed": "Nobody in the project holds the role {role}",
       "preset_not_workflow": "A workflow step cannot start agent preset \"{preset}\" (a write preset only a person starts) ({task})",
       "duplicate_send_back": "Step “{step}” lists the same send-back step twice",
-      "send_back_not_earlier": "Step “{step}” may only send back to an earlier step"
+      "send_back_not_earlier": "Step “{step}” may only send back to an earlier step",
+      "capture_code_not_code": "Task {task}: only a code-change task may record code knowledge",
+      "capture_on_ai": "Task {task}: knowledge is recorded when people accept work (a review, approval or human task), not on an AI task"
     },
     "policy": {
       "title": "Department workflow policy",
@@ -6138,5 +6140,61 @@
     "waiveReasonHint": "At least 5 characters; kept in the timeline.",
     "waiverNeedsPm": "Starting past a required approval needs a PM of the project or an admin.",
     "waiveReasonRequired": "Say why the approvals can be waived."
+  },
+  "capture": {
+    "title": "Knowledge to record",
+    "nonePending": "Nothing waiting. Drafts from this work appear here when a capture point is reached.",
+    "kind": {
+      "requirements": "Requirements",
+      "design": "Design",
+      "code": "Code and conventions",
+      "tests": "Test cases",
+      "decision": "Decisions"
+    },
+    "queued": "AI is drafting…",
+    "awaitingReview": "Waiting for review",
+    "draft": "AI draft",
+    "confidence": {
+      "high": "High confidence",
+      "medium": "Medium confidence",
+      "low": "Low confidence"
+    },
+    "updates": "Updates the existing entry",
+    "newEntry": "A new knowledge entry",
+    "confirm": "Confirm",
+    "edit": "Edit before confirming",
+    "drop": "Do not record",
+    "openEntry": "Open in knowledge",
+    "whoDecides": "The people of this step, the PMs and admins confirm it.",
+    "confirmed": "Recorded in the knowledge base",
+    "dropped": "Not recorded",
+    "editTitle": "Edit the draft, then confirm",
+    "history": "Decided and skipped ({n})",
+    "state": {
+      "queued": "queued",
+      "drafted": "waiting for review",
+      "confirmed": "confirmed",
+      "auto_confirmed": "confirmed automatically",
+      "dropped": "not recorded",
+      "skipped": "skipped"
+    },
+    "reason": {
+      "no_ai": "the project is not sent to AI",
+      "sensitive": "sensitive work item",
+      "no_material": "nothing to record",
+      "ai_unavailable": "AI unavailable",
+      "budget": "AI budget used up",
+      "nothing_new": "nothing new",
+      "replaced": "replaced by a newer draft"
+    },
+    "source": "Work item",
+    "sourceTask": "Work item (task)",
+    "editor": {
+      "label": "Record knowledge",
+      "hint": "When this task is accepted, AI drafts project knowledge of this kind for review",
+      "none": "Do not record",
+      "decisions": "Record decisions (answers to questions, send-backs, PM decisions) as knowledge drafts"
+    },
+    "fromWork": "From work"
   }
 }

@@ -91,6 +91,71 @@ export async function queueRefresh(ctx: WorkCtx, projectId: string): Promise<str
   return row!.id
 }
 
+/**
+ * Knowledge capture, code merged (1.48): the project's live confirmed entries citing `files` (marked due by the push
+ * of the merge) go to one `refresh` task, so a runner agent checks them against the merged code and proposes new
+ * versions. The schedule's limits hold (not no-AI, no refresh task live, the runner minutes and the daily entry cap),
+ * whether or not the refresh schedule is on: the workflow's `capture: code` asked for it. Returns the task id or null.
+ */
+export async function queueRefreshFor(ctx: WorkCtx, projectId: string, files: { repo: string; path: string }[], what: string): Promise<string | null> {
+  const { tx } = ctx
+  if (!files.length) return null
+  await lockProject(tx, projectId, 'exclusive')
+  const [p] = await tx.select().from(projects).where(eq(projects.id, projectId))
+  if (!p || p.status !== 'active' || p.noAi) return null
+  const [live] = await tx
+    .select({ id: agentTasks.id })
+    .from(agentTasks)
+    .where(and(eq(agentTasks.projectId, projectId), eq(agentTasks.presetKey, 'refresh'), inArray(agentTasks.state, [...LIVE_AGENT_TASK_STATES])))
+    .limit(1)
+  if (live) return null
+  if (overBudget(await minutesUse(tx, projectId))) return null
+  const room = KNOWLEDGE_REFRESH_DAILY_MAX - (await refreshedToday(tx, projectId))
+  const due = await refreshCandidates(tx, projectId, 50)
+  if (!due.length || room <= 0) return null
+  const k = knowledgeEntries
+  const pairs = sql.join(files.slice(0, 300).map((f) => sql`(${f.repo.toLowerCase()}, ${f.path.replace(/^\.?\/+/, '')})`), sql`, `)
+  const citing = await tx
+    .select({ id: k.id })
+    .from(k)
+    .where(
+      and(
+        inArray(k.id, due),
+        sql`exists (select 1 from jsonb_array_elements(${k.sources}) s where s ? 'repo' and (lower(s->>'repo'), regexp_replace(s->>'path', '^\.?/+', '')) in (${pairs}))`,
+      ),
+    )
+  const ids = due.filter((id) => citing.some((c) => c.id === id)).slice(0, room)
+  if (!ids.length) return null
+  const repos = await linkedRepoIds(tx, projectId)
+  const preset = AGENT_PRESETS.refresh
+  const [row] = await tx
+    .insert(agentTasks)
+    .values({
+      projectId,
+      workItemId: null,
+      presetKey: 'refresh',
+      goal: `Review ${ids.length} knowledge ${ids.length === 1 ? 'entry' : 'entries'} of this project citing files that ${what} changed (list_stale_knowledge lists them). Keep what is still correct, propose new versions for what is not.`,
+      repoIds: repos,
+      outputs: preset.outputs,
+      exec: preset.exec,
+      web: true,
+      timeoutMinutes: preset.timeoutMinutes,
+      maxCostUsd: preset.maxCostUsd.toFixed(2),
+      createdBy: null,
+      origin: 'workflow',
+      knowledgeIds: ids,
+    })
+    .returning({ id: agentTasks.id })
+  await recordEvent(ctx, {
+    type: 'agent_task.created',
+    projectId,
+    workItemId: null,
+    taskId: null,
+    payload: { agentTaskId: row!.id, presetKey: 'refresh', entries: ids.length, repos: repos.length, scheduled: false, capture: true },
+  })
+  return row!.id
+}
+
 /** Entries given to refresh tasks of the project today (Bangkok day). */
 async function refreshedToday(tx: Tx, projectId: string): Promise<number> {
   const [today] = await tx

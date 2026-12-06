@@ -362,6 +362,17 @@ const scopeLine = computed(() => {
           <div class="text-body-2 mb-1">{{ t('workflowEditor.weight') }}: {{ def.weight }}</div>
           <v-slider :model-value="def.weight" :min="1" :max="5" :step="1" show-ticks="always" :readonly="!editable" hide-details color="primary" :aria-label="t('workflowEditor.weight')" @update:model-value="(v: number) => setMeta({ weight: v })" />
           <p class="text-caption text-medium-emphasis">{{ t('workflowEditor.weightHint') }}</p>
+          <v-switch
+            :model-value="def.captureDecisions !== false"
+            :label="t('capture.editor.decisions')"
+            :readonly="!editable"
+            color="primary"
+            inset
+            density="compact"
+            hide-details
+            data-testid="editor-capture-decisions"
+            @update:model-value="(v: boolean | null) => setMeta({ captureDecisions: v ? undefined : false })"
+          />
           <div v-if="def.intake" class="mt-3">
             <div class="text-body-2 font-weight-medium mb-1">{{ t('workflowEditor.requestTypes') }}</div>
             <v-chip v-for="rt in def.intake.types" :key="rt.type" size="small" variant="tonal" class="mr-1 mb-1">{{ localized(rt.label, locale) }}</v-chip>

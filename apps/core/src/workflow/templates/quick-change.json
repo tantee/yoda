@@ -54,7 +54,8 @@
             "en": "Make the change the work item asks for, as small and focused as possible, and open a merge request"
           },
           "dependsOn": [],
-          "capability": "code-change"
+          "capability": "code-change",
+          "capture": "code"
         },
         {
           "key": "review-code",

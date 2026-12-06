@@ -1,10 +1,11 @@
-import { KnowledgeAcceptVersion, KnowledgeCreate, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
+import { KnowledgeAcceptVersion, KnowledgeCaptureConfirm, KnowledgeCreate, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { notFound, requireStaff } from '../auth/plugin.js'
 import { requestEntryRefresh } from '../agent-tasks/refresh.js'
 import { getAgentTask } from '../agent-tasks/service.js'
 import { searchKnowledge } from '../knowledge/search.js'
+import { confirmCapture, dropCapture, listCaptures } from '../knowledge/capture.js'
 import {
   acceptVersion,
   confirmEntry,
@@ -155,5 +156,33 @@ export function knowledgeRoutes(app: FastifyInstance): void {
     const me = request.me
     const taskId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => requestEntryRefresh(ctx, me, id))
     return reply.status(201).send(await getAgentTask(app.deps.db, me, taskId))
+  })
+
+  // ---------- knowledge capture (1.48) ----------
+
+  /** ความรู้ที่จะบันทึก: the item's captures with their drafts and the entries they would change. */
+  app.get('/work-items/:id/knowledge-captures', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return listCaptures(db(), request.me, id)
+  })
+
+  /** One-click confirm (optionally with edits) by the step's people, PMs and admins. Returns the confirmed entry. */
+  app.post('/knowledge-captures/:id/confirm', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const edits = KnowledgeCaptureConfirm.parse(request.body ?? {})
+    const me = request.me
+    const entryId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => confirmCapture(ctx, me, id, edits))
+    return entryOr404(request, entryId)
+  })
+
+  /** ไม่บันทึก: drop the draft (a proposed version: the current entry is kept). */
+  app.post('/knowledge-captures/:id/drop', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => dropCapture(ctx, me, id))
+    return reply.status(204).send()
   })
 }

@@ -139,6 +139,37 @@ development, testing, close), and each step holds tasks for people and AI.
 ![An entry in the side panel](../images/knowledge-after-panel.webp)
 ![The editor: Markdown and preview side by side](../images/knowledge-after-edit.webp)
 
+#### Knowledge captured during work (1.48)
+
+Yoda now drafts project knowledge at the stable points of the work, not only when an item closes:
+
+| When | What the AI drafts |
+| --- | --- |
+| The scope is signed off | a requirements entry for the feature |
+| The design is approved | a design document, and new versions of the module or system entries it changes |
+| The code merges | new versions of the entries for the changed modules, and any new conventions; entries citing the changed files go to a knowledge refresh |
+| Tests pass (verify / UAT) | the feature's test case set, as a regression suite |
+| A question is answered, the work is sent back, a PM decides with a reason | ข้อตัดสินใจ (decision) entries |
+
+- **No duplicates.** When an entry on the same topic exists (same work item or files cited, or a close title or
+  meaning), the draft is a proposed new version of it, never a second entry. Small updates of one item are drafted
+  together a little later, in one AI call.
+- **ความรู้ที่จะบันทึก / Knowledge to record.** The work item page (and each task's page, for its own captures)
+  lists the drafts waiting: a new entry's text, or the change side by side with the current entry. The people of
+  the step, the project's PMs and admins **Confirm** in one click, **Edit before confirming**, or **Do not record**.
+  The same drafts are in the Knowledge tab's **Needs review**, marked **From work**; deciding them there counts too.
+- **Sources.** Every captured entry cites its work item and task, and a code capture the changed files at the
+  merged commit, so a later push to those files marks it as possibly out of date.
+- **Auto-assign projects** confirm a draft by themselves only when the AI is highly confident and every source is
+  cited; everything else waits for a person.
+- **Never captured:** projects not sent to AI, sensitive defects, requests that need the patient-data or access
+  policy, and material marked "do not send to AI". Capture uses the project's AI budget; once it is used up the
+  panel says so and nothing is drafted.
+- **Workflows.** Built-in workflows capture at sensible points (requirements and design approvals, the code task,
+  the release approval after testing). In the workflow editor each task has **Record knowledge** (requirements,
+  design or tests on a review, approval or human task; code on a code-change task), and the workflow has a switch
+  for recording decisions (on by default).
+
 ### Workflows (1.34)
 
 Each work item runs one **workflow**: the steps it goes through and who does what. Yoda ships thirteen:

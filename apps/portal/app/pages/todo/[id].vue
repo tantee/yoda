@@ -380,6 +380,7 @@ useLiveEvents((e) => {
               <v-btn v-else color="primary" :loading="busy" data-testid="submit-btn" @click="submit">{{ t('task.submit') }}</v-btn>
             </div>
           </v-card>
+          <KnowledgeCapturePanel v-if="staff && me?.isStaff && task.workItemId" class="mt-6" :work-item-id="task.workItemId" :task-id="task.id" />
           <AgentTaskPanel
             v-if="staff && me?.isStaff && task.workItemId"
             ref="agentPanel"
