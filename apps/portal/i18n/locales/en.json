@@ -1050,7 +1050,12 @@
       "full": "Full",
       "summary": "Summary (no names or addresses)",
       "help": "Summary: the AI sees aliases such as host-1, and no IP addresses, host names or URLs."
-    }
+    },
+    "feature": {
+      "briefing": "Task briefings",
+      "task-ask": "Ask AI on tasks"
+    },
+    "featureLine": "{calls} calls · {cost}"
   },
   "chat": {
     "threads": "Conversations",
@@ -6626,6 +6631,49 @@
     "draft": {
       "saved": "Draft saved {time}",
       "failed": "Draft not saved; keep this page open"
+    },
+    "ai": {
+      "kind": {
+        "request": "Request",
+        "feedback": "Feedback",
+        "input": "Earlier work",
+        "attachment": "Attachment",
+        "knowledge": "Project knowledge"
+      },
+      "reason": {
+        "budget": "This month's AI budget is used up, so this is the plain briefing",
+        "unavailable": "AI is not set up, so this is the plain briefing",
+        "limit": "This task has had its 3 briefings today",
+        "failed": "The AI briefing failed; you can try again"
+      },
+      "noAi": "No AI",
+      "pending": "Summarizing…",
+      "byAi": "Summarized by AI",
+      "refresh": "Summarize again ({n} left today)",
+      "more": "How, key facts and links",
+      "facts": "Key facts",
+      "diagram": "Overview",
+      "links": "Open",
+      "meta": "From {n} sources · updated {time}",
+      "follows": "It is made again when its inputs change",
+      "updating": "The inputs changed; making a new one"
+    },
+    "ask": {
+      "title": "Ask AI",
+      "hint": "Ask about this task. The AI answers only from this task and the project's knowledge.",
+      "suggest1": "Where should I start on this task?",
+      "suggest2": "What is still unclear in this task?",
+      "placeholder": "Type a question about this task",
+      "send": "Send the question",
+      "handoff": "Hand it to an agent",
+      "left": "{n} questions left today",
+      "error": {
+        "limit": "This task has had its {n} questions today",
+        "budget": "This month's AI budget is used up",
+        "unavailable": "Ask AI is not available for this task",
+        "failed": "The AI could not answer; try again",
+        "personLimit": "You have asked 100 questions today"
+      }
     }
   },
   "phases": {

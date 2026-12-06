@@ -1,5 +1,7 @@
 import {
   emptyViewData,
+  type BriefingDiagram,
+  type BriefingSource,
   questionsFromText,
   viewChecks,
   viewHasForm,
@@ -141,3 +143,57 @@ export function plainBriefing(
 
 /** The anchor of an input card, for the briefing's links. */
 export const inputAnchor = (key: string) => `input-${key}`
+
+/** Where a briefing source opens (phase B): an input's card, the work item, a knowledge entry, or the inputs. */
+export function sourceLink(s: Pick<BriefingSource, 'kind' | 'key' | 'entryId'> & { department?: boolean }, ctx: { workItemId: string; projectId: string }): { to?: string; href?: string } {
+  switch (s.kind) {
+    case 'input':
+      return s.key ? { href: `#${inputAnchor(s.key)}` } : { href: '#task-inputs' }
+    case 'request':
+      return { to: `/work-items/${ctx.workItemId}` }
+    case 'knowledge':
+      if (!s.entryId) return {}
+      // A department entry belongs to no project: it opens in the shared space's knowledge tab.
+      return s.department ? { to: `/shared?tab=knowledge&entry=${s.entryId}` } : { to: `/projects/${ctx.projectId}/knowledge/${s.entryId}` }
+    case 'attachment':
+      return { href: '#task-inputs' }
+    default:
+      return { href: '#task-instructions' }
+  }
+}
+
+/** The icon of a briefing source. */
+export const SOURCE_ICONS: Record<BriefingSource['kind'], string> = {
+  request: 'mdi-message-text-outline',
+  feedback: 'mdi-undo-variant',
+  input: 'mdi-file-document-outline',
+  attachment: 'mdi-paperclip',
+  knowledge: 'mdi-book-open-variant',
+}
+
+/**
+ * A small diagram laid out in columns (phase B, D8): each node one column right of its furthest parent, so a flow
+ * reads left to right; a cycle stops at the node count. Positions are in grid cells.
+ */
+export function diagramLayout(d: BriefingDiagram): { nodes: (BriefingDiagram['nodes'][number] & { col: number; row: number })[]; cols: number; rows: number } {
+  const level = new Map(d.nodes.map(n => [n.id, 0]))
+  for (let pass = 0; pass < d.nodes.length; pass++) {
+    let moved = false
+    for (const e of d.edges) {
+      const want = (level.get(e.from) ?? 0) + 1
+      if (want < d.nodes.length && want > (level.get(e.to) ?? 0)) {
+        level.set(e.to, want)
+        moved = true
+      }
+    }
+    if (!moved) break
+  }
+  const rowsUsed = new Map<number, number>()
+  const nodes = d.nodes.map((n) => {
+    const col = level.get(n.id) ?? 0
+    const row = rowsUsed.get(col) ?? 0
+    rowsUsed.set(col, row + 1)
+    return { ...n, col, row }
+  })
+  return { nodes, cols: Math.max(...nodes.map(n => n.col)) + 1, rows: Math.max(...rowsUsed.values()) }
+}

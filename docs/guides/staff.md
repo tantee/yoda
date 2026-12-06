@@ -100,6 +100,36 @@ from the task's key and type. Tasks without a form yet, and AI tasks, keep the t
 
 ![Checking before submitting a testing task](../design/screenshots/task-page/verify-preview-desktop.png)
 
+### Task brief by AI and Ask AI (1.54)
+
+The first time someone opens a task, Yoda asks the light AI model for a **brief** of it. The plain brief shows at
+once, with **Summarizing…**; a few seconds later the AI brief takes its place (an indigo edge, **Summarized by AI**):
+what to do, why and when it is done in this work item's words, three to five steps, **Key facts** each tagged with
+where it comes from (the request, an earlier result, an attachment, project knowledge), a small **Overview** diagram
+when the work has a flow, and **Open**: the links worth opening first. A fact the AI cannot tie to something Yoda
+gave it is dropped. The line under the brief says how many sources it used and when it was made.
+
+- It is kept and made again only when what it reads changes (the request, earlier results, feedback, the
+  confirmed knowledge it cites) and someone opens the task, or on the refresh button. A task gets at most **three
+  briefs a day**; after that the last one stays, marked with its time.
+- It is billed to the project's AI budget. When the budget is spent, AI is not set up, or the call fails, the page
+  keeps the plain brief and says why; the work never waits for it. The project's **AI** tab shows briefs and Ask AI
+  on their own lines under the month's usage.
+- Projects that do not use AI, sensitive defect reports and restricted requests (patient data, access) never go to
+  the AI: their brief is the plain one, tagged **No AI**, and there is no Ask AI.
+
+**Ask AI** in the right column (a floating button on a phone) answers questions about this task only, from the same
+sources plus the knowledge entries your question finds, and shows the sources under each answer. A question that
+needs the code or a long look offers **Hand it to an agent**, which takes you to the agent task panel. Each task
+allows 30 questions a day, and each person 100 a day across tasks.
+
+Requesters' tasks get a brief too, made only from what the requester can see; they see the four tiles without
+sources, AI labels or refresh, and no Ask AI.
+
+![The AI brief, unfolded: steps, key facts with their sources, an overview and links](../design/screenshots/task-page-ai/requirements-ai-open-desktop.png)
+
+![The AI brief and Ask AI beside the requirements form](../design/screenshots/task-page-ai/requirements-ai-1-desktop.png)
+
 ## Work items and projects
 
 A **work item** is one piece of business value, for example "SMS reminder one day before the appointment". It

@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -40,6 +40,7 @@ export const JOB_NAMES: readonly JobName[] = [
   'agent-apply-auto',
   'phase-plan',
   'phase-sync',
+  'task-briefing',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -71,7 +72,8 @@ export type JobHandler = (run: JobRun) => Promise<void>
 export type SendOptions = { startAfterSeconds?: number }
 
 export interface JobQueue {
-  send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void>
+  /** `false` when pg-boss dropped the job as a duplicate of one already queued for the id (singleton queues). */
+  send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void | boolean>
   work(name: JobName, handler: JobHandler): Promise<void>
   stop(): Promise<void>
   /** True while the queue is running (readiness). */
@@ -129,8 +131,10 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'release-train-tick': 'exclusive',
   // Knowledge capture (1.48): one batch per work item running, one queued behind it (later triggers join it).
   'knowledge-capture': 'stately',
+  // One briefing per task at a time (task views phase B): a second open while it runs is answered "pending".
+  'task-briefing': 'exclusive',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6
@@ -141,8 +145,10 @@ const NOTIFY_RETRY_DELAY_MAX_SECONDS = 16 * 60
  * exponential backoff (pg-boss: 30 s × 2^n with jitter, capped at 16 minutes). Delivery is at least once after
  * the job is queued; an outage longer than this window drops the message for that channel (the feed keeps it).
  */
-const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit: number; retryBackoff: boolean; retryDelayMax: number }>> = {
+const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit: number; retryBackoff?: boolean; retryDelayMax?: number }>> = {
   'notify-deliver': { retryLimit: NOTIFY_RETRY_LIMIT, retryBackoff: true, retryDelayMax: NOTIFY_RETRY_DELAY_MAX_SECONDS },
+  // A task brief is never retried: a retry costs as much as the first try, and the page has the plain brief.
+  'task-briefing': { retryLimit: 0 },
 }
 const queueOptions = (name: JobName) => ({ ...QUEUE_OPTIONS, ...QUEUE_OVERRIDES[name] })
 /** Retries after the first attempt for jobs of `name`. */
@@ -168,7 +174,7 @@ export async function createPgBossQueue(databaseUrl: string, concurrency: number
     async send(name, data, opts) {
       const base = SINGLETON.includes(name) ? { ...queueOptions(name), singletonKey: data.id } : queueOptions(name)
       const delay = opts?.startAfterSeconds
-      await boss.send(name, data, delay && delay > 0 ? { ...base, startAfter: Math.ceil(delay) } : base)
+      return (await boss.send(name, data, delay && delay > 0 ? { ...base, startAfter: Math.ceil(delay) } : base)) !== null
     },
     async work(name, handler) {
       await boss.work<{ id: string }>(name, { localConcurrency: concurrency, batchSize: 1 }, async (jobs) => {
@@ -219,9 +225,9 @@ export class InlineJobQueue implements JobQueue {
    * Jobs the inline queue drops unless a test includes them: the chat's AI housekeeping after a reply (title and
    * rolling summary) is one more model call, which would shift every scripted model's answers.
    */
-  static readonly INLINE_OPT_IN: readonly JobName[] = ['chat-maintain', 'knowledge-capture']
+  static readonly INLINE_OPT_IN: readonly JobName[] = ['chat-maintain', 'knowledge-capture', 'task-briefing']
 
-  async send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void> {
+  async send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void | boolean> {
     if (this.opts.ignore?.includes(name)) return
     if (InlineJobQueue.INLINE_OPT_IN.includes(name) && !this.opts.include?.includes(name)) return
     const delayMs = Math.max(0, (opts?.startAfterSeconds ?? 0) * 1000)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AgentTaskList, AiUsage, ChatAgentSettings, ProjectChatAgent, ProjectDetail } from '@yoda/shared'
+import type { AgentTaskList, ChatAgentSettings, ProjectAiUsage, ProjectChatAgent, ProjectDetail } from '@yoda/shared'
 
 /** `canManage`: admins (budgets, noAi); `canTune`: the PM too (the secretary's limits, 1.41.0). */
 const props = defineProps<{ project: ProjectDetail; canManage: boolean; canTune?: boolean }>()
@@ -8,7 +8,7 @@ const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
 const { month } = useDateFormat()
 const api = useApi()
-const usage = ref<AiUsage | null>(null)
+const usage = ref<ProjectAiUsage | null>(null)
 const budget = ref('')
 const error = ref('')
 /** Runner minutes this month against the project's budget (D10). */
@@ -59,7 +59,7 @@ let seq = 0
 async function loadUsage() {
   const mine = ++seq
   try {
-    const u = await api<AiUsage>(`/projects/${props.project.id}/ai-usage`)
+    const u = await api<ProjectAiUsage>(`/projects/${props.project.id}/ai-usage`)
     if (mine === seq) usage.value = u
   } catch (e) {
     if (mine === seq) error.value = t(errorKey(e))
@@ -230,6 +230,12 @@ onMounted(() => {
             :data-color="barColor"
           />
           <div v-if="usage.budgetUsd != null" class="text-caption text-medium-emphasis mt-1 tabular-nums">{{ Math.round(percent) }}%</div>
+          <ul v-if="usage.features?.length" class="ai-usage__features" data-testid="ai-usage-features">
+            <li v-for="f in usage.features" :key="f.feature" :data-feature="f.feature">
+              <span>{{ t(`ai.feature.${f.feature}`) }}</span>
+              <span class="tabular-nums text-medium-emphasis">{{ t('ai.featureLine', { calls: f.calls, cost: money(f.costUsd) }) }}</span>
+            </li>
+          </ul>
         </div>
       </div>
     </v-card>
@@ -237,6 +243,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.ai-usage__features { list-style: none; margin: 12px 0 0; padding: 8px 0 0; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); display: grid; gap: 4px; font-size: .875rem; }
+.ai-usage__features li { display: flex; justify-content: space-between; gap: 12px; }
 .ai-grid { display: grid; grid-template-columns: 200px minmax(0, 680px); gap: 16px 24px; align-items: start; }
 @media (max-width: 767px) { .ai-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
 .ai-budget-field { flex: 1 1 200px; max-width: 280px; }

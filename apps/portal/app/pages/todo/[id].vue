@@ -185,6 +185,17 @@ const exampleText = computed(() => {
 })
 const exampleTips = computed(() => [1, 2, 3].map(n => `taskView.example.${formView.value ?? 'none'}.tip${n}`).filter(k => te(k)).map(k => t(k)))
 
+/** The AI briefing and ถาม AI (phase B): asked for once the task is loaded; the plain briefing shows meanwhile. */
+const aiBrief = useTaskBriefing(id)
+const briefingContext = computed(() => (task.value && staff.value ? { workItemId: task.value.workItemId, projectId: task.value.projectId } : undefined))
+watch(() => task.value?.id, (v) => {
+  if (v && task.value?.type !== 'ai') void aiBrief.load()
+})
+/** A question that needs the code or a long look: the agent task panel below the page. */
+function toAgentPanel() {
+  document.querySelector('[data-testid="agent-panel"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 const draft = useTaskDraft(id, () => (isAssignee.value && workable.value ? { data: viewData.value, text: text.value, checks: ticked.value } : null))
 let setUpFor = '' // the task (and its round) the work card was filled for
 let armed = false // draft saving starts once the card is filled
@@ -405,14 +416,24 @@ useLiveEvents((e) => {
             :requester="!staff"
           />
 
-          <TaskBriefing v-if="briefing && task.type !== 'ai'" :briefing="briefing" :requester="!staff" data-testid="task-instructions" />
+          <TaskBriefing
+            v-if="briefing && task.type !== 'ai'"
+            id="task-instructions"
+            :briefing="briefing"
+            :requester="!staff"
+            :ai="aiBrief.data.value"
+            :refreshing="aiBrief.refreshing.value"
+            :context="briefingContext"
+            data-testid="task-instructions"
+            @refresh="aiBrief.refresh"
+          />
           <v-card v-else class="mb-4" data-testid="task-instructions">
             <div class="task-card-head"><h2 class="text-subtitle-1">{{ t('task.instructions') }}</h2></div>
             <div class="task-card-body text-body-1" style="white-space: pre-wrap">{{ localized(task.instructions, locale) }}</div>
           </v-card>
 
           <PanelBoundary v-if="task.inputs.length" :title="t('task.panelError.inputs')">
-          <section class="mb-4">
+          <section id="task-inputs" class="mb-4">
             <h2 class="text-subtitle-1 task-section-title">
               {{ staff ? t('task.fromPrevious') : askKind === 'delivery' ? t('task.requester.delivered') : t('task.requester.question') }}
             </h2>
@@ -582,6 +603,13 @@ useLiveEvents((e) => {
         <aside v-if="staff" class="task-side" :aria-label="t('task.side.label')">
           <TaskChecks v-if="items.length && active" :items="items" :editable="isAssignee && workable" @toggle="toggleCheck" />
           <TaskExample v-if="exampleText && isAssignee && workable" :example="exampleText" :tips="exampleTips" />
+          <TaskAskAi
+            v-if="me?.isStaff && active && briefingContext && aiBrief.data.value?.canAsk"
+            :task-id="task.id"
+            :suggestions="aiBrief.data.value.briefing?.questions"
+            :context="briefingContext"
+            @handoff="toAgentPanel"
+          />
           <PanelBoundary v-if="task.type !== 'ai'" :title="t('task.panelError.testEnv')">
             <WorkItemTestEnvPanel :work-item-id="task.workItemId" compact />
           </PanelBoundary>

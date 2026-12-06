@@ -1,6 +1,7 @@
 import type { AppDeps } from '../app.js'
 import { runPhasePlan, runPhaseSync } from '../work/phases.js'
 import { runDraft } from '../ai/drafter.js'
+import { runBriefing } from '../work/briefing.js'
 import { runBrief } from '../discussions/brief.js'
 import { runMrEffect } from '../gitlab/effects.js'
 import { reconcileMergeRequests } from '../gitlab/reconcile.js'
@@ -41,6 +42,7 @@ import { captureKnowledge } from '../knowledge/capture.js'
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
   await deps.jobs.work('embed-entry', (run) => embedEntry(deps, run))
   await deps.jobs.work('draft-task', (run) => runDraft(deps, run.id, run))
+  await deps.jobs.work('task-briefing', (run) => runBriefing(deps, run.id, run))
   await deps.jobs.work('agent-light-run', (run) => runLightAgentTask(deps, run.id, run))
   // 1.50.0: an `auto-assign` project drafts the apply of a runner's result at once (and schedules a low-risk one).
   await deps.jobs.work('agent-apply-auto', (run) => autoApplyAfterSubmit(deps, run.id))

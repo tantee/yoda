@@ -202,6 +202,14 @@ export const AiUsage = z.object({
 })
 export type AiUsage = z.infer<typeof AiUsage>
 
+/** Features shown on their own line of a project's AI usage (task views phase B: บรีฟงาน and ถาม AI). */
+export const USAGE_FEATURES = ['briefing', 'task-ask'] as const
+/** A project's usage this month, with the calls and cost of `USAGE_FEATURES` (absent when none). */
+export const ProjectAiUsage = AiUsage.extend({
+  features: z.array(z.object({ feature: z.enum(USAGE_FEATURES), calls: z.number().int(), costUsd: z.number() })).default([]),
+})
+export type ProjectAiUsage = z.infer<typeof ProjectAiUsage>
+
 /** Bilingual text (declared here, not imported from work.ts, which already imports this file). */
 const PackText = z.object({ th: z.string(), en: z.string() })
 

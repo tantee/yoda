@@ -82,6 +82,8 @@ import {
   type RunUsage,
   type TaskResult,
   type TaskViewData,
+  type TaskBriefing,
+  type BriefingSource,
   type WorkingHours,
   GrantRevokeReason,
   StoredAttachmentRole,
@@ -612,6 +614,50 @@ export const taskDrafts = pgTable(
   (t) => [primaryKey({ columns: [t.taskId, t.personId] })],
 )
 
+/**
+ * The AI briefing of a task (task views phase B, D4): made the first time someone opens the task, cached under the
+ * hash of what it was made from, made again when that changes or on the refresh button, at most
+ * BRIEFING_DAILY_RUNS times per Bangkok day (`day`, `runs`). `state`: `pending` while the job runs, `ready` with a
+ * briefing, `failed` with `reason` (the plain briefing shows). A failed or pending row keeps the last briefing.
+ */
+export const taskBriefings = pgTable('task_briefings', {
+  taskId: uuid('task_id')
+    .primaryKey()
+    .references(() => tasks.id, { onDelete: 'cascade' }),
+  state: text('state').notNull(),
+  /** The inputs hash of the pending or failed run; `briefingHash` is that of the stored briefing. */
+  hash: text('hash').notNull(),
+  briefingHash: text('briefing_hash'),
+  briefing: jsonb('briefing').$type<TaskBriefing>(),
+  sources: jsonb('sources').$type<BriefingSource[]>().notNull().default([]),
+  reason: text('reason'),
+  model: text('model'),
+  day: text('day').notNull(),
+  runs: integer('runs').notNull().default(0),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
+})
+
+/**
+ * One question to ถาม AI (task views phase B), recorded before the model is called so parallel requests cannot pass
+ * the daily limits (per task and per person, per Bangkok `day`).
+ */
+export const taskAsks = pgTable(
+  'task_asks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    day: text('day').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('task_asks_task_day_idx').on(t.taskId, t.day), index('task_asks_person_day_idx').on(t.personId, t.day)],
+)
+
 export const events = pgTable(
   'events',
   {
@@ -950,6 +996,8 @@ export const aiCalls = pgTable(
     projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
     taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
     job: text('job').notNull(),
+    /** The feature that called (task views phase B: `briefing`, `task-ask`), for the usage breakdown; null before. */
+    feature: text('feature'),
     provider: text('provider'),
     model: text('model'),
     inputTokens: integer('input_tokens'),
@@ -968,7 +1016,7 @@ export const aiCalls = pgTable(
     history: jsonb('history').$type<Record<string, number | boolean>>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('ai_calls_project_created_idx').on(t.projectId, t.createdAt)],
+  (t) => [index('ai_calls_project_created_idx').on(t.projectId, t.createdAt), index('ai_calls_task_created_idx').on(t.taskId, t.createdAt)],
 )
 
 /**
