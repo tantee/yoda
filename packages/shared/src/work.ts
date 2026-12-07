@@ -1122,6 +1122,22 @@ export const MyRequest = z.object({
 export type MyRequest = z.infer<typeof MyRequest>
 
 /**
+ * A request the requester sent through chat that has no work item yet (1.62): its intake proposal waits for a PM
+ * (`waiting`, shown as "รอทีมรับเรื่อง"), or a PM declined it (`declined`, kept on the list for 30 days). No link: the
+ * request page needs a work item. The PM's own note is never shown.
+ */
+export const MyPendingRequest = z.object({
+  proposalId: uuid,
+  title: z.string(),
+  /** The project the assistant placed it in, when it did. */
+  projectName: z.string().nullable(),
+  state: z.enum(['waiting', 'declined']),
+  createdAt: z.string(),
+  decidedAt: z.string().nullable(),
+})
+export type MyPendingRequest = z.infer<typeof MyPendingRequest>
+
+/**
  * One row of the requester timeline, in plain words and without staff names: the request was received, moved
  * to a step (or back), the team asked a question or handed over the delivery, the requester answered, accepted
  * or asked for changes, the expected date changed, the request ended. `byYou` when the requester did it.

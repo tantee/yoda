@@ -1,4 +1,4 @@
-import type { Me, MyRequest, Proposal, RequestEvent, TaskWithContext } from '@yoda/shared'
+import type { Me, MyPendingRequest, MyRequest, Proposal, RequestEvent, TaskWithContext } from '@yoda/shared'
 import { localized } from './localized'
 
 /** The requester's answer tasks that belong to one of their requests. */
@@ -55,6 +55,15 @@ export function groupRequests<T extends Pick<MyRequest, 'status'>>(list: T[]): {
     active: list.filter(r => r.status === 'submitted' || r.status === 'in_progress'),
     done: list.filter(r => r.status === 'done' || r.status === 'cancelled'),
   }
+}
+
+/**
+ * Chat requests the team has not taken on yet (1.62): the ones still waiting for the PM first, then the ones the PM
+ * declined, each newest first. They have no work item, so their rows carry no link.
+ */
+export function orderPending<T extends Pick<MyPendingRequest, 'state' | 'createdAt'>>(list: T[]): T[] {
+  const rank = (r: T) => (r.state === 'waiting' ? 0 : 1)
+  return [...list].sort((a, b) => rank(a) - rank(b) || b.createdAt.localeCompare(a.createdAt))
 }
 
 /** Questions to me grouped by request, in the order the first question of each request arrived. */

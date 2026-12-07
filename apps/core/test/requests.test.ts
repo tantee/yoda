@@ -1,9 +1,11 @@
 import type { FastifyInstance } from 'fastify'
-import type { MyRequest, MyRequestDetail, Task, TaskWithContext, Todo, WorkItemDetail, WorkflowTemplateDef } from '@yoda/shared'
+import type { MyPendingRequest, MyRequest, MyRequestDetail, Task, TaskWithContext, Todo, WorkItemDetail, WorkflowTemplateDef } from '@yoda/shared'
 import { REQUEST_TIMELINE_LIMIT } from '@yoda/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { attachments, events, mergeRequests, projectRepos, tasks, workflowTemplates, workItemRepos } from '../src/db/schema.js'
+import { attachments, events, mergeRequests, projectRepos, proposals, tasks, workflowTemplates, workItemRepos } from '../src/db/schema.js'
+import { createProposal } from '../src/proposals/service.js'
+import { runWork } from '../src/work/context.js'
 import { resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
@@ -514,6 +516,46 @@ describe('requesters in the workflow', () => {
     // Another requester's request stays out of reach, and theirs has nothing delivered.
     expect((await call(nurse2, 'GET', `/me/requests/${wi.id}`)).statusCode).toBe(404)
     expect((await requestDetail(nurse2, other.id)).delivered).toBeNull()
+  })
+
+  it('/me/requests/pending lists chat requests waiting for the PM, and the ones the PM declined (1.62)', async () => {
+    const p = await project([[pm, ['PM']]])
+    const intake = (title: string, onBehalfOf: string, projectId: string | null = null) =>
+      runWork(app.deps, { id: nurse.id, kind: 'ai' }, (ctx) =>
+        createProposal(ctx, {
+          projectId: null,
+          workItemId: null,
+          kind: 'create_work_item',
+          summary: 'แจ้งปัญหา',
+          reason: '',
+          payload: { title, templateKey: 'bug-fix', ...(projectId ? { projectId } : {}) },
+          onBehalfOf,
+        }),
+      )
+    const waiting = await intake('รายงานช้า', nurse.id)
+    const declined = await intake('ขอสีใหม่', nurse.id)
+    const accepted = await intake('พิมพ์ไม่ได้', nurse.id)
+    const oldDecline = await intake('เก่ามาก', nurse.id)
+    await intake('ของคนอื่น', nurse2.id)
+    expect((await call(pm, 'POST', `/proposals/${declined}/decide`, { decision: 'reject', note: 'ซ้ำกับงานเดิม-ภายใน', projectId: p })).statusCode).toBe(200)
+    expect((await call(pm, 'POST', `/proposals/${accepted}/decide`, { decision: 'accept', projectId: p })).statusCode).toBe(200)
+    expect((await call(pm, 'POST', `/proposals/${oldDecline}/decide`, { decision: 'reject', projectId: p })).statusCode).toBe(200)
+    const db = await testDb()
+    await db.update(proposals).set({ decidedAt: new Date(Date.now() - 31 * 86_400_000) }).where(eq(proposals.id, oldDecline))
+
+    const res = await call(nurse, 'GET', '/me/requests/pending')
+    expect(res.statusCode).toBe(200)
+    const list = res.json() as MyPendingRequest[]
+    expect(list.map((r) => [r.proposalId, r.title, r.state]).sort()).toEqual(
+      [[waiting, 'รายงานช้า', 'waiting'], [declined, 'ขอสีใหม่', 'declined']].sort(),
+    )
+    expect(list.find((r) => r.state === 'declined')!.decidedAt).not.toBeNull()
+    // The PM's note is theirs; the requester sees only that it was declined.
+    expect(res.body).not.toContain('ซ้ำกับงานเดิม')
+    // The accepted one is a real request now.
+    expect((await requests(nurse)).map((r) => r.title)).toEqual(['พิมพ์ไม่ได้'])
+    expect(((await call(nurse2, 'GET', '/me/requests/pending')).json() as MyPendingRequest[]).map((r) => r.title)).toEqual(['ของคนอื่น'])
+    expect((await call(pm, 'GET', '/me/requests/pending')).json()).toEqual([])
   })
 
   it('rejects an unknown requester id', async () => {

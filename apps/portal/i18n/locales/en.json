@@ -409,6 +409,8 @@
     "copyIntoResult": "Copy into my result",
     "attachments": "Attachments",
     "resultAttachments": "Attach files to your result",
+    "draftInForm": "The AI draft is filled into the form below. Check and edit it there.",
+    "showDraftText": "Show the draft text",
     "noPreviousText": "(no text)",
     "assignTitle": "Assign {title}",
     "openLoad": "{n} open",
@@ -1332,6 +1334,12 @@
     "open": "View request"
   },
   "requests": {
+    "pendingTitle": "Sent",
+    "pendingWaiting": "Waiting for the team",
+    "pendingDeclined": "The team declined this",
+    "pendingWaitingHint": "The IT team will look at it soon. Once they take it on, you can follow its progress.",
+    "pendingDeclinedHint": "If you still need it, ask again in the chat with more details.",
+    "sentAt": "Sent {date}",
     "empty": "No requests yet",
     "startChat": "Talk to the assistant",
     "back": "Back to my requests",
@@ -1479,6 +1487,7 @@
       "noOptionTitle": "Every option needs a title",
       "noRecommended": "No recommendation",
       "ready": "Brief ready",
+      "byAi": "Suggested by AI",
       "aiRecommended": "AI recommends",
       "preparingHint": "The brief shows here when the AI finishes."
     },
@@ -4270,6 +4279,11 @@
       "copyPatch": "Copy patch",
       "copied": "Copied",
       "partial": "Stopped early: {reason}",
+      "partialCode": {
+        "no_screen": "No screen was rendered; see the report",
+        "no_file": "No file was handed back",
+        "no_change": "No file was changed, so no merge request was opened"
+      },
       "decided": "{name} · {time}",
       "keep": "Keep",
       "discard": "Discard",
@@ -6535,6 +6549,7 @@
       "next": "Next:"
     },
     "briefing": {
+      "withheldWhy": "Fix a reported defect. Its details are in the defect report (kept separately, not sent to AI).",
       "staff": {
         "title": "Task brief",
         "what": "What to do",

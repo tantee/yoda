@@ -202,7 +202,8 @@ reports.
 - **The AI fills the form.** When an AI drafter writes requirements or test cases, it now also returns them in the
   page's form, so a person reviewing opens a filled form instead of only text. The server checks the form the same
   way as a person's submit and drops it when it does not fit. Projects with **No AI** are not affected: no AI task
-  runs there.
+  runs there. Since 1.62 the draft's text is folded away while its fields fill your form (it says the same thing):
+  **Show the draft text** opens it. When the fields did not pass the check, the draft shows as text, as before.
 
 ![Well done above the approve button on a code review](../design/screenshots/task-page-d/review-kudos-desktop.png)
 
@@ -1175,6 +1176,9 @@ requirements.
 
 - **Raise a discussion** from the Discussions page, a work item or a task. Tick **Ask AI to prepare a brief** and
   the AI drafts the context, options with pros and cons, and a recommendation; **Edit brief** to correct it.
+  Options you wrote when raising it stay exactly as you wrote them, first in the list; the AI adds its own after
+  them, labelled **Suggested by AI**, and may recommend one of yours. A decision cites the chosen option's title,
+  whoever wrote it.
 - Everyone involved can **Vote** for an option and post an opinion.
 - **Record decision** closes it with the chosen option and the decision text; the work item continues.
   **Withdraw** (in the ⋯ menu) closes it without a decision, with a reason.
@@ -1522,7 +1526,10 @@ above the message box, in your own chat (choose the project) or in a project thr
 When the assistant thinks an answer needs the current code or a long read, it proposes a runner task as a card in
 the chat with its reason: **Start**, **Edit first** (reword the goal or take permissions away) or **No thanks**. In
 auto-assign projects a task without the web may start at once (at most 5 a day per project and 3 per person). If a
-task waits with no runner online, **Try the built-in AI** runs it without the code.
+task waits with no runner online, **Try the built-in AI** runs it without the code. The panel says no runner is
+online when no runner that takes these tasks was heard from in the last 3 minutes (the runner list keeps showing a
+stopped runner as active for 10). When a runner stops early on its own, for example a mockup that rendered no screen
+or a write task that changed no file, the card words the reason in your language.
 
 ### Use a runner's result on the work item
 

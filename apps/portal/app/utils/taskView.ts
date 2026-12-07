@@ -3,6 +3,7 @@ import {
   type DesignData,
   type DesignSectionKey,
   emptyViewData,
+  isDefectWithheldDescription,
   intakeChipsFromText,
   testCasesFromRequirements,
   type Attachment,
@@ -53,6 +54,18 @@ export function questionsOf(inputs: readonly TaskInput[]): string[] {
     if (found.length) return found
   }
   return []
+}
+
+/** The forms that start from an earlier input's fields (`initialViewData`), so its prose would repeat them. */
+const FORMS_FROM_INPUT: readonly TaskViewKey[] = ['requirements', 'test-cases']
+
+/**
+ * Whether an input's prose is folded away because its fields already fill the form the viewer works in (1.62): an AI
+ * draft whose view data passed the server's checks (anything else arrives without `data`) and is the view of the form
+ * on screen. Its prose says the same thing, so it shows only on request; a draft without valid fields shows its prose.
+ */
+export function draftInForm(input: Pick<TaskInput, 'executor' | 'result'>, formOnScreen: TaskViewKey | null): boolean {
+  return input.executor === 'ai' && !!formOnScreen && FORMS_FROM_INPUT.includes(formOnScreen) && input.result.data?.view === formOnScreen
 }
 
 /**
@@ -182,12 +195,13 @@ export function firstParagraph(text: string | null | undefined, max = 400): stri
 
 export function plainBriefing(
   task: Pick<TaskWithContext, 'instructions' | 'inputs'>,
-  opts: { description?: string | null; items: readonly CheckItem[]; how: string[]; locale: string },
+  opts: { description?: string | null; items: readonly CheckItem[]; how: string[]; locale: string; withheldWhy?: string },
 ): PlainBriefing {
   const lang = opts.locale === 'en' ? 'en' : 'th'
   return {
     what: task.instructions[lang],
-    why: firstParagraph(opts.description),
+    // A sensitive defect's description is only the withheld-text marker (1.62): a neutral line says where the text is.
+    why: isDefectWithheldDescription(opts.description) ? (opts.withheldWhy ?? '') : firstParagraph(opts.description),
     doneWhen: opts.items.map(i => i.label),
     how: opts.how,
     sources: task.inputs.map(i => ({ key: i.templateTaskKey, title: i.title[lang], kind: i.kind ?? null })),

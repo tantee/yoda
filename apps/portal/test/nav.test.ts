@@ -14,6 +14,7 @@ import {
   navItemsFor,
   roleLineKeys,
   workItemIdOf,
+  malformedIdParam,
 } from '../app/utils/nav'
 
 const base = { id: crypto.randomUUID(), username: 'u', displayName: 'U', email: null }
@@ -174,5 +175,16 @@ describe('user menu', () => {
     expect(initials('เมย์')).toBe('ม')
     expect(initials('nurse1')).toBe('N')
     expect(initials('  ')).toBe('?')
+  })
+})
+
+describe('malformedIdParam', () => {
+  it('flags an id or entryId that is not a uuid; other params and real ids pass (1.62)', () => {
+    expect(malformedIdParam({ id: 'not-a-uuid' })).toBe(true)
+    expect(malformedIdParam({ id: '6f1c2a40-1234-4abc-8def-0123456789ab', entryId: 'x' })).toBe(true)
+    expect(malformedIdParam({ id: '6f1c2a40-1234-4abc-8def-0123456789ab' })).toBe(false)
+    expect(malformedIdParam({ key: 'software-change' })).toBe(false)
+    expect(malformedIdParam({ page: 'ai' })).toBe(false)
+    expect(malformedIdParam({})).toBe(false)
   })
 })

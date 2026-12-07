@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { forbidden, gitlabNotConnected, HttpError, invalidState, issueNotFound, notFound, repoNotFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { codeHostConnections, gitlabSettings, projectRepos, projects, workItemRepos, workItems } from '../db/schema.js'
 import { HostError } from '../code-hosts/host.js'
+import { OutboundError } from '../settings/outbound.js'
 import { latestMergedMrs } from '../gitlab/effects.js'
 import { importedText } from '../gitlab/import.js'
 import { devStarted, listProjectRepos, repoHasIssues, toRepo, workItemCode } from '../gitlab/repos.js'
@@ -41,6 +42,17 @@ const RepoParams = z.object({ id: z.string().uuid(), repoId: z.string().uuid() }
 const STATUS_TIMEOUT_MS = 5_000
 const WEBHOOK_BODY_LIMIT = 1024 * 1024
 const EventUuid = z.string().trim().min(1).max(200)
+
+/**
+ * Why a code host call failed, for the log (1.62: `gitlab_unavailable` alone sent admins on a long search). Host and
+ * outbound errors carry a short code and no address, URL or token (e.g. "refused by the outbound rules
+ * (https_required)"); anything else is named only, since its message may hold the URL.
+ */
+export function hostFailure(err: unknown): string {
+  if (err instanceof OutboundError) return `outbound ${err.code}`
+  if (err instanceof HostError) return `${err.code}${err.status ? ` (HTTP ${err.status})` : ''}: ${err.message}`
+  return err instanceof Error ? err.name : 'unknown error'
+}
 
 export function gitlabRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
@@ -156,6 +168,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
       found = await host.getRepo(path)
     } catch (err) {
       if (err instanceof HostError && (err.code === 'not_found' || err.code === 'forbidden')) throw repoNotFound()
+      console.warn(`repos: linking a repo of project ${id} through ${conn.row.slug} failed: ${hostFailure(err)}`)
       throw new HttpError(502, { error: 'gitlab_unavailable' })
     }
     const row = await db().transaction(async (tx) => {
@@ -277,6 +290,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
       found = await host.getIssue(repoRef(repo), issueIid)
     } catch (err) {
       if (err instanceof HostError && (err.code === 'not_found' || err.code === 'forbidden')) throw issueNotFound()
+      console.warn(`repos: importing issue ${issueIid} of repo ${repo.id} failed: ${hostFailure(err)}`)
       throw new HttpError(502, { error: 'gitlab_unavailable' })
     }
     const issue = { title: found.title, description: found.body, web_url: found.url, iid: found.number }

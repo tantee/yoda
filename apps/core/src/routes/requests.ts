@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm'
 import { notFound, requireSignedIn } from '../auth/plugin.js'
 import { workflowTemplates, workItems } from '../db/schema.js'
 import { runWork } from '../work/context.js'
-import { getMyAnswers, getMyRequestDetail, getMyRequests, listTemplates } from '../work/queries.js'
+import { getMyAnswers, getMyPendingRequests, getMyRequestDetail, getMyRequests, listTemplates } from '../work/queries.js'
 import { projectWorkflows } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
 
@@ -18,6 +18,12 @@ export function requestRoutes(app: FastifyInstance): void {
   app.get('/me/requests', async (request) => {
     requireSignedIn(request)
     return getMyRequests(db(), request.me)
+  })
+
+  /** The caller's chat requests with no work item yet: waiting for a PM, or declined (1.62). Only their own. */
+  app.get('/me/requests/pending', async (request) => {
+    requireSignedIn(request)
+    return getMyPendingRequests(db(), request.me)
   })
 
   /** One of the caller's own requests with its plain-language timeline; 404 for anyone else's (staff too). */

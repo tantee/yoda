@@ -26,6 +26,9 @@ const aiBrief = computed(() => props.discussion.brief?.source === 'ai')
     >
       <div class="option__head">
         <h3 class="option__title">{{ o.title }}</h3>
+        <span v-if="o.byAi" class="option__label option__label--by" data-testid="option-by-ai">
+          <v-icon icon="mdi-robot-outline" size="14" aria-hidden="true" />{{ t('discussions.brief.byAi') }}
+        </span>
         <span v-if="o.recommended" class="option__label option__label--ai" data-testid="option-recommended">
           <v-icon :icon="aiBrief ? 'mdi-creation-outline' : 'mdi-star-outline'" size="14" aria-hidden="true" />{{ aiBrief ? t('discussions.brief.aiRecommended') : t('discussions.brief.recommended') }}
         </span>
@@ -88,6 +91,7 @@ const aiBrief = computed(() => props.discussion.brief?.source === 'ai')
 .option__title { margin: 0; font-size: 1rem; font-weight: 600; flex: 1 1 auto; min-width: 0; }
 .option__label { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; font-weight: 600; padding: 0 8px; border-radius: 12px; }
 .option__label--ai { color: rgb(var(--v-theme-ai)); background: rgb(var(--v-theme-ai-soft)); }
+.option__label--by { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); background: rgb(var(--v-theme-neutral-soft)); }
 .option__pc { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; font-size: .875rem; }
 .option__pc dt { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; white-space: nowrap; }
 .option__pc dd { margin: 0; white-space: pre-wrap; }

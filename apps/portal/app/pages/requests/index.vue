@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import type { MyRequest, TaskWithContext } from '@yoda/shared'
+import type { MyPendingRequest, MyRequest, TaskWithContext } from '@yoda/shared'
 import { localized } from '~/utils/localized'
-import { answersFor, groupRequests, requesterTaskKind } from '~/utils/requests'
+import { answersFor, groupRequests, orderPending, requesterTaskKind } from '~/utils/requests'
 
 const { t, locale } = useI18n()
 const { dateTime, date } = useDateFormat()
 const api = useApi()
 const requests = ref<MyRequest[] | null>(null)
 const answers = ref<TaskWithContext[]>([])
+const pending = ref<MyPendingRequest[]>([])
 const loadError = ref('')
 const loadFailure = ref<unknown>(null)
 
@@ -15,13 +16,16 @@ let seq = 0
 async function load() {
   const mine = ++seq
   try {
-    const [list, mineAnswers] = await Promise.all([
+    const [list, mineAnswers, minePending] = await Promise.all([
       api<MyRequest[]>('/me/requests'),
       api<TaskWithContext[]>('/me/answers').catch(() => [] as TaskWithContext[]),
+      // Chat requests the team has not taken on yet (1.62); an older core without the route shows none.
+      api<MyPendingRequest[]>('/me/requests/pending').catch(() => [] as MyPendingRequest[]),
     ])
     if (mine !== seq) return
     requests.value = list
     answers.value = mineAnswers
+    pending.value = orderPending(minePending)
     loadError.value = ''
   } catch (e) {
     if (mine === seq) {
@@ -71,7 +75,7 @@ function waitingAsk(r: MyRequest): string {
     <SkeletonList v-if="!requests && !loadError" :rows="4" />
 
     <template v-if="requests">
-      <v-card v-if="!requests.length">
+      <v-card v-if="!requests.length && !pending.length">
         <EmptyState icon="mdi-clipboard-text-outline" wisdom="empty" :title="t('requests.empty')" :text="t('requests.emptyText')" data-testid="requests-empty">
           <v-btn color="primary" to="/chat" prepend-icon="mdi-message-text-outline">{{ t('requests.startChat') }}</v-btn>
         </EmptyState>
@@ -112,6 +116,33 @@ function waitingAsk(r: MyRequest): string {
               <span>{{ waitingAsk(r) }}</span>
             </div>
           </div>
+        </section>
+
+        <section v-if="pending.length" class="mb-6" data-testid="requests-pending">
+          <div class="req-section-title">
+            <h2 class="text-subtitle-1 font-weight-semibold">{{ t('requests.pendingTitle') }}</h2>
+            <span class="req-count">{{ pending.length }}</span>
+          </div>
+          <v-card>
+            <div v-for="r in pending" :key="r.proposalId" class="req-pending" :class="{ 'req-pending--declined': r.state === 'declined' }" data-testid="request-pending">
+              <div class="req-row__main">
+                <!-- No link: the request becomes a work item only when the team takes it on. -->
+                <span class="req-row__title">{{ r.title }}</span>
+                <div class="req-row__meta text-body-2">
+                  <span class="tabular-nums"><v-icon icon="mdi-send-outline" size="16" aria-hidden="true" />{{ t('requests.sentAt', { date: dateTime(r.createdAt) }) }}</span>
+                  <span v-if="r.projectName"><v-icon icon="mdi-folder-outline" size="16" aria-hidden="true" />{{ r.projectName }}</span>
+                </div>
+                <div class="req-pending__hint text-body-2">{{ r.state === 'waiting' ? t('requests.pendingWaitingHint') : t('requests.pendingDeclinedHint') }}</div>
+              </div>
+              <v-chip
+                size="small"
+                variant="tonal"
+                :color="r.state === 'waiting' ? 'info' : 'error'"
+                :prepend-icon="r.state === 'waiting' ? 'mdi-timer-sand' : 'mdi-close-circle-outline'"
+                data-testid="request-pending-state"
+              >{{ r.state === 'waiting' ? t('requests.pendingWaiting') : t('requests.pendingDeclined') }}</v-chip>
+            </div>
+          </v-card>
         </section>
 
         <section v-if="groups.active.length" class="mb-6" data-testid="request-list">
@@ -206,6 +237,14 @@ function waitingAsk(r: MyRequest): string {
 .req-done:hover .req-done__title { text-decoration: underline; }
 .req-done__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .req-done__date { flex: none; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.req-pending {
+  display: flex; align-items: center; gap: 8px 16px; padding: 12px 16px;
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.req-pending:last-child { border-bottom: 0; }
+.req-pending .req-row__title:hover { text-decoration: none; }
+.req-pending__hint { margin-top: 4px; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.req-pending--declined .req-row__title { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .req-how { display: flex; align-items: center; gap: 16px; padding: 16px; }
 .req-how__text { flex: 1 1 auto; min-width: 0; }
 @media (max-width: 959px) {
@@ -220,5 +259,6 @@ function waitingAsk(r: MyRequest): string {
   .req-row__track { grid-row: auto; }
   .req-done__date { display: none; }
   .req-how { flex-wrap: wrap; }
+  .req-pending { flex-wrap: wrap; }
 }
 </style>

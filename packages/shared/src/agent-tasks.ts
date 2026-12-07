@@ -745,6 +745,30 @@ export type AgentEvidence = z.infer<typeof AgentEvidence>
 export const AgentDecision = z.object({ discussionId: uuid, text: z.string().trim().min(1).max(2000) })
 export type AgentDecision = z.infer<typeof AgentDecision>
 
+/**
+ * Why a runner itself marked a result partial (1.62). It sends the code as `partial`, and the portal words it in the
+ * reader's language; an agent's own reason is free text and shown as it is.
+ * - `no_screen`: a mockup run rendered no screen.
+ * - `no_file`: a run that hands back files handed back none.
+ * - `no_change`: a write run changed no file, so no merge request was opened.
+ */
+export const RUNNER_PARTIAL_CODES = ['no_screen', 'no_file', 'no_change'] as const
+export type RunnerPartialCode = (typeof RUNNER_PARTIAL_CODES)[number]
+
+/** Runners before 1.62 sent these English sentences: they map to the same codes. */
+const LEGACY_RUNNER_PARTIAL: Record<string, RunnerPartialCode> = {
+  'No screen was rendered (see the report).': 'no_screen',
+  'No file was handed back (nothing usable in out/).': 'no_file',
+  'No file was changed, so no merge request was opened.': 'no_change',
+}
+
+/** The runner's own partial code in a result's `partial`, or null for an agent's free-text reason (or none). */
+export function runnerPartialCode(partial: string | null | undefined): RunnerPartialCode | null {
+  const p = partial?.trim() ?? ''
+  if ((RUNNER_PARTIAL_CODES as readonly string[]).includes(p)) return p as RunnerPartialCode
+  return LEGACY_RUNNER_PARTIAL[p] ?? null
+}
+
 /** What a run hands back (§2.3, phase 1 subset). Every part is shown to people as a draft. */
 export const AgentResult = z.object({
   summary: z.string().trim().min(1).max(2000),

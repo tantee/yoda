@@ -131,3 +131,15 @@ export function bottomLabelKey(i: NavItem): string {
 export function workItemIdOf(path: string): string | null {
   return /^\/work-items\/([^/]+)\/?$/.exec(path)?.[1] ?? null
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** The route params that are always record ids (uuids) on the portal's detail pages. */
+const ID_PARAMS = ['id', 'entryId'] as const
+
+/** Whether a detail route carries an id that cannot be one (1.62): its page shows "not found". */
+export function malformedIdParam(params: Record<string, string | string[] | undefined>): boolean {
+  return ID_PARAMS.some((k) => {
+    const v = params[k]
+    return v !== undefined && (typeof v !== 'string' || !UUID.test(v))
+  })
+}

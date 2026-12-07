@@ -1,6 +1,6 @@
-import type { RequirementsData, TaskInput, TaskWithContext } from '@yoda/shared'
+import { DEFECT_WITHHELD_DESCRIPTION, type RequirementsData, type TaskInput, type TaskWithContext } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { checkItems, firstParagraph, formViewOf, initialViewData, mergeDraft, nextAction, plainBriefing, questionsOf } from '../app/utils/taskView'
+import { checkItems, draftInForm, firstParagraph, formViewOf, initialViewData, mergeDraft, nextAction, plainBriefing, questionsOf } from '../app/utils/taskView'
 
 const input = (text: string, over: Partial<TaskInput> = {}): TaskInput =>
   ({ templateTaskKey: 'draft-requirements', kind: null, title: { th: 'ร่างข้อกำหนด', en: 'Draft requirements' }, executor: 'ai', result: { text, attachmentIds: [] }, attachments: [], ...over }) as TaskInput
@@ -15,6 +15,20 @@ const reqData: RequirementsData = {
   outOfScope: [],
   openQuestions: ['ใครอนุมัติ', '  '],
 }
+
+describe('draftInForm', () => {
+  it('folds an AI draft whose valid fields fill the form on screen; its prose shows otherwise (1.62)', () => {
+    const withData = input('## ความต้องการ\n- ...', { result: { text: '## ความต้องการ', attachmentIds: [], data: reqData } })
+    expect(draftInForm(withData, 'requirements')).toBe(true)
+    // Fields that failed the server's checks arrive without data: the prose is all there is.
+    expect(draftInForm(input('## ความต้องการ'), 'requirements')).toBe(false)
+    // Not the form on screen (or no form, e.g. someone who is not the assignee).
+    expect(draftInForm(withData, 'test-cases')).toBe(false)
+    expect(draftInForm(withData, null)).toBe(false)
+    // A person's own submit is their words, not a draft.
+    expect(draftInForm({ ...withData, executor: 'human' }, 'requirements')).toBe(false)
+  })
+})
 
 describe('questionsOf', () => {
   it('takes the open questions of a requirements form first, else the questions in the text', () => {
@@ -99,5 +113,10 @@ describe('plainBriefing', () => {
     expect(b).toEqual({ what: 'ทำสิ่งนี้', why: 'ลดเวลารอเตียง', doneWhen: ['ก'], how: ['อ่าน'], sources: [{ key: 'draft-requirements', title: 'ร่างข้อกำหนด', kind: 'requirements' }] })
     expect(firstParagraph('a'.repeat(500), 10)).toHaveLength(10)
     expect(firstParagraph(null)).toBe('')
+  })
+  it("a sensitive defect's withheld-text marker is not its purpose: a neutral line instead (1.62)", () => {
+    const marker = `${DEFECT_WITHHELD_DESCRIPTION.th}\n${DEFECT_WITHHELD_DESCRIPTION.en}`
+    const b = plainBriefing(task(), { description: marker, items: [], how: [], locale: 'th', withheldWhy: 'NEUTRAL' })
+    expect(b.why).toBe('NEUTRAL')
   })
 })

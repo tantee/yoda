@@ -7,7 +7,7 @@ import { waitSummary } from '~/utils/runnerQueue'
 import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 import { checklistCases } from '~/utils/testCases'
-import { checkItems, formViewOf, galleryImages, implementerIsPerson, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
+import { checkItems, draftInForm, formViewOf, galleryImages, implementerIsPerson, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
 import { kudosPayload as kudosToSend, mayPraise, type KudosDraft } from '~/utils/motivation'
 
 // The trail comes from the task itself (staff: project › work item; requesters: their request).
@@ -162,6 +162,12 @@ const formView = computed(() => (task.value ? formViewOf(task.value, !staff.valu
 const viewData = ref<TaskViewData | null>(null)
 const ticked = ref<number[]>([])
 const workTab = ref<'form' | 'text'>('form')
+/** AI drafts whose prose the person chose to read although its fields fill the form below (1.62). */
+const shownDrafts = reactive(new Set<string>())
+/** The requirements step shows the draft's fields in the form, and its prose only when the fields did not validate. */
+function foldedDraft(input: TaskInput): boolean {
+  return staff.value && isAssignee.value && workable.value && draftInForm(input, formView.value)
+}
 const items = computed(() => (task.value && task.value.type !== 'ai' ? checkItems(task.value, viewData.value, ticked.value, locale.value) : []))
 const nextText = computed(() => {
   const n = task.value && task.value.type !== 'ai' ? nextAction(task.value, items.value, { assignee: isAssignee.value, requester: !staff.value }) : null
@@ -175,7 +181,7 @@ const howSteps = computed(() => {
 })
 const briefing = computed(() =>
   task.value
-    ? plainBriefing(task.value, { description: staff.value ? workItem.value?.description : null, items: items.value, how: howSteps.value, locale: locale.value })
+    ? plainBriefing(task.value, { description: staff.value ? workItem.value?.description : null, items: items.value, how: howSteps.value, locale: locale.value, withheldWhy: t('taskView.briefing.withheldWhy') })
     : null,
 )
 const exampleText = computed(() => {
@@ -510,8 +516,13 @@ useLiveEvents((e) => {
                 >{{ t('task.copyIntoResult') }}</v-btn>
               </div>
               <div class="task-card-body">
+                <div v-if="foldedDraft(input) && !shownDrafts.has(input.templateTaskKey)" class="task-input__folded text-body-2" data-testid="draft-in-form">
+                  <v-icon icon="mdi-form-select" size="18" color="primary" aria-hidden="true" />
+                  <span>{{ t('task.draftInForm') }}</span>
+                  <v-btn size="small" variant="text" color="primary" data-testid="show-draft-text" @click="shownDrafts.add(input.templateTaskKey)">{{ t('task.showDraftText') }}</v-btn>
+                </div>
                 <AiDraft
-                  v-if="staff && input.executor === 'ai' && input.result.text"
+                  v-else-if="staff && input.executor === 'ai' && input.result.text"
                   :confidence="input.result.confidence"
                   :missing="input.result.missing"
                   data-testid="ai-draft-chip"
@@ -799,6 +810,7 @@ useLiveEvents((e) => {
 .task-work__tabs { border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .task-work__saved { font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .task-input { scroll-margin-top: 72px; }
+.task-input__folded { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .task-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
 .task-facts { display: flex; flex-direction: column; gap: 12px; }
 .task-facts__title { font-weight: 500; color: inherit; }

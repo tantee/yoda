@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { isImageArtifact, type AgentArtifact, type AgentTask } from '@yoda/shared'
 import { localized } from '~/utils/localized'
-import { agentErrorText, agentReasonText, artifactPreview, fileSize, isLiveAgentTask, listedArtifacts } from '~/utils/agentTasks'
+import { agentErrorText, agentReasonText, artifactPreview, partialCodeKey, fileSize, isLiveAgentTask, listedArtifacts } from '~/utils/agentTasks'
 import { canOfferApply } from '~/utils/agentApply'
 
 /**
@@ -26,6 +26,11 @@ const props = defineProps<{
 const emit = defineEmits<{ cancel: []; accept: []; discard: []; confirm: []; edit: []; decline: []; gateway: []; changed: []; approveWrite: []; declineWrite: []; apply: []; cancelApply: [] }>()
 
 const { t, te, locale } = useI18n()
+/** A runner's partial reason is a code worded here (1.62); an agent's own reason shows as it wrote it. */
+const partialReason = (p: string) => {
+  const key = partialCodeKey(p)
+  return key ? t(key) : p
+}
 const api = useApi()
 const { relative, dateTime, time } = useDateFormat()
 const showReport = ref(false)
@@ -165,7 +170,7 @@ async function copyPatch() {
     <v-alert v-if="why && ['failed', 'expired', 'cancelled'].includes(task.state)" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="agent-reason">{{ why }}</v-alert>
 
     <template v-if="result">
-      <v-alert v-if="result.partial" type="info" variant="tonal" density="compact" class="mb-2">{{ t('agentTasks.card.partial', { reason: result.partial }) }}</v-alert>
+      <v-alert v-if="result.partial" type="info" variant="tonal" density="compact" class="mb-2">{{ t('agentTasks.card.partial', { reason: partialReason(result.partial) }) }}</v-alert>
       <div class="agent-card__summary" data-testid="agent-summary">
         <MarkdownView :source="result.summary" />
         <span class="text-caption text-medium-emphasis">{{ t(`agentTasks.confidence.${result.confidence}`) }}</span>

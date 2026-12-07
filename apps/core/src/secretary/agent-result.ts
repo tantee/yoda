@@ -1,4 +1,4 @@
-import type { ActionCard } from '@yoda/shared'
+import { runnerPartialCode, type ActionCard, type RunnerPartialCode } from '@yoda/shared'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { OWN_KINDS } from '../chat/audience.js'
@@ -23,6 +23,17 @@ const SUMMARY_CHARS = 1500
 const thai = (s: string) => /[฀-๿]/.test(s)
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
+/** The runner's partial codes (1.62) in the chat's language; an agent's own reason as it is. */
+const PARTIAL_WORDING: Record<RunnerPartialCode, { th: string; en: string }> = {
+  no_screen: { th: 'ไม่มีหน้าจอที่แสดงผลได้ ดูรายงาน', en: 'No screen was rendered; see the report' },
+  no_file: { th: 'ไม่มีไฟล์ที่ส่งกลับมา', en: 'No file was handed back' },
+  no_change: { th: 'ไม่มีไฟล์ที่เปลี่ยน จึงไม่ได้เปิด merge request', en: 'No file was changed, so no merge request was opened' },
+}
+function partialWording(partial: string, th: boolean): string {
+  const code = runnerPartialCode(partial)
+  return code ? PARTIAL_WORDING[code][th ? 'th' : 'en'] : partial
+}
+
 /** The text of the message: the goal, then the summary (or why it stopped), in the goal's language. */
 export function agentResultText(t: { goal: string; state: string; reason: string | null; summary: string | null; partial: string | null; quote: boolean }): string {
   const th = thai(t.goal)
@@ -30,7 +41,7 @@ export function agentResultText(t: { goal: string; state: string; reason: string
   if (t.state === 'submitted') {
     const head = th ? `ผลจาก runner: ${goal}` : `Runner result: ${goal}`
     if (!t.quote || !t.summary) return `${head}\n\n${th ? 'ดูผลในการ์ดด้านล่าง' : 'See the card below for the result.'}`
-    const partial = t.partial ? `\n\n${th ? 'หมายเหตุ: ทำได้ไม่ครบ' : 'Note: partial result'} (${clip(t.partial, 200)})` : ''
+    const partial = t.partial ? `\n\n${th ? 'หมายเหตุ: ทำได้ไม่ครบ' : 'Note: partial result'} (${clip(partialWording(t.partial, th), 200)})` : ''
     return `${head}\n\n${clip(t.summary.trim(), SUMMARY_CHARS)}${partial}\n\n${th ? 'รายงานเต็มและหลักฐานอยู่ในการ์ด เก็บหรือทิ้งผลได้ที่การ์ด' : 'The full report and evidence are on the card, where the result can be kept or discarded.'}`
   }
   const why = t.reason ?? t.state

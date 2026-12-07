@@ -1,4 +1,4 @@
-import type { AgentArtifact, AgentTask } from '@yoda/shared'
+import { runnerPartialCode, type AgentArtifact, type AgentTask } from '@yoda/shared'
 import { errorKey } from './errors'
 
 type T = (key: string, values?: Record<string, unknown>) => string
@@ -61,3 +61,9 @@ export function artifactPreview(all: AgentArtifact[], a: AgentArtifact | null): 
 
 /** A file size in words (KB under 1 MB, else MB with one decimal). */
 export const fileSize = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
+
+/** The i18n key wording a runner's own partial code (1.62, or a pre-1.62 runner's English sentence); null for an agent's text. */
+export function partialCodeKey(partial: string | null | undefined): string | null {
+  const code = runnerPartialCode(partial)
+  return code ? `agentTasks.card.partialCode.${code}` : null
+}

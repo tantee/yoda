@@ -182,7 +182,17 @@ describe('AI discussion briefs', () => {
     expect(prompt).not.toContain('UNCONFIRMED-DOC')
 
     const after = await get(d.id)
-    expect(after.brief).toEqual({ ...GOOD, options: GOOD.options, source: 'ai', status: 'ready', failReason: null, failClass: null, failureId: null })
+    // The person's option stays first, verbatim; the AI's follow, marked ai (1.62).
+    expect(after.brief).toEqual({
+      ...GOOD,
+      options: [{ key: 'x', title: 'PERSON-HINT-OPTION', pros: '', cons: '' }, ...GOOD.options.map((o) => ({ ...o, key: `ai-${o.key}`, by: 'ai' }))],
+      recommendedKey: 'ai-a',
+      source: 'ai',
+      status: 'ready',
+      failReason: null,
+      failClass: null,
+      failureId: null,
+    })
     const evs = await discussionEvents(d.id)
     expect(evs.filter((e) => e.type === 'discussion.brief_ready')).toHaveLength(1)
     expect(evs.find((e) => e.type === 'discussion.brief_ready')).toMatchObject({ actorKind: 'ai', workItemId: wi.id })
@@ -190,9 +200,9 @@ describe('AI discussion briefs', () => {
     const db = await testDb()
     expect(await db.select().from(aiCalls)).toMatchObject([{ projectId: p, job: 'draft', ok: true }])
 
-    const vote = await call(ba, 'POST', `/discussions/${d.id}/responses`, { kind: 'vote', optionKey: 'a' })
+    const vote = await call(ba, 'POST', `/discussions/${d.id}/responses`, { kind: 'vote', optionKey: 'ai-a' })
     expect(vote.statusCode, vote.body).toBe(200)
-    expect((await get(d.id)).voteCounts).toEqual({ a: 1 })
+    expect((await get(d.id)).voteCounts).toEqual({ 'ai-a': 1 })
   })
 
   it('a no-AI project: no model call, the brief fails with no_ai, and a manual brief still works', async () => {
@@ -445,31 +455,60 @@ describe('AI discussion briefs', () => {
     expect(SINGLETON).toContain('discussion-brief')
   })
 
-  it('an AI brief re-keying the options resets votes on options whose key now names another option', async () => {
-    const m = briefModel()
+  it("an AI brief keeps people's options verbatim, adds its own marked ai, and keeps every vote (1.62)", async () => {
+    // The model names a person's option (P2) as its recommendation and adds one option of its own.
+    const m = briefModel({
+      context: 'บริบท',
+      options: [{ key: 'a', title: 'ทำทีละเฟส', pros: 'เสี่ยงน้อย', cons: 'ช้ากว่า' }],
+      recommendation: 'แนะนำให้จ้างบริษัทภายนอก',
+      recommendedKey: 'P2',
+    })
     const held = new HeldQueue()
     await boot(mockModels({ draft: m.model }), held)
     const p = await project()
-    // People's hints: a matches the AI's option a; b is a different option (the AI's b is another title).
     const hints = [
-      { key: 'a', title: 'ใช้ระบบเดิม', pros: '', cons: '' },
-      { key: 'b', title: 'จ้างบริษัทภายนอก', pros: '', cons: '' },
+      { key: 'opt-1', title: 'ใช้ระบบเดิม', pros: 'คุ้นเคย', cons: '' },
+      { key: 'opt-2', title: 'จ้างบริษัทภายนอก', pros: '', cons: 'แพง' },
     ]
     const d = await raise(dev, { projectId: p, question: 'เลือกแนวทาง', options: hints })
     expect(d.brief).toMatchObject({ status: 'pending' })
-    expect((await call(ba, 'POST', `/discussions/${d.id}/responses`, { kind: 'vote', optionKey: 'a' })).statusCode).toBe(200)
-    expect((await call(pm, 'POST', `/discussions/${d.id}/responses`, { kind: 'vote', optionKey: 'b' })).statusCode).toBe(200)
+    expect((await call(ba, 'POST', `/discussions/${d.id}/responses`, { kind: 'vote', optionKey: 'opt-1' })).statusCode).toBe(200)
+    expect((await call(pm, 'POST', `/discussions/${d.id}/responses`, { kind: 'vote', optionKey: 'opt-2' })).statusCode).toBe(200)
     await held.release()
     await queue.drain()
-    expect((await get(d.id)).brief).toMatchObject({ status: 'ready', source: 'ai' })
+    const prompt = m.state.prompts[0]!
+    expect(prompt).toContain('P1: ใช้ระบบเดิม')
+    expect(prompt).toContain('P2: จ้างบริษัทภายนอก')
+    const brief = (await get(d.id)).brief!
+    expect(brief).toMatchObject({ status: 'ready', source: 'ai', recommendedKey: 'opt-2' })
+    expect(brief.options).toEqual([
+      { key: 'opt-1', title: 'ใช้ระบบเดิม', pros: 'คุ้นเคย', cons: '' },
+      { key: 'opt-2', title: 'จ้างบริษัทภายนอก', pros: '', cons: 'แพง' },
+      { key: 'ai-a', title: 'ทำทีละเฟส', pros: 'เสี่ยงน้อย', cons: 'ช้ากว่า', by: 'ai' },
+    ])
     const db = await testDb()
     const votes = await db.select().from(discussionResponses).where(eq(discussionResponses.discussionId, d.id))
-    expect(votes.map((v) => [v.authorId, v.optionKey])).toEqual([[ba.id, 'a']])
-    const resets = await db
-      .select()
-      .from(notifications)
-      .where(and(eq(notifications.kind, 'discussion'), sql`${notifications.dedupeKey} like ${`discussion:${d.id}:vote-reset:%`}`))
-    expect(resets.map((n) => n.personId)).toEqual([pm.id])
+    expect(votes.map((v) => [v.authorId, v.optionKey]).sort()).toEqual([[ba.id, 'opt-1'], [pm.id, 'opt-2']].sort())
+
+    // The decision cites the chosen option's title, the AI's or a person's.
+    expect((await call(pm, 'POST', `/discussions/${d.id}/decide`, { decision: 'ตกลงตามนี้', optionKey: 'ai-a' })).statusCode).toBe(200)
+    const [record] = await db.select().from(knowledgeEntries).where(and(eq(knowledgeEntries.type, 'decision'), eq(knowledgeEntries.discussionId, d.id)))
+    expect(record!.body).toContain('ทางเลือกที่เลือก: ทำทีละเฟส')
+    expect(record!.body).toContain('- ใช้ระบบเดิม\n')
+    expect(record!.body).toContain('- ทำทีละเฟส (AI เสนอ)')
+  })
+
+  it('with two options from people the AI may add none; with one it must add at least one (1.62)', async () => {
+    const { briefOutputFor, aiOptionRange } = await import('../src/discussions/brief.js')
+    expect(aiOptionRange(0)).toEqual({ min: 2, max: 5 })
+    expect(aiOptionRange(1)).toEqual({ min: 1, max: 5 })
+    expect(aiOptionRange(2)).toEqual({ min: 0, max: 5 })
+    expect(aiOptionRange(8)).toEqual({ min: 0, max: 0 })
+    const none = { context: 'c', options: [], recommendation: 'r', recommendedKey: 'p1' }
+    expect(briefOutputFor(2).safeParse(none).success).toBe(true)
+    expect(briefOutputFor(1).safeParse(none).success).toBe(false)
+    // A person's key past the ones given is unknown: dropped, not refused.
+    expect(briefOutputFor(2).parse({ ...none, recommendedKey: 'P3' }).recommendedKey).toBeNull()
   })
 
   it('a person editing the brief while the AI generates wins', async () => {
