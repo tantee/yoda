@@ -1,7 +1,7 @@
 import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorReview, CoordinatorView } from '@yoda/shared'
 
 /**
- * Sample coordinator views for the phase A, B and C screenshots (/_mockups/coordinator-built/*) and the portal tests. Times are
+ * Sample coordinator views for the phase A, B, C and D screenshots (/_mockups/coordinator-built/*) and the portal tests. Times are
  * relative to `now` so "52 minutes ago" stays true whenever the page is rendered.
  */
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -29,6 +29,8 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
     rulesOnly: false,
     replans: 0,
     asks: [],
+    mergeOrder: null,
+    releasePlan: null,
     assignees: [],
     applies: true,
     state: 'watching',
@@ -106,6 +108,7 @@ export function sampleActView(now: Date, over: Partial<CoordinatorView> = {}): C
     recommended: 'split',
     recommendedBy: 'ai',
     aiReason: 'ข้อความเตือนกับการตั้งเวลาส่งเป็นสองเรื่องที่แยกกันได้ การตรวจล้มที่ส่วนตั้งเวลาทั้งสองครั้ง แบ่งเฟสจะช่วยให้ส่วนข้อความผ่านก่อน',
+    replan: null,
     split: { first: { title: 'ข้อความเตือน (แม่แบบและการแสดงผล)', scope: 'แม่แบบข้อความเตือนก่อนวันนัดและหน้าตัวอย่าง', acceptance: '', testCases: '' }, second: { title: 'ตั้งเวลาส่งข้อความเตือน', scope: 'งานตั้งเวลาส่ง 1 วันก่อนนัด และการส่งซ้ำเมื่อส่งไม่สำเร็จ', acceptance: '', testCases: '' } },
     answer: null,
     note: null,
@@ -210,6 +213,99 @@ export function sampleReviewView(now: Date, over: Partial<CoordinatorView> = {})
       log(1, 30, { params: { action: 'review_fix', round: 2, findings: 2, phase: 2 } }),
       log(2, 31, { code: 'review_done', level: 'warning', params: { verdict: 'blocking', round: 2, max: 3, blocking: 1, shouldFix: 1, notes: 1, phase: 2 } }),
       log(3, 42, { code: 'review_started', params: { round: 2, max: 3, phase: 2 } }),
+      ...base.log,
+    ].sort((a, b) => b.at.localeCompare(a.at)),
+    ...over,
+  }
+}
+
+/**
+ * Phase D: phase 3 was split, so the coordinator proposes a revised plan (asked of the PM), works out the merge order of
+ * the open phase merge requests, and proposes the release with its blockers and draft notes.
+ */
+export function sampleReleaseView(now: Date, over: Partial<CoordinatorView> = {}): CoordinatorView {
+  const base = sampleReviewView(now)
+  const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString()
+  const mr = (iid: number) => `https://git.example.invalid/opd/line/-/merge_requests/${iid}`
+  const replan: CoordinatorAsk = {
+    ...base.asks[0]!,
+    id: id(62),
+    phaseId: id(3),
+    phaseNumber: 3,
+    reason: 'replan',
+    params: { phase: 3, trigger: 'split', changes: 2 },
+    askedToName: 'วิภา ทองดี',
+    askedAt: ago(9),
+    choices: ['apply_replan', 'keep_plan'],
+    recommended: 'apply_replan',
+    recommendedBy: 'ai',
+    aiReason: null,
+    split: null,
+    replan: {
+      trigger: 'split',
+      reason: 'เฟส 3 ถูกแบ่งเป็นแม่แบบข้อความกับการตั้งเวลาส่ง รายงานการเลื่อนนัดใช้ข้อมูลการส่งซ้ำ จึงควรทำหลังการตั้งเวลาส่ง และควรมีเฟสทดสอบกับคลินิกนำร่องก่อนเปิดใช้',
+      changes: [
+        { op: 'move', title: 'รายงานการเลื่อนนัดสำหรับคลินิก', from: null, position: 5, why: 'ใช้ข้อมูลการส่งซ้ำจากเฟสตั้งเวลาส่ง' },
+        { op: 'add', title: 'ทดสอบกับคลินิกนำร่อง', from: null, position: null, why: 'ยืนยันข้อความเตือนกับผู้ป่วยจริงก่อนเปิดทุกคลินิก' },
+      ],
+      phases: [
+        { title: 'ตารางนัดและ API วันว่าง', started: true, isNew: false },
+        { title: 'หน้าเลือกวันนัดใน LINE (LIFF)', started: true, isNew: false },
+        { title: 'ข้อความเตือน (แม่แบบและการแสดงผล)', started: true, isNew: false },
+        { title: 'ตั้งเวลาส่งข้อความเตือน', started: false, isNew: false },
+        { title: 'รายงานการเลื่อนนัดสำหรับคลินิก', started: false, isNew: false },
+        { title: 'ทดสอบกับคลินิกนำร่อง', started: false, isNew: true },
+      ],
+    },
+  }
+  const log = (n: number, min: number, e: Partial<CoordinatorLogEntry>): CoordinatorLogEntry => ({
+    id: id(400 + n), at: ago(min), kind: 'watch', code: 'merge_order', level: 'info', phaseId: null, phaseNumber: null, signal: null, params: {}, actorName: null, reason: null, ...e,
+  })
+  return {
+    ...base,
+    replans: 1,
+    asks: [replan, ...base.asks.filter((a) => a.state !== 'open')],
+    mergeOrder: {
+      updatesBranches: false,
+      steps: [
+        { phaseId: id(1), phaseNumber: 1, title: 'ตารางนัดและ API วันว่าง', position: 1, mr: { iid: 412, url: mr(412), pipeline: 'success', state: 'opened' }, ready: true, needs: [], why: ['depends', 'ready'] },
+        { phaseId: id(2), phaseNumber: 2, title: 'หน้าเลือกวันนัดใน LINE (LIFF)', position: 2, mr: { iid: 418, url: mr(418), pipeline: 'running', state: 'opened' }, ready: false, needs: [{ code: 'after_phase', params: { phase: 1 } }, { code: 'review_open', params: {} }, { code: 'checks_running', params: {} }], why: ['depends'] },
+        { phaseId: id(3), phaseNumber: 3, title: 'ข้อความเตือนก่อนวันนัด', position: 3, mr: { iid: 419, url: mr(419), pipeline: 'failed', state: 'opened' }, ready: false, needs: [{ code: 'stacked_on', params: { phase: 2 } }, { code: 'checks_failing', params: {} }, { code: 'behind', params: { by: 4 } }, { code: 'migration_collision', params: { number: '0031', phase: 1 } }], why: ['stacked', 'migration'] },
+      ],
+    },
+    releasePlan: {
+      groups: [
+        {
+          kind: 'with_item',
+          phases: [
+            { id: id(1), number: 1, title: 'ตารางนัดและ API วันว่าง', flag: null },
+            { id: id(2), number: 2, title: 'หน้าเลือกวันนัดใน LINE (LIFF)', flag: null },
+            { id: id(3), number: 3, title: 'ข้อความเตือนก่อนวันนัด', flag: null },
+          ],
+          release: { id: id(90), version: '2.4.0', state: 'planning', proposed: true, train: 'รอบ ม.ค.' },
+          blockers: [
+            { code: 'approvals', phaseNumber: null, params: {} },
+            { code: 'review_open', phaseNumber: 2, params: {} },
+            { code: 'checks', phaseNumber: 3, params: {} },
+            { code: 'behind', phaseNumber: 3, params: { by: 4 } },
+          ],
+        },
+        {
+          kind: 'alone',
+          phases: [{ id: id(4), number: 4, title: 'รายงานการเลื่อนนัดสำหรับคลินิก', flag: 'clinic_reschedule_report' }],
+          release: { id: id(90), version: '2.4.0', state: 'planning', proposed: true, train: 'รอบ ม.ค.' },
+          blockers: [{ code: 'not_merged', phaseNumber: 4, params: {} }, { code: 'flag_depends', phaseNumber: 4, params: { phase: 3 } }],
+        },
+      ],
+      notes: {
+        th: '- เฟส 1: ตารางนัดและ API วันว่าง\n- เฟส 2: หน้าเลือกวันนัดใน LINE (LIFF)\n- เฟส 3: ข้อความเตือนก่อนวันนัด\n- เฟส 4: รายงานการเลื่อนนัดสำหรับคลินิก (flag clinic_reschedule_report)',
+        en: '- Phase 1: Appointment slots and the free-slot API\n- Phase 2: Pick a date in LINE (LIFF)\n- Phase 3: Reminder before the appointment\n- Phase 4: Reschedule report for clinics (flag clinic_reschedule_report)',
+      },
+    },
+    log: [
+      log(1, 9, { kind: 'propose', code: 'replan', phaseId: id(3), phaseNumber: 3, params: { outcome: 'proposed', trigger: 'split', changes: 2, phase: 3 } }),
+      log(2, 10, { params: { order: '1,2,3', ready: 1, waiting: 2, behind: 1 } }),
+      log(3, 10, { code: 'release_plan', params: { groups: 2, blockers: 6 } }),
       ...base.log,
     ].sort((a, b) => b.at.localeCompare(a.at)),
     ...over,

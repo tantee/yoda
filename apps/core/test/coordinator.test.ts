@@ -337,7 +337,8 @@ describe('phase coordinator (phase A: watch)', { timeout: 120_000 }, () => {
     v = await view(id)
     expect(v.phases[0]!.signals.map((s) => s.signal)).toEqual(['checks_failed'])
     expect(v.phases[0]!.mr).toMatchObject({ iid: 4, pipeline: 'failed' })
-    expect(v.log.slice(0, 2).map((l) => [l.code, l.signal]).sort()).toEqual([
+    // (Phase D logs the merge order and release plan too; the signals are what this is about.)
+    expect(v.log.filter((l) => l.code.startsWith('signal_')).slice(0, 2).map((l) => [l.code, l.signal]).sort()).toEqual([
       ['signal_cleared', 'run_held'],
       ['signal_raised', 'checks_failed'],
     ])

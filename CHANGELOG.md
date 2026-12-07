@@ -4,6 +4,52 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.61.0 — 2026-12-08
+
+**The AI coordinator, phase D: re-plan, merge order and release.** Phase D of
+[the phase coordinator proposal](docs/design/phase-coordinator-proposal.md) (D2, D7, D11). The coordinator now proposes
+a revised phase plan when a phase shows the plan needs to change. It also works out a safe merge order for the phase
+merge requests and proposes which phases go out in which release. People still confirm plans, merge, tag and release.
+Migration `0076_coordinator_release` adds:
+
+- the `coordinator_replans` table (one row per thing that could call for a re-plan, and what came of it)
+- `coordinator_states.merge_order_key` and `release_plan_key`
+- the new decision log codes (`replan`, `merge_order`, `release_plan`), the `replan` question reason and the
+  `apply_replan` / `keep_plan` choices
+
+- **Re-plan.** After a phase's AI code round with a result, a split, or a send back, the coordinator asks the AI whether
+  the rest of the plan should change. The AI can add, split, edit or move phases that have not started. Started phases
+  stay as they are and keep their order. When the AI proposes a change, one question goes to the PM (or, with no PM,
+  another planner). The question shows each change with its reason and the plan after it. **ใช้แผนที่ปรับใหม่** saves
+  it through the plan's own checks (`savePhasePlan`, PM or SA only), and **คงแผนเดิม** leaves the plan as it is. A
+  proposal whose plan changed in the meantime is withdrawn. At most 2 re-plans per item, counted together with splits
+  (D7); past that, it logs that it did not propose. The phase's text and results go to the AI marked as data, never
+  instructions.
+- **Merge order.** The panel lists the open phase merge requests in a safe order: dependencies and stacked branches
+  first, then the smaller change. For each request it shows what it still waits for: an earlier phase, the branch it is
+  stacked on, the open code review, checks, conflicts, being behind its target, or a migration number another phase
+  also uses. In **auto-assign** projects the coordinator updates a branch that is only behind (once per commit, no
+  conflicts, nothing earlier in the way) and records `code.branch_updated` or `code.branch_update_failed`. In
+  **propose** projects it says which branches need a rebase. It never merges (D2).
+- **Release plan.** The panel proposes the release for the phases that ship with the item. That is the item's release,
+  or the project's next one in planning. Each phase that ships on its own behind its flag gets a group of its own. The
+  panel lists blockers: approvals, an open review, checks, conflicts, a branch behind, no merge request, no release in
+  planning, or a flag phase that depends on one not done. It drafts release notes (Thai and English) from the phases'
+  titles and results. Tagging and releasing stay with people.
+- **Record.** Proposals, answers and branch updates are in the decision log and on the item's timeline. The merge order
+  and release plan are logged when they change.
+- **Phase C follow-ups.**
+  - The AI never reviews a sensitive phase item under a parent that is not sensitive, and the parent's panel shows no
+    findings or summary for it. A gate held before the item was flagged still opens after its wait.
+  - Another owner's runner counts as an alternative reviewer only when it is not paused and was seen in the last
+    24 hours.
+  - A question after the last review round also has a bound. When it has been with the PM, or with someone who has no PM
+    to move it to, for 72 hours, the person's review opens (`timeout`) and the planners hear it.
+- **Same rules.** Projects marked noAi get no re-plan proposals. Sensitive items are not watched. A pause, the kill
+  switch and a reached cap stop all of it. Text from runners, plans and the AI is shown as plain text.
+
+Screenshots: `docs/design/screenshots/coordinator-d/`.
+
 ## 1.60.0 — 2026-12-07
 
 **The AI coordinator, phase C: the independent review.** Phase C of
@@ -55,8 +101,6 @@ for it (D3). It never approves and never counts as the person's code review; the
 - **The record.** Every round, verdict, skip and fix sent back is in the decision log and on the item's timeline:
   `work_item.coordinator_review_started`, `work_item.coordinator_review_done`, `work_item.coordinator_review_skipped`,
   and `work_item.coordinator_acted` for a fix sent back. Screenshots: `docs/design/screenshots/coordinator-c/`.
-
-Not in this release: re-plan detection, merge and release order (phase D).
 
 ## 1.59.0 — 2026-12-07
 

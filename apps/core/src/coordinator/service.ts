@@ -48,6 +48,7 @@ import { definitionOf, type WorkItemRow } from '../work/engine.js'
 import { mayPlan, phasesOf, planOf, repeatStepOf } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
 import { personAsMe } from '../proposals/service.js'
+import { mergeOrderOf, releasePlanOf } from './merge.js'
 import { actOn, asksOf, assigneesOf, capped, itemsToTidy, phaseExtras, standDown, type ActDeps } from './act.js'
 import { gateView, itemsWithLiveRounds, latestReviews, limitOf, reviewOffOf } from './review.js'
 import { itemsWithHeldGates } from './gate.js'
@@ -572,6 +573,8 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
     .where(eq(coordinatorLog.workItemId, item.id))
     .orderBy(desc(coordinatorLog.createdAt), desc(coordinatorLog.id))
     .limit(LOG_SHOWN)
+  // Phase D: the merge order and the release plan, as they are now.
+  const mergeOrder = await mergeOrderOf(db, item)
   let pausedBy: string | null = null
   if (state?.pausedBy) {
     const [p] = await db.select({ name: people.displayName }).from(people).where(eq(people.id, state.pausedBy))
@@ -593,6 +596,8 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
     replans: extras.replans,
     asks: await asksOf(db, me, item, numbers),
     assignees: watched && (await mayPlan(db, me, item)) ? await assigneesOf(db, item.projectId) : [],
+    mergeOrder,
+    releasePlan: await releasePlanOf(db, item, mergeOrder),
     log: log.map(({ l, actorName }): CoordinatorLogEntry => ({
       id: l.id,
       at: l.createdAt.toISOString(),

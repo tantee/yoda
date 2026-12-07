@@ -5,7 +5,7 @@ import CoordinatorCard from '~/components/settings/CoordinatorCard.vue'
 import CoordinatorAsk from '~/components/workItem/CoordinatorAsk.vue'
 import CodeReviewForm from '~/components/task/CodeReviewForm.vue'
 import type { CodeReviewData } from '@yoda/shared'
-import { sampleActView, sampleReview, sampleReviewView, sampleView } from './sample'
+import { sampleActView, sampleReleaseView, sampleReview, sampleReviewView, sampleView } from './sample'
 
 /**
  * Phase A and B screenshots of the phase coordinator as built (docs/design/phase-coordinator-proposal.md §11): the real
@@ -13,7 +13,8 @@ import { sampleActView, sampleReview, sampleReviewView, sampleView } from './sam
  * /_mockups/coordinator-built/<view>, where the view is `panel`, `paused`, `stopped`, `project`, `department`, and for
  * phase B `act` (it acts and asks), `budget` (a cap reached), `rules` (a noAi project) or `todo` (To-do), and for phase C
  * `review` (the independent review on the panel), `review-noai` (a noAi project: no AI review) or `code-review` (the
- * person's code-review task with the review above it).
+ * person's code-review task with the review above it), and for phase D `release` (a proposed re-plan, the merge order
+ * and the release plan) or `release-auto` (an auto-assign project: it updates branches itself).
  */
 const route = useRoute()
 const view = computed(() => (typeof route.params.view === 'string' ? route.params.view : 'panel'))
@@ -27,6 +28,10 @@ const data = computed(() =>
         ? sampleActView(now)
         : view.value === 'budget'
           ? sampleActView(now, { acting: 'budget', budget: { usd: 15.4, capUsd: 15, minutes: 340, capMinutes: 600 } })
+          : view.value === 'release'
+            ? sampleReleaseView(now)
+          : view.value === 'release-auto'
+            ? sampleReleaseView(now, { mode: 'auto-assign', mergeOrder: { ...sampleReleaseView(now).mergeOrder!, updatesBranches: true } })
           : view.value === 'review'
             ? sampleReviewView(now)
             : view.value === 'review-noai'

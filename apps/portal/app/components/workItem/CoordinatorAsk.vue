@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, useDateFormat, useI18n, watch } from '#imports'
 import type { CoordinatorAsk, CoordinatorChoice } from '@yoda/shared'
-import { askText, CHOICE_ICON } from '~/utils/coordinator'
+import { askText, changeText, CHOICE_ICON } from '~/utils/coordinator'
 
 /**
  * One question from the phase coordinator (ผู้ประสานงาน AI, phase B): why it asks, the 2 to 4 choices with the one it
  * recommends (by the AI or by its rules) and why, an AI's split draft, a note, then answer or hand it to the PM. Taking
  * over and splitting are planners' choices (others see them disabled); taking over can name who gets the phase. An
- * answered question shows its answer. Text only, never HTML: the AI's reason and draft are shown as plain text.
+ * answered question shows its answer. Phase D: a proposed re-plan shows its changes and the plan after them. Text only, never HTML: the AI's reason and draft are shown as plain text.
  */
-const PLANNER = new Set<CoordinatorChoice>(['take_over', 'split'])
+const PLANNER = new Set<CoordinatorChoice>(['take_over', 'split', 'apply_replan'])
 const props = defineProps<{
   ask: CoordinatorAsk
   busy?: boolean
@@ -43,6 +43,7 @@ const text = computed(() => {
   const x = askText(props.ask)
   return t(x.key, x.params)
 })
+const changes = computed(() => (props.ask.replan?.changes ?? []).map((c) => ({ text: t(changeText(c).key, changeText(c).params), why: c.why })))
 const open = computed(() => props.ask.state === 'open' || props.ask.state === 'queued')
 </script>
 
@@ -101,6 +102,21 @@ const open = computed(() => props.ask.state === 'open' || props.ask.state === 'q
         <ol class="co-ask__parts">
           <li><strong>{{ ask.split.first.title }}</strong><div class="text-caption">{{ ask.split.first.scope }}</div></li>
           <li><strong>{{ ask.split.second.title }}</strong><div class="text-caption">{{ ask.split.second.scope }}</div></li>
+        </ol>
+      </div>
+      <div v-if="ask.replan" class="co-ask__split text-body-2 mb-2" data-testid="coordinator-replan">
+        <div class="text-caption text-medium-emphasis">{{ t(`coordinator.replan.trigger.${ask.replan.trigger}`, { phase: ask.phaseNumber ?? 0 }) }}</div>
+        <div v-if="ask.replan.reason" class="mb-1">{{ ask.replan.reason }}</div>
+        <ul class="co-ask__parts" data-testid="coordinator-replan-changes">
+          <li v-for="(c, i) in changes" :key="i">{{ c.text }}<div v-if="c.why" class="text-caption text-medium-emphasis">{{ c.why }}</div></li>
+        </ul>
+        <div class="text-caption text-medium-emphasis mt-2">{{ t('coordinator.replan.after') }}</div>
+        <ol class="co-ask__parts" data-testid="coordinator-replan-plan">
+          <li v-for="(p, i) in ask.replan.phases" :key="i">
+            {{ p.title }}
+            <v-chip v-if="p.isNew" size="x-small" color="primary" variant="tonal" class="ml-1">{{ t('coordinator.replan.new') }}</v-chip>
+            <v-chip v-else-if="p.started" size="x-small" variant="tonal" class="ml-1">{{ t('coordinator.replan.started') }}</v-chip>
+          </li>
         </ol>
       </div>
       <template v-if="ask.canAnswer">

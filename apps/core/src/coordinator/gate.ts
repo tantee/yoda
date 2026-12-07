@@ -22,14 +22,14 @@ type ItemLike = { id: string; projectId: string; parentId: string | null }
 type CodeAttempt = { id: string; state: string; executor: string }
 
 /** Why the coordinator would not hold a gate for the parent item now (null: it watches and may hold). */
-async function notWatching(db: Conn, parentId: string, projectId: string): Promise<'off' | 'no_ai' | null> {
+async function notWatching(db: Conn, parentId: string, projectId: string, childId?: string): Promise<'off' | 'no_ai' | null> {
   const [d] = await db.select({ c: departmentSettings.coordinator }).from(departmentSettings).where(eq(departmentSettings.id, 1))
   if (d?.c?.killSwitch) return 'off'
   const [p] = await db.select({ status: projects.status, c: projects.coordinator, noAi: projects.noAi }).from(projects).where(eq(projects.id, projectId))
   if (!p || p.status !== 'active' || !p.c?.enabled) return 'off'
   const [parent] = await db.select({ state: workItems.state, parentId: workItems.parentId }).from(workItems).where(eq(workItems.id, parentId))
   if (!parent || parent.state !== 'active' || parent.parentId) return 'off'
-  if ((await sensitiveDefectIds(db, [parentId])).size) return 'off'
+  if ((await sensitiveDefectIds(db, [parentId, ...(childId ? [childId] : [])])).size) return 'off'
   const [s] = await db.select({ pausedAt: coordinatorStates.pausedAt }).from(coordinatorStates).where(eq(coordinatorStates.workItemId, parentId))
   if (s?.pausedAt) return 'off'
   if (p.noAi) return 'no_ai'
@@ -45,7 +45,7 @@ export async function reviewGateHolds(ctx: WorkCtx, item: ItemLike, code: CodeAt
   const [phase] = await ctx.tx.select().from(workItemPhases).where(eq(workItemPhases.childItemId, item.id))
   if (!phase || phase.state !== 'running' || phase.manualAt) return false
   if (phase.reviewGateTaskId === code.id) return !!phase.reviewGateHeldAt && !phase.reviewGateOpenedAt
-  const why = await notWatching(ctx.tx, item.parentId, item.projectId)
+  const why = await notWatching(ctx.tx, item.parentId, item.projectId, item.id)
   if (why === 'off') return false
   const now = new Date()
   await ctx.tx

@@ -7239,7 +7239,11 @@
         "give_backPerson": "Phase {phase}: {name} gave it back to the coordinator and the runners",
         "review_fix": "Phase {phase}: sent the code back to be fixed (findings of the independent review)",
         "review_attach": "Phase {phase}: attached the independent review's findings to the open code review (not sent back)",
-        "review_fixPerson": "Phase {phase}: {name} sent the code back to be fixed"
+        "review_fixPerson": "Phase {phase}: {name} sent the code back to be fixed",
+        "replan": "Re-planned the phases ({changes} changes)",
+        "replanPerson": "{name} applied the revised phase plan ({changes} changes)",
+        "update_branch": "Phase {phase}: updated its branch from the target branch",
+        "update_branchPerson": "Phase {phase}: {name} updated its branch"
       },
       "asked": "Phase {phase}: asked {person}: {what}",
       "answered": "Phase {phase}: {name} answered: {what}",
@@ -7286,7 +7290,19 @@
         "manual": "Phase {phase}: a person took the phase over; the code review is open",
         "unchanged": "Phase {phase}: the fix changed no code; the code review is open with the earlier findings",
         "timeout": "Phase {phase}: the code review waited 2 hours with no review running; it is open now"
-      }
+      },
+      "replan": {
+        "proposed": "Proposed a revised phase plan ({changes} changes): {what}",
+        "none": "Looked at the plan again: no change needed ({what})",
+        "invalid": "The AI’s revised plan broke the plan’s rules; nothing proposed ({what})",
+        "skipped": {
+          "limit": "Did not propose a re-plan: this item was re-planned twice already ({what})",
+          "no_ai": "Did not propose a re-plan: no AI answer ({what})",
+          "no_one": "Did not propose a re-plan: no PM or SA to ask ({what})"
+        }
+      },
+      "merge_order": "Merge order: {order} ({ready} ready, {waiting} waiting)",
+      "release_plan": "Release plan updated: {groups} groups, {blockers} blockers"
     },
     "errors": {
       "notOn": "The AI coordinator is not on for this item.",
@@ -7369,7 +7385,8 @@
         "retries_used": "Re-queued twice today and still no progress. What next?",
         "repeated_rework": "The work went through {rounds} rounds of changes and still does not pass. What next?",
         "checks_failing": "The merge request's checks failed {checks} times. What next?",
-        "review_limit": "The independent review used all {rounds} rounds and still found {findings} to fix. What next?"
+        "review_limit": "The independent review used all {rounds} rounds and still found {findings} to fix. What next?",
+        "replan": "The plan may need to change. The coordinator proposes a revised phase plan ({changes} changes). Apply it, or keep the plan?"
       },
       "short": {
         "runner_gone": "runner out of touch",
@@ -7377,7 +7394,8 @@
         "retries_used": "re-queues used up",
         "repeated_rework": "repeated changes",
         "checks_failing": "checks keep failing",
-        "review_limit": "review rounds used, still blocking"
+        "review_limit": "review rounds used, still blocking",
+        "replan": "a revised phase plan"
       },
       "assignTo": "Hand the phase to",
       "myself": "Me",
@@ -7392,7 +7410,9 @@
       "send_back": "Send back to the design",
       "take_over": "A person takes it over",
       "person_review": "Let the person's review decide",
-      "fix_again": "Send back for one more fix round"
+      "fix_again": "Send back for one more fix round",
+      "apply_replan": "Apply the revised plan",
+      "keep_plan": "Keep the plan as it is"
     },
     "effect": {
       "move_now": "The run is released and another runner takes the work.",
@@ -7402,7 +7422,9 @@
       "send_back": "The item goes back to its design step, with your note as the reason.",
       "take_over": "Its AI runs stop and its open AI tasks go to the person you choose; runners do not take it again until a planner gives it back.",
       "person_review": "The person's code review opens now, with the findings attached; it decides.",
-      "fix_again": "The findings go back to the AI once more, then one more review round (allowed once per phase)."
+      "fix_again": "The findings go back to the AI once more, then one more review round (allowed once per phase).",
+      "apply_replan": "Saves the revised plan through the plan’s own checks (PM or SA; at most 2 re-plans per item). Phases that started stay as they are.",
+      "keep_plan": "Nothing changes. The coordinator will not propose this again for the same reason."
     },
     "giveBack": "Give back to the coordinator",
     "review": {
@@ -7468,6 +7490,77 @@
           "unchanged": "Code review opened: the fix changed no code (earlier findings below)",
           "timeout": "Code review opened: it waited 2 hours with no review running"
         }
+      }
+    },
+    "replan": {
+      "trigger": {
+        "new_scope": "Phase {phase} turned up new scope",
+        "split": "Phase {phase} was split",
+        "send_back": "Phase {phase} was sent back"
+      },
+      "op": {
+        "add": "Add: {title}",
+        "split": "Split “{from}” into: {title}",
+        "edit": "Change: {title}",
+        "move": "Move “{title}” to position {position}"
+      },
+      "after": "The plan after the change",
+      "new": "new",
+      "started": "started"
+    },
+    "merge": {
+      "title": "Merge order",
+      "hintAuto": "The coordinator updates a branch that is behind (when nothing conflicts). People merge.",
+      "hintPropose": "The coordinator recommends the order and says which branches need a rebase. People rebase and merge.",
+      "ready": "Ready",
+      "waiting": "Waiting",
+      "need": {
+        "after_phase": "After phase {phase} merges",
+        "stacked_on": "Stacked on phase {phase}",
+        "review_open": "The code review is still open",
+        "checks_failing": "Checks are failing",
+        "checks_running": "Checks are running",
+        "conflicts": "Has conflicts: needs a rebase",
+        "behind": "{by} commits behind: needs a rebase",
+        "migration_collision": "Migration {number} is also in phase {phase}: renumber one"
+      },
+      "why": {
+        "depends": "its dependencies first",
+        "stacked": "stacked branches in order",
+        "fewer_files": "smaller change first",
+        "ready": "ready now",
+        "migration": "migrations in order"
+      }
+    },
+    "release": {
+      "title": "Release plan",
+      "hint": "A proposal: people add phases to a release, tag and release it.",
+      "in": "In release {version}",
+      "proposed": "Proposed for release {version}",
+      "none": "No release to put it in yet",
+      "kind": {
+        "with_item": "with the item",
+        "alone": "ships on its own"
+      },
+      "flag": "behind flag {flag}",
+      "notes": "Draft release notes",
+      "blocker": {
+        "approvals": "Approvals are not complete",
+        "approvalsPhase": "Phase {n}: approvals are not complete",
+        "review_open": "A code review is still open",
+        "review_openPhase": "Phase {n}: the code review is still open",
+        "checks": "Checks are failing",
+        "checksPhase": "Phase {n}: checks are failing",
+        "conflicts": "A branch has conflicts",
+        "conflictsPhase": "Phase {n}: the branch has conflicts",
+        "behind": "A branch is behind",
+        "behindPhase": "Phase {n}: the branch is {by} commits behind",
+        "not_merged": "Not merged yet",
+        "not_mergedPhase": "Phase {n}: no merge request yet",
+        "no_release": "No release in planning to put it in",
+        "no_releasePhase": "Phase {n}: no release in planning to put it in",
+        "flag_depends": "Ships alone but depends on phase {phase}, which is not done",
+        "flag_dependsPhase": "Phase {n} ships alone but depends on phase {phase}, which is not done"
       }
     }
   },

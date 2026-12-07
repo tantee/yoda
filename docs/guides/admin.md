@@ -251,6 +251,44 @@ Since 1.60 the coordinator has another AI review each phase's merge request befo
   item's timeline (`work_item.coordinator_review_started`, `work_item.coordinator_review_done`,
   `work_item.coordinator_review_skipped`); a fix sent back is `work_item.coordinator_acted`.
 
+### The AI coordinator's re-plan, merge order and release (1.61)
+
+Since 1.61 the coordinator proposes plan changes, a merge order and a release plan. The
+[staff guide](staff.md#the-ai-coordinator-re-plan-merge-order-and-release-161) describes them.
+
+- **Re-plan.**
+  - **Triggers.** A split, a `work_item.sent_back` on a phase item, or an accepted AI code task with a result. Each is
+    looked at once and recorded in `coordinator_replans` with its outcome: `proposed`, `none`, `invalid`, `skipped`
+    (`limit`, `no_ai`, `no_one`), `applied`, `kept` or `moot`.
+  - **The AI's draft.** It is checked against the plan's rules before anyone is asked. Started phases are kept and stay
+    in order, dependencies stay earlier, and phases that ship alone build only on others that ship alone.
+  - **The question.** It goes to the PM (`reason: replan`). Applying it calls `savePhasePlan` with an audited reason, PM
+    or SA only. The limit is 2 per item, counting splits (`409 replan_limit`).
+  - **Off.** noAi projects get none. A sensitive parent or phase item never feeds the AI.
+- **Merge order.** It is computed on each panel load from the phases' merge requests: dependencies, stacking (a target
+  branch that is another open request's source), checks, conflicts, `behind_by`, and migration-number collisions among
+  changed files. It is logged (`merge_order`) when it changes.
+  - In **auto-assign** projects the coordinator calls the host's branch update for a request that is only behind. That
+    is once per head commit, and only when nothing conflicts and no earlier request is in the way. It records
+    `code.branch_updated` or `code.branch_update_failed` and queues a branch health check.
+  - In **propose** projects it only recommends. Merging stays with people (D2).
+- **Release plan.** It uses the item's unreleased release or the project's next release in `planning`. Blockers are:
+  - approvals on the item or on a phase that ships alone
+  - branch health
+  - no merge request
+  - no release
+  - a flag phase that depends on one not done
+
+  It is logged (`release_plan`) when it changes. Draft notes are plain text. Tagging and releasing stay with people.
+- **Phase C changes.**
+  - Sensitive phase items get no review rounds, and their findings stay off the parent's panel.
+  - Only reviewer runners that are not paused and were seen in the last 24 hours count as alternatives to the writer's
+    owner's other runners.
+  - A `review_limit` question holds the gate at most 72 hours after it was last put to someone. After that the gate
+    opens as `timeout` and the planners are told.
+- **Audit.** Migration `0076_coordinator_release`. Every proposal, answer and branch update is in the decision log and on
+  the item's timeline.
+
 ### Agent presets
 
 Since 1.22.0 admins add **department agent presets** in **AI** (below the usage): a task template with a goal that

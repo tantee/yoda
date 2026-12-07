@@ -156,5 +156,8 @@ export function choicesFor(
       const choices: CoordinatorChoice[] = ['person_review', ...(opts.fixAgain ? (['fix_again'] as const) : []), ...(opts.split ? (['split'] as const) : []), 'take_over']
       return { choices: choices.slice(0, 4), recommended: opts.fixAgain && opts.improving ? 'fix_again' : 'person_review' }
     }
+    // Phase D: a revised plan (the AI's), applied or kept by a planner.
+    case 'replan':
+      return { choices: ['apply_replan', 'keep_plan'], recommended: 'apply_replan' }
   }
 }

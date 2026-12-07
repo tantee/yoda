@@ -533,6 +533,13 @@
       "when": 1796650268381,
       "tag": "0075_coordinator_review",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796662429924,
+      "tag": "0076_coordinator_release",
+      "breakpoints": true
     }
   ]
 }

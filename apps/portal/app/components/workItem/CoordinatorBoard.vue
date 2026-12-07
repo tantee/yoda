@@ -6,7 +6,7 @@ import { LEVEL_COLOR, LOG_ICON, logText, percent, SIGNAL_ICON, signalText, STATE
 /**
  * The phase coordinator's board (ผู้ประสานงาน AI, phases A and B): state, mode and spend, a timeline of the phases, a
  * live card per phase (runner, progress, last activity, problems, hold, re-queues and moves), its questions to people,
- * the other decisions waiting for people, and the decision log. Pure display: `CoordinatorPanel` loads the view and
+ * the other decisions waiting for people, the merge order and release plan (phase D), and the decision log. Pure display: `CoordinatorPanel` loads the view and
  * carries out pause, resume, phase holds and answers. Text only, never HTML.
  */
 const props = defineProps<{ view: CoordinatorView; busy?: boolean; now?: Date; /** The heading's id (the panel's section is labelled by it). */ headingId?: string }>()
@@ -168,6 +168,9 @@ const stateChip = computed(() =>
         </div>
       </v-card>
     </div>
+
+    <!-- Phase D: the merge order and the release plan (people merge and tag) -->
+    <WorkItemCoordinatorRelease v-if="view.mergeOrder?.steps.length || view.releasePlan?.groups.length" :order="view.mergeOrder" :plan="view.releasePlan" class="mx-4 mb-4" />
 
     <div class="co-split mx-4 mb-4">
       <!-- Its questions (phase B), then the other decisions waiting for people -->

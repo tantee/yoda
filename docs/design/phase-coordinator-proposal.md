@@ -10,7 +10,11 @@ as well as the PM and have choices beyond accept and reject. **Phase C (the inde
 blocking findings go back to the AI implementer through the existing "ส่งให้ AI แก้" path, at most 3 rounds per phase
 (D7). The person's code review waits for it (a gate a planner may skip with a reason; it opens by itself after 2 hours
 without a reviewer runner, and in noAi projects), and after the third blocking round it asks the phase's DEV, then the
-PM (D5). Phase D (§11) is not built yet. Main was at 1.56.0 when this proposal was written.
+PM (D5). **Phase D (re-plan, merge order and release, D2/D7/D11) shipped in 1.61.0**: the coordinator proposes a
+revised phase plan as a question to the PM, applied through `savePhasePlan` and limited to 2 per item together with
+splits. It shows a safe merge order of the phase merge requests and updates a branch that is behind only in
+auto-assign projects. It proposes the release groups with their blockers and draft notes. Merge, tag and release stay
+with people. Main was at 1.56.0 when this proposal was written.
 
 Owner request: "feel I want dev phase as intelligence as Orca"
 
