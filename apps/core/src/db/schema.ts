@@ -31,6 +31,7 @@ import {
   CoordinatorLogCode,
   CoordinatorLogKind,
   CoordinatorSignal,
+  ReviewState,
   KnowledgeCaptureKind,
   DecisionState,
   KnowledgeCaptureState,
@@ -407,6 +408,19 @@ export const workItemPhases = pgTable(
     holdBy: uuid('hold_by').references(() => people.id, { onDelete: 'set null' }),
     holdReason: text('hold_reason'),
     manualAt: timestamp('manual_at', { withTimezone: true }),
+    /**
+     * Coordinator phase C (D3): the person's code review of the phase waits for the independent review. The gate is
+     * about one code attempt (`reviewGateTaskId`); held since `reviewGateHeldAt`, opened at `reviewGateOpenedAt` with
+     * why (`reviewGateReason`: clean, limit, skipped, no_runner, no_ai, ...) and who (a planner's skip; null: the
+     * coordinator). `reviewExtraRound`: the one extra fix round a person granted after the third round.
+     */
+    reviewGateTaskId: uuid('review_gate_task_id'),
+    reviewGateHeldAt: timestamp('review_gate_held_at', { withTimezone: true }),
+    reviewGateOpenedAt: timestamp('review_gate_opened_at', { withTimezone: true }),
+    reviewGateReason: text('review_gate_reason'),
+    reviewGateBy: uuid('review_gate_by').references(() => people.id, { onDelete: 'set null' }),
+    reviewGateNote: text('review_gate_note'),
+    reviewExtraRound: boolean('review_extra_round').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -519,6 +533,56 @@ export const coordinatorQuestions = pgTable(
     check('coordinator_questions_answer_check', sql`${t.answer} is null or ${t.answer} in (${list(CoordinatorChoice.options)})`),
   ],
 )
+
+/**
+ * Phase C (independent review, D3): one review round of a phase's merge request at one head commit, by an
+ * `independent-review` agent task on a runner that did not write the code. Its findings (text from the reviewer,
+ * shown as text) and verdict; a blocking verdict sends the fixes to the phase's code task once (`sent_back_at`). It
+ * never counts as the person's code review and never approves.
+ */
+export const coordinatorReviews = pgTable(
+  'coordinator_reviews',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** The phased (parent) item, the phase and its item. */
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    phaseId: uuid('phase_id')
+      .notNull()
+      .references(() => workItemPhases.id, { onDelete: 'cascade' }),
+    childItemId: uuid('child_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    mergeRequestId: uuid('merge_request_id').references((): AnyPgColumn => mergeRequests.id, { onDelete: 'set null' }),
+    /** The code task attempt it reviews (its fixes go to the next attempt only while this one is the latest). */
+    codeTaskId: uuid('code_task_id').references((): AnyPgColumn => tasks.id, { onDelete: 'set null' }),
+    round: integer('round').notNull(),
+    headSha: text('head_sha').notNull(),
+    state: text('state').notNull().default('queued'),
+    agentTaskId: uuid('agent_task_id').references((): AnyPgColumn => agentTasks.id, { onDelete: 'set null' }),
+    /** The runners that wrote the code (the review never runs there) and the model they reported. */
+    writerRunnerIds: uuid('writer_runner_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    writerModel: text('writer_model'),
+    reviewerRunnerId: uuid('reviewer_runner_id').references((): AnyPgColumn => runners.id, { onDelete: 'set null' }),
+    reviewerModel: text('reviewer_model'),
+    findings: jsonb('findings').$type<ReviewFindingRow[]>().notNull().default(sql`'[]'::jsonb`),
+    summary: text('summary'),
+    reason: text('reason'),
+    sentBackAt: timestamp('sent_back_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('coordinator_reviews_phase_idx').on(t.phaseId, t.createdAt),
+    index('coordinator_reviews_item_idx').on(t.workItemId),
+    uniqueIndex('coordinator_reviews_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
+    check('coordinator_reviews_state_check', sql`${t.state} in (${list(ReviewState.options)})`),
+    check('coordinator_reviews_round_check', sql`${t.round} between 1 and 99`),
+  ],
+)
+type ReviewFindingRow = { severity: 'blocking' | 'should_fix' | 'note'; file: string; line: number | null; title: string; scenario: string; fix: string }
 
 /** Large projects D1/D2: a stream (สายงาน) inside a project, with its lead and branch mode (D3). */
 export const streams = pgTable(
@@ -1932,6 +1996,8 @@ export const agentTasks = pgTable(
     /** Affinity: the runner that made the earlier round gets the revision first, until `homeUntil`. */
     homeRunnerId: uuid('home_runner_id').references((): AnyPgColumn => runners.id, { onDelete: 'set null' }),
     homeUntil: timestamp('home_until', { withTimezone: true }),
+    /** Runners that may not take it (an independent review never runs where the code was written, D3). */
+    excludedRunnerIds: uuid('excluded_runner_ids').array().notNull().default(sql`'{}'::uuid[]`),
     decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

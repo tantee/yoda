@@ -76,6 +76,8 @@ const REASONS: Record<string, string> = {
   bad_choice: 'coordinator.errors.badChoice',
   question_closed: 'coordinator.errors.questionClosed',
   question_moot: 'coordinator.errors.questionMoot',
+  gate_not_held: 'coordinator.errors.gateNotHeld',
+  extra_round_used: 'coordinator.errors.extraRoundUsed',
   planners_only: 'coordinator.errors.plannersOnly',
   replan_limit: 'coordinator.errors.replanLimit',
   already_held: 'coordinator.errors.alreadyHeld',

@@ -1,7 +1,7 @@
-import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorView } from '@yoda/shared'
+import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorReview, CoordinatorView } from '@yoda/shared'
 
 /**
- * Sample coordinator views for the phase A and B screenshots (/_mockups/coordinator-built/*) and the portal tests. Times are
+ * Sample coordinator views for the phase A, B and C screenshots (/_mockups/coordinator-built/*) and the portal tests. Times are
  * relative to `now` so "52 minutes ago" stays true whenever the page is rendered.
  */
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -22,7 +22,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
     reason: null,
     ...e,
   })
-  const extras = { hold: null, manual: false, counters: { retriesToday: 0, moves: 0 } }
+  const extras = { hold: null, manual: false, counters: { retriesToday: 0, moves: 0 }, review: null, reviewOff: null, reviewGate: null }
   return {
     mode: 'propose',
     acting: 'yes',
@@ -157,6 +157,61 @@ export function sampleActView(now: Date, over: Partial<CoordinatorView> = {}): C
       log(5, 25 * 60 + 1, { kind: 'person', code: 'answered', actorName: 'วิภา ทองดี', phaseId: id(2), phaseNumber: 2, params: { choice: 'move_now', reason: 'runner_gone', phase: 2 } }),
       ...base.log,
     ],
+    ...over,
+  }
+}
+
+/** Phase C: an independent review round of phase 2 (round 2 of 3 found a blocking issue and sent the code back). */
+export function sampleReview(now: Date, over: Partial<CoordinatorReview> = {}): CoordinatorReview {
+  const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString()
+  return {
+    id: id(80),
+    round: 2,
+    maxRounds: 3,
+    state: 'blocking',
+    verdict: 'blocking',
+    headSha: '4f1c2a9d7e3b',
+    findings: [
+      { severity: 'blocking', file: 'apps/liff/src/api/slots.ts', line: 42, title: 'Slot API returns other patients\' bookings', scenario: 'A user opens the LIFF page with ?clinic=other and the API returns every booked slot of that clinic with the patient names, because the query never filters by the signed-in LINE user.', fix: 'Filter by the signed-in user and return only free/busy for other bookings.' },
+      { severity: 'should_fix', file: 'apps/liff/src/pages/pick.vue', line: 88, title: 'Double submit books twice', scenario: 'Tapping "จอง" twice on a slow network sends two POSTs; both succeed and the patient holds two slots.', fix: 'Disable the button while the request runs and make the POST idempotent.' },
+      { severity: 'note', file: 'apps/liff/src/api/slots.ts', line: null, title: 'No test for a fully booked day', scenario: '', fix: '' },
+    ],
+    summary: 'The slot listing leaks other bookings; the rest of the change matches the phase scope.',
+    writerModel: 'claude-sonnet-5-5',
+    reviewerModel: 'claude-opus-5-5',
+    reviewerRunner: 'build-linux-01',
+    sameModel: false,
+    sentBack: true,
+    attached: false,
+    agentTaskId: id(81),
+    startedAt: ago(42),
+    endedAt: ago(31),
+    ...over,
+  }
+}
+
+/** Phase C: the panel with the independent review on phases 1 (clean) and 2 (blocking, sent back), and its log. */
+export function sampleReviewView(now: Date, over: Partial<CoordinatorView> = {}): CoordinatorView {
+  const base = sampleActView(now)
+  const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString()
+  const log = (n: number, min: number, e: Partial<CoordinatorLogEntry>): CoordinatorLogEntry => ({
+    id: id(300 + n), at: ago(min), kind: 'auto', code: 'acted', level: 'info', phaseId: id(2), phaseNumber: 2, signal: null, params: {}, actorName: null, reason: null, ...e,
+  })
+  return {
+    ...base,
+    phases: base.phases.map((p) =>
+      p.number === 1
+        ? { ...p, review: sampleReview(now, { id: id(82), round: 1, state: 'clean', verdict: 'clean', findings: [{ severity: 'note', file: 'apps/core/src/slots.ts', line: 12, title: 'Magic number for the slot length', scenario: '', fix: '' }], sentBack: false, startedAt: ago(19 * 60), endedAt: ago(18 * 60 + 40) }), reviewGate: { state: 'open' as const, since: ago(18 * 60 + 38), reason: 'clean' as const, byName: null, note: null, canSkip: false } }
+        : p.number === 2
+          ? { ...p, review: sampleReview(now), reviewGate: { state: 'held' as const, since: ago(55), reason: null, byName: null, note: null, canSkip: true } }
+          : p,
+    ),
+    log: [
+      log(1, 30, { params: { action: 'review_fix', round: 2, findings: 2, phase: 2 } }),
+      log(2, 31, { code: 'review_done', level: 'warning', params: { verdict: 'blocking', round: 2, max: 3, blocking: 1, shouldFix: 1, notes: 1, phase: 2 } }),
+      log(3, 42, { code: 'review_started', params: { round: 2, max: 3, phase: 2 } }),
+      ...base.log,
+    ].sort((a, b) => b.at.localeCompare(a.at)),
     ...over,
   }
 }

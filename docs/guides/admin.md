@@ -218,6 +218,39 @@ Since 1.59 the coordinator also acts within limits and asks people; the
   `work_item.coordinator_acted`, `work_item.coordinator_asked` and `work_item.coordinator_answered`. Runs it released
   carry the reason `coordinator_retry` or `coordinator_move`.
 
+### The AI coordinator's independent review (1.60)
+
+Since 1.60 the coordinator has another AI review each phase's merge request before the person's code review; the
+[staff guide](staff.md#the-ai-coordinator-the-independent-review-160) describes it.
+
+- **On a runner.** Each round is an agent task with the built-in **Independent review** preset (`independent-review`;
+  reads the code, no commands, no web, 30 minutes, 2 USD). People cannot start it. A runner that ran the phase's code
+  tasks may not list or claim it (`runner_wrote_code`), so a project needs a second runner with repository access for
+  reviews to run. It never approves and never counts as the person's code review.
+- **The gate (D3).** While the coordinator watches an item, a phase's code review task opens only after the independent
+  review of the AI's latest code attempt (state in `work_item_phases.review_gate_*`). It opens without waiting on a
+  planner's skip (`POST /work-items/:id/coordinator/phases/:phaseId/review-gate/skip` with a reason), when no reviewer
+  runner takes the review within 2 hours, in a noAi project, when the review cannot run, or when the coordinator is
+  paused, capped or stopped (the sweep opens any gate it left held). Every opening is logged (`review_gate`) and on the
+  item's timeline (`work_item.coordinator_review_gate`). It never stays held more than 2 hours with no round running
+  for the attempt (`timeout`, the PMs are told), except while a person answers the after-the-last-round question. A fix
+  attempt at a commit already reviewed opens it (`unchanged`); once open for an attempt, no further round starts for it,
+  and a round that ends blocking after that attaches its findings to the open review instead of sending the code back.
+  The reviewer runner also excludes the writer's owner's other runners when another owner's runner could take it.
+- **Limits (fixed).** 3 review rounds per phase; after the third with blocking findings, a question (reason
+  `review_limit`) goes to the phase's developer, then the PM after 48 hours: the person's review decides, one extra fix
+  round (once per phase), split, or a person takes it over. A failed round is tried once more on the same commit; up to
+  200 files and 60,000 characters of changes are sent, and the files left out are named.
+- **Spending.** Each round counts toward the item's caps: its AI cost (`ai_calls` on the item) and its runner minutes. A
+  round that would go over the AI cap is skipped. Pause, the kill switch and a reached cap start nothing, and a stop
+  or a new commit ends a round under way (a queued run is cancelled; a running one's result is ignored).
+- **noAi and sensitive.** Projects marked **do not send to AI** get no AI review (the panel says so). Sensitive items are
+  never watched, so never reviewed.
+- **Audit.** Rounds are kept in `coordinator_reviews` (migration `0075_coordinator_review`), with the commit, the
+  findings, the writer and reviewer runners and models. Every round, verdict and skip is in the decision log and on the
+  item's timeline (`work_item.coordinator_review_started`, `work_item.coordinator_review_done`,
+  `work_item.coordinator_review_skipped`); a fix sent back is `work_item.coordinator_acted`.
+
 ### Agent presets
 
 Since 1.22.0 admins add **department agent presets** in **AI** (below the usage): a task template with a goal that

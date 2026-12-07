@@ -25,6 +25,7 @@ import {
   viewMisfit,
   type ViewLang,
 } from '@yoda/shared'
+import { reviewGateHolds } from '../coordinator/gate.js'
 import { and, asc, desc, eq, inArray, isNull, like, or, sql } from 'drizzle-orm'
 import {
   commentRequired,
@@ -576,6 +577,12 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
 
     for (const t of step.tasks) {
       if (satisfied(t.key) || active.has(t.key) || !t.dependsOn.every(satisfied)) continue
+      // Coordinator phase C (D3): a phase's code review waits for the independent review of the AI's code attempt.
+      if (item.parentId && t.type === 'review') {
+        const codeKey = step.tasks.find((x) => x.capability === 'code-change' && t.dependsOn.includes(x.key))?.key
+        const code = codeKey ? latest.get(codeKey) : undefined
+        if (code && (await reviewGateHolds(ctx, item, code))) continue
+      }
       const prev = latest.get(t.key)
       const prevText = prev?.state === 'rejected' ? (prev.result as { text?: string } | null)?.text : undefined
       // After a reopen the superseded attempt still names who did it last.

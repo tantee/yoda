@@ -73,7 +73,21 @@ function openHold(phaseId: string) {
   holdReason.value = ''
   holdOpen.value = true
 }
-const phaseUrl = (phaseId: string, path: 'hold' | 'resume' | 'give-back') => `/work-items/${props.workItemId}/coordinator/phases/${phaseId}/${path}`
+const skipOpen = ref(false)
+const skipPhase = ref('')
+const skipReason = ref('')
+function openSkip(phaseId: string) {
+  skipPhase.value = phaseId
+  skipReason.value = ''
+  skipOpen.value = true
+}
+/** D3: a planner opens the person's code review without waiting for the independent review (a reason is required). */
+const skip = () =>
+  run(async () => {
+    view.value = await api<CoordinatorView>(phaseUrl(skipPhase.value, 'review-gate/skip'), { method: 'POST', body: { reason: skipReason.value } })
+    skipOpen.value = false
+  })
+const phaseUrl = (phaseId: string, path: 'hold' | 'resume' | 'give-back' | 'review-gate/skip') => `/work-items/${props.workItemId}/coordinator/phases/${phaseId}/${path}`
 const hold = () =>
   run(async () => {
     view.value = await api<CoordinatorView>(phaseUrl(holdPhase.value, 'hold'), { method: 'POST', body: { reason: holdReason.value } })
@@ -118,6 +132,7 @@ function openPause() {
       @hold-phase="openHold"
       @resume-phase="resumePhase"
       @give-back="giveBack"
+      @skip-gate="openSkip"
       @answer="answer"
       @forward="forward"
     />
@@ -127,6 +142,14 @@ function openPause() {
       <template #actions>
         <v-btn variant="text" @click="holdOpen = false">{{ t('common.cancel') }}</v-btn>
         <v-btn color="primary" variant="flat" :loading="busy" data-testid="coordinator-hold-confirm" @click="hold">{{ t('coordinator.holdPhase') }}</v-btn>
+      </template>
+    </AppDialog>
+    <AppDialog v-model="skipOpen" :title="t('coordinator.review.gate.skipTitle')" size="form" :busy="busy" data-testid="coordinator-skip-dialog">
+      <p class="text-body-2 mb-3">{{ t('coordinator.review.gate.skipHint') }}</p>
+      <v-textarea v-model="skipReason" :label="t('coordinator.review.gate.skipReason')" rows="2" counter="500" maxlength="500" auto-grow />
+      <template #actions>
+        <v-btn variant="text" @click="skipOpen = false">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="busy" :disabled="!skipReason.trim()" data-testid="coordinator-skip-confirm" @click="skip">{{ t('coordinator.review.gate.skip') }}</v-btn>
       </template>
     </AppDialog>
     <AppDialog v-model="pauseOpen" :title="t('coordinator.pauseTitle')" size="form" :busy="busy" data-testid="coordinator-pause-dialog">

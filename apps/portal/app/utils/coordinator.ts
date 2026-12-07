@@ -1,4 +1,4 @@
-import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorPhase, CoordinatorPhaseSignal, CoordinatorSignal, PhaseShownState } from '@yoda/shared'
+import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorPhase, CoordinatorPhaseSignal, CoordinatorSignal, PhaseShownState, ReviewSeverity, ReviewState } from '@yoda/shared'
 
 /**
  * The phase coordinator panel (phase A, docs/design/phase-coordinator-proposal.md): pure helpers for its timeline,
@@ -26,6 +26,10 @@ export const SIGNAL_ICON: Record<CoordinatorSignal, string> = {
   budget_warn: 'mdi-cash-alert',
   budget_cap: 'mdi-cash-remove',
 }
+
+/** Phase C, the independent review: a finding's severity and a round's state (or verdict). */
+export const REVIEW_SEVERITY_COLOR: Record<ReviewSeverity, string> = { blocking: 'error', should_fix: 'warning', note: 'info' }
+export const REVIEW_STATE_COLOR: Record<ReviewState, string> = { queued: 'grey', running: 'primary', clean: 'success', blocking: 'error', failed: 'warning', cancelled: 'grey' }
 
 export const LEVEL_COLOR = { info: 'info', warning: 'warning', error: 'error' } as const
 
@@ -59,9 +63,10 @@ export function signalText(s: { signal: CoordinatorSignal; params: Record<string
 }
 
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
-const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back']
-const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used']
-const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over']
+const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back', 'review_fix', 'review_attach']
+const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit']
+const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again']
+const GATE_REASONS = ['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual', 'unchanged', 'timeout']
 const askReason = (v: unknown) => (REASONS.includes(String(v)) ? String(v) : 'retries_used')
 const choice = (v: unknown) => (CHOICES.includes(String(v)) ? String(v) : 'wait')
 
@@ -70,7 +75,7 @@ export function askText(q: Pick<CoordinatorAsk, 'reason' | 'params'>): Text {
   const p = q.params
   return {
     key: `coordinator.ask.reason.${askReason(q.reason)}`,
-    params: { runner: str(p.runner), rounds: Math.max(0, Number(p.attempts ?? 1) - 1), checks: Number(p.checks ?? 0), retries: Number(p.retries ?? 0), moves: Number(p.moves ?? 0) },
+    params: { runner: str(p.runner), rounds: q.reason === 'review_limit' ? Number(p.rounds ?? 0) : Math.max(0, Number(p.attempts ?? 1) - 1), findings: Number(p.findings ?? 0), checks: Number(p.checks ?? 0), retries: Number(p.retries ?? 0), moves: Number(p.moves ?? 0) },
   }
 }
 
@@ -85,6 +90,11 @@ export const LOG_ICON: Partial<Record<CoordinatorLogEntry['code'], string>> = {
   phase_hold: 'mdi-hand-back-left-outline',
   phase_resume: 'mdi-play-circle-outline',
   skipped: 'mdi-alert-circle-outline',
+  review_started: 'mdi-shield-search',
+  review_done: 'mdi-shield-check-outline',
+  review_skipped: 'mdi-shield-off-outline',
+  review_limit: 'mdi-shield-alert-outline',
+  review_gate: 'mdi-lock-open-variant-outline',
 }
 
 export const CHOICE_ICON: Record<string, string> = {
@@ -94,6 +104,8 @@ export const CHOICE_ICON: Record<string, string> = {
   split: 'mdi-call-split',
   send_back: 'mdi-undo-variant',
   take_over: 'mdi-account-hard-hat-outline',
+  person_review: 'mdi-account-check-outline',
+  fix_again: 'mdi-wrench-clock',
 }
 
 /** The translation key and parameters of a decision log entry. */
@@ -145,6 +157,23 @@ export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Tex
       return { key: `coordinator.log.${e.code}`, params: { phase, name: e.actorName ?? '' } }
     case 'skipped':
       return { key: `coordinator.log.skipped.${e.params.why === 'question_limit' ? 'question_limit' : e.params.why === 'no_one' ? 'no_one' : 'no_runner'}`, params: { phase, runner: str(e.params.runner) } }
+    // Phase C: the independent review.
+    case 'review_started':
+      return { key: 'coordinator.log.review_started', params: { phase, round: Number(e.params.round ?? 1), max: Number(e.params.max ?? 3) } }
+    case 'review_done': {
+      const verdict = e.params.verdict === 'blocking' ? 'blocking' : 'clean'
+      return { key: `coordinator.log.review_done.${verdict}`, params: { phase, round: Number(e.params.round ?? 1), max: Number(e.params.max ?? 3), blocking: Number(e.params.blocking ?? 0), shouldFix: Number(e.params.shouldFix ?? 0), notes: Number(e.params.notes ?? 0) } }
+    }
+    case 'review_skipped': {
+      const why = ['no_ai', 'budget', 'no_diff', 'failed', 'cancelled'].includes(String(e.params.why)) ? String(e.params.why) : 'cancelled'
+      return { key: `coordinator.log.review_skipped.${why}`, params: { phase, round: Number(e.params.round ?? 0) } }
+    }
+    case 'review_gate': {
+      const why = GATE_REASONS.includes(String(e.params.reason)) ? String(e.params.reason) : 'clean'
+      return { key: `coordinator.log.review_gate.${why}`, params: { phase, name: e.actorName ?? '' } }
+    }
+    case 'review_limit':
+      return { key: 'coordinator.log.review_limit', params: { phase, max: Number(e.params.max ?? 3) } }
     default:
       return { key: 'coordinator.log.notified', params: { n: Number(e.params.signals ?? 0), people: Number(e.params.notified ?? 0) } }
   }

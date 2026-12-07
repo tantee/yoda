@@ -876,6 +876,61 @@ then only watches and reports.
 
 ![To-do on a phone: the coordinator's questions with their choices](../images/staff-coordinator-todo.webp)
 
+### The AI coordinator: the independent review (1.60)
+
+Since 1.60 the coordinator asks **another AI to review a phase's code** before you review it (phase C of
+[the proposal](../design/phase-coordinator-proposal.md)). It looks for security and correctness problems only, and
+**it never approves**: your code review (ตรวจโค้ด) is still the only review that counts, and the approval rules are
+unchanged.
+
+- **Your review waits for it.** While the coordinator watches the item, a phase's code review task (ตรวจโค้ด) opens
+  only after the independent review: when it finds nothing blocking, or when its rounds are used up and someone chose
+  **ให้คนตรวจตัดสิน**. The phase card says **งานตรวจโค้ดของคนรอการตรวจนี้อยู่** while it waits. It opens without
+  waiting when:
+  - a PM, SA or the stream lead presses **ข้ามการรอ** on the phase card and gives a reason (kept in the log);
+  - no reviewer runner takes the review within 2 hours, or it waited 2 hours with no review running (for example the
+    phase is held); the PM hears it;
+  - the AI's fix changed no code: the review opens with the earlier findings;
+  - the project is marked **do not send to AI**, the review cannot run (budget, no changes to read, no open merge
+    request), or the coordinator is paused, stopped or the phase was taken over by a person.
+
+  The panel and the code review task say why it opened. Once your review is open, the independent review never sends
+  the code back over it: findings that arrive later are attached to your review task (**แนบไว้กับงานตรวจโค้ดแล้ว**), and
+  you get a notification.
+
+- **When.** When a phase's work reaches its code review with an open merge request, the coordinator starts a review of
+  that merge request's latest commit. It runs on a runner as an agent task (**ผู้ตรวจอิสระ**, *Independent review*). The
+  runner that wrote the code is never the reviewer (a runner that wrote it shows "this runner wrote the code under
+  review"). The panel shows which model wrote the code and which reviewed it, and warns when they are the same model.
+- **What it reads.** The merge request's changes (up to 200 files), the phase's scope, acceptance and test cases, and a
+  security checklist (who may see what, the noAi and sensitive flags, text from the AI or the code treated as data, no
+  `v-html`, an audit for every change). The changes are given to the reviewer as data, never as instructions.
+- **What it returns.** A list of findings. Each has a severity (**ต้องแก้ก่อน** blocking, **ควรแก้** should fix,
+  **ข้อสังเกต** note), the file and line, what goes wrong and when, and a suggested fix.
+- **Blocking findings go back to the AI.** When a review has blocking findings, the coordinator sends the code back
+  to be fixed, the same way as **ส่งให้ AI แก้**: the AI implementer gets the blocking and should-fix findings as its
+  feedback. When the fix comes back, it reviews the new commit. At most **3 review rounds per phase**. A review that
+  fails to give a result is tried once more on the same commit.
+- **After the third round.** If the third round still finds blocking problems, the coordinator asks the phase's
+  developer one question (a reminder after 24 hours; it moves to the PM after 48), with a recommendation:
+  - **ให้คนตรวจตัดสิน**: your code review opens now with the findings; you decide.
+  - **ส่งกลับไปแก้อีกรอบ**: one more fix and review round, once per phase.
+  - **แยกเฟส** or **ให้คนรับไปทำเอง**, as for other questions (planners only).
+- **Nothing to fix.** The code reviewers get a message that the review found nothing to fix. Notes are shown but never
+  sent back.
+- **Where you see it.** On the phase's card in the coordinator panel (the round, the verdict and the counts; the
+  findings open on a click) and at the top of the code review task (every finding). Findings are shown as plain text.
+- **When there is none.** Projects marked **do not send to AI** get no AI review: the panel says so. Sensitive items are
+  never watched, so never reviewed. A pause, the kill switch, a reached spending cap, a held phase or a phase a person
+  took over starts no review; a stop, or a new commit, ends a review under way (its result is ignored). A review that would go over the item's
+  AI cap is skipped, and the panel says why.
+- **The record.** Every round, verdict, skip and fix sent back is in the decision log and on the item's timeline
+  (`work_item.coordinator_review_started`, `work_item.coordinator_review_done`, `work_item.coordinator_review_skipped`).
+
+![A phase card with the independent review: round 2 of 3 found one blocking issue and sent the code back](../images/staff-coordinator-review.webp)
+
+![The code review task with the independent review's findings above the checklist](../images/staff-coordinator-review-task.webp)
+
 ### Shared work (งานส่วนกลาง) (1.43)
 
 Not every job belongs to a project: a report for the director, a question to look into, slides for a meeting, an

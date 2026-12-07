@@ -47,6 +47,7 @@ import { agentTaskFiles } from '../runners/step-files.js'
 import { publicFile } from '../runners/run-files.js'
 import { ownerMayWrite, recordWriteRefused, writeAllowed, writeRunner } from './write.js'
 import { infraChangeBrief, infraPlanSubmitted } from '../infra/changes.js'
+import { reviewSubmitted } from '../coordinator/review.js'
 import { RESOLVE_RUNNER_VERSION, resolutionSubmitted, resolvePackInfo } from '../conflicts/service.js'
 import { applySkipReason, floorApprovalKeys, renderStepFiles, type Me, type StepFile, type StepFileLeftOut } from '@yoda/shared'
 
@@ -157,7 +158,7 @@ export async function listAvailableAgentTasks(
   const spent = new Map<string, boolean>()
   const ownerWrites = new Map<string, boolean>()
   const out: AvailableTask[] = []
-  const runner: GateRunner = { capabilities: rc.runner.capabilities, version: rc.runner.version, keys, tools, write, files, unanchored }
+  const runner: GateRunner = { id: rc.runner.id, capabilities: rc.runner.capabilities, version: rc.runner.version, keys, tools, write, files, unanchored }
   for (const { a, w, projectName, writeRepos } of rows) {
     if (out.length >= LIST_LIMIT) break
     if (a.writeRepoId || a.outputs.includes('merge_request')) {
@@ -190,6 +191,8 @@ export async function listAvailableAgentTasks(
 
 /** What a runner told core in its poll, for the claim gates (runner-queue.ts records it on the runner row). */
 export type GateRunner = {
+  /** The runner (an independent review never runs on a runner that wrote the code, D3). */
+  id?: string
   capabilities: string[]
   version: string | null
   keys: ReadonlySet<string>
@@ -202,7 +205,7 @@ export type GateRunner = {
 
 type GateTask = Pick<
   AgentTaskRow,
-  'presetKey' | 'writeRepoId' | 'writeApprovedBy' | 'outputs' | 'needs' | 'attachmentIds' | 'textOnly' | 'agendaId' | 'fileTemplateId' | 'workItemId'
+  'presetKey' | 'writeRepoId' | 'writeApprovedBy' | 'outputs' | 'needs' | 'attachmentIds' | 'textOnly' | 'agendaId' | 'fileTemplateId' | 'workItemId' | 'excludedRunnerIds'
 >
 
 const isWriteTask = (a: Pick<AgentTaskRow, 'writeRepoId' | 'outputs'>) => !!a.writeRepoId || a.outputs.includes('merge_request')
@@ -225,6 +228,8 @@ export function agentTaskBlock(a: GateTask, _repos: unknown, writeRepos: string[
  */
 export function agentRunnerBlock(a: GateTask, repos: Pick<RepoRow, 'path' | 'webUrl'>[], r: GateRunner, ownerWrites: boolean): WaitReason | null {
   if (!r.capabilities.includes('agent')) return { code: 'runner_no_capability', capability: 'agent' }
+  // Phase C (D3): an independent review never runs on a runner that wrote the code it reviews.
+  if (r.id && a.excludedRunnerIds?.includes(r.id)) return { code: 'runner_wrote_code' }
   // Tasks with no work item (knowledge refresh, chat) only for runners that handle them (1.21+).
   if (!a.workItemId && !r.unanchored) return { code: 'runner_version', version: '1.21' }
   // An infra change's plan needs a runner that offers its agent `propose_infra_change` (1.29+).
@@ -298,6 +303,7 @@ export async function claimAgentTask(
     if (!(await ownerSees(tx, rc, row.projectId))) throw notFound()
     if (!runner.capabilities.includes('agent')) throw invalidState('task_unavailable')
     if (row.state === 'running') throw invalidState('already_claimed')
+    if (row.excludedRunnerIds.includes(runner.id)) throw invalidState('runner_wrote_code')
     // A light run (§5.1) is core's own: never a runner's.
     if (row.state !== 'queued' || row.route !== 'runner') throw invalidState('task_unavailable')
     if (row.presetKey === 'infra-change' && !infraPlanRunner(runner)) throw invalidState('task_unavailable')
@@ -775,10 +781,12 @@ export async function agentProgress(deps: RunnerDeps, rc: RunnerCtx, input: Prog
 }
 
 /** Reported cost goes to `ai_calls` (job `agent`), so it counts toward the project's monthly budget. */
-async function logAgentCost(tx: Tx, task: Pick<AgentTaskRow, 'projectId'>, usage: SubmitInput['usage'] | null): Promise<void> {
+async function logAgentCost(tx: Tx, task: Pick<AgentTaskRow, 'projectId' | 'workItemId'>, usage: SubmitInput['usage'] | null): Promise<void> {
   if (usage?.costUsd === undefined) return
   await tx.insert(aiCalls).values({
     projectId: task.projectId,
+    // The work item it was about: an item's spending cap (the coordinator's, D6) counts its agent tasks too.
+    workItemId: task.workItemId,
     taskId: null,
     job: 'agent',
     provider: 'runner',
@@ -825,6 +833,8 @@ export async function agentSubmit(deps: RunnerDeps, rc: RunnerCtx, input: Submit
     await infraPlanSubmitted(ctx, task)
     // A conflict resolution's run (phase D): its commits, files and checks go on the resolution.
     await resolutionSubmitted(ctx, task, result)
+    // An independent review's run (coordinator phase C): its findings and verdict go on the review round.
+    await reviewSubmitted(ctx, task, { text: input.text, result, runnerId: run.runnerId, model: usage?.model ?? null })
     return { outcome: 'accepted' as const }
   })
   if (out.refused) {
