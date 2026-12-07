@@ -257,8 +257,9 @@ export class GitLabClient {
   async createMergeRequest(
     projectId: number,
     input: { sourceBranch: string; targetBranch: string; title: string; description: string; removeSourceBranch: true },
-  ): Promise<{ iid: number; webUrl: string; state: string }> {
-    type Mr = { iid: number; web_url: string; state: string }
+  ): Promise<{ iid: number; webUrl: string; state: string; sha: string | null }> {
+    // `sha`: the source branch's head when GitLab answers (the webhook that also carries it is never retried).
+    type Mr = { iid: number; web_url: string; state: string; sha?: string | null }
     const base = `/projects/${this.proj(projectId)}/merge_requests`
     try {
       const mr = await this.request<Mr>('POST', base, {
@@ -268,13 +269,13 @@ export class GitLabClient {
         description: input.description,
         remove_source_branch: input.removeSourceBranch,
       })
-      return { iid: mr.iid, webUrl: mr.web_url, state: mr.state }
+      return { iid: mr.iid, webUrl: mr.web_url, state: mr.state, sha: mr.sha ?? null }
     } catch (err) {
       if (!(err instanceof GitLabError) || err.status !== 409) throw err
       const open = await this.request<Mr[]>('GET', `${base}?source_branch=${encodeURIComponent(input.sourceBranch)}&state=opened&per_page=1`)
       const mr = open[0]
       if (!mr) throw err
-      return { iid: mr.iid, webUrl: mr.web_url, state: mr.state }
+      return { iid: mr.iid, webUrl: mr.web_url, state: mr.state, sha: mr.sha ?? null }
     }
   }
 

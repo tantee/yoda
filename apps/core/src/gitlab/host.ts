@@ -79,7 +79,7 @@ export class GitLabHost implements CodeHost {
       description: input.body,
       removeSourceBranch: true,
     })
-    return { number: mr.iid, url: mr.webUrl, state: mr.state, headSha: null }
+    return { number: mr.iid, url: mr.webUrl, state: mr.state, headSha: mr.sha }
   }
 
   async changeRequestFiles(repo: HostRepoRef, n: number, max = 300): Promise<{ headSha: string; files: string[] }> {
