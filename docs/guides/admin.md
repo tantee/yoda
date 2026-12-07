@@ -268,9 +268,15 @@ Since 1.61 the coordinator proposes plan changes, a merge order and a release pl
 - **Merge order.** It is computed on each panel load from the phases' merge requests: dependencies, stacking (a target
   branch that is another open request's source), checks, conflicts, `behind_by`, and migration-number collisions among
   changed files. It is logged (`merge_order`) when it changes.
-  - In **auto-assign** projects the coordinator calls the host's branch update for a request that is only behind. That
-    is once per head commit, and only when nothing conflicts and no earlier request is in the way. It records
-    `code.branch_updated` or `code.branch_update_failed` and queues a branch health check.
+  - In **auto-assign** projects the coordinator calls the host's branch update only when `behind` is a request's one
+    need (no open person or AI review, checks, conflict, migration clash or earlier request), no run is working on the
+    phase, and the branch is the phase's own (`yoda/<item id>-…`, not imported, not used by another item). That is once
+    per head commit, under a per-merge-request advisory lock, with pause and the kill switch checked right before the
+    call. It always records `code.branch_updated` or `code.branch_update_failed` after the call and queues a branch
+    health check.
+  - Any branch update, a person's included, works only on the item's own branch (`409 branch_not_owned`), runs one
+    at a time per merge request (`409 update_running`), and is made against the head Yoda read. If the branch moved
+    meanwhile, nothing changes (`moved`).
   - In **propose** projects it only recommends. Merging stays with people (D2).
 - **Release plan.** It uses the item's unreleased release or the project's next release in `planning`. Blockers are:
   - approvals on the item or on a phase that ships alone
@@ -284,8 +290,9 @@ Since 1.61 the coordinator proposes plan changes, a merge order and a release pl
   - Sensitive phase items get no review rounds, and their findings stay off the parent's panel.
   - Only reviewer runners that are not paused and were seen in the last 24 hours count as alternatives to the writer's
     owner's other runners.
-  - A `review_limit` question holds the gate at most 72 hours after it was last put to someone. After that the gate
-    opens as `timeout` and the planners are told.
+  - A `review_limit` question holds the gate at most 72 hours from when the gate was first held
+    (`review_gate_held_at`; reminders, hand-ons and moves to the PM do not extend it). After that the gate opens as
+    `timeout` and the planners are told.
 - **Audit.** Migration `0076_coordinator_release`. Every proposal, answer and branch update is in the decision log and on
   the item's timeline.
 

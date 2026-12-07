@@ -955,8 +955,10 @@ tag and release.
   - conflicts or being behind (it needs a rebase)
   - a migration number another phase also uses
 
-  In **auto-assign** projects the coordinator updates a branch that is only behind its target. In **propose** projects
-  it tells you which branches need a rebase. It never merges.
+  In **auto-assign** projects the coordinator updates a branch when being behind is the only thing in its way, no run is
+  working on the phase, and the branch is the one Yoda made for the phase. In **propose** projects it tells you which
+  branches need a rebase. It never merges. **อัปเดตจาก main** works only on the branch Yoda made for the item, never on
+  an imported or shared one.
 - **Release plan (แผน release).** The panel proposes the release for the phases that ship with the item. That is the
   item's release, or the project's next one being planned. Each phase that ships on its own behind a flag gets its own
   group. The panel lists what blocks each group:

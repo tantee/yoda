@@ -294,7 +294,9 @@
       "phase_item": "This is a phase of another work item: cancel, move or change it from that item's Development phases card.",
       "defect_item": "A defect is not split into phases.",
       "ships_alone_on_shared": "A phase that ships on its own cannot depend on a phase that ships with the work item."
-    }
+    },
+    "branchNotOwned": "Only the branch Yoda made for this item can be updated here, not an imported or shared branch. Update it on the code host.",
+    "updateRunning": "This branch is already being updated. Try again in a minute."
   },
   "todo": {
     "myTasks": "My tasks",

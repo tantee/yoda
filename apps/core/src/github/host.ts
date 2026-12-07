@@ -1,5 +1,5 @@
 import type { PipelineStatus } from '@yoda/shared'
-import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile, type HostCompare, type HostBranch, type HostReviewNote, emailsOf } from '../code-hosts/host.js'
+import { decodeFile, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostDeployment, type HostEnvironment, type HostIssue, type HostRepo, type HostRepoRef, type OpenChangeRequest, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile, type HostCompare, type HostBranch, type HostReviewNote, type BranchUpdate, emailsOf } from '../code-hosts/host.js'
 import { CORE_PERMISSIONS, GitHubError, type GitHubAs, type GitHubClient } from './client.js'
 
 /**
@@ -388,12 +388,15 @@ export class GitHubHost implements CodeHost {
   }
 
   /** D4 on GitHub: "Update branch" merges the base into the head (a merge commit); a conflict is a 422. */
-  async updateChangeRequestBranch(repo: HostRepoRef, n: number, input: { headSha: string | null }): Promise<{ updated: boolean; conflicts: boolean }> {
+  async updateChangeRequestBranch(repo: HostRepoRef, n: number, input: { headSha: string | null }): Promise<BranchUpdate> {
     try {
       await this.client.request('PUT', `/repos/${enc(repo.path)}/pulls/${n}/update-branch`, input.headSha ? { expected_head_sha: input.headSha } : {}, { as: this.asWrite(repo) })
       return { updated: true, conflicts: false }
     } catch (err) {
-      if (err instanceof GitHubError && err.status === 422 && /conflict/i.test((err as GitHubError & { reason?: string }).reason ?? err.message)) return { updated: false, conflicts: true }
+      const why = err instanceof GitHubError ? ((err as GitHubError & { reason?: string }).reason ?? err.message) : ''
+      if (err instanceof GitHubError && err.status === 422 && /conflict/i.test(why)) return { updated: false, conflicts: true }
+      // The head is no longer the one given (someone pushed): nothing changed.
+      if (err instanceof GitHubError && err.status === 422 && /expected head sha|head sha/i.test(why)) return { updated: false, conflicts: false, moved: true }
       throw err
     }
   }

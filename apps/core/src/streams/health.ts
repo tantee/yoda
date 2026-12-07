@@ -1,8 +1,9 @@
+import { ownsBranch, withBranchUpdateLock } from './branch-update.js'
 import type { Me, MrHealth } from '@yoda/shared'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import { type CodeHostDeps, hostForRepo, repoRef } from '../code-hosts/connections.js'
-import { HostError } from '../code-hosts/host.js'
+import { HostError, type BranchUpdate } from '../code-hosts/host.js'
 import type { Db, Tx } from '../db/client.js'
 import { conflictResolutions, mergeRequests, projectRepos, workItems } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
@@ -124,7 +125,7 @@ export async function healthOf(db: Conn, mrs: MrRow[]): Promise<Map<string, MrHe
  * (a merge commit; never a rebase or force push). A DEV of the project, the PM or the item's stream lead may ask. A
  * conflict is shown; a runner agent may propose its resolution (conflicts/service.ts, phase D).
  */
-export async function updateBranch(deps: CodeHostDeps & WorkDeps, me: Me, mergeRequestId: string): Promise<{ updated: boolean; conflicts: boolean }> {
+export async function updateBranch(deps: CodeHostDeps & WorkDeps, me: Me, mergeRequestId: string): Promise<BranchUpdate> {
   const [row] = await deps.db
     .select({ mr: mergeRequests, repo: projectRepos, item: { id: workItems.id, projectId: workItems.projectId, streamId: workItems.streamId, state: workItems.state } })
     .from(mergeRequests)
@@ -135,18 +136,25 @@ export async function updateBranch(deps: CodeHostDeps & WorkDeps, me: Me, mergeR
   const roles = (await memberRoles(deps.db, row.item.projectId, me.id)) ?? []
   if (!roles.includes('DEV') && !(await isPmOrLead(deps.db, me, row.item))) throw forbidden()
   if (row.mr.state !== 'opened') throw invalidState('mr_not_open')
+  // Only the branch Yoda made for this item: never an imported or shared one.
+  if (!(await ownsBranch(deps.db, { id: row.mr.id, workItemId: row.item.id, repoId: row.repo.id, sourceBranch: row.mr.sourceBranch }))) throw invalidState('branch_not_owned')
   const host = await hostForRepo(deps, row.repo)
   if (!host?.updateChangeRequestBranch || !host.changeRequestHealth) throw invalidState('not_supported')
   const ref = repoRef(row.repo)
   const target = row.mr.targetBranch ?? (await host.changeRequestHealth(ref, row.mr.mrIid)).targetBranch
-  let out: { updated: boolean; conflicts: boolean }
+  const update = host.updateChangeRequestBranch.bind(host)
+  let out: BranchUpdate = { updated: false, conflicts: false }
   let error: string | null = null
-  try {
-    out = await host.updateChangeRequestBranch(ref, row.mr.mrIid, { sourceBranch: row.mr.sourceBranch, targetBranch: target, headSha: row.mr.headSha })
-  } catch (err) {
-    error = err instanceof HostError ? err.code : 'unavailable'
-    out = { updated: false, conflicts: false }
-  }
+  // One update of a merge request at a time (a person's or the coordinator's): never two temporary merge requests.
+  const held = await withBranchUpdateLock(deps.db, mergeRequestId, async () => {
+    try {
+      out = await update(ref, row.mr.mrIid, { sourceBranch: row.mr.sourceBranch, targetBranch: target, headSha: row.mr.headSha })
+    } catch (err) {
+      error = err instanceof HostError ? err.code : 'unavailable'
+    }
+    return true
+  })
+  if (held === 'busy') throw invalidState('update_running')
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     if (out.conflicts) await ctx.tx.update(mergeRequests).set({ hasConflicts: true, healthCheckedAt: sql`now()` }).where(eq(mergeRequests.id, mergeRequestId))
     await recordEvent(ctx, {
@@ -154,7 +162,7 @@ export async function updateBranch(deps: CodeHostDeps & WorkDeps, me: Me, mergeR
       projectId: row.item.projectId,
       workItemId: row.item.id,
       taskId: null,
-      payload: { mergeRequestId, repoId: row.repo.id, path: row.repo.pathWithNamespace, mrIid: row.mr.mrIid, targetBranch: target, conflicts: out.conflicts, ...(error ? { error } : {}) },
+      payload: { mergeRequestId, repoId: row.repo.id, path: row.repo.pathWithNamespace, mrIid: row.mr.mrIid, targetBranch: target, conflicts: out.conflicts, ...(out.moved ? { moved: true } : {}), ...(error ? { error } : {}) },
     })
     queueHealth(ctx, [mergeRequestId])
   })

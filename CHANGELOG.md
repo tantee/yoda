@@ -28,9 +28,17 @@ Migration `0076_coordinator_release` adds:
 - **Merge order.** The panel lists the open phase merge requests in a safe order: dependencies and stacked branches
   first, then the smaller change. For each request it shows what it still waits for: an earlier phase, the branch it is
   stacked on, the open code review, checks, conflicts, being behind its target, or a migration number another phase
-  also uses. In **auto-assign** projects the coordinator updates a branch that is only behind (once per commit, no
-  conflicts, nothing earlier in the way) and records `code.branch_updated` or `code.branch_update_failed`. In
-  **propose** projects it says which branches need a rebase. It never merges (D2).
+  also uses. In **auto-assign** projects the coordinator updates a branch only when being behind is the one thing in
+  the way: no open person or AI review, no checks running or failing, no conflict or migration clash, nothing earlier,
+  no run working on the phase, and only the branch Yoda made for the phase (never an imported or shared one). It updates
+  once per commit, checks pause and the kill switch right before calling the host, and records
+  `code.branch_updated` or `code.branch_update_failed` whatever happened after the call. In **propose** projects it
+  says which branches need a rebase. It never merges (D2).
+- **Safer branch updates (a person's too).** "Update from main" works only on the branch Yoda made for the item
+  (`409 branch_not_owned` otherwise). One update of a merge request runs at a time across instances
+  (`409 update_running`). The update is made against the commit Yoda last read: on GitLab the branch must still be at
+  it before the temporary merge request opens and again before it merges, and on GitHub the host checks it. A branch
+  that moved is left as it is and recorded as `moved`.
 - **Release plan.** The panel proposes the release for the phases that ship with the item. That is the item's release,
   or the project's next one in planning. Each phase that ships on its own behind its flag gets a group of its own. The
   panel lists blockers: approvals, an open review, checks, conflicts, a branch behind, no merge request, no release in
@@ -43,8 +51,8 @@ Migration `0076_coordinator_release` adds:
     findings or summary for it. A gate held before the item was flagged still opens after its wait.
   - Another owner's runner counts as an alternative reviewer only when it is not paused and was seen in the last
     24 hours.
-  - A question after the last review round also has a bound. When it has been with the PM, or with someone who has no PM
-    to move it to, for 72 hours, the person's review opens (`timeout`) and the planners hear it.
+  - A question after the last review round also has a bound: 72 hours after the gate was first held (a reminder, a hand-on
+    or a move to the PM does not restart it), the person's review opens (`timeout`) and the planners hear it.
 - **Same rules.** Projects marked noAi get no re-plan proposals. Sensitive items are not watched. A pause, the kill
   switch and a reached cap stop all of it. Text from runners, plans and the AI is shown as plain text.
 

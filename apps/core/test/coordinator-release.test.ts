@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { CodeHost } from '../src/code-hosts/host.js'
-import { agentRuns, coordinatorLog, coordinatorQuestions, coordinatorReplans, coordinatorReviews, defectReports, events, mergeRequests, notifications, projectRepos, projects, releases, runners, tasks, workItemPhases } from '../src/db/schema.js'
+import { agentRuns, coordinatorLog, coordinatorQuestions, coordinatorReplans, coordinatorReviews, coordinatorStates, defectReports, events, mergeRequests, notifications, projectRepos, projects, releases, runners, tasks, workItemPhases, workItemRepos, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { coordinatorTick } from '../src/coordinator/service.js'
 import { buildReplan } from '../src/coordinator/replan.js'
@@ -343,26 +343,39 @@ describe('phase coordinator (phase D: re-plan, merge order, release)', { timeout
     expect((await db.select().from(releases))[0]).toMatchObject({ state: 'planning', tags: [] })
   })
 
-  it('an auto-assign project: a branch behind its target is updated once per head; a stacked one is not', async () => {
+  /** The phase item is past its code step (its code reviewed): no open person review. */
+  const pastCode = async (childId: string) => (await testDb()).update(workItems).set({ currentStepKey: 'qc' }).where(eq(workItems.id, childId))
+  const own = (childId: string) => `yoda/${childId.slice(0, 8)}-pay`
+
+  async function autoAssign(): Promise<{ id: string; projectId: string; children: string[]; repoId: string; m1: string; m2: string }> {
     const { id, projectId, children } = await phased([{ title: 'ข้อมูล', dependsOn: [] }, { title: 'หน้าจอ', dependsOn: [] }])
     const db = await testDb()
     await db.update(projects).set({ autonomy: 'auto-assign' }).where(eq(projects.id, projectId))
+    for (const c of children) await pastCode(c)
     const [repo] = await db.insert(projectRepos).values({ projectId, externalId: 42, pathWithNamespace: 'fin/pay', webUrl: 'https://git.example/fin/pay', defaultBranch: 'main' }).returning()
-    const [m1] = await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 11, workItemId: children[0]!, title: 'เฟส 1', url: 'u1', state: 'opened', sourceBranch: 'yoda/1', targetBranch: 'main', headSha: 'a'.repeat(40), pipeline: 'success', behindBy: 2 }).returning()
-    await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 12, workItemId: children[1]!, title: 'เฟส 2', url: 'u2', state: 'opened', sourceBranch: 'yoda/2', targetBranch: 'yoda/1', headSha: 'b'.repeat(40), pipeline: 'success', behindBy: 5 })
+    const [m1] = await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 11, workItemId: children[0]!, title: 'เฟส 1', url: 'u1', state: 'opened', sourceBranch: own(children[0]!), targetBranch: 'main', headSha: 'a'.repeat(40), pipeline: 'success', behindBy: 2 }).returning()
+    // Phase 2 is stacked on phase 1's branch: it waits for it, never updated.
+    const [m2] = await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 12, workItemId: children[1]!, title: 'เฟส 2', url: 'u2', state: 'opened', sourceBranch: own(children[1]!), targetBranch: own(children[0]!), headSha: 'b'.repeat(40), pipeline: 'success', behindBy: 5 }).returning()
+    return { id, projectId, children, repoId: repo!.id, m1: m1!.id, m2: m2!.id }
+  }
+
+  it('an auto-assign project: a branch that is only behind is updated once per head; a stacked one is not', async () => {
+    const { id, m1 } = await autoAssign()
+    const db = await testDb()
+    const [row] = await db.select().from(mergeRequests).where(eq(mergeRequests.id, m1))
     expect((await view(id)).mergeOrder!.updatesBranches).toBe(true)
     await tick(id)
     await tick(id)
     expect(host.updateChangeRequestBranch).toHaveBeenCalledTimes(1)
-    expect(host.updateChangeRequestBranch).toHaveBeenCalledWith(expect.anything(), 11, { sourceBranch: 'yoda/1', targetBranch: 'main', headSha: 'a'.repeat(40) })
+    expect(host.updateChangeRequestBranch).toHaveBeenCalledWith(expect.anything(), 11, { sourceBranch: row!.sourceBranch, targetBranch: 'main', headSha: 'a'.repeat(40) })
     const acted = (await db.select().from(coordinatorLog).where(and(eq(coordinatorLog.workItemId, id), eq(coordinatorLog.code, 'acted')))).map((l) => [l.kind, l.params.action, l.params.mr])
     expect(acted).toEqual([['auto', 'update_branch', 11]])
     expect((await db.select().from(events).where(eq(events.type, 'code.branch_updated'))).length).toBe(1)
     // A new head behind again: once more. Paused: never.
-    await db.update(mergeRequests).set({ headSha: 'c'.repeat(40) }).where(eq(mergeRequests.id, m1!.id))
+    await db.update(mergeRequests).set({ headSha: 'c'.repeat(40) }).where(eq(mergeRequests.id, m1))
     await tick(id)
     expect(host.updateChangeRequestBranch).toHaveBeenCalledTimes(2)
-    await db.update(mergeRequests).set({ headSha: 'd'.repeat(40) }).where(eq(mergeRequests.id, m1!.id))
+    await db.update(mergeRequests).set({ headSha: 'd'.repeat(40) }).where(eq(mergeRequests.id, m1))
     expect((await call(pm, 'POST', `/work-items/${id}/coordinator/pause`, {})).statusCode).toBe(200)
     await tick(id)
     expect(host.updateChangeRequestBranch).toHaveBeenCalledTimes(2)
@@ -370,8 +383,84 @@ describe('phase coordinator (phase D: re-plan, merge order, release)', { timeout
     expect((await call(pm, 'POST', `/work-items/${id}/coordinator/resume`, {})).statusCode).toBe(200)
     host.updateChangeRequestBranch.mockResolvedValueOnce({ updated: false, conflicts: true })
     await tick(id)
-    expect((await db.select().from(mergeRequests).where(eq(mergeRequests.id, m1!.id)))[0]!.hasConflicts).toBe(true)
+    expect((await db.select().from(mergeRequests).where(eq(mergeRequests.id, m1)))[0]!.hasConflicts).toBe(true)
     expect((await db.select().from(events).where(eq(events.type, 'code.branch_update_failed'))).length).toBe(1)
+    // The branch moved on the host meanwhile: nothing merged, recorded.
+    await db.update(mergeRequests).set({ headSha: 'e'.repeat(40), hasConflicts: false }).where(eq(mergeRequests.id, m1))
+    host.updateChangeRequestBranch.mockResolvedValueOnce({ updated: false, conflicts: false, moved: true })
+    await tick(id)
+    expect((await db.select().from(coordinatorLog).where(eq(coordinatorLog.code, 'acted'))).at(-1)!.params).toMatchObject({ updated: false, moved: true })
+  })
+
+  it('"only behind" is literal: an open person or AI review, checks, a migration clash, a live run or a branch not its own wait', async () => {
+    const { id, children, m1, repoId } = await autoAssign()
+    const db = await testDb()
+    const phase1 = (await db.select().from(workItemPhases).where(eq(workItemPhases.childItemId, children[0]!)))[0]!
+    const blocked = async (why: string) => {
+      await tick(id)
+      expect(host.updateChangeRequestBranch, why).not.toHaveBeenCalled()
+    }
+    // The person's code review still open (the item at its code step).
+    await db.update(workItems).set({ currentStepKey: 'dev' }).where(eq(workItems.id, children[0]!))
+    await blocked('person review')
+    await pastCode(children[0]!)
+    // An independent review round under way.
+    const impl = (await db.select().from(tasks).where(and(eq(tasks.workItemId, children[0]!), eq(tasks.templateTaskKey, 'implement'))))[0]!
+    const [rv] = await db.insert(coordinatorReviews).values({ workItemId: id, phaseId: phase1.id, childItemId: children[0]!, codeTaskId: impl.id, round: 1, state: 'running', headSha: 'a'.repeat(40) } as never).returning()
+    await blocked('AI review')
+    await db.update(coordinatorReviews).set({ state: 'clean' }).where(eq(coordinatorReviews.id, rv!.id))
+    // Checks running, then failing.
+    for (const pipeline of ['running', 'failed']) {
+      await db.update(mergeRequests).set({ pipeline }).where(eq(mergeRequests.id, m1))
+      await blocked(`checks ${pipeline}`)
+    }
+    await db.update(mergeRequests).set({ pipeline: 'success' }).where(eq(mergeRequests.id, m1))
+    // A migration number another phase's merge request also uses.
+    // (Phase 2 merged first with migration 0031; phase 1 brings another 0031.)
+    await db.update(mergeRequests).set({ state: 'merged', changedFiles: ['apps/core/drizzle/0031_a.sql'] }).where(eq(mergeRequests.workItemId, children[1]!))
+    await db.update(mergeRequests).set({ changedFiles: ['apps/core/drizzle/0031_b.sql'] }).where(eq(mergeRequests.id, m1))
+    expect((await view(id)).mergeOrder!.steps[0]!.needs.map((n) => n.code)).toEqual(['behind', 'migration_collision'])
+    await blocked('migration clash')
+    await db.update(mergeRequests).set({ changedFiles: [] }).where(eq(mergeRequests.id, m1))
+    // A run working on the phase.
+    const [runner] = await db.insert(runners).values({ name: 'r', kind: 'server', ownerId: dev.id, accountType: 'api-key', capabilities: ['code-change'], mode: 'unattended', tokenHash: randomUUID(), tokenPrefix: 'yr_test', createdBy: dev.id, version: '1.61.0', lastSeenAt: new Date() }).returning()
+    const [run] = await db.insert(agentRuns).values({ taskId: impl.id, runnerId: runner!.id, ownerId: dev.id, state: 'running', startedAt: new Date(), heartbeatAt: new Date(), leaseExpiresAt: new Date(Date.now() + 600_000) }).returning()
+    await blocked('live run')
+    await db.update(agentRuns).set({ state: 'succeeded', endedAt: new Date() }).where(eq(agentRuns.id, run!.id))
+    // A branch imported into the item, or not named for it.
+    await db.update(workItemRepos).set({ importedBranch: own(children[0]!) }).where(eq(workItemRepos.workItemId, children[0]!))
+    await db.insert(workItemRepos).values({ workItemId: children[0]!, repoId, importedBranch: own(children[0]!) }).onConflictDoNothing()
+    await blocked('imported')
+    await db.delete(workItemRepos).where(and(eq(workItemRepos.workItemId, children[0]!), eq(workItemRepos.repoId, repoId)))
+    await db.update(mergeRequests).set({ sourceBranch: 'feature/pay' }).where(eq(mergeRequests.id, m1))
+    await blocked('not its own')
+    // Its own branch, nothing else in the way: updated.
+    await db.update(mergeRequests).set({ sourceBranch: own(children[0]!) }).where(eq(mergeRequests.id, m1))
+    await tick(id)
+    expect(host.updateChangeRequestBranch).toHaveBeenCalledTimes(1)
+  })
+
+  it('pause and the kill switch: checked right before the host call; what the host did is always recorded; one update at a time', async () => {
+    const { id, m1 } = await autoAssign()
+    const db = await testDb()
+    // Another update of the same merge request holds its lock: nothing is sent to the host.
+    const { withBranchUpdateLock } = await import('../src/streams/branch-update.js')
+    let release!: () => void
+    const holding = withBranchUpdateLock(db as never, m1, () => new Promise<void>((r) => (release = r)))
+    await new Promise((r) => setTimeout(r, 50))
+    await tick(id)
+    expect(host.updateChangeRequestBranch).not.toHaveBeenCalled()
+    release()
+    await holding
+    // Paused while the host merged: the result is still logged and on the timeline.
+    host.updateChangeRequestBranch.mockImplementationOnce(async () => {
+      await db.update(coordinatorStates).set({ pausedAt: new Date() }).where(eq(coordinatorStates.workItemId, id))
+      return { updated: true, conflicts: false }
+    })
+    await tick(id)
+    expect(host.updateChangeRequestBranch).toHaveBeenCalledTimes(1)
+    expect((await db.select().from(coordinatorLog).where(and(eq(coordinatorLog.workItemId, id), eq(coordinatorLog.code, 'acted')))).map((l) => l.params.action)).toEqual(['update_branch'])
+    expect((await db.select().from(events).where(eq(events.type, 'code.branch_updated'))).length).toBe(1)
   })
 
   // --- Phase C leftovers ---------------------------------------------------------------------------------------
@@ -452,6 +541,8 @@ describe('phase coordinator (phase D: re-plan, merge order, release)', { timeout
     expect(await reviewCode(children[0]!)).toBeUndefined()
     // Still the one question (reminded, not moved: it is with the PM already).
     expect((await db.select().from(coordinatorQuestions).where(eq(coordinatorQuestions.workItemId, id))).map((q) => [q.state, q.askedTo])).toEqual([['open', pm.id]])
+    // Handed on (forward or escalate) at 70 hours: its askedAt restarts, the gate's clock does not.
+    await db.update(coordinatorQuestions).set({ askedAt: at(70) }).where(eq(coordinatorQuestions.workItemId, id))
     await tick(id, deps(), at(73))
     expect(await reviewCode(children[0]!)).toBeDefined()
     expect((await db.select().from(workItemPhases).where(eq(workItemPhases.id, phase.id)))[0]).toMatchObject({ reviewGateReason: 'timeout' })

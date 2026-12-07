@@ -1,6 +1,6 @@
 import { decodeFile, HostError, FAILED_LOG_CHARS, logTail, READ_FILE_MAX_BYTES, type HostFailedCheck, type CodeHost, type HostChangeRequest, type HostEnvironment, type HostRepo, type HostRepoRef, type HostTreeEntry, type HostCodeHit, type ProductionProtection, type HostChangeRequestHealth, type HostDiffFile, type HostCompare, emailsOf } from '../code-hosts/host.js'
 import { GitLabError, type GitLabClient, type GitLabMergeRequestFull } from './client.js'
-import { PIPELINE_STATES, type HostBranch, type HostReviewNote } from '../code-hosts/host.js'
+import { PIPELINE_STATES, type BranchUpdate, type HostBranch, type HostReviewNote } from '../code-hosts/host.js'
 
 /**
  * The `CodeHost` adapter over `GitLabClient` (behaviour as before 1.14: the same calls, the same retries). GitLab
@@ -106,9 +106,14 @@ export class GitLabHost implements CodeHost {
 
   /**
    * D4 on GitLab: GitLab has no "merge the target in" call, so Yoda opens a merge request from the target into the item
-   * branch and merges it (a merge commit, no force push); with conflicts it is closed again and nothing changes.
+   * branch and merges it (a merge commit, no force push); with conflicts it is closed again and nothing changes. With
+   * `headSha`, the item's merge request must still be at it, before the temporary one opens and again right before it
+   * merges: someone pushed meanwhile, and nothing is merged (`moved`).
    */
-  async updateChangeRequestBranch(repo: HostRepoRef, _n: number, input: { sourceBranch: string; targetBranch: string }): Promise<{ updated: boolean; conflicts: boolean }> {
+  async updateChangeRequestBranch(repo: HostRepoRef, n: number, input: { sourceBranch: string; targetBranch: string; headSha?: string | null }): Promise<BranchUpdate> {
+    const expected = input.headSha?.toLowerCase() ?? null
+    const moved = async () => !!expected && (await this.changeRequestHealth(repo, n)).headSha?.toLowerCase() !== expected
+    if (await moved()) return { updated: false, conflicts: false, moved: true }
     const tmp = await this.client.openUpdateMergeRequest(repo.externalId, {
       sourceBranch: input.targetBranch,
       targetBranch: input.sourceBranch,
@@ -123,6 +128,10 @@ export class GitLabHost implements CodeHost {
         }
         if (h.conflicts === false) break
         await new Promise((r) => setTimeout(r, this.pollMs))
+      }
+      if (await moved()) {
+        await this.client.closeMergeRequest(repo.externalId, tmp.iid).catch(() => undefined)
+        return { updated: false, conflicts: false, moved: true }
       }
       await this.client.mergeMergeRequest(repo.externalId, tmp.iid, { removeSource: false })
       return { updated: true, conflicts: false }

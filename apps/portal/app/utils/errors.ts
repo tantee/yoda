@@ -37,6 +37,8 @@ const REASONS: Record<string, string> = {
   dev_profile_url: 'errors.devProfileUrl',
   not_tests_failing: 'errors.notTestsFailing',
   send_back_limit: 'errors.sendBackLimit',
+  branch_not_owned: 'errors.branchNotOwned',
+  update_running: 'errors.updateRunning',
   not_a_send_back_step: 'errors.notASendBackStep',
   // 1.47.0: importing a branch or merge request (422 `import_refused` names the first problem).
   repo_not_linked: 'branchImport.problem.repo_not_linked',

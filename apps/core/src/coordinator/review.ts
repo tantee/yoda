@@ -12,7 +12,7 @@ import {
   type ReviewGateReason,
   type ReviewOff,
 } from '@yoda/shared'
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { agentRuns, agentTasks, coordinatorLog, coordinatorQuestions, coordinatorReviews, mergeRequests, people, projectRepos, projects, runners, tasks, workItemPhases, workItems } from '../db/schema.js'
@@ -212,12 +212,12 @@ async function gateTimeout(deps: ReviewDeps, item: WorkItemRow, phaseId: string,
         eq(coordinatorQuestions.phaseId, p.id),
         eq(coordinatorQuestions.reason, 'review_limit'),
         inArray(coordinatorQuestions.state, ['open', 'queued']),
-        // Bounded too: put to the PM (or to someone with no PM to move it to) 72 hours ago and still open, it opens.
-        gt(coordinatorQuestions.askedAt, new Date(now.getTime() - L.reviewAskBoundHours * 60 * MIN)),
       ),
     )
     .limit(1)
-  if (asking) return 0
+  // Bounded too, from when the gate was first held (a reminder, a hand-on, a move to the PM never restart the clock):
+  // after 72 hours it opens even while the question is open.
+  if (asking && now.getTime() - p.reviewGateHeldAt!.getTime() < L.reviewAskBoundHours * 60 * MIN) return 0
   return runWork(deps, SYSTEM, async (ctx) => {
     await lockParent(ctx.tx, item.id)
     if (!(await openReviewGate(ctx, item, p.id, cr.latest.id, 'timeout', null, null))) return 0
@@ -425,12 +425,12 @@ async function diffOf(deps: ReviewDeps, open: NonNullable<Awaited<ReturnType<typ
  * someone else (with `agent`, its owner seeing the project) could take it instead. The same person's other machine is
  * not an independent reviewer, but it is better than no review at all.
  */
-async function excludedRunners(ctx: WorkCtx, projectId: string, writerIds: string[]): Promise<string[]> {
+async function excludedRunners(ctx: WorkCtx, projectId: string, writerIds: string[], now: Date): Promise<string[]> {
   if (!writerIds.length) return []
   const all = await ctx.tx.select({ id: runners.id, ownerId: runners.ownerId, capabilities: runners.capabilities, lastSeenAt: runners.lastSeenAt, paused: runners.paused }).from(runners).where(isNull(runners.revokedAt))
   const owners = new Set(all.filter((r) => writerIds.includes(r.id)).map((r) => r.ownerId))
   // Only a runner that is about (online or seen in the last day, not paused) counts as someone else who could take it.
-  const recent = (r: (typeof all)[number]) => !r.paused && !!r.lastSeenAt && Date.now() - r.lastSeenAt.getTime() < RECENT_RUNNER_MS
+  const recent = (r: (typeof all)[number]) => !r.paused && !!r.lastSeenAt && now.getTime() - r.lastSeenAt.getTime() < RECENT_RUNNER_MS
   const others = [...new Set(all.filter((r) => !owners.has(r.ownerId) && r.capabilities.includes('agent') && recent(r)).map((r) => r.ownerId))]
   if (!owners.size || !(await seeing(ctx, projectId, others)).length) return writerIds
   return [...new Set([...writerIds, ...all.filter((r) => owners.has(r.ownerId)).map((r) => r.id)])]
@@ -485,7 +485,7 @@ async function startRound(
       createdBy: null,
       origin: 'coordinator',
     })
-    await ctx.tx.update(agentTasks).set({ excludedRunnerIds: await excludedRunners(ctx, item.projectId, writers.runnerIds) }).where(eq(agentTasks.id, agentTaskId))
+    await ctx.tx.update(agentTasks).set({ excludedRunnerIds: await excludedRunners(ctx, item.projectId, writers.runnerIds, now) }).where(eq(agentTasks.id, agentTaskId))
     const [row] = await ctx.tx
       .insert(coordinatorReviews)
       .values({

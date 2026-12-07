@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto'
 import type { CoordinatorMergeOrder, CoordinatorReleasePlan, MergeStep, ReleaseGroup } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { coordinatorLog, coordinatorStates, mergeRequests, projectRepos, projects, releaseItems, releases, releaseTrains, tasks, workItems } from '../db/schema.js'
+import type { BranchUpdate } from '../code-hosts/host.js'
+import { agentRuns, coordinatorLog, coordinatorReviews, coordinatorStates, mergeRequests, projectRepos, projects, releaseItems, releases, releaseTrains, tasks, workItems } from '../db/schema.js'
 import { hostForRepo, repoRef, type CodeHostDeps } from '../code-hosts/connections.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
+import { ownsBranch, withBranchUpdateLock } from '../streams/branch-update.js'
 import { queueHealth } from '../streams/health.js'
 import { recordEvent, runWork } from '../work/context.js'
 import type { WorkItemRow } from '../work/engine.js'
@@ -135,6 +137,12 @@ async function factsOf(db: Conn, itemId: string): Promise<Facts> {
         .where(and(inArray(mergeRequests.workItemId, ids), inArray(mergeRequests.state, ['opened', 'merged'])))
         .orderBy(desc(mergeRequests.updatedAt))
     : []
+  // An independent review round still queued or running counts as an open review too.
+  const reviewing = new Set(
+    live.length
+      ? (await db.select({ phaseId: coordinatorReviews.phaseId }).from(coordinatorReviews).where(and(inArray(coordinatorReviews.phaseId, live.map((p) => p.id)), inArray(coordinatorReviews.state, ['queued', 'running'])))).map((r) => r.phaseId)
+      : [],
+  )
   const inputs: MergeInput[] = []
   for (const p of live) {
     const child = p.childItemId ? children.get(p.childItemId) : undefined
@@ -146,7 +154,7 @@ async function factsOf(db: Conn, itemId: string): Promise<Facts> {
       title: p.title,
       dependsOn: p.dependsOn,
       done: p.state === 'done',
-      reviewOpen: child?.state === 'active' && cr !== 'no_code_task',
+      reviewOpen: (child?.state === 'active' && cr !== 'no_code_task') || reviewing.has(p.id),
       mr: m
         ? { id: m.id, iid: m.mrIid, url: m.url, state: m.state === 'merged' ? 'merged' : 'opened', pipeline: m.pipeline, sourceBranch: m.sourceBranch, targetBranch: m.targetBranch, headSha: m.headSha, behindBy: m.behindBy, hasConflicts: m.hasConflicts, changedFiles: m.changedFiles, repoId: m.repoId }
         : null,
@@ -160,7 +168,7 @@ export async function mergeOrderOf(db: Conn, item: WorkItemRow): Promise<Coordin
   const f = await factsOf(db, item.id)
   const steps = planMergeOrder(f.inputs)
   if (!steps.length) return null
-  const [project] = await db.select({ autonomy: projects.autonomy, noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
+  const [project] = await db.select({ autonomy: projects.autonomy }).from(projects).where(eq(projects.id, item.projectId))
   return { steps, updatesBranches: project?.autonomy === 'auto-assign' }
 }
 
@@ -275,19 +283,19 @@ const keyOf = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).dig
 
 /**
  * After the coordinator's look (when it may act): the merge order and the release plan are logged when they change,
- * and in an auto-assign project a branch behind its target is updated (once per head) when nothing conflicts and no
- * earlier merge request is still in the way. Returns how many branches it updated.
+ * and in an auto-assign project a branch that is only behind its target is updated (once per head). Returns how many
+ * branches it updated.
  */
 export async function mergeTick(deps: ActDeps, item: WorkItemRow, now: Date): Promise<number> {
   const order = await mergeOrderOf(deps.db, item)
   const plan = await releasePlanOf(deps.db, item, order)
   const orderKey = order ? keyOf(order.steps.map((s) => [s.phaseNumber, s.ready, s.needs.map((n) => n.code)])) : null
   const planKey = plan ? keyOf(plan.groups.map((g) => [g.kind, g.phases.map((p) => p.number), g.release?.id ?? null, g.blockers.map((b) => [b.code, b.phaseNumber])])) : null
-  await runWork(deps, SYSTEM, async (ctx) => {
+  const acts = await runWork(deps, SYSTEM, async (ctx) => {
     const locked = await lockParent(ctx.tx, item.id)
-    if (!(await mayAct(ctx.tx, locked))) return
+    if (!(await mayAct(ctx.tx, locked))) return false
     const [state] = await ctx.tx.select().from(coordinatorStates).where(eq(coordinatorStates.workItemId, item.id)).for('update')
-    if (!state) return
+    if (!state) return false
     if (order && orderKey !== state.mergeOrderKey) {
       await log(ctx, item, { kind: 'watch', code: 'merge_order', phaseId: null, params: { order: order.steps.map((s) => s.phaseNumber).join(','), ready: order.steps.filter((s) => s.ready).length, waiting: order.steps.filter((s) => !s.ready).length, behind: order.steps.filter((s) => s.needs.some((n) => n.code === 'behind')).length } })
     }
@@ -297,47 +305,74 @@ export async function mergeTick(deps: ActDeps, item: WorkItemRow, now: Date): Pr
     if (orderKey !== state.mergeOrderKey || planKey !== state.releasePlanKey) {
       await ctx.tx.update(coordinatorStates).set({ mergeOrderKey: orderKey, releasePlanKey: planKey, lastChangeAt: now }).where(eq(coordinatorStates.workItemId, item.id))
     }
+    return true
   })
-  if (!order?.updatesBranches) return 0
-  // ทำเอง in an auto-assign project (proposal §7): update from the target when that is all it waits for.
+  if (!acts || !order?.updatesBranches) return 0
+  // ทำเอง in an auto-assign project (proposal §7): update from the target only when being behind is all that stands in
+  // the way (no open person or AI review, no checks running or failing, no conflict or migration clash, nothing
+  // earlier), no run is working on the phase, and the branch is the one Yoda made for the phase.
+  const stillActs = () => runWork(deps, SYSTEM, async (ctx) => mayAct(ctx.tx, await lockParent(ctx.tx, item.id)))
   const f = await factsOf(deps.db, item.id)
   let n = 0
   for (const s of order.steps) {
-    if (!s.needs.some((x) => x.code === 'behind') || s.needs.some((x) => x.code === 'after_phase' || x.code === 'stacked_on' || x.code === 'conflicts')) continue
+    if (s.needs.length !== 1 || s.needs[0]!.code !== 'behind') continue
+    const childId = f.live.find((p) => p.id === s.phaseId)?.childItemId ?? null
     const mr = f.inputs.find((x) => x.phaseId === s.phaseId)?.mr
-    if (!mr || mr.state !== 'opened' || !mr.targetBranch) continue
-    const [done] = await deps.db
-      .select({ id: coordinatorLog.id })
-      .from(coordinatorLog)
-      .where(and(eq(coordinatorLog.workItemId, item.id), eq(coordinatorLog.code, 'acted'), sql`${coordinatorLog.params}->>'action' = 'update_branch'`, sql`${coordinatorLog.params}->>'mergeRequestId' = ${mr.id}`, sql`${coordinatorLog.params}->>'head' = ${mr.headSha ?? ''}`))
-      .limit(1)
-    if (done) continue
+    if (!childId || !mr || mr.state !== 'opened' || !mr.targetBranch) continue
+    if (await runningOn(deps.db, childId)) continue
+    if (!(await ownsBranch(deps.db as Db, { id: mr.id, workItemId: childId, repoId: mr.repoId, sourceBranch: mr.sourceBranch }))) continue
     const [repo] = await deps.db.select().from(projectRepos).where(eq(projectRepos.id, mr.repoId))
     if (!repo) continue
-    let out: { updated: boolean; conflicts: boolean } = { updated: false, conflicts: false }
-    let error: string | null = null
-    try {
-      const host = await hostForRepo({ ...deps, gitlab: (deps as Partial<CodeHostDeps>).gitlab ?? null } as CodeHostDeps, repo)
-      if (!host?.updateChangeRequestBranch) continue
-      out = await host.updateChangeRequestBranch(repoRef(repo), mr.iid, { sourceBranch: mr.sourceBranch, targetBranch: mr.targetBranch, headSha: mr.headSha })
-    } catch (err) {
-      error = err instanceof Error ? err.message.slice(0, 100) : 'unavailable'
-    }
-    n += await runWork(deps, SYSTEM, async (ctx) => {
-      const locked = await lockParent(ctx.tx, item.id)
-      if (!(await mayAct(ctx.tx, locked))) return 0
-      if (out.conflicts) await ctx.tx.update(mergeRequests).set({ hasConflicts: true, healthCheckedAt: sql`now()` }).where(eq(mergeRequests.id, mr.id))
-      await log(ctx, item, { kind: 'auto', code: 'acted', phaseId: s.phaseId, level: out.updated ? 'info' : 'warning', params: { action: 'update_branch', mergeRequestId: mr.id, head: mr.headSha ?? '', mr: mr.iid, updated: out.updated, conflicts: out.conflicts, phase: s.phaseNumber } })
-      await recordEvent(ctx, {
-        type: out.updated ? 'code.branch_updated' : 'code.branch_update_failed',
-        projectId: item.projectId,
-        workItemId: f.live.find((p) => p.id === s.phaseId)?.childItemId ?? item.id,
-        taskId: null,
-        payload: { mergeRequestId: mr.id, repoId: repo.id, path: repo.pathWithNamespace, mrIid: mr.iid, targetBranch: mr.targetBranch, conflicts: out.conflicts, by: 'coordinator', ...(error ? { error } : {}) },
+    const host = await hostForRepo({ ...deps, gitlab: (deps as Partial<CodeHostDeps>).gitlab ?? null } as CodeHostDeps, repo).catch(() => null)
+    if (!host?.updateChangeRequestBranch) continue
+    const update = host.updateChangeRequestBranch.bind(host)
+    const target = mr.targetBranch
+    // One update of a merge request at a time, across instances: the "already done" check and the update together.
+    const r = await withBranchUpdateLock(deps.db as Db, mr.id, async (): Promise<number | 'stop' | null> => {
+      const [done] = await deps.db
+        .select({ id: coordinatorLog.id })
+        .from(coordinatorLog)
+        .where(and(eq(coordinatorLog.workItemId, item.id), eq(coordinatorLog.code, 'acted'), sql`${coordinatorLog.params}->>'action' = 'update_branch'`, sql`${coordinatorLog.params}->>'mergeRequestId' = ${mr.id}`, sql`${coordinatorLog.params}->>'head' = ${mr.headSha ?? ''}`))
+        .limit(1)
+      if (done) return null
+      // Paused or switched off since the look: nothing more, and nothing reaches the host.
+      if (!(await stillActs())) return 'stop'
+      let out: BranchUpdate = { updated: false, conflicts: false }
+      let error: string | null = null
+      try {
+        out = await update(repoRef(repo), mr.iid, { sourceBranch: mr.sourceBranch, targetBranch: target, headSha: mr.headSha })
+      } catch (err) {
+        error = err instanceof Error ? err.message.slice(0, 100) : 'unavailable'
+      }
+      // The host was called: always recorded, even when a pause or the kill switch came meanwhile.
+      return runWork(deps, SYSTEM, async (ctx) => {
+        await lockParent(ctx.tx, item.id)
+        if (out.conflicts) await ctx.tx.update(mergeRequests).set({ hasConflicts: true, healthCheckedAt: sql`now()` }).where(eq(mergeRequests.id, mr.id))
+        await log(ctx, item, { kind: 'auto', code: 'acted', phaseId: s.phaseId, level: out.updated ? 'info' : 'warning', params: { action: 'update_branch', mergeRequestId: mr.id, head: mr.headSha ?? '', mr: mr.iid, updated: out.updated, conflicts: out.conflicts, moved: !!out.moved, phase: s.phaseNumber } })
+        await recordEvent(ctx, {
+          type: out.updated ? 'code.branch_updated' : 'code.branch_update_failed',
+          projectId: item.projectId,
+          workItemId: childId,
+          taskId: null,
+          payload: { mergeRequestId: mr.id, repoId: repo.id, path: repo.pathWithNamespace, mrIid: mr.iid, targetBranch: target, conflicts: out.conflicts, ...(out.moved ? { moved: true } : {}), by: 'coordinator', ...(error ? { error } : {}) },
+        })
+        queueHealth(ctx, [mr.id])
+        return out.updated ? 1 : 0
       })
-      queueHealth(ctx, [mr.id])
-      return out.updated ? 1 : 0
     })
+    if (r === 'stop') break
+    if (typeof r === 'number') n += r
   }
   return n
+}
+
+/** A run is working on the item now (its branch must not move under it). */
+async function runningOn(db: Conn, itemId: string): Promise<boolean> {
+  const [r] = await db
+    .select({ id: agentRuns.id })
+    .from(agentRuns)
+    .innerJoin(tasks, eq(tasks.id, agentRuns.taskId))
+    .where(and(eq(tasks.workItemId, itemId), inArray(agentRuns.state, ['running', 'parked'])))
+    .limit(1)
+  return !!r
 }

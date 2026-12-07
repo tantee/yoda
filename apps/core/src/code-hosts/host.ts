@@ -8,6 +8,9 @@ import type { MergeRequestState, PipelineStatus } from '@yoda/shared'
 
 export type HostErrorCode = 'not_found' | 'forbidden' | 'unavailable' | 'bad_request'
 
+/** The outcome of a branch update (D4). */
+export type BranchUpdate = { updated: boolean; conflicts: boolean; moved?: boolean }
+
 export class HostError extends Error {
   constructor(
     message: string,
@@ -145,9 +148,10 @@ export interface CodeHost {
   changeRequestHealth?(repo: HostRepoRef, n: number): Promise<HostChangeRequestHealth>
   /**
    * D4: merges the target into the change request's branch (a merge commit, no force push). `conflicts` when the host
-   * could not merge cleanly (nothing changed then); a host refusal is a `HostError`.
+   * could not merge cleanly (nothing changed then); `moved` when the branch is no longer at `headSha` (nothing changed:
+   * someone pushed since it was read); a host refusal is a `HostError`.
    */
-  updateChangeRequestBranch?(repo: HostRepoRef, n: number, input: { sourceBranch: string; targetBranch: string; headSha: string | null }): Promise<{ updated: boolean; conflicts: boolean }>
+  updateChangeRequestBranch?(repo: HostRepoRef, n: number, input: { sourceBranch: string; targetBranch: string; headSha: string | null }): Promise<BranchUpdate>
   /** D6: merges a change request (at `sha` when given). The host's approval rules and protected branches apply: a refusal is a `HostError`. */
   mergeChangeRequest?(repo: HostRepoRef, n: number, sha: string | null): Promise<{ sha: string | null }>
   /** Creates `name` from `ref` (stream and release branches); `created: false` when it already exists. */
