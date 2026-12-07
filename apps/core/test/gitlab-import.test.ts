@@ -1,9 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import type { LiveEvent, Repo, Task, TaskWithContext, WorkItemCode, WorkItemDetail } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { events, workItemRepos } from '../src/db/schema.js'
-import { GitLabClient } from '../src/gitlab/client.js'
+import { GitLabClient, GitLabError } from '../src/gitlab/client.js'
+import { hostFailure } from '../src/routes/gitlab.js'
+import { OutboundError } from '../src/settings/outbound.js'
 import { HEADINGS, ISSUE_BEGIN, ISSUE_END } from '../src/gitlab/issue-section.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { personAsMe } from '../src/proposals/service.js'
@@ -202,7 +204,13 @@ describe('import a gitlab issue', () => {
     expect(missing.json()).toEqual({ error: 'issue_not_found' })
 
     fake.failNext(500, 3)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const down = await importIssue(dev, { repoId: repoA.id, issueIid: seeded.iid })
+    // The cause is logged (1.62), without the token.
+    const logged = warn.mock.calls.map((c) => String(c[0])).find((m) => m.includes('importing issue'))
+    warn.mockRestore()
+    expect(logged).toMatch(/failed: unavailable \(HTTP 500\)/)
+    expect(logged).not.toContain('fake-test-token')
     expect(down.statusCode).toBe(502)
     expect(down.json()).toEqual({ error: 'gitlab_unavailable' })
     expect(down.body).not.toContain('fake-test-token')
@@ -294,5 +302,15 @@ describe('requester probing', () => {
       const live: LiveEvent = { type: e.type as LiveEvent['type'], projectId: e.projectId, workItemId: e.workItemId, taskId: e.taskId, conversationId: null, personId: null }
       expect(await deliverable(app.deps.db, me, live)).toBe(false)
     }
+  })
+})
+
+describe('hostFailure', () => {
+  it('names the cause of a failed code host call without an address or URL (1.62)', () => {
+    expect(hostFailure(new OutboundError('https_required'))).toBe('outbound https_required')
+    expect(hostFailure(new GitLabError('GitLab GET request refused by the outbound rules (https_required)', null, 'unavailable'))).toBe(
+      'unavailable: GitLab GET request refused by the outbound rules (https_required)',
+    )
+    expect(hostFailure(new TypeError('fetch failed for http://gitlab.internal/api?private_token=x'))).toBe('TypeError')
   })
 })
