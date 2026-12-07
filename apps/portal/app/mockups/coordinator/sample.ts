@@ -1,7 +1,7 @@
-import type { CoordinatorLogEntry, CoordinatorView } from '@yoda/shared'
+import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorView } from '@yoda/shared'
 
 /**
- * Sample coordinator views for the phase A screenshots (/_mockups/coordinator/built-*) and the portal tests. Times are
+ * Sample coordinator views for the phase A and B screenshots (/_mockups/coordinator-built/*) and the portal tests. Times are
  * relative to `now` so "52 minutes ago" stays true whenever the page is rendered.
  */
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -22,7 +22,14 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
     reason: null,
     ...e,
   })
+  const extras = { hold: null, manual: false, counters: { retriesToday: 0, moves: 0 } }
   return {
+    mode: 'propose',
+    acting: 'yes',
+    rulesOnly: false,
+    replans: 0,
+    asks: [],
+    assignees: [],
     applies: true,
     state: 'watching',
     paused: null,
@@ -32,18 +39,21 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
     signals: [],
     phases: [
       {
+        ...extras,
         id: id(1), number: 1, title: 'ตารางนัดและ API วันว่าง', state: 'done', childId: id(11),
         runner: { name: 'lab-mac-02', online: true, running: false }, progress: { done: 3, total: 3 },
         lastActivityAt: ago(18 * 60), startedAt: ago(30 * 60), endedAt: ago(18 * 60),
         mr: { iid: 412, url: 'https://git.example.invalid/opd/line/-/merge_requests/412', pipeline: 'success' }, signals: [],
       },
       {
+        ...extras,
         id: id(2), number: 2, title: 'หน้าเลือกวันนัดใน LINE (LIFF)', state: 'running', childId: id(12),
         runner: { name: 'lab-mac-02', online: true, running: true }, progress: { done: 1, total: 3 },
         lastActivityAt: ago(4), startedAt: ago(20 * 60), endedAt: null,
         mr: { iid: 418, url: 'https://git.example.invalid/opd/line/-/merge_requests/418', pipeline: 'running' }, signals: [],
       },
       {
+        ...extras,
         id: id(3), number: 3, title: 'ข้อความเตือนก่อนวันนัด', state: 'running', childId: id(13),
         runner: { name: 'build-linux-01', online: false, running: true }, progress: { done: 1, total: 3 },
         lastActivityAt: ago(52), startedAt: ago(16 * 60), endedAt: null,
@@ -54,6 +64,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
         ],
       },
       {
+        ...extras,
         id: id(4), number: 4, title: 'รายงานการเลื่อนนัดสำหรับคลินิก', state: 'planned', childId: null,
         runner: null, progress: { done: 0, total: 3 }, lastActivityAt: null, startedAt: null, endedAt: null, mr: null, signals: [],
       },
@@ -69,6 +80,82 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
       log(5, 19 * 60, { code: 'signal_cleared', phaseId: id(1), phaseNumber: 1, signal: 'no_progress', params: { runner: 'lab-mac-02', minutes: 35 } }),
       log(6, 22 * 60, { code: 'digest_sent', kind: 'system', params: { recipients: 4 } }),
       log(7, 30 * 60, { code: 'watch_started', kind: 'system', params: { phases: 4 } }),
+    ],
+    ...over,
+  }
+}
+
+/** Phase B: the same item while the coordinator acts and asks (re-queued phase 2, phase 3 held on a question). */
+export function sampleActView(now: Date, over: Partial<CoordinatorView> = {}): CoordinatorView {
+  const base = sampleView(now)
+  const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString()
+  const ask: CoordinatorAsk = {
+    id: id(60),
+    workItemId: id(10),
+    phaseId: id(3),
+    phaseNumber: 3,
+    reason: 'checks_failing',
+    params: { phase: 3, checks: 2, attempts: 2, runner: 'build-linux-01' },
+    state: 'open',
+    askedToId: id(70),
+    askedToName: 'สมชาย ใจดี',
+    askedAt: ago(35),
+    remindedAt: null,
+    escalatedAt: null,
+    choices: ['retry', 'take_over', 'send_back', 'split'],
+    recommended: 'split',
+    recommendedBy: 'ai',
+    aiReason: 'ข้อความเตือนกับการตั้งเวลาส่งเป็นสองเรื่องที่แยกกันได้ การตรวจล้มที่ส่วนตั้งเวลาทั้งสองครั้ง แบ่งเฟสจะช่วยให้ส่วนข้อความผ่านก่อน',
+    split: { first: { title: 'ข้อความเตือน (แม่แบบและการแสดงผล)', scope: 'แม่แบบข้อความเตือนก่อนวันนัดและหน้าตัวอย่าง', acceptance: '', testCases: '' }, second: { title: 'ตั้งเวลาส่งข้อความเตือน', scope: 'งานตั้งเวลาส่ง 1 วันก่อนนัด และการส่งซ้ำเมื่อส่งไม่สำเร็จ', acceptance: '', testCases: '' } },
+    answer: null,
+    note: null,
+    answeredByName: null,
+    answeredAt: null,
+    canAnswer: true,
+    canPlan: true,
+    createdAt: ago(35),
+  }
+  const answered: CoordinatorAsk = {
+    ...ask,
+    id: id(61),
+    phaseId: id(2),
+    phaseNumber: 2,
+    reason: 'runner_gone',
+    params: { phase: 2, runner: 'lab-mac-05' },
+    state: 'answered',
+    askedToName: 'วิภา ทองดี',
+    askedAt: ago(26 * 60),
+    choices: ['move_now', 'wait'],
+    recommended: 'move_now',
+    recommendedBy: 'rules',
+    aiReason: null,
+    split: null,
+    answer: 'move_now',
+    answeredByName: 'วิภา ทองดี',
+    answeredAt: ago(25 * 60),
+    canAnswer: false,
+    canPlan: false,
+  }
+  const log = (n: number, min: number, e: Partial<CoordinatorLogEntry>): CoordinatorLogEntry => ({
+    id: id(200 + n), at: ago(min), kind: 'auto', code: 'acted', level: 'info', phaseId: null, phaseNumber: null, signal: null, params: {}, actorName: null, reason: null, ...e,
+  })
+  return {
+    ...base,
+    asks: [ask, answered],
+    phases: base.phases.map((p) =>
+      p.number === 3
+        ? { ...p, hold: { at: ago(35), byName: null, reason: 'question' } }
+        : p.number === 2
+          ? { ...p, counters: { retriesToday: 1, moves: 1 } }
+          : p,
+    ),
+    log: [
+      log(1, 35, { kind: 'propose', code: 'asked', level: 'warning', phaseId: id(3), phaseNumber: 3, params: { reason: 'checks_failing', person: 'สมชาย ใจดี', phase: 3 } }),
+      log(2, 48, { phaseId: id(2), phaseNumber: 2, params: { action: 'retry', runner: 'lab-mac-02', minutes: 64, phase: 2 } }),
+      log(3, 80, { phaseId: id(2), phaseNumber: 2, params: { action: 'nudge', runner: 'lab-mac-02', minutes: 34, phase: 2 } }),
+      log(4, 25 * 60, { kind: 'person', actorName: 'วิภา ทองดี', phaseId: id(2), phaseNumber: 2, params: { action: 'move', runner: 'lab-mac-05', phase: 2 } }),
+      log(5, 25 * 60 + 1, { kind: 'person', code: 'answered', actorName: 'วิภา ทองดี', phaseId: id(2), phaseNumber: 2, params: { choice: 'move_now', reason: 'runner_gone', phase: 2 } }),
+      ...base.log,
     ],
     ...over,
   }

@@ -225,6 +225,8 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
           data-testid="todo-filter-empty"
         />
 
+        <TodoCoordinatorQuestions class="mb-7" />
+
         <section v-if="view.decisions.length" class="mb-7" aria-labelledby="todo-decisions-title">
           <div class="todo-section-title">
             <h2 id="todo-decisions-title" class="text-subtitle-1">{{ t('todo.proposals') }}</h2>

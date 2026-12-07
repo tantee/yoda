@@ -1,15 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, useDateFormat, useI18n } from '#imports'
-import type { CoordinatorLogEntry, CoordinatorPhase, CoordinatorView } from '@yoda/shared'
-import { LEVEL_COLOR, logText, percent, SIGNAL_ICON, signalText, STATE_COLOR, timelineBars, worstLevel } from '~/utils/coordinator'
+import type { CoordinatorChoice, CoordinatorLogEntry, CoordinatorPhase, CoordinatorView } from '@yoda/shared'
+import { LEVEL_COLOR, LOG_ICON, logText, percent, SIGNAL_ICON, signalText, STATE_COLOR, timelineBars, worstLevel } from '~/utils/coordinator'
 
 /**
- * The phase coordinator's board (ผู้ประสานงาน AI, phase A): state and spend, a timeline of the phases, a live card per
- * phase (runner, progress, last activity, problems), the decisions waiting for people, and the decision log. Pure
- * display: `CoordinatorPanel` loads the view and handles pause and resume. Text only, never HTML.
+ * The phase coordinator's board (ผู้ประสานงาน AI, phases A and B): state, mode and spend, a timeline of the phases, a
+ * live card per phase (runner, progress, last activity, problems, hold, re-queues and moves), its questions to people,
+ * the other decisions waiting for people, and the decision log. Pure display: `CoordinatorPanel` loads the view and
+ * carries out pause, resume, phase holds and answers. Text only, never HTML.
  */
 const props = defineProps<{ view: CoordinatorView; busy?: boolean; now?: Date; /** The heading's id (the panel's section is labelled by it). */ headingId?: string }>()
-const emit = defineEmits<{ pause: []; resume: [] }>()
+const emit = defineEmits<{
+  pause: []
+  resume: []
+  holdPhase: [phaseId: string]
+  resumePhase: [phaseId: string]
+  giveBack: [phaseId: string]
+  answer: [id: string, choice: CoordinatorChoice, note: string, assignTo: string | null]
+  forward: [id: string]
+}>()
 
 const { t } = useI18n()
 const { dateTime, relative } = useDateFormat()
@@ -34,6 +43,14 @@ function entry(e: CoordinatorLogEntry): string {
   }
   return t(x.key, params)
 }
+const LIMITS = { retries: 2, moves: 2 }
+const openAsks = computed(() => props.view.asks.filter((a) => a.state === 'open' || a.state === 'queued'))
+const doneAsks = computed(() => props.view.asks.filter((a) => a.state === 'answered'))
+const actingText = computed(() => {
+  if (props.view.acting === 'budget') return t('coordinator.acting.budget')
+  if (props.view.acting !== 'yes') return t('coordinator.acting.watchOnly')
+  return t(props.view.mode === 'auto-assign' ? 'coordinator.acting.auto' : 'coordinator.acting.propose')
+})
 const budgetPct = computed(() => (props.view.budget && props.view.budget.capUsd > 0 ? Math.min(100, (props.view.budget.usd / props.view.budget.capUsd) * 100) : 0))
 const stateChip = computed(() =>
   props.view.state === 'stopped'
@@ -60,7 +77,8 @@ const stateChip = computed(() =>
       </div>
     </div>
     <div class="co-meta text-body-2">
-      <span>{{ t('coordinator.watchOnly') }}</span>
+      <span data-testid="coordinator-acting">{{ actingText }}</span>
+      <v-chip v-if="view.rulesOnly" size="x-small" variant="outlined" data-testid="coordinator-rules-only">{{ t('coordinator.rulesOnly') }}</v-chip>
       <template v-if="view.budget">
         <!-- A cap of 0 is no cap: the spend alone, no bar. -->
         <span class="tabular-nums" data-testid="coordinator-budget">{{ view.budget.capUsd > 0 ? t('coordinator.budgetUsd', { used: view.budget.usd.toFixed(2), cap: view.budget.capUsd }) : t('coordinator.budgetUsdNoCap', { used: view.budget.usd.toFixed(2) }) }}</span>
@@ -75,6 +93,7 @@ const stateChip = computed(() =>
       <div v-if="view.paused.reason" class="text-body-2">{{ view.paused.reason }}</div>
       <div class="text-body-2">{{ t('coordinator.pausedHint') }}</div>
     </v-alert>
+    <v-alert v-if="view.acting === 'budget'" type="warning" variant="tonal" density="compact" class="mx-4 mb-3" data-testid="coordinator-budget-stop">{{ t('coordinator.budgetStopHint') }}</v-alert>
     <v-alert v-if="view.state === 'stopped'" type="error" variant="tonal" density="compact" class="mx-4 mb-3">{{ t('coordinator.stoppedHint') }}</v-alert>
     <v-alert v-if="view.state === 'not_watched'" type="info" variant="tonal" density="compact" class="mx-4 mb-3" data-testid="coordinator-not-watched">{{ t('coordinator.notWatchedHint') }}</v-alert>
     <v-alert v-for="s in view.signals" :key="s.signal + s.since" :type="s.level === 'error' ? 'error' : 'warning'" variant="tonal" density="compact" class="mx-4 mb-3" data-testid="coordinator-item-signal">
@@ -126,16 +145,37 @@ const stateChip = computed(() =>
           </a>
         </div>
         <div v-if="p.lastActivityAt" class="text-caption text-medium-emphasis mt-1">{{ t('coordinator.lastActivity', { when: relative(p.lastActivityAt, now) }) }}</div>
+        <div v-if="p.hold || p.manual || p.counters.retriesToday || p.counters.moves" class="co-phase__chips mt-2">
+          <v-chip v-if="p.hold" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-hand-back-left-outline" data-testid="coordinator-hold">
+            {{ p.hold.byName ? t('coordinator.holdBy', { name: p.hold.byName }) : t('coordinator.holdAsking') }}
+          </v-chip>
+          <v-chip v-if="p.manual" size="x-small" variant="tonal" prepend-icon="mdi-account-hard-hat-outline" data-testid="coordinator-manual">{{ t('coordinator.manual') }}</v-chip>
+          <span v-if="p.counters.retriesToday || p.counters.moves" class="text-caption text-medium-emphasis tabular-nums" data-testid="coordinator-counters">
+            {{ t('coordinator.counters', { retries: p.counters.retriesToday, maxRetries: LIMITS.retries, moves: p.counters.moves, maxMoves: LIMITS.moves }) }}
+          </span>
+        </div>
+        <div v-if="p.hold?.reason && p.hold.byName" class="text-caption text-medium-emphasis mt-1 co-phase__title">{{ p.hold.reason }}</div>
         <div v-for="s in p.signals" :key="s.signal + s.since" class="co-signal text-caption mt-2" :class="`text-${LEVEL_COLOR[s.level]}`" data-testid="coordinator-signal">
           <v-icon :icon="SIGNAL_ICON[s.signal]" size="16" />
           <span>{{ sig(s) }} · {{ t('coordinator.since', { when: relative(s.since, now) }) }}</span>
+        </div>
+        <div v-if="view.canControl && view.state === 'watching' && (p.state === 'running' || p.state === 'planned')" class="mt-2">
+          <v-btn v-if="p.manual" size="x-small" variant="text" prepend-icon="mdi-robot-outline" :disabled="busy" data-testid="coordinator-give-back" @click="emit('giveBack', p.id)">{{ t('coordinator.giveBack') }}</v-btn>
+          <v-btn v-else-if="p.hold" size="x-small" variant="text" prepend-icon="mdi-play" :disabled="busy" data-testid="coordinator-phase-resume" @click="emit('resumePhase', p.id)">{{ t('coordinator.resumePhase') }}</v-btn>
+          <v-btn v-else size="x-small" variant="text" prepend-icon="mdi-hand-back-left-outline" :disabled="busy" data-testid="coordinator-phase-hold" @click="emit('holdPhase', p.id)">{{ t('coordinator.holdPhase') }}</v-btn>
         </div>
       </v-card>
     </div>
 
     <div class="co-split mx-4 mb-4">
-      <!-- Decisions waiting for people -->
+      <!-- Its questions (phase B), then the other decisions waiting for people -->
       <div>
+        <div class="text-subtitle-2 mb-2">{{ t('coordinator.asks', { n: openAsks.length }) }}</div>
+        <p v-if="!openAsks.length" class="text-body-2 text-medium-emphasis mb-3">{{ t('coordinator.noAsks') }}</p>
+        <div class="co-asks mb-3">
+          <WorkItemCoordinatorAsk v-for="a in openAsks" :key="a.id" :ask="a" :busy="busy" :now="now" :assignees="view.assignees" @answer="(id, c, n, to) => emit('answer', id, c, n, to)" @forward="(id) => emit('forward', id)" />
+          <WorkItemCoordinatorAsk v-for="a in doneAsks" :key="a.id" :ask="a" :now="now" />
+        </div>
         <div class="text-subtitle-2 mb-2">{{ t('coordinator.questions', { n: view.questions.length }) }}</div>
         <p v-if="!view.questions.length" class="text-body-2 text-medium-emphasis">{{ t('coordinator.noQuestions') }}</p>
         <v-card v-for="q in view.questions" :key="q.id" variant="tonal" color="warning" class="pa-3 mb-2" data-testid="coordinator-question">
@@ -152,7 +192,7 @@ const stateChip = computed(() =>
         <ol class="co-log" data-testid="coordinator-log">
           <li v-for="e in log" :key="e.id" class="co-log__row">
             <span class="co-log__at text-caption tabular-nums">{{ dateTime(e.at) }}</span>
-            <v-icon :icon="e.signal ? SIGNAL_ICON[e.signal] : e.kind === 'person' ? 'mdi-account' : 'mdi-information-outline'" :color="e.code === 'signal_cleared' ? 'success' : LEVEL_COLOR[e.level]" size="18" />
+            <v-icon :icon="e.signal ? SIGNAL_ICON[e.signal] : LOG_ICON[e.code] ?? (e.kind === 'person' ? 'mdi-account' : 'mdi-information-outline')" :color="e.code === 'signal_cleared' ? 'success' : LEVEL_COLOR[e.level]" size="18" />
             <div class="co-log__body text-body-2">
               {{ entry(e) }}
               <v-chip size="x-small" variant="outlined" class="ml-1">{{ t(`coordinator.kind.${e.kind}`) }}</v-chip>
@@ -184,6 +224,8 @@ const stateChip = computed(() =>
 .co-phase__title { overflow-wrap: anywhere; }
 .co-phase__meta { display: flex; gap: 12px; flex-wrap: wrap; }
 .co-row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.co-phase__chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.co-asks { display: grid; gap: 8px; }
 .co-signal { display: flex; gap: 6px; align-items: flex-start; }
 .co-split { display: grid; grid-template-columns: 1fr 2fr; gap: 16px; align-items: start; }
 .co-log { list-style: none; padding: 0; margin: 0; }

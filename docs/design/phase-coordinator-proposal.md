@@ -1,8 +1,11 @@
 # Phase coordinator: an AI that runs a phased work item the way a lead engineer would (proposal)
 
 Status: **approved as recommended (D1-D11). Phase A ("watch") shipped in 1.57.0**: the coordinator loop, the panel,
-health signals, the daily digest and the settings (§11's `coordinator_runs` table is `coordinator_states`). It only
-observes. Phases B to D (§11) are not built yet. Main was at 1.56.0 when this proposal was written.
+health signals, the daily digest and the settings (§11's `coordinator_runs` table is `coordinator_states`). **Phase B
+("act and ask") shipped in 1.59.0**: nudge, re-queue, move and hold within the D7 limits, questions with choices and a
+recommendation (D5), and split or send back on a person's answer. Questions use their own table
+(`coordinator_questions`) and a To-do section rather than the proposals inbox of §5, because they go to the developer
+as well as the PM and have choices beyond accept and reject. Phases C and D (§11) are not built yet. Main was at 1.56.0 when this proposal was written.
 
 Owner request: "feel I want dev phase as intelligence as Orca"
 

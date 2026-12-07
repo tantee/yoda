@@ -171,16 +171,16 @@ day, on in auto-assign projects and opt-in in propose projects; people confirm e
 ### The AI coordinator (1.57)
 
 The AI coordinator watches items developed in phases and tells the PMs and SAs when something is stuck. The
-[staff guide](staff.md#the-ai-coordinator-watching-phases-157) covers what it watches. In this release it only
-observes. It never acts on its own, and it makes no AI calls.
+[staff guide](staff.md#the-ai-coordinator-watching-phases-157) covers what it watches. In 1.57 it only
+observed; since 1.59 it also acts and asks (below).
 
 - **Switching it on.** It is off in every project. A project's PM (or an admin) switches it on in the project's **AI**
   tab.
 - **Department settings.** Under **Settings → AI → ผู้ประสานงาน AI**:
   - **Spending caps per item.** The defaults are 15 USD of AI and 600 runner minutes, counted over the item and its
     phases. AI calls about the item with no task, such as phase planning, count too. A project can set lower caps,
-    never higher. A department cap of 0 means no cap; a project can then set any cap, or 0. In this release a cap only
-    warns: at 80% of the cap, and again when the cap is reached.
+    never higher. A department cap of 0 means no cap; a project can then set any cap, or 0. A cap warns at 80%, and
+    again when it is reached; since 1.59 a reached cap also stops the coordinator's actions and questions.
   - **Kill switch (ปิดทุกโครงการ).** Stops the coordinator in every project at once: no checks, no notifications, no
     digest. Projects keep their own switch, so turning the kill switch off brings them back as they were. The planners
     of each watched item then get one summary of what is open, not a message per problem.
@@ -193,6 +193,30 @@ observes. It never acts on its own, and it makes no AI calls.
   - `coordinator-sweep` checks every watched item every 10 minutes.
   - `coordinator-tick` checks one item when its phases change.
   - `coordinator-digest` sends the daily digest at 17:30 Bangkok time, like the other scheduled jobs.
+
+### The AI coordinator acts and asks (1.59)
+
+Since 1.59 the coordinator also acts within limits and asks people; the
+[staff guide](staff.md#the-ai-coordinator-acting-and-asking-159) describes what it does.
+
+- **Limits (fixed).** 2 re-queues per phase in 24 hours, 2 runner moves per phase, 2 re-plans (splits) per item, and at
+  most 5 open questions per item. A question reminds after 24 hours and moves to the PM after 48; it never answers
+  itself.
+- **Autonomy.** A project's autonomy setting decides moves: **auto-assign** moves work off a runner that is gone; **propose**
+  asks the PM first. Splits and send-backs are always asked. Merge, release and tag are never done by the coordinator.
+- **What stops it.** The kill switch, a pause on the item, and a reached spending cap all stop every action and
+  question. With a cap reached it keeps watching and reporting. Answers are refused while the kill switch is on. When
+  the kill switch goes on, a project turns it off, or an item closes or is no longer watched, its open questions are
+  withdrawn and its phase holds and hand-overs end (at once on the switch, otherwise at the next 10-minute sweep, which
+  runs even while it is stopped), so no phase stays closed to runners.
+- **AI.** Only a stuck phase's recommendation (and a split draft) uses the AI, through the gateway as the `coordinator`
+  feature, billed to the item. The AI can only pick one of the offered choices; the server checks it and otherwise uses
+  the rules. Projects marked **do not send to AI** get the rules only. Sensitive items are never watched.
+- **Holds.** A held phase's tasks are not offered to runners and cannot be claimed (`phase_on_hold`). A phase a person
+  took over is closed to other runners the same way (`phase_taken_over`) until a PM, SA or the stream lead gives it back.
+- **Audit.** Actions and answers are in the coordinator's log and on the item's timeline as
+  `work_item.coordinator_acted`, `work_item.coordinator_asked` and `work_item.coordinator_answered`. Runs it released
+  carry the reason `coordinator_retry` or `coordinator_move`.
 
 ### Agent presets
 

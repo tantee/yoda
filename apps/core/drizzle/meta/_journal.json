@@ -519,6 +519,13 @@
       "when": 1796617455790,
       "tag": "0073_agenda_decks_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1796620489327,
+      "tag": "0074_coordinator_act",
+      "breakpoints": true
     }
   ]
 }

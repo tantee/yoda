@@ -1,4 +1,4 @@
-import { CoordinatorPauseInput, DepartmentCoordinator, ProjectCoordinator, ProjectCoordinatorView } from '@yoda/shared'
+import { CoordinatorAnswerInput, CoordinatorHoldInput, CoordinatorPauseInput, DepartmentCoordinator, ProjectCoordinator, ProjectCoordinatorView } from '@yoda/shared'
 import { eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -6,13 +6,15 @@ import type { FastifyRequest } from 'fastify'
 import { forbidden, HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
 import { departmentSettings, projects, settingsAudit } from '../db/schema.js'
-import { aboveDepartment, departmentCoordinator, getCoordinatorView, markRestart, projectCoordinator, queueProjectTicks, setPaused } from '../coordinator/service.js'
+import { aboveDepartment, coordinatorTidy, departmentCoordinator, getCoordinatorView, markRestart, projectCoordinator, queueProjectTicks, setPaused } from '../coordinator/service.js'
+import { answerQuestion, forwardQuestion, giveBackPhase, myQuestions, setPhaseHold } from '../coordinator/act.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
 import { actorOf } from './admin-settings.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
+const PhaseParams = z.object({ id: z.string().uuid(), phaseId: z.string().uuid() })
 
 /** A settings audit row (who, from where, before and after), in the change's transaction; never depends on the settings store. */
 async function audit(tx: Tx, request: FastifyRequest, action: string, key: string, newValue: object): Promise<void> {
@@ -46,6 +48,52 @@ export function coordinatorRoutes(app: FastifyInstance): void {
     })
   }
 
+  // Phase B: a planner holds or resumes one phase (no runner takes its tasks while it is held).
+  for (const [path, hold] of [['hold', true], ['resume', false]] as const) {
+    app.post(`/work-items/:id/coordinator/phases/:phaseId/${path}`, async (request) => {
+      requireStaff(request)
+      const { id, phaseId } = PhaseParams.parse(request.params)
+      const { reason } = CoordinatorHoldInput.parse(request.body ?? {})
+      const me = request.me
+      await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => setPhaseHold(ctx, me, id, phaseId, hold, reason))
+      return getCoordinatorView(db(), me, id)
+    })
+  }
+
+  // A planner gives a phase a person took over back to the coordinator and the runners.
+  app.post('/work-items/:id/coordinator/phases/:phaseId/give-back', async (request) => {
+    requireStaff(request)
+    const { id, phaseId } = PhaseParams.parse(request.params)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => giveBackPhase(ctx, me, id, phaseId))
+    return getCoordinatorView(db(), me, id)
+  })
+
+  // The coordinator's questions: answered (or handed to the PM) by the person asked, or a planner. Not while the
+  // department's kill switch is on: nothing the coordinator set up is carried out then.
+  app.post('/coordinator/questions/:id/answer', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = CoordinatorAnswerInput.parse(request.body ?? {})
+    if ((await departmentCoordinator(db())).killSwitch) throw new HttpError(409, { error: 'invalid_state', reason: 'coordinator_stopped' })
+    const me = request.me
+    // `withdrawn`: the question no longer applied (a move whose runner came back), so nothing was done.
+    return runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => answerQuestion(ctx, me, id, body))
+  })
+
+  app.post('/coordinator/questions/:id/forward', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => forwardQuestion(ctx, me, id))
+    return { ok: true }
+  })
+
+  app.get('/me/coordinator-questions', async (request) => {
+    requireStaff(request)
+    return myQuestions(db(), request.me)
+  })
+
   app.get('/projects/:id/coordinator', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
@@ -76,6 +124,8 @@ export function coordinatorRoutes(app: FastifyInstance): void {
         await queueProjectTicks(ctx, id)
       }
     })
+    // Turned off: its questions are withdrawn and its holds end now, not at the next sweep.
+    await coordinatorTidy(app.deps, id)
     return ProjectCoordinatorView.parse({ project: await projectCoordinator(db(), id), department: await departmentCoordinator(db()), canManage: true })
   })
 
@@ -96,6 +146,7 @@ export function coordinatorRoutes(app: FastifyInstance): void {
       // Back on: the next sweep sends one summary per item, not what piled up while it was off.
       if (before.killSwitch && !body.killSwitch) await markRestart(tx, null)
     })
+    if (body.killSwitch) await coordinatorTidy(app.deps)
     return departmentCoordinator(db())
   })
 }
