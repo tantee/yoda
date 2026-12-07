@@ -70,14 +70,27 @@ async function load() {
     loadFailure.value = e
   }
 }
+/** The question the related decisions were found for: they depend on it only. */
+let relatedFor: string | null = null
 async function loadMore() {
-  const [m, r, f] = await Promise.all([
+  // Related decisions are a knowledge search with an embedding call (the page's one slow request): found once per
+  // question, not again on every vote or comment, and never holding up the meetings and files (1.62).
+  const question = d.value?.question ?? null
+  if (question !== null && question !== relatedFor) {
+    relatedFor = question
+    void api<RelatedDecision[]>(`/discussions/${id}/related-decisions`)
+      .then((r) => {
+        if (relatedFor === question) related.value = r
+      })
+      .catch(() => {
+        if (relatedFor === question) relatedFor = null
+      })
+  }
+  const [m, f] = await Promise.all([
     api<AgendaItem[]>(`/discussions/${id}/agenda-items`).catch(() => meetings.value),
-    api<RelatedDecision[]>(`/discussions/${id}/related-decisions`).catch(() => related.value),
     api<typeof files.value>(`/discussions/${id}/files`).catch(() => files.value),
   ])
   meetings.value = m
-  related.value = r
   files.value = f
 }
 async function added(item: AgendaItem) {
