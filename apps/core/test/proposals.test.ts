@@ -314,8 +314,8 @@ describe('proposals', () => {
         onBehalfOf: nurse.id,
       }),
     )
-    // PMs (of any project) and admins see it; others do not.
-    expect((await todo(pm)).proposals.map((x) => x.id)).toEqual([id])
+    // PMs (of any project) and admins see it; others do not. A requester's own intake names them as the requester.
+    expect((await todo(pm)).proposals.map((x) => [x.id, x.requesterName])).toEqual([[id, 'nurse1']])
     expect((await todo(dev)).proposals).toEqual([])
     expect((await decide(outsider, id, { decision: 'accept', projectId: p })).statusCode).toBe(404)
     const missing = await decide(pm, id)

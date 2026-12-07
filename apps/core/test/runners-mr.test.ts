@@ -120,6 +120,7 @@ afterEach(async () => {
 describe('openMergeRequest', () => {
   it('opens the MR in GitLab with Closes #<iid>, links the row and stores the branch on the run', async () => {
     const runId = await claim()
+    fake.branchShas.set(branch, 'A'.repeat(40))
     const out = await open(runId, { description: 'Changes the parser. <!-- yoda:fake -->' })
     const [mr] = fake.mergeRequests.get(GL_PROJECT)!
     expect(mr).toMatchObject({ source_branch: branch, target_branch: 'main', title: 'Fix lab report', remove_source_branch: true })
@@ -127,6 +128,8 @@ describe('openMergeRequest', () => {
     expect(out).toEqual({ mrIid: mr!.iid, url: mr!.web_url })
     const rows = await mrRows()
     expect(rows).toEqual([expect.objectContaining({ repoId, mrIid: mr!.iid, workItemId: itemId, state: 'opened', sourceBranch: branch, url: mr!.web_url })])
+    // GitLab's answer carries the head: the coordinator's review and the release gate need not wait for the webhook.
+    expect(rows[0]!.headSha?.toLowerCase()).toBe('a'.repeat(40))
     expect((await runRow(runId)).branch).toBe(branch)
     const db = await testDb()
     const [ev] = await db.select().from(events).where(eq(events.type, 'code.mr_requested'))

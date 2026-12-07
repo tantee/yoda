@@ -242,6 +242,23 @@ describe('merge request effects', () => {
       expect(await pendingAdvance(id)).toHaveLength(1)
     })
 
+    it("an MR a runner opened for an attempt its own result accepted never accepts the rework (1.61.1)", async () => {
+      const id = await itemInDev()
+      const impl = (await latest(id, 'implement'))!
+      // The runner's submit won the race with the MR effect: the attempt is accepted by its result, not by the MR.
+      await submit(id, 'implement', dev, { text: 'แก้ query แล้ว' })
+      await mrHook({ workItemId: id })
+      const mr = await mrRow(5)
+      await app.deps.db.insert(events).values({ type: 'code.mr_requested', projectId, workItemId: id, taskId: impl.id, actorKind: 'system', payload: { mergeRequestId: mr.id, mrIid: 5 } })
+      await submit(id, 'draft-tests', dev, { text: 'กรณีทดสอบ' })
+      await submit(id, 'review-code', dev, { text: 'ต้องแก้ query', decision: 'changes' })
+      expect((await attempts(id, 'implement')).map((t) => t.state)).toEqual(['accepted', 'open'])
+      // A reconcile re-runs the open MR's effect (queued when the new attempt is created): the rework stays open.
+      await rerun(5)
+      expect((await attempts(id, 'implement')).map((t) => t.state)).toEqual(['accepted', 'open'])
+      expect(await accepted(id, 'mr_opened_in_gitlab')).toHaveLength(0)
+    })
+
     it('rework in a new MR: its opening accepts the new attempt, its merge approves the new review', async () => {
       const id = await itemInDev()
       await mrHook({ workItemId: id })

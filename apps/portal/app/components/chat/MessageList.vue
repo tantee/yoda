@@ -159,7 +159,7 @@ function onScroll() {
                 <span class="text-caption text-medium-emphasis">{{ t('chat.newTopicHint') }}</span>
                 <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-chat-plus-outline" data-testid="chat-new-topic-start" @click="emit('newConversation')">{{ t('chat.newTopicStart') }}</v-btn>
               </div>
-              <div v-else class="message-text"><template v-for="(p, i) in segments(text(m))" :key="i"><span v-if="'chip' in p" class="message-chip"><v-icon :icon="p.kind === 'image' ? 'mdi-image-outline' : 'mdi-file-outline'" size="12" aria-hidden="true" />{{ p.chip.slice(1, -1) }}</span><template v-else>{{ p.text }}</template></template></div>
+              <div v-if="m.authorKind !== 'ai'" class="message-text"><template v-for="(p, i) in segments(text(m))" :key="i"><span v-if="'chip' in p" class="message-chip"><v-icon :icon="p.kind === 'image' ? 'mdi-image-outline' : 'mdi-file-outline'" size="12" aria-hidden="true" />{{ p.chip.slice(1, -1) }}</span><template v-else>{{ p.text }}</template></template></div>
               <div v-if="failureOf(m)" class="failure-actions" data-testid="chat-failure-actions">
                 <v-btn
                   v-if="retryText(m) && m.id === messages.at(-1)?.id"

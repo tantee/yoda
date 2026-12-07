@@ -57,7 +57,7 @@ export function byPriority(rows: TaskWithContext[]): TaskWithContext[] {
     .map(x => x.t)
 }
 
-export type Waiting = 'drafting' | 'failed' | 'runner' | 'ai' | 'proposed' | 'assignee'
+export type Waiting = 'drafting' | 'failed' | 'runner' | 'result' | 'ai' | 'proposed' | 'assignee'
 
 /** What a confirmation row waits for ("สิ่งที่รออยู่"). */
 export function waitingOf(t: TaskWithContext): Waiting {

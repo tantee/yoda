@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -34,7 +35,7 @@ export class FakeGitLab {
   /** Related merge requests by `<projectId>/<issueIid>`. */
   readonly related = new Map<string, FakeMergeRequest[]>()
   /** MRs opened through the API, by project. */
-  readonly mergeRequests = new Map<number, (FakeMergeRequest & { target_branch: string; remove_source_branch: boolean })[]>()
+  readonly mergeRequests = new Map<number, (FakeMergeRequest & { target_branch: string; remove_source_branch: boolean; sha?: string })[]>()
   /** Branches that exist (were pushed), by project; MRs can only be opened from these. */
   readonly branches = new Map<number, Set<string>>()
   /** Environments by project, each with its last deployment (`GET …/environments[/:id]`). */
@@ -43,6 +44,10 @@ export class FakeGitLab {
   readonly commits = new Map<string, Set<string>>()
   /** An MR's head and changed files (`GET …/merge_requests/:iid`, `…/diffs`), by `<projectId>/<iid>`. */
   readonly mrHeads = new Map<string, { sha: string; files: string[] }>()
+  /** The head a new merge request reports for its source branch (a hash of the branch when unset). */
+  readonly branchShas = new Map<string, string>()
+  /** `GET …/repository/compare` answers with these diffs when set (404 otherwise, as before). */
+  compareDiffs: { old_path: string; new_path: string; new_file?: boolean; diff?: string }[] | null = null
   /** Approvals given (`POST …/merge_requests/:iid/approve`), by `<projectId>/<iid>`, with the sha sent. */
   readonly approvals = new Map<string, (string | null)[]>()
   /** Repository files by project id, path → text (`repository/files`, `repository/tree`, `search?scope=blobs`). */
@@ -136,6 +141,10 @@ export class FakeGitLab {
       target_branch: b.target_branch,
       description: b.description ?? '',
       remove_source_branch: b.remove_source_branch ?? false,
+      // Opened from a branch of the same project (the fake models no forks).
+      source_project_id: project.id,
+      // GitLab answers with the source branch's head; the fake has no git, so a stable stand-in per branch.
+      sha: this.branchShas.get(b.source_branch) ?? createHash('sha1').update(`${project.id}:${b.source_branch}`).digest('hex'),
     }
     this.mergeRequests.set(project.id, [...list, mr])
     return send(201, mr)
@@ -191,7 +200,12 @@ export class FakeGitLab {
         this.approvals.set(k, [...(this.approvals.get(k) ?? []), sha])
         return send(201, { approved: true })
       }
-      if (!head) return send(404, { message: '404 Not found' })
+      if (!head) {
+        // A merge request opened through the fake (no head set by a test): read back as GitLab answers it.
+        const mr = this.mergeRequests.get(project.id)?.find((m) => String(m.iid) === parts[3])
+        if (mr && parts.length === 4 && method === 'GET') return send(200, { ...mr, diff_refs: { head_sha: mr.sha } })
+        return send(404, { message: '404 Not found' })
+      }
       if (parts.length === 4 && method === 'GET') return send(200, { iid: Number(parts[3]), sha: head.sha, diff_refs: { head_sha: head.sha } })
       if (parts.length === 5 && parts[4] === 'diffs' && method === 'GET') {
         const page = Number(new URL(rawUrl, 'http://x').searchParams.get('page') ?? 1)
@@ -199,6 +213,7 @@ export class FakeGitLab {
         return send(200, all.slice((page - 1) * 100, page * 100))
       }
     }
+    if (parts[2] === 'repository' && parts[3] === 'compare' && method === 'GET' && this.compareDiffs) return send(200, { diffs: this.compareDiffs, commits: [], compare_timeout: false })
     if (parts[2] === 'repository' && parts[3] === 'files' && parts[4] && method === 'GET') {
       const text = this.files.get(project.id)?.get(decodeURIComponent(parts[4].split('?')[0]!))
       if (text === undefined) return send(404, { message: '404 File Not Found' })

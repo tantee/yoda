@@ -394,6 +394,7 @@ export async function tasksWithContext(
         kind: null,
         title: { th: 'สรุปคำขอจากผู้ช่วย AI (ผู้ขอยืนยันแล้ว)', en: 'AI intake summary (confirmed by the requester)' },
         executor: 'ai',
+        byViewer: false,
         result: { text: r.intake.text, attachmentIds: [], confidence: r.intake.confidence, missing: r.intake.missing },
         attachments: [],
       })
@@ -410,6 +411,7 @@ export async function tasksWithContext(
         kind: depDef ? taskOutput(depDef, depTask) : null,
         title: depTask.title,
         executor: dep.executor as TaskInput['executor'],
+        byViewer: !!viewer && dep.assigneeId === viewer.id,
         // A requester never learns the ids of staff files they cannot see.
         result: requesterView ? { ...forRequesterResult(result), attachmentIds: visibleIds(result.attachmentIds, depFiles) } : result,
         attachments: depFiles,

@@ -45,7 +45,7 @@ export const Proposal = z.object({
   onBehalfOfId: uuid.nullable(),
   decidedById: uuid.nullable(),
   decidedByName: z.string().nullable(),
-  /** `create_work_item`: the display name of the person named as requester in the payload (null when none). */
+  /** `create_work_item`: the display name of the requester: the one named in the payload, else the person it was proposed for. */
   requesterName: z.string().nullable().default(null),
   createdAt: z.string(),
   decidedAt: z.string().nullable(),

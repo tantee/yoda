@@ -50,7 +50,7 @@ const LOOKS = {
   health: { on_track: dot('success'), at_risk: dot('warning'), blocked: dot('error') },
   aiStatus: { drafting: spin('ai'), failed: icon('error', 'mdi-alert-circle-outline') },
   aiDraft: { low: icon('warning', 'mdi-gauge-low'), normal: icon('ai', 'mdi-creation-outline') },
-  waiting: { runner: icon('neutral', 'mdi-server-network-outline'), ai: icon('ai', 'mdi-creation-outline') },
+  waiting: { runner: icon('neutral', 'mdi-server-network-outline'), result: icon('warning', 'mdi-inbox-arrow-down-outline'), ai: icon('ai', 'mdi-creation-outline') },
   run: {
     running: spin('info'),
     succeeded: icon('success', 'mdi-check'),

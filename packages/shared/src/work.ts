@@ -675,6 +675,8 @@ export const TaskInput = z.object({
   kind: TaskOutput.nullable().default(null),
   title: LocalizedText,
   executor: TaskExecutor,
+  /** The viewer did this input's task: an approval's ทำได้ดี never goes to its giver (the portal offers it only for others' work). */
+  byViewer: z.boolean().default(false),
   result: TaskResult,
   attachments: z.array(Attachment),
 })

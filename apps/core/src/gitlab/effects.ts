@@ -1,5 +1,5 @@
 import { ACTIVE_TASK_STATES, type TemplateStep } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
 import { agentRuns, events, mergeRequests, projectRepos, tasks, workItemRepos } from '../db/schema.js'
 import type { JobRun } from '../jobs/queue.js'
@@ -14,8 +14,8 @@ import { implementTask } from './webhook.js'
  * Job `gitlab-mr-effect` `{ id: mergeRequestRowId }`: what an MR's state means for the work item it is linked
  * to now (a relinked MR acts on its current work item only). Runs as the system and goes through the engine.
  * - opened / merged: the step's active code-change task is accepted with the MR links (reason
- *   `mr_opened_in_gitlab`). An opened MR does so at most once per work item: the rework a reviewer asks for
- *   afterwards waits for a new MR, or for the merge. A merged MR accepts the attempt only when the merge is newer
+ *   `mr_opened_in_gitlab`). An opened MR does so at most once per work item (an MR an earlier attempt's run opened counts
+ *   as done so too): the rework a reviewer asks for afterwards waits for a new MR, or for the merge. A merged MR accepts the attempt only when the merge is newer
  *   than the attempt (rework pushed to the same MR, then merged), so replaying an old merge accepts nothing.
  * - merged, and every repo of the item has a merged MR: the active review of the code-change task is approved
  *   (reason `merged_in_gitlab`). Only a merge newer than that review counts, so replaying an old merge never
@@ -88,7 +88,7 @@ async function mrEffect(ctx: WorkCtx, mergeRequestId: string): Promise<void> {
     const accepts =
       mr.state === 'merged'
         ? await mergedAfter(tx, item.id, mr.id, impl.id)
-        : !mr.draft && !(await acceptedImplementBefore(tx, item.id, mr.id)) && !(await testsFailingEvent(tx, impl.id))
+        : !mr.draft && !(await acceptedImplementBefore(tx, item.id, mr.id, impl.id)) && !(await testsFailingEvent(tx, impl.id))
     if (accepts) {
       implementAccepted = await acceptTaskAsSystem(
         ctx,
@@ -172,17 +172,23 @@ async function releaseMergeOf(tx: Tx, workItemId: string, mergeRequestId: string
   return row?.releaseId ? { releaseId: row.releaseId, by: row.by } : null
 }
 
-/** This MR already accepted a code-change attempt of the work item. */
-async function acceptedImplementBefore(tx: Tx, workItemId: string, mergeRequestId: string): Promise<boolean> {
+/**
+ * This MR already delivered an earlier code-change attempt of the work item: it accepted one, or an earlier attempt's
+ * run opened it (`code.mr_requested`; that run's own result may have accepted the attempt first). Either way its
+ * opening says nothing about the rework a reviewer asked for since.
+ */
+async function acceptedImplementBefore(tx: Tx, workItemId: string, mergeRequestId: string, taskId: string): Promise<boolean> {
   const [row] = await tx
     .select({ id: events.id })
     .from(events)
     .where(
       and(
         eq(events.workItemId, workItemId),
-        eq(events.type, 'task.accepted'),
-        eq(events.reason, 'mr_opened_in_gitlab'),
         sql`${events.payload}->>'mergeRequestId' = ${mergeRequestId}`,
+        or(
+          and(eq(events.type, 'task.accepted'), eq(events.reason, 'mr_opened_in_gitlab')),
+          and(eq(events.type, 'code.mr_requested'), sql`${events.taskId} is distinct from ${taskId}::uuid`),
+        ),
       ),
     )
     .limit(1)

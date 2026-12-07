@@ -8,7 +8,7 @@ import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 import { checklistCases } from '~/utils/testCases'
 import { checkItems, formViewOf, galleryImages, implementerIsPerson, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
-import { kudosPayload as kudosToSend, type KudosDraft } from '~/utils/motivation'
+import { kudosPayload as kudosToSend, mayPraise, type KudosDraft } from '~/utils/motivation'
 
 // The trail comes from the task itself (staff: project › work item; requesters: their request).
 definePageMeta({ crumbs: [] })
@@ -307,7 +307,7 @@ async function approveNow() {
  */
 const kudos = ref<KudosDraft>({ on: false, tags: [], note: '' })
 const kudosKind = computed<'kudos' | 'thanks'>(() => (staff.value ? 'kudos' : 'thanks'))
-const canPraise = computed(() => isDecision.value && (!staff.value || (task.value?.inputs ?? []).some(i => i.executor === 'human')))
+const canPraise = computed(() => isDecision.value && mayPraise(staff.value, task.value?.inputs ?? []))
 const kudosPayload = computed(() => (canPraise.value ? kudosToSend(kudos.value) : null))
 watch(() => task.value?.id, () => {
   kudos.value = { on: false, tags: [], note: '' }
@@ -445,6 +445,7 @@ useLiveEvents((e) => {
             <div v-if="task.run || waitingFor(task) === 'runner'" class="d-flex align-center flex-wrap ga-2" data-testid="run-status">
               <RunnerRunChip v-if="task.run" :run="task.run" />
               <StatusChip v-if="waitingFor(task) === 'runner'" kind="waiting" value="runner" data-testid="waiting-runner" />
+              <StatusChip v-else-if="waitingFor(task) === 'result'" kind="waiting" value="result" data-testid="waiting-result" />
               <span v-if="waitingFor(task) === 'runner' && task.waitReasons?.length" class="text-body-2 text-medium-emphasis" data-testid="waiting-reason">{{ waitSummary({ reasons: task.waitReasons, state: 'queued' }, t) }}</span>
             </div>
           </div>
