@@ -57,10 +57,12 @@ type WaitingTask = Pick<Task, 'executor' | 'assigneeId' | 'state' | 'aiStatus' |
  * not waiting. A parked run whose question was decided waits for a runner again; without `parked` (an older
  * core) a parked run counts as still waiting on its question.
  */
-export function waitingFor(t: WaitingTask): 'runner' | 'ai' | null {
+export function waitingFor(t: WaitingTask): 'runner' | 'result' | 'ai' | null {
   if (t.executor !== 'ai' || t.assigneeId || t.state !== 'open' || t.aiStatus) return null
   if (t.capability && RUNNER_CAPS.includes(t.capability)) {
     if (t.run?.state === 'running') return null
+    // A workflow agent step whose run finished: its result waits for a person to keep it (เก็บไว้), not for a runner.
+    if (t.run?.state === 'succeeded') return 'result'
     if (t.run?.state === 'parked' && t.parked !== false) return null
     return 'runner'
   }

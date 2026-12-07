@@ -55,6 +55,9 @@ describe('waitingFor', () => {
       expect(waitingFor({ ...task, run: { state, runnerName: 'r', heartbeatAt: '2026-11-25T10:00:00Z', branch: null } })).toBe('runner')
     }
   })
+  it("a finished run on a step still open waits for a person to keep its result, not for a runner", () => {
+    expect(waitingFor({ ...task, run: { state: 'succeeded', runnerName: 'r', heartbeatAt: '2026-11-25T10:00:00Z', branch: null } })).toBe('result')
+  })
   it('a running or parked run is not waiting (the run chip says so)', () => {
     for (const state of ['running', 'parked'] as const) {
       expect(waitingFor({ ...task, run: { state, runnerName: 'r', heartbeatAt: '2026-11-25T10:00:00Z', branch: null } })).toBeNull()

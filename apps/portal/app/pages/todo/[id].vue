@@ -445,6 +445,7 @@ useLiveEvents((e) => {
             <div v-if="task.run || waitingFor(task) === 'runner'" class="d-flex align-center flex-wrap ga-2" data-testid="run-status">
               <RunnerRunChip v-if="task.run" :run="task.run" />
               <StatusChip v-if="waitingFor(task) === 'runner'" kind="waiting" value="runner" data-testid="waiting-runner" />
+              <StatusChip v-else-if="waitingFor(task) === 'result'" kind="waiting" value="result" data-testid="waiting-result" />
               <span v-if="waitingFor(task) === 'runner' && task.waitReasons?.length" class="text-body-2 text-medium-emphasis" data-testid="waiting-reason">{{ waitSummary({ reasons: task.waitReasons, state: 'queued' }, t) }}</span>
             </div>
           </div>

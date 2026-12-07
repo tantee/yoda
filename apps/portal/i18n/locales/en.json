@@ -2086,6 +2086,7 @@
     },
     "waiting": {
       "runner": "Waiting for a runner",
+      "result": "Runner result waits to be kept",
       "ai": "Waiting for AI"
     },
     "run": {

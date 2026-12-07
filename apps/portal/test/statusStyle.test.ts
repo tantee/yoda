@@ -33,7 +33,7 @@ const DOMAINS: Record<StatusKind, readonly string[]> = {
   health: Health.options,
   aiStatus: ['drafting', 'failed'],
   aiDraft: ['low', 'normal'],
-  waiting: ['runner', 'ai'],
+  waiting: ['runner', 'result', 'ai'],
   run: AgentRunState.options,
   agentTask: AgentTaskState.options,
   runner: ['active', 'paused', 'revoked'],

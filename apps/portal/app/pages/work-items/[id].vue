@@ -506,6 +506,7 @@ useLiveEvents((e) => {
                           >{{ t('runners.session.open') }}</v-btn>
                           <StatusChip v-if="waitingFor(task) === 'runner'" kind="waiting" value="runner" size="x-small" data-testid="waiting-runner" />
                           <span v-if="waitingFor(task) === 'runner' && task.waitReasons?.length" class="text-caption" data-testid="waiting-reason">{{ waitSummary({ reasons: task.waitReasons, state: 'queued' }, t) }}</span>
+                          <StatusChip v-else-if="waitingFor(task) === 'result'" kind="waiting" value="result" size="x-small" data-testid="waiting-result" />
                           <StatusChip v-else-if="waitingFor(task) === 'ai'" kind="waiting" value="ai" size="x-small" data-testid="waiting-ai" />
                           <AiStatus v-if="task.aiStatus" :task="task" :can-retry="canManage && isActive" :can-override="(canManage || isDev) && isActive" @retried="load" />
                         </div>
