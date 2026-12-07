@@ -6549,6 +6549,7 @@
       "next": "Next:"
     },
     "briefing": {
+      "withheldWhy": "Fix a reported defect. Its details are in the defect report (kept separately, not sent to AI).",
       "staff": {
         "title": "Task brief",
         "what": "What to do",

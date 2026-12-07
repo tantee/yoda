@@ -59,6 +59,12 @@ export const DEFECT_WITHHELD_DESCRIPTION = {
   en: '[Defect report: text kept separately, not sent to AI]',
 } as const
 
+/** Whether a work item description is the withheld-text marker of a sensitive defect (it says nothing about the work). */
+export function isDefectWithheldDescription(text: string | null | undefined): boolean {
+  const t = (text ?? '').trim()
+  return t.startsWith(DEFECT_WITHHELD_DESCRIPTION.th) || t.startsWith(DEFECT_WITHHELD_DESCRIPTION.en)
+}
+
 // --- Enums and limits ----------------------------------------------------------------------------------------
 
 export const DefectSeverity = z.enum(['blocker', 'critical', 'major', 'minor', 'trivial'])

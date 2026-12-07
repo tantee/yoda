@@ -181,7 +181,7 @@ const howSteps = computed(() => {
 })
 const briefing = computed(() =>
   task.value
-    ? plainBriefing(task.value, { description: staff.value ? workItem.value?.description : null, items: items.value, how: howSteps.value, locale: locale.value })
+    ? plainBriefing(task.value, { description: staff.value ? workItem.value?.description : null, items: items.value, how: howSteps.value, locale: locale.value, withheldWhy: t('taskView.briefing.withheldWhy') })
     : null,
 )
 const exampleText = computed(() => {

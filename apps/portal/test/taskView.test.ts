@@ -1,4 +1,4 @@
-import type { RequirementsData, TaskInput, TaskWithContext } from '@yoda/shared'
+import { DEFECT_WITHHELD_DESCRIPTION, type RequirementsData, type TaskInput, type TaskWithContext } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { checkItems, draftInForm, firstParagraph, formViewOf, initialViewData, mergeDraft, nextAction, plainBriefing, questionsOf } from '../app/utils/taskView'
 
@@ -113,5 +113,10 @@ describe('plainBriefing', () => {
     expect(b).toEqual({ what: 'ทำสิ่งนี้', why: 'ลดเวลารอเตียง', doneWhen: ['ก'], how: ['อ่าน'], sources: [{ key: 'draft-requirements', title: 'ร่างข้อกำหนด', kind: 'requirements' }] })
     expect(firstParagraph('a'.repeat(500), 10)).toHaveLength(10)
     expect(firstParagraph(null)).toBe('')
+  })
+  it("a sensitive defect's withheld-text marker is not its purpose: a neutral line instead (1.62)", () => {
+    const marker = `${DEFECT_WITHHELD_DESCRIPTION.th}\n${DEFECT_WITHHELD_DESCRIPTION.en}`
+    const b = plainBriefing(task(), { description: marker, items: [], how: [], locale: 'th', withheldWhy: 'NEUTRAL' })
+    expect(b.why).toBe('NEUTRAL')
   })
 })

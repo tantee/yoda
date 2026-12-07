@@ -3,6 +3,7 @@ import {
   type DesignData,
   type DesignSectionKey,
   emptyViewData,
+  isDefectWithheldDescription,
   intakeChipsFromText,
   testCasesFromRequirements,
   type Attachment,
@@ -194,12 +195,13 @@ export function firstParagraph(text: string | null | undefined, max = 400): stri
 
 export function plainBriefing(
   task: Pick<TaskWithContext, 'instructions' | 'inputs'>,
-  opts: { description?: string | null; items: readonly CheckItem[]; how: string[]; locale: string },
+  opts: { description?: string | null; items: readonly CheckItem[]; how: string[]; locale: string; withheldWhy?: string },
 ): PlainBriefing {
   const lang = opts.locale === 'en' ? 'en' : 'th'
   return {
     what: task.instructions[lang],
-    why: firstParagraph(opts.description),
+    // A sensitive defect's description is only the withheld-text marker (1.62): a neutral line says where the text is.
+    why: isDefectWithheldDescription(opts.description) ? (opts.withheldWhy ?? '') : firstParagraph(opts.description),
     doneWhen: opts.items.map(i => i.label),
     how: opts.how,
     sources: task.inputs.map(i => ({ key: i.templateTaskKey, title: i.title[lang], kind: i.kind ?? null })),
