@@ -1,24 +1,25 @@
 import { readFileSync } from 'node:fs'
 import { renderToString } from '@vue/test-utils'
-import { CoordinatorLogCode, CoordinatorSignal, NotificationKind } from '@yoda/shared'
+import { CoordinatorAction, CoordinatorAskReason, CoordinatorChoice, CoordinatorLogCode, CoordinatorLogKind, CoordinatorSignal, NotificationKind } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import CoordinatorBoard from '../app/components/workItem/CoordinatorBoard.vue'
 import CoordinatorCard from '../app/components/settings/CoordinatorCard.vue'
-import { logText, percent, signalText, timelineBars, worstLevel } from '../app/utils/coordinator'
-import { sampleView } from '../app/mockups/coordinator/sample'
+import CoordinatorAsk from '../app/components/workItem/CoordinatorAsk.vue'
+import { askText, logText, percent, signalText, timelineBars, worstLevel } from '../app/utils/coordinator'
+import { sampleActView, sampleView } from '../app/mockups/coordinator/sample'
 import { render } from './support/render'
 
-// The phase coordinator panel (phase A): docs/design/phase-coordinator-proposal.md.
+// The phase coordinator panel (phases A and B): docs/design/phase-coordinator-proposal.md.
 
 const now = new Date('2026-12-07T10:00:00.000Z')
 const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8')) as Record<string, unknown>
 const LOCALES = { th: load('th.json'), en: load('en.json') }
 const lookup = (o: unknown, key: string): unknown => key.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o)
 const NuxtLink = defineComponent({ props: { to: String }, setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()) })
-const board = (props: Record<string, unknown>) => renderToString(CoordinatorBoard, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink } } })
+const board = (props: Record<string, unknown>) => renderToString(CoordinatorBoard, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkItemCoordinatorAsk: CoordinatorAsk } } })
 
 describe('coordinator helpers', () => {
   it('the timeline spans the first start to now; phases not started have no bar', () => {
@@ -49,15 +50,22 @@ describe('coordinator helpers', () => {
     const keys = [
       ...CoordinatorSignal.options.flatMap((s) => (s.startsWith('budget') ? [`coordinator.signal.${s}.usd`, `coordinator.signal.${s}.minutes`] : [`coordinator.signal.${s}`])),
       'coordinator.signal.run_held_open', 'coordinator.state.not_watched', 'coordinator.notWatchedHint', 'coordinator.budgetUsdNoCap', 'coordinator.budgetMinutesNoCap',
-      ...CoordinatorLogCode.options.filter((c) => !c.startsWith('signal_')).map((c) => `coordinator.log.${c}`),
+      ...CoordinatorLogCode.options.filter((c) => !c.startsWith('signal_') && c !== 'acted' && c !== 'skipped').map((c) => `coordinator.log.${c}`),
+      ...CoordinatorAction.options.flatMap((a) => [`coordinator.log.acted.${a}`, `coordinator.log.acted.${a}Person`]),
+      ...['no_runner', 'question_limit', 'no_one'].map((w) => `coordinator.log.skipped.${w}`),
+      ...CoordinatorAskReason.options.flatMap((r) => [`coordinator.ask.reason.${r}`, `coordinator.ask.short.${r}`]),
+      ...CoordinatorChoice.options.flatMap((c) => [`coordinator.choice.${c}`, `coordinator.effect.${c}`]),
+      ...['propose', 'auto', 'watchOnly', 'budget'].map((a) => `coordinator.acting.${a}`),
+      ...['phaseOnHold', 'badChoice', 'questionClosed', 'questionMoot', 'plannersOnly', 'replanLimit', 'alreadyHeld', 'notHeld', 'phaseNotOpen', 'noPm', 'stopped'].map((k) => `coordinator.errors.${k}`),
+      'events.work_item.coordinator_acted', 'events.work_item.coordinator_asked', 'events.work_item.coordinator_answered', 'events.reason.coordinator_retry', 'events.reason.coordinator_move',
       'coordinator.log.raisedPhase', 'coordinator.log.raisedItem', 'coordinator.log.clearedPhase', 'coordinator.log.clearedItem',
       ...['planned', 'waiting', 'running', 'held', 'done', 'cancelled'].map((s) => `coordinator.phaseState.${s}`),
-      ...['watch', 'person', 'system'].map((k) => `coordinator.kind.${k}`),
+      ...CoordinatorLogKind.options.map((k) => `coordinator.kind.${k}`),
       ...['notOn', 'alreadyPaused', 'notPaused', 'aboveDepartment'].map((k) => `coordinator.errors.${k}`),
       'events.work_item.coordinator_paused', 'events.work_item.coordinator_resumed', 'events.project.coordinator_changed',
       ...NotificationKind.options.map((k) => `notifications.kinds.${k}`),
     ]
-    const src = ['workItem/CoordinatorBoard', 'workItem/CoordinatorPanel', 'settings/CoordinatorCard'].map((f) => readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8')).join('\n')
+    const src = ['workItem/CoordinatorBoard', 'workItem/CoordinatorPanel', 'workItem/CoordinatorAsk', 'todo/CoordinatorQuestions', 'settings/CoordinatorCard'].map((f) => readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8')).join('\n')
     keys.push(...new Set([...src.matchAll(/t\('(coordinator\.[A-Za-z.]+)'/g)].map((m) => m[1]!)))
     for (const [lang, locale] of Object.entries(LOCALES)) for (const key of keys) expect(typeof lookup(locale, key), `${lang} ${key}`).toBe('string')
   })
@@ -112,9 +120,67 @@ describe('coordinator board', () => {
     expect(html).not.toContain('<img src=x')
     expect(html).not.toContain('<script>alert')
     expect(html).toContain('&lt;img src=x')
-    for (const f of ['workItem/CoordinatorBoard', 'workItem/CoordinatorPanel', 'settings/CoordinatorCard', 'project/CoordinatorSettings']) {
+    for (const f of ['workItem/CoordinatorBoard', 'workItem/CoordinatorPanel', 'workItem/CoordinatorAsk', 'todo/CoordinatorQuestions', 'settings/CoordinatorCard', 'project/CoordinatorSettings']) {
       expect(readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8'), f).not.toMatch(/v-html|innerHTML/)
     }
+  })
+})
+
+describe('coordinator board, phase B (act and ask)', () => {
+  const ask = (props: Record<string, unknown>) => renderToString(CoordinatorAsk, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink } } })
+
+  it('log texts for actions, questions and answers; the question text carries its counts', () => {
+    const v = sampleActView(now)
+    expect(logText(v.log[0]!, String)).toMatchObject({ key: 'coordinator.log.asked', params: { phase: 3, person: 'สมชาย ใจดี' }, inner: { key: 'coordinator.ask.short.checks_failing' } })
+    expect(logText(v.log[1]!, String)).toMatchObject({ key: 'coordinator.log.acted.retry', params: { phase: 2, runner: 'lab-mac-02' } })
+    expect(logText(v.log[3]!, String)).toMatchObject({ key: 'coordinator.log.acted.movePerson', params: { name: 'วิภา ทองดี' } })
+    expect(logText(v.log[4]!, String)).toMatchObject({ key: 'coordinator.log.answered', inner: { key: 'coordinator.choice.move_now' } })
+    // Unknown values from core never become a key of their own.
+    expect(logText({ ...v.log[1]!, params: { action: '__proto__' } }, String).key).toBe('coordinator.log.acted.nudge')
+    expect(askText({ reason: 'repeated_rework', params: { attempts: 4 } })).toEqual({ key: 'coordinator.ask.reason.repeated_rework', params: expect.objectContaining({ rounds: 3 }) })
+  })
+
+  it('shows its questions with the recommended choice and why, held phases, counters and phase hold buttons', async () => {
+    const html = await board({ view: sampleActView(now) })
+    expect(html).toContain('coordinator.asks(n=1)')
+    expect(html.split('data-testid="coordinator-ask"').length - 1).toBe(2)
+    expect(html.split('data-testid="coordinator-choice"').length - 1).toBe(4)
+    expect(html).toContain('coordinator.ask.recommendedAi')
+    expect(html).toContain('data-testid="coordinator-ai-reason"')
+    expect(html).toContain('ตั้งเวลาส่งข้อความเตือน')
+    expect(html).toContain('coordinator.holdAsking')
+    expect(html).toContain('coordinator.counters(retries=1,maxRetries=2,moves=1,maxMoves=2)')
+    expect(html).toContain('data-testid="coordinator-phase-resume"')
+    expect(html).toContain('data-testid="coordinator-phase-hold"')
+    expect(html).toContain('data-testid="coordinator-answered"')
+    expect(html).toContain('coordinator.acting.propose')
+    expect(html).toContain('coordinator.log.acted.retry(')
+  })
+
+  it('a reached cap, rules only, and people who do not plan', async () => {
+    const capped = await board({ view: sampleActView(now, { acting: 'budget' }) })
+    expect(capped).toContain('data-testid="coordinator-budget-stop"')
+    expect(capped).toContain('coordinator.acting.budget')
+    const rules = await board({ view: sampleActView(now, { rulesOnly: true }) })
+    expect(rules).toContain('data-testid="coordinator-rules-only"')
+    const reader = await board({ view: sampleActView(now, { canControl: false }) })
+    expect(reader).not.toContain('coordinator-phase-hold')
+    const q = sampleActView(now).asks[0]!
+    const notMine = await ask({ ask: { ...q, canAnswer: false } })
+    expect(notMine).not.toContain('data-testid="coordinator-answer"')
+    expect(notMine).toContain('coordinator.ask.notYours')
+    const mine = await ask({ ask: q, itemTitle: 'OPD-214', projectName: 'OPD Digital' })
+    expect(mine).toContain('data-testid="coordinator-answer"')
+    expect(mine).toContain('data-testid="coordinator-forward"')
+    expect(mine).toContain('OPD-214')
+  })
+
+  it('the AI\'s reason and draft are text, never HTML', async () => {
+    const q = sampleActView(now).asks[0]!
+    const html = await ask({ ask: { ...q, aiReason: '<img src=x onerror=alert(1)>', split: { first: { title: '<script>alert(1)</script>', scope: '' }, second: { title: 'b', scope: '' } } } })
+    expect(html).not.toContain('<img src=x')
+    expect(html).not.toContain('<script>alert')
+    expect(html).toContain('&lt;img src=x')
   })
 })
 

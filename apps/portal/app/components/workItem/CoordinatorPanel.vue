@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useApi, useI18n, watch } from '#imports'
 import { errorKey } from '~/utils/errors'
-import type { CoordinatorView } from '@yoda/shared'
+import type { CoordinatorChoice, CoordinatorView } from '@yoda/shared'
 
 /**
- * The phase coordinator on a work item (ผู้ประสานงาน AI, phase A: watch). Shown to staff who see the project, only
+ * The phase coordinator on a work item (ผู้ประสานงาน AI, phases A and B). Shown to staff who see the project, only
  * when the project turned the coordinator on and the item runs in phases (`applies`). PMs, SAs and the stream lead
- * pause it (with an optional reason) or resume it. Reloads every minute while open.
+ * pause it (with an optional reason) or resume it, and hold or resume one phase; the person asked (or a planner)
+ * answers its questions or hands them to the PM. Reloads every minute while open.
  */
 const props = defineProps<{ workItemId: string }>()
 
@@ -52,6 +53,45 @@ async function act(path: 'pause' | 'resume', body: { reason?: string } = {}) {
     busy.value = false
   }
 }
+async function run(fn: () => Promise<unknown>) {
+  busy.value = true
+  error.value = ''
+  try {
+    await fn()
+  } catch (e) {
+    error.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
+const holdOpen = ref(false)
+const holdPhase = ref('')
+const holdReason = ref('')
+function openHold(phaseId: string) {
+  holdPhase.value = phaseId
+  holdReason.value = ''
+  holdOpen.value = true
+}
+const phaseUrl = (phaseId: string, path: 'hold' | 'resume') => `/work-items/${props.workItemId}/coordinator/phases/${phaseId}/${path}`
+const hold = () =>
+  run(async () => {
+    view.value = await api<CoordinatorView>(phaseUrl(holdPhase.value, 'hold'), { method: 'POST', body: { reason: holdReason.value } })
+    holdOpen.value = false
+  })
+const resumePhase = (phaseId: string) =>
+  run(async () => {
+    view.value = await api<CoordinatorView>(phaseUrl(phaseId, 'resume'), { method: 'POST', body: {} })
+  })
+const answer = (id: string, choice: CoordinatorChoice, note: string) =>
+  run(async () => {
+    await api(`/coordinator/questions/${id}/answer`, { method: 'POST', body: { choice, note } })
+    await load()
+  })
+const forward = (id: string) =>
+  run(async () => {
+    await api(`/coordinator/questions/${id}/forward`, { method: 'POST', body: {} })
+    await load()
+  })
 function openPause() {
   reason.value = ''
   pauseOpen.value = true
@@ -61,7 +101,25 @@ function openPause() {
 <template>
   <section v-if="view?.applies || error" class="mb-6" :aria-label="t('coordinator.title')" data-testid="coordinator-panel">
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" closable @click:close="error = ''">{{ error }}</v-alert>
-    <WorkItemCoordinatorBoard v-if="view?.applies" :view="view" :busy="busy" @pause="openPause" @resume="act('resume')" />
+    <WorkItemCoordinatorBoard
+      v-if="view?.applies"
+      :view="view"
+      :busy="busy"
+      @pause="openPause"
+      @resume="act('resume')"
+      @hold-phase="openHold"
+      @resume-phase="resumePhase"
+      @answer="answer"
+      @forward="forward"
+    />
+    <AppDialog v-model="holdOpen" :title="t('coordinator.holdTitle')" size="form" :busy="busy" data-testid="coordinator-hold-dialog">
+      <p class="text-body-2 mb-3">{{ t('coordinator.holdHint') }}</p>
+      <v-textarea v-model="holdReason" :label="t('coordinator.pauseReason')" rows="2" counter="500" maxlength="500" auto-grow />
+      <template #actions>
+        <v-btn variant="text" @click="holdOpen = false">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="busy" data-testid="coordinator-hold-confirm" @click="hold">{{ t('coordinator.holdPhase') }}</v-btn>
+      </template>
+    </AppDialog>
     <AppDialog v-model="pauseOpen" :title="t('coordinator.pauseTitle')" size="form" :busy="busy" data-testid="coordinator-pause-dialog">
       <p class="text-body-2 mb-3">{{ t('coordinator.pauseHint') }}</p>
       <v-textarea v-model="reason" :label="t('coordinator.pauseReason')" rows="2" counter="500" maxlength="500" auto-grow />

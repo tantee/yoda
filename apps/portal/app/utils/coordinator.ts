@@ -1,4 +1,4 @@
-import type { CoordinatorLogEntry, CoordinatorPhase, CoordinatorPhaseSignal, CoordinatorSignal, PhaseShownState } from '@yoda/shared'
+import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorPhase, CoordinatorPhaseSignal, CoordinatorSignal, PhaseShownState } from '@yoda/shared'
 
 /**
  * The phase coordinator panel (phase A, docs/design/phase-coordinator-proposal.md): pure helpers for its timeline,
@@ -58,6 +58,44 @@ export function signalText(s: { signal: CoordinatorSignal; params: Record<string
   }
 }
 
+const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
+const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back']
+const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used']
+const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over']
+const askReason = (v: unknown) => (REASONS.includes(String(v)) ? String(v) : 'retries_used')
+const choice = (v: unknown) => (CHOICES.includes(String(v)) ? String(v) : 'wait')
+
+/** The question's text: why it asks, with its counts (rounds of changes, failed checks, re-queues, moves). */
+export function askText(q: Pick<CoordinatorAsk, 'reason' | 'params'>): Text {
+  const p = q.params
+  return {
+    key: `coordinator.ask.reason.${askReason(q.reason)}`,
+    params: { runner: str(p.runner), rounds: Math.max(0, Number(p.attempts ?? 1) - 1), checks: Number(p.checks ?? 0), retries: Number(p.retries ?? 0), moves: Number(p.moves ?? 0) },
+  }
+}
+
+export const LOG_ICON: Partial<Record<CoordinatorLogEntry['code'], string>> = {
+  acted: 'mdi-robot-outline',
+  asked: 'mdi-help-circle-outline',
+  answered: 'mdi-account-check-outline',
+  reminded: 'mdi-bell-ring-outline',
+  escalated: 'mdi-arrow-up-bold-circle-outline',
+  forwarded: 'mdi-share-outline',
+  withdrawn: 'mdi-close-circle-outline',
+  phase_hold: 'mdi-hand-back-left-outline',
+  phase_resume: 'mdi-play-circle-outline',
+  skipped: 'mdi-alert-circle-outline',
+}
+
+export const CHOICE_ICON: Record<string, string> = {
+  move_now: 'mdi-swap-horizontal',
+  wait: 'mdi-timer-sand',
+  retry: 'mdi-refresh',
+  split: 'mdi-call-split',
+  send_back: 'mdi-undo-variant',
+  take_over: 'mdi-account-hard-hat-outline',
+}
+
 /** The translation key and parameters of a decision log entry. */
 export type Text = { key: string; params: Record<string, string | number> }
 export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Text } {
@@ -80,6 +118,27 @@ export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Tex
     case 'paused':
     case 'resumed':
       return { key: `coordinator.log.${e.code}`, params: { name: e.actorName ?? '' } }
+    // Phase B: what it did, asked and heard back.
+    case 'acted': {
+      const action = ACTIONS.includes(String(e.params.action)) ? String(e.params.action) : 'nudge'
+      const who = e.kind === 'person' ? 'Person' : ''
+      return { key: `coordinator.log.acted.${action}${who}`, params: { phase, runner: str(e.params.runner), minutes: Number(e.params.minutes ?? 0), name: e.actorName ?? '' } }
+    }
+    case 'asked':
+      return { key: 'coordinator.log.asked', params: { phase, person: str(e.params.person) }, inner: { key: `coordinator.ask.short.${askReason(e.params.reason)}`, params: {} } }
+    case 'answered':
+      return { key: 'coordinator.log.answered', params: { phase, name: e.actorName ?? '' }, inner: { key: `coordinator.choice.${choice(e.params.choice)}`, params: {} } }
+    case 'reminded':
+    case 'withdrawn':
+      return { key: `coordinator.log.${e.code}`, params: { phase } }
+    case 'escalated':
+    case 'forwarded':
+      return { key: `coordinator.log.${e.code}`, params: { phase, person: str(e.params.person), name: e.actorName ?? '' } }
+    case 'phase_hold':
+    case 'phase_resume':
+      return { key: `coordinator.log.${e.code}`, params: { phase, name: e.actorName ?? '' } }
+    case 'skipped':
+      return { key: `coordinator.log.skipped.${e.params.why === 'question_limit' ? 'question_limit' : e.params.why === 'no_one' ? 'no_one' : 'no_runner'}`, params: { phase, runner: str(e.params.runner) } }
     default:
       return { key: 'coordinator.log.notified', params: { n: Number(e.params.signals ?? 0), people: Number(e.params.notified ?? 0) } }
   }

@@ -9,6 +9,7 @@ import {
   type WorkflowTemplateDef,
   runnerReaches,
 } from '@yoda/shared'
+import { isHeldPhase, notHeldPhase } from '../coordinator/hold.js'
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -134,6 +135,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         visible,
         notParked,
         sql`not ${aiGaveUp}`,
+        // Coordinator phase B: a held phase waits for a person.
+        notHeldPhase,
         // D8: a follow-up waits for the runner holding its session while that one is online, for the window.
         homeAllows(nowOf(deps), blocking),
         sql`exists (
@@ -246,6 +249,8 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
           runner.capabilities.includes(tt.capability) &&
           !(await gaveUp(tx, task.id)))
     if (!eligible) throw invalidState('task_unavailable')
+    // Coordinator phase B: nobody takes work of a held phase (it waits for a person's answer or a resume).
+    if (!own && (await isHeldPhase(tx, item.id))) throw invalidState('phase_on_hold')
     // D3: a runner older than 1.45 would branch from the default branch: stream-mode code waits for a newer one.
     if (tt?.capability === 'code-change' && !runnerReaches(runner.version, RUNNER_STREAMS_VERSION) && (await baseBranchFor(tx, item))) throw invalidState('runner_too_old')
     if (tt?.capability === 'code-change') {

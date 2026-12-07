@@ -24,6 +24,9 @@ import {
 import {
   AccountType,
   ActorKind,
+  CoordinatorAskReason,
+  CoordinatorAskState,
+  CoordinatorChoice,
   CoordinatorLevel,
   CoordinatorLogCode,
   CoordinatorLogKind,
@@ -396,6 +399,14 @@ export const workItemPhases = pgTable(
     cancelReason: text('cancel_reason'),
     /** Why a done or running phase is redone (a send back or reopen of its item): the next attempt's feedback. */
     redoFeedback: text('redo_feedback'),
+    /**
+     * Coordinator phase B: held (no runner claims its tasks) since when, by whom (null: the coordinator) and why (a
+     * code from the coordinator, or a person's words); and handed to a person (the coordinator no longer acts on it).
+     */
+    holdAt: timestamp('hold_at', { withTimezone: true }),
+    holdBy: uuid('hold_by').references(() => people.id, { onDelete: 'set null' }),
+    holdReason: text('hold_reason'),
+    manualAt: timestamp('manual_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -461,6 +472,51 @@ export const coordinatorLog = pgTable(
     check('coordinator_log_code_check', sql`${t.code} in (${list(CoordinatorLogCode.options)})`),
     check('coordinator_log_level_check', sql`${t.level} in (${list(CoordinatorLevel.options)})`),
     check('coordinator_log_signal_check', sql`${t.signal} is null or ${t.signal} in (${list(CoordinatorSignal.options)})`),
+  ],
+)
+
+/**
+ * Coordinator phase B (D5): a question to one person, with two to four choices and a recommendation. Never resolved by
+ * a timeout: reminded at 24 h, moved to the PM at 48 h. One open per person per item; later ones wait (`queued`).
+ * `withdrawn` when it no longer applies (the phase finished, the run it was about ended, the item closed).
+ */
+export const coordinatorQuestions = pgTable(
+  'coordinator_questions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    phaseId: uuid('phase_id').references(() => workItemPhases.id, { onDelete: 'set null' }),
+    reason: text('reason').notNull(),
+    params: jsonb('params').$type<CoordinatorParams>().notNull().default(sql`'{}'::jsonb`),
+    state: text('state').notNull().default('open'),
+    askedTo: uuid('asked_to')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    askedAt: timestamp('asked_at', { withTimezone: true }).notNull().defaultNow(),
+    remindedAt: timestamp('reminded_at', { withTimezone: true }),
+    escalatedAt: timestamp('escalated_at', { withTimezone: true }),
+    choices: text('choices').array().notNull(),
+    recommended: text('recommended').notNull(),
+    recommendedBy: text('recommended_by').notNull().default('rules'),
+    /** The AI's reason for its recommendation (plain text, shown as text). */
+    aiReason: text('ai_reason'),
+    /** What applying a choice needs: the run it was about, the send-back step, the AI's split draft. */
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    answer: text('answer'),
+    note: text('note'),
+    answeredBy: uuid('answered_by').references(() => people.id, { onDelete: 'set null' }),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    index('coordinator_questions_item_idx').on(t.workItemId, t.state),
+    index('coordinator_questions_person_idx').on(t.askedTo, t.state),
+    check('coordinator_questions_state_check', sql`${t.state} in (${list(CoordinatorAskState.options)})`),
+    check('coordinator_questions_reason_check', sql`${t.reason} in (${list(CoordinatorAskReason.options)})`),
+    check('coordinator_questions_recommended_check', sql`${t.recommended} in (${list(CoordinatorChoice.options)})`),
+    check('coordinator_questions_answer_check', sql`${t.answer} is null or ${t.answer} in (${list(CoordinatorChoice.options)})`),
   ],
 )
 

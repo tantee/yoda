@@ -4,6 +4,54 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.59.0 — 2026-12-07
+
+**The AI coordinator, phase B: it acts and asks.** Phase B ("act and ask") of
+[the phase coordinator proposal](docs/design/phase-coordinator-proposal.md) (D2, D5, D6, D7). The coordinator now acts
+on what it sees within fixed limits, and asks one person one question when a decision is not its to make. Migration
+`0074_coordinator_act` adds:
+
+- the `coordinator_questions` table
+- `work_item_phases.hold_at`, `hold_by`, `hold_reason` and `manual_at`
+- the new decision log codes and kinds
+
+- **It acts (ทำเอง).** On a running phase:
+  - **Nudge.** No progress for 30 minutes while the runner is in touch: one message to the runner's owner.
+  - **Re-queue.** Still none after an hour: the run is released and the task goes back to the queue. At most 2 per phase
+    in 24 hours.
+  - **Move.** A runner out of touch (or a run past its lease) for an hour, with another runner able to take the work:
+    an **auto-assign** project moves it; a **propose** project asks the PM. At most 2 per phase.
+  - **Hold.** A phase it asks about is held: its tasks are not offered to runners and a claim is refused
+    (`phase_on_hold`).
+- **It asks (เสนอ).** When a limit is used up, a phase's work went through 3 rounds of changes, or its checks failed
+  twice. Each question has 2 to 4 choices with one recommended: move now, wait, try again, a person takes it over, send
+  back to the design, or split the phase in two. The person answers on the item or under **To-do**:
+  - A split is a re-plan: only a PM, SA or the stream lead can choose it, at most 2 per item. It saves the new plan, then
+    cancels the stuck phase.
+  - A send back uses the person's note as the reason.
+  - "A person takes it over" ends the hold, and the coordinator leaves that phase alone.
+- **Who is asked (D5).** The PM about runners; the developer on the phase about the work, or the PM when there is none.
+  One open question per person and item; the rest wait. A question never resolves itself: a reminder after 24 hours,
+  then it moves to the PM after 48. The person asked can hand it to the PM. Questions that no longer apply are
+  withdrawn. Only staff who can see the project are asked or told.
+- **The AI, kept in bounds.** Only a stuck phase's recommendation and a split draft use the AI, through the gateway
+  (feature `coordinator`, billed to the item). Phase and runner text is passed as data. The AI can only pick one of the
+  offered choices: the server checks the pick and uses the rules' recommendation otherwise. Projects marked **do not
+  send to AI** get the rules only.
+- **People only (คนเท่านั้น).** Merge, release and tag are never done by the coordinator.
+- **What stops it (D6).** A pause, the kill switch, or a reached spending cap stops every action and question; it keeps
+  watching and reporting. Answers are refused while the kill switch is on.
+- **Holds by hand.** A PM, SA or the stream lead can hold and resume a phase from its card.
+- **The record.** Every action, question, reminder, escalation and answer is in the decision log (marked ทำเอง, เสนอ or
+  คน) and on the item's timeline: `work_item.coordinator_acted`, `work_item.coordinator_asked` and
+  `work_item.coordinator_answered`. Released runs carry the reason `coordinator_retry` or `coordinator_move`.
+- **The panel.** The questions with their choices, the recommendation and why, and the AI's split draft. Phase cards
+  show holds, a person taking over, and the re-queues and moves used. The header says how it acts in this project.
+  Screenshots: `docs/design/screenshots/coordinator-b/`.
+
+Not in this release: the independent review (phase C), re-plan detection (phase D), triage of pipeline re-runs, and
+per-project changes to which actions it may take alone.
+
 ## 1.58.0 — 2026-12-07
 
 **Topics on meeting agendas: AI slides with PPTX export, follow-up actions and decision knowledge.** A topic goes to

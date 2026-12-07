@@ -107,9 +107,25 @@ export const CoordinatorLogCode = z.enum([
   'digest_sent',
   'paused',
   'resumed',
+  // Phase B (act and ask): an action taken (`params.action`), a question asked, answered, reminded, moved to the PM,
+  // forwarded or withdrawn (no longer applies), a phase held or resumed, an action not taken (`params.why`).
+  'acted',
+  'asked',
+  'answered',
+  'reminded',
+  'escalated',
+  'forwarded',
+  'withdrawn',
+  'phase_hold',
+  'phase_resume',
+  'skipped',
 ])
 export type CoordinatorLogCode = z.infer<typeof CoordinatorLogCode>
-export const CoordinatorLogKind = z.enum(['watch', 'person', 'system'])
+/**
+ * Who a log entry is from (proposal §4.7): `watch` (เฝ้าดู), `auto` (ทำเอง: the coordinator acted on its own),
+ * `propose` (เสนอ: it asked a person), `person` (คน), `system`.
+ */
+export const CoordinatorLogKind = z.enum(['watch', 'auto', 'propose', 'person', 'system'])
 export type CoordinatorLogKind = z.infer<typeof CoordinatorLogKind>
 
 /**
@@ -140,6 +156,110 @@ export type CoordinatorLogEntry = z.infer<typeof CoordinatorLogEntry>
 export const CoordinatorPhaseSignal = z.object({ signal: CoordinatorSignal, level: CoordinatorLevel, since: z.string(), params: CoordinatorParams })
 export type CoordinatorPhaseSignal = z.infer<typeof CoordinatorPhaseSignal>
 
+// --- Phase B: act and ask (D2, D5, D6, D7) ---------------------------------------------------------------------
+
+/** What the coordinator may do. Merge, release and tag are never among them (people only, D2). */
+export const CoordinatorAction = z.enum(['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back'])
+export type CoordinatorAction = z.infer<typeof CoordinatorAction>
+
+/** ทำเอง (it acts), เสนอ (it asks a person and acts on the answer), คนเท่านั้น (never the coordinator). */
+export const CoordinatorActionClass = z.enum(['auto', 'propose', 'people'])
+export type CoordinatorActionClass = z.infer<typeof CoordinatorActionClass>
+
+/** The class of each action by the project's autonomy (proposal §7). Merge, release and tag: people only, always. */
+export const ACTION_CLASS: Record<'propose' | 'auto-assign', Record<CoordinatorAction | 'merge' | 'release' | 'tag', CoordinatorActionClass>> = {
+  propose: { nudge: 'auto', retry: 'auto', move: 'propose', hold: 'auto', resume: 'auto', split: 'propose', send_back: 'propose', merge: 'people', release: 'people', tag: 'people' },
+  'auto-assign': { nudge: 'auto', retry: 'auto', move: 'auto', hold: 'auto', resume: 'auto', split: 'propose', send_back: 'propose', merge: 'people', release: 'people', tag: 'people' },
+}
+
+/** Loop limits (D7) and when each action is due. */
+export const COORDINATOR_LIMITS = {
+  /** Retries (re-queue a stalled run) per phase in 24 hours. */
+  retriesPerPhasePerDay: 2,
+  /** Moves to another runner per phase. */
+  movesPerPhase: 2,
+  /** Re-plans (a split) per item without a person starting one. */
+  replansPerItem: 2,
+  /** Questions open or waiting their turn per item. */
+  openQuestionsPerItem: 5,
+  /** A stalled run (no step) is nudged at noProgressMinutes and re-queued at this many minutes. */
+  retryAfterMinutes: 60,
+  /** A run whose runner is gone (offline or held) this long is moved to another runner (or that is asked). */
+  moveAfterMinutes: 60,
+  /** The phase's code task at this attempt (three rounds of changes) asks a person. */
+  stuckAttempts: 4,
+  /** Checks failing this many times on a phase asks a person. */
+  sameFailure: 2,
+  /** An unanswered question is reminded after this many hours and moved to the PM after `escalateHours` (D5). */
+  remindHours: 24,
+  escalateHours: 48,
+} as const
+
+/** Why the coordinator asks. */
+export const CoordinatorAskReason = z.enum(['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used'])
+export type CoordinatorAskReason = z.infer<typeof CoordinatorAskReason>
+
+/** The choices a question offers (2 to 4 of these); their labels and effects are the portal's own texts. */
+export const CoordinatorChoice = z.enum(['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over'])
+export type CoordinatorChoice = z.infer<typeof CoordinatorChoice>
+
+export const CoordinatorAskState = z.enum(['open', 'queued', 'answered', 'withdrawn'])
+export type CoordinatorAskState = z.infer<typeof CoordinatorAskState>
+
+/** A split the AI drafted for a stuck phase: two smaller phases replacing it (plain text, shown as text). */
+export const CoordinatorSplitDraft = z.object({
+  first: z.object({ title: z.string().trim().min(1).max(200), scope: z.string().max(4000) }),
+  second: z.object({ title: z.string().trim().min(1).max(200), scope: z.string().max(4000) }),
+})
+export type CoordinatorSplitDraft = z.infer<typeof CoordinatorSplitDraft>
+
+/** A question the coordinator asked a person (D5: never resolves itself; reminded at 24 h, moved to the PM at 48 h). */
+export const CoordinatorAsk = z.object({
+  id: uuid,
+  workItemId: uuid,
+  phaseId: uuid.nullable(),
+  phaseNumber: z.number().int().nullable(),
+  reason: CoordinatorAskReason,
+  /** Codes, numbers and names for the question's text (portal translations). */
+  params: CoordinatorParams,
+  state: CoordinatorAskState,
+  askedToId: uuid,
+  askedToName: z.string(),
+  askedAt: z.string(),
+  remindedAt: z.string().nullable(),
+  escalatedAt: z.string().nullable(),
+  choices: z.array(CoordinatorChoice).min(2).max(4),
+  recommended: CoordinatorChoice,
+  /** Who recommended: the AI (its reason, plain text) or the rules (a template). */
+  recommendedBy: z.enum(['ai', 'rules']),
+  aiReason: z.string().nullable(),
+  split: CoordinatorSplitDraft.nullable(),
+  answer: CoordinatorChoice.nullable(),
+  note: z.string().nullable(),
+  answeredByName: z.string().nullable(),
+  answeredAt: z.string().nullable(),
+  /** May the viewer answer it (the person asked, or a PM, SA or the stream lead)? */
+  canAnswer: z.boolean(),
+  createdAt: z.string(),
+})
+export type CoordinatorAsk = z.infer<typeof CoordinatorAsk>
+
+/** `POST /coordinator/questions/:id/answer`. */
+export const CoordinatorAnswerInput = z.object({ choice: CoordinatorChoice, note: z.string().trim().max(2000).default('') })
+export type CoordinatorAnswerInput = z.infer<typeof CoordinatorAnswerInput>
+
+/** `GET /me/coordinator-questions` (To-do): open questions asked of me, with their item. */
+export const MyCoordinatorAsk = CoordinatorAsk.extend({ workItemTitle: z.string(), projectName: z.string() })
+export type MyCoordinatorAsk = z.infer<typeof MyCoordinatorAsk>
+
+/** A phase's hold by the coordinator or a person: no runner takes its tasks until it is resumed. */
+export const CoordinatorPhaseHold = z.object({ at: z.string(), byName: z.string().nullable(), reason: z.string().nullable() })
+export type CoordinatorPhaseHold = z.infer<typeof CoordinatorPhaseHold>
+
+/** `POST /work-items/:id/coordinator/phases/:phaseId/hold`. */
+export const CoordinatorHoldInput = z.object({ reason: z.string().trim().max(500).default('') })
+export type CoordinatorHoldInput = z.infer<typeof CoordinatorHoldInput>
+
 /** A live phase card. */
 export const CoordinatorPhase = z.object({
   id: uuid,
@@ -155,6 +275,10 @@ export const CoordinatorPhase = z.object({
   endedAt: z.string().nullable(),
   mr: z.object({ iid: z.number().int(), url: z.string(), pipeline: PipelineStatus }).nullable(),
   signals: z.array(CoordinatorPhaseSignal),
+  /** Phase B: held (no runner takes it), handed to a person (the coordinator leaves it alone), its loop counters. */
+  hold: CoordinatorPhaseHold.nullable().default(null),
+  manual: z.boolean().default(false),
+  counters: z.object({ retriesToday: z.number().int(), moves: z.number().int() }).default({ retriesToday: 0, moves: 0 }),
 })
 export type CoordinatorPhase = z.infer<typeof CoordinatorPhase>
 
@@ -198,6 +322,14 @@ export const CoordinatorView = z.object({
   phases: z.array(CoordinatorPhase),
   questions: z.array(CoordinatorQuestion),
   log: z.array(CoordinatorLogEntry),
+  /** Phase B: the project's autonomy (which actions it takes alone), whether it acts now and why not. */
+  mode: z.enum(['propose', 'auto-assign']).default('propose'),
+  acting: z.enum(['yes', 'paused', 'stopped', 'budget', 'not_watched']).default('yes'),
+  /** Rules only: the project sends nothing to the AI. */
+  rulesOnly: z.boolean().default(false),
+  replans: z.number().int().default(0),
+  /** Its questions: open and waiting ones, then the last answered. */
+  asks: z.array(CoordinatorAsk).default([]),
 })
 export type CoordinatorView = z.infer<typeof CoordinatorView>
 

@@ -867,7 +867,7 @@ export const EventType = z.enum([
    * reason as the event reason) or resumed it; a PM or admin changed a project's coordinator settings (payload
    * `{ before, after }`).
    */
-  'work_item.coordinator_paused', 'work_item.coordinator_resumed', 'project.coordinator_changed',
+  'work_item.coordinator_paused', 'work_item.coordinator_resumed', 'work_item.coordinator_answered', 'work_item.coordinator_acted', 'work_item.coordinator_asked', 'work_item.coordinator_answered', 'project.coordinator_changed',
   /** D12: a DEV or PM accepted a runner's result whose tests fail (payload `{ runId }`, the reason as the event reason). */
   'task.tests_overridden',
   /**

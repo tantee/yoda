@@ -47,6 +47,7 @@ import { definitionOf, type WorkItemRow } from '../work/engine.js'
 import { mayPlan, phasesOf, planOf, repeatStepOf } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
 import { personAsMe } from '../proposals/service.js'
+import { actOn, asksOf, capped, phaseExtras, type ActDeps } from './act.js'
 import { bkkDate, diffObservation, observe, planNotifications, signalText, type BudgetFact, type LogDraft, type PhaseFact } from './observe.js'
 
 /**
@@ -298,10 +299,11 @@ async function writeLog(ctx: WorkCtx, workItemId: string, drafts: LogDraft[], ki
  * One look at one item (job `coordinator-tick`, and the sweep): observe, log what changed, notify the planners of
  * newly raised warnings and errors unless the coordinator is paused on the item. Returns the log entries written.
  */
-export async function coordinatorTick(deps: WorkDeps, workItemId: string, now = new Date()): Promise<number> {
+export async function coordinatorTick(deps: ActDeps, workItemId: string, now = new Date()): Promise<number> {
   const dept = await departmentCoordinator(deps.db)
   if (dept.killSwitch) return 0
-  return runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+  let watched: { item: WorkItemRow; budget: Facts['budget'] } | null = null
+  const seen = await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     const [w] = await watchedItems(ctx.tx, workItemId)
     if (!w) return 0
     const state = await lockState(ctx.tx, workItemId)
@@ -339,12 +341,17 @@ export async function coordinatorTick(deps: WorkDeps, workItemId: string, now = 
       .update(coordinatorStates)
       .set({ snapshot, lastTickAt: now, ...(entries.length ? { lastChangeAt: now } : {}) })
       .where(eq(coordinatorStates.workItemId, workItemId))
+    watched = { item: w.item, budget: facts.budget }
     return entries.length
   })
+  // Phase B: act on what it saw (its own transactions; it re-checks pause and the kill switch under its locks).
+  const w = watched as { item: WorkItemRow; budget: Facts['budget'] } | null
+  if (w) await actOn(deps, w.item, w.budget, now)
+  return seen
 }
 
 /** Job `coordinator-sweep` (every 10 minutes): a tick for every watched item. Returns how many were looked at. */
-export async function coordinatorSweep(deps: WorkDeps, now = new Date()): Promise<number> {
+export async function coordinatorSweep(deps: ActDeps, now = new Date()): Promise<number> {
   if ((await departmentCoordinator(deps.db)).killSwitch) return 0
   const items = await watchedItems(deps.db)
   for (const { item } of items) {
@@ -375,8 +382,20 @@ export async function coordinatorDigest(deps: WorkDeps, now = new Date()): Promi
         const [w] = await watchedItems(ctx.tx, item.id)
         if (!w) return false
         const state = await lockState(ctx.tx, item.id)
-        if (state.pausedAt || !state.lastChangeAt) return false
-        if (state.lastDigestAt && state.lastChangeAt <= state.lastDigestAt) return false
+        // Changed since the last digest: the last look saw a change, or an action, question or answer was logged after
+        // the last digest's own entry (both log times come from the database's clock).
+        const [marks] = await ctx.tx
+          .select({
+            logged: sql<Date | null>`max(${coordinatorLog.createdAt}) filter (where ${coordinatorLog.code} <> 'digest_sent')`,
+            digested: sql<Date | null>`max(${coordinatorLog.createdAt}) filter (where ${coordinatorLog.code} = 'digest_sent')`,
+          })
+          .from(coordinatorLog)
+          .where(eq(coordinatorLog.workItemId, item.id))
+        const logged = marks?.logged ? new Date(marks.logged) : null
+        const digested = marks?.digested ? new Date(marks.digested) : null
+        const looked = !!state.lastChangeAt && (!state.lastDigestAt || state.lastChangeAt > state.lastDigestAt)
+        const acted = !!logged && (!digested || logged > digested)
+        if (state.pausedAt || !(looked || acted)) return false
         const since = state.lastDigestAt ?? new Date(now.getTime() - 24 * 60 * MIN)
         const today = await ctx.tx
           .select({ code: coordinatorLog.code })
@@ -467,6 +486,7 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
   const [state] = await db.select().from(coordinatorStates).where(eq(coordinatorStates.workItemId, item.id))
   // A done or cancelled item (or a closed project) is no longer watched: its log stays, its last signals do not.
   const [proj] = await db.select({ status: projects.status }).from(projects).where(eq(projects.id, item.projectId))
+  const [autonomy] = await db.select({ autonomy: projects.autonomy, noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
   const watched = item.state === 'active' && proj?.status === 'active'
   const shownState = dept.killSwitch ? 'stopped' : !watched ? 'not_watched' : state?.pausedAt ? 'paused' : 'watching'
   // Signals are what the last look saw: shown only while the watch runs and that look is recent.
@@ -481,6 +501,7 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
         const signal = key.split(':')[0] as CoordinatorSignal
         return { signal, level: SIGNAL_LEVEL[signal], since: s.since, params: s.params }
       })
+  const extras = await phaseExtras(db, item.id, now)
   const phases: CoordinatorPhase[] = facts.rows.map((p) => {
     const fact = facts.phases.find((f) => f.id === p.id)!
     const child = p.childItemId ? facts.children.get(p.childItemId) : undefined
@@ -499,6 +520,9 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
       endedAt: p.state === 'done' || p.state === 'cancelled' ? p.updatedAt.toISOString() : null,
       mr: facts.mrs.get(p.id) ?? null,
       signals: signalsOf(p.id),
+      hold: p.holdAt ? { at: p.holdAt.toISOString(), byName: extras.holders.get(p.id) ?? null, reason: p.holdReason } : null,
+      manual: !!p.manualAt,
+      counters: extras.counters.get(p.id) ?? { retriesToday: 0, moves: 0 },
     }
   })
   const log = await db
@@ -523,6 +547,11 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
     signals: signalsOf(null),
     phases,
     questions: await pendingQuestions(db, item.id, facts),
+    mode: autonomy?.autonomy === 'auto-assign' ? 'auto-assign' : 'propose',
+    acting: shownState === 'watching' ? (capped(facts.budget) ? 'budget' : 'yes') : shownState,
+    rulesOnly: !!autonomy?.noAi,
+    replans: extras.replans,
+    asks: await asksOf(db, me, item, numbers),
     log: log.map(({ l, actorName }): CoordinatorLogEntry => ({
       id: l.id,
       at: l.createdAt.toISOString(),

@@ -607,7 +607,10 @@
       "phase_cancelled": "A phase was cancelled",
       "phase_mr_closed": "A cancelled phase's merge request was closed",
       "coordinator_paused": "AI coordinator paused",
-      "coordinator_resumed": "AI coordinator resumed"
+      "coordinator_resumed": "AI coordinator resumed",
+      "coordinator_acted": "AI coordinator acted",
+      "coordinator_asked": "AI coordinator asked a question",
+      "coordinator_answered": "A coordinator question was answered"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -672,7 +675,9 @@
       "phase_cancelled": "The phase was cancelled",
       "auto_ships_separately": "Not applied at once: a phase would ship on its own, which a PM or SA confirms",
       "auto_dev_started": "Not applied at once: development had already started as one phase",
-      "phase_redo": "The phase is redone"
+      "phase_redo": "The phase is redone",
+      "coordinator_retry": "The AI coordinator re-queued a stalled run",
+      "coordinator_move": "The AI coordinator moved the work to another runner"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -7166,7 +7171,9 @@
     "kind": {
       "watch": "watch",
       "person": "person",
-      "system": "system"
+      "system": "system",
+      "auto": "acted",
+      "propose": "asked"
     },
     "showAll": "Show all {n}",
     "showLess": "Show less",
@@ -7202,21 +7209,61 @@
       "digest_sent": "Daily digest sent to {n} people",
       "paused": "{name} paused the coordinator",
       "resumed": "{name} resumed the coordinator",
-      "notified": "Sent one summary of {n} open problems to {people} people"
+      "notified": "Sent one summary of {n} open problems to {people} people",
+      "acted": {
+        "nudge": "Phase {phase}: asked the owner of runner {runner} to check it (no progress for {minutes} min)",
+        "retry": "Phase {phase}: re-queued the stalled run on {runner}",
+        "move": "Phase {phase}: moved the work off runner {runner}",
+        "hold": "Phase {phase}: held",
+        "resume": "Phase {phase}: resumed",
+        "split": "Phase {phase}: split in two",
+        "send_back": "Phase {phase}: sent back",
+        "nudgePerson": "Phase {phase}: {name} nudged runner {runner}",
+        "retryPerson": "Phase {phase}: re-queued on {name}'s answer",
+        "movePerson": "Phase {phase}: moved off runner {runner} on {name}'s answer",
+        "holdPerson": "Phase {phase}: {name} held it",
+        "resumePerson": "Phase {phase}: {name} resumed it",
+        "splitPerson": "Phase {phase}: split in two on {name}'s answer",
+        "send_backPerson": "Phase {phase}: sent back on {name}'s answer"
+      },
+      "asked": "Phase {phase}: asked {person}: {what}",
+      "answered": "Phase {phase}: {name} answered: {what}",
+      "reminded": "Phase {phase}: reminded the person asked (24 hours)",
+      "escalated": "Phase {phase}: no answer in 48 hours; moved the question to {person}",
+      "forwarded": "Phase {phase}: {name} handed the question to {person}",
+      "withdrawn": "Phase {phase}: withdrew a question that no longer applies",
+      "phase_hold": "Phase {phase}: {name} held the phase",
+      "phase_resume": "Phase {phase}: {name} resumed the phase",
+      "skipped": {
+        "no_runner": "Phase {phase}: runner {runner} is gone but no other runner can take the work",
+        "question_limit": "Phase {phase}: too many open questions on this item; not asking yet",
+        "no_one": "Phase {phase}: no one to ask"
+      }
     },
     "errors": {
       "notOn": "The AI coordinator is not on for this item.",
       "alreadyPaused": "It is already paused.",
       "notPaused": "It is not paused.",
-      "aboveDepartment": "Higher than the department's limit."
+      "aboveDepartment": "Higher than the department's limit.",
+      "phaseOnHold": "The phase is on hold.",
+      "badChoice": "That choice is not one of the question's choices.",
+      "questionClosed": "The question was already answered or withdrawn.",
+      "questionMoot": "The question no longer applies.",
+      "plannersOnly": "Only a PM, SA or the stream lead can re-plan the phases.",
+      "replanLimit": "This item has been re-planned twice already; re-plan it by hand.",
+      "alreadyHeld": "The phase is already on hold.",
+      "notHeld": "The phase is not on hold.",
+      "phaseNotOpen": "Only a phase that is running or not started can be held.",
+      "noPm": "There is no PM to hand it to.",
+      "stopped": "The department turned the coordinator off."
     },
     "settings": {
       "title": "AI coordinator for phased work",
-      "lead": "Watches work items whose development runs in phases: stalls, failed checks, offline runners, the runner hold and spend against the caps. It logs and notifies the planners and sends a daily digest at 17:30; it does not act on the work yet.",
+      "lead": "Watches work items whose development runs in phases: stalls, failed checks, offline runners, the runner hold and spend against the caps. It logs and notifies the planners, sends a daily digest at 17:30, and acts within limits: it nudges or re-queues a stalled run, holds a phase while it asks, and asks one person at a time before moving work (in a propose project), splitting a phase or sending it back. Merge, release and tag stay with people.",
       "enabled": "Turn on the AI coordinator for this project's phased work items",
       "enabledHint": "Off by default. PMs, SAs and the stream lead can pause it on one item.",
       "killSwitch": "Kill switch: stop every AI coordinator now",
-      "killSwitchHint": "Stops watching, notifications and digests in every project at once. Runs already on runners are not affected.",
+      "killSwitchHint": "Stops watching, actions, questions, notifications and digests in every project at once. Runs already on runners are not affected.",
       "capUsd": "AI spend cap per item",
       "capMinutes": "Runner time cap per item",
       "capsHint": "The default for every project: 80% warns the planners, 100% is reported as over the cap. 0 turns a cap off.",
@@ -7228,7 +7275,72 @@
     },
     "notWatchedHint": "This item or its project is no longer active, so the coordinator no longer watches it. The log stays here.",
     "budgetUsdNoCap": "AI {used} USD (no cap)",
-    "budgetMinutesNoCap": "Runner {used} min (no cap)"
+    "budgetMinutesNoCap": "Runner {used} min (no cap)",
+    "acting": {
+      "propose": "Acts on stalls within its limits; asks a person before moving work or re-planning",
+      "auto": "Acts on stalls and moves work off a runner that is gone, within its limits; asks a person before re-planning",
+      "watchOnly": "Watches and reports; it takes no action now",
+      "budget": "Reached a spending cap: it only watches until the cap is raised"
+    },
+    "rulesOnly": "Rules only (no AI)",
+    "budgetStopHint": "This item reached a spending cap, so the coordinator no longer acts or asks. It keeps watching and reporting.",
+    "holdBy": "On hold by {name}",
+    "holdAsking": "On hold while it asks",
+    "manual": "Handled by a person",
+    "counters": "Re-queued {retries}/{maxRetries} today · moved {moves}/{maxMoves}",
+    "holdPhase": "Hold phase",
+    "resumePhase": "Resume phase",
+    "holdTitle": "Hold this phase",
+    "holdHint": "No runner takes the phase's tasks and the coordinator does not act on it until someone resumes it. The hold and its reason go in the decision log.",
+    "asks": "The coordinator asks ({n})",
+    "noAsks": "No open questions.",
+    "todoTitle": "The AI coordinator asks",
+    "ask": {
+      "to": "Asked of {name} {when}",
+      "queued": "Waiting for an earlier question",
+      "reminded": "Reminded",
+      "escalated": "Moved to the PM",
+      "choose": "Choices",
+      "recommendedAi": "Recommended (AI)",
+      "recommendedRules": "Recommended (rules)",
+      "why": "Why the AI recommends it",
+      "splitDraft": "The AI's draft of the two smaller phases",
+      "note": "Note (optional)",
+      "answer": "Answer",
+      "forward": "Hand to the PM",
+      "notYours": "Asked of someone else; a PM, SA or the stream lead may also answer.",
+      "answered": "{name} chose “{choice}” on {when}",
+      "reason": {
+        "runner_gone": "Runner {runner} has been out of touch for over an hour. Move the work to another runner, or wait?",
+        "moves_used": "The work moved runners twice and runner {runner} is out of touch again. What next?",
+        "retries_used": "Re-queued twice today and still no progress. What next?",
+        "repeated_rework": "The work went through {rounds} rounds of changes and still does not pass. What next?",
+        "checks_failing": "The merge request's checks failed {checks} times. What next?"
+      },
+      "short": {
+        "runner_gone": "runner out of touch",
+        "moves_used": "moves used up",
+        "retries_used": "re-queues used up",
+        "repeated_rework": "repeated changes",
+        "checks_failing": "checks keep failing"
+      }
+    },
+    "choice": {
+      "move_now": "Move to another runner now",
+      "wait": "Wait",
+      "retry": "Try again",
+      "split": "Split the phase in two",
+      "send_back": "Send back to the design",
+      "take_over": "A person takes it over"
+    },
+    "effect": {
+      "move_now": "The run is released and another runner takes the work.",
+      "wait": "Nothing changes; the coordinator asks again only if something new happens.",
+      "retry": "The hold ends and the work goes back to the queue.",
+      "split": "The phase is replaced by the two phases below (a re-plan; 2 per item).",
+      "send_back": "The item goes back to its design step, with your note as the reason.",
+      "take_over": "The hold ends and the coordinator leaves this phase to people."
+    }
   },
   "topicAgenda": {
     "add": "Add to a meeting agenda",

@@ -769,8 +769,8 @@ screen"), Yoda runs each phase as its own line of development instead of one big
 
 The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has
 to open every phase to see what is stuck. This is phase A of
-[the coordinator proposal](../design/phase-coordinator-proposal.md): it only **watches, records and tells people**. It
-never starts, retries, moves or cancels anything, and it makes no AI calls.
+[the coordinator proposal](../design/phase-coordinator-proposal.md): it only **watches, records and tells people**. In 1.57 it
+never started, retried, moved or cancelled anything; since 1.59 it also acts within limits (see below).
 
 - **Where it runs.** Only on items developed in phases (a confirmed plan or a started phase), in projects where a PM or an
   admin switched it on (project → **AI** tab → **ผู้ประสานงาน AI**). It is off by default. Sensitive items are never
@@ -819,6 +819,54 @@ never starts, retries, moves or cancels anything, and it makes no AI calls.
 - **Caps.** The project's dollar and minute caps per item can only be equal to or lower than the department's (admin →
   **AI**). Leave a field empty to use the department's. 0 means no cap, which a project can set only when the department
   has no cap either.
+
+### The AI coordinator: acting and asking (1.59)
+
+Since 1.59 the coordinator also **acts** on what it sees, within strict limits, and **asks** a person when a decision
+is not its to make (phase B of [the proposal](../design/phase-coordinator-proposal.md)). It only acts on items it
+watches, while it is watching: a pause, the department's kill switch or a reached spending cap stops every action. It
+then only watches and reports.
+
+- **What it does on its own (ทำเอง).** For a running phase:
+  - **Nudge.** A run with no progress for 30 minutes while its runner is still in touch: the runner's owner gets one
+    message to check the machine.
+  - **Re-queue.** Still no progress after an hour: the run is released and the task goes back to the queue (it keeps
+    its home runner). At most 2 per phase in 24 hours.
+  - **Move.** A runner out of touch for an hour (or a run past its lease that long), when another runner could take the
+    work: in a project with **auto-assign** autonomy it releases the run so another runner takes it; in a **propose**
+    project it asks the PM first. At most 2 moves per phase. With no other runner it notes that in the log once.
+  - **Hold.** While it asks about a stuck phase, it holds the phase: no runner takes its tasks until the question is
+    answered.
+- **What it asks (เสนอ).** It asks when the limits are used up (2 re-queues today, 2 moves), when a phase's work went
+  through 3 rounds of changes, or when its merge request's checks failed twice. Each question has 2 to 4 choices and one
+  is marked as recommended:
+  - **Move to another runner now** or **Wait**
+  - **Try again**
+  - **A person takes it over:** the hold ends and the coordinator leaves that phase alone from then on
+  - **Send back to the design:** the item goes back to its design step, with your note as the reason
+  - **Split the phase in two:** the phase is replaced by two smaller phases drafted by the AI. This is a re-plan, so only
+    a PM, SA or the stream lead can choose it, and at most 2 per item.
+
+  For a stuck phase the AI recommends a choice and says why, in Thai. It can only pick one of the offered choices: the
+  server checks every pick, and falls back to the rules' recommendation otherwise. Projects marked **do not send to
+  AI** get the rules only, and no AI call is made. Phase titles, scopes and runner names go to the AI only as data.
+- **Who is asked.** A question about a runner goes to the PM. A question about the work goes to the developer working
+  on the phase, or to the PM when nobody is. One question at a time per person and item: later ones wait. Only staff who
+  can see the project are asked or told.
+- **Answering.** The question shows on the item's coordinator panel and under **งานที่ต้องทำ** (To-do) → **ผู้ประสานงาน
+  AI ถาม**. The person asked, or a PM, SA or the stream lead, picks a choice and adds an optional note, or hands the
+  question to the PM. A question never answers itself: it reminds the person after 24 hours and moves to the PM after
+  48. A question that no longer applies (the phase finished, or the run it was about ended) is withdrawn.
+- **Holding a phase by hand.** A PM, SA or the stream lead can **พักเฟส** (hold a phase, with a reason) and **ทำเฟสต่อ**
+  (resume it) on its card. No runner takes a held phase's tasks.
+- **Never.** Merge, release and tag are always done by people (คนเท่านั้น).
+- **The record.** Each action, question, reminder, answer and hold is in the decision log, marked **ทำเอง** (it acted),
+  **เสนอ** (it asked) or **คน** (a person), and on the item's timeline. The phase cards show how many re-queues today and
+  moves the phase has used.
+
+![The coordinator asks about failing checks and recommends splitting the phase, with the AI's reason and draft](../images/staff-coordinator-act.webp)
+
+![To-do on a phone: the coordinator's questions with their choices](../images/staff-coordinator-todo.webp)
 
 ### Shared work (งานส่วนกลาง) (1.43)
 

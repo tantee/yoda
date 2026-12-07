@@ -320,10 +320,10 @@ describe('phase coordinator (phase A: watch)', { timeout: 120_000 }, () => {
         ['no_progress', 2],
       ]),
     )
-    // The PM and the SA are told, once per problem; others are not.
+    // The PM and the SA are told, once per problem; others are not (phase B: the stalled run's owner is nudged).
     expect((await myNotes(pm)).length).toBe(2)
     expect((await myNotes(sa)).length).toBe(2)
-    expect((await myNotes(dev)).length).toBe(0)
+    expect((await myNotes(dev)).map((n) => n.body)).toEqual([expect.stringContaining('เฟส 2: runner lab-mac-02 ไม่มีความคืบหน้า')])
     expect((await myNotes(pm)).map((n) => n.body).sort()).toEqual([expect.stringContaining('เฟส 1: งานพักไว้รอ runner lab-mac-02'), expect.stringContaining('เฟส 2: ไม่มีความคืบหน้า')].sort())
     await coordinatorTick(deps(), id)
     expect((await myNotes(pm)).length).toBe(2)
