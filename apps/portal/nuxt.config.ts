@@ -40,6 +40,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/progress/ProgressMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // docs/design/phase-coordinator-proposal.md
+        pages.push({
+          name: 'mockup-coordinator',
+          path: '/_mockups/coordinator/:view?',
+          file: fileURLToPath(new URL('./app/mockups/coordinator/CoordinatorMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
       })
     },
     // Tree-shaken Vuetify: only the components and directives the templates use are bundled.
