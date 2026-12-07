@@ -35,7 +35,7 @@ export class FakeGitLab {
   /** Related merge requests by `<projectId>/<issueIid>`. */
   readonly related = new Map<string, FakeMergeRequest[]>()
   /** MRs opened through the API, by project. */
-  readonly mergeRequests = new Map<number, (FakeMergeRequest & { target_branch: string; remove_source_branch: boolean })[]>()
+  readonly mergeRequests = new Map<number, (FakeMergeRequest & { target_branch: string; remove_source_branch: boolean; sha?: string })[]>()
   /** Branches that exist (were pushed), by project; MRs can only be opened from these. */
   readonly branches = new Map<number, Set<string>>()
   /** Environments by project, each with its last deployment (`GET …/environments[/:id]`). */
@@ -141,6 +141,8 @@ export class FakeGitLab {
       target_branch: b.target_branch,
       description: b.description ?? '',
       remove_source_branch: b.remove_source_branch ?? false,
+      // Opened from a branch of the same project (the fake models no forks).
+      source_project_id: project.id,
       // GitLab answers with the source branch's head; the fake has no git, so a stable stand-in per branch.
       sha: this.branchShas.get(b.source_branch) ?? createHash('sha1').update(`${project.id}:${b.source_branch}`).digest('hex'),
     }
@@ -198,7 +200,12 @@ export class FakeGitLab {
         this.approvals.set(k, [...(this.approvals.get(k) ?? []), sha])
         return send(201, { approved: true })
       }
-      if (!head) return send(404, { message: '404 Not found' })
+      if (!head) {
+        // A merge request opened through the fake (no head set by a test): read back as GitLab answers it.
+        const mr = this.mergeRequests.get(project.id)?.find((m) => String(m.iid) === parts[3])
+        if (mr && parts.length === 4 && method === 'GET') return send(200, { ...mr, diff_refs: { head_sha: mr.sha } })
+        return send(404, { message: '404 Not found' })
+      }
       if (parts.length === 4 && method === 'GET') return send(200, { iid: Number(parts[3]), sha: head.sha, diff_refs: { head_sha: head.sha } })
       if (parts.length === 5 && parts[4] === 'diffs' && method === 'GET') {
         const page = Number(new URL(rawUrl, 'http://x').searchParams.get('page') ?? 1)
