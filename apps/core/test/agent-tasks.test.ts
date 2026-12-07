@@ -19,7 +19,7 @@ import {
   TIMEOUT_GRACE_MINUTES,
 } from '../src/agent-tasks/runs.js'
 import { agentFetchUrl, agentWebSearch } from '../src/agent-tasks/web.js'
-import { cancelAgentTask, createAgentTask, decideAgentTask, getAgentTask, listAgentTasks } from '../src/agent-tasks/service.js'
+import { AGENT_ONLINE_MS, cancelAgentTask, createAgentTask, decideAgentTask, getAgentTask, listAgentTasks } from '../src/agent-tasks/service.js'
 import { monthUsage } from '../src/ai/gateway.js'
 import { agentRuns, agentTasks, events, people, projectMembers, projectRepos, projects, runners, tasks, webLookups, workItemRepos, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -116,6 +116,11 @@ describe('create and list', () => {
     const all = await listAgentTasks(deps.db, dev, itemId)
     expect(all.tasks.map((x) => x.id)).toEqual([inv, id])
     expect(all.runnersOnline).toBe(0)
+    // Online for the panel's hint means seen in the last few minutes (1.62), not the runner list's 10.
+    await deps.db.update(runners).set({ lastSeenAt: new Date(Date.now() - AGENT_ONLINE_MS + 30_000) }).where(eq(runners.id, rc.runner.id))
+    expect((await listAgentTasks(deps.db, dev, itemId)).runnersOnline).toBe(1)
+    await deps.db.update(runners).set({ lastSeenAt: new Date(Date.now() - 5 * 60_000) }).where(eq(runners.id, rc.runner.id))
+    expect((await listAgentTasks(deps.db, dev, itemId)).runnersOnline).toBe(0)
     const [ev] = await deps.db.select().from(events).where(eq(events.type, 'agent_task.created')).limit(1)
     expect(ev?.payload).toMatchObject({ presetKey: 'explore' })
   })

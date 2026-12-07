@@ -43,8 +43,12 @@ import { randomUUID } from 'node:crypto'
 type Conn = Db | Tx
 export type AgentTaskRow = typeof agentTasks.$inferSelect
 
-/** Runners seen within this long count as online. */
-const ONLINE_MS = 10 * 60_000
+/**
+ * Runners seen within this long count as online for the panel's "no runner online" hint (1.62: was 10 minutes, the
+ * runner list's window, so a runner stopped a few minutes ago still hid the hint). An idle runner polls every 30 s
+ * by default; a runner set to poll less often than this may show the hint while it sleeps, which is only a hint.
+ */
+export const AGENT_ONLINE_MS = 3 * 60_000
 
 async function isPm(db: Conn, me: Me, projectId: string): Promise<boolean> {
   if (me.isAdmin) return true
@@ -555,7 +559,7 @@ async function runnersOnline(db: Conn, projectId: string): Promise<number> {
         isNull(runners.revokedAt),
         eq(runners.paused, false),
         isNotNull(runners.lastSeenAt),
-        gt(runners.lastSeenAt, new Date(Date.now() - ONLINE_MS)),
+        gt(runners.lastSeenAt, new Date(Date.now() - AGENT_ONLINE_MS)),
         sql`(${people.isAdmin} or exists (select 1 from ${projectMembers} pm where pm.project_id = ${projectId} and pm.person_id = ${runners.ownerId}))`,
       ),
     )
