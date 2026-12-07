@@ -2,7 +2,9 @@ import {
   COORDINATOR_LIMITS,
   COORDINATOR_THRESHOLDS,
   CoordinatorChoice,
+  CoordinatorReplan,
   CoordinatorSplitDraft,
+  PhaseInput as PhaseInputSchema,
   type CoordinatorAnswerInput,
   type CoordinatorAnswerResult,
   type CoordinatorAsk,
@@ -48,6 +50,8 @@ import { cancelPhase, mayPlan, phasesOf, repeatStepOf, savePhasePlan } from '../
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
 import { cancelLiveRounds, openHeldGates, openReviewGate, reviewPhases, sendRoundBack } from './review.js'
 import { choicesFor, decide, type Intent, type PhaseActFacts, type RunNow } from './decide.js'
+import { mergeTick } from './merge.js'
+import { replanItem, replanMoot, replanQuestionText, replansUsed, settleReplan } from './replan.js'
 
 /**
  * The phase coordinator, phase B ("act and ask"; docs/design/phase-coordinator-proposal.md §4.3, §5, §7, §8; D2, D5,
@@ -111,7 +115,7 @@ async function actFacts(db: Conn, item: WorkItemRow, now: Date): Promise<ItemFac
     .where(and(eq(coordinatorLog.workItemId, item.id), inArray(coordinatorLog.code, ['acted', 'signal_raised', 'skipped'])))
   const asks = await db.select().from(coordinatorQuestions).where(eq(coordinatorQuestions.workItemId, item.id)).orderBy(asc(coordinatorQuestions.createdAt))
   const live = asks.filter((q) => q.state === 'open' || q.state === 'queued')
-  const replans = log.filter((l) => l.code === 'acted' && l.params.action === 'split').length
+  const replans = log.filter((l) => l.code === 'acted' && (l.params.action === 'split' || l.params.action === 'replan')).length
   const phases: PhaseActFacts[] = []
   for (const p of rows) {
     const mine = log.filter((l) => l.phaseId === p.id)
@@ -181,8 +185,8 @@ export async function log(
   ctx: WorkCtx,
   item: { id: string; projectId: string },
   e: {
-    kind: 'auto' | 'propose' | 'person' | 'system'
-    code: 'acted' | 'asked' | 'answered' | 'reminded' | 'escalated' | 'forwarded' | 'withdrawn' | 'phase_hold' | 'phase_resume' | 'skipped' | 'review_started' | 'review_done' | 'review_skipped' | 'review_limit' | 'review_gate'
+    kind: 'auto' | 'propose' | 'person' | 'system' | 'watch'
+    code: 'acted' | 'asked' | 'answered' | 'reminded' | 'escalated' | 'forwarded' | 'withdrawn' | 'phase_hold' | 'phase_resume' | 'skipped' | 'review_started' | 'review_done' | 'review_skipped' | 'review_limit' | 'review_gate' | 'replan' | 'merge_order' | 'release_plan'
     phaseId: string | null; params: CoordinatorParams; actorId?: string | null; reason?: string | null; level?: 'info' | 'warning' },
 ): Promise<void> {
   // No write to the coordinator's state row here: actions and answers hold item locks, and the state row is locked
@@ -296,7 +300,7 @@ export async function seeing(ctx: WorkCtx, projectId: string, ids: string[]): Pr
 }
 
 /** The item's PM (or stream lead): schedule questions and escalations. */
-async function pmOf(ctx: WorkCtx, item: WorkItemRow, except?: string): Promise<string | null> {
+export async function pmOf(ctx: WorkCtx, item: WorkItemRow, except?: string): Promise<string | null> {
   const pms = await seeing(ctx, item.projectId, await projectPms(ctx, item.projectId, item.id))
   return pms.find((id) => id !== except) ?? pms[0] ?? null
 }
@@ -348,6 +352,7 @@ const QUESTION_TH: Record<CoordinatorAskReason, (p: CoordinatorParams) => string
   repeated_rework: (p) => `งานถูกแก้มาแล้ว ${Number(p.attempts) - 1} รอบ ยังไม่ผ่าน จะทำอย่างไรต่อ?`,
   checks_failing: (p) => `การตรวจของ merge request ไม่ผ่าน ${p.checks} ครั้ง จะทำอย่างไรต่อ?`,
   review_limit: (p) => `ตรวจอิสระครบ ${p.rounds} รอบแล้ว ยังมีข้อที่ต้องแก้ ${p.findings} ข้อ จะทำอย่างไรต่อ?`,
+  replan: (p) => replanQuestionText(p),
 }
 
 /** The AI's advice for a stuck phase: one of `allowed` and a reason, and a split draft when it offers a split. */
@@ -471,7 +476,7 @@ async function askQuestion(deps: ActDeps, item: WorkItemRow, f: ItemFacts, inten
   })
 }
 
-async function hasOpen(tx: Conn, itemId: string, personId: string): Promise<boolean> {
+export async function hasOpen(tx: Conn, itemId: string, personId: string): Promise<boolean> {
   const [row] = await tx
     .select({ id: coordinatorQuestions.id })
     .from(coordinatorQuestions)
@@ -512,8 +517,7 @@ export async function askReviewLimit(deps: ActDeps, item: WorkItemRow, phase: Ph
     .where(and(eq(coordinatorQuestions.phaseId, phase.id), eq(coordinatorQuestions.reason, 'review_limit'), sql`${coordinatorQuestions.payload}->>'reviewId' = ${round.id}`))
   if (dupe) return
   const rows = await phasesOf(deps.db, item.id)
-  const [used] = await deps.db.select({ n: sql<number>`count(*)::int` }).from(coordinatorLog).where(and(eq(coordinatorLog.workItemId, item.id), eq(coordinatorLog.code, 'acted'), sql`${coordinatorLog.params}->>'action' = 'split'`))
-  const splittable = (used?.n ?? 0) < COORDINATOR_LIMITS.replansPerItem && !rows.some((p) => p.dependsOn.includes(phase.id) && p.state !== 'planned' && p.state !== 'cancelled')
+  const splittable = (await replansUsed(deps.db, item.id)) < COORDINATOR_LIMITS.replansPerItem && !rows.some((p) => p.dependsOn.includes(phase.id) && p.state !== 'planned' && p.state !== 'cancelled')
   const all = await deps.db.select().from(coordinatorReviews).where(and(eq(coordinatorReviews.phaseId, phase.id), inArray(coordinatorReviews.state, ['blocking', 'clean']))).orderBy(asc(coordinatorReviews.createdAt))
   const first = all[0] ?? round
   // Another round only while the person's review waits behind the gate: never sent back over an open review.
@@ -593,7 +597,7 @@ export async function withdrawPhaseQuestions(ctx: WorkCtx, item: WorkItemRow, ph
   for (const q of live) await withdraw(ctx, item, q, why)
 }
 
-async function tellAsked(ctx: WorkCtx, item: { id: string; title: string }, q: QuestionRow, prefix = ''): Promise<void> {
+export async function tellAsked(ctx: WorkCtx, item: { id: string; title: string }, q: QuestionRow, prefix = ''): Promise<void> {
   await notify(ctx, {
     personId: q.askedTo,
     kind: 'coordinator',
@@ -720,7 +724,8 @@ async function questionTimers(deps: ActDeps, item: WorkItemRow, remind: boolean,
       if (!q || (q.state !== 'open' && q.state !== 'queued')) continue
       const phase = rows.find((p) => p.id === q.phaseId)
       const runId = typeof q.payload.runId === 'string' ? q.payload.runId : null
-      let moot = !phase || phase.state !== 'running' || !!phase.manualAt
+      // Phase D: a re-plan question is about the plan, not one phase: moot once the plan changed.
+      let moot = q.reason === 'replan' ? await replanMoot(ctx.tx, item.id, q.payload) : !phase || phase.state !== 'running' || !!phase.manualAt
       if (!moot && q.reason === 'review_limit' && phase) {
         // A newer round, a new code attempt, or a gate opened another way (a planner's skip): the question is moot.
         const [last] = await ctx.tx.select({ id: coordinatorReviews.id }).from(coordinatorReviews).where(and(eq(coordinatorReviews.phaseId, phase.id), inArray(coordinatorReviews.state, ['queued', 'running', 'clean', 'blocking']))).orderBy(desc(coordinatorReviews.createdAt)).limit(1)
@@ -829,7 +834,16 @@ export async function actOn(deps: ActDeps, item: WorkItemRow, budget: { usd: num
   }
   // Phase C: the independent review of phases whose code review is open.
   const reviewed = await reviewPhases(deps, item, budget, now)
-  return intents.length + reviewed
+  // Phase D: a re-plan when something calls for one, and the merge order (an auto-assign project updates branches).
+  let more = 0
+  for (const step of [() => replanItem(deps, item, now), () => mergeTick(deps, item, now)]) {
+    try {
+      more += await step()
+    } catch (err) {
+      console.error(`coordinator: phase D on ${item.id} failed`, err)
+    }
+  }
+  return intents.length + reviewed + more
 }
 
 /** D6: at a cap (0 = no cap) the coordinator stops acting and only watches. */
@@ -858,7 +872,7 @@ async function lockQuestion(ctx: WorkCtx, me: Me, id: string): Promise<{ q: Ques
 }
 
 /** Planner's choices: they change who does the work (take over) or the plan (split). */
-const PLANNER_CHOICES = new Set(['take_over', 'split'])
+const PLANNER_CHOICES = new Set(['take_over', 'split', 'apply_replan'])
 
 /**
  * The person asked (or a PM, SA or the stream lead) answers: the choice is applied as that person, under the usual
@@ -869,6 +883,7 @@ export async function answerQuestion(ctx: WorkCtx, me: Me, id: string, input: Co
   const { q, item, planner } = await lockQuestion(ctx, me, id)
   if (!q.choices.includes(input.choice)) throw new HttpError(422, { error: 'bad_request', reason: 'bad_choice' })
   if (PLANNER_CHOICES.has(input.choice) && !planner) throw new HttpError(403, { error: 'forbidden', reason: 'planners_only' })
+  if (q.reason === 'replan') return answerReplan(ctx, me, item, q, input, now)
   const rows = await phasesOf(ctx.tx, item.id)
   const phase = rows.find((p) => p.id === q.phaseId)
   if (!phase || phase.state !== 'running') throw invalidState('question_moot')
@@ -909,8 +924,7 @@ export async function answerQuestion(ctx: WorkCtx, me: Me, id: string, input: Co
       const draft = CoordinatorSplitDraft.safeParse(p.split)
       if (!draft.success) throw invalidState('question_moot')
       // Counted under the item's lock (taken first), so two answers cannot both use the last re-plan.
-      const [used] = await ctx.tx.select({ n: sql<number>`count(*)::int` }).from(coordinatorLog).where(and(eq(coordinatorLog.workItemId, item.id), eq(coordinatorLog.code, 'acted'), sql`${coordinatorLog.params}->>'action' = 'split'`))
-      if ((used?.n ?? 0) >= COORDINATOR_LIMITS.replansPerItem) throw new HttpError(409, { error: 'invalid_state', reason: 'replan_limit' })
+      if ((await replansUsed(ctx.tx, item.id)) >= COORDINATOR_LIMITS.replansPerItem) throw new HttpError(409, { error: 'invalid_state', reason: 'replan_limit' })
       await splitPhase(ctx, me, item, phase, draft.data, note)
       applied = 'split'
       break
@@ -1047,6 +1061,42 @@ async function splitPhase(ctx: WorkCtx, me: Me, item: WorkItemRow, stuck: Awaite
   await cancelPhase(ctx, me, item.id, stuck.id, reason)
 }
 
+/**
+ * Phase D: a re-plan question answered. "ใช้แผนใหม่" applies the revised plan through the plan's own checks
+ * (`savePhasePlan`: a PM, SA or the stream lead; started phases unchanged; audited as `phases_changed` with the
+ * reason), only while the plan is the one it was made from and the D7 limit allows; "คงแผนเดิม" keeps it.
+ */
+async function answerReplan(ctx: WorkCtx, me: Me, item: WorkItemRow, q: QuestionRow, input: CoordinatorAnswerInput, now: Date): Promise<CoordinatorAnswerResult> {
+  const p = q.payload
+  if (await replanMoot(ctx.tx, item.id, p)) {
+    await settleReplan(ctx, p.replanId, 'moot')
+    await withdraw(ctx, item, q, 'moot')
+    return { outcome: 'withdrawn' }
+  }
+  const note = input.note || null
+  const n = q.phaseId ? (numbering(await phasesOf(ctx.tx, item.id)).get(q.phaseId) ?? null) : null
+  if (input.choice === 'apply_replan') {
+    if ((await replansUsed(ctx.tx, item.id)) >= COORDINATOR_LIMITS.replansPerItem) throw new HttpError(409, { error: 'invalid_state', reason: 'replan_limit' })
+    const phases = z.array(PhaseInputSchema).safeParse(p.input)
+    if (!phases.success) throw invalidState('question_moot')
+    const [plan] = await ctx.tx.select({ branchMode: phasePlans.branchMode }).from(phasePlans).where(eq(phasePlans.workItemId, item.id))
+    const why = typeof q.aiReason === 'string' && q.aiReason ? `: ${q.aiReason.slice(0, 500)}` : ''
+    const reason = `ผู้ประสานงาน AI: ปรับแผนเฟส / The coordinator's re-plan${why}${note ? ` (${note.slice(0, 500)})` : ''}`
+    await savePhasePlan(ctx, me, item.id, { phases: phases.data, branchMode: (plan?.branchMode as PhasePlanInput['branchMode'] | undefined) ?? 'after-merge', reason })
+  }
+  await ctx.tx.update(coordinatorQuestions).set({ state: 'answered', answer: input.choice, note, answeredBy: me.id, answeredAt: now }).where(eq(coordinatorQuestions.id, q.id))
+  await settleReplan(ctx, p.replanId, input.choice === 'apply_replan' ? 'applied' : 'kept')
+  await log(ctx, item, { kind: 'person', code: 'answered', phaseId: q.phaseId, params: { questionId: q.id, choice: input.choice, reason: q.reason, phase: n }, actorId: me.id, reason: note })
+  if (input.choice === 'apply_replan') {
+    const changes = Array.isArray((p.replan as { changes?: unknown[] } | undefined)?.changes) ? (p.replan as { changes: unknown[] }).changes.length : 0
+    await log(ctx, item, { kind: 'person', code: 'acted', phaseId: q.phaseId, params: { action: 'replan', changes, phase: n }, actorId: me.id })
+    await recordEvent(ctx, { type: 'work_item.coordinator_acted', projectId: item.projectId, workItemId: item.id, taskId: null, reason: note, payload: { action: 'replan', questionId: q.id, changes } })
+  }
+  await recordEvent(ctx, { type: 'work_item.coordinator_answered', projectId: item.projectId, workItemId: item.id, taskId: null, reason: note, payload: { questionId: q.id, choice: input.choice, phase: n } })
+  if (q.state === 'open') await promote(ctx, item, q.askedTo)
+  return { outcome: 'applied' }
+}
+
 /** The person asked hands the question to the PM (or the stream lead). */
 export async function forwardQuestion(ctx: WorkCtx, me: Me, id: string): Promise<void> {
   const { q, item } = await lockQuestion(ctx, me, id)
@@ -1103,6 +1153,7 @@ function toAsk(q: QuestionRow, askedName: string, numbers: Map<string, number>, 
     recommendedBy: q.recommendedBy === 'ai' ? 'ai' : 'rules',
     aiReason: q.aiReason,
     split: split.success ? split.data : null,
+    replan: q.reason === 'replan' ? (((r) => (r.success ? r.data : null))(CoordinatorReplan.safeParse(q.payload.replan))) : null,
     answer: (q.answer as CoordinatorAsk['answer']) ?? null,
     note: q.note,
     answeredByName,
@@ -1142,7 +1193,7 @@ export async function phaseExtras(db: Conn, itemId: string, now: Date): Promise<
   const counters = new Map<string, { retriesToday: number; moves: number }>()
   let replans = 0
   for (const l of log) {
-    if (l.params.action === 'split') replans++
+    if (l.params.action === 'split' || l.params.action === 'replan') replans++
     if (!l.phaseId) continue
     const c = counters.get(l.phaseId) ?? { retriesToday: 0, moves: 0 }
     if (l.params.action === 'retry' && now.getTime() - l.at.getTime() < 24 * HOUR) c.retriesToday++

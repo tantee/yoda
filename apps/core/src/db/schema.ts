@@ -459,6 +459,9 @@ export const coordinatorStates = pgTable('coordinator_states', {
   /** The last log entry that counts for the digest (D8: only on days with a change). */
   lastChangeAt: timestamp('last_change_at', { withTimezone: true }),
   lastDigestAt: timestamp('last_digest_at', { withTimezone: true }),
+  /** Phase D: what the merge order and the release plan last were (a key), so a change is logged once. */
+  mergeOrderKey: text('merge_order_key'),
+  releasePlanKey: text('release_plan_key'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
@@ -582,6 +585,34 @@ export const coordinatorReviews = pgTable(
     check('coordinator_reviews_round_check', sql`${t.round} between 1 and 99`),
   ],
 )
+/**
+ * Coordinator phase D (D7): each thing that may call for a re-plan, looked at once: new scope in a phase's code
+ * result (`task:<id>`), a phase split (`log:<id>`) or sent back (`event:<id>`). `outcome`: what came of it (a question
+ * proposing a revised plan, no change, an invalid draft, skipped and why), then applied or kept by a person.
+ */
+export const coordinatorReplans = pgTable(
+  'coordinator_replans',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    triggerKey: text('trigger_key').notNull(),
+    trigger: text('trigger').notNull(),
+    phaseId: uuid('phase_id').references(() => workItemPhases.id, { onDelete: 'set null' }),
+    outcome: text('outcome').notNull().default('pending'),
+    why: text('why'),
+    questionId: uuid('question_id').references(() => coordinatorQuestions.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('coordinator_replans_trigger_idx').on(t.workItemId, t.triggerKey),
+    check('coordinator_replans_trigger_check', sql`${t.trigger} in ('new_scope', 'split', 'send_back')`),
+    check('coordinator_replans_outcome_check', sql`${t.outcome} in ('pending', 'proposed', 'none', 'invalid', 'skipped', 'applied', 'kept', 'moot')`),
+  ],
+)
+
 type ReviewFindingRow = { severity: 'blocking' | 'should_fix' | 'note'; file: string; line: number | null; title: string; scenario: string; fix: string }
 
 /** Large projects D1/D2: a stream (สายงาน) inside a project, with its lead and branch mode (D3). */

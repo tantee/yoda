@@ -931,6 +931,52 @@ unchanged.
 
 ![The code review task with the independent review's findings above the checklist](../images/staff-coordinator-review-task.webp)
 
+### The AI coordinator: re-plan, merge order and release (1.61)
+
+Since 1.61 the coordinator also helps **keep the plan right** and **get the phases out**, which is phase D of
+[the proposal](../design/phase-coordinator-proposal.md). It prepares and recommends. People confirm the plan, merge,
+tag and release.
+
+- **Re-plan.** After a phase's AI code round, a split or a send back, the coordinator checks whether the rest of the
+  plan still fits. It may suggest adding a phase for work no phase covers, splitting a planned phase, or moving one.
+  Phases that have started stay as they are. The PM gets one question, **แผนอาจต้องปรับ**, which shows each change with
+  its reason and the plan after it:
+  - **ใช้แผนที่ปรับใหม่** saves the new plan through the usual plan checks (PM or SA only).
+  - **คงแผนเดิม** keeps the plan.
+
+  If someone edits the plan before you answer, the proposal is withdrawn. An item can be re-planned at most **2 times**,
+  counting splits.
+- **Merge order (ลำดับ merge).** The panel lists the phases' open merge requests in the order to merge them. Phases go
+  after the phases they depend on, and stacked branches go after their base. Smaller changes go first. Under each one,
+  the panel shows what it waits for:
+  - an earlier phase or the branch it is stacked on
+  - the open code review
+  - failing or running checks
+  - conflicts or being behind (it needs a rebase)
+  - a migration number another phase also uses
+
+  In **auto-assign** projects the coordinator updates a branch when being behind is the only thing in its way, no run is
+  working on the phase, and the branch is the one Yoda made for the phase. In **propose** projects it tells you which
+  branches need a rebase. It never merges. **อัปเดตจาก main** works only on the branch Yoda made for the item, never on
+  an imported or shared one.
+- **Release plan (แผน release).** The panel proposes the release for the phases that ship with the item. That is the
+  item's release, or the project's next one being planned. Each phase that ships on its own behind a flag gets its own
+  group. The panel lists what blocks each group:
+  - approvals not complete
+  - an open review, failing checks, conflicts or a branch behind
+  - no merge request yet
+  - no release in planning
+  - a flag phase that depends on a phase not done
+
+  Open **ร่าง release notes** to copy draft notes made from the phases' results. You add the phases to the release, tag
+  it and release it.
+- **When there is none.** Projects marked **do not send to AI** get no re-plan suggestions. The merge order and the
+  release plan still show. A pause, the kill switch or a reached cap stops all of it.
+
+![The merge order and the release plan on the coordinator panel](../images/staff-coordinator-release.webp)
+
+![A proposed re-plan: the changes, the plan after them, and the decision log](../images/staff-coordinator-replan.webp)
+
 ### Shared work (งานส่วนกลาง) (1.43)
 
 Not every job belongs to a project: a report for the director, a question to look into, slides for a meeting, an

@@ -54,6 +54,31 @@ describe('GitLabHost', () => {
     expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')).toHaveLength(1)
   })
 
+  it('with the head it read: nothing opens when the branch moved, and nothing merges when it moves meanwhile', async () => {
+    // The item's merge request (!5) is at abc; the temporary one (!90) checks clean.
+    let heads = ['abc', 'abc']
+    fake.stubs.push(
+      { method: 'GET', path: '/api/v4/projects/42/merge_requests/5', status: 200, body: () => mr({ sha: heads.shift() ?? 'abc' }) },
+      { method: 'POST', path: '/api/v4/projects/42/merge_requests', status: 201, body: { iid: 90 } },
+      { method: 'GET', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: mr({ iid: 90, diverged_commits_count: 0 }) },
+      { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90/merge', status: 200, body: { state: 'merged' } },
+      { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: {} },
+    )
+    const input = { sourceBranch: 'yoda/x', targetBranch: 'main', headSha: 'ABC' }
+    expect(await host.updateChangeRequestBranch(repo, 5, input)).toEqual({ updated: true, conflicts: false })
+    expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')).toHaveLength(1)
+    // Someone pushed before it started: no temporary merge request at all.
+    heads = ['def']
+    expect(await host.updateChangeRequestBranch(repo, 5, input)).toEqual({ updated: false, conflicts: false, moved: true })
+    expect(calls('POST', '/api/v4/projects/42/merge_requests')).toHaveLength(1)
+    // Someone pushed while the temporary one was checked: it is closed, never merged.
+    heads = ['abc', 'def']
+    expect(await host.updateChangeRequestBranch(repo, 5, input)).toEqual({ updated: false, conflicts: false, moved: true })
+    expect(calls('POST', '/api/v4/projects/42/merge_requests')).toHaveLength(2)
+    expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')).toHaveLength(1)
+    expect(calls('PUT', '/api/v4/projects/42/merge_requests/90').map((c) => c.body)).toEqual([{ state_event: 'close' }])
+  })
+
   it('merges at the head it was shown, creates branches (an existing one counts), tags and releases', async () => {
     fake.stubs.push(
       { method: 'PUT', path: '/api/v4/projects/42/merge_requests/5/merge', status: 200, body: { state: 'merged', merge_commit_sha: 'm1' } },
@@ -196,6 +221,8 @@ describe('GitHubHost', () => {
     expect(calls('PUT', '/repos/acme/app/pulls/5/update-branch')[0]!.body).toEqual({ expected_head_sha: 'h1' })
     fake.stubs[2] = { method: 'PUT', path: '/repos/acme/app/pulls/5/update-branch', status: 422, body: { message: 'merge conflict between base and head' } }
     expect(await host.updateChangeRequestBranch(repo, 5, { headSha: 'h1' })).toEqual({ updated: false, conflicts: true })
+    fake.stubs[2] = { method: 'PUT', path: '/repos/acme/app/pulls/5/update-branch', status: 422, body: { message: 'expected head sha didn’t match current head ref.' } }
+    expect(await host.updateChangeRequestBranch(repo, 5, { headSha: 'h1' })).toEqual({ updated: false, conflicts: false, moved: true })
   })
 
   it('merges with a merge commit, creates a branch and a tag at the ref’s commit, and the release', async () => {

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { renderToString } from '@vue/test-utils'
-import { ReviewGateReason, ReviewOff, ReviewSeverity, ReviewState, CoordinatorAction, CoordinatorAskReason, CoordinatorPersonAction, CoordinatorChoice, CoordinatorLogCode, CoordinatorLogKind, CoordinatorSignal, NotificationKind } from '@yoda/shared'
+import { MergeNeed, MergeWhy, ReleaseBlocker, ReplanTrigger, ReviewGateReason, ReviewOff, ReviewSeverity, ReviewState, CoordinatorAction, CoordinatorAskReason, CoordinatorPersonAction, CoordinatorChoice, CoordinatorLogCode, CoordinatorLogKind, CoordinatorSignal, NotificationKind } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createVuetify } from 'vuetify'
@@ -10,8 +10,9 @@ import CoordinatorCard from '../app/components/settings/CoordinatorCard.vue'
 import CoordinatorAsk from '../app/components/workItem/CoordinatorAsk.vue'
 import CoordinatorReview from '../app/components/workItem/CoordinatorReview.vue'
 import CodeReviewForm from '../app/components/task/CodeReviewForm.vue'
-import { askText, logText, percent, signalText, timelineBars, worstLevel } from '../app/utils/coordinator'
-import { sampleActView, sampleReview, sampleReviewView, sampleView } from '../app/mockups/coordinator/sample'
+import CoordinatorRelease from '../app/components/workItem/CoordinatorRelease.vue'
+import { askText, blockerText, changeText, logText, needText, percent, signalText, timelineBars, worstLevel } from '../app/utils/coordinator'
+import { sampleActView, sampleReleaseView, sampleReview, sampleReviewView, sampleView } from '../app/mockups/coordinator/sample'
 import { render } from './support/render'
 
 // The phase coordinator panel (phases A and B): docs/design/phase-coordinator-proposal.md.
@@ -21,7 +22,7 @@ const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f
 const LOCALES = { th: load('th.json'), en: load('en.json') }
 const lookup = (o: unknown, key: string): unknown => key.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o)
 const NuxtLink = defineComponent({ props: { to: String }, setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()) })
-const board = (props: Record<string, unknown>) => renderToString(CoordinatorBoard, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkItemCoordinatorAsk: CoordinatorAsk, WorkItemCoordinatorReview: CoordinatorReview } } })
+const board = (props: Record<string, unknown>) => renderToString(CoordinatorBoard, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkItemCoordinatorAsk: CoordinatorAsk, WorkItemCoordinatorReview: CoordinatorReview, WorkItemCoordinatorRelease: CoordinatorRelease } } })
 
 describe('coordinator helpers', () => {
   it('the timeline spans the first start to now; phases not started have no bar', () => {
@@ -52,7 +53,7 @@ describe('coordinator helpers', () => {
     const keys = [
       ...CoordinatorSignal.options.flatMap((s) => (s.startsWith('budget') ? [`coordinator.signal.${s}.usd`, `coordinator.signal.${s}.minutes`] : [`coordinator.signal.${s}`])),
       'coordinator.signal.run_held_open', 'coordinator.state.not_watched', 'coordinator.notWatchedHint', 'coordinator.budgetUsdNoCap', 'coordinator.budgetMinutesNoCap',
-      ...CoordinatorLogCode.options.filter((c) => !c.startsWith('signal_') && !['acted', 'skipped', 'review_done', 'review_skipped', 'review_gate'].includes(c)).map((c) => `coordinator.log.${c}`),
+      ...CoordinatorLogCode.options.filter((c) => !c.startsWith('signal_') && !['acted', 'skipped', 'review_done', 'review_skipped', 'review_gate', 'replan'].includes(c)).map((c) => `coordinator.log.${c}`),
       ...[...CoordinatorAction.options, ...CoordinatorPersonAction.options].flatMap((a) => [`coordinator.log.acted.${a}`, `coordinator.log.acted.${a}Person`]),
       'coordinator.log.withdrawnStopped', 'coordinator.log.withdrawnRunnerBack', 'coordinator.log.phaseReleased', 'coordinator.log.rerouted', 'events.reason.coordinator_take_over',
       ...['no_runner', 'question_limit', 'no_one'].map((w) => `coordinator.log.skipped.${w}`),
@@ -78,8 +79,18 @@ describe('coordinator helpers', () => {
       'runnerQueue.reason.runner_wrote_code', 'agentTasks.presets.independent-review', 'agentTasks.card.coordinator',
       ...ReviewGateReason.options.flatMap((g) => [`coordinator.log.review_gate.${g}`, `coordinator.review.gate.reason.${g}`]),
       'events.work_item.coordinator_review_gate', 'coordinator.errors.gateNotHeld', 'coordinator.errors.extraRoundUsed',
+      // Phase D: re-plan, merge order, release.
+      ...['proposed', 'none', 'invalid', 'skipped.limit', 'skipped.no_ai', 'skipped.no_one'].map((o) => `coordinator.log.replan.${o}`),
+      ...['replan', 'update_branch'].flatMap((a) => [`coordinator.log.acted.${a}`, `coordinator.log.acted.${a}Person`]),
+      ...ReplanTrigger.options.map((x) => `coordinator.replan.trigger.${x}`),
+      ...['add', 'split', 'edit', 'move'].map((o) => `coordinator.replan.op.${o}`),
+      ...MergeNeed.options.map((n) => `coordinator.merge.need.${n}`),
+      ...MergeWhy.options.map((w) => `coordinator.merge.why.${w}`),
+      ...ReleaseBlocker.options.flatMap((b) => [`coordinator.release.blocker.${b}`, `coordinator.release.blocker.${b}Phase`]),
+      ...['with_item', 'alone'].map((k) => `coordinator.release.kind.${k}`),
+      'events.code.branch_updated', 'events.code.branch_update_failed',
     ]
-    const src = ['workItem/CoordinatorBoard', 'workItem/CoordinatorPanel', 'workItem/CoordinatorAsk', 'workItem/CoordinatorReview', 'todo/CoordinatorQuestions', 'settings/CoordinatorCard'].map((f) => readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8')).join('\n')
+    const src = ['workItem/CoordinatorBoard', 'workItem/CoordinatorPanel', 'workItem/CoordinatorAsk', 'workItem/CoordinatorReview', 'todo/CoordinatorQuestions', 'settings/CoordinatorCard', 'workItem/CoordinatorRelease'].map((f) => readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8')).join('\n')
     keys.push(...new Set([...src.matchAll(/t\('(coordinator\.[A-Za-z.]+)'/g)].map((m) => m[1]!)))
     for (const [lang, locale] of Object.entries(LOCALES)) for (const key of keys) expect(typeof lookup(locale, key), `${lang} ${key}`).toBe('string')
   })
@@ -327,6 +338,72 @@ describe('coordinator board, phase C (independent review)', () => {
     expect(skipped.split('data-testid="coordinator-finding"').length - 1).toBe(3)
     const other = await renderToString(CodeReviewForm, { props: { ...props, reviews: { phase: false, rounds: [], off: null, maxRounds: 3 } }, ...g })
     expect(other).not.toContain('code-review-independent')
+  })
+})
+
+describe('coordinator board, phase D (re-plan, merge order, release)', () => {
+  const ask = (props: Record<string, unknown>) => renderToString(CoordinatorAsk, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink } } })
+  const release = (props: Record<string, unknown>) => renderToString(CoordinatorRelease, { props, global: { plugins: [createVuetify({ components })] } })
+
+  it('log texts for a proposed re-plan, the merge order and the release plan', () => {
+    const v = sampleReleaseView(now)
+    const proposed = v.log.find((l) => l.code === 'replan')!
+    expect(logText(proposed, String)).toEqual({ key: 'coordinator.log.replan.proposed', params: { phase: 3, changes: 2 }, inner: { key: 'coordinator.replan.trigger.split', params: { phase: 3 } } })
+    expect(logText({ ...proposed, params: { outcome: 'skipped', why: 'limit', trigger: 'new_scope' } }, String).key).toBe('coordinator.log.replan.skipped.limit')
+    expect(logText({ ...proposed, params: { outcome: 'weird', trigger: '<b>x</b>' } }, String)).toMatchObject({ key: 'coordinator.log.replan.none', inner: { key: 'coordinator.replan.trigger.new_scope' } })
+    expect(logText(v.log.find((l) => l.code === 'merge_order')!, String)).toEqual({ key: 'coordinator.log.merge_order', params: { order: '1 → 2 → 3', ready: 1, waiting: 2 } })
+    expect(logText(v.log.find((l) => l.code === 'release_plan')!, String)).toEqual({ key: 'coordinator.log.release_plan', params: { groups: 2, blockers: 6 } })
+    expect(logText({ ...proposed, code: 'acted', kind: 'auto', params: { action: 'update_branch', phase: 3 } }, String).key).toBe('coordinator.log.acted.update_branch')
+    expect(logText({ ...proposed, code: 'acted', kind: 'person', actorName: 'วิภา', params: { action: 'replan', changes: 2 } }, String)).toMatchObject({ key: 'coordinator.log.acted.replanPerson', params: { name: 'วิภา' } })
+    expect(askText(v.asks[0]!)).toMatchObject({ key: 'coordinator.ask.reason.replan', params: { changes: 2 } })
+    expect(changeText({ op: 'move', title: 'A', from: null, position: 5, why: '' })).toEqual({ key: 'coordinator.replan.op.move', params: { title: 'A', from: '', position: 5 } })
+    expect(needText({ code: 'behind', params: { by: 4 } })).toMatchObject({ key: 'coordinator.merge.need.behind', params: { by: 4 } })
+    expect(blockerText({ code: 'flag_depends', phaseNumber: 4, params: { phase: 3 } })).toEqual({ key: 'coordinator.release.blocker.flag_dependsPhase', params: { n: 4, phase: 3, by: 0 } })
+    expect(blockerText({ code: 'approvals', phaseNumber: null, params: {} }).key).toBe('coordinator.release.blocker.approvals')
+  })
+
+  it('the re-plan question shows the changes and the plan after them; applying it is a planner\'s choice', async () => {
+    const q = sampleReleaseView(now).asks[0]!
+    const html = await ask({ ask: q })
+    expect(html).toContain('data-testid="coordinator-replan"')
+    expect(html).toContain('coordinator.replan.trigger.split(phase=3)')
+    expect(html).toContain('coordinator.replan.op.add(title=ทดสอบกับคลินิกนำร่อง')
+    expect(html).toContain('coordinator.replan.op.move(title=รายงานการเลื่อนนัดสำหรับคลินิก')
+    expect(html.split('<li').length - 1).toBeGreaterThanOrEqual(8)
+    expect(html).toContain('coordinator.replan.new')
+    expect(html).toContain('coordinator.choice.apply_replan')
+    const notPlanner = await ask({ ask: { ...q, canPlan: false } })
+    expect(notPlanner).toContain('data-testid="coordinator-planner-only"')
+  })
+
+  it('the board shows the merge order (what each waits for, why) and the release plan with blockers and notes', async () => {
+    const html = await board({ view: sampleReleaseView(now) })
+    expect(html).toContain('data-testid="coordinator-merge-order"')
+    expect(html.split('data-testid="coordinator-merge-step"').length - 1).toBe(3)
+    expect(html).toContain('coordinator.merge.need.after_phase(phase=1,by=0,number=)')
+    expect(html).toContain('coordinator.merge.need.behind(phase=0,by=4,number=)')
+    expect(html).toContain('coordinator.merge.need.migration_collision(phase=1,by=0,number=0031)')
+    expect(html).toContain('coordinator.merge.hintPropose')
+    expect(html).toContain('data-testid="coordinator-release-plan"')
+    expect(html.split('data-testid="coordinator-release-group"').length - 1).toBe(2)
+    expect(html).toContain('coordinator.release.proposed(version=2.4.0)')
+    expect(html).toContain('coordinator.release.blocker.flag_dependsPhase(n=4,phase=3,by=0)')
+    expect(html).toContain('data-testid="coordinator-release-notes"')
+    // It prepares and recommends: no merge, tag or release button anywhere.
+    expect(html).not.toMatch(/coordinator-(merge|tag|release)-(now|button|confirm)/)
+    const auto = await board({ view: sampleReleaseView(now, { mergeOrder: { ...sampleReleaseView(now).mergeOrder!, updatesBranches: true } }) })
+    expect(auto).toContain('coordinator.merge.hintAuto')
+    expect(await board({ view: sampleReviewView(now) })).not.toContain('data-testid="coordinator-release"')
+  })
+
+  it('titles, reasons and draft notes are text, never HTML', async () => {
+    const v = sampleReleaseView(now)
+    const evil = '<img src=x onerror=alert(1)>'
+    const q = { ...v.asks[0]!, replan: { ...v.asks[0]!.replan!, reason: evil, changes: [{ op: 'add' as const, title: evil, from: null, position: null, why: evil }], phases: [{ title: evil, started: false, isNew: true }] } }
+    expect(await ask({ ask: q })).not.toContain('<img')
+    const plan = { ...v.releasePlan!, notes: { th: evil, en: evil }, groups: [{ ...v.releasePlan!.groups[0]!, phases: [{ id: v.phases[0]!.id, number: 1, title: evil, flag: evil }] }] }
+    const order = { ...v.mergeOrder!, steps: [{ ...v.mergeOrder!.steps[0]!, title: evil }] }
+    expect(await release({ order, plan })).not.toContain('<img')
   })
 })
 

@@ -127,6 +127,11 @@ export const CoordinatorLogCode = z.enum([
   'review_limit',
   // The person's code review waited for the independent review and opened (`params.reason`: a ReviewGateReason).
   'review_gate',
+  // Phase D: a re-plan looked at (`params.outcome`: proposed, none, invalid, skipped with `params.why`), the merge order
+  // or the release plan changed.
+  'replan',
+  'merge_order',
+  'release_plan',
 ])
 export type CoordinatorLogCode = z.infer<typeof CoordinatorLogCode>
 /**
@@ -280,8 +285,10 @@ export const COORDINATOR_LIMITS = {
   retriesPerPhasePerDay: 2,
   /** Moves to another runner per phase. */
   movesPerPhase: 2,
-  /** Re-plans (a split) per item without a person starting one. */
+  /** Re-plans (a split, or a revised plan a person applied) per item without a person starting one. */
   replansPerItem: 2,
+  /** A question about the last review round, asked of the PM (or with no PM to move to), opens the gate after this. */
+  reviewAskBoundHours: 72,
   /** Questions open or waiting their turn per item. */
   openQuestionsPerItem: 5,
   /** Phase C (D7): independent review rounds per phase (each blocking round sends fixes back once). */
@@ -314,11 +321,11 @@ export const CoordinatorPersonAction = z.enum(['take_over', 'give_back'])
 export type CoordinatorPersonAction = z.infer<typeof CoordinatorPersonAction>
 
 /** Why the coordinator asks. */
-export const CoordinatorAskReason = z.enum(['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit'])
+export const CoordinatorAskReason = z.enum(['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit', 'replan'])
 export type CoordinatorAskReason = z.infer<typeof CoordinatorAskReason>
 
 /** The choices a question offers (2 to 4 of these); their labels and effects are the portal's own texts. */
-export const CoordinatorChoice = z.enum(['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again'])
+export const CoordinatorChoice = z.enum(['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again', 'apply_replan', 'keep_plan'])
 export type CoordinatorChoice = z.infer<typeof CoordinatorChoice>
 
 export const CoordinatorAskState = z.enum(['open', 'queued', 'answered', 'withdrawn'])
@@ -334,6 +341,76 @@ const SplitPart = z.object({
 })
 export const CoordinatorSplitDraft = z.object({ first: SplitPart, second: SplitPart })
 export type CoordinatorSplitDraft = z.infer<typeof CoordinatorSplitDraft>
+
+// --- Phase D: re-plan (D7), merge order and release (D2) ---------------------------------------------------------
+
+/** What showed the plan may need to change: new scope in a phase's result, a phase split, a phase sent back. */
+export const ReplanTrigger = z.enum(['new_scope', 'split', 'send_back'])
+export type ReplanTrigger = z.infer<typeof ReplanTrigger>
+/** One change of a proposed re-plan (the AI's titles and reasons: plain text, shown as text). */
+export const ReplanChange = z.object({
+  op: z.enum(['add', 'split', 'edit', 'move']),
+  title: z.string().max(200),
+  /** split: the phase it splits; move: its new position (1-based). */
+  from: z.string().max(200).nullable().default(null),
+  position: z.number().int().nullable().default(null),
+  why: z.string().max(500).default(''),
+})
+export type ReplanChange = z.infer<typeof ReplanChange>
+/** A revised phase plan the coordinator proposes; a PM or SA applies it (the plan's own checks) or keeps the plan. */
+export const CoordinatorReplan = z.object({
+  trigger: ReplanTrigger,
+  reason: z.string().max(1000),
+  changes: z.array(ReplanChange).max(20),
+  /** The plan after the change, in order. */
+  phases: z.array(z.object({ title: z.string().max(200), started: z.boolean(), isNew: z.boolean() })).max(30),
+})
+export type CoordinatorReplan = z.infer<typeof CoordinatorReplan>
+
+/** What a phase's merge request waits for before it merges (the merge order). */
+export const MergeNeed = z.enum(['after_phase', 'stacked_on', 'review_open', 'checks_failing', 'checks_running', 'conflicts', 'behind', 'migration_collision'])
+export type MergeNeed = z.infer<typeof MergeNeed>
+/** Why it sits where it does in the order (codes). */
+export const MergeWhy = z.enum(['depends', 'stacked', 'fewer_files', 'ready', 'migration'])
+export const MergeStep = z.object({
+  phaseId: uuid,
+  phaseNumber: z.number().int(),
+  title: z.string(),
+  position: z.number().int(),
+  mr: z.object({ iid: z.number().int(), url: z.string(), pipeline: PipelineStatus, state: z.enum(['opened', 'merged']) }),
+  /** Nothing in the way: a person may merge it now (through the release view and its gates). */
+  ready: z.boolean(),
+  needs: z.array(z.object({ code: MergeNeed, params: CoordinatorParams })),
+  why: z.array(MergeWhy),
+})
+export type MergeStep = z.infer<typeof MergeStep>
+/** The planned merge order of the phase merge requests. People merge; the coordinator prepares and recommends (D2). */
+export const CoordinatorMergeOrder = z.object({
+  steps: z.array(MergeStep),
+  /** auto-assign projects: it updates a branch from its target itself when nothing conflicts; propose: it says so. */
+  updatesBranches: z.boolean(),
+})
+export type CoordinatorMergeOrder = z.infer<typeof CoordinatorMergeOrder>
+
+/** What stands between a phase and its release. */
+export const ReleaseBlocker = z.enum(['approvals', 'review_open', 'checks', 'conflicts', 'behind', 'not_merged', 'no_release', 'flag_depends'])
+export type ReleaseBlocker = z.infer<typeof ReleaseBlocker>
+export const ReleaseGroup = z.object({
+  /** `with_item`: the phases that ship with the work item; `alone`: one that ships on its own behind its flag. */
+  kind: z.enum(['with_item', 'alone']),
+  phases: z.array(z.object({ id: uuid, number: z.number().int(), title: z.string(), flag: z.string().nullable() })),
+  /** The release it is in, or the one proposed (`proposed`: not added yet; a person adds it). */
+  release: z.object({ id: uuid, version: z.string(), state: z.string(), proposed: z.boolean(), train: z.string().nullable() }).nullable(),
+  blockers: z.array(z.object({ code: ReleaseBlocker, phaseNumber: z.number().int().nullable(), params: CoordinatorParams })),
+})
+export type ReleaseGroup = z.infer<typeof ReleaseGroup>
+/** Which phases go out in which release, in what order, what blocks them, and draft release notes. People tag. */
+export const CoordinatorReleasePlan = z.object({
+  groups: z.array(ReleaseGroup),
+  /** Draft notes from the phases' results (plain text; a person edits them in the release). */
+  notes: z.object({ th: z.string(), en: z.string() }),
+})
+export type CoordinatorReleasePlan = z.infer<typeof CoordinatorReleasePlan>
 
 /** A question the coordinator asked a person (D5: never resolves itself; reminded at 24 h, moved to the PM at 48 h). */
 export const CoordinatorAsk = z.object({
@@ -356,6 +433,8 @@ export const CoordinatorAsk = z.object({
   recommendedBy: z.enum(['ai', 'rules']),
   aiReason: z.string().nullable(),
   split: CoordinatorSplitDraft.nullable(),
+  /** Phase D: the revised plan a re-plan question proposes. */
+  replan: CoordinatorReplan.nullable().default(null),
   answer: CoordinatorChoice.nullable(),
   note: z.string().nullable(),
   answeredByName: z.string().nullable(),
@@ -469,6 +548,9 @@ export const CoordinatorView = z.object({
   asks: z.array(CoordinatorAsk).default([]),
   /** Who a planner may hand a phase's work to (staff members of the project); empty for others. */
   assignees: z.array(z.object({ id: uuid, name: z.string() })).default([]),
+  /** Phase D: the planned merge order of the phase merge requests, and the release plan (null: nothing to show). */
+  mergeOrder: CoordinatorMergeOrder.nullable().default(null),
+  releasePlan: CoordinatorReleasePlan.nullable().default(null),
 })
 export type CoordinatorView = z.infer<typeof CoordinatorView>
 

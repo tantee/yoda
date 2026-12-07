@@ -58,6 +58,8 @@ export const limitOf = (p: { reviewExtraRound: boolean }) => L.reviewRoundsPerPh
 const heldFor = (p: { reviewGateTaskId: string | null; reviewGateHeldAt: Date | null; reviewGateOpenedAt: Date | null }, codeTaskId: string | null) =>
   !!codeTaskId && p.reviewGateTaskId === codeTaskId && !!p.reviewGateHeldAt && !p.reviewGateOpenedAt
 const MIN = 60_000
+/** A reviewer runner seen this recently counts as one that could take a review (L3). */
+const RECENT_RUNNER_MS = 24 * 60 * MIN
 
 async function roundsOf(db: Conn, phaseId: string): Promise<ReviewRow[]> {
   return db.select().from(coordinatorReviews).where(eq(coordinatorReviews.phaseId, phaseId)).orderBy(asc(coordinatorReviews.createdAt), asc(coordinatorReviews.round))
@@ -166,11 +168,14 @@ export function reviewGoal(input: {
  * round at a new head when the person's code review is open.
  */
 export async function reviewPhases(deps: ReviewDeps, item: WorkItemRow, budget: { usd: number; capUsd: number }, now: Date): Promise<number> {
-  const rows = (await phasesOf(deps.db, item.id)).filter((p) => p.state === 'running' && p.childItemId)
+  const all = (await phasesOf(deps.db, item.id)).filter((p) => p.state === 'running' && p.childItemId)
+  // A sensitive phase item (its own defect report) under a parent that is not: never reviewed by an AI.
+  const hidden = await sensitiveDefectIds(deps.db, all.map((p) => p.childItemId!))
   let n = 0
-  for (const phase of rows) {
+  for (const phase of all) {
     try {
-      n += await reviewPhase(deps, item, phase, budget, now)
+      // (A gate held before it was flagged still opens after its wait.)
+      n += hidden.has(phase.childItemId!) ? await gateTimeout(deps, item, phase.id, now) : await reviewPhase(deps, item, phase, budget, now)
     } catch (err) {
       console.error(`coordinator: review of phase ${phase.id} failed`, err)
     }
@@ -202,9 +207,17 @@ async function gateTimeout(deps: ReviewDeps, item: WorkItemRow, phaseId: string,
   const [asking] = await deps.db
     .select({ id: coordinatorQuestions.id })
     .from(coordinatorQuestions)
-    .where(and(eq(coordinatorQuestions.phaseId, p.id), eq(coordinatorQuestions.reason, 'review_limit'), inArray(coordinatorQuestions.state, ['open', 'queued'])))
+    .where(
+      and(
+        eq(coordinatorQuestions.phaseId, p.id),
+        eq(coordinatorQuestions.reason, 'review_limit'),
+        inArray(coordinatorQuestions.state, ['open', 'queued']),
+      ),
+    )
     .limit(1)
-  if (asking) return 0
+  // Bounded too, from when the gate was first held (a reminder, a hand-on, a move to the PM never restart the clock):
+  // after 72 hours it opens even while the question is open.
+  if (asking && now.getTime() - p.reviewGateHeldAt!.getTime() < L.reviewAskBoundHours * 60 * MIN) return 0
   return runWork(deps, SYSTEM, async (ctx) => {
     await lockParent(ctx.tx, item.id)
     if (!(await openReviewGate(ctx, item, p.id, cr.latest.id, 'timeout', null, null))) return 0
@@ -412,11 +425,13 @@ async function diffOf(deps: ReviewDeps, open: NonNullable<Awaited<ReturnType<typ
  * someone else (with `agent`, its owner seeing the project) could take it instead. The same person's other machine is
  * not an independent reviewer, but it is better than no review at all.
  */
-async function excludedRunners(ctx: WorkCtx, projectId: string, writerIds: string[]): Promise<string[]> {
+async function excludedRunners(ctx: WorkCtx, projectId: string, writerIds: string[], now: Date): Promise<string[]> {
   if (!writerIds.length) return []
-  const all = await ctx.tx.select({ id: runners.id, ownerId: runners.ownerId, capabilities: runners.capabilities }).from(runners).where(isNull(runners.revokedAt))
+  const all = await ctx.tx.select({ id: runners.id, ownerId: runners.ownerId, capabilities: runners.capabilities, lastSeenAt: runners.lastSeenAt, paused: runners.paused }).from(runners).where(isNull(runners.revokedAt))
   const owners = new Set(all.filter((r) => writerIds.includes(r.id)).map((r) => r.ownerId))
-  const others = [...new Set(all.filter((r) => !owners.has(r.ownerId) && r.capabilities.includes('agent')).map((r) => r.ownerId))]
+  // Only a runner that is about (online or seen in the last day, not paused) counts as someone else who could take it.
+  const recent = (r: (typeof all)[number]) => !r.paused && !!r.lastSeenAt && now.getTime() - r.lastSeenAt.getTime() < RECENT_RUNNER_MS
+  const others = [...new Set(all.filter((r) => !owners.has(r.ownerId) && r.capabilities.includes('agent') && recent(r)).map((r) => r.ownerId))]
   if (!owners.size || !(await seeing(ctx, projectId, others)).length) return writerIds
   return [...new Set([...writerIds, ...all.filter((r) => owners.has(r.ownerId)).map((r) => r.id)])]
 }
@@ -470,7 +485,7 @@ async function startRound(
       createdBy: null,
       origin: 'coordinator',
     })
-    await ctx.tx.update(agentTasks).set({ excludedRunnerIds: await excludedRunners(ctx, item.projectId, writers.runnerIds) }).where(eq(agentTasks.id, agentTaskId))
+    await ctx.tx.update(agentTasks).set({ excludedRunnerIds: await excludedRunners(ctx, item.projectId, writers.runnerIds, now) }).where(eq(agentTasks.id, agentTaskId))
     const [row] = await ctx.tx
       .insert(coordinatorReviews)
       .values({
@@ -761,8 +776,11 @@ export async function latestReviews(db: Conn, itemId: string): Promise<{ latest:
     .orderBy(asc(coordinatorReviews.createdAt), asc(coordinatorReviews.round))
   const latest = new Map<string, CoordinatorReview>()
   const used = new Map<string, number>()
+  // A sensitive phase item's findings stay off the parent's panel (the reviewer's text may say what it is about).
+  const hidden = await sensitiveDefectIds(db, [...new Set(rows.map(({ r }) => r.childItemId))])
   for (const { r, runner, extra } of rows) {
-    latest.set(r.phaseId, toReview(r, runner, limitOf({ reviewExtraRound: extra })))
+    const shown = hidden.has(r.childItemId) ? { ...r, findings: [], summary: null } : r
+    latest.set(r.phaseId, toReview(shown, runner, limitOf({ reviewExtraRound: extra })))
     if (counts(r)) used.set(r.phaseId, (used.get(r.phaseId) ?? 0) + 1)
   }
   return { latest, used }

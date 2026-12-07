@@ -14,6 +14,7 @@ import { claimTask, type RunnerCtx } from '../src/runners/claims.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { getContextPack } from '../src/runners/work.js'
+import { withBranchUpdateLock } from '../src/streams/branch-update.js'
 import { healthOf, refreshMrHealth, updateBranch } from '../src/streams/health.js'
 import { createStream, createStreamBranch, listStreams, patchStream } from '../src/streams/service.js'
 import { runWork } from '../src/work/context.js'
@@ -75,7 +76,7 @@ async function item(title: string, opts: { streamId?: string | null; step?: stri
 }
 
 let iid = 0
-async function mr(workItemId: string, o: { state?: string; pipeline?: string; files?: string[]; conflicts?: boolean; draft?: boolean } = {}): Promise<string> {
+async function mr(workItemId: string, o: { state?: string; pipeline?: string; files?: string[]; conflicts?: boolean; draft?: boolean; branch?: string } = {}): Promise<string> {
   iid++
   const [m] = await (await db())
     .insert(mergeRequests)
@@ -86,7 +87,7 @@ async function mr(workItemId: string, o: { state?: string; pipeline?: string; fi
       title: `MR ${iid}`,
       url: `https://code.example/lab/app/-/merge_requests/${iid}`,
       state: o.state ?? 'opened',
-      sourceBranch: `yoda/${iid}`,
+      sourceBranch: o.branch ?? `yoda/${workItemId.slice(0, 8)}-mr${iid}`,
       headSha: `sha${iid}`,
       pipeline: o.pipeline ?? 'success',
       draft: o.draft ?? false,
@@ -295,6 +296,37 @@ describe('D4: branch health and update from main', () => {
     expect(row).toMatchObject({ hasConflicts: true, behindBy: 2 })
     const types = (await (await db()).select({ t: events.type }).from(events).where(eq(events.workItemId, a))).map((e) => e.t)
     expect(types).toEqual(['code.branch_updated', 'code.branch_update_failed'])
+  })
+
+  it('only the branch Yoda made for the item: never an imported or shared one; one update of a merge request at a time', async () => {
+    const a = await item('A')
+    const b = await item('B')
+    host.updateChangeRequestBranch.mockClear()
+    host.updateChangeRequestBranch.mockResolvedValue({ updated: true, conflicts: false })
+    // Not named for this item (another item's, or made outside Yoda).
+    const foreign = await mr(a, { branch: `yoda/${b.slice(0, 8)}-other` })
+    const outside = await mr(a, { branch: 'feature/login' })
+    for (const m of [foreign, outside]) await expect(updateBranch(deps, dev, m)).rejects.toMatchObject({ statusCode: 409, body: { reason: 'branch_not_owned' } })
+    // Imported into the item (1.47.0), though Yoda-like in name.
+    const name = `yoda/${a.slice(0, 8)}-imported`
+    await (await db()).update(workItemRepos).set({ importedBranch: name }).where(and(eq(workItemRepos.workItemId, a), eq(workItemRepos.repoId, repoId)))
+    await expect(updateBranch(deps, dev, await mr(a, { branch: name }))).rejects.toMatchObject({ body: { reason: 'branch_not_owned' } })
+    // Shared with another item's merge request.
+    const shared = `yoda/${a.slice(0, 8)}-shared`
+    const mine = await mr(a, { branch: shared })
+    await mr(b, { branch: shared })
+    await expect(updateBranch(deps, dev, mine)).rejects.toMatchObject({ body: { reason: 'branch_not_owned' } })
+    expect(host.updateChangeRequestBranch).not.toHaveBeenCalled()
+    // While another update of the same merge request runs: refused, the host not called twice.
+    const own = await mr(a)
+    let release!: () => void
+    const holding = withBranchUpdateLock((await db()) as never, own, () => new Promise<void>((r) => (release = r)))
+    await new Promise((r) => setTimeout(r, 50))
+    await expect(updateBranch(deps, dev, own)).rejects.toMatchObject({ body: { reason: 'update_running' } })
+    release()
+    await holding
+    expect(await updateBranch(deps, dev, own)).toEqual({ updated: true, conflicts: false })
+    expect(host.updateChangeRequestBranch).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -1,4 +1,4 @@
-import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorPhase, CoordinatorPhaseSignal, CoordinatorSignal, PhaseShownState, ReviewSeverity, ReviewState } from '@yoda/shared'
+import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorReleasePlan, MergeStep, ReplanChange, CoordinatorPhase, CoordinatorPhaseSignal, CoordinatorSignal, PhaseShownState, ReviewSeverity, ReviewState } from '@yoda/shared'
 
 /**
  * The phase coordinator panel (phase A, docs/design/phase-coordinator-proposal.md): pure helpers for its timeline,
@@ -63,10 +63,12 @@ export function signalText(s: { signal: CoordinatorSignal; params: Record<string
 }
 
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
-const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back', 'review_fix', 'review_attach']
-const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit']
-const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again']
+const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back', 'review_fix', 'review_attach', 'replan', 'update_branch']
+const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit', 'replan']
+const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again', 'apply_replan', 'keep_plan']
 const GATE_REASONS = ['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual', 'unchanged', 'timeout']
+const TRIGGERS = ['new_scope', 'split', 'send_back']
+const trigger = (v: unknown) => (TRIGGERS.includes(String(v)) ? String(v) : 'new_scope')
 const askReason = (v: unknown) => (REASONS.includes(String(v)) ? String(v) : 'retries_used')
 const choice = (v: unknown) => (CHOICES.includes(String(v)) ? String(v) : 'wait')
 
@@ -75,7 +77,7 @@ export function askText(q: Pick<CoordinatorAsk, 'reason' | 'params'>): Text {
   const p = q.params
   return {
     key: `coordinator.ask.reason.${askReason(q.reason)}`,
-    params: { runner: str(p.runner), rounds: q.reason === 'review_limit' ? Number(p.rounds ?? 0) : Math.max(0, Number(p.attempts ?? 1) - 1), findings: Number(p.findings ?? 0), checks: Number(p.checks ?? 0), retries: Number(p.retries ?? 0), moves: Number(p.moves ?? 0) },
+    params: { changes: Number(p.changes ?? 0), trigger: str(p.trigger), runner: str(p.runner), rounds: q.reason === 'review_limit' ? Number(p.rounds ?? 0) : Math.max(0, Number(p.attempts ?? 1) - 1), findings: Number(p.findings ?? 0), checks: Number(p.checks ?? 0), retries: Number(p.retries ?? 0), moves: Number(p.moves ?? 0) },
   }
 }
 
@@ -95,6 +97,9 @@ export const LOG_ICON: Partial<Record<CoordinatorLogEntry['code'], string>> = {
   review_skipped: 'mdi-shield-off-outline',
   review_limit: 'mdi-shield-alert-outline',
   review_gate: 'mdi-lock-open-variant-outline',
+  replan: 'mdi-file-tree-outline',
+  merge_order: 'mdi-source-merge',
+  release_plan: 'mdi-package-variant-closed',
 }
 
 export const CHOICE_ICON: Record<string, string> = {
@@ -106,6 +111,8 @@ export const CHOICE_ICON: Record<string, string> = {
   take_over: 'mdi-account-hard-hat-outline',
   person_review: 'mdi-account-check-outline',
   fix_again: 'mdi-wrench-clock',
+  apply_replan: 'mdi-file-tree-outline',
+  keep_plan: 'mdi-file-check-outline',
 }
 
 /** The translation key and parameters of a decision log entry. */
@@ -174,9 +181,43 @@ export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Tex
     }
     case 'review_limit':
       return { key: 'coordinator.log.review_limit', params: { phase, max: Number(e.params.max ?? 3) } }
+    // Phase D: re-plan, merge order and release.
+    case 'replan': {
+      const outcome = ['proposed', 'none', 'invalid', 'skipped'].includes(String(e.params.outcome)) ? String(e.params.outcome) : 'none'
+      const sub = outcome === 'skipped' ? `.${['limit', 'no_ai', 'no_one'].includes(String(e.params.why)) ? String(e.params.why) : 'limit'}` : ''
+      return { key: `coordinator.log.replan.${outcome}${sub}`, params: { phase, changes: Number(e.params.changes ?? 0) }, inner: { key: `coordinator.replan.trigger.${trigger(e.params.trigger)}`, params: { phase } } }
+    }
+    case 'merge_order':
+      return { key: 'coordinator.log.merge_order', params: { order: str(e.params.order).split(',').filter(Boolean).join(' → '), ready: Number(e.params.ready ?? 0), waiting: Number(e.params.waiting ?? 0) } }
+    case 'release_plan':
+      return { key: 'coordinator.log.release_plan', params: { groups: Number(e.params.groups ?? 0), blockers: Number(e.params.blockers ?? 0) } }
     default:
       return { key: 'coordinator.log.notified', params: { n: Number(e.params.signals ?? 0), people: Number(e.params.notified ?? 0) } }
   }
+}
+
+/** Phase D: a change of a proposed re-plan ("Add: …", "Split …", "Move … to 3"). The titles are the AI's: plain text. */
+export function changeText(c: ReplanChange): Text {
+  return { key: `coordinator.replan.op.${['add', 'split', 'edit', 'move'].includes(c.op) ? c.op : 'edit'}`, params: { title: c.title, from: c.from ?? '', position: c.position ?? 0 } }
+}
+
+export const NEED_ICON: Record<MergeStep['needs'][number]['code'], string> = {
+  after_phase: 'mdi-timer-sand',
+  stacked_on: 'mdi-layers-outline',
+  review_open: 'mdi-account-eye-outline',
+  checks_failing: 'mdi-close-circle-outline',
+  checks_running: 'mdi-progress-clock',
+  conflicts: 'mdi-source-branch-remove',
+  behind: 'mdi-source-branch-sync',
+  migration_collision: 'mdi-database-alert-outline',
+}
+/** What a merge request waits for, as text ("after phase 2", "3 commits behind"). */
+export function needText(n: MergeStep['needs'][number]): Text {
+  return { key: `coordinator.merge.need.${n.code}`, params: { phase: Number(n.params.phase ?? 0), by: Number(n.params.by ?? 0), number: str(n.params.number) } }
+}
+/** What stands between a release group and its release. */
+export function blockerText(b: CoordinatorReleasePlan['groups'][number]['blockers'][number]): Text {
+  return { key: `coordinator.release.blocker.${b.code}${b.phaseNumber ? 'Phase' : ''}`, params: { n: b.phaseNumber ?? 0, phase: Number(b.params.phase ?? 0), by: Number(b.params.by ?? 0) } }
 }
 
 export type Bar = { id: string; number: number; state: PhaseShownState; left: number; width: number; open: boolean }
