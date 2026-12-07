@@ -291,6 +291,18 @@ describe('coordinator board, phase C (independent review)', () => {
     expect(askText({ reason: 'review_limit', params: { rounds: 3, findings: 2 } }).params).toMatchObject({ rounds: 3, findings: 2 })
   })
 
+  it('findings attached to an open code review (not sent back), and the gate opened unchanged or after the wait', async () => {
+    const since = new Date(now.getTime() - 30 * 60_000).toISOString()
+    const attached = await review({ review: sampleReview(now, { sentBack: false, attached: true }) })
+    expect(attached).toContain('data-testid="coordinator-review-attached"')
+    expect(attached).not.toContain('coordinator-review-sent')
+    for (const reason of ['unchanged', 'timeout'] as const) {
+      expect(await review({ review: null, gate: { state: 'open', since, reason, byName: null, note: null, canSkip: false } })).toContain(`coordinator.review.gate.reason.${reason}`)
+      expect(logText({ ...sampleReviewView(now).log[0]!, code: 'review_gate', kind: 'system', params: { reason, phase: 2 } }, String).key).toBe(`coordinator.log.review_gate.${reason}`)
+    }
+    expect(logText({ ...sampleReviewView(now).log[0]!, code: 'acted', kind: 'auto', params: { action: 'review_attach', phase: 2 } }, String).key).toBe('coordinator.log.acted.review_attach')
+  })
+
   it('findings are the reviewer\'s text, never HTML', async () => {
     const r = sampleReview(now, { summary: '<script>alert(1)</script>' })
     r.findings[0] = { ...r.findings[0]!, title: '<img src=x onerror=alert(1)>', file: '<b>f</b>', scenario: '<a href="javascript:x">y</a>' }

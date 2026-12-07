@@ -12,11 +12,12 @@ import {
   type ReviewGateReason,
   type ReviewOff,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, agentTasks, coordinatorLog, coordinatorReviews, mergeRequests, people, projectRepos, projects, runners, tasks, workItemPhases, workItems } from '../db/schema.js'
+import { agentRuns, agentTasks, coordinatorLog, coordinatorQuestions, coordinatorReviews, mergeRequests, people, projectRepos, projects, runners, tasks, workItemPhases, workItems } from '../db/schema.js'
 import { builtIn } from '../agent-tasks/presets.js'
+import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { insertAgentTask } from '../agent-tasks/service.js'
 import { hostForRepo, repoRef, type CodeHostDeps } from '../code-hosts/connections.js'
 import type { HostDiffFile } from '../code-hosts/host.js'
@@ -26,7 +27,7 @@ import { lockItem, progressWorkItem, type WorkItemRow } from '../work/engine.js'
 import { codeReviewOf, reworkCode, type CodeReview } from '../work/followups.js'
 import { mayPlan, phasesOf } from '../work/phases.js'
 import { canSeeProject } from '../work/queries.js'
-import { askReviewLimit, lockParent, log, mayAct, numbering, phaseLabel, phaseNumber, seeing, SYSTEM, withdrawPhaseQuestions, type ActDeps } from './act.js'
+import { askReviewLimit, lockParent, log, mayAct, numbering, phaseLabel, phaseNumber, plannersOf, seeing, SYSTEM, withdrawPhaseQuestions, type ActDeps } from './act.js'
 
 /**
  * The phase coordinator, phase C: the independent review (ผู้ตรวจอิสระ, docs/design/phase-coordinator-proposal.md
@@ -178,6 +179,51 @@ export async function reviewPhases(deps: ReviewDeps, item: WorkItemRow, budget: 
 }
 
 async function reviewPhase(deps: ReviewDeps, item: WorkItemRow, phase: PhaseRow, budget: { usd: number; capUsd: number }, now: Date): Promise<number> {
+  const n = await reviewStep(deps, item, phase, budget, now)
+  return n || gateTimeout(deps, item, phase.id, now)
+}
+
+/**
+ * The general rule (D3): a person's review held longer than the wait (2 hours) with no round running for its code
+ * attempt opens (`timeout`), whatever kept it (a held phase, a question about the phase, nothing to review), and the
+ * planners hear it. A question about the last round (review_limit) is the exception: a person is deciding, and that
+ * question has its own reminder (24 hours) and moves to the PM (48 hours).
+ */
+async function gateTimeout(deps: ReviewDeps, item: WorkItemRow, phaseId: string, now: Date): Promise<number> {
+  const [p] = await deps.db.select().from(workItemPhases).where(eq(workItemPhases.id, phaseId))
+  if (!p?.childItemId || !p.reviewGateTaskId || !heldFor(p, p.reviewGateTaskId)) return 0
+  if (now.getTime() - p.reviewGateHeldAt!.getTime() < L.reviewGateWaitMinutes * MIN) return 0
+  const [child] = await deps.db.select().from(workItems).where(eq(workItems.id, p.childItemId))
+  const cr = child ? await codeReviewOf(deps.db, child, { allowNoReview: true }) : 'no_code_task'
+  // Only the gate of the code attempt that is done now: an older attempt's gate is replaced when the new one is done.
+  if (typeof cr === 'string' || cr.latest.id !== p.reviewGateTaskId) return 0
+  const rounds = await roundsOf(deps.db, p.id)
+  if (rounds.some((r) => isLive(r) && r.codeTaskId === cr.latest.id)) return 0
+  const [asking] = await deps.db
+    .select({ id: coordinatorQuestions.id })
+    .from(coordinatorQuestions)
+    .where(and(eq(coordinatorQuestions.phaseId, p.id), eq(coordinatorQuestions.reason, 'review_limit'), inArray(coordinatorQuestions.state, ['open', 'queued'])))
+    .limit(1)
+  if (asking) return 0
+  return runWork(deps, SYSTEM, async (ctx) => {
+    await lockParent(ctx.tx, item.id)
+    if (!(await openReviewGate(ctx, item, p.id, cr.latest.id, 'timeout', null, null))) return 0
+    const n = await phaseNumber(ctx, item.id, p.id)
+    for (const personId of await plannersOf(ctx, item)) {
+      await notify(ctx, {
+        personId,
+        kind: 'coordinator',
+        title: `เปิดงานตรวจโค้ดหลังรอนาน · ${item.title}`,
+        body: `${phaseLabel(n)}${p.title}: ${GATE_TH.timeout} โปรดดูว่าทำไมการตรวจอิสระไม่ได้ทำงาน`,
+        link: `/work-items/${item.id}`,
+        dedupeKey: `coord-review-timeout:${p.id}:${cr.latest.id}:${personId}`,
+      })
+    }
+    return 1
+  })
+}
+
+async function reviewStep(deps: ReviewDeps, item: WorkItemRow, phase: PhaseRow, budget: { usd: number; capUsd: number }, now: Date): Promise<number> {
   const childId = phase.childItemId!
   const limit = limitOf(phase)
   let rounds = await roundsOf(deps.db, phase.id)
@@ -189,10 +235,11 @@ async function reviewPhase(deps: ReviewDeps, item: WorkItemRow, phase: PhaseRow,
     if (t && ['failed', 'expired', 'cancelled', 'declined', 'discarded'].includes(t.state)) await endRound(deps, item, r.id, 'failed', `agent_${t.state}`)
     else if (t?.state === 'queued' && now.getTime() - t.createdAt.getTime() >= L.reviewGateWaitMinutes * MIN) {
       await cancelRound(deps, item, r.id, 'no_runner')
-      if (heldFor(phase, r.codeTaskId)) return gate(deps, item, phase.id, 'no_runner')
+      if (heldFor(phase, r.codeTaskId)) return gate(deps, item, phase.id, r.codeTaskId!, 'no_runner')
     }
   }
-  // 2. A blocking round's fixes go to the code task (once), except the last round's: that one is asked about.
+  // 2. A blocking round's fixes go to the code task (once), except the last round's: that one is asked about. When the
+  // person's review is already open, they are attached to it instead (their review and its draft stay).
   for (const r of rounds.filter((x) => x.state === 'blocking' && !x.sentBackAt && x.round < limit)) await sendBack(deps, item, r.id)
   rounds = await roundsOf(deps.db, phase.id)
 
@@ -201,20 +248,24 @@ async function reviewPhase(deps: ReviewDeps, item: WorkItemRow, phase: PhaseRow,
   if (!child) return 0
   const cr = await codeReviewOf(deps.db, child, { allowNoReview: true })
   if (typeof cr === 'string') return 0
-  const held = heldFor(phase, cr.latest.id)
+  const code = cr.latest.id
+  const held = heldFor(phase, code)
   // A phase handed to a person: its review is theirs.
-  if (phase.manualAt) return held ? gate(deps, item, phase.id, 'manual') : 0
+  if (phase.manualAt) return held ? gate(deps, item, phase.id, code, 'manual') : 0
   const waited = phase.reviewGateHeldAt ? now.getTime() - phase.reviewGateHeldAt.getTime() : 0
   const open = await openMr(deps.db, childId)
   const head = open?.mr.headSha?.toLowerCase() ?? null
-  if (!open || !head) return held && waited >= L.reviewGateWaitMinutes * MIN ? gate(deps, item, phase.id, 'no_mr') : 0
+  if (!open || !head) return held && waited >= L.reviewGateWaitMinutes * MIN ? gate(deps, item, phase.id, code, 'no_mr') : 0
   // A round still running on an older head or an older attempt is moot: cancelled.
   for (const r of rounds.filter(isLive)) if (!same(r.headSha, head) || r.codeTaskId !== cr.latest.id) await cancelRound(deps, item, r.id, 'new_head')
   rounds = await roundsOf(deps.db, phase.id)
-  const atHead = rounds.filter((r) => same(r.headSha, head) && r.codeTaskId === cr.latest.id)
+  // Once the person's review of this attempt is open (whatever opened it), no more rounds for it: a round would only
+  // send their open review back (H2). A round still running finishes; its findings are attached to their review.
+  if (phase.reviewGateTaskId === code && phase.reviewGateOpenedAt) return 0
+  const atHead = rounds.filter((r) => same(r.headSha, head) && r.codeTaskId === code)
   const done = atHead.find((r) => r.state === 'clean' || r.state === 'blocking')
   // This attempt was reviewed: nothing blocking opens the gate; a blocking last round asks a person (D5).
-  if (done?.state === 'clean') return held ? gate(deps, item, phase.id, 'clean') : 0
+  if (done?.state === 'clean') return held ? gate(deps, item, phase.id, code, 'clean') : 0
   if (done?.state === 'blocking') {
     if (done.round >= limit) {
       await limitOnce(deps, item, phase, rounds.filter(counts).length)
@@ -223,38 +274,43 @@ async function reviewPhase(deps: ReviewDeps, item: WorkItemRow, phase: PhaseRow,
     return 0
   }
   if (atHead.some(isLive)) return 0
-  if (atHead.filter((r) => r.state === 'failed').length >= L.reviewFailuresPerHead) return held ? gate(deps, item, phase.id, 'failed') : 0
+  // No reviewer runner took this attempt's round in time: no new round for it (no endless queue, wait, cancel).
+  if (atHead.some((r) => r.state === 'cancelled' && r.reason === 'no_runner')) return held ? gate(deps, item, phase.id, code, 'no_runner') : 0
+  if (atHead.filter((r) => r.state === 'failed').length >= L.reviewFailuresPerHead) return held ? gate(deps, item, phase.id, code, 'failed') : 0
+  // The fix attempt changed nothing (the head an earlier attempt's round already reviewed): no new round for the same
+  // code; the person's review opens with the earlier findings (H1).
+  if (rounds.some((r) => same(r.headSha, head) && r.codeTaskId !== code && (r.state === 'clean' || r.state === 'blocking'))) return held ? gate(deps, item, phase.id, code, 'unchanged') : 0
 
   const [project] = await deps.db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
   if (project?.noAi) {
     await skipOnce(deps, item, phase, 'no_ai', null)
-    return held ? gate(deps, item, phase.id, 'no_ai') : 0
+    return held ? gate(deps, item, phase.id, code, 'no_ai') : 0
   }
   const used = rounds.filter(counts).length
-  if (used >= limit) return held ? gate(deps, item, phase.id, 'limit') : 0
+  if (used >= limit) return held ? gate(deps, item, phase.id, code, 'limit') : 0
   // A held phase (a question about it is open, or a planner held it) starts no round until it is resumed.
   if (phase.holdAt) return 0
   const preset = builtIn('independent-review')
   if (budget.capUsd > 0 && budget.usd + preset.maxCostUsd > budget.capUsd) {
     await skipOnce(deps, item, phase, 'budget', head)
-    return held ? gate(deps, item, phase.id, 'budget') : 0
+    return held ? gate(deps, item, phase.id, code, 'budget') : 0
   }
 
   // The diff, read from the code host outside any transaction.
   const files = await diffOf(deps, open, head)
   if (!files) {
     await skipOnce(deps, item, phase, 'no_diff', head)
-    return held ? gate(deps, item, phase.id, 'no_diff') : 0
+    return held ? gate(deps, item, phase.id, code, 'no_diff') : 0
   }
   const writers = await writersOf(deps.db, childId, cr.code.key)
   return startRound(deps, item, phase, cr, open, head, used + 1, limit, files, writers, now)
 }
 
 /** Opens a held gate in a transaction of its own (the coordinator's lock order). Returns 1 when it opened. */
-async function gate(deps: ReviewDeps, item: WorkItemRow, phaseId: string, reason: ReviewGateReason): Promise<number> {
+async function gate(deps: ReviewDeps, item: WorkItemRow, phaseId: string, codeTaskId: string, reason: ReviewGateReason): Promise<number> {
   return runWork(deps, SYSTEM, async (ctx) => {
     await lockParent(ctx.tx, item.id)
-    return (await openReviewGate(ctx, item, phaseId, reason, null, null)) ? 1 : 0
+    return (await openReviewGate(ctx, item, phaseId, codeTaskId, reason, null, null)) ? 1 : 0
   })
 }
 
@@ -271,19 +327,22 @@ const GATE_TH: Record<ReviewGateReason, string> = {
   stopped: 'ผู้ประสานงานหยุดทำงานกับงานนี้',
   paused: 'ผู้ประสานงานถูกหยุดชั่วคราว',
   manual: 'เฟสนี้มีคนรับไปทำเอง',
+  unchanged: 'การแก้ไม่ได้เปลี่ยนโค้ด ดูข้อพบเดิมในงานตรวจโค้ด',
+  timeout: 'รอการตรวจอิสระเกิน 2 ชั่วโมงโดยไม่มีการตรวจที่ทำงานอยู่',
 }
 
 /**
  * D3: the person's code review of the phase opens (its gate held for the latest code attempt): recorded with why and
  * who (a planner's skip), then the engine opens the review task. Lock order: the parent item (held by the caller), the
- * phase item, the phase row. Returns false when there was no held gate.
+ * phase item, the phase row. Only the gate of `codeTaskId` (the attempt the caller looked at), checked under the lock.
+ * Returns false when that gate is not held.
  */
-export async function openReviewGate(ctx: WorkCtx, item: { id: string; projectId: string; title: string }, phaseId: string, reason: ReviewGateReason, by: string | null, note: string | null): Promise<boolean> {
+export async function openReviewGate(ctx: WorkCtx, item: { id: string; projectId: string; title: string }, phaseId: string, codeTaskId: string, reason: ReviewGateReason, by: string | null, note: string | null): Promise<boolean> {
   const [ref] = await ctx.tx.select({ childItemId: workItemPhases.childItemId }).from(workItemPhases).where(eq(workItemPhases.id, phaseId))
   if (!ref?.childItemId) return false
   await lockItem(ctx.tx, ref.childItemId)
   const [p] = await ctx.tx.select().from(workItemPhases).where(eq(workItemPhases.id, phaseId)).for('update')
-  if (!p || !p.reviewGateHeldAt || p.reviewGateOpenedAt) return false
+  if (!p || !p.reviewGateHeldAt || p.reviewGateOpenedAt || p.reviewGateTaskId !== codeTaskId) return false
   await ctx.tx.update(workItemPhases).set({ reviewGateOpenedAt: new Date(), reviewGateReason: reason, reviewGateBy: by, reviewGateNote: note, updatedAt: sql`now()` }).where(eq(workItemPhases.id, p.id))
   const n = await phaseNumber(ctx, item.id, p.id)
   await log(ctx, item, { kind: by ? 'person' : 'system', code: 'review_gate', phaseId: p.id, level: reason === 'clean' || reason === 'skipped' ? 'info' : 'warning', params: { reason, phase: n }, ...(by ? { actorId: by } : {}), reason: note })
@@ -307,11 +366,11 @@ export async function openReviewGate(ctx: WorkCtx, item: { id: string; projectId
 /** Opens every held gate of the item (the coordinator paused, capped or stopped): no review waits on it then. */
 export async function openHeldGates(ctx: WorkCtx, item: { id: string; projectId: string; title: string }, reason: ReviewGateReason): Promise<number> {
   const rows = await ctx.tx
-    .select({ id: workItemPhases.id })
+    .select({ id: workItemPhases.id, code: workItemPhases.reviewGateTaskId })
     .from(workItemPhases)
     .where(and(eq(workItemPhases.workItemId, item.id), isNotNull(workItemPhases.reviewGateHeldAt), sql`${workItemPhases.reviewGateOpenedAt} is null`))
   let n = 0
-  for (const r of rows) if (await openReviewGate(ctx, item, r.id, reason, null, null)) n++
+  for (const r of rows) if (r.code && (await openReviewGate(ctx, item, r.id, r.code, reason, null, null))) n++
   return n
 }
 
@@ -326,11 +385,11 @@ export async function skipReviewGate(ctx: WorkCtx, me: Me, itemId: string, phase
   if (!(await mayPlan(ctx.tx, me, item))) throw forbidden()
   const [p] = await ctx.tx.select().from(workItemPhases).where(and(eq(workItemPhases.id, phaseId), eq(workItemPhases.workItemId, itemId)))
   if (!p) throw notFound()
-  if (!p.reviewGateHeldAt || p.reviewGateOpenedAt) throw invalidState('gate_not_held')
+  if (!p.reviewGateHeldAt || p.reviewGateOpenedAt || !p.reviewGateTaskId) throw invalidState('gate_not_held')
   await withdrawPhaseQuestions(ctx, item, p.id, 'review_limit', 'moot')
   const live = await ctx.tx.select({ id: coordinatorReviews.id }).from(coordinatorReviews).where(and(eq(coordinatorReviews.phaseId, p.id), inArray(coordinatorReviews.state, [...LIVE])))
   for (const r of live) await cancelLocked(ctx, item, r.id, 'skipped')
-  await openReviewGate(ctx, item, p.id, 'skipped', me.id, reason)
+  if (!(await openReviewGate(ctx, item, p.id, p.reviewGateTaskId, 'skipped', me.id, reason))) throw invalidState('gate_not_held')
 }
 
 async function diffOf(deps: ReviewDeps, open: NonNullable<Awaited<ReturnType<typeof openMr>>>, head: string): Promise<{ files: HostDiffFile[]; truncated: boolean } | null> {
@@ -346,6 +405,20 @@ async function diffOf(deps: ReviewDeps, open: NonNullable<Awaited<ReturnType<typ
     console.warn(`coordinator: diff of !${open.mr.mrIid} unavailable`, err)
     return null
   }
+}
+
+/**
+ * The runners that may not review: the ones that ran the code, and the other runners of their owners when a runner of
+ * someone else (with `agent`, its owner seeing the project) could take it instead. The same person's other machine is
+ * not an independent reviewer, but it is better than no review at all.
+ */
+async function excludedRunners(ctx: WorkCtx, projectId: string, writerIds: string[]): Promise<string[]> {
+  if (!writerIds.length) return []
+  const all = await ctx.tx.select({ id: runners.id, ownerId: runners.ownerId, capabilities: runners.capabilities }).from(runners).where(isNull(runners.revokedAt))
+  const owners = new Set(all.filter((r) => writerIds.includes(r.id)).map((r) => r.ownerId))
+  const others = [...new Set(all.filter((r) => !owners.has(r.ownerId) && r.capabilities.includes('agent')).map((r) => r.ownerId))]
+  if (!owners.size || !(await seeing(ctx, projectId, others)).length) return writerIds
+  return [...new Set([...writerIds, ...all.filter((r) => owners.has(r.ownerId)).map((r) => r.id)])]
 }
 
 async function startRound(
@@ -370,8 +443,11 @@ async function startRound(
     const [child] = await ctx.tx.select().from(workItems).where(eq(workItems.id, p.childItemId!))
     const now_ = child ? await codeReviewOf(ctx.tx, child, { allowNoReview: true }) : 'no_code_task'
     if (typeof now_ === 'string' || now_.latest.id !== cr.latest.id) return 0
+    // The person's review of this attempt is open: no round for it any more.
+    if (p.reviewGateTaskId === now_.latest.id && p.reviewGateOpenedAt) return 0
     const rows = await ctx.tx.select().from(coordinatorReviews).where(eq(coordinatorReviews.phaseId, phase.id)).for('update')
-    if (rows.some((r) => same(r.headSha, head) && r.state !== 'failed' && r.state !== 'cancelled')) return 0
+    // One round per code attempt and head (the same check as the coordinator's look, so neither waits on the other).
+    if (rows.some((r) => same(r.headSha, head) && r.codeTaskId === now_.latest.id && r.state !== 'failed' && r.state !== 'cancelled')) return 0
     if (rows.filter(counts).length >= limit) return 0
     const n = numbering(await phasesOf(ctx.tx, item.id)).get(phase.id) ?? null
     const goal = reviewGoal({
@@ -394,7 +470,7 @@ async function startRound(
       createdBy: null,
       origin: 'coordinator',
     })
-    await ctx.tx.update(agentTasks).set({ excludedRunnerIds: writers.runnerIds }).where(eq(agentTasks.id, agentTaskId))
+    await ctx.tx.update(agentTasks).set({ excludedRunnerIds: await excludedRunners(ctx, item.projectId, writers.runnerIds) }).where(eq(agentTasks.id, agentTaskId))
     const [row] = await ctx.tx
       .insert(coordinatorReviews)
       .values({
@@ -553,6 +629,25 @@ export async function sendRoundBack(ctx: WorkCtx, item: WorkItemRow, id: string,
     await ctx.tx.update(coordinatorReviews).set({ sentBackAt: new Date(), reason: 'moot', updatedAt: sql`now()` }).where(eq(coordinatorReviews.id, r.id))
     return false
   }
+  if (cr.reviews.length) {
+    // The person's review is open (or under way): never sent back over it (that would drop their review and its
+    // draft). The findings are attached to it instead: their review task shows them, and they hear it.
+    await ctx.tx.update(coordinatorReviews).set({ sentBackAt: new Date(), reason: 'attached', updatedAt: sql`now()` }).where(eq(coordinatorReviews.id, r.id))
+    const count = (r.findings as ReviewFinding[]).filter((f) => REVIEW_FIX_SEVERITIES.includes(f.severity)).length
+    await log(ctx, item, { kind: by ? 'person' : 'auto', code: 'acted', phaseId: r.phaseId, params: { action: 'review_attach', reviewId: r.id, round: r.round, findings: count, phase: n }, ...(by ? { actorId: by } : {}) })
+    await recordEvent(ctx, { type: 'work_item.coordinator_acted', projectId: item.projectId, workItemId: item.id, taskId: cr.reviews[0]!.id, payload: { action: 'review_attach', reviewId: r.id, round: r.round, findings: count, phase: n } })
+    for (const personId of await seeing(ctx, item.projectId, cr.reviews.map((t) => t.assigneeId).filter((x): x is string => !!x))) {
+      await notify(ctx, {
+        personId,
+        kind: 'coordinator',
+        title: `ผู้ตรวจอิสระ · ${item.title}`,
+        body: `${phaseLabel(n)}ตรวจรอบ ${r.round} พบข้อที่ควรแก้ ${count} ข้อ แนบไว้กับงานตรวจโค้ดของคุณแล้ว (ไม่ได้ส่งโค้ดกลับไปแก้) การตรวจของคุณเป็นผู้ตัดสิน`,
+        link: `/work-items/${r.childItemId}`,
+        dedupeKey: `coord-review-attach:${r.id}:${personId}`,
+      })
+    }
+    return false
+  }
   const [mr] = r.mergeRequestId ? await ctx.tx.select({ iid: mergeRequests.mrIid }).from(mergeRequests).where(eq(mergeRequests.id, r.mergeRequestId)) : []
   const taskId = await reworkCode(ctx, child, cr, fixFeedback(r, mr ?? null, limitOf(phase)), 'independent_review')
   await ctx.tx.update(coordinatorReviews).set({ sentBackAt: new Date(), updatedAt: sql`now()` }).where(eq(coordinatorReviews.id, r.id))
@@ -647,7 +742,8 @@ export function toReview(r: ReviewRow, runnerName: string | null, max: number = 
     reviewerModel: r.reviewerModel,
     reviewerRunner: runnerName,
     sameModel: same(r.writerModel, r.reviewerModel),
-    sentBack: !!r.sentBackAt && r.reason !== 'moot',
+    sentBack: !!r.sentBackAt && r.reason !== 'moot' && r.reason !== 'attached',
+    attached: !!r.sentBackAt && r.reason === 'attached',
     agentTaskId: r.agentTaskId,
     startedAt: r.createdAt.toISOString(),
     endedAt: r.endedAt?.toISOString() ?? null,
@@ -715,7 +811,9 @@ export async function reviewOfPhaseItem(db: Db, me: Me, childId: string): Promis
     .leftJoin(runners, eq(runners.id, coordinatorReviews.reviewerRunnerId))
     .where(eq(coordinatorReviews.childItemId, childId))
     .orderBy(desc(coordinatorReviews.createdAt), desc(coordinatorReviews.round))
-  const rounds = rows.map(({ r, runner }) => toReview(r, runner, limitOf(phase)))
+  // A sensitive item (the parent or the phase item) shows no findings: the reviewer's text may name what it is about.
+  const hide = (await sensitiveDefectIds(db, [phase.workItemId, childId])).size > 0
+  const rounds = rows.map(({ r, runner }) => toReview(hide ? { ...r, findings: [], summary: null } : r, runner, limitOf(phase)))
   const used = rows.filter(({ r }) => counts(r)).length
   return { phase: true, rounds, off: reviewOffOf({ noAi: !!project?.noAi, capped: false, used, latest: rounds[0] ?? null, max: limitOf(phase) }), maxRounds: limitOf(phase), gate }
 }

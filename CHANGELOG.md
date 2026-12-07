@@ -32,10 +32,16 @@ for it (D3). It never approves and never counts as the person's code review; the
   task until the independent review of the AI's latest code attempt opens it: nothing blocking, or the rounds used up
   and a person chose their review. It opens without waiting on a planner's skip with a reason (audited), when no
   reviewer runner takes the review within 2 hours, in a noAi project, when the review cannot run, or when the
-  coordinator is paused, capped or stopped. The panel and the review task say why it opened.
+  coordinator is paused, capped or stopped. The panel and the review task say why it opened. It never waits more than
+  2 hours with no review running (a held phase included; a question about the last round excepted): it opens and the
+  planners hear it. A fix attempt that changes no code is not reviewed again: the review opens with the earlier
+  findings. Once it is open for a code attempt, no new round starts for that attempt.
 - **Fix and re-review (D7).** Blocking findings send the code back through the existing **ส่งให้ AI แก้** path; the AI
   implementer gets the blocking and should-fix findings as feedback, and the new commit is reviewed again. At most 3
-  rounds per phase. These rounds do not count toward phase B's repeated-rework question.
+  rounds per phase. These rounds do not count toward phase B's repeated-rework question. Findings are never sent back
+  over a person's review that is already open (that would drop their draft): they are attached to it, and its
+  reviewers hear it. The reviewer is not the writer's runner, nor (when someone else's runner can take it) another
+  runner of the same owner.
 - **After the third round (D5).** Still blocking: one question to the phase's developer (reminded at 24 hours, moved to
   the PM at 48), with a recommendation: **ให้คนตรวจตัดสิน** (the person's review opens with the findings),
   **ส่งกลับไปแก้อีกรอบ** (once per phase, a fourth round), **แยกเฟส** or **ให้คนรับไปทำเอง**.

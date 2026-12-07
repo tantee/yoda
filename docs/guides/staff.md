@@ -888,11 +888,15 @@ unchanged.
   **ให้คนตรวจตัดสิน**. The phase card says **งานตรวจโค้ดของคนรอการตรวจนี้อยู่** while it waits. It opens without
   waiting when:
   - a PM, SA or the stream lead presses **ข้ามการรอ** on the phase card and gives a reason (kept in the log);
-  - no reviewer runner takes the review within 2 hours;
+  - no reviewer runner takes the review within 2 hours, or it waited 2 hours with no review running (for example the
+    phase is held); the PM hears it;
+  - the AI's fix changed no code: the review opens with the earlier findings;
   - the project is marked **do not send to AI**, the review cannot run (budget, no changes to read, no open merge
     request), or the coordinator is paused, stopped or the phase was taken over by a person.
 
-  The panel and the code review task say why it opened.
+  The panel and the code review task say why it opened. Once your review is open, the independent review never sends
+  the code back over it: findings that arrive later are attached to your review task (**แนบไว้กับงานตรวจโค้ดแล้ว**), and
+  you get a notification.
 
 - **When.** When a phase's work reaches its code review with an open merge request, the coordinator starts a review of
   that merge request's latest commit. It runs on a runner as an agent task (**ผู้ตรวจอิสระ**, *Independent review*). The

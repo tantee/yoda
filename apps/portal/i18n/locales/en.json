@@ -7238,6 +7238,7 @@
         "give_back": "Phase {phase}: given back to the coordinator",
         "give_backPerson": "Phase {phase}: {name} gave it back to the coordinator and the runners",
         "review_fix": "Phase {phase}: sent the code back to be fixed (findings of the independent review)",
+        "review_attach": "Phase {phase}: attached the independent review's findings to the open code review (not sent back)",
         "review_fixPerson": "Phase {phase}: {name} sent the code back to be fixed"
       },
       "asked": "Phase {phase}: asked {person}: {what}",
@@ -7282,7 +7283,9 @@
         "failed": "Phase {phase}: the independent review gave no usable result; the code review is open",
         "stopped": "Phase {phase}: the coordinator stopped; the code review is open",
         "paused": "Phase {phase}: the coordinator is paused; the code review is open",
-        "manual": "Phase {phase}: a person took the phase over; the code review is open"
+        "manual": "Phase {phase}: a person took the phase over; the code review is open",
+        "unchanged": "Phase {phase}: the fix changed no code; the code review is open with the earlier findings",
+        "timeout": "Phase {phase}: the code review waited 2 hours with no review running; it is open now"
       }
     },
     "errors": {
@@ -7420,6 +7423,7 @@
         "limit": "All 3 review rounds used; the person's code review decides"
       },
       "sentBack": "Sent back to fix",
+      "attached": "Attached to the code review",
       "count": {
         "blocking": "{n} blocking",
         "should_fix": "{n} should fix",
@@ -7460,7 +7464,9 @@
           "failed": "Code review opened: the review gave no usable result",
           "stopped": "Code review opened: the coordinator stopped",
           "paused": "Code review opened: the coordinator is paused",
-          "manual": "Code review opened: a person took the phase over"
+          "manual": "Code review opened: a person took the phase over",
+          "unchanged": "Code review opened: the fix changed no code (earlier findings below)",
+          "timeout": "Code review opened: it waited 2 hours with no review running"
         }
       }
     }

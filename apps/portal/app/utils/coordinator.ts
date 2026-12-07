@@ -63,10 +63,10 @@ export function signalText(s: { signal: CoordinatorSignal; params: Record<string
 }
 
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
-const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back', 'review_fix']
+const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back', 'review_fix', 'review_attach']
 const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit']
 const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again']
-const GATE_REASONS = ['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual']
+const GATE_REASONS = ['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual', 'unchanged', 'timeout']
 const askReason = (v: unknown) => (REASONS.includes(String(v)) ? String(v) : 'retries_used')
 const choice = (v: unknown) => (CHOICES.includes(String(v)) ? String(v) : 'wait')
 

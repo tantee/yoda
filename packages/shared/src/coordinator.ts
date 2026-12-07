@@ -216,8 +216,8 @@ export function reviewFindingsOf(meta: Record<string, unknown> | undefined): Rev
       const p = ReviewFinding.safeParse({ ...o, line: line && line >= 1 ? line : null, title: typeof o.title === 'string' ? o.title.slice(0, 300) : o.title, scenario: typeof o.scenario === 'string' ? o.scenario.slice(0, 2000) : undefined, fix: typeof o.fix === 'string' ? o.fix.slice(0, 2000) : undefined, file: typeof o.file === 'string' ? o.file.slice(0, 500) : undefined })
       return p.success ? [p.data] : []
     })
-    .slice(0, 30)
     .sort((a, b) => rank[a.severity] - rank[b.severity])
+    .slice(0, 30)
 }
 
 /** A phase's independent review, as the panel and the code-review task show it. */
@@ -238,6 +238,8 @@ export const CoordinatorReview = z.object({
   sameModel: z.boolean(),
   /** The fixes were sent to the code task (a new attempt). */
   sentBack: z.boolean(),
+  /** The fixes were not sent back: the person's code review was already open, so they are attached to it instead. */
+  attached: z.boolean().default(false),
   agentTaskId: uuid.nullable(),
   startedAt: z.string(),
   endedAt: z.string().nullable(),
@@ -253,7 +255,7 @@ export const ReviewOff = z.enum(['no_ai', 'budget', 'limit'])
  * took it in time (`no_runner`), the project does not use AI (`no_ai`), or the review could not run (`budget`,
  * `no_diff`, `no_mr`, `failed`), or the coordinator stopped, paused or handed the phase to a person.
  */
-export const ReviewGateReason = z.enum(['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual'])
+export const ReviewGateReason = z.enum(['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual', 'unchanged', 'timeout'])
 export type ReviewGateReason = z.infer<typeof ReviewGateReason>
 export const ReviewGate = z.object({
   state: z.enum(['held', 'open']),

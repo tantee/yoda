@@ -232,7 +232,11 @@ Since 1.60 the coordinator has another AI review each phase's merge request befo
   planner's skip (`POST /work-items/:id/coordinator/phases/:phaseId/review-gate/skip` with a reason), when no reviewer
   runner takes the review within 2 hours, in a noAi project, when the review cannot run, or when the coordinator is
   paused, capped or stopped (the sweep opens any gate it left held). Every opening is logged (`review_gate`) and on the
-  item's timeline (`work_item.coordinator_review_gate`).
+  item's timeline (`work_item.coordinator_review_gate`). It never stays held more than 2 hours with no round running
+  for the attempt (`timeout`, the PMs are told), except while a person answers the after-the-last-round question. A fix
+  attempt at a commit already reviewed opens it (`unchanged`); once open for an attempt, no further round starts for it,
+  and a round that ends blocking after that attaches its findings to the open review instead of sending the code back.
+  The reviewer runner also excludes the writer's owner's other runners when another owner's runner could take it.
 - **Limits (fixed).** 3 review rounds per phase; after the third with blocking findings, a question (reason
   `review_limit`) goes to the phase's developer, then the PM after 48 hours: the person's review decides, one extra fix
   round (once per phase), split, or a person takes it over. A failed round is tried once more on the same commit; up to

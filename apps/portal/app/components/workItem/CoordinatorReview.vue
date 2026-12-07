@@ -34,6 +34,7 @@ const stateKey = computed(() => (r.value ? (r.value.verdict ?? r.value.state) : 
         <span class="text-caption text-medium-emphasis tabular-nums">{{ t('coordinator.review.round', { n: r.round, max: r.maxRounds }) }}</span>
         <v-chip size="x-small" variant="tonal" :color="REVIEW_STATE_COLOR[stateKey!]" data-testid="coordinator-review-state">{{ t(`coordinator.review.state.${stateKey}`) }}</v-chip>
         <v-chip v-if="r.sentBack" size="x-small" variant="tonal" color="info" data-testid="coordinator-review-sent">{{ t('coordinator.review.sentBack') }}</v-chip>
+        <v-chip v-if="r.attached" size="x-small" variant="tonal" color="warning" data-testid="coordinator-review-attached">{{ t('coordinator.review.attached') }}</v-chip>
       </template>
       <span v-else-if="off" class="text-caption text-medium-emphasis" data-testid="coordinator-review-off">{{ t(`coordinator.review.off.${off}`) }}</span>
       <span v-else class="text-caption text-medium-emphasis">{{ t('coordinator.review.none') }}</span>

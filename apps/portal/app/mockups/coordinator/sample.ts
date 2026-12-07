@@ -182,6 +182,7 @@ export function sampleReview(now: Date, over: Partial<CoordinatorReview> = {}): 
     reviewerRunner: 'build-linux-01',
     sameModel: false,
     sentBack: true,
+    attached: false,
     agentTaskId: id(81),
     startedAt: ago(42),
     endedAt: ago(31),

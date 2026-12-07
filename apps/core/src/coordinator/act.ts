@@ -301,6 +301,11 @@ async function pmOf(ctx: WorkCtx, item: WorkItemRow, except?: string): Promise<s
   return pms.find((id) => id !== except) ?? pms[0] ?? null
 }
 
+/** The item's planners (PM or stream lead) who see the project: told when the person's review stopped waiting. */
+export async function plannersOf(ctx: WorkCtx, item: { id: string; projectId: string }): Promise<string[]> {
+  return seeing(ctx, item.projectId, await projectPms(ctx, item.projectId, item.id))
+}
+
 /** Technical questions go to the phase's developer: a person with an active task on it (not the requester), a DEV. */
 async function devOf(ctx: WorkCtx, item: WorkItemRow, childId: string | null): Promise<string | null> {
   if (childId) {
@@ -511,7 +516,8 @@ export async function askReviewLimit(deps: ActDeps, item: WorkItemRow, phase: Ph
   const splittable = (used?.n ?? 0) < COORDINATOR_LIMITS.replansPerItem && !rows.some((p) => p.dependsOn.includes(phase.id) && p.state !== 'planned' && p.state !== 'cancelled')
   const all = await deps.db.select().from(coordinatorReviews).where(and(eq(coordinatorReviews.phaseId, phase.id), inArray(coordinatorReviews.state, ['blocking', 'clean']))).orderBy(asc(coordinatorReviews.createdAt))
   const first = all[0] ?? round
-  const fixAgain = !phase.reviewExtraRound
+  // Another round only while the person's review waits behind the gate: never sent back over an open review.
+  const fixAgain = !phase.reviewExtraRound && gated
   const improving = fixCount(round) < fixCount(first)
   const n = numbering(rows).get(phase.id) ?? null
   const params: CoordinatorParams = { phase: n, rounds: round.round, findings: fixCount(round), first: fixCount(first) }
@@ -914,7 +920,8 @@ export async function answerQuestion(ctx: WorkCtx, me: Me, id: string, input: Co
     // Phase C: the last review round still found problems (review_limit).
     case 'person_review':
       // The person's review opens with the findings (its task shows them); it decides.
-      await openReviewGate(ctx, item, phase.id, 'limit', me.id, note)
+      if (typeof p.codeTaskId !== 'string') throw invalidState('question_moot')
+      await openReviewGate(ctx, item, phase.id, p.codeTaskId, 'limit', me.id, note)
       break
     case 'fix_again': {
       // Once per phase, counted against the rounds (D7): one more round after this fix.
@@ -926,7 +933,7 @@ export async function answerQuestion(ctx: WorkCtx, me: Me, id: string, input: Co
       break
     }
   }
-  if (q.reason === 'review_limit' && input.choice === 'take_over') await openReviewGate(ctx, item, phase.id, 'manual', me.id, note)
+  if (q.reason === 'review_limit' && input.choice === 'take_over' && typeof p.codeTaskId === 'string') await openReviewGate(ctx, item, phase.id, p.codeTaskId, 'manual', me.id, note)
   await releaseQuestionHold(ctx, item.id, q.phaseId)
   await log(ctx, item, { kind: 'person', code: 'answered', phaseId: phase.id, params: { questionId: q.id, choice: input.choice, reason: q.reason, phase: n }, actorId: me.id, reason: note })
   if (applied) await log(ctx, item, { kind: 'person', code: 'acted', phaseId: phase.id, params: { action: applied, runId, runner: (q.params.runner as string | null) ?? null, phase: n }, actorId: me.id })
