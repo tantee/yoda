@@ -4,6 +4,7 @@ import {
   answersByRequest,
   answersFor,
   groupRequests,
+  orderPending,
   plainSteps,
   proposalFallbackKey,
   requestEventText,
@@ -114,5 +115,17 @@ describe('plainSteps', () => {
       { key: 'intake', name: 'T:requests.step.intake', status: 'done' },
       { key: 'custom', name: { th: 'พิเศษ', en: 'Special' }, status: 'current' },
     ])
+  })
+})
+
+describe('orderPending', () => {
+  it('puts the requests waiting for the team first, then the declined ones, each newest first', () => {
+    const r = (id: string, state: 'waiting' | 'declined', createdAt: string) => ({ id, state, createdAt })
+    expect(orderPending([
+      r('a', 'declined', '2026-12-01T00:00:00Z'),
+      r('b', 'waiting', '2026-12-02T00:00:00Z'),
+      r('c', 'declined', '2026-12-03T00:00:00Z'),
+      r('d', 'waiting', '2026-12-04T00:00:00Z'),
+    ]).map(x => x.id)).toEqual(['d', 'b', 'c', 'a'])
   })
 })

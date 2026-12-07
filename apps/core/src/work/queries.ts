@@ -4,6 +4,7 @@ import {
   adaptDefinition,
   findTemplateTask,
   KEY_EVENT_TYPES,
+  MyPendingRequest,
   MyRequest,
   MyRequestDetail,
   REQUEST_TIMELINE_LIMIT,
@@ -884,6 +885,43 @@ export async function getMyAnswers(db: Conn, me: Me): Promise<TaskWithContext[]>
     [asc(tasks.createdAt), asc(tasks.id)],
     me,
   )
+}
+
+/** How long a declined chat request stays on the requester's list (1.62). */
+export const DECLINED_REQUEST_DAYS = 30
+
+/**
+ * Requests `me` sent through chat that have no work item yet, newest first: the intake proposal still waiting for a
+ * PM, or one a PM declined in the last 30 days. An accepted one is a work item (getMyRequests); a superseded one was
+ * replaced by another proposal. The PM's note stays with the PM.
+ */
+export async function getMyPendingRequests(db: Conn, me: Me): Promise<MyPendingRequest[]> {
+  const rows = await db
+    .select({ p: proposals, projectName: projects.name })
+    .from(proposals)
+    .leftJoin(projects, eq(projects.id, proposals.projectId))
+    .where(
+      and(
+        eq(proposals.kind, 'create_work_item'),
+        eq(proposals.onBehalfOf, me.id),
+        or(
+          eq(proposals.state, 'pending'),
+          and(eq(proposals.state, 'rejected'), sql`${proposals.decidedAt} > now() - make_interval(days => ${DECLINED_REQUEST_DAYS})`),
+        ),
+      ),
+    )
+    .orderBy(desc(proposals.createdAt), desc(proposals.id))
+  return rows.map(({ p, projectName }) => {
+    const payload = (p.payload ?? {}) as { title?: unknown }
+    return MyPendingRequest.parse({
+      proposalId: p.id,
+      title: typeof payload.title === 'string' && payload.title.trim() ? payload.title : p.summary,
+      projectName: projectName ?? null,
+      state: p.state === 'pending' ? 'waiting' : 'declined',
+      createdAt: p.createdAt.toISOString(),
+      decidedAt: p.decidedAt?.toISOString() ?? null,
+    })
+  })
 }
 
 /** Work items `me` asked for (requester_id = me), newest first, in plain-language status. */

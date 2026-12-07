@@ -1332,6 +1332,12 @@
     "open": "View request"
   },
   "requests": {
+    "pendingTitle": "Sent",
+    "pendingWaiting": "Waiting for the team",
+    "pendingDeclined": "The team declined this",
+    "pendingWaitingHint": "The IT team will look at it soon. Once they take it on, you can follow its progress.",
+    "pendingDeclinedHint": "If you still need it, ask again in the chat with more details.",
+    "sentAt": "Sent {date}",
     "empty": "No requests yet",
     "startChat": "Talk to the assistant",
     "back": "Back to my requests",
