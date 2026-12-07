@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { CodeHost } from '../src/code-hosts/host.js'
-import { agentRuns, agentTasks, aiCalls, coordinatorLog, coordinatorReviews, departmentSettings, events, mergeRequests, notifications, projectRepos, projects, runners, tasks, workItemPhases } from '../src/db/schema.js'
+import { agentRuns, agentTasks, aiCalls, coordinatorLog, coordinatorQuestions, coordinatorReviews, departmentSettings, events, mergeRequests, notifications, projectRepos, projects, runners, tasks, workItemPhases } from '../src/db/schema.js'
+import { runWork } from '../src/work/context.js'
+import { progressWorkItem } from '../src/work/engine.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { coordinatorTick } from '../src/coordinator/service.js'
 import { fixFeedback, reviewGoal } from '../src/coordinator/review.js'
@@ -175,6 +177,30 @@ async function codeInReview(childId: string, projectId: string, writer: typeof r
   return repo!.id
 }
 
+/**
+ * The phase's AI code attempt is done (accepted, written by `writer`, its merge request open at `head`) and the engine
+ * goes on: D3, the person's code review waits behind the gate while the coordinator watches.
+ */
+async function codeDone(childId: string, projectId: string, writer: typeof runners.$inferSelect, head: string): Promise<void> {
+  const db = await testDb()
+  const impl = (await childTasks(childId, 'implement'))[0]!
+  await db.update(tasks).set({ state: 'accepted', executor: 'ai', assigneeId: dev.id }).where(eq(tasks.id, impl.id))
+  await db.insert(agentRuns).values({ taskId: impl.id, runnerId: writer.id, ownerId: writer.ownerId, state: 'succeeded', startedAt: new Date(Date.now() - 600_000), endedAt: new Date(), heartbeatAt: new Date(), leaseExpiresAt: new Date(), usage: { model: 'claude-sonnet-5-5' } as never })
+  let [repo] = await db.select().from(projectRepos).where(eq(projectRepos.projectId, projectId))
+  if (!repo) [repo] = await db.insert(projectRepos).values({ projectId, externalId: 42, pathWithNamespace: 'fin/pay', webUrl: 'https://git.example/fin/pay', defaultBranch: 'main' }).returning()
+  const [mr] = await db.select().from(mergeRequests).where(eq(mergeRequests.workItemId, childId))
+  if (mr) await db.update(mergeRequests).set({ headSha: head, updatedAt: new Date() }).where(eq(mergeRequests.id, mr.id))
+  else {
+    const iid = 3 + (await db.select().from(mergeRequests)).length
+    await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: iid, workItemId: childId, title: `เฟส ${iid}`, url: `https://git.example/fin/pay/-/merge_requests/${iid}`, state: 'opened', sourceBranch: `yoda/${iid}-pay`, targetBranch: 'main', headSha: head, pipeline: 'success' })
+  }
+  await runWork(deps(), { id: null, kind: 'system' }, (ctx) => progressWorkItem(ctx, childId))
+  await drain()
+}
+const openReview = async (childId: string) => (await childTasks(childId, 'review-code')).find((t) => ['proposed', 'open', 'in_progress'].includes(t.state))
+const phaseRow = async (childId: string) => (await (await testDb()).select().from(workItemPhases).where(eq(workItemPhases.childItemId, childId)))[0]!
+const questions = async (id: string) => (await testDb()).select().from(coordinatorQuestions).where(eq(coordinatorQuestions.workItemId, id)).orderBy(coordinatorQuestions.createdAt)
+
 const rounds = async (id: string) => (await testDb()).select().from(coordinatorReviews).where(eq(coordinatorReviews.workItemId, id)).orderBy(coordinatorReviews.createdAt)
 const logCodes = async (id: string) => (await (await testDb()).select().from(coordinatorLog).where(eq(coordinatorLog.workItemId, id)).orderBy(coordinatorLog.createdAt)).map((l) => l.code)
 const SHA = (c: string) => c.repeat(40)
@@ -282,28 +308,137 @@ describe('phase coordinator (phase C: independent review)', { timeout: 120_000 }
     expect(mine.off).toBeNull()
     expect(mine.phase).toBe(true)
     // Not a phase item (the parent): nothing to show.
-    expect((await call(dev2, 'GET', `/work-items/${id}/independent-review`)).json()).toEqual({ phase: false, rounds: [], off: null, maxRounds: 3 })
+    expect((await call(dev2, 'GET', `/work-items/${id}/independent-review`)).json()).toEqual({ phase: false, rounds: [], off: null, maxRounds: 3, gate: null })
   })
 
-  it('at most 3 rounds per phase (D7): then the person reviewing hears it and their review decides', async () => {
+  it('D3: the person\'s review waits for the independent review and opens when it finds nothing blocking', async () => {
     const { id, projectId, children } = await phased()
     const writer = await runnerOf('lab-writer', dev, ['code-change', 'agent'])
     const reviewer = await runnerOf('lab-reviewer', qc, ['agent'])
+    const child = children[0]!
+    await codeDone(child, projectId, writer, SHA('a'))
+    // Held: no review task for the person yet; the panel and the review task say it waits.
+    expect(await openReview(child)).toBeUndefined()
+    expect(await phaseRow(child)).toMatchObject({ reviewGateHeldAt: expect.any(Date), reviewGateOpenedAt: null })
+    expect((await view(id)).phases[0]!.reviewGate).toMatchObject({ state: 'held', reason: null, canSkip: true })
+    expect((await view(id, dev2)).phases[0]!.reviewGate).toMatchObject({ state: 'held', canSkip: false })
+    expect(((await call(dev2, 'GET', `/work-items/${child}/independent-review`)).json() as { gate: { state: string } }).gate.state).toBe('held')
+    // Round 1 blocking: the fixes go back; still no person's review.
+    const r1 = (await rounds(id))[0]!
+    await reviewerRuns(r1.agentTaskId!, reviewer, qc, note({ findings: [BLOCK], verdict: 'blocking' }))
+    expect((await rounds(id))[0]).toMatchObject({ state: 'blocking', sentBackAt: expect.any(Date) })
+    expect(await openReview(child)).toBeUndefined()
+    expect((await childTasks(child, 'implement'))[0]!.state).not.toBe('accepted')
+    // The fix is done: a new attempt, held again, reviewed again. Clean: the gate opens and the review task opens.
+    await codeDone(child, projectId, writer, SHA('b'))
+    expect(await openReview(child)).toBeUndefined()
+    const r2 = (await rounds(id)).at(-1)!
+    expect(r2).toMatchObject({ round: 2, headSha: SHA('b') })
+    await reviewerRuns(r2.agentTaskId!, reviewer, qc, note({ findings: [{ severity: 'note', title: 'a constant' }], verdict: 'clean' }))
+    const opened = await openReview(child)
+    expect(opened).toBeDefined()
+    // It never decides the person's review: the task is open, not approved.
+    expect(opened!.result).toBeNull()
+    expect(await phaseRow(child)).toMatchObject({ reviewGateReason: 'clean', reviewGateOpenedAt: expect.any(Date), reviewGateBy: null })
+    expect((await view(id)).phases[0]!.reviewGate).toMatchObject({ state: 'open', reason: 'clean', canSkip: false })
+    expect((await logCodes(id)).filter((c) => c === 'review_gate')).toHaveLength(1)
+    expect((await (await testDb()).select().from(events).where(eq(events.type, 'work_item.coordinator_review_gate'))).map((e) => e.reason)).toEqual(['clean'])
+  })
+
+  it('D7/D5: after round 3 with blocking findings it asks the DEV (then the PM): one more fix round once, then the person\'s review', async () => {
+    const { id, projectId, children } = await phased()
+    const writer = await runnerOf('lab-writer', dev, ['code-change', 'agent'])
+    const reviewer = await runnerOf('lab-reviewer', qc, ['agent'])
+    const child = children[0]!
     for (const c of ['a', 'b', 'c']) {
-      await codeInReview(children[0]!, projectId, writer, SHA(c))
-      await tick(id)
+      await codeDone(child, projectId, writer, SHA(c))
       const r = (await rounds(id)).at(-1)!
       expect(r.headSha).toBe(SHA(c))
       await reviewerRuns(r.agentTaskId!, reviewer, qc, note({ findings: [BLOCK], verdict: 'blocking' }))
     }
-    expect((await rounds(id)).map((r) => [r.round, r.state])).toEqual([[1, 'blocking'], [2, 'blocking'], [3, 'blocking']])
-    await codeInReview(children[0]!, projectId, writer, SHA('d'))
-    await tick(id)
-    await tick(id)
-    expect(await rounds(id)).toHaveLength(3)
+    expect((await rounds(id)).map((r) => [r.round, r.state, !!r.sentBackAt])).toEqual([[1, 'blocking', true], [2, 'blocking', true], [3, 'blocking', false]])
+    // The last round is not sent back: one question to the phase's developer, the gate still held.
+    let [q] = await questions(id)
+    expect(q).toMatchObject({ reason: 'review_limit', state: 'open', askedTo: dev.id, recommended: 'person_review' })
+    expect(q!.choices).toEqual(expect.arrayContaining(['person_review', 'fix_again', 'take_over']))
+    expect(await openReview(child)).toBeUndefined()
     expect((await logCodes(id)).filter((c) => c === 'review_limit')).toHaveLength(1)
-    expect((await view(id)).phases[0]!.reviewOff).toBe('limit')
-    expect((await (await testDb()).select().from(notifications).where(eq(notifications.personId, dev2.id))).some((n) => n.body.includes('ตรวจครบ 3 รอบ'))).toBe(true)
+    await tick(id)
+    expect(await questions(id)).toHaveLength(1)
+    // "ส่งกลับไปแก้อีกรอบ": once. The fixes go back and a fourth round reviews the fix.
+    expect((await call(dev, 'POST', `/coordinator/questions/${q!.id}/answer`, { choice: 'fix_again' })).statusCode).toBe(200)
+    expect(await phaseRow(child)).toMatchObject({ reviewExtraRound: true })
+    expect((await rounds(id))[2]!.sentBackAt).not.toBeNull()
+    await codeDone(child, projectId, writer, SHA('d'))
+    const r4 = (await rounds(id)).at(-1)!
+    expect(r4).toMatchObject({ round: 4 })
+    await reviewerRuns(r4.agentTaskId!, reviewer, qc, note({ findings: [BLOCK], verdict: 'blocking' }))
+    ;[, q] = await questions(id)
+    expect(q).toMatchObject({ reason: 'review_limit', askedTo: dev.id })
+    expect(q!.choices).not.toContain('fix_again')
+    // Unanswered: a reminder at 24 hours, then it moves to the PM at 48 (as in phase B).
+    const later = (h: number) => new Date(Date.now() + h * 3_600_000)
+    await coordinatorTick(deps(), id, later(25))
+    await drain()
+    expect((await questions(id))[1]).toMatchObject({ remindedAt: expect.any(Date), askedTo: dev.id })
+    await coordinatorTick(deps(), id, later(49))
+    await drain()
+    expect((await questions(id))[1]).toMatchObject({ askedTo: pm.id, escalatedAt: expect.any(Date) })
+    // "ให้คนตรวจตัดสิน": the person's review opens with the findings; it decides.
+    expect((await call(pm, 'POST', `/coordinator/questions/${q!.id}/answer`, { choice: 'person_review', note: 'ดูเองครับ' })).statusCode).toBe(200)
+    expect(await openReview(child)).toBeDefined()
+    expect(await phaseRow(child)).toMatchObject({ reviewGateReason: 'limit', reviewGateBy: pm.id })
+    const shown = (await call(dev2, 'GET', `/work-items/${child}/independent-review`)).json() as { rounds: CoordinatorReview[]; gate: { reason: string; byName: string } }
+    expect(shown.gate).toMatchObject({ reason: 'limit', byName: expect.any(String) })
+    expect(shown.rounds[0]!.findings[0]!.title).toBe(BLOCK.title)
+    expect(shown.rounds[0]!.maxRounds).toBe(4)
+  })
+
+  it('a planner may skip the gate with a reason (audited); a reviewer that never comes opens it after 2 hours', async () => {
+    const { id, projectId, children } = await phased()
+    const writer = await runnerOf('lab-writer', dev, ['code-change', 'agent'])
+    const [c1, c2] = children as [string, string]
+    await codeDone(c1, projectId, writer, SHA('a'))
+    const phaseId = (await phaseRow(c1)).id
+    const skip = (who: Who, body: unknown) => call(who, 'POST', `/work-items/${id}/coordinator/phases/${phaseId}/review-gate/skip`, body)
+    expect((await skip(dev2, { reason: 'ด่วน' })).statusCode).toBe(403)
+    expect((await skip(pm, { reason: '' })).statusCode).toBe(400)
+    expect((await skip(pm, { reason: 'ต้องส่งให้ทันวันนี้' })).statusCode).toBe(200)
+    expect(await openReview(c1)).toBeDefined()
+    expect(await phaseRow(c1)).toMatchObject({ reviewGateReason: 'skipped', reviewGateBy: pm.id, reviewGateNote: 'ต้องส่งให้ทันวันนี้' })
+    expect((await rounds(id))[0]).toMatchObject({ state: 'cancelled', reason: 'skipped' })
+    const db = await testDb()
+    const entry = (await db.select().from(coordinatorLog).where(eq(coordinatorLog.code, 'review_gate')))[0]!
+    expect(entry).toMatchObject({ kind: 'person', actorId: pm.id, reason: 'ต้องส่งให้ทันวันนี้', params: expect.objectContaining({ reason: 'skipped' }) })
+    expect((await skip(pm, { reason: 'อีกครั้ง' })).statusCode).toBe(409)
+
+    // Phase 2: the round waits for a reviewer runner that never takes it; after 2 hours the person's review opens.
+    await codeDone(c2, projectId, writer, SHA('b'))
+    const waiting = (await rounds(id)).find((r) => r.childItemId === c2)!
+    expect(waiting.state).toBe('queued')
+    await db.update(agentTasks).set({ createdAt: new Date(Date.now() - 121 * 60_000) }).where(eq(agentTasks.id, waiting.agentTaskId!))
+    await tick(id)
+    expect(await openReview(c2)).toBeDefined()
+    expect(await phaseRow(c2)).toMatchObject({ reviewGateReason: 'no_runner' })
+    expect((await rounds(id)).find((r) => r.id === waiting.id)).toMatchObject({ state: 'cancelled', reason: 'no_runner' })
+  })
+
+  it('a noAi project never holds the person\'s review (it says why); a pause opens a held gate', async () => {
+    const { id, projectId, children } = await phased()
+    const writer = await runnerOf('lab-writer', dev, ['code-change', 'agent'])
+    const db = await testDb()
+    await db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+    await codeDone(children[0]!, projectId, writer, SHA('a'))
+    expect(await openReview(children[0]!)).toBeDefined()
+    expect(await rounds(id)).toEqual([])
+    expect((await view(id)).phases[0]!.reviewGate).toMatchObject({ state: 'open', reason: 'no_ai' })
+    await db.update(projects).set({ noAi: false }).where(eq(projects.id, projectId))
+    await codeDone(children[1]!, projectId, writer, SHA('b'))
+    expect(await openReview(children[1]!)).toBeUndefined()
+    expect((await call(pm, 'POST', `/work-items/${id}/coordinator/pause`, {})).statusCode).toBe(200)
+    await tick(id)
+    expect(await openReview(children[1]!)).toBeDefined()
+    expect(await phaseRow(children[1]!)).toMatchObject({ reviewGateReason: 'paused' })
   })
 
   it('noAi projects get no AI review (the panel says so); a cap without room skips it; a failed run is retried once per head', async () => {

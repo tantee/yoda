@@ -8,8 +8,9 @@ recommendation (D5), and split or send back on a person's answer. Questions use 
 as well as the PM and have choices beyond accept and reject. **Phase C (the independent review, D3) shipped in
 1.60.0**: a runner other than the code's writers reviews each phase's merge request (preset `independent-review`), its
 blocking findings go back to the AI implementer through the existing "ส่งให้ AI แก้" path, at most 3 rounds per phase
-(D7). It runs alongside the person's code review rather than gating it, and after the third round it notifies the code
-reviewers instead of asking a question. Phase D (§11) is not built yet. Main was at 1.56.0 when this proposal was written.
+(D7). The person's code review waits for it (a gate a planner may skip with a reason; it opens by itself after 2 hours
+without a reviewer runner, and in noAi projects), and after the third blocking round it asks the phase's DEV, then the
+PM (D5). Phase D (§11) is not built yet. Main was at 1.56.0 when this proposal was written.
 
 Owner request: "feel I want dev phase as intelligence as Orca"
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { renderToString } from '@vue/test-utils'
-import { ReviewOff, ReviewSeverity, ReviewState, CoordinatorAction, CoordinatorAskReason, CoordinatorPersonAction, CoordinatorChoice, CoordinatorLogCode, CoordinatorLogKind, CoordinatorSignal, NotificationKind } from '@yoda/shared'
+import { ReviewGateReason, ReviewOff, ReviewSeverity, ReviewState, CoordinatorAction, CoordinatorAskReason, CoordinatorPersonAction, CoordinatorChoice, CoordinatorLogCode, CoordinatorLogKind, CoordinatorSignal, NotificationKind } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createVuetify } from 'vuetify'
@@ -52,7 +52,7 @@ describe('coordinator helpers', () => {
     const keys = [
       ...CoordinatorSignal.options.flatMap((s) => (s.startsWith('budget') ? [`coordinator.signal.${s}.usd`, `coordinator.signal.${s}.minutes`] : [`coordinator.signal.${s}`])),
       'coordinator.signal.run_held_open', 'coordinator.state.not_watched', 'coordinator.notWatchedHint', 'coordinator.budgetUsdNoCap', 'coordinator.budgetMinutesNoCap',
-      ...CoordinatorLogCode.options.filter((c) => !c.startsWith('signal_') && !['acted', 'skipped', 'review_done', 'review_skipped'].includes(c)).map((c) => `coordinator.log.${c}`),
+      ...CoordinatorLogCode.options.filter((c) => !c.startsWith('signal_') && !['acted', 'skipped', 'review_done', 'review_skipped', 'review_gate'].includes(c)).map((c) => `coordinator.log.${c}`),
       ...[...CoordinatorAction.options, ...CoordinatorPersonAction.options].flatMap((a) => [`coordinator.log.acted.${a}`, `coordinator.log.acted.${a}Person`]),
       'coordinator.log.withdrawnStopped', 'coordinator.log.withdrawnRunnerBack', 'coordinator.log.phaseReleased', 'coordinator.log.rerouted', 'events.reason.coordinator_take_over',
       ...['no_runner', 'question_limit', 'no_one'].map((w) => `coordinator.log.skipped.${w}`),
@@ -76,6 +76,8 @@ describe('coordinator helpers', () => {
       ...ReviewOff.options.map((o) => `coordinator.review.off.${o}`),
       'events.work_item.coordinator_review_started', 'events.work_item.coordinator_review_done', 'events.work_item.coordinator_review_skipped',
       'runnerQueue.reason.runner_wrote_code', 'agentTasks.presets.independent-review', 'agentTasks.card.coordinator',
+      ...ReviewGateReason.options.flatMap((g) => [`coordinator.log.review_gate.${g}`, `coordinator.review.gate.reason.${g}`]),
+      'events.work_item.coordinator_review_gate', 'coordinator.errors.gateNotHeld', 'coordinator.errors.extraRoundUsed',
     ]
     const src = ['workItem/CoordinatorBoard', 'workItem/CoordinatorPanel', 'workItem/CoordinatorAsk', 'workItem/CoordinatorReview', 'todo/CoordinatorQuestions', 'settings/CoordinatorCard'].map((f) => readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8')).join('\n')
     keys.push(...new Set([...src.matchAll(/t\('(coordinator\.[A-Za-z.]+)'/g)].map((m) => m[1]!)))
@@ -268,6 +270,27 @@ describe('coordinator board, phase C (independent review)', () => {
     expect(limit).toContain('coordinator.review.off.limit')
   })
 
+  it('D3: a held gate says the code review waits, with a skip for planners; an open one says why', async () => {
+    const since = new Date(now.getTime() - 30 * 60_000).toISOString()
+    const held = await review({ review: sampleReview(now), gate: { state: 'held', since, reason: null, byName: null, note: null, canSkip: true } })
+    expect(held).toContain('data-gate="held"')
+    expect(held).toContain('coordinator.review.gate.held')
+    expect(held).toContain('data-testid="coordinator-review-skip"')
+    const notMine = await review({ review: sampleReview(now), gate: { state: 'held', since, reason: null, byName: null, note: null, canSkip: false } })
+    expect(notMine).not.toContain('coordinator-review-skip')
+    const skipped = await review({ review: null, gate: { state: 'open', since, reason: 'skipped', byName: 'วิภา', note: '<b>ด่วน</b>', canSkip: false } })
+    expect(skipped).toContain('coordinator.review.gate.reason.skipped')
+    expect(skipped).toContain('coordinator.review.gate.by(name=วิภา)')
+    expect(skipped).toContain('&lt;b&gt;ด่วน')
+    const noAi = await review({ review: null, off: 'no_ai', gate: { state: 'open', since, reason: 'no_ai', byName: null, note: null, canSkip: false } })
+    expect(noAi).toContain('coordinator.review.gate.reason.no_ai')
+    // The panel's card shows it too, and the log says why it opened.
+    const v = sampleReviewView(now)
+    expect(await board({ view: v })).toContain('data-testid="coordinator-review-gate"')
+    expect(logText({ ...v.log[0]!, code: 'review_gate', kind: 'person', actorName: 'วิภา', params: { reason: 'skipped', phase: 2 } }, String)).toEqual({ key: 'coordinator.log.review_gate.skipped', params: { phase: 2, name: 'วิภา' } })
+    expect(askText({ reason: 'review_limit', params: { rounds: 3, findings: 2 } }).params).toMatchObject({ rounds: 3, findings: 2 })
+  })
+
   it('findings are the reviewer\'s text, never HTML', async () => {
     const r = sampleReview(now, { summary: '<script>alert(1)</script>' })
     r.findings[0] = { ...r.findings[0]!, title: '<img src=x onerror=alert(1)>', file: '<b>f</b>', scenario: '<a href="javascript:x">y</a>' }
@@ -287,6 +310,9 @@ describe('coordinator board, phase C (independent review)', () => {
     expect(shown).toContain('data-testid="coordinator-review-never"')
     const noAi = await renderToString(CodeReviewForm, { props: { ...props, reviews: { phase: true, rounds: [], off: 'no_ai', maxRounds: 3 } }, ...g })
     expect(noAi).toContain('coordinator.review.off.no_ai')
+    const skipped = await renderToString(CodeReviewForm, { props: { ...props, reviews: { phase: true, rounds: [sampleReview(now)], off: 'limit', maxRounds: 3, gate: { state: 'open', since: now.toISOString(), reason: 'limit', byName: 'วิภา', note: null, canSkip: false } } }, ...g })
+    expect(skipped).toContain('coordinator.review.gate.reason.limit')
+    expect(skipped.split('data-testid="coordinator-finding"').length - 1).toBe(3)
     const other = await renderToString(CodeReviewForm, { props: { ...props, reviews: { phase: false, rounds: [], off: null, maxRounds: 3 } }, ...g })
     expect(other).not.toContain('code-review-independent')
   })

@@ -1,4 +1,4 @@
-import { CoordinatorAnswerInput, CoordinatorHoldInput, CoordinatorPauseInput, DepartmentCoordinator, ProjectCoordinator, ProjectCoordinatorView } from '@yoda/shared'
+import { ReviewGateSkipInput, CoordinatorAnswerInput, CoordinatorHoldInput, CoordinatorPauseInput, DepartmentCoordinator, ProjectCoordinator, ProjectCoordinatorView } from '@yoda/shared'
 import { eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -8,7 +8,7 @@ import type { Tx } from '../db/client.js'
 import { departmentSettings, projects, settingsAudit } from '../db/schema.js'
 import { aboveDepartment, coordinatorTidy, departmentCoordinator, getCoordinatorView, markRestart, projectCoordinator, queueProjectTicks, setPaused } from '../coordinator/service.js'
 import { answerQuestion, forwardQuestion, giveBackPhase, myQuestions, setPhaseHold } from '../coordinator/act.js'
-import { reviewOfPhaseItem } from '../coordinator/review.js'
+import { reviewOfPhaseItem, skipReviewGate } from '../coordinator/review.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -60,6 +60,16 @@ export function coordinatorRoutes(app: FastifyInstance): void {
       return getCoordinatorView(db(), me, id)
     })
   }
+
+  // Phase C (D3): a planner opens the person's code review without waiting for the independent review, with a reason.
+  app.post('/work-items/:id/coordinator/phases/:phaseId/review-gate/skip', async (request) => {
+    requireStaff(request)
+    const { id, phaseId } = PhaseParams.parse(request.params)
+    const { reason } = ReviewGateSkipInput.parse(request.body ?? {})
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => skipReviewGate(ctx, me, id, phaseId, reason))
+    return getCoordinatorView(db(), me, id)
+  })
 
   // A planner gives a phase a person took over back to the coordinator and the runners.
   app.post('/work-items/:id/coordinator/phases/:phaseId/give-back', async (request) => {

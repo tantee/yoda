@@ -883,6 +883,17 @@ Since 1.60 the coordinator asks **another AI to review a phase's code** before y
 **it never approves**: your code review (ตรวจโค้ด) is still the only review that counts, and the approval rules are
 unchanged.
 
+- **Your review waits for it.** While the coordinator watches the item, a phase's code review task (ตรวจโค้ด) opens
+  only after the independent review: when it finds nothing blocking, or when its rounds are used up and someone chose
+  **ให้คนตรวจตัดสิน**. The phase card says **งานตรวจโค้ดของคนรอการตรวจนี้อยู่** while it waits. It opens without
+  waiting when:
+  - a PM, SA or the stream lead presses **ข้ามการรอ** on the phase card and gives a reason (kept in the log);
+  - no reviewer runner takes the review within 2 hours;
+  - the project is marked **do not send to AI**, the review cannot run (budget, no changes to read, no open merge
+    request), or the coordinator is paused, stopped or the phase was taken over by a person.
+
+  The panel and the code review task say why it opened.
+
 - **When.** When a phase's work reaches its code review with an open merge request, the coordinator starts a review of
   that merge request's latest commit. It runs on a runner as an agent task (**ผู้ตรวจอิสระ**, *Independent review*). The
   runner that wrote the code is never the reviewer (a runner that wrote it shows "this runner wrote the code under
@@ -893,10 +904,14 @@ unchanged.
 - **What it returns.** A list of findings. Each has a severity (**ต้องแก้ก่อน** blocking, **ควรแก้** should fix,
   **ข้อสังเกต** note), the file and line, what goes wrong and when, and a suggested fix.
 - **Blocking findings go back to the AI.** When a review has blocking findings, the coordinator sends the code back
-  to be fixed, the same way as **ส่งให้ AI แก้**: the open code review task closes as "changes", and the AI implementer
-  gets the blocking and should-fix findings as its feedback. When the fix comes back, it reviews the new commit. At most
-  **3 review rounds per phase**; after that the coordinator stops reviewing that phase and tells the code reviewers. A
-  review that fails to give a result is tried once more on the same commit.
+  to be fixed, the same way as **ส่งให้ AI แก้**: the AI implementer gets the blocking and should-fix findings as its
+  feedback. When the fix comes back, it reviews the new commit. At most **3 review rounds per phase**. A review that
+  fails to give a result is tried once more on the same commit.
+- **After the third round.** If the third round still finds blocking problems, the coordinator asks the phase's
+  developer one question (a reminder after 24 hours; it moves to the PM after 48), with a recommendation:
+  - **ให้คนตรวจตัดสิน**: your code review opens now with the findings; you decide.
+  - **ส่งกลับไปแก้อีกรอบ**: one more fix and review round, once per phase.
+  - **แยกเฟส** or **ให้คนรับไปทำเอง**, as for other questions (planners only).
 - **Nothing to fix.** The code reviewers get a message that the review found nothing to fix. Notes are shown but never
   sent back.
 - **Where you see it.** On the phase's card in the coordinator panel (the round, the verdict and the counts; the

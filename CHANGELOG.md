@@ -8,12 +8,13 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 **The AI coordinator, phase C: the independent review.** Phase C of
 [the phase coordinator proposal](docs/design/phase-coordinator-proposal.md) (D3, D6, D7). Before a person reviews a
-phase's code, another AI on another runner reviews it for security and correctness. It never approves and never counts
-as the person's code review; the approval rules are unchanged. Migration `0075_coordinator_review` adds:
+phase's code, another AI on another runner reviews it for security and correctness, and the person's code review waits
+for it (D3). It never approves and never counts as the person's code review; the approval rules are unchanged. Migration `0075_coordinator_review` adds:
 
 - the `coordinator_reviews` table (one row per round: the commit, findings, verdict, the writer's and the reviewer's
   runners and models)
 - `agent_tasks.excluded_runner_ids`
+- `work_item_phases.review_gate_*` (the gate before the person's review) and `review_extra_round`
 - the `independent-review` preset, the `coordinator` agent task origin and the new decision log codes
 
 - **When it runs.** A phase whose work is at its code review with an open merge request gets a review of the merge
@@ -27,10 +28,17 @@ as the person's code review; the approval rules are unchanged. Migration `0075_c
 - **Structured findings.** Severity (blocking, should fix, note), file and line, a failure scenario and a fix, parsed by
   core from the run's result note. A run with no usable result fails the round; a failed round is tried once more on the
   same commit.
-- **Fix and re-review (D7).** Blocking findings send the code back through the existing **ส่งให้ AI แก้** path: the open
-  code review task closes as "changes" and the AI implementer gets the blocking and should-fix findings as feedback. The
-  new commit is reviewed again. At most 3 rounds per phase; then the code reviewers are told and the person's review
-  decides. A clean round tells the code reviewers too.
+- **The person's review waits (D3).** While the coordinator watches the item, the engine holds a phase's code review
+  task until the independent review of the AI's latest code attempt opens it: nothing blocking, or the rounds used up
+  and a person chose their review. It opens without waiting on a planner's skip with a reason (audited), when no
+  reviewer runner takes the review within 2 hours, in a noAi project, when the review cannot run, or when the
+  coordinator is paused, capped or stopped. The panel and the review task say why it opened.
+- **Fix and re-review (D7).** Blocking findings send the code back through the existing **ส่งให้ AI แก้** path; the AI
+  implementer gets the blocking and should-fix findings as feedback, and the new commit is reviewed again. At most 3
+  rounds per phase. These rounds do not count toward phase B's repeated-rework question.
+- **After the third round (D5).** Still blocking: one question to the phase's developer (reminded at 24 hours, moved to
+  the PM at 48), with a recommendation: **ให้คนตรวจตัดสิน** (the person's review opens with the findings),
+  **ส่งกลับไปแก้อีกรอบ** (once per phase, a fourth round), **แยกเฟส** or **ให้คนรับไปทำเอง**.
 - **Where it shows.** The phase card on the coordinator panel (round x of 3, verdict, counts, findings on a click) and
   the top of the code review task (every finding), as text only. `GET /work-items/:id/independent-review` serves it to
   staff who can see the project.
@@ -42,8 +50,7 @@ as the person's code review; the approval rules are unchanged. Migration `0075_c
   `work_item.coordinator_review_started`, `work_item.coordinator_review_done`, `work_item.coordinator_review_skipped`,
   and `work_item.coordinator_acted` for a fix sent back. Screenshots: `docs/design/screenshots/coordinator-c/`.
 
-Not in this release: a question to the DEV or PM after the third round (it notifies the code reviewers instead), and
-re-plan detection, merge and release order (phase D).
+Not in this release: re-plan detection, merge and release order (phase D).
 
 ## 1.59.0 — 2026-12-07
 

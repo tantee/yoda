@@ -22,7 +22,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
     reason: null,
     ...e,
   })
-  const extras = { hold: null, manual: false, counters: { retriesToday: 0, moves: 0 }, review: null, reviewOff: null }
+  const extras = { hold: null, manual: false, counters: { retriesToday: 0, moves: 0 }, review: null, reviewOff: null, reviewGate: null }
   return {
     mode: 'propose',
     acting: 'yes',
@@ -200,9 +200,9 @@ export function sampleReviewView(now: Date, over: Partial<CoordinatorView> = {})
     ...base,
     phases: base.phases.map((p) =>
       p.number === 1
-        ? { ...p, review: sampleReview(now, { id: id(82), round: 1, state: 'clean', verdict: 'clean', findings: [{ severity: 'note', file: 'apps/core/src/slots.ts', line: 12, title: 'Magic number for the slot length', scenario: '', fix: '' }], sentBack: false, startedAt: ago(19 * 60), endedAt: ago(18 * 60 + 40) }) }
+        ? { ...p, review: sampleReview(now, { id: id(82), round: 1, state: 'clean', verdict: 'clean', findings: [{ severity: 'note', file: 'apps/core/src/slots.ts', line: 12, title: 'Magic number for the slot length', scenario: '', fix: '' }], sentBack: false, startedAt: ago(19 * 60), endedAt: ago(18 * 60 + 40) }), reviewGate: { state: 'open' as const, since: ago(18 * 60 + 38), reason: 'clean' as const, byName: null, note: null, canSkip: false } }
         : p.number === 2
-          ? { ...p, review: sampleReview(now) }
+          ? { ...p, review: sampleReview(now), reviewGate: { state: 'held' as const, since: ago(55), reason: null, byName: null, note: null, canSkip: true } }
           : p,
     ),
     log: [

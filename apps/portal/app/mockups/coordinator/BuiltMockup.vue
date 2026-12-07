@@ -53,7 +53,8 @@ const crumbs = computed(() =>
 )
 const codeReview: CodeReviewData = { view: 'code-review', version: 1, checks: ['tests'], comments: [] }
 const code = { repos: [], issues: [], connected: true, imported: null, mergeRequests: [{ id: 'mr', repoId: 'repo', mrIid: 418, title: 'เฟส 2: หน้าเลือกวันนัดใน LINE (LIFF)', url: 'https://git.example.invalid/opd/line/-/merge_requests/418', state: 'opened' as const, sourceBranch: 'phase-2-liff', pipeline: 'success' as const, updatedAt: now.toISOString(), changedFiles: ['apps/liff/src/api/slots.ts', 'apps/liff/src/pages/pick.vue', 'apps/liff/test/slots.test.ts'] }] }
-const reviews = { phase: true, rounds: [sampleReview(now)], off: null, maxRounds: 3 }
+// Phase C (D3): round 3 still blocking; the developer chose "ให้คนตรวจตัดสิน", so the person's review opened with the findings.
+const reviews = { phase: true, rounds: [sampleReview(now, { round: 3, sentBack: false })], off: 'limit' as const, maxRounds: 3, gate: { state: 'open' as const, since: new Date(now.getTime() - 12 * 60_000).toISOString(), reason: 'limit' as const, byName: 'สมชาย ใจดี', note: 'ข้อ 1 ตั้งใจให้เห็นเฉพาะคลินิกตัวเอง ขอดูเองครับ', canSkip: false } }
 const dept = { killSwitch: false, capUsd: 15, capRunnerMinutes: 600 }
 useHead({ title: () => `ผู้ประสานงาน AI (${view.value}) · mockup` })
 </script>

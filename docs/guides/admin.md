@@ -227,8 +227,16 @@ Since 1.60 the coordinator has another AI review each phase's merge request befo
   reads the code, no commands, no web, 30 minutes, 2 USD). People cannot start it. A runner that ran the phase's code
   tasks may not list or claim it (`runner_wrote_code`), so a project needs a second runner with repository access for
   reviews to run. It never approves and never counts as the person's code review.
-- **Limits (fixed).** 3 review rounds per phase; a failed round is tried once more on the same commit; up to 200 files
-  and 60,000 characters of changes are sent, and the files left out are named.
+- **The gate (D3).** While the coordinator watches an item, a phase's code review task opens only after the independent
+  review of the AI's latest code attempt (state in `work_item_phases.review_gate_*`). It opens without waiting on a
+  planner's skip (`POST /work-items/:id/coordinator/phases/:phaseId/review-gate/skip` with a reason), when no reviewer
+  runner takes the review within 2 hours, in a noAi project, when the review cannot run, or when the coordinator is
+  paused, capped or stopped (the sweep opens any gate it left held). Every opening is logged (`review_gate`) and on the
+  item's timeline (`work_item.coordinator_review_gate`).
+- **Limits (fixed).** 3 review rounds per phase; after the third with blocking findings, a question (reason
+  `review_limit`) goes to the phase's developer, then the PM after 48 hours: the person's review decides, one extra fix
+  round (once per phase), split, or a person takes it over. A failed round is tried once more on the same commit; up to
+  200 files and 60,000 characters of changes are sent, and the files left out are named.
 - **Spending.** Each round counts toward the item's caps: its AI cost (`ai_calls` on the item) and its runner minutes. A
   round that would go over the AI cap is skipped. Pause, the kill switch and a reached cap start nothing, and a stop
   or a new commit ends a round under way (a queued run is cancelled; a running one's result is ignored).

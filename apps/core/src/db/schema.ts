@@ -408,6 +408,19 @@ export const workItemPhases = pgTable(
     holdBy: uuid('hold_by').references(() => people.id, { onDelete: 'set null' }),
     holdReason: text('hold_reason'),
     manualAt: timestamp('manual_at', { withTimezone: true }),
+    /**
+     * Coordinator phase C (D3): the person's code review of the phase waits for the independent review. The gate is
+     * about one code attempt (`reviewGateTaskId`); held since `reviewGateHeldAt`, opened at `reviewGateOpenedAt` with
+     * why (`reviewGateReason`: clean, limit, skipped, no_runner, no_ai, ...) and who (a planner's skip; null: the
+     * coordinator). `reviewExtraRound`: the one extra fix round a person granted after the third round.
+     */
+    reviewGateTaskId: uuid('review_gate_task_id'),
+    reviewGateHeldAt: timestamp('review_gate_held_at', { withTimezone: true }),
+    reviewGateOpenedAt: timestamp('review_gate_opened_at', { withTimezone: true }),
+    reviewGateReason: text('review_gate_reason'),
+    reviewGateBy: uuid('review_gate_by').references(() => people.id, { onDelete: 'set null' }),
+    reviewGateNote: text('review_gate_note'),
+    reviewExtraRound: boolean('review_extra_round').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

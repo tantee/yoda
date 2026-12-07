@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useDateFormat, useI18n } from '#imports'
-import type { CoordinatorReview, ReviewOff } from '@yoda/shared'
+import type { CoordinatorReview, ReviewGate, ReviewOff } from '@yoda/shared'
 import { REVIEW_SEVERITY_COLOR, REVIEW_STATE_COLOR } from '~/utils/coordinator'
 
 /**
@@ -10,7 +10,8 @@ import { REVIEW_SEVERITY_COLOR, REVIEW_STATE_COLOR } from '~/utils/coordinator'
  * It never counts as the person's code review and never approves. Findings are the reviewer's text: shown as text,
  * never HTML.
  */
-const props = defineProps<{ review: CoordinatorReview | null; off?: ReviewOff | null; compact?: boolean; now?: Date }>()
+const props = defineProps<{ review: CoordinatorReview | null; off?: ReviewOff | null; /** D3: the gate before the person's code review. */ gate?: ReviewGate | null; compact?: boolean; now?: Date; busy?: boolean }>()
+const emit = defineEmits<{ skipGate: [] }>()
 const { t } = useI18n()
 const { dateTime, relative } = useDateFormat()
 const open = ref(!props.compact)
@@ -36,6 +37,18 @@ const stateKey = computed(() => (r.value ? (r.value.verdict ?? r.value.state) : 
       </template>
       <span v-else-if="off" class="text-caption text-medium-emphasis" data-testid="coordinator-review-off">{{ t(`coordinator.review.off.${off}`) }}</span>
       <span v-else class="text-caption text-medium-emphasis">{{ t('coordinator.review.none') }}</span>
+    </div>
+    <div v-if="gate" class="co-review__gate text-caption mt-1" :data-gate="gate.state" data-testid="coordinator-review-gate">
+      <template v-if="gate.state === 'held'">
+        <v-icon icon="mdi-lock-clock" size="14" color="warning" aria-hidden="true" />
+        <span>{{ t('coordinator.review.gate.held', { when: relative(gate.since, now) }) }}</span>
+        <v-btn v-if="gate.canSkip" size="x-small" variant="text" color="primary" :disabled="busy" data-testid="coordinator-review-skip" @click="emit('skipGate')">{{ t('coordinator.review.gate.skip') }}</v-btn>
+      </template>
+      <template v-else>
+        <v-icon icon="mdi-lock-open-variant-outline" size="14" aria-hidden="true" />
+        <span>{{ t(`coordinator.review.gate.reason.${gate.reason ?? 'clean'}`) }}<template v-if="gate.byName"> · {{ t('coordinator.review.gate.by', { name: gate.byName }) }}</template></span>
+        <span v-if="gate.note" class="co-review__text text-medium-emphasis">“{{ gate.note }}”</span>
+      </template>
     </div>
     <template v-if="r">
       <div v-if="off" class="text-caption text-medium-emphasis mt-1" data-testid="coordinator-review-off">{{ t(`coordinator.review.off.${off}`) }}</div>
@@ -76,6 +89,7 @@ const stateKey = computed(() => (r.value ? (r.value.verdict ?? r.value.state) : 
 .co-review__counts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .co-review__list { margin: 0 0 0 18px; padding: 0; display: grid; gap: 8px; }
 .co-review__line { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.co-review__gate { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .co-review__where { font-size: .75rem; overflow-wrap: anywhere; }
 .co-review__text { overflow-wrap: anywhere; white-space: pre-line; }
 </style>

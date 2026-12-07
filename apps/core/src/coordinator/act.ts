@@ -21,6 +21,7 @@ import type { Db, Tx } from '../db/client.js'
 import {
   agentRuns,
   coordinatorLog,
+  coordinatorReviews,
   coordinatorQuestions,
   coordinatorStates,
   departmentSettings,
@@ -45,7 +46,7 @@ import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/conte
 import { definitionOf, lockItem, sendBackWorkItem, type WorkItemRow } from '../work/engine.js'
 import { cancelPhase, mayPlan, phasesOf, repeatStepOf, savePhasePlan } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
-import { cancelLiveRounds, reviewPhases } from './review.js'
+import { cancelLiveRounds, openHeldGates, openReviewGate, reviewPhases, sendRoundBack } from './review.js'
 import { choicesFor, decide, type Intent, type PhaseActFacts, type RunNow } from './decide.js'
 
 /**
@@ -140,7 +141,8 @@ async function actFacts(db: Conn, item: WorkItemRow, now: Date): Promise<ItemFac
         .select({ n: sql<number>`coalesce(max(${tasks.attempt}), 0)::int` })
         .from(tasks)
         .where(and(eq(tasks.workItemId, p.childItemId), eq(tasks.stepKey, step.key), eq(tasks.executor, 'ai')))
-      fact.attempts = att?.n ?? 0
+      // Rounds the independent review sent back have their own limit and question (phase C): not counted here.
+      fact.attempts = Math.max(att?.n ? 1 : 0, (att?.n ?? 0) - acted('review_fix').length)
       const [r] = await db
         .select({ run: agentRuns, runner: runners })
         .from(agentRuns)
@@ -180,7 +182,7 @@ export async function log(
   item: { id: string; projectId: string },
   e: {
     kind: 'auto' | 'propose' | 'person' | 'system'
-    code: 'acted' | 'asked' | 'answered' | 'reminded' | 'escalated' | 'forwarded' | 'withdrawn' | 'phase_hold' | 'phase_resume' | 'skipped' | 'review_started' | 'review_done' | 'review_skipped' | 'review_limit'
+    code: 'acted' | 'asked' | 'answered' | 'reminded' | 'escalated' | 'forwarded' | 'withdrawn' | 'phase_hold' | 'phase_resume' | 'skipped' | 'review_started' | 'review_done' | 'review_skipped' | 'review_limit' | 'review_gate'
     phaseId: string | null; params: CoordinatorParams; actorId?: string | null; reason?: string | null; level?: 'info' | 'warning' },
 ): Promise<void> {
   // No write to the coordinator's state row here: actions and answers hold item locks, and the state row is locked
@@ -340,6 +342,7 @@ const QUESTION_TH: Record<CoordinatorAskReason, (p: CoordinatorParams) => string
   retries_used: (p) => `ลองใหม่ครบ ${p.retries} ครั้งใน 24 ชั่วโมงแล้ว งานยังไม่คืบหน้า จะทำอย่างไรต่อ?`,
   repeated_rework: (p) => `งานถูกแก้มาแล้ว ${Number(p.attempts) - 1} รอบ ยังไม่ผ่าน จะทำอย่างไรต่อ?`,
   checks_failing: (p) => `การตรวจของ merge request ไม่ผ่าน ${p.checks} ครั้ง จะทำอย่างไรต่อ?`,
+  review_limit: (p) => `ตรวจอิสระครบ ${p.rounds} รอบแล้ว ยังมีข้อที่ต้องแก้ ${p.findings} ข้อ จะทำอย่างไรต่อ?`,
 }
 
 /** The AI's advice for a stuck phase: one of `allowed` and a reason, and a split draft when it offers a split. */
@@ -472,6 +475,117 @@ async function hasOpen(tx: Conn, itemId: string, personId: string): Promise<bool
 }
 
 type QuestionRow = typeof coordinatorQuestions.$inferSelect
+type ReviewRow = typeof coordinatorReviews.$inferSelect
+type PhaseRow = Awaited<ReturnType<typeof phasesOf>>[number]
+
+/** The phase's developer for its review question: who reviewed or wrote its code (a DEV first), else the PM. */
+async function reviewDevOf(ctx: WorkCtx, item: WorkItemRow, childId: string | null): Promise<string | null> {
+  if (childId) {
+    const rows = await ctx.tx
+      .select({ id: tasks.assigneeId, role: tasks.role })
+      .from(tasks)
+      .where(and(eq(tasks.workItemId, childId), ne(tasks.role, 'REQUESTER')))
+      .orderBy(desc(tasks.createdAt))
+    const ids = rows.filter((r) => r.id).sort((a, b) => (a.role === 'DEV' ? 0 : 1) - (b.role === 'DEV' ? 0 : 1)).map((r) => r.id!)
+    const ok = await seeing(ctx, item.projectId, ids)
+    if (ok[0]) return ok[0]
+  }
+  return devOf(ctx, item, childId)
+}
+
+const fixCount = (r: Pick<ReviewRow, 'findings'>) => ((r.findings ?? []) as { severity: string }[]).filter((f) => f.severity === 'blocking' || f.severity === 'should_fix').length
+
+/**
+ * Phase C (D5, D7): the last review round still found blocking problems. One question to the phase's developer (moved
+ * to the PM after 48 hours, like every question): let the person's review decide (their review opens with the
+ * findings), one more fix round (once), split the phase, or a person takes it over. Asked once per round.
+ */
+export async function askReviewLimit(deps: ActDeps, item: WorkItemRow, phase: PhaseRow, round: ReviewRow, gated: boolean): Promise<void> {
+  const [dupe] = await deps.db
+    .select({ id: coordinatorQuestions.id })
+    .from(coordinatorQuestions)
+    .where(and(eq(coordinatorQuestions.phaseId, phase.id), eq(coordinatorQuestions.reason, 'review_limit'), sql`${coordinatorQuestions.payload}->>'reviewId' = ${round.id}`))
+  if (dupe) return
+  const rows = await phasesOf(deps.db, item.id)
+  const [used] = await deps.db.select({ n: sql<number>`count(*)::int` }).from(coordinatorLog).where(and(eq(coordinatorLog.workItemId, item.id), eq(coordinatorLog.code, 'acted'), sql`${coordinatorLog.params}->>'action' = 'split'`))
+  const splittable = (used?.n ?? 0) < COORDINATOR_LIMITS.replansPerItem && !rows.some((p) => p.dependsOn.includes(phase.id) && p.state !== 'planned' && p.state !== 'cancelled')
+  const all = await deps.db.select().from(coordinatorReviews).where(and(eq(coordinatorReviews.phaseId, phase.id), inArray(coordinatorReviews.state, ['blocking', 'clean']))).orderBy(asc(coordinatorReviews.createdAt))
+  const first = all[0] ?? round
+  const fixAgain = !phase.reviewExtraRound
+  const improving = fixCount(round) < fixCount(first)
+  const n = numbering(rows).get(phase.id) ?? null
+  const params: CoordinatorParams = { phase: n, rounds: round.round, findings: fixCount(round), first: fixCount(first) }
+  const rules = choicesFor('review_limit', { sendBack: false, split: false, fixAgain, improving })
+  let choices = rules.choices
+  let recommended = rules.recommended
+  let recommendedBy: 'ai' | 'rules' = 'rules'
+  let aiReason: string | null = null
+  let split: CoordinatorSplitDraft | null = null
+  const [project] = await deps.db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, item.projectId))
+  if (!project?.noAi) {
+    const offered = choicesFor('review_limit', { sendBack: false, split: splittable, fixAgain, improving }).choices
+    const advice = await advise(deps, item, phase, 'review_limit', params, offered)
+    if (advice) {
+      split = offered.includes('split') ? advice.split : null
+      choices = offered.filter((c) => c !== 'split' || split)
+      if (choices.includes(advice.recommend)) {
+        recommended = advice.recommend
+        recommendedBy = 'ai'
+        aiReason = advice.reason || null
+      }
+    }
+  }
+  await runWork(deps, SYSTEM, async (ctx) => {
+    const locked = await lockParent(ctx.tx, item.id)
+    if (!(await switchedOn(ctx.tx, locked))) return
+    const state = await ctx.tx.select().from(coordinatorStates).where(eq(coordinatorStates.workItemId, item.id)).for('update')
+    if (!state[0] || state[0].pausedAt) return
+    const [now_] = await ctx.tx.select().from(workItemPhases).where(eq(workItemPhases.id, phase.id))
+    if (now_?.state !== 'running' || now_.manualAt) return
+    const [again] = await ctx.tx
+      .select({ id: coordinatorQuestions.id })
+      .from(coordinatorQuestions)
+      .where(and(eq(coordinatorQuestions.phaseId, phase.id), sql`(${coordinatorQuestions.state} in ('open', 'queued') or ${coordinatorQuestions.payload}->>'reviewId' = ${round.id})`))
+    if (again) return
+    const askedTo = await reviewDevOf(ctx, locked, phase.childItemId)
+    if (!askedTo) {
+      await log(ctx, item, { kind: 'system', code: 'skipped', phaseId: phase.id, params: { why: 'no_one', phase: n } })
+      return
+    }
+    const busy = await hasOpen(ctx.tx, item.id, askedTo)
+    const [q] = await ctx.tx
+      .insert(coordinatorQuestions)
+      .values({
+        workItemId: item.id,
+        phaseId: phase.id,
+        reason: 'review_limit',
+        params,
+        state: busy ? 'queued' : 'open',
+        askedTo,
+        askedAt: new Date(),
+        choices,
+        recommended,
+        recommendedBy,
+        aiReason,
+        payload: { reviewId: round.id, codeTaskId: round.codeTaskId, gated, split },
+      })
+      .returning()
+    const [who] = await ctx.tx.select({ name: people.displayName }).from(people).where(eq(people.id, askedTo))
+    await log(ctx, item, { kind: 'propose', code: 'asked', phaseId: phase.id, level: 'warning', params: { reason: 'review_limit', questionId: q!.id, person: who?.name ?? null, recommended, by: recommendedBy, phase: n } })
+    await recordEvent(ctx, { type: 'work_item.coordinator_asked', projectId: item.projectId, workItemId: item.id, taskId: null, payload: { questionId: q!.id, reason: 'review_limit', phase: n, askedTo } })
+    if (!busy) await tellAsked(ctx, item, q!)
+  })
+}
+
+/** Withdraws the phase's open or waiting questions of `reason` (a planner skipped the review gate). */
+export async function withdrawPhaseQuestions(ctx: WorkCtx, item: WorkItemRow, phaseId: string, reason: CoordinatorAskReason, why: string): Promise<void> {
+  const live = await ctx.tx
+    .select()
+    .from(coordinatorQuestions)
+    .where(and(eq(coordinatorQuestions.workItemId, item.id), eq(coordinatorQuestions.phaseId, phaseId), eq(coordinatorQuestions.reason, reason), inArray(coordinatorQuestions.state, ['open', 'queued'])))
+    .for('update')
+  for (const q of live) await withdraw(ctx, item, q, why)
+}
 
 async function tellAsked(ctx: WorkCtx, item: { id: string; title: string }, q: QuestionRow, prefix = ''): Promise<void> {
   await notify(ctx, {
@@ -601,6 +715,11 @@ async function questionTimers(deps: ActDeps, item: WorkItemRow, remind: boolean,
       const phase = rows.find((p) => p.id === q.phaseId)
       const runId = typeof q.payload.runId === 'string' ? q.payload.runId : null
       let moot = !phase || phase.state !== 'running' || !!phase.manualAt
+      if (!moot && q.reason === 'review_limit' && phase) {
+        // A newer round, a new code attempt, or a gate opened another way (a planner's skip): the question is moot.
+        const [last] = await ctx.tx.select({ id: coordinatorReviews.id }).from(coordinatorReviews).where(and(eq(coordinatorReviews.phaseId, phase.id), inArray(coordinatorReviews.state, ['queued', 'running', 'clean', 'blocking']))).orderBy(desc(coordinatorReviews.createdAt)).limit(1)
+        moot = last?.id !== q.payload.reviewId || (q.payload.gated === true && !(phase.reviewGateHeldAt && !phase.reviewGateOpenedAt))
+      }
       if (!moot && q.reason === 'runner_gone' && runId) {
         const [run] = await ctx.tx.select({ state: agentRuns.state }).from(agentRuns).where(eq(agentRuns.id, runId))
         moot = run?.state !== 'running'
@@ -659,9 +778,10 @@ export async function standDown(deps: ActDeps, itemId: string, keep: (tx: Tx, it
       .where(and(eq(workItemPhases.workItemId, item.id), sql`(${workItemPhases.holdAt} is not null or ${workItemPhases.manualAt} is not null)`))
       .returning({ id: workItemPhases.id })
     for (const h of held) await log(ctx, item, { kind: 'system', code: 'phase_resume', phaseId: h.id, params: { why: 'stopped', phase: numbers.get(h.id) ?? null } })
-    // Phase C: review rounds still waiting for a runner are cancelled.
+    // Phase C: review rounds still waiting for a runner are cancelled, and no person's review waits behind a gate.
     const rounds = await cancelLiveRounds(ctx, item)
-    return live.length > 0 || held.length > 0 || rounds > 0
+    const gates = await openHeldGates(ctx, item, 'stopped')
+    return live.length > 0 || held.length > 0 || rounds > 0 || gates > 0
   })
 }
 
@@ -683,7 +803,14 @@ export async function actOn(deps: ActDeps, item: WorkItemRow, budget: { usd: num
   const [state] = await deps.db.select().from(coordinatorStates).where(eq(coordinatorStates.workItemId, item.id))
   if (!state) return 0
   await questionTimers(deps, item, !state.pausedAt, now)
-  if (state.pausedAt || capped(budget)) return 0
+  if (state.pausedAt || capped(budget)) {
+    // Phase C (D3, D6): a paused or capped coordinator holds no person's review behind its gate.
+    await runWork(deps, SYSTEM, async (ctx) => {
+      const locked = await lockParent(ctx.tx, item.id)
+      await openHeldGates(ctx, locked, state.pausedAt ? 'paused' : 'budget')
+    })
+    return 0
+  }
   const [project] = await deps.db.select({ autonomy: projects.autonomy }).from(projects).where(eq(projects.id, item.projectId))
   const f = await actFacts(deps.db, item, now)
   const intents = decide({ mode: project?.autonomy === 'auto-assign' ? 'auto-assign' : 'propose', openAsks: f.openAsks }, f.phases)
@@ -784,7 +911,22 @@ export async function answerQuestion(ctx: WorkCtx, me: Me, id: string, input: Co
     }
     case 'wait':
       break
+    // Phase C: the last review round still found problems (review_limit).
+    case 'person_review':
+      // The person's review opens with the findings (its task shows them); it decides.
+      await openReviewGate(ctx, item, phase.id, 'limit', me.id, note)
+      break
+    case 'fix_again': {
+      // Once per phase, counted against the rounds (D7): one more round after this fix.
+      const [ph] = await ctx.tx.select().from(workItemPhases).where(eq(workItemPhases.id, phase.id)).for('update')
+      if (!ph || ph.reviewExtraRound) throw new HttpError(409, { error: 'invalid_state', reason: 'extra_round_used' })
+      if (typeof p.reviewId !== 'string') throw invalidState('question_moot')
+      await ctx.tx.update(workItemPhases).set({ reviewExtraRound: true, updatedAt: sql`now()` }).where(eq(workItemPhases.id, ph.id))
+      if (!(await sendRoundBack(ctx, item, p.reviewId, me.id))) throw invalidState('question_moot')
+      break
+    }
   }
+  if (q.reason === 'review_limit' && input.choice === 'take_over') await openReviewGate(ctx, item, phase.id, 'manual', me.id, note)
   await releaseQuestionHold(ctx, item.id, q.phaseId)
   await log(ctx, item, { kind: 'person', code: 'answered', phaseId: phase.id, params: { questionId: q.id, choice: input.choice, reason: q.reason, phase: n }, actorId: me.id, reason: note })
   if (applied) await log(ctx, item, { kind: 'person', code: 'acted', phaseId: phase.id, params: { action: applied, runId, runner: (q.params.runner as string | null) ?? null, phase: n }, actorId: me.id })

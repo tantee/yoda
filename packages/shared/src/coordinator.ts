@@ -125,6 +125,8 @@ export const CoordinatorLogCode = z.enum([
   'review_done',
   'review_skipped',
   'review_limit',
+  // The person's code review waited for the independent review and opened (`params.reason`: a ReviewGateReason).
+  'review_gate',
 ])
 export type CoordinatorLogCode = z.infer<typeof CoordinatorLogCode>
 /**
@@ -244,10 +246,31 @@ export type CoordinatorReview = z.infer<typeof CoordinatorReview>
 
 /** Why a phase gets no AI review (the panel says so). */
 export const ReviewOff = z.enum(['no_ai', 'budget', 'limit'])
+
+/**
+ * D3: why the person's code review opened (the gate before it): the review found nothing blocking (`clean`), the
+ * rounds were used up and a person chose their review (`limit`), a planner skipped it (`skipped`), no reviewer runner
+ * took it in time (`no_runner`), the project does not use AI (`no_ai`), or the review could not run (`budget`,
+ * `no_diff`, `no_mr`, `failed`), or the coordinator stopped, paused or handed the phase to a person.
+ */
+export const ReviewGateReason = z.enum(['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual'])
+export type ReviewGateReason = z.infer<typeof ReviewGateReason>
+export const ReviewGate = z.object({
+  state: z.enum(['held', 'open']),
+  since: z.string(),
+  reason: ReviewGateReason.nullable(),
+  byName: z.string().nullable(),
+  note: z.string().nullable(),
+  /** A planner may skip a held gate (with a reason). */
+  canSkip: z.boolean().default(false),
+})
+export type ReviewGate = z.infer<typeof ReviewGate>
+export const ReviewGateSkipInput = z.object({ reason: z.string().trim().min(1).max(500) })
+export type ReviewGateSkipInput = z.infer<typeof ReviewGateSkipInput>
 export type ReviewOff = z.infer<typeof ReviewOff>
 
 /** GET /work-items/:id/independent-review: a phase item's review rounds, newest first (`phase` false: not a phase item). */
-export const PhaseItemReviews = z.object({ phase: z.boolean(), rounds: z.array(CoordinatorReview), off: ReviewOff.nullable(), maxRounds: z.number().int() })
+export const PhaseItemReviews = z.object({ phase: z.boolean(), rounds: z.array(CoordinatorReview), off: ReviewOff.nullable(), maxRounds: z.number().int(), gate: ReviewGate.nullable().default(null) })
 export type PhaseItemReviews = z.infer<typeof PhaseItemReviews>
 
 export const COORDINATOR_LIMITS = {
@@ -263,6 +286,8 @@ export const COORDINATOR_LIMITS = {
   reviewRoundsPerPhase: 3,
   /** Failed review runs at one head before it gives up on that head. */
   reviewFailuresPerHead: 2,
+  /** D3: the person's review waits at most this long for a reviewer runner to take the review. */
+  reviewGateWaitMinutes: 120,
   /** The diff given to the reviewer: at most this many files and characters (the rest is listed by name). */
   reviewDiffFiles: 200,
   reviewDiffChars: 60_000,
@@ -287,11 +312,11 @@ export const CoordinatorPersonAction = z.enum(['take_over', 'give_back'])
 export type CoordinatorPersonAction = z.infer<typeof CoordinatorPersonAction>
 
 /** Why the coordinator asks. */
-export const CoordinatorAskReason = z.enum(['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used'])
+export const CoordinatorAskReason = z.enum(['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit'])
 export type CoordinatorAskReason = z.infer<typeof CoordinatorAskReason>
 
 /** The choices a question offers (2 to 4 of these); their labels and effects are the portal's own texts. */
-export const CoordinatorChoice = z.enum(['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over'])
+export const CoordinatorChoice = z.enum(['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again'])
 export type CoordinatorChoice = z.infer<typeof CoordinatorChoice>
 
 export const CoordinatorAskState = z.enum(['open', 'queued', 'answered', 'withdrawn'])
@@ -387,6 +412,8 @@ export const CoordinatorPhase = z.object({
   /** Phase C: the latest independent review round, or why there is none (`reviewOff`). */
   review: CoordinatorReview.nullable().default(null),
   reviewOff: ReviewOff.nullable().default(null),
+  /** D3: the gate before the person's code review (held while the independent review runs), or null. */
+  reviewGate: ReviewGate.nullable().default(null),
 })
 export type CoordinatorPhase = z.infer<typeof CoordinatorPhase>
 

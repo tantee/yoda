@@ -613,7 +613,8 @@
       "coordinator_answered": "A coordinator question was answered",
       "coordinator_review_started": "Independent review started",
       "coordinator_review_done": "Independent review finished",
-      "coordinator_review_skipped": "Independent review skipped"
+      "coordinator_review_skipped": "Independent review skipped",
+      "coordinator_review_gate": "Code review opened after the independent review"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -7268,7 +7269,21 @@
         "failed": "Phase {phase}: the independent review (round {round}) gave no usable result",
         "cancelled": "Phase {phase}: the independent review (round {round}) was stopped"
       },
-      "review_limit": "Phase {phase}: {max} review rounds used; the person's code review decides from here"
+      "review_limit": "Phase {phase}: {max} review rounds used; the person's code review decides from here",
+      "review_gate": {
+        "clean": "Phase {phase}: the independent review found nothing blocking; the code review is open",
+        "limit": "Phase {phase}: {name} opened the code review with the findings",
+        "skipped": "Phase {phase}: {name} skipped the wait for the independent review",
+        "no_runner": "Phase {phase}: no reviewer runner within 2 hours; the code review is open",
+        "no_ai": "Phase {phase}: no AI review in this project; the code review is open",
+        "budget": "Phase {phase}: no room in the AI budget; the code review is open",
+        "no_diff": "Phase {phase}: the changes could not be read; the code review is open",
+        "no_mr": "Phase {phase}: no open merge request; the code review is open",
+        "failed": "Phase {phase}: the independent review gave no usable result; the code review is open",
+        "stopped": "Phase {phase}: the coordinator stopped; the code review is open",
+        "paused": "Phase {phase}: the coordinator is paused; the code review is open",
+        "manual": "Phase {phase}: a person took the phase over; the code review is open"
+      }
     },
     "errors": {
       "notOn": "The AI coordinator is not on for this item.",
@@ -7288,7 +7303,9 @@
       "stopped": "The department turned the coordinator off.",
       "phaseTakenOver": "A person took this phase over; runners do not take its work until it is given back.",
       "notTakenOver": "No one has taken this phase over.",
-      "notMember": "That person is not a member who can see this project."
+      "notMember": "That person is not a member who can see this project.",
+      "gateNotHeld": "The code review is not waiting for the independent review.",
+      "extraRoundUsed": "The extra fix round was already used for this phase."
     },
     "settings": {
       "title": "AI coordinator for phased work",
@@ -7348,14 +7365,16 @@
         "moves_used": "The work moved runners twice and runner {runner} is out of touch again. What next?",
         "retries_used": "Re-queued twice today and still no progress. What next?",
         "repeated_rework": "The work went through {rounds} rounds of changes and still does not pass. What next?",
-        "checks_failing": "The merge request's checks failed {checks} times. What next?"
+        "checks_failing": "The merge request's checks failed {checks} times. What next?",
+        "review_limit": "The independent review used all {rounds} rounds and still found {findings} to fix. What next?"
       },
       "short": {
         "runner_gone": "runner out of touch",
         "moves_used": "moves used up",
         "retries_used": "re-queues used up",
         "repeated_rework": "repeated changes",
-        "checks_failing": "checks keep failing"
+        "checks_failing": "checks keep failing",
+        "review_limit": "review rounds used, still blocking"
       },
       "assignTo": "Hand the phase to",
       "myself": "Me",
@@ -7368,7 +7387,9 @@
       "retry": "Try again",
       "split": "Split the phase in two",
       "send_back": "Send back to the design",
-      "take_over": "A person takes it over"
+      "take_over": "A person takes it over",
+      "person_review": "Let the person's review decide",
+      "fix_again": "Send back for one more fix round"
     },
     "effect": {
       "move_now": "The run is released and another runner takes the work.",
@@ -7376,7 +7397,9 @@
       "retry": "The hold ends and the work goes back to the queue.",
       "split": "The phase is replaced by the two phases below (a re-plan; 2 per item).",
       "send_back": "The item goes back to its design step, with your note as the reason.",
-      "take_over": "Its AI runs stop and its open AI tasks go to the person you choose; runners do not take it again until a planner gives it back."
+      "take_over": "Its AI runs stop and its open AI tasks go to the person you choose; runners do not take it again until a planner gives it back.",
+      "person_review": "The person's code review opens now, with the findings attached; it decides.",
+      "fix_again": "The findings go back to the AI once more, then one more review round (allowed once per phase)."
     },
     "giveBack": "Give back to the coordinator",
     "review": {
@@ -7417,7 +7440,29 @@
       "scenario": "When it fails:",
       "fix": "Suggested fix:",
       "nothing": "The reviewer found nothing to fix.",
-      "never": "A second look by another AI. It is not your code review and never approves: you still decide."
+      "never": "A second look by another AI. It is not your code review and never approves: you still decide.",
+      "gate": {
+        "held": "Your code review waits for it (since {when})",
+        "skip": "Skip the wait",
+        "by": "by {name}",
+        "skipTitle": "Open the code review now?",
+        "skipHint": "The person's code review opens without waiting for the independent review. Say why: it is kept in the log.",
+        "skipReason": "Reason (required)",
+        "reason": {
+          "clean": "Code review opened: nothing blocking found",
+          "limit": "Code review opened after the last round, with the findings",
+          "skipped": "Code review opened without waiting",
+          "no_runner": "Code review opened: no reviewer runner within 2 hours",
+          "no_ai": "No AI review in this project: code review opened at once",
+          "budget": "Code review opened: no room in the AI budget",
+          "no_diff": "Code review opened: the changes could not be read",
+          "no_mr": "Code review opened: no open merge request",
+          "failed": "Code review opened: the review gave no usable result",
+          "stopped": "Code review opened: the coordinator stopped",
+          "paused": "Code review opened: the coordinator is paused",
+          "manual": "Code review opened: a person took the phase over"
+        }
+      }
     }
   },
   "topicAgenda": {

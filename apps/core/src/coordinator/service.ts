@@ -49,7 +49,8 @@ import { mayPlan, phasesOf, planOf, repeatStepOf } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
 import { personAsMe } from '../proposals/service.js'
 import { actOn, asksOf, assigneesOf, capped, itemsToTidy, phaseExtras, standDown, type ActDeps } from './act.js'
-import { itemsWithLiveRounds, latestReviews, reviewOffOf } from './review.js'
+import { gateView, itemsWithLiveRounds, latestReviews, limitOf, reviewOffOf } from './review.js'
+import { itemsWithHeldGates } from './gate.js'
 import { bkkDate, diffObservation, observe, planNotifications, signalText, type BudgetFact, type LogDraft, type PhaseFact } from './observe.js'
 
 /**
@@ -376,7 +377,7 @@ export async function coordinatorSweep(deps: ActDeps, now = new Date()): Promise
  * a switch is saved and by every sweep. Returns how many items it tidied.
  */
 export async function coordinatorTidy(deps: ActDeps, projectId?: string): Promise<number> {
-  let ids = [...new Set([...(await itemsToTidy(deps.db)), ...(await itemsWithLiveRounds(deps.db))])]
+  let ids = [...new Set([...(await itemsToTidy(deps.db)), ...(await itemsWithLiveRounds(deps.db)), ...(await itemsWithHeldGates(deps.db))])]
   if (projectId) {
     const mine = ids.length ? await deps.db.select({ id: workItems.id }).from(workItems).where(and(inArray(workItems.id, ids), eq(workItems.projectId, projectId))) : []
     ids = mine.map((r) => r.id)
@@ -532,6 +533,9 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
       })
   const extras = await phaseExtras(db, item.id, now)
   const reviews = await latestReviews(db, item.id)
+  const planner = await mayPlan(db, me, item)
+  const gates = new Map<string, Awaited<ReturnType<typeof gateView>>>()
+  for (const p of facts.rows) if (p.childItemId && p.state !== 'cancelled') gates.set(p.id, await gateView(db, p, planner && watched))
   const phases: CoordinatorPhase[] = facts.rows.map((p) => {
     const fact = facts.phases.find((f) => f.id === p.id)!
     const child = p.childItemId ? facts.children.get(p.childItemId) : undefined
@@ -556,8 +560,9 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
       review: reviews.latest.get(p.id) ?? null,
       reviewOff:
         p.childItemId && p.state !== 'cancelled'
-          ? reviewOffOf({ noAi: !!autonomy?.noAi, capped: capped(facts.budget), used: reviews.used.get(p.id) ?? 0, latest: reviews.latest.get(p.id) ?? null })
+          ? reviewOffOf({ noAi: !!autonomy?.noAi, capped: capped(facts.budget), used: reviews.used.get(p.id) ?? 0, latest: reviews.latest.get(p.id) ?? null, max: limitOf(p) })
           : null,
+      reviewGate: gates.get(p.id) ?? null,
     }
   })
   const log = await db

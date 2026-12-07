@@ -125,7 +125,7 @@ export function decide(item: ItemActFacts, phases: PhaseActFacts[]): Intent[] {
  */
 export function choicesFor(
   reason: CoordinatorAskReason,
-  opts: { sendBack: boolean; split: boolean; attempts?: number; checks?: number },
+  opts: { sendBack: boolean; split: boolean; attempts?: number; checks?: number; fixAgain?: boolean; improving?: boolean },
 ): { choices: CoordinatorChoice[]; recommended: CoordinatorChoice } {
   const L = COORDINATOR_LIMITS
   const tail = (xs: CoordinatorChoice[]) => [...xs, ...(opts.sendBack ? (['send_back'] as const) : [])]
@@ -149,6 +149,12 @@ export function choicesFor(
       const choices = [...tail(['retry', 'take_over']), ...(opts.split ? (['split'] as const) : [])].slice(0, 4)
       // The AI fixes failed checks on its next round; when they keep failing, a person.
       return { choices, recommended: (opts.checks ?? 0) >= L.handOverChecks ? 'take_over' : 'retry' }
+    }
+    // Phase C: the last review round still found problems. Fewer than the first round: one more fix round is likely
+    // to finish it (allowed once); otherwise the person's review decides with the findings in front of them.
+    case 'review_limit': {
+      const choices: CoordinatorChoice[] = ['person_review', ...(opts.fixAgain ? (['fix_again'] as const) : []), ...(opts.split ? (['split'] as const) : []), 'take_over']
+      return { choices: choices.slice(0, 4), recommended: opts.fixAgain && opts.improving ? 'fix_again' : 'person_review' }
     }
   }
 }

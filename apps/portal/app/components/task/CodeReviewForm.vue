@@ -72,8 +72,8 @@ function setLine(i: number, v: string) {
       <p v-else-if="mrs.length" class="vf__hint">{{ t('taskView.codeReview.noFiles') }}</p>
     </section>
 
-    <section v-if="reviews?.phase && (latestReview || reviews.off)" class="mt-6" data-testid="code-review-independent">
-      <WorkItemCoordinatorReview :review="latestReview" :off="reviews.off" />
+    <section v-if="reviews?.phase && (latestReview || reviews.off || reviews.gate)" class="mt-6" data-testid="code-review-independent">
+      <WorkItemCoordinatorReview :review="latestReview" :off="reviews.off" :gate="reviews.gate" />
     </section>
 
     <section class="mt-6" data-testid="code-review-checks">

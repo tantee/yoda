@@ -29,7 +29,7 @@ export type CodeReview = { def: WorkflowTemplateDef; code: TemplateTask; latest:
  * item is active on a step with an AI code-change task whose latest attempt is accepted (its merge request opened)
  * and a review of it is still open: that review is what the follow-up answers.
  */
-export async function codeReviewOf(tx: Db | Tx, item: WorkItemRow): Promise<CodeReview | FollowUpRefusal> {
+export async function codeReviewOf(tx: Db | Tx, item: WorkItemRow, opts: { /** Coordinator phase C: the review may still wait behind its gate. */ allowNoReview?: boolean } = {}): Promise<CodeReview | FollowUpRefusal> {
   if (item.state !== 'active' || !item.currentStepKey) return 'no_code_task'
   const def = await definitionOf(tx as Tx, item)
   const step = def.steps.find((s) => s.key === item.currentStepKey)
@@ -48,7 +48,7 @@ export async function codeReviewOf(tx: Db | Tx, item: WorkItemRow): Promise<Code
     .filter((t) => t.dependsOn.includes(code.key))
     .map((t) => latestOf(t.key))
     .filter((r): r is TaskRow => !!r && isActive(r.state))
-  if (!reviews.length) return 'review_not_open'
+  if (!reviews.length && !opts.allowNoReview) return 'review_not_open'
   return { def, code, latest, reviews }
 }
 

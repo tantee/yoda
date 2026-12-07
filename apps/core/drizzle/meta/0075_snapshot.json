@@ -1,5 +1,5 @@
 {
-  "id": "92c3d1ba-8eb8-4b78-8a63-4197530122b3",
+  "id": "9cf0295b-d72b-489e-86c4-e0fa05e40c7e",
   "prevId": "6ed30d9a-454e-4584-ba2b-77dd1965e289",
   "version": "7",
   "dialect": "postgresql",
@@ -4072,7 +4072,7 @@
         },
         "coordinator_log_code_check": {
           "name": "coordinator_log_code_check",
-          "value": "\"coordinator_log\".\"code\" in ('signal_raised', 'signal_cleared', 'phase_state', 'phase_progress', 'watch_started', 'notified', 'digest_sent', 'paused', 'resumed', 'acted', 'asked', 'answered', 'reminded', 'escalated', 'forwarded', 'withdrawn', 'phase_hold', 'phase_resume', 'skipped', 'review_started', 'review_done', 'review_skipped', 'review_limit')"
+          "value": "\"coordinator_log\".\"code\" in ('signal_raised', 'signal_cleared', 'phase_state', 'phase_progress', 'watch_started', 'notified', 'digest_sent', 'paused', 'resumed', 'acted', 'asked', 'answered', 'reminded', 'escalated', 'forwarded', 'withdrawn', 'phase_hold', 'phase_resume', 'skipped', 'review_started', 'review_done', 'review_skipped', 'review_limit', 'review_gate')"
         },
         "coordinator_log_level_check": {
           "name": "coordinator_log_level_check",
@@ -4325,15 +4325,15 @@
         },
         "coordinator_questions_reason_check": {
           "name": "coordinator_questions_reason_check",
-          "value": "\"coordinator_questions\".\"reason\" in ('runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used')"
+          "value": "\"coordinator_questions\".\"reason\" in ('runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit')"
         },
         "coordinator_questions_recommended_check": {
           "name": "coordinator_questions_recommended_check",
-          "value": "\"coordinator_questions\".\"recommended\" in ('move_now', 'wait', 'retry', 'split', 'send_back', 'take_over')"
+          "value": "\"coordinator_questions\".\"recommended\" in ('move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again')"
         },
         "coordinator_questions_answer_check": {
           "name": "coordinator_questions_answer_check",
-          "value": "\"coordinator_questions\".\"answer\" is null or \"coordinator_questions\".\"answer\" in ('move_now', 'wait', 'retry', 'split', 'send_back', 'take_over')"
+          "value": "\"coordinator_questions\".\"answer\" is null or \"coordinator_questions\".\"answer\" in ('move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again')"
         }
       },
       "isRLSEnabled": false
@@ -14938,6 +14938,49 @@
           "primaryKey": false,
           "notNull": false
         },
+        "review_gate_task_id": {
+          "name": "review_gate_task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_gate_held_at": {
+          "name": "review_gate_held_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_gate_opened_at": {
+          "name": "review_gate_opened_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_gate_reason": {
+          "name": "review_gate_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_gate_by": {
+          "name": "review_gate_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_gate_note": {
+          "name": "review_gate_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_extra_round": {
+          "name": "review_extra_round",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -15018,6 +15061,19 @@
           "tableTo": "people",
           "columnsFrom": [
             "hold_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "work_item_phases_review_gate_by_people_id_fk": {
+          "name": "work_item_phases_review_gate_by_people_id_fk",
+          "tableFrom": "work_item_phases",
+          "tableTo": "people",
+          "columnsFrom": [
+            "review_gate_by"
           ],
           "columnsTo": [
             "id"
