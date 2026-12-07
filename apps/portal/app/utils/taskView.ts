@@ -55,6 +55,18 @@ export function questionsOf(inputs: readonly TaskInput[]): string[] {
   return []
 }
 
+/** The forms that start from an earlier input's fields (`initialViewData`), so its prose would repeat them. */
+const FORMS_FROM_INPUT: readonly TaskViewKey[] = ['requirements', 'test-cases']
+
+/**
+ * Whether an input's prose is folded away because its fields already fill the form the viewer works in (1.62): an AI
+ * draft whose view data passed the server's checks (anything else arrives without `data`) and is the view of the form
+ * on screen. Its prose says the same thing, so it shows only on request; a draft without valid fields shows its prose.
+ */
+export function draftInForm(input: Pick<TaskInput, 'executor' | 'result'>, formOnScreen: TaskViewKey | null): boolean {
+  return input.executor === 'ai' && !!formOnScreen && FORMS_FROM_INPUT.includes(formOnScreen) && input.result.data?.view === formOnScreen
+}
+
 /**
  * The form the task shows, or null for the text box: the view must have a form in this version, a ถาม-ตอบ task needs
  * questions to answer and a testing task needs test cases to check.

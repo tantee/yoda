@@ -409,6 +409,8 @@
     "copyIntoResult": "Copy into my result",
     "attachments": "Attachments",
     "resultAttachments": "Attach files to your result",
+    "draftInForm": "The AI draft is filled into the form below. Check and edit it there.",
+    "showDraftText": "Show the draft text",
     "noPreviousText": "(no text)",
     "assignTitle": "Assign {title}",
     "openLoad": "{n} open",

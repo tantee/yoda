@@ -409,6 +409,8 @@
     "copyIntoResult": "คัดลอกไปยังผลงานของฉัน",
     "attachments": "ไฟล์แนบ",
     "resultAttachments": "แนบไฟล์กับผลงานของคุณ",
+    "draftInForm": "ร่างของ AI ใส่ไว้ในฟอร์มด้านล่างแล้ว ตรวจและแก้ในฟอร์มได้เลย",
+    "showDraftText": "ดูข้อความร่าง",
     "noPreviousText": "(ไม่มีข้อความ)",
     "assignTitle": "มอบหมาย {title}",
     "openLoad": "งานค้าง {n}",
