@@ -765,7 +765,7 @@ screen"), Yoda runs each phase as its own line of development instead of one big
   phase** (one step per workflow). The built-in *New feature* and *Software change* workflows have it on their
   development step.
 
-### The AI coordinator: watching phases (1.58)
+### The AI coordinator: watching phases (1.57)
 
 The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has
 to open every phase to see what is stuck. This is phase A of
@@ -776,21 +776,25 @@ never starts, retries, moves or cancels anything, and it makes no AI calls.
   admin switched it on (project → **AI** tab → **ผู้ประสานงาน AI**). It is off by default. Sensitive items are never
   watched.
 - **The panel.** On the item, above the phases card, staff who can see the project get the coordinator panel:
-  - its state (watching, paused, or stopped by an admin) and when it last looked
-  - the spend so far against the caps: AI dollars and runner minutes for the item and its phases
+  - its state (watching, paused, stopped by an admin, or not watched once the item or project is closed) and when it
+    last looked
+  - the spend so far against the caps: AI dollars (phase planning included) and runner minutes for the item and its
+    phases; a cap of 0 shows as no cap
   - a timeline of the phases
   - a card per phase: its runner (and whether the runner is online), progress (tasks accepted out of the step's
     tasks), merge request and pipeline, last activity, and any warnings
   - the decisions waiting on someone: a proposed plan, or a proposal on the item or a phase
   - the decision log: everything the coordinator noticed and who paused or resumed it
 
-  It refreshes every minute.
+  It refreshes every minute. Warnings show only while the coordinator is watching and has looked in the last 30
+  minutes; a closed item keeps its log but shows no warnings.
 
 ![The AI coordinator panel: four phases, one with its runner on hold and failed checks](../images/staff-coordinator.webp)
 
 - **What it watches.** It checks every 10 minutes, and whenever a phase changes. It raises a warning when:
-  - a phase's run shows no progress for 30 minutes
-  - its runner has been offline for 10 minutes
+  - a phase shows no progress for 30 minutes (one warning per phase, however many of its runs are stuck)
+  - its runner has been offline for 20 minutes (the warning clears once the runner has been back for 10 minutes, so
+    a runner that drops in and out does not raise it again and again)
   - a run is on the 24-hour hold, and again when the hold has under 2 hours left
   - a run expired
   - a phase's merge request checks failed
@@ -798,9 +802,12 @@ never starts, retries, moves or cancels anything, and it makes no AI calls.
   - spend reaches 80% of a cap, and again when it reaches the cap
 
   Each warning is written to the log once, and again when it clears. The PMs, the stream lead and the SAs of the
-  project are notified (kind *ผู้ประสานงาน AI*) once per warning. Reaching a cap only warns in this phase: work goes on.
-- **Daily digest.** At 17:30 the PMs, the stream lead, the SAs and the people working the phases get one summary per item,
-  only on days when something changed:
+  project are notified (kind *ผู้ประสานงาน AI*), but only staff who can see the project. The same warning on the same
+  phase is notified at most once every 6 hours. When the coordinator is switched back on (the project's switch, or an
+  admin's kill switch turned off), they get one summary of what is open instead of a message per problem. Reaching a
+  cap only warns in this phase: work goes on.
+- **Daily digest.** At 17:30 the PMs, the stream lead, the SAs and the people working the phases (staff who can see the
+  project) get one summary per item, only on days when something changed:
   - the phases done, running and waiting
   - what changed
   - the open warnings
@@ -810,7 +817,8 @@ never starts, retries, moves or cancels anything, and it makes no AI calls.
   While paused the coordinator still records what it sees, but tells nobody and sends no digest. Both are on the item's
   timeline.
 - **Caps.** The project's dollar and minute caps per item can only be equal to or lower than the department's (admin →
-  **AI**). Leave a field empty to use the department's.
+  **AI**). Leave a field empty to use the department's. 0 means no cap, which a project can set only when the department
+  has no cap either.
 
 ### Shared work (งานส่วนกลาง) (1.43)
 

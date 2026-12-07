@@ -1,5 +1,5 @@
 {
-  "id": "5823b896-534b-4d41-8756-e6f599caaa53",
+  "id": "b37abc1d-6bbb-408a-bbff-8d19682491f2",
   "prevId": "d02674ed-29d0-459a-ba00-db37d20106bd",
   "version": "7",
   "dialect": "postgresql",
@@ -1216,6 +1216,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "work_item_id": {
+          "name": "work_item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "job": {
           "name": "job",
           "type": "text",
@@ -1344,6 +1350,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "ai_calls_work_item_idx": {
+          "name": "ai_calls_work_item_idx",
+          "columns": [
+            {
+              "expression": "work_item_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -1366,6 +1387,19 @@
           "tableTo": "tasks",
           "columnsFrom": [
             "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "ai_calls_work_item_id_work_items_id_fk": {
+          "name": "ai_calls_work_item_id_work_items_id_fk",
+          "tableFrom": "ai_calls",
+          "tableTo": "work_items",
+          "columnsFrom": [
+            "work_item_id"
           ],
           "columnsTo": [
             "id"

@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.58.0 — 2026-12-07
+## 1.57.0 — 2026-12-07
 
 **The AI coordinator, phase A: watching phased work.** Phase A ("watch") of
 [the phase coordinator proposal](docs/design/phase-coordinator-proposal.md) (D1, D4, D6, D8, D10). The coordinator
@@ -14,32 +14,38 @@ calls. Migration `0072_coordinator` adds:
 - the `coordinator_states` and `coordinator_log` tables
 - the `projects.coordinator` and `department_settings.coordinator` settings
 - the `coordinator` notification kind
+- `ai_calls.work_item_id`
 
 - **Off by default, per project.** A project's PM (or an admin) switches it on in the project's **AI** tab. It watches
   only items with a confirmed phase plan or a started phase. It never watches phase items themselves or sensitive
   items.
 - **Health signals.** Every 10 minutes (`coordinator-sweep`) and whenever a phase changes (`coordinator-tick`), it
   checks for:
-  - no progress for 30 minutes
-  - a runner offline for 10 minutes
+  - no progress for 30 minutes (one signal per phase)
+  - a runner offline for 20 minutes (cleared once it has been back for 10 minutes, so it does not flap)
   - a run on the 24-hour hold, and the hold running out (under 2 hours left)
   - an expired run
   - failed merge request checks
   - a running phase idle for a day
-  - spend at 80% of a cap, and at the cap: AI dollars and runner minutes over the item and its phases
+  - spend at 80% of a cap, and at the cap: AI dollars and runner minutes over the item and its phases. AI calls
+    about the item with no task count too: `ai_calls.work_item_id` is new and is set by phase planning.
 
-  Each signal is logged when it is raised and when it clears. The PMs, the stream lead and the SAs are notified once
-  per signal, unless the coordinator is paused.
+  Each signal is logged when it is raised and when it clears. The PMs, the stream lead and the SAs are notified, but
+  only staff who can see the project and only when the coordinator is not paused. The same signal on the same phase is
+  notified at most once in 6 hours. When the coordinator is switched back on (the project's switch, or the kill
+  switch turned off), the planners get one summary of what is open instead of a burst.
 - **The panel.** On the item, staff who can see the project get:
-  - the state and the spend against the caps
+  - the state and the spend against the caps (a cap of 0 shows as no cap)
   - a timeline of the phases
   - a card per phase: runner, progress, merge request, last activity and warnings
   - the decisions waiting on someone
   - the decision log
 
-  A PM, SA or the stream lead can pause it (with a reason) and resume it. Both are on the item's timeline.
+  A PM, SA or the stream lead can pause it (with a reason) and resume it. Both are on the item's timeline. A done or
+  cancelled item, or one in a closed project, shows as *not watched*: its log stays, and its last signals are not
+  shown. Signals are also hidden when the last look is more than 30 minutes old.
 - **Daily digest at 17:30** (`coordinator-digest`), on days when something changed. It goes to the planners and the
-  people working the phases.
+  people working the phases who are staff and can see the project.
 - **Settings.** In Settings → AI, admins set the department's caps per item (default 15 USD and 600 runner minutes; 0
   means no cap) and a kill switch that stops the coordinator everywhere. A project's caps can only be lower. Changes
   are in the settings audit (`coordinator.department_changed`, `coordinator.project_changed`), and project changes

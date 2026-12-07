@@ -983,6 +983,7 @@ export async function runPhasePlan(deps: WorkDeps & { ai: Pick<AiGateway, 'avail
       feature: 'phase-plan',
       job: 'draft',
       billing: { projectId: row.w.projectId },
+      workItemId: row.w.id,
       system: PHASE_PLAN_SYSTEM_PROMPT,
       prompt,
       schema: AiPhasePlan,

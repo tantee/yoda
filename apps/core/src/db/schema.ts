@@ -405,8 +405,13 @@ export const workItemPhases = pgTable(
 
 /** What the coordinator last saw on an item: raised signals (key → since and params), each phase's state and progress. */
 export type CoordinatorSnapshot = {
-  signals: Record<string, { since: string; params: CoordinatorParams }>
+  /** Open signals by key; `backSince`: the subject (a runner) is healthy again since then, not yet long enough to clear. */
+  signals: Record<string, { since: string; params: CoordinatorParams; backSince?: string }>
   phases: Record<string, { state: string; done: number; total: number }>
+  /** When each signal group (`signal:phaseId|item`) was last notified, for the cooldown. */
+  notified?: Record<string, string>
+  /** The watch restarted (switched back on, kill switch off): the next tick sends one summary instead of a burst. */
+  summarize?: boolean
 }
 
 /**
@@ -1101,6 +1106,8 @@ export const aiCalls = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
     taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    /** The work item a call without a task was about (phase planning), for the coordinator's budget (1.57). */
+    workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
     job: text('job').notNull(),
     /** The feature that called (task views phase B: `briefing`, `task-ask`), for the usage breakdown; null before. */
     feature: text('feature'),
@@ -1122,7 +1129,11 @@ export const aiCalls = pgTable(
     history: jsonb('history').$type<Record<string, number | boolean>>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('ai_calls_project_created_idx').on(t.projectId, t.createdAt), index('ai_calls_task_created_idx').on(t.taskId, t.createdAt)],
+  (t) => [
+    index('ai_calls_project_created_idx').on(t.projectId, t.createdAt),
+    index('ai_calls_task_created_idx').on(t.taskId, t.createdAt),
+    index('ai_calls_work_item_idx').on(t.workItemId),
+  ],
 )
 
 /**

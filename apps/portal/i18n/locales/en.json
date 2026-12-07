@@ -7112,7 +7112,8 @@
     "state": {
       "watching": "Watching",
       "paused": "Paused",
-      "stopped": "Stopped by the department"
+      "stopped": "Stopped by the department",
+      "not_watched": "Not watched"
     },
     "pause": "Pause",
     "resume": "Resume",
@@ -7199,7 +7200,7 @@
       "digest_sent": "Daily digest sent to {n} people",
       "paused": "{name} paused the coordinator",
       "resumed": "{name} resumed the coordinator",
-      "notified": "Notified"
+      "notified": "Sent one summary of {n} open problems to {people} people"
     },
     "errors": {
       "notOn": "The AI coordinator is not on for this item.",
@@ -7220,7 +7221,11 @@
       "capsProjectHint": "Leave blank to use the department's cap; a project's cap cannot be higher.",
       "save": "Save",
       "invalid": "Enter a cap of 0 or more (minutes as a whole number).",
-      "invalidProject": "Enter a cap from 0 up to the department's cap, or leave it blank."
-    }
+      "invalidProject": "Enter a cap above 0 and up to the department's cap, or leave it blank. 0 (no cap) is allowed only when the department has no cap.",
+      "noCap": "No cap"
+    },
+    "notWatchedHint": "This item or its project is no longer active, so the coordinator no longer watches it. The log stays here.",
+    "budgetUsdNoCap": "AI {used} USD (no cap)",
+    "budgetMinutesNoCap": "Runner {used} min (no cap)"
   }
 }

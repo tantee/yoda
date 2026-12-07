@@ -530,6 +530,8 @@ export class AiGateway {
       signal?: AbortSignal
       /** The task it is about (task views phase B), logged with the call. */
       taskId?: string | null
+      /** The work item it is about when no task is (phase planning), so the coordinator counts it (1.57). */
+      workItemId?: string | null
       feature?: string
     },
     attempt: { extraRoom?: boolean } = {},
@@ -541,7 +543,7 @@ export class AiGateway {
     const { provider, model } = parseModelId(spec)
     const projectId = billedProject(input.billing)
     await this.guard(projectId, input.taskId ?? null, model, input.job)
-    const logInput = { job: input.job, projectId, taskId: input.taskId ?? null, feature: input.feature ?? null }
+    const logInput = { job: input.job, projectId, taskId: input.taskId ?? null, workItemId: input.workItemId ?? null, feature: input.feature ?? null }
 
     // Models that think by default count it against the output limit: give them room, and OpenRouter a low effort.
     const { maxOutputTokens, callOptions, label } = this.implicitThinking(input.job, input.maxOutputTokens, !!attempt.extraRoom)
@@ -1175,7 +1177,7 @@ export class AiGateway {
 
   /** The caller aborted: log what was billed (ok false, error 'aborted') and throw AiFailed('aborted'). */
   private async abort(
-    input: { job: AiJob; projectId: string | null; taskId?: string | null; feature?: string | null },
+    input: { job: AiJob; projectId: string | null; taskId?: string | null; workItemId?: string | null; feature?: string | null },
     provider: string,
     model: string,
     inputTokens: number | null,
@@ -1187,7 +1189,7 @@ export class AiGateway {
   }
 
   private async log(
-    input: { job: AiJob; projectId: string | null; taskId?: string | null; feature?: string | null },
+    input: { job: AiJob; projectId: string | null; taskId?: string | null; workItemId?: string | null; feature?: string | null },
     provider: string,
     model: string,
     inputTokens: number | null,
@@ -1200,6 +1202,7 @@ export class AiGateway {
       ...(run ? { steps: run.steps, durationMs: run.durationMs, stopReason: run.stopReason, history: run.history ?? null } : {}),
       projectId: input.projectId,
       taskId: input.taskId ?? null,
+      workItemId: input.workItemId ?? null,
       job: input.job,
       feature: input.feature ?? null,
       provider,

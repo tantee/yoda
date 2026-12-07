@@ -16,7 +16,7 @@ import {
   type PipelineStatus,
   type ProjectCoordinator,
 } from '@yoda/shared'
-import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import {
@@ -45,8 +45,9 @@ import { notify, projectPms } from '../notifications/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { definitionOf, type WorkItemRow } from '../work/engine.js'
 import { mayPlan, phasesOf, planOf, repeatStepOf } from '../work/phases.js'
-import { canSeeProject } from '../work/queries.js'
-import { bkkDate, diffObservation, observe, signalText, type BudgetFact, type LogDraft, type PhaseFact } from './observe.js'
+import { canSeeProject, staffSeesProject } from '../work/queries.js'
+import { personAsMe } from '../proposals/service.js'
+import { bkkDate, diffObservation, observe, planNotifications, signalText, type BudgetFact, type LogDraft, type PhaseFact } from './observe.js'
 
 /**
  * The phase coordinator, phase A ("watch"; docs/design/phase-coordinator-proposal.md, D1, D4, D6, D8, D10).
@@ -228,13 +229,16 @@ async function gather(db: Conn, item: WorkItemRow, caps: { capUsd: number; capMi
   return { rows, phases, children, runner, mrs, budget: { ...(await spend(db, [item.id, ...childIds])), capUsd: caps.capUsd, capMinutes: caps.capMinutes } }
 }
 
-/** What the item and its phase items spent: AI calls of their tasks (USD) and runner minutes of their runs (D6). */
+/**
+ * What the item and its phase items spent (D6): AI calls of their tasks or about the items themselves without a task
+ * (phase planning), in USD, and runner minutes of their runs.
+ */
 async function spend(db: Conn, itemIds: string[]): Promise<{ usd: number; minutes: number }> {
   const itemTasks = db.select({ id: tasks.id }).from(tasks).where(inArray(tasks.workItemId, itemIds))
   const [ai] = await db
     .select({ usd: sql<string>`coalesce(sum(${aiCalls.costUsd}), 0)` })
     .from(aiCalls)
-    .where(inArray(aiCalls.taskId, itemTasks))
+    .where(or(inArray(aiCalls.taskId, itemTasks), inArray(aiCalls.workItemId, itemIds)))
   const [mins] = await db
     .select({ minutes: sql<number>`coalesce(sum(${runMinutes}), 0)::int` })
     .from(agentRuns)
@@ -244,6 +248,16 @@ async function spend(db: Conn, itemIds: string[]): Promise<{ usd: number; minute
 
 // --- People ---------------------------------------------------------------------------------------------------
 
+/** Only staff who can see the project hear from the coordinator (a member who stopped being staff, or left, does not). */
+async function seeingStaff(ctx: WorkCtx, projectId: string, ids: string[]): Promise<string[]> {
+  const out: string[] = []
+  for (const id of new Set(ids)) {
+    const me = await personAsMe(ctx.tx, id)
+    if (me && (await staffSeesProject(ctx.tx, me, projectId))) out.push(id)
+  }
+  return out
+}
+
 /** Who plans the item's phases (PMs, the stream lead, SAs): told about problems and sent the digest. */
 async function planners(ctx: WorkCtx, item: WorkItemRow): Promise<string[]> {
   const pms = await projectPms(ctx, item.projectId, item.id)
@@ -251,17 +265,17 @@ async function planners(ctx: WorkCtx, item: WorkItemRow): Promise<string[]> {
     .select({ id: projectMembers.personId })
     .from(projectMembers)
     .where(and(eq(projectMembers.projectId, item.projectId), sql`'SA' = any(${projectMembers.roles})`))
-  return [...new Set([...pms, ...sas.map((s) => s.id)])]
+  return seeingStaff(ctx, item.projectId, [...pms, ...sas.map((s) => s.id)])
 }
 
 /** People with a task in play on a phase item (not the requester): they get the digest too. */
-async function phaseWorkers(ctx: WorkCtx, childIds: string[]): Promise<string[]> {
+async function phaseWorkers(ctx: WorkCtx, item: WorkItemRow, childIds: string[]): Promise<string[]> {
   if (!childIds.length) return []
   const rows = await ctx.tx
     .select({ id: tasks.assigneeId })
     .from(tasks)
     .where(and(inArray(tasks.workItemId, childIds), isNull(tasks.supersededAt), inArray(tasks.state, [...ACTIVE_TASK_STATES]), ne(tasks.role, 'REQUESTER')))
-  return [...new Set(rows.map((r) => r.id).filter((x): x is string => !!x))]
+  return seeingStaff(ctx, item.projectId, rows.map((r) => r.id).filter((x): x is string => !!x))
 }
 
 // --- The tick -------------------------------------------------------------------------------------------------
@@ -292,25 +306,34 @@ export async function coordinatorTick(deps: WorkDeps, workItemId: string, now = 
     if (!w) return 0
     const state = await lockState(ctx.tx, workItemId)
     const facts = await gather(ctx.tx, w.item, capsOf(dept, w.coordinator), now)
-    const { entries, snapshot } = diffObservation(state.snapshot ?? null, observe(facts.phases, facts.budget, now), now)
-    const raised = entries.filter((e) => e.code === 'signal_raised' && e.level !== 'info')
-    if (raised.length && !state.pausedAt) {
-      const who = await planners(ctx, w.item)
-      for (const e of raised) {
+    const prev = state.snapshot ?? null
+    const { entries, snapshot } = diffObservation(prev, observe(facts.phases, facts.budget, now), now)
+    // The first look, or the watch switched back on: one summary of what is open, not one message per problem.
+    const plan = planNotifications(entries, snapshot, now, !prev || !!prev.summarize)
+    if (!state.pausedAt) {
+      snapshot.notified = plan.notified
+      const title = `ผู้ประสานงาน AI · ${w.item.title}`
+      const link = `/work-items/${w.item.id}`
+      const numbers = new Map(facts.phases.map((p) => [p.id, p.number]))
+      const who = plan.send.length || plan.summary.length ? await planners(ctx, w.item) : []
+      for (const e of plan.send) {
         const phase = e.params.phase ? `เฟส ${e.params.phase}: ` : ''
         for (const personId of who) {
-          await notify(ctx, {
-            personId,
-            kind: 'coordinator',
-            title: `ผู้ประสานงาน AI · ${w.item.title}`,
-            body: phase + signalText(e.signal!, e.params),
-            link: `/work-items/${w.item.id}`,
-            dedupeKey: `coord:${w.item.id}:${e.key}:${snapshot.signals[e.key!]?.since ?? now.toISOString()}`,
-          })
+          await notify(ctx, { personId, kind: 'coordinator', title, body: phase + signalText(e.signal!, e.params), link, dedupeKey: `coord:${w.item.id}:${e.key}:${snapshot.signals[e.key!]?.since ?? now.toISOString()}` })
         }
         e.params = { ...e.params, notified: who.length }
       }
-    }
+      if (plan.summary.length) {
+        const lines = plan.summary.slice(0, 5).map((x) => {
+          const num = numbers.get(x.key.split(':')[1]!)
+          return `⚠ ${num ? `เฟส ${num}: ` : ''}${signalText(x.signal, x.params)}`
+        })
+        if (plan.summary.length > 5) lines.push(`และอีก ${plan.summary.length - 5} เรื่อง`)
+        const body = `เริ่มเฝ้าดู พบ ${plan.summary.length} เรื่องที่ต้องดู\n${lines.join('\n')}`
+        for (const personId of who) await notify(ctx, { personId, kind: 'coordinator', title, body, link, dedupeKey: `coord-summary:${w.item.id}:${now.toISOString()}` })
+        entries.push({ code: 'notified', level: 'info', phaseId: null, signal: null, params: { signals: plan.summary.length, notified: who.length } })
+      }
+    } else if (prev?.summarize) snapshot.summarize = true
     await writeLog(ctx, workItemId, entries)
     await ctx.tx
       .update(coordinatorStates)
@@ -376,10 +399,12 @@ export async function coordinatorDigest(deps: WorkDeps, now = new Date()): Promi
         }
         if (open.length > 5) lines.push(`และอีก ${open.length - 5} เรื่อง`)
         const b = facts.budget
-        lines.push(`ค่าใช้จ่าย: AI ${b.usd.toFixed(2)} / ${b.capUsd} USD · runner ${b.minutes} / ${b.capMinutes} นาที`)
+        const usd = b.capUsd > 0 ? `${b.usd.toFixed(2)} / ${b.capUsd} USD` : `${b.usd.toFixed(2)} USD (ไม่จำกัด)`
+        const mins = b.capMinutes > 0 ? `${b.minutes} / ${b.capMinutes} นาที` : `${b.minutes} นาที (ไม่จำกัด)`
+        lines.push(`ค่าใช้จ่าย: AI ${usd} · runner ${mins}`)
         const questions = await pendingQuestions(ctx.tx, item.id, facts)
         if (questions.length) lines.push(`รอการตัดสินใจ ${questions.length} เรื่อง`)
-        const who = [...new Set([...(await planners(ctx, w.item)), ...(await phaseWorkers(ctx, [...facts.children.keys()]))])]
+        const who = [...new Set([...(await planners(ctx, w.item)), ...(await phaseWorkers(ctx, w.item, [...facts.children.keys()]))])]
         for (const personId of who) {
           await notify(ctx, {
             personId,
@@ -422,7 +447,7 @@ async function pendingQuestions(db: Conn, itemId: string, facts: Pick<Facts, 'ro
   return out
 }
 
-const shownState = (p: PhaseRow): PhaseShownState => p.state as PhaseShownState
+const phaseShown = (p: PhaseRow): PhaseShownState => p.state as PhaseShownState
 
 /** `GET /work-items/:id/coordinator`: staff who see the project. */
 export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = new Date()): Promise<CoordinatorView> {
@@ -440,7 +465,14 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
   const dept = await departmentCoordinator(db)
   const facts = await gather(db, item, capsOf(dept, project), now)
   const [state] = await db.select().from(coordinatorStates).where(eq(coordinatorStates.workItemId, item.id))
-  const snapshot: CoordinatorSnapshot = state?.snapshot ?? { signals: {}, phases: {} }
+  // A done or cancelled item (or a closed project) is no longer watched: its log stays, its last signals do not.
+  const [proj] = await db.select({ status: projects.status }).from(projects).where(eq(projects.id, item.projectId))
+  const watched = item.state === 'active' && proj?.status === 'active'
+  const shownState = dept.killSwitch ? 'stopped' : !watched ? 'not_watched' : state?.pausedAt ? 'paused' : 'watching'
+  // Signals are what the last look saw: shown only while the watch runs and that look is recent.
+  const fresh = !!state?.lastTickAt && now.getTime() - state.lastTickAt.getTime() < COORDINATOR_THRESHOLDS.staleMinutes * MIN
+  const live = (shownState === 'watching' || shownState === 'paused') && fresh
+  const snapshot: CoordinatorSnapshot = live && state?.snapshot ? state.snapshot : { signals: {}, phases: {} }
   const numbers = numbering(facts.rows)
   const signalsOf = (phaseId: string | null): CoordinatorPhaseSignal[] =>
     Object.entries(snapshot.signals)
@@ -458,7 +490,7 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
       id: p.id,
       number: numbers.get(p.id)!,
       title: p.title,
-      state: shownState(p),
+      state: phaseShown(p),
       childId: p.childItemId,
       runner: r ? { name: r.name, online: r.online, running: r.running } : null,
       progress: fact.progress,
@@ -483,9 +515,9 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
   }
   return CoordinatorView.parse({
     applies: true,
-    state: dept.killSwitch ? 'stopped' : state?.pausedAt ? 'paused' : 'watching',
-    paused: state?.pausedAt ? { byName: pausedBy, at: state.pausedAt.toISOString(), reason: state.pauseReason } : null,
-    canControl: item.state === 'active' && (await mayPlan(db, me, item)),
+    state: shownState,
+    paused: shownState === 'paused' && state?.pausedAt ? { byName: pausedBy, at: state.pausedAt.toISOString(), reason: state.pauseReason } : null,
+    canControl: watched && (await mayPlan(db, me, item)),
     lastTickAt: state?.lastTickAt?.toISOString() ?? null,
     budget: { usd: Math.round(facts.budget.usd * 100) / 100, capUsd: facts.budget.capUsd, minutes: facts.budget.minutes, capMinutes: facts.budget.capMinutes },
     signals: signalsOf(null),
@@ -529,6 +561,23 @@ export async function setPaused(ctx: WorkCtx, me: Me, itemId: string, paused: bo
   await ctx.tx.insert(coordinatorLog).values({ workItemId: itemId, kind: 'person', code: paused ? 'paused' : 'resumed', level: 'info', actorId: me.id, reason: paused ? reason || null : null })
   await recordEvent(ctx, { type: paused ? 'work_item.coordinator_paused' : 'work_item.coordinator_resumed', projectId: item.projectId, workItemId: itemId, taskId: null, reason: paused ? reason || null : null })
   if (!paused) ctx.jobs.push({ name: 'coordinator-tick', id: itemId })
+}
+
+/**
+ * The watch is switched back on (a project's switch, or the kill switch turned off): the next look at each item sends
+ * one summary of what is open instead of a message per problem that came up while it was off. Items never watched
+ * have no snapshot and summarize on their first look anyway.
+ */
+export async function markRestart(tx: Conn, projectId: string | null): Promise<void> {
+  await tx
+    .update(coordinatorStates)
+    .set({ snapshot: sql`${coordinatorStates.snapshot} || '{"summarize":true}'::jsonb` })
+    .where(
+      and(
+        sql`${coordinatorStates.snapshot} is not null`,
+        projectId ? inArray(coordinatorStates.workItemId, tx.select({ id: workItems.id }).from(workItems).where(eq(workItems.projectId, projectId))) : undefined,
+      ),
+    )
 }
 
 /** Ticks for every watched item of a project (it was just turned on). */

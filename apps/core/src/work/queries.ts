@@ -74,7 +74,7 @@ export async function canSeeProject(db: Conn, me: Me, projectId: string): Promis
 }
 
 /** Staff who may see the project (admin or member). Requesters never see projects. */
-async function staffSeesProject(db: Conn, me: Me, projectId: string): Promise<boolean> {
+export async function staffSeesProject(db: Conn, me: Me, projectId: string): Promise<boolean> {
   return me.isStaff && (await canSeeProject(db, me, projectId))
 }
 

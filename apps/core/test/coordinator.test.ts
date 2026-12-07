@@ -3,10 +3,10 @@ import type { CoordinatorView, PhasePlanView, ProjectCoordinatorView, Task, Work
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
-import { agentRuns, aiCalls, coordinatorLog, coordinatorStates, events, mergeRequests, notifications, projectRepos, runners, settingsAudit, tasks } from '../src/db/schema.js'
+import { agentRuns, aiCalls, coordinatorLog, coordinatorStates, events, mergeRequests, notifications, people, projectRepos, runners, settingsAudit, tasks, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { aboveDepartment, capsOf, coordinatorDigest, coordinatorSweep, coordinatorTick } from '../src/coordinator/service.js'
-import { diffObservation, observe, type PhaseFact } from '../src/coordinator/observe.js'
+import { diffObservation, observe, planNotifications, type PhaseFact } from '../src/coordinator/observe.js'
 import { resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
@@ -49,7 +49,9 @@ describe('coordinator watch rules (pure)', () => {
     // No step yet: counted from the start.
     expect(keys([phase({ runs: [run({ lastStepAt: null, startedAt: at(now, -45) })] })])).toEqual(['no_progress'])
     expect(keys([phase({ runs: [run({ lastStepAt: null, startedAt: at(now, -10) })] })])).toEqual([])
-    expect(keys([phase({ runs: [run({ runnerLastSeenAt: at(now, -11), lastStepAt: at(now, -40) })] })])).toEqual(['runner_offline'])
+    expect(keys([phase({ runs: [run({ runnerLastSeenAt: at(now, -21), lastStepAt: at(now, -40) })] })])).toEqual(['runner_offline'])
+    // Raised at 20 minutes, not before.
+    expect(keys([phase({ runs: [run({ runnerLastSeenAt: at(now, -15) })] })])).toEqual([])
     expect(keys([phase({ runs: [run({ leaseExpiresAt: at(now, -1), holdUntil: at(now, 600) })] })])).toEqual(['run_held'])
     const expiring = observe([phase({ runs: [run({ leaseExpiresAt: at(now, -1), holdUntil: at(now, 90) })] })], null, now)
     expect(Object.values(expiring.signals)).toMatchObject([{ signal: 'hold_expiring', params: { runner: 'lab-mac-02', minutesLeft: 90 } }])
@@ -81,6 +83,59 @@ describe('coordinator watch rules (pure)', () => {
     expect(aboveDepartment(open, p(100, null))).toBe(false)
     expect(capsOf(open, p(100, null)).capUsd).toBe(100)
     expect(capsOf(open, p(null, null)).capUsd).toBe(0)
+  })
+
+  it('no progress is one signal per phase, whatever the number of stalled runs', () => {
+    const o = observe([phase({ runs: [run({ runId: 'a', lastStepAt: at(now, -40) }), run({ runId: 'b', runnerName: 'b', lastStepAt: at(now, -70) })] })], null, now)
+    expect(Object.entries(o.signals)).toMatchObject([[`no_progress:${phase().id}:phase`, { params: { runner: 'b', minutes: 70 } }]])
+  })
+
+  it('runner offline clears only after the runner has been in touch again for 10 minutes (no flapping)', () => {
+    const r0 = { runnerLastSeenAt: at(now, -25), lastStepAt: at(now, -1) }
+    const down = diffObservation(null, observe([phase({ runs: [run(r0)] })], null, now), now)
+    const key = `runner_offline:${phase().id}:r1`
+    expect(down.snapshot.signals[key]).toBeDefined()
+    // Back 2 minutes later: kept, recovering since then.
+    const t1 = at(now, 2)
+    const back = diffObservation(down.snapshot, observe([phase({ runs: [run({ leaseExpiresAt: at(now, 24 * 60), runnerLastSeenAt: t1, lastStepAt: t1 })] })], null, t1), t1)
+    expect(back.entries).toEqual([])
+    expect(back.snapshot.signals[key]).toMatchObject({ since: now.toISOString(), backSince: t1.toISOString() })
+    // Gone again before 10 minutes: still the same signal, its recovery forgotten.
+    const t2 = at(now, 25 + 2 + 20)
+    const again = diffObservation(back.snapshot, observe([phase({ runs: [run({ leaseExpiresAt: at(now, 24 * 60), runnerLastSeenAt: t1, lastStepAt: t1 })] })], null, t2), t2)
+    expect(again.entries).toEqual([])
+    expect(again.snapshot.signals[key]).toEqual({ since: now.toISOString(), params: expect.any(Object) })
+    // In touch for 10 minutes: cleared, once.
+    const t3 = at(t2, 1)
+    const t4 = at(t3, 10)
+    const rec = diffObservation(again.snapshot, observe([phase({ runs: [run({ leaseExpiresAt: at(now, 24 * 60), runnerLastSeenAt: t3, lastStepAt: t3 })] })], null, t3), t3)
+    expect(rec.entries).toEqual([])
+    const cleared = diffObservation(rec.snapshot, observe([phase({ runs: [run({ leaseExpiresAt: at(now, 24 * 60), runnerLastSeenAt: t4, lastStepAt: t4 })] })], null, t4), t4)
+    expect(cleared.entries.map((e) => [e.code, e.signal])).toEqual([['signal_cleared', 'runner_offline']])
+    // A run that ended clears at once.
+    const ended = diffObservation(down.snapshot, observe([phase({ runs: [] })], null, t1), t1)
+    expect(ended.entries.map((e) => e.code)).toEqual(['signal_cleared'])
+  })
+
+  it('notifications: warnings only, once per signal and phase per 6 hours; a restart sends one summary', () => {
+    const stalled = (runs: PhaseFact['runs'], when = now) => observe([phase({ runs, failedMrIids: [7] })], null, when)
+    const first = diffObservation({ signals: {}, phases: {} }, stalled([run({ leaseExpiresAt: at(now, 24 * 60), lastStepAt: at(now, -40) })]), now)
+    const plan = planNotifications(first.entries, first.snapshot, now, false)
+    expect(plan.send.map((e) => e.signal).sort()).toEqual(['checks_failed', 'no_progress'])
+    expect(Object.keys(plan.notified).sort()).toEqual([`checks_failed:${phase().id}`, `no_progress:${phase().id}`])
+    // Cleared and raised again within 6 hours: logged, not sent again.
+    const gone = diffObservation({ ...first.snapshot, notified: plan.notified }, observe([phase()], null, now), now)
+    const t = at(now, 60)
+    const back = diffObservation(gone.snapshot, stalled([run({ leaseExpiresAt: at(now, 24 * 60), runnerLastSeenAt: t, lastStepAt: at(t, -40) })], t), t)
+    expect(back.entries.filter((e) => e.code === 'signal_raised')).toHaveLength(2)
+    expect(planNotifications(back.entries, back.snapshot, t, false).send).toEqual([])
+    // After 6 hours it may be sent again.
+    const later = at(now, 6 * 60 + 1)
+    expect(planNotifications(back.entries, back.snapshot, later, false).send).toHaveLength(2)
+    // Restart: nothing one by one, one summary of the open warnings.
+    const sum = planNotifications(first.entries, first.snapshot, now, true)
+    expect(sum.send).toEqual([])
+    expect(sum.summary.map((x) => x.signal).sort()).toEqual(['checks_failed', 'no_progress'])
   })
 
   it('logs the start, each signal once with its first time, its clearing, and phase state and progress changes', () => {
@@ -346,5 +401,60 @@ describe('phase coordinator (phase A: watch)', { timeout: 120_000 }, () => {
     expect((await view(id)).signals.map((s) => s.signal)).toEqual(['budget_cap'])
     expect(await coordinatorDigest(deps(), new Date(Date.now() + 24 * 60 * MIN))).toBe(0)
     expect((await db.select().from(coordinatorLog).where(and(eq(coordinatorLog.workItemId, id), eq(coordinatorLog.code, 'digest_sent')))).length).toBe(1)
+  })
+
+  it('only staff who see the project hear from it; spend counts task-less AI calls; a restart sends one summary; stale and closed items show no signals', async () => {
+    const { id, projectId, children } = await phased()
+    expect((await enable(projectId)).statusCode).toBe(200)
+    await drain()
+    const db = await testDb()
+    // The SA stopped being staff: still a member, never told.
+    await db.update(people).set({ staffOverride: false }).where(eq(people.id, sa.id))
+    const r = await runner()
+    await runOn(children[0]!, r, 40, 60)
+    // Phase planning has no task: it still counts for the item (13 of 15 USD: a warning).
+    await db.insert(aiCalls).values({ projectId, taskId: null, workItemId: id, job: 'draft', feature: 'phase-plan', ok: true, costUsd: '13' })
+    await coordinatorTick(deps(), id)
+    expect((await view(id)).budget).toMatchObject({ usd: 13, capUsd: 15 })
+    const first = (await myNotes(pm)).map((n) => n.body)
+    expect(first).toHaveLength(2)
+    expect(first).toEqual(expect.arrayContaining([expect.stringContaining('ใช้งบ AI ไปแล้ว 13 จาก 15 USD'), expect.stringContaining('เฟส 1: ไม่มีความคืบหน้า')]))
+    expect(await myNotes(sa)).toEqual([])
+
+    // Switched off, problems pile up, switched back on: one summary, not a message per problem.
+    expect((await enable(projectId, { enabled: false })).statusCode).toBe(200)
+    await runOn(children[1]!, r, 45, 60)
+    expect((await enable(projectId)).statusCode).toBe(200)
+    await drain()
+    let notes = await myNotes(pm)
+    expect(notes).toHaveLength(3)
+    expect(notes.find((n) => n.body.startsWith('เริ่มเฝ้าดู'))!.body).toContain('พบ 3 เรื่องที่ต้องดู')
+    expect((await view(id)).log.find((l) => l.code === 'notified')).toMatchObject({ params: { signals: 3, notified: 1 } })
+    await coordinatorTick(deps(), id)
+    expect(await myNotes(pm)).toHaveLength(3)
+
+    // The kill switch off again (and no USD cap now): one summary on the next look; the cap shows as none.
+    await call(admin, 'PUT', '/admin/coordinator', { killSwitch: true, capUsd: 15, capRunnerMinutes: 600 })
+    await call(admin, 'PUT', '/admin/coordinator', { killSwitch: false, capUsd: 0, capRunnerMinutes: 600 })
+    await coordinatorTick(deps(), id)
+    notes = await myNotes(pm)
+    expect(notes.filter((n) => n.body.startsWith('เริ่มเฝ้าดู'))).toHaveLength(2)
+    expect((await view(id)).budget).toMatchObject({ usd: 13, capUsd: 0 })
+    expect(await coordinatorDigest(deps())).toBe(1)
+    expect((await myNotes(pm)).find((n) => n.title.startsWith('สรุปประจำวัน'))!.body).toContain('AI 13.00 USD (ไม่จำกัด)')
+
+    // The last look is old: its signals are not shown as current.
+    expect((await view(id)).phases.flatMap((p) => p.signals)).not.toEqual([])
+    await db.update(coordinatorStates).set({ lastTickAt: new Date(Date.now() - 2 * 60 * MIN) }).where(eq(coordinatorStates.workItemId, id))
+    let v = await view(id)
+    expect(v.state).toBe('watching')
+    expect(v.phases.flatMap((p) => p.signals)).toEqual([])
+    // Cancelled: not watched, no signals, no controls; the log stays.
+    await coordinatorTick(deps(), id)
+    await db.update(workItems).set({ state: 'cancelled' }).where(eq(workItems.id, id))
+    v = await view(id)
+    expect(v).toMatchObject({ applies: true, state: 'not_watched', canControl: false, signals: [] })
+    expect(v.phases.flatMap((p) => p.signals)).toEqual([])
+    expect(v.log.length).toBeGreaterThan(0)
   })
 })

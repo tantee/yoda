@@ -1,6 +1,6 @@
 # Phase coordinator: an AI that runs a phased work item the way a lead engineer would (proposal)
 
-Status: **approved as recommended (D1-D11). Phase A ("watch") shipped in 1.58.0**: the coordinator loop, the panel,
+Status: **approved as recommended (D1-D11). Phase A ("watch") shipped in 1.57.0**: the coordinator loop, the panel,
 health signals, the daily digest and the settings (§11's `coordinator_runs` table is `coordinator_states`). It only
 observes. Phases B to D (§11) are not built yet. Main was at 1.56.0 when this proposal was written.
 

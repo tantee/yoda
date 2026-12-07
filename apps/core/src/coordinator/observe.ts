@@ -49,6 +49,8 @@ export type Observed = { signal: CoordinatorSignal; phaseId: string | null; phas
 export type Observation = {
   signals: Record<string, Observed>
   phases: Record<string, { state: string; done: number; total: number; number: number }>
+  /** `runner_offline` keys whose run is still running and whose runner is in touch again (hysteresis). */
+  recovering: Set<string>
 }
 
 const iso = (d: Date) => d.toISOString()
@@ -57,11 +59,14 @@ const minutesSince = (d: Date, now: Date) => Math.floor((now.getTime() - d.getTi
 export function observe(phases: PhaseFact[], budget: BudgetFact | null, now: Date): Observation {
   const T = COORDINATOR_THRESHOLDS
   const signals: Record<string, Observed> = {}
+  const recovering = new Set<string>()
   const add = (key: string, o: Observed) => (signals[key] = o)
   for (const p of phases) {
     const at = (signal: CoordinatorSignal, sub: string, params: CoordinatorParams) =>
       add(`${signal}:${p.id}:${sub}`, { signal, phaseId: p.id, phaseNumber: p.number, params })
     if (p.state !== 'running') continue
+    // One no-progress signal per phase (the longest-silent run), not one per run.
+    let stalled: { runner: string; minutes: number } | null = null
     for (const r of p.runs) {
       if (now > r.leaseExpiresAt) {
         // Past its lease the run is held for its silent runner (1.25) until holdUntil.
@@ -74,9 +79,12 @@ export function observe(phases: PhaseFact[], budget: BudgetFact | null, now: Dat
         at('runner_offline', r.runId, { runner: r.runnerName, lastSeenAt: r.runnerLastSeenAt ? iso(r.runnerLastSeenAt) : null })
         continue
       }
+      if (minutesSince(r.runnerLastSeenAt, now) < T.runnerBackMinutes) recovering.add(`runner_offline:${p.id}:${r.runId}`)
       const last = r.lastStepAt && r.lastStepAt > r.startedAt ? r.lastStepAt : r.startedAt
-      if (minutesSince(last, now) >= T.noProgressMinutes) at('no_progress', r.runId, { runner: r.runnerName, minutes: minutesSince(last, now) })
+      const quiet = minutesSince(last, now)
+      if (quiet >= T.noProgressMinutes && (!stalled || quiet > stalled.minutes)) stalled = { runner: r.runnerName, minutes: quiet }
     }
+    if (stalled) at('no_progress', 'phase', stalled)
     for (const e of p.expiredRuns) {
       if (minutesSince(e.endedAt, now) < T.expiredRecentMinutes) at('run_expired', e.runId, { runner: e.runnerName, endedAt: iso(e.endedAt) })
     }
@@ -96,7 +104,7 @@ export function observe(phases: PhaseFact[], budget: BudgetFact | null, now: Dat
   }
   const out: Observation['phases'] = {}
   for (const p of phases) out[p.id] = { state: p.state, done: p.progress.done, total: p.progress.total, number: p.number }
-  return { signals, phases: out }
+  return { signals, phases: out, recovering }
 }
 
 export type LogDraft = {
@@ -128,6 +136,7 @@ export function diffObservation(prev: CoordinatorSnapshot | null, next: Observat
   for (const [key, o] of Object.entries(next.signals)) {
     const was = prev?.signals[key]
     if (was) {
+      // Still holding: a recovery that had started is over.
       signals[key] = { since: was.since, params: o.params }
       continue
     }
@@ -136,6 +145,14 @@ export function diffObservation(prev: CoordinatorSnapshot | null, next: Observat
   }
   for (const [key, was] of Object.entries(prev?.signals ?? {})) {
     if (next.signals[key]) continue
+    // Hysteresis: a runner reported offline clears only after it has been in touch again for runnerBackMinutes.
+    if (next.recovering.has(key)) {
+      const backSince = was.backSince ?? iso(now)
+      if (now.getTime() - new Date(backSince).getTime() < COORDINATOR_THRESHOLDS.runnerBackMinutes * MIN) {
+        signals[key] = { ...was, backSince }
+        continue
+      }
+    }
     const [signal, phaseId] = key.split(':') as [CoordinatorSignal, string]
     // A phase that left the plan has no row to point at any more.
     const pid = phaseId === 'item' || !next.phases[phaseId] ? null : phaseId
@@ -143,7 +160,44 @@ export function diffObservation(prev: CoordinatorSnapshot | null, next: Observat
   }
   const phases: CoordinatorSnapshot['phases'] = {}
   for (const [id, p] of Object.entries(next.phases)) phases[id] = { state: p.state, done: p.done, total: p.total }
-  return { entries, snapshot: { signals, phases } }
+  return { entries, snapshot: { signals, phases, notified: prev?.notified ?? {} } }
+}
+
+/** The group a signal key belongs to for notifications: the signal on one phase (or the item), whatever the run. */
+export const signalGroup = (key: string) => key.split(':').slice(0, 2).join(':')
+
+/**
+ * Which raised signals to tell people about (warnings and errors only), with the cooldown: one notification per
+ * group (signal and phase) per notifyCooldownMinutes, so a flapping signal or several stalled runs of a phase do not
+ * repeat. In `summarize` mode (the first look, or the watch switched back on) nothing is sent one by one: the caller
+ * sends one summary of every open problem instead, and all their groups start their cooldown. Returns the updated
+ * `notified` map (old entries dropped).
+ */
+export function planNotifications(
+  entries: LogDraft[],
+  snapshot: CoordinatorSnapshot,
+  now: Date,
+  summarize: boolean,
+): { send: LogDraft[]; summary: { key: string; signal: CoordinatorSignal; params: CoordinatorParams }[]; notified: Record<string, string> } {
+  const cooldown = COORDINATOR_THRESHOLDS.notifyCooldownMinutes * MIN
+  const notified: Record<string, string> = {}
+  for (const [g, at] of Object.entries(snapshot.notified ?? {})) if (now.getTime() - new Date(at).getTime() < cooldown) notified[g] = at
+  if (summarize) {
+    const summary = Object.entries(snapshot.signals)
+      .map(([key, s]) => ({ key, signal: key.split(':')[0] as CoordinatorSignal, params: s.params }))
+      .filter((s) => SIGNAL_LEVEL[s.signal] !== 'info')
+    for (const s of summary) notified[signalGroup(s.key)] = iso(now)
+    return { send: [], summary, notified }
+  }
+  const send: LogDraft[] = []
+  for (const e of entries) {
+    if (e.code !== 'signal_raised' || e.level === 'info' || !e.key) continue
+    const g = signalGroup(e.key)
+    if (notified[g]) continue
+    notified[g] = iso(now)
+    send.push(e)
+  }
+  return { send, summary: [], notified }
 }
 
 /** Thai lines for notifications and the digest (staff notifications are written in Thai, as elsewhere). */

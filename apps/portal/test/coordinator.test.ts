@@ -48,7 +48,7 @@ describe('coordinator helpers', () => {
   it('every coordinator text exists in Thai and English', () => {
     const keys = [
       ...CoordinatorSignal.options.flatMap((s) => (s.startsWith('budget') ? [`coordinator.signal.${s}.usd`, `coordinator.signal.${s}.minutes`] : [`coordinator.signal.${s}`])),
-      'coordinator.signal.run_held_open',
+      'coordinator.signal.run_held_open', 'coordinator.state.not_watched', 'coordinator.notWatchedHint', 'coordinator.budgetUsdNoCap', 'coordinator.budgetMinutesNoCap',
       ...CoordinatorLogCode.options.filter((c) => !c.startsWith('signal_')).map((c) => `coordinator.log.${c}`),
       'coordinator.log.raisedPhase', 'coordinator.log.raisedItem', 'coordinator.log.clearedPhase', 'coordinator.log.clearedItem',
       ...['planned', 'waiting', 'running', 'held', 'done', 'cancelled'].map((s) => `coordinator.phaseState.${s}`),
@@ -90,6 +90,19 @@ describe('coordinator board', () => {
     expect(stopped).not.toContain('coordinator-pause')
   })
 
+  it('not watched: a hint and no controls; a cap of 0 shows as no cap, not "x / 0"', async () => {
+    const closed = await board({ view: sampleView(now, { state: 'not_watched', canControl: true }) })
+    expect(closed).toContain('data-testid="coordinator-not-watched"')
+    expect(closed).toContain('coordinator.state.not_watched')
+    expect(closed).not.toContain('coordinator-pause')
+    const open = await board({ view: sampleView(now, { budget: { usd: 4.2, capUsd: 0, minutes: 212, capMinutes: 0 } }) })
+    expect(open).toContain('coordinator.budgetUsdNoCap(used=4.20)')
+    expect(open).toContain('coordinator.budgetMinutesNoCap(used=212)')
+    expect(open).not.toContain('coordinator.budgetUsd(')
+    const capped = await board({ view: sampleView(now) })
+    expect(capped).toContain('coordinator.budgetUsd(used=4.20,cap=15)')
+  })
+
   it('phase titles, summaries and reasons are text, never HTML', async () => {
     const v = sampleView(now)
     v.phases[0]!.title = '<img src=x onerror=alert(1)>'
@@ -114,6 +127,8 @@ describe('coordinator settings card', () => {
     expect(project).toContain('data-testid="coordinator-save"')
     const readOnly = await render(CoordinatorCard, { mode: 'project', value: { enabled: true, capUsd: 5, capRunnerMinutes: null }, department: dept, editable: false })
     expect(readOnly).not.toContain('data-testid="coordinator-save"')
+    const unlimited = await render(CoordinatorCard, { mode: 'project', value: { enabled: true, capUsd: null, capRunnerMinutes: null }, department: { ...dept, capUsd: 0 }, editable: true })
+    expect(unlimited).toContain('placeholder="coordinator.settings.noCap"')
     const department = await render(CoordinatorCard, { mode: 'department', value: dept, editable: true })
     expect(department).toContain('coordinator.settings.killSwitch')
   })

@@ -38,6 +38,8 @@ const budgetPct = computed(() => (props.view.budget && props.view.budget.capUsd 
 const stateChip = computed(() =>
   props.view.state === 'stopped'
     ? { color: 'error', icon: 'mdi-power', text: t('coordinator.state.stopped') }
+    : props.view.state === 'not_watched'
+      ? { color: 'grey', icon: 'mdi-eye-off-outline', text: t('coordinator.state.not_watched') }
     : props.view.state === 'paused'
       ? { color: 'warning', icon: 'mdi-pause', text: t('coordinator.state.paused') }
       : { color: 'success', icon: 'mdi-eye-outline', text: t('coordinator.state.watching') },
@@ -52,7 +54,7 @@ const stateChip = computed(() =>
         <h2 :id="headingId" class="text-subtitle-1 font-weight-medium co-h">{{ t('coordinator.title') }}</h2>
         <v-chip size="small" :color="stateChip.color" variant="tonal" :prepend-icon="stateChip.icon" data-testid="coordinator-state">{{ stateChip.text }}</v-chip>
       </div>
-      <div v-if="view.canControl && view.state !== 'stopped'" class="co-actions">
+      <div v-if="view.canControl && (view.state === 'watching' || view.state === 'paused')" class="co-actions">
         <v-btn v-if="view.state === 'paused'" color="primary" variant="flat" size="small" prepend-icon="mdi-play" :loading="busy" data-testid="coordinator-resume" @click="emit('resume')">{{ t('coordinator.resume') }}</v-btn>
         <v-btn v-else variant="outlined" size="small" prepend-icon="mdi-pause" :loading="busy" data-testid="coordinator-pause" @click="emit('pause')">{{ t('coordinator.pause') }}</v-btn>
       </div>
@@ -60,9 +62,10 @@ const stateChip = computed(() =>
     <div class="co-meta text-body-2">
       <span>{{ t('coordinator.watchOnly') }}</span>
       <template v-if="view.budget">
-        <span class="tabular-nums" data-testid="coordinator-budget">{{ t('coordinator.budgetUsd', { used: view.budget.usd.toFixed(2), cap: view.budget.capUsd }) }}</span>
-        <v-progress-linear :model-value="budgetPct" :color="budgetPct >= 100 ? 'error' : budgetPct >= 80 ? 'warning' : 'primary'" height="6" rounded class="co-bar" :aria-label="t('coordinator.budgetAria')" />
-        <span class="tabular-nums">{{ t('coordinator.budgetMinutes', { used: view.budget.minutes, cap: view.budget.capMinutes }) }}</span>
+        <!-- A cap of 0 is no cap: the spend alone, no bar. -->
+        <span class="tabular-nums" data-testid="coordinator-budget">{{ view.budget.capUsd > 0 ? t('coordinator.budgetUsd', { used: view.budget.usd.toFixed(2), cap: view.budget.capUsd }) : t('coordinator.budgetUsdNoCap', { used: view.budget.usd.toFixed(2) }) }}</span>
+        <v-progress-linear v-if="view.budget.capUsd > 0" :model-value="budgetPct" :color="budgetPct >= 100 ? 'error' : budgetPct >= 80 ? 'warning' : 'primary'" height="6" rounded class="co-bar" :aria-label="t('coordinator.budgetAria')" />
+        <span class="tabular-nums" data-testid="coordinator-budget-minutes">{{ view.budget.capMinutes > 0 ? t('coordinator.budgetMinutes', { used: view.budget.minutes, cap: view.budget.capMinutes }) : t('coordinator.budgetMinutesNoCap', { used: view.budget.minutes }) }}</span>
       </template>
       <span v-if="view.lastTickAt" class="text-medium-emphasis">{{ t('coordinator.lastLook', { when: relative(view.lastTickAt, now) }) }}</span>
     </div>
@@ -73,6 +76,7 @@ const stateChip = computed(() =>
       <div class="text-body-2">{{ t('coordinator.pausedHint') }}</div>
     </v-alert>
     <v-alert v-if="view.state === 'stopped'" type="error" variant="tonal" density="compact" class="mx-4 mb-3">{{ t('coordinator.stoppedHint') }}</v-alert>
+    <v-alert v-if="view.state === 'not_watched'" type="info" variant="tonal" density="compact" class="mx-4 mb-3" data-testid="coordinator-not-watched">{{ t('coordinator.notWatchedHint') }}</v-alert>
     <v-alert v-for="s in view.signals" :key="s.signal + s.since" :type="s.level === 'error' ? 'error' : 'warning'" variant="tonal" density="compact" class="mx-4 mb-3" data-testid="coordinator-item-signal">
       {{ sig(s) }}
     </v-alert>

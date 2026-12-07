@@ -34,19 +34,25 @@ watch(
   { immediate: true },
 )
 
-/** A number field: '' → null (project: the department's), else a number in range, or undefined when invalid. */
-function parse(raw: string, max: number, integer: boolean): number | null | undefined {
+/**
+ * A number field: '' → null (project: the department's), else a number in range, or undefined when invalid. 0 is no
+ * cap: a project may use it (or any cap) only when the department has none; otherwise from above 0 up to its cap.
+ */
+function parse(raw: string, deptCap: number | null, absMax: number, integer: boolean): number | null | undefined {
   const s = raw.trim()
   if (s === '') return props.mode === 'project' ? null : undefined
   const n = Number(s)
-  if (!Number.isFinite(n) || n < 0 || n > max || (integer && !Number.isInteger(n))) return undefined
+  if (!Number.isFinite(n) || n < 0 || n > absMax || (integer && !Number.isInteger(n))) return undefined
+  if (deptCap !== null && deptCap > 0 && (n === 0 || n > deptCap)) return undefined
   return n
 }
+const capPlaceholder = (cap: number) => (cap > 0 ? String(cap) : t('coordinator.settings.noCap'))
 
 function save() {
   localError.value = ''
-  const u = parse(usd.value, props.mode === 'project' && props.department ? props.department.capUsd : 10_000, false)
-  const m = parse(minutes.value, props.mode === 'project' && props.department ? props.department.capRunnerMinutes : 45_000, true)
+  const dept = props.mode === 'project' && props.department ? props.department : null
+  const u = parse(usd.value, dept ? dept.capUsd : null, 10_000, false)
+  const m = parse(minutes.value, dept ? dept.capRunnerMinutes : null, 45_000, true)
   if (u === undefined || m === undefined) {
     localError.value = t(props.mode === 'project' ? 'coordinator.settings.invalidProject' : 'coordinator.settings.invalid')
     return
@@ -77,7 +83,7 @@ function save() {
         <v-text-field
           v-model="usd"
           :label="t('coordinator.settings.capUsd')"
-          :placeholder="mode === 'project' && department ? String(department.capUsd) : undefined"
+          :placeholder="mode === 'project' && department ? capPlaceholder(department.capUsd) : undefined"
           persistent-placeholder
           type="number"
           min="0"
@@ -90,7 +96,7 @@ function save() {
         <v-text-field
           v-model="minutes"
           :label="t('coordinator.settings.capMinutes')"
-          :placeholder="mode === 'project' && department ? String(department.capRunnerMinutes) : undefined"
+          :placeholder="mode === 'project' && department ? capPlaceholder(department.capRunnerMinutes) : undefined"
           persistent-placeholder
           type="number"
           min="0"

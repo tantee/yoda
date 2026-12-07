@@ -6,7 +6,7 @@ import type { FastifyRequest } from 'fastify'
 import { forbidden, HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
 import { departmentSettings, projects, settingsAudit } from '../db/schema.js'
-import { aboveDepartment, departmentCoordinator, getCoordinatorView, projectCoordinator, queueProjectTicks, setPaused } from '../coordinator/service.js'
+import { aboveDepartment, departmentCoordinator, getCoordinatorView, markRestart, projectCoordinator, queueProjectTicks, setPaused } from '../coordinator/service.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -71,7 +71,10 @@ export function coordinatorRoutes(app: FastifyInstance): void {
       await ctx.tx.update(projects).set({ coordinator: body }).where(eq(projects.id, id))
       await recordEvent(ctx, { type: 'project.coordinator_changed', projectId: id, workItemId: null, taskId: null, payload: { before, after: body } })
       await audit(ctx.tx, request, 'coordinator.project_changed', `project:${id}`, { before, after: body })
-      if (body.enabled && !before.enabled) await queueProjectTicks(ctx, id)
+      if (body.enabled && !before.enabled) {
+        await markRestart(ctx.tx, id)
+        await queueProjectTicks(ctx, id)
+      }
     })
     return ProjectCoordinatorView.parse({ project: await projectCoordinator(db(), id), department: await departmentCoordinator(db()), canManage: true })
   })
@@ -90,6 +93,8 @@ export function coordinatorRoutes(app: FastifyInstance): void {
       const values = { coordinator: body, updatedBy: request.me.id, updatedAt: sql`now()` }
       await tx.insert(departmentSettings).values({ id: 1, ...values }).onConflictDoUpdate({ target: departmentSettings.id, set: values })
       await audit(tx, request, 'coordinator.department_changed', 'coordinator', { before, after: body })
+      // Back on: the next sweep sends one summary per item, not what piled up while it was off.
+      if (before.killSwitch && !body.killSwitch) await markRestart(tx, null)
     })
     return departmentCoordinator(db())
   })

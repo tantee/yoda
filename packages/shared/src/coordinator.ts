@@ -46,7 +46,9 @@ export const COORDINATOR_THRESHOLDS = {
   /** A running run with no step from its agent for this long, while its runner is still in touch. */
   noProgressMinutes: 30,
   /** The runner of a running run has not called core for this long. */
-  runnerOfflineMinutes: 10,
+  runnerOfflineMinutes: 20,
+  /** A runner reported offline counts as back once it has been in touch again for this long (no flapping). */
+  runnerBackMinutes: 10,
   /** A held run whose hold ends within this many minutes. */
   holdExpiringMinutes: 120,
   /** An expired run is reported for this long after it expired. */
@@ -55,6 +57,10 @@ export const COORDINATOR_THRESHOLDS = {
   phaseIdleMinutes: 24 * 60,
   /** Share of a cap that warns (D6: 80%). */
   budgetWarnRatio: 0.8,
+  /** The same signal on the same phase (or the item) is notified at most once in this long. */
+  notifyCooldownMinutes: 6 * 60,
+  /** Signals older than this many minutes since the last look are not shown (the watch is not running). */
+  staleMinutes: 30,
 } as const
 
 /** What the watch reports (each raised once, cleared when it no longer holds). */
@@ -176,12 +182,13 @@ export type CoordinatorBudget = z.infer<typeof CoordinatorBudget>
 
 /**
  * `GET /work-items/:id/coordinator`. `applies` is false (and the panel hidden) unless the project turned the
- * coordinator on and the item has a confirmed phase plan. `state`: `watching`, `paused` (a person, this item) or
- * `stopped` (the department's kill switch).
+ * coordinator on and the item has a confirmed phase plan. `state`: `watching`, `paused` (a person, this item),
+ * `stopped` (the department's kill switch) or `not_watched` (the item or its project is no longer active; the log
+ * stays readable, signals are not shown).
  */
 export const CoordinatorView = z.object({
   applies: z.boolean(),
-  state: z.enum(['watching', 'paused', 'stopped']),
+  state: z.enum(['watching', 'paused', 'stopped', 'not_watched']),
   paused: z.object({ byName: z.string().nullable(), at: z.string(), reason: z.string().nullable() }).nullable(),
   canControl: z.boolean(),
   lastTickAt: z.string().nullable(),

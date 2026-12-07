@@ -29,6 +29,7 @@ CREATE TABLE "coordinator_states" (
 );
 --> statement-breakpoint
 ALTER TABLE "notifications" DROP CONSTRAINT "notifications_kind_check";--> statement-breakpoint
+ALTER TABLE "ai_calls" ADD COLUMN "work_item_id" uuid;--> statement-breakpoint
 ALTER TABLE "department_settings" ADD COLUMN "coordinator" jsonb DEFAULT '{"killSwitch":false,"capUsd":15,"capRunnerMinutes":600}'::jsonb NOT NULL;--> statement-breakpoint
 ALTER TABLE "projects" ADD COLUMN "coordinator" jsonb DEFAULT '{"enabled":false,"capUsd":null,"capRunnerMinutes":null}'::jsonb NOT NULL;--> statement-breakpoint
 ALTER TABLE "coordinator_log" ADD CONSTRAINT "coordinator_log_work_item_id_work_items_id_fk" FOREIGN KEY ("work_item_id") REFERENCES "public"."work_items"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -37,4 +38,6 @@ ALTER TABLE "coordinator_log" ADD CONSTRAINT "coordinator_log_actor_id_people_id
 ALTER TABLE "coordinator_states" ADD CONSTRAINT "coordinator_states_work_item_id_work_items_id_fk" FOREIGN KEY ("work_item_id") REFERENCES "public"."work_items"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "coordinator_states" ADD CONSTRAINT "coordinator_states_paused_by_people_id_fk" FOREIGN KEY ("paused_by") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "coordinator_log_item_created_idx" ON "coordinator_log" USING btree ("work_item_id","created_at");--> statement-breakpoint
+ALTER TABLE "ai_calls" ADD CONSTRAINT "ai_calls_work_item_id_work_items_id_fk" FOREIGN KEY ("work_item_id") REFERENCES "public"."work_items"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "ai_calls_work_item_idx" ON "ai_calls" USING btree ("work_item_id");--> statement-breakpoint
 ALTER TABLE "notifications" ADD CONSTRAINT "notifications_kind_check" CHECK ("notifications"."kind" in ('task_assigned', 'proposal_pending', 'request_update', 'work_item_stuck', 'secretary_message', 'budget_alert', 'discussion', 'security_alert', 'infra_alert', 'release_update', 'kudos', 'coordinator'));

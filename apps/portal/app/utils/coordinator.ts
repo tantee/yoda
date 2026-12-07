@@ -81,7 +81,7 @@ export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Tex
     case 'resumed':
       return { key: `coordinator.log.${e.code}`, params: { name: e.actorName ?? '' } }
     default:
-      return { key: 'coordinator.log.notified', params: {} }
+      return { key: 'coordinator.log.notified', params: { n: Number(e.params.signals ?? 0), people: Number(e.params.notified ?? 0) } }
   }
 }
 
