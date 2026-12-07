@@ -4,6 +4,34 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.61.1 — 2026-12-08
+
+**Fixes from an end-to-end review of 1.47 to 1.61.** A walk of the whole workflow as each role, on a production-like
+stack with real runners. The report is [docs/reports/e2e-review-1.61.md](docs/reports/e2e-review-1.61.md), with what
+was walked, what is still open and four product decisions. No migration.
+
+- **A send-back reaches the runner again.** When a runner's own result accepted its code before the merge request's
+  effect ran, a reviewer's send-back created the new attempt and the still-open merge request accepted it at once.
+  The runner never redid the work and the reviewer's points were lost. A merge request that an earlier attempt's run
+  opened now counts as having delivered that attempt.
+- **The merge request's head comes from GitLab's answer.** A merge request a runner opened had no head until GitLab's
+  webhook arrived, and GitLab never retries webhooks. Until then the independent review could not start (the
+  person's review waited 2 hours, then opened as "no merge request"), and the release gate counted it as not
+  reviewed. The head GitLab returns when the request is opened is now kept.
+- **Chat shows an AI reply once.** Since 1.47.1 every AI reply showed twice, as formatted text and again as plain text.
+- **The PM's decision card names the requester** of a request made through chat.
+- **To-do:** a runner step whose run finished says "ผลจาก runner รอคนเก็บไว้" (the runner's result is waiting to be
+  kept), not "waiting for a free runner".
+- **ทำได้ดี only for others' work.** A person approving only their own work (a QC closing a defect they retested) is
+  no longer offered ทำได้ดี, which was dropped without a word. A task's inputs say which are the viewer's own
+  (`byViewer`).
+- **Dev tooling.**
+  - `seed-demo` runs at any hour again (the night runner's hours blocked its claims), and in the two scenarios that
+    accepted test cases after the code.
+  - The dev `fake` runner executor answers like an agent for each kind of task.
+  - The dev fake GitLab reads back its merge requests, answers a compare and a branch, and names each request's source
+    project, so the independent review and branch import can be tried locally.
+
 ## 1.61.0 — 2026-12-08
 
 **The AI coordinator, phase D: re-plan, merge order and release.** Phase D of
