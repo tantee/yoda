@@ -71,6 +71,10 @@ page have an allergy field?"
 - **In progress**: what the team is working on, with the current step, your contact in the IT team and the
   expected date.
 - **Finished**: completed requests.
+- **Sent** (*ส่งเรื่องแล้ว*): requests you sent through the chat that the team has not taken on yet. Each row says
+  **Waiting for the team** (*รอทีมรับเรื่อง*) and has no link until the team creates the work. If the team declines
+  one, the row says **The team declined this** for 30 days; ask again in the chat with more details if you still need
+  it.
 
 Open a request to see its progress bar, what you need to do, the full history and the contact person.
 **Open chat** talks to the assistant about this request.

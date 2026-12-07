@@ -2267,6 +2267,12 @@ after it). For a value still in `.env`, the same holds with `dc up -d --no-build
   (`ssh -L 3000:127.0.0.1:3000 <deploy host>`, then `http://127.0.0.1:3000/setup`). If the field is locked, the
   value comes from `PORTAL_URL` in `.env`: change it there and restart. `/setup/complete` answers the same code
   when an http URL was saved before this rule: go back to the organisation step and change it.
+- **Linking a repo (or importing an issue) says GitLab is unavailable** (`502 gitlab_unavailable`). From 1.62 core
+  logs why: `dc logs core | grep 'repos: '` shows, for example, `repos: linking a repo of project … through gitlab
+  failed: unavailable: GitLab GET request refused by the outbound rules (https_required)`. `https_required` means the
+  connection's URL is `http://` on a host outside the private network: use its `https://` address. Other codes
+  (`blocked_host`, `tls_failed`, `unavailable (HTTP 500)`, …) name the outbound rule or the host's answer. The line
+  never carries the token or the host's address.
 - **Setup token lost or expired.** `dc exec core yoda-admin setup-token` prints the current one, or a new one
   when it was used or is older than 24 hours (`--new` always makes a new one); a restart of core also makes a new
   one (in the "Yoda setup" banner of `dc logs core`). Once setup is done there is no token: the command says so.
