@@ -4,6 +4,49 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.58.0 — 2026-12-07
+
+**Topics on meeting agendas: AI slides with PPTX export, follow-up actions and decision knowledge.** A topic goes to
+a meeting with what the meeting needs, and what the meeting decides comes back to the topic. Migration
+`0073_agenda_decks_actions` adds `agenda_items` (backfilled from the old one-agenda link), `agenda_deck_versions`,
+`topic_actions`, topic decision records on `knowledge_entries` / `knowledge_captures`, a meeting chair
+(`agendas.chair_id`, backfilled from the creator) and a per-day AI proposal count on `discussions`. A new notification
+kind, `action`, covers proposed and overdue actions.
+
+- **Add to a meeting agenda.** A topic's **เพิ่มเป็นวาระประชุม** picks an existing meeting or creates one (attendees
+  from the topic's people). The item carries the summary, options, positions, the decision needed and the time to
+  allow. A topic can be on several meetings. Meetings show attendees, total time, per-item minutes and outcome
+  (decided, continued, deferred, dropped); minutes flow back to the topic.
+- **AI slides (5 to 10).** Background, current state, options, a comparison table, the recommendation marked
+  AI-suggested, related decisions, the decision asked and next steps, as structured slide data only (never HTML).
+  Every fact cites its source. No AI projects, sensitive topics, restricted requests and over-budget projects get a
+  plain deck built without AI; failures go to the AI error log. Edit slides, regenerate one slide or the whole deck
+  with an instruction, and restore any version. Full-screen presenting with ← →, notes (N), full screen (F) and Esc.
+- **PPTX and PDF.** PPTX keeps the layout, Thai fonts (Tahoma), tables, diagrams, images and speaker notes, for one
+  item or the whole meeting (a cover, the follow-up from last time, then each item's slides). PDF prints A4
+  landscape. Samples in [docs/design/samples](docs/design/samples). Control characters are removed, pictures
+  with no real size or past 8 MB each (20 MB a deck) are left out, and the download has an ASCII file name too.
+- **Follow-up actions.** After a decision or minutes, the AI proposes actions: a work item, a task, a new topic, a
+  to-do or a knowledge entry, each with an owner and a due date. The topic owner, a PM or an admin confirms them,
+  and so does a meeting chair who leads the stream of the topic's work item (chairing alone grants nothing; the
+  chair is set on the meeting). In an auto-assign project only to-dos and tasks at 0.85 confidence or more, with an
+  owner and a due date, confirm themselves. Owners are staff who can see the topic; due dates are today or later;
+  at most 30 actions a topic, 20 new ones a person an hour and 5 AI runs a topic a day. Names of projects a viewer
+  cannot see are left out. Topic and meeting pages show actions tables, **To-do** shows **My follow-up actions**, a topic is
+  finished when its actions are done (or closed with a reason), overdue actions notify the owner and the chair each
+  morning, and the next meeting gets **ติดตามจากครั้งก่อน** as a card and a slide.
+- **Decision knowledge.** Deciding a topic writes the plain decision entry at once (now linked to the topic and
+  meeting); the AI then drafts an ADR-style record (question, context, options with pros and cons, decision and
+  rationale, who and when, actions, links) as a proposed version **รอตรวจ**, built on 1.49 knowledge capture and
+  1.24 drafts. One-click confirm by the topic owner, a chair or a PM; auto-assign projects auto-confirm only at high
+  confidence and never when the record replaces another. Undecided topics with real discussion get a **ประเด็นเปิด**
+  summary after minutes. A record can **แทนที่ข้อตัดสินใจเดิม** of its own project (a department decision only by
+  an admin): the old entry is kept and marked superseded, with a link. New topics show **เคยตัดสินใจเรื่องนี้แล้ว**; briefs and decks include **ข้อตัดสินใจที่เกี่ยวข้อง**; chat,
+  task briefings and drafting AI cite decisions and label superseded ones; the knowledge page filters decisions by
+  standing. A topic decision no longer also makes a 1.49 work-item decision capture (one record per decision).
+- Screenshots: [docs/design/screenshots/topic-agenda](docs/design/screenshots/topic-agenda). Dev-only mockup pages
+  (`/_mockups/topic-agenda/...`) render the real pages with sample data; they are not in a build.
+
 ## 1.57.0 — 2026-12-07
 
 **The AI coordinator, phase A: watching phased work.** Phase A ("watch") of

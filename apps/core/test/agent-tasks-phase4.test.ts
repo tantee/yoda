@@ -6,7 +6,7 @@ import { agentArtifactTemplate, agentAttachArtifact, agentReadAttachment, agentR
 import { agentSubmit, claimAgentTask, getAgentContextPack } from '../src/agent-tasks/runs.js'
 import { createAgentTask, createProjectAgentTask, decideAgentTask, getAgentTask, listAgendaAgentTasks } from '../src/agent-tasks/service.js'
 import { listAttachments } from '../src/attachments/service.js'
-import { agendas, agentTasks, attachments, discussions, people, projectMembers, projects, proposals, runners, workItems } from '../src/db/schema.js'
+import { agendaItems, agendas, agentTasks, attachments, discussions, people, projectMembers, projects, proposals, runners, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { decideProposal } from '../src/proposals/service.js'
 import { listAvailableTasks, type RunnerCtx } from '../src/runners/claims.js'
@@ -198,6 +198,11 @@ describe('meetings: agenda and minutes (D14)', () => {
       .returning()
     d1 = x!.id
     d2 = y!.id
+    // 1.58: a topic is on a meeting through its agenda item.
+    await deps.db.insert(agendaItems).values([
+      { agendaId, discussionId: d1, position: 0 },
+      { agendaId, discussionId: d2, position: 1 },
+    ])
   })
 
   it('an md agenda runs on the gateway with the meeting in its brief and hands back the Markdown file', async () => {

@@ -3,6 +3,9 @@ import { runPhasePlan, runPhaseSync } from '../work/phases.js'
 import { runDraft } from '../ai/drafter.js'
 import { runBriefing } from '../work/briefing.js'
 import { runBrief } from '../discussions/brief.js'
+import { runDeck } from '../discussions/decks.js'
+import { notifyOverdueActions, runActionProposals } from '../discussions/actions.js'
+import { draftDecisionRecord } from '../discussions/decision-records.js'
 import { runMrEffect } from '../gitlab/effects.js'
 import { reconcileMergeRequests } from '../gitlab/reconcile.js'
 import { syncIssues } from '../gitlab/sync.js'
@@ -60,6 +63,13 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     if (n) console.info(`secretary-sweep: ${n} task(s) past their SLA`)
   })
   await deps.jobs.work('discussion-brief', (run) => runBrief(deps, run.id, run))
+  await deps.jobs.work('agenda-deck', (run) => runDeck(deps, run.id, run))
+  await deps.jobs.work('topic-actions', (run) => runActionProposals(deps, run.id, run))
+  await deps.jobs.work('topic-knowledge', (run) => draftDecisionRecord(deps, run))
+  await deps.jobs.work('topic-actions-overdue', async () => {
+    const n = await notifyOverdueActions(deps)
+    if (n) console.info(`topic-actions-overdue: ${n} overdue action(s)`)
+  })
   await deps.jobs.work('gitlab-issue-sync', (run) => syncIssues(deps, run))
   await deps.jobs.work('gitlab-mr-effect', (run) => runMrEffect(deps, run))
   await deps.jobs.work('gitlab-mr-reconcile', (run) => reconcileMergeRequests(deps, run))

@@ -1032,6 +1032,88 @@ requirements.
   vote and record decisions.
 - **Print** gives a paper agenda. Deleting an agenda sends its discussions back to open.
 
+### Topics on a meeting agenda, slides and follow-up actions (1.58)
+
+A topic now goes to a meeting with everything the meeting needs, and what the meeting decides comes back to the
+topic as actions and as decision knowledge.
+
+**Add a topic to a meeting.** On a topic, **Add to a meeting agenda** opens a dialog: pick an existing meeting or
+create a new one (its attendees start with the people on the topic), set the time to allow, and tick **Have AI
+prepare slides**. The agenda item carries the topic's summary, options, positions, the decision needed and the
+time. A topic can be on several meetings; the card **Meetings on this topic** lists them with their outcome and
+minutes. A meeting's page shows its attendees, the total time, each item's outcome and a link to its slides, and
+the chair writes the minutes and the outcome (decided, continued, deferred, dropped) per item. Minutes flow back to
+the topic.
+
+![Add to a meeting agenda](../design/screenshots/topic-agenda/add-to-agenda-desktop.png)
+
+**Slides.** The AI writes 5 to 10 slides as structured data (never HTML): background, the current state (a
+diagram), options, a comparison table, the recommendation marked **AI-suggested**, related decisions, the decision
+asked and next steps. Every fact cites its source (S1, S2…): the topic, the brief, comments, knowledge, files and the
+project. Topics in a **No AI** project, sensitive topics and restricted requests get plain slides built without AI,
+and so do topics whose project is over its AI budget; failed AI runs are in the AI error log.
+
+- **Slides** (`/agenda-items/<id>/deck`): thumbnails, an edit panel per slide (title, points, speaker notes, order),
+  **Regenerate this slide** or **Regenerate the deck** with an instruction, and **Versions** to restore an earlier
+  one. A save that clashes with someone else's asks you to edit again.
+- **Present**: full screen. ← → (PageUp / PageDown, space) change slide, Home / End jump, **N** shows the speaker
+  notes with the cited sources, **F** goes full screen, **Esc** leaves.
+- **PPTX** keeps the layout, Thai fonts (Tahoma), tables, diagrams, images and speaker notes; **PDF** prints an A4
+  landscape copy. The meeting page has **Whole-meeting slides** and **PPTX** for the whole meeting: a cover with the
+  agenda, the follow-up from last time, then each item's slides.
+- Samples: [one item](../design/samples/t-his-mobile-clinic-item.pptx) and
+  [a whole meeting](../design/samples/t-his-meeting-12-2569.pptx).
+
+![The slide editor](../design/screenshots/topic-agenda/deck-editor-desktop.png)
+
+![Presenting with speaker notes](../design/screenshots/topic-agenda/present-notes-desktop.png)
+
+**Actions.** After a decision, or once minutes are written, the AI proposes follow-up actions: a work item (with
+its workflow), a task on the topic's work item, a new topic, a to-do, or a knowledge entry, each with an owner and a
+due date. The topic's owner, a PM of its project or an admin confirms, edits or rejects each one; so does a
+meeting's chair who also leads the stream of the topic's work item. Chairing a meeting alone grants nothing, and
+department topics are managed by their owner and admins only. In an **auto-assign** project only a to-do or a task
+confirms itself, at high confidence (0.85 or more) with an owner and a due date; a work item, a topic or a
+knowledge entry always waits for a person. Topics withheld from the AI get no proposals; add actions by hand.
+
+- **Chair.** A meeting's chair is whoever created it unless they pick someone else on staff; the creator or the chair
+  can hand it on.
+- **Owners** are staff who can see the topic (and the action's project). Due dates are today or later.
+- **Limits:** at most 30 live actions per topic, 20 new actions per person per hour, and 5 AI proposal runs per
+  topic per day. The topic's owner hears about proposals once a day at most.
+- An action that names a project you cannot see shows no project or work item name.
+
+- The topic's **Actions** table and the meeting's **Actions from this meeting** link each action to what it
+  created. **To-do** lists **My follow-up actions** with **Mark done**.
+- A topic is finished when its actions are done, or when someone closes it with a reason (**Close topic**).
+- Overdue actions notify their owner and the meeting chair every morning, while they can still see the topic.
+- The next meeting shows **Follow-up from last time** (actions still open or done since, from earlier meetings with
+  the same chair or a topic in common), as a card and as a slide.
+
+![A decided topic: actions and the decision record waiting for review](../design/screenshots/topic-agenda/topic-decided-desktop.png)
+
+![A meeting with its follow-up](../design/screenshots/topic-agenda/meeting-desktop.png)
+
+**Decision knowledge.** Deciding a topic writes a plain decision entry in the project's knowledge at once. The AI
+then drafts a fuller record (ADR style: the question, context, options with pros and cons, the decision and why, who
+decided and when, the actions, and links to the topic, meeting, minutes and slides) as a proposed new version
+**awaiting review**. It builds on knowledge capture (1.49) and drafts (1.24), not a separate store.
+
+- The people who manage the topic's actions (above) **Confirm** it in one click, or **Edit first**. In an auto-assign
+  project a high-confidence record confirms itself, unless it replaces an earlier decision.
+- When minutes are written on a topic that is still undecided after real discussion (three responses or longer
+  minutes), the AI drafts an **open question** summary instead.
+- A record that answers the same question as an earlier one says **Replace an earlier decision**. Once confirmed,
+  the earlier entry is kept but marked **Superseded**, with a link to the newer one. A record replaces only a decision
+  of its own project; a department decision only by an admin.
+- A new topic on a similar question shows **This was decided before**, and briefs and slides include a **Related
+  decisions** slide. Chat, task briefings and the drafting AI find and cite decisions, and mark superseded ones.
+- On a project's **Knowledge** tab, filter decisions by **Active**, **Open question** or **Superseded**.
+- No AI drafts for No AI, sensitive or restricted topics, nor for department topics: they keep the plain entry.
+  Records count against the project's AI budget and the daily capture limit, and every entry cites its sources.
+
+![A new topic shows the earlier decisions](../design/screenshots/topic-agenda/topic-related-desktop.png)
+
 ## Overall status
 
 **Overall status** shows the health of every project you can see: work in progress, overdue items, open

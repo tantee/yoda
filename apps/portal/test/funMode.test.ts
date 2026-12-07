@@ -245,6 +245,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/workflows/report.vue workflow-report-forbidden': 'none',
       'app/pages/workflows/report.vue workflow-report-empty': 'none',
       'app/components/workflow/MoveDialog.vue workflow-move-empty': 'none',
+      "app/pages/agenda-items/[id]/deck.vue t('deck.empty')": 'none',
     })
   })
   it('skeleton captions only on whole-page loads: tabs and in-page sections are quiet', () => {
@@ -263,6 +264,7 @@ describe('the gimmick stays on its own surfaces', () => {
       // whole-page loads: a caption in fun mode
       'app/pages/todo/index.vue SkeletonList': 'caption',
       'app/pages/todo/[id].vue SkeletonDetail': 'caption',
+      'app/pages/agenda-items/[id]/deck.vue SkeletonDetail': 'caption',
       'app/pages/progress.vue SkeletonList': 'caption',
       'app/pages/requests/index.vue SkeletonList': 'caption',
       'app/pages/requests/[id].vue SkeletonDetail': 'caption',

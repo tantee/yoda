@@ -410,11 +410,13 @@ describe('deciding captures', () => {
     expect((await db.select().from(knowledgeCaptures).where(eq(knowledgeCaptures.id, captureId)))[0]).toMatchObject({ state: 'confirmed', entryId: id, decidedBy: pm.id })
   })
 
-  it('a discussion decided on the item becomes a decision capture', async () => {
+  it('a discussion decided on the item becomes the topic\'s decision record capture (1.58), not a work item capture', async () => {
     const wi = await newItem()
     const id = await run(pm, (ctx) => createDiscussion(ctx, pm, { projectId, workItemId: wi, question: 'ใช้ SMS หรือ LINE?', details: '', priority: 'normal', options: [], requestBrief: false }))
     await run(pm, (ctx) => decideDiscussion(ctx, pm, id, { decision: 'ใช้ LINE' }))
-    expect((await captures(wi)).find((c) => c.kind === 'decision')).toMatchObject({ sourceRef: `discussion:${id}`, actorId: pm.id })
+    expect((await captures(wi)).find((c) => c.kind === 'decision')).toBeUndefined()
+    const [topic] = await db.select().from(knowledgeCaptures).where(eq(knowledgeCaptures.discussionId, id))
+    expect(topic).toMatchObject({ kind: 'decision', workItemId: null, actorId: pm.id })
   })
 })
 

@@ -37,9 +37,20 @@ const sendable = (): SQL[] => [
 
 type Row = typeof knowledgeEntries.$inferSelect
 
-const toPackEntry = (r: Pick<Row, 'id' | 'title' | 'body' | 'status' | 'type'> & { due?: PackEntry['due'] }): PackEntry => ({
+/**
+ * A decision record's standing in its title (1.58), so an AI citing it knows a later decision replaced it or that it
+ * is an open question, not a decision.
+ */
+export function decisionTitle(r: { title: string; type: string; decisionState?: string | null }): string {
+  if (r.type !== 'decision') return r.title
+  if (r.decisionState === 'superseded') return `[แทนที่แล้ว / superseded] ${r.title}`
+  if (r.decisionState === 'open') return `[ยังไม่ได้ตัดสินใจ / not decided] ${r.title}`
+  return r.title
+}
+
+const toPackEntry = (r: Pick<Row, 'id' | 'title' | 'body' | 'status' | 'type'> & { due?: PackEntry['due']; decisionState?: string | null }): PackEntry => ({
   id: r.id,
-  title: r.title,
+  title: decisionTitle(r),
   text: r.body,
   status: r.status as PackEntry['status'],
   type: r.type as PackEntry['type'],

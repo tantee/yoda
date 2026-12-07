@@ -1,4 +1,5 @@
 import {
+  AgendaChairPut,
   AgendaCreate,
   AgendaItemsPut,
   DiscussionBriefEdit,
@@ -11,7 +12,7 @@ import {
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requireStaff } from '../auth/plugin.js'
-import { canEditAgendas, createAgenda, deleteAgenda, getAgenda, listAgendas, putAgendaItems } from '../discussions/agendas.js'
+import { canEditAgendas, createAgenda, deleteAgenda, getAgenda, listAgendas, putAgendaItems, setAgendaChair } from '../discussions/agendas.js'
 import { getDiscussion, listDiscussions, listResponses } from '../discussions/queries.js'
 import { createDiscussion, decideDiscussion, editBrief, respond, retryBrief, withdrawDiscussion } from '../discussions/service.js'
 import { runWork } from '../work/context.js'
@@ -52,6 +53,15 @@ export function discussionRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     return getAgenda(db(), request.me, id)
+  })
+
+  app.put('/agendas/:id/chair', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = AgendaChairPut.parse(request.body)
+    const me = request.me
+    await runWork(app.deps, asPerson(me.id), (ctx) => setAgendaChair(ctx.tx, me, id, body.chairId))
+    return getAgenda(db(), me, id)
   })
 
   app.put('/agendas/:id/items', async (request) => {

@@ -37,6 +37,7 @@ import { requestRoutes } from './routes/requests.js'
 import { chatRoutes } from './routes/chat.js'
 import { proposalRoutes } from './routes/proposals.js'
 import { discussionRoutes } from './routes/discussions.js'
+import { agendaItemRoutes, decisionRecordRoutes, topicActionRoutes } from './routes/agenda-items.js'
 import { streamReleaseRoutes } from './routes/streams-releases.js'
 import { branchImportRoutes } from './routes/branch-imports.js'
 import { agentTaskRoutes } from './routes/agent-tasks.js'
@@ -242,6 +243,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   chatRoutes(app)
   proposalRoutes(app)
   discussionRoutes(app)
+  agendaItemRoutes(app)
+  topicActionRoutes(app)
+  decisionRecordRoutes(app)
   streamReleaseRoutes(app)
   branchImportRoutes(app)
   agentTaskRoutes(app)

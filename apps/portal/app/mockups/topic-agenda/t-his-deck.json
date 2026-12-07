@@ -1,0 +1,132 @@
+{
+  "title": "หน่วยตรวจเคลื่อนที่ T-HIS: บันทึกข้อมูลผู้ป่วยแบบออฟไลน์หรือออนไลน์",
+  "subtitle": "ประชุมคณะกรรมการเทคโนโลยีสารสนเทศ ครั้งที่ 12/2569 · วาระที่ 2",
+  "sources": [
+    { "id": "S1", "kind": "topic", "title": "ประเด็นหารือ: หน่วยตรวจเคลื่อนที่ T-HIS บันทึกข้อมูลอย่างไร", "attachmentId": null, "entryId": null, "department": false, "image": false },
+    { "id": "S2", "kind": "brief", "title": "สรุปประเด็นและทางเลือก", "attachmentId": null, "entryId": null, "department": false, "image": false },
+    { "id": "S3", "kind": "comment", "title": "ความเห็น: พยาบาลหัวหน้าหน่วยเคลื่อนที่", "attachmentId": null, "entryId": null, "department": false, "image": false },
+    { "id": "S4", "kind": "knowledge", "title": "สัญญาณ 4G ในพื้นที่ออกหน่วย ต.ค.–พ.ย. 2569", "attachmentId": null, "entryId": "6b1f3c2e-8a44-4d1e-9c3a-2f7e5d4c3b21", "department": false, "image": false },
+    { "id": "S5", "kind": "knowledge", "title": "ข้อตัดสินใจ: การซิงก์ข้อมูลของแอปเยี่ยมบ้าน (2568)", "attachmentId": null, "entryId": "0d6e2b7a-1c55-4f3e-8a9b-7c2d1e0f4a63", "department": false, "image": false },
+    { "id": "S6", "kind": "attachment", "title": "สถิติผู้รับบริการหน่วยเคลื่อนที่ 2569.xlsx", "attachmentId": "f3a9c1d2-5e6b-4a7c-8d9e-0a1b2c3d4e5f", "entryId": null, "department": false, "image": false },
+    { "id": "S7", "kind": "project", "title": "โครงการ T-HIS Mobile Clinic", "attachmentId": null, "entryId": null, "department": false, "image": false }
+  ],
+  "slides": [
+    {
+      "key": "cover", "layout": "title",
+      "title": "หน่วยตรวจเคลื่อนที่ T-HIS: บันทึกข้อมูลผู้ป่วยแบบออฟไลน์หรือออนไลน์",
+      "subtitle": "ขอมติเลือกแนวทางบันทึกข้อมูล · 20 นาที",
+      "bullets": [], "options": [], "table": null, "diagram": null, "image": null,
+      "notes": "เปิดวาระ: ทบทวนเป้าหมายของหน่วยตรวจเคลื่อนที่ และย้ำว่าวันนี้ต้องการมติเลือกหนึ่งแนวทาง", "aiSuggested": false
+    },
+    {
+      "key": "background", "layout": "bullets",
+      "title": "ความเป็นมา",
+      "subtitle": "",
+      "bullets": [
+        { "text": "หน่วยตรวจเคลื่อนที่ออกให้บริการ 6 อำเภอ เฉลี่ย 18 วันต่อเดือน", "source": "S6" },
+        { "text": "ปี 2569 ให้บริการ 9,420 ครั้ง เพิ่มจากปี 2568 ร้อยละ 22", "source": "S6" },
+        { "text": "ปัจจุบันบันทึกบนกระดาษ แล้วคีย์เข้า T-HIS ย้อนหลัง 2–3 วัน", "source": "S1" },
+        { "text": "ผลแล็บและประวัติแพ้ยาไม่พร้อมใช้ขณะตรวจในพื้นที่", "source": "S3" }
+      ],
+      "options": [], "table": null, "diagram": null, "image": null,
+      "notes": "เน้นปัญหาความปลอดภัยของผู้ป่วยจากประวัติแพ้ยาที่ไม่พร้อมใช้", "aiSuggested": false
+    },
+    {
+      "key": "current", "layout": "diagram",
+      "title": "ขั้นตอนปัจจุบัน",
+      "subtitle": "จากการตรวจในพื้นที่ถึงข้อมูลใน T-HIS ใช้เวลา 2–3 วัน",
+      "bullets": [ { "text": "ข้อมูลคีย์ซ้ำสองรอบ พบข้อผิดพลาดร้อยละ 4", "source": "S3" } ],
+      "options": [], "table": null,
+      "diagram": {
+        "nodes": [
+          { "id": "a", "label": "ตรวจในพื้นที่" },
+          { "id": "b", "label": "บันทึกบนกระดาษ" },
+          { "id": "c", "label": "ขนเอกสารกลับ รพ." },
+          { "id": "d", "label": "คีย์เข้า T-HIS" },
+          { "id": "e", "label": "ตรวจทานความถูกต้อง" }
+        ],
+        "edges": [
+          { "from": "a", "to": "b", "label": null },
+          { "from": "b", "to": "c", "label": "1–2 วัน" },
+          { "from": "c", "to": "d", "label": null },
+          { "from": "d", "to": "e", "label": "1 วัน" }
+        ]
+      },
+      "image": null, "notes": "", "aiSuggested": false
+    },
+    {
+      "key": "options", "layout": "options",
+      "title": "ทางเลือก",
+      "subtitle": "",
+      "bullets": [],
+      "options": [
+        { "title": "ก. แท็บเล็ตออฟไลน์ ซิงก์เมื่อมีสัญญาณ", "pros": "ทำงานได้ทุกพื้นที่ เห็นประวัติแพ้ยาที่ดาวน์โหลดไว้", "cons": "ต้องพัฒนาการซิงก์และแก้ข้อมูลชนกัน", "cost": "ประมาณ 1.2 ล้านบาท", "risk": "ปานกลาง" },
+        { "title": "ข. ออนไลน์ผ่านเราเตอร์ 4G", "pros": "ใช้หน้าจอ T-HIS เดิม ข้อมูลเป็นปัจจุบัน", "cons": "3 ใน 6 อำเภอสัญญาณไม่เสถียร", "cost": "ประมาณ 0.4 ล้านบาท", "risk": "สูง" },
+        { "title": "ค. กระดาษเหมือนเดิม เพิ่มคนคีย์", "pros": "ไม่ต้องลงทุนระบบ", "cons": "ยังล่าช้า และประวัติแพ้ยาไม่พร้อมใช้", "cost": "อัตรากำลัง 2 คน", "risk": "สูง" }
+      ],
+      "table": null, "diagram": null, "image": null,
+      "notes": "ทางเลือกมาจากสรุปประเด็น [S2] และความเห็นของทีมพยาบาล", "aiSuggested": false
+    },
+    {
+      "key": "compare", "layout": "table",
+      "title": "เปรียบเทียบทางเลือก",
+      "subtitle": "",
+      "bullets": [ { "text": "สัญญาณ 4G ผ่านเกณฑ์เพียง 3 จาก 6 อำเภอ", "source": "S4" } ],
+      "options": [],
+      "table": {
+        "columns": ["เกณฑ์", "ก. ออฟไลน์", "ข. ออนไลน์ 4G", "ค. กระดาษ"],
+        "rows": [
+          ["ใช้ได้ทุกพื้นที่", "ได้", "3 จาก 6 อำเภอ", "ได้"],
+          ["ประวัติแพ้ยาขณะตรวจ", "มี (ข้อมูลล่วงหน้า)", "มี (เมื่อมีสัญญาณ)", "ไม่มี"],
+          ["ข้อมูลเข้า T-HIS", "ภายในวันเดียวกัน", "ทันที", "2–3 วัน"],
+          ["ค่าใช้จ่ายปีแรก", "1.2 ล้านบาท", "0.4 ล้านบาท", "0.6 ล้านบาท"],
+          ["ระยะเวลาเริ่มใช้", "4 เดือน", "1 เดือน", "ทันที"]
+        ]
+      },
+      "diagram": null, "image": null, "notes": "", "aiSuggested": false
+    },
+    {
+      "key": "related", "layout": "bullets",
+      "title": "ข้อตัดสินใจที่เกี่ยวข้อง",
+      "subtitle": "",
+      "bullets": [
+        { "text": "แอปเยี่ยมบ้านใช้การซิงก์แบบออฟไลน์ก่อน (2568) และใช้งานได้ดี", "source": "S5" }
+      ],
+      "options": [], "table": null, "diagram": null, "image": null,
+      "notes": "ข้อตัดสินใจนี้ยังมีผลอยู่ ทีมพัฒนาสามารถใช้โมดูลซิงก์เดิมซ้ำได้", "aiSuggested": false
+    },
+    {
+      "key": "recommend", "layout": "recommendation",
+      "title": "ข้อเสนอ: ทางเลือก ก. แท็บเล็ตออฟไลน์",
+      "subtitle": "",
+      "bullets": [
+        { "text": "ใช้ได้ทุกพื้นที่ ไม่ขึ้นกับสัญญาณ", "source": "S4" },
+        { "text": "ใช้โมดูลซิงก์ของแอปเยี่ยมบ้านซ้ำ ลดเวลาพัฒนา", "source": "S5" },
+        { "text": "ลดการคีย์ซ้ำ และข้อผิดพลาดร้อยละ 4", "source": "S3" }
+      ],
+      "options": [], "table": null, "diagram": null, "image": null,
+      "notes": "ข้อเสนอนี้มาจาก AI ที่ประชุมเป็นผู้ตัดสินใจ", "aiSuggested": true
+    },
+    {
+      "key": "decision", "layout": "decision",
+      "title": "ขอมติที่ประชุม",
+      "subtitle": "20 นาที",
+      "bullets": [
+        { "text": "เลือกแนวทางบันทึกข้อมูลของหน่วยตรวจเคลื่อนที่: ก, ข หรือ ค", "source": "S2" },
+        { "text": "อนุมัติงบประมาณตามแนวทางที่เลือก", "source": null }
+      ],
+      "options": [], "table": null, "diagram": null, "image": null, "notes": "", "aiSuggested": false
+    },
+    {
+      "key": "next", "layout": "bullets",
+      "title": "ขั้นตอนถัดไป",
+      "subtitle": "",
+      "bullets": [
+        { "text": "ทีมพัฒนาเสนอแผนงานและกำหนดการภายใน 2 สัปดาห์", "source": null },
+        { "text": "ทดลองใช้กับ 1 อำเภอ ก่อนขยายทั้ง 6 อำเภอ", "source": null },
+        { "text": "ฝ่ายการพยาบาลจัดอบรมผู้ใช้ก่อนเริ่มใช้", "source": null }
+      ],
+      "options": [], "table": null, "diagram": null, "image": null, "notes": "", "aiSuggested": false
+    }
+  ]
+}

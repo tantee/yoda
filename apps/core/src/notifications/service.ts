@@ -285,7 +285,7 @@ export async function notifyProposalPending(
 }
 
 /** Of `ids`, the staff who may still see a discussion of `projectId` (null: a department discussion). */
-async function staffWhoSee(ctx: WorkCtx, ids: string[], projectId: string | null): Promise<string[]> {
+export async function staffWhoSee(ctx: Pick<WorkCtx, 'tx'> | { tx: Db }, ids: string[], projectId: string | null): Promise<string[]> {
   if (!ids.length) return []
   const rows = await ctx.tx
     .select({ id: people.id })

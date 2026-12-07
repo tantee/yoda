@@ -3,7 +3,7 @@ import type { AgentTask, KnowledgeEntry, KnowledgeSearchHit, Repo } from '@yoda/
 import type { KnowledgeDraft } from './Editor.vue'
 import { agentErrorText } from '~/utils/agentTasks'
 import { renderMarkdownDoc } from '~/utils/markdown'
-import { authorOf, knowledgeHref, relatedEntries, repoOf, sourceHref } from '~/utils/knowledgeView'
+import { authorOf, entryHref, knowledgeHref, relatedEntries, repoOf, sourceHref } from '~/utils/knowledgeView'
 
 /**
  * One knowledge entry for people to read (the reader page and the side panel): the rendered text first, never the
@@ -295,7 +295,7 @@ watch([() => doc.value.headings, bodyEl, editing], async () => {
 onBeforeUnmount(() => observer?.disconnect())
 
 const sourceLabel = (s: KnowledgeEntry['sources'][number]) =>
-  'repo' in s ? `${s.repo}/${s.path.replace(/^\.?\//, '')}` : 'url' in s ? s.url.replace(/^https?:\/\//, '') : 'workItemId' in s ? t(s.taskId ? 'capture.sourceTask' : 'capture.source') : (props.entries?.find(e => e.id === s.knowledgeId)?.title ?? t('knowledge.review.otherEntry'))
+  'repo' in s ? `${s.repo}/${s.path.replace(/^\.?\//, '')}` : 'url' in s ? s.url.replace(/^https?:\/\//, '') : 'workItemId' in s ? t(s.taskId ? 'capture.sourceTask' : 'capture.source') : 'discussionId' in s ? t(s.agendaItemId ? 'decisionRecords.sourceMeeting' : 'decisionRecords.sourceTopic') : (props.entries?.find(e => e.id === s.knowledgeId)?.title ?? t('knowledge.review.otherEntry'))
 const versionPrev = (v: KnowledgeEntry) => versions.value.find(x => x.version === v.version - 1) ?? null
 const sourceKindText = (e: KnowledgeEntry) => t(`knowledge.sources.${e.sourceKind}`)
 
@@ -351,6 +351,12 @@ defineExpose({ cancelEdit, editing, dirty, entry })
 
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" data-testid="entry-error">{{ error }}</v-alert>
       <v-alert v-if="notice" type="success" variant="tonal" density="compact" class="mb-4" closable data-testid="entry-notice" @click:close="notice = ''">{{ notice }}</v-alert>
+      <v-alert v-if="entry.decisionState === 'superseded'" type="warning" variant="tonal" density="compact" icon="mdi-swap-horizontal" class="mb-4" data-testid="entry-superseded">
+        {{ t('decisionRecords.supersededNote') }}
+        <NuxtLink v-if="entry.replacedById" :to="entryHref(entry.projectId, entry.replacedById)">{{ t('decisionRecords.newer') }}</NuxtLink>
+      </v-alert>
+      <v-alert v-else-if="entry.decisionState === 'open'" type="info" variant="tonal" density="compact" icon="mdi-help-circle-outline" class="mb-4">{{ t('decisionRecords.openNote') }}</v-alert>
+      <div v-if="entry.discussionId" class="text-caption mb-3"><v-icon icon="mdi-forum-outline" size="14" aria-hidden="true" /> <NuxtLink :to="`/discussions/${entry.discussionId}`">{{ t('decisionRecords.fromTopic') }}</NuxtLink></div>
       <v-alert v-if="entry.status === 'draft' && !proposal" type="info" variant="tonal" density="compact" icon="mdi-creation-outline" class="mb-4" data-testid="entry-draft-note">{{ t(ai ? 'knowledge.reader.draftAi' : 'knowledge.reader.draft') }}</v-alert>
       <v-alert v-if="entry.due && canEdit" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="entry-due-alert">
         <div class="d-flex flex-wrap align-center ga-2">
@@ -413,7 +419,7 @@ defineExpose({ cancelEdit, editing, dirty, entry })
             <h3>{{ t('knowledge.review.sources') }}</h3>
             <ul v-if="entry.sources.length" class="kr__sources">
               <li v-for="(s, i) in entry.sources" :key="i">
-                <v-icon :icon="'repo' in s ? 'mdi-source-branch' : 'url' in s ? 'mdi-web' : 'workItemId' in s ? 'mdi-clipboard-text-outline' : 'mdi-book-open-variant'" size="16" aria-hidden="true" />
+                <v-icon :icon="'repo' in s ? 'mdi-source-branch' : 'url' in s ? 'mdi-web' : 'workItemId' in s ? 'mdi-clipboard-text-outline' : 'discussionId' in s ? 'mdi-forum-outline' : 'mdi-book-open-variant'" size="16" aria-hidden="true" />
                 <div class="min-w-0">
                   <a v-if="sourceHref(s, repos, projectId)" :href="sourceHref(s, repos, projectId)!" target="_blank" rel="noopener noreferrer" class="kr__source-link">{{ sourceLabel(s) }}</a>
                   <span v-else class="kr__source-link">{{ sourceLabel(s) }}</span>

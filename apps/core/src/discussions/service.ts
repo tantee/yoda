@@ -12,7 +12,6 @@ import {
   type EventType,
   type Me,
 } from '@yoda/shared'
-import { captureDecision } from '../knowledge/capture.js'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -25,6 +24,9 @@ import { recordEvent, type WorkCtx } from '../work/context.js'
 import { isPmOrAdmin, lockItem, progressWorkItem } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
 import { requireDiscussionVisible, toResponse, type DiscussionRow } from './queries.js'
+import { markDecidedInMeeting } from './agenda-items.js'
+import { requestActionProposals } from './actions.js'
+import { queueDecisionRecord } from './decision-records.js'
 
 /** A request that is well-formed but does not fit the data (unknown option, mismatched project). */
 export const unprocessable = () => new HttpError(422, { error: 'invalid_state' })
@@ -490,6 +492,8 @@ export async function decideDiscussion(ctx: WorkCtx, me: Me, id: string, input: 
     option = briefOptions(d).find((o) => o.key === input.optionKey) ?? null
     if (!option) throw unprocessable()
   }
+  // Decided in a meeting (1.58): that agenda item's outcome is `decided` (an item of another topic is 422).
+  if (input.agendaItemId && !(await markDecidedInMeeting(tx, d.id, input.agendaItemId))) throw unprocessable()
   await tx
     .update(discussions)
     .set({
@@ -509,11 +513,15 @@ export async function decideDiscussion(ctx: WorkCtx, me: Me, id: string, input: 
     workItemId: d.workItemId ?? undefined,
     type: 'decision',
     title: knowledgeTitle(d.question),
-    body: decisionBody(d, input.decision, option),
+    body: `${decisionBody(d, input.decision, option)}\n\nตัดสินใจโดย: ${me.displayName} · ${new Date().toISOString().slice(0, 10)}\n\n[ประเด็นหารือ](/discussions/${d.id})`,
     noAi: false,
     status: 'confirmed',
     sourceKind: 'person',
     sourceRef: d.id,
+    sources: [{ discussionId: d.id, ...(input.agendaItemId ? { agendaItemId: input.agendaItemId } : {}) }],
+    // Decision records (1.58): this plain record is the topic's; the AI's ADR draft proposes its next version.
+    discussionId: d.id,
+    decisionState: 'active',
   })
   await notifyDiscussionEnded(ctx, 'decided', {
     id: d.id,
@@ -523,17 +531,11 @@ export async function decideDiscussion(ctx: WorkCtx, me: Me, id: string, input: 
     text: input.decision,
     responders: await responderIds(tx, id),
   })
-  if (d.workItemId && d.projectId) {
-    // Knowledge capture (1.48): the answer to a question asked during the work becomes a ข้อตัดสินใจ draft.
-    await captureDecision(ctx, {
-      projectId: d.projectId,
-      workItemId: d.workItemId,
-      sourceRef: `discussion:${d.id}`,
-      what: `Question: ${d.question.slice(0, 250)}`,
-      text: decisionBody(d, input.decision, option),
-      actorId: me.id,
-    })
-  }
+  // Decision records (1.58, built on knowledge capture): the AI drafts the topic's ADR-style ข้อตัดสินใจ, which a
+  // person confirms; it replaces the work item's 1.49 decision capture for topics (one record per decision).
+  await queueDecisionRecord(ctx, d, 'decision', `decided:${Date.now()}`, { agendaItemId: input.agendaItemId ?? null, actorId: me.id })
+  // Actions from the decision (1.58): the AI proposes what follows (after commit; withheld topics get none).
+  await requestActionProposals(ctx, null, d)
   if (d.workItemId) {
     // Its decision goes into the work item's GitLab issues (deduplicated with the knowledge entry's request).
     await queueIssueSync(ctx, d.workItemId, { withIssues: true })

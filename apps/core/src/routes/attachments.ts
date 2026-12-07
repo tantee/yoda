@@ -13,7 +13,7 @@ import {
   sanitizeFileName,
   type AttachmentStoredHook,
 } from '../attachments/service.js'
-import { attachments, defectReports, tasks, workItems } from '../db/schema.js'
+import { attachments, defectReports, discussions, tasks, workItems } from '../db/schema.js'
 import { purgeOne } from '../defects/retention.js'
 import { canManageProject } from '../projects/access.js'
 import { propagateAttachmentNoAi } from '../knowledge/service.js'
@@ -67,7 +67,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
   async function storeUpload(
     prefix: string,
     file: Upload,
-    values: Pick<typeof attachments.$inferInsert, 'projectId' | 'conversationId' | 'workItemId' | 'taskId' | 'noAi' | 'uploadedBy'>,
+    values: Pick<typeof attachments.$inferInsert, 'projectId' | 'conversationId' | 'workItemId' | 'taskId' | 'discussionId' | 'noAi' | 'uploadedBy'>,
   ): Promise<{ row: typeof attachments.$inferSelect; text: string | null }> {
     const fileName = sanitizeFileName(file.name)
     const storageKey = `${prefix}/${randomUUID()}/${fileName}`
@@ -105,7 +105,16 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
 
     const workItemId = OptionalUuid.parse(fields.workItemId || undefined)
     const taskId = OptionalUuid.parse(fields.taskId || undefined)
+    const discussionId = OptionalUuid.parse(fields.discussionId || undefined)
     const noAi = z.enum(['true', 'false']).optional().parse(fields.noAi || undefined) === 'true'
+    if (discussionId) {
+      // A topic's file (1.58): the topic must be of this project.
+      const [d] = await db()
+        .select({ id: discussions.id })
+        .from(discussions)
+        .where(and(eq(discussions.id, discussionId), eq(discussions.projectId, projectId)))
+      if (!d) throw notFound()
+    }
     if (workItemId) {
       const [w] = await db()
         .select({ id: workItems.id })
@@ -125,6 +134,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
       projectId,
       workItemId: workItemId ?? null,
       taskId: taskId ?? null,
+      discussionId: discussionId ?? null,
       noAi,
       uploadedBy: me.id,
     })

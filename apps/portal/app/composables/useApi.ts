@@ -1,8 +1,11 @@
 import type Keycloak from 'keycloak-js'
 import { loginLocale } from '~/utils/loginLocale'
+import { devMockApi } from '~/utils/devMockApi'
 import { requireKeycloak, sessionEnded } from '~/utils/session'
 
 export function useApi() {
+  const mock = devMockApi()
+  if (mock) return mock
   const kc = useNuxtApp().$keycloak as Keycloak | null
   return $fetch.create({
     baseURL: '/api',
