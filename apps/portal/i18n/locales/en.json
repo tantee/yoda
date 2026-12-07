@@ -605,7 +605,9 @@
       "phase_held": "A phase is on hold",
       "phase_resumed": "A phase resumed",
       "phase_cancelled": "A phase was cancelled",
-      "phase_mr_closed": "A cancelled phase's merge request was closed"
+      "phase_mr_closed": "A cancelled phase's merge request was closed",
+      "coordinator_paused": "AI coordinator paused",
+      "coordinator_resumed": "AI coordinator resumed"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -772,7 +774,8 @@
     },
     "project": {
       "agent_write_changed": "Repositories runner tasks may change were updated",
-      "infra_policy_changed": "Infrastructure change policy changed"
+      "infra_policy_changed": "Infrastructure change policy changed",
+      "coordinator_changed": "AI coordinator settings changed"
     },
     "infra": {
       "change": {
@@ -1228,7 +1231,8 @@
       "security_alert": "Security alerts (break-glass use)",
       "infra_alert": "Infrastructure alerts (drift, certificates, backups)",
       "release_update": "Release and release train updates",
-      "kudos": "Well done and thanks"
+      "kudos": "Well done and thanks",
+      "coordinator": "AI coordinator: problems and daily digest"
     },
     "channels": {
       "email": "Email",
@@ -7102,5 +7106,126 @@
         "how": "Every failed test case has evidence or a defect"
       }
     }
+  },
+  "coordinator": {
+    "title": "AI coordinator",
+    "state": {
+      "watching": "Watching",
+      "paused": "Paused",
+      "stopped": "Stopped by the department",
+      "not_watched": "Not watched"
+    },
+    "pause": "Pause",
+    "resume": "Resume",
+    "watchOnly": "Watches and reports; it does not act on the work yet",
+    "budgetUsd": "AI {used} / {cap} USD",
+    "budgetMinutes": "Runner {used} / {cap} min",
+    "budgetAria": "AI spend against the cap",
+    "lastLook": "Last look {when}",
+    "pausedBy": "Paused by {name} on {when}",
+    "pausedHint": "While paused it keeps logging what it sees but tells no one and sends no daily digest.",
+    "stoppedHint": "An administrator turned the coordinator off for the whole department (kill switch). Nothing is watched until it is turned back on.",
+    "timelineAria": "Timeline of the phases",
+    "now": "Now",
+    "phaseOf": "Phase {n}/{total}",
+    "phaseN": "Phase {n}",
+    "cancelled": "Cancelled",
+    "phaseState": {
+      "planned": "Not started",
+      "waiting": "Waiting",
+      "running": "In progress",
+      "held": "On hold",
+      "done": "Done",
+      "cancelled": "Cancelled"
+    },
+    "progress": "{done}/{total} tasks done",
+    "progressAria": "Phase progress",
+    "lastRunner": "last run",
+    "checksFailed": "Checks failed",
+    "checksPassed": "Checks passed",
+    "lastActivity": "Last activity {when}",
+    "since": "since {when}",
+    "questions": "Waiting for a decision ({n})",
+    "noQuestions": "Nothing is waiting for a person.",
+    "planQuestion": "The phase plan waits for a PM or SA",
+    "proposalKind": {
+      "step_advance": "Move to the next step",
+      "create_work_item": "Create a work item",
+      "priority_change": "Change the priority",
+      "raise_discussion": "Raise a discussion",
+      "record_decision": "Record a decision",
+      "create_project": "Create a project",
+      "switch_workflow": "Switch the workflow",
+      "adapt_steps": "Adapt the steps",
+      "other": "A decision"
+    },
+    "open": "Open",
+    "logTitle": "Decision log",
+    "kind": {
+      "watch": "watch",
+      "person": "person",
+      "system": "system"
+    },
+    "showAll": "Show all {n}",
+    "showLess": "Show less",
+    "pauseTitle": "Pause the AI coordinator on this item",
+    "pauseHint": "It keeps logging what it sees but notifies no one and sends no digest until someone resumes it. The pause and its reason go on the item's timeline.",
+    "pauseReason": "Reason (optional)",
+    "signal": {
+      "no_progress": "No progress for {minutes} minutes (runner {runner})",
+      "runner_offline": "Runner {runner} is out of touch",
+      "run_held": "Held for runner {runner} until {until}",
+      "run_held_open": "Held for runner {runner}",
+      "hold_expiring": "The hold for runner {runner} ends at {until}; the work then goes back to the queue",
+      "run_expired": "The run on {runner} passed its hold and went back to the queue",
+      "checks_failed": "Checks failed on MR !{mr}",
+      "phase_idle": "No activity for {hours} hours",
+      "budget_warn": {
+        "usd": "AI spend {used} of {cap} USD",
+        "minutes": "Runner time {used} of {cap} minutes"
+      },
+      "budget_cap": {
+        "usd": "AI spend reached the cap of {cap} USD",
+        "minutes": "Runner time reached the cap of {cap} minutes"
+      }
+    },
+    "log": {
+      "raisedPhase": "Phase {phase}: {what}",
+      "raisedItem": "{what}",
+      "clearedPhase": "Phase {phase}: resolved: {what}",
+      "clearedItem": "Resolved: {what}",
+      "phase_state": "Phase {phase}: {from} → {to}",
+      "phase_progress": "Phase {phase}: {done}/{total} tasks done",
+      "watch_started": "Started watching {n} phases",
+      "digest_sent": "Daily digest sent to {n} people",
+      "paused": "{name} paused the coordinator",
+      "resumed": "{name} resumed the coordinator",
+      "notified": "Sent one summary of {n} open problems to {people} people"
+    },
+    "errors": {
+      "notOn": "The AI coordinator is not on for this item.",
+      "alreadyPaused": "It is already paused.",
+      "notPaused": "It is not paused.",
+      "aboveDepartment": "Higher than the department's limit."
+    },
+    "settings": {
+      "title": "AI coordinator for phased work",
+      "lead": "Watches work items whose development runs in phases: stalls, failed checks, offline runners, the runner hold and spend against the caps. It logs and notifies the planners and sends a daily digest at 17:30; it does not act on the work yet.",
+      "enabled": "Turn on the AI coordinator for this project's phased work items",
+      "enabledHint": "Off by default. PMs, SAs and the stream lead can pause it on one item.",
+      "killSwitch": "Kill switch: stop every AI coordinator now",
+      "killSwitchHint": "Stops watching, notifications and digests in every project at once. Runs already on runners are not affected.",
+      "capUsd": "AI spend cap per item",
+      "capMinutes": "Runner time cap per item",
+      "capsHint": "The default for every project: 80% warns the planners, 100% is reported as over the cap. 0 turns a cap off.",
+      "capsProjectHint": "Leave blank to use the department's cap; a project's cap cannot be higher.",
+      "save": "Save",
+      "invalid": "Enter a cap of 0 or more (minutes as a whole number).",
+      "invalidProject": "Enter a cap above 0 and up to the department's cap, or leave it blank. 0 (no cap) is allowed only when the department has no cap.",
+      "noCap": "No cap"
+    },
+    "notWatchedHint": "This item or its project is no longer active, so the coordinator no longer watches it. The log stays here.",
+    "budgetUsdNoCap": "AI {used} USD (no cap)",
+    "budgetMinutesNoCap": "Runner {used} min (no cap)"
   }
 }

@@ -32,6 +32,7 @@ import { meRoutes } from './routes/me.js'
 import { streamRoutes } from './routes/stream.js'
 import { workRoutes } from './routes/work.js'
 import { phaseRoutes } from './routes/phases.js'
+import { coordinatorRoutes } from './routes/coordinator.js'
 import { requestRoutes } from './routes/requests.js'
 import { chatRoutes } from './routes/chat.js'
 import { proposalRoutes } from './routes/proposals.js'
@@ -236,6 +237,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   projectRoutes(app)
   workRoutes(app)
   phaseRoutes(app)
+  coordinatorRoutes(app)
   requestRoutes(app)
   chatRoutes(app)
   proposalRoutes(app)

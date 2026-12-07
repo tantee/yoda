@@ -168,6 +168,32 @@ running one stops. Runner agents also refresh knowledge that may be out of date,
 day, on in auto-assign projects and opt-in in propose projects; people confirm every change. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
+### The AI coordinator (1.57)
+
+The AI coordinator watches items developed in phases and tells the PMs and SAs when something is stuck. The
+[staff guide](staff.md#the-ai-coordinator-watching-phases-157) covers what it watches. In this release it only
+observes. It never acts on its own, and it makes no AI calls.
+
+- **Switching it on.** It is off in every project. A project's PM (or an admin) switches it on in the project's **AI**
+  tab.
+- **Department settings.** Under **Settings → AI → ผู้ประสานงาน AI**:
+  - **Spending caps per item.** The defaults are 15 USD of AI and 600 runner minutes, counted over the item and its
+    phases. AI calls about the item with no task, such as phase planning, count too. A project can set lower caps,
+    never higher. A department cap of 0 means no cap; a project can then set any cap, or 0. In this release a cap only
+    warns: at 80% of the cap, and again when the cap is reached.
+  - **Kill switch (ปิดทุกโครงการ).** Stops the coordinator in every project at once: no checks, no notifications, no
+    digest. Projects keep their own switch, so turning the kill switch off brings them back as they were. The planners
+    of each watched item then get one summary of what is open, not a message per problem.
+- **Who is told.** Notifications and the digest go only to staff who can see the project. Someone who left the
+  project or stopped being staff gets nothing. The same warning on the same phase is sent at most once every 6 hours.
+- **Audit.** Every change to the department or project settings is in the settings audit, as
+  `coordinator.department_changed` or `coordinator.project_changed`. Project changes are also on the project's timeline,
+  and pauses and resumes are on the item's.
+- **Jobs.** The coordinator adds three scheduled jobs:
+  - `coordinator-sweep` checks every watched item every 10 minutes.
+  - `coordinator-tick` checks one item when its phases change.
+  - `coordinator-digest` sends the daily digest at 17:30 Bangkok time, like the other scheduled jobs.
+
 ### Agent presets
 
 Since 1.22.0 admins add **department agent presets** in **AI** (below the usage): a task template with a goal that

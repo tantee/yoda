@@ -453,6 +453,7 @@ useLiveEvents((e) => {
       <div class="wi-layout">
         <div class="wi-main">
           <WorkItemDefectCard v-if="item.defect" :work-item-id="item.id" :project-id="item.projectId" :defect="item.defect" :me-id="me?.id ?? ''" :can-manage="canManage" />
+          <WorkItemCoordinatorPanel v-if="me?.isStaff && item.repeatStepKey && !item.parentId" :work-item-id="item.id" />
           <WorkItemPhasePanel v-if="me?.isStaff && item.repeatStepKey" ref="phasePanel" :work-item-id="item.id" :active="isActive" @changed="load" />
           <section class="mb-6" :aria-labelledby="'wi-tasks-title'">
             <h2 id="wi-tasks-title" class="text-subtitle-1 wi-section-title">

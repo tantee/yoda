@@ -1,0 +1,112 @@
+import type { CoordinatorLogEntry, CoordinatorPhase, CoordinatorPhaseSignal, CoordinatorSignal, PhaseShownState } from '@yoda/shared'
+
+/**
+ * The phase coordinator panel (phase A, docs/design/phase-coordinator-proposal.md): pure helpers for its timeline,
+ * phase cards and decision log. Every text is drawn from our own translations with parameters from core (codes,
+ * numbers, runner names, dates); nothing is rendered as HTML.
+ */
+
+export const STATE_COLOR: Record<PhaseShownState, string> = {
+  planned: 'grey',
+  waiting: 'grey',
+  running: 'primary',
+  held: 'warning',
+  done: 'success',
+  cancelled: 'grey',
+}
+
+export const SIGNAL_ICON: Record<CoordinatorSignal, string> = {
+  no_progress: 'mdi-timer-sand-paused',
+  runner_offline: 'mdi-lan-disconnect',
+  run_held: 'mdi-pause-circle-outline',
+  hold_expiring: 'mdi-timer-alert-outline',
+  run_expired: 'mdi-timer-off-outline',
+  checks_failed: 'mdi-close-circle-outline',
+  phase_idle: 'mdi-sleep',
+  budget_warn: 'mdi-cash-alert',
+  budget_cap: 'mdi-cash-remove',
+}
+
+export const LEVEL_COLOR = { info: 'info', warning: 'warning', error: 'error' } as const
+
+/** The worst level among signals (a card's border), or null. */
+export function worstLevel(signals: CoordinatorPhaseSignal[]): 'warning' | 'error' | null {
+  if (signals.some((s) => s.level === 'error')) return 'error'
+  if (signals.some((s) => s.level === 'warning')) return 'warning'
+  return null
+}
+
+type Fmt = (iso: string) => string
+
+/** The translation key and parameters of a signal's line ("runner lab-mac-02 ขาดการติดต่อ"). */
+export function signalText(s: { signal: CoordinatorSignal; params: Record<string, unknown> }, time: Fmt): { key: string; params: Record<string, string | number> } {
+  const p = s.params
+  const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
+  const key = s.signal === 'budget_warn' || s.signal === 'budget_cap' ? `coordinator.signal.${s.signal}.${p.dim === 'usd' ? 'usd' : 'minutes'}` : `coordinator.signal.${s.signal}`
+  return {
+    key: s.signal === 'run_held' && !p.holdUntil ? 'coordinator.signal.run_held_open' : key,
+    params: {
+      runner: str(p.runner),
+      minutes: Number(p.minutes ?? 0),
+      minutesLeft: Number(p.minutesLeft ?? 0),
+      hours: Number(p.hours ?? 0),
+      until: typeof p.holdUntil === 'string' ? time(p.holdUntil) : '',
+      mr: str(p.mrIid),
+      used: Number(p.used ?? 0),
+      cap: Number(p.cap ?? 0),
+    },
+  }
+}
+
+/** The translation key and parameters of a decision log entry. */
+export type Text = { key: string; params: Record<string, string | number> }
+export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Text } {
+  const phase = e.phaseNumber ?? (typeof e.params.phase === 'number' ? e.params.phase : 0)
+  switch (e.code) {
+    case 'signal_raised':
+    case 'signal_cleared': {
+      const inner = signalText({ signal: e.signal!, params: e.params }, time)
+      const where = phase ? 'Phase' : 'Item'
+      return { key: e.code === 'signal_raised' ? `coordinator.log.raised${where}` : `coordinator.log.cleared${where}`, params: { phase }, inner }
+    }
+    case 'phase_state':
+      return { key: 'coordinator.log.phase_state', params: { phase, from: String(e.params.from ?? ''), to: String(e.params.to ?? '') } }
+    case 'phase_progress':
+      return { key: 'coordinator.log.phase_progress', params: { phase, done: Number(e.params.done ?? 0), total: Number(e.params.total ?? 0) } }
+    case 'watch_started':
+      return { key: 'coordinator.log.watch_started', params: { n: Number(e.params.phases ?? 0) } }
+    case 'digest_sent':
+      return { key: 'coordinator.log.digest_sent', params: { n: Number(e.params.recipients ?? 0) } }
+    case 'paused':
+    case 'resumed':
+      return { key: `coordinator.log.${e.code}`, params: { name: e.actorName ?? '' } }
+    default:
+      return { key: 'coordinator.log.notified', params: { n: Number(e.params.signals ?? 0), people: Number(e.params.notified ?? 0) } }
+  }
+}
+
+export type Bar = { id: string; number: number; state: PhaseShownState; left: number; width: number; open: boolean }
+
+/**
+ * The timeline: one bar per phase that started, from its start to its end (or now), scaled over the span from the
+ * first start to now. Phases that have not started have no bar. Widths are at least 2% so a short phase shows.
+ */
+export function timelineBars(phases: CoordinatorPhase[], now: Date): { bars: Bar[]; from: Date | null; to: Date } {
+  const started = phases.filter((p) => p.startedAt)
+  if (!started.length) return { bars: [], from: null, to: now }
+  const from = new Date(Math.min(...started.map((p) => Date.parse(p.startedAt!))))
+  const to = new Date(Math.max(now.getTime(), ...started.map((p) => (p.endedAt ? Date.parse(p.endedAt) : 0))))
+  const span = Math.max(1, to.getTime() - from.getTime())
+  const bars = started.map((p) => {
+    const s = Date.parse(p.startedAt!)
+    const e = p.endedAt ? Date.parse(p.endedAt) : now.getTime()
+    const left = ((s - from.getTime()) / span) * 100
+    const width = Math.max(2, ((Math.max(e, s) - s) / span) * 100)
+    return { id: p.id, number: p.number, state: p.state, left: Math.min(98, left), width: Math.min(width, 100 - Math.min(98, left)), open: !p.endedAt }
+  })
+  return { bars, from, to }
+}
+
+export function percent(done: number, total: number): number {
+  return total > 0 ? Math.round((done / total) * 100) : 0
+}

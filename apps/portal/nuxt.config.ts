@@ -47,6 +47,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/coordinator/CoordinatorMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // The phase coordinator as built (phase A): the real board and settings card with sample data.
+        pages.push({
+          name: 'mockup-coordinator-built',
+          path: '/_mockups/coordinator-built/:view?',
+          file: fileURLToPath(new URL('./app/mockups/coordinator/BuiltMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
       })
     },
     // Tree-shaken Vuetify: only the components and directives the templates use are bundled.

@@ -590,7 +590,7 @@ export async function pastReleaseApprovals(db: Conn, item: WorkItemRow): Promise
 // --- People: the plan API -------------------------------------------------------------------------------------
 
 /** PM, admin or stream lead, or an SA of the project. */
-async function mayPlan(db: Conn, me: Me, item: { projectId: string; streamId: string | null }): Promise<boolean> {
+export async function mayPlan(db: Conn, me: Me, item: { projectId: string; streamId: string | null }): Promise<boolean> {
   if (!me.isStaff) return false
   if (await isPmOrLead(db, me, item)) return true
   return (await memberRoles(db, item.projectId, me.id))?.includes('SA') ?? false
@@ -983,6 +983,7 @@ export async function runPhasePlan(deps: WorkDeps & { ai: Pick<AiGateway, 'avail
       feature: 'phase-plan',
       job: 'draft',
       billing: { projectId: row.w.projectId },
+      workItemId: row.w.id,
       system: PHASE_PLAN_SYSTEM_PROMPT,
       prompt,
       schema: AiPhasePlan,
@@ -1092,6 +1093,12 @@ export async function runPhaseSync(deps: WorkDeps & Partial<Pick<CodeHostDeps, '
     if (item.state === 'active') await progressWorkItem(ctx, item.id)
   })
   await closeCancelledPhaseMrs(deps, run.id)
+  // The phase coordinator (phase A) takes a look at once rather than at its next 10-minute sweep (a no-op unless on).
+  try {
+    await deps.jobs.send('coordinator-tick', { id: run.id })
+  } catch (err) {
+    console.error(`jobs: failed to send coordinator-tick ${run.id}`, err)
+  }
 }
 
 /**

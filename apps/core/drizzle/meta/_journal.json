@@ -505,6 +505,13 @@
       "when": 1796591319796,
       "tag": "0071_task_kudos",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796613218370,
+      "tag": "0072_coordinator",
+      "breakpoints": true
     }
   ]
 }

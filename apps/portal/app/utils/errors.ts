@@ -66,6 +66,11 @@ const REASONS: Record<string, string> = {
   phase_item: 'errors.phase.phase_item',
   defect_item: 'errors.phase.defect_item',
   ships_alone_on_shared: 'errors.phase.ships_alone_on_shared',
+  // The phase coordinator (phase A).
+  coordinator_not_on: 'coordinator.errors.notOn',
+  already_paused: 'coordinator.errors.alreadyPaused',
+  not_paused: 'coordinator.errors.notPaused',
+  above_department_limit: 'coordinator.errors.aboveDepartment',
 }
 
 export function errorKey(e: unknown): string {
