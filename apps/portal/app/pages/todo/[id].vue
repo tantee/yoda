@@ -8,7 +8,7 @@ import { errorKind } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 import { checklistCases } from '~/utils/testCases'
 import { checkItems, formViewOf, galleryImages, implementerIsPerson, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
-import { kudosPayload as kudosToSend, type KudosDraft } from '~/utils/motivation'
+import { kudosPayload as kudosToSend, mayPraise, type KudosDraft } from '~/utils/motivation'
 
 // The trail comes from the task itself (staff: project › work item; requesters: their request).
 definePageMeta({ crumbs: [] })
@@ -307,7 +307,7 @@ async function approveNow() {
  */
 const kudos = ref<KudosDraft>({ on: false, tags: [], note: '' })
 const kudosKind = computed<'kudos' | 'thanks'>(() => (staff.value ? 'kudos' : 'thanks'))
-const canPraise = computed(() => isDecision.value && (!staff.value || (task.value?.inputs ?? []).some(i => i.executor === 'human')))
+const canPraise = computed(() => isDecision.value && mayPraise(staff.value, task.value?.inputs ?? []))
 const kudosPayload = computed(() => (canPraise.value ? kudosToSend(kudos.value) : null))
 watch(() => task.value?.id, () => {
   kudos.value = { on: false, tags: [], note: '' }

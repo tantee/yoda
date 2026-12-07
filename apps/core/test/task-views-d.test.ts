@@ -130,6 +130,11 @@ describe('task views phase D', () => {
     const id = await newItem()
     await submit(id, 'accept-intake', pm, { text: '', decision: 'approve' })
     const { task: impl } = await submit(id, 'implement', rev, { text: 'MR !1' })
+    // The task page says which inputs are the viewer's own, so it offers ทำได้ดี only for others' work.
+    const review = await active(id, 'review-code')
+    const byViewer = async (who: Who) => ((await call(who, 'GET', `/tasks/${review.id}`)).json() as { inputs: { templateTaskKey: string; byViewer: boolean }[] }).inputs.find((i) => i.templateTaskKey === 'implement')?.byViewer
+    expect(await byViewer(rev)).toBe(true)
+    expect(await byViewer(pm)).toBe(false)
     await submit(id, 'review-code', rev, { text: 'ดีมาก', decision: 'approve', kudos: { tags: ['quick'] } })
     expect(((await call(rev, 'GET', `/tasks/${impl.id}/kudos`)).json() as TaskKudosList).kudos).toEqual([])
 

@@ -10,7 +10,7 @@ import KudosList from '../app/components/task/KudosList.vue'
 import TipsCard from '../app/components/task/TipsCard.vue'
 import MonthCard from '../app/components/me/MonthCard.vue'
 import ProgressPanel from '../app/components/me/ProgressPanel.vue'
-import { kudosPayload } from '../app/utils/motivation'
+import { kudosPayload, mayPraise } from '../app/utils/motivation'
 import { render } from './support/render'
 
 const kudos = (over: Partial<TaskKudos> = {}): TaskKudos => ({
@@ -110,5 +110,16 @@ describe('my progress', () => {
       expect(readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8'), f).not.toMatch(/v-html|innerHTML/)
     }
     expect(readFileSync(new URL('../app/pages/progress.vue', import.meta.url), 'utf8')).not.toMatch(/v-html|innerHTML/)
+  })
+})
+
+describe('mayPraise', () => {
+  it('offers ทำได้ดี only for work someone else did by hand; a requester always thanks the team', () => {
+    expect(mayPraise(true, [{ executor: 'human', byViewer: false }])).toBe(true)
+    // A QC closing a defect they retested themselves: nobody would receive it.
+    expect(mayPraise(true, [{ executor: 'human', byViewer: true }])).toBe(false)
+    expect(mayPraise(true, [{ executor: 'ai', byViewer: false }])).toBe(false)
+    expect(mayPraise(true, [])).toBe(false)
+    expect(mayPraise(false, [])).toBe(true)
   })
 })
