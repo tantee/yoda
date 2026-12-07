@@ -232,7 +232,7 @@ describe('phase coordinator (phase B: act and ask)', { timeout: 120_000 }, () =>
     expect(await runState(run1)).toBe('released')
     expect(await acted(id)).toEqual(['auto:nudge', 'auto:retry'])
     const db = await testDb()
-    expect((await db.select().from(events).where(eq(events.type, 'work_item.coordinator_acted'))).map((e) => (e.payload as { action?: string }).action)).toEqual(['nudge', 'retry'])
+    expect((await db.select().from(events).where(eq(events.type, 'work_item.coordinator_acted')).orderBy(events.seq)).map((e) => (e.payload as { action?: string }).action)).toEqual(['nudge', 'retry'])
     // The same once more for a new run, then the daily limit: it asks and holds the phase.
     const run2 = await runOn(children[0]!, r, 70)
     await tick(id)
