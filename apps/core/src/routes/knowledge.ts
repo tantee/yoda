@@ -1,4 +1,4 @@
-import { KnowledgeAcceptVersion, KnowledgeCaptureConfirm, KnowledgeCreate, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
+import { DecisionState, KnowledgeAcceptVersion, KnowledgeCaptureConfirm, KnowledgeCreate, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { invalidState, notFound, requireStaff } from '../auth/plugin.js'
@@ -29,6 +29,8 @@ const ListQuery = ScopeQuery.extend({
   status: KnowledgeStatus.optional(),
   /** `due=1`: only entries due for review. */
   due: z.enum(['1', 'true']).transform(() => true).optional(),
+  /** Decision records by standing (1.58): `active`, `open` (ประเด็นเปิด) or `superseded`. */
+  decisionState: DecisionState.optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
 })

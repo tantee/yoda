@@ -88,6 +88,8 @@ export interface KnowledgeFilters {
   status?: KnowledgeStatusFilter | null
   repo?: string | null
   author?: KnowledgeAuthor | null
+  /** Decision records by standing (1.58); `active` includes decisions recorded before (no standing). */
+  decision?: 'active' | 'open' | 'superseded' | null
 }
 
 /** Repositories an entry cites (`group/app`, lower case). */
@@ -102,6 +104,7 @@ export function matchesFilters(e: KnowledgeEntry, f: KnowledgeFilters): boolean 
   if (f.status === 'confirmed' && e.status !== 'confirmed') return false
   if (f.repo && !entryRepos(e).includes(f.repo.toLowerCase())) return false
   if (f.author && authorOf(e) !== f.author) return false
+  if (f.decision && (e.type !== 'decision' || (e.decisionState ?? 'active') !== f.decision)) return false
   return true
 }
 
@@ -163,6 +166,8 @@ export function sourceHref(s: KnowledgeSource, repos: Repo[], projectId: string)
   if ('knowledgeId' in s) return `/projects/${projectId}/knowledge/${s.knowledgeId}`
   // Knowledge capture (1.49): the work item (and task) the entry was captured from.
   if ('workItemId' in s) return s.taskId ? `/todo/${s.taskId}` : `/work-items/${s.workItemId}`
+  // Decision records (1.58): the topic (and the meeting item) the record comes from.
+  if ('discussionId' in s) return `/discussions/${s.discussionId}`
   const repo = repoOf(s, repos)
   if (!repo) return null
   const ref = s.commit || repo.defaultBranch
@@ -215,3 +220,7 @@ export function isNavKey(e: KeyboardEvent): 'prev' | 'next' | null {
 
 /** The reader page of an entry. */
 export const knowledgeHref = (projectId: string, entryId: string): string => `/projects/${projectId}/knowledge/${entryId}`
+
+/** Any entry's page: its project's knowledge, or the shared space for department entries (1.58 decision records). */
+export const entryHref = (projectId: string | null, entryId: string): string =>
+  projectId ? knowledgeHref(projectId, entryId) : `/shared?tab=knowledge&entry=${entryId}`

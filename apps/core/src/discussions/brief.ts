@@ -5,7 +5,7 @@ import type { AppDeps } from '../app.js'
 import { recordAiFailure } from '../ai/failures.js'
 import { AiFailed, AiRefused, errorSummary, retryableAiFailure, type BillingTarget } from '../ai/gateway.js'
 import { discussions, projects, workItems } from '../db/schema.js'
-import { currentEntries, SYSTEM_ME } from '../knowledge/context-pack.js'
+import { currentEntries, decisionTitle, SYSTEM_ME } from '../knowledge/context-pack.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import { runWork, type Actor } from '../work/context.js'
 import type { DiscussionRow } from './queries.js'
@@ -120,9 +120,9 @@ function section(budget: Budget, heading: string, entries: PackEntry[]): void {
   for (const e of entries) budget.add(`### ${draftMark(e)}${oneLine(e.title)}\n\n${clip(e.text, ENTRY_MAX_CHARS)}`.trimEnd())
 }
 
-const toPackEntry = (r: { id: string; title: string; body: string; status: string; type: string }): PackEntry => ({
+const toPackEntry = (r: { id: string; title: string; body: string; status: string; type: string; decisionState?: string | null }): PackEntry => ({
   id: r.id,
-  title: r.title,
+  title: decisionTitle(r),
   text: r.body,
   status: r.status as PackEntry['status'],
   type: r.type as PackEntry['type'],
@@ -192,6 +192,10 @@ export async function buildBriefPrompt(
     }
   }
   const hits = await searchKnowledge(db, SYSTEM_ME, { query, projectId: d.projectId, limit: RELATED_LIMIT, forAi: true }, deps.ai)
+  // Decision records on the same question (1.58): "เคยตัดสินใจเรื่องนี้แล้ว" — the brief says how they bear on this one.
+  const earlier = hits.filter((h) => !included.has(h.id) && h.type === 'decision' && h.status === 'confirmed' && h.discussionId !== d.id && h.sourceRef !== d.id)
+  section(budget, 'Earlier decisions on a similar question (say in the context whether this topic revisits one; a superseded one no longer holds)', earlier.map(toPackEntry))
+  for (const e of earlier) included.add(e.id)
   section(budget, 'Related knowledge', hits.filter((h) => !included.has(h.id)).map(toPackEntry))
   return { prompt: budget.toString(), billing: { projectId: d.projectId } }
 }

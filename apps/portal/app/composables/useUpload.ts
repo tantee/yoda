@@ -47,10 +47,11 @@ export function useUpload() {
   async function upload(
     projectId: string,
     file: File,
-    opts: { workItemId?: string; taskId?: string; noAi?: boolean } = {},
+    opts: { workItemId?: string; taskId?: string; discussionId?: string; noAi?: boolean } = {},
   ): Promise<Attachment> {
     const fields: Record<string, string> = { noAi: opts.noAi ? 'true' : 'false' }
     if (opts.workItemId) fields.workItemId = opts.workItemId
+    if (opts.discussionId) fields.discussionId = opts.discussionId
     if (opts.taskId) fields.taskId = opts.taskId
     return send(`/api/projects/${projectId}/attachments`, file, fields)
   }
@@ -129,5 +130,19 @@ export function useUpload() {
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
 
-  return { upload, uploadToConversation, download, downloadShared, fetchBlob, saveTemplate, downloadTemplate }
+  /** Any API file (a deck's .pptx), fetched with the bearer token and saved through an object URL. */
+  async function downloadPath(path: string, fileName: string): Promise<void> {
+    const res = await fetch(`/api${path}`, { headers: await authHeaders() })
+    if (!res.ok) throw new UploadError(res.status === 404 ? 'errors.notFound' : 'errors.generic')
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  }
+
+  return { upload, uploadToConversation, download, downloadShared, fetchBlob, saveTemplate, downloadTemplate, downloadPath }
 }

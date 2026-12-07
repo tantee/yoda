@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
+  DecisionState,
   KnowledgeAcceptVersion,
   KnowledgeCreate,
   KnowledgeEntry,
@@ -35,6 +36,9 @@ export type CreateInput = KnowledgeCreate & {
   sources?: KnowledgeSource[]
   /** A proposed new version of this live entry (a draft in its own lineage, see `acceptVersion`). */
   supersedesId?: string | null
+  /** Decision records (1.58): the topic recorded and the record's standing. */
+  discussionId?: string | null
+  decisionState?: DecisionState | null
 }
 
 /** Sources as stored: paths without a leading `./` or `/`, duplicates dropped. */
@@ -76,6 +80,10 @@ export const entryColumns = {
   sources: knowledgeEntries.sources,
   supersedesId: knowledgeEntries.supersedesId,
   due: dueExpr(),
+  discussionId: knowledgeEntries.discussionId,
+  decisionState: knowledgeEntries.decisionState,
+  replacedById: knowledgeEntries.replacedById,
+  replacedAt: knowledgeEntries.replacedAt,
 }
 
 type EntrySelect = Awaited<ReturnType<typeof selectEntries>>[number]
@@ -91,6 +99,8 @@ export function toEntry(r: EntrySelect): KnowledgeEntry {
     createdAt: r.createdAt.toISOString(),
     checkedAt: r.checkedAt?.toISOString() ?? null,
     due: r.due ?? null,
+    decisionState: (r.decisionState as DecisionState | null) ?? null,
+    replacedAt: r.replacedAt?.toISOString() ?? null,
   }
 }
 
@@ -149,6 +159,8 @@ export interface ListFilter {
   status?: KnowledgeStatus
   /** Only entries due for review. */
   due?: boolean
+  /** Decision records by standing (1.58); `active` includes decisions recorded before 1.58 (no standing). */
+  decisionState?: DecisionState
   limit?: number
   offset?: number
 }
@@ -160,6 +172,10 @@ function listConds(me: Me, f: ListFilter): SQL | undefined {
   if (f.type) conds.push(eq(knowledgeEntries.type, f.type))
   if (f.status) conds.push(eq(knowledgeEntries.status, f.status))
   if (f.due) conds.push(sql`(${dueExpr()}) is not null`)
+  if (f.decisionState) {
+    conds.push(eq(knowledgeEntries.type, 'decision'))
+    conds.push(f.decisionState === 'active' ? sql`coalesce(${knowledgeEntries.decisionState}, 'active') = 'active'` : eq(knowledgeEntries.decisionState, f.decisionState))
+  }
   return and(...conds)
 }
 
@@ -254,6 +270,8 @@ export async function createEntry(ctx: WorkCtx, me: Me | null, input: CreateInpu
       attachmentId: input.attachmentId ?? null,
       sources: cleanSources(input.sources),
       supersedesId: input.supersedesId ?? null,
+      discussionId: input.discussionId ?? null,
+      decisionState: input.decisionState ?? null,
       createdBy: ctx.actorId,
     })
     .returning()
@@ -316,9 +334,9 @@ export async function settleCaptures(
   ctx: WorkCtx,
   draftId: string,
   state: 'confirmed' | 'dropped' | 'skipped',
-  opts: { entryId?: string; reason?: string } = {},
+  opts: { entryId?: string; reason?: string; me?: Me | null } = {},
 ): Promise<void> {
-  await ctx.tx
+  const settled = await ctx.tx
     .update(knowledgeCaptures)
     .set({
       state,
@@ -328,6 +346,44 @@ export async function settleCaptures(
       updatedAt: new Date(),
     })
     .where(and(eq(knowledgeCaptures.entryId, draftId), eq(knowledgeCaptures.state, 'drafted')))
+    .returning({ discussionId: knowledgeCaptures.discussionId, kind: knowledgeCaptures.kind, material: knowledgeCaptures.material })
+  // A topic's decision record confirmed (1.58): it replaces the earlier decision on the same question it names, and the
+  // topic's own ประเด็นเปิด summaries (the question is decided now).
+  if (state !== 'confirmed' || !opts.entryId) return
+  for (const c of settled) {
+    if (!c.discussionId || c.kind !== 'decision') continue
+    const replaces = (c.material as { replacesId?: string }).replacesId
+    await markReplaced(ctx, opts.me ?? null, opts.entryId, { discussionId: c.discussionId, replacesId: replaces ?? null })
+  }
+}
+
+/**
+ * Marks decision records replaced by `byId` (แทนที่ข้อตัดสินใจเดิม): the live version of `replacesId`'s lineage (a
+ * decision of another topic on the same question) and the topic's own open-question summaries. History is kept: the
+ * entry stays readable, its standing `superseded`. Returns how many were marked.
+ */
+export async function markReplaced(ctx: WorkCtx, me: Me | null, byId: string, w: { discussionId: string; replacesId: string | null }): Promise<number> {
+  const k = knowledgeEntries
+  const [by] = await ctx.tx.select({ lineageId: k.lineageId, projectId: k.projectId }).from(k).where(eq(k.id, byId))
+  if (!by) return 0
+  const targets: SQL[] = [and(eq(k.discussionId, w.discussionId), eq(k.decisionState, 'open'))!]
+  // The replaced decision must be of the same scope, or a department decision replaced by someone who may write
+  // department knowledge (an admin): a project decision never supersedes another project's or the department's.
+  const [old] = w.replacesId ? await ctx.tx.select({ projectId: k.projectId }).from(k).where(eq(k.id, w.replacesId)) : []
+  if (old && mayReplace(me, by.projectId, old.projectId)) targets.push(sql`${k.lineageId} = (select lineage_id from knowledge_entries where id = ${w.replacesId})`)
+  const done = await ctx.tx
+    .update(k)
+    .set({ decisionState: 'superseded', replacedById: byId, replacedAt: new Date() })
+    .where(and(isNull(k.supersededAt), eq(k.type, 'decision'), sql`${k.lineageId} <> ${by.lineageId}`, or(...targets)))
+    .returning()
+  for (const r of done) await recordKnowledgeEvent(ctx, 'knowledge.updated', r, { replacedById: byId })
+  return done.length
+}
+
+/** May a decision record of `byProjectId`, confirmed by `me` (null: the system), replace one of `oldProjectId`. */
+export function mayReplace(me: Me | null, byProjectId: string | null, oldProjectId: string | null): boolean {
+  if (oldProjectId === null) return byProjectId === null ? (!me || me.isAdmin) : !!me?.isAdmin
+  return oldProjectId === byProjectId
 }
 
 type VersionChanges = Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status' | 'sources'>>
@@ -385,7 +441,7 @@ export async function updateEntry(ctx: WorkCtx, me: Me | null, id: string, patch
   if (patch.noAi !== undefined) changes.noAi = patch.noAi
   if (me) changes.status = 'confirmed'
   const newId = await insertNextVersion(ctx, old, changes, 'knowledge.updated')
-  if (old.status === 'draft' && changes.status === 'confirmed') await settleCaptures(ctx, old.id, 'confirmed', { entryId: newId })
+  if (old.status === 'draft' && changes.status === 'confirmed') await settleCaptures(ctx, old.id, 'confirmed', { entryId: newId, me })
   return newId
 }
 
@@ -420,7 +476,7 @@ export async function confirmEntry(ctx: WorkCtx, me: Me | null, id: string): Pro
   if (old.status !== 'draft') throw invalidState()
   if (old.supersedesId) return acceptLocked(ctx, me, old, {})
   const newId = await insertNextVersion(ctx, old, { status: 'confirmed' }, 'knowledge.confirmed')
-  await settleCaptures(ctx, old.id, 'confirmed', { entryId: newId })
+  await settleCaptures(ctx, old.id, 'confirmed', { entryId: newId, me })
   return newId
 }
 
@@ -454,7 +510,7 @@ async function acceptLocked(ctx: WorkCtx, me: Me | null, draft: EntryRow, edits:
     'knowledge.confirmed',
   )
   await retireProposal(ctx, draft)
-  await settleCaptures(ctx, draft.id, 'confirmed', { entryId: id })
+  await settleCaptures(ctx, draft.id, 'confirmed', { entryId: id, me })
   return id
 }
 

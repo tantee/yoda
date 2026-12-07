@@ -54,6 +54,12 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/coordinator/BuiltMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        pages.push({
+          name: 'mockup-topic-agenda',
+          path: '/_mockups/topic-agenda/:view/:id',
+          file: fileURLToPath(new URL('./app/mockups/topic-agenda/TopicAgendaMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
       })
     },
     // Tree-shaken Vuetify: only the components and directives the templates use are bundled.

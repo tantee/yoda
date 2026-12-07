@@ -915,6 +915,8 @@ export const EventType = z.enum([
   'discussion.raised', 'discussion.brief_ready', 'discussion.brief_failed', 'discussion.scheduled', 'discussion.decided', 'discussion.withdrawn',
   /** Live-only (never stored in `events`): someone gave an opinion or voted on a discussion. */
   'discussion.responded',
+  /** Live-only (never stored in `events`): an agenda item of the topic or its deck changed (1.58). */
+  'discussion.agenda_item',
   /** Live-only (never stored in `events`): a runner's heartbeat on a task (throttled), so open pages refresh the run. */
   'run.heartbeat',
   /**

@@ -23,7 +23,7 @@ import { and, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { withoutWithheldFiles } from '../defects/ai-view.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agendas, agentRuns, agentTasks, attachments, conversations, events, fileTemplates, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
+import { agendaItems, agendas, agentRuns, agentTasks, attachments, conversations, events, fileTemplates, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
 import type { Storage } from '../storage/s3.js'
 import { createProposal } from '../proposals/service.js'
 import { requestItems, sharesOf } from './shares.js'
@@ -795,6 +795,11 @@ export async function keepAgentResult(ctx: WorkCtx, by: string | null, row: Agen
   if (row.agendaId && decisions.length) {
     const open = await undecidedOfMeeting(ctx.tx, row.agendaId)
     for (const d of decisions) {
+      // The minutes flow back to the topic's agenda item (1.58) when nobody wrote its notes yet.
+      await ctx.tx
+        .update(agendaItems)
+        .set({ notes: [...d.text].slice(0, 20000).join(''), updatedAt: sql`now()` })
+        .where(and(eq(agendaItems.agendaId, row.agendaId), eq(agendaItems.discussionId, d.discussionId), eq(agendaItems.notes, '')))
       const disc = open.get(d.discussionId)
       if (!disc?.projectId) continue
       open.delete(d.discussionId)

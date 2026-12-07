@@ -14,7 +14,7 @@ import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { withoutWithheldFiles } from '../defects/ai-view.js'
 import { invalidState } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agendas, attachments, discussionResponses, discussions, people, projectMembers, projects } from '../db/schema.js'
+import { agendaItems, agendas, attachments, discussionResponses, discussions, people, projectMembers, projects } from '../db/schema.js'
 import { extractText } from '../attachments/extract.js'
 import { sanitizeFileName } from '../attachments/service.js'
 import { visibleTo } from '../discussions/queries.js'
@@ -226,19 +226,20 @@ export async function meetingText(db: Conn, viewers: Me[], agendaId: string, pro
   const [agenda] = await db.select().from(agendas).where(eq(agendas.id, agendaId))
   if (!agenda) return null
   const rows = await db
-    .select({ d: discussions, projectName: projects.name })
-    .from(discussions)
+    .select({ d: discussions, projectName: projects.name, item: agendaItems })
+    .from(agendaItems)
+    .innerJoin(discussions, eq(discussions.id, agendaItems.discussionId))
     .leftJoin(projects, eq(projects.id, discussions.projectId))
     .where(
       and(
-        eq(discussions.agendaId, agendaId),
+        eq(agendaItems.agendaId, agendaId),
         sql`coalesce(${projects.noAi}, false) = false`,
         ...viewers.map((v) => visibleTo(v)),
         // Nobody to read it for (a workflow or schedule task): as the project, its own and department discussions.
         !viewers.length && projectId ? sql`(${discussions.projectId} is null or ${discussions.projectId} = ${projectId})` : undefined,
       ),
     )
-    .orderBy(asc(discussions.agendaPosition), asc(discussions.id))
+    .orderBy(asc(agendaItems.position), asc(agendaItems.id))
   const ids = rows.map((r) => r.d.id)
   const responses = ids.length
     ? await db
@@ -250,9 +251,10 @@ export async function meetingText(db: Conn, viewers: Me[], agendaId: string, pro
     : []
   const when = agenda.meetingAt.toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' })
   const lines = [`# Meeting: ${agenda.title.replace(/\s+/g, ' ')}`, '', `When: ${when} (Asia/Bangkok). Items: ${rows.length}.`, '']
-  rows.forEach(({ d, projectName }, n) => {
+  rows.forEach(({ d, projectName, item }, n) => {
     lines.push(`## ${n + 1}. ${d.question.replace(/\s+/g, ' ')}`, '')
-    lines.push(`- discussionId: \`${d.id}\` · project: ${projectName ?? 'department'} · priority: ${d.priority} · state: ${d.state}`, '')
+    lines.push(`- discussionId: \`${d.id}\` · project: ${projectName ?? 'department'} · priority: ${d.priority} · state: ${d.state} · time: ${item.minutesAllowed} min`, '')
+    if (item.decisionNeeded.trim()) lines.push(`- Decision asked: ${item.decisionNeeded.replace(/\s+/g, ' ')}`, '')
     if (d.details.trim()) lines.push(fence([...d.details].slice(0, 4000).join('')), '')
     const brief = d.brief as DiscussionBrief | null
     if (brief?.status === 'ready') {
@@ -277,7 +279,8 @@ export async function meetingText(db: Conn, viewers: Me[], agendaId: string, pro
 export async function undecidedOfMeeting(db: Conn, agendaId: string): Promise<Map<string, { projectId: string | null; workItemId: string | null; question: string }>> {
   const rows = await db
     .select({ id: discussions.id, projectId: discussions.projectId, workItemId: discussions.workItemId, question: discussions.question })
-    .from(discussions)
-    .where(and(eq(discussions.agendaId, agendaId), inArray(discussions.state, ['open', 'scheduled'])))
+    .from(agendaItems)
+    .innerJoin(discussions, eq(discussions.id, agendaItems.discussionId))
+    .where(and(eq(agendaItems.agendaId, agendaId), inArray(discussions.state, ['open', 'scheduled'])))
   return new Map(rows.map((r) => [r.id, r]))
 }

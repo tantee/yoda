@@ -106,17 +106,22 @@ describe('agendas', () => {
     expect((await call(pm, 'GET', `/agendas/${ag.id}`)).statusCode).toBe(404)
   })
 
-  it('moving a discussion to another agenda; decided or unknown discussions are refused', async () => {
+  it('a topic on two meetings (1.58); decided or unknown discussions are refused', async () => {
     const p = await project('ก', [[pm, ['PM']]])
     const a = await raise(pm, { projectId: p, question: 'ก' })
     const b = await raise(pm, { projectId: p, question: 'ข' })
     const ag1 = await agenda()
-    const ag2 = await agenda()
+    const ag2 = (await call(pm, 'POST', '/agendas', { title: 'ครั้งถัดไป', meetingAt: '2099-01-22T09:00:00+07:00' })).json() as Agenda
     await put(pm, ag1.id, [a.id])
     const res = await put(pm, ag2.id, [a.id])
     expect((res.json() as Agenda).items.map((i) => i.discussionId)).toEqual([a.id])
-    expect(((await call(pm, 'GET', `/agendas/${ag1.id}`)).json() as Agenda).items).toEqual([])
+    // It stays on the first meeting too; the topic points at its latest meeting.
+    expect(((await call(pm, 'GET', `/agendas/${ag1.id}`)).json() as Agenda).items.map((i) => i.discussionId)).toEqual([a.id])
     expect(await state(a.id)).toMatchObject({ state: 'scheduled', agendaId: ag2.id })
+    // Off the later meeting: back to the earlier one, still scheduled.
+    await put(pm, ag2.id, [])
+    expect(await state(a.id)).toMatchObject({ state: 'scheduled', agendaId: ag1.id })
+    await put(pm, ag2.id, [a.id])
 
     await call(pm, 'POST', `/discussions/${b.id}/decide`, { decision: 'x' })
     const bad = await put(pm, ag2.id, [a.id, b.id])

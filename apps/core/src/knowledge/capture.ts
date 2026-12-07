@@ -80,6 +80,7 @@ export const CAPTURE_TYPE: Record<KnowledgeCaptureKind, KnowledgeType> = {
   code: 'fact',
   tests: 'document',
   decision: 'decision',
+  open_question: 'decision',
 }
 /** Title prefixes the AI is asked to keep (Thai first, as the knowledge base is). */
 export const CAPTURE_LABEL: Record<KnowledgeCaptureKind, string> = {
@@ -88,6 +89,7 @@ export const CAPTURE_LABEL: Record<KnowledgeCaptureKind, string> = {
   code: 'โมดูลและแนวทางโค้ด',
   tests: 'ชุดกรณีทดสอบ',
   decision: 'ข้อตัดสินใจ',
+  open_question: 'ประเด็นเปิด',
 }
 const WHAT: Record<KnowledgeCaptureKind, string> = {
   requirements: 'the feature requirements as signed off (scope, rules, what is out of scope), as a requirements entry for the feature',
@@ -95,6 +97,7 @@ const WHAT: Record<KnowledgeCaptureKind, string> = {
   code: 'what the merged change means for the changed modules (an updated version of each module entry it changes) and any new conventions the developer used; cite the changed files',
   tests: 'the feature\'s test case set (the regression suite): each case with its steps and expected result, as they passed',
   decision: 'each decision (an answer to a question, a send-back and why, a PM decision) with its reason, grouped by topic in ข้อตัดสินใจ entries',
+  open_question: 'not used on work items (a topic\'s ประเด็นเปิด summary, 1.58)',
 }
 
 // ---------- triggers ----------
@@ -602,7 +605,7 @@ async function setCaptures(
 /** Every entry cites its work item and task, and a merged change's files at the merged commit. */
 function captureSources(caps: CaptureRow[], repoFiles: Map<string, { repo: string; path: string; commit?: string }[]>, aiFiles: { repo: string; path: string }[]): KnowledgeSource[] {
   const out: KnowledgeSource[] = []
-  for (const c of caps) out.push(c.taskId ? { workItemId: c.workItemId, taskId: c.taskId } : { workItemId: c.workItemId })
+  for (const c of caps) if (c.workItemId) out.push(c.taskId ? { workItemId: c.workItemId, taskId: c.taskId } : { workItemId: c.workItemId })
   const known = caps.flatMap((c) => repoFiles.get(c.id) ?? [])
   // The AI may narrow the files to those that matter, never cite files the change did not touch.
   const picked = aiFiles.length ? known.filter((f) => aiFiles.some((a) => a.repo.toLowerCase() === f.repo.toLowerCase() && a.path === f.path)) : known
@@ -620,7 +623,7 @@ function fullSources(caps: CaptureRow[], sources: KnowledgeSource[], provenance:
   return caps.every((c) => {
     const p = provenance.get(c.id)
     if (!p || p.requesterText) return false
-    if (!sources.some((s) => 'workItemId' in s && s.workItemId === c.workItemId)) return false
+    if (!c.workItemId || !sources.some((s) => 'workItemId' in s && s.workItemId === c.workItemId)) return false
     if (c.taskId && !sources.some((s) => 'taskId' in s && s.taskId === c.taskId)) return false
     switch (c.kind as KnowledgeCaptureKind) {
       case 'requirements':
@@ -634,6 +637,8 @@ function fullSources(caps: CaptureRow[], sources: KnowledgeSource[], provenance:
         return p.qcStaffResults > 0 && p.qcEntries >= 2
       case 'decision':
         return p.decidedByStaff
+      case 'open_question':
+        return false
     }
   })
 }
@@ -688,6 +693,7 @@ export async function listCaptures(db: Db, me: Me, workItemId: string): Promise<
       id: c.id,
       projectId: c.projectId,
       workItemId: c.workItemId,
+      discussionId: c.discussionId,
       taskId: c.taskId,
       taskTitle: tdef?.title ?? null,
       stepKey: task?.stepKey ?? null,
@@ -708,7 +714,8 @@ export async function listCaptures(db: Db, me: Me, workItemId: string): Promise<
 
 async function lockDrafted(ctx: WorkCtx, me: Me, id: string): Promise<CaptureRow> {
   const [c] = await ctx.tx.select().from(knowledgeCaptures).where(eq(knowledgeCaptures.id, id)).for('update')
-  if (!c || !me.isStaff || !(await canSeeProject(ctx.tx, me, c.projectId))) throw notFound()
+  // A topic's decision record (1.58) is decided on the topic page (discussions/decision-records.ts).
+  if (!c || !c.workItemId || !me.isStaff || !(await canSeeProject(ctx.tx, me, c.projectId))) throw notFound()
   const [item] = await ctx.tx.select().from(workItems).where(eq(workItems.id, c.workItemId))
   const def = item ? await definitionOf(ctx.tx, item) : null
   const [task] = c.taskId ? await ctx.tx.select({ stepKey: tasks.stepKey, assigneeId: tasks.assigneeId }).from(tasks).where(eq(tasks.id, c.taskId)) : []
@@ -724,6 +731,7 @@ async function lockDrafted(ctx: WorkCtx, me: Me, id: string): Promise<CaptureRow
  * AI, or the item became sensitive (a sensitive defect, the patient-data or access floor) after the draft was written.
  */
 async function blockedNow(tx: Tx, c: CaptureRow): Promise<'no_ai' | 'sensitive' | null> {
+  if (!c.workItemId) return 'no_ai'
   const [row] = await tx.select({ item: workItems, noAi: projects.noAi }).from(workItems).innerJoin(projects, eq(projects.id, workItems.projectId)).where(eq(workItems.id, c.workItemId))
   if (!row || row.noAi) return 'no_ai'
   return (await sensitiveItem(tx, row.item, await definitionOf(tx, row.item))) ? 'sensitive' : null

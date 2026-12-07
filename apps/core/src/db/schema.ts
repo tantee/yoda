@@ -11,6 +11,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  real,
   primaryKey,
   text,
   timestamp,
@@ -28,6 +29,7 @@ import {
   CoordinatorLogKind,
   CoordinatorSignal,
   KnowledgeCaptureKind,
+  DecisionState,
   KnowledgeCaptureState,
   KudosKind,
   type KudosTag,
@@ -134,6 +136,8 @@ import {
   type CoordinatorParams,
   type SendBackState,
   type DevProfile,
+  type AgendaItemOption,
+  type Deck,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -971,6 +975,8 @@ export const attachments = pgTable(
      * then the task's result file when the run's result is accepted, removed when it is not.
      */
     runId: uuid('run_id').references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
+    /** A file of a discussion topic (1.58): a deck may show it (an image) or read it (its text). */
+    discussionId: uuid('discussion_id').references((): AnyPgColumn => discussions.id, { onDelete: 'set null' }),
   },
   (t) => [
     check('attachments_owner_check', sql`${t.projectId} is not null or ${t.conversationId} is not null`),
@@ -1009,6 +1015,13 @@ export const knowledgeEntries = pgTable(
     dueReason: text('due_reason'),
     /** A proposed new version (a draft in its own lineage): the live entry it would replace once accepted. */
     supersedesId: uuid('supersedes_id').references((): AnyPgColumn => knowledgeEntries.id, { onDelete: 'set null' }),
+    /** Decision records (1.58): the topic (ประเด็นหารือ) the entry records. */
+    discussionId: uuid('discussion_id').references((): AnyPgColumn => discussions.id, { onDelete: 'set null' }),
+    /** `active` / `open` (ประเด็นเปิด) / `superseded` for decision records; null for other entries. */
+    decisionState: text('decision_state'),
+    /** The decision record that replaced this one (แทนที่ข้อตัดสินใจเดิม), and when. */
+    replacedById: uuid('replaced_by_id').references((): AnyPgColumn => knowledgeEntries.id, { onDelete: 'set null' }),
+    replacedAt: timestamp('replaced_at', { withTimezone: true }),
   },
   (t) => [
     check('knowledge_entries_scope_check', sql`${t.scope} in (${list(KnowledgeScope.options)})`),
@@ -1028,6 +1041,8 @@ export const knowledgeEntries = pgTable(
     index('knowledge_entries_title_trgm_idx').using('gin', t.title.op('gin_trgm_ops')),
     index('knowledge_entries_body_trgm_idx').using('gin', t.body.op('gin_trgm_ops')),
     index('knowledge_entries_supersedes_idx').on(t.supersedesId).where(sql`${t.supersedesId} is not null`),
+    index('knowledge_entries_discussion_idx').on(t.discussionId).where(sql`${t.discussionId} is not null`),
+    check('knowledge_entries_decision_state_check', sql`${t.decisionState} is null or ${t.decisionState} in (${list(DecisionState.options)})`),
   ],
 )
 
@@ -1045,9 +1060,9 @@ export const knowledgeCaptures = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
-    workItemId: uuid('work_item_id')
-      .notNull()
-      .references(() => workItems.id, { onDelete: 'cascade' }),
+    /** Null for a topic's decision record (1.58), which has `discussion_id` instead. */
+    workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'cascade' }),
+    discussionId: uuid('discussion_id').references((): AnyPgColumn => discussions.id, { onDelete: 'cascade' }),
     /** The task whose acceptance captured (its role decides who confirms); null for decisions and merges without one. */
     taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
     kind: text('kind').notNull(),
@@ -1075,6 +1090,8 @@ export const knowledgeCaptures = pgTable(
     check('knowledge_captures_state_check', sql`${t.state} in (${list(KnowledgeCaptureState.options)})`),
     check('knowledge_captures_confidence_check', sql`${t.confidence} is null or ${t.confidence} in ('high', 'medium', 'low')`),
     unique('knowledge_captures_source_unique').on(t.workItemId, t.kind, t.sourceRef),
+    unique('knowledge_captures_topic_source_unique').on(t.discussionId, t.kind, t.sourceRef),
+    check('knowledge_captures_owner_check', sql`${t.workItemId} is not null or ${t.discussionId} is not null`),
     index('knowledge_captures_entry_idx').on(t.entryId).where(sql`${t.entryId} is not null`),
     index('knowledge_captures_queued_idx').on(t.workItemId).where(sql`${t.state} = 'queued'`),
     index('knowledge_captures_called_idx').on(t.projectId, t.calledAt).where(sql`${t.calledAt} is not null`),
@@ -1335,6 +1352,14 @@ export const agendas = pgTable('agendas', {
   createdBy: uuid('created_by')
     .notNull()
     .references(() => people.id),
+  /** Who is invited (1.58): people ids, no foreign key (a removed person just drops off the list). */
+  attendeeIds: uuid('attendee_ids').array().notNull().default(sql`'{}'::uuid[]`),
+  /**
+   * Who chairs the meeting (1.58): its creator unless an agenda editor names another member of staff. A chair manages
+   * the actions and decision records of the meeting's topics only where they are also a PM or the lead of the topic's
+   * stream (`canManageActions`): chairing never grants more than the person already has.
+   */
+  chairId: uuid('chair_id').references(() => people.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
@@ -1360,6 +1385,15 @@ export const discussions = pgTable(
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     agendaId: uuid('agenda_id').references(() => agendas.id, { onDelete: 'set null' }),
     agendaPosition: integer('agenda_position'),
+    /** Finished by a person with a reason (1.58): a topic otherwise counts as finished once its actions are done. */
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    closedBy: uuid('closed_by').references(() => people.id, { onDelete: 'set null' }),
+    closeReason: text('close_reason'),
+    /** The AI was asked to propose actions (1.58) and has not answered yet. */
+    actionsRequestedAt: timestamp('actions_requested_at', { withTimezone: true }),
+    /** AI action-proposal runs today (Bangkok day `actionRunsDay`): capped per topic per day (1.58). */
+    actionRunsDay: date('action_runs_day', { mode: 'string' }),
+    actionRuns: integer('action_runs').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1368,6 +1402,122 @@ export const discussions = pgTable(
     check('discussions_priority_check', sql`${t.priority} in (${list(Priority.options)})`),
     index('discussions_work_item_state_idx').on(t.workItemId, t.state),
     index('discussions_project_state_idx').on(t.projectId, t.state),
+  ],
+)
+
+/**
+ * A discussion topic on one meeting (1.58): a topic can be on several meetings (continued, deferred), each time with
+ * what the meeting needs (summary, options with votes, positions, the decision asked, the time to allow), then the
+ * minutes and outcome; and its deck (state here, versions in `agenda_deck_versions`). `discussions.agenda_id` stays
+ * the latest meeting the topic was put on.
+ */
+export const agendaItems = pgTable(
+  'agenda_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    agendaId: uuid('agenda_id')
+      .notNull()
+      .references(() => agendas.id, { onDelete: 'cascade' }),
+    discussionId: uuid('discussion_id')
+      .notNull()
+      .references(() => discussions.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull().default(0),
+    summary: text('summary').notNull().default(''),
+    options: jsonb('options').$type<AgendaItemOption[]>().notNull().default(sql`'[]'::jsonb`),
+    positions: text('positions').notNull().default(''),
+    decisionNeeded: text('decision_needed').notNull().default(''),
+    minutesAllowed: integer('minutes_allowed').notNull().default(15),
+    notes: text('notes').notNull().default(''),
+    outcome: text('outcome'),
+    deckState: text('deck_state').notNull().default('none'),
+    /** The AI run asked for: one slide (its key) or the whole deck (null), with the person's instruction. */
+    deckRequest: jsonb('deck_request').$type<{ slideKey: string | null; instruction: string; by: string | null }>(),
+    deckRequestedAt: timestamp('deck_requested_at', { withTimezone: true }),
+    deckReason: text('deck_reason'),
+    deckFailClass: text('deck_fail_class'),
+    deckFailureId: uuid('deck_failure_id'),
+    /** AI runs today (Bangkok day `deck_runs_day`), at most DECK_DAILY_RUNS. */
+    deckRunsDay: text('deck_runs_day'),
+    deckRuns: integer('deck_runs').notNull().default(0),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('agenda_items_agenda_discussion').on(t.agendaId, t.discussionId),
+    index('agenda_items_discussion_idx').on(t.discussionId),
+    check('agenda_items_outcome_check', sql`${t.outcome} in ('decided', 'continued', 'deferred', 'dropped')`),
+    check('agenda_items_deck_state_check', sql`${t.deckState} in ('none', 'pending', 'ready', 'failed')`),
+    check('agenda_items_minutes_check', sql`${t.minutesAllowed} between 5 and 180`),
+  ],
+)
+
+/** Every version of an agenda item's deck (1.58): the newest is the current one; older ones can be restored. */
+export const agendaDeckVersions = pgTable(
+  'agenda_deck_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    agendaItemId: uuid('agenda_item_id')
+      .notNull()
+      .references(() => agendaItems.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    deck: jsonb('deck').$type<Deck>().notNull(),
+    origin: text('origin').notNull(),
+    /** A plain deck: why it is not the AI one. */
+    reason: text('reason'),
+    model: text('model'),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('agenda_deck_versions_item_version').on(t.agendaItemId, t.version),
+    check('agenda_deck_versions_origin_check', sql`${t.origin} in ('ai', 'plain', 'person', 'restore')`),
+  ],
+)
+
+/**
+ * An action a topic or a meeting leads to (1.58): proposed by the AI from the decision and the minutes (or added by a
+ * person), confirmed by a person, then tracked to done. See `@yoda/shared` topic-actions for the kinds.
+ */
+export const topicActions = pgTable(
+  'topic_actions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    discussionId: uuid('discussion_id')
+      .notNull()
+      .references(() => discussions.id, { onDelete: 'cascade' }),
+    agendaId: uuid('agenda_id').references(() => agendas.id, { onDelete: 'set null' }),
+    agendaItemId: uuid('agenda_item_id').references(() => agendaItems.id, { onDelete: 'set null' }),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    title: text('title').notNull(),
+    details: text('details').notNull().default(''),
+    ownerId: uuid('owner_id').references(() => people.id, { onDelete: 'set null' }),
+    dueDate: text('due_date'),
+    workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
+    templateKey: text('template_key'),
+    followDiscussionId: uuid('follow_discussion_id').references((): AnyPgColumn => discussions.id, { onDelete: 'set null' }),
+    knowledgeId: uuid('knowledge_id').references(() => knowledgeEntries.id, { onDelete: 'set null' }),
+    state: text('state').notNull().default('proposed'),
+    source: text('source').notNull(),
+    confidence: real('confidence'),
+    autoNote: text('auto_note'),
+    closedReason: text('closed_reason'),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    confirmedBy: uuid('confirmed_by').references(() => people.id, { onDelete: 'set null' }),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    overdueNotifiedAt: timestamp('overdue_notified_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('topic_actions_discussion_idx').on(t.discussionId),
+    index('topic_actions_owner_open_idx').on(t.ownerId).where(sql`${t.state} = 'open'`),
+    index('topic_actions_agenda_idx').on(t.agendaId),
+    check('topic_actions_kind_check', sql`${t.kind} in ('work_item', 'task', 'topic', 'todo', 'knowledge')`),
+    check('topic_actions_state_check', sql`${t.state} in ('proposed', 'open', 'done', 'cancelled', 'rejected')`),
+    check('topic_actions_source_check', sql`${t.source} in ('ai', 'person')`),
   ],
 )
 

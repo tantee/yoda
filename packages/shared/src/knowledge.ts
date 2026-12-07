@@ -30,6 +30,8 @@ export const KnowledgeSource = z.union([
   z.object({ knowledgeId: uuid }),
   /** The work item (and task) an entry captured during work comes from (knowledge capture, 1.49). */
   z.object({ workItemId: uuid, taskId: uuid.optional() }),
+  /** The topic (ประเด็นหารือ) a decision record comes from, and the meeting agenda item it was decided in (1.58). */
+  z.object({ discussionId: uuid, agendaItemId: uuid.optional() }),
 ])
 export type KnowledgeSource = z.infer<typeof KnowledgeSource>
 export const KnowledgeSources = z.array(KnowledgeSource).max(30)
@@ -42,8 +44,9 @@ export const KnowledgeSources = z.array(KnowledgeSource).max(30)
  * - `code`: the code merged (on the code-change task) → entries for the changed modules and new conventions.
  * - `tests`: tests passed → the feature's test case set (the regression suite).
  * - `decision`: ข้อตัดสินใจ entries.
+ * - `open_question`: a ประเด็นเปิด summary of a topic still undecided after a meeting (1.58), marked not decided.
  */
-export const KnowledgeCaptureKind = z.enum(['requirements', 'design', 'code', 'tests', 'decision'])
+export const KnowledgeCaptureKind = z.enum(['requirements', 'design', 'code', 'tests', 'decision', 'open_question'])
 export type KnowledgeCaptureKind = z.infer<typeof KnowledgeCaptureKind>
 /** The kinds a workflow task may name (decisions are not tied to a task). */
 export const TaskCaptureKind = z.enum(['requirements', 'design', 'code', 'tests'])
@@ -68,6 +71,13 @@ export type KnowledgeDueReason = z.infer<typeof KnowledgeDueReason>
 export const KNOWLEDGE_REVIEW_DAYS = 90
 export const KNOWLEDGE_REVIEW_DAYS_MIN = 7
 export const KNOWLEDGE_REVIEW_DAYS_MAX = 730
+
+/**
+ * A decision record's standing (1.58): `active` (the decision holds), `open` (a ประเด็นเปิด summary: not decided),
+ * `superseded` (a later decision on the same question replaced it: `replacedById`). Null for other entries.
+ */
+export const DecisionState = z.enum(['active', 'open', 'superseded'])
+export type DecisionState = z.infer<typeof DecisionState>
 
 export const KnowledgeEntry = z.object({
   id: uuid,
@@ -96,6 +106,11 @@ export const KnowledgeEntry = z.object({
   supersedesId: uuid.nullable().default(null),
   /** Confirmed and due for review ("may be out of date"), and why; null when not due. */
   due: KnowledgeDueReason.nullable().default(null),
+  /** Decision records (1.58): the topic it records, its standing, and the entry that replaced it. */
+  discussionId: uuid.nullable().default(null),
+  decisionState: DecisionState.nullable().default(null),
+  replacedById: uuid.nullable().default(null),
+  replacedAt: z.string().nullable().default(null),
 })
 export type KnowledgeEntry = z.infer<typeof KnowledgeEntry>
 
@@ -137,7 +152,9 @@ export type KnowledgeUpdate = z.infer<typeof KnowledgeUpdate>
 export const KnowledgeCaptureView = z.object({
   id: uuid,
   projectId: uuid,
-  workItemId: uuid,
+  /** Null for a topic's decision record (1.58: `discussionId`). */
+  workItemId: uuid.nullable(),
+  discussionId: uuid.nullable().default(null),
   taskId: uuid.nullable(),
   taskTitle: z.object({ th: z.string(), en: z.string() }).nullable(),
   stepKey: z.string().nullable(),

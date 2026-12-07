@@ -3,7 +3,7 @@ import type { Attachment } from '@yoda/shared'
 import { validateUpload } from '~/utils/upload'
 
 /** With `conversationId` the file goes into that conversation (requesters); otherwise into the project. */
-const props = defineProps<{ projectId?: string; conversationId?: string; workItemId?: string; taskId?: string }>()
+const props = defineProps<{ projectId?: string; conversationId?: string; workItemId?: string; taskId?: string; discussionId?: string }>()
 const emit = defineEmits<{ uploaded: [Attachment] }>()
 
 const { t } = useI18n()
@@ -29,7 +29,7 @@ async function send(files: FileList | File[] | null | undefined) {
   try {
     const a = props.conversationId
       ? await uploadToConversation(props.conversationId, file, { noAi: noAi.value })
-      : await upload(props.projectId!, file, { workItemId: props.workItemId, taskId: props.taskId, noAi: noAi.value })
+      : await upload(props.projectId!, file, { workItemId: props.workItemId, taskId: props.taskId, discussionId: props.discussionId, noAi: noAi.value })
     done.value = `${t('knowledge.uploaded')}: ${a.fileName}`
     emit('uploaded', a)
   } catch (e) {

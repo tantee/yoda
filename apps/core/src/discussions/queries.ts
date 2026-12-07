@@ -108,6 +108,8 @@ async function select(db: Conn, me: Me, where: SQL | undefined, order: SQL[]): P
       decidedByName: names.decidedByName,
       decidedAt: d.decidedAt?.toISOString() ?? null,
       agendaId: d.agendaId,
+    closedAt: d.closedAt?.toISOString() ?? null,
+    closeReason: d.closeReason,
       voteCounts: s?.votes ?? {},
       myVote: s?.myVote ?? null,
       responseCount: s?.total ?? 0,

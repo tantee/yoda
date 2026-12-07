@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Discussion, DiscussionResponse, ProjectDetail } from '@yoda/shared'
+import type { AgendaItem, Discussion, DiscussionResponse, ProjectDetail, RelatedDecision } from '@yoda/shared'
 import { votersByOption } from '~/utils/discussions'
 
 const { t } = useI18n()
@@ -25,6 +25,17 @@ const withdrawError = ref('')
 const reason = ref('')
 const responses = ref<{ load: () => Promise<void>; vote: (key: string) => Promise<boolean> } | null>(null)
 const voters = ref<Record<string, string[]>>({})
+// Meetings, deck, actions and decision knowledge (1.58).
+const meetings = ref<AgendaItem[]>([])
+const related = ref<RelatedDecision[]>([])
+const files = ref<{ id: string; fileName: string; contentType: string; noAi: boolean; image: boolean }[]>([])
+const addAgendaOpen = ref(false)
+const canEditAgendas = useCanEditAgendas()
+const { download } = useUpload()
+const router = useRouter()
+/** The meeting the topic is on now (its newest item still without an outcome): "decided in this meeting". */
+const openMeeting = computed(() => meetings.value.find(m => !m.outcome) ?? null)
+const canEditMeetings = computed(() => canEditAgendas.value || isAdmin.value || isPm.value || d.value?.raisedById === me.value?.id)
 
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
 const isAdmin = computed(() => !!me.value?.isAdmin)
@@ -51,12 +62,27 @@ async function load() {
       }
     }
     void responses.value?.load()
+    void loadMore()
   } catch (e) {
     if (mine !== seq) return
     notFound.value = errorKey(e) === 'errors.notFound'
     loadError.value = t(errorKey(e))
     loadFailure.value = e
   }
+}
+async function loadMore() {
+  const [m, r, f] = await Promise.all([
+    api<AgendaItem[]>(`/discussions/${id}/agenda-items`).catch(() => meetings.value),
+    api<RelatedDecision[]>(`/discussions/${id}/related-decisions`).catch(() => related.value),
+    api<typeof files.value>(`/discussions/${id}/files`).catch(() => files.value),
+  ])
+  meetings.value = m
+  related.value = r
+  files.value = f
+}
+async function added(item: AgendaItem) {
+  await load()
+  if (item.deckState !== 'none') await router.push(`/agenda-items/${item.id}/deck`)
 }
 let timer: ReturnType<typeof setTimeout> | null = null
 function loadSoon() {
@@ -143,6 +169,7 @@ async function saved() {
           <PriorityMark :priority="d.priority" />
         </template>
         <template #actions>
+          <v-btn v-if="undecided && canEditAgendas" variant="outlined" prepend-icon="mdi-calendar-plus" data-testid="add-agenda-btn" @click="addAgendaOpen = true">{{ t('topicAgenda.add') }}</v-btn>
           <v-btn v-if="canDecide" color="primary" prepend-icon="mdi-gavel" data-testid="decide-btn" @click="decideOpen = true">{{ t('discussions.decide.button') }}</v-btn>
           <v-menu v-if="canEdit" location="bottom end">
             <template #activator="{ props: act }">
@@ -162,6 +189,7 @@ async function saved() {
       </PageHeader>
 
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" data-testid="action-error">{{ error }}</v-alert>
+      <DiscussionsRelatedDecisions v-if="undecided" :items="related" />
 
       <div class="disc-layout">
         <div class="disc-main">
@@ -189,6 +217,9 @@ async function saved() {
             </section>
           </template>
 
+          <DiscussionsActionsCard v-if="d.state === 'decided' || meetings.some(m => m.notes.trim())" :discussion="d" :meeting-item-id="meetings[0]?.id ?? null" class="mb-4" @changed="load" />
+          <DiscussionsDecisionRecordCard v-if="d.projectId || d.state === 'decided'" :discussion="d" :related="related" class="mb-4" @changed="load" />
+
           <DiscussionsResponses ref="responses" :discussion="d" :can-respond="undecided" @changed="load" @loaded="onResponses" />
         </div>
 
@@ -205,20 +236,32 @@ async function saved() {
                 <dt>{{ t('discussions.workItem') }}</dt>
                 <dd><NuxtLink :to="`/work-items/${d.workItemId}`" data-testid="work-item-link">{{ d.workItemTitle }}</NuxtLink></dd>
               </template>
-              <template v-if="d.agendaId">
-                <dt>{{ t('discussions.side.agenda') }}</dt>
-                <dd><NuxtLink :to="`/agendas/${d.agendaId}`">{{ t('discussions.onAgenda') }}</NuxtLink></dd>
-              </template>
               <dt>{{ t('discussions.side.raisedBy') }}</dt>
               <dd>{{ d.raisedByName }}</dd>
               <dt>{{ t('discussions.side.created') }}</dt>
               <dd>{{ fmt(d.createdAt) }}</dd>
             </dl>
           </v-card>
+          <DiscussionsMeetingsCard :items="meetings" :can-edit="canEditMeetings" class="mt-4" @changed="load" />
+          <v-card v-if="d.projectId" class="mt-4" data-testid="topic-files">
+            <div class="card-head"><h2>{{ t('topicAgenda.files') }}</h2></div>
+            <div class="card-body">
+              <p class="text-caption text-medium-emphasis">{{ t('topicAgenda.filesHint') }}</p>
+              <ul v-if="files.length" class="files-list">
+                <li v-for="f in files" :key="f.id">
+                  <v-icon :icon="f.image ? 'mdi-image-outline' : 'mdi-file-outline'" size="16" aria-hidden="true" />
+                  <a href="#" @click.prevent="download(f.id, f.fileName)">{{ f.fileName }}</a>
+                  <v-chip v-if="f.noAi" size="x-small" variant="outlined" class="ml-1">{{ t('topicAgenda.noAi') }}</v-chip>
+                </li>
+              </ul>
+              <AttachmentUpload v-if="undecided || d.state === 'decided'" :project-id="d.projectId" :discussion-id="d.id" @uploaded="loadMore" />
+            </div>
+          </v-card>
         </aside>
       </div>
 
-      <DiscussionsDecideDialog v-model="decideOpen" :discussion="d" @decided="load" />
+      <DiscussionsDecideDialog v-model="decideOpen" :discussion="d" :agenda-item-id="openMeeting?.id ?? null" :meeting-title="openMeeting?.agendaTitle ?? null" @decided="load" />
+      <DiscussionsAddToAgendaDialog v-model="addAgendaOpen" :discussion="d" @added="added" />
       <ConfirmDialog
         v-model="withdrawOpen"
         :title="t('discussions.withdraw.titleNamed', { question: d.question })"
@@ -257,4 +300,5 @@ async function saved() {
 .side-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: .875rem; }
 .side-list dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .side-list dd { margin: 0; overflow-wrap: anywhere; }
+.files-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; font-size: .875rem; }
 </style>

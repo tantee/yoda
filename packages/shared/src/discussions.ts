@@ -52,6 +52,9 @@ export const Discussion = z.object({
   decidedByName: z.string().nullable(),
   decidedAt: z.string().nullable(),
   agendaId: uuid.nullable(),
+  /** Finished by a person with a reason (1.58), whatever its actions. */
+  closedAt: z.string().nullable().default(null),
+  closeReason: z.string().nullable().default(null),
   voteCounts: z.record(z.number().int()),
   myVote: z.string().nullable(),
   responseCount: z.number().int(),
@@ -108,6 +111,8 @@ export type DiscussionResponseCreate = z.infer<typeof DiscussionResponseCreate>
 export const DiscussionDecide = z.object({
   decision: z.string().trim().min(1).max(10000),
   optionKey: z.string().optional(),
+  /** Decided in this meeting (1.58): its agenda item's outcome becomes `decided`. */
+  agendaItemId: uuid.optional(),
 })
 export type DiscussionDecide = z.infer<typeof DiscussionDecide>
 
@@ -122,14 +127,24 @@ export const Agenda = z.object({
   title: z.string(),
   meetingAt: z.string(),
   createdById: uuid,
+  /** Who chairs it (1.58): the creator unless an agenda editor named another member of staff; null if they left. */
+  chairId: uuid.nullable().default(null),
+  chairName: z.string().nullable().default(null),
+  /** Who is invited (1.58). */
+  attendees: z.array(z.object({ id: uuid, name: z.string() })).default([]),
   items: z.array(
     z.object({
       discussionId: uuid,
+      /** The agenda item (1.58): its summary, minutes and deck. */
+      agendaItemId: uuid,
       position: z.number().int(),
       question: z.string(),
       projectName: z.string().nullable(),
       state: DiscussionState,
       priority: Priority,
+      minutesAllowed: z.number().int(),
+      outcome: z.enum(['decided', 'continued', 'deferred', 'dropped']).nullable(),
+      deckState: z.enum(['none', 'pending', 'ready', 'failed']),
     }),
   ),
   createdAt: z.string(),
@@ -139,8 +154,15 @@ export type Agenda = z.infer<typeof Agenda>
 export const AgendaCreate = z.object({
   title: z.string().trim().min(1).max(200),
   meetingAt: z.string().datetime({ offset: true }),
+  attendeeIds: z.array(uuid).max(100).default([]),
+  /** The chair (1.58); the creator when left out. */
+  chairId: uuid.optional(),
 })
 export type AgendaCreate = z.infer<typeof AgendaCreate>
+
+/** `PUT /agendas/:id/chair` (1.58): names the meeting's chair (a member of staff). */
+export const AgendaChairPut = z.object({ chairId: uuid })
+export type AgendaChairPut = z.infer<typeof AgendaChairPut>
 
 export const AgendaItemsPut = z.object({ discussionIds: z.array(uuid).max(50) })
 export type AgendaItemsPut = z.infer<typeof AgendaItemsPut>

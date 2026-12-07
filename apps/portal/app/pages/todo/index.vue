@@ -186,6 +186,7 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
       </template>
     </PageHeader>
     <MeMonthCard />
+    <MeActionsCard />
 
     <ErrorState v-if="loadError && !todo" :error="loadFailure" class="mb-4" data-testid="load-error" @retry="load" />
     <v-alert v-else-if="loadError" type="error" class="mb-4" data-testid="load-error">{{ loadError }}</v-alert>

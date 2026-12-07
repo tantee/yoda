@@ -6,7 +6,13 @@ import { voteShares } from '~/utils/discussions'
  * Record the decision (proposal §8.5): the options as cards with their pros / cons and votes to pick from (or
  * none), and the decision text (required, checked on submit).
  */
-const props = defineProps<{ modelValue: boolean; discussion: Discussion }>()
+const props = defineProps<{
+  modelValue: boolean
+  discussion: Discussion
+  /** Decided in this meeting (1.58): the agenda item whose outcome becomes `decided`. */
+  agendaItemId?: string | null
+  meetingTitle?: string | null
+}>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; decided: [] }>()
 const { t } = useI18n()
 const api = useApi()
@@ -16,12 +22,14 @@ const decision = ref('')
 const busy = ref(false)
 const error = ref('')
 const tried = ref(false)
+const inMeeting = ref(true)
 const shares = computed(() => voteShares(props.discussion))
 const dirty = computed(() => !!decision.value.trim() || !!optionKey.value)
 
 watch(() => props.modelValue, (open) => {
   if (!open) return
   optionKey.value = null
+  inMeeting.value = true
   decision.value = ''
   error.value = ''
   tried.value = false
@@ -35,7 +43,11 @@ async function submit() {
   try {
     await api(`/discussions/${props.discussion.id}/decide`, {
       method: 'POST',
-      body: { decision: decision.value.trim(), ...(optionKey.value ? { optionKey: optionKey.value } : {}) },
+      body: {
+        decision: decision.value.trim(),
+        ...(optionKey.value ? { optionKey: optionKey.value } : {}),
+        ...(inMeeting.value && props.agendaItemId ? { agendaItemId: props.agendaItemId } : {}),
+      },
     })
     emit('update:modelValue', false)
     emit('decided')
@@ -99,6 +111,8 @@ async function submit() {
       :error-messages="tried && !decision.trim() ? [t('discussions.decide.textMissing')] : []"
       data-testid="decide-text"
     />
+    <v-checkbox v-if="agendaItemId" v-model="inMeeting" :label="t('topicAgenda.decidedIn', { title: meetingTitle ?? '' })" density="compact" hide-details class="mt-2" data-testid="decide-in-meeting" />
+    <p class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('topicActions.afterDecide') }}</p>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</v-btn>
       <v-btn color="primary" variant="flat" :loading="busy" data-testid="decide-submit" @click="submit">{{ t('discussions.decide.submit') }}</v-btn>

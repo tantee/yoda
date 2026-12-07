@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -44,10 +44,16 @@ export const JOB_NAMES: readonly JobName[] = [
   'coordinator-tick',
   'coordinator-sweep',
   'coordinator-digest',
+  'agenda-deck',
+  'topic-actions',
+  'topic-knowledge',
+  'topic-actions-overdue',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
 export const SCHEDULES: Partial<Record<JobName, string>> = {
+  // Actions from meetings past their due date (1.58): owner and chair are told once.
+  'topic-actions-overdue': '0 8 * * *',
   'secretary-sweep': '*/15 * * * *',
   'runner-lease-sweep': '* * * * *',
   'weekly-summary': '0 8 * * 1',
@@ -143,8 +149,13 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'coordinator-tick': 'stately',
   'coordinator-sweep': 'exclusive',
   'coordinator-digest': 'exclusive',
+  // One deck run per agenda item at a time (1.58): a second request while it runs is refused (`deck_pending`).
+  'agenda-deck': 'exclusive',
+  'topic-actions': 'exclusive',
+  'topic-knowledge': 'exclusive',
+  'topic-actions-overdue': 'exclusive',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6
@@ -159,6 +170,10 @@ const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit: number; retryBackof
   'notify-deliver': { retryLimit: NOTIFY_RETRY_LIMIT, retryBackoff: true, retryDelayMax: NOTIFY_RETRY_DELAY_MAX_SECONDS },
   // A task brief is never retried: a retry costs as much as the first try, and the page has the plain brief.
   'task-briefing': { retryLimit: 0 },
+  // A deck is never retried either: the failure is shown with its reason and a person asks again.
+  'agenda-deck': { retryLimit: 0 },
+  'topic-actions': { retryLimit: 0 },
+  'topic-knowledge': { retryLimit: 0 },
 }
 const queueOptions = (name: JobName) => ({ ...QUEUE_OPTIONS, ...QUEUE_OVERRIDES[name] })
 /** Retries after the first attempt for jobs of `name`. */
@@ -235,7 +250,7 @@ export class InlineJobQueue implements JobQueue {
    * Jobs the inline queue drops unless a test includes them: the chat's AI housekeeping after a reply (title and
    * rolling summary) is one more model call, which would shift every scripted model's answers.
    */
-  static readonly INLINE_OPT_IN: readonly JobName[] = ['chat-maintain', 'knowledge-capture', 'task-briefing']
+  static readonly INLINE_OPT_IN: readonly JobName[] = ['chat-maintain', 'knowledge-capture', 'task-briefing', 'agenda-deck', 'topic-actions', 'topic-knowledge']
 
   async send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void | boolean> {
     if (this.opts.ignore?.includes(name)) return

@@ -52,6 +52,8 @@ const type = ref<KnowledgeType | null>(null)
 const status = ref<KnowledgeStatusFilter | null>(null)
 const repo = ref<string | null>(null)
 const author = ref<KnowledgeAuthor | null>(null)
+const decision = ref<'active' | 'open' | 'superseded' | null>(null)
+const decisionItems = computed(() => (['active', 'open', 'superseded'] as const).map(x => ({ title: t(`decisionRecords.state.${x}`), value: x })))
 const sort = ref<KnowledgeSort>('recent')
 const groupBy = ref<'type' | 'none'>('type')
 const shown = ref(PAGE)
@@ -137,7 +139,7 @@ onBeforeUnmount(() => {
   if (timer) clearTimeout(timer)
 })
 
-const filters = computed(() => ({ type: type.value, status: status.value, repo: repo.value, author: author.value }))
+const filters = computed(() => ({ type: type.value, status: status.value, repo: repo.value, author: author.value, decision: type.value === 'decision' ? decision.value : null }))
 const facets = computed(() => facetsOf(all.value))
 const filtered = computed(() => {
   // A search ranks by relevance; the filters still apply to its hits.
@@ -145,7 +147,7 @@ const filtered = computed(() => {
   const list = base.filter(e => matchesFilters(e, filters.value))
   return hits.value ? list : sortEntries(list, sort.value)
 })
-const anyFilter = computed(() => !!(type.value || status.value || repo.value || author.value || q.value?.trim()))
+const anyFilter = computed(() => !!(type.value || status.value || repo.value || author.value || (type.value === 'decision' && decision.value) || q.value?.trim()))
 const isProgressDraft = (e: KnowledgeEntry) => e.type === 'progress' && e.status === 'draft'
 /** AI drafts, proposed new versions and entries due for review (not the automatic progress notes). */
 const toReview = computed(() => sortEntries(all.value.filter(e => needsReview(e) && !isProgressDraft(e)), 'recent'))
@@ -192,6 +194,7 @@ function clearFilters() {
   status.value = null
   repo.value = null
   author.value = null
+  decision.value = null
 }
 function showReview() {
   clearFilters()
@@ -344,6 +347,7 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
         </div>
         <div class="kb__filters">
           <v-select v-model="type" :items="typeItems" :label="t('knowledge.type')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-type" />
+          <v-select v-if="type === 'decision'" v-model="decision" :items="decisionItems" :label="t('decisionRecords.filter')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-decision-state" />
           <v-select v-model="status" :items="statusItems" :label="t('knowledge.status')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-status" />
           <v-select v-if="repoItems.length" v-model="repo" :items="repoItems" :label="t('knowledge.list.repo')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-repo" />
           <v-select v-model="author" :items="authorItems" :label="t('knowledge.list.author')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-author" />

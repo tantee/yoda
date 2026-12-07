@@ -1,5 +1,6 @@
 import { LiveEvent } from '@yoda/shared'
 import type Keycloak from 'keycloak-js'
+import { devMockApi } from '~/utils/devMockApi'
 import { loginLocale } from '~/utils/loginLocale'
 import { requireKeycloak, sessionEnded } from '~/utils/session'
 import { parseSse, streamStep, type SseEvent } from '~/utils/sse'
@@ -95,6 +96,7 @@ export function sseConnection(path: string, onEvent: (e: SseEvent) => void, onRe
 
 /** Streams /api/stream for the component's lifetime (see `sseConnection`). */
 export function useLiveEvents(onEvent: (e: LiveEvent) => void, onReconnect?: () => void): void {
+  if (devMockApi()) return
   const conn = sseConnection(
     '/api/stream',
     (ev) => {

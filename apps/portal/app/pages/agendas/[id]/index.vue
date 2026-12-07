@@ -116,6 +116,16 @@ async function add() {
   await putItems(next)
 }
 const printPage = () => window.print()
+const { downloadPath } = useUpload()
+async function meetingPptx() {
+  error.value = ''
+  try {
+    await downloadPath(`/agendas/${id}/deck.pptx`, `${(agenda.value?.title ?? 'meeting').slice(0, 80)}.pptx`)
+  } catch (e) {
+    error.value = t((e as { key?: string }).key ?? 'errors.generic')
+  }
+}
+const totalMinutes = computed(() => agenda.value?.items.reduce((n, i) => n + (i.minutesAllowed ?? 0), 0) ?? 0)
 function openDelete() {
   deleteError.value = ''
   deleteOpen.value = true
@@ -149,7 +159,9 @@ async function deleteAgenda() {
         <PageHeader :title="agenda.title">
           <template #actions>
             <v-btn variant="outlined" prepend-icon="mdi-printer-outline" data-testid="print-btn" @click="printPage">{{ t('discussions.agenda.print') }}</v-btn>
-            <v-btn color="primary" prepend-icon="mdi-presentation" :to="`/agendas/${id}/present`" :disabled="!agenda.items.length" data-testid="present-btn">{{ t('discussions.agenda.present') }}</v-btn>
+            <v-btn variant="outlined" prepend-icon="mdi-microsoft-powerpoint" :disabled="!agenda.items.length" data-testid="meeting-pptx" @click="meetingPptx">PPTX</v-btn>
+            <v-btn variant="outlined" prepend-icon="mdi-presentation" :to="`/agendas/${id}/present`" :disabled="!agenda.items.length" data-testid="present-btn">{{ t('discussions.agenda.present') }}</v-btn>
+            <v-btn color="primary" prepend-icon="mdi-play" :to="`/agendas/${id}/slides`" :disabled="!agenda.items.length" data-testid="meeting-slides">{{ t('deck.meetingDeck') }}</v-btn>
             <v-menu v-if="canEdit" location="bottom end">
               <template #activator="{ props: act }">
                 <v-btn v-bind="act" icon="mdi-dots-horizontal" variant="outlined" size="small" :aria-label="t('discussions.more')" :title="t('discussions.more')" data-testid="agenda-more" />
@@ -162,6 +174,8 @@ async function deleteAgenda() {
           <template #meta>
             <span data-testid="agenda-when"><v-icon icon="mdi-calendar-clock-outline" size="16" aria-hidden="true" /> {{ fmt(agenda.meetingAt) }}</span>
             <span>{{ t('discussions.agenda.items', { n: agenda.items.length }) }}</span>
+            <span v-if="totalMinutes"><v-icon icon="mdi-timer-outline" size="16" aria-hidden="true" /> {{ t('topicAgenda.totalMinutes', { n: totalMinutes }) }}</span>
+            <span v-if="agenda.attendees?.length" data-testid="agenda-attendees-list"><v-icon icon="mdi-account-group-outline" size="16" aria-hidden="true" /> {{ agenda.attendees.map(a => a.name).join(', ') }}</span>
           </template>
         </PageHeader>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" data-testid="action-error">{{ error }}</v-alert>
@@ -200,6 +214,9 @@ async function deleteAgenda() {
                   <span class="text-caption text-medium-emphasis">{{ it.projectName ?? t('discussions.department') }}</span>
                   <PriorityMark :priority="it.priority" />
                   <StatusChip kind="discussion" :value="it.state" size="x-small" />
+                  <span v-if="it.minutesAllowed" class="text-caption text-medium-emphasis">{{ t('topicAgenda.minutesShort', { n: it.minutesAllowed }) }}</span>
+                  <v-chip v-if="it.outcome" size="x-small" variant="tonal">{{ t(`topicAgenda.outcome.${it.outcome}`) }}</v-chip>
+                  <NuxtLink v-if="it.agendaItemId" :to="`/agenda-items/${it.agendaItemId}/deck`" class="text-caption" data-testid="item-deck-link"><v-icon icon="mdi-presentation" size="14" aria-hidden="true" /> {{ it.deckState === 'pending' ? t('deck.preparing') : t('deck.open') }}</NuxtLink>
                 </div>
               </div>
               <v-menu v-if="canEdit" location="bottom end">
@@ -228,6 +245,7 @@ async function deleteAgenda() {
             <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="!addId" :loading="busy" data-testid="add-btn" @click="add">{{ t('discussions.agenda.addAction') }}</v-btn>
           </div>
         </v-card>
+        <DiscussionsMeetingActions v-if="viewer?.isStaff" class="mt-6" :agenda-id="id" />
         <AgentAgendaTasks v-if="viewer?.isStaff" class="mt-6" :agenda-id="id" :projects="agendaProjects" />
       </div>
 
