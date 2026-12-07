@@ -6,8 +6,8 @@ import type { FastifyRequest } from 'fastify'
 import { forbidden, HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
 import { departmentSettings, projects, settingsAudit } from '../db/schema.js'
-import { aboveDepartment, departmentCoordinator, getCoordinatorView, markRestart, projectCoordinator, queueProjectTicks, setPaused } from '../coordinator/service.js'
-import { answerQuestion, forwardQuestion, myQuestions, setPhaseHold } from '../coordinator/act.js'
+import { aboveDepartment, coordinatorTidy, departmentCoordinator, getCoordinatorView, markRestart, projectCoordinator, queueProjectTicks, setPaused } from '../coordinator/service.js'
+import { answerQuestion, forwardQuestion, giveBackPhase, myQuestions, setPhaseHold } from '../coordinator/act.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -60,6 +60,15 @@ export function coordinatorRoutes(app: FastifyInstance): void {
     })
   }
 
+  // A planner gives a phase a person took over back to the coordinator and the runners.
+  app.post('/work-items/:id/coordinator/phases/:phaseId/give-back', async (request) => {
+    requireStaff(request)
+    const { id, phaseId } = PhaseParams.parse(request.params)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => giveBackPhase(ctx, me, id, phaseId))
+    return getCoordinatorView(db(), me, id)
+  })
+
   // The coordinator's questions: answered (or handed to the PM) by the person asked, or a planner. Not while the
   // department's kill switch is on: nothing the coordinator set up is carried out then.
   app.post('/coordinator/questions/:id/answer', async (request) => {
@@ -68,8 +77,8 @@ export function coordinatorRoutes(app: FastifyInstance): void {
     const body = CoordinatorAnswerInput.parse(request.body ?? {})
     if ((await departmentCoordinator(db())).killSwitch) throw new HttpError(409, { error: 'invalid_state', reason: 'coordinator_stopped' })
     const me = request.me
-    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => answerQuestion(ctx, me, id, body))
-    return { ok: true }
+    // `withdrawn`: the question no longer applied (a move whose runner came back), so nothing was done.
+    return runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => answerQuestion(ctx, me, id, body))
   })
 
   app.post('/coordinator/questions/:id/forward', async (request) => {
@@ -115,6 +124,8 @@ export function coordinatorRoutes(app: FastifyInstance): void {
         await queueProjectTicks(ctx, id)
       }
     })
+    // Turned off: its questions are withdrawn and its holds end now, not at the next sweep.
+    await coordinatorTidy(app.deps, id)
     return ProjectCoordinatorView.parse({ project: await projectCoordinator(db(), id), department: await departmentCoordinator(db()), canManage: true })
   })
 
@@ -135,6 +146,7 @@ export function coordinatorRoutes(app: FastifyInstance): void {
       // Back on: the next sweep sends one summary per item, not what piled up while it was off.
       if (before.killSwitch && !body.killSwitch) await markRestart(tx, null)
     })
+    if (body.killSwitch) await coordinatorTidy(app.deps)
     return departmentCoordinator(db())
   })
 }

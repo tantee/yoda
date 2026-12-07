@@ -193,7 +193,14 @@ export const COORDINATOR_LIMITS = {
   /** An unanswered question is reminded after this many hours and moved to the PM after `escalateHours` (D5). */
   remindHours: 24,
   escalateHours: 48,
+  /** Stuck work recommends a person takes it over at this attempt (five rounds of changes) or failed checks. */
+  handOverAttempts: 6,
+  handOverChecks: 4,
 } as const
+
+/** What a person does to a phase on the coordinator's panel besides answering (logged as theirs). */
+export const CoordinatorPersonAction = z.enum(['take_over', 'give_back'])
+export type CoordinatorPersonAction = z.infer<typeof CoordinatorPersonAction>
 
 /** Why the coordinator asks. */
 export const CoordinatorAskReason = z.enum(['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used'])
@@ -207,10 +214,14 @@ export const CoordinatorAskState = z.enum(['open', 'queued', 'answered', 'withdr
 export type CoordinatorAskState = z.infer<typeof CoordinatorAskState>
 
 /** A split the AI drafted for a stuck phase: two smaller phases replacing it (plain text, shown as text). */
-export const CoordinatorSplitDraft = z.object({
-  first: z.object({ title: z.string().trim().min(1).max(200), scope: z.string().max(4000) }),
-  second: z.object({ title: z.string().trim().min(1).max(200), scope: z.string().max(4000) }),
+const SplitPart = z.object({
+  title: z.string().trim().min(1).max(200),
+  scope: z.string().max(4000),
+  /** This half's share of the phase's acceptance criteria and test cases. */
+  acceptance: z.string().max(8000).default(''),
+  testCases: z.string().max(8000).default(''),
 })
+export const CoordinatorSplitDraft = z.object({ first: SplitPart, second: SplitPart })
 export type CoordinatorSplitDraft = z.infer<typeof CoordinatorSplitDraft>
 
 /** A question the coordinator asked a person (D5: never resolves itself; reminded at 24 h, moved to the PM at 48 h). */
@@ -240,12 +251,22 @@ export const CoordinatorAsk = z.object({
   answeredAt: z.string().nullable(),
   /** May the viewer answer it (the person asked, or a PM, SA or the stream lead)? */
   canAnswer: z.boolean(),
+  /** May the viewer choose a planner's choice (take over, split): a PM, SA or the stream lead. */
+  canPlan: z.boolean().default(false),
   createdAt: z.string(),
 })
 export type CoordinatorAsk = z.infer<typeof CoordinatorAsk>
 
 /** `POST /coordinator/questions/:id/answer`. */
-export const CoordinatorAnswerInput = z.object({ choice: CoordinatorChoice, note: z.string().trim().max(2000).default('') })
+export const CoordinatorAnswerInput = z.object({
+  choice: CoordinatorChoice,
+  note: z.string().trim().max(2000).default(''),
+  /** take_over: who takes the phase's work (a project member); the person answering when absent. */
+  assignTo: uuid.nullable().default(null),
+})
+/** What an answer did: applied, or withdrawn because it no longer applied (the runner came back, the run moves on). */
+export const CoordinatorAnswerResult = z.object({ outcome: z.enum(['applied', 'withdrawn']) })
+export type CoordinatorAnswerResult = z.infer<typeof CoordinatorAnswerResult>
 export type CoordinatorAnswerInput = z.infer<typeof CoordinatorAnswerInput>
 
 /** `GET /me/coordinator-questions` (To-do): open questions asked of me, with their item. */
@@ -330,6 +351,8 @@ export const CoordinatorView = z.object({
   replans: z.number().int().default(0),
   /** Its questions: open and waiting ones, then the last answered. */
   asks: z.array(CoordinatorAsk).default([]),
+  /** Who a planner may hand a phase's work to (staff members of the project); empty for others. */
+  assignees: z.array(z.object({ id: uuid, name: z.string() })).default([]),
 })
 export type CoordinatorView = z.infer<typeof CoordinatorView>
 

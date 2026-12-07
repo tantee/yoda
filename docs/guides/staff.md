@@ -842,10 +842,18 @@ then only watches and reports.
   is marked as recommended:
   - **Move to another runner now** or **Wait**
   - **Try again**
-  - **A person takes it over:** the hold ends and the coordinator leaves that phase alone from then on
+  - **A person takes it over:** the phase's AI runs stop and its open AI tasks go to the person chosen (you, or another
+    member of the project). Runners no longer take its work, and the coordinator leaves it alone, until a PM, SA or the
+    stream lead presses **Give back to the coordinator** on the phase's card. Only a PM, SA or the stream lead can choose
+    it
   - **Send back to the design:** the item goes back to its design step, with your note as the reason
   - **Split the phase in two:** the phase is replaced by two smaller phases drafted by the AI. This is a re-plan, so only
-    a PM, SA or the stream lead can choose it, and at most 2 per item.
+    a PM, SA or the stream lead can choose it, and at most 2 per item. Each half keeps how the phase ships (its flag and
+    branch) and takes its share of the acceptance and test cases from the AI's draft.
+
+  The recommendation fits the situation: **wait** after runner moves, **try again** after re-queues, **send back** or
+  **split** after rounds of changes, and **a person takes it over** only after 6 rounds or 4 failed checks. A late
+  **move now** does nothing if the runner came back or the run is moving again: the question is withdrawn instead.
 
   For a stuck phase the AI recommends a choice and says why, in Thai. It can only pick one of the offered choices: the
   server checks every pick, and falls back to the rules' recommendation otherwise. Projects marked **do not send to

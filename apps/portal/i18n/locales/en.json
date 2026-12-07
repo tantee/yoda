@@ -677,7 +677,8 @@
       "auto_dev_started": "Not applied at once: development had already started as one phase",
       "phase_redo": "The phase is redone",
       "coordinator_retry": "The AI coordinator re-queued a stalled run",
-      "coordinator_move": "The AI coordinator moved the work to another runner"
+      "coordinator_move": "The AI coordinator moved the work to another runner",
+      "coordinator_take_over": "A person took the phase over from the AI"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -7224,7 +7225,11 @@
         "holdPerson": "Phase {phase}: {name} held it",
         "resumePerson": "Phase {phase}: {name} resumed it",
         "splitPerson": "Phase {phase}: split in two on {name}'s answer",
-        "send_backPerson": "Phase {phase}: sent back on {name}'s answer"
+        "send_backPerson": "Phase {phase}: sent back on {name}'s answer",
+        "take_over": "Phase {phase}: handed to a person",
+        "take_overPerson": "Phase {phase}: {name} handed it to a person; runners no longer take it",
+        "give_back": "Phase {phase}: given back to the coordinator",
+        "give_backPerson": "Phase {phase}: {name} gave it back to the coordinator and the runners"
       },
       "asked": "Phase {phase}: asked {person}: {what}",
       "answered": "Phase {phase}: {name} answered: {what}",
@@ -7238,7 +7243,11 @@
         "no_runner": "Phase {phase}: runner {runner} is gone but no other runner can take the work",
         "question_limit": "Phase {phase}: too many open questions on this item; not asking yet",
         "no_one": "Phase {phase}: no one to ask"
-      }
+      },
+      "withdrawnStopped": "Phase {phase}: withdrew a question because the coordinator stopped",
+      "withdrawnRunnerBack": "Phase {phase}: withdrew a question because the runner is back or the run moves on",
+      "phaseReleased": "Phase {phase}: the hold or hand-over ended because the coordinator stopped",
+      "rerouted": "Phase {phase}: the person asked can no longer see the project; moved the question to {person}"
     },
     "errors": {
       "notOn": "The AI coordinator is not on for this item.",
@@ -7249,13 +7258,16 @@
       "badChoice": "That choice is not one of the question's choices.",
       "questionClosed": "The question was already answered or withdrawn.",
       "questionMoot": "The question no longer applies.",
-      "plannersOnly": "Only a PM, SA or the stream lead can re-plan the phases.",
+      "plannersOnly": "Only a PM, SA or the stream lead can take over or re-plan a phase.",
       "replanLimit": "This item has been re-planned twice already; re-plan it by hand.",
       "alreadyHeld": "The phase is already on hold.",
       "notHeld": "The phase is not on hold.",
       "phaseNotOpen": "Only a phase that is running or not started can be held.",
       "noPm": "There is no PM to hand it to.",
-      "stopped": "The department turned the coordinator off."
+      "stopped": "The department turned the coordinator off.",
+      "phaseTakenOver": "A person took this phase over; runners do not take its work until it is given back.",
+      "notTakenOver": "No one has taken this phase over.",
+      "notMember": "That person is not a member who can see this project."
     },
     "settings": {
       "title": "AI coordinator for phased work",
@@ -7323,7 +7335,11 @@
         "retries_used": "re-queues used up",
         "repeated_rework": "repeated changes",
         "checks_failing": "checks keep failing"
-      }
+      },
+      "assignTo": "Hand the phase to",
+      "myself": "Me",
+      "plannerChoice": "Taking over and splitting are for a PM, SA or the stream lead.",
+      "withdrawnNotice": "Nothing was done: the runner is back or the run is moving again, so the question was withdrawn."
     },
     "choice": {
       "move_now": "Move to another runner now",
@@ -7339,8 +7355,9 @@
       "retry": "The hold ends and the work goes back to the queue.",
       "split": "The phase is replaced by the two phases below (a re-plan; 2 per item).",
       "send_back": "The item goes back to its design step, with your note as the reason.",
-      "take_over": "The hold ends and the coordinator leaves this phase to people."
-    }
+      "take_over": "Its AI runs stop and its open AI tasks go to the person you choose; runners do not take it again until a planner gives it back."
+    },
+    "giveBack": "Give back to the coordinator"
   },
   "topicAgenda": {
     "add": "Add to a meeting agenda",

@@ -18,3 +18,17 @@ export async function isHeldPhase(db: Db | Tx, workItemId: string): Promise<bool
     .where(and(eq(workItemPhases.childItemId, workItemId), isNotNull(workItemPhases.holdAt)))
   return !!row
 }
+
+/**
+ * A phase a person took over (a `take_over` answer): its work is theirs. No runner but the owner's own takes its
+ * tasks, including ones opened later, until a planner gives it back to the coordinator.
+ */
+export const notManualPhase = sql`not exists (select 1 from ${workItemPhases} mp where mp.child_item_id = ${workItems.id} and mp.manual_at is not null)`
+
+export async function isManualPhase(db: Db | Tx, workItemId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: workItemPhases.id })
+    .from(workItemPhases)
+    .where(and(eq(workItemPhases.childItemId, workItemId), isNotNull(workItemPhases.manualAt)))
+  return !!row
+}

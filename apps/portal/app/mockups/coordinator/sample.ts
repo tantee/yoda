@@ -29,6 +29,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
     rulesOnly: false,
     replans: 0,
     asks: [],
+    assignees: [],
     applies: true,
     state: 'watching',
     paused: null,
@@ -105,12 +106,13 @@ export function sampleActView(now: Date, over: Partial<CoordinatorView> = {}): C
     recommended: 'split',
     recommendedBy: 'ai',
     aiReason: 'ข้อความเตือนกับการตั้งเวลาส่งเป็นสองเรื่องที่แยกกันได้ การตรวจล้มที่ส่วนตั้งเวลาทั้งสองครั้ง แบ่งเฟสจะช่วยให้ส่วนข้อความผ่านก่อน',
-    split: { first: { title: 'ข้อความเตือน (แม่แบบและการแสดงผล)', scope: 'แม่แบบข้อความเตือนก่อนวันนัดและหน้าตัวอย่าง' }, second: { title: 'ตั้งเวลาส่งข้อความเตือน', scope: 'งานตั้งเวลาส่ง 1 วันก่อนนัด และการส่งซ้ำเมื่อส่งไม่สำเร็จ' } },
+    split: { first: { title: 'ข้อความเตือน (แม่แบบและการแสดงผล)', scope: 'แม่แบบข้อความเตือนก่อนวันนัดและหน้าตัวอย่าง', acceptance: '', testCases: '' }, second: { title: 'ตั้งเวลาส่งข้อความเตือน', scope: 'งานตั้งเวลาส่ง 1 วันก่อนนัด และการส่งซ้ำเมื่อส่งไม่สำเร็จ', acceptance: '', testCases: '' } },
     answer: null,
     note: null,
     answeredByName: null,
     answeredAt: null,
     canAnswer: true,
+    canPlan: true,
     createdAt: ago(35),
   }
   const answered: CoordinatorAsk = {
@@ -132,6 +134,7 @@ export function sampleActView(now: Date, over: Partial<CoordinatorView> = {}): C
     answeredByName: 'วิภา ทองดี',
     answeredAt: ago(25 * 60),
     canAnswer: false,
+    canPlan: false,
   }
   const log = (n: number, min: number, e: Partial<CoordinatorLogEntry>): CoordinatorLogEntry => ({
     id: id(200 + n), at: ago(min), kind: 'auto', code: 'acted', level: 'info', phaseId: null, phaseNumber: null, signal: null, params: {}, actorName: null, reason: null, ...e,

@@ -83,6 +83,9 @@ const REASONS: Record<string, string> = {
   phase_not_open: 'coordinator.errors.phaseNotOpen',
   no_pm: 'coordinator.errors.noPm',
   coordinator_stopped: 'coordinator.errors.stopped',
+  phase_taken_over: 'coordinator.errors.phaseTakenOver',
+  not_taken_over: 'coordinator.errors.notTakenOver',
+  not_member: 'coordinator.errors.notMember',
 }
 
 export function errorKey(e: unknown): string {

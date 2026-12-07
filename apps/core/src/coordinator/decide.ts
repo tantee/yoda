@@ -118,21 +118,37 @@ export function decide(item: ItemActFacts, phases: PhaseActFacts[]): Intent[] {
   return out
 }
 
-/** The choices a question offers, and the rules' recommendation (used when the AI is not asked or fails). */
+/**
+ * The choices a question offers, and the rules' recommendation by situation (used when the AI is not asked or fails).
+ * A person taking the work over is the heavy choice: recommended only when the work is clearly beyond the AI (many
+ * rounds of changes or failed checks), never by default.
+ */
 export function choicesFor(
   reason: CoordinatorAskReason,
-  opts: { sendBack: boolean; split: boolean },
+  opts: { sendBack: boolean; split: boolean; attempts?: number; checks?: number },
 ): { choices: CoordinatorChoice[]; recommended: CoordinatorChoice } {
+  const L = COORDINATOR_LIMITS
   const tail = (xs: CoordinatorChoice[]) => [...xs, ...(opts.sendBack ? (['send_back'] as const) : [])]
   switch (reason) {
     case 'runner_gone':
       return { choices: ['move_now', 'wait'], recommended: 'move_now' }
+    // Runner trouble, not the work: wait for the runner (or its owner) rather than take the work away.
     case 'moves_used':
-      return { choices: tail(['wait', 'take_over']), recommended: 'take_over' }
+      return { choices: tail(['wait', 'take_over']), recommended: 'wait' }
+    // Re-queued twice today with no step: one more try is cheap.
     case 'retries_used':
-      return { choices: tail(['retry', 'take_over']), recommended: 'take_over' }
-    case 'repeated_rework':
-    case 'checks_failing':
-      return { choices: [...tail(['retry', 'take_over']), ...(opts.split ? (['split'] as const) : [])].slice(0, 4), recommended: 'take_over' }
+      return { choices: tail(['retry', 'take_over']), recommended: 'retry' }
+    case 'repeated_rework': {
+      const choices = [...tail(['retry', 'take_over']), ...(opts.split ? (['split'] as const) : [])].slice(0, 4)
+      // Round after round of changes: the design is the likely problem; very many rounds, a person.
+      const recommended: CoordinatorChoice =
+        (opts.attempts ?? 0) >= L.handOverAttempts ? 'take_over' : choices.includes('send_back') ? 'send_back' : choices.includes('split') ? 'split' : 'retry'
+      return { choices, recommended }
+    }
+    case 'checks_failing': {
+      const choices = [...tail(['retry', 'take_over']), ...(opts.split ? (['split'] as const) : [])].slice(0, 4)
+      // The AI fixes failed checks on its next round; when they keep failing, a person.
+      return { choices, recommended: (opts.checks ?? 0) >= L.handOverChecks ? 'take_over' : 'retry' }
+    }
   }
 }

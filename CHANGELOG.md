@@ -29,18 +29,29 @@ on what it sees within fixed limits, and asks one person one question when a dec
   - A split is a re-plan: only a PM, SA or the stream lead can choose it, at most 2 per item. It saves the new plan, then
     cancels the stuck phase.
   - A send back uses the person's note as the reason.
-  - "A person takes it over" ends the hold, and the coordinator leaves that phase alone.
+  - "A person takes it over" is a hand-off, for a PM, SA or the stream lead only: the phase's AI runs are released, its
+    open AI tasks go to the person chosen (a project member who sees it), and runners may not claim it
+    (`phase_taken_over`) until a planner presses **Give back to the coordinator**.
+  - The recommendation fits the situation (wait after moves, try again after re-queues, send back or split after
+    rounds of changes; a person only after 6 rounds or 4 failed checks). A late "move now" whose runner came back or
+    whose run moves again withdraws the question and does nothing.
+  - A split's halves keep the phase's flag, branch mode and ships-separately, and divide the acceptance and test cases
+    as the AI drafted them.
 - **Who is asked (D5).** The PM about runners; the developer on the phase about the work, or the PM when there is none.
   One open question per person and item; the rest wait. A question never resolves itself: a reminder after 24 hours,
   then it moves to the PM after 48. The person asked can hand it to the PM. Questions that no longer apply are
-  withdrawn. Only staff who can see the project are asked or told.
+  withdrawn. Only staff who can see the project are asked or told: someone who lost access is not reminded, and the
+  question moves to the PM.
 - **The AI, kept in bounds.** Only a stuck phase's recommendation and a split draft use the AI, through the gateway
   (feature `coordinator`, billed to the item). Phase and runner text is passed as data. The AI can only pick one of the
   offered choices: the server checks the pick and uses the rules' recommendation otherwise. Projects marked **do not
   send to AI** get the rules only.
 - **People only (คนเท่านั้น).** Merge, release and tag are never done by the coordinator.
 - **What stops it (D6).** A pause, the kill switch, or a reached spending cap stops every action and question; it keeps
-  watching and reporting. Answers are refused while the kill switch is on.
+  watching and reporting. Answers are refused while the kill switch is on. The switches are read again under the
+  item's locks, so a tick already under way does not act after a stop. A stop (kill switch, project switch, item closed
+  or no longer watched) withdraws its questions and ends its holds and hand-overs: at once when a switch is saved,
+  otherwise at the next sweep.
 - **Holds by hand.** A PM, SA or the stream lead can hold and resume a phase from its card.
 - **The record.** Every action, question, reminder, escalation and answer is in the decision log (marked ทำเอง, เสนอ or
   คน) and on the item's timeline: `work_item.coordinator_acted`, `work_item.coordinator_asked` and

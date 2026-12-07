@@ -47,7 +47,7 @@ import { definitionOf, type WorkItemRow } from '../work/engine.js'
 import { mayPlan, phasesOf, planOf, repeatStepOf } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
 import { personAsMe } from '../proposals/service.js'
-import { actOn, asksOf, capped, phaseExtras, type ActDeps } from './act.js'
+import { actOn, asksOf, assigneesOf, capped, itemsToTidy, phaseExtras, standDown, type ActDeps } from './act.js'
 import { bkkDate, diffObservation, observe, planNotifications, signalText, type BudgetFact, type LogDraft, type PhaseFact } from './observe.js'
 
 /**
@@ -352,6 +352,8 @@ export async function coordinatorTick(deps: ActDeps, workItemId: string, now = n
 
 /** Job `coordinator-sweep` (every 10 minutes): a tick for every watched item. Returns how many were looked at. */
 export async function coordinatorSweep(deps: ActDeps, now = new Date()): Promise<number> {
+  // Runs even while it is stopped: what it left on items it no longer watches is undone.
+  await coordinatorTidy(deps)
   if ((await departmentCoordinator(deps.db)).killSwitch) return 0
   const items = await watchedItems(deps.db)
   for (const { item } of items) {
@@ -362,6 +364,29 @@ export async function coordinatorSweep(deps: ActDeps, now = new Date()): Promise
     }
   }
   return items.length
+}
+
+/**
+ * When the coordinator stops for an item (the kill switch, the project's switch, the item closed or no longer watched)
+ * its open questions are withdrawn and its holds and hand-overs end, so no phase stays closed to runners. Called when
+ * a switch is saved and by every sweep. Returns how many items it tidied.
+ */
+export async function coordinatorTidy(deps: ActDeps, projectId?: string): Promise<number> {
+  let ids = await itemsToTidy(deps.db)
+  if (projectId) {
+    const mine = ids.length ? await deps.db.select({ id: workItems.id }).from(workItems).where(and(inArray(workItems.id, ids), eq(workItems.projectId, projectId))) : []
+    ids = mine.map((r) => r.id)
+  }
+  let n = 0
+  for (const id of ids) {
+    try {
+      const done = await standDown(deps, id, async (tx) => !(await departmentCoordinator(tx)).killSwitch && (await watchedItems(tx, id)).length > 0)
+      if (done) n++
+    } catch (err) {
+      console.error(`coordinator-tidy: ${id} failed`, err)
+    }
+  }
+  return n
 }
 
 // --- The digest (D8) ------------------------------------------------------------------------------------------
@@ -552,6 +577,7 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
     rulesOnly: !!autonomy?.noAi,
     replans: extras.replans,
     asks: await asksOf(db, me, item, numbers),
+    assignees: watched && (await mayPlan(db, me, item)) ? await assigneesOf(db, item.projectId) : [],
     log: log.map(({ l, actorName }): CoordinatorLogEntry => ({
       id: l.id,
       at: l.createdAt.toISOString(),

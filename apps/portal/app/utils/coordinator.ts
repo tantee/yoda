@@ -59,7 +59,7 @@ export function signalText(s: { signal: CoordinatorSignal; params: Record<string
 }
 
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
-const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back']
+const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back']
 const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used']
 const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over']
 const askReason = (v: unknown) => (REASONS.includes(String(v)) ? String(v) : 'retries_used')
@@ -128,14 +128,20 @@ export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Tex
       return { key: 'coordinator.log.asked', params: { phase, person: str(e.params.person) }, inner: { key: `coordinator.ask.short.${askReason(e.params.reason)}`, params: {} } }
     case 'answered':
       return { key: 'coordinator.log.answered', params: { phase, name: e.actorName ?? '' }, inner: { key: `coordinator.choice.${choice(e.params.choice)}`, params: {} } }
+    case 'withdrawn': {
+      const why = e.params.why === 'stopped' ? 'withdrawnStopped' : e.params.why === 'runner_back' || e.params.why === 'run_ended' ? 'withdrawnRunnerBack' : 'withdrawn'
+      return { key: `coordinator.log.${why}`, params: { phase } }
+    }
     case 'reminded':
-    case 'withdrawn':
       return { key: `coordinator.log.${e.code}`, params: { phase } }
-    case 'escalated':
     case 'forwarded':
+      if (e.params.why === 'no_access') return { key: 'coordinator.log.rerouted', params: { phase, person: str(e.params.person) } }
+      return { key: `coordinator.log.${e.code}`, params: { phase, person: str(e.params.person), name: e.actorName ?? '' } }
+    case 'escalated':
       return { key: `coordinator.log.${e.code}`, params: { phase, person: str(e.params.person), name: e.actorName ?? '' } }
     case 'phase_hold':
     case 'phase_resume':
+      if (e.params.why === 'stopped') return { key: 'coordinator.log.phaseReleased', params: { phase } }
       return { key: `coordinator.log.${e.code}`, params: { phase, name: e.actorName ?? '' } }
     case 'skipped':
       return { key: `coordinator.log.skipped.${e.params.why === 'question_limit' ? 'question_limit' : e.params.why === 'no_one' ? 'no_one' : 'no_runner'}`, params: { phase, runner: str(e.params.runner) } }

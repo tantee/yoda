@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useApi, useI18n, watch } from '#imports'
 import { errorKey } from '~/utils/errors'
-import type { CoordinatorChoice, CoordinatorView } from '@yoda/shared'
+import type { CoordinatorAnswerResult, CoordinatorChoice, CoordinatorView } from '@yoda/shared'
 
 /**
  * The phase coordinator on a work item (ผู้ประสานงาน AI, phases A and B). Shown to staff who see the project, only
@@ -15,6 +15,7 @@ const { t } = useI18n()
 const api = useApi()
 const view = ref<CoordinatorView | null>(null)
 const error = ref('')
+const notice = ref('')
 const busy = ref(false)
 
 let seq = 0
@@ -72,7 +73,7 @@ function openHold(phaseId: string) {
   holdReason.value = ''
   holdOpen.value = true
 }
-const phaseUrl = (phaseId: string, path: 'hold' | 'resume') => `/work-items/${props.workItemId}/coordinator/phases/${phaseId}/${path}`
+const phaseUrl = (phaseId: string, path: 'hold' | 'resume' | 'give-back') => `/work-items/${props.workItemId}/coordinator/phases/${phaseId}/${path}`
 const hold = () =>
   run(async () => {
     view.value = await api<CoordinatorView>(phaseUrl(holdPhase.value, 'hold'), { method: 'POST', body: { reason: holdReason.value } })
@@ -82,9 +83,15 @@ const resumePhase = (phaseId: string) =>
   run(async () => {
     view.value = await api<CoordinatorView>(phaseUrl(phaseId, 'resume'), { method: 'POST', body: {} })
   })
-const answer = (id: string, choice: CoordinatorChoice, note: string) =>
+const giveBack = (phaseId: string) =>
   run(async () => {
-    await api(`/coordinator/questions/${id}/answer`, { method: 'POST', body: { choice, note } })
+    view.value = await api<CoordinatorView>(phaseUrl(phaseId, 'give-back'), { method: 'POST', body: {} })
+  })
+const answer = (id: string, choice: CoordinatorChoice, note: string, assignTo: string | null = null) =>
+  run(async () => {
+    notice.value = ''
+    const r = await api<CoordinatorAnswerResult>(`/coordinator/questions/${id}/answer`, { method: 'POST', body: { choice, note, assignTo } })
+    if (r?.outcome === 'withdrawn') notice.value = t('coordinator.ask.withdrawnNotice')
     await load()
   })
 const forward = (id: string) =>
@@ -99,8 +106,9 @@ function openPause() {
 </script>
 
 <template>
-  <section v-if="view?.applies || error" class="mb-6" :aria-label="t('coordinator.title')" data-testid="coordinator-panel">
+  <section v-if="view?.applies || error || notice" class="mb-6" :aria-label="t('coordinator.title')" data-testid="coordinator-panel">
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" closable @click:close="error = ''">{{ error }}</v-alert>
+    <v-alert v-if="notice" type="info" variant="tonal" density="compact" class="mb-3" closable data-testid="coordinator-notice" @click:close="notice = ''">{{ notice }}</v-alert>
     <WorkItemCoordinatorBoard
       v-if="view?.applies"
       :view="view"
@@ -109,6 +117,7 @@ function openPause() {
       @resume="act('resume')"
       @hold-phase="openHold"
       @resume-phase="resumePhase"
+      @give-back="giveBack"
       @answer="answer"
       @forward="forward"
     />

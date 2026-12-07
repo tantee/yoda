@@ -15,7 +15,8 @@ const emit = defineEmits<{
   resume: []
   holdPhase: [phaseId: string]
   resumePhase: [phaseId: string]
-  answer: [id: string, choice: CoordinatorChoice, note: string]
+  giveBack: [phaseId: string]
+  answer: [id: string, choice: CoordinatorChoice, note: string, assignTo: string | null]
   forward: [id: string]
 }>()
 
@@ -159,7 +160,8 @@ const stateChip = computed(() =>
           <span>{{ sig(s) }} · {{ t('coordinator.since', { when: relative(s.since, now) }) }}</span>
         </div>
         <div v-if="view.canControl && view.state === 'watching' && (p.state === 'running' || p.state === 'planned')" class="mt-2">
-          <v-btn v-if="p.hold" size="x-small" variant="text" prepend-icon="mdi-play" :disabled="busy" data-testid="coordinator-phase-resume" @click="emit('resumePhase', p.id)">{{ t('coordinator.resumePhase') }}</v-btn>
+          <v-btn v-if="p.manual" size="x-small" variant="text" prepend-icon="mdi-robot-outline" :disabled="busy" data-testid="coordinator-give-back" @click="emit('giveBack', p.id)">{{ t('coordinator.giveBack') }}</v-btn>
+          <v-btn v-else-if="p.hold" size="x-small" variant="text" prepend-icon="mdi-play" :disabled="busy" data-testid="coordinator-phase-resume" @click="emit('resumePhase', p.id)">{{ t('coordinator.resumePhase') }}</v-btn>
           <v-btn v-else size="x-small" variant="text" prepend-icon="mdi-hand-back-left-outline" :disabled="busy" data-testid="coordinator-phase-hold" @click="emit('holdPhase', p.id)">{{ t('coordinator.holdPhase') }}</v-btn>
         </div>
       </v-card>
@@ -171,7 +173,7 @@ const stateChip = computed(() =>
         <div class="text-subtitle-2 mb-2">{{ t('coordinator.asks', { n: openAsks.length }) }}</div>
         <p v-if="!openAsks.length" class="text-body-2 text-medium-emphasis mb-3">{{ t('coordinator.noAsks') }}</p>
         <div class="co-asks mb-3">
-          <WorkItemCoordinatorAsk v-for="a in openAsks" :key="a.id" :ask="a" :busy="busy" :now="now" @answer="(id, c, n) => emit('answer', id, c, n)" @forward="(id) => emit('forward', id)" />
+          <WorkItemCoordinatorAsk v-for="a in openAsks" :key="a.id" :ask="a" :busy="busy" :now="now" :assignees="view.assignees" @answer="(id, c, n, to) => emit('answer', id, c, n, to)" @forward="(id) => emit('forward', id)" />
           <WorkItemCoordinatorAsk v-for="a in doneAsks" :key="a.id" :ask="a" :now="now" />
         </div>
         <div class="text-subtitle-2 mb-2">{{ t('coordinator.questions', { n: view.questions.length }) }}</div>

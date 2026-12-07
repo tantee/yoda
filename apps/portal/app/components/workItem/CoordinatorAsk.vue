@@ -5,24 +5,40 @@ import { askText, CHOICE_ICON } from '~/utils/coordinator'
 
 /**
  * One question from the phase coordinator (ผู้ประสานงาน AI, phase B): why it asks, the 2 to 4 choices with the one it
- * recommends (by the AI or by its rules) and why, an AI's split draft, a note, then answer or hand it to the PM. An
+ * recommends (by the AI or by its rules) and why, an AI's split draft, a note, then answer or hand it to the PM. Taking
+ * over and splitting are planners' choices (others see them disabled); taking over can name who gets the phase. An
  * answered question shows its answer. Text only, never HTML: the AI's reason and draft are shown as plain text.
  */
-const props = defineProps<{ ask: CoordinatorAsk; busy?: boolean; now?: Date; /** The work item's title (To-do). */ itemTitle?: string; projectName?: string }>()
-const emit = defineEmits<{ answer: [id: string, choice: CoordinatorChoice, note: string]; forward: [id: string] }>()
+const PLANNER = new Set<CoordinatorChoice>(['take_over', 'split'])
+const props = defineProps<{
+  ask: CoordinatorAsk
+  busy?: boolean
+  now?: Date
+  /** The work item's title (To-do). */
+  itemTitle?: string
+  projectName?: string
+  /** Who a planner may hand the phase to when taking over (none: to the one answering). */
+  assignees?: { id: string; name: string }[]
+}>()
+const emit = defineEmits<{ answer: [id: string, choice: CoordinatorChoice, note: string, assignTo: string | null]; forward: [id: string] }>()
 
 const { t } = useI18n()
 const { dateTime, relative } = useDateFormat()
 const now = computed(() => props.now ?? new Date())
-const picked = ref<CoordinatorChoice>(props.ask.recommended)
+const allowed = (c: CoordinatorChoice) => props.ask.canPlan || !PLANNER.has(c)
+const first = () => (allowed(props.ask.recommended) ? props.ask.recommended : (props.ask.choices.find(allowed) ?? props.ask.recommended))
+const picked = ref<CoordinatorChoice>(first())
 const note = ref('')
+const assignTo = ref<string | null>(null)
 watch(
   () => props.ask.id,
   () => {
-    picked.value = props.ask.recommended
+    picked.value = first()
     note.value = ''
+    assignTo.value = null
   },
 )
+const people = computed(() => [{ id: null as string | null, name: t('coordinator.ask.myself') }, ...(props.assignees ?? [])])
 const text = computed(() => {
   const x = askText(props.ask)
   return t(x.key, x.params)
@@ -50,7 +66,7 @@ const open = computed(() => props.ask.state === 'open' || props.ask.state === 'q
 
     <template v-if="open">
       <v-radio-group v-model="picked" density="compact" hide-details class="mb-1" :disabled="!ask.canAnswer || busy" :aria-label="t('coordinator.ask.choose')">
-        <v-radio v-for="c in ask.choices" :key="c" :value="c" data-testid="coordinator-choice">
+        <v-radio v-for="c in ask.choices" :key="c" :value="c" :disabled="!allowed(c)" data-testid="coordinator-choice">
           <template #label>
             <span class="co-ask__choice">
               <v-icon :icon="CHOICE_ICON[c]" size="16" />
@@ -63,6 +79,19 @@ const open = computed(() => props.ask.state === 'open' || props.ask.state === 'q
         </v-radio>
       </v-radio-group>
       <div class="text-caption text-medium-emphasis mb-2">{{ t(`coordinator.effect.${picked}`) }}</div>
+      <div v-if="ask.canAnswer && !ask.canPlan && ask.choices.some((c) => PLANNER.has(c))" class="text-caption text-medium-emphasis mb-2" data-testid="coordinator-planner-only">{{ t('coordinator.ask.plannerChoice') }}</div>
+      <v-select
+        v-if="ask.canAnswer && picked === 'take_over' && assignees?.length"
+        v-model="assignTo"
+        :items="people"
+        item-title="name"
+        item-value="id"
+        :label="t('coordinator.ask.assignTo')"
+        density="compact"
+        hide-details
+        class="mb-2"
+        data-testid="coordinator-assign-to"
+      />
       <div v-if="ask.aiReason" class="co-ask__why text-body-2 mb-2" data-testid="coordinator-ai-reason">
         <span class="text-caption text-medium-emphasis">{{ t('coordinator.ask.why') }}</span>
         <div>{{ ask.aiReason }}</div>
@@ -77,7 +106,7 @@ const open = computed(() => props.ask.state === 'open' || props.ask.state === 'q
       <template v-if="ask.canAnswer">
         <v-textarea v-model="note" :label="t('coordinator.ask.note')" rows="1" auto-grow counter="2000" maxlength="2000" density="compact" class="mb-1" />
         <div class="co-ask__actions">
-          <v-btn color="primary" variant="flat" size="small" :loading="busy" data-testid="coordinator-answer" @click="emit('answer', ask.id, picked, note)">{{ t('coordinator.ask.answer') }}</v-btn>
+          <v-btn color="primary" variant="flat" size="small" :loading="busy" data-testid="coordinator-answer" @click="emit('answer', ask.id, picked, note, picked === 'take_over' ? assignTo : null)">{{ t('coordinator.ask.answer') }}</v-btn>
           <v-btn variant="text" size="small" :disabled="busy" data-testid="coordinator-forward" @click="emit('forward', ask.id)">{{ t('coordinator.ask.forward') }}</v-btn>
         </div>
       </template>

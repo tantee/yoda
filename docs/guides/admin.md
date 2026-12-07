@@ -205,11 +205,15 @@ Since 1.59 the coordinator also acts within limits and asks people; the
 - **Autonomy.** A project's autonomy setting decides moves: **auto-assign** moves work off a runner that is gone; **propose**
   asks the PM first. Splits and send-backs are always asked. Merge, release and tag are never done by the coordinator.
 - **What stops it.** The kill switch, a pause on the item, and a reached spending cap all stop every action and
-  question. With a cap reached it keeps watching and reporting. Answers are refused while the kill switch is on.
+  question. With a cap reached it keeps watching and reporting. Answers are refused while the kill switch is on. When
+  the kill switch goes on, a project turns it off, or an item closes or is no longer watched, its open questions are
+  withdrawn and its phase holds and hand-overs end (at once on the switch, otherwise at the next 10-minute sweep, which
+  runs even while it is stopped), so no phase stays closed to runners.
 - **AI.** Only a stuck phase's recommendation (and a split draft) uses the AI, through the gateway as the `coordinator`
   feature, billed to the item. The AI can only pick one of the offered choices; the server checks it and otherwise uses
   the rules. Projects marked **do not send to AI** get the rules only. Sensitive items are never watched.
-- **Holds.** A held phase's tasks are not offered to runners and cannot be claimed (`phase_on_hold`).
+- **Holds.** A held phase's tasks are not offered to runners and cannot be claimed (`phase_on_hold`). A phase a person
+  took over is closed to other runners the same way (`phase_taken_over`) until a PM, SA or the stream lead gives it back.
 - **Audit.** Actions and answers are in the coordinator's log and on the item's timeline as
   `work_item.coordinator_acted`, `work_item.coordinator_asked` and `work_item.coordinator_answered`. Runs it released
   carry the reason `coordinator_retry` or `coordinator_move`.

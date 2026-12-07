@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, useApi, useI18n } from '#imports'
 import { errorKey } from '~/utils/errors'
-import type { CoordinatorChoice, MyCoordinatorAsk } from '@yoda/shared'
+import type { CoordinatorAnswerResult, CoordinatorChoice, MyCoordinatorAsk } from '@yoda/shared'
 
 /**
  * To-do: the AI coordinator's questions waiting for me (phase B), one per work item at a time. Answered here or on the
@@ -12,6 +12,7 @@ const api = useApi()
 const asks = ref<MyCoordinatorAsk[]>([])
 const busy = ref(false)
 const error = ref('')
+const notice = ref('')
 
 async function load() {
   try {
@@ -34,16 +35,22 @@ async function run(fn: () => Promise<unknown>) {
     busy.value = false
   }
 }
-const answer = (id: string, choice: CoordinatorChoice, note: string) => run(() => api(`/coordinator/questions/${id}/answer`, { method: 'POST', body: { choice, note } }))
+const answer = (id: string, choice: CoordinatorChoice, note: string, assignTo: string | null = null) =>
+  run(async () => {
+    notice.value = ''
+    const r = await api<CoordinatorAnswerResult>(`/coordinator/questions/${id}/answer`, { method: 'POST', body: { choice, note, assignTo } })
+    if (r?.outcome === 'withdrawn') notice.value = t('coordinator.ask.withdrawnNotice')
+  })
 const forward = (id: string) => run(() => api(`/coordinator/questions/${id}/forward`, { method: 'POST', body: {} }))
 </script>
 
 <template>
-  <section v-if="asks.length" aria-labelledby="todo-coordinator-title" data-testid="todo-coordinator">
+  <section v-if="asks.length || notice" aria-labelledby="todo-coordinator-title" data-testid="todo-coordinator">
     <div class="todo-section-title">
       <h2 id="todo-coordinator-title" class="text-subtitle-1">{{ t('coordinator.todoTitle') }}</h2>
       <span class="todo-count">{{ asks.length }}</span>
     </div>
+    <v-alert v-if="notice" type="info" variant="tonal" density="compact" class="mb-3" closable data-testid="todo-coordinator-notice" @click:close="notice = ''">{{ notice }}</v-alert>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" closable @click:close="error = ''">{{ error }}</v-alert>
     <div class="todo-coord">
       <WorkItemCoordinatorAsk v-for="a in asks" :key="a.id" :ask="a" :busy="busy" :item-title="a.workItemTitle" :project-name="a.projectName" @answer="answer" @forward="forward" />

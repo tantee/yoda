@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { renderToString } from '@vue/test-utils'
-import { CoordinatorAction, CoordinatorAskReason, CoordinatorChoice, CoordinatorLogCode, CoordinatorLogKind, CoordinatorSignal, NotificationKind } from '@yoda/shared'
+import { CoordinatorAction, CoordinatorAskReason, CoordinatorPersonAction, CoordinatorChoice, CoordinatorLogCode, CoordinatorLogKind, CoordinatorSignal, NotificationKind } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createVuetify } from 'vuetify'
@@ -51,12 +51,13 @@ describe('coordinator helpers', () => {
       ...CoordinatorSignal.options.flatMap((s) => (s.startsWith('budget') ? [`coordinator.signal.${s}.usd`, `coordinator.signal.${s}.minutes`] : [`coordinator.signal.${s}`])),
       'coordinator.signal.run_held_open', 'coordinator.state.not_watched', 'coordinator.notWatchedHint', 'coordinator.budgetUsdNoCap', 'coordinator.budgetMinutesNoCap',
       ...CoordinatorLogCode.options.filter((c) => !c.startsWith('signal_') && c !== 'acted' && c !== 'skipped').map((c) => `coordinator.log.${c}`),
-      ...CoordinatorAction.options.flatMap((a) => [`coordinator.log.acted.${a}`, `coordinator.log.acted.${a}Person`]),
+      ...[...CoordinatorAction.options, ...CoordinatorPersonAction.options].flatMap((a) => [`coordinator.log.acted.${a}`, `coordinator.log.acted.${a}Person`]),
+      'coordinator.log.withdrawnStopped', 'coordinator.log.withdrawnRunnerBack', 'coordinator.log.phaseReleased', 'coordinator.log.rerouted', 'events.reason.coordinator_take_over',
       ...['no_runner', 'question_limit', 'no_one'].map((w) => `coordinator.log.skipped.${w}`),
       ...CoordinatorAskReason.options.flatMap((r) => [`coordinator.ask.reason.${r}`, `coordinator.ask.short.${r}`]),
       ...CoordinatorChoice.options.flatMap((c) => [`coordinator.choice.${c}`, `coordinator.effect.${c}`]),
       ...['propose', 'auto', 'watchOnly', 'budget'].map((a) => `coordinator.acting.${a}`),
-      ...['phaseOnHold', 'badChoice', 'questionClosed', 'questionMoot', 'plannersOnly', 'replanLimit', 'alreadyHeld', 'notHeld', 'phaseNotOpen', 'noPm', 'stopped'].map((k) => `coordinator.errors.${k}`),
+      ...['phaseOnHold', 'badChoice', 'questionClosed', 'questionMoot', 'plannersOnly', 'replanLimit', 'alreadyHeld', 'notHeld', 'phaseNotOpen', 'noPm', 'stopped', 'phaseTakenOver', 'notTakenOver', 'notMember'].map((k) => `coordinator.errors.${k}`),
       'events.work_item.coordinator_acted', 'events.work_item.coordinator_asked', 'events.work_item.coordinator_answered', 'events.reason.coordinator_retry', 'events.reason.coordinator_move',
       'coordinator.log.raisedPhase', 'coordinator.log.raisedItem', 'coordinator.log.clearedPhase', 'coordinator.log.clearedItem',
       ...['planned', 'waiting', 'running', 'held', 'done', 'cancelled'].map((s) => `coordinator.phaseState.${s}`),
@@ -173,6 +174,31 @@ describe('coordinator board, phase B (act and ask)', () => {
     expect(mine).toContain('data-testid="coordinator-answer"')
     expect(mine).toContain('data-testid="coordinator-forward"')
     expect(mine).toContain('OPD-214')
+  })
+
+  it('take over and split are planners\' choices; take over can name who gets the phase; a taken-over phase can be given back', async () => {
+    const v = sampleActView(now)
+    const q = v.asks[0]!
+    // A developer asked: the planner choices are disabled and the first choice they may make is picked.
+    const dev = await ask({ ask: { ...q, canPlan: false } })
+    expect(dev).toContain('data-testid="coordinator-planner-only"')
+    expect(dev).toContain('coordinator.effect.retry')
+    expect(dev).not.toContain('data-testid="coordinator-assign-to"')
+    // A planner with take over picked chooses who gets the phase.
+    const pm = await ask({ ask: { ...q, recommended: 'take_over' }, assignees: [{ id: '00000000-0000-4000-8000-000000000001', name: 'วิภา ทองดี' }] })
+    expect(pm).not.toContain('coordinator-planner-only')
+    expect(pm).toContain('data-testid="coordinator-assign-to"')
+    const manual = await board({ view: { ...v, phases: v.phases.map((p, i) => (i === 1 ? { ...p, manual: true, hold: null } : p)) } })
+    expect(manual).toContain('data-testid="coordinator-give-back"')
+    expect(manual).toContain('coordinator.giveBack')
+    // Log texts for a hand-off, a give back, a stop and a question moved for lost access.
+    const e = { ...v.log[1]!, kind: 'person' as const, actorName: 'วิภา ทองดี' }
+    expect(logText({ ...e, params: { action: 'take_over', phase: 2 } }, String).key).toBe('coordinator.log.acted.take_overPerson')
+    expect(logText({ ...e, params: { action: 'give_back', phase: 2 } }, String).key).toBe('coordinator.log.acted.give_backPerson')
+    expect(logText({ ...e, kind: 'system', code: 'withdrawn', params: { why: 'stopped' } }, String).key).toBe('coordinator.log.withdrawnStopped')
+    expect(logText({ ...e, kind: 'system', code: 'withdrawn', params: { why: 'runner_back' } }, String).key).toBe('coordinator.log.withdrawnRunnerBack')
+    expect(logText({ ...e, kind: 'system', code: 'phase_resume', params: { why: 'stopped' } }, String).key).toBe('coordinator.log.phaseReleased')
+    expect(logText({ ...e, kind: 'system', code: 'forwarded', params: { why: 'no_access', person: 'PM' } }, String)).toMatchObject({ key: 'coordinator.log.rerouted', params: { person: 'PM' } })
   })
 
   it('the AI\'s reason and draft are text, never HTML', async () => {

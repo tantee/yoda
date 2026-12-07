@@ -3,9 +3,10 @@ import type { CoordinatorView, MyCoordinatorAsk, PhasePlanView, Task, WorkItemDe
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
-import { agentRuns, aiCalls, coordinatorLog, coordinatorQuestions, events, notifications, projects, runners, tasks, workItemPhases } from '../src/db/schema.js'
+import { agentRuns, aiCalls, coordinatorLog, coordinatorQuestions, departmentSettings, events, notifications, projectMembers, projects, runners, runSessionEvents, tasks, workItemPhases, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
-import { coordinatorTick } from '../src/coordinator/service.js'
+import { coordinatorSweep, coordinatorTick } from '../src/coordinator/service.js'
+import { actOn } from '../src/coordinator/act.js'
 import { choicesFor, decide, type ItemActFacts, type PhaseActFacts, type RunNow } from '../src/coordinator/decide.js'
 import { claimTask } from '../src/runners/claims.js'
 import { personAsMe } from '../src/proposals/service.js'
@@ -82,10 +83,22 @@ describe('coordinator decisions (pure)', () => {
 
   it('choices: 2 to 4, one recommended; a split and a send back only when allowed', () => {
     expect(choicesFor('runner_gone', { sendBack: true, split: true })).toEqual({ choices: ['move_now', 'wait'], recommended: 'move_now' })
-    expect(choicesFor('retries_used', { sendBack: false, split: true })).toEqual({ choices: ['retry', 'take_over'], recommended: 'take_over' })
+    expect(choicesFor('retries_used', { sendBack: false, split: true })).toEqual({ choices: ['retry', 'take_over'], recommended: 'retry' })
     expect(choicesFor('repeated_rework', { sendBack: true, split: true }).choices).toEqual(['retry', 'take_over', 'send_back', 'split'])
     expect(choicesFor('checks_failing', { sendBack: false, split: false }).choices).toEqual(['retry', 'take_over'])
     expect(choicesFor('moves_used', { sendBack: true, split: false }).choices).toEqual(['wait', 'take_over', 'send_back'])
+  })
+
+  it('recommends by situation: taking the work away only after many rounds or failed checks', () => {
+    const rec = (reason: Parameters<typeof choicesFor>[0], o: Parameters<typeof choicesFor>[1]) => choicesFor(reason, o).recommended
+    expect(rec('moves_used', { sendBack: true, split: false })).toBe('wait')
+    expect(rec('retries_used', { sendBack: true, split: true })).toBe('retry')
+    expect(rec('repeated_rework', { sendBack: true, split: true, attempts: 4 })).toBe('send_back')
+    expect(rec('repeated_rework', { sendBack: false, split: true, attempts: 4 })).toBe('split')
+    expect(rec('repeated_rework', { sendBack: false, split: false, attempts: 4 })).toBe('retry')
+    expect(rec('repeated_rework', { sendBack: true, split: true, attempts: 6 })).toBe('take_over')
+    expect(rec('checks_failing', { sendBack: false, split: false, checks: 3 })).toBe('retry')
+    expect(rec('checks_failing', { sendBack: false, split: false, checks: 4 })).toBe('take_over')
   })
 })
 
@@ -176,7 +189,9 @@ async function runOn(childId: string, runnerId: string, ago: number, lease = 30)
 const runState = async (id: string) => (await (await testDb()).select().from(agentRuns).where(eq(agentRuns.id, id)))[0]!.state
 const acted = async (id: string) => (await (await testDb()).select().from(coordinatorLog).where(and(eq(coordinatorLog.workItemId, id), eq(coordinatorLog.code, 'acted')))).map((l) => `${l.kind}:${l.params.action}`)
 const myNotes = async (who: Who) => (await testDb()).select().from(notifications).where(and(eq(notifications.personId, who.id), eq(notifications.kind, 'coordinator')))
-const answer = (who: Who, qid: string, choice: string, note = '') => call(who, 'POST', `/coordinator/questions/${qid}/answer`, { choice, note })
+const answer = (who: Who, qid: string, choice: string, note = '', assignTo: string | null = null) => call(who, 'POST', `/coordinator/questions/${qid}/answer`, { choice, note, assignTo })
+const openQs = async (id: string) => (await (await testDb()).select().from(coordinatorQuestions).where(eq(coordinatorQuestions.workItemId, id))).filter((q) => q.state === 'open' || q.state === 'queued')
+const phaseRows = async (id: string) => (await testDb()).select().from(workItemPhases).where(eq(workItemPhases.workItemId, id))
 
 function stubAi(object: unknown) {
   return { available: vi.fn(() => true), generateObject: vi.fn(async () => ({ object })) }
@@ -229,7 +244,7 @@ describe('phase coordinator (phase B: act and ask)', { timeout: 120_000 }, () =>
     expect(await runState(run3)).toBe('running')
     expect(await acted(id)).toEqual(['auto:nudge', 'auto:retry', 'auto:nudge', 'auto:retry', 'auto:nudge'])
     const v = await view(id)
-    expect(v.asks).toMatchObject([{ reason: 'retries_used', state: 'open', phaseNumber: 1, recommended: 'take_over', recommendedBy: 'rules', canAnswer: true }])
+    expect(v.asks).toMatchObject([{ reason: 'retries_used', state: 'open', phaseNumber: 1, recommended: 'retry', recommendedBy: 'rules', canAnswer: true, canPlan: true }])
     expect(v.asks[0]!.choices.slice(0, 2)).toEqual(['retry', 'take_over'])
     expect(v.phases[0]).toMatchObject({ hold: { byName: null, reason: 'question' }, counters: { retriesToday: 2, moves: 0 } })
     expect(v.log.find((l) => l.code === 'asked')).toMatchObject({ kind: 'propose', params: { reason: 'retries_used' } })
@@ -244,36 +259,207 @@ describe('phase coordinator (phase B: act and ask)', { timeout: 120_000 }, () =>
     expect((await view(id)).asks).toHaveLength(1)
   })
 
-  it('answers: the person asked or a planner, from the offered choices; take over hands the phase to people', async () => {
+  it('answers: the person asked or a planner; taking over is a planner hand-off of the phase, given back by a planner', async () => {
     const { id, children } = await phased()
     const r = await runner()
     const db = await testDb()
+    const impl = await implOf(children[0]!)
+    await db.update(tasks).set({ executor: 'ai' }).where(eq(tasks.id, impl.id))
     // Two re-queues already today: the next stall asks.
     for (const action of ['retry', 'retry']) await db.insert(coordinatorLog).values({ workItemId: id, phaseId: (await view(id)).phases[0]!.id, kind: 'auto', code: 'acted', params: { action } })
     const run = await runOn(children[0]!, r, 70)
     await db.insert(coordinatorLog).values({ workItemId: id, phaseId: (await view(id)).phases[0]!.id, kind: 'auto', code: 'acted', params: { action: 'nudge', runId: run } })
     await tick(id)
     const q = (await view(id)).asks[0]!
-    expect(q.reason).toBe('retries_used')
-    const asked = q.askedToId === pm.id ? pm : q.askedToId === dev.id ? dev : null
-    expect(asked, q.askedToName).not.toBeNull()
-    // To-do: the person asked sees it.
-    expect(((await call(asked!, 'GET', '/me/coordinator-questions')).json() as MyCoordinatorAsk[]).map((x) => [x.id, x.workItemTitle])).toEqual([[q.id, 'ระบบชำระเงิน']])
+    expect(q).toMatchObject({ reason: 'retries_used', recommended: 'retry' })
+    // Asked of the developer: they see it in To-do, but may not take the phase over.
+    await db.update(coordinatorQuestions).set({ askedTo: dev.id }).where(eq(coordinatorQuestions.id, q.id))
+    const mine = (await call(dev, 'GET', '/me/coordinator-questions')).json() as MyCoordinatorAsk[]
+    expect(mine.map((x) => [x.id, x.workItemTitle, x.canPlan])).toEqual([[q.id, 'ระบบชำระเงิน', false]])
     expect((await call(dev2, 'GET', '/me/coordinator-questions')).json()).toEqual([])
     expect((await answer(outsider, q.id, 'take_over')).statusCode).toBe(404)
     expect((await answer(dev2, q.id, 'take_over')).statusCode).toBe(403)
+    expect((await answer(dev, q.id, 'take_over')).json()).toMatchObject({ reason: 'planners_only' })
     expect((await answer(pm, q.id, 'split')).json()).toMatchObject({ reason: 'bad_choice' })
-    expect((await answer(pm, q.id, 'take_over', 'ผมดูเอง')).statusCode).toBe(200)
+    expect((await answer(pm, q.id, 'take_over', '', outsider.id)).json()).toMatchObject({ reason: 'not_member' })
+    const res = await answer(pm, q.id, 'take_over', 'ผมดูเอง', dev2.id)
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json()).toEqual({ outcome: 'applied' })
     expect((await answer(pm, q.id, 'take_over')).json()).toMatchObject({ reason: 'question_closed' })
+    // A real hand-off: the AI run stops, the phase's AI work is dev2's, no runner may claim it.
+    expect(await runState(run)).toBe('released')
+    expect(await implOf(children[0]!)).toMatchObject({ assigneeId: dev2.id, executor: 'human' })
+    expect((await db.select().from(events).where(and(eq(events.type, 'task.assigned'), eq(events.taskId, impl.id)))).at(-1)?.payload).toMatchObject({ assigneeId: dev2.id, takeover: true })
+    expect((await myNotes(dev2)).some((n) => n.title.startsWith('รับงานต่อ'))).toBe(true)
     const v = await view(id)
     expect(v.asks[0]).toMatchObject({ state: 'answered', answer: 'take_over', note: 'ผมดูเอง', answeredByName: expect.any(String), canAnswer: false })
     expect(v.phases[0]).toMatchObject({ hold: null, manual: true })
+    expect(v.assignees.map((p) => p.id)).toEqual(expect.arrayContaining([pm.id, dev.id, dev2.id]))
+    expect(v.assignees.map((p) => p.id)).not.toContain(outsider.id)
     expect(v.log.find((l) => l.code === 'answered')).toMatchObject({ kind: 'person', reason: 'ผมดูเอง', params: { choice: 'take_over' } })
-    expect(await db.select({ t: events.type }).from(events).where(eq(events.type, 'work_item.coordinator_answered'))).toHaveLength(1)
+    expect(await acted(id)).toContain('person:take_over')
+    const [row] = await db.select().from(runners).where(eq(runners.id, r))
+    const owner = (await personAsMe(db, dev.id))!
+    await db.update(tasks).set({ executor: 'ai', assigneeId: null, state: 'open' }).where(eq(tasks.id, impl.id))
+    await expect(claimTask(deps() as never, { runner: row!, owner }, impl.id)).rejects.toMatchObject({ body: { reason: 'phase_taken_over' } })
     // Handed to people: the coordinator leaves it alone.
     await tick(id)
-    expect(await runState(run)).toBe('running')
     expect((await view(id)).asks.filter((a) => a.state === 'open')).toEqual([])
+    // Given back by a planner only.
+    const back = `/work-items/${id}/coordinator/phases/${v.phases[0]!.id}/give-back`
+    expect((await call(dev, 'POST', back)).statusCode).toBe(403)
+    const given = await call(pm, 'POST', back)
+    expect(given.statusCode, given.body).toBe(200)
+    expect((given.json() as CoordinatorView).phases[0]!.manual).toBe(false)
+    expect((await call(pm, 'POST', back)).json()).toMatchObject({ reason: 'not_taken_over' })
+    expect(await acted(id)).toContain('person:give_back')
+  })
+
+  it('a late "move now" does nothing once the runner is back or the run moves again: the question is withdrawn', async () => {
+    const { id, children } = await phased()
+    const gone = await runner('lab-mac-02', 90)
+    await runner('lab-mac-07')
+    const run = await runOn(children[0]!, gone, 90, -70)
+    await tick(id)
+    const q = (await view(id)).asks[0]!
+    expect(q.reason).toBe('runner_gone')
+    const db = await testDb()
+    // The runner came back: seen now, its lease renewed.
+    await db.update(runners).set({ lastSeenAt: new Date() }).where(eq(runners.id, gone))
+    await db.update(agentRuns).set({ leaseExpiresAt: at(new Date(), 30) }).where(eq(agentRuns.id, run))
+    const res = await answer(pm, q.id, 'move_now')
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json()).toEqual({ outcome: 'withdrawn' })
+    expect(await runState(run)).toBe('running')
+    expect(await acted(id)).toEqual([])
+    expect((await db.select().from(coordinatorQuestions).where(eq(coordinatorQuestions.id, q.id)))[0]!.state).toBe('withdrawn')
+    expect((await view(id)).log.find((l) => l.code === 'withdrawn')?.params.why).toBe('runner_back')
+    // Still gone, but the run reported a step a minute ago: progressing, so no move either.
+    await db.update(runners).set({ lastSeenAt: at(new Date(), -90) }).where(eq(runners.id, gone))
+    await db.update(agentRuns).set({ leaseExpiresAt: at(new Date(), -70) }).where(eq(agentRuns.id, run))
+    await db.delete(coordinatorQuestions)
+    await tick(id)
+    const q2 = (await view(id)).asks.find((a) => a.state === 'open')!
+    expect(q2.reason).toBe('runner_gone')
+    await db.insert(runSessionEvents).values({ runId: run, seq: 1, at: at(new Date(), -1), kind: 'note', text: 'step' })
+    expect((await answer(pm, q2.id, 'move_now')).json()).toEqual({ outcome: 'withdrawn' })
+    expect(await runState(run)).toBe('running')
+  })
+
+  it('a tick already under way does not act after a stop: the switches are read again under the locks', async () => {
+    const { id, projectId, children } = await phased()
+    const r = await runner()
+    await runOn(children[0]!, r, 70)
+    const db = await testDb()
+    const [item] = await db.select().from(workItems).where(eq(workItems.id, id))
+    const budget = { usd: 0, capUsd: 15, minutes: 0, capMinutes: 600 }
+    // The kill switch turns on after the tick read it (written straight to the row, as a racing save would).
+    await db.update(departmentSettings).set({ coordinator: { killSwitch: true, capUsd: 15, capRunnerMinutes: 600 } })
+    await actOn(deps(), item!, budget, new Date())
+    expect(await acted(id)).toEqual([])
+    await db.update(departmentSettings).set({ coordinator: { killSwitch: false, capUsd: 15, capRunnerMinutes: 600 } })
+    await db.update(projects).set({ coordinator: { enabled: false, capUsd: null, capRunnerMinutes: null } }).where(eq(projects.id, projectId))
+    await actOn(deps(), item!, budget, new Date())
+    expect(await acted(id)).toEqual([])
+    // Back on: it acts.
+    await db.update(projects).set({ coordinator: { enabled: true, capUsd: null, capRunnerMinutes: null } }).where(eq(projects.id, projectId))
+    await actOn(deps(), item!, budget, new Date())
+    expect(await acted(id)).toEqual(['auto:nudge'])
+  })
+
+  it('a stop withdraws its questions and ends its holds and hand-overs at once; the sweep tidies items no longer watched', async () => {
+    const { id, projectId, children } = await phased()
+    const db = await testDb()
+    const stuck = async () => {
+      await db.update(tasks).set({ attempt: 4, executor: 'ai' }).where(eq(tasks.id, (await implOf(children[0]!)).id))
+      await tick(id)
+      expect(await openQs(id)).toHaveLength(1)
+      const rows = await phaseRows(id)
+      expect(rows.some((p) => p.holdAt)).toBe(true)
+      // A hand-over left on the other phase too.
+      await db.update(workItemPhases).set({ manualAt: new Date() }).where(eq(workItemPhases.childItemId, children[1]!))
+    }
+    const tidied = async () => {
+      expect(await openQs(id)).toEqual([])
+      expect((await phaseRows(id)).filter((p) => p.holdAt || p.manualAt)).toEqual([])
+      expect((await db.select().from(coordinatorLog).where(eq(coordinatorLog.code, 'withdrawn'))).at(-1)?.params.why).toBe('stopped')
+    }
+    // The kill switch.
+    await stuck()
+    expect((await call(admin, 'PUT', '/admin/coordinator', { killSwitch: true, capUsd: 15, capRunnerMinutes: 600 })).statusCode).toBe(200)
+    await tidied()
+    expect((await call(admin, 'PUT', '/admin/coordinator', { killSwitch: false, capUsd: 15, capRunnerMinutes: 600 })).statusCode).toBe(200)
+    // The project's switch.
+    await db.delete(coordinatorLog)
+    await db.delete(coordinatorQuestions)
+    await stuck()
+    expect((await call(pm, 'PUT', `/projects/${projectId}/coordinator`, { enabled: false, capUsd: null, capRunnerMinutes: null })).statusCode).toBe(200)
+    await tidied()
+    expect((await call(pm, 'PUT', `/projects/${projectId}/coordinator`, { enabled: true, capUsd: null, capRunnerMinutes: null })).statusCode).toBe(200)
+    await drain()
+    // The item closed: the next sweep tidies it, even with the kill switch on.
+    // (re-enabling ticked at once and asked again: start clean)
+    await db.delete(coordinatorLog)
+    await db.delete(coordinatorQuestions)
+    await db.update(workItemPhases).set({ holdAt: null, holdBy: null, holdReason: null }).where(eq(workItemPhases.workItemId, id))
+    await stuck()
+    await db.update(workItems).set({ state: 'cancelled' }).where(eq(workItems.id, id))
+    await db.update(departmentSettings).set({ coordinator: { killSwitch: true, capUsd: 15, capRunnerMinutes: 600 } })
+    await coordinatorSweep(deps())
+    await tidied()
+  })
+
+  it('two answers racing for the last re-plan: only one splits', async () => {
+    const { id, children } = await phased()
+    const db = await testDb()
+    const rows = await phaseRows(id)
+    const byChild = (c: string) => rows.find((p) => p.childItemId === c)!
+    await db.insert(coordinatorLog).values({ workItemId: id, phaseId: null, kind: 'person', code: 'acted', params: { action: 'split' } })
+    const split = { first: { title: 'ก', scope: 'ก', acceptance: '', testCases: '' }, second: { title: 'ข', scope: 'ข', acceptance: '', testCases: '' } }
+    const qs = await db
+      .insert(coordinatorQuestions)
+      .values(children.map((c) => ({ workItemId: id, phaseId: byChild(c).id, reason: 'repeated_rework', askedTo: pm.id, choices: ['retry', 'take_over', 'split'], recommended: 'split', payload: { split } })))
+      .returning()
+    const results = await Promise.all(qs.map((q) => answer(pm, q.id, 'split')))
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409])
+    expect(results.find((r) => r.statusCode === 409)!.json()).toMatchObject({ reason: 'replan_limit' })
+    expect((await phaseRows(id)).filter((p) => p.state === 'cancelled')).toHaveLength(1)
+  })
+
+  it('a tick and an answer at the same time both finish (one lock order)', async () => {
+    const { id, children } = await phased()
+    const gone = await runner('lab-mac-02', 90)
+    await runner('lab-mac-07')
+    await runOn(children[0]!, gone, 90, -70)
+    await runOn(children[1]!, gone, 90, -70)
+    await tick(id)
+    const q = (await view(id)).asks.find((a) => a.state === 'open')!
+    const [res] = await Promise.all([answer(pm, q.id, 'move_now'), coordinatorTick(deps(), id), coordinatorTick(deps(), id)])
+    expect(res.statusCode, res.body).toBe(200)
+    await drain()
+  })
+
+  it('someone who can no longer see the project is not reminded: the question goes to the PM; forwarding back notifies again', async () => {
+    const { id, projectId, children } = await phased()
+    const gone = await runner('lab-mac-02', 90)
+    await runner('lab-mac-07')
+    await runOn(children[0]!, gone, 90, -70)
+    await tick(id)
+    const db = await testDb()
+    const [q] = await db.select().from(coordinatorQuestions)
+    await db.update(coordinatorQuestions).set({ askedTo: dev.id, askedAt: at(new Date(), -25 * 60) }).where(eq(coordinatorQuestions.id, q!.id))
+    await db.delete(projectMembers).where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.personId, dev.id)))
+    await tick(id)
+    expect((await myNotes(dev)).filter((n) => n.title.startsWith('เตือน'))).toEqual([])
+    expect((await db.select().from(coordinatorQuestions).where(eq(coordinatorQuestions.id, q!.id)))[0]).toMatchObject({ askedTo: pm.id, state: 'open' })
+    expect((await view(id)).log.find((l) => l.code === 'forwarded')?.params.why).toBe('no_access')
+    // Asked of the PM again after a forward back: notified again each time.
+    const before = (await myNotes(pm)).length
+    await db.update(coordinatorQuestions).set({ askedTo: sa.id }).where(eq(coordinatorQuestions.id, q!.id))
+    expect((await call(sa, 'POST', `/coordinator/questions/${q!.id}/forward`)).statusCode).toBe(200)
+    await db.update(coordinatorQuestions).set({ askedTo: sa.id }).where(eq(coordinatorQuestions.id, q!.id))
+    expect((await call(sa, 'POST', `/coordinator/questions/${q!.id}/forward`)).statusCode).toBe(200)
+    expect((await myNotes(pm)).length).toBe(before + 2)
   })
 
   it('a runner gone an hour: asks the PM in a propose project; moves it itself in an auto-assign one; 2 moves per phase', async () => {
@@ -381,7 +567,8 @@ describe('phase coordinator (phase B: act and ask)', { timeout: 120_000 }, () =>
     const { id, children } = await phased()
     const db = await testDb()
     await db.update(tasks).set({ attempt: 4, executor: 'ai' }).where(eq(tasks.id, (await implOf(children[0]!)).id))
-    const draft = { first: { title: 'ตาราง', scope: 'สร้างตาราง' }, second: { title: 'API', scope: 'เขียน API' } }
+    await db.update(workItemPhases).set({ shipsSeparately: true, featureFlag: 'pay_v2', branchMode: 'stacked', acceptance: 'ตารางครบ; API ตอบ 200', testCases: 'TC1; TC2' }).where(eq(workItemPhases.childItemId, children[0]!))
+    const draft = { first: { title: 'ตาราง', scope: 'สร้างตาราง', acceptance: 'ตารางครบ', testCases: 'TC1' }, second: { title: 'API', scope: 'เขียน API', acceptance: 'API ตอบ 200', testCases: 'TC2' } }
     const ai = stubAi({ recommend: 'split', reasonTh: 'งานใหญ่เกินไป แบ่งเป็นสองส่วน', split: draft })
     await tick(id, { ...deps(), ai } as never)
     expect(ai.generateObject).toHaveBeenCalledTimes(1)
@@ -404,6 +591,11 @@ describe('phase coordinator (phase B: act and ask)', { timeout: 120_000 }, () =>
       ['หน้าจอ', 'running'],
     ])
     expect(v.replans).toBe(1)
+    const halves = (await phaseRows(id)).filter((p) => p.title === 'ตาราง' || p.title === 'API').sort((a, b) => a.position - b.position)
+    expect(halves.map((p) => [p.title, p.acceptance, p.testCases, p.shipsSeparately, p.featureFlag, p.branchMode])).toEqual([
+      ['ตาราง', 'ตารางครบ', 'TC1', true, 'pay_v2', 'stacked'],
+      ['API', 'API ตอบ 200', 'TC2', true, 'pay_v2', 'stacked'],
+    ])
     expect(v.log.find((l) => l.code === 'acted')).toMatchObject({ kind: 'person', params: { action: 'split' } })
   })
 
@@ -413,7 +605,7 @@ describe('phase coordinator (phase B: act and ask)', { timeout: 120_000 }, () =>
     await db.update(tasks).set({ attempt: 4, executor: 'ai' }).where(eq(tasks.id, (await implOf(children[0]!)).id))
     const bad = stubAi({ recommend: 'merge', reasonTh: 'รวมเลย', split: null })
     await tick(id, { ...deps(), ai: bad } as never)
-    expect((await view(id)).asks[0]).toMatchObject({ recommended: 'take_over', recommendedBy: 'rules', aiReason: null })
+    expect((await view(id)).asks[0]).toMatchObject({ recommended: expect.stringMatching(/^(send_back|retry)$/), recommendedBy: 'rules', aiReason: null })
     expect((await view(id)).asks[0]!.choices).not.toContain('split')
 
     await db.delete(coordinatorQuestions)
