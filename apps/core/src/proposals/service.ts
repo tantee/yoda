@@ -435,7 +435,11 @@ async function select(db: Conn, where: SQL | undefined): Promise<Proposal[]> {
     .select({ p: proposals, name: people.displayName, requesterName: requester.displayName })
     .from(proposals)
     .leftJoin(people, eq(people.id, proposals.decidedBy))
-    .leftJoin(requester, sql`${requester.id}::text = ${proposals.payload}->>'requesterId'`)
+    // The named requester, else (a requester's own intake from chat) the person it was proposed for.
+    .leftJoin(
+      requester,
+      sql`${requester.id}::text = coalesce(${proposals.payload}->>'requesterId', case when ${proposals.kind} = 'create_work_item' then ${proposals.onBehalfOf}::text end)`,
+    )
     .where(where)
     .orderBy(desc(proposals.createdAt), desc(proposals.id))
   return rows.map((r) => toProposal(r.p, r.name ?? null, r.requesterName ?? null))
