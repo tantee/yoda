@@ -644,7 +644,7 @@ async function main(): Promise<void> {
   // Runners -----------------------------------------------------------
   await makeRunner({ key: 'server', name: 'yoda-runner-01 (เซิร์ฟเวอร์ห้อง IT)', kind: 'server', owner: 'somchai', accountType: 'api-key', capabilities: ['analyze-repo', 'code-change', 'run-tests'], mode: 'unattended', maxConcurrent: 2, lastSeenMinutes: 1 })
   await makeRunner({ key: 'mac', name: 'MacBook ของวิชัย', kind: 'dev-machine', owner: 'dev1', accountType: 'personal-subscription', capabilities: ['code-change'], mode: 'on-demand', lastSeenMinutes: 180 })
-  await makeRunner({ key: 'night', name: 'night-runner (นอกเวลา)', kind: 'server', owner: 'somchai', accountType: 'org-plan', capabilities: ['code-change', 'run-tests'], mode: 'unattended', workingHours: { days: [1, 2, 3, 4, 5], start: '18:00', end: '23:30' }, lastSeenMinutes: 900 })
+  await makeRunner({ key: 'night', name: 'night-runner (นอกเวลา)', kind: 'server', owner: 'somchai', accountType: 'org-plan', capabilities: ['code-change', 'run-tests'], mode: 'unattended', lastSeenMinutes: 900 })
   await makeRunner({ key: 'paused', name: 'ws-natthapong', kind: 'dev-machine', owner: 'natthapong', accountType: 'personal-subscription', capabilities: ['analyze-repo', 'code-change'], mode: 'on-demand', paused: true, lastSeenMinutes: 4000 })
   await makeRunner({ key: 'revoked', name: 'old-ci-runner', kind: 'server', owner: 'somchai', accountType: 'api-key', capabilities: ['run-tests'], mode: 'unattended', revokedDaysAgo: 12, lastSeenMinutes: 20000 })
 
@@ -679,10 +679,11 @@ async function main(): Promise<void> {
       description: 'หลังอัปเดตเมื่อวันจันทร์ หน้าคิวนัด OPD แสดงเวลานัดเป็นเวลา UTC ทำให้ผู้ป่วยมาผิดเวลา',
       scenario: async (id) => {
         await drive(id, 'dev')
-        const impl = await taskOf(id, 'implement')
-        await runnerSucceeds(impl!.id, 'หน้าคิวนัดแสดงเวลาผิด 7 ชั่วโมงหลังอัปเดต')
+        // The test cases first: accepted after the code, they would send the code back for another attempt (1.5x).
         const tests = await taskOf(id, 'draft-tests')
         await completeTask(tests!.id, 'หน้าคิวนัดแสดงเวลาผิด 7 ชั่วโมงหลังอัปเดต')
+        const impl = await taskOf(id, 'implement')
+        await runnerSucceeds(impl!.id, 'หน้าคิวนัดแสดงเวลาผิด 7 ชั่วโมงหลังอัปเดต')
         // The reviewer asks for changes: implement gets a second attempt with feedback.
         let review = await taskOf(id, 'review-code')
         if (review!.state === 'proposed') await work('pranee', (ctx) => confirmTask(ctx, me('pranee'), review!.id))
@@ -802,10 +803,11 @@ async function main(): Promise<void> {
       description: 'ผู้บริหารต้องการดูเวลารอคอยเฉลี่ยแยกตามจุดบริการ',
       scenario: async (id) => {
         await drive(id, 'dev')
-        const impl = await taskOf(id, 'implement')
-        await runnerSucceeds(impl!.id, 'Dashboard ระยะเวลารอคอย OPD รายชั่วโมง')
+        // The test cases first (see opd-queue-bug), so the code review stays open for dev1.
         const tests = await taskOf(id, 'draft-tests')
         await completeTask(tests!.id, 'Dashboard ระยะเวลารอคอย OPD รายชั่วโมง')
+        const impl = await taskOf(id, 'implement')
+        await runnerSucceeds(impl!.id, 'Dashboard ระยะเวลารอคอย OPD รายชั่วโมง')
       },
     },
     {
@@ -1289,6 +1291,9 @@ async function backdate(): Promise<void> {
     await db.execute(sql`
       update knowledge_entries k set created_at = ${new Date(end).toISOString()}::timestamptz where k.work_item_id = ${id}`)
   }
+  // The night runner's hours are set last: with them its claims above were refused (outside_hours) whenever the seed
+  // ran outside 18:00–23:30 Bangkok time on a weekday.
+  await db.execute(sql`update runners set working_hours = ${JSON.stringify({ days: [1, 2, 3, 4, 5], start: '18:00', end: '23:30' })}::jsonb where name = 'night-runner (นอกเวลา)'`)
   // Runs: keep the running one fresh, spread finished ones over the last days.
   await db.execute(sql`
     update agent_runs set started_at = now() - interval '2 days' + (random() * interval '1 day'),
