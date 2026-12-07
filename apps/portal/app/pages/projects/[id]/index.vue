@@ -261,6 +261,7 @@ useLiveEvents((e) => {
         </v-window-item>
         <v-window-item value="ai">
           <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin" :can-tune="canManage" @changed="load" />
+          <ProjectCoordinatorSettings v-if="tab === 'ai' && project.kind !== 'shared'" :project-id="id" />
         </v-window-item>
       </v-window>
 

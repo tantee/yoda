@@ -4,6 +4,54 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.58.0 — 2026-12-07
+
+**The AI coordinator, phase A: watching phased work.** Phase A ("watch") of
+[the phase coordinator proposal](docs/design/phase-coordinator-proposal.md) (D1, D4, D6, D8, D10). The coordinator
+watches items developed in phases, records what it sees and tells people. It never acts on its own and makes no AI
+calls. Migration `0072_coordinator` adds:
+
+- the `coordinator_states` and `coordinator_log` tables
+- the `projects.coordinator` and `department_settings.coordinator` settings
+- the `coordinator` notification kind
+
+- **Off by default, per project.** A project's PM (or an admin) switches it on in the project's **AI** tab. It watches
+  only items with a confirmed phase plan or a started phase. It never watches phase items themselves or sensitive
+  items.
+- **Health signals.** Every 10 minutes (`coordinator-sweep`) and whenever a phase changes (`coordinator-tick`), it
+  checks for:
+  - no progress for 30 minutes
+  - a runner offline for 10 minutes
+  - a run on the 24-hour hold, and the hold running out (under 2 hours left)
+  - an expired run
+  - failed merge request checks
+  - a running phase idle for a day
+  - spend at 80% of a cap, and at the cap: AI dollars and runner minutes over the item and its phases
+
+  Each signal is logged when it is raised and when it clears. The PMs, the stream lead and the SAs are notified once
+  per signal, unless the coordinator is paused.
+- **The panel.** On the item, staff who can see the project get:
+  - the state and the spend against the caps
+  - a timeline of the phases
+  - a card per phase: runner, progress, merge request, last activity and warnings
+  - the decisions waiting on someone
+  - the decision log
+
+  A PM, SA or the stream lead can pause it (with a reason) and resume it. Both are on the item's timeline.
+- **Daily digest at 17:30** (`coordinator-digest`), on days when something changed. It goes to the planners and the
+  people working the phases.
+- **Settings.** In Settings → AI, admins set the department's caps per item (default 15 USD and 600 runner minutes; 0
+  means no cap) and a kill switch that stops the coordinator everywhere. A project's caps can only be lower. Changes
+  are in the settings audit (`coordinator.department_changed`, `coordinator.project_changed`), and project changes
+  are also on the project's timeline.
+- **API.**
+  - `GET /api/work-items/:id/coordinator`
+  - `POST /api/work-items/:id/coordinator/pause` and `/resume`
+  - `GET`/`PUT /api/projects/:id/coordinator`
+  - `GET`/`PUT /api/admin/coordinator`
+- **Safety.** Log entries store only codes, numbers, ids, dates and runner names. The portal writes the text from its
+  own translations and never renders HTML from them. Phase A sends nothing to an AI.
+
 ## 1.56.0 — 2026-12-07
 
 **Task views phase D: ทำได้ดี, my progress and learning tips.** Phase D of

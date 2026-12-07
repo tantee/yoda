@@ -765,6 +765,53 @@ screen"), Yoda runs each phase as its own line of development instead of one big
   phase** (one step per workflow). The built-in *New feature* and *Software change* workflows have it on their
   development step.
 
+### The AI coordinator: watching phases (1.58)
+
+The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has
+to open every phase to see what is stuck. This is phase A of
+[the coordinator proposal](../design/phase-coordinator-proposal.md): it only **watches, records and tells people**. It
+never starts, retries, moves or cancels anything, and it makes no AI calls.
+
+- **Where it runs.** Only on items developed in phases (a confirmed plan or a started phase), in projects where a PM or an
+  admin switched it on (project → **AI** tab → **ผู้ประสานงาน AI**). It is off by default. Sensitive items are never
+  watched.
+- **The panel.** On the item, above the phases card, staff who can see the project get the coordinator panel:
+  - its state (watching, paused, or stopped by an admin) and when it last looked
+  - the spend so far against the caps: AI dollars and runner minutes for the item and its phases
+  - a timeline of the phases
+  - a card per phase: its runner (and whether the runner is online), progress (tasks accepted out of the step's
+    tasks), merge request and pipeline, last activity, and any warnings
+  - the decisions waiting on someone: a proposed plan, or a proposal on the item or a phase
+  - the decision log: everything the coordinator noticed and who paused or resumed it
+
+  It refreshes every minute.
+
+![The AI coordinator panel: four phases, one with its runner on hold and failed checks](../images/staff-coordinator.webp)
+
+- **What it watches.** It checks every 10 minutes, and whenever a phase changes. It raises a warning when:
+  - a phase's run shows no progress for 30 minutes
+  - its runner has been offline for 10 minutes
+  - a run is on the 24-hour hold, and again when the hold has under 2 hours left
+  - a run expired
+  - a phase's merge request checks failed
+  - a running phase has no run and nothing has happened for a day
+  - spend reaches 80% of a cap, and again when it reaches the cap
+
+  Each warning is written to the log once, and again when it clears. The PMs, the stream lead and the SAs of the
+  project are notified (kind *ผู้ประสานงาน AI*) once per warning. Reaching a cap only warns in this phase: work goes on.
+- **Daily digest.** At 17:30 the PMs, the stream lead, the SAs and the people working the phases get one summary per item,
+  only on days when something changed:
+  - the phases done, running and waiting
+  - what changed
+  - the open warnings
+  - the spend
+  - the decisions waiting
+- **Pause and resume.** A PM, SA or the stream lead can **หยุดชั่วคราว** (pause, with a reason) and **ทำต่อ** (resume).
+  While paused the coordinator still records what it sees, but tells nobody and sends no digest. Both are on the item's
+  timeline.
+- **Caps.** The project's dollar and minute caps per item can only be equal to or lower than the department's (admin →
+  **AI**). Leave a field empty to use the department's.
+
 ### Shared work (งานส่วนกลาง) (1.43)
 
 Not every job belongs to a project: a report for the director, a question to look into, slides for a meeting, an

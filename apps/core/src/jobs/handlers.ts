@@ -37,6 +37,7 @@ import { runTrainTick } from '../releases/trains.js'
 import { runResolutionApply } from '../conflicts/service.js'
 import { summarizeImport } from '../imports/service.js'
 import { captureKnowledge } from '../knowledge/capture.js'
+import { coordinatorDigest, coordinatorSweep, coordinatorTick } from '../coordinator/service.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
 export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config' | 'gitlab' | 'mailTransport' | 'storage' | 'settings'> & Partial<Pick<AppDeps, 'outbound'>>): Promise<void> {
@@ -89,6 +90,17 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('step-suggest', (run) => suggestSteps(deps, run))
   await deps.jobs.work('phase-plan', (run) => runPhasePlan(deps, run))
   await deps.jobs.work('phase-sync', (run) => runPhaseSync(deps, run))
+  // The phase coordinator, phase A (watch): a tick per item after a phase changes, a sweep every 10 minutes, the digest.
+  await deps.jobs.work('coordinator-tick', async (run) => {
+    await coordinatorTick(deps, run.id)
+  })
+  await deps.jobs.work('coordinator-sweep', async () => {
+    await coordinatorSweep(deps)
+  })
+  await deps.jobs.work('coordinator-digest', async () => {
+    const n = await coordinatorDigest(deps)
+    if (n) console.info(`coordinator-digest: sent the digest of ${n} item(s)`)
+  })
   await deps.jobs.work('gitlab-env-sync', (run) => syncEnvironmentsJob(deps, run.id, run.signal))
   await deps.jobs.work('channel-chat-flush', (run) => flushBatch(deps, run))
   await deps.jobs.work('test-env-check', (run) => checkWorkItem(deps, run.id))

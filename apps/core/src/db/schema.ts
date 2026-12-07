@@ -23,6 +23,10 @@ import {
 import {
   AccountType,
   ActorKind,
+  CoordinatorLevel,
+  CoordinatorLogCode,
+  CoordinatorLogKind,
+  CoordinatorSignal,
   KnowledgeCaptureKind,
   KnowledgeCaptureState,
   KudosKind,
@@ -125,6 +129,9 @@ import {
   type ChatAgentSettings,
   type ChatTrace,
   type ProjectChatAgent,
+  type ProjectCoordinator,
+  type DepartmentCoordinator,
+  type CoordinatorParams,
   type SendBackState,
   type DevProfile,
 } from '@yoda/shared'
@@ -187,6 +194,8 @@ export const projects = pgTable(
     workflowSettings: jsonb('workflow_settings').$type<ProjectWorkflowSettings>().notNull().default(sql`'{"disabled":[],"defaults":{}}'::jsonb`),
     /** The secretary's limits for the project (1.41.0, its PM): each null = the department's, never above it. */
     chatAgent: jsonb('chat_agent').$type<ProjectChatAgent>().notNull().default(sql`'{"maxSteps":null,"maxSeconds":null,"maxTokens":null,"reasoning":null}'::jsonb`),
+    /** The phase coordinator (phase A): on per project, off by default (D4), and its caps per item (null = the department's). */
+    coordinator: jsonb('coordinator').$type<ProjectCoordinator>().notNull().default(sql`'{"enabled":false,"capUsd":null,"capRunnerMinutes":null}'::jsonb`),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -391,6 +400,58 @@ export const workItemPhases = pgTable(
     uniqueIndex('work_item_phases_child_unique').on(t.childItemId),
     check('work_item_phases_state_check', sql`${t.state} in ('planned', 'running', 'held', 'done', 'cancelled')`),
     check('work_item_phases_branch_mode_check', sql`${t.branchMode} is null or ${t.branchMode} in ('after-merge', 'stacked')`),
+  ],
+)
+
+/** What the coordinator last saw on an item: raised signals (key → since and params), each phase's state and progress. */
+export type CoordinatorSnapshot = {
+  signals: Record<string, { since: string; params: CoordinatorParams }>
+  phases: Record<string, { state: string; done: number; total: number }>
+}
+
+/**
+ * The phase coordinator of one phased work item (phase A, docs/design/phase-coordinator-proposal.md): paused or not,
+ * what it last saw, and when it last ticked, changed and sent its digest.
+ */
+export const coordinatorStates = pgTable('coordinator_states', {
+  workItemId: uuid('work_item_id')
+    .primaryKey()
+    .references(() => workItems.id, { onDelete: 'cascade' }),
+  pausedAt: timestamp('paused_at', { withTimezone: true }),
+  pausedBy: uuid('paused_by').references(() => people.id, { onDelete: 'set null' }),
+  pauseReason: text('pause_reason'),
+  snapshot: jsonb('snapshot').$type<CoordinatorSnapshot>(),
+  lastTickAt: timestamp('last_tick_at', { withTimezone: true }),
+  /** The last log entry that counts for the digest (D8: only on days with a change). */
+  lastChangeAt: timestamp('last_change_at', { withTimezone: true }),
+  lastDigestAt: timestamp('last_digest_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/** The coordinator's decision log: what it saw and did, and who paused or resumed it. Parameters only, never free text from runners. */
+export const coordinatorLog = pgTable(
+  'coordinator_log',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    phaseId: uuid('phase_id').references(() => workItemPhases.id, { onDelete: 'set null' }),
+    kind: text('kind').notNull(),
+    code: text('code').notNull(),
+    level: text('level').notNull().default('info'),
+    signal: text('signal'),
+    params: jsonb('params').$type<CoordinatorParams>().notNull().default(sql`'{}'::jsonb`),
+    actorId: uuid('actor_id').references(() => people.id, { onDelete: 'set null' }),
+    reason: text('reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    index('coordinator_log_item_created_idx').on(t.workItemId, t.createdAt),
+    check('coordinator_log_kind_check', sql`${t.kind} in (${list(CoordinatorLogKind.options)})`),
+    check('coordinator_log_code_check', sql`${t.code} in (${list(CoordinatorLogCode.options)})`),
+    check('coordinator_log_level_check', sql`${t.level} in (${list(CoordinatorLevel.options)})`),
+    check('coordinator_log_signal_check', sql`${t.signal} is null or ${t.signal} in (${list(CoordinatorSignal.options)})`),
   ],
 )
 
@@ -1107,6 +1168,8 @@ export const departmentSettings = pgTable(
     workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
     /** The secretary's agentic limits per reply (1.41.0): most tool steps and seconds, and the reasoning level. */
     chatAgent: jsonb('chat_agent').$type<ChatAgentSettings>().notNull().default(sql`'{"maxSteps":30,"maxSeconds":240,"maxTokens":200000,"reasoning":"medium"}'::jsonb`),
+    /** The phase coordinator (D6): the kill switch and the default caps per item. */
+    coordinator: jsonb('coordinator').$type<DepartmentCoordinator>().notNull().default(sql`'{"killSwitch":false,"capUsd":15,"capRunnerMinutes":600}'::jsonb`),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

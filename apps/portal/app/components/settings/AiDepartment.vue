@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatAgentSettings, DepartmentAiSettings, DepartmentAiSettingsPatch, ProjectChatAgent } from '@yoda/shared'
+import type { ChatAgentSettings, DepartmentAiSettings, DepartmentAiSettingsPatch, DepartmentCoordinator, ProjectChatAgent, ProjectCoordinator } from '@yoda/shared'
 
 /**
  * The department AI budget and the fun-mode switch (proposal §5.2: moved here from the AI budget page, which keeps
@@ -142,7 +142,36 @@ async function saveAgent(value: ChatAgentSettings | ProjectChatAgent) {
   }
 }
 
-onMounted(load)
+/** The phase coordinator's kill switch and default caps per item (admins, audited). */
+const coordinator = ref<DepartmentCoordinator | null>(null)
+const coordinatorBusy = ref(false)
+const coordinatorSaved = ref(false)
+const coordinatorError = ref('')
+async function loadCoordinator() {
+  try {
+    coordinator.value = await api<DepartmentCoordinator>('/admin/coordinator')
+  } catch (e) {
+    coordinatorError.value = t(errorKey(e))
+  }
+}
+async function saveCoordinator(value: DepartmentCoordinator | ProjectCoordinator) {
+  coordinatorBusy.value = true
+  coordinatorSaved.value = false
+  coordinatorError.value = ''
+  try {
+    coordinator.value = await api<DepartmentCoordinator>('/admin/coordinator', { method: 'PUT', body: value })
+    coordinatorSaved.value = true
+  } catch (e) {
+    coordinatorError.value = t(errorKey(e))
+  } finally {
+    coordinatorBusy.value = false
+  }
+}
+
+onMounted(() => {
+  load()
+  loadCoordinator()
+})
 </script>
 
 <template>
@@ -177,6 +206,8 @@ onMounted(load)
         <p class="setting-meta"><NuxtLink to="/admin/ai" class="text-primary">{{ t('settings.ai.usageLink') }}</NuxtLink></p>
       </div>
     </v-card>
+
+    <SettingsCoordinatorCard v-if="coordinator" mode="department" :value="coordinator" editable :busy="coordinatorBusy" :saved="coordinatorSaved" :error="coordinatorError" @save="saveCoordinator" />
 
     <SettingsChatAgentCard mode="department" :value="settings.chatAgent" editable :busy="agentBusy" :saved="agentSaved" :error="agentError" @save="saveAgent" />
 
