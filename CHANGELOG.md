@@ -4,6 +4,38 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.62.0 — 2026-12-08
+
+**The end-to-end review follow-up.** The owner's answers to the four decisions in
+[the 1.61 review](docs/reports/e2e-review-1.61.md), and its six small open issues. No migration. Runners: update to
+1.62.0 so their own partial reasons are worded in Thai (older runners' English reasons are recognised and worded too).
+
+- **Requests waiting for the team show on คำขอของฉัน.** A request sent through the chat that the PM has not taken on
+  yet used to be missing, and the page said there were no requests. It now shows under **ส่งเรื่องแล้ว** as a row
+  **รอทีมรับเรื่อง** with no link until the work item exists. A request the PM declined says so on its row for 30
+  days; the PM's own note stays theirs (`GET /me/requests/pending`).
+- **An AI brief keeps the options people wrote.** The AI used to replace them with its own. Now people's options
+  stay first and word for word, with their votes; the AI adds its own after them, marked **AI เสนอ**, and may
+  recommend one of people's. A decision cites the chosen option's title, whoever wrote it, and the decision record
+  marks the AI's options.
+- **The requirements step shows the draft once.** When the AI draft's fields passed the checks and fill the form,
+  its prose (which says the same) is folded away behind **ดูข้อความร่าง**; when they did not, the prose shows as
+  before. Test cases work the same way.
+- **Review tasks: no change.** They still go to the least-loaded member with the role, even the author.
+- **Small fixes.**
+  - A runner's own reason for a partial result is a code (`no_screen`, `no_file`, `no_change`) the portal words in
+    the reader's language. No more English in the Thai UI.
+  - The brief of a sensitive defect shows a neutral purpose instead of the withheld-text marker.
+  - The runner panel says no runner is online when none that takes the task was heard from in the last 3 minutes.
+    It used to wait for the runner list's 10, so a task queued just after a runner stopped said only "รอคิว".
+  - A detail URL with a malformed id shows the not-found page instead of "โหลดข้อมูลไม่สำเร็จ · ลองอีกครั้ง".
+  - Linking a repo or importing an issue that answers `gitlab_unavailable` now logs why, for example
+    `refused by the outbound rules (https_required)`, without the token or address
+    ([troubleshooting](docs/operations.md#11-troubleshooting)).
+  - The discussion page ran its related-decisions search, an embedding call and the page's only request that leaves
+    core, on every open and again on every vote or comment, before showing meetings and files. That was the likely
+    cause of the slow page. It now runs once per question and holds nothing up.
+
 ## 1.61.1 — 2026-12-08
 
 **Fixes from an end-to-end review of 1.47 to 1.61.** A walk of the whole workflow as each role, on a production-like
