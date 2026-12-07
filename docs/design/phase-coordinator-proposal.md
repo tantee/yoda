@@ -5,7 +5,11 @@ health signals, the daily digest and the settings (§11's `coordinator_runs` tab
 ("act and ask") shipped in 1.59.0**: nudge, re-queue, move and hold within the D7 limits, questions with choices and a
 recommendation (D5), and split or send back on a person's answer. Questions use their own table
 (`coordinator_questions`) and a To-do section rather than the proposals inbox of §5, because they go to the developer
-as well as the PM and have choices beyond accept and reject. Phases C and D (§11) are not built yet. Main was at 1.56.0 when this proposal was written.
+as well as the PM and have choices beyond accept and reject. **Phase C (the independent review, D3) shipped in
+1.60.0**: a runner other than the code's writers reviews each phase's merge request (preset `independent-review`), its
+blocking findings go back to the AI implementer through the existing "ส่งให้ AI แก้" path, at most 3 rounds per phase
+(D7). It runs alongside the person's code review rather than gating it, and after the third round it notifies the code
+reviewers instead of asking a question. Phase D (§11) is not built yet. Main was at 1.56.0 when this proposal was written.
 
 Owner request: "feel I want dev phase as intelligence as Orca"
 

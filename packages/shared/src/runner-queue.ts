@@ -33,6 +33,8 @@ export const WaitReasonCode = z.enum([
   'runner_version',
   'runner_no_write',
   'runner_owner_cannot_write',
+  // Phase C (independent review, D3): the runner wrote the code under review.
+  'runner_wrote_code',
   'runner_outside_hours',
   'runner_busy',
   'runner_personal',

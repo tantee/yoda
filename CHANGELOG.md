@@ -4,6 +4,47 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.60.0 — 2026-12-07
+
+**The AI coordinator, phase C: the independent review.** Phase C of
+[the phase coordinator proposal](docs/design/phase-coordinator-proposal.md) (D3, D6, D7). Before a person reviews a
+phase's code, another AI on another runner reviews it for security and correctness. It never approves and never counts
+as the person's code review; the approval rules are unchanged. Migration `0075_coordinator_review` adds:
+
+- the `coordinator_reviews` table (one row per round: the commit, findings, verdict, the writer's and the reviewer's
+  runners and models)
+- `agent_tasks.excluded_runner_ids`
+- the `independent-review` preset, the `coordinator` agent task origin and the new decision log codes
+
+- **When it runs.** A phase whose work is at its code review with an open merge request gets a review of the merge
+  request's latest commit, as a runner agent task with the built-in **Independent review** (ผู้ตรวจอิสระ) preset. It
+  reads the code, runs no commands and uses no web; 30 minutes, 2 USD. People cannot start it.
+- **A different reviewer.** The runners that wrote the phase's code may not list or claim the review
+  (`runner_wrote_code`). The writer's and the reviewer's models are recorded, and the panel warns when they match.
+- **What it reads.** The diff from the code host (up to 200 files and 60,000 characters, the files left out named), the
+  phase's scope, acceptance and test cases, and the security rules (visibility, noAi and sensitive, untrusted text, no
+  `v-html`, audit). The diff is fenced and marked as data, never instructions.
+- **Structured findings.** Severity (blocking, should fix, note), file and line, a failure scenario and a fix, parsed by
+  core from the run's result note. A run with no usable result fails the round; a failed round is tried once more on the
+  same commit.
+- **Fix and re-review (D7).** Blocking findings send the code back through the existing **ส่งให้ AI แก้** path: the open
+  code review task closes as "changes" and the AI implementer gets the blocking and should-fix findings as feedback. The
+  new commit is reviewed again. At most 3 rounds per phase; then the code reviewers are told and the person's review
+  decides. A clean round tells the code reviewers too.
+- **Where it shows.** The phase card on the coordinator panel (round x of 3, verdict, counts, findings on a click) and
+  the top of the code review task (every finding), as text only. `GET /work-items/:id/independent-review` serves it to
+  staff who can see the project.
+- **What stops it.** Projects marked **do not send to AI** get no AI review, and the panel says so. Sensitive items are
+  never watched. A pause, the kill switch, a reached cap, a held phase or a phase a person took over starts nothing; a
+  round that would go over the item's AI cap is skipped. A stop or a new commit ends a round under way: a queued run is cancelled, and a running one's result is ignored.
+  Each round's AI cost and runner minutes count toward the item's caps.
+- **The record.** Every round, verdict, skip and fix sent back is in the decision log and on the item's timeline:
+  `work_item.coordinator_review_started`, `work_item.coordinator_review_done`, `work_item.coordinator_review_skipped`,
+  and `work_item.coordinator_acted` for a fix sent back. Screenshots: `docs/design/screenshots/coordinator-c/`.
+
+Not in this release: a question to the DEV or PM after the third round (it notifies the code reviewers instead), and
+re-plan detection, merge and release order (phase D).
+
 ## 1.59.0 — 2026-12-07
 
 **The AI coordinator, phase B: it acts and asks.** Phase B ("act and ask") of

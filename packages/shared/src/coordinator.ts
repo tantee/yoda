@@ -119,6 +119,12 @@ export const CoordinatorLogCode = z.enum([
   'phase_hold',
   'phase_resume',
   'skipped',
+  // Phase C (independent review): a review round started, its verdict, a review not run (`params.why`: no_ai, budget,
+  // no_diff, failed), the review rounds used up.
+  'review_started',
+  'review_done',
+  'review_skipped',
+  'review_limit',
 ])
 export type CoordinatorLogCode = z.infer<typeof CoordinatorLogCode>
 /**
@@ -173,6 +179,77 @@ export const ACTION_CLASS: Record<'propose' | 'auto-assign', Record<CoordinatorA
 }
 
 /** Loop limits (D7) and when each action is due. */
+/**
+ * Phase C (independent review, D3): a finding of the reviewer. `blocking` and `should_fix` go back to the phase's code
+ * task as a fix request; a `note` never blocks. The reviewer's text is shown as text, never HTML.
+ */
+export const ReviewSeverity = z.enum(['blocking', 'should_fix', 'note'])
+export type ReviewSeverity = z.infer<typeof ReviewSeverity>
+export const ReviewFinding = z.object({
+  severity: ReviewSeverity,
+  file: z.string().trim().max(500).default(''),
+  line: z.number().int().min(1).max(10_000_000).nullable().default(null),
+  title: z.string().trim().min(1).max(300),
+  scenario: z.string().trim().max(2000).default(''),
+  fix: z.string().trim().max(2000).default(''),
+})
+export type ReviewFinding = z.infer<typeof ReviewFinding>
+export const ReviewState = z.enum(['queued', 'running', 'clean', 'blocking', 'failed', 'cancelled'])
+export type ReviewState = z.infer<typeof ReviewState>
+/** Severities that send the code back (as the person's "changes" would). */
+export const REVIEW_FIX_SEVERITIES: readonly ReviewSeverity[] = ['blocking', 'should_fix']
+
+/**
+ * The findings of a reviewer's result note (`"findings": [...]`): malformed entries skipped, at most 30, the most
+ * severe first. Reads the last `yoda-result` note of the agent's final message.
+ */
+export function reviewFindingsOf(meta: Record<string, unknown> | undefined): ReviewFinding[] {
+  const list = Array.isArray(meta?.findings) ? meta.findings : []
+  const rank: Record<ReviewSeverity, number> = { blocking: 0, should_fix: 1, note: 2 }
+  return list
+    .flatMap((f) => {
+      if (!f || typeof f !== 'object') return []
+      const o = f as Record<string, unknown>
+      const line = typeof o.line === 'number' ? Math.round(o.line) : typeof o.line === 'string' && /^\d+$/.test(o.line) ? Number(o.line) : null
+      const p = ReviewFinding.safeParse({ ...o, line: line && line >= 1 ? line : null, title: typeof o.title === 'string' ? o.title.slice(0, 300) : o.title, scenario: typeof o.scenario === 'string' ? o.scenario.slice(0, 2000) : undefined, fix: typeof o.fix === 'string' ? o.fix.slice(0, 2000) : undefined, file: typeof o.file === 'string' ? o.file.slice(0, 500) : undefined })
+      return p.success ? [p.data] : []
+    })
+    .slice(0, 30)
+    .sort((a, b) => rank[a.severity] - rank[b.severity])
+}
+
+/** A phase's independent review, as the panel and the code-review task show it. */
+export const CoordinatorReview = z.object({
+  id: uuid,
+  round: z.number().int(),
+  maxRounds: z.number().int(),
+  state: ReviewState,
+  /** `clean`: nothing to fix; `blocking`: fixes went (or go) back to the code; null while it runs. */
+  verdict: z.enum(['clean', 'blocking']).nullable(),
+  headSha: z.string().nullable(),
+  findings: z.array(ReviewFinding),
+  summary: z.string().nullable(),
+  /** The writer's and the reviewer's model when the runners reported them; `sameModel` when both are known and equal. */
+  writerModel: z.string().nullable(),
+  reviewerModel: z.string().nullable(),
+  reviewerRunner: z.string().nullable(),
+  sameModel: z.boolean(),
+  /** The fixes were sent to the code task (a new attempt). */
+  sentBack: z.boolean(),
+  agentTaskId: uuid.nullable(),
+  startedAt: z.string(),
+  endedAt: z.string().nullable(),
+})
+export type CoordinatorReview = z.infer<typeof CoordinatorReview>
+
+/** Why a phase gets no AI review (the panel says so). */
+export const ReviewOff = z.enum(['no_ai', 'budget', 'limit'])
+export type ReviewOff = z.infer<typeof ReviewOff>
+
+/** GET /work-items/:id/independent-review: a phase item's review rounds, newest first (`phase` false: not a phase item). */
+export const PhaseItemReviews = z.object({ phase: z.boolean(), rounds: z.array(CoordinatorReview), off: ReviewOff.nullable(), maxRounds: z.number().int() })
+export type PhaseItemReviews = z.infer<typeof PhaseItemReviews>
+
 export const COORDINATOR_LIMITS = {
   /** Retries (re-queue a stalled run) per phase in 24 hours. */
   retriesPerPhasePerDay: 2,
@@ -182,6 +259,13 @@ export const COORDINATOR_LIMITS = {
   replansPerItem: 2,
   /** Questions open or waiting their turn per item. */
   openQuestionsPerItem: 5,
+  /** Phase C (D7): independent review rounds per phase (each blocking round sends fixes back once). */
+  reviewRoundsPerPhase: 3,
+  /** Failed review runs at one head before it gives up on that head. */
+  reviewFailuresPerHead: 2,
+  /** The diff given to the reviewer: at most this many files and characters (the rest is listed by name). */
+  reviewDiffFiles: 200,
+  reviewDiffChars: 60_000,
   /** A stalled run (no step) is nudged at noProgressMinutes and re-queued at this many minutes. */
   retryAfterMinutes: 60,
   /** A run whose runner is gone (offline or held) this long is moved to another runner (or that is asked). */
@@ -300,6 +384,9 @@ export const CoordinatorPhase = z.object({
   hold: CoordinatorPhaseHold.nullable().default(null),
   manual: z.boolean().default(false),
   counters: z.object({ retriesToday: z.number().int(), moves: z.number().int() }).default({ retriesToday: 0, moves: 0 }),
+  /** Phase C: the latest independent review round, or why there is none (`reviewOff`). */
+  review: CoordinatorReview.nullable().default(null),
+  reviewOff: ReviewOff.nullable().default(null),
 })
 export type CoordinatorPhase = z.infer<typeof CoordinatorPhase>
 

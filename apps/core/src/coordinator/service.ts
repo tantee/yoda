@@ -21,6 +21,7 @@ import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import {
   agentRuns,
+  agentTasks,
   aiCalls,
   coordinatorLog,
   coordinatorStates,
@@ -48,6 +49,7 @@ import { mayPlan, phasesOf, planOf, repeatStepOf } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
 import { personAsMe } from '../proposals/service.js'
 import { actOn, asksOf, assigneesOf, capped, itemsToTidy, phaseExtras, standDown, type ActDeps } from './act.js'
+import { itemsWithLiveRounds, latestReviews, reviewOffOf } from './review.js'
 import { bkkDate, diffObservation, observe, planNotifications, signalText, type BudgetFact, type LogDraft, type PhaseFact } from './observe.js'
 
 /**
@@ -240,10 +242,12 @@ async function spend(db: Conn, itemIds: string[]): Promise<{ usd: number; minute
     .select({ usd: sql<string>`coalesce(sum(${aiCalls.costUsd}), 0)` })
     .from(aiCalls)
     .where(or(inArray(aiCalls.taskId, itemTasks), inArray(aiCalls.workItemId, itemIds)))
+  // Agent tasks about the items too (the independent review, phase C): their runs' minutes; their cost is on ai_calls.
+  const itemAgentTasks = db.select({ id: agentTasks.id }).from(agentTasks).where(inArray(agentTasks.workItemId, itemIds))
   const [mins] = await db
     .select({ minutes: sql<number>`coalesce(sum(${runMinutes}), 0)::int` })
     .from(agentRuns)
-    .where(inArray(agentRuns.taskId, itemTasks))
+    .where(or(inArray(agentRuns.taskId, itemTasks), inArray(agentRuns.agentTaskId, itemAgentTasks)))
   return { usd: Number(ai?.usd ?? 0), minutes: Number(mins?.minutes ?? 0) }
 }
 
@@ -372,7 +376,7 @@ export async function coordinatorSweep(deps: ActDeps, now = new Date()): Promise
  * a switch is saved and by every sweep. Returns how many items it tidied.
  */
 export async function coordinatorTidy(deps: ActDeps, projectId?: string): Promise<number> {
-  let ids = await itemsToTidy(deps.db)
+  let ids = [...new Set([...(await itemsToTidy(deps.db)), ...(await itemsWithLiveRounds(deps.db))])]
   if (projectId) {
     const mine = ids.length ? await deps.db.select({ id: workItems.id }).from(workItems).where(and(inArray(workItems.id, ids), eq(workItems.projectId, projectId))) : []
     ids = mine.map((r) => r.id)
@@ -527,6 +531,7 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
         return { signal, level: SIGNAL_LEVEL[signal], since: s.since, params: s.params }
       })
   const extras = await phaseExtras(db, item.id, now)
+  const reviews = await latestReviews(db, item.id)
   const phases: CoordinatorPhase[] = facts.rows.map((p) => {
     const fact = facts.phases.find((f) => f.id === p.id)!
     const child = p.childItemId ? facts.children.get(p.childItemId) : undefined
@@ -548,6 +553,11 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
       hold: p.holdAt ? { at: p.holdAt.toISOString(), byName: extras.holders.get(p.id) ?? null, reason: p.holdReason } : null,
       manual: !!p.manualAt,
       counters: extras.counters.get(p.id) ?? { retriesToday: 0, moves: 0 },
+      review: reviews.latest.get(p.id) ?? null,
+      reviewOff:
+        p.childItemId && p.state !== 'cancelled'
+          ? reviewOffOf({ noAi: !!autonomy?.noAi, capped: capped(facts.budget), used: reviews.used.get(p.id) ?? 0, latest: reviews.latest.get(p.id) ?? null })
+          : null,
     }
   })
   const log = await db

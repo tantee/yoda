@@ -218,6 +218,27 @@ Since 1.59 the coordinator also acts within limits and asks people; the
   `work_item.coordinator_acted`, `work_item.coordinator_asked` and `work_item.coordinator_answered`. Runs it released
   carry the reason `coordinator_retry` or `coordinator_move`.
 
+### The AI coordinator's independent review (1.60)
+
+Since 1.60 the coordinator has another AI review each phase's merge request before the person's code review; the
+[staff guide](staff.md#the-ai-coordinator-the-independent-review-160) describes it.
+
+- **On a runner.** Each round is an agent task with the built-in **Independent review** preset (`independent-review`;
+  reads the code, no commands, no web, 30 minutes, 2 USD). People cannot start it. A runner that ran the phase's code
+  tasks may not list or claim it (`runner_wrote_code`), so a project needs a second runner with repository access for
+  reviews to run. It never approves and never counts as the person's code review.
+- **Limits (fixed).** 3 review rounds per phase; a failed round is tried once more on the same commit; up to 200 files
+  and 60,000 characters of changes are sent, and the files left out are named.
+- **Spending.** Each round counts toward the item's caps: its AI cost (`ai_calls` on the item) and its runner minutes. A
+  round that would go over the AI cap is skipped. Pause, the kill switch and a reached cap start nothing, and a stop
+  or a new commit ends a round under way (a queued run is cancelled; a running one's result is ignored).
+- **noAi and sensitive.** Projects marked **do not send to AI** get no AI review (the panel says so). Sensitive items are
+  never watched, so never reviewed.
+- **Audit.** Rounds are kept in `coordinator_reviews` (migration `0075_coordinator_review`), with the commit, the
+  findings, the writer and reviewer runners and models. Every round, verdict and skip is in the decision log and on the
+  item's timeline (`work_item.coordinator_review_started`, `work_item.coordinator_review_done`,
+  `work_item.coordinator_review_skipped`); a fix sent back is `work_item.coordinator_acted`.
+
 ### Agent presets
 
 Since 1.22.0 admins add **department agent presets** in **AI** (below the usage): a task template with a goal that

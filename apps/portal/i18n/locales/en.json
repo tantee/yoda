@@ -610,7 +610,10 @@
       "coordinator_resumed": "AI coordinator resumed",
       "coordinator_acted": "AI coordinator acted",
       "coordinator_asked": "AI coordinator asked a question",
-      "coordinator_answered": "A coordinator question was answered"
+      "coordinator_answered": "A coordinator question was answered",
+      "coordinator_review_started": "Independent review started",
+      "coordinator_review_done": "Independent review finished",
+      "coordinator_review_skipped": "Independent review skipped"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -4294,7 +4297,8 @@
       "declineWrite": "Decline",
       "mergeRequest": "Merge request !{iid}",
       "mergeRequestNote": "Review and merge it in the code host; keeping the result here does not merge it.",
-      "queueLink": "See it in the runner queue, and why it waits"
+      "queueLink": "See it in the runner queue, and why it waits",
+      "coordinator": "the AI coordinator"
     },
     "confidence": {
       "high": "High confidence",
@@ -4397,7 +4401,8 @@
       "tests": "Write tests",
       "research": "Research",
       "infra-change": "Infrastructure change",
-      "ui-mockup": "Design screens (UI mockup)"
+      "ui-mockup": "Design screens (UI mockup)",
+      "independent-review": "Independent review"
     },
     "confirm": {
       "title": "Edit before starting",
@@ -5737,7 +5742,8 @@
       "runner_busy": "The runner is at capacity",
       "runner_personal": "The runner uses a personal subscription, not yet allowed to work unattended",
       "ready": "Ready: waiting for {runner} to poll next",
-      "waiting_for_home_runner": "waiting for its runner ({minutes} min)"
+      "waiting_for_home_runner": "waiting for its runner ({minutes} min)",
+      "runner_wrote_code": "This runner wrote the code under review; another runner reviews it"
     },
     "fixCapability": "Turn it on for runner {runner}"
   },
@@ -7229,7 +7235,9 @@
         "take_over": "Phase {phase}: handed to a person",
         "take_overPerson": "Phase {phase}: {name} handed it to a person; runners no longer take it",
         "give_back": "Phase {phase}: given back to the coordinator",
-        "give_backPerson": "Phase {phase}: {name} gave it back to the coordinator and the runners"
+        "give_backPerson": "Phase {phase}: {name} gave it back to the coordinator and the runners",
+        "review_fix": "Phase {phase}: sent the code back to be fixed (findings of the independent review)",
+        "review_fixPerson": "Phase {phase}: {name} sent the code back to be fixed"
       },
       "asked": "Phase {phase}: asked {person}: {what}",
       "answered": "Phase {phase}: {name} answered: {what}",
@@ -7247,7 +7255,20 @@
       "withdrawnStopped": "Phase {phase}: withdrew a question because the coordinator stopped",
       "withdrawnRunnerBack": "Phase {phase}: withdrew a question because the runner is back or the run moves on",
       "phaseReleased": "Phase {phase}: the hold or hand-over ended because the coordinator stopped",
-      "rerouted": "Phase {phase}: the person asked can no longer see the project; moved the question to {person}"
+      "rerouted": "Phase {phase}: the person asked can no longer see the project; moved the question to {person}",
+      "review_started": "Phase {phase}: started the independent review, round {round} of {max}",
+      "review_done": {
+        "clean": "Phase {phase}: independent review round {round} of {max} found nothing to fix",
+        "blocking": "Phase {phase}: independent review round {round} of {max}: {blocking} blocking, {shouldFix} should fix, {notes} notes"
+      },
+      "review_skipped": {
+        "no_ai": "Phase {phase}: no AI review (the project does not use AI)",
+        "budget": "Phase {phase}: no independent review; the item's AI budget would run out",
+        "no_diff": "Phase {phase}: no independent review; the changes could not be read from the code host",
+        "failed": "Phase {phase}: the independent review (round {round}) gave no usable result",
+        "cancelled": "Phase {phase}: the independent review (round {round}) was stopped"
+      },
+      "review_limit": "Phase {phase}: {max} review rounds used; the person's code review decides from here"
     },
     "errors": {
       "notOn": "The AI coordinator is not on for this item.",
@@ -7357,7 +7378,47 @@
       "send_back": "The item goes back to its design step, with your note as the reason.",
       "take_over": "Its AI runs stop and its open AI tasks go to the person you choose; runners do not take it again until a planner gives it back."
     },
-    "giveBack": "Give back to the coordinator"
+    "giveBack": "Give back to the coordinator",
+    "review": {
+      "title": "Independent review",
+      "round": "round {n} of {max}",
+      "none": "Not reviewed yet",
+      "state": {
+        "queued": "Waiting for a runner",
+        "running": "Reviewing",
+        "clean": "Nothing to fix",
+        "blocking": "Has blocking findings",
+        "failed": "No result",
+        "cancelled": "Stopped"
+      },
+      "off": {
+        "no_ai": "No AI review: this project does not use AI",
+        "budget": "No independent review: the item's AI budget would run out",
+        "limit": "All 3 review rounds used; the person's code review decides"
+      },
+      "sentBack": "Sent back to fix",
+      "count": {
+        "blocking": "{n} blocking",
+        "should_fix": "{n} should fix",
+        "note": "{n} notes"
+      },
+      "show": "Show findings",
+      "hide": "Hide findings",
+      "started": "started {when}",
+      "ended": "finished {when}",
+      "by": "by {runner} ({model})",
+      "writer": "code written by {model}",
+      "sameModel": "The reviewer used the same model that wrote the code",
+      "severity": {
+        "blocking": "Blocking",
+        "should_fix": "Should fix",
+        "note": "Note"
+      },
+      "scenario": "When it fails:",
+      "fix": "Suggested fix:",
+      "nothing": "The reviewer found nothing to fix.",
+      "never": "A second look by another AI. It is not your code review and never approves: you still decide."
+    }
   },
   "topicAgenda": {
     "add": "Add to a meeting agenda",

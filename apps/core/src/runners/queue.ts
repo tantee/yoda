@@ -73,6 +73,7 @@ type RunnerInfo = {
 const isOnline = (lastSeenAt: Date | null, now: Date) => !!lastSeenAt && now.getTime() - lastSeenAt.getTime() < ONLINE_MS
 
 const gateOf = (poll: RunnerPoll, r: RunnerInfo['row']): GateRunner => ({
+  id: r.id,
   capabilities: r.capabilities,
   version: r.version,
   keys: new Set(poll.repos.map((k) => k.toLowerCase())),

@@ -868,6 +868,7 @@ export const EventType = z.enum([
    * `{ before, after }`).
    */
   'work_item.coordinator_paused', 'work_item.coordinator_resumed', 'work_item.coordinator_answered', 'work_item.coordinator_acted', 'work_item.coordinator_asked', 'work_item.coordinator_answered', 'project.coordinator_changed',
+  'work_item.coordinator_review_started', 'work_item.coordinator_review_done', 'work_item.coordinator_review_skipped',
   /** D12: a DEV or PM accepted a runner's result whose tests fail (payload `{ runId }`, the reason as the event reason). */
   'task.tests_overridden',
   /**

@@ -45,6 +45,7 @@ import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/conte
 import { definitionOf, lockItem, sendBackWorkItem, type WorkItemRow } from '../work/engine.js'
 import { cancelPhase, mayPlan, phasesOf, repeatStepOf, savePhasePlan } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
+import { cancelLiveRounds, reviewPhases } from './review.js'
 import { choicesFor, decide, type Intent, type PhaseActFacts, type RunNow } from './decide.js'
 
 /**
@@ -77,11 +78,11 @@ export type ActDeps = WorkDeps & { ai?: Ai }
 const MIN = 60_000
 const HOUR = 60 * MIN
 
-const SYSTEM = { id: null, kind: 'system' } as const
+export const SYSTEM = { id: null, kind: 'system' } as const
 
 // --- Facts ----------------------------------------------------------------------------------------------------
 
-function numbering(rows: { id: string; state: string; position: number }[]): Map<string, number> {
+export function numbering(rows: { id: string; state: string; position: number }[]): Map<string, number> {
   const live = rows.filter((p) => p.state !== 'cancelled')
   return new Map(rows.map((p) => [p.id, p.state === 'cancelled' ? p.position + 1 : live.indexOf(p) + 1]))
 }
@@ -174,22 +175,25 @@ async function actFacts(db: Conn, item: WorkItemRow, now: Date): Promise<ItemFac
 
 // --- Logging --------------------------------------------------------------------------------------------------
 
-async function log(
+export async function log(
   ctx: WorkCtx,
   item: { id: string; projectId: string },
-  e: { kind: 'auto' | 'propose' | 'person' | 'system'; code: 'acted' | 'asked' | 'answered' | 'reminded' | 'escalated' | 'forwarded' | 'withdrawn' | 'phase_hold' | 'phase_resume' | 'skipped'; phaseId: string | null; params: CoordinatorParams; actorId?: string | null; reason?: string | null; level?: 'info' | 'warning' },
+  e: {
+    kind: 'auto' | 'propose' | 'person' | 'system'
+    code: 'acted' | 'asked' | 'answered' | 'reminded' | 'escalated' | 'forwarded' | 'withdrawn' | 'phase_hold' | 'phase_resume' | 'skipped' | 'review_started' | 'review_done' | 'review_skipped' | 'review_limit'
+    phaseId: string | null; params: CoordinatorParams; actorId?: string | null; reason?: string | null; level?: 'info' | 'warning' },
 ): Promise<void> {
   // No write to the coordinator's state row here: actions and answers hold item locks, and the state row is locked
   // first elsewhere (the tick, questions). The digest reads the newest log entry for "changed since".
   await ctx.tx.insert(coordinatorLog).values({ workItemId: item.id, phaseId: e.phaseId, kind: e.kind, code: e.code, level: e.level ?? 'info', params: e.params, actorId: e.actorId ?? null, reason: e.reason ?? null })
 }
 
-const phaseLabel = (n: number | null | undefined) => (n ? `เฟส ${n}: ` : '')
+export const phaseLabel = (n: number | null | undefined) => (n ? `เฟส ${n}: ` : '')
 
 // --- Acting ---------------------------------------------------------------------------------------------------
 
 /** The first locks of the coordinator's order: the item's project (share), then the (parent) item itself. */
-async function lockParent(tx: Tx, itemId: string): Promise<WorkItemRow> {
+export async function lockParent(tx: Tx, itemId: string): Promise<WorkItemRow> {
   const [ref] = await tx.select({ projectId: workItems.projectId }).from(workItems).where(eq(workItems.id, itemId))
   if (!ref) throw notFound()
   await lockProject(tx, ref.projectId, 'share')
@@ -209,7 +213,7 @@ async function switchedOn(tx: Tx, item: WorkItemRow): Promise<boolean> {
 }
 
 /** May the coordinator act on the (locked) item now: switched on and not paused. */
-async function mayAct(tx: Tx, item: WorkItemRow): Promise<boolean> {
+export async function mayAct(tx: Tx, item: WorkItemRow): Promise<boolean> {
   if (!(await switchedOn(tx, item))) return false
   const [s] = await tx.select({ pausedAt: coordinatorStates.pausedAt }).from(coordinatorStates).where(eq(coordinatorStates.workItemId, item.id)).for('share')
   return !!s && !s.pausedAt
@@ -280,7 +284,7 @@ async function act(deps: ActDeps, item: WorkItemRow, f: ItemFacts, intent: Inten
 
 // --- People ---------------------------------------------------------------------------------------------------
 
-async function seeing(ctx: WorkCtx, projectId: string, ids: string[]): Promise<string[]> {
+export async function seeing(ctx: WorkCtx, projectId: string, ids: string[]): Promise<string[]> {
   const out: string[] = []
   for (const id of new Set(ids)) {
     const me = await personAsMe(ctx.tx, id)
@@ -501,7 +505,7 @@ async function promote(ctx: WorkCtx, item: WorkItemRow, personId: string): Promi
   await tellAsked(ctx, item, q!)
 }
 
-async function phaseNumber(ctx: WorkCtx, itemId: string, phaseId: string | null): Promise<number | null> {
+export async function phaseNumber(ctx: WorkCtx, itemId: string, phaseId: string | null): Promise<number | null> {
   return phaseId ? (numbering(await phasesOf(ctx.tx, itemId)).get(phaseId) ?? null) : null
 }
 
@@ -655,7 +659,9 @@ export async function standDown(deps: ActDeps, itemId: string, keep: (tx: Tx, it
       .where(and(eq(workItemPhases.workItemId, item.id), sql`(${workItemPhases.holdAt} is not null or ${workItemPhases.manualAt} is not null)`))
       .returning({ id: workItemPhases.id })
     for (const h of held) await log(ctx, item, { kind: 'system', code: 'phase_resume', phaseId: h.id, params: { why: 'stopped', phase: numbers.get(h.id) ?? null } })
-    return live.length > 0 || held.length > 0
+    // Phase C: review rounds still waiting for a runner are cancelled.
+    const rounds = await cancelLiveRounds(ctx, item)
+    return live.length > 0 || held.length > 0 || rounds > 0
   })
 }
 
@@ -688,7 +694,9 @@ export async function actOn(deps: ActDeps, item: WorkItemRow, budget: { usd: num
       console.error(`coordinator: ${intent.action} on ${item.id} failed`, err)
     }
   }
-  return intents.length
+  // Phase C: the independent review of phases whose code review is open.
+  const reviewed = await reviewPhases(deps, item, budget, now)
+  return intents.length + reviewed
 }
 
 /** D6: at a cap (0 = no cap) the coordinator stops acting and only watches. */

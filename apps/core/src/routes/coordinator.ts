@@ -8,6 +8,7 @@ import type { Tx } from '../db/client.js'
 import { departmentSettings, projects, settingsAudit } from '../db/schema.js'
 import { aboveDepartment, coordinatorTidy, departmentCoordinator, getCoordinatorView, markRestart, projectCoordinator, queueProjectTicks, setPaused } from '../coordinator/service.js'
 import { answerQuestion, forwardQuestion, giveBackPhase, myQuestions, setPhaseHold } from '../coordinator/act.js'
+import { reviewOfPhaseItem } from '../coordinator/review.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -87,6 +88,13 @@ export function coordinatorRoutes(app: FastifyInstance): void {
     const me = request.me
     await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => forwardQuestion(ctx, me, id))
     return { ok: true }
+  })
+
+  // Phase C: the independent review of a phase item (its code review task shows it). It never approves.
+  app.get('/work-items/:id/independent-review', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return reviewOfPhaseItem(db(), request.me, id)
   })
 
   app.get('/me/coordinator-questions', async (request) => {

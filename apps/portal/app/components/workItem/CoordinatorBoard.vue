@@ -159,6 +159,7 @@ const stateChip = computed(() =>
           <v-icon :icon="SIGNAL_ICON[s.signal]" size="16" />
           <span>{{ sig(s) }} · {{ t('coordinator.since', { when: relative(s.since, now) }) }}</span>
         </div>
+        <WorkItemCoordinatorReview v-if="p.review || p.reviewOff" :review="p.review" :off="p.reviewOff" :now="now" compact class="mt-2" />
         <div v-if="view.canControl && view.state === 'watching' && (p.state === 'running' || p.state === 'planned')" class="mt-2">
           <v-btn v-if="p.manual" size="x-small" variant="text" prepend-icon="mdi-robot-outline" :disabled="busy" data-testid="coordinator-give-back" @click="emit('giveBack', p.id)">{{ t('coordinator.giveBack') }}</v-btn>
           <v-btn v-else-if="p.hold" size="x-small" variant="text" prepend-icon="mdi-play" :disabled="busy" data-testid="coordinator-phase-resume" @click="emit('resumePhase', p.id)">{{ t('coordinator.resumePhase') }}</v-btn>

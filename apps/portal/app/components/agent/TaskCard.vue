@@ -72,6 +72,7 @@ const title = computed(() => {
 const startedBy = computed(() => {
   const x = props.task
   if (x.origin === 'workflow') return t('agentTasks.card.workflow')
+  if (x.origin === 'coordinator') return t('agentTasks.card.coordinator')
   if (x.origin === 'schedule' || !x.createdById) return t('agentTasks.card.schedule')
   return x.origin === 'secretary' ? t('agentTasks.card.secretaryFor', { name: x.createdByName }) : x.createdByName
 })

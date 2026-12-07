@@ -57,7 +57,7 @@ export async function codeReviewOf(tx: Db | Tx, item: WorkItemRow): Promise<Code
  * resting on it are rejected with the feedback (they open again once the code is done), and a new attempt of the
  * code task goes to the runner that holds its session (createTaskAttempt sets the affinity). Returns the new task.
  */
-export async function reworkCode(ctx: WorkCtx, item: WorkItemRow, cr: CodeReview, feedback: string, via: 'review_comments' | 'pipeline'): Promise<string> {
+export async function reworkCode(ctx: WorkCtx, item: WorkItemRow, cr: CodeReview, feedback: string, via: 'review_comments' | 'pipeline' | 'independent_review'): Promise<string> {
   const { tx } = ctx
   for (const r of cr.reviews) {
     await tx
