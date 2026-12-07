@@ -11,6 +11,11 @@ export const DiscussionOption = z.object({
   title: z.string().trim().min(1).max(200),
   pros: z.string().max(4000).default(''),
   cons: z.string().max(4000).default(''),
+  /**
+   * Who wrote the option (1.62). An AI brief keeps the options people wrote verbatim and adds its own after them,
+   * marked `ai`; missing means a person (or, on an older AI brief, the brief's `source`).
+   */
+  by: z.enum(['person', 'ai']).optional(),
 })
 export type DiscussionOption = z.infer<typeof DiscussionOption>
 

@@ -165,7 +165,8 @@ export async function createDiscussion(
   const wantsAi = input.requestBrief && !noAi
   const brief: DiscussionBrief = {
     context: '',
-    options: input.options,
+    // A runner's question (1.62): its options are the AI's, so an AI brief may replace them; people's stay verbatim.
+    options: input.options.map(({ by: _by, ...o }) => (opts.optionsBy === 'ai' ? { ...o, by: 'ai' as const } : o)),
     recommendation: '',
     recommendedKey: null,
     source: input.requestBrief ? 'ai' : (opts.optionsBy ?? 'person'),
@@ -463,7 +464,7 @@ export function decisionBody(d: Pick<DiscussionRow, 'question' | 'details' | 'br
   ]
   if (brief?.source === 'ai') {
     const options = brief.options.map((o) =>
-      [`- ${o.title}${o.key === brief.recommendedKey ? ' (แนะนำ)' : ''}`, o.pros ? `  ข้อดี: ${o.pros}` : '', o.cons ? `  ข้อเสีย: ${o.cons}` : '']
+      [`- ${o.title}${o.by === 'ai' && brief.options.some((x) => x.by !== 'ai') ? ' (AI เสนอ)' : ''}${o.key === brief.recommendedKey ? ' (แนะนำ)' : ''}`, o.pros ? `  ข้อดี: ${o.pros}` : '', o.cons ? `  ข้อเสีย: ${o.cons}` : '']
         .filter(Boolean)
         .join('\n'),
     )

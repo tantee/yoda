@@ -28,6 +28,8 @@ export interface OptionShare {
   recommended: boolean
   mine: boolean
   decided: boolean
+  /** An option the AI brief added (1.62); people's options are kept as they wrote them. */
+  byAi: boolean
 }
 
 /** The brief's options with their vote bars: count, share of the votes, and the recommended / my / decided marks. */
@@ -48,6 +50,8 @@ export function voteShares(d: Discussion): { options: OptionShare[]; total: numb
         recommended: d.brief?.recommendedKey === o.key,
         mine: d.myVote === o.key,
         decided: d.decidedOptionKey === o.key,
+        /** Written by the AI brief, next to the options people wrote (1.62). */
+        byAi: o.by === 'ai',
       }
     }),
   }

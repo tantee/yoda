@@ -70,6 +70,11 @@ describe('voteShares', () => {
     expect(voteShares(d({ brief: brief(['a']) })).options[0]!.percent).toBe(0)
     expect(voteShares(d({}))).toEqual({ total: 0, options: [] })
   })
+  it("marks the options the AI added; people's stay unmarked (1.62)", () => {
+    const b = brief(['opt-1', 'ai-a'])
+    b.options[1] = { ...b.options[1]!, by: 'ai' } as never
+    expect(voteShares(d({ brief: b })).options.map(o => [o.key, o.byAi])).toEqual([['opt-1', false], ['ai-a', true]])
+  })
   it('ignores votes for options no longer in the brief', () => {
     expect(voteShares(d({ brief: brief(['a']), voteCounts: { a: 1, gone: 3 } })).options[0]!.percent).toBe(100)
   })

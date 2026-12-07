@@ -26,55 +26,83 @@ export type BriefDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config'>
 
 const KEYS = ['a', 'b', 'c', 'd', 'e'] as const
 
+/** How people's options are named to the model (P1, P2, …): their own keys are opaque ids. */
+const personKey = (i: number) => `p${i + 1}`
+/** A brief has at least this many options in all, and at most the shared limit. */
+const MIN_OPTIONS = 2
+const MAX_OPTIONS = 8
+
+/** How many options of its own the AI may add next to `people` options of people's (1.62). */
+export function aiOptionRange(people: number): { min: number; max: number } {
+  return { min: Math.max(0, MIN_OPTIONS - people), max: Math.max(0, Math.min(KEYS.length, MAX_OPTIONS - people)) }
+}
+
 /**
  * Tidies what a model sent before it is checked (1.54.1): options are re-keyed a, b, c, … by position (a missing,
  * capitalised, duplicate or unknown key no longer fails the brief), missing pros / cons become empty, options past
- * the fifth are dropped, and the recommended key follows its option (case-insensitive; unknown → null). Anything
- * that is not an object passes through unchanged, for the schema to refuse.
+ * `max` are dropped, and the recommended key follows its option (case-insensitive; unknown → null). A recommended
+ * key naming a person's option (P1, P2, …, 1.62) is kept as `p1`, `p2`, …. Anything that is not an object passes
+ * through unchanged, for the schema to refuse.
  */
-function normalizeBrief(raw: unknown): unknown {
+function normalizeBrief(raw: unknown, people: number, max: number): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
   const v = raw as Record<string, unknown>
   if (!Array.isArray(v.options)) return raw
   const str = (x: unknown) => (typeof x === 'string' ? x : x == null ? '' : String(x))
-  const given = v.options.slice(0, KEYS.length).map((o) => (o && typeof o === 'object' ? (o as Record<string, unknown>) : { title: str(o) }))
+  const given = v.options.slice(0, max).map((o) => (o && typeof o === 'object' ? (o as Record<string, unknown>) : { title: str(o) }))
   const rec = typeof v.recommendedKey === 'string' ? v.recommendedKey.trim().toLowerCase() : null
   const recIndex = rec ? given.findIndex((o) => str(o.key).trim().toLowerCase() === rec) : -1
+  const recPerson = rec && /^p\d+$/.test(rec) && Number(rec.slice(1)) >= 1 && Number(rec.slice(1)) <= people ? rec : null
   return {
     ...v,
     options: given.map((o, i) => ({ key: KEYS[i], title: str(o.title), pros: str(o.pros), cons: str(o.cons) })),
-    recommendedKey: recIndex >= 0 ? KEYS[recIndex] : null,
+    recommendedKey: recIndex >= 0 ? KEYS[recIndex] : recPerson,
   }
 }
 
 /**
- * What the model must return. Counts are refinements: checked on parse, not sent to the provider (some providers
- * reject `minItems` above 1). Keys are tidied first (normalizeBrief); lengths are clipped on store rather than refused.
+ * What the model must return next to `people` options people wrote (1.62: theirs are kept verbatim; the model adds
+ * only its own). Counts are refinements: checked on parse, not sent to the provider (some providers reject `minItems`
+ * above 1). Keys are tidied first (normalizeBrief); lengths are clipped on store rather than refused.
  */
-export const BriefOutput = z.preprocess(
-  normalizeBrief,
-  z
-    .object({
-      context: z.string().describe('Background a decider needs: the situation, constraints and what is at stake.'),
-      options: z
-        .array(
-          z.object({
-            key: z.enum(KEYS),
-            title: z.string(),
-            pros: z.string(),
-            cons: z.string(),
-          }),
-        )
-        .describe('2 to 5 options, keys a, b, c, … in order.'),
-      recommendation: z.string().describe('Which option you recommend and why, or why none can be recommended yet.'),
-      recommendedKey: z.enum(KEYS).nullable().describe('Key of the recommended option, or null.'),
-    })
-    .superRefine((v, ctx) => {
-      const keys = v.options.map((o) => o.key)
-      if (keys.length < 2 || keys.length > 5) ctx.addIssue({ code: 'custom', path: ['options'], message: '2 to 5 options' })
-      if (v.options.some((o) => !o.title.trim())) ctx.addIssue({ code: 'custom', path: ['options'], message: 'empty title' })
-    }),
-)
+export function briefOutputFor(people: number) {
+  const { min, max } = aiOptionRange(people)
+  const personKeys = Array.from({ length: people }, (_, i) => personKey(i))
+  return z.preprocess(
+    (raw) => normalizeBrief(raw, people, max),
+    z
+      .object({
+        context: z.string().describe('Background a decider needs: the situation, constraints and what is at stake.'),
+        options: z
+          .array(
+            z.object({
+              key: z.enum(KEYS),
+              title: z.string(),
+              pros: z.string(),
+              cons: z.string(),
+            }),
+          )
+          .describe(people ? `Your own options only (${min} to ${max}), keys a, b, c, … in order.` : '2 to 5 options, keys a, b, c, … in order.'),
+        recommendation: z.string().describe('Which option you recommend and why, or why none can be recommended yet.'),
+        recommendedKey: z
+          .string()
+          .nullable()
+          .describe(people ? `Key of the recommended option (a person's ${personKeys.map((k) => k.toUpperCase()).join(', ')} or one of yours), or null.` : 'Key of the recommended option, or null.'),
+      })
+      .superRefine((v, ctx) => {
+        const n = v.options.length
+        if (n < min || n > max) ctx.addIssue({ code: 'custom', path: ['options'], message: `${min} to ${max} options` })
+        if (v.options.some((o) => !o.title.trim())) ctx.addIssue({ code: 'custom', path: ['options'], message: 'empty title' })
+        const known = [...KEYS.slice(0, n), ...personKeys] as string[]
+        if (v.recommendedKey !== null && !known.includes(v.recommendedKey)) {
+          ctx.addIssue({ code: 'custom', path: ['recommendedKey'], message: 'unknown key' })
+        }
+      }),
+  )
+}
+
+/** The model's answer when no person proposed options: 2 to 5 options of its own. */
+export const BriefOutput = briefOutputFor(0)
 export type BriefOutput = z.infer<typeof BriefOutput>
 
 export const BRIEF_SYSTEM_PROMPT = [
@@ -84,8 +112,8 @@ export const BRIEF_SYSTEM_PROMPT = [
   'The context may be only the question and a few details, with no discussion yet: that is enough. Base the options on the question, the details and common professional practice, state your assumptions in the context, and say what would help decide.',
   'Content marked [UNVERIFIED DRAFT] has not been confirmed by the team: treat it as unconfirmed.',
   'Give 2 to 5 distinct, realistic options with keys a, b, c, d, e in order, each with concrete pros and cons.',
-  'Options already proposed by people are hints: keep, merge or refine them as you see fit.',
-  'Recommend one option (recommendedKey) and explain why; use null when the context is not enough to recommend one, and say what is missing.',
+  'When people already proposed options (P1, P2, …), theirs are kept exactly as written and shown first: do not repeat, rename or merge them. Add only your own options that differ from theirs, keyed a, b, … (none when theirs already cover the realistic choices, as long as there are at least 2 options in all), and weigh their options in the context and recommendation.',
+  'Recommend one option (recommendedKey: one of yours, or a person\'s P1, P2, …) and explain why; use null when the context is not enough to recommend one, and say what is missing.',
 ].join('\n')
 
 /** Cuts `text` to `max` characters, the last ones being the marker. */
@@ -142,11 +170,14 @@ export async function buildBriefPrompt(
   const budget = new Budget(BRIEF_MAX_CONTEXT_CHARS)
   budget.add(`# Question\n\n${d.question}`)
   if (d.details.trim()) budget.add(`## Details\n\n${d.details}`)
-  const hints = ((d.brief as DiscussionBrief | null)?.options ?? []) as DiscussionOption[]
+  const hints = peopleOptions(d.brief as DiscussionBrief | null)
   if (hints.length) {
+    const { min, max } = aiOptionRange(hints.length)
     budget.add(
-      '## Options already proposed by people\n\n' +
-        hints.map((o) => `- ${oneLine(o.title)}${o.pros ? `\n  Pros: ${oneLine(o.pros)}` : ''}${o.cons ? `\n  Cons: ${oneLine(o.cons)}` : ''}`).join('\n'),
+      `## Options already proposed by people (kept as written; add ${min === max ? `${min}` : `${min} to ${max}`} of your own)\n\n` +
+        hints
+          .map((o, i) => `- ${personKey(i).toUpperCase()}: ${oneLine(o.title)}${o.pros ? `\n  Pros: ${oneLine(o.pros)}` : ''}${o.cons ? `\n  Cons: ${oneLine(o.cons)}` : ''}`)
+          .join('\n'),
     )
   }
 
@@ -200,13 +231,25 @@ export async function buildBriefPrompt(
   return { prompt: budget.toString(), billing: { projectId: d.projectId } }
 }
 
-/** Clips the model's answer to the shared DiscussionBrief limits. */
-function toBrief(o: BriefOutput): DiscussionBrief {
-  // Keys are re-assigned a, b, c, … in order (the model may skip or shuffle them); the recommendation follows.
-  const rekey = new Map(o.options.map((x, i) => [x.key, KEYS[i]!]))
+/** The options people wrote on a brief (1.62): everything not marked as the AI's. */
+export function peopleOptions(brief: DiscussionBrief | null): DiscussionOption[] {
+  return ((brief?.options ?? []) as DiscussionOption[]).filter((o) => o.by !== 'ai')
+}
+
+/**
+ * Clips the model's answer to the shared DiscussionBrief limits. People's options come first, verbatim; the AI's
+ * follow, marked `ai` and keyed a, b, c, … (`ai-a`, `ai-b`, … next to people's, whose keys are their own).
+ */
+function toBrief(o: BriefOutput, people: DiscussionOption[]): DiscussionBrief {
+  // Keys are re-assigned in order (the model may skip or shuffle them); the recommendation follows.
+  const keyOf = (i: number) => (people.length ? `ai-${KEYS[i]!}` : KEYS[i]!)
+  const rekey = new Map<string, string>([...o.options.map((x, i) => [x.key, keyOf(i)] as const), ...people.map((p, i) => [personKey(i), p.key] as const)])
   return {
     context: clip(o.context, 20000),
-    options: o.options.map((x, i) => ({ key: KEYS[i]!, title: clip(x.title.trim(), 200), pros: clip(x.pros, 4000), cons: clip(x.cons, 4000) })),
+    options: [
+      ...people,
+      ...o.options.map((x, i) => ({ key: keyOf(i), title: clip(x.title.trim(), 200), pros: clip(x.pros, 4000), cons: clip(x.cons, 4000), by: 'ai' as const })),
+    ],
     recommendation: clip(o.recommendation, 4000),
     recommendedKey: o.recommendedKey === null ? null : (rekey.get(o.recommendedKey) ?? null),
     source: 'ai',
@@ -259,7 +302,7 @@ async function settle(
     if (!isUndecided(d.state) || current?.status !== 'pending') return
     const brief = next(current)
     await ctx.tx.update(discussions).set({ brief, updatedAt: sql`now()` }).where(eq(discussions.id, id))
-    // Votes cast on people's options while the AI worked: an option the AI dropped or re-keyed loses them.
+    // People's options are kept (1.62); votes on an earlier AI option (a runner's question) that is gone are reset.
     await resetStaleVotes(ctx, d, current.options, brief.options, { sameTitle: true })
     await recordDiscussionEvent(ctx, d, type, extra)
   })
@@ -290,17 +333,19 @@ export async function runBrief(
   if (!d || !isUndecided(d.state) || (d.brief as DiscussionBrief | null)?.status !== 'pending') return
   try {
     const { prompt, billing } = await buildBriefPrompt(deps, d)
+    const people = peopleOptions(d.brief as DiscussionBrief | null)
     const { object, model } = await deps.ai.generateObject({
       feature: 'brief',
       job: 'draft',
       billing,
       system: BRIEF_SYSTEM_PROMPT,
       prompt,
-      schema: BriefOutput,
+      schema: briefOutputFor(people.length),
       maxOutputTokens: BRIEF_MAX_OUTPUT_TOKENS,
       signal: run.signal,
     })
-    const brief = toBrief(object)
+    // People's options as the model saw them: a person's edit meanwhile makes the brief ready and wins (settle).
+    const brief = toBrief(object as BriefOutput, people)
     await settle(deps, id, { id: null, kind: 'ai' }, () => brief, 'discussion.brief_ready', { payload: { model } })
   } catch (err) {
     const f = failureOf(err)

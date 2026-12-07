@@ -1487,6 +1487,7 @@
       "noOptionTitle": "ทุกตัวเลือกต้องมีชื่อ",
       "noRecommended": "ไม่มีข้อเสนอแนะ",
       "ready": "สรุปพร้อมแล้ว",
+      "byAi": "AI เสนอ",
       "aiRecommended": "AI แนะนำ",
       "preparingHint": "สรุปจะแสดงที่นี่เมื่อ AI ร่างเสร็จ"
     },

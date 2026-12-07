@@ -1487,6 +1487,7 @@
       "noOptionTitle": "Every option needs a title",
       "noRecommended": "No recommendation",
       "ready": "Brief ready",
+      "byAi": "Suggested by AI",
       "aiRecommended": "AI recommends",
       "preparingHint": "The brief shows here when the AI finishes."
     },
