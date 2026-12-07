@@ -4279,6 +4279,11 @@
       "copyPatch": "Copy patch",
       "copied": "Copied",
       "partial": "Stopped early: {reason}",
+      "partialCode": {
+        "no_screen": "No screen was rendered; see the report",
+        "no_file": "No file was handed back",
+        "no_change": "No file was changed, so no merge request was opened"
+      },
       "decided": "{name} · {time}",
       "keep": "Keep",
       "discard": "Discard",

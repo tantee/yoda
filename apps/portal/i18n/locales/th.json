@@ -4279,6 +4279,11 @@
       "copyPatch": "คัดลอกแพตช์",
       "copied": "คัดลอกแล้ว",
       "partial": "หยุดก่อนเสร็จ: {reason}",
+      "partialCode": {
+        "no_screen": "ไม่มีหน้าจอที่แสดงผลได้ ดูรายงาน",
+        "no_file": "ไม่มีไฟล์ที่ส่งกลับมา",
+        "no_change": "ไม่มีไฟล์ที่เปลี่ยน จึงไม่ได้เปิด merge request"
+      },
       "decided": "{name} · {time}",
       "keep": "เก็บไว้",
       "discard": "ทิ้ง",

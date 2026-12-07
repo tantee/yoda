@@ -905,7 +905,7 @@ describe('workTask (agent task)', () => {
     expect(originBranches()).not.toContain(`refs/heads/${write.branch}`)
     const submit = fake.named('submit_result')[0]!.args as { branch?: string; agent: { partial: string } }
     expect(submit.branch).toBeUndefined()
-    expect(submit.agent.partial).toContain('no merge request')
+    expect(submit.agent.partial).toBe('no_change')
 
     const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(() => ({ ok: true, summary: 'x', needsHuman: false })) }, { taskId: TASK_ID })
     expect(res).toMatchObject({ status: 'environment' })
@@ -938,7 +938,7 @@ describe('workTask (agent task)', () => {
     fake.code = { ...fake.code, repos: [], branch: 'yoda/abcd1234-agent' }
     await workTask({ cfg: cfg(), core, executor: fakeExecutor(() => ({ ok: true, summary: 'nothing', needsHuman: false })) }, { taskId: TASK_ID })
     expect(fake.named('attach_artifact')).toHaveLength(0)
-    expect((fake.named('submit_result')[0]!.args as { agent: { partial: string } }).agent.partial).toContain('No file')
+    expect((fake.named('submit_result')[0]!.args as { agent: { partial: string } }).agent.partial).toBe('no_file')
   })
 
   it('releases as a strike when the agent fails, and without one when the repo is not configured here', async () => {

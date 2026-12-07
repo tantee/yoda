@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type SessionDigest, type RunnerCapability, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
@@ -673,7 +673,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           report += note
           structured.report = [...(structured.report + note)].slice(0, 50000).join('')
         }
-        if (!capture.files.some((f) => f.endsWith('.png'))) structured.partial = structured.partial ?? 'No screen was rendered (see the report).'
+        if (!capture.files.some((f) => f.endsWith('.png'))) structured.partial = structured.partial ?? 'no_screen' satisfies RunnerPartialCode
       }
       if (withFiles) {
         const { attached, skipped } = await onRun(() =>
@@ -684,7 +684,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           report += note
           structured.report = [...(structured.report + note)].slice(0, 50000).join('')
         }
-        if (!attached.length) structured.partial = structured.partial ?? 'No file was handed back (nothing usable in out/).'
+        if (!attached.length) structured.partial = structured.partial ?? 'no_file' satisfies RunnerPartialCode
       }
       // A write task: commit what the agent changed, push the task's branch, open the merge request through core.
       let mrUrl: string | null = null
@@ -743,7 +743,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           report += note
           structured.report = [...(structured.report + note)].slice(0, 50000).join('')
         } else {
-          structured.partial = structured.partial ?? 'No file was changed, so no merge request was opened.'
+          structured.partial = structured.partial ?? 'no_change' satisfies RunnerPartialCode
         }
       }
       const { outcome } = await onRun(() =>

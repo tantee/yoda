@@ -331,6 +331,10 @@ describe('runner results back in the conversation', () => {
 
   it('result text: summary in the goal language; a noAi project is not quoted; failures say why', () => {
     expect(agentResultText({ goal: 'ดูโค้ด', state: 'submitted', reason: null, summary: 'สรุป', partial: null, quote: true })).toContain('สรุป')
+    // A runner's own partial code is worded in the chat's language (1.62); a pre-1.62 runner's English sentence too.
+    expect(agentResultText({ goal: 'ดูโค้ด', state: 'submitted', reason: null, summary: 'สรุป', partial: 'no_change', quote: true })).toContain('(ไม่มีไฟล์ที่เปลี่ยน จึงไม่ได้เปิด merge request)')
+    expect(agentResultText({ goal: 'ดูโค้ด', state: 'submitted', reason: null, summary: 'สรุป', partial: 'No screen was rendered (see the report).', quote: true })).toContain('ไม่มีหน้าจอที่แสดงผลได้')
+    expect(agentResultText({ goal: 'Read the code', state: 'submitted', reason: null, summary: 'ok', partial: 'hit the time cap', quote: true })).toContain('(hit the time cap)')
     expect(agentResultText({ goal: 'ดูโค้ด', state: 'submitted', reason: null, summary: 'สรุปลับ', partial: null, quote: false })).not.toContain('สรุปลับ')
     expect(agentResultText({ goal: 'Read the code', state: 'failed', reason: 'timeout', summary: null, partial: null, quote: true })).toContain('could not finish (timeout)')
   })

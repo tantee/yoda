@@ -1,7 +1,7 @@
 import type { AgentArtifact, AgentTask } from '@yoda/shared'
 import { AgentPresetKey, AgentTaskState, ArtifactFormat, ClaimRefusal, EventType, RequestEventKind, RunnerCapability, MEETING_AGENT_PRESETS, FILE_INPUT_AGENT_PRESETS, STAFF_AGENT_PRESETS } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { agentErrorText, agentReasonText, agentTasksFor, artifactPreview, canDecideAgentTask, canGrantAgentWrite, errorReason, fileSize, isLiveAgentTask, listedArtifacts } from '../app/utils/agentTasks'
+import { agentErrorText, agentReasonText, agentTasksFor, artifactPreview, canDecideAgentTask, canGrantAgentWrite, errorReason, fileSize, isLiveAgentTask, listedArtifacts, partialCodeKey } from '../app/utils/agentTasks'
 import en from '../i18n/locales/en.json'
 import th from '../i18n/locales/th.json'
 
@@ -99,5 +99,14 @@ describe('agent task wording', () => {
       o && typeof o === 'object' ? Object.entries(o).flatMap(([k, v]) => keys(v, p ? `${p}.${k}` : k)) : [p]
     expect(keys(th.agentTasks).sort()).toEqual(keys(en.agentTasks).sort())
     expect(AgentPresetKey.options).toContain('custom')
+  })
+})
+
+describe('partialCodeKey', () => {
+  it("words a runner's partial code, and a pre-1.62 runner's English sentence; an agent's own reason is shown as it is", () => {
+    expect(partialCodeKey('no_screen')).toBe('agentTasks.card.partialCode.no_screen')
+    expect(partialCodeKey('No file was changed, so no merge request was opened.')).toBe('agentTasks.card.partialCode.no_change')
+    expect(partialCodeKey('ถึงเวลาที่กำหนด')).toBeNull()
+    expect(partialCodeKey(null)).toBeNull()
   })
 })
