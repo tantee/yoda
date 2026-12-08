@@ -15,6 +15,8 @@ const seen: { method: string; url: string; headers: IncomingHttpHeaders }[] = []
 let core: Server
 let portal: Server
 let base: string
+/** Resolves when core sees the client of a slow request go away. */
+let slowGone: () => void = () => {}
 
 const listen = (s: Server) => new Promise<string>((r) => s.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)))
 const close = (s: Server) => new Promise<void>((r) => s.close(() => r()))
@@ -23,6 +25,11 @@ beforeAll(async () => {
   core = createServer((rq, rs) => {
     seen.push({ method: rq.method ?? '', url: rq.url ?? '', headers: rq.headers })
     rq.resume()
+    if (rq.url === '/slow') {
+      // Answers only after the test gives up; reports when the proxy ends the request instead.
+      rs.on('close', () => slowGone())
+      return
+    }
     const accept = rq.headers.accept ?? ''
     if (rq.url === '/mcp' && rq.method === 'POST' && !(accept.includes('application/json') && accept.includes('text/event-stream'))) {
       rs.writeHead(406, { 'content-type': 'application/json' })
@@ -77,5 +84,15 @@ describe('portal /api proxy to core', () => {
     seen.length = 0
     const res = await fetch(`${base}/api/mcp`, { method: 'POST', headers: { accept: 'application/json' }, body: '{}' })
     expect(res.status).toBe(406)
+  })
+
+  it('ends the request to core when the client goes away (a long ถาม AI stops instead of running for nobody)', async () => {
+    const ended = new Promise<void>((r) => (slowGone = r))
+    const client = new AbortController()
+    const res = fetch(`${base}/api/slow`, { method: 'POST', body: '{}', signal: client.signal }).catch(() => null)
+    await vi.waitFor(() => expect(seen.some((s) => s.url === '/slow')).toBe(true))
+    client.abort()
+    await res
+    await expect(Promise.race([ended.then(() => 'ended'), new Promise((r) => setTimeout(() => r('still open'), 3000))])).resolves.toBe('ended')
   })
 })

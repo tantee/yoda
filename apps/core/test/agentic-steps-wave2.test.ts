@@ -1,13 +1,15 @@
 import type { FastifyInstance } from 'fastify'
-import type { AgendaItem, DeckResponse, Discussion, PhasePlanView, StepRunView, Task, TaskAskResponse, WorkItemDetail } from '@yoda/shared'
+import type { AgendaItem, DeckResponse, Discussion, LiveEvent, PhasePlanView, StepRunView, Task, TaskAskResponse, WorkItemDetail } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { asc, eq } from 'drizzle-orm'
 import { AiGateway } from '../src/ai/gateway.js'
-import { aiCalls, aiStepRuns, knowledgeEntries, projects } from '../src/db/schema.js'
+import { aiCalls, aiStepRuns, knowledgeEntries, people, projects, webLookups } from '../src/db/schema.js'
 import { checkDeck } from '../src/discussions/decks.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
+import { deliverable } from '../src/routes/stream.js'
+import { ASK_SECONDS_MAX, askTask } from '../src/work/briefing.js'
 import { checkPhasePlan, runPhasePlan } from '../src/work/phases.js'
 import { turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
@@ -74,7 +76,7 @@ let fast: ReturnType<typeof scripted>
 const call = (who: Who, method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, payload?: unknown) =>
   app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
 
-async function boot(include: string[] = []) {
+async function boot(include: string[] = [], config: Partial<ReturnType<typeof testConfig>> = {}) {
   const db = await testDb()
   draft = scripted('claude-opus-5-5')
   fast = scripted('claude-haiku-5-5')
@@ -83,7 +85,8 @@ async function boot(include: string[] = []) {
     include: include as never,
     ignore: ['draft-task', 'secretary-chat', 'secretary-event', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-effect', 'gitlab-mr-reconcile', 'phase-plan', 'step-suggest', 'topic-actions', 'task-briefing'],
   })
-  app = await makeApp({ ai: new AiGateway({ db, bus, models: mockModels({ draft: draft.model, fast: fast.model }), config: testConfig() }), jobs: queue, bus })
+  const full = { ...testConfig(), ...config }
+  app = await makeApp({ ai: new AiGateway({ db, bus, models: mockModels({ draft: draft.model, fast: fast.model }), config: full }), jobs: queue, bus, config: full })
   admin = await login(app, 'boss', { staff: true })
   pm = await login(app, 'pm', { staff: true })
   ba = await login(app, 'ba', { staff: true })
@@ -272,6 +275,8 @@ describe('agentic steps wave 2: the agenda deck', () => {
     const d = await topic(p)
     draft.state.turns = [
       toolCall('project_status', {}),
+      // Asked twice: one source (review L4).
+      toolCall('project_status', {}),
       (prompt) => toolCall('submit_result', { ...DECK(lastSource(prompt)), slides: [...DECK(lastSource(prompt)).slides.slice(0, 1), { layout: 'bullets', title: 'x', bullets: [{ text: 'y', source: 'S99' }] }, ...DECK(null).slides.slice(1)] }),
       (prompt) => toolCall('submit_result', DECK(lastSource(prompt))),
     ]
@@ -280,12 +285,13 @@ describe('agentic steps wave 2: the agenda deck', () => {
     const item = res.json() as AgendaItem
     await queue.drain()
 
-    expect(draft.state.prompts[2]).toContain('S99, which you were not given')
+    expect(draft.state.prompts[3]).toContain('S99, which you were not given')
     const deck = (await call(pm, 'GET', `/agenda-items/${item.id}/deck`)).json() as DeckResponse
     expect(deck).toMatchObject({ state: 'ready', origin: 'ai', version: 1 })
     const status = deck.deck!.slides.find((s) => s.title === 'สถานะโครงการตอนนี้')!
     const cited = deck.deck!.sources.find((s) => s.id === status.bullets[0]!.source)
     expect(cited).toMatchObject({ kind: 'project', title: 'T-HIS' })
+    expect(deck.deck!.sources.filter((x) => x.kind === 'project')).toHaveLength(1)
     expect(draft.state.tools[0]).toEqual(expect.arrayContaining(['project_status', 'related_items', 'search_knowledge', 'submit_result']))
 
     const [run] = await runsOf('agendaItemId', item.id)
@@ -329,7 +335,8 @@ describe('agentic steps wave 2: the agenda deck', () => {
 describe('agentic steps wave 2: ถาม AI', () => {
   beforeEach(async () => {
     await resetDb(await testDb())
-    await boot()
+    // The web on (a search backend nobody answers: these tests only send queries the filter refuses).
+    await boot([], { webEnabled: true, webSearchBackend: 'searxng', webSearxngUrl: 'http://127.0.0.1:9' })
   }, 60_000)
   afterEach(async () => {
     await queue.drain()
@@ -360,6 +367,8 @@ describe('agentic steps wave 2: ถาม AI', () => {
       toolCall('search_knowledge', { query: 'HbA1c' }),
       (prompt) => toolCall('submit_result', { answer: ['แสดงย้อนหลัง 12 เดือนตามมาตรฐานของทีม'], sources: [lastSource(prompt, 'search_knowledge')], handoff: false }),
     ]
+    // An earlier ask lost to a crash (no log write for 10 minutes) is closed by the next one (review L7).
+    const [lost] = await db.insert(aiStepRuns).values({ kind: 'ask', projectId: p, taskId, state: 'running', updatedAt: new Date(Date.now() - 600_000) }).returning()
     const res = await call(ba, 'POST', `/tasks/${taskId}/ask`, { question: 'รายงานต้องย้อนหลังกี่เดือน' })
     expect(res.statusCode, res.body).toBe(200)
     const a = res.json() as TaskAskResponse
@@ -373,7 +382,7 @@ describe('agentic steps wave 2: ถาม AI', () => {
     expect(fast.state.tools[0]).not.toContain('ask_runner')
     expect(fast.state.tools[0]).not.toContain('ask_question')
 
-    expect(await runsOf('taskId', taskId)).toMatchObject([{ kind: 'ask', state: 'done' }])
+    expect(await runsOf('taskId', taskId)).toMatchObject([{ id: lost!.id, state: 'failed' }, { kind: 'ask', state: 'done' }])
     expect((await call(pm, 'GET', `/tasks/${taskId}/step-run`)).json()).toBeNull()
     expect((await call(admin, 'POST', `/step-runs/${a.runId}/stop`)).statusCode).toBe(404)
   }, 60_000)
@@ -395,6 +404,43 @@ describe('agentic steps wave 2: ถาม AI', () => {
     delete (off as { noTools?: unknown }).noTools
     expect((await call(admin, 'PATCH', '/admin/ai-settings', { stepAgent: off })).statusCode).toBe(200)
     expect((await call(pm, 'PATCH', `/projects/${p}`, { stepAgent: { ask: true } })).json()).toMatchObject({ reason: 'above_department_limit' })
+  }, 60_000)
+
+  it('review M1, M2: its progress goes to the asker only, and its web lookups are logged as theirs', async () => {
+    const p = await project()
+    const taskId = await staffTask(p)
+    const events: LiveEvent[] = []
+    const off = bus.subscribe((e) => e.type === 'ai_step.progress' && events.push(e))
+    fast.state.turns = [toolCall('web_search', { query: 'HN 4512345 allergy' }), toolCall('submit_result', { answer: ['ตอบ'], sources: [], handoff: false })]
+    const res = await call(ba, 'POST', `/tasks/${taskId}/ask`, { question: 'ผู้ป่วยรายนี้แพ้อะไร' })
+    off()
+    expect(res.statusCode, res.body).toBe(200)
+    expect(fast.state.tools[0]).toContain('web_search')
+    const asks = events.filter((e) => (e.payload as { kind?: string }).kind === 'ask')
+    expect(asks.length).toBeGreaterThan(0)
+    expect(asks.every((e) => e.personId === ba.id)).toBe(true)
+    const db = await testDb()
+    const asStaff = (id: string) => ({ id, isStaff: true, isAdmin: false }) as never
+    expect(await deliverable(db, asStaff(ba.id), asks[0]!)).toBe(true)
+    expect(await deliverable(db, asStaff(pm.id), asks[0]!)).toBe(false)
+    // The query never left (an id number), and the refusal names who asked.
+    expect(await db.select().from(webLookups)).toMatchObject([{ ok: false, reason: 'id_number', personId: ba.id }])
+  }, 60_000)
+
+  it('review M3: stops when the person goes away (no fallback call), and works at most ASK_SECONDS_MAX seconds', async () => {
+    const p = await project()
+    const taskId = await staffTask(p)
+    const gone = new AbortController()
+    fast.state.turns = [toolCall('search_knowledge', { query: 'HbA1c' }), toolCall('submit_result', { answer: ['ตอบ'], sources: [], handoff: false })]
+    fast.state.before = async (n) => {
+      if (n === 2) gone.abort()
+    }
+    const db = await testDb()
+    const [me] = await db.select().from(people).where(eq(people.id, ba.id))
+    await expect(askTask(app.deps, { ...me!, isStaff: true, isAdmin: false } as never, taskId, { question: 'ทำอะไร', history: [] }, { signal: gone.signal })).rejects.toThrow()
+    expect(fast.state.tools.every((t) => t.length > 0)).toBe(true)
+    expect((await runsOf('taskId', taskId))[0]!.state).not.toBe('done')
+    expect(ASK_SECONDS_MAX).toBeLessThan(60)
   }, 60_000)
 
   it('a "do not send to AI" project never runs it', async () => {

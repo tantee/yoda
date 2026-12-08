@@ -40,6 +40,11 @@ export type StepToolScope = {
   repoReads: number
   signal?: AbortSignal
   /**
+   * The person the step works for (ถาม AI, 1.64.0): its repository reads and web lookups are logged as theirs. Null for
+   * a background step (a draft, a brief, a phase plan, a deck), logged as the system.
+   */
+  actorId?: string | null
+  /**
    * A step whose output cites sources by id (a deck, ถาม AI; 1.64.0): what the knowledge and item tools find gets an
    * id (`source`) the output may cite; the step keeps the list.
    */
@@ -245,7 +250,7 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
             },
             conversationId: null,
             maxCalls: scope.repoReads,
-            auditPersonId: null,
+            auditPersonId: scope.actorId ?? null,
             overCapHint: 'For a deeper look, ask a runner (ask_runner) when you have it, or say in the draft what still needs checking.',
           },
         ),
@@ -257,7 +262,7 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
   const web = policy.enabled
     ? createWebLookup(
         { db, ai: deps.ai, config: deps.config, outbound: deps.outbound },
-        { policy, billing: scope.billing, projectId, personId: null, via: 'agent', signal: scope.signal },
+        { policy, billing: scope.billing, projectId, personId: scope.actorId ?? null, via: 'agent', signal: scope.signal },
       )
     : null
   if (web) Object.assign(tools, webTools(web))

@@ -527,12 +527,22 @@ export function checkDeck(input: unknown, sources: readonly DeckSource[]): { val
 }
 
 function deckProfile(item: AgendaItemRow, d: DiscussionRow, m: { material: string; lang: 'th' | 'en'; billing: BillingTarget }, sources: DeckSource[], instruction: string): StepProfile<DeckModelOutput> {
+  // What a tool found keeps one id per thing (review L4): a knowledge entry by its id, a work item by its id (two items
+  // may share a title), and the project's status once (it is never merged with an item named like the project).
+  const byItem = new Map<string, string>()
+  let projectSource: string | null = null
   const cite: StepCite = (s) => {
-    const same = sources.find((x) => (s.entryId ? x.entryId === s.entryId : x.kind === (s.kind === 'knowledge' ? 'knowledge' : 'project') && x.title === s.title.slice(0, 200)))
-    if (same) return same.id
+    const same =
+      s.kind === 'knowledge' ? sources.find((x) => x.kind === 'knowledge' && !!s.entryId && x.entryId === s.entryId)?.id
+        : s.kind === 'item' ? (s.workItemId ? byItem.get(s.workItemId) : undefined)
+          : projectSource
+    if (same) return same
+    if (s.kind === 'item' && !s.workItemId) return null
     if (sources.length >= 60) return null
     const src = DeckSource.parse({ id: `S${sources.length + 1}`, kind: s.kind === 'knowledge' ? 'knowledge' : 'project', title: s.title.slice(0, 200), entryId: s.entryId ?? null, department: !!s.department })
     sources.push(src)
+    if (s.kind === 'item') byItem.set(s.workItemId!, src.id)
+    if (s.kind === 'project') projectSource = src.id
     return src.id
   }
   return {

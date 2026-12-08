@@ -21,7 +21,7 @@ import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { AiRefused } from '../ai/gateway.js'
 import { jsonValues } from '../ai/json-output.js'
-import { decideStep, recordFallback, runStep, type StepDeps, type StepProfile } from '../ai/steps.js'
+import { decideStep, recordFallback, runStep, type StepDeps, type StepEnd, type StepProfile } from '../ai/steps.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import {
@@ -986,26 +986,21 @@ export async function runPhasePlan(deps: PhasePlanDeps, run: { id: string; isFin
     .join('\n')
   const billing = { projectId: row.w.projectId }
   let out: z.infer<typeof AiPhasePlan>
-  let left: string[] = []
+  // Only the loop's own failure leads to the one call (review L5): what follows a loop (stopping, applying its plan)
+  // runs outside the try, so an error there is never answered with a second, billed plan.
+  let end: StepEnd<z.infer<typeof AiPhasePlan>> | null = null
   try {
     const start = await decideStep(deps, 'phase_plan', row.w.projectId, billing)
-    if (start.kind === 'loop') {
-      const end = await runStep(deps, phasePlanProfile(row.w, prompt), start.limits, { isFinalAttempt: run.isFinalAttempt ?? true, signal: run.signal })
-      if (end.kind === 'cancelled') return void (await fail('หยุดการเสนอแผนเฟสตามที่สั่ง ขอให้ AI เสนอใหม่หรือวางแผนเองได้', 'The phase plan was stopped; ask the AI again or plan by hand'))
-      if (end.kind === 'suspended' || end.kind === 'ended') return
-      if (end.kind === 'done') {
-        out = end.value
-        left = [...end.problems, ...end.unfinished]
-        return void (await applyStepPlan(deps, row.w.id, out, left))
-      }
-    } else {
-      await recordFallback(deps.db, 'phase_plan', { workItemId: row.w.id }, row.w.projectId, start.reason)
-    }
+    if (start.kind === 'loop') end = await runStep(deps, phasePlanProfile(row.w, prompt), start.limits, { isFinalAttempt: run.isFinalAttempt ?? true, signal: run.signal })
+    else await recordFallback(deps.db, 'phase_plan', { workItemId: row.w.id }, row.w.projectId, start.reason)
   } catch (err) {
     // A transient failure before the final attempt: the job tries again (the loop again).
     if (!(run.isFinalAttempt ?? true) && !(err instanceof AiRefused)) throw err
     if (err instanceof AiRefused) return void (await fail('AI เสนอแผนเฟสไม่สำเร็จ ลองใหม่ได้', 'The AI could not propose a phase plan; try again'))
   }
+  if (end?.kind === 'cancelled') return void (await fail('หยุดการเสนอแผนเฟสตามที่สั่ง ขอให้ AI เสนอใหม่หรือวางแผนเองได้', 'The phase plan was stopped; ask the AI again or plan by hand'))
+  if (end?.kind === 'suspended' || end?.kind === 'ended') return
+  if (end?.kind === 'done') return void (await applyStepPlan(deps, row.w.id, end.value, [...end.problems, ...end.unfinished]))
   try {
     const { object } = await deps.ai.generateObject({
       feature: 'phase-plan',
@@ -1022,7 +1017,7 @@ export async function runPhasePlan(deps: PhasePlanDeps, run: { id: string; isFin
   } catch {
     return void (await fail('AI เสนอแผนเฟสไม่สำเร็จ ลองใหม่ได้', 'The AI could not propose a phase plan; try again'))
   }
-  await applyStepPlan(deps, row.w.id, out, left)
+  await applyStepPlan(deps, row.w.id, out, [])
 }
 
 /** The plan the AI handed in, with what it could not finish added to its reason (people read it before confirming). */

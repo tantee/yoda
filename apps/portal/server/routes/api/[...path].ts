@@ -24,5 +24,12 @@ export default defineEventHandler((event) => {
   })
   const accept = getRequestHeader(event, 'accept')
   if (accept) headers.accept = accept
-  return proxyRequest(event, `${String(coreUrl).replace(/\/+$/, '')}${path}`, { headers })
+  // A client that goes away (a closed page, a proxy that gave up) ends the request to core too, so a long one (ถาม AI
+  // working step by step) stops instead of running and billing for nobody.
+  const gone = new AbortController()
+  const res = event.node.res
+  res.once('close', () => {
+    if (!res.writableEnded) gone.abort()
+  })
+  return proxyRequest(event, `${String(coreUrl).replace(/\/+$/, '')}${path}`, { headers, fetchOptions: { signal: gone.signal } })
 })

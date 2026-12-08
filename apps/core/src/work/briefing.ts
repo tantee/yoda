@@ -63,6 +63,12 @@ const INSTRUCTIONS_MAX = 3000
 const ASK_HITS = 4
 const BRIEFING_MAX_OUTPUT_TOKENS = 2000
 const ASK_MAX_OUTPUT_TOKENS = 1500
+/**
+ * ถาม AI answers while the person waits in the request (review M3): its step-by-step work stops within this many
+ * seconds whatever the secretary's limit, so the answer (and a one-call fallback) fits under a reverse proxy's usual
+ * 60-second read timeout (docs/guides/install.md).
+ */
+export const ASK_SECONDS_MAX = 45
 /** A pending briefing older than this is taken as lost (a crashed worker), and the next open asks again. */
 const PENDING_STALE_MS = 3 * 60_000
 
@@ -432,7 +438,7 @@ const askError = (reason: string) => new HttpError(409, { error: 'invalid_state'
  * POST /tasks/:id/ask: one question about this task, answered from its briefing sources plus the knowledge entries
  * the question finds (those `me` may see). Staff tasks only; never for withheld items (D6).
  */
-export async function askTask(deps: AskDeps, me: Me, taskId: string, input: TaskAskInput): Promise<TaskAskResponse> {
+export async function askTask(deps: AskDeps, me: Me, taskId: string, input: TaskAskInput, opts: { signal?: AbortSignal } = {}): Promise<TaskAskResponse> {
   const { db } = deps
   const m = await briefingMaterial(db, taskId)
   if ('withheld' in m || m.requester || !me.isStaff) throw askError('ask_unavailable')
@@ -473,14 +479,15 @@ export async function askTask(deps: AskDeps, me: Me, taskId: string, input: Task
     const start = await decideAsk(deps, m.projectId, billing)
     if (start.kind === 'loop') {
       const [t] = await db.select({ workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, taskId))
-      const end = await runStep(deps, askProfile(m, t?.workItemId ?? null, prompt, sources), start.limits, { isFinalAttempt: true })
+      const limits = { ...start.limits, maxSeconds: Math.min(start.limits.maxSeconds, ASK_SECONDS_MAX) }
+      const end = await runStep(deps, askProfile(m, t?.workItemId ?? null, prompt, sources, me.id), limits, { isFinalAttempt: true, signal: opts.signal })
       if (end.kind === 'done') {
         const answer = cleanAnswer(end.value, sources)
         if (!answer.answer.length) throw new AiFailed('empty_output')
         const [run] = await db.select({ steps: aiStepRuns.steps }).from(aiStepRuns).where(eq(aiStepRuns.id, end.runId))
         return { ...answer, left: Math.max(0, left), runId: end.runId, steps: run?.steps ?? [] }
       }
-      if (end.kind !== 'fallback') throw new AiFailed('aborted')
+      if (end.kind !== 'fallback' || opts.signal?.aborted) throw new AiFailed('aborted')
     } else {
       await recordFallback(db, 'ask', { taskId }, m.projectId, start.reason)
     }
@@ -493,6 +500,7 @@ export async function askTask(deps: AskDeps, me: Me, taskId: string, input: Task
       prompt,
       schema: AskModelOutput,
       maxOutputTokens: ASK_MAX_OUTPUT_TOKENS,
+      signal: opts.signal,
     })
     const answer = cleanAnswer(object, sources)
     if (!answer.answer.length) throw new AiFailed('empty_output')
@@ -521,7 +529,7 @@ export function checkAnswer(input: unknown, sources: readonly BriefingSource[]):
   return { value: v, problems }
 }
 
-function askProfile(m: BriefingMaterial, workItemId: string | null, prompt: string, sources: BriefingSource[]): StepProfile<AskModelOutput> {
+function askProfile(m: BriefingMaterial, workItemId: string | null, prompt: string, sources: BriefingSource[], actorId: string): StepProfile<AskModelOutput> {
   const cite: StepCite = (s) => {
     // The page links knowledge entries; items and the project status are named in the answer's words instead.
     if (s.kind !== 'knowledge' || !s.entryId) return null
@@ -535,6 +543,8 @@ function askProfile(m: BriefingMaterial, workItemId: string | null, prompt: stri
   return {
     kind: 'ask',
     subject: { taskId: m.taskId },
+    // A person's own question (review M1, M2): its progress goes to them only; its code and web reads are logged as theirs.
+    actorId,
     projectId: m.projectId,
     workItemId,
     billing: { projectId: m.projectId },

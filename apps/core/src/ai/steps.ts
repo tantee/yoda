@@ -141,6 +141,13 @@ async function openRun(db: Db, kind: StepRunKind, subject: StepSubject, projectI
       .update(aiStepRuns)
       .set({ state: 'failed', endedAt: sql`now()`, updatedAt: sql`now()` })
       .where(and(subjectWhere(subject), eq(aiStepRuns.kind, kind), eq(aiStepRuns.state, 'running')))
+  } else {
+    // Asks run side by side (several people, one task), so a new one closes only an earlier ask lost to a crash: no log
+    // write for STALE_LOOP_MS, far past an ask's time limit (review L7; the daily sweep would take 6 hours).
+    await db
+      .update(aiStepRuns)
+      .set({ state: 'failed', endedAt: sql`${aiStepRuns.updatedAt}` })
+      .where(and(subjectWhere(subject), eq(aiStepRuns.kind, 'ask'), eq(aiStepRuns.state, 'running'), lt(aiStepRuns.updatedAt, new Date(Date.now() - STALE_LOOP_MS))))
   }
   const [row] = await db
     .insert(aiStepRuns)
@@ -233,6 +240,8 @@ export class StepTracker {
       /** The run's subject when it is a work item (a phase plan) or an agenda item (a deck). */
       subjectWorkItemId?: string | null
       agendaItemId?: string | null
+      /** Progress for this person only (ถาม AI); none: the project's staff. */
+      personId?: string | null
       startedAt: Date
     },
     prior?: { plan: ChatPlanItem[]; steps: ChatStep[]; reasoning: string | null },
@@ -323,15 +332,15 @@ export class StepTracker {
 
   publish(state: StepRunState = 'running'): void {
     this.sentAt = Date.now()
-    // Addressed by project (staff who can see it; the department's staff for none). The task / discussion ids ride in
-    // the payload only: a page reloads on events with its task id, and progress comes several times a second.
+    // Addressed by project (staff who can see it; the department's staff for none), or to the one person a run works
+    // for (ถาม AI: a private question, review M1). The task / discussion ids ride in the payload only: a page reloads on events with its task id, and progress comes several times a second.
     this.deps.bus.publish({
       type: 'ai_step.progress',
       projectId: this.run.projectId,
       workItemId: null,
       taskId: null,
       conversationId: null,
-      personId: null,
+      personId: this.run.personId ?? null,
       payload: this.snapshot(state) as unknown as Record<string, unknown>,
     })
   }
@@ -425,6 +434,11 @@ export type StepProfile<T> = {
   job?: 'draft' | 'fast'
   /** Gives what a tool found a source id the answer can cite (a deck's S7, ถาม AI's S5); none: not citable. */
   cite?: StepCite
+  /**
+   * The person a step works for (ถาม AI, 1.64.0): its progress goes to them only, and its repository reads and web
+   * lookups are logged as theirs. None for a background step (its progress goes to the project's staff).
+   */
+  actorId?: string | null
 }
 
 /** Something a tool found, offered as a citable source: returns its id, or null when it cannot be cited. */
@@ -792,6 +806,7 @@ async function loop<T>(
       discussionId: p.subject.discussionId ?? null,
       subjectWorkItemId: p.subject.workItemId ?? null,
       agendaItemId: p.subject.agendaItemId ?? null,
+      personId: p.actorId ?? null,
       startedAt: row.startedAt,
     },
     prior ?? undefined,
@@ -813,6 +828,7 @@ async function loop<T>(
       billing: p.billing,
       repoReads: STEP_REPO_READS,
       cite: p.cite,
+      actorId: p.actorId ?? null,
       signal,
     })
     const tools: ToolSet = { ...gather, ...planTool((items) => tracker.setPlan(items)) }

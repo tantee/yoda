@@ -169,7 +169,9 @@ volume with the recovery kit, as the runbook says.
 80 or 443, and the portal stays on `127.0.0.1:3000` for your reverse proxy (set `YODA_TRUSTED_PROXY_HOPS=2`). The
 wizard then runs through it, or through an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 <host>`, then open
 `http://127.0.0.1:3000/setup`). `install.sh` no longer takes `--domain`, `--cert-mode`, `--cert`, `--key` or
-`--acme-email` (it says to use the wizard), and `--with-proxy` is accepted but changes nothing.
+`--acme-email` (it says to use the wizard), and `--with-proxy` is accepted but changes nothing. Give your proxy a read
+timeout of at least 60 seconds (nginx's default `proxy_read_timeout 60s` is enough): ถาม AI on a task answers within
+the request, in up to about 50 seconds (since 1.64.0).
 
 Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--image-prefix` (another registry
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with

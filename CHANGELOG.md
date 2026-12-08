@@ -21,8 +21,9 @@ needed.
   it back up to 2 times (20 steps, 8 minutes, 500,000 tokens). Whoever may edit the agenda item can stop it; the
   meeting keeps the plain deck. Rewriting one slide stays a single quick call.
 - **Ask AI on a task.** The answer may look things up first (knowledge, related work, the project's status), cites
-  the knowledge it used, and shows its steps under the answer. It uses the secretary's model and limits and is not
-  checked or stopped (it answers while you wait).
+  the knowledge it used, and shows its steps under the answer. It uses the secretary's model and limits, at most 45
+  seconds (it answers while you wait, within a proxy's usual 60-second timeout), and stops when you leave the page.
+  Only the person asking sees its progress, and its code and web reads are logged under their name.
 - **The work log** shows under the phase plan and on the agenda slides page, live while the AI works.
 - **Settings.** System settings → AI → Step-by-step drafting has rows for the phase plan and slides and a switch for
   Ask AI; a project may turn each off. The one-call path remains the fallback, as in 1.63.0.

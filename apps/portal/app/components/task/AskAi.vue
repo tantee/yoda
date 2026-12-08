@@ -37,10 +37,15 @@ const working = ref<ChatStep[]>([])
 const opened = ref<Set<number>>(new Set())
 const lastStep = computed(() => working.value.at(-1)?.label ?? null)
 
+/** The run this question follows: the first ถาม AI run of this task to report while waiting (another tab's is not). */
+let following: string | null = null
 useLiveEvents((e) => {
+  // Core sends an ask's progress to the asker only (review M1); one person's two tabs still keep their own runs apart.
   if (e.type !== 'ai_step.progress' || !busy.value) return
   const p = StepProgress.safeParse(e.payload)
   if (!p.success || p.data.kind !== 'ask' || p.data.taskId !== props.taskId) return
+  if (p.data.state === 'running' && !following) following = p.data.runId
+  if (p.data.runId !== following) return
   working.value = p.data.steps
 })
 function toggle(i: number) {
@@ -62,6 +67,7 @@ async function ask(text = question.value) {
   busy.value = true
   error.value = ''
   working.value = []
+  following = null
   const history = turns.value.slice(-ASK_HISTORY_TURNS).map(x => ({ question: x.question.slice(0, 500), answer: x.answer.join('\n\n').slice(0, 2000) }))
   try {
     const r = await api<TaskAskResponse>(`/tasks/${props.taskId}/ask`, { method: 'POST', body: { question: q.slice(0, 500), history } })

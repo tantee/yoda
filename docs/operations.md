@@ -2065,11 +2065,17 @@ same `fell_back` reasons):
   `stopped`, and the plain deck stays. A one-slide rewrite is always one call.
 - `ask` (ถาม AI on a task, `feature` `task-ask`): synchronous, on the secretary's model (`fast`) and its agentic
   limits (`chatAgent`: steps and seconds), no check rounds, no runner, no question. The answer lists the steps it took
-  and cites the knowledge entries it found. It cannot be stopped (`404`) and its runs never show in the task's
-  draft log. `step_agent.ask` (default on) switches it for the department; a project may only turn it off.
+  and cites the knowledge entries it found. It answers within the request: its step-by-step work stops after at most
+  45 seconds whatever `chatAgent` allows, so the answer fits a reverse proxy's usual 60-second read timeout (keep any
+  proxy in front of Yoda at 60 s or more), and it stops at once when the person goes away (the page closed or a proxy
+  gave up; the portal's `/api` proxy passes that on to core), so nothing is billed for an unread answer. Its live
+  progress goes to the asker only, and its repository reads and web lookups are logged as theirs
+  (`chat_repo_reads`, `web_lookups`). It cannot be stopped (`404`) and its runs never show in the task's draft log.
+  `step_agent.ask` (default on) switches it for the department; a project may only turn it off.
 
 None of the three asks a runner. Tools are the staff step's (scoped to the project as above) plus `project_status`
-(top-level work item counts by state, the active items people may read, open topics). Work logs: `GET
+(top-level work item counts by state, the active items people may read, open topics). Its counts include items and
+topics the AI may not read (sensitive defects, restricted requests, withheld topics): only numbers, never their titles. Work logs: `GET
 /work-items/:id/step-run` (staff who can see the item) and `GET /agenda-items/:id/step-run` (whoever can see the
 agenda item). `ai_calls.feature` is now recorded for chat-path calls too (before 1.64.0 they were logged with no
 feature).
