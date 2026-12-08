@@ -100,6 +100,17 @@ from the task's key and type. Tasks without a form yet, and AI tasks, keep the t
 
 ![Checking before submitting a testing task](../design/screenshots/task-page/verify-preview-desktop.png)
 
+### The AI's work log (1.63)
+
+An AI draft now shows how it was made, in **การร่างงาน: บันทึกการทำงานของ AI** on the task page: the AI's plan,
+each lookup (knowledge, related work items, code, the web), and each check against the task's done criteria. While
+it works the log updates live. When it is done, the log shows the question the AI left for the team, what still
+failed the check, and what it could not finish. These also appear in the draft's **missing** list, and the draft is
+marked low confidence. When the AI asked a runner for a heavy part, the log says it is waiting and the runner's task
+shows under the agent tasks; the AI continues by itself when the runner hands in. A PM or lead can press **หยุด** to
+stop it; the task then comes back to people. A draft made the quick way says why, for example when the AI budget
+left was too small. Discussion briefs show the same log under the brief.
+
 ### Task brief by AI and Ask AI (1.54)
 
 The first time someone opens a task, Yoda asks the light AI model for a **brief** of it. The plain brief shows at

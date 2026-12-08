@@ -224,6 +224,7 @@ async function saved() {
           <DiscussionsBriefEditor v-if="editing" :discussion="d" class="mb-4" @saved="saved" @cancel="editing = false" />
           <template v-else>
             <DiscussionsBriefView :discussion="d" :can-edit="canEdit" :can-retry="canEdit" :busy="busy" class="mb-4" @edit="editing = true" @retry="retry" />
+            <AiWorkLog v-if="me?.isStaff && d.brief?.source === 'ai'" :discussion-id="d.id" class="mb-4" />
             <section v-if="hasOptions" class="mb-6">
               <h2 class="disc-section">{{ t('discussions.brief.options') }}</h2>
               <DiscussionsOptionCards :discussion="d" :voters="voters" :can-vote="undecided" :busy="voting" @vote="vote" />

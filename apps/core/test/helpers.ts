@@ -14,6 +14,8 @@ import { registerJobHandlers } from '../src/jobs/handlers.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { textStream } from './ai-mocks.js'
 import { localJwks, TEST_CLIENT_ID, TEST_ISSUER } from './jwt.js'
+import { STEP_KIND_DEFAULTS } from '@yoda/shared'
+import { departmentSettings } from '../src/db/schema.js'
 
 // DEV ONLY: local docker-compose Postgres credentials
 const DEFAULT_TEST_URL = 'postgres://yoda:yoda@localhost:5432/yoda_test'
@@ -153,4 +155,16 @@ export async function testDeps(overrides: Partial<AppDeps> = {}): Promise<AppDep
   // Handlers see the final deps (overrides included). Tests await `(deps.jobs as InlineJobQueue).drain()`.
   await registerJobHandlers(deps)
   return deps
+}
+
+/**
+ * Agentic steps (1.63.0) off for `kinds` at the department: a suite that tests the one-call path (the loop's fallback)
+ * keeps its exact calls and prompts. The loop itself is tested in agentic-steps.test.ts.
+ */
+export async function oneCallSteps(db: Db, kinds: readonly ('draft' | 'brief')[] = ['draft', 'brief']): Promise<void> {
+  const off = Object.fromEntries(kinds.map((k) => [k, { ...STEP_KIND_DEFAULTS[k], enabled: false }]))
+  await db
+    .insert(departmentSettings)
+    .values({ id: 1, stepAgent: off })
+    .onConflictDoUpdate({ target: departmentSettings.id, set: { stepAgent: off } })
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatAgentSettings, DepartmentAiSettings, DepartmentAiSettingsPatch, DepartmentCoordinator, ProjectChatAgent, ProjectCoordinator } from '@yoda/shared'
+import type { ChatAgentSettings, DepartmentAiSettings, DepartmentAiSettingsPatch, DepartmentCoordinator, ProjectChatAgent, ProjectCoordinator, ProjectStepAgent, StepAgentSettingsInput } from '@yoda/shared'
 
 /**
  * The department AI budget and the fun-mode switch (proposal §5.2: moved here from the AI budget page, which keeps
@@ -142,6 +142,26 @@ async function saveAgent(value: ChatAgentSettings | ProjectChatAgent) {
   }
 }
 
+/** Agentic steps (1.63.0): how drafts and briefs are prepared step by step. */
+const stepBusy = ref(false)
+const stepSaved = ref(false)
+const stepError = ref('')
+async function saveSteps(value: StepAgentSettingsInput | ProjectStepAgent) {
+  stepBusy.value = true
+  stepSaved.value = false
+  stepError.value = ''
+  try {
+    const body: DepartmentAiSettingsPatch = { stepAgent: value as StepAgentSettingsInput }
+    const s = await api<DepartmentAiSettings>('/admin/ai-settings', { method: 'PATCH', body })
+    if (settings.value) settings.value = { ...settings.value, stepAgent: s.stepAgent }
+    stepSaved.value = true
+  } catch (e) {
+    stepError.value = t(errorKey(e))
+  } finally {
+    stepBusy.value = false
+  }
+}
+
 /** The phase coordinator's kill switch and default caps per item (admins, audited). */
 const coordinator = ref<DepartmentCoordinator | null>(null)
 const coordinatorBusy = ref(false)
@@ -210,6 +230,8 @@ onMounted(() => {
     <SettingsCoordinatorCard v-if="coordinator" mode="department" :value="coordinator" editable :busy="coordinatorBusy" :saved="coordinatorSaved" :error="coordinatorError" @save="saveCoordinator" />
 
     <SettingsChatAgentCard mode="department" :value="settings.chatAgent" editable :busy="agentBusy" :saved="agentSaved" :error="agentError" @save="saveAgent" />
+
+    <SettingsStepAgentCard mode="department" :value="settings.stepAgent" editable :busy="stepBusy" :saved="stepSaved" :error="stepError" @save="saveSteps" />
 
     <v-card class="mt-4" data-testid="runner-minutes-card">
       <div class="card-head">

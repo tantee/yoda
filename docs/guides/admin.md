@@ -168,6 +168,22 @@ running one stops. Runner agents also refresh knowledge that may be out of date,
 day, on in auto-assign projects and opt-in in propose projects; people confirm every change. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
+### Step-by-step drafting (1.63)
+
+Since 1.63.0 the AI prepares task drafts and discussion briefs step by step, like a careful colleague: it plans,
+looks things up (the project's knowledge and earlier decisions, related work items and topics, the linked
+repositories and the web, all read-only), drafts, checks the draft against the task's done criteria, and revises.
+For heavy work it may ask a runner (exploring a whole repository, trying something out) and continue when the runner
+hands in. Quality comes before cost: in **System settings → AI → Step-by-step drafting** each step has a switch and
+limits (task drafts: 40 steps, 15 minutes, 1,000,000 tokens and 3 check rounds; briefs: 30, 10, 800,000 and 3). You
+may raise or lower them; a PM may only turn a step off or lower it for the project. At a limit the AI hands in its
+best draft and says what is unfinished; it takes the quick one-call draft only when the AI budget left cannot cover
+the work, when the step is off, or when the model cannot call tools (Yoda notices and says so on the card; saving
+the settings lets it try again). Runner help is on by default and can be switched off for the department or a
+project; a runner only reads repositories, and a step whose result a requester reads never asks one. Work logs are
+kept 180 days by default (30 to 730), then only their numbers. Details:
+[operations guide, section 8c](../operations.md#8e-step-by-step-drafting-1630).
+
 ### The AI coordinator (1.57)
 
 The AI coordinator watches items developed in phases and tells the PMs and SAs when something is stuck. The

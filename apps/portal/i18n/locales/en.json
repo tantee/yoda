@@ -296,7 +296,8 @@
       "ships_alone_on_shared": "A phase that ships on its own cannot depend on a phase that ships with the work item."
     },
     "branchNotOwned": "Only the branch Yoda made for this item can be updated here, not an imported or shared branch. Update it on the code host.",
-    "updateRunning": "This branch is already being updated. Try again in a minute."
+    "updateRunning": "This branch is already being updated. Try again in a minute.",
+    "stepEnded": "This run has already ended."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -686,7 +687,8 @@
       "phase_redo": "The phase is redone",
       "coordinator_retry": "The AI coordinator re-queued a stalled run",
       "coordinator_move": "The AI coordinator moved the work to another runner",
-      "coordinator_take_over": "A person took the phase over from the AI"
+      "coordinator_take_over": "A person took the phase over from the AI",
+      "ai_stopped": "someone stopped the AI draft"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -4316,7 +4318,8 @@
       "mergeRequest": "Merge request !{iid}",
       "mergeRequestNote": "Review and merge it in the code host; keeping the result here does not merge it.",
       "queueLink": "See it in the runner queue, and why it waits",
-      "coordinator": "the AI coordinator"
+      "coordinator": "the AI coordinator",
+      "step": "an AI draft in a workflow step"
     },
     "confidence": {
       "high": "High confidence",
@@ -7840,6 +7843,68 @@
       "not_pending": "This draft is no longer waiting",
       "no_record": "There is no decision record yet",
       "not_a_decision": "That entry is not a decision"
+    }
+  },
+  "stepLog": {
+    "title": "{kind}: the AI work log",
+    "kind": {
+      "draft": "Drafting",
+      "brief": "Preparing the brief"
+    },
+    "state": {
+      "running": "Working",
+      "waiting_runner": "Waiting for a runner",
+      "done": "Done",
+      "failed": "Failed",
+      "fell_back": "Quick draft",
+      "cancelled": "Stopped"
+    },
+    "fallback": {
+      "switched_off": "Quick draft (step-by-step drafting is off)",
+      "budget_low": "Quick draft (the AI budget left cannot cover a step-by-step draft)",
+      "no_tools": "Quick draft (this model cannot call tools)",
+      "provider_quirk": "Quick draft (this model does not yet work well step by step)",
+      "loop_failed": "Quick draft (step-by-step drafting failed)"
+    },
+    "rounds": "{n} check rounds",
+    "stop": "Stop",
+    "waiting": "The AI asked a runner for a heavy part of the work. Follow it in the agent tasks below; the AI continues on its own when the runner hands in.",
+    "trimmed": "This work log is older than the retention period, so only its numbers are kept.",
+    "question": "The AI's question for the team",
+    "check": "Still failing the check",
+    "unfinished": "Not finished"
+  },
+  "stepAgent": {
+    "title": "Step-by-step drafting",
+    "departmentHint": "The AI drafts tasks and prepares briefs step by step like a colleague: plans, looks up knowledge, related work, code and the web, drafts, checks against the done criteria, then revises. Quality comes before cost. These limits apply to the whole department.",
+    "projectHint": "Turn off or lower the limits for this project. Empty = the department's (never above it).",
+    "noTools": "The model {model} cannot call tools, so every step takes the quick draft now. Save to try step by step again.",
+    "kind": {
+      "draft": "Task drafts",
+      "brief": "Decision briefs"
+    },
+    "enabled": "Step-by-step drafting",
+    "useDepartment": "The department's ({value})",
+    "on": "on",
+    "off": "off",
+    "maxSteps": "Most steps",
+    "stepsUnit": "steps",
+    "maxMinutes": "Most time",
+    "minutesUnit": "min",
+    "maxTokens": "Most tokens",
+    "checkRounds": "Check and revise rounds",
+    "roundsUnit": "rounds",
+    "runners": "Ask a runner for heavy work",
+    "logDays": "Keep work logs",
+    "daysUnit": "days",
+    "runnersHint": "Runners only read repositories and never change code. Steps whose output a requester reads never ask a runner.",
+    "limitHint": "At a limit the AI hands in its best draft and says what is missing. The quick draft is used for budget only when the budget left cannot cover the work.",
+    "issue": {
+      "steps": "Steps: a whole number from 1 to 100, not above the department's.",
+      "minutes": "Time: a whole number from 1 to 30 minutes, not above the department's.",
+      "tokens": "Tokens: from 20,000 to 5,000,000, not above the department's.",
+      "rounds": "Check rounds: 0 to 5, not above the department's.",
+      "logDays": "Keep work logs for 30 to 730 days."
     }
   }
 }

@@ -19,7 +19,7 @@ import {
   submitTask,
 } from '../src/work/engine.js'
 import { textModel } from './ai-mocks.js'
-import { mockModels, resetDb, testDb, testDeps } from './helpers.js'
+import { mockModels, oneCallSteps, resetDb, testDb, testDeps } from './helpers.js'
 
 async function person(db: Db, name: string, isAdmin = false): Promise<Me> {
   const [p] = await db
@@ -210,6 +210,8 @@ describe('auto-assign guard rails', () => {
       deps = await testDeps({
         ai: new AiGateway({ db, bus: new LiveBus(), models: mockModels({ draft: textModel('claude-opus-5-5', text) }), config: deps.config }),
       })
+      // The one-call draft (its meta note as written); the step loop's own checks are in agentic-steps.test.ts.
+      await oneCallSteps(db)
       const s = await setup()
       const wi = await create(s)
       await finish(s, wi, 'accept-bug', s.pm, approve)

@@ -78,6 +78,12 @@ export type RepoToolScope = {
   /** Team threads: the thread's project only. */
   requireInScope: (projectId: string) => void
   conversationId: string | null
+  /** Reads allowed for the whole run (default `REPO_CALLS_PER_TURN`; an agentic step has its own, 1.63.0). */
+  maxCalls?: number
+  /** Whose reads the audit records (default `me`; null for the system, an agentic step). */
+  auditPersonId?: string | null
+  /** What to suggest past the cap (default: hand it to a runner with propose_agent_task). */
+  overCapHint?: string
 }
 
 async function linkedRepos(db: Db, projectId: string): Promise<Repo[]> {
@@ -106,7 +112,7 @@ export function repoTools(deps: RepoToolDeps, me: Me, scope: RepoToolScope): Too
   const audit = async (row: { projectId: string; repoId: string | null; tool: string; path?: string; query?: string | null; bytes?: number; outcome: string; redactions?: number }) => {
     try {
       await db.insert(chatRepoReads).values({
-        personId: me.id,
+        personId: scope.auditPersonId === undefined ? me.id : scope.auditPersonId,
         projectId: row.projectId,
         repoId: row.repoId,
         conversationId: scope.conversationId,
@@ -125,9 +131,10 @@ export function repoTools(deps: RepoToolDeps, me: Me, scope: RepoToolScope): Too
   const open = async (toolName: string, projectId: string, repoName: string | undefined) => {
     scope.requireInScope(projectId)
     await scope.seeProject(projectId)
-    if (++calls > REPO_CALLS_PER_TURN) {
+    const max = scope.maxCalls ?? REPO_CALLS_PER_TURN
+    if (++calls > max) {
       await audit({ projectId, repoId: null, tool: toolName, outcome: 'refused' })
-      throw new RepoRefusal(`That is more than ${REPO_CALLS_PER_TURN} repository reads for one answer. For a wider look, hand it to a runner (propose_agent_task).`)
+      throw new RepoRefusal(`That is more than ${max} repository reads for one answer. ${scope.overCapHint ?? 'For a wider look, hand it to a runner (propose_agent_task).'}`)
     }
     const repo = pickRepo(await linkedRepos(db, projectId), repoName)
     const host = await hostForRepo({ ...deps, gitlab: deps.gitlab ?? null }, repo)

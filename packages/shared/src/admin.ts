@@ -1,4 +1,5 @@
 import { CHAT_AGENT_DEFAULTS, ChatAgentSettings } from './chat-agent.js'
+import { STEP_AGENT_DEFAULTS, StepAgentSettings, StepAgentSettingsInput } from './step-agent.js'
 import { z } from 'zod'
 import { AiUsage } from './knowledge.js'
 import { AiBudgetUsd, RunnerMinutesBudget } from './projects.js'
@@ -18,6 +19,8 @@ export const DepartmentAiSettings = z.object({
   runnerMinutes: z.number().int().default(0),
   /** The secretary's agentic limits per reply (1.41.0). */
   chatAgent: ChatAgentSettings.default(CHAT_AGENT_DEFAULTS),
+  /** Agentic steps (1.63.0): per step kind on / off and limits, runner delegation, work log retention. */
+  stepAgent: StepAgentSettings.default(STEP_AGENT_DEFAULTS),
 })
 export type DepartmentAiSettings = z.infer<typeof DepartmentAiSettings>
 
@@ -29,8 +32,9 @@ export const DepartmentAiSettingsPatch = z
     badges: z.boolean().optional(),
     runnerMinutesBudget: RunnerMinutesBudget.nullable().optional(),
     chatAgent: ChatAgentSettings.optional(),
+    stepAgent: StepAgentSettingsInput.optional(),
   })
-  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined || p.badges !== undefined || p.runnerMinutesBudget !== undefined || p.chatAgent !== undefined, {
+  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined || p.badges !== undefined || p.runnerMinutesBudget !== undefined || p.chatAgent !== undefined || p.stepAgent !== undefined, {
     message: 'empty_patch',
   })
 export type DepartmentAiSettingsPatch = z.infer<typeof DepartmentAiSettingsPatch>

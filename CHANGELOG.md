@@ -4,6 +4,35 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.63.0 — 2026-12-08
+
+**Agentic steps, wave 1: task drafts and discussion briefs are prepared step by step.** The owner approved the
+proposal ([docs/design/agentic-steps-proposal.md](docs/design/agentic-steps-proposal.md)) with one change: quality
+comes before cost, so the limits are generous. Migration `0077_agentic_steps` (the `ai_step_runs` work log, step
+settings on the department and projects, and `agent_tasks.step_run_id`). Runners: no update needed.
+
+- **The AI drafts like a careful colleague.** A task draft or a brief now plans, looks things up (the project's
+  knowledge and earlier decisions, related work items and topics, the linked repositories and the web, all
+  read-only), drafts, checks the draft against the task's done criteria (the form's checks, the template's done-when
+  items, an Assumptions section), and revises up to 3 times. A draft that still fails a check, or stops at a limit, is
+  handed in as the best draft so far, marked low confidence, with what is missing listed.
+- **One question for the team.** When a fact no tool can find decides the draft, the AI may ask one question. It
+  still drafts with an assumption, and the question is listed first under what is missing.
+- **Heavy work goes to a runner.** A staff task draft may ask a runner to explore a repository in depth, try
+  something out (where the project lets runners run commands) or design screens. The draft waits, shows the runner's
+  task, and continues by itself with the report. The runner only reads repositories. With no runner online, the AI
+  goes on and lists that part as unchecked. A requirements draft (which the requester reads) only searches
+  knowledge and never asks a runner.
+- **The work log (บันทึกการทำงานของ AI).** The task page shows the plan, each lookup and each check live, and keeps
+  them afterwards. Discussion briefs show the same log under the brief. A PM or lead can stop a run; the task comes
+  back to people (`ai_stopped`).
+- **Settings.** System settings → AI → **Step-by-step drafting**: a switch and limits per step (drafts: 40 steps,
+  15 minutes, 1,000,000 tokens, 3 check rounds; briefs: 30, 10, 800,000, 3), runner help, and how long work logs are
+  kept (180 days, then only the numbers). A project's AI tab may turn a step off or lower its limits. The quick
+  one-call draft is used only when the step is off, the AI budget left cannot cover the work, or the model cannot
+  call tools ([operations guide, section 8e](docs/operations.md#8e-step-by-step-drafting-1630)).
+- **Small fix.** An AI brief that recommends an option it did not give a key now keeps the recommendation.
+
 ## 1.62.0 — 2026-12-08
 
 **The end-to-end review follow-up.** The owner's answers to the four decisions in

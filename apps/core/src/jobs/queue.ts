@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -48,6 +48,8 @@ export const JOB_NAMES: readonly JobName[] = [
   'topic-actions',
   'topic-knowledge',
   'topic-actions-overdue',
+  'step-resume',
+  'step-log-retention',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -73,6 +75,8 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   // The phase coordinator (phase A): watch every phased item that has it on, and the daily digest (D8).
   'coordinator-sweep': '*/10 * * * *',
   'coordinator-digest': '30 17 * * *',
+  // Agentic steps (1.63.0): work logs past their retention keep only their numbers; missed runner results resume.
+  'step-log-retention': '20 3 * * *',
 }
 
 /** `attempt` starts at 1; with RETRY_LIMIT 2 the 3rd attempt is final (`retryLimit(name)` per queue). */
@@ -154,8 +158,11 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'topic-actions': 'exclusive',
   'topic-knowledge': 'exclusive',
   'topic-actions-overdue': 'exclusive',
+  // One resume per step run at a time (= run id), and one retention sweep.
+  'step-resume': 'exclusive',
+  'step-log-retention': 'exclusive',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6
@@ -166,7 +173,16 @@ const NOTIFY_RETRY_DELAY_MAX_SECONDS = 16 * 60
  * exponential backoff (pg-boss: 30 s × 2^n with jitter, capped at 16 minutes). Delivery is at least once after
  * the job is queued; an outage longer than this window drops the message for that channel (the feed keeps it).
  */
-const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit: number; retryBackoff?: boolean; retryDelayMax?: number }>> = {
+/**
+ * Agentic steps (1.63.0) may work up to `STEP_SECONDS_MAX` (30 minutes) of model time; with the gateway's hard stop and
+ * a margin for loading and handing in, their jobs get this long before pg-boss expires them.
+ */
+export const STEP_EXPIRE_IN_SECONDS = 1800 + 90 + 210
+
+const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit?: number; retryBackoff?: boolean; retryDelayMax?: number; expireInSeconds?: number }>> = {
+  'draft-task': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
+  'discussion-brief': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
+  'step-resume': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   'notify-deliver': { retryLimit: NOTIFY_RETRY_LIMIT, retryBackoff: true, retryDelayMax: NOTIFY_RETRY_DELAY_MAX_SECONDS },
   // A task brief is never retried: a retry costs as much as the first try, and the page has the plain brief.
   'task-briefing': { retryLimit: 0 },

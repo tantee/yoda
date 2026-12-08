@@ -7,8 +7,9 @@
  */
 
 /** The note names models are asked to write. */
-const NOTE_NAMES = 'meta|yoda-result|yoda-view'
-type NoteName = 'meta' | 'yoda-result' | 'yoda-view'
+const NOTE_NAMES = 'meta|yoda-result|yoda-view|yoda-done'
+/** `yoda-done` (1.63.0): where an agentic draft covers each done-when item of its task (the self-check reads it). */
+type NoteName = 'meta' | 'yoda-result' | 'yoda-view' | 'yoda-done'
 /** Where a note may start: `<!--`, optional spaces, a name. */
 const NOTE_START = new RegExp(String.raw`<!--\s*(${NOTE_NAMES})\b`, 'gi')
 /** Whether the text has any note at all (the quick check before stripping). */

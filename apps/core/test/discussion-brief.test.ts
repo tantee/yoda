@@ -11,7 +11,7 @@ import { aiCalls, aiFailures, departmentSettings, discussionResponses, discussio
 import { InlineJobQueue, POLICY, SINGLETON, type JobName } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { textStream } from './ai-mocks.js'
-import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { mockModels, oneCallSteps, resetDb, testConfig, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -85,6 +85,8 @@ async function boot(models: ModelSet, jobs: InlineJobQueue = new InlineJobQueue(
   const db = await testDb()
   queue = jobs
   app = await makeApp({ ai: new AiGateway({ db, bus: new LiveBus(), models, config: testConfig() }), jobs })
+  // This suite tests the one-call brief (the loop's fallback); the loop is in agentic-steps.test.ts.
+  await oneCallSteps(db)
   admin = await login(app, 'boss', { staff: true })
   pm = await login(app, 'pm', { staff: true })
   dev = await login(app, 'dev', { staff: true })

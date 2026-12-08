@@ -701,7 +701,12 @@ export async function recordAgentEvent(
     ctx.jobs.push({ name: 'chat-agent-result', id: row.id })
   }
   // 1.50.0: a result on a work item may be applied to it; `auto-assign` projects draft it at once (agent-apply-auto).
-  if (type === 'agent_task.submitted' && row.workItemId && row.origin !== 'workflow') ctx.jobs.push({ name: 'agent-apply-auto', id: row.id })
+  // A preparing step's runner (1.63.0) feeds the step's draft: it is never applied to the item by itself.
+  if (type === 'agent_task.submitted' && row.workItemId && row.origin !== 'workflow' && row.origin !== 'step') ctx.jobs.push({ name: 'agent-apply-auto', id: row.id })
+  // The step that asked for it continues with its outcome (agentic steps, 1.63.0).
+  if (row.stepRunId && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired' || type === 'agent_task.cancelled')) {
+    ctx.jobs.push({ name: 'step-resume', id: row.stepRunId })
+  }
   // A UI mockup revision round that ended (1.52): handed back, it replaces the earlier round; otherwise the earlier round
   // stays the step's result.
   let earlierStays = false
