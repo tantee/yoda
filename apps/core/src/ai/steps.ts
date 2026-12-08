@@ -15,7 +15,7 @@ import {
   type StepRunView,
 } from '@yoda/shared'
 import { tool, type ModelMessage, type ToolSet } from 'ai'
-import { and, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AppDeps } from '../app.js'
 import type { Db, Tx } from '../db/client.js'
@@ -144,6 +144,35 @@ export async function recordFallback(db: Db, kind: StepKind, subject: StepSubjec
 
 /** In-process runs a person may stop ("หยุด"): their abort controllers by run id. */
 const live = new Map<string, AbortController>()
+
+/** A running loop touches its row at least this often (its log flush), even while one model call takes long. */
+export const HEARTBEAT_MS = 60_000
+/**
+ * A resumed run still 'running' with its saved conversation and no write for this long has lost its loop (a crash,
+ * deploy or restart mid-loop): its resume may take it over (re-review A).
+ */
+export const STALE_LOOP_MS = 5 * 60_000
+
+/**
+ * A resumed run whose loop died (re-review A): 'running', its saved conversation kept, not looping in this process
+ * and no heartbeat for `STALE_LOOP_MS`. It is put back to waiting for the runner it waited for, so its resume
+ * continues it. Conditional on the row's last write, so two retries never both take it. Returns the row waiting
+ * again, or null when the run is not such a run.
+ */
+export async function reclaimStaleRun(db: Db, row: RunRow, now = new Date()): Promise<RunRow | null> {
+  if (row.state !== 'running' || !row.saved || live.has(row.id)) return null
+  if (now.getTime() - row.updatedAt.getTime() < STALE_LOOP_MS) return null
+  const saved = row.saved as { waitingFor?: string | null }
+  const waitedFor = saved.waitingFor ?? row.runnerTaskIds.at(-1) ?? null
+  if (!waitedFor) return null
+  const [back] = await db
+    .update(aiStepRuns)
+    .set({ state: 'waiting_runner', waitingFor: waitedFor, updatedAt: sql`now()` })
+    .where(and(eq(aiStepRuns.id, row.id), eq(aiStepRuns.state, 'running'), eq(aiStepRuns.updatedAt, row.updatedAt), isNotNull(aiStepRuns.saved)))
+    .returning()
+  if (back) console.warn(`steps: run ${row.id} lost its loop mid-resume (last write ${row.updatedAt.toISOString()}); resuming it again`)
+  return back ?? null
+}
 
 /** Stops a running step (its loop aborts at once) or one waiting for a runner. False when it already ended. */
 export async function stopStepRun(db: Db, runId: string): Promise<{ stopped: boolean; row: RunRow | null }> {
@@ -672,6 +701,9 @@ async function loop<T>(
   )
   const stopper = new AbortController()
   live.set(row.id, stopper)
+  // The heartbeat a takeover looks for (re-review A): a live loop is never taken for a dead one.
+  const heartbeat = setInterval(() => void tracker.flush(), HEARTBEAT_MS)
+  heartbeat.unref?.()
   const signal = run.signal ? AbortSignal.any([run.signal, stopper.signal]) : stopper.signal
   const flags: LoopFlags = { suspend: false, accepted: false, runnerAsking: false }
   const mode = p.output.mode
@@ -822,6 +854,7 @@ async function loop<T>(
     await recordFallback(deps.db, p.kind, p.subject, p.projectId, 'loop_failed', row.id)
     return { kind: 'fallback', reason: 'loop_failed', runId: row.id }
   } finally {
+    clearInterval(heartbeat)
     live.delete(row.id)
     tracker.stop()
   }
@@ -840,8 +873,9 @@ function stats<T>(state: LoopState<T>): StepRunStats {
   }
 }
 
-async function saveLog<T>(db: Db, id: string, tracker: StepTracker, state: LoopState<T>, end: StepRunState): Promise<void> {
-  await db
+/** Writes the run's final log; false when the row had already ended (a Stop landed: it is 'cancelled'). */
+async function saveLog<T>(db: Db, id: string, tracker: StepTracker, state: LoopState<T>, end: StepRunState): Promise<boolean> {
+  const rows = await db
     .update(aiStepRuns)
     .set({
       ...tracker.log(true),
@@ -858,7 +892,10 @@ async function saveLog<T>(db: Db, id: string, tracker: StepTracker, state: LoopS
     })
     // A stopped run's row is already 'cancelled' (the stop route): its final log is still written (review #11).
     .where(and(eq(aiStepRuns.id, id), inArray(aiStepRuns.state, end === 'cancelled' ? ['running', 'waiting_runner', 'cancelled'] : ['running', 'waiting_runner'])))
+    .returning({ id: aiStepRuns.id })
+  if (!rows.length) return false
   tracker.publish(end)
+  return true
 }
 
 async function cancelled(db: Db, id: string): Promise<boolean> {
@@ -875,7 +912,8 @@ async function finish<T>(deps: StepDeps, row: RunRow, state: LoopState<T>, track
     state.unfinished.push(`AI ทำไม่เสร็จ (${why})${open.length ? `: ยังเหลือ ${open.join(', ')}` : ''}`)
   }
   tracker.phase = 'done'
-  await saveLog(deps.db, row.id, tracker, state, 'done')
+  // A Stop between the check above and this write wins: the draft is not handed in (re-review C).
+  if (!(await saveLog(deps.db, row.id, tracker, state, 'done'))) return { kind: 'cancelled', runId: row.id }
   return {
     kind: 'done',
     value: best.value,
@@ -960,14 +998,21 @@ export function runnerOutcome(row: typeof agentTasks.$inferSelect): { message: s
   }
 }
 
-/** Runs waiting for a runner whose task has ended (a missed event): their resume is queued again. */
-export async function staleWaits(db: Db): Promise<string[]> {
+/**
+ * Runs whose resume is queued again by the daily sweep: waiting for a runner whose task has ended (a missed event),
+ * and resumed runs whose loop died with no retry left (re-review A; the resume takes them over).
+ */
+export async function staleWaits(db: Db, now = new Date()): Promise<string[]> {
   const rows = await db
     .select({ id: aiStepRuns.id })
     .from(aiStepRuns)
     .innerJoin(agentTasks, eq(agentTasks.id, aiStepRuns.waitingFor))
     .where(and(eq(aiStepRuns.state, 'waiting_runner'), sql`${agentTasks.state} not in ('queued', 'running', 'proposed', 'approval')`))
-  return rows.map((r) => r.id)
+  const lost = await db
+    .select({ id: aiStepRuns.id })
+    .from(aiStepRuns)
+    .where(and(eq(aiStepRuns.state, 'running'), isNotNull(aiStepRuns.saved), lt(aiStepRuns.updatedAt, new Date(now.getTime() - STALE_LOOP_MS))))
+  return [...rows, ...lost].map((r) => r.id)
 }
 
 /**
@@ -981,7 +1026,16 @@ export async function trimStepLogs(db: Db, now = new Date()): Promise<number> {
   await db
     .update(aiStepRuns)
     .set({ state: 'failed', saved: null, endedAt: sql`${aiStepRuns.updatedAt}` })
-    .where(and(eq(aiStepRuns.state, 'running'), lt(aiStepRuns.updatedAt, new Date(now.getTime() - STALE_RUN_MS))))
+    .where(
+      and(
+        eq(aiStepRuns.state, 'running'),
+        // A resumed run with its saved conversation is resumable (the sweep re-queues it); only a week-old one is given up.
+        or(
+          and(isNull(aiStepRuns.saved), lt(aiStepRuns.updatedAt, new Date(now.getTime() - STALE_RUN_MS))),
+          lt(aiStepRuns.updatedAt, new Date(now.getTime() - STALE_SAVED_RUN_MS)),
+        ),
+      ),
+    )
   const before = new Date(now.getTime() - logDays * 86_400_000)
   const rows = await db
     .update(aiStepRuns)
@@ -993,6 +1047,7 @@ export async function trimStepLogs(db: Db, now = new Date()): Promise<number> {
 
 /** A run with no log write for this long is no longer running (the loop's own limit is 30 minutes). */
 const STALE_RUN_MS = 6 * 3600_000
+const STALE_SAVED_RUN_MS = 7 * 86_400_000
 
 /** The latest run of a task or a discussion (the page's work log). */
 export async function latestStepRun(db: Db, subject: StepSubject): Promise<RunRow | null> {

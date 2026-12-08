@@ -2035,7 +2035,10 @@ counted while it waits; the agent task's queue hold applies, about 24 hours). Wh
 failed, cancelled or expires, the `step-resume` job continues the run with its report. With no runner online the
 step goes on and lists the part as unchecked. A runner task that ends before the run has saved that it waits resumes
 the run at once. A resume that fails on a transient error puts the run back to waiting with its saved conversation,
-so the job's retry continues it. A PM, lead or admin may stop a task's run (`POST /step-runs/:id/stop`): its agent task
+so the job's retry continues it. A resumed run whose process dies mid-loop (a deploy, a crash) keeps its saved
+conversation; a live loop writes its row at least every minute, so once a run has had no write for 5 minutes its
+next resume (the job's retry, or the daily sweep) takes it over. A runner that ends while its run's resume job is
+still active is picked up by that same job. A PM, lead or admin may stop a task's run (`POST /step-runs/:id/stop`): its agent task
 is cancelled and the task goes back to people (`ai.failed` reason `ai_stopped`). A stop always wins: a run never
 starts or resumes waiting over it. A brief's raiser or a decider may stop a brief's run; the brief fails with
 `ai_stopped` and can be retried or written by hand.
@@ -2044,7 +2047,8 @@ starts or resumes waiting over it. A brief's raiser or a decider may stop a brie
 check problems left, what is unfinished and its numbers; the portal shows it on the task page and under a brief
 (`GET /tasks/:id/step-run`, `GET /discussions/:id/step-run`, live `ai_step.progress` events). The daily
 `step-log-retention` job (03:20) clears the details of runs ended more than `logDays` ago and keeps their numbers; it
-closes a run left `running` with no log write for 6 hours as `failed`; it also re-queues the resume of a run whose runner task ended while the event was missed. Model calls are logged in
+closes a run left `running` with no log write for 6 hours as `failed` (a resumable one, with its saved conversation,
+only after 7 days: the sweep re-queues it until then); it also re-queues the resume of a run whose runner task ended while the event was missed. Model calls are logged in
 `ai_calls` as before (`feature` `drafter` / `brief`, with the task for a draft).
 
 ## 9. Email, LINE and Telegram

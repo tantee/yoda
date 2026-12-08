@@ -8,7 +8,7 @@ import { AiFailed, AiGateway } from '../src/ai/gateway.js'
 import type { ModelSet } from '../src/ai/models.js'
 import { resumeStepRun } from '../src/ai/step-jobs.js'
 import { stepTools } from '../src/ai/step-tools.js'
-import { NO_TOOLS_HITS, noToolSupport, stepRules, trimStepLogs, typicalTokens } from '../src/ai/steps.js'
+import { NO_TOOLS_HITS, noToolSupport, reclaimStaleRun, STALE_LOOP_MS, staleWaits, stepRules, trimStepLogs, typicalTokens } from '../src/ai/steps.js'
 import { WEB_RULES } from '../src/web/tools.js'
 import { agentTasks, aiStepRuns, departmentSettings, events, knowledgeEntries, projectRepos, projects, runners } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -719,6 +719,72 @@ describe('agentic steps: review fixes', () => {
     expect(m.state.prompts.at(-1)).toContain('RUNNER-SUMMARY')
     expect((await active(wi.id, 'draft-design')).state).toBe('accepted')
     expect((await runsOf(design.id))[0]).toMatchObject({ state: 'done', saved: null, waitingFor: null })
+  }, 40_000)
+
+  it('re-review A: a resumed run whose process died mid-loop is taken over by its retry; a live one never is', async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    const { wi, design } = await designAsking(m, [PLAN, ASK])
+    const [run] = await runsOf(design.id)
+    const db = await testDb()
+    const agentId = run!.waitingFor!
+    await db
+      .update(agentTasks)
+      .set({ state: 'submitted', result: { summary: 'RUNNER-SUMMARY', report: 'RUNNER-REPORT', evidence: [], confidence: 'high', partial: false } as never })
+      .where(eq(agentTasks.id, agentId))
+    // The resume claimed the run, then the process died: 'running', no waitingFor, the saved conversation kept.
+    await db.update(aiStepRuns).set({ state: 'running', waitingFor: null }).where(eq(aiStepRuns.id, run!.id))
+    const calls = m.state.calls
+
+    // Written to moments ago (a loop on another instance still beats): left alone, and not swept.
+    await resumeStepRun(app.deps, run!.id, { isFinalAttempt: false })
+    expect(m.state.calls).toBe(calls)
+    expect((await runsOf(design.id))[0]).toMatchObject({ state: 'running' })
+    expect(await staleWaits(db)).not.toContain(run!.id)
+
+    // No heartbeat for longer than STALE_LOOP_MS: the daily sweep lists it, and two takeovers never both win.
+    const lastWrite = new Date(Date.now() - STALE_LOOP_MS - 60_000)
+    await db.update(aiStepRuns).set({ updatedAt: lastWrite }).where(eq(aiStepRuns.id, run!.id))
+    expect(await staleWaits(db)).toContain(run!.id)
+    const [stale] = await runsOf(design.id)
+    expect(await reclaimStaleRun(db, stale!)).toMatchObject({ state: 'waiting_runner', waitingFor: agentId })
+    expect(await reclaimStaleRun(db, stale!)).toBeNull()
+    await db.update(aiStepRuns).set({ state: 'running', waitingFor: null, updatedAt: lastWrite }).where(eq(aiStepRuns.id, run!.id))
+    // Six hours on, retention does not close it as failed: it is still resumable.
+    await trimStepLogs(db, new Date(Date.now() + 7 * 3600_000))
+    expect((await runsOf(design.id))[0]).toMatchObject({ state: 'running' })
+    expect((await runsOf(design.id))[0]!.saved).not.toBeNull()
+
+    // The job's retry takes it over and continues with the runner's report.
+    m.state.turns = [{ text: GOOD }]
+    await resumeStepRun(app.deps, run!.id, { isFinalAttempt: false })
+    expect(m.state.calls).toBe(calls + 1)
+    expect(m.state.prompts.at(-1)).toContain('RUNNER-SUMMARY')
+    expect((await active(wi.id, 'draft-design')).state).toBe('accepted')
+    expect((await runsOf(design.id))[0]).toMatchObject({ state: 'done', saved: null, waitingFor: null })
+  }, 40_000)
+
+  it('re-review B: a resumed run whose next runner ends before the job returns goes on in the same job', async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    const { wi, design } = await designAsking(m, [PLAN, ASK])
+    const [run] = await runsOf(design.id)
+    const db = await testDb()
+    await db
+      .update(agentTasks)
+      .set({ state: 'submitted', result: { summary: 'RUNNER-SUMMARY', report: 'RUNNER-REPORT', evidence: [], confidence: 'high', partial: false } as never })
+      .where(eq(agentTasks.id, run!.waitingFor!))
+    // The queue keeps one step-resume per run, so every resume sent while this job runs is dropped (as pg-boss does).
+    const opts = (queue as unknown as { opts: { ignore?: string[] } }).opts
+    opts.ignore = [...(opts.ignore ?? []), 'step-resume']
+    // The second runner ends as soon as it is made.
+    await onAgentTask('before insert', `new.state := 'failed'`)
+    m.state.turns = [ASK_TOO, { text: GOOD }]
+    await resumeStepRun(app.deps, run!.id, { isFinalAttempt: true })
+    expect((await active(wi.id, 'draft-design')).state).toBe('accepted')
+    const [done] = await runsOf(design.id)
+    expect(done).toMatchObject({ state: 'done' })
+    expect(done!.runnerTaskIds).toHaveLength(2)
   }, 40_000)
 
   it('#2: two ask_runner calls in one turn make one runner task', async () => {
