@@ -1,9 +1,10 @@
 # Agentic steps: AI ที่ "เตรียมงาน" ทีละขั้นแบบ Claude Code / Orca (proposal)
 
-Status: **approved 2026-12-08: every §11 decision as recommended (a), with one change from the owner: "don't give
+Status: **approved 2026-12-08: every §11 decision as recommended (a), with two changes from the owner. Limits: "don't give
 too much limit to AI, team needs quality work"**. Quality comes before cost: the §6 limits are much higher than first
 proposed, the budget fallback only applies when the budget really cannot pay for the loop, and a step that runs out of
-steps or time hands in its best draft and says what it could not finish (§4, §6). Built in waves (§9).
+steps or time hands in its best draft and says what it could not finish (§4, §6). **Runners:** "for work that needs a lot of effort,
+AI can ask a runner to do the task for them and pick up the outcome" (§8, D8). Built in waves (§9).
 Based on main at 1.62.0.
 
 เจ้าของระบบอยากให้ทุกขั้นที่ AI ทำ ไม่ใช่แค่งานเขียนโค้ด แต่รวมถึงงาน "เตรียม" (ร่างเอกสาร บรีฟการประชุม
@@ -15,7 +16,7 @@ Based on main at 1.62.0.
 - Yoda already has the engine: `AiGateway.chat` (`apps/core/src/ai/gateway.ts`) is a tool loop with step, time,
   token and budget limits, a wrap-up step when a limit is hit, streamed events and a hard stop. The secretary
   (`secretary/chat.ts`, `secretary/agentic.ts`) and light agent tasks (`agent-tasks/light.ts`) use it. This proposal
-  adds **no new engine**: a thin **step runner** (`ai/steps.ts`) gives each preparing step a *profile* (tools, limits,
+  adds **no new engine**: a thin **step loop** (`ai/steps.ts`) gives each preparing step a *profile* (tools, limits,
   done criteria, output contract) and runs it through `chat`.
 - **Wave 1:** task drafts (`ai/drafter.ts`) and discussion briefs (`discussions/brief.ts`). **Wave 2:** phase plans,
   agenda decks, ถาม AI on the task page. **Wave 3:** coordinator re-plan. The rest stay one call, with reasons (§3).
@@ -26,8 +27,9 @@ Based on main at 1.62.0.
   and kept to read later, in the same "กำลังคิด / ขั้นตอน" style as the secretary (§7).
 - The one-call path stays as the **fallback** when the budget is low, the model cannot call tools, the provider
   misbehaves, or the loop fails (§6). Nothing that works today stops working.
-- When a step needs more than reading (run code, explore a whole repository, build a file), it **suggests a runner**
-  with a ready brief; a person starts it (§8).
+- When a part of a step needs heavy work (explore a whole repository, try something out, design captures, a large
+  analysis), the step **asks a runner itself** through `ask_runner`, waits for it (the runner hold, about 24 hours) and
+  continues with the outcome; read-only toward the repos, never for requester-facing steps (§8).
 
 ## 2. What Yoda has today
 
@@ -119,7 +121,7 @@ One loop for every agentic step, built on `AiGateway.chat` and the pieces the se
    check the server runs on submit), required headings or fields of the task template, the step's done criteria as a
    checklist the model must tick with a pointer into its draft, length limits, and "every claim of a decision or file
    names its source". It returns a list of problems. The system prompt asks the model to call it before submitting;
-   the runner calls it itself on the final text if the model did not, and records the result.
+   the step loop calls it itself on the final text if the model did not, and records the result.
 5. **Revise.** Up to the step's check rounds (3 for drafts and briefs, §6). After that the draft goes out with the
    remaining problems listed in its `missing`, and `confidence: low`.
 6. **Ask one question.** An `ask_question` tool records **one** question (with 2–4 suggested answers where possible)
@@ -151,14 +153,14 @@ All tools are **read-only by default**. Each is a small wrapper over code Yoda a
 | `project_context` | `ai/project-context.ts` | As the secretary's. |
 | `list_files`, `read_file`, `search_code` | `secretary/repo-tools.ts` | The project's linked repositories only; secret-like paths never read, secrets masked, per-call and per-run caps (`REPO_CALLS_PER_TURN` style, per step profile). |
 | `web_search`, `fetch_url` | `web/lookup.ts`, `web/tools.ts`, `web/policy.ts` | D6 as decided: on by default for staff-facing AI, off in noAi projects and anything a requester reads, PM switch per project, public terms only, SSRF guard, logged; pages read are cited. |
-| `update_plan`, `check_draft`, `ask_question`, `submit_result` | the step runner | Change nothing outside the run. |
+| `update_plan`, `check_draft`, `ask_question`, `submit_result` | the step loop | Change nothing outside the run. |
 
 **Rules that hold for every tool:**
 
 - **"Do not send to AI".** A noAi project never starts a run (as today: `buildContextPack` throws `AiRefused('no_ai')`,
   `runPhasePlan` fails). noAi entries and attachments are filtered inside every tool, not only in the first prompt.
 - **Project scoping.** Tools run as the system actor (`SYSTEM_ME`) but always with the step's `projectId` fixed by the
-  runner, never taken from the model's input. Department knowledge is the only thing outside the project.
+  step loop, never taken from the model's input. Department knowledge is the only thing outside the project.
 - **Permissions.** What the step's audience may see bounds what the tools may read: a step whose output a requester
   reads (requester tasks, requester-facing threads) gets no web, no repo, and no other items, only its own item and
   knowledge marked for requesters. The result is shown to the same people who see the task today; the work log (§7)
@@ -192,7 +194,7 @@ results). Expected: a draft goes from one draft-model call to roughly 5–20. Th
 (`ai_budget_usd`) and the gateway's per-call guard stay the only money limit; every step is logged in `ai_calls` with
 its feature, so the cost report already splits it.
 
-**When the runner takes the one-call path instead** (recorded on the run as `fallback: <reason>`):
+**When the step takes the one-call path instead** (recorded on the run as `fallback: <reason>`):
 
 | Reason | Check |
 | --- | --- |
@@ -215,7 +217,7 @@ ms, model), timestamps. A step keeps a **label and a short input**, e.g. "ค้
 `apps/api/src/booking.ts` 1–200", "เปิดเว็บ: https://…", never the tool output (that stays out of the database, as
 `chat_repo_reads` keeps paths, not content). Kept 180 days (setting), then reduced to `stats`.
 
-**Live.** The runner turns the gateway's `ChatEvent` stream into a throttled live event `ai_step.progress` (the same
+**Live.** The step loop turns the gateway's `ChatEvent` stream into a throttled live event `ai_step.progress` (the same
 tracker as the secretary's, `PROGRESS_THROTTLE_MS`), sent to people who can see the subject; requesters get the
 generic plan only.
 
@@ -233,19 +235,58 @@ generic plan only.
   after.
 - **The work item / coordinator panel** (wave 2–3): phase plan and re-plan logs, linked from the plan.
 
-## 8. Relationship to runners
+## 8. Relationship to runners: the step hands heavy work to a runner itself
 
-A preparing step stays on the gateway when reading is enough. It **suggests a runner** when:
+Owner's change (2026-12-08): *"for work that needs a lot of effort, AI can ask a runner to do the task for them and
+pick up the outcome."* A preparing step stays on the gateway while reading is enough, and **hands a heavy part of its
+work to a runner itself**, then continues with the result.
 
-- it hit the repo-read cap and still needs more code, or the answer depends on running code, tests or tools;
-- the output is a file the gateway cannot make (beyond Markdown), or a mockup;
-- the step reached a limit twice in a row for the same subject.
+**When.** The model decides, through an `ask_runner` tool, when a part of the work needs more effort than its own loop:
+deep repository exploration (past the repo-read caps), trying something out (running code, a query, a script), design
+captures or mockups for a design step, a large analysis. The rules text gives these examples and says: ask for one
+clear sub-task, not the whole step; do not ask for what the tools can find.
 
-The model says so with a `suggest_runner` tool (reason + a brief), and the work log shows "ให้ runner ทำต่อ" with
-the brief filled in. A person (DEV or PM of the project, as today's agent task rules) starts it as an ordinary agent
-task (research or custom preset, read-only unless D4's rules grant write). **The step never starts a runner by
-itself**: runners cost more, run on people's machines and are governed by D4/D5 of the agent tasks proposal. Tasks
-whose executor is already a runner (`code-change`, independent review) are unchanged.
+**The tool.** `ask_runner({ goal, why, expected })`: a clear sub-task spec (what to find or make, why the step needs it,
+what to hand back). The step loop turns it into an ordinary agent task (`insertAgentTask`) with:
+
+- `origin: 'step'` (a new `AgentOrigin` value), linked to the step run (`ai_step_runs.id`) and its subject;
+- preset `research` (or `design-capture` for a design step), **read-only toward the project's repos**: no write repo,
+  no pushes, no merge requests in waves 1–2 (`insertAgentTask` already refuses write without a person: `write_needs_person`);
+- the step's project and its repos (`taskRepos`), web per D6, `exec` per the project's `agentExec` (D5 of agent
+  tasks); billed to the project (or department) budget like any agent task.
+
+At most **one runner sub-task per step run at a time** and **2 per run** in total (profile setting), so a draft cannot
+fan out.
+
+**Waiting.** A runner task takes minutes to hours, far longer than a job. So the loop **suspends**: the step run saves
+its conversation (messages so far, plan, the pending tool call id) in `ai_step_runs.state = 'waiting_runner'`, the
+`ask_runner` tool call stays open, and the job ends. The task page shows the step as "รอ runner" with the runner session
+embedded as runner sessions already are (`TaskCard`, its live log and evidence). The wait follows the runner hold
+(`runners.holdHours`, 24 hours by default): a silent runner is held, then expired by the existing sweep.
+
+**Picking up the outcome.** When the agent task reaches `submitted` (or `failed`, `cancelled`, `expired`), an event
+handler queues `step-resume` for the waiting run. It loads the saved conversation, answers the open tool call with the
+runner's result (summary, report clipped, evidence, confidence; artifacts by reference), and the loop continues: it
+reads the outcome, checks it like any other tool result, and uses it in the draft, citing the runner task. The result
+is **not** applied to the item by itself: the step's draft is still what people review. The agent task stays on the
+item as evidence, already `kept` by the step (no separate "keep / decline" for people).
+
+**When the runner cannot help.** The step never stalls the task silently:
+
+| Case | What the step does |
+| --- | --- |
+| No runner online, or none with the needed skill (`runnerSkills` match), when it asks | The tool answers at once "no runner available"; the step does its best without it and lists the missing part in `missing`. |
+| The runner restarts | Nothing: the hold keeps the run, the same runner continues. |
+| The runner times out, fails, is cancelled, or the hold expires | The step resumes with what it has and says what is missing. |
+| The step's own time limit | Time spent waiting does **not** count toward the step's time limit (as held time does not count toward runner minutes); the resumed part gets the step's remaining time. |
+| Budget cannot cover the runner task | The tool answers "budget" and the step goes on without it. |
+
+**Rules.** Runner delegation respects everything else in this proposal: never in a "do not send to AI" project;
+the project fixed by the step loop, never by the model; **requester-facing steps never start a runner**; and a
+switch per project for admins and PMs (`stepAgent.runners: on | off`, default on), next to the step-kind switches.
+
+Tasks whose executor is already a runner (`code-change`, independent review) are unchanged. Runner delegation
+ships with task drafts in wave 1; discussion briefs and later steps get it in their own wave.
 
 ## 9. Risks, migration and rollout
 
@@ -261,13 +302,15 @@ whose executor is already a runner (`code-change`, independent review) are uncha
 | Job time limit | `runSeconds` budget per run; the hard stop already exists. |
 | Worse drafts in some cases (the model wanders) | Plan + self-check; compare loop vs. one call on samples before turning on by default (§10). |
 | Work log growing the database | Labels only, 60 steps max, retention. |
+| Runner delegation fans out or stalls a task | One sub-task at a time, 2 per run; no runner means best effort said plainly; failures, timeouts and hold expiry resume the step; read-only toward repos; per-project switch. |
 
 **Migration and rollout**
 
-1. **1.63.0 — the step runner + task drafts.** `ai/steps.ts` (profile, tools, check, log), `ai_step_runs` (one
+1. **1.63.0 — the step loop + task drafts.** `ai/steps.ts` (profile, tools, check, log), `ai_step_runs` (one
    migration), shared plan/progress pieces moved out of `secretary/agentic.ts`, department/project settings
-   (`stepAgent`) on the AI tab, `AiWorkLog` on the task page. Drafts: setting default **on** for staff tasks, off for
-   requester tasks.
+   (`stepAgent`) on the AI tab, `AiWorkLog` on the task page, and **runner delegation for task drafts** (§8:
+   `ask_runner`, suspend and `step-resume`, `origin: 'step'`). Drafts: default **on** for staff tasks; requester
+   tasks get knowledge only and never a runner.
 2. **1.64.0 — discussion briefs** on the same runner; brief schema becomes `submit_result`.
 3. **1.65.0 — phase plan, agenda deck, ถาม AI.**
 4. **Later — coordinator re-plan**, after the coordinator's limits have run a while.
@@ -281,6 +324,10 @@ to today's path at once.
   self-check finds a missing view field and the model revises; at most the step's check rounds; at a step or time limit with checks failing the best draft is handed in with what is unfinished (no fallback); `ask_question` once, the second call
   refused; wrap-up at each limit marks the draft incomplete; every fallback reason picks the one-call path and records
   it; a loop failure on the final attempt falls back to one call.
+- **Runner delegation:** `ask_runner` creates a read-only agent task (`origin: 'step'`, no write repo) and suspends the
+  run; the submitted result resumes it and lands in the draft with its evidence; failed / cancelled / expired resume
+  with the gap in `missing`; no runner online answers at once; the per-project switch, noAi, requester steps and an
+  exhausted budget refuse the tool; at most 2 per run; waiting time is not counted toward the step's time limit.
 - **Scoping and permissions:** each tool with a noAi entry, a noAi project, another project's item, a withheld topic,
   a requester task (no web/repo), a secret-like repo path; the model's `projectId` in tool input is ignored.
 - **Progress:** events throttled; the log keeps labels not outputs; requesters get the generic plan; the log survives
@@ -295,7 +342,8 @@ to today's path at once.
 
 ## 11. Decisions (decided 2026-12-08)
 
-The owner approved every recommendation (a). D5 changed: the limits are the higher values in §6, department admins
+The owner approved every recommendation (a), with two changes. D8 changed: steps hand heavy work to a runner
+themselves (§8). D5 changed: the limits are the higher values in §6, department admins
 may raise or lower them, and the budget only forces the one-call path when it cannot pay for the loop (80 % only
 alerts).
 
@@ -308,5 +356,5 @@ alerts).
 | D5 | Limits and budget | (a) per-type defaults in §6, department setting, project can only lower; one-call fallback when < estimated loop cost left; (b) no special budget rule | **(a), changed by the owner**: the higher limits in §6 (task draft 40 steps / 15 min / 1 000 000 tokens / 3 rounds, …); department admins raise or lower, projects lower only; one-call fallback only when the budget cannot cover the loop; 80 % alerts admins only; at a limit the best draft is handed in with what is unfinished. |
 | D6 | Repo and web in preparing steps | (a) repo read and web (per D6 of agent tasks) on for staff steps, never for requester-facing ones; (b) knowledge only | **(a)** decided: reading the code is most of what makes a requirements or design draft better. |
 | D7 | Writes from a step | (a) none in waves 1–2; (b) allow draft knowledge entries as light tasks do | **(a)** decided, revisit after wave 2. |
-| D8 | Escalating to a runner | (a) the step suggests, a DEV/PM starts it; (b) the step starts a runner by itself within budget | **(a)** decided: runners cost more and run on people's machines (D4/D5 of agent tasks). |
+| D8 | Escalating to a runner | (a) the step suggests, a DEV/PM starts it; (b) the step starts a runner by itself within budget | **(b), changed by the owner**: the step's AI asks a runner itself (`ask_runner`) for heavy sub-tasks and continues with the outcome; read-only toward the repos in waves 1–2; respects noAi, project scoping, permissions and budget; never for requester-facing steps; a per-project switch; no runner available means best effort, said plainly (§8). In wave 1 for task drafts. |
 | D9 | Work log kept | (a) labels and short inputs, no tool outputs, 180 days; (b) full tool outputs | **(a)** decided: enough to see how the AI worked, without copying repo or web content into the database. |
