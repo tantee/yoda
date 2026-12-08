@@ -1,6 +1,9 @@
 # Agentic steps: AI ที่ "เตรียมงาน" ทีละขั้นแบบ Claude Code / Orca (proposal)
 
-Status: **proposal, 2026-12-08, waiting for the owner's decisions (§11).** No product code until approved.
+Status: **approved 2026-12-08: every §11 decision as recommended (a), with one change from the owner: "don't give
+too much limit to AI, team needs quality work"**. Quality comes before cost: the §6 limits are much higher than first
+proposed, the budget fallback only applies when the budget really cannot pay for the loop, and a step that runs out of
+steps or time hands in its best draft and says what it could not finish (§4, §6). Built in waves (§9).
 Based on main at 1.62.0.
 
 เจ้าของระบบอยากให้ทุกขั้นที่ AI ทำ ไม่ใช่แค่งานเขียนโค้ด แต่รวมถึงงาน "เตรียม" (ร่างเอกสาร บรีฟการประชุม
@@ -17,7 +20,7 @@ Based on main at 1.62.0.
 - **Wave 1:** task drafts (`ai/drafter.ts`) and discussion briefs (`discussions/brief.ts`). **Wave 2:** phase plans,
   agenda decks, ถาม AI on the task page. **Wave 3:** coordinator re-plan. The rest stay one call, with reasons (§3).
 - The loop: plan → gather (read-only tools) → draft → **self-check against the step's done criteria and view fields,
-  checked by code** → revise (at most 2 rounds) → submit. At most **one** question, and only when something is truly
+  checked by code** → revise (up to the step's check rounds, 3 for drafts and briefs) → submit. At most **one** question, and only when something is truly
   missing; the draft still comes back with the question on it (§4).
 - Every run keeps a **work log** (plan, steps, tool calls, short reasoning summary, cost) shown live on the task page
   and kept to read later, in the same "กำลังคิด / ขั้นตอน" style as the secretary (§7).
@@ -95,7 +98,7 @@ One loop for every agentic step, built on `AiGateway.chat` and the pieces the se
 ```
  plan ──► gather (tools) ──► draft ──► self-check ──► ok ──► submit
    ▲                                      │
-   └────────── revise (≤ 2 rounds) ◄──────┘  problems found
+   └────────── revise (≤ 3 rounds)  ◄──────┘  problems found
                                           │
                                           └─► truly missing → ask one question (on the draft)
 ```
@@ -117,8 +120,8 @@ One loop for every agentic step, built on `AiGateway.chat` and the pieces the se
    checklist the model must tick with a pointer into its draft, length limits, and "every claim of a decision or file
    names its source". It returns a list of problems. The system prompt asks the model to call it before submitting;
    the runner calls it itself on the final text if the model did not, and records the result.
-5. **Revise.** At most 2 check → revise rounds (profile setting). After that the draft goes out with the remaining
-   problems listed in its `missing`, and `confidence: low`.
+5. **Revise.** Up to the step's check rounds (3 for drafts and briefs, §6). After that the draft goes out with the
+   remaining problems listed in its `missing`, and `confidence: low`.
 6. **Ask one question.** An `ask_question` tool records **one** question (with 2–4 suggested answers where possible)
    when the draft cannot be right without a fact no tool can find (a business rule, a person's choice). It does **not**
    stop the run: the model drafts with a stated assumption, and the question appears on the draft for the task's
@@ -126,7 +129,10 @@ One loop for every agentic step, built on `AiGateway.chat` and the pieces the se
    refused ("one question only; state an assumption instead").
 
 Limits are enforced by the gateway as today (`limits.seconds`, `tokens`, `maxSteps`, budget) with `wrapUp` telling the
-model to submit what it has; the result is then marked incomplete as `ChatResult.truncated` already allows.
+model to submit what it has. **A step that hits its step or time limit with checks still failing hands in its best
+draft, never a silent fallback**: the draft is marked incomplete (`ChatResult.truncated`), `confidence: low`, and
+its `missing` lists what it could not finish (the open plan items and the self-check problems still failing), which
+the task page shows above the draft. The one-call path is only for a loop that could not run at all (§6).
 
 **Where it runs:** in the same jobs (`draft-task`, `discussion-brief`, `phase-plan`, …), so retries, final attempts
 and failure reasons are unchanged. A run must fit the job queue's 10 minutes (`EXPIRE_IN_SECONDS`), with the margin and
@@ -165,22 +171,24 @@ All tools are **read-only by default**. Each is a small wrapper over code Yoda a
 
 ## 6. Limits, cost and fallback
 
-**Per step-type defaults** (department setting `stepAgent`, lowered per project like `chatAgent`; a project can never
-raise them):
+**Per step-type defaults** (department setting `stepAgent`; department admins may raise or lower them, a project may
+only lower them, like `chatAgent`). Quality comes before cost, so these are generous starting values:
 
 | Step | Steps | Time | Tokens (in+out) | Check rounds |
 | --- | --- | --- | --- | --- |
-| Task draft | 14 | 4 min | 200 000 | 2 |
-| Discussion brief | 12 | 3 min | 150 000 | 2 |
-| Phase plan | 12 | 3 min | 150 000 | 1 |
-| Agenda deck | 8 | 2 min | 100 000 | 1 |
+| Task draft | 40 | 15 min | 1 000 000 | 3 |
+| Discussion brief | 30 | 10 min | 800 000 | 3 |
+| Phase plan | 30 | 10 min | 800 000 | 3 |
+| Agenda deck | 20 | 8 min | 500 000 | 2 |
 | ถาม AI | the secretary's `chatAgent` limits | | | 0 |
-| Coordinator re-plan | 8 | 2 min | 100 000 | 1 |
+| Coordinator re-plan | 25 | 8 min | 500 000 | 2 |
 
-These are starting values to tune from the cost report after a month (§10).
+They are tuned from the cost report and the drafts' quality after a month (§10). A 15-minute run is longer than the job
+queue's 10 minutes (`EXPIRE_IN_SECONDS`), so the agentic jobs get their own expiry: the step's time limit plus the
+hard stop and margin (`HARD_STOP_GRACE_MS`, `JOB_MARGIN_MS`).
 
-**Cost.** A loop costs roughly 2–5× one call (mostly re-sent context per step; the gateway already trims old tool
-results). Expected: a draft goes from about one draft-model call to 4–8. The existing project and department budgets
+**Cost.** A loop costs several times one call (mostly re-sent context per step; the gateway already trims old tool
+results). Expected: a draft goes from one draft-model call to roughly 5–20. The existing project and department budgets
 (`ai_budget_usd`) and the gateway's per-call guard stay the only money limit; every step is logged in `ai_calls` with
 its feature, so the cost report already splits it.
 
@@ -188,7 +196,7 @@ its feature, so the cost report already splits it.
 
 | Reason | Check |
 | --- | --- |
-| `budget_low` | Project (or department) budget has less than the step's estimated loop cost left (estimate = token limit × price), or is above an alert threshold (default 80 % used). One call still fits where a loop does not. |
+| `budget_low` | Only when the remaining project (or department, for project-less steps) budget cannot cover the step's estimated loop cost (estimate = the step's token limit × the model's price). Crossing 80 % of a budget only alerts admins (the existing budget alerts); it never thins the drafts. A budget with no limit never falls back. |
 | `no_tools` | The draft model cannot call tools. A per-model setting `toolUse: auto | off` in AI settings; `auto` turns itself off for the month (and tells admins) after a run fails with a "tools not supported" error. |
 | `provider_quirk` | Known models whose tool calling is unreliable for long runs (a list in `ai/catalog.ts`, empty to start; e.g. a reasoning-only endpoint, or a DeepSeek model that returns tool calls inside its reasoning). |
 | `loop_failed` | The loop failed with a non-permanent error on the final attempt: the last attempt is a one-call draft, so a task never ends `ai_failed` just because the loop was tried. |
@@ -245,8 +253,8 @@ whose executor is already a runner (`code-change`, independent review) are uncha
 
 | Risk | Mitigation |
 | --- | --- |
-| Cost grows 2–5× on drafts and briefs | Per-type limits, `budget_low` fallback, the cost report by feature; a switch per step kind and per project. |
-| Slower drafts (from ~30 s to 1–4 min) | The work log makes the wait visible; people can stop and write; drafts are background jobs already. |
+| Cost grows several times on drafts and briefs (accepted: quality first) | Per-type limits, `budget_low` only when the budget cannot pay, 80 % alerts to admins, the cost report by feature; a switch per step kind and per project. |
+| Slower drafts (from ~30 s to several minutes) | The work log makes the wait visible; people can stop and write; drafts are background jobs already. |
 | Data leak through tools (noAi, other projects, requesters) | Scoping fixed by the runner, filters inside each tool, tests per rule (§10). |
 | Prompt injection from repo / web / knowledge | Read-only tools, fenced data, a person reviews every output. |
 | Provider differences (no tools, tool calls in reasoning, JSON quirks) | `toolUse` per model, `provider_quirk` list, one-call fallback; `submit_result` avoids JSON mode. |
@@ -270,7 +278,7 @@ to today's path at once.
 ## 10. Test plan
 
 - **Unit (mock model, as `test/ai-gateway.test.ts`):** the loop submits through `submit_result` / text notes; the
-  self-check finds a missing view field and the model revises; at most 2 rounds; `ask_question` once, the second call
+  self-check finds a missing view field and the model revises; at most the step's check rounds; at a step or time limit with checks failing the best draft is handed in with what is unfinished (no fallback); `ask_question` once, the second call
   refused; wrap-up at each limit marks the draft incomplete; every fallback reason picks the one-call path and records
   it; a loop failure on the final attempt falls back to one call.
 - **Scoping and permissions:** each tool with a noAi entry, a noAi project, another project's item, a withheld topic,
@@ -285,16 +293,20 @@ to today's path at once.
 - **UI (Playwright):** the work log while drafting, stop, collapsed line after, the question card and re-draft, the
   discussion brief log; Thai and English; phone width.
 
-## 11. Decisions for the owner
+## 11. Decisions (decided 2026-12-08)
 
-| # | Decision | Options | Recommendation |
+The owner approved every recommendation (a). D5 changed: the limits are the higher values in §6, department admins
+may raise or lower them, and the budget only forces the one-call path when it cannot pay for the loop (80 % only
+alerts).
+
+| # | Decision | Options | Decided |
 | --- | --- | --- | --- |
-| D1 | Which steps, in which order | (a) drafts + briefs first, then phase plan / deck / ถาม AI, coordinator re-plan last, the six others stay one call; (b) every AI step | **(a)**: the stay-one-call steps gain little and some run very often. |
-| D2 | Default on or off | (a) on for staff-facing steps from their release, with a switch per step kind (department) and per project; (b) off until each project turns it on | **(a)**: the fallback keeps it safe, and the owner asked for it everywhere. |
-| D3 | Questions while drafting | (a) at most one, the draft still comes with a stated assumption; (b) stop and wait for the answer; (c) none | **(a)**: work does not stall on a question, and the answer re-drafts. |
-| D4 | Self-check | (a) code checks (view fields, template, done criteria, sources) + up to 2 revise rounds; (b) a second model as reviewer | **(a)**: cheaper and deterministic; a model reviewer can come later for high-stakes steps. |
-| D5 | Limits and budget | (a) per-type defaults in §6, department setting, project can only lower; one-call fallback when < estimated loop cost left or ≥ 80 % used; (b) no special budget rule | **(a)** |
-| D6 | Repo and web in preparing steps | (a) repo read and web (per D6 of agent tasks) on for staff steps, never for requester-facing ones; (b) knowledge only | **(a)**: reading the code is most of what makes a requirements or design draft better. |
-| D7 | Writes from a step | (a) none in waves 1–2; (b) allow draft knowledge entries as light tasks do | **(a)**, revisit after wave 2. |
-| D8 | Escalating to a runner | (a) the step suggests, a DEV/PM starts it; (b) the step starts a runner by itself within budget | **(a)**: runners cost more and run on people's machines (D4/D5 of agent tasks). |
-| D9 | Work log kept | (a) labels and short inputs, no tool outputs, 180 days; (b) full tool outputs | **(a)**: enough to see how the AI worked, without copying repo or web content into the database. |
+| D1 | Which steps, in which order | (a) drafts + briefs first, then phase plan / deck / ถาม AI, coordinator re-plan last, the six others stay one call; (b) every AI step | **(a)** decided: the stay-one-call steps gain little and some run very often. |
+| D2 | Default on or off | (a) on for staff-facing steps from their release, with a switch per step kind (department) and per project; (b) off until each project turns it on | **(a)** decided: the fallback keeps it safe, and the owner asked for it everywhere. |
+| D3 | Questions while drafting | (a) at most one, the draft still comes with a stated assumption; (b) stop and wait for the answer; (c) none | **(a)** decided: work does not stall on a question, and the answer re-drafts. |
+| D4 | Self-check | (a) code checks (view fields, template, done criteria, sources) + up to 3 revise rounds; (b) a second model as reviewer | **(a)** decided: cheaper and deterministic; a model reviewer can come later for high-stakes steps. |
+| D5 | Limits and budget | (a) per-type defaults in §6, department setting, project can only lower; one-call fallback when < estimated loop cost left; (b) no special budget rule | **(a), changed by the owner**: the higher limits in §6 (task draft 40 steps / 15 min / 1 000 000 tokens / 3 rounds, …); department admins raise or lower, projects lower only; one-call fallback only when the budget cannot cover the loop; 80 % alerts admins only; at a limit the best draft is handed in with what is unfinished. |
+| D6 | Repo and web in preparing steps | (a) repo read and web (per D6 of agent tasks) on for staff steps, never for requester-facing ones; (b) knowledge only | **(a)** decided: reading the code is most of what makes a requirements or design draft better. |
+| D7 | Writes from a step | (a) none in waves 1–2; (b) allow draft knowledge entries as light tasks do | **(a)** decided, revisit after wave 2. |
+| D8 | Escalating to a runner | (a) the step suggests, a DEV/PM starts it; (b) the step starts a runner by itself within budget | **(a)** decided: runners cost more and run on people's machines (D4/D5 of agent tasks). |
+| D9 | Work log kept | (a) labels and short inputs, no tool outputs, 180 days; (b) full tool outputs | **(a)** decided: enough to see how the AI worked, without copying repo or web content into the database. |
