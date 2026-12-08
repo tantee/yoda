@@ -32,12 +32,16 @@ export function stepRoutes(app: FastifyInstance): void {
     return row ? StepRunView.parse(toStepRunView(row)) : null
   })
 
-  /** The work log of a work item's phase plan (1.64.0): staff who can see the item. */
+  /**
+   * The work log of a work item's phase plan (1.64.0), or with `?kind=replan` of the coordinator's latest re-plan
+   * (1.65.0): staff who can see the item.
+   */
   app.get('/work-items/:id/step-run', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
+    const { kind } = z.object({ kind: z.enum(['phase_plan', 'replan']).default('phase_plan') }).parse(request.query ?? {})
     await requireWorkItemVisible(db(), request.me, id)
-    const row = await latestStepRun(db(), { workItemId: id }, ['phase_plan'])
+    const row = await latestStepRun(db(), { workItemId: id }, [kind])
     return row ? StepRunView.parse(toStepRunView(row)) : null
   })
 

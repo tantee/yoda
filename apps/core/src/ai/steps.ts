@@ -439,6 +439,8 @@ export type StepProfile<T> = {
    * lookups are logged as theirs. None for a background step (its progress goes to the project's staff).
    */
   actorId?: string | null
+  /** Read-only tools of this step alone (the re-plan's read_phase, 1.65.0), added to the shared ones. */
+  tools?: ToolSet
 }
 
 /** Something a tool found, offered as a citable source: returns its id, or null when it cannot be cited. */
@@ -446,7 +448,7 @@ export type StepCite = (s: { kind: 'knowledge' | 'item' | 'project'; title: stri
 
 /** What a step makes, in the words of its prompts. */
 export function stepWhat(kind: StepRunKind): string {
-  return ({ draft: 'draft', brief: 'decision brief', phase_plan: 'phase plan', deck: 'deck', ask: 'answer' } as const)[kind]
+  return ({ draft: 'draft', brief: 'decision brief', phase_plan: 'phase plan', deck: 'deck', replan: 're-plan', ask: 'answer' } as const)[kind]
 }
 
 /** What a run ends with. */
@@ -684,9 +686,9 @@ export type StepStart =
   | { kind: 'fallback'; reason: StepFallback }
 
 /** Whether a step runs as a loop, or why it takes the one-call path. */
-export async function decideStep(deps: Pick<StepDeps, 'db' | 'ai'>, kind: StepKind, projectId: string | null, billing: BillingTarget): Promise<StepStart> {
+export async function decideStep(deps: Pick<StepDeps, 'db' | 'ai'>, kind: StepKind, projectId: string | null, billing: BillingTarget, job: 'draft' | 'fast' = 'draft'): Promise<StepStart> {
   const { limits, dept } = await stepLimits(deps.db, kind, projectId)
-  return decideWith(deps, kind, limits, dept, billing, 'draft')
+  return decideWith(deps, kind, limits, dept, billing, job)
 }
 
 /**
@@ -831,7 +833,7 @@ async function loop<T>(
       actorId: p.actorId ?? null,
       signal,
     })
-    const tools: ToolSet = { ...gather, ...planTool((items) => tracker.setPlan(items)) }
+    const tools: ToolSet = { ...gather, ...p.tools, ...planTool((items) => tracker.setPlan(items)) }
     if (p.question) {
       tools.ask_question = tool({
         description: 'Ask the team ONE question (at most once per draft) about a fact no tool can find and the draft cannot be right without. You still write the draft with an assumption.',
@@ -882,6 +884,7 @@ async function loop<T>(
           job: p.job ?? 'draft',
           billing: p.billing,
           taskId: p.subject.taskId ?? null,
+          workItemId: p.workItemId,
           system,
           messages: state.messages,
           tools,

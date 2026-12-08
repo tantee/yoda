@@ -5,7 +5,8 @@ import { StepProgress, type StepRunView } from '@yoda/shared'
  * The work log of an agentic step (1.63.0): how the AI prepared a task's draft or a discussion's brief, step by step:
  * its plan, each lookup, the self-check rounds, what it could not finish, the one question it asked, and a run that
  * waits for a runner. Live while it works (`ai_step.progress`), kept afterwards. A PM or lead may stop a task's run.
- * Nothing shows for a task or topic without a run. 1.64.0: also a work item's phase plan and an agenda item's slides.
+ * Nothing shows for a task or topic without a run. 1.64.0: also a work item's phase plan and an agenda item's slides;
+ * 1.65.0: the coordinator's re-plan.
  */
 const props = defineProps<{
   taskId?: string
@@ -14,6 +15,8 @@ const props = defineProps<{
   workItemId?: string
   /** An agenda item's slides (1.64.0). */
   agendaItemId?: string
+  /** A work item's run of this kind instead of its phase plan: the coordinator's re-plan (1.65.0). */
+  kind?: 'replan'
   /**
    * May stop the run: a PM or lead of the item or an admin (a task draft); the brief's raiser or a decider (a brief);
    * whoever may plan (a phase plan); whoever may edit the agenda item (slides).
@@ -34,10 +37,10 @@ let timer: ReturnType<typeof setInterval> | null = null
 const path = computed(() =>
   props.taskId ? `/tasks/${props.taskId}/step-run`
     : props.discussionId ? `/discussions/${props.discussionId}/step-run`
-      : props.workItemId ? `/work-items/${props.workItemId}/step-run`
+      : props.workItemId ? `/work-items/${props.workItemId}/step-run${props.kind ? `?kind=${props.kind}` : ''}`
         : `/agenda-items/${props.agendaItemId}/step-run`)
 /** The run kind this log follows: a task's draft (never its ถาม AI runs), a brief, a phase plan or slides. */
-const followKind = computed(() => (props.taskId ? 'draft' : props.discussionId ? 'brief' : props.workItemId ? 'phase_plan' : 'deck'))
+const followKind = computed(() => (props.taskId ? 'draft' : props.discussionId ? 'brief' : props.workItemId ? (props.kind ?? 'phase_plan') : 'deck'))
 
 async function load() {
   try {

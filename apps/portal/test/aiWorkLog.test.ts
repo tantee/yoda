@@ -151,6 +151,25 @@ describe('AiWorkLog', () => {
     expect(d.text()).toContain('stepLog.title')
   })
 
+  it("1.65.0: the coordinator's re-plan on a work item follows re-plan runs only, and a planner may stop it", async () => {
+    const ITEM = '66666666-6666-4666-8666-666666666666'
+    const api = stub((url, opts) => (opts?.method === 'POST' ? view({ kind: 'replan', state: 'cancelled' }) : view({ kind: 'replan', state: 'running', endedAt: null, steps: [] })))
+    const w = mountIt({ workItemId: ITEM, kind: 'replan', canStop: true })
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`/work-items/${ITEM}/step-run?kind=replan`)
+    const progress = (kind: string, n: number) =>
+      onLive!({ type: 'ai_step.progress', projectId: null, workItemId: null, taskId: null, payload: { runId: RUN, kind, taskId: null, discussionId: null, workItemId: ITEM, agendaItemId: null, state: 'running', phase: 'working', plan: [], steps: Array.from({ length: n }, () => ({ kind: 'knowledge', label: 'x', status: 'done' })), reasoning: null, startedAt: '2026-12-08T01:00:00.000Z' } } as never)
+    progress('phase_plan', 5)
+    await flushPromises()
+    expect(w.get('[data-testid="thinking"]').text()).toBe('0')
+    progress('replan', 2)
+    await flushPromises()
+    expect(w.get('[data-testid="thinking"]').text()).toBe('2')
+    await w.get('[data-testid="work-log-stop"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`/step-runs/${RUN}/stop`, { method: 'POST' })
+  })
+
   it("a brief's run can be stopped too, by whoever may edit the brief (review #12)", async () => {
     const api = stub((url, opts) => (opts?.method === 'POST' ? view({ kind: 'brief', state: 'cancelled' }) : view({ kind: 'brief', state: 'running', endedAt: null })))
     const viewer = mountIt({ discussionId: TASK })

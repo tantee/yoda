@@ -185,6 +185,8 @@ const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit?: number; retryBacko
   'step-resume': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   // Wave 2 (1.64.0): a phase plan and a deck are agentic steps too.
   'phase-plan': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
+  // Wave 3 (1.65.0): a coordinator tick may re-plan step by step (8 minutes by default) after its other work.
+  'coordinator-tick': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   'notify-deliver': { retryLimit: NOTIFY_RETRY_LIMIT, retryBackoff: true, retryDelayMax: NOTIFY_RETRY_DELAY_MAX_SECONDS },
   // A task brief is never retried: a retry costs as much as the first try, and the page has the plain brief.
   'task-briefing': { retryLimit: 0 },
