@@ -1,5 +1,5 @@
 import { tool, type ToolSet } from 'ai'
-import { and, desc, eq, ilike, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AppDeps } from '../app.js'
 import type { Db } from '../db/client.js'
@@ -39,7 +39,20 @@ export type StepToolScope = {
   /** Repository reads for the whole run. */
   repoReads: number
   signal?: AbortSignal
+  /**
+   * The person the step works for (ถาม AI, 1.64.0): its repository reads and web lookups are logged as theirs. Null for
+   * a background step (a draft, a brief, a phase plan, a deck), logged as the system.
+   */
+  actorId?: string | null
+  /**
+   * A step whose output cites sources by id (a deck, ถาม AI; 1.64.0): what the knowledge and item tools find gets an
+   * id (`source`) the output may cite; the step keeps the list.
+   */
+  cite?: (s: { kind: 'knowledge' | 'item' | 'project'; title: string; entryId?: string; department?: boolean; workItemId?: string }) => string | null
 }
+
+/** The `source` field of a tool result, when the step cites sources. */
+const sourceOf = (id: string | null | undefined) => (id ? { source: id } : {})
 
 /** Repository reads a step may make in one run (more than the secretary's per answer: quality first). */
 export const STEP_REPO_READS = 40
@@ -84,7 +97,10 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
         return hits
           .filter((h) => (projectId ? true : h.projectId === null))
           .slice(0, HITS)
-          .map((h) => ({ title: h.type === 'decision' ? decisionTitle(h) : h.title, type: h.type, verified: h.status === 'confirmed', text: h.snippet }))
+          .map((h) => {
+            const title = h.type === 'decision' ? decisionTitle(h) : h.title
+            return { title, type: h.type, verified: h.status === 'confirmed', text: h.snippet, ...sourceOf(scope.cite?.({ kind: 'knowledge', title, entryId: h.id, department: h.projectId === null })) }
+          })
       },
     }),
   }
@@ -99,7 +115,12 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
       return hits
         .filter((h) => h.type === 'decision' && (projectId ? true : h.projectId === null))
         .slice(0, HITS)
-        .map((h) => ({ title: decisionTitle(h), verified: h.status === 'confirmed', text: h.snippet }))
+        .map((h) => ({
+          title: decisionTitle(h),
+          verified: h.status === 'confirmed',
+          text: h.snippet,
+          ...sourceOf(scope.cite?.({ kind: 'knowledge', title: decisionTitle(h), entryId: h.id, department: h.projectId === null })),
+        }))
     },
   })
 
@@ -142,12 +163,45 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
           .limit(12)
         return {
           title: item.title,
+          ...sourceOf(scope.cite?.({ kind: 'item', title: item.title, workItemId: item.id })),
           state: item.state,
           step: item.currentStepKey,
           description: clip(item.description, ITEM_TEXT_CHARS),
           results: done
             .filter((t) => t.result?.text?.trim())
             .map((t) => ({ task: t.key, step: t.stepKey, text: clip(t.result!.text, ITEM_TEXT_CHARS) })),
+        }
+      },
+    })
+    tools.project_status = tool({
+      description:
+        "The project's current status: how many work items are in each state, the active ones with their current step (most recently changed first), and how many topics are open. Use it for current numbers instead of guessing.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!(await projectOk(db, projectId))) return { refused: 'This project does not send data to the AI.' }
+        const counts = await db
+          .select({ state: workItems.state, n: sql<number>`count(*)::int` })
+          .from(workItems)
+          .where(and(eq(workItems.projectId, projectId), isNull(workItems.parentId)))
+          .groupBy(workItems.state)
+        const recent = await db
+          .select()
+          .from(workItems)
+          .where(and(eq(workItems.projectId, projectId), eq(workItems.state, 'active'), isNull(workItems.parentId)))
+          .orderBy(desc(workItems.updatedAt))
+          .limit(ITEMS_MAX * 2)
+        const [open] = await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(discussions)
+          .where(and(eq(discussions.projectId, projectId), inArray(discussions.state, ['open', 'scheduled'])))
+        const [p] = await db.select({ name: projects.name }).from(projects).where(eq(projects.id, projectId))
+        return {
+          ...sourceOf(scope.cite?.({ kind: 'project', title: p?.name ?? 'project' })),
+          workItems: Object.fromEntries(counts.map((c) => [c.state, c.n])),
+          // Withheld items (sensitive defects, restricted requests) count above but are never named.
+          active: (await readableItems(db, recent)).slice(0, ITEMS_MAX).map((r) => ({ title: r.title, step: r.currentStepKey, updatedAt: r.updatedAt.toISOString().slice(0, 10) })),
+          openTopics: open?.n ?? 0,
+          asOf: new Date().toISOString().slice(0, 10),
         }
       },
     })
@@ -196,7 +250,7 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
             },
             conversationId: null,
             maxCalls: scope.repoReads,
-            auditPersonId: null,
+            auditPersonId: scope.actorId ?? null,
             overCapHint: 'For a deeper look, ask a runner (ask_runner) when you have it, or say in the draft what still needs checking.',
           },
         ),
@@ -208,7 +262,7 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
   const web = policy.enabled
     ? createWebLookup(
         { db, ai: deps.ai, config: deps.config, outbound: deps.outbound },
-        { policy, billing: scope.billing, projectId, personId: null, via: 'agent', signal: scope.signal },
+        { policy, billing: scope.billing, projectId, personId: scope.actorId ?? null, via: 'agent', signal: scope.signal },
       )
     : null
   if (web) Object.assign(tools, webTools(web))

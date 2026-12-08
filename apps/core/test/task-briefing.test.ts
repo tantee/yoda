@@ -8,7 +8,7 @@ import { LiveBus } from '../src/live/bus.js'
 import { aiCalls, defectReports, knowledgeEntries, projects, taskAsks, taskBriefings, workItems } from '../src/db/schema.js'
 import { InlineJobQueue, retryLimit } from '../src/jobs/queue.js'
 import { bangkokDay, briefingMaterial } from '../src/work/briefing.js'
-import { textStream } from './ai-mocks.js'
+import { textStream, turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
@@ -106,6 +106,8 @@ describe('task briefing (task views phase B)', () => {
         modelId: 'claude-haiku-5-5',
         doStream: async (options) => {
           prompts.push(JSON.stringify(options.prompt))
+          // ถาม AI as a step (1.64.0) hands its answer in with submit_result; the one-call paths answer in text.
+          if ((options.tools ?? []).some((t) => t.name === 'submit_result')) return { stream: turnStream({ toolCalls: [{ name: 'submit_result', input: reply }] }) }
           return { stream: textStream(JSON.stringify(reply)) }
         },
       }),

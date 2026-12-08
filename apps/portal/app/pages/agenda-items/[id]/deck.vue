@@ -208,6 +208,8 @@ onBeforeRouteLeave(() => (dirty.value ? window.confirm(t('deck.leaveUnsaved')) :
         <v-alert v-else-if="res.state === 'failed'" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="deck-failed">
           {{ t('deck.failed', { reason: t(`deck.reason.${res.reason ?? 'failed'}`) }) }}<span v-if="res.failClass"> ({{ res.failClass }})</span>
         </v-alert>
+        <!-- 1.64.0: how the AI prepared the slides step by step (live while it works); whoever may edit may stop it. -->
+        <AiWorkLog :agenda-item-id="id" :can-stop="res.canEdit" class="mb-3" @ended="load" />
         <v-alert v-if="res.origin === 'plain' && res.reason" type="info" variant="outlined" density="compact" class="mb-3" data-testid="deck-plain">{{ t('deck.plainBecause', { reason: t(`deck.reason.${res.reason}`) }) }}</v-alert>
         <v-alert v-if="deck?.slides.some(s => s.aiSuggested)" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-robot-outline">{{ t('deck.aiNote') }}</v-alert>
 

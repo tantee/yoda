@@ -326,12 +326,23 @@ export function workRoutes(app: FastifyInstance): void {
     return TaskBriefingResponse.parse(await taskBriefing(app.deps, request.me, id, { refresh: true }))
   })
   /** ถาม AI: one question about this task, answered from its sources (staff tasks; not for withheld items). */
-  app.post('/tasks/:id/ask', async (request) => {
+  app.post('/tasks/:id/ask', async (request, reply) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const input = TaskAskInput.parse(request.body ?? {})
     await requireTaskVisible(db(), request.me, id)
-    return TaskAskResponse.parse(await askTask(app.deps, request.me, id, input))
+    // The answer is for the person waiting (review M3): when they go away (the page closed, a proxy gave up) the work
+    // stops, and nothing more is billed for an answer nobody reads.
+    const gone = new AbortController()
+    const onClose = () => {
+      if (!reply.raw.writableEnded) gone.abort()
+    }
+    reply.raw.on('close', onClose)
+    try {
+      return TaskAskResponse.parse(await askTask(app.deps, request.me, id, input, { signal: gone.signal }))
+    } finally {
+      reply.raw.off('close', onClose)
+    }
   })
   taskAction('confirm', 'staff', none, (ctx, me, id) => confirmTask(ctx, me, id))
   taskAction('assign', 'staff', (b) => TaskAssign.parse(b), (ctx, me, id, { personId }) => assignTask(ctx, me, id, personId))

@@ -128,6 +128,29 @@ describe('AiWorkLog', () => {
     expect(w.get('[data-testid="work-log-state"]').text()).toBe('stepLog.state.cancelled')
   })
 
+  it("1.64.0: a work item's phase plan and an agenda item's slides; each follows its own kind and subject only", async () => {
+    const ITEM = '44444444-4444-4444-8444-444444444444'
+    const api = stub(() => view({ kind: 'phase_plan', state: 'running', endedAt: null, steps: [] }))
+    const w = mountIt({ workItemId: ITEM })
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`/work-items/${ITEM}/step-run`)
+    const progress = (kind: string, workItemId: string | null, agendaItemId: string | null, n: number) =>
+      onLive!({ type: 'ai_step.progress', projectId: null, workItemId: null, taskId: null, payload: { runId: RUN, kind, taskId: null, discussionId: null, workItemId, agendaItemId, state: 'running', phase: 'working', plan: [], steps: Array.from({ length: n }, () => ({ kind: 'knowledge', label: 'x', status: 'done' })), reasoning: null, startedAt: '2026-12-08T01:00:00.000Z' } } as never)
+    progress('phase_plan', '55555555-5555-4555-8555-555555555555', null, 4)
+    progress('ask', ITEM, null, 6)
+    await flushPromises()
+    expect(w.get('[data-testid="thinking"]').text()).toBe('0')
+    progress('phase_plan', ITEM, null, 2)
+    await flushPromises()
+    expect(w.get('[data-testid="thinking"]').text()).toBe('2')
+
+    const deckApi = stub(() => view({ kind: 'deck' }))
+    const d = mountIt({ agendaItemId: ITEM })
+    await flushPromises()
+    expect(deckApi).toHaveBeenCalledWith(`/agenda-items/${ITEM}/step-run`)
+    expect(d.text()).toContain('stepLog.title')
+  })
+
   it("a brief's run can be stopped too, by whoever may edit the brief (review #12)", async () => {
     const api = stub((url, opts) => (opts?.method === 'POST' ? view({ kind: 'brief', state: 'cancelled' }) : view({ kind: 'brief', state: 'running', endedAt: null })))
     const viewer = mountIt({ discussionId: TASK })

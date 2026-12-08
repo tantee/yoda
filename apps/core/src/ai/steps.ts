@@ -1,4 +1,5 @@
 import {
+  effectiveStepAsk,
   effectiveStepKind,
   LIVE_AGENT_TASK_STATES,
   ProjectStepAgent,
@@ -9,6 +10,7 @@ import {
   type StepFallback,
   type StepKind,
   type StepKindSettings,
+  type StepRunKind,
   type StepProgress,
   type StepRunState,
   type StepRunStats,
@@ -22,7 +24,7 @@ import type { Db, Tx } from '../db/client.js'
 import { agentTasks, aiStepRuns, departmentSettings, people, projectMembers, projects, runners } from '../db/schema.js'
 import { lockProject } from '../projects/access.js'
 import { ONLINE_MS } from '../runners/queue.js'
-import { planTool, PLAN_MAX_ITEMS, REASONING_TRACE_CHARS, STEPS_KEPT, stepLabel } from '../secretary/agentic.js'
+import { chatAgentLimits, planTool, PLAN_MAX_ITEMS, REASONING_TRACE_CHARS, STEPS_KEPT, stepLabel } from '../secretary/agentic.js'
 import { runWork } from '../work/context.js'
 import { builtIn } from '../agent-tasks/presets.js'
 import { minutesUse, overBudget } from '../agent-tasks/budget.js'
@@ -88,7 +90,7 @@ type RunRow = typeof aiStepRuns.$inferSelect
 export function toStepRunView(r: RunRow, opts: { reasoning: boolean } = { reasoning: true }): StepRunView {
   return {
     id: r.id,
-    kind: r.kind as StepKind,
+    kind: r.kind as StepRunKind,
     state: r.state as StepRunState,
     fallback: (r.fallback as StepFallback | null) ?? null,
     plan: r.plan,
@@ -106,24 +108,56 @@ export function toStepRunView(r: RunRow, opts: { reasoning: boolean } = { reason
   }
 }
 
-export type StepSubject = { taskId: string; discussionId?: undefined } | { discussionId: string; taskId?: undefined }
+/**
+ * What a run is about: a task (its draft, or ถาม AI), a discussion (its brief), a work item (its phase plan, 1.64.0)
+ * or an agenda item (its deck, 1.64.0). Exactly one is set.
+ */
+export type StepSubject =
+  | { taskId: string; discussionId?: undefined; workItemId?: undefined; agendaItemId?: undefined }
+  | { discussionId: string; taskId?: undefined; workItemId?: undefined; agendaItemId?: undefined }
+  | { workItemId: string; taskId?: undefined; discussionId?: undefined; agendaItemId?: undefined }
+  | { agendaItemId: string; taskId?: undefined; discussionId?: undefined; workItemId?: undefined }
 
-/** Starts a run's row; an earlier run of the subject still marked running (a crashed attempt) is closed as failed. */
-async function openRun(db: Db, kind: StepKind, subject: StepSubject, projectId: string | null): Promise<RunRow> {
-  const of = subject.taskId ? eq(aiStepRuns.taskId, subject.taskId) : eq(aiStepRuns.discussionId, subject.discussionId!)
-  await db
-    .update(aiStepRuns)
-    .set({ state: 'failed', endedAt: sql`now()`, updatedAt: sql`now()` })
-    .where(and(of, eq(aiStepRuns.state, 'running')))
+/** The run row's subject columns. */
+export function subjectCols(s: StepSubject) {
+  return { taskId: s.taskId ?? null, discussionId: s.discussionId ?? null, workItemId: s.workItemId ?? null, agendaItemId: s.agendaItemId ?? null }
+}
+
+function subjectWhere(s: StepSubject) {
+  if (s.taskId) return eq(aiStepRuns.taskId, s.taskId)
+  if (s.discussionId) return eq(aiStepRuns.discussionId, s.discussionId)
+  if (s.workItemId) return eq(aiStepRuns.workItemId, s.workItemId)
+  return eq(aiStepRuns.agendaItemId, s.agendaItemId!)
+}
+
+/**
+ * Starts a run's row; an earlier run of the same kind and subject still marked running (a crashed attempt) is closed
+ * as failed. Only the same kind: ถาม AI on a task never closes the task's draft run. ถาม AI never closes another: two
+ * people may ask about one task at once (a lost one is closed by retention).
+ */
+async function openRun(db: Db, kind: StepRunKind, subject: StepSubject, projectId: string | null): Promise<RunRow> {
+  if (kind !== 'ask') {
+    await db
+      .update(aiStepRuns)
+      .set({ state: 'failed', endedAt: sql`now()`, updatedAt: sql`now()` })
+      .where(and(subjectWhere(subject), eq(aiStepRuns.kind, kind), eq(aiStepRuns.state, 'running')))
+  } else {
+    // Asks run side by side (several people, one task), so a new one closes only an earlier ask lost to a crash: no log
+    // write for STALE_LOOP_MS, far past an ask's time limit (review L7; the daily sweep would take 6 hours).
+    await db
+      .update(aiStepRuns)
+      .set({ state: 'failed', endedAt: sql`${aiStepRuns.updatedAt}` })
+      .where(and(subjectWhere(subject), eq(aiStepRuns.kind, 'ask'), eq(aiStepRuns.state, 'running'), lt(aiStepRuns.updatedAt, new Date(Date.now() - STALE_LOOP_MS))))
+  }
   const [row] = await db
     .insert(aiStepRuns)
-    .values({ kind, projectId, taskId: subject.taskId ?? null, discussionId: subject.discussionId ?? null, state: 'running' })
+    .values({ kind, projectId, ...subjectCols(subject), state: 'running' })
     .returning()
   return row!
 }
 
 /** Records that the step took the one-call path, so the page can say which path made the draft and why. */
-export async function recordFallback(db: Db, kind: StepKind, subject: StepSubject, projectId: string | null, reason: StepFallback, runId?: string): Promise<void> {
+export async function recordFallback(db: Db, kind: StepRunKind, subject: StepSubject, projectId: string | null, reason: StepFallback, runId?: string): Promise<void> {
   if (runId) {
     await db
       .update(aiStepRuns)
@@ -134,8 +168,7 @@ export async function recordFallback(db: Db, kind: StepKind, subject: StepSubjec
   await db.insert(aiStepRuns).values({
     kind,
     projectId,
-    taskId: subject.taskId ?? null,
-    discussionId: subject.discussionId ?? null,
+    ...subjectCols(subject),
     state: 'fell_back',
     fallback: reason,
     endedAt: sql`now()`,
@@ -197,7 +230,20 @@ export class StepTracker {
 
   constructor(
     private deps: Pick<StepDeps, 'db' | 'bus'>,
-    readonly run: { id: string; kind: StepKind; projectId: string | null; workItemId: string | null; taskId: string | null; discussionId: string | null; startedAt: Date },
+    readonly run: {
+      id: string
+      kind: StepRunKind
+      projectId: string | null
+      workItemId: string | null
+      taskId: string | null
+      discussionId: string | null
+      /** The run's subject when it is a work item (a phase plan) or an agenda item (a deck). */
+      subjectWorkItemId?: string | null
+      agendaItemId?: string | null
+      /** Progress for this person only (ถาม AI); none: the project's staff. */
+      personId?: string | null
+      startedAt: Date
+    },
     prior?: { plan: ChatPlanItem[]; steps: ChatStep[]; reasoning: string | null },
   ) {
     if (prior) {
@@ -264,6 +310,8 @@ export class StepTracker {
       kind: this.run.kind,
       taskId: this.run.taskId,
       discussionId: this.run.discussionId,
+      workItemId: this.run.subjectWorkItemId ?? null,
+      agendaItemId: this.run.agendaItemId ?? null,
       state,
       phase: this.phase,
       plan: this.plan,
@@ -284,15 +332,15 @@ export class StepTracker {
 
   publish(state: StepRunState = 'running'): void {
     this.sentAt = Date.now()
-    // Addressed by project (staff who can see it; the department's staff for none). The task / discussion ids ride in
-    // the payload only: a page reloads on events with its task id, and progress comes several times a second.
+    // Addressed by project (staff who can see it; the department's staff for none), or to the one person a run works
+    // for (ถาม AI: a private question, review M1). The task / discussion ids ride in the payload only: a page reloads on events with its task id, and progress comes several times a second.
     this.deps.bus.publish({
       type: 'ai_step.progress',
       projectId: this.run.projectId,
       workItemId: null,
       taskId: null,
       conversationId: null,
-      personId: null,
+      personId: this.run.personId ?? null,
       payload: this.snapshot(state) as unknown as Record<string, unknown>,
     })
   }
@@ -363,7 +411,7 @@ export type RunnerSpec = {
 }
 
 export type StepProfile<T> = {
-  kind: StepKind
+  kind: StepRunKind
   subject: StepSubject
   projectId: string | null
   workItemId: string | null
@@ -382,6 +430,23 @@ export type StepProfile<T> = {
   runner: RunnerSpec | null
   /** What a self-check round says, in the work log ("ตรวจกับเกณฑ์งานเสร็จ"). */
   checkLabel?: string
+  /** The model tier (default draft; ถาม AI runs on the secretary's, fast). */
+  job?: 'draft' | 'fast'
+  /** Gives what a tool found a source id the answer can cite (a deck's S7, ถาม AI's S5); none: not citable. */
+  cite?: StepCite
+  /**
+   * The person a step works for (ถาม AI, 1.64.0): its progress goes to them only, and its repository reads and web
+   * lookups are logged as theirs. None for a background step (its progress goes to the project's staff).
+   */
+  actorId?: string | null
+}
+
+/** Something a tool found, offered as a citable source: returns its id, or null when it cannot be cited. */
+export type StepCite = (s: { kind: 'knowledge' | 'item' | 'project'; title: string; entryId?: string; department?: boolean; workItemId?: string }) => string | null
+
+/** What a step makes, in the words of its prompts. */
+export function stepWhat(kind: StepRunKind): string {
+  return ({ draft: 'draft', brief: 'decision brief', phase_plan: 'phase plan', deck: 'deck', ask: 'answer' } as const)[kind]
 }
 
 /** What a run ends with. */
@@ -427,8 +492,8 @@ const STOP_NOTE: Record<ChatLimitReason, { th: string; en: string }> = {
 }
 
 /** How the model works through a step (added to the step's own rules). */
-export function stepRules(p: Pick<StepProfile<unknown>, 'kind' | 'output' | 'question' | 'runner'>, limits: StepLimits, tools: string[]): string {
-  const what = p.kind === 'brief' ? 'decision brief' : 'draft'
+export function stepRules(p: Pick<StepProfile<unknown>, 'kind' | 'output' | 'question' | 'runner' | 'cite'>, limits: StepLimits, tools: string[]): string {
+  const what = stepWhat(p.kind)
   const minutes = Math.max(1, Math.round(limits.maxSeconds / 60))
   const has = (n: string) => tools.includes(n)
   return [
@@ -440,8 +505,14 @@ export function stepRules(p: Pick<StepProfile<unknown>, 'kind' | 'output' | 'que
       '. Do not look up what the context already answers. Read each result before relying on it; when a search finds nothing, try other words once, then move on.',
     p.output.mode === 'text'
       ? `- Then write the complete ${what} as your answer, in the required format with its notes. Name your sources in it (knowledge titles, work item titles, repository paths, URLs).`
-      : `- Then hand in the complete ${what} with submit_result. Name your sources in the context and the options (knowledge titles, work item titles, repository paths, URLs).`,
-    `- Yoda checks your ${what} by code against the done criteria. When problems come back, fix every one and hand in the complete ${what} again; never answer with only the changes.`,
+      : `- Then hand in the complete ${what} with submit_result.` +
+        (p.cite ? '' : ' Name your sources in it (knowledge titles, work item titles, repository paths, URLs).'),
+    p.cite
+      ? '- Cite by source id (S1, S2…): the context lists its sources, and a tool result that can be cited gives its own "source" id. Never cite an id you were not given.'
+      : '',
+    limits.checkRounds > 0
+      ? `- Yoda checks your ${what} by code against the done criteria. When problems come back, fix every one and hand in the complete ${what} again; never answer with only the changes.`
+      : '',
     p.question
       ? '- ask_question: at most once, only for a fact no tool can find and the draft cannot be right without (a business rule, a person\'s choice). Still write the draft with the assumption you made, and say it in "Assumptions".'
       : '',
@@ -459,13 +530,13 @@ export function stepRules(p: Pick<StepProfile<unknown>, 'kind' | 'output' | 'que
     .join('\n')
 }
 
-function wrapUp(kind: StepKind, mode: 'text' | 'object') {
+function wrapUp(kind: StepRunKind, mode: 'text' | 'object') {
   return (reason: ChatLimitReason): string =>
     [
-      `LIMIT REACHED (${STOP_NOTE[reason].en}): you cannot call any more tools for this ${kind === 'brief' ? 'brief' : 'draft'}.`,
+      `LIMIT REACHED (${STOP_NOTE[reason].en}): you cannot call any more tools for this ${stepWhat(kind)}.`,
       mode === 'text'
         ? 'Hand in your best complete draft now, in the required format with its notes, and list in the meta note\'s "missing" what you could not finish or check.'
-        : 'Write your best complete brief now as one JSON object in your answer, with the fields submit_result takes; say in the context what you could not finish or check.',
+        : `Write your best complete ${stepWhat(kind)} now as one JSON object in your answer, with the fields submit_result takes; say in it what you could not finish or check.`,
     ].join(' ')
 }
 
@@ -615,11 +686,41 @@ export type StepStart =
 /** Whether a step runs as a loop, or why it takes the one-call path. */
 export async function decideStep(deps: Pick<StepDeps, 'db' | 'ai'>, kind: StepKind, projectId: string | null, billing: BillingTarget): Promise<StepStart> {
   const { limits, dept } = await stepLimits(deps.db, kind, projectId)
+  return decideWith(deps, kind, limits, dept, billing, 'draft')
+}
+
+/**
+ * ถาม AI (1.64.0): a loop on the secretary's limits (its `chatAgent`, as a project lowers them) and its model tier,
+ * with no self-check rounds and no runner; the department's `ask` switch (a project may turn it off).
+ */
+export async function decideAsk(deps: Pick<StepDeps, 'db' | 'ai'>, projectId: string, billing: BillingTarget): Promise<StepStart> {
+  const dept = await departmentStepAgent(deps.db)
+  const project = await projectStepAgent(deps.db, projectId)
+  const chat = await chatAgentLimits(deps.db, projectId)
+  const limits: StepLimits = {
+    enabled: effectiveStepAsk(dept, project),
+    maxSteps: chat.maxSteps,
+    maxSeconds: chat.maxSeconds,
+    maxTokens: chat.maxTokens,
+    checkRounds: 0,
+    runners: false,
+  }
+  return decideWith(deps, 'ask', limits, dept, billing, 'fast')
+}
+
+async function decideWith(
+  deps: Pick<StepDeps, 'db' | 'ai'>,
+  kind: StepRunKind,
+  limits: StepLimits,
+  dept: StepAgentSettings,
+  billing: BillingTarget,
+  job: 'draft' | 'fast',
+): Promise<StepStart> {
   if (!limits.enabled) return { kind: 'fallback', reason: 'switched_off' }
-  const model = deps.ai.modelId('draft')
+  const model = deps.ai.modelId(job)
   if (model && dept.noTools?.model === model) return { kind: 'fallback', reason: 'no_tools' }
   if (model && LOOP_UNRELIABLE_MODELS.some((re) => re.test(model))) return { kind: 'fallback', reason: 'provider_quirk' }
-  if (!(await deps.ai.coversLoop(billing, 'draft', await typicalTokens(deps.db, kind, limits.maxTokens))).covered) return { kind: 'fallback', reason: 'budget_low' }
+  if (!(await deps.ai.coversLoop(billing, job, await typicalTokens(deps.db, kind, limits.maxTokens))).covered) return { kind: 'fallback', reason: 'budget_low' }
   return { kind: 'loop', limits, dept }
 }
 
@@ -631,7 +732,7 @@ const TYPICAL_RUNS = 20
  * finished runs (at least 3 of them), else a quarter of the limit; never above the limit. A run that needs more than
  * the budget has is still stopped by the gateway's budget limit, and hands in its best draft.
  */
-export async function typicalTokens(db: Db | Tx, kind: StepKind, maxTokens: number): Promise<number> {
+export async function typicalTokens(db: Db | Tx, kind: StepRunKind, maxTokens: number): Promise<number> {
   const rows = await db
     .select({ stats: aiStepRuns.stats })
     .from(aiStepRuns)
@@ -696,7 +797,18 @@ async function loop<T>(
 ): Promise<StepEnd<T>> {
   const tracker = new StepTracker(
     deps,
-    { id: row.id, kind: p.kind, projectId: p.projectId, workItemId: p.workItemId, taskId: p.subject.taskId ?? null, discussionId: p.subject.discussionId ?? null, startedAt: row.startedAt },
+    {
+      id: row.id,
+      kind: p.kind,
+      projectId: p.projectId,
+      workItemId: p.workItemId,
+      taskId: p.subject.taskId ?? null,
+      discussionId: p.subject.discussionId ?? null,
+      subjectWorkItemId: p.subject.workItemId ?? null,
+      agendaItemId: p.subject.agendaItemId ?? null,
+      personId: p.actorId ?? null,
+      startedAt: row.startedAt,
+    },
     prior ?? undefined,
   )
   const stopper = new AbortController()
@@ -715,6 +827,8 @@ async function loop<T>(
       requesterFacing: p.requesterFacing,
       billing: p.billing,
       repoReads: STEP_REPO_READS,
+      cite: p.cite,
+      actorId: p.actorId ?? null,
       signal,
     })
     const tools: ToolSet = { ...gather, ...planTool((items) => tracker.setPlan(items)) }
@@ -733,7 +847,7 @@ async function loop<T>(
     if (p.output.mode === 'object') {
       const out = p.output
       tools.submit_result = tool({
-        description: `Hand in the complete ${p.kind === 'brief' ? 'brief' : 'result'}. Yoda checks it at once: fix any problems it returns and call this again with the complete result.`,
+        description: `Hand in the complete ${p.kind === 'draft' ? 'result' : stepWhat(p.kind)}. Yoda checks it at once: fix any problems it returns and call this again with the complete result.`,
         inputSchema: out.inputSchema,
         execute: async (input) => {
           const c = await out.check(input)
@@ -765,7 +879,7 @@ async function loop<T>(
         tracker.setPhase('thinking')
         out = await deps.ai.chat({
           feature: p.feature,
-          job: 'draft',
+          job: p.job ?? 'draft',
           billing: p.billing,
           taskId: p.subject.taskId ?? null,
           system,
@@ -839,7 +953,7 @@ async function loop<T>(
     if (stopped) return { kind: 'cancelled', runId: row.id }
     if (err instanceof AiRefused) throw err
     if (noToolSupport(err)) {
-      const model = deps.ai.modelId('draft')
+      const model = deps.ai.modelId(p.job ?? 'draft')
       const hits = (noToolsHits.get(model ?? '') ?? 0) + 1
       noToolsHits.set(model ?? '', hits)
       if (hits >= NO_TOOLS_HITS) {
@@ -1049,10 +1163,14 @@ export async function trimStepLogs(db: Db, now = new Date()): Promise<number> {
 const STALE_RUN_MS = 6 * 3600_000
 const STALE_SAVED_RUN_MS = 7 * 86_400_000
 
-/** The latest run of a task or a discussion (the page's work log). */
-export async function latestStepRun(db: Db, subject: StepSubject): Promise<RunRow | null> {
-  const of = subject.taskId ? eq(aiStepRuns.taskId, subject.taskId) : eq(aiStepRuns.discussionId, subject.discussionId!)
-  const [row] = await db.select().from(aiStepRuns).where(of).orderBy(sql`${aiStepRuns.startedAt} desc`).limit(1)
+/** The latest run of a subject (the page's work log), of the given kinds (a task's draft log never shows ถาม AI). */
+export async function latestStepRun(db: Db, subject: StepSubject, kinds?: readonly StepRunKind[]): Promise<RunRow | null> {
+  const [row] = await db
+    .select()
+    .from(aiStepRuns)
+    .where(and(subjectWhere(subject), kinds ? inArray(aiStepRuns.kind, [...kinds]) : undefined))
+    .orderBy(sql`${aiStepRuns.startedAt} desc`)
+    .limit(1)
   return row ?? null
 }
 

@@ -49,3 +49,6 @@ export function useDateFormat() {
 export function useUpload() {
   return { fetchBlob: async (_id: string): Promise<Blob> => { throw new Error('no files in tests') } }
 }
+
+/** Live events (the server-sent stream): nothing arrives in a string render. */
+export function useLiveEvents(_fn: (e: unknown) => void, _reload?: () => void): void {}

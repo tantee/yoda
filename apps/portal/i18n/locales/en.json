@@ -6827,7 +6827,10 @@
         "unavailable": "Ask AI is not available for this task",
         "failed": "The AI could not answer; try again",
         "personLimit": "You have asked 100 questions today"
-      }
+      },
+      "steps": "Looked up {n} steps",
+      "working": "Looking things up ({n}): {step}",
+      "thinking": "Thinking…"
     },
     "intake": {
       "summary": "Request summary",
@@ -7670,7 +7673,8 @@
       "unavailable": "AI is unavailable",
       "limit": "today's AI limit is reached",
       "failed": "the AI failed",
-      "person": "a person made them"
+      "person": "a person made them",
+      "stopped": "a person stopped the AI"
     },
     "refused": {
       "deck_pending": "The AI is already preparing the slides",
@@ -7851,7 +7855,10 @@
     "title": "{kind}: the AI work log",
     "kind": {
       "draft": "Drafting",
-      "brief": "Preparing the brief"
+      "brief": "Preparing the brief",
+      "phase_plan": "Planning the phases",
+      "deck": "Preparing the slides",
+      "ask": "Answering"
     },
     "state": {
       "running": "Working",
@@ -7878,12 +7885,14 @@
   },
   "stepAgent": {
     "title": "Step-by-step drafting",
-    "departmentHint": "The AI drafts tasks and prepares briefs step by step like a colleague: plans, looks up knowledge, related work, code and the web, drafts, checks against the done criteria, then revises. Quality comes before cost. These limits apply to the whole department.",
+    "departmentHint": "The AI prepares task drafts, decision briefs, phase plans and agenda slides step by step like a colleague: plans, looks up knowledge, related work, code and the web, drafts, checks against the done criteria, then revises. Quality comes before cost. These limits apply to the whole department.",
     "projectHint": "Turn off or lower the limits for this project. Empty = the department's (never above it).",
     "noTools": "The model {model} cannot call tools, so every step takes the quick draft now. Save to try step by step again.",
     "kind": {
       "draft": "Task drafts",
-      "brief": "Decision briefs"
+      "brief": "Decision briefs",
+      "phase_plan": "Phase plans",
+      "deck": "Agenda slides"
     },
     "enabled": "Step-by-step drafting",
     "useDepartment": "The department's ({value})",
@@ -7907,6 +7916,8 @@
       "tokens": "Tokens: from 20,000 to 5,000,000, not above the department's.",
       "rounds": "Check rounds: 0 to 5, not above the department's.",
       "logDays": "Keep work logs for 30 to 730 days."
-    }
+    },
+    "ask": "Ask AI on the task page looks things up step by step",
+    "askHint": "Ask AI uses the secretary's limits (steps, time and tokens) and never asks a runner."
   }
 }

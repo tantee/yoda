@@ -173,6 +173,8 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" closable data-testid="phase-error" @click:close="error = ''">{{ error }}</v-alert>
 
         <template v-if="view">
+          <!-- 1.64.0: how the AI plans the phases step by step (live while it works); whoever may plan may stop it. -->
+          <AiWorkLog v-if="plan" :work-item-id="workItemId" :can-stop="canPlan" class="mb-3" @ended="load" />
           <p v-if="!plan" class="text-body-2 text-medium-emphasis mb-3" data-testid="phase-none">
             {{ t('phases.none', { step: view.stepName ? localized(view.stepName, locale) : '' }) }}
           </p>

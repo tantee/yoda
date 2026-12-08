@@ -183,11 +183,13 @@ const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit?: number; retryBacko
   'draft-task': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   'discussion-brief': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   'step-resume': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
+  // Wave 2 (1.64.0): a phase plan and a deck are agentic steps too.
+  'phase-plan': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   'notify-deliver': { retryLimit: NOTIFY_RETRY_LIMIT, retryBackoff: true, retryDelayMax: NOTIFY_RETRY_DELAY_MAX_SECONDS },
   // A task brief is never retried: a retry costs as much as the first try, and the page has the plain brief.
   'task-briefing': { retryLimit: 0 },
   // A deck is never retried either: the failure is shown with its reason and a person asks again.
-  'agenda-deck': { retryLimit: 0 },
+  'agenda-deck': { retryLimit: 0, expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   'topic-actions': { retryLimit: 0 },
   'topic-knowledge': { retryLimit: 0 },
 }

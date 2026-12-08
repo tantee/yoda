@@ -41,7 +41,8 @@ export const DeckState = z.enum(['none', 'pending', 'ready', 'failed'])
 export type DeckState = z.infer<typeof DeckState>
 
 /** Why a deck is the plain one (no AI): the topic may not go to the AI, or the AI could not be used now. */
-export const DECK_PLAIN_REASONS = ['no_ai', 'sensitive', 'restricted', 'budget', 'unavailable', 'limit', 'failed', 'person'] as const
+/** `stopped` (1.64.0): a person stopped the AI while it prepared the deck step by step. */
+export const DECK_PLAIN_REASONS = ['no_ai', 'sensitive', 'restricted', 'budget', 'unavailable', 'limit', 'failed', 'person', 'stopped'] as const
 export const DeckPlainReason = z.enum(DECK_PLAIN_REASONS)
 export type DeckPlainReason = z.infer<typeof DeckPlainReason>
 /** Reasons that mean the topic never reaches the AI (no regenerate button, a grey "ไม่ใช้ AI" tag). */
