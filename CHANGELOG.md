@@ -19,8 +19,11 @@ Migration `0079_agentic_steps_wave3` (the `replan` kind of the AI work log). Run
 - **The work log** shows in the coordinator panel while the AI works. Whoever may plan the item can stop it; the
   re-plan is then dropped (logged as stopped) and the plan stays as it is.
 - **Settings.** System settings → AI → Step-by-step drafting has a row for coordinator re-plans; a project may turn
-  it off or lower its limits. The one-call re-plan stays the fallback. Its cost counts in the coordinator's spend
-  caps, as before.
+  it off or lower its limits. It runs on the draft model (quality first); the one-call re-plan stays the fallback.
+  Its cost counts in the coordinator's spend caps, and it works within what the cap has left.
+- **Fixes.** A re-plan whose run was cut off (a deploy, a crash) is picked up again instead of being lost. Stopping
+  any step-by-step AI work now takes effect within about a minute even when it runs on another server. The AI's
+  "read a work item" lookup returned no task results since 1.63.0; it now reads them.
 
 ## 1.64.0 — 2026-12-08
 

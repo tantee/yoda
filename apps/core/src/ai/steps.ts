@@ -363,13 +363,24 @@ export class StepTracker {
   }
 
   /** Writes the log so far (a page opened mid-run shows it). Best effort. */
+  /**
+   * Called when a log write finds the run stopped by a person: a Stop made in another process (the stop route aborts
+   * only the loops of its own process) ends this loop at its next write, not when the run ends (PR #141 review L3).
+   */
+  onCancelled: (() => void) | null = null
+
   async flush(): Promise<void> {
     this.flushedAt = Date.now()
     try {
-      await this.deps.db
+      const written = await this.deps.db
         .update(aiStepRuns)
         .set({ ...this.log(false), updatedAt: sql`now()` })
         .where(and(eq(aiStepRuns.id, this.run.id), eq(aiStepRuns.state, 'running')))
+        .returning({ id: aiStepRuns.id })
+      if (!written.length && this.onCancelled) {
+        const [row] = await this.deps.db.select({ state: aiStepRuns.state }).from(aiStepRuns).where(eq(aiStepRuns.id, this.run.id))
+        if (row?.state === 'cancelled') this.onCancelled()
+      }
     } catch {
       // the final write records it
     }
@@ -815,6 +826,7 @@ async function loop<T>(
   )
   const stopper = new AbortController()
   live.set(row.id, stopper)
+  tracker.onCancelled = () => stopper.abort()
   // The heartbeat a takeover looks for (re-review A): a live loop is never taken for a dead one.
   const heartbeat = setInterval(() => void tracker.flush(), HEARTBEAT_MS)
   heartbeat.unref?.()

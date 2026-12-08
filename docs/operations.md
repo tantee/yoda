@@ -2081,14 +2081,19 @@ agenda item). `ai_calls.feature` is now recorded for chat-path calls too (before
 feature).
 
 **Wave 3 (1.65.0).** The phase coordinator's re-plan (`replan`; 25 steps / 480 s / 500,000 tokens / 2 check rounds)
-runs as an agentic step inside the item's `coordinator-tick` (whose job now expires like the other step jobs), on the
-coordinator's model (`fast`), logged as `feature` `coordinator` on the work item so the coordinator's spend caps count
-it. Besides the staff step's tools it has `read_phase` (a phase by number: its item's state, accepted task results,
+runs as an agentic step inside the item's `coordinator-tick` (whose job now expires like the other step jobs, and whose
+signal ends the loop), on the draft model (quality before cost; the one-call fallback stays on the coordinator's
+`fast` model), logged as `feature` `coordinator` on the work item so the coordinator's spend caps count it. Its token
+limit is cut to what the item's coordinator cap has left (at today's draft model price); under 50,000 tokens the loop
+does not start (`budget_low`) and the one call runs. A trigger whose claim is still `pending` 40 minutes after its last
+write (its tick died: a deploy, a crash) is taken again by the next tick. Besides the staff step's tools it has `read_phase` (a phase by number: its item's state, accepted task results,
 send-back reasons, the latest independent review's summary and findings, its merge request's state, checks and changed
 files; a sensitive phase item is refused; "do not send to AI" is checked on each call). The check is the plan's own
 rules (`buildReplan`) with the reason given back, plus a change, `reasonTh` and a `why` for each change. Work log: `GET
 /work-items/:id/step-run?kind=replan`, shown in the coordinator panel. An admin or whoever may plan the item may stop
-it; the trigger is then settled `skipped` with why `stopped` and no question is asked. No runner, no question.
+it; the trigger is then settled `skipped` with why `stopped` and no question is asked. No runner, no question. Any
+step stopped from another Yoda process now ends at its next log write (within about a minute) instead of at the end of
+its run. `read_item` (every step) now returns the item's accepted task results; before 1.65.0 it returned none.
 
 ## 9. Email, LINE and Telegram
 

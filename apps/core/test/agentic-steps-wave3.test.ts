@@ -4,7 +4,8 @@ import { MockLanguageModelV4 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { and, asc, eq } from 'drizzle-orm'
 import { AiGateway } from '../src/ai/gateway.js'
-import { checkReplan } from '../src/coordinator/replan.js'
+import { checkReplan, REPLAN_LOST_MS } from '../src/coordinator/replan.js'
+import { LOG_FLUSH_MS } from '../src/ai/steps.js'
 import { coordinatorQuestions, coordinatorReplans, aiCalls, aiStepRuns, tasks, workItemPhases } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
@@ -50,6 +51,7 @@ function scripted(modelId: string) {
 const toolCall = (name: string, input: unknown): Turn => ({ toolCalls: [{ name, input }] })
 
 let app: FastifyInstance
+let draft: ReturnType<typeof scripted>
 let fast: ReturnType<typeof scripted>
 let admin: Who
 let pm: Who
@@ -123,10 +125,11 @@ describe('agentic steps wave 3: the coordinator re-plan', { timeout: 180_000 }, 
   beforeEach(async () => {
     const db = await testDb()
     await resetDb(db)
+    draft = scripted('claude-opus-5-5')
     fast = scripted('claude-haiku-5-5')
     const bus = new LiveBus()
     app = await makeApp({
-      ai: new AiGateway({ db, bus, models: mockModels({ fast: fast.model }), config: testConfig() }),
+      ai: new AiGateway({ db, bus, models: mockModels({ draft: draft.model, fast: fast.model }), config: testConfig() }),
       bus,
       jobs: new InlineJobQueue({
         onError: (err, name, id) => console.warn(`test job ${name} ${id} failed`, err),
@@ -151,15 +154,19 @@ describe('agentic steps wave 3: the coordinator re-plan', { timeout: 180_000 }, 
     const { id, children } = await phased()
     await codeResult(children[0]!, 'ทำตารางเสร็จ พบว่าต้องมีหน้ารายงานยอดชำระด้วย')
     const edited = { ...ADD, steps: [{ kind: 'edit', phase: 1, title: 'ข้อมูลและรายงาน', why: 'รวมรายงาน' }, KEEP(2)] }
-    fast.state.turns = [toolCall('read_phase', { phase: 1 }), toolCall('submit_result', edited), toolCall('submit_result', ADD)]
+    draft.state.turns = [toolCall('read_phase', { phase: 1 }), toolCall('read_item', { workItemId: children[0] }), toolCall('submit_result', edited), toolCall('submit_result', ADD)]
     await tick(id)
 
+    // Quality before cost: the loop runs on the draft model (the one call stays on the coordinator's fast one).
+    expect(fast.state.calls).toBe(0)
     // Its own tool and the project's; never a runner or a question.
-    expect(fast.state.tools[0]).toEqual(expect.arrayContaining(['read_phase', 'related_items', 'search_knowledge', 'submit_result', 'update_plan']))
-    expect(fast.state.tools[0]).not.toContain('ask_runner')
-    expect(fast.state.tools[0]).not.toContain('ask_question')
-    expect(fast.state.prompts[1]).toContain('พบว่าต้องมีหน้ารายงานยอดชำระด้วย')
-    expect(fast.state.prompts[2]).toContain('Phase 1 has started')
+    expect(draft.state.tools[0]).toEqual(expect.arrayContaining(['read_phase', 'related_items', 'search_knowledge', 'submit_result', 'update_plan']))
+    expect(draft.state.tools[0]).not.toContain('ask_runner')
+    expect(draft.state.tools[0]).not.toContain('ask_question')
+    expect(draft.state.prompts[1]).toContain('พบว่าต้องมีหน้ารายงานยอดชำระด้วย')
+    // read_item returns the item's accepted task results (PR #141 review M2: it asked for a state that does not exist).
+    expect(draft.state.prompts[2]).toMatch(/"toolName":"read_item","output":\{"type":"json","value":\{[^]*?"results":\[\{"task":"implement","step":"[^"]+","text":"ทำตารางเสร็จ/)
+    expect(draft.state.prompts[3]).toContain('Phase 1 has started')
 
     const [q] = await replanQs(id)
     expect(q).toMatchObject({ state: 'open', askedTo: pm.id, recommended: 'apply_replan', aiReason: ADD.reasonTh })
@@ -172,15 +179,15 @@ describe('agentic steps wave 3: the coordinator re-plan', { timeout: 180_000 }, 
     expect((await call(outsider, 'GET', `/work-items/${id}/step-run?kind=replan`)).statusCode).toBe(404)
     // Its calls count in the coordinator's spend (feature coordinator, on the item).
     const calls = await (await testDb()).select().from(aiCalls).where(eq(aiCalls.workItemId, id))
-    expect(calls.filter((c) => c.feature === 'coordinator').length).toBeGreaterThanOrEqual(1)
+    expect(calls.filter((c) => c.feature === 'coordinator' && c.job === 'draft').length).toBeGreaterThanOrEqual(1)
   })
 
   it('a planner stops it: no question, the trigger is settled as stopped; others may not stop it', async () => {
     const { id, children } = await phased()
     await codeResult(children[0]!, 'ทำตารางเสร็จ พบว่าต้องมีหน้ารายงานยอดชำระด้วย')
     const codes: number[] = []
-    fast.state.turns = [toolCall('read_phase', { phase: 1 }), toolCall('submit_result', ADD)]
-    fast.state.before = async (n) => {
+    draft.state.turns = [toolCall('read_phase', { phase: 1 }), toolCall('submit_result', ADD)]
+    draft.state.before = async (n) => {
       if (n !== 2) return
       const [run] = await runsOf(id)
       for (const who of [outsider, dev, sa]) codes.push((await call(who, 'POST', `/step-runs/${run!.id}/stop`)).statusCode)
@@ -198,9 +205,56 @@ describe('agentic steps wave 3: the coordinator re-plan', { timeout: 180_000 }, 
     await codeResult(children[0]!, 'ทำตารางเสร็จ พบว่าต้องมีหน้ารายงานยอดชำระด้วย')
     fast.state.oneCall = JSON.stringify(ADD)
     await tick(id)
-    expect(fast.state.calls).toBe(0)
+    expect(draft.state.calls).toBe(0)
     expect(await replanQs(id)).toHaveLength(1)
     expect(await runsOf(id)).toMatchObject([{ kind: 'replan', state: 'fell_back', fallback: 'switched_off' }])
+  })
+
+  it('review M1: a claim lost with its tick (still pending long after) is taken again; a fresh one is not', async () => {
+    const { id, children } = await phased()
+    await codeResult(children[0]!, 'ทำตารางเสร็จ พบว่าต้องมีหน้ารายงานยอดชำระด้วย')
+    const db = await testDb()
+    const [impl] = await db.select().from(tasks).where(and(eq(tasks.workItemId, children[0]!), eq(tasks.templateTaskKey, 'implement')))
+    const [claim] = await db.insert(coordinatorReplans).values({ workItemId: id, triggerKey: `task:${impl!.id}`, trigger: 'new_scope', outcome: 'pending' }).returning()
+    draft.state.turns = [toolCall('submit_result', ADD)]
+    // A tick still working on it (a recent claim): left alone.
+    await tick(id)
+    expect(draft.state.calls).toBe(0)
+    expect(await replanQs(id)).toEqual([])
+    // Its tick died: past REPLAN_LOST_MS the trigger is looked at again, on the same claim.
+    await db.update(coordinatorReplans).set({ updatedAt: new Date(Date.now() - REPLAN_LOST_MS - 60_000) }).where(eq(coordinatorReplans.id, claim!.id))
+    await tick(id)
+    expect(await replanQs(id)).toHaveLength(1)
+    expect(await replans(id)).toMatchObject([{ id: claim!.id, outcome: 'proposed' }])
+  })
+
+  it('review L3: a Stop made in another process ends the loop at its next log write, not when the run ends', async () => {
+    const { id, children } = await phased()
+    await codeResult(children[0]!, 'ทำตารางเสร็จ พบว่าต้องมีหน้ารายงานยอดชำระด้วย')
+    // Six turns to the hand-in; without the stop it would play them all.
+    draft.state.turns = [...[1, 2, 1, 2, 1].map((phase) => toolCall('read_phase', { phase })), toolCall('submit_result', ADD)]
+    draft.state.before = async (n) => {
+      if (n !== 2) return
+      // The stop route of another process: the run is cancelled, but this process's loop is not aborted by it.
+      const [run] = await runsOf(id)
+      await (await testDb()).update(aiStepRuns).set({ state: 'cancelled', endedAt: new Date() }).where(eq(aiStepRuns.id, run!.id))
+      await new Promise((r) => setTimeout(r, LOG_FLUSH_MS + 200))
+    }
+    await tick(id)
+    // The write that finds it stopped runs beside the loop, so at most one more call may have started.
+    expect(draft.state.calls).toBeLessThanOrEqual(3)
+    expect(await replans(id)).toMatchObject([{ outcome: 'skipped', why: 'stopped' }])
+  })
+
+  it("review L4: with too little left under the coordinator's spend cap, the loop does not start (the one call does)", async () => {
+    const { id, projectId, children } = await phased()
+    expect((await call(pm, 'PUT', `/projects/${projectId}/coordinator`, { enabled: true, capUsd: 0.01, capRunnerMinutes: null })).statusCode).toBe(200)
+    await codeResult(children[0]!, 'ทำตารางเสร็จ พบว่าต้องมีหน้ารายงานยอดชำระด้วย')
+    fast.state.oneCall = JSON.stringify(ADD)
+    await tick(id)
+    expect(draft.state.calls).toBe(0)
+    expect(await replanQs(id)).toHaveLength(1)
+    expect(await runsOf(id)).toMatchObject([{ kind: 'replan', state: 'fell_back', fallback: 'budget_low' }])
   })
 
   it('the settings carry its limits (25 steps, 8 minutes, 500,000 tokens, 2 check rounds)', async () => {

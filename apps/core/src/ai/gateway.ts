@@ -1057,6 +1057,17 @@ export class AiGateway {
     return { covered: leftUsd >= estimateUsd, estimateUsd, leftUsd }
   }
 
+  /**
+   * About what one token of a loop on `job` costs (the same 90/10 input/output mix as `coversLoop`), in USD; null for a
+   * free or unpriced model. A coordinator re-plan fits its tokens to the item's spend cap with it (1.65.0).
+   */
+  usdPerToken(job: 'fast' | 'draft'): number | null {
+    const spec = this.deps.models.ids[job]
+    if (!spec || this.deps.models.free?.[job]) return null
+    const est = costOf(parseModelId(spec).model, 900_000, 100_000)
+    return est === null || est === undefined ? null : Number(est) / 1_000_000
+  }
+
   /** The job's model id as configured (`provider:model`), for the step loop's tool-support memory. */
   modelId(job: 'fast' | 'draft'): string | null {
     return this.deps.models.ids[job] ?? null

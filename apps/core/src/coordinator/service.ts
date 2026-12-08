@@ -305,7 +305,7 @@ async function writeLog(ctx: WorkCtx, workItemId: string, drafts: LogDraft[], ki
  * One look at one item (job `coordinator-tick`, and the sweep): observe, log what changed, notify the planners of
  * newly raised warnings and errors unless the coordinator is paused on the item. Returns the log entries written.
  */
-export async function coordinatorTick(deps: ActDeps, workItemId: string, now = new Date()): Promise<number> {
+export async function coordinatorTick(deps: ActDeps, workItemId: string, now = new Date(), signal?: AbortSignal): Promise<number> {
   const dept = await departmentCoordinator(deps.db)
   if (dept.killSwitch) return 0
   let watched: { item: WorkItemRow; budget: Facts['budget'] } | null = null
@@ -352,7 +352,7 @@ export async function coordinatorTick(deps: ActDeps, workItemId: string, now = n
   })
   // Phase B: act on what it saw (its own transactions; it re-checks pause and the kill switch under its locks).
   const w = watched as { item: WorkItemRow; budget: Facts['budget'] } | null
-  if (w) await actOn(deps, w.item, w.budget, now)
+  if (w) await actOn(deps, w.item, w.budget, now, signal)
   return seen
 }
 

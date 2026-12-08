@@ -810,7 +810,7 @@ export async function itemsToTidy(db: Db): Promise<string[]> {
  * Phase B after a look at a watched item: housekeeping of its questions always; reminders unless paused; actions and
  * new questions only when it may act (not paused, spend under the caps).
  */
-export async function actOn(deps: ActDeps, item: WorkItemRow, budget: { usd: number; capUsd: number; minutes: number; capMinutes: number }, now: Date): Promise<number> {
+export async function actOn(deps: ActDeps, item: WorkItemRow, budget: { usd: number; capUsd: number; minutes: number; capMinutes: number }, now: Date, signal?: AbortSignal): Promise<number> {
   const [state] = await deps.db.select().from(coordinatorStates).where(eq(coordinatorStates.workItemId, item.id))
   if (!state) return 0
   await questionTimers(deps, item, !state.pausedAt, now)
@@ -836,7 +836,9 @@ export async function actOn(deps: ActDeps, item: WorkItemRow, budget: { usd: num
   const reviewed = await reviewPhases(deps, item, budget, now)
   // Phase D: a re-plan when something calls for one, and the merge order (an auto-assign project updates branches).
   let more = 0
-  for (const step of [() => replanItem(deps, item, now), () => mergeTick(deps, item, now)]) {
+  // A re-plan works within what the item's spend cap has left (PR #141 review L4).
+  const roomUsd = budget.capUsd > 0 ? Math.max(0, budget.capUsd - budget.usd) : null
+  for (const step of [() => replanItem(deps, item, now, { signal, roomUsd }), () => mergeTick(deps, item, now)]) {
     try {
       more += await step()
     } catch (err) {
