@@ -17,7 +17,8 @@ import {
 } from '@yoda/shared'
 
 /**
- * Agentic steps (1.63.0): how the AI prepares task drafts and discussion briefs step by step. Department (admins):
+ * Agentic steps (1.63.0, wave 2 in 1.64.0): how the AI prepares task drafts, discussion briefs, phase plans and agenda
+ * slides step by step, and whether ถาม AI looks things up step by step. Department (admins):
  * each step's switch and limits (steps, minutes of model work, tokens, self-check rounds), runner delegation and how
  * long work logs are kept. Project (its PM): each one empty = the department's; it may only turn off or lower.
  */
@@ -37,8 +38,10 @@ const { t } = useI18n()
 type Row = { enabled: boolean | null; steps: string; minutes: string; tokens: string; rounds: string }
 const project = computed(() => props.mode === 'project')
 const str = (n: number | null | undefined) => (n == null ? '' : String(n))
-const rows = ref<Record<StepKind, Row>>({ draft: blank(), brief: blank() })
+const rows = ref<Record<StepKind, Row>>(Object.fromEntries(STEP_KINDS.map((k) => [k, blank()])) as Record<StepKind, Row>)
 const runners = ref<boolean | null>(null)
+/** ถาม AI step by step (1.64.0): a switch only; it runs on the secretary's limits. */
+const ask = ref<boolean | null>(null)
 const logDays = ref('')
 function blank(): Row {
   return { enabled: null, steps: '', minutes: '', tokens: '', rounds: '' }
@@ -50,6 +53,7 @@ function fromValue(): void {
     rows.value[k] = { enabled: x.enabled, steps: str(x.maxSteps), minutes: x.maxSeconds == null ? '' : String(Math.round(x.maxSeconds / 60)), tokens: str(x.maxTokens), rounds: str(x.checkRounds) }
   }
   runners.value = v.runners
+  ask.value = v.ask ?? (project.value ? null : true)
   logDays.value = 'logDays' in v ? String(v.logDays) : ''
 }
 watch(() => props.value, fromValue, { immediate: true, deep: true })
@@ -80,15 +84,17 @@ function build(): StepAgentSettingsInput | ProjectStepAgent {
     const minutes = num(r.minutes)
     return { enabled: r.enabled, maxSteps: num(r.steps), maxSeconds: minutes === null ? null : minutes * 60, maxTokens: num(r.tokens), checkRounds: num(r.rounds) }
   }
-  if (project.value) return { draft: kind('draft'), brief: kind('brief'), runners: runners.value } as ProjectStepAgent
-  return { draft: kind('draft'), brief: kind('brief'), runners: !!runners.value, logDays: Number(logDays.value) } as StepAgentSettingsInput
+  const kinds = Object.fromEntries(STEP_KINDS.map((k) => [k, kind(k)]))
+  if (project.value) return { ...kinds, ask: ask.value, runners: runners.value } as ProjectStepAgent
+  return { ...kinds, ask: !!ask.value, runners: !!runners.value, logDays: Number(logDays.value) } as StepAgentSettingsInput
 }
 const dirty = computed(() => {
   const now = JSON.stringify(build())
   const v = props.value
+  const kinds = Object.fromEntries(STEP_KINDS.map((k) => [k, v[k]]))
   const base = project.value
-    ? { draft: v.draft, brief: v.brief, runners: v.runners }
-    : { draft: v.draft, brief: v.brief, runners: v.runners, logDays: (v as StepAgentSettings).logDays }
+    ? { ...kinds, ask: v.ask ?? null, runners: v.runners }
+    : { ...kinds, ask: v.ask ?? true, runners: v.runners, logDays: (v as StepAgentSettings).logDays }
   return now !== JSON.stringify(base)
 })
 
@@ -155,11 +161,13 @@ function save() {
       </section>
 
       <div class="step-grid mt-2">
+        <v-switch v-if="!project" v-model="ask" :label="t('stepAgent.ask')" color="primary" density="compact" hide-details :disabled="!editable" data-testid="step-agent-ask" />
+        <v-select v-else v-model="ask" :items="switchItems(ceiling?.ask)" :label="t('stepAgent.ask')" density="compact" hide-details :disabled="!editable" data-testid="step-agent-ask" />
         <v-switch v-if="!project" v-model="runners" :label="t('stepAgent.runners')" color="primary" density="compact" hide-details :disabled="!editable" data-testid="step-agent-runners" />
         <v-select v-else v-model="runners" :items="switchItems(ceiling?.runners)" :label="t('stepAgent.runners')" density="compact" hide-details :disabled="!editable" data-testid="step-agent-runners" />
         <v-text-field v-if="!project" v-model="logDays" type="number" :label="t('stepAgent.logDays')" :suffix="t('stepAgent.daysUnit')" :disabled="!editable" hide-details data-testid="step-agent-log-days" />
       </div>
-      <p class="setting-meta">{{ t('stepAgent.runnersHint') }} {{ t('stepAgent.limitHint') }}</p>
+      <p class="setting-meta">{{ t('stepAgent.runnersHint') }} {{ t('stepAgent.askHint') }} {{ t('stepAgent.limitHint') }}</p>
       <p v-if="issue" class="text-caption text-error mb-1" data-testid="step-agent-issue">{{ t(issue) }}</p>
       <p v-if="error" class="text-caption text-error mb-1">{{ error }}</p>
       <div v-if="editable" class="d-flex align-center ga-3">

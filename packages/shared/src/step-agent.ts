@@ -4,13 +4,19 @@ import { ChatPlanItem, ChatStep } from './chat-agent.js'
 /**
  * Agentic steps (1.63.0, docs/design/agentic-steps-proposal.md): the AI's preparing steps work step by step, like the
  * secretary and a runner do: plan, gather with read-only tools, draft, check the draft against the step's done
- * criteria (code checks), revise, and ask a runner for heavy parts. Wave 1: task drafts and discussion briefs.
+ * criteria (code checks), revise, and ask a runner for heavy parts. Wave 1 (1.63.0): task drafts and discussion
+ * briefs. Wave 2 (1.64.0): phase plans, agenda decks and ถาม AI on the task page.
  */
 
-/** The step kinds that run as a loop (wave 1). */
-export const STEP_KINDS = ['draft', 'brief'] as const
+/** The step kinds with their own switch and limits (department; a project may only lower them). */
+export const STEP_KINDS = ['draft', 'brief', 'phase_plan', 'deck'] as const
 export const StepKind = z.enum(STEP_KINDS)
 export type StepKind = z.infer<typeof StepKind>
+
+/** Every kind of run in the work log: the step kinds, and ถาม AI (a switch only; it runs on the secretary's limits). */
+export const STEP_RUN_KINDS = [...STEP_KINDS, 'ask'] as const
+export const StepRunKind = z.enum(STEP_RUN_KINDS)
+export type StepRunKind = z.infer<typeof StepRunKind>
 
 export const STEP_STEPS_MIN = 1
 export const STEP_STEPS_MAX = 100
@@ -43,6 +49,8 @@ export type StepKindSettings = z.infer<typeof StepKindSettings>
 export const STEP_KIND_DEFAULTS: Record<StepKind, StepKindSettings> = {
   draft: { enabled: true, maxSteps: 40, maxSeconds: 900, maxTokens: 1_000_000, checkRounds: 3 },
   brief: { enabled: true, maxSteps: 30, maxSeconds: 600, maxTokens: 800_000, checkRounds: 3 },
+  phase_plan: { enabled: true, maxSteps: 30, maxSeconds: 600, maxTokens: 800_000, checkRounds: 3 },
+  deck: { enabled: true, maxSteps: 20, maxSeconds: 480, maxTokens: 500_000, checkRounds: 2 },
 }
 
 /** A model the loop found cannot call tools: steps take the one-call path until an admin saves the settings again. */
@@ -53,6 +61,10 @@ export type StepNoTools = z.infer<typeof StepNoTools>
 export const StepAgentSettings = z.object({
   draft: StepKindSettings.default(STEP_KIND_DEFAULTS.draft),
   brief: StepKindSettings.default(STEP_KIND_DEFAULTS.brief),
+  phase_plan: StepKindSettings.default(STEP_KIND_DEFAULTS.phase_plan),
+  deck: StepKindSettings.default(STEP_KIND_DEFAULTS.deck),
+  /** ถาม AI looks things up step by step (on the secretary's limits); off: one call from the task's material. */
+  ask: z.boolean().default(true),
   /** Steps may hand heavy parts to a runner themselves (D8 as changed by the owner). */
   runners: z.boolean().default(true),
   /** Days a finished run keeps its work log (plan, steps, reasoning); then only its numbers are kept. */
@@ -80,6 +92,9 @@ const PROJECT_KIND_EMPTY: ProjectStepKind = { enabled: null, maxSteps: null, max
 export const ProjectStepAgent = z.object({
   draft: ProjectStepKind.default(PROJECT_KIND_EMPTY),
   brief: ProjectStepKind.default(PROJECT_KIND_EMPTY),
+  phase_plan: ProjectStepKind.default(PROJECT_KIND_EMPTY),
+  deck: ProjectStepKind.default(PROJECT_KIND_EMPTY),
+  ask: z.boolean().nullable().default(null),
   runners: z.boolean().nullable().default(null),
 })
 export type ProjectStepAgent = z.infer<typeof ProjectStepAgent>
@@ -96,6 +111,7 @@ export function projectStepAgentIssue(dept: StepAgentSettings, p: ProjectStepAge
     }
   }
   if (p.runners === true && !dept.runners) return 'above_department_limit'
+  if (p.ask === true && !dept.ask) return 'above_department_limit'
   return null
 }
 
@@ -111,6 +127,11 @@ export function effectiveStepKind(dept: StepAgentSettings, kind: StepKind, proje
     checkRounds: Math.min(d.checkRounds, p.checkRounds ?? d.checkRounds),
     runners: dept.runners && project?.runners !== false,
   }
+}
+
+/** Is ถาม AI a loop in this project? (The department's switch, which a project may only turn off.) */
+export function effectiveStepAsk(dept: StepAgentSettings, project?: ProjectStepAgent | null): boolean {
+  return dept.ask && project?.ask !== false
 }
 
 /** Where a step run is now. `fell_back`: it took the one-call path (`fallback` says why). */
@@ -142,7 +163,7 @@ export type StepRunStats = z.infer<typeof StepRunStats>
 /** A step run as the portal shows it (the work log). `trimmed`: older than the retention, only the numbers are kept. */
 export const StepRunView = z.object({
   id: z.string().uuid(),
-  kind: StepKind,
+  kind: StepRunKind,
   state: StepRunState,
   fallback: StepFallback.nullable(),
   plan: z.array(ChatPlanItem),
@@ -166,9 +187,13 @@ export type StepRunView = z.infer<typeof StepRunView>
 /** Payload of the live-only `ai_step.progress` event (to staff who can see the project; the department's for none). */
 export const StepProgress = z.object({
   runId: z.string().uuid(),
-  kind: StepKind,
+  kind: StepRunKind,
   taskId: z.string().uuid().nullable(),
   discussionId: z.string().uuid().nullable(),
+  /** A phase plan's work item (1.64.0). */
+  workItemId: z.string().uuid().nullable().default(null),
+  /** An agenda deck's agenda item (1.64.0). */
+  agendaItemId: z.string().uuid().nullable().default(null),
   state: StepRunState,
   phase: z.enum(['thinking', 'working', 'writing', 'checking', 'waiting', 'done']),
   plan: z.array(ChatPlanItem),

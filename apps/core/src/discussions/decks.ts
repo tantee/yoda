@@ -3,6 +3,7 @@ import {
   cleanSlide,
   DECK_DAILY_RUNS,
   DeckModelOutput,
+  DeckSource,
   deckWithheld,
   plainDeck,
   SlideModelOutput,
@@ -14,7 +15,6 @@ import {
   type DeckPlainReason,
   type DeckResponse,
   type DeckSave,
-  type DeckSource,
   type DeckVersionSummary,
   type DiscussionBrief,
   type Me,
@@ -26,7 +26,9 @@ import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import { recordAiFailure } from '../ai/failures.js'
-import { AiFailed, AiRefused, errorSummary, monthUsage } from '../ai/gateway.js'
+import { AiFailed, AiRefused, errorSummary, monthUsage, type BillingTarget } from '../ai/gateway.js'
+import { jsonValues } from '../ai/json-output.js'
+import { decideStep, recordFallback, runStep, type StepCite, type StepProfile } from '../ai/steps.js'
 import type { Db, Tx } from '../db/client.js'
 import { agendaDeckVersions, agendaItems, agendas, attachments, discussionResponses, discussions, people, projects, workItems } from '../db/schema.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
@@ -58,8 +60,8 @@ const TEXT_MAX = 4000
 const FILE_MAX = 2500
 const ENTRY_MAX = 1500
 const COMMENTS_MAX = 30
-/** A pending run older than this is taken as lost (a crashed worker): a new one may be asked for. */
-const PENDING_STALE_MS = 10 * 60_000
+/** A pending run older than this is taken as lost (a crashed worker): a new one may be asked for. Longer than a deck's step may run (1.64.0). */
+const PENDING_STALE_MS = 40 * 60_000
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
 /** Today in Asia/Bangkok, YYYY-MM-DD. */
@@ -364,7 +366,11 @@ export async function generateDeck(deps: DeckDeps, me: Me, itemId: string, req: 
   })
 }
 
+/** A person stopped the deck's step (1.64.0): recorded as `stopped`, the plain deck kept when there is none. */
+class DeckStopped extends Error {}
+
 function failureOf(err: unknown): { reason: DeckPlainReason; errorClass: string | null; failureId: string | null } {
+  if (err instanceof DeckStopped) return { reason: 'stopped', errorClass: null, failureId: null }
   if (err instanceof AiRefused) {
     return { reason: err.reason === 'budget_exceeded' ? 'budget' : err.reason === 'no_ai' ? 'no_ai' : 'unavailable', errorClass: err.errorClass, failureId: err.failureId }
   }
@@ -433,6 +439,27 @@ export async function runDeck(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' |
       })
       return
     }
+    // 1.64.0: a whole deck is an agentic step (current numbers and status, related items, knowledge; checked by code
+    // and revised); one call is the fallback. A one-slide rewrite stays one call.
+    const start = await decideStep(deps, 'deck', d.projectId, m.billing)
+    if (start.kind === 'loop') {
+      const sources = [...m.sources]
+      const end = await runStep(deps, deckProfile(item, d, m, sources, instruction), start.limits, { isFinalAttempt: true, signal: run.signal })
+      if (end.kind === 'cancelled') throw new DeckStopped()
+      if (end.kind === 'done') {
+        const deck = cleanDeck(end.value, sources, { ai: true })
+        if (!deck) throw new AiFailed('invalid_output')
+        await finish(async (ctx) => {
+          const withRelated = withRelatedDecisions({ ...deck, sources: citedSources(sources, deck.slides) }, await deckRelated(deps, d, false))
+          await addVersion(ctx.tx, itemId, { deck: withRelated, origin: 'ai', model: end.model, by: req.by })
+          await ctx.tx.update(agendaItems).set({ deckState: 'ready', deckReason: null, deckRequest: null, updatedAt: sql`now()` }).where(eq(agendaItems.id, itemId))
+        })
+        return
+      }
+      if (end.kind !== 'fallback') return
+    } else {
+      await recordFallback(db, 'deck', { agendaItemId: itemId }, d.projectId, start.reason)
+    }
     const { object, model } = await deps.ai.generateObject({
       job: 'draft',
       billing: m.billing,
@@ -453,7 +480,7 @@ export async function runDeck(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' |
   } catch (err) {
     const f = failureOf(err)
     console.warn(`agenda-deck ${itemId}: failed (${f.errorClass ?? 'unknown'}${f.failureId ? `, request ${f.failureId}` : ''}): ${errorSummary(err)}`)
-    if (!f.failureId && !(err instanceof AiFailed) && !(err instanceof AiRefused)) {
+    if (!f.failureId && !(err instanceof AiFailed) && !(err instanceof AiRefused) && !(err instanceof DeckStopped)) {
       f.failureId = await recordAiFailure(db, { feature: 'agenda-deck', job: 'draft', projectId: d.projectId }, { errorClass: 'internal', message: errorSummary(err) })
     }
     await finish(async (ctx, fresh) => {
@@ -465,6 +492,74 @@ export async function runDeck(deps: Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' |
         .set({ deckState: 'failed', deckReason: f.reason, deckFailClass: f.errorClass, deckFailureId: f.failureId, deckRequest: null, updatedAt: sql`now()` })
         .where(eq(agendaItems.id, itemId))
     })
+  }
+}
+
+/** What submit_result takes for a deck: the model's deck shape (the strict rules are the self-check's). */
+const DeckSubmit = DeckModelOutput.describe('The whole deck: title, subtitle and its slides in order.')
+
+const DECK_SLIDES_MIN = 5
+const DECK_SLIDES_MAX = 10
+
+/**
+ * The code checks of a deck (the self-check): 5 to 10 usable slides, the decision slide, and every cited source one
+ * the deck was given or a tool found (`sources` grows while the step works).
+ */
+export function checkDeck(input: unknown, sources: readonly DeckSource[]): { value: DeckModelOutput | null; problems: string[] } {
+  const parsed = DeckModelOutput.safeParse(input)
+  if (!parsed.success) {
+    const problems = parsed.error.issues.slice(0, 6).map((i) => `${i.path.join('.') || 'deck'}: ${i.message}`)
+    return { value: null, problems }
+  }
+  const v = parsed.data
+  const problems: string[] = []
+  const known = new Set(sources.map((s) => s.id))
+  const deck = cleanDeck(v, sources, { ai: true })
+  if (!deck) return { value: null, problems: ['The deck has fewer than 3 usable slides: give each slide a known layout, a title and its content.'] }
+  if (v.slides.length < DECK_SLIDES_MIN || v.slides.length > DECK_SLIDES_MAX) problems.push(`Give ${DECK_SLIDES_MIN} to ${DECK_SLIDES_MAX} slides (you gave ${v.slides.length}).`)
+  if (deck.slides.length < v.slides.length) problems.push(`${v.slides.length - deck.slides.length} slide(s) could not be used: each needs a known layout (${['title', 'bullets', 'options', 'table', 'diagram', 'image', 'recommendation', 'decision'].join(', ')}) and its content.`)
+  if (!deck.slides.some((s) => s.layout === 'decision')) problems.push('Add the "decision" slide: what the meeting is asked to decide.')
+  v.slides.forEach((s, i) => {
+    const unknown = [...new Set((s.bullets ?? []).map((b) => b.source?.trim()).filter((x): x is string => !!x && !known.has(x)))]
+    if (unknown.length) problems.push(`Slide ${i + 1} cites ${unknown.join(', ')}, which you were not given: cite a source from the material or a tool result, or none.`)
+  })
+  return { value: v, problems }
+}
+
+function deckProfile(item: AgendaItemRow, d: DiscussionRow, m: { material: string; lang: 'th' | 'en'; billing: BillingTarget }, sources: DeckSource[], instruction: string): StepProfile<DeckModelOutput> {
+  const cite: StepCite = (s) => {
+    const same = sources.find((x) => (s.entryId ? x.entryId === s.entryId : x.kind === (s.kind === 'knowledge' ? 'knowledge' : 'project') && x.title === s.title.slice(0, 200)))
+    if (same) return same.id
+    if (sources.length >= 60) return null
+    const src = DeckSource.parse({ id: `S${sources.length + 1}`, kind: s.kind === 'knowledge' ? 'knowledge' : 'project', title: s.title.slice(0, 200), entryId: s.entryId ?? null, department: !!s.department })
+    sources.push(src)
+    return src.id
+  }
+  return {
+    kind: 'deck',
+    subject: { agendaItemId: item.id },
+    projectId: d.projectId,
+    workItemId: d.workItemId,
+    billing: m.billing,
+    feature: 'agenda-deck',
+    system: [
+      deckSystem(m.lang).replace('Answer with JSON in the given shape', 'Hand the deck in with the submit_result tool, in the given shape'),
+      'Besides the material you may look things up: the project\'s current status (project_status), related work items and topics, knowledge and earlier decisions. Use them for current numbers and status instead of restating the agenda. A tool result you use gives its own source id: cite it.',
+    ].join('\n'),
+    prompt: `${m.material}${instruction}\n\nPrepare the deck for this agenda item.`,
+    // Meetings and their decks are staff-only.
+    requesterFacing: false,
+    maxOutputTokens: DECK_MAX_OUTPUT_TOKENS,
+    output: {
+      mode: 'object',
+      inputSchema: DeckSubmit,
+      check: async (input) => checkDeck(input, sources),
+      fromText: (text) => jsonValues(text).find((v) => v && typeof v === 'object' && 'slides' in (v as object)) ?? null,
+    },
+    question: false,
+    runner: null,
+    checkLabel: 'ตรวจสไลด์',
+    cite,
   }
 }
 

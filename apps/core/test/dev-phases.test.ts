@@ -169,7 +169,7 @@ describe('development phases', { timeout: 60_000 }, () => {
         model: 'm',
       })) as never,
     }
-    await runPhasePlan({ ...deps, ai }, { id })
+    await runPhasePlan({ ...deps, ai: ai as never }, { id })
     let v = await phasesOf(id)
     expect(v.plan).toMatchObject({ state: 'proposed', source: 'ai', reason: { en: 'The design names three phases' } })
     expect(v.phases.map((p) => [p.title, p.state, p.wait])).toEqual([
@@ -386,7 +386,7 @@ describe('development phases', { timeout: 60_000 }, () => {
       available: () => true,
       generateObject: (async () => ({ object: { split: true, phases: [{ title: 'หนึ่ง' }, { title: 'สอง' }], reasonTh: 'สองเฟส', reasonEn: 'two' }, model: 'm' })) as never,
     }
-    await runPhasePlan({ ...deps, ai }, { id })
+    await runPhasePlan({ ...deps, ai: ai as never }, { id })
     const v = await phasesOf(id)
     expect(v.plan).toMatchObject({ state: 'confirmed', source: 'ai' })
     expect(v.phases.map((x) => x.state)).toEqual(['running', 'waiting'])
@@ -396,7 +396,7 @@ describe('development phases', { timeout: 60_000 }, () => {
     const db = await testDb()
     const deps = (app as unknown as { deps: Parameters<typeof runPhasePlan>[0] }).deps
     const second = await designed(DESIGN)
-    await runPhasePlan({ ...deps, ai: { available: () => false, generateObject: (async () => { throw new Error('unused') }) as never } }, { id: second.id })
+    await runPhasePlan({ ...deps, ai: { available: () => false, generateObject: (async () => { throw new Error('unused') }) as never } as never }, { id: second.id })
     expect((await phasesOf(second.id)).plan).toMatchObject({ state: 'single' })
     expect(await latest(second.id, 'implement')).toMatchObject({ state: 'open' })
 

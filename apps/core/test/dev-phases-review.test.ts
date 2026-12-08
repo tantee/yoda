@@ -172,7 +172,7 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
         model: 'm',
       })) as never,
     }
-    await runPhasePlan({ ...deps(), ai }, { id })
+    await runPhasePlan({ ...deps(), ai: ai as never }, { id })
     const v = await phasesOf(id)
     expect(v.plan).toMatchObject({ state: 'proposed' })
     // The AI's separate phase on a shared one is not separate.
@@ -196,7 +196,7 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
       available: () => true,
       generateObject: (async () => ({ object: { split: true, phases: [{ title: 'หนึ่ง' }, { title: 'สอง' }], reasonTh: 'สองเฟส', reasonEn: 'two' }, model: 'm' })) as never,
     }
-    await runPhasePlan({ ...deps(), ai }, { id })
+    await runPhasePlan({ ...deps(), ai: ai as never }, { id })
     expect((await phasesOf(id)).plan).toMatchObject({ state: 'proposed' })
     const ev = (await timelineOf(app, pm, id)).filter((e) => e.type === 'work_item.phase_plan_proposed').at(-1)!
     expect(ev).toMatchObject({ reason: 'auto_dev_started' })

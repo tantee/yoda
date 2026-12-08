@@ -20,8 +20,10 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
 import { AiFailed, AiRefused, monthUsage } from '../ai/gateway.js'
+import { jsonValues } from '../ai/json-output.js'
+import { decideAsk, recordFallback, runStep, type StepCite, type StepDeps, type StepProfile } from '../ai/steps.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, knowledgeEntries, projects, taskAsks, taskBriefings, tasks, workItems } from '../db/schema.js'
+import { aiStepRuns, attachments, knowledgeEntries, projects, taskAsks, taskBriefings, tasks, workItems } from '../db/schema.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { restrictedRequest } from '../knowledge/capture.js'
 import { currentEntries, fence } from '../knowledge/context-pack.js'
@@ -430,7 +432,7 @@ const askError = (reason: string) => new HttpError(409, { error: 'invalid_state'
  * POST /tasks/:id/ask: one question about this task, answered from its briefing sources plus the knowledge entries
  * the question finds (those `me` may see). Staff tasks only; never for withheld items (D6).
  */
-export async function askTask(deps: BriefingDeps, me: Me, taskId: string, input: TaskAskInput): Promise<TaskAskResponse> {
+export async function askTask(deps: AskDeps, me: Me, taskId: string, input: TaskAskInput): Promise<TaskAskResponse> {
   const { db } = deps
   const m = await briefingMaterial(db, taskId)
   if ('withheld' in m || m.requester || !me.isStaff) throw askError('ask_unavailable')
@@ -465,6 +467,23 @@ export async function askTask(deps: BriefingDeps, me: Me, taskId: string, input:
     prompt = render()
   }
   try {
+    // 1.64.0: ถาม AI looks things up step by step like the secretary (its limits, its model), scoped to the task's
+    // project, and cites what it found; one call is the fallback.
+    const billing = { projectId: m.projectId }
+    const start = await decideAsk(deps, m.projectId, billing)
+    if (start.kind === 'loop') {
+      const [t] = await db.select({ workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, taskId))
+      const end = await runStep(deps, askProfile(m, t?.workItemId ?? null, prompt, sources), start.limits, { isFinalAttempt: true })
+      if (end.kind === 'done') {
+        const answer = cleanAnswer(end.value, sources)
+        if (!answer.answer.length) throw new AiFailed('empty_output')
+        const [run] = await db.select({ steps: aiStepRuns.steps }).from(aiStepRuns).where(eq(aiStepRuns.id, end.runId))
+        return { ...answer, left: Math.max(0, left), runId: end.runId, steps: run?.steps ?? [] }
+      }
+      if (end.kind !== 'fallback') throw new AiFailed('aborted')
+    } else {
+      await recordFallback(db, 'ask', { taskId }, m.projectId, start.reason)
+    }
     const { object } = await deps.ai.generateObject({
       job: 'fast',
       billing: { projectId: m.projectId },
@@ -477,9 +496,69 @@ export async function askTask(deps: BriefingDeps, me: Me, taskId: string, input:
     })
     const answer = cleanAnswer(object, sources)
     if (!answer.answer.length) throw new AiFailed('empty_output')
-    return { ...answer, left: Math.max(0, left) }
+    return { ...answer, left: Math.max(0, left), runId: null, steps: [] }
   } catch (err) {
     const reason = plainReasonOf(err)
     throw askError(reason === 'budget' ? 'budget_exceeded' : reason === 'failed' ? 'ai_failed' : 'ai_unavailable')
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// ถาม AI as an agentic step (1.64.0, docs/design/agentic-steps-proposal.md)
+
+export type AskDeps = BriefingDeps & StepDeps
+
+/** The code checks of an answer: something to read, and only sources it was given or a tool found. */
+export function checkAnswer(input: unknown, sources: readonly BriefingSource[]): { value: AskModelOutput | null; problems: string[] } {
+  const parsed = AskModelOutput.safeParse(input)
+  if (!parsed.success) return { value: null, problems: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.') || 'answer'}: ${i.message}`) }
+  const v = parsed.data
+  const known = new Set(sources.map((s) => s.id))
+  const problems: string[] = []
+  if (!v.answer.some((x) => x.trim())) problems.push('Write the answer: one to four short paragraphs.')
+  const unknown = v.sources.map((x) => x.trim()).filter((x) => x && !known.has(x))
+  if (unknown.length) problems.push(`You cite ${unknown.join(', ')}, which you were not given.`)
+  return { value: v, problems }
+}
+
+function askProfile(m: BriefingMaterial, workItemId: string | null, prompt: string, sources: BriefingSource[]): StepProfile<AskModelOutput> {
+  const cite: StepCite = (s) => {
+    // The page links knowledge entries; items and the project status are named in the answer's words instead.
+    if (s.kind !== 'knowledge' || !s.entryId) return null
+    const same = sources.find((x) => x.entryId === s.entryId)
+    if (same) return same.id
+    if (sources.length >= 40) return null
+    const src: BriefingSource = { id: `S${sources.length + 1}`, kind: 'knowledge', title: oneLine(s.title), key: null, attachmentId: null, entryId: s.entryId, department: !!s.department }
+    sources.push(src)
+    return src.id
+  }
+  return {
+    kind: 'ask',
+    subject: { taskId: m.taskId },
+    projectId: m.projectId,
+    workItemId,
+    billing: { projectId: m.projectId },
+    feature: 'task-ask',
+    system: [
+      askSystem(m.lang)
+        .replace('Answer with JSON in the given shape', 'Answer with the submit_result tool, in the given shape')
+        .replace('Answer only from the task and the sources.', 'Answer from the task, the sources and what your tools find in this project (knowledge, earlier decisions, related items, the code, the web).'),
+      'Look things up only when the task and its sources do not already answer; a short question needs few steps.',
+    ].join('\n'),
+    prompt,
+    // ถาม AI is for the staff doing the task (never offered on a requester's task).
+    requesterFacing: false,
+    maxOutputTokens: ASK_MAX_OUTPUT_TOKENS,
+    output: {
+      mode: 'object',
+      inputSchema: AskModelOutput,
+      check: async (input) => checkAnswer(input, sources),
+      fromText: (text) => jsonValues(text).find((v) => v && typeof v === 'object' && 'answer' in (v as object)) ?? null,
+    },
+    question: false,
+    runner: null,
+    checkLabel: 'ตรวจคำตอบ',
+    job: 'fast',
+    cite,
   }
 }

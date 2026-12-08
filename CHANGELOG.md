@@ -4,6 +4,31 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.64.0 — 2026-12-08
+
+**Agentic steps, wave 2: the phase plan, agenda slides and Ask AI are prepared step by step**, with the limits decided
+in [the proposal](docs/design/agentic-steps-proposal.md). Migration `0078_agentic_steps_wave2` (`ai_step_runs` gains
+the work item and agenda item a run works for, and the `phase_plan`, `deck` and `ask` kinds). Runners: no update
+needed.
+
+- **The phase plan.** The AI looks at the project (its current status, related work, knowledge and linked
+  repositories), proposes the phases, and Yoda checks the plan before people see it: a split has at least two phases,
+  each with scope, acceptance and test cases, depends only on earlier phases, and a phase going live on its own has a
+  feature flag. It revises up to 3 times (30 steps, 10 minutes, 800,000 tokens). Whoever may plan the item can stop
+  it; the item then goes on as one phase, says why, and can ask the AI again.
+- **Agenda slides.** A topic's deck pulls the project's current status and related work with tools, and every fact it
+  adds is cited as a source. Yoda checks 5–10 slides, the decision slide and that every cited source exists, and sends
+  it back up to 2 times (20 steps, 8 minutes, 500,000 tokens). Whoever may edit the agenda item can stop it; the
+  meeting keeps the plain deck. Rewriting one slide stays a single quick call.
+- **Ask AI on a task.** The answer may look things up first (knowledge, related work, the project's status), cites
+  the knowledge it used, and shows its steps under the answer. It uses the secretary's model and limits and is not
+  checked or stopped (it answers while you wait).
+- **The work log** shows under the phase plan and on the agenda slides page, live while the AI works.
+- **Settings.** System settings → AI → Step-by-step drafting has rows for the phase plan and slides and a switch for
+  Ask AI; a project may turn each off. The one-call path remains the fallback, as in 1.63.0.
+- **Fix.** AI calls made through the chat path (drafts, briefs, the secretary) were logged without their feature in
+  the AI call log; they now carry it, so the cost report splits them again.
+
 ## 1.63.0 — 2026-12-08
 
 **Agentic steps, wave 1: task drafts and discussion briefs are prepared step by step.** The owner approved the

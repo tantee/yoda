@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ChatStep } from './chat-agent.js'
 
 /**
  * Task views phase B (docs/design/task-views-proposal.md §5): the AI briefing (บรีฟงาน) and the task's ถาม AI panel.
@@ -178,11 +179,14 @@ export const TaskAskResponse = z.object({
   sources: z.array(BriefingSource),
   handoff: z.boolean(),
   left: z.number().int(),
+  /** 1.64.0: the AI looked things up step by step (the run in the work log; its steps, labels only). */
+  runId: z.string().uuid().nullable().default(null),
+  steps: z.array(ChatStep).default([]),
 })
 export type TaskAskResponse = z.infer<typeof TaskAskResponse>
 
 /** The model's answer trimmed for the page: paragraphs shortened, sources limited to those it was given. */
-export function cleanAnswer(raw: AskModelOutput, sources: readonly BriefingSource[]): Omit<TaskAskResponse, 'left'> {
+export function cleanAnswer(raw: AskModelOutput, sources: readonly BriefingSource[]): Omit<TaskAskResponse, 'left' | 'runId' | 'steps'> {
   const byId = new Map(sources.map((s) => [s.id, s]))
   const cited = [...new Set(raw.sources.map((s) => s.trim()))].map((id) => byId.get(id)).filter((s): s is BriefingSource => !!s)
   return { answer: texts(raw.answer, 1200, 6), sources: cited.slice(0, 6), handoff: raw.handoff }

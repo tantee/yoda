@@ -696,6 +696,8 @@ export class AiGateway {
     history?: ChatHistoryStats
     /** The task the run works for (the AI call log, 1.63.0). */
     taskId?: string | null
+    /** Who called, in the AI call log (1.64.0: chat runs logged no feature, so the cost report could not split them). */
+    feature?: string
     /**
      * Checked after each step: true ends the run there (an agentic step's result was accepted, or it now waits for a
      * runner, 1.63.0). No answer step follows and no text is required.
@@ -709,7 +711,7 @@ export class AiGateway {
     const { provider, model } = parseModelId(spec)
     const projectId = billedProject(input.billing)
     await this.guard(projectId, null, model, input.job)
-    const logInput = { job: input.job, projectId, taskId: input.taskId ?? null }
+    const logInput = { job: input.job, projectId, taskId: input.taskId ?? null, feature: input.feature ?? null }
     const startedAt = Date.now()
     const level = this.reasoningFor(input.job, input.reasoning)
     const runModel = level !== 'off' ? (models.reasoningModels?.[input.job] ?? lm) : lm

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useApi, useI18n } from '#imports'
-import { ASK_DAILY_LIMIT, ASK_HISTORY_TURNS, type BriefingSource, type TaskAskResponse } from '@yoda/shared'
+import { computed, nextTick, ref, useApi, useI18n, useLiveEvents } from '#imports'
+import { ASK_DAILY_LIMIT, ASK_HISTORY_TURNS, StepProgress, type BriefingSource, type ChatStep, type TaskAskResponse } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { VBottomSheet } from 'vuetify/components'
 import { SOURCE_ICONS, sourceLink } from '~/utils/taskView'
@@ -9,6 +9,8 @@ import { SOURCE_ICONS, sourceLink } from '~/utils/taskView'
  * ถาม AI (task views §3.4, phase B): a short chat that only knows this task: its briefing sources and the knowledge
  * the question finds. Answers are plain text with the sources they rest on; a question that needs the code or a long
  * look is handed to the agent task panel. A card in the side column; on a phone a floating button opens a sheet.
+ * 1.64.0: the AI looks things up step by step (knowledge, decisions, related items, the code): its steps show live
+ * while it works, and each answer keeps how many it took (open to see them).
  */
 const props = defineProps<{
   taskId: string
@@ -22,7 +24,7 @@ const { t } = useI18n()
 const api = useApi()
 const { smAndDown } = useDisplay()
 
-type Turn = { question: string; answer: string[]; sources: BriefingSource[]; handoff: boolean }
+type Turn = { question: string; answer: string[]; sources: BriefingSource[]; handoff: boolean; steps?: ChatStep[] }
 const turns = ref<Turn[]>([...(props.seed ?? [])])
 const question = ref('')
 const busy = ref(false)
@@ -30,6 +32,23 @@ const error = ref('')
 const left = ref<number | null>(null)
 const sheet = ref(false)
 const list = ref<HTMLElement | null>(null)
+/** The steps of the answer being prepared (live), and which answers show theirs. */
+const working = ref<ChatStep[]>([])
+const opened = ref<Set<number>>(new Set())
+const lastStep = computed(() => working.value.at(-1)?.label ?? null)
+
+useLiveEvents((e) => {
+  if (e.type !== 'ai_step.progress' || !busy.value) return
+  const p = StepProgress.safeParse(e.payload)
+  if (!p.success || p.data.kind !== 'ask' || p.data.taskId !== props.taskId) return
+  working.value = p.data.steps
+})
+function toggle(i: number) {
+  const next = new Set(opened.value)
+  if (next.has(i)) next.delete(i)
+  else next.add(i)
+  opened.value = next
+}
 
 const shownSuggestions = computed(() => {
   const own = (props.suggestions ?? []).filter(Boolean)
@@ -42,10 +61,11 @@ async function ask(text = question.value) {
   if (!q || busy.value) return
   busy.value = true
   error.value = ''
+  working.value = []
   const history = turns.value.slice(-ASK_HISTORY_TURNS).map(x => ({ question: x.question.slice(0, 500), answer: x.answer.join('\n\n').slice(0, 2000) }))
   try {
     const r = await api<TaskAskResponse>(`/tasks/${props.taskId}/ask`, { method: 'POST', body: { question: q.slice(0, 500), history } })
-    turns.value.push({ question: q, answer: r.answer, sources: r.sources, handoff: r.handoff })
+    turns.value.push({ question: q, answer: r.answer, sources: r.sources, handoff: r.handoff, steps: r.steps ?? [] })
     left.value = r.left
     question.value = ''
     await nextTick()
@@ -115,6 +135,14 @@ function handoff(q: string) {
                     </a>
                   </template>
                 </div>
+                <div v-if="x.steps?.length" class="ask__steps">
+                  <button type="button" class="ask__steps-toggle text-caption text-medium-emphasis" :aria-expanded="opened.has(i)" data-testid="ask-steps" @click="toggle(i)">
+                    <v-icon icon="mdi-magnify" size="14" aria-hidden="true" />{{ t('taskView.ask.steps', { n: x.steps.length }) }}
+                  </button>
+                  <ul v-if="opened.has(i)" class="ask__steps-list text-caption" data-testid="ask-steps-list">
+                    <li v-for="(st, k) in x.steps" :key="k">{{ st.label }}</li>
+                  </ul>
+                </div>
                 <v-btn
                   v-if="x.handoff"
                   size="small"
@@ -129,6 +157,9 @@ function handoff(q: string) {
             </div>
           </div>
           <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="ask-error">{{ error }}</v-alert>
+          <p v-if="busy" class="ask__working text-caption text-medium-emphasis" aria-live="polite" data-testid="ask-working">
+            <v-progress-circular indeterminate size="12" width="2" color="ai" class="mr-1" />{{ lastStep ? t('taskView.ask.working', { step: lastStep, n: working.length }) : t('taskView.ask.thinking') }}
+          </p>
           <form class="ask__form" @submit.prevent="ask()">
             <v-textarea
               v-model="question"
@@ -165,6 +196,10 @@ function handoff(q: string) {
 
 <style scoped>
 .ask { border-top: 3px solid rgb(var(--v-theme-ai)) !important; }
+.ask__steps { margin-top: 6px; }
+.ask__steps-toggle { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 0; cursor: pointer; }
+.ask__steps-list { margin: 4px 0 0; padding-left: 1.2em; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.ask__working { display: flex; align-items: center; margin: 6px 0; overflow-wrap: anywhere; }
 .ask__fab { position: fixed; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 5; }
 .ask__suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .ask__suggest :deep(.v-chip) { height: auto; min-height: 28px; white-space: normal; padding-block: 4px; }
