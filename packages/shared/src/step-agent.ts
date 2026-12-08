@@ -5,11 +5,12 @@ import { ChatPlanItem, ChatStep } from './chat-agent.js'
  * Agentic steps (1.63.0, docs/design/agentic-steps-proposal.md): the AI's preparing steps work step by step, like the
  * secretary and a runner do: plan, gather with read-only tools, draft, check the draft against the step's done
  * criteria (code checks), revise, and ask a runner for heavy parts. Wave 1 (1.63.0): task drafts and discussion
- * briefs. Wave 2 (1.64.0): phase plans, agenda decks and ถาม AI on the task page.
+ * briefs. Wave 2 (1.64.0): phase plans, agenda decks and ถาม AI on the task page. Wave 3 (1.65.0): the phase
+ * coordinator's re-plan.
  */
 
 /** The step kinds with their own switch and limits (department; a project may only lower them). */
-export const STEP_KINDS = ['draft', 'brief', 'phase_plan', 'deck'] as const
+export const STEP_KINDS = ['draft', 'brief', 'phase_plan', 'deck', 'replan'] as const
 export const StepKind = z.enum(STEP_KINDS)
 export type StepKind = z.infer<typeof StepKind>
 
@@ -51,6 +52,8 @@ export const STEP_KIND_DEFAULTS: Record<StepKind, StepKindSettings> = {
   brief: { enabled: true, maxSteps: 30, maxSeconds: 600, maxTokens: 800_000, checkRounds: 3 },
   phase_plan: { enabled: true, maxSteps: 30, maxSeconds: 600, maxTokens: 800_000, checkRounds: 3 },
   deck: { enabled: true, maxSteps: 20, maxSeconds: 480, maxTokens: 500_000, checkRounds: 2 },
+  /** Wave 3 (1.65.0): the phase coordinator's re-plan. */
+  replan: { enabled: true, maxSteps: 25, maxSeconds: 480, maxTokens: 500_000, checkRounds: 2 },
 }
 
 /** A model the loop found cannot call tools: steps take the one-call path until an admin saves the settings again. */
@@ -63,6 +66,7 @@ export const StepAgentSettings = z.object({
   brief: StepKindSettings.default(STEP_KIND_DEFAULTS.brief),
   phase_plan: StepKindSettings.default(STEP_KIND_DEFAULTS.phase_plan),
   deck: StepKindSettings.default(STEP_KIND_DEFAULTS.deck),
+  replan: StepKindSettings.default(STEP_KIND_DEFAULTS.replan),
   /** ถาม AI looks things up step by step (on the secretary's limits); off: one call from the task's material. */
   ask: z.boolean().default(true),
   /** Steps may hand heavy parts to a runner themselves (D8 as changed by the owner). */
@@ -94,6 +98,7 @@ export const ProjectStepAgent = z.object({
   brief: ProjectStepKind.default(PROJECT_KIND_EMPTY),
   phase_plan: ProjectStepKind.default(PROJECT_KIND_EMPTY),
   deck: ProjectStepKind.default(PROJECT_KIND_EMPTY),
+  replan: ProjectStepKind.default(PROJECT_KIND_EMPTY),
   ask: z.boolean().nullable().default(null),
   runners: z.boolean().nullable().default(null),
 })

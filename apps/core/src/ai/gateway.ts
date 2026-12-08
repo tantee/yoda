@@ -696,6 +696,8 @@ export class AiGateway {
     history?: ChatHistoryStats
     /** The task the run works for (the AI call log, 1.63.0). */
     taskId?: string | null
+    /** The work item it works for (the AI call log; the coordinator's spend counts it, 1.65.0). */
+    workItemId?: string | null
     /** Who called, in the AI call log (1.64.0: chat runs logged no feature, so the cost report could not split them). */
     feature?: string
     /**
@@ -711,7 +713,7 @@ export class AiGateway {
     const { provider, model } = parseModelId(spec)
     const projectId = billedProject(input.billing)
     await this.guard(projectId, null, model, input.job)
-    const logInput = { job: input.job, projectId, taskId: input.taskId ?? null, feature: input.feature ?? null }
+    const logInput = { job: input.job, projectId, taskId: input.taskId ?? null, workItemId: input.workItemId ?? null, feature: input.feature ?? null }
     const startedAt = Date.now()
     const level = this.reasoningFor(input.job, input.reasoning)
     const runModel = level !== 'off' ? (models.reasoningModels?.[input.job] ?? lm) : lm
@@ -1053,6 +1055,17 @@ export class AiGateway {
     const leftUsd = await this.budgetLeft(billedProject(billing))
     if (leftUsd === null || estimateUsd === null) return { covered: true, estimateUsd, leftUsd }
     return { covered: leftUsd >= estimateUsd, estimateUsd, leftUsd }
+  }
+
+  /**
+   * About what one token of a loop on `job` costs (the same 90/10 input/output mix as `coversLoop`), in USD; null for a
+   * free or unpriced model. A coordinator re-plan fits its tokens to the item's spend cap with it (1.65.0).
+   */
+  usdPerToken(job: 'fast' | 'draft'): number | null {
+    const spec = this.deps.models.ids[job]
+    if (!spec || this.deps.models.free?.[job]) return null
+    const est = costOf(parseModelId(spec).model, 900_000, 100_000)
+    return est === null || est === undefined ? null : Number(est) / 1_000_000
   }
 
   /** The job's model id as configured (`provider:model`), for the step loop's tool-support memory. */

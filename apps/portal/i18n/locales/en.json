@@ -7324,7 +7324,8 @@
         "skipped": {
           "limit": "Did not propose a re-plan: this item was re-planned twice already ({what})",
           "no_ai": "Did not propose a re-plan: no AI answer ({what})",
-          "no_one": "Did not propose a re-plan: no PM or SA to ask ({what})"
+          "no_one": "Did not propose a re-plan: no PM or SA to ask ({what})",
+          "stopped": "Did not propose a re-plan: a planner stopped the AI ({what})"
         }
       },
       "merge_order": "Merge order: {order} ({ready} ready, {waiting} waiting)",
@@ -7858,7 +7859,8 @@
       "brief": "Preparing the brief",
       "phase_plan": "Planning the phases",
       "deck": "Preparing the slides",
-      "ask": "Answering"
+      "ask": "Answering",
+      "replan": "Re-planning the phases"
     },
     "state": {
       "running": "Working",
@@ -7892,7 +7894,8 @@
       "draft": "Task drafts",
       "brief": "Decision briefs",
       "phase_plan": "Phase plans",
-      "deck": "Agenda slides"
+      "deck": "Agenda slides",
+      "replan": "Coordinator re-plans"
     },
     "enabled": "Step-by-step drafting",
     "useDepartment": "The department's ({value})",

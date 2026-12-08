@@ -69,7 +69,7 @@ async function projectOk(db: Db, projectId: string): Promise<boolean> {
 }
 
 /** Items of the project the AI may read: not sensitive defects, not restricted requests (patient data, access). */
-async function readableItems(db: Db, rows: (typeof workItems.$inferSelect)[]): Promise<(typeof workItems.$inferSelect)[]> {
+export async function readableItems(db: Db, rows: (typeof workItems.$inferSelect)[]): Promise<(typeof workItems.$inferSelect)[]> {
   if (!rows.length) return []
   const sensitive = await sensitiveDefectIds(db, rows.map((r) => r.id))
   const out: (typeof workItems.$inferSelect)[] = []
@@ -158,7 +158,7 @@ export async function stepTools(deps: StepToolDeps, scope: StepToolScope): Promi
         const done = await db
           .select({ key: tasks.templateTaskKey, stepKey: tasks.stepKey, result: tasks.result })
           .from(tasks)
-          .where(and(eq(tasks.workItemId, workItemId), eq(tasks.state, 'done')))
+          .where(and(eq(tasks.workItemId, workItemId), eq(tasks.state, 'accepted')))
           .orderBy(desc(tasks.updatedAt))
           .limit(12)
         return {

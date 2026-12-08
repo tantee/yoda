@@ -363,13 +363,24 @@ export class StepTracker {
   }
 
   /** Writes the log so far (a page opened mid-run shows it). Best effort. */
+  /**
+   * Called when a log write finds the run stopped by a person: a Stop made in another process (the stop route aborts
+   * only the loops of its own process) ends this loop at its next write, not when the run ends (PR #141 review L3).
+   */
+  onCancelled: (() => void) | null = null
+
   async flush(): Promise<void> {
     this.flushedAt = Date.now()
     try {
-      await this.deps.db
+      const written = await this.deps.db
         .update(aiStepRuns)
         .set({ ...this.log(false), updatedAt: sql`now()` })
         .where(and(eq(aiStepRuns.id, this.run.id), eq(aiStepRuns.state, 'running')))
+        .returning({ id: aiStepRuns.id })
+      if (!written.length && this.onCancelled) {
+        const [row] = await this.deps.db.select({ state: aiStepRuns.state }).from(aiStepRuns).where(eq(aiStepRuns.id, this.run.id))
+        if (row?.state === 'cancelled') this.onCancelled()
+      }
     } catch {
       // the final write records it
     }
@@ -439,6 +450,8 @@ export type StepProfile<T> = {
    * lookups are logged as theirs. None for a background step (its progress goes to the project's staff).
    */
   actorId?: string | null
+  /** Read-only tools of this step alone (the re-plan's read_phase, 1.65.0), added to the shared ones. */
+  tools?: ToolSet
 }
 
 /** Something a tool found, offered as a citable source: returns its id, or null when it cannot be cited. */
@@ -446,7 +459,7 @@ export type StepCite = (s: { kind: 'knowledge' | 'item' | 'project'; title: stri
 
 /** What a step makes, in the words of its prompts. */
 export function stepWhat(kind: StepRunKind): string {
-  return ({ draft: 'draft', brief: 'decision brief', phase_plan: 'phase plan', deck: 'deck', ask: 'answer' } as const)[kind]
+  return ({ draft: 'draft', brief: 'decision brief', phase_plan: 'phase plan', deck: 'deck', replan: 're-plan', ask: 'answer' } as const)[kind]
 }
 
 /** What a run ends with. */
@@ -684,9 +697,9 @@ export type StepStart =
   | { kind: 'fallback'; reason: StepFallback }
 
 /** Whether a step runs as a loop, or why it takes the one-call path. */
-export async function decideStep(deps: Pick<StepDeps, 'db' | 'ai'>, kind: StepKind, projectId: string | null, billing: BillingTarget): Promise<StepStart> {
+export async function decideStep(deps: Pick<StepDeps, 'db' | 'ai'>, kind: StepKind, projectId: string | null, billing: BillingTarget, job: 'draft' | 'fast' = 'draft'): Promise<StepStart> {
   const { limits, dept } = await stepLimits(deps.db, kind, projectId)
-  return decideWith(deps, kind, limits, dept, billing, 'draft')
+  return decideWith(deps, kind, limits, dept, billing, job)
 }
 
 /**
@@ -813,6 +826,7 @@ async function loop<T>(
   )
   const stopper = new AbortController()
   live.set(row.id, stopper)
+  tracker.onCancelled = () => stopper.abort()
   // The heartbeat a takeover looks for (re-review A): a live loop is never taken for a dead one.
   const heartbeat = setInterval(() => void tracker.flush(), HEARTBEAT_MS)
   heartbeat.unref?.()
@@ -831,7 +845,7 @@ async function loop<T>(
       actorId: p.actorId ?? null,
       signal,
     })
-    const tools: ToolSet = { ...gather, ...planTool((items) => tracker.setPlan(items)) }
+    const tools: ToolSet = { ...gather, ...p.tools, ...planTool((items) => tracker.setPlan(items)) }
     if (p.question) {
       tools.ask_question = tool({
         description: 'Ask the team ONE question (at most once per draft) about a fact no tool can find and the draft cannot be right without. You still write the draft with an assumption.',
@@ -882,6 +896,7 @@ async function loop<T>(
           job: p.job ?? 'draft',
           billing: p.billing,
           taskId: p.subject.taskId ?? null,
+          workItemId: p.workItemId,
           system,
           messages: state.messages,
           tools,

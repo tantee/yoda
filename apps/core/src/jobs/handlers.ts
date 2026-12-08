@@ -111,7 +111,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('phase-sync', (run) => runPhaseSync(deps, run))
   // The phase coordinator, phase A (watch): a tick per item after a phase changes, a sweep every 10 minutes, the digest.
   await deps.jobs.work('coordinator-tick', async (run) => {
-    await coordinatorTick(deps, run.id)
+    // The job's signal ends a re-plan working step by step when the job expires or the worker stops (1.65.0).
+    await coordinatorTick(deps, run.id, new Date(), run.signal)
   })
   await deps.jobs.work('coordinator-sweep', async () => {
     await coordinatorSweep(deps)

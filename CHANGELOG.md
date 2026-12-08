@@ -4,6 +4,27 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.65.0 — 2026-12-08
+
+**Agentic steps, wave 3: the coordinator's re-plan works step by step**, with the limits decided in
+[the proposal](docs/design/agentic-steps-proposal.md) (25 steps, 8 minutes, 500,000 tokens, 2 check rounds).
+Migration `0079_agentic_steps_wave3` (the `replan` kind of the AI work log). Runners: no update needed.
+
+- **A better-informed re-plan.** When a phase's code result names new work, or a phase is split or sent back, the
+  coordinator's AI can now read that phase in depth before it proposes anything: its code results, why it was sent
+  back, the independent review's findings and its merge request (state, checks, changed files), plus the project's
+  work items, knowledge and code. Yoda checks the proposal against the plan's own rules (every live phase once,
+  started phases unchanged and in order, dependencies before the phases that need them, a change and a reason for the
+  PM) and sends it back up to 2 times; the PM still decides as before.
+- **The work log** shows in the coordinator panel while the AI works. Whoever may plan the item can stop it; the
+  re-plan is then dropped (logged as stopped) and the plan stays as it is.
+- **Settings.** System settings → AI → Step-by-step drafting has a row for coordinator re-plans; a project may turn
+  it off or lower its limits. It runs on the draft model (quality first); the one-call re-plan stays the fallback.
+  Its cost counts in the coordinator's spend caps, and it works within what the cap has left.
+- **Fixes.** A re-plan whose run was cut off (a deploy, a crash) is picked up again instead of being lost. Stopping
+  any step-by-step AI work now takes effect within about a minute even when it runs on another server. The AI's
+  "read a work item" lookup returned no task results since 1.63.0; it now reads them.
+
 ## 1.64.0 — 2026-12-08
 
 **Agentic steps, wave 2: the phase plan, agenda slides and Ask AI are prepared step by step**, with the limits decided

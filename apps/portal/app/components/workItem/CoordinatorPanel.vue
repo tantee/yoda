@@ -136,6 +136,8 @@ function openPause() {
       @answer="answer"
       @forward="forward"
     />
+    <!-- The coordinator's re-plan as it works step by step (1.65.0); a planner may stop it. -->
+    <AiWorkLog v-if="view?.applies" :work-item-id="workItemId" kind="replan" :can-stop="view.canControl" class="mt-3" @ended="load" />
     <AppDialog v-model="holdOpen" :title="t('coordinator.holdTitle')" size="form" :busy="busy" data-testid="coordinator-hold-dialog">
       <p class="text-body-2 mb-3">{{ t('coordinator.holdHint') }}</p>
       <v-textarea v-model="holdReason" :label="t('coordinator.pauseReason')" rows="2" counter="500" maxlength="500" auto-grow />
