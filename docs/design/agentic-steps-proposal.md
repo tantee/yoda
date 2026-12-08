@@ -98,7 +98,7 @@ One loop for every agentic step, built on `AiGateway.chat` and the pieces the se
 ```
  plan ──► gather (tools) ──► draft ──► self-check ──► ok ──► submit
    ▲                                      │
-   └────────── revise (≤ 3 rounds)  ◄──────┘  problems found
+   └────────── revise (≤ 3 rounds) ◄──────┘  problems found
                                           │
                                           └─► truly missing → ask one question (on the draft)
 ```
