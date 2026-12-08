@@ -296,7 +296,7 @@ ships with task drafts in wave 1; discussion briefs and later steps get it in th
 | --- | --- |
 | Cost grows several times on drafts and briefs (accepted: quality first) | Per-type limits, `budget_low` only when the budget cannot pay, 80 % alerts to admins, the cost report by feature; a switch per step kind and per project. |
 | Slower drafts (from ~30 s to several minutes) | The work log makes the wait visible; people can stop and write; drafts are background jobs already. |
-| Data leak through tools (noAi, other projects, requesters) | Scoping fixed by the runner, filters inside each tool, tests per rule (§10). |
+| Data leak through tools (noAi, other projects, requesters) | Scoping fixed by the step loop, filters inside each tool, tests per rule (§10). |
 | Prompt injection from repo / web / knowledge | Read-only tools, fenced data, a person reviews every output. |
 | Provider differences (no tools, tool calls in reasoning, JSON quirks) | `toolUse` per model, `provider_quirk` list, one-call fallback; `submit_result` avoids JSON mode. |
 | Job time limit | `runSeconds` budget per run; the hard stop already exists. |
