@@ -134,6 +134,13 @@ export type ChatResult = {
    * `text` is what the model wrote along the way. The caller says so under the answer.
    */
   truncated: boolean
+  /**
+   * The run's own messages (assistant turns and tool results), for a caller that continues the conversation later
+   * (an agentic step that waits for a runner, or revises after its self-check, 1.63.0). Empty for a partial result.
+   */
+  messages: ModelMessage[]
+  /** The caller's `endWhen` ended the run after a step (no answer text is needed). */
+  endedEarly: boolean
 }
 
 /** Tool results older than the last `TOOL_RESULTS_KEPT` steps are cut to this many characters (agentic runs). */
@@ -687,6 +694,13 @@ export class AiGateway {
     onEvent?: (e: ChatEvent) => void
     /** What the caller sent of the conversation history, for the AI call log and the failure log. */
     history?: ChatHistoryStats
+    /** The task the run works for (the AI call log, 1.63.0). */
+    taskId?: string | null
+    /**
+     * Checked after each step: true ends the run there (an agentic step's result was accepted, or it now waits for a
+     * runner, 1.63.0). No answer step follows and no text is required.
+     */
+    endWhen?: () => boolean
   }, me: symbol): Promise<ChatResult> {
     const { models } = this.deps
     const spec = models.ids[input.job]
@@ -695,7 +709,7 @@ export class AiGateway {
     const { provider, model } = parseModelId(spec)
     const projectId = billedProject(input.billing)
     await this.guard(projectId, null, model, input.job)
-    const logInput = { job: input.job, projectId, taskId: null }
+    const logInput = { job: input.job, projectId, taskId: input.taskId ?? null }
     const startedAt = Date.now()
     const level = this.reasoningFor(input.job, input.reasoning)
     const runModel = level !== 'off' ? (models.reasoningModels?.[input.job] ?? lm) : lm
@@ -774,7 +788,9 @@ export class AiGateway {
         messages: input.messages,
         tools: input.tools,
         // With limits, one more step than the tool budget: the last one answers with tools off.
-        stopWhen: isStepCount(Math.max(1, input.maxSteps) + (limits ? 1 : 0)),
+        stopWhen: input.endWhen
+          ? [isStepCount(Math.max(1, input.maxSteps) + (limits ? 1 : 0)), () => input.endWhen!()]
+          : isStepCount(Math.max(1, input.maxSteps) + (limits ? 1 : 0)),
         maxOutputTokens: outputLimit(input.maxOutputTokens, level),
         maxRetries: 1,
         abortSignal: signal,
@@ -859,6 +875,8 @@ export class AiGateway {
         failure,
         failureId: null,
         truncated: false,
+        messages: [],
+        endedEarly: false,
       })
       // Long past its time limit (a hung tool or provider): stopped; the caller answers with what is left, from
       // the plan, and the run is in the failure log.
@@ -890,10 +908,11 @@ export class AiGateway {
     // Cut at the output limit: the answer is there but incomplete.
     let truncated = !!text.trim() && summaries.at(-1)?.finish === 'length'
     let answerStep: string | null = null
+    const endedEarly = !!input.endWhen?.()
     // The run ended without an answer (a step that only reasoned until the output limit, an empty last step, tool
     // calls at the step limit): one more step, tools off and thinking at its lowest, answers from what the run has.
     // Never past the AI budget.
-    if (!text.trim() && (stop as ChatStopReason) !== 'budget_limit') {
+    if (!text.trim() && !endedEarly && (stop as ChatStopReason) !== 'budget_limit') {
       const kind = models.reasoningKinds?.[input.job]
       const answerLevel: ReasoningLevel = level === 'off' ? 'off' : 'low'
       const extra = await this.answerStep({
@@ -922,17 +941,18 @@ export class AiGateway {
       if (extra.text.trim()) {
         text = extra.text
         truncated = extra.summary?.finish === 'length'
+        responseMessages = [...withoutEmptyTail(responseMessages), { role: 'assistant', content: extra.text }]
       }
     }
     // Still nothing: what the model wrote along the way is a partial answer, never a generic failure.
-    if (!text.trim() && earlierText) {
+    if (!text.trim() && earlierText && !endedEarly) {
       text = earlierText
       truncated = true
     }
     const ms = Date.now() - startedAt
     const run = { durationMs: ms, steps: stepCount, stopReason: stop, history: input.history ?? null }
     // A run a limit cut short may end without text (the caller says what is left); otherwise no text is a failure.
-    if (!text.trim() && (!limits || stop === 'answered')) {
+    if (!text.trim() && !endedEarly && (!limits || stop === 'answered')) {
       await this.log(logInput, provider, model, inTok, outTok, false, 'empty_output', run)
       const why = runDiagnostics({
         steps: summaries,
@@ -948,7 +968,7 @@ export class AiGateway {
     }
     await this.log(logInput, provider, model, inTok, outTok, true, null, run)
     await this.warnIfNeeded(projectId, null)
-    return { text, steps: stepCount, toolCalls, model, stop, usage: { inputTokens: inTok, outputTokens: outTok }, ms, reasoning: level, failure: null, failureId: null, truncated }
+    return { text, steps: stepCount, toolCalls, model, stop, usage: { inputTokens: inTok, outputTokens: outTok }, ms, reasoning: level, failure: null, failureId: null, truncated, messages: responseMessages, endedEarly }
   }
 
   /**
@@ -1016,6 +1036,26 @@ export class AiGateway {
   private async budgetLeft(projectId: string | null): Promise<number | null> {
     const usage = projectId ? await monthUsage(this.deps.db, projectId) : await departmentMonthUsage(this.deps.db)
     return usage.budgetUsd === null ? null : Math.max(0, usage.budgetUsd - usage.costUsd)
+  }
+
+  /**
+   * Whether the budget that pays for a call can cover an agentic step of `tokens` (input + output) on `job`'s model
+   * (1.63.0, D5): false only when the remaining budget is below that estimate. No budget, a free model or an unpriced
+   * one (refused anyway on a budgeted project) count as covered. The estimate takes nine tenths of the tokens as input.
+   */
+  async coversLoop(billing: BillingTarget, job: 'fast' | 'draft', tokens: number): Promise<{ covered: boolean; estimateUsd: number | null; leftUsd: number | null }> {
+    const spec = this.deps.models.ids[job]
+    if (!spec || this.deps.models.free?.[job]) return { covered: true, estimateUsd: null, leftUsd: null }
+    const est = costOf(parseModelId(spec).model, Math.round(tokens * 0.9), Math.round(tokens * 0.1))
+    const estimateUsd = est === null || est === undefined ? null : Number(est)
+    const leftUsd = await this.budgetLeft(billedProject(billing))
+    if (leftUsd === null || estimateUsd === null) return { covered: true, estimateUsd, leftUsd }
+    return { covered: leftUsd >= estimateUsd, estimateUsd, leftUsd }
+  }
+
+  /** The job's model id as configured (`provider:model`), for the step loop's tool-support memory. */
+  modelId(job: 'fast' | 'draft'): string | null {
+    return this.deps.models.ids[job] ?? null
   }
 
   /** The fast job's provider has its own web search tool (Anthropic, OpenAI, OpenRouter). */

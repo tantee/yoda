@@ -11,7 +11,7 @@ import { draftView, draftViewData, taskDefinition } from '../src/work/engine.js'
 import { InlineJobQueue, type JobName } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { textStream } from './ai-mocks.js'
-import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
+import { mockModels, oneCallSteps, resetDb, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
 const DRAFT = '# ข้อกำหนด\n\n- DRAFT-REQUIREMENTS-TEXT'
@@ -58,6 +58,8 @@ async function boot(models: ModelSet, jobs: InlineJobQueue = new InlineJobQueue(
   const db = await testDb()
   queue = jobs
   app = await makeApp({ ai: new AiGateway({ db, bus: new LiveBus(), models, config: testConfig() }), jobs })
+  // This suite tests the one-call drafter (the loop's fallback); the loop is in agentic-steps.test.ts.
+  await oneCallSteps(db)
   admin = await login(app, 'boss', { staff: true })
   pm = await login(app, 'pm', { staff: true })
   ba = await login(app, 'ba', { staff: true })

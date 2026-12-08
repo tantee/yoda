@@ -177,6 +177,14 @@ const KINDS: Record<string, { kind: string; generic: string }> = {
   ask_intake_question: { kind: 'intake', generic: 'ถามรายละเอียดเพิ่ม' },
   intake_summary: { kind: 'intake', generic: 'สรุปคำขอ' },
   cancel_intake: { kind: 'intake', generic: 'ยกเลิกคำขอ' },
+  // Agentic steps (1.63.0).
+  past_decisions: { kind: 'knowledge', generic: 'ดูการตัดสินใจที่ผ่านมา' },
+  related_items: { kind: 'work', generic: 'ค้นงานที่เกี่ยวข้อง' },
+  read_item: { kind: 'work', generic: 'อ่านงานที่เกี่ยวข้อง' },
+  related_discussions: { kind: 'discussion', generic: 'ค้นประเด็นหารือที่เกี่ยวข้อง' },
+  ask_runner: { kind: 'runner', generic: 'ขอให้ runner ช่วย' },
+  ask_question: { kind: 'question', generic: 'ตั้งคำถาม' },
+  submit_result: { kind: 'check', generic: 'ส่งร่างให้ตรวจ' },
 }
 
 /**
@@ -209,6 +217,16 @@ export function stepLabel(name: string, input: unknown, generic = false): { kind
         return `ค้นหาโครงการ: ${str(i.query ?? i.name)}`
       case 'propose_agent_task':
         return `ส่งงานให้ runner: ${str(i.goal, 60)}`
+      case 'past_decisions':
+        return `ดูการตัดสินใจที่ผ่านมา: ${str(i.query)}`
+      case 'related_items':
+        return `ค้นงานที่เกี่ยวข้อง: ${str(i.query)}`
+      case 'related_discussions':
+        return `ค้นประเด็นหารือ: ${str(i.query)}`
+      case 'ask_runner':
+        return `ขอให้ runner ช่วย: ${str(i.goal, 60)}`
+      case 'ask_question':
+        return `ตั้งคำถาม: ${str(i.question, 60)}`
       default:
         return k.generic
     }

@@ -70,7 +70,7 @@ export function votersByOption(responses: readonly DiscussionResponse[]): Record
   return out
 }
 
-const FAIL_REASONS = ['no_ai', 'budget_exceeded', 'ai_unavailable', 'ai_failed']
+const FAIL_REASONS = ['ai_stopped', 'no_ai', 'budget_exceeded', 'ai_unavailable', 'ai_failed']
 
 /**
  * What an admin sees under a failed AI brief (1.54.1): the AI failure log's class as a short label key

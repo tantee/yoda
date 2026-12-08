@@ -1,5 +1,5 @@
 import type { Me } from '@yoda/shared'
-import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch } from '@yoda/shared'
+import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, projectStepAgentIssue } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -12,6 +12,7 @@ import { moveWorkItems } from '../projects/move.js'
 import { normaliseMemberRoles } from '../projects/shared-space.js'
 import { nameTaken } from '../secretary/project-tools.js'
 import { chatAgentLimits } from '../secretary/agentic.js'
+import { departmentStepAgent } from '../ai/steps.js'
 import { canSeeProject, listTemplates } from '../work/queries.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { actorOf } from './admin-settings.js'
@@ -44,6 +45,7 @@ const toProject = (row: ProjectRow): Project =>
     clinical: row.clinical,
     workflowSettings: row.workflowSettings,
     chatAgent: row.chatAgent,
+    stepAgent: ProjectStepAgent.parse(row.stepAgent ?? {}),
     createdAt: row.createdAt.toISOString(),
   })
 
@@ -358,6 +360,11 @@ export function projectRoutes(app: FastifyInstance): void {
           (c.reasoning !== null && REASONING_LEVELS.indexOf(c.reasoning) > REASONING_LEVELS.indexOf(dept.reasoning))
         if (above) throw new HttpError(422, { error: 'bad_request', reason: 'above_department_limit' })
         set.chatAgent = c
+      }
+      // Agentic steps (1.63.0): the PM or an admin may turn a step or runner delegation off, or lower a limit.
+      if (patch.stepAgent !== undefined) {
+        if (projectStepAgentIssue(await departmentStepAgent(tx), patch.stepAgent)) throw new HttpError(422, { error: 'bad_request', reason: 'above_department_limit' })
+        set.stepAgent = patch.stepAgent
       }
       if (patch.aiBudgetUsd !== undefined) {
         set.aiBudgetUsd = patch.aiBudgetUsd === null ? null : patch.aiBudgetUsd.toFixed(2)

@@ -135,6 +135,15 @@ import {
   type ChatAgentSettings,
   type ChatTrace,
   type ProjectChatAgent,
+  type ProjectStepAgent,
+  type StepAgentSettings,
+  type ChatPlanItem as StepPlanItem,
+  type ChatStep as StepLogStep,
+  type StepQuestion,
+  type StepRunStats,
+  StepFallback,
+  StepKind,
+  StepRunState,
   type ProjectCoordinator,
   type DepartmentCoordinator,
   type CoordinatorParams,
@@ -202,6 +211,8 @@ export const projects = pgTable(
     workflowSettings: jsonb('workflow_settings').$type<ProjectWorkflowSettings>().notNull().default(sql`'{"disabled":[],"defaults":{}}'::jsonb`),
     /** The secretary's limits for the project (1.41.0, its PM): each null = the department's, never above it. */
     chatAgent: jsonb('chat_agent').$type<ProjectChatAgent>().notNull().default(sql`'{"maxSteps":null,"maxSeconds":null,"maxTokens":null,"reasoning":null}'::jsonb`),
+    /** Agentic steps for the project (1.63.0, its PM): `{}` = the department's; only off or lower (ProjectStepAgent). */
+    stepAgent: jsonb('step_agent').$type<Partial<ProjectStepAgent>>().notNull().default(sql`'{}'::jsonb`),
     /** The phase coordinator (phase A): on per project, off by default (D4), and its caps per item (null = the department's). */
     coordinator: jsonb('coordinator').$type<ProjectCoordinator>().notNull().default(sql`'{"enabled":false,"capUsd":null,"capRunnerMinutes":null}'::jsonb`),
     createdBy: uuid('created_by').references(() => people.id),
@@ -1347,6 +1358,8 @@ export const departmentSettings = pgTable(
     workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
     /** The secretary's agentic limits per reply (1.41.0): most tool steps and seconds, and the reasoning level. */
     chatAgent: jsonb('chat_agent').$type<ChatAgentSettings>().notNull().default(sql`'{"maxSteps":30,"maxSeconds":240,"maxTokens":200000,"reasoning":"medium"}'::jsonb`),
+    /** Agentic steps (1.63.0, admins): `{}` reads as the defaults (StepAgentSettings). */
+    stepAgent: jsonb('step_agent').$type<Partial<StepAgentSettings>>().notNull().default(sql`'{}'::jsonb`),
     /** The phase coordinator (D6): the kill switch and the default caps per item. */
     coordinator: jsonb('coordinator').$type<DepartmentCoordinator>().notNull().default(sql`'{"killSwitch":false,"capUsd":15,"capRunnerMinutes":600}'::jsonb`),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
@@ -1993,6 +2006,8 @@ export const agentTasks = pgTable(
     conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
     /** The meeting it is about (agenda / minutes presets). */
     agendaId: uuid('agenda_id').references(() => agendas.id, { onDelete: 'set null' }),
+    /** A preparing step asked for it (`origin = 'step'`, 1.63.0): the step run that waits for its result. */
+    stepRunId: uuid('step_run_id').references((): AnyPgColumn => aiStepRuns.id, { onDelete: 'set null' }),
     /** The file format it hands back (with the `artifact` output). */
     artifactFormat: text('artifact_format'),
     /** Runner tool tags it needs (§5.2): listed only to runners that have them all. */
@@ -3292,3 +3307,46 @@ export type ResolutionChecks = { sha: string; status: 'passing' | 'failing' | 'n
 export type ResolutionConfirmation = { by: string; at: string; expiresAt: string; headSha: string; itemSha: string; appliedSha?: string; scoped?: boolean; outside?: string[] }
 /** The resolution delta the runner computed at `sha`: the files and the diff against git's own merge. */
 export type ResolutionDelta = { sha: string; files: string[]; diff: string; truncated: boolean }
+
+/**
+ * Agentic steps (1.63.0, docs/design/agentic-steps-proposal.md): one run of a preparing step (a task draft, a discussion
+ * brief) and its work log: the plan, the tool steps (labels and short inputs, never tool output), the reasoning
+ * summary, the self-check left, the one question, and its numbers. `saved` holds a run waiting for a runner (the
+ * conversation so far, to continue from). After the retention (`stepAgent.logDays`) only the numbers are kept.
+ */
+export const aiStepRuns = pgTable(
+  'ai_step_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind').notNull(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
+    discussionId: uuid('discussion_id').references(() => discussions.id, { onDelete: 'cascade' }),
+    state: text('state').notNull().default('running'),
+    fallback: text('fallback'),
+    plan: jsonb('plan').$type<StepPlanItem[]>().notNull().default(sql`'[]'::jsonb`),
+    steps: jsonb('steps').$type<StepLogStep[]>().notNull().default(sql`'[]'::jsonb`),
+    reasoning: text('reasoning'),
+    question: jsonb('question').$type<StepQuestion>(),
+    check: jsonb('check').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    unfinished: jsonb('unfinished').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    stats: jsonb('stats').$type<StepRunStats>().notNull().default(sql`'{"steps":0,"toolCalls":0,"rounds":0,"inputTokens":0,"outputTokens":0,"ms":0,"model":null,"stop":null}'::jsonb`),
+    runnerTaskIds: uuid('runner_task_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    waitingFor: uuid('waiting_for'),
+    saved: jsonb('saved').$type<Record<string, unknown>>(),
+    trimmed: boolean('trimmed').notNull().default(false),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('ai_step_runs_kind_check', sql`${t.kind} in (${list(StepKind.options)})`),
+    check('ai_step_runs_state_check', sql`${t.state} in (${list(StepRunState.options)})`),
+    check('ai_step_runs_fallback_check', sql`${t.fallback} is null or ${t.fallback} in (${list(StepFallback.options)})`),
+    check('ai_step_runs_subject_check', sql`(${t.taskId} is not null)::int + (${t.discussionId} is not null)::int = 1`),
+    index('ai_step_runs_task_idx').on(t.taskId, t.startedAt),
+    index('ai_step_runs_discussion_idx').on(t.discussionId, t.startedAt),
+    index('ai_step_runs_state_idx').on(t.state),
+    index('ai_step_runs_ended_idx').on(t.endedAt),
+  ],
+)

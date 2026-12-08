@@ -1,4 +1,5 @@
 import { ProjectChatAgent } from './chat-agent.js'
+import { PROJECT_STEP_AGENT_EMPTY, ProjectStepAgent } from './step-agent.js'
 import { z } from 'zod'
 import { InfraAiDetail } from './infra.js'
 import { WebDomainList } from './web.js'
@@ -92,6 +93,8 @@ export const Project = z.object({
   workflowSettings: ProjectWorkflowSettings.default({ disabled: [], defaults: {} }),
   /** The secretary's limits for the project (1.41.0, its PM): each null = the department's, never above it. */
   chatAgent: ProjectChatAgent.default({ maxSteps: null, maxSeconds: null, maxTokens: null, reasoning: null }),
+  /** Agentic steps for the project (1.63.0, its PM): each null = the department's; only off or lower. */
+  stepAgent: ProjectStepAgent.default(PROJECT_STEP_AGENT_EMPTY),
   createdAt: z.string(),
 })
 export type Project = z.infer<typeof Project>
@@ -171,6 +174,7 @@ export const ProjectPatch = z
     clinical: z.boolean(),
     workflowSettings: ProjectWorkflowSettings,
     chatAgent: ProjectChatAgent,
+    stepAgent: ProjectStepAgent,
     releaseBranches: z.boolean(),
   })
   .partial()

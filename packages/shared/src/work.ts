@@ -929,6 +929,8 @@ export const EventType = z.enum([
   'run.session',
   /** Live-only (never stored in `events`), to the asker only: the secretary's progress on a reply (payload `ChatProgress`). */
   'chat.progress',
+  /** Live-only (never stored in `events`): an agentic step's progress (payload `StepProgress`, 1.63.0). */
+  'ai_step.progress',
   /**
    * Agent tasks (payload `{ agentTaskId, … }`): created by a person, cancelled, a run's result submitted, kept or
    * discarded by a person, failed (three failed runs, or the timeout) or expired (no runner took it).

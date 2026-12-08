@@ -457,6 +457,10 @@ useLiveEvents((e) => {
           </div>
           </PanelBoundary>
 
+          <PanelBoundary v-if="staff && task.executor === 'ai'" :title="t('task.panelError.status')">
+            <AiWorkLog :task-id="task.id" :can-stop="canManage" class="mb-4" @ended="load" />
+          </PanelBoundary>
+
           <PanelBoundary v-if="staff && task.stepFiles" :title="t('task.panelError.files')">
             <RunnerStepFilesNote
               class="mb-4"

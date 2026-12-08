@@ -214,8 +214,8 @@ async function canDecide(tx: Tx, me: Me, d: Pick<DiscussionRow, 'projectId'>): P
   return d.projectId ? isPmOrAdmin(tx, me, d.projectId) : me.isAdmin
 }
 
-/** The raiser, or a decider, may edit the brief and withdraw. */
-async function canManage(tx: Tx, me: Me, d: Pick<DiscussionRow, 'projectId' | 'raisedBy'>): Promise<boolean> {
+/** The raiser, or a decider, may edit the brief and withdraw (and stop the AI preparing it, 1.63.0). */
+export async function canManage(tx: Tx, me: Me, d: Pick<DiscussionRow, 'projectId' | 'raisedBy'>): Promise<boolean> {
   return d.raisedBy === me.id || (await canDecide(tx, me, d))
 }
 

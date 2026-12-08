@@ -11,6 +11,8 @@ import { runWork, type Actor } from '../work/context.js'
 import type { DiscussionRow } from './queries.js'
 import { isUndecided, lockDiscussion, recordDiscussionEvent, resetStaleVotes } from './service.js'
 import { aiTitleOf } from '../defects/ai-view.js'
+import { jsonValues } from '../ai/json-output.js'
+import { decideStep, recordFallback, runStep, type StepEnd, type StepProfile } from '../ai/steps.js'
 
 /** A brief is short: bounded so a runaway generation does not run up the bill. */
 export const BRIEF_MAX_OUTPUT_TOKENS = 6000
@@ -22,7 +24,7 @@ const ENTRY_LIMIT = 20
 const PROGRESS_LIMIT = 10
 const MARKER = '…[truncated]'
 
-export type BriefDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config'>
+export type BriefDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'config'> & Partial<Pick<AppDeps, 'gitlab' | 'settings' | 'outbound' | 'githubApiUrl'>>
 
 const KEYS = ['a', 'b', 'c', 'd', 'e'] as const
 
@@ -51,7 +53,8 @@ function normalizeBrief(raw: unknown, people: number, max: number): unknown {
   const str = (x: unknown) => (typeof x === 'string' ? x : x == null ? '' : String(x))
   const given = v.options.slice(0, max).map((o) => (o && typeof o === 'object' ? (o as Record<string, unknown>) : { title: str(o) }))
   const rec = typeof v.recommendedKey === 'string' ? v.recommendedKey.trim().toLowerCase() : null
-  const recIndex = rec ? given.findIndex((o) => str(o.key).trim().toLowerCase() === rec) : -1
+  // An option without a key takes its place's key (a, b, …), as it does below.
+  const recIndex = rec ? given.findIndex((o, i) => (str(o.key).trim().toLowerCase() || KEYS[i]) === rec) : -1
   const recPerson = rec && /^p\d+$/.test(rec) && Number(rec.slice(1)) >= 1 && Number(rec.slice(1)) <= people ? rec : null
   return {
     ...v,
@@ -334,6 +337,14 @@ export async function runBrief(
   try {
     const { prompt, billing } = await buildBriefPrompt(deps, d)
     const people = peopleOptions(d.brief as DiscussionBrief | null)
+    // 1.63.0: the brief is an agentic step (it gathers, checks and revises); one call is the fallback.
+    const start = await decideStep(deps, 'brief', d.projectId, billing)
+    if (start.kind === 'loop') {
+      const end = await runStep(deps, briefProfile(d, prompt, billing, people), start.limits, run)
+      if (await settleStep(deps, id, end, people)) return
+    } else {
+      await recordFallback(deps.db, 'brief', { discussionId: id }, d.projectId, start.reason)
+    }
     const { object, model } = await deps.ai.generateObject({
       feature: 'brief',
       job: 'draft',
@@ -357,4 +368,82 @@ export async function runBrief(
     }
     await failBrief(deps, id, f)
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The brief as an agentic step (1.63.0, docs/design/agentic-steps-proposal.md)
+
+/** What submit_result takes: a plain object (the strict checks are the self-check's, so the model sees every problem). */
+const BriefSubmit = z.object({
+  context: z.string().describe('Background a decider needs: the situation, constraints, what is at stake, earlier decisions, and your sources.'),
+  options: z
+    .array(z.object({ key: z.string().optional(), title: z.string(), pros: z.string(), cons: z.string() }))
+    .describe('Your own options, keys a, b, c, … in order.'),
+  recommendation: z.string().describe('Which option you recommend and why, or why none can be recommended yet and what is missing.'),
+  recommendedKey: z.string().nullable().describe("Key of the recommended option (yours, or a person's P1, P2, …), or null."),
+})
+
+const BRIEF_CONTEXT_MIN = 80
+
+/** The code checks of a brief (the self-check): the schema's rules, and that every option is weighed. */
+export function checkBrief(input: unknown, people: number): { value: BriefOutput | null; problems: string[] } {
+  const parsed = briefOutputFor(people).safeParse(input)
+  if (!parsed.success) {
+    const problems = parsed.error.issues.slice(0, 6).map((i) => `${i.path.join('.') || 'brief'}: ${i.message}`)
+    return { value: null, problems: problems.length ? problems : ['The brief does not have the required fields.'] }
+  }
+  const v = parsed.data as BriefOutput
+  const problems: string[] = []
+  if (v.context.trim().length < BRIEF_CONTEXT_MIN) problems.push('The context is too short: give the situation, the constraints, what is at stake, and what you found.')
+  v.options.forEach((o, i) => {
+    if (!o.pros.trim()) problems.push(`Option ${KEYS[i]} has no pros.`)
+    if (!o.cons.trim()) problems.push(`Option ${KEYS[i]} has no cons.`)
+  })
+  if (!v.recommendation.trim()) problems.push('Write the recommendation: which option and why, or what is missing to recommend one.')
+  return { value: v, problems }
+}
+
+function briefProfile(d: DiscussionRow, prompt: string, billing: BillingTarget, people: DiscussionOption[]): StepProfile<BriefOutput> {
+  return {
+    kind: 'brief',
+    subject: { discussionId: d.id },
+    projectId: d.projectId,
+    workItemId: d.workItemId,
+    billing,
+    feature: 'brief',
+    system: [
+      BRIEF_SYSTEM_PROMPT.replace('Use only the provided context.', 'Use the provided context and what your tools find (cite it).'),
+      'Hand the brief in with the submit_result tool (never as text, unless a limit tells you to).',
+    ].join('\n'),
+    prompt,
+    // Discussions are staff-only.
+    requesterFacing: false,
+    maxOutputTokens: BRIEF_MAX_OUTPUT_TOKENS,
+    output: {
+      mode: 'object',
+      inputSchema: BriefSubmit,
+      check: async (input) => checkBrief(input, people.length),
+      fromText: (text) => jsonValues(text).find((v) => v && typeof v === 'object' && 'options' in (v as object)) ?? null,
+    },
+    question: false,
+    runner: null,
+    checkLabel: 'ตรวจบรีฟ',
+  }
+}
+
+/** Hands a finished run's brief in (true), or says the caller should take the one-call path (false). */
+async function settleStep(deps: BriefDeps, id: string, end: StepEnd<BriefOutput>, people: DiscussionOption[]): Promise<boolean> {
+  if (end.kind === 'fallback') return false
+  if (end.kind === 'suspended' || end.kind === 'ended') return true
+  if (end.kind === 'cancelled') {
+    await failBrief(deps, id, { reason: 'ai_stopped', errorClass: null, failureId: null })
+    return true
+  }
+  const left = [...end.problems, ...end.unfinished]
+  const value = left.length
+    ? { ...end.value, context: `${end.value.context.trim()}\n\n_ยังทำไม่ครบ: ${left.map((x) => x.replace(/\s+/g, ' ').slice(0, 200)).join('; ')}_` }
+    : end.value
+  const brief = toBrief(value, people)
+  await settle(deps, id, { id: null, kind: 'ai' }, () => brief, 'discussion.brief_ready', { payload: { model: end.model, steps: true } })
+  return true
 }

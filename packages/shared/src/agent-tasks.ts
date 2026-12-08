@@ -24,7 +24,7 @@ export const LIVE_AGENT_TASK_STATES = ['queued', 'running'] as const satisfies r
  * Who started the task (§4): a person (a button, or the chat), the secretary (`propose_agent_task`), a workflow
  * step (`"capability": "agent"`) or a schedule (knowledge refresh).
  */
-export const AgentOrigin = z.enum(['person', 'secretary', 'workflow', 'schedule', 'coordinator'])
+export const AgentOrigin = z.enum(['person', 'secretary', 'workflow', 'schedule', 'coordinator', 'step'])
 export type AgentOrigin = z.infer<typeof AgentOrigin>
 
 /**

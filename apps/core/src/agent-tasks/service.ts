@@ -701,7 +701,12 @@ export async function recordAgentEvent(
     ctx.jobs.push({ name: 'chat-agent-result', id: row.id })
   }
   // 1.50.0: a result on a work item may be applied to it; `auto-assign` projects draft it at once (agent-apply-auto).
-  if (type === 'agent_task.submitted' && row.workItemId && row.origin !== 'workflow') ctx.jobs.push({ name: 'agent-apply-auto', id: row.id })
+  // A preparing step's runner (1.63.0) feeds the step's draft: it is never applied to the item by itself.
+  if (type === 'agent_task.submitted' && row.workItemId && row.origin !== 'workflow' && row.origin !== 'step') ctx.jobs.push({ name: 'agent-apply-auto', id: row.id })
+  // The step that asked for it continues with its outcome (agentic steps, 1.63.0).
+  if (row.stepRunId && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired' || type === 'agent_task.cancelled')) {
+    ctx.jobs.push({ name: 'step-resume', id: row.stepRunId })
+  }
   // A UI mockup revision round that ended (1.52): handed back, it replaces the earlier round; otherwise the earlier round
   // stays the step's result.
   let earlierStays = false
@@ -727,24 +732,45 @@ export async function cancelAgentTask(deps: WorkDeps, me: Me, id: string): Promi
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
     if (row.state !== 'queued' && row.state !== 'running' && row.state !== 'approval') throw invalidState('not_cancellable')
-    const ended = await ctx.tx
-      .update(agentRuns)
-      .set({ state: 'released', endedAt: sql`now()`, error: null })
-      .where(and(eq(agentRuns.agentTaskId, id), eq(agentRuns.state, 'running')))
-      .returning({ id: agentRuns.id, runnerId: agentRuns.runnerId })
-    for (const r of ended) {
-      await recordEvent(ctx, {
-        type: 'run.released',
-        projectId: row.projectId,
-        workItemId: row.workItemId,
-        taskId: null,
-        reason: 'cancelled',
-        payload: { runId: r.id, runnerId: r.runnerId, agentTaskId: id },
-      })
-    }
-    await ctx.tx.update(agentTasks).set({ state: 'cancelled', reason: 'cancelled', updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
-    await recordAgentEvent(ctx, row, 'agent_task.cancelled')
+    await cancelLocked(ctx, row, 'cancelled')
   })
+}
+
+/**
+ * Cancels an agent task a step asked for (1.63.0), as the system: the step was stopped (the stop route has checked
+ * who may), so nothing will read its result. No-op once the task has ended.
+ */
+export async function cancelAgentTaskBySystem(deps: WorkDeps, id: string, reason: string): Promise<void> {
+  await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+    const [ref] = await ctx.tx.select({ projectId: agentTasks.projectId }).from(agentTasks).where(eq(agentTasks.id, id))
+    if (!ref) return
+    await lockProject(ctx.tx, ref.projectId, 'share')
+    const [row] = await ctx.tx.select().from(agentTasks).where(eq(agentTasks.id, id)).for('update')
+    if (!row || (row.state !== 'queued' && row.state !== 'running' && row.state !== 'approval')) return
+    await cancelLocked(ctx, row, reason)
+  })
+}
+
+/** Ends a live run `released` (its next heartbeat is refused) and marks the task cancelled. */
+async function cancelLocked(ctx: WorkCtx, row: AgentTaskRow, reason: string): Promise<void> {
+  const id = row.id
+  const ended = await ctx.tx
+    .update(agentRuns)
+    .set({ state: 'released', endedAt: sql`now()`, error: null })
+    .where(and(eq(agentRuns.agentTaskId, id), eq(agentRuns.state, 'running')))
+    .returning({ id: agentRuns.id, runnerId: agentRuns.runnerId })
+  for (const r of ended) {
+    await recordEvent(ctx, {
+      type: 'run.released',
+      projectId: row.projectId,
+      workItemId: row.workItemId,
+      taskId: null,
+      reason: 'cancelled',
+      payload: { runId: r.id, runnerId: r.runnerId, agentTaskId: id },
+    })
+  }
+  await ctx.tx.update(agentTasks).set({ state: 'cancelled', reason, updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
+  await recordAgentEvent(ctx, row, 'agent_task.cancelled')
 }
 
 /**

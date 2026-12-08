@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AgentTaskList, ChatAgentSettings, ProjectAiUsage, ProjectChatAgent, ProjectDetail } from '@yoda/shared'
+import type { AgentTaskList, ChatAgentSettings, ProjectAiUsage, ProjectChatAgent, ProjectDetail, ProjectStepAgent, StepAgentSettings, StepAgentSettingsInput } from '@yoda/shared'
 
 /** `canManage`: admins (budgets, noAi); `canTune`: the PM too (the secretary's limits, 1.41.0). */
 const props = defineProps<{ project: ProjectDetail; canManage: boolean; canTune?: boolean }>()
@@ -52,6 +52,22 @@ async function saveAgent(value: ChatAgentSettings | ProjectChatAgent) {
   agentSaved.value = !error.value
 }
 
+/** Agentic steps for the project (1.63.0): off or lower than the department's. */
+const deptSteps = ref<StepAgentSettings | null>(null)
+const stepSaved = ref(false)
+async function loadDeptSteps() {
+  try {
+    deptSteps.value = await api<StepAgentSettings>('/step-agent/department')
+  } catch {
+    deptSteps.value = null
+  }
+}
+async function saveSteps(value: StepAgentSettingsInput | ProjectStepAgent) {
+  stepSaved.value = false
+  await patch({ stepAgent: value as ProjectStepAgent })
+  stepSaved.value = !error.value
+}
+
 const percent = computed(() => usagePercent(usage.value))
 const barColor = computed(() => usageColor(percent.value))
 
@@ -70,7 +86,7 @@ watch(() => props.project.aiBudgetUsd, (v) => {
   budget.value = v == null ? '' : String(v)
 }, { immediate: true })
 
-async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; runnerMinutesBudget?: number | null; infraAiDetail?: 'full' | 'summary'; chatAgent?: ProjectChatAgent }) {
+async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; runnerMinutesBudget?: number | null; infraAiDetail?: 'full' | 'summary'; chatAgent?: ProjectChatAgent; stepAgent?: ProjectStepAgent }) {
   error.value = ''
   try {
     await api(`/projects/${props.project.id}`, { method: 'PATCH', body })
@@ -96,6 +112,7 @@ onMounted(() => {
   loadUsage()
   loadMinutes()
   loadDeptAgent()
+  loadDeptSteps()
 })
 </script>
 
@@ -198,6 +215,17 @@ onMounted(() => {
       :saved="agentSaved"
       class="mb-4"
       @save="saveAgent"
+    />
+
+    <SettingsStepAgentCard
+      v-if="deptSteps"
+      mode="project"
+      :value="project.stepAgent"
+      :ceiling="deptSteps"
+      :editable="canTune ?? canManage"
+      :saved="stepSaved"
+      class="mb-4"
+      @save="saveSteps"
     />
 
     <v-card>

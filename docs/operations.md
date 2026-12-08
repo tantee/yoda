@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.62.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.63.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -416,26 +416,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.62.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.63.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.62.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.63.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.62.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.62.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.62.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.63.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.63.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.63.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.62.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.63.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.62.0 --dir /srv/yoda
+     sh install.sh --version 1.63.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.62.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.63.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -480,7 +480,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.62.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.63.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -996,7 +996,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.62.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.63.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1063,9 +1063,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.62.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.63.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.62.0` pins the release; without it, the latest):
+   (`--version 1.63.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1998,6 +1998,58 @@ The admin summary on the **Infrastructure** page lists the reviews still due per
 
 The infra runner still holds no database credential and no production write credential (D4, D14): production is
 applied by its own pipeline only.
+
+## 8e. Step-by-step drafting (1.63.0)
+
+Task drafts and discussion briefs run as an agentic step: the model plans, gathers with read-only tools, drafts,
+checks the draft by code against the task's done criteria (the meta note, an **Assumptions** section, the form's
+fields and checks, the template's done-when items), and revises. Design: [docs/design/agentic-steps-proposal.md](design/agentic-steps-proposal.md).
+
+**Settings.** `department_settings.step_agent` (System settings → AI → Step-by-step drafting, `PATCH
+/admin/ai-settings` `stepAgent`) holds each step kind's switch and limits, runner delegation (`runners`) and the work
+log retention (`logDays`, default 180, 30–730). Defaults: drafts 40 steps / 900 s / 1,000,000 tokens / 3 check rounds;
+briefs 30 / 600 / 800,000 / 3. A project's `projects.step_agent` (its AI tab) may only turn a kind or runners off or
+lower a limit (`422 above_department_limit` otherwise).
+
+**When the loop is not used.** The step takes the one-call path and records why in the work log (`fell_back`): the
+kind is switched off (`switched_off`); the remaining AI budget cannot cover what a loop of that kind typically uses
+(`budget_low`: twice the average tokens of the last 20 finished runs, or a quarter of the token limit until 3 have
+finished; the 80% alert only warns); the provider said the model cannot call tools (`no_tools`; only its own
+wordings count, and the model is remembered in `step_agent.noTools` after the second such error on an instance, until
+an admin saves the step settings); or the loop produced nothing usable (`loop_failed`). At a step, time or token limit the
+best draft is handed in with what is unfinished and low confidence; it never silently falls back.
+
+**Tools and scoping.** Knowledge search (the project's and the department's, never "do not send to AI" entries or
+files); earlier decisions; the project's work items (`related_items`, `read_item`; never another project's, a
+sensitive defect or a restricted request), its discussions (withheld topics left out), its linked repositories (40
+reads per run, the project only) and the web (per the web policy). Every tool checks the project's "do not send to
+AI" flag again on each call. A step whose result a requester reads (the requirements draft, or a draft a requester's task in any
+later step takes as input, such as the new-feature test cases read in UAT) gets the knowledge
+search only and never asks a runner.
+
+**Runner delegation.** A task draft may call `ask_runner` (at most 2 per draft, one at a time, and not once the
+month's runner minutes are spent): an `explore`, `investigate` (only
+where the project lets runners run commands) or `ui-mockup` agent task, origin `step`, read-only toward the
+repositories, linked to the run (`agent_tasks.step_run_id`). The run is then `waiting_runner` (no model time is
+counted while it waits; the agent task's queue hold applies, about 24 hours). When the agent task is submitted,
+failed, cancelled or expires, the `step-resume` job continues the run with its report. With no runner online the
+step goes on and lists the part as unchecked. A runner task that ends before the run has saved that it waits resumes
+the run at once. A resume that fails on a transient error puts the run back to waiting with its saved conversation,
+so the job's retry continues it. A resumed run whose process dies mid-loop (a deploy, a crash) keeps its saved
+conversation; a live loop writes its row at least every minute, so once a run has had no write for 5 minutes its
+next resume (the job's retry, or the daily sweep) takes it over. A runner that ends while its run's resume job is
+still active is picked up by that same job. A PM, lead or admin may stop a task's run (`POST /step-runs/:id/stop`): its agent task
+is cancelled and the task goes back to people (`ai.failed` reason `ai_stopped`). A stop always wins: a run never
+starts or resumes waiting over it. A brief's raiser or a decider may stop a brief's run; the brief fails with
+`ai_stopped` and can be retried or written by hand.
+
+**Work log and retention.** `ai_step_runs` holds each run's plan, steps, reasoning summary, the one question, the
+check problems left, what is unfinished and its numbers; the portal shows it on the task page and under a brief
+(`GET /tasks/:id/step-run`, `GET /discussions/:id/step-run`, live `ai_step.progress` events). The daily
+`step-log-retention` job (03:20) clears the details of runs ended more than `logDays` ago and keeps their numbers; it
+closes a run left `running` with no log write for 6 hours as `failed` (a resumable one, with its saved conversation,
+only after 7 days: the sweep re-queues it until then); it also re-queues the resume of a run whose runner task ended while the event was missed. Model calls are logged in
+`ai_calls` as before (`feature` `drafter` / `brief`, with the task for a draft).
 
 ## 9. Email, LINE and Telegram
 

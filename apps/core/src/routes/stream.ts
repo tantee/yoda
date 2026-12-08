@@ -79,6 +79,8 @@ export async function deliverable(db: Db, me: Me, e: LiveEvent): Promise<boolean
   if (e.type === 'run.session') return false
   if (e.conversationId) return canSeeConversation(db, me, e.conversationId)
   if (e.personId) return e.personId === me.id
+  // An agentic step's progress (1.63.0): a department discussion's brief goes to all staff, a project's below.
+  if (e.type === 'ai_step.progress' && !e.projectId) return me.isStaff
   if (e.projectId) return me.isStaff && canSeeProject(db, me, e.projectId)
   if (e.type.startsWith('discussion.')) return me.isStaff
   return false
