@@ -1497,7 +1497,8 @@
       "no_ai": "AI is not set up",
       "budget_exceeded": "AI budget used up",
       "ai_unavailable": "AI is unavailable",
-      "ai_failed": "AI could not prepare it"
+      "ai_failed": "AI could not prepare it",
+      "ai_stopped": "someone stopped the AI preparing it"
     },
     "thread": {
       "title": "Responses",
@@ -4404,7 +4405,8 @@
       "revision_in_progress": "A new round from the comments is on its way: wait for it, or cancel it first.",
       "spec_already_saved": "This mockup was already saved as the screen spec.",
       "waiting_for_home_runner": "Waiting for the runner that made the earlier round.",
-      "revised": "Revised: a newer round replaces it."
+      "revised": "Revised: a newer round replaces it.",
+      "step_stopped": "Stopped: someone stopped the AI draft that asked for it"
     },
     "monthMinutesOf": "Runner time this month: {n} of {budget} min",
     "presets": {

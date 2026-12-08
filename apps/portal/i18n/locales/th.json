@@ -1497,7 +1497,8 @@
       "no_ai": "ยังไม่ได้ตั้งค่า AI",
       "budget_exceeded": "งบ AI หมดแล้ว",
       "ai_unavailable": "AI ใช้งานไม่ได้ชั่วคราว",
-      "ai_failed": "AI เตรียมสรุปไม่สำเร็จ"
+      "ai_failed": "AI เตรียมสรุปไม่สำเร็จ",
+      "ai_stopped": "มีคนหยุดการเตรียมบรีฟของ AI"
     },
     "thread": {
       "title": "ความเห็น",
@@ -4404,7 +4405,8 @@
       "revision_in_progress": "กำลังทำรอบใหม่ตามคอมเมนต์อยู่ รอให้เสร็จหรือยกเลิกก่อน",
       "spec_already_saved": "mockup นี้บันทึกเป็นสเปกหน้าจอแล้ว",
       "waiting_for_home_runner": "รอ runner ที่ทำรอบก่อนหน้า",
-      "revised": "แก้แล้ว: รอบใหม่แทนรอบนี้"
+      "revised": "แก้แล้ว: รอบใหม่แทนรอบนี้",
+      "step_stopped": "หยุดแล้ว: มีคนหยุดการร่างของ AI ที่ขอ runner ช่วย"
     },
     "monthMinutesOf": "เวลาของ runner เดือนนี้: {n} จาก {budget} นาที",
     "presets": {

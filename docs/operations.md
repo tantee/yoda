@@ -2012,31 +2012,39 @@ briefs 30 / 600 / 800,000 / 3. A project's `projects.step_agent` (its AI tab) ma
 lower a limit (`422 above_department_limit` otherwise).
 
 **When the loop is not used.** The step takes the one-call path and records why in the work log (`fell_back`): the
-kind is switched off (`switched_off`); the remaining AI budget cannot cover the step's token limit (`budget_low`; the
-80% alert only warns); the model refused tool calls (`no_tools`, remembered in `step_agent.noTools` until an admin
-saves the step settings); or the loop produced nothing usable (`loop_failed`). At a step, time or token limit the
+kind is switched off (`switched_off`); the remaining AI budget cannot cover what a loop of that kind typically uses
+(`budget_low`: twice the average tokens of the last 20 finished runs, or a quarter of the token limit until 3 have
+finished; the 80% alert only warns); the provider said the model cannot call tools (`no_tools`; only its own
+wordings count, and the model is remembered in `step_agent.noTools` after the second such error on an instance, until
+an admin saves the step settings); or the loop produced nothing usable (`loop_failed`). At a step, time or token limit the
 best draft is handed in with what is unfinished and low confidence; it never silently falls back.
 
 **Tools and scoping.** Knowledge search (the project's and the department's, never "do not send to AI" entries or
 files); earlier decisions; the project's work items (`related_items`, `read_item`; never another project's, a
 sensitive defect or a restricted request), its discussions (withheld topics left out), its linked repositories (40
 reads per run, the project only) and the web (per the web policy). Every tool checks the project's "do not send to
-AI" flag again on each call. A step whose result a requester reads (the requirements draft) gets the knowledge
+AI" flag again on each call. A step whose result a requester reads (the requirements draft, or a draft a requester's task in any
+later step takes as input, such as the new-feature test cases read in UAT) gets the knowledge
 search only and never asks a runner.
 
-**Runner delegation.** A task draft may call `ask_runner` (at most 2 per draft): an `explore`, `investigate` (only
+**Runner delegation.** A task draft may call `ask_runner` (at most 2 per draft, one at a time, and not once the
+month's runner minutes are spent): an `explore`, `investigate` (only
 where the project lets runners run commands) or `ui-mockup` agent task, origin `step`, read-only toward the
 repositories, linked to the run (`agent_tasks.step_run_id`). The run is then `waiting_runner` (no model time is
 counted while it waits; the agent task's queue hold applies, about 24 hours). When the agent task is submitted,
 failed, cancelled or expires, the `step-resume` job continues the run with its report. With no runner online the
-step goes on and lists the part as unchecked. A PM, lead or admin may stop a run (`POST /step-runs/:id/stop`): its
-agent task is cancelled and the task goes back to people (`ai.failed` reason `ai_stopped`).
+step goes on and lists the part as unchecked. A runner task that ends before the run has saved that it waits resumes
+the run at once. A resume that fails on a transient error puts the run back to waiting with its saved conversation,
+so the job's retry continues it. A PM, lead or admin may stop a task's run (`POST /step-runs/:id/stop`): its agent task
+is cancelled and the task goes back to people (`ai.failed` reason `ai_stopped`). A stop always wins: a run never
+starts or resumes waiting over it. A brief's raiser or a decider may stop a brief's run; the brief fails with
+`ai_stopped` and can be retried or written by hand.
 
 **Work log and retention.** `ai_step_runs` holds each run's plan, steps, reasoning summary, the one question, the
 check problems left, what is unfinished and its numbers; the portal shows it on the task page and under a brief
 (`GET /tasks/:id/step-run`, `GET /discussions/:id/step-run`, live `ai_step.progress` events). The daily
 `step-log-retention` job (03:20) clears the details of runs ended more than `logDays` ago and keeps their numbers; it
-also re-queues the resume of a run whose runner task ended while the event was missed. Model calls are logged in
+closes a run left `running` with no log write for 6 hours as `failed`; it also re-queues the resume of a run whose runner task ended while the event was missed. Model calls are logged in
 `ai_calls` as before (`feature` `drafter` / `brief`, with the task for a draft).
 
 ## 9. Email, LINE and Telegram

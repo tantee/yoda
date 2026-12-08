@@ -24,8 +24,8 @@ settings on the department and projects, and `agent_tasks.step_run_id`). Runners
   goes on and lists that part as unchecked. A requirements draft (which the requester reads) only searches
   knowledge and never asks a runner.
 - **The work log (บันทึกการทำงานของ AI).** The task page shows the plan, each lookup and each check live, and keeps
-  them afterwards. Discussion briefs show the same log under the brief. A PM or lead can stop a run; the task comes
-  back to people (`ai_stopped`).
+  them afterwards. Discussion briefs show the same log under the brief. A PM or lead can stop a task's run; the task comes
+  back to people (`ai_stopped`). A brief's raiser or a decider can stop a brief's run.
 - **Settings.** System settings → AI → **Step-by-step drafting**: a switch and limits per step (drafts: 40 steps,
   15 minutes, 1,000,000 tokens, 3 check rounds; briefs: 30, 10, 800,000, 3), runner help, and how long work logs are
   kept (180 days, then only the numbers). A project's AI tab may turn a step off or lower its limits. The quick

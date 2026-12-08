@@ -10,7 +10,7 @@ import { StepProgress, type StepRunView } from '@yoda/shared'
 const props = defineProps<{
   taskId?: string
   discussionId?: string
-  /** A PM or lead of the item (or an admin): may stop a running task draft. */
+  /** May stop the run: a PM or lead of the item or an admin (a task draft); the brief's raiser or a decider (a brief). */
   canStop?: boolean
 }>()
 const emit = defineEmits<{ ended: [] }>()
@@ -100,7 +100,7 @@ useLiveEvents((e) => {
       <span v-else-if="run?.stats.rounds" class="text-caption text-medium-emphasis tabular-nums">{{ t('stepLog.rounds', { n: run.stats.rounds }) }}</span>
       <v-spacer />
       <v-btn
-        v-if="canStop && taskId && (working || waiting) && run"
+        v-if="canStop && (working || waiting) && run"
         size="small"
         variant="outlined"
         color="error"

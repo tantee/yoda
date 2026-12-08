@@ -136,15 +136,22 @@ export type DraftValue = { text: string; meta: DraftMeta; fields: unknown }
 const REQUESTER_VIEWS = new Set(['questions', 'acceptance'])
 
 /**
- * Is the draft's output read by a requester? The AI task's own role, or a task of its step that works on it (depends
- * on it) and belongs to the requester or shows a requester's view.
+ * Is the draft's output read by a requester? The AI task's own role or view, or a requester's task in any step that
+ * reads it: one that depends on it, or names it among its `inputs` (a later step's acceptance reading the test cases,
+ * review #8). Errs on the side of requester-facing: such a step gets the knowledge search only.
  */
 export function requesterFacing(def: WorkflowTemplateDef | null, task: Pick<TaskRow, 'role' | 'stepKey' | 'templateTaskKey'>): boolean {
   if (task.role === 'REQUESTER') return true
-  const step = def?.steps.find((s) => s.key === task.stepKey)
-  const own = step?.tasks.find((t) => t.key === task.templateTaskKey)
+  const own = def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)
   if (own?.view && REQUESTER_VIEWS.has(own.view)) return true
-  return !!step?.tasks.some((t: TemplateTask) => t.dependsOn.includes(task.templateTaskKey) && (t.role === 'REQUESTER' || (!!t.view && REQUESTER_VIEWS.has(t.view))))
+  const key = task.templateTaskKey
+  return !!def?.steps.some((s) =>
+    s.tasks.some(
+      (t: TemplateTask) =>
+        (t.role === 'REQUESTER' || (!!t.view && REQUESTER_VIEWS.has(t.view))) &&
+        ((s.key === task.stepKey && t.dependsOn.includes(key)) || (t.inputs ?? []).includes(key)),
+    ),
+  )
 }
 
 /** The rules a draft adds in loop mode (the done note, and that tool results count as context). */
@@ -239,7 +246,8 @@ const clipItem = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, MAX_MISSI
  */
 async function settle(deps: DrafterDeps, taskId: string, end: StepEnd<DraftValue>, overBudget: boolean): Promise<boolean> {
   if (end.kind === 'fallback') return false
-  if (end.kind === 'suspended') return true
+  // Waiting for a runner, or ended by someone else (a Stop that already sent the task back, a newer attempt).
+  if (end.kind === 'suspended' || end.kind === 'ended') return true
   if (end.kind === 'cancelled') {
     await fail(deps, taskId, 'ai_stopped')
     return true

@@ -127,4 +127,17 @@ describe('AiWorkLog', () => {
     expect(w.emitted('ended')).toHaveLength(1)
     expect(w.get('[data-testid="work-log-state"]').text()).toBe('stepLog.state.cancelled')
   })
+
+  it("a brief's run can be stopped too, by whoever may edit the brief (review #12)", async () => {
+    const api = stub((url, opts) => (opts?.method === 'POST' ? view({ kind: 'brief', state: 'cancelled' }) : view({ kind: 'brief', state: 'running', endedAt: null })))
+    const viewer = mountIt({ discussionId: TASK })
+    await flushPromises()
+    expect(viewer.find('[data-testid="work-log-stop"]').exists()).toBe(false)
+    const w = mountIt({ discussionId: TASK, canStop: true })
+    await flushPromises()
+    await w.get('[data-testid="work-log-stop"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`/step-runs/${RUN}/stop`, { method: 'POST' })
+    expect(w.emitted('ended')).toHaveLength(1)
+  })
 })

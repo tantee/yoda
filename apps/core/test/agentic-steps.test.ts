@@ -2,13 +2,14 @@ import type { FastifyInstance } from 'fastify'
 import type { Discussion, StepRunView, Task, WorkItemDetail, WorkflowTemplateDef } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, sql } from 'drizzle-orm'
 import { requesterFacing } from '../src/ai/drafter.js'
-import { AiGateway } from '../src/ai/gateway.js'
+import { AiFailed, AiGateway } from '../src/ai/gateway.js'
 import type { ModelSet } from '../src/ai/models.js'
 import { resumeStepRun } from '../src/ai/step-jobs.js'
 import { stepTools } from '../src/ai/step-tools.js'
-import { trimStepLogs } from '../src/ai/steps.js'
+import { NO_TOOLS_HITS, noToolSupport, stepRules, trimStepLogs, typicalTokens } from '../src/ai/steps.js'
+import { WEB_RULES } from '../src/web/tools.js'
 import { agentTasks, aiStepRuns, departmentSettings, events, knowledgeEntries, projectRepos, projects, runners } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
@@ -45,6 +46,8 @@ function stepModel() {
     prompts: [] as string[],
     tools: [] as string[][],
     failWithTools: null as string | null,
+    /** Runs before each call that offers tools (call number from 1): to stop a run mid-work. */
+    before: null as ((n: number) => Promise<void>) | null,
   }
   const model = new MockLanguageModelV4({
     modelId: 'claude-opus-5-5',
@@ -54,6 +57,7 @@ function stepModel() {
       const names = (opts.tools ?? []).map((t) => t.name)
       state.tools.push(names)
       if (!names.length) return { stream: turnStream({ text: state.oneCall }) }
+      if (state.before) await state.before(state.calls)
       if (state.failWithTools) throw new Error(state.failWithTools)
       return { stream: turnStream(state.turns.shift() ?? state.fallback) }
     },
@@ -319,14 +323,19 @@ describe('agentic steps: task drafts', () => {
     expect(await runsOf(dbb.id)).toMatchObject([{ state: 'fell_back', fallback: 'budget_low' }])
     await db.update(projects).set({ aiBudgetUsd: null }).where(eq(projects.id, p))
 
-    // A model that cannot call tools: the one-call path, and the department remembers it.
+    // A model that cannot call tools: the one-call path; the department remembers it only on the second hit (review #7).
     m.state.failWithTools = 'This model does not support tool use'
-    const c = await createItem(p)
-    await approveIntake(c.id)
-    await queue.drain()
-    const dc = await active(c.id, 'draft-requirements')
-    expect(dc.state).toBe('accepted')
-    expect((await runsOf(dc.id)).at(-1)).toMatchObject({ fallback: 'no_tools' })
+    expect(NO_TOOLS_HITS).toBe(2)
+    for (let hit = 1; hit <= NO_TOOLS_HITS; hit++) {
+      const c = await createItem(p)
+      await approveIntake(c.id)
+      await queue.drain()
+      const dc = await active(c.id, 'draft-requirements')
+      expect(dc.state).toBe('accepted')
+      expect((await runsOf(dc.id)).at(-1)).toMatchObject({ fallback: 'no_tools' })
+      const [now] = await db.select().from(departmentSettings)
+      if (hit < NO_TOOLS_HITS) expect((now?.stepAgent as { noTools?: unknown } | undefined)?.noTools ?? null).toBeNull()
+    }
     const [dept] = await db.select().from(departmentSettings)
     expect((dept!.stepAgent as { noTools: { model: string } }).noTools.model).toContain('claude-opus-5-5')
     const calls = m.state.calls
@@ -472,14 +481,18 @@ describe('agentic steps: scoping and settings', () => {
             { key: 'review', role: 'SA', dependsOn: ['design'] },
             { key: 'accept', role: 'PM', view: 'acceptance', dependsOn: ['notes'] },
             { key: 'notes', role: 'DEV', dependsOn: [] },
+            { key: 'tests', role: 'QA', dependsOn: [] },
           ],
         },
+        // A later step's requester task reads 'tests' (review #8: a template's `inputs`, not only the same step).
+        { key: 'uat', tasks: [{ key: 'try', role: 'REQUESTER', dependsOn: [], inputs: ['tests'] }] },
       ],
     } as unknown as WorkflowTemplateDef
     expect(requesterFacing(def, { role: 'BA', stepKey: 'ba', templateTaskKey: 'draft' })).toBe(true)
     expect(requesterFacing(def, { role: 'SA', stepKey: 'ba', templateTaskKey: 'design' })).toBe(false)
     expect(requesterFacing(def, { role: 'DEV', stepKey: 'ba', templateTaskKey: 'notes' })).toBe(true)
     expect(requesterFacing(def, { role: 'REQUESTER', stepKey: 'x', templateTaskKey: 'y' })).toBe(true)
+    expect(requesterFacing(def, { role: 'QA', stepKey: 'ba', templateTaskKey: 'tests' })).toBe(true)
     expect(requesterFacing(null, { role: 'BA', stepKey: 'ba', templateTaskKey: 'draft' })).toBe(false)
   })
 
@@ -576,9 +589,18 @@ describe('agentic steps: scoping and settings', () => {
     expect(after).toMatchObject({ trimmed: true, plan: [], steps: [], reasoning: null, check: [], unfinished: [] })
     expect(after!.stats).toEqual(run!.stats)
     expect(await trimStepLogs(db, new Date(Date.now() + 400 * 86_400_000))).toBe(0)
-    // A running run (no end) is never trimmed.
-    await db.insert(aiStepRuns).values({ kind: 'draft', taskId: draft.id, projectId: p, state: 'running', startedAt: new Date(Date.now() - 400 * 86_400_000) })
-    expect(await trimStepLogs(db, new Date(Date.now() + 400 * 86_400_000))).toBe(0)
+    // A running run whose log is still written is never trimmed; one left 'running' for 6 hours is closed as failed
+    // at its last write (review #11), and trimmed once that is older than the department keeps.
+    const [live] = await db.insert(aiStepRuns).values({ kind: 'draft', taskId: draft.id, projectId: p, state: 'running', startedAt: new Date(Date.now() - 400 * 86_400_000) }).returning()
+    expect(await trimStepLogs(db)).toBe(0)
+    expect((await db.select().from(aiStepRuns).where(eq(aiStepRuns.id, live!.id)))[0]).toMatchObject({ state: 'running', trimmed: false })
+    const lastWrite = new Date(Date.now() - 7 * 3600_000)
+    await db.update(aiStepRuns).set({ updatedAt: lastWrite }).where(eq(aiStepRuns.id, live!.id))
+    expect(await trimStepLogs(db)).toBe(0)
+    const [closed] = await db.select().from(aiStepRuns).where(eq(aiStepRuns.id, live!.id))
+    expect(closed).toMatchObject({ state: 'failed', trimmed: false, saved: null })
+    expect(closed!.endedAt!.getTime()).toBe(lastWrite.getTime())
+    expect(await trimStepLogs(db, new Date(Date.now() + 181 * 86_400_000))).toBe(1)
   })
 })
 
@@ -632,4 +654,213 @@ describe('agentic steps: discussion briefs', () => {
     expect(m.state.tools[0]).not.toContain('ask_question')
     expect(m.state.tools[0]).toContain('submit_result')
   }, 20_000)
+})
+
+/** The security review of #139: each test names the finding it covers. */
+describe('agentic steps: review fixes', () => {
+  const ASK = toolCall('ask_runner', { kind: 'explore', goal: 'อ่านโครงสร้างโมดูลรายงานใน repository ทั้งหมด', why: 'ต้องรู้ว่ารายงานเดิมทำอย่างไร', expected: 'สรุปไฟล์และจุดที่ต้องแก้' })
+  const ASK_TOO = toolCall('ask_runner', { kind: 'explore', goal: 'อ่านโครงสร้างฐานข้อมูลของรายงานทั้งหมด', why: 'ต้องรู้ตารางที่ใช้', expected: 'สรุปตาราง' })
+
+  beforeEach(async () => {
+    await resetDb(await testDb())
+  })
+  afterEach(async () => {
+    const db = await testDb()
+    await db.execute(sql`drop trigger if exists yoda_test_step_trigger on agent_tasks`)
+    await db.execute(sql`drop function if exists yoda_test_step_fn()`)
+    await queue.drain()
+    await app.close()
+  })
+
+  /** A design draft (staff-facing, a repository and a runner online) that asks a runner with `turns`. */
+  async function designAsking(m: ReturnType<typeof stepModel>, turns: Turn[]) {
+    const p = await project()
+    await seedRepo(p)
+    await seedRunner(sa.id)
+    const wi = await createItem(p)
+    await toDesign(wi.id)
+    m.state.turns = turns
+    await queue.drain()
+    const design = await active(wi.id, 'draft-design')
+    return { p, wi, design }
+  }
+
+  /** A test-only trigger on agent tasks: what happens between ask_runner and the run saying it waits. */
+  async function onAgentTask(when: 'before insert' | 'after update of step_run_id', body: string) {
+    const db = await testDb()
+    await db.execute(sql.raw(`create or replace function yoda_test_step_fn() returns trigger language plpgsql as $$ begin ${body}; return new; end $$`))
+    await db.execute(sql.raw(`create trigger yoda_test_step_trigger ${when} on agent_tasks for each row when (new.origin = 'step') execute function yoda_test_step_fn()`))
+  }
+
+  it('#1 (blocking): a transient error on resume puts the run back to waiting with its conversation; the retry resumes with the report', async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    const { wi, design } = await designAsking(m, [PLAN, ASK])
+    const [run] = await runsOf(design.id)
+    expect(run).toMatchObject({ state: 'waiting_runner' })
+    const db = await testDb()
+    const agentId = run!.waitingFor!
+    await db
+      .update(agentTasks)
+      .set({ state: 'submitted', result: { summary: 'RUNNER-SUMMARY', report: 'RUNNER-REPORT', evidence: [], confidence: 'high', partial: false } as never })
+      .where(eq(agentTasks.id, agentId))
+
+    m.state.failWithTools = 'socket hang up'
+    await expect(resumeStepRun(app.deps, run!.id, { isFinalAttempt: false })).rejects.toThrow()
+    const [back] = await runsOf(design.id)
+    expect(back).toMatchObject({ state: 'waiting_runner', waitingFor: agentId })
+    expect(back!.saved).not.toBeNull()
+    expect((await active(wi.id, 'draft-design')).state).toBe('open')
+
+    // The job's retry: the run is claimed again and the runner's report is not lost.
+    m.state.failWithTools = null
+    m.state.turns = [{ text: GOOD }]
+    await resumeStepRun(app.deps, run!.id, { isFinalAttempt: true })
+    expect(m.state.prompts.at(-1)).toContain('RUNNER-SUMMARY')
+    expect((await active(wi.id, 'draft-design')).state).toBe('accepted')
+    expect((await runsOf(design.id))[0]).toMatchObject({ state: 'done', saved: null, waitingFor: null })
+  }, 40_000)
+
+  it('#2: two ask_runner calls in one turn make one runner task', async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    const { design } = await designAsking(m, [PLAN, { toolCalls: [...ASK.toolCalls!, ...ASK_TOO.toolCalls!] }])
+    const db = await testDb()
+    expect(await db.select().from(agentTasks).where(eq(agentTasks.origin, 'step'))).toHaveLength(1)
+    const [run] = await runsOf(design.id)
+    expect(run).toMatchObject({ state: 'waiting_runner' })
+    expect(run!.runnerTaskIds).toHaveLength(1)
+  }, 40_000)
+
+  it('#3: a runner task that ended before the run said it waits resumes the run at once', async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    // The runner task ends as it is made (its end event finds the run still running and does nothing).
+    await onAgentTask('before insert', `new.state := 'failed'`)
+    const { wi, design } = await designAsking(m, [PLAN, ASK, { text: GOOD }])
+    // No daily sweep: the resume queued by the wait itself finishes the draft.
+    expect((await active(wi.id, 'draft-design')).state).toBe('accepted')
+    const [run] = await runsOf(design.id)
+    expect(run).toMatchObject({ state: 'done', waitingFor: null })
+    expect(run!.runnerTaskIds).toHaveLength(1)
+  }, 40_000)
+
+  it('#4: a stop that lands between ask_runner and the wait wins; its runner task is cancelled, a late resume does nothing', async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    // A Stop (on another instance) right after the runner task is made, before the run writes that it waits.
+    await onAgentTask('after update of step_run_id', `update ai_step_runs set state = 'cancelled', saved = null, ended_at = now() where id = new.step_run_id`)
+    const { wi, design } = await designAsking(m, [PLAN, ASK])
+    const [run] = await runsOf(design.id)
+    expect(run).toMatchObject({ state: 'cancelled', saved: null })
+    const db = await testDb()
+    const [agent] = await db.select().from(agentTasks).where(eq(agentTasks.origin, 'step'))
+    expect(agent!.state).toBe('cancelled')
+    expect((await taskEvents(design.id)).filter((e) => e.type === 'ai.failed').at(-1)).toMatchObject({ reason: 'ai_stopped' })
+    expect((await active(wi.id, 'draft-design')).state).not.toBe('accepted')
+    const calls = m.state.calls
+    await resumeStepRun(app.deps, run!.id, { isFinalAttempt: true })
+    expect(m.state.calls).toBe(calls)
+    expect((await runsOf(design.id))[0]!.state).toBe('cancelled')
+  }, 40_000)
+
+  it('#5: the step rules carry the web rules when the step has web tools, and only then', () => {
+    const p = { kind: 'draft' as const, output: { mode: 'text' as const }, question: true, runner: null }
+    const limits = { enabled: true, maxSteps: 40, maxSeconds: 900, maxTokens: 1_000_000, checkRounds: 3, runners: true }
+    const withWeb = stepRules(p as never, limits, ['search_knowledge', 'web_search', 'fetch_url'])
+    for (const r of WEB_RULES) expect(withWeb).toContain(r)
+    const without = stepRules(p as never, limits, ['search_knowledge'])
+    expect(without).not.toContain(WEB_RULES[0]!)
+  })
+
+  it('#6: stop decides from the row it changed: a run that started waiting after the page read it still cancels its runner task', async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    const { design } = await designAsking(m, [PLAN, ASK])
+    const db = await testDb()
+    const [run] = await runsOf(design.id)
+    // The state the stop's own update sees decides (here 'running' with a runner task, the moment suspend wrote it).
+    await db.update(aiStepRuns).set({ state: 'running' }).where(eq(aiStepRuns.id, run!.id))
+    const res = await call(pm, 'POST', `/step-runs/${run!.id}/stop`)
+    expect(res.statusCode, res.body).toBe(200)
+    const [agent] = await db.select().from(agentTasks).where(eq(agentTasks.id, run!.waitingFor!))
+    expect(agent!.state).toBe('cancelled')
+    expect((await taskEvents(design.id)).filter((e) => e.type === 'ai.failed').at(-1)).toMatchObject({ reason: 'ai_stopped' })
+  }, 40_000)
+
+  it('#10: ask_runner is refused when the runner minutes of the month are used up', async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    const db = await testDb()
+    const p = await project()
+    await seedRepo(p)
+    await seedRunner(sa.id)
+    await db.update(projects).set({ runnerMinutesBudget: 0 } as never).where(eq(projects.id, p))
+    const wi = await createItem(p)
+    await toDesign(wi.id)
+    m.state.turns = [ASK, { text: GOOD }]
+    await queue.drain()
+    const design = await active(wi.id, 'draft-design')
+    expect(design.state).toBe('accepted')
+    expect(design.result!.missing!.some((x) => x.includes('นาทีของ runner เดือนนี้หมดแล้ว'))).toBe(true)
+    expect(await db.select().from(agentTasks).where(eq(agentTasks.origin, 'step'))).toHaveLength(0)
+  }, 40_000)
+
+  it('#7 and #9: only a no-tools wording counts; the budget check uses typical runs, not the full limit', async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    for (const yes of ['This model does not support tool use', 'tools are not supported for this model', 'Unsupported parameter: tools', 'No endpoints found that support tool use'])
+      expect(noToolSupport(new AiFailed('provider_error', yes)), yes).toBe(true)
+    for (const no of ['Invalid schema for function search_knowledge', 'tool input did not match the schema', 'rate limited', 'Invalid tool_choice argument'])
+      expect(noToolSupport(new AiFailed('provider_error', no)), no).toBe(false)
+    expect(noToolSupport(new Error('This model does not support tool use'))).toBe(false)
+
+    const db = await testDb()
+    expect(await typicalTokens(db, 'draft', 1_000_000)).toBe(250_000)
+    const p = await project()
+    const wi = await createItem(p)
+    await approveIntake(wi.id)
+    await queue.drain()
+    // That draft's own run counts too: start from no finished runs.
+    await db.delete(aiStepRuns)
+    for (const n of [10_000, 20_000, 30_000])
+      await db.insert(aiStepRuns).values({ kind: 'draft', taskId: (await active(wi.id, 'draft-requirements')).id, projectId: p, state: 'done', endedAt: new Date(), stats: { steps: 3, toolCalls: 1, rounds: 1, inputTokens: n, outputTokens: 0, ms: 1000, model: 'm', stop: 'answered' } as never })
+    expect(await typicalTokens(db, 'draft', 1_000_000)).toBe(40_000)
+    expect(await typicalTokens(db, 'draft', 30_000)).toBe(30_000)
+  })
+})
+
+describe('agentic steps: stopping a brief (review #12)', () => {
+  beforeEach(async () => {
+    await resetDb(await testDb())
+  })
+  afterEach(async () => {
+    await queue.drain()
+    await app.close()
+  })
+
+  it("the brief's raiser stops it mid-work; the brief fails with ai_stopped; others may not", async () => {
+    const m = stepModel()
+    await boot(mockModels({ draft: m.model }))
+    const p = await project()
+    const wi = await createItem(p)
+    const db = await testDb()
+    const codes: number[] = []
+    m.state.turns = [PLAN, toolCall('search_knowledge', { query: 'HbA1c' }), toolCall('submit_result', GOOD_BRIEF)]
+    m.state.before = async (n) => {
+      if (n !== 2) return
+      const [run] = await db.select().from(aiStepRuns).where(eq(aiStepRuns.kind, 'brief'))
+      for (const who of [outsider, sa, pm]) codes.push((await call(who, 'POST', `/step-runs/${run!.id}/stop`)).statusCode)
+    }
+    const res = await call(pm, 'POST', '/discussions', { workItemId: wi.id, question: 'ควรใช้ระบบเดิมหรือสร้างใหม่สำหรับ HbA1c?', details: 'รายละเอียด' })
+    expect(res.statusCode, res.body).toBe(201)
+    const d = res.json() as Discussion
+    await queue.drain()
+    expect(codes).toEqual([404, 403, 200])
+    const [run] = await db.select().from(aiStepRuns).where(eq(aiStepRuns.discussionId, d.id))
+    expect(run!.state).toBe('cancelled')
+    const after = (await call(pm, 'GET', `/discussions/${d.id}`)).json() as Discussion
+    expect(after.brief).toMatchObject({ status: 'failed' })
+    expect(JSON.stringify(after.brief)).toContain('ai_stopped')
+  }, 30_000)
 })

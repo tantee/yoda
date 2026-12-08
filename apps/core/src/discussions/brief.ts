@@ -434,7 +434,7 @@ function briefProfile(d: DiscussionRow, prompt: string, billing: BillingTarget, 
 /** Hands a finished run's brief in (true), or says the caller should take the one-call path (false). */
 async function settleStep(deps: BriefDeps, id: string, end: StepEnd<BriefOutput>, people: DiscussionOption[]): Promise<boolean> {
   if (end.kind === 'fallback') return false
-  if (end.kind === 'suspended') return true
+  if (end.kind === 'suspended' || end.kind === 'ended') return true
   if (end.kind === 'cancelled') {
     await failBrief(deps, id, { reason: 'ai_stopped', errorClass: null, failureId: null })
     return true
