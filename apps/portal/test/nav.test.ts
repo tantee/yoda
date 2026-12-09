@@ -25,7 +25,7 @@ const requester = { ...base, isStaff: false, isAdmin: false }
 describe('navItemsFor', () => {
   it('staff nav, in rail order (agendas join the nav)', () => {
     expect(navItemsFor(staff).map(i => i.key))
-      .toEqual(['nav.todo', 'nav.chat', 'nav.shared', 'nav.projects', 'nav.status', 'nav.workflows', 'nav.infra', 'nav.runners', 'nav.runnerQueue', 'nav.tester', 'nav.discussions', 'nav.agendas'])
+      .toEqual(['nav.todo', 'nav.chat', 'nav.timesheet', 'nav.shared', 'nav.projects', 'nav.status', 'nav.workflows', 'nav.infra', 'nav.runners', 'nav.runnerQueue', 'nav.tester', 'nav.discussions', 'nav.agendas'])
   })
   it('admin also gets people admin', () => {
     expect(navItemsFor(admin).map(i => i.key)).toContain('nav.admin.people')
@@ -119,6 +119,10 @@ describe('counts', () => {
 describe('isStaffPath', () => {
   it('work items are staff only', () => {
     expect(isStaffPath('/work-items/abc')).toBe(true)
+  })
+  it('the timesheet and its team view are staff only', () => {
+    expect(isStaffPath('/timesheet')).toBe(true)
+    expect(isStaffPath('/timesheet/team')).toBe(true)
   })
   it('the to-do list is staff only but a single task is reachable by requesters', () => {
     expect(isStaffPath('/todo')).toBe(true)

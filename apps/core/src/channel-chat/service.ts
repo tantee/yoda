@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { CHANNEL_AUDIO_TYPES, INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, MAX_UPLOAD_BYTES, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type ChatProgress, type Me, type MyChannelChat } from '@yoda/shared'
+import { CHANNEL_AUDIO_TYPES, INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, MAX_UPLOAD_BYTES, minutesToHours, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type ChatProgress, type Me, type MyChannelChat } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { AppDeps } from '../app.js'
@@ -18,6 +18,7 @@ import { decideProposal, pendingForDecider, personAsMe } from '../proposals/serv
 import { secretaryChat } from '../secretary/chat.js'
 import { confirmIntake, editIntake, intakeCollecting } from '../secretary/intake.js'
 import { RateLimiter } from '../settings/rate-limit.js'
+import { undoChatMessage } from '../timesheet/service.js'
 import { runWork } from '../work/context.js'
 import {
   lineContent,
@@ -593,6 +594,11 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
       line = { th: `สร้างงานแล้ว: ${c.title}`, en: 'Work item created', url: `${portal}${me.isStaff ? `/work-items/${c.workItemId}` : `/requests/${c.workItemId}`}` }
     } else if (c.type === 'knowledge_saved') {
       line = { th: `บันทึกความรู้แล้ว: ${c.title}`, en: 'Knowledge saved' }
+    } else if (c.type === 'timesheet_logged') {
+      // บันทึกงาน (1.66.0): the rows saved, the total, the sheet link and an undo button (D3).
+      const rows = c.rows.map((r) => `• ${r.date} ${minutesToHours(r.minutes)} ชม. ${r.label}`)
+      parts.push([`บันทึกงานแล้ว ${minutesToHours(c.totalMinutes)} ชม. / Time logged`, ...rows, `${portal}/timesheet${c.rows[0] ? `?date=${c.rows[0].date}` : ''}`].join('\n'))
+      if (messageId) quick.push({ label: 'ยกเลิกที่บันทึก', data: `yoda:t:${messageId}:u` })
     } else if (c.type === 'link') {
       const to = c.to.startsWith('/') && !c.to.startsWith('//') ? `${portal}${c.to}` : undefined
       parts.push([c.label, to].filter(Boolean).join('\n'))
@@ -672,6 +678,10 @@ export async function answerDecision(
     await handleSwitch(deps, channel, externalId, data, replyToken ?? null)
     return
   }
+  if (TIMESHEET_UNDO_RE.test(data)) {
+    await handleTimesheetUndo(deps, channel, externalId, data, replyToken ?? null)
+    return
+  }
   const answer = await handleDecision(deps, channel, externalId, data)
   if (answer) await say(deps, channel, externalId, answer, replyToken)
 }
@@ -744,6 +754,33 @@ export async function handleIntakeButton(deps: ChannelChatDeps, channel: ChatCha
     if (err instanceof HttpError) return void (await say(deps, channel, externalId, text.intakeGone, replyToken))
     throw err
   }
+}
+
+// --- Timesheet undo ---------------------------------------------------------------------------------------------
+
+/** ยกเลิกที่บันทึก under a timesheet card (1.66.0): the secretary reply that saved the rows. */
+const TIMESHEET_UNDO_RE = /^yoda:t:([0-9a-f-]{36}):u$/
+
+/**
+ * The linked person undoes the timesheet rows a secretary reply saved for them, as the web card's ยกเลิก does: only
+ * their own chat rows, within the undo window, from a reply in one of their own conversations.
+ */
+async function handleTimesheetUndo(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null): Promise<void> {
+  const { db, config } = deps
+  if (!(await chatOn(db, config, channel))) return
+  const personId = await linkedPerson(db, channel, externalId)
+  const me = personId ? await personAsMe(db, personId) : null
+  if (!me) return void (await say(deps, channel, externalId, fixedReplies(config.portalUrl).link, replyToken))
+  if (!me.isStaff || !messageLimiter.take(me.id).ok) return
+  const messageId = TIMESHEET_UNDO_RE.exec(data)![1]!
+  const n = await db.transaction((tx) => undoChatMessage(tx, me, messageId))
+  await say(
+    deps,
+    channel,
+    externalId,
+    n ? `ยกเลิกแล้ว ${n} รายการ\nUndone: ${n} row(s).` : 'ยกเลิกไม่ได้ อาจยกเลิกไปแล้วหรือเกินเวลาที่ยกเลิกได้ แก้ไขได้ที่หน้าบันทึกงาน\nThis can no longer be undone; change it on the timesheet page.',
+    replyToken,
+  )
 }
 
 // --- Conversations: /new, /chats, switching ---------------------------------------------------------------------

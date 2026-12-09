@@ -670,6 +670,8 @@ useLiveEvents((e) => {
               </div>
             </div>
           </v-card>
+          <!-- บันทึกงาน: the owner, PMs and admins see the time spent (the server answers 403 to others). -->
+          <TimesheetWorkItemTime v-if="canManage || item.ownerId === me?.id" :key="item.id" :work-item-id="item.id" class="mb-4" />
         </aside>
       </div>
 

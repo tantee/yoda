@@ -1286,6 +1286,39 @@ decided and when, the actions, and links to the topic, meeting, minutes and slid
 
 ![A new topic shows the earlier decisions](../design/screenshots/topic-agenda/topic-related-desktop.png)
 
+## Timesheet (1.66)
+
+**Timesheet** (บันทึกงาน, in the side menu under *Mine*) records what you spent each working day on. Rows are linked to
+a project, and optionally to a work item, a task or a meeting, so the project's hours sit next to its AI cost.
+
+- **Tell the assistant.** In chat, write something like "today: standup 30 min, fixing the login bug 3 hours". The
+  assistant saves it at once and shows a card with the rows; **Undo** removes them (within a day) and **Edit** opens
+  the day. When it is not sure what a piece belongs to, it asks one question with choices. It never logs time on
+  work you cannot see, never on projects where AI is turned off, and never on meetings with a topic of such a project
+  (log those on the page instead). **Undo** removes only the rows of that reply, and not a row you changed by hand since.
+- **The page.** *Week* shows a row per piece of work and a cell per day; click a day to open it. *Day* lists the rows
+  with **Edit** and **Delete**, and **Suggested by Yoda**: the meetings you attended, the tasks you moved, your runner
+  runs, merge requests and discussions. Meetings come with their length; type the hours for the rest and press **Add**,
+  or **Not this** to hide one. *Month* sums your hours by project, type and day. **Copy last week** fills the empty
+  days of this week with last week's rows.
+- **Hours** may be typed as `1.5`, `1:30` or `90m`; they are kept in steps of 5 minutes, and a day holds at most
+  16 hours. You can log today and past days inside the edit window (35 days unless an admin changed it).
+- **Private note.** Each row can carry a note only you can read; nobody else, admins included, sees it or gets it in
+  an export.
+- **Export** gives your rows as Excel (`.xlsx`, a rows sheet and a summary sheet) or CSV.
+- **Who sees it.** A project's PM sees its rows, a stream lead sees the rows on the stream's items, and admins see
+  everyone's (a PM role in the shared space opens no one's rows). Each time someone else views or exports your rows,
+  or an admin changes one for you, it is listed at the bottom of your timesheet. A project's monthly totals and a work
+  item's time spent are sums and are not listed. A meeting's title shows only to people who were in that meeting.
+- **Reminders.** If you logged nothing on a working day, Yoda reminds you in the evening (17:30 by default) with what
+  it would suggest, and sends a weekly summary on Friday afternoon. Change the time and days, or turn them off, in
+  **Notification settings → Timesheet reminders**; choose the channels in the *Timesheet reminders* row of the grid.
+
+PMs, stream leads and admins also get **Team timesheet** (the button on the page): filter by dates, project, stream,
+person and type, see hours as person × project, project × type or week × person, and export. A project's PM sees a
+**Time** tab on the project (people's hours next to the AI cost and runner minutes for a month), and a work item's
+side panel shows the time spent on it to its owner and the PM.
+
 ## Overall status
 
 **Overall status** shows the health of every project you can see: work in progress, overdue items, open

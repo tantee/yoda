@@ -26,6 +26,7 @@ export const NOTIFICATION_ICONS: Record<NotificationKind, string> = {
   kudos: 'mdi-star-circle-outline',
   coordinator: 'mdi-robot-outline',
   action: 'mdi-arrow-right-bold-box-outline',
+  timesheet: 'mdi-clock-edit-outline',
 }
 
 /** True for a ⌘K / Ctrl K press (the search shortcut). */

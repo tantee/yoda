@@ -24,7 +24,7 @@ const statusError = ref('')
 const knowledgeTotal = ref<number | null>(null)
 /** Bumped by the overdue KPI: the work items tab turns its overdue filter on. */
 const overdueRequest = ref(0)
-const TABS = ['status', 'items', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai'] as const
+const TABS = ['status', 'items', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'time'] as const
 // Only staff reach project pages (a staff path), so the status tab is the default.
 const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
 const statusTab = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
@@ -200,6 +200,7 @@ useLiveEvents((e) => {
               {{ t('projects.tabs.knowledge') }}<span v-if="knowledgeTotal !== null" class="count-pill ml-2">{{ knowledgeTotal }}</span>
             </v-tab>
             <v-tab value="ai" data-testid="tab-ai">{{ t('projects.tabs.ai') }}</v-tab>
+            <v-tab v-if="canManage" value="time" data-testid="tab-time">{{ t('projects.tabs.time') }}</v-tab>
           </v-tabs>
         </template>
       </PageHeader>
@@ -262,6 +263,9 @@ useLiveEvents((e) => {
         <v-window-item value="ai">
           <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin" :can-tune="canManage" @changed="load" />
           <ProjectCoordinatorSettings v-if="tab === 'ai' && project.kind !== 'shared'" :project-id="id" />
+        </v-window-item>
+        <v-window-item v-if="canManage" value="time">
+          <TimesheetProjectTab v-if="tab === 'time'" :project-id="id" />
         </v-window-item>
       </v-window>
 

@@ -8,6 +8,7 @@ definePageMeta({ crumbs: [{ key: 'notifications.settings.title' }] })
 
 const { t } = useI18n()
 const api = useApi()
+const isStaff = computed(() => !!useMe().me.value?.isStaff)
 const lineAddFriendUrl = usePublicConfig().values().lineAddFriendUrl
 const my = ref<MyNotificationPrefs | null>(null)
 const error = ref('')
@@ -299,6 +300,7 @@ onBeforeUnmount(stopTimer)
           />
         </div>
       </v-card>
+      <TimesheetPrefsCard v-if="isStaff" />
     </template>
 
     <AppDialog

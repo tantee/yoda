@@ -184,6 +184,7 @@ function onScroll() {
                 v-for="(card, i) in m.actions"
                 :key="i"
                 :card="card"
+                :message-id="m.id"
                 :proposal="card.type === 'proposal' ? proposals[card.proposalId] : undefined"
                 :can-decide="card.type === 'proposal' && decidable.includes(card.proposalId)"
                 :load-failure="card.type === 'proposal' && !proposals[card.proposalId] ? proposalsFailure : null"

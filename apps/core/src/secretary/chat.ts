@@ -32,6 +32,7 @@ import {
 import { secretarySystemPrompt } from './prompt.js'
 import { projectContextBlock } from '../ai/project-context.js'
 import { logLine, secretaryTools, type PendingAction } from './tools.js'
+import { timesheetTools } from '../timesheet/tools.js'
 import { aiTitle, aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
 import { sourcesBlock, stripMachineNotes } from '@yoda/shared'
 import { createWebLookup, type WebLookup } from '../web/lookup.js'
@@ -243,6 +244,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
         web: withWeb,
         repos: withRepos,
         projectResolution: !team,
+        timesheet: !team && me!.isStaff,
         focusProject,
         // Own conversations keep their older messages as a rolling summary (team threads: the plain window).
         summary: team ? null : summaryBlock(conversation!.summary),
@@ -266,6 +268,8 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
       })
       if (turn) Object.assign(tools, intakeTools(db, me!, pending, turn.turn))
       if (turn) Object.assign(tools, projectTools(db, me!, pending, { conversationId: conversation!.id, thai: turn.turn.thai }))
+      // บันทึกงาน (1.66.0): staff log their own time in their own conversation only (a team thread is read by others).
+      if (turn && me!.isStaff) Object.assign(tools, await timesheetTools(db, me!, pending, { thai: turn.turn.thai }))
       if (web && withWeb) Object.assign(tools, webTools(web))
       Object.assign(tools, planTool((items) => progress.setPlan(items)))
       attempt = { out: null as never, pending, sentImages, newTopic: historyStats.newTopic }

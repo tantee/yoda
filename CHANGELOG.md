@@ -4,6 +4,33 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.66.0 — 2026-12-09
+
+**Timesheet (บันทึกงาน), phase 1 of the work log**, as decided in
+[the proposal](docs/design/worklog-calendar-proposal.md) (all 12 decisions as recommended). Migration
+`0080_timesheet` (`time_entries`, `time_entry_dismissals`, `timesheet_prefs`, `timesheet_audit`, and the department's
+timesheet settings). Runners: no update needed.
+
+- **Logging by chat.** Tell the assistant what you did ("standup 30 min, login bug 3 hours"); it saves the rows at
+  once with a card to **Undo** (within a day) or **Edit**, asks one question with choices when a piece is unclear,
+  and never reads or writes time on work you cannot see or on a project with AI turned off. LINE and Telegram get the
+  same rows as text with an undo quick reply.
+- **The sheet** (`/timesheet`): week grid, day list and month summary; add, change and delete rows inside the edit
+  window (35 days by default), copy last week into empty days, a private note per row only its owner reads, and a
+  16-hour day limit.
+- **Suggestions** from what Yoda already knows, with no AI: meetings attended (with their length), tasks moved,
+  runner runs, merge requests, discussion answers and follow-up actions; add in one click or dismiss.
+- **Reminders** (on by default): an evening nudge on working days with nothing logged (17:30 by default, with the top
+  suggestions), and a Friday weekly summary. Each person sets the time and days in notification settings; a new
+  *Timesheet reminders* notification kind picks the channels.
+- **Views and permissions.** PMs see their projects' rows, stream leads their streams', admins everyone's; private
+  notes are never shown to others, and a meeting's title only to people who were in it. Every view or export of
+  someone else's rows (by an admin, a PM or a lead), and every admin change, is recorded and listed on that person's
+  timesheet. A team export that would be cut (over 5,000 rows) is refused instead. A **Time** tab on the project shows people's hours next to the AI cost and runner minutes, and
+  a work item shows the time spent on it.
+- **Export** to Excel (`.xlsx`, a rows sheet and a summary sheet, no formulas) or CSV (spreadsheet formulas
+  neutralised), for your own rows or the team view.
+
 ## 1.65.0 — 2026-12-08
 
 **Agentic steps, wave 3: the coordinator's re-plan works step by step**, with the limits decided in
