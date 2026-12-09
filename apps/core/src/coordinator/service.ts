@@ -44,6 +44,7 @@ import { runMinutes } from '../agent-tasks/budget.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { notify, projectPms } from '../notifications/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
+import { itemRepoLinks, pendingRepos } from '../work/repo-plan.js'
 import { definitionOf, type WorkItemRow } from '../work/engine.js'
 import { mayPlan, phasesOf, planOf, repeatStepOf } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
@@ -135,6 +136,8 @@ type Facts = {
   /** Per phase: the runner of its running run (or its latest run), and the newest step of a running run. */
   runner: Map<string, { name: string; online: boolean; running: boolean; lastStepAt: Date | null }>
   mrs: Map<string, { iid: number; url: string; pipeline: PipelineStatus }>
+  /** 1.67.0: every phase finished, these repositories (paths) the work needs still have no merge request. */
+  uncovered: string[]
   budget: BudgetFact
 }
 
@@ -178,8 +181,17 @@ async function gather(db: Conn, item: WorkItemRow, caps: { capUsd: number; capMi
     : []
   const lastStep = new Map(steps.map((s) => [s.runId, s.at ? new Date(s.at) : null]))
   const failed = childIds.length
-    ? await db.select({ workItemId: mergeRequests.workItemId, iid: mergeRequests.mrIid, url: mergeRequests.url, pipeline: mergeRequests.pipeline, state: mergeRequests.state }).from(mergeRequests).where(inArray(mergeRequests.workItemId, childIds)).orderBy(asc(mergeRequests.createdAt))
+    ? await db.select({ workItemId: mergeRequests.workItemId, repoId: mergeRequests.repoId, iid: mergeRequests.mrIid, url: mergeRequests.url, pipeline: mergeRequests.pipeline, state: mergeRequests.state }).from(mergeRequests).where(inArray(mergeRequests.workItemId, childIds)).orderBy(asc(mergeRequests.createdAt))
     : []
+  // 1.67.0: the item's repositories by id (a done phase that left its repository untouched), and those still waiting.
+  const links = await itemRepoLinks(db, item.id)
+  const pathOf = new Map(links.map((l) => [l.repoId, l.path]))
+  const finished = rows.length > 0 && rows.some((p) => p.state === 'done') && rows.every((p) => p.state === 'done' || p.state === 'cancelled')
+  // Only a repository the work still waits for counts as untouched: one a phase (or a person) said needs no change
+  // does not (security review M4).
+  const waiting = await pendingRepos(db, item.id)
+  const waitingIds = new Set(waiting.map((r) => r.repoId))
+  const uncovered = finished ? waiting.map((r) => r.path) : []
   const lastEvents = childIds.length
     ? await db
         .select({ workItemId: events.workItemId, at: sql<Date>`max(${events.createdAt})` })
@@ -220,6 +232,7 @@ async function gather(db: Conn, item: WorkItemRow, caps: { capUsd: number; capMi
         .filter((r) => r.run.state === 'expired' && r.run.endedAt && now.getTime() - r.run.endedAt.getTime() < COORDINATOR_THRESHOLDS.expiredRecentMinutes * MIN)
         .map((r) => ({ runId: r.run.id, runnerName: r.runnerName, endedAt: r.run.endedAt! })),
       failedMrIids: ownMrs.filter((m) => m.state === 'opened' && m.pipeline === 'failed').map((m) => m.iid),
+      untouchedRepos: p.state === 'done' ? p.repoIds.filter((r) => waitingIds.has(r) && !ownMrs.some((m) => m.repoId === r && m.state !== 'closed')).map((r) => pathOf.get(r) ?? r) : [],
       lastEventAt: childId ? (lastEvent.get(childId) ?? child?.createdAt ?? null) : null,
       progress: { done, total: stepKeys.size },
     })
@@ -231,7 +244,7 @@ async function gather(db: Conn, item: WorkItemRow, caps: { capUsd: number; capMi
     const mr = ownMrs.find((m) => m.state === 'opened') ?? ownMrs.at(-1)
     if (mr) mrs.set(p.id, { iid: mr.iid, url: mr.url, pipeline: mr.pipeline as PipelineStatus })
   }
-  return { rows, phases, children, runner, mrs, budget: { ...(await spend(db, [item.id, ...childIds])), capUsd: caps.capUsd, capMinutes: caps.capMinutes } }
+  return { rows, phases, children, runner, mrs, uncovered, budget: { ...(await spend(db, [item.id, ...childIds])), capUsd: caps.capUsd, capMinutes: caps.capMinutes } }
 }
 
 /**
@@ -315,7 +328,9 @@ export async function coordinatorTick(deps: ActDeps, workItemId: string, now = n
     const state = await lockState(ctx.tx, workItemId)
     const facts = await gather(ctx.tx, w.item, capsOf(dept, w.coordinator), now)
     const prev = state.snapshot ?? null
-    const { entries, snapshot } = diffObservation(prev, observe(facts.phases, facts.budget, now), now)
+    const { entries, snapshot } = diffObservation(prev, observe(facts.phases, facts.budget, now, facts.uncovered), now)
+    // 1.67.0: a repository newly found untouched sends the work back (phase-sync adds a phase for it).
+    if (entries.some((e) => e.code === 'signal_raised' && e.signal === 'repo_untouched')) ctx.jobs.push({ name: 'phase-sync', id: workItemId })
     // The first look, or the watch switched back on: one summary of what is open, not one message per problem.
     const plan = planNotifications(entries, snapshot, now, !prev || !!prev.summarize)
     if (!state.pausedAt) {

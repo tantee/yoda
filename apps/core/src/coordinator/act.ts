@@ -1037,7 +1037,7 @@ async function splitPhase(ctx: WorkCtx, me: Me, item: WorkItemRow, stuck: Awaite
       const p = o.p
       // A planned phase that waited for the stuck one waits for the second half instead.
       const deps = p.state === 'planned' ? [...new Set(p.dependsOn.map((d) => (d === stuck.id ? second : at(d))))] : p.dependsOn.map(at)
-      return { id: p.id, title: p.title, scope: p.scope, acceptance: p.acceptance, testCases: p.testCases, dependsOn: deps.filter((d) => d >= 0 && d < i), shipsSeparately: p.shipsSeparately, featureFlag: p.featureFlag, branchMode: p.branchMode as PhaseInput['branchMode'] }
+      return { id: p.id, title: p.title, scope: p.scope, acceptance: p.acceptance, testCases: p.testCases, dependsOn: deps.filter((d) => d >= 0 && d < i), shipsSeparately: p.shipsSeparately, featureFlag: p.featureFlag, branchMode: p.branchMode as PhaseInput['branchMode'], repoIds: p.repoIds }
     }
     const first = o.kind === 'first'
     const part = first ? draft.first : draft.second
@@ -1055,6 +1055,7 @@ async function splitPhase(ctx: WorkCtx, me: Me, item: WorkItemRow, stuck: Awaite
       shipsSeparately: stuck.shipsSeparately,
       featureFlag: stuck.featureFlag,
       branchMode: stuck.branchMode as PhaseInput['branchMode'],
+      repoIds: stuck.repoIds,
     }
   })
   const [plan] = await ctx.tx.select({ branchMode: phasePlans.branchMode }).from(phasePlans).where(eq(phasePlans.workItemId, item.id))

@@ -74,6 +74,8 @@ export const CoordinatorSignal = z.enum([
   'phase_idle',
   'budget_warn',
   'budget_cap',
+  // 1.67.0: a repository the work needs has no merge request although its phase is done (or no phase covers it).
+  'repo_untouched',
 ])
 export type CoordinatorSignal = z.infer<typeof CoordinatorSignal>
 
@@ -91,6 +93,7 @@ export const SIGNAL_LEVEL: Record<CoordinatorSignal, CoordinatorLevel> = {
   phase_idle: 'info',
   budget_warn: 'warning',
   budget_cap: 'error',
+  repo_untouched: 'error',
 }
 
 /**
@@ -344,12 +347,15 @@ export type CoordinatorSplitDraft = z.infer<typeof CoordinatorSplitDraft>
 
 // --- Phase D: re-plan (D7), merge order and release (D2) ---------------------------------------------------------
 
-/** What showed the plan may need to change: new scope in a phase's result, a phase split, a phase sent back. */
-export const ReplanTrigger = z.enum(['new_scope', 'split', 'send_back'])
+/**
+ * What showed the plan may need to change: new scope in a phase's result, a phase split, a phase sent back, or
+ * (1.67.0) a person adding a repository to the planned set or taking one out.
+ */
+export const ReplanTrigger = z.enum(['new_scope', 'split', 'send_back', 'repos_changed'])
 export type ReplanTrigger = z.infer<typeof ReplanTrigger>
 /** One change of a proposed re-plan (the AI's titles and reasons: plain text, shown as text). */
 export const ReplanChange = z.object({
-  op: z.enum(['add', 'split', 'edit', 'move']),
+  op: z.enum(['add', 'split', 'edit', 'move', 'remove']),
   title: z.string().max(200),
   /** split: the phase it splits; move: its new position (1-based). */
   from: z.string().max(200).nullable().default(null),

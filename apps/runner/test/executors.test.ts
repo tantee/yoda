@@ -193,6 +193,10 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
     const at = args.indexOf('--add-dir')
     expect(args.slice(at, at + 4)).toEqual(['--add-dir', '/work/run/in', '--add-dir', '/work/run/out'])
+    // A read-only folder (an upstream checkout, in/) is denied file changes, not only told so (security review L4).
+    const denied = args.slice(args.indexOf('--disallowedTools') + 1, at)
+    expect(denied).toEqual(expect.arrayContaining(['Edit(//work/run/in/**)', 'Write(//work/run/in/**)', 'MultiEdit(//work/run/in/**)']))
+    expect(denied.some((r) => r.includes('/work/run/out'))).toBe(false)
   })
 
   it('uses the read-only agent profile for agent tasks, with agentExecTools only when commands are allowed', async () => {

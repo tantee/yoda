@@ -23,5 +23,7 @@ describe('workflow library in the portal', () => {
     expect(errorParams(e, t)).toEqual({ tags: 'T(policyTag.patient-data), T(policyTag.clinical)' })
     expect(errorKey({ statusCode: 422, data: { error: 'invalid_state', reason: 'workflow_not_offered' } })).toBe('errors.workflowNotOffered')
     expect(errorParams({}, t)).toEqual({ tags: '' })
+    // 1.67.0: the repositories still waiting.
+    expect(errorParams({ data: { error: 'invalid_state', reason: 'repos_pending', repos: ['shop/web'] } }, t)).toEqual({ tags: '', repos: 'shop/web' })
   })
 })

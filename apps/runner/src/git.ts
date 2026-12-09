@@ -584,6 +584,57 @@ export async function prepareWorkspace(
 }
 
 /**
+ * 1.67.0: a read-only (detached) worktree of another repository at `ref` (an earlier phase's merge request branch, or
+ * its default branch once merged), at `<workRoot>/<runId>/<repo-slug>` beside the run's own worktree. When origin has
+ * no such branch (deleted after the merge) it falls back to the default branch, and says so (`fellBack`). Failures of
+ * this machine (the repo is not set up on this runner, clone, fetch) are `EnvironmentError`s.
+ */
+export async function prepareReadOnly(cfg: RunnerConfig, repo: Repo, ref: string, opts: { runId: string }): Promise<Workspace & { at: string; fellBack: boolean }> {
+  if (!repo.defaultBranch) throw new EnvironmentError(`${repo.path} has no default branch`)
+  if (!/^[A-Za-z0-9-]+$/.test(opts.runId)) throw new Error('invalid run id')
+  const env = <T>(p: Promise<T>) =>
+    p.catch((err: unknown) => {
+      throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
+    })
+  const clone = await env(ensureClone(cfg, repo))
+  const url = await env(originUrl(cfg, repo, clone))
+  await env(
+    fetchOrigin(clone, url).catch(async (err: unknown) => {
+      throw await withCredentialHint(err, url)
+    }),
+  )
+  await env(git(clone, ['worktree', 'prune']))
+  const has = async (r: string) => !!(await git(clone, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${r}^{commit}`]).catch(() => ''))
+  const fellBack = !(await has(ref))
+  const at = fellBack ? repo.defaultBranch : ref
+  if (fellBack && !(await has(at))) throw new EnvironmentError(`origin/${at} not found in ${repo.path}`)
+  const runDir = join(cfg.workRoot, opts.runId)
+  const dir = join(runDir, repoSlug(repo.path))
+  let added = false
+  let gitDir = ''
+  const cleanup = async () => {
+    activeWorktrees.delete(dir)
+    if (added && gitDir) await restoreDotGit({ dir, gitDir }).catch(() => undefined)
+    if (added) await git(clone, ['worktree', 'remove', '--force', dir]).catch(() => undefined)
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    if (existsSync(runDir) && (await readdir(runDir).catch(() => ['?'])).length === 0) await rmdir(runDir).catch(() => undefined)
+    await git(clone, ['worktree', 'prune']).catch(() => undefined)
+    added = false
+  }
+  try {
+    await mkdir(runDir, { recursive: true })
+    await git(clone, ['worktree', 'add', '--quiet', '--detach', dir, `refs/remotes/origin/${at}`])
+    added = true
+    activeWorktrees.add(dir)
+    gitDir = (await worktreeGitDir(clone, dir)) ?? ''
+  } catch (err) {
+    await cleanup()
+    throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err))
+  }
+  return { dir, gitDir, clone, remoteUrl: url, fetchedHead: null, cleanup, at, fellBack }
+}
+
+/**
  * The worktree a run of this runner left at `<workRoot>/<runId>/<repo-slug>` (it was stopped while held, or the
  * runner restarted), to continue it as it is: no fetch, no reset, uncommitted changes kept. Null when it is gone
  * (or is not a worktree of the repo's clone). `cleanup` is `prepareWorkspace`'s.
@@ -866,10 +917,10 @@ export async function fileAtRef(ws: Pick<Workspace, 'dir' | 'gitDir'>, ref: stri
   }
 }
 
-/** The names of the files directly in `dir` at `ref` (`[]` when the folder or the ref is missing). */
+/** The names of the files directly in `dir` at `ref` (`''`: the top level; `[]` when the folder or the ref is missing). */
 export async function filesAtRef(ws: Pick<Workspace, 'dir' | 'gitDir'>, ref: string, dir: string): Promise<string[]> {
   try {
-    const out = await inWorktree(ws, ['ls-tree', '--name-only', ref, `${dir.replace(/\/+$/, '')}/`])
+    const out = await inWorktree(ws, ['ls-tree', '--name-only', ref, ...(dir ? [`${dir.replace(/\/+$/, '')}/`] : [])])
     return out ? out.split('\n').filter(Boolean) : []
   } catch {
     return []

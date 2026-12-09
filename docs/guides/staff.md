@@ -777,6 +777,43 @@ screen"), Yoda runs each phase as its own line of development instead of one big
   phase** (one step per workflow). The built-in *New feature* and *Software change* workflows have it on their
   development step.
 
+### Work across repositories (1.67)
+
+When a change needs several repositories, for example a GraphQL backend and a web UI that generates its types from
+the backend's schema, Yoda plans and develops it per repository, in order, and does not finish the item while a
+repository it needs is untouched.
+
+- **Say what each repository is.** Project → Repositories → **แก้บทบาท** gives a repository its role ("GraphQL
+  backend: the schema source", "web UI: generates its types from the backend schema"). The AI plans with it. A
+  repository's dev profile can name its `codegen` command; otherwise the runner learns it from the repository
+  (package.json scripts, a codegen config) and records it as a project convention.
+- **Planning decides which repositories.** Every work item links all of the project's repositories, so planning
+  decides which ones this change needs (the plan), from the requirements and design, the roles and the code, and says
+  why for each. A UI-only or backend-only change stays an ordinary item on its one repository, with no phase plan.
+  When two or more are in the plan, it gets one phase per repository in order: the backend's phase first, the UI's
+  phase waiting for it. In the phase editor each phase picks its repository.
+- **The UI builds on the backend.** The UI phase's runner gets the backend's change checked out read-only beside its
+  work (the branch while its merge request is open; with *stacked* phases the UI phase starts as soon as the backend's
+  review is done), runs the codegen against the new schema, and builds the UI change on top. If the schema can only
+  come from a running server, the AI asks you what is missing instead of skipping it.
+- **One merge request per repository**, each linking the work item and the others.
+- **Not done until every planned repository is.** The work item page shows **งานแยกตาม repository**: the plan, the
+  AI's reason for each repository, and each one's status, merge requests and phases. The code task stays open while a
+  planned repository has no merge request; a run that changes nothing must say why, and that reason is shown. If every
+  phase is finished and a planned repository is still untouched, a phase is added for it. A PM, SA or DEV can
+  **เพิ่มในแผน** (add a repository) or **เอาออกจากแผน** (take one out, with the reason when there is one) until the
+  code is done; a repository with a merge request stays in the plan. To add one after the code step, send the item
+  back to it first.
+- **Changing the plan of a phased item.** Adding a repository that no phase works, or taking out one a planned phase
+  still works, asks the AI coordinator to re-plan the phases: it proposes a phase for the new repository in the right
+  order (or removes the ones left without work), and the PM applies it or keeps the plan, as with any re-plan. Where
+  the coordinator is off, the planners are told to edit the phase plan.
+- **A bug fix waits for the repository decision.** On an item without phases the AI decides the repositories just
+  before the code step, and runners wait for it (at most 5 minutes). The card says while it decides, and if it timed
+  out or failed: then the runner works the first repository as before, and you can add repositories to the plan.
+- **Upgrade older runners.** A runner older than 1.67 works only the first repository. On a change planned across
+  repositories it stops, the PM is told to upgrade it, and the work item page shows the warning.
+
 ### The AI coordinator: watching phases (1.57)
 
 The **AI coordinator** (ผู้ประสานงาน AI) keeps an eye on an item's phases the way a lead engineer would, so nobody has

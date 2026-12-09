@@ -29,6 +29,7 @@ export function toRepo(r: typeof projectRepos.$inferSelect, conn: ConnRef): Repo
     defaultBranch: r.defaultBranch,
     connection: conn?.id ? { id: conn.id, slug: conn.slug, name: conn.name, type: conn.type as 'gitlab' | 'github' } : null,
     devProfile: r.devProfile ?? null,
+    role: r.role ?? null,
     createdAt: r.createdAt.toISOString(),
   }
 }

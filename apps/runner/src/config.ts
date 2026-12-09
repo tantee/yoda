@@ -45,6 +45,9 @@ export const YODA_TOOLS = [
   'propose_infra_change',
 ] as const
 
+/** Core's tools the runner calls itself and its agent never may (1.67+): a convention it detected (codegen). */
+export const RUNNER_OWN_TOOLS = ['record_convention'] as const
+
 /** Core's collector tools (1.23+): an infra runner's own, called by `yoda-runner` itself and never by an agent. */
 export const INFRA_RUNNER_TOOLS = ['infra_list_sources', 'report_infra_snapshot', 'infra_claim_step', 'report_infra_step', 'record_infra_verification'] as const
 
@@ -141,6 +144,7 @@ export const AGENT_DISALLOWED_TOOLS = [
   'Bash(git stash:*)',
   ...YODA_TOOLS.filter((t) => !(AGENT_YODA_TOOLS as readonly string[]).includes(t)).map((t) => `mcp__yoda__${t}`),
   ...INFRA_RUNNER_TOOLS.map((t) => `mcp__yoda__${t}`),
+  ...RUNNER_OWN_TOOLS.map((t) => `mcp__yoda__${t}`),
 ]
 /** The yoda web tools as Claude Code tool rules: allowed (and taken off the denials) when the task allows the web. */
 export const AGENT_WEB_TOOL_RULES = AGENT_WEB_TOOLS.map((t) => `mcp__yoda__${t}`)

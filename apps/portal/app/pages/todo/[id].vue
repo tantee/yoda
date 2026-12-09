@@ -141,7 +141,7 @@ async function act(path: string, body?: Record<string, unknown>): Promise<boolea
     void refreshCounts()
     return true
   } catch (e) {
-    error.value = t(errorKey(e))
+    error.value = t(errorKey(e), errorParams(e, t))
     await load() // drop stale action buttons
     return false
   } finally {

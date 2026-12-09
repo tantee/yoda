@@ -29,7 +29,7 @@ import { createProposal } from '../proposals/service.js'
 import type { AiGateway } from '../ai/gateway.js'
 import { LOOKUP_FIRST_RULES } from '../ai/project-context.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
-import { acceptRunnerResultAsSystem, definitionOf, isPmOrLead, lockItem, memberRoles, sendBackWorkItem, submitTask, type WorkItemRow } from '../work/engine.js'
+import { acceptRunnerResultAsSystem, definitionOf, isPmOrLead, lockItem, memberRoles, reposBlockingCode, sendBackWorkItem, submitTask, type WorkItemRow } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
 import { artifactsOf } from './artifacts.js'
 import { keepAgentResult, recordAgentEvent, requireDecider, type AgentTaskRow } from './service.js'
@@ -609,6 +609,11 @@ async function landDue(deps: ApplyDeps, id: string, now: Date): Promise<string |
       if (!g || !t) return 'task_changed'
       if (t.row.assigneeId !== g.assigneeId) return 'assignee_changed'
       if (t.row.state !== g.state || t.row.updatedAt.toISOString() !== g.updatedAt) return 'task_changed'
+    }
+    // A code change across repositories waits for every repository it needs (security review M3).
+    for (const a of results) {
+      const t = c.tasks.find((x) => x.row.id === a.taskId)!
+      if ((await reposBlockingCode(ctx.tx, item, t.row)).length) return 'repos_pending'
     }
     if (row.state === 'submitted') await keepAgentResult(ctx, null, row)
     const via = { agentTaskId: row.id, runId: apply.runId, applyId: apply.id, startedBy: row.createdBy }

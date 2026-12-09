@@ -118,6 +118,12 @@ export function agentTools(
   return { allowed, disallowed, mode: 'dontAsk' }
 }
 
+/** Claude Code rules that deny changing files under an absolute folder. */
+export const readOnlyRules = (dir: string): string[] => {
+  const d = `/${dir.replace(/\/+$/, '')}/**`
+  return [`Write(${d})`, `Edit(${d})`, `MultiEdit(${d})`, `NotebookEdit(${d})`]
+}
+
 /**
  * Claude Code, headless: `claude -p --output-format stream-json --verbose --mcp-config <file> --strict-mcp-config
  * --allowedTools <...> --disallowedTools <...> --permission-mode <mode> ...extraArgs`, cwd = the worktree. Each
@@ -136,6 +142,9 @@ export function claudeExecutor(
       const tools = input.agent
         ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
         : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
+      // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
+      // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
+      const readOnly = (input.extraDirs ?? []).filter((d) => !d.writable).flatMap((d) => readOnlyRules(d.path))
       const args = [
         '-p',
         '--output-format',
@@ -145,7 +154,7 @@ export function claudeExecutor(
         input.mcpConfigPath,
         '--strict-mcp-config',
         ...(tools.allowed.length ? ['--allowedTools', ...tools.allowed] : []),
-        ...(tools.disallowed.length ? ['--disallowedTools', ...tools.disallowed] : []),
+        ...(tools.disallowed.length || readOnly.length ? ['--disallowedTools', ...tools.disallowed, ...readOnly] : []),
         // A workflow step's in/ and out/ sit next to the worktree, never in it (nothing there is committed).
         ...(input.extraDirs ?? []).flatMap((d) => ['--add-dir', d.path]),
         '--permission-mode',

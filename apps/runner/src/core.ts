@@ -31,6 +31,7 @@ import {
   type SearchInput,
   type SubmitInput,
   type WriteKnowledgeInput,
+  type RecordConventionInput,
   type KeptSessionsInput,
   type CheckPushInput,
   PackSession,
@@ -56,8 +57,30 @@ export const RunCode = z.object({
       connection: z.string().nullable().optional(),
       /** The repo's dev profile from the project settings (core 1.42+, D11). */
       devProfile: DevProfile.nullable().optional(),
+      /** Core 1.67+: its role in the project, whether this item still needs work in it, and the plan's word on it. */
+      role: z.string().nullable().optional(),
+      pending: z.boolean().optional(),
+      scope: z.enum(['change', 'no_change']).nullable().optional(),
+      scopeReason: z.string().nullable().optional(),
     }),
   ),
+  /** Core 1.67+: work in other repositories the run builds on, checked out read-only beside the worktree at `ref`. */
+  upstream: z
+    .array(
+      z.object({
+        repoId: z.string(),
+        path: z.string(),
+        webUrl: z.string(),
+        defaultBranch: z.string().nullable(),
+        host: z.string().nullable().optional(),
+        connection: z.string().nullable().optional(),
+        ref: z.string(),
+        state: z.enum(['opened', 'merged']),
+        mrUrl: z.string(),
+        from: z.string(),
+      }),
+    )
+    .optional(),
   branch: z.string(),
   /** Core 1.47+: `branch` is a branch imported into the work item (started outside Yoda), in the repo `repoId`. */
   imported: z.object({ repoId: z.string(), branch: z.string() }).nullable().optional(),
@@ -117,13 +140,14 @@ const Outputs = {
   }),
   search_knowledge: z.object({ hits: z.array(KnowledgeSearchHit) }),
   write_knowledge: Entry,
+  record_convention: Entry,
   list_stale_knowledge: z.object({ entries: z.array(StaleKnowledge) }),
   mark_knowledge_checked: z.object({ checked: z.literal(true) }),
   post_progress: Entry,
   open_merge_request: z.object({ mrIid: z.number().int(), url: z.string() }),
   kept_sessions: z.object({ drop: z.array(z.string()) }),
   check_push: z.object({ ok: z.literal(true) }),
-  submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable']) }),
+  submit_result: z.object({ outcome: z.enum(['accepted', 'needs_person', 'already_done', 'task_unavailable', 'repos_pending']) }),
   ask_human: z.object({ discussionId: z.string() }),
   release_task: z.object({ released: z.literal(true) }),
   attach_artifact: z.object({ attachmentId: z.string() }),
@@ -215,6 +239,8 @@ export class CoreClient {
   getContextPack = (input: RunRef) => this.call('get_context_pack', input)
   searchKnowledge = (input: SearchInput) => this.call('search_knowledge', input)
   writeKnowledge = (input: WriteKnowledgeInput) => this.call('write_knowledge', input)
+  /** 1.67.0: a convention the runner detected (core 1.67+; an older core refuses the unknown tool). */
+  recordConvention = (input: RecordConventionInput) => this.call('record_convention', input)
   listStaleKnowledge = (input: ListStaleInput) => this.call('list_stale_knowledge', input)
   markKnowledgeChecked = (input: MarkCheckedInput) => this.call('mark_knowledge_checked', input)
   postProgress = (input: ProgressInput) => this.call('post_progress', input)

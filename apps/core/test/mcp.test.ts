@@ -25,6 +25,7 @@ const TOOLS = [
   'project_context',
   'search_knowledge',
   'write_knowledge',
+  'record_convention',
   'post_progress',
   'open_merge_request',
   'submit_result',

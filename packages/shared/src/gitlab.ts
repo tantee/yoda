@@ -20,8 +20,18 @@ export const Repo = z.object({
   connection: z.object({ id: uuid, slug: z.string(), name: z.string(), type: z.enum(['gitlab', 'github']) }).nullable(),
   /** D11: the dev profile set in Yoda (a `.yoda/dev.yml` in the repository wins); null when none. */
   devProfile: DevProfile.nullable().default(null),
+  /**
+   * 1.67.0: what the repository is in the project, in a person's words (e.g. "GraphQL backend: the schema source" or
+   * "web UI: runs codegen against the backend's schema"). Planning reads it to tell which repositories a change needs
+   * and in what order. Null when not set.
+   */
+  role: z.string().nullable().default(null),
   createdAt: z.string(),
 })
+
+/** PUT /projects/:id/repos/:repoId/role (a PM or admin: `canManageProject`): the repository's role, or empty to clear it. */
+export const RepoRoleInput = z.object({ role: z.string().trim().max(500) })
+export type RepoRoleInput = z.infer<typeof RepoRoleInput>
 
 /** PUT /projects/:id/repos/:repoId/dev-profile (a PM or admin): the repo's dev profile, or null to clear it. */
 export const RepoDevProfileInput = z.object({ devProfile: DevProfile.nullable() })

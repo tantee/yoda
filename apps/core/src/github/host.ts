@@ -224,6 +224,11 @@ export class GitHubHost implements CodeHost {
     await this.client.request('POST', `/repos/${enc(repo.path)}/issues/${n}/comments`, { body }, { as: this.as(repo) })
   }
 
+  /** A pull request's conversation is its issue's comments. */
+  async commentOnChangeRequest(repo: HostRepoRef, n: number, body: string) {
+    await this.client.request('POST', `/repos/${enc(repo.path)}/issues/${n}/comments`, { body }, { as: this.as(repo) })
+  }
+
   /** Among the bot's 50 most recent issues in the repo (a lost create response); the marker is confirmed in the body. */
   async findIssueByMarker(repo: HostRepoRef, q: { search: string; contains: string }) {
     const login = this.client.isApp ? await this.botLogin() : (await this.whoami()).login

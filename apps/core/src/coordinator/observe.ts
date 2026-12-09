@@ -41,6 +41,8 @@ export type PhaseFact = {
   /** The newest event on the phase item (or when it started). */
   lastEventAt: Date | null
   progress: { done: number; total: number }
+  /** 1.67.0: repositories (paths) the done phase was to change that have no merge request from it. */
+  untouchedRepos?: string[]
 }
 
 export type BudgetFact = { usd: number; capUsd: number; minutes: number; capMinutes: number }
@@ -56,14 +58,17 @@ export type Observation = {
 const iso = (d: Date) => d.toISOString()
 const minutesSince = (d: Date, now: Date) => Math.floor((now.getTime() - d.getTime()) / MIN)
 
-export function observe(phases: PhaseFact[], budget: BudgetFact | null, now: Date): Observation {
+export function observe(phases: PhaseFact[], budget: BudgetFact | null, now: Date, uncoveredRepos: string[] = []): Observation {
   const T = COORDINATOR_THRESHOLDS
   const signals: Record<string, Observed> = {}
   const recovering = new Set<string>()
   const add = (key: string, o: Observed) => (signals[key] = o)
+  // 1.67.0: every phase finished, but a repository the work needs has no merge request (the item is sent back).
+  for (const repo of uncoveredRepos) add(`repo_untouched:item:${repo}`, { signal: 'repo_untouched', phaseId: null, phaseNumber: null, params: { repo } })
   for (const p of phases) {
     const at = (signal: CoordinatorSignal, sub: string, params: CoordinatorParams) =>
       add(`${signal}:${p.id}:${sub}`, { signal, phaseId: p.id, phaseNumber: p.number, params })
+    if (p.state === 'done') for (const repo of p.untouchedRepos ?? []) at('repo_untouched', repo, { repo })
     if (p.state !== 'running') continue
     // One no-progress signal per phase (the longest-silent run), not one per run.
     let stalled: { runner: string; minutes: number } | null = null
@@ -223,6 +228,8 @@ export function signalText(signal: CoordinatorSignal, params: CoordinatorParams)
       return params.dim === 'usd' ? `ใช้งบ AI ไปแล้ว ${params.used} จาก ${params.cap} USD` : `ใช้เวลา runner ไปแล้ว ${params.used} จาก ${params.cap} นาที`
     case 'budget_cap':
       return params.dim === 'usd' ? `ใช้งบ AI ครบ ${params.cap} USD แล้ว` : `ใช้เวลา runner ครบ ${params.cap} นาทีแล้ว`
+    case 'repo_untouched':
+      return `repository ${String(params.repo ?? '')} ยังไม่มี merge request ทั้งที่แผนต้องแก้: ส่งงานกลับไปทำให้ครบ`
   }
 }
 

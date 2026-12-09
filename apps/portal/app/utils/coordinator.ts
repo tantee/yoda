@@ -25,6 +25,7 @@ export const SIGNAL_ICON: Record<CoordinatorSignal, string> = {
   phase_idle: 'mdi-sleep',
   budget_warn: 'mdi-cash-alert',
   budget_cap: 'mdi-cash-remove',
+  repo_untouched: 'mdi-source-repository-multiple',
 }
 
 /** Phase C, the independent review: a finding's severity and a round's state (or verdict). */
@@ -58,6 +59,7 @@ export function signalText(s: { signal: CoordinatorSignal; params: Record<string
       mr: str(p.mrIid),
       used: Number(p.used ?? 0),
       cap: Number(p.cap ?? 0),
+      repo: str(p.repo),
     },
   }
 }
@@ -67,7 +69,7 @@ const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back
 const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit', 'replan']
 const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again', 'apply_replan', 'keep_plan']
 const GATE_REASONS = ['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual', 'unchanged', 'timeout']
-const TRIGGERS = ['new_scope', 'split', 'send_back']
+const TRIGGERS = ['new_scope', 'split', 'send_back', 'repos_changed']
 const trigger = (v: unknown) => (TRIGGERS.includes(String(v)) ? String(v) : 'new_scope')
 const askReason = (v: unknown) => (REASONS.includes(String(v)) ? String(v) : 'retries_used')
 const choice = (v: unknown) => (CHOICES.includes(String(v)) ? String(v) : 'wait')
@@ -198,7 +200,7 @@ export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Tex
 
 /** Phase D: a change of a proposed re-plan ("Add: …", "Split …", "Move … to 3"). The titles are the AI's: plain text. */
 export function changeText(c: ReplanChange): Text {
-  return { key: `coordinator.replan.op.${['add', 'split', 'edit', 'move'].includes(c.op) ? c.op : 'edit'}`, params: { title: c.title, from: c.from ?? '', position: c.position ?? 0 } }
+  return { key: `coordinator.replan.op.${['add', 'split', 'edit', 'move', 'remove'].includes(c.op) ? c.op : 'edit'}`, params: { title: c.title, from: c.from ?? '', position: c.position ?? 0 } }
 }
 
 export const NEED_ICON: Record<MergeStep['needs'][number]['code'], string> = {

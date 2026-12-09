@@ -15,7 +15,8 @@ import type {
   StepFileLeftOut,
   PackSession,
 } from '@yoda/shared'
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { RUNNER_REPOS_VERSION, runnerReaches } from '@yoda/shared'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import { projectContextBlock } from '../ai/project-context.js'
 import { invalidState, notFound } from '../auth/plugin.js'
@@ -59,6 +60,7 @@ import { keepsSessions, packSession, recordSession } from './sessions.js'
 import { baseBranchFor } from '../streams/service.js'
 import { importedBranchOf } from '../imports/service.js'
 import { phaseBaseBranch } from '../work/phases.js'
+import { acrossRepos, holdForRepos, itemRepoLinks, mrListText, pendingRepos, runnerUpgradeNeeded, upstreamFor } from '../work/repo-plan.js'
 export type { RunCode }
 
 /** Runner calls that read knowledge may embed the query. */
@@ -99,6 +101,10 @@ async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' |
       webUrl: projectRepos.webUrl,
       defaultBranch: projectRepos.defaultBranch,
       devProfile: projectRepos.devProfile,
+      role: projectRepos.role,
+      scope: workItemRepos.scope,
+      scopeReason: workItemRepos.scopeReason,
+      scopeOrder: workItemRepos.scopeOrder,
       issueIid: workItemRepos.issueIid,
       issueUrl: workItemRepos.issueUrl,
       connection: codeHostConnections.slug,
@@ -107,7 +113,7 @@ async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' |
     .innerJoin(projectRepos, eq(projectRepos.id, workItemRepos.repoId))
     .leftJoin(codeHostConnections, eq(codeHostConnections.id, projectRepos.connectionId))
     .where(eq(workItemRepos.workItemId, item.id))
-    .orderBy(asc(projectRepos.pathWithNamespace), asc(projectRepos.id))
+    .orderBy(sql`${workItemRepos.scopeOrder} asc nulls last`, asc(projectRepos.pathWithNamespace), asc(projectRepos.id))
   const hostOf = (url: string) => {
     try {
       return new URL(url).host.toLowerCase()
@@ -123,17 +129,34 @@ async function runCode(db: RunnerDeps['db'] | Tx, item: Pick<WorkItemRow, 'id' |
   const baseBranch = await baseBranchFor(db, item)
   // 1.47.0: an imported branch is the item's branch; its repo comes first (a runner works one repo per run).
   const imported = await importedBranchOf(db, item.id)
+  // 1.67.0: the repositories still waiting for this item's change come first, in the plan's order.
+  const waiting = new Set((await pendingRepos(db, item.id)).map((r) => r.repoId))
+  const across = waiting.size > 0 || rows.length > 1
   const repos = []
-  for (const r of rows) {
+  for (const { scopeOrder: _order, ...r } of rows) {
     // Development phases: a stacked phase starts from the branch of the phase it follows, until that merges.
     const base = (await phaseBaseBranch(db, item, r.repoId)) ?? baseBranch
-    repos.push({ ...r, host: hostOf(r.webUrl), ...(base ? { baseBranch: base } : {}) })
+    repos.push({
+      ...r,
+      scope: r.scope as 'change' | 'no_change' | null,
+      host: hostOf(r.webUrl),
+      ...(base ? { baseBranch: base } : {}),
+      ...(across ? { pending: waiting.has(r.repoId) } : {}),
+    })
   }
-  if (imported) repos.sort((a, b) => Number(b.repoId === imported.repoId) - Number(a.repoId === imported.repoId))
+  const order = new Map(rows.map((r, i) => [r.repoId, r.scopeOrder ?? 1000 + i]))
+  repos.sort((a, b) => Number(!!b.pending) - Number(!!a.pending) || order.get(a.repoId)! - order.get(b.repoId)!)
+  // The imported branch's repository comes first only while it still waits (or nothing is planned): once it has its
+  // merge request, the run works the next waiting repository on the item's own branch (security review B1).
+  const useImport = imported && (!waiting.size || waiting.has(imported.repoId)) ? imported : null
+  if (useImport) repos.sort((a, b) => Number(b.repoId === useImport.repoId) - Number(a.repoId === useImport.repoId))
+  const working = repos.find((r) => r.defaultBranch)?.repoId ?? null
+  const upstream = await upstreamFor(db, item, working)
   return {
     repos,
-    branch: imported?.branch ?? branchFor(item.id, await aiTitleOf(db, item, 'en')),
-    ...(imported ? { imported: { repoId: imported.repoId, branch: imported.branch } } : {}),
+    ...(upstream.length ? { upstream } : {}),
+    branch: useImport?.branch ?? branchFor(item.id, await aiTitleOf(db, item, 'en')),
+    ...(useImport ? { imported: { repoId: useImport.repoId, branch: useImport.branch } } : {}),
     ...(item.featureFlag ? { featureFlag: item.featureFlag } : {}),
     checks: { allowUnsandboxed: settings?.allow ?? false, previewHosts: previewHost ? [previewHost] : [] },
   }
@@ -267,13 +290,24 @@ async function writeDraft(
 }
 
 /** Writes a draft knowledge entry on a live run's work item. */
-export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: WriteKnowledgeInput): Promise<string> {
+export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: WriteKnowledgeInput, opts: { projectFact?: boolean } = {}): Promise<string> {
   const now = nowOf(deps)
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { item, task } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
-    if (input.supersedes) {
+    if (input.supersedes && !opts.projectFact) {
       return proposeVersion(ctx, rc.owner, { targetId: input.supersedes, projectId: task.projectId, title: input.title, body: input.body, sources: input.sources, sourceRef: task.id })
+    }
+    // 1.67.0: a project convention the runner detected (`record_convention`, never the agent's own tool): a fact, once
+    // per project and title, whichever run learnt it first.
+    if (opts.projectFact) {
+      const [known] = await ctx.tx
+        .select({ id: knowledgeEntries.id })
+        .from(knowledgeEntries)
+        .where(and(eq(knowledgeEntries.projectId, task.projectId), isNull(knowledgeEntries.workItemId), eq(knowledgeEntries.title, input.title), isNull(knowledgeEntries.supersededAt)))
+        .limit(1)
+      if (known) return known.id
+      return createAiEntryOnce(ctx, rc.owner, { scope: 'project', projectId: task.projectId, type: 'fact', title: input.title, body: input.body, sources: input.sources, noAi: false, sourceRef: task.id })
     }
     // Once per task and title: a retried run does not post the same entry twice (see `createAiEntryOnce`).
     return createAiEntryOnce(ctx, rc.owner, {
@@ -327,7 +361,7 @@ export async function postProgress(deps: RunnerDeps, rc: RunnerCtx, input: Progr
 }
 
 
-export type SubmitOutcome = 'accepted' | 'needs_person' | 'already_done' | 'task_unavailable'
+export type SubmitOutcome = 'accepted' | 'needs_person' | 'already_done' | 'task_unavailable' | 'repos_pending'
 
 /**
  * A live run's result. An unassigned AI task is accepted through the engine as `{ owner, ai }` (reason
@@ -358,8 +392,22 @@ export async function submitResult(deps: RunnerDeps, rc: RunnerCtx, input: Submi
       await recordSession(tx, rc, task, (await runCode(tx, item)).branch, input.session)
     }
     let outcome: SubmitOutcome
-    if (how?.ai) {
-      const done = await submitRunnerResult(ctx, task.id, input.text, { model: input.usage?.model ?? null, runId: run.id, ...(input.tests ? { tests: input.tests } : {}) })
+    // 1.67.0: a code run on an item across repositories: the task stays open while other repositories wait.
+    const code = !!how && input.tests?.status !== 'failing' && (await capabilityOf(tx, item, task)) === 'code-change'
+    const hold = code ? await holdForRepos(ctx, item, task, run, { text: input.text, repoId: input.repoId ?? null }) : 'go'
+    if (hold === 'held') {
+      if (runnerReaches(rc.runner.version, RUNNER_REPOS_VERSION)) outcome = 'repos_pending'
+      else {
+        // An older runner always works the first repository: tell the PM it must be upgraded, not just wait.
+        await runnerUpgradeNeeded(ctx, item, task, run, { id: rc.runner.id, name: rc.runner.name, version: rc.runner.version ?? null })
+        outcome = 'needs_person'
+      }
+    } else if (hold === 'needs_person') {
+      outcome = 'needs_person'
+    } else if (how?.ai) {
+      const across = code && acrossRepos(await itemRepoLinks(tx, item.id))
+      const text = across ? `${input.text}\n\n${await mrListText(tx, item.id)}`.slice(0, 50000) : input.text
+      const done = await submitRunnerResult(ctx, task.id, text, { model: input.usage?.model ?? null, runId: run.id, ...(input.tests ? { tests: input.tests } : {}) })
       outcome = done || 'task_unavailable'
     } else if (how) {
       await submitTask(ctx, rc.owner, task.id, { text: input.text, attachmentIds: [] })

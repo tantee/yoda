@@ -299,7 +299,15 @@
     },
     "branchNotOwned": "อัปเดตได้เฉพาะ branch ที่ Yoda สร้างให้งานนี้ ไม่ใช่ branch ที่นำเข้าหรือใช้ร่วมกัน กรุณาอัปเดตที่ระบบจัดการโค้ด",
     "updateRunning": "branch นี้กำลังอัปเดตอยู่ กรุณาลองใหม่อีกสักครู่",
-    "stepEnded": "การทำงานนี้จบไปแล้ว"
+    "stepEnded": "การทำงานนี้จบไปแล้ว",
+    "repos": {
+      "phase_repo_required": "งานนี้มีหลาย repository แต่ละเฟสต้องเลือก repository ที่ทำ 1 อัน",
+      "repo_not_covered": "ยังไม่มีเฟสใดทำ repository ที่ต้องแก้: {repos}",
+      "unknown_repo": "repository ที่เลือกไม่ได้ผูกกับงานนี้",
+      "repos_pending": "ยังส่งไม่ได้ repository ต่อไปนี้ยังไม่มี merge request: {repos} (เปิด merge request หรือระบุว่าไม่ต้องแก้พร้อมเหตุผล)",
+      "repo_has_mr": "repository นี้มี merge request แล้ว เอาออกจากแผนไม่ได้",
+      "code_step_passed": "งานนี้ผ่านขั้นเขียนโค้ดแล้ว เพิ่ม repository ในแผนไม่ได้ ส่งงานกลับไปขั้นเขียนโค้ดก่อน"
+    }
   },
   "todo": {
     "myTasks": "งานของฉัน",
@@ -621,7 +629,12 @@
       "coordinator_review_started": "เริ่มการตรวจอิสระ",
       "coordinator_review_done": "การตรวจอิสระเสร็จ",
       "coordinator_review_skipped": "ข้ามการตรวจอิสระ",
-      "coordinator_review_gate": "เปิดงานตรวจโค้ดหลังการตรวจอิสระ"
+      "coordinator_review_gate": "เปิดงานตรวจโค้ดหลังการตรวจอิสระ",
+      "repo_scope": "ระบุขอบเขตของ repository",
+      "phase_added_for_repo": "เพิ่มเฟสให้ repository ที่ยังไม่ได้ทำ",
+      "repos_planned": "วางแผน repository ที่งานนี้ต้องแก้",
+      "repos_plan_failed": "AI ไม่ได้ตัดสินว่างานนี้ต้องแก้ repository ใด",
+      "repos_replan": "repository ในแผนเปลี่ยน ต้องปรับแผนเฟส"
     },
     "status": {
       "weekly_summary": "AI สรุปประจำสัปดาห์แล้ว",
@@ -690,7 +703,9 @@
       "coordinator_retry": "ผู้ประสานงาน AI ส่งงานที่ค้างกลับเข้าคิว",
       "coordinator_move": "ผู้ประสานงาน AI ย้ายงานไป runner อื่น",
       "coordinator_take_over": "มีคนรับเฟสนี้ไปทำต่อจาก AI",
-      "ai_stopped": "มีคนหยุดการร่างของ AI"
+      "ai_stopped": "มีคนหยุดการร่างของ AI",
+      "repo_untouched": "AI ไม่ได้แก้ repository ที่ต้องแก้ และไม่ได้บอกเหตุผล: ให้คนตัดสินว่าจะส่ง AI ทำใหม่ หรือระบุว่าไม่ต้องแก้",
+      "runner_upgrade_needed": "runner รุ่นเก่าทำได้ทีละ repository แรกเท่านั้น: ต้องอัปเกรด runner เป็น 1.67.0 ขึ้นไป"
     },
     "ai": {
       "drafted": "AI ร่างผลงานแล้ว",
@@ -753,7 +768,8 @@
       "review_missing": "merge โดยรุ่น แต่ยังไม่มีคนรีวิวโค้ด — งานถูกกันไว้",
       "branch_imported": "นำเข้า branch / merge request ที่ทำนอก Yoda",
       "branch_unlinked": "ยกเลิกการเชื่อม branch ที่นำเข้า (ไม่ได้แก้อะไรบน code host)",
-      "push_held": "runner ยังไม่ push เพราะมีคนอื่น push ขึ้น branch ระหว่างทำงาน"
+      "push_held": "runner ยังไม่ push เพราะมีคนอื่น push ขึ้น branch ระหว่างทำงาน",
+      "repos_pending": "ยังมี repository ที่รอแก้"
     },
     "agent_task": {
       "created": "ขอให้ runner ช่วย",
@@ -5925,6 +5941,7 @@
     "testChanged": "ทดสอบเฉพาะไฟล์ที่แก้ (testChanged)",
     "lint": "ตรวจรูปแบบ (lint)",
     "typecheck": "ตรวจชนิดข้อมูล (typecheck)",
+    "codegen": "สร้างโค้ดจาก schema (codegen) เช่น pnpm run codegen",
     "coverage": "ความครอบคลุม (coverage)",
     "start": "เปิดแอปสำหรับจับภาพหน้าจอ (start)",
     "url": "ที่อยู่ของแอปบนเครื่อง (url)",
@@ -7053,7 +7070,9 @@
       "depends_on": "รอ {phases}",
       "merge": "รอ {phases} merge ก่อน"
     },
-    "replanHint": "แผนที่ยืนยันแล้วจะถูกแทนด้วยแผนใหม่จาก AI ซึ่ง PM หรือ SA ต้องยืนยันอีกครั้ง ระบุเหตุผล (บันทึกในไทม์ไลน์)"
+    "replanHint": "แผนที่ยืนยันแล้วจะถูกแทนด้วยแผนใหม่จาก AI ซึ่ง PM หรือ SA ต้องยืนยันอีกครั้ง ระบุเหตุผล (บันทึกในไทม์ไลน์)",
+    "fieldRepo": "Repository ที่เฟสนี้ทำ",
+    "repoHint": "งานหลาย repository: แต่ละเฟสทำ 1 repository และเฟสที่ใช้ผลของอีก repository ต้องรอเฟสนั้น"
   },
   "motivation": {
     "private": "เห็นเฉพาะคุณ ไม่มีการจัดอันดับหรือเปรียบเทียบกับคนอื่น และไม่อยู่ในรายงานใด",
@@ -7233,7 +7252,8 @@
       "budget_cap": {
         "usd": "ใช้งบ AI ครบเพดาน {cap} USD แล้ว",
         "minutes": "ใช้เวลา runner ครบเพดาน {cap} นาทีแล้ว"
-      }
+      },
+      "repo_untouched": "repository {repo} ยังไม่มี merge request ทั้งที่แผนต้องแก้"
     },
     "log": {
       "raisedPhase": "เฟส {phase}: {what}",
@@ -7526,13 +7546,15 @@
       "trigger": {
         "new_scope": "เฟส {phase} พบงานเพิ่ม",
         "split": "เฟส {phase} ถูกแบ่ง",
-        "send_back": "เฟส {phase} ถูกส่งกลับ"
+        "send_back": "เฟส {phase} ถูกส่งกลับ",
+        "repos_changed": "มีการเพิ่มหรือนำ repository ออกจากแผน"
       },
       "op": {
         "add": "เพิ่ม: {title}",
         "split": "แบ่ง “{from}” เป็น: {title}",
         "edit": "แก้: {title}",
-        "move": "ย้าย “{title}” ไปลำดับที่ {position}"
+        "move": "ย้าย “{title}” ไปลำดับที่ {position}",
+        "remove": "นำออก: {title}"
       },
       "after": "แผนหลังปรับ",
       "new": "ใหม่",
@@ -8086,5 +8108,53 @@
     "item": {
       "title": "เวลาที่ใช้"
     }
+  },
+  "repoWork": {
+    "title": "งานแยกตาม repository",
+    "pending": "เหลือ {n} repository ที่ยังไม่เสร็จ",
+    "allDone": "ทุก repository มีผลงานหรือระบุเหตุผลที่ไม่ต้องแก้แล้ว",
+    "hint": "งานจะเสร็จเมื่อทุก repository ในแผนมี merge request (repository ที่ไม่อยู่ในแผนไม่ต้องแก้) PM แก้แผนได้ด้วยปุ่มเพิ่มหรือเอาออก",
+    "order": "ลำดับที่ {n}",
+    "status": {
+      "undecided": "ไม่อยู่ในแผน",
+      "pending": "รอแก้ไข",
+      "in_review": "merge request เปิดอยู่",
+      "merged": "merge แล้ว",
+      "no_change": "ไม่ต้องแก้"
+    },
+    "decidedBy": {
+      "ai": "AI ตัดสิน",
+      "person": "ตัดสินโดย {name}"
+    },
+    "noChangeWhy": "ไม่อยู่ในแผนเพราะ",
+    "changeWhat": "ในแผน",
+    "phase": "เฟส {n}: {title}",
+    "phaseMr": "เฟส {n}",
+    "markChange": "เพิ่มในแผน",
+    "markNoChange": "เอาออกจากแผน",
+    "noChangeTitle": "เอา {path} ออกจากแผน",
+    "noChangeHint": "ใส่เหตุผลที่งานนี้ไม่ต้องแก้ repository นี้ (ถ้ามี จะแสดงให้ทีมเห็น)",
+    "reasonLabel": "เหตุผล",
+    "save": "บันทึก",
+    "planned": "แผน: งานนี้ต้องแก้ {n} repository ({repos})",
+    "unplanned": "ยังไม่ได้วางแผนว่างานนี้ต้องแก้ repository ใด (AI จะตัดสินก่อนเริ่มเขียนโค้ด หรือ PM เพิ่มเองได้)",
+    "runnerUpgrade": "runner ที่รับงานนี้เป็นรุ่นเก่ากว่า 1.67.0 ทำได้ทีละ repository แรกเท่านั้น ต้องอัปเกรด runner แล้วส่งให้ AI ทำต่อ หรือให้คนทำส่วนที่เหลือ",
+    "decision": {
+      "deciding": "AI กำลังตัดสินว่างานนี้ต้องแก้ repository ใด runner จะเริ่มเขียนโค้ดเมื่อได้คำตอบ (รอไม่เกิน 5 นาที)",
+      "timed_out": "AI ตัดสินไม่ทันเวลา งานจึงทำตามเดิม: runner ทำ repository แรก PM เพิ่ม repository ในแผนได้",
+      "failed": {
+        "no_ai": "ไม่ได้ให้ AI ตัดสินว่างานนี้ต้องแก้ repository ใด งานทำตามเดิม (repository แรก) PM เพิ่ม repository ในแผนได้",
+        "failed": "AI ตัดสินไม่ได้ว่างานนี้ต้องแก้ repository ใด งานทำตามเดิม (repository แรก) PM เพิ่ม repository ในแผนได้",
+        "none": "AI ไม่ได้ระบุ repository ที่ต้องแก้ งานทำตามเดิม (repository แรก) PM เพิ่ม repository ในแผนได้",
+        "late": "AI ตัดสินหลังเขียนโค้ดเสร็จแล้ว จึงไม่ได้ใช้คำตอบนั้น ถ้าต้องแก้ repository อื่นด้วย ส่งงานกลับไปขั้นเขียนโค้ดแล้วเพิ่มในแผน"
+      }
+    }
+  },
+  "repoRole": {
+    "label": "บทบาทของ repository",
+    "hint": "เช่น \"GraphQL backend: แหล่งของ schema\" หรือ \"เว็บ: สร้าง type จาก schema ของ backend (codegen)\" AI ใช้วางแผนงานที่ข้ามหลาย repository",
+    "none": "ยังไม่ได้ระบุบทบาท",
+    "edit": "แก้บทบาท",
+    "saved": "บันทึกบทบาทแล้ว"
   }
 }

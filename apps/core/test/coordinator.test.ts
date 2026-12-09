@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { agentRuns, aiCalls, coordinatorLog, coordinatorStates, events, mergeRequests, notifications, people, projectRepos, runners, settingsAudit, tasks, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { aboveDepartment, capsOf, coordinatorDigest, coordinatorSweep, coordinatorTick } from '../src/coordinator/service.js'
-import { diffObservation, observe, planNotifications, type PhaseFact } from '../src/coordinator/observe.js'
+import { diffObservation, observe, planNotifications, signalText, type PhaseFact } from '../src/coordinator/observe.js'
 import { resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
 
@@ -42,6 +42,15 @@ describe('coordinator watch rules (pure)', () => {
 
   it('a healthy running phase raises nothing', () => {
     expect(keys([phase({ runs: [run()] })])).toEqual([])
+  })
+
+  it('1.67.0: a repository the plan changes but nobody touched is raised, per finished phase and for the item', () => {
+    expect(keys([phase({ state: 'done', untouchedRepos: ['shop/web'] })])).toEqual(['repo_untouched'])
+    // A running phase is not judged yet.
+    expect(keys([phase({ untouchedRepos: ['shop/web'], runs: [run()] })])).toEqual([])
+    const o = observe([phase({ state: 'done' })], null, now, ['shop/web'])
+    expect(Object.entries(o.signals)).toEqual([['repo_untouched:item:shop/web', expect.objectContaining({ signal: 'repo_untouched', phaseId: null, params: { repo: 'shop/web' } })]])
+    expect(signalText('repo_untouched', { repo: 'shop/web' })).toContain('shop/web')
   })
 
   it('no progress, runner offline, held, hold expiring and expired runs', () => {

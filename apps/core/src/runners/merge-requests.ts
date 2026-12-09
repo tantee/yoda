@@ -1,8 +1,8 @@
 import type { CheckPushInput, OpenMrInput } from '@yoda/shared'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { gitlabNotConnected, gitlabUnavailable, invalidBranch, invalidState, repoNotFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
-import { agentRuns, events, mergeRequests, projectRepos, tasks, workItemRepos } from '../db/schema.js'
+import { agentRuns, events, mergeRequests, projectRepos, tasks, workItemPhases, workItemRepos } from '../db/schema.js'
 import type { GitLabClient } from '../gitlab/client.js'
 import { stripCommentMarkers } from '../gitlab/issue-section.js'
 import { upsertMergeRequest, workItemShortId } from '../gitlab/webhook.js'
@@ -127,6 +127,10 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       baseBranch: await baseBranchFor(ctx.tx, item),
       // 1.47.0: the branch imported into the item, in this repo (the only other branch a run may open a merge request from).
       imported: link.importedBranch,
+      // 1.67.0: the work item's merge requests in its other repositories (its phases' too), linked both ways.
+      related: await relatedMrs(ctx.tx, item, link.repo.id),
+      topId: item.parentId ?? item.id,
+      across: (await ctx.tx.select({ repoId: workItemRepos.repoId }).from(workItemRepos).where(eq(workItemRepos.workItemId, item.parentId ?? item.id))).length > 1,
     }
   })
   if ('mrIid' in read) return read
@@ -152,7 +156,8 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       sourceBranch: input.sourceBranch,
       targetBranch: target,
       title,
-      body: [text, closes].filter(Boolean).join('\n\n'),
+      // 1.67.0: across repositories, each merge request links the work item and its merge requests in the others.
+      body: [text, read.across || read.related.length ? linksSection(deps.config.portalUrl, read.topId, read.related) : '', closes].filter(Boolean).join('\n\n'),
       ...(input.draft ? { draft: true } : {}),
     })
   } catch (err) {
@@ -162,7 +167,8 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     throw gitlabUnavailable()
   }
 
-  return runWork(deps, asOwner(rc), async (ctx) => {
+  let first = false
+  const out = await runWork(deps, asOwner(rc), async (ctx) => {
     const { tx } = ctx
     const task = await lockRunTask(tx, read.taskId)
     await upsertMergeRequest(ctx, {
@@ -204,6 +210,7 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
       )
       .limit(1)
     if (!seen) {
+      first = true
       await recordEvent(ctx, {
         type: 'code.mr_requested',
         projectId: task.projectId,
@@ -224,4 +231,46 @@ export async function openMergeRequest(deps: MrDeps, rc: RunnerCtx, input: OpenM
     if (!ctx.jobs.some((j) => j.name === 'gitlab-mr-effect' && j.id === mr.id)) ctx.jobs.push({ name: 'gitlab-mr-effect', id: mr.id })
     return { mrIid: mr.mrIid, url: mr.url }
   })
+  // 1.67.0: the earlier merge requests of the work item in its other repositories point to this one (once, best effort).
+  if (first) {
+    for (const r of read.related.filter((m) => m.state === 'opened')) {
+      const other = await hostForRepo(deps, r.repo).catch(() => null)
+      await other
+        ?.commentOnChangeRequest?.(repoRef(r.repo), r.mrIid, `Related merge request of the same Yoda work item: ${out.url} (${repo.pathWithNamespace})\n\n${deps.config.portalUrl.replace(/\/+$/, '')}/work-items/${read.topId}`)
+        .catch(() => undefined)
+    }
+  }
+  return out
+}
+
+type RelatedMr = { repo: typeof projectRepos.$inferSelect; mrIid: number; url: string; state: string }
+
+/**
+ * The work item's open and merged merge requests in repositories other than `repoId`: its own and, for a phase or a
+ * phased item, those of every live phase of the same work item.
+ */
+async function relatedMrs(tx: Tx, item: { id: string; parentId: string | null }, repoId: string): Promise<RelatedMr[]> {
+  const top = item.parentId ?? item.id
+  const phases = await tx
+    .select({ childId: workItemPhases.childItemId })
+    .from(workItemPhases)
+    .where(and(eq(workItemPhases.workItemId, top), ne(workItemPhases.state, 'cancelled')))
+  const ids = [top, ...phases.map((p) => p.childId).filter((x): x is string => !!x)]
+  const rows = await tx
+    .select({ repo: projectRepos, mrIid: mergeRequests.mrIid, url: mergeRequests.url, state: mergeRequests.state })
+    .from(mergeRequests)
+    .innerJoin(projectRepos, eq(projectRepos.id, mergeRequests.repoId))
+    .where(and(inArray(mergeRequests.workItemId, ids), inArray(mergeRequests.state, ['opened', 'merged']), ne(mergeRequests.repoId, repoId)))
+    .orderBy(asc(mergeRequests.createdAt))
+  return rows
+}
+
+/** The merge request's links to the work item and its merge requests in the other repositories. */
+function linksSection(portalUrl: string, topId: string, related: RelatedMr[]): string {
+  const lines = [`Yoda work item: ${portalUrl.replace(/\/+$/, '')}/work-items/${topId}`]
+  if (related.length) {
+    lines.push('', 'Related merge requests (the same work item, other repositories):')
+    for (const r of related) lines.push(`- ${r.repo.pathWithNamespace}!${r.mrIid} (${r.state}): ${r.url}`)
+  }
+  return lines.join('\n')
 }

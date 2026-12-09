@@ -1,12 +1,14 @@
-import { PhasePlanInput, PhaseReasonInput } from '@yoda/shared'
+import { PhasePlanInput, PhaseReasonInput, RepoScopeInput } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requireStaff } from '../auth/plugin.js'
 import { runWork } from '../work/context.js'
-import { cancelPhase, getPhasePlan, requestPhasePlan, runAsOnePhase, savePhasePlan } from '../work/phases.js'
+import { cancelPhase, getPhasePlan, replanForRepos, requestPhasePlan, runAsOnePhase, savePhasePlan } from '../work/phases.js'
+import { getItemRepos, putRepoScope } from '../work/repo-plan.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const PhaseParams = z.object({ id: z.string().uuid(), phaseId: z.string().uuid() })
+const RepoParams = z.object({ id: z.string().uuid(), repoId: z.string().uuid() })
 const OptionalReason = z.object({ reason: z.string().trim().max(2000).default('') })
 
 /**
@@ -15,6 +17,26 @@ const OptionalReason = z.object({ reason: z.string().trim().max(2000).default(''
  */
 export function phaseRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
+
+  /** 1.67.0: each repository's part of the work (staff who see the project). */
+  app.get('/work-items/:id/repos', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return getItemRepos(db(), request.me, id)
+  })
+
+  /** 1.67.0: a person says whether the change needs a repository (`no_change` with the reason; PM, SA, DEV, lead). */
+  app.put('/work-items/:id/repos/:repoId/scope', async (request) => {
+    requireStaff(request)
+    const { id, repoId } = RepoParams.parse(request.params)
+    const input = RepoScopeInput.parse(request.body ?? {})
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      const change = await putRepoScope(ctx, me, id, repoId, input)
+      if (change) await replanForRepos(ctx, change)
+    })
+    return getItemRepos(db(), me, id)
+  })
 
   app.get('/work-items/:id/phases', async (request) => {
     requireStaff(request)

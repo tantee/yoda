@@ -385,6 +385,14 @@ export const WriteKnowledgeInput = RunRef.extend({
 })
 export type WriteKnowledgeInput = z.infer<typeof WriteKnowledgeInput>
 
+/**
+ * 1.67.0 `record_convention`: the runner itself (never its agent: the agent's CLI is denied the tool) posts a convention
+ * it detected in a repository, such as its codegen command, as a `fact` on the project's Knowledge page: an unverified
+ * draft, once per project and title.
+ */
+export const RecordConventionInput = RunRef.extend({ title: z.string().min(1).max(200), body: z.string().min(1).max(4000) })
+export type RecordConventionInput = z.infer<typeof RecordConventionInput>
+
 /** `list_stale_knowledge`: the entries a refresh run reviews (agent runs whose task outputs knowledge). */
 export const ListStaleInput = RunRef.extend({ limit: z.number().int().min(1).max(20).optional() })
 export type ListStaleInput = z.infer<typeof ListStaleInput>
@@ -484,6 +492,11 @@ export const SubmitInput = RunRef.extend({
   branch: z.string().min(1).max(200).optional(),
   /** A code run's agent session (runner 1.44+, D8): kept for a follow-up, with the agent's digest. */
   session: RunSessionReport.optional(),
+  /**
+   * The repository a code run worked (runner 1.67+): on an item across repositories, a run that pushed nothing there
+   * marks it "no change" when its summary says why (`YODA-NO-CHANGE: …`).
+   */
+  repoId: z.string().uuid().optional(),
 })
 export type SubmitInput = z.infer<typeof SubmitInput>
 
@@ -504,6 +517,12 @@ export const ReleaseInput = RunRef.extend({
   failed: z.boolean(),
 })
 export type ReleaseInput = z.infer<typeof ReleaseInput>
+
+/**
+ * Runners that know the outcome `repos_pending` (1.67.0): their run did one repository of an item across several and
+ * the task stays open for the next. Older runners are told `needs_person` (they only log it).
+ */
+export const RUNNER_REPOS_VERSION = '1.67.0'
 
 /** Runners that copy an agent task's input files into `in/` (and have the file tools). */
 export const RUNNER_AGENT_FILES_VERSION = '1.24.0'

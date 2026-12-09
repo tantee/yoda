@@ -9,6 +9,7 @@ import { endRun } from '../runners/records.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { acceptTaskAsSystem, definitionOf, lockItem, testsFailingEvent, type WorkItemRow } from '../work/engine.js'
 import { implementTask } from './webhook.js'
+import { pendingRepos } from '../work/repo-plan.js'
 
 /**
  * Job `gitlab-mr-effect` `{ id: mergeRequestRowId }`: what an MR's state means for the work item it is linked
@@ -85,10 +86,13 @@ async function mrEffect(ctx: WorkCtx, mergeRequestId: string): Promise<void> {
     // An opened draft (a runner's tests failed, D12) is not the finished change: only its merge accepts the task. Nor
     // is an MR opened or marked ready while the runner's checks fail: then only the audited override (a DEV or PM with
     // a reason) or a passing run accepts it, so marking the draft ready does not pass the checks by.
+    // 1.67.0: across repositories, the code task is done only once every repository the work needs has its merge
+    // request (repo-plan.ts): until then a runner's next run works the next one.
     const accepts =
-      mr.state === 'merged'
+      !(await pendingRepos(tx, item.id)).length &&
+      (mr.state === 'merged'
         ? await mergedAfter(tx, item.id, mr.id, impl.id)
-        : !mr.draft && !(await acceptedImplementBefore(tx, item.id, mr.id, impl.id)) && !(await testsFailingEvent(tx, impl.id))
+        : !mr.draft && !(await acceptedImplementBefore(tx, item.id, mr.id, impl.id)) && !(await testsFailingEvent(tx, impl.id)))
     if (accepts) {
       implementAccepted = await acceptTaskAsSystem(
         ctx,
@@ -220,7 +224,10 @@ async function mergedAfter(tx: Tx, workItemId: string, mergeRequestId: string, t
  * linked repos never counts as merged).
  */
 async function mergedByRepo(tx: Tx, workItemId: string): Promise<{ path: string; mrIid: number; url: string }[] | null> {
-  const repos = await tx.select({ repoId: workItemRepos.repoId }).from(workItemRepos).where(eq(workItemRepos.workItemId, workItemId))
+  // 1.67.0: a repository the plan says needs no change waits for no merge.
+  const repos = (await tx.select({ repoId: workItemRepos.repoId, scope: workItemRepos.scope }).from(workItemRepos).where(eq(workItemRepos.workItemId, workItemId))).filter(
+    (r) => r.scope !== 'no_change',
+  )
   if (!repos.length) return null
   const merged = await tx
     .select({ repoId: mergeRequests.repoId, path: projectRepos.pathWithNamespace, mrIid: mergeRequests.mrIid, url: mergeRequests.url })

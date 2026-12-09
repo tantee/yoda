@@ -865,6 +865,13 @@ export const EventType = z.enum([
   'work_item.phase_started', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_resumed', 'work_item.phase_cancelled',
   'work_item.phase_mr_closed',
   /**
+   * Work across repositories (1.67.0): a repository's scope was decided (payload `{ repoId, path, scope, via }`, the
+   * reason as the event reason: why it needs no change); the phases finished without a merge request in a repository
+   * the work needs, so a phase was added for it (payload `{ phaseId, repoId, path, title }`); a runner's run did one
+   * repository and the code task stays open for the next (payload `{ runId, worked, pending }`).
+   */
+  'work_item.repo_scope', 'work_item.phase_added_for_repo', 'code.repos_pending', 'work_item.repos_planned', 'work_item.repos_plan_failed', 'work_item.repos_replan',
+  /**
    * The phase coordinator (phase A, docs/design/phase-coordinator-proposal.md): a person paused it on the item (the
    * reason as the event reason) or resumed it; a PM or admin changed a project's coordinator settings (payload
    * `{ before, after }`).
@@ -1029,6 +1036,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'work_item.moved',
   'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_cancelled', 'work_item.phase_mr_closed',
+  'work_item.repo_scope', 'work_item.phase_added_for_repo', 'work_item.repos_planned', 'work_item.repos_plan_failed', 'work_item.repos_replan',
   'work_item.coordinator_paused', 'work_item.coordinator_resumed',
   'proposal.accepted', 'proposal.rejected', 'discussion.decided',
   'code.mr_opened', 'code.mr_merged', 'code.branch_imported', 'code.branch_unlinked', 'work_item.approval_waived',

@@ -10,6 +10,7 @@ import {
   runnerReaches,
 } from '@yoda/shared'
 import { isHeldPhase, isManualPhase, notHeldPhase, notManualPhase } from '../coordinator/hold.js'
+import { notDecidingRepos, reposDeciding } from '../work/repo-plan.js'
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -139,6 +140,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         notHeldPhase,
         // ... and a phase a person took over is theirs.
         notManualPhase,
+        // 1.67.0: the AI is deciding which repositories the change needs: wait for it (not past the hold).
+        notDecidingRepos(nowOf(deps)),
         // D8: a follow-up waits for the runner holding its session while that one is online, for the window.
         homeAllows(nowOf(deps), blocking),
         sql`exists (
@@ -254,6 +257,8 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
     // Coordinator phase B: nobody takes work of a held phase (it waits for a person's answer or a resume).
     if (!own && (await isHeldPhase(tx, item.id))) throw invalidState('phase_on_hold')
     if (!own && (await isManualPhase(tx, item.id))) throw invalidState('phase_taken_over')
+    // 1.67.0: a runner never starts on the wrong repository while the AI decides which ones the change needs.
+    if (!own && reposDeciding(item.reposDecidingAt, nowOf(deps))) throw invalidState('repos_deciding')
     // D3: a runner older than 1.45 would branch from the default branch: stream-mode code waits for a newer one.
     if (tt?.capability === 'code-change' && !runnerReaches(runner.version, RUNNER_STREAMS_VERSION) && (await baseBranchFor(tx, item))) throw invalidState('runner_too_old')
     if (tt?.capability === 'code-change') {

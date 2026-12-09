@@ -1,5 +1,6 @@
 import { NOTE_ESCAPE_RULE, renderStepFiles, type DevProfile, type StepFile, type StepFileLeftOut } from '@yoda/shared'
 import type { RunCode } from './core.js'
+import type { Codegen } from './codegen.js'
 import { ASKED_HUMAN_MARKER } from './executors/types.js'
 
 /**
@@ -19,6 +20,11 @@ export function buildPrompt(
    * evidence goes (beside the worktree). Adds the definition of done, the test loop and the evidence rules.
    */
   dev?: { profile: DevProfile | null; source: 'repo' | 'settings' | 'none'; evidencePrefix: string; verified: boolean },
+  /**
+   * 1.67.0: work across repositories: the upstream checkouts beside the worktree (and the ones the runner could not
+   * make), and this repository's codegen command (learnt from the repository).
+   */
+  repos?: { upstream: UpstreamCheckout[]; missing: { path: string; ref: string; mrUrl: string; why: string }[]; codegen: Codegen | null },
 ): string {
   const branch = pack.code.branch
   const rules = [
@@ -37,6 +43,7 @@ export function buildPrompt(
         ]
       : []),
     ...(dev ? devRules(dev) : []),
+    ...(repos ? upstreamRules(repos) : []),
     ...(dev
       ? [
           '',
@@ -212,4 +219,36 @@ export function followUpPrompt(fullPrompt: string, note: string | null): string 
     '',
     fullPrompt,
   ].join('\n')
+}
+
+/** 1.67.0: an upstream repository checked out read-only beside the worktree. */
+export type UpstreamCheckout = { path: string; dir: string; at: string; fellBack: boolean; from: string; mrUrl: string; contracts: string[] }
+
+/**
+ * 1.67.0: the rules for a run that builds on another repository's change (an earlier phase, or this work item's merge
+ * request in another repository): where it is, which contract files it has, and how this repository regenerates code
+ * from it. A contract the runner could not check out is named, so the agent says what is missing instead of skipping.
+ */
+export function upstreamRules(r: { upstream: UpstreamCheckout[]; missing: { path: string; ref: string; mrUrl: string; why: string }[]; codegen: Codegen | null }): string[] {
+  const lines: string[] = ['', 'Work across repositories:']
+  for (const u of r.upstream) {
+    lines.push(
+      `- ${u.path} is checked out read-only at \`${u.dir}/\` (${u.fellBack ? `its default branch \`${u.at}\`, the change's branch is gone after its merge` : `\`${u.at}\``}; ${u.from}; ${u.mrUrl}). Read it; never change or commit there.`,
+    )
+    if (u.contracts.length) lines.push(`  Contract files there: ${u.contracts.map((c) => `\`${u.dir}/${c}\``).join(', ')}.`)
+  }
+  for (const m of r.missing) {
+    lines.push(`- ${m.path} at \`${m.ref}\` (${m.mrUrl}) could not be checked out on this runner (${m.why}).`)
+  }
+  if (r.codegen) {
+    lines.push(
+      `This repository regenerates code with \`${r.codegen.command}\` (${r.codegen.by}${r.codegen.configs.length ? `; config: ${r.codegen.configs.join(', ')}` : ''}). Before you build on the upstream change, point its schema source at the upstream checkout's contract file (pass it on the command line or as an environment variable, or edit the codegen config only if that is how the project does it), run the codegen, and commit the generated files with your change.`,
+    )
+  } else if (r.upstream.length) {
+    lines.push('Find how this repository generates code from the upstream contract (package.json scripts, a codegen config); if it does, run it against the upstream checkout before you build on it.')
+  }
+  lines.push(
+    'If the codegen can only read the schema from a running server or a URL and no contract file is available, or an upstream checkout is missing, do not skip the codegen and do not hand-write generated files: call ask_human saying exactly what is missing (which schema, from where).',
+  )
+  return lines
 }

@@ -259,6 +259,32 @@ export type RunCode = {
     connection: string | null
     /** D11: the repo's dev profile from the project settings (the runner prefers a `.yoda/dev.yml` in the repo). */
     devProfile?: DevProfile | null
+    /** 1.67.0: the repository's role in the project (project settings), or null. */
+    role?: string | null
+    /**
+     * 1.67.0: whether this item still needs work in the repository (no merge request yet, not marked "no change");
+     * the repositories come in the order of work, the next one to work first. Absent from older cores.
+     */
+    pending?: boolean
+    /** 1.67.0: the plan's word on it: `change`, `no_change` (with `scopeReason`) or null (not decided). */
+    scope?: 'change' | 'no_change' | null
+    scopeReason?: string | null
+  }[]
+  /**
+   * 1.67.0: work in other repositories this run builds on (an earlier phase's merge request, or this item's merge
+   * request in another repository), to check out read-only beside the worktree at `ref`.
+   */
+  upstream?: {
+    repoId: string
+    path: string
+    webUrl: string
+    defaultBranch: string | null
+    host: string | null
+    connection: string | null
+    ref: string
+    state: 'opened' | 'merged'
+    mrUrl: string
+    from: string
   }[]
   branch: string
   /**
@@ -292,11 +318,42 @@ export function renderCode(code: RunCode): string {
     ...(code.featureFlag ? [`Feature flag: \`${code.featureFlag}\`. Put the new behaviour behind this flag, off by default, so the change can merge before it is released.`] : []),
     '',
   ]
+  // 1.67.0: the planned set (what planning said this change needs); two or more is work across repositories.
+  const planned = code.repos.filter((r) => r.scope === 'change')
+  const across = planned.length >= 2
   for (const r of code.repos) {
-    lines.push(`- ${oneLine(r.path)} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}${r.baseBranch ? `, base branch ${r.baseBranch}` : ''}`)
+    const state = !planned.length
+      ? ''
+      : r.scope === 'change'
+        ? r.pending ? ' (planned: needs this change)' : ' (planned: done, it has a merge request)'
+        : r.scope === 'no_change' ? ` (not part of this change: ${oneLine(r.scopeReason ?? '')})` : ' (not part of this change)'
+    lines.push(`- ${oneLine(r.path)} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}${r.baseBranch ? `, base branch ${r.baseBranch}` : ''}${state}`)
+    if (r.role) lines.push(`  Role: ${oneLine(r.role)}`)
     if (r.issueUrl) lines.push(`  Issue #${r.issueIid}: ${r.issueUrl}`)
   }
   if (!code.repos.length) lines.push('No repository is linked to this work item.')
+  if (planned.length === 1 && code.repos.length > 1) {
+    lines.push('', `Planning decided this change needs only ${oneLine(planned[0]!.path)}: work there. Change another repository only if the code proves it must, and say why in your summary.`)
+  }
+  if (across) {
+    const next = code.repos.find((r) => r.pending)
+    lines.push(
+      '',
+      'This work item spans several repositories (the planned ones above). One run works one repository, in the order above; each gets its own merge request, and the item is done only when every planned repository has one.',
+      next
+        ? `This run works ${oneLine(next.path)}. If, after reading the code, it truly needs no change, change nothing and put one line in your summary: "YODA-NO-CHANGE: <why>" (shown to the team).`
+        : 'Every repository already has its merge request or needs no change.',
+    )
+  }
+  if (code.upstream?.length) {
+    lines.push('', '## Upstream changes this work builds on', '')
+    for (const u of code.upstream) {
+      lines.push(`- ${oneLine(u.path)} at \`${u.ref}\` (${u.state === 'merged' ? 'merged' : 'merge request open'}: ${u.mrUrl}), from ${oneLine(u.from)}`)
+    }
+    lines.push(
+      'The runner checks these out read-only beside your worktree. Build on them: when this repository generates code from another repository\'s contract (for example GraphQL types from a backend schema), point the generator at the upstream checkout\'s schema file and run the repository\'s own codegen command. If the codegen can only read the schema from a running server or a URL and no schema file exists upstream, do not skip it: say exactly what is missing.',
+    )
+  }
   return lines.join('\n') + '\n'
 }
 

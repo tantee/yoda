@@ -49,6 +49,10 @@ export class GitLabHost implements CodeHost {
     await this.client.addIssueNote(repo.externalId, n, body)
   }
 
+  async commentOnChangeRequest(repo: HostRepoRef, n: number, body: string) {
+    await this.client.addMergeRequestNote(repo.externalId, n, body)
+  }
+
   async findIssueByMarker(repo: HostRepoRef, q: { search: string; contains: string }) {
     const i = await this.client.findIssueByMarker(repo.externalId, q)
     return i ? { number: i.iid, url: i.web_url, title: '', body: i.description } : null

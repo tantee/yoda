@@ -1,4 +1,4 @@
-import { GitLabStatus, IssueImport, RepoDevProfileInput, RepoLink, WorkItemCreate, WorkItemReposPut } from '@yoda/shared'
+import { GitLabStatus, IssueImport, RepoDevProfileInput, RepoRoleInput, RepoLink, WorkItemCreate, WorkItemReposPut } from '@yoda/shared'
 import { and, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -231,6 +231,23 @@ export function gitlabRoutes(app: FastifyInstance): void {
     const [row] = await db()
       .update(projectRepos)
       .set({ devProfile })
+      .where(and(eq(projectRepos.id, repoId), eq(projectRepos.projectId, id)))
+      .returning({ id: projectRepos.id })
+    if (!row) throw notFound()
+    return (await listProjectRepos(db(), id)).find((r) => r.id === repoId)
+  })
+
+  /** 1.67.0: the repository's role in the project (a PM or admin), read when a change is planned across repositories. */
+  app.put('/projects/:id/repos/:repoId/role', async (request) => {
+    requireStaff(request)
+    const { id, repoId } = RepoParams.parse(request.params)
+    const { role } = RepoRoleInput.parse(request.body ?? {})
+    const me = request.me
+    if (!(await canSeeProject(db(), me, id))) throw notFound()
+    if (!(await canManageProject(db(), me, id))) throw forbidden()
+    const [row] = await db()
+      .update(projectRepos)
+      .set({ role: role || null })
       .where(and(eq(projectRepos.id, repoId), eq(projectRepos.projectId, id)))
       .returning({ id: projectRepos.id })
     if (!row) throw notFound()
