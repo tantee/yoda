@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { events, timeEntries } from '../src/db/schema.js'
+import { agendaItems, discussions, events, timeEntries } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { bangkokDate } from '../src/status/health.js'
@@ -117,10 +117,17 @@ describe('timesheet by chat', () => {
     expect(card.entryIds.sort()).toEqual(rows.map((r) => r.id).sort())
     expect(card.rows.some((r) => r.label.includes('ระบบลงทะเบียน'))).toBe(true)
 
-    // Someone else cannot undo them; the person can, once.
-    expect((await call(pm, 'POST', '/timesheet/undo', { entryIds: card.entryIds })).json()).toEqual({ deleted: 0 })
-    expect((await call(dev, 'POST', '/timesheet/undo', { entryIds: card.entryIds })).json()).toEqual({ deleted: 2 })
-    expect((await call(dev, 'POST', '/timesheet/undo', { entryIds: card.entryIds })).json()).toEqual({ deleted: 0 })
+    // The undo is tied to the reply that saved the rows: someone else cannot, another message cannot, a row changed by
+    // hand since stays; the person undoes the rest, once.
+    const undo = (who: Who, messageId: string) => call(who, 'POST', '/timesheet/undo', { messageId, entryIds: card.entryIds })
+    expect((await undo(pm, reply.id)).json()).toEqual({ deleted: 0 })
+    const mine = ((await call(dev, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]).find((m) => m.authorKind !== 'ai')!
+    expect((await undo(dev, mine.id)).json()).toEqual({ deleted: 0 })
+    const edited = rows.find((r) => r.minutes === 60)!
+    expect((await call(dev, 'PATCH', `/timesheet/entries/${edited.id}`, { description: 'ประชุมทีม (แก้เอง)' })).statusCode).toBe(200)
+    expect((await undo(dev, reply.id)).json()).toEqual({ deleted: 1 })
+    expect((await undo(dev, reply.id)).json()).toEqual({ deleted: 0 })
+    expect((await db.select().from(timeEntries).where(eq(timeEntries.personId, dev.id))).map((r) => r.id)).toEqual([edited.id])
   })
 
   it('asks one question with choices (plus "not linked") per reply', async () => {
@@ -171,6 +178,52 @@ describe('timesheet by chat', () => {
     expect(out).toContain("own rows")
     const db = await testDb()
     expect((await db.select().from(timeEntries)).map((r) => r.minutes).sort()).toEqual([60, 60])
+  })
+
+  it('a meeting with a topic of a "do not send to AI" project never reaches the model and cannot be linked from chat', async () => {
+    const secret = await project('โครงการลับ', [[pm, ['PM']], [dev, ['DEV']]])
+    const open = await project('โครงการเปิด', [[pm, ['PM']], [dev, ['DEV']]])
+    const meeting = async (title: string, projectId: string) => {
+      const res = await call(pm, 'POST', '/agendas', { title, meetingAt: `${today()}T10:00:00+07:00`, attendeeIds: [dev.id] })
+      expect(res.statusCode, res.body).toBe(201)
+      const id = (res.json() as { id: string }).id
+      const db = await testDb()
+      const [d] = await db.insert(discussions).values({ projectId, question: `หัวข้อของ ${title}`, raisedBy: pm.id }).returning()
+      await db.insert(agendaItems).values({ agendaId: id, discussionId: d!.id })
+      return id
+    }
+    const hidden = await meeting('ประชุมลับสุดยอด', secret)
+    const shown = await meeting('ประชุมทีมเปิด', open)
+    expect((await call(admin, 'PATCH', `/projects/${secret}`, { noAi: true })).statusCode).toBe(200)
+    // On the web the person still sees and links it (no AI involved).
+    const web = (await call(dev, 'GET', `/timesheet/suggestions?date=${today()}`)).json() as { suggestions: { agendaId: string | null }[] }
+    expect(web.suggestions.map((x) => x.agendaId)).toEqual(expect.arrayContaining([hidden, shown]))
+    const linked = await call(dev, 'POST', '/timesheet/entries', { date: today(), minutes: 30, category: 'meeting', description: 'เตรียมประชุม', agendaId: hidden })
+    expect(linked.statusCode).toBe(201)
+    play(
+      {
+        toolCalls: [
+          { name: 'timesheet_context', input: {} },
+          { name: 'my_timesheet', input: { from: today(), to: today() } },
+          { name: 'log_time', input: { entries: [{ date: today(), minutes: 60, agendaId: hidden, category: 'meeting', description: 'ประชุม' }] } },
+          { name: 'edit_time', input: { entryId: (linked.json() as { id: string }).id, minutes: 5 } },
+        ],
+      },
+      { text: 'ok' },
+    )
+    const c = await personal(dev)
+    await say(dev, c.id, 'บันทึกงานวันนี้')
+    const out = toolOutputs()
+    expect(out).toContain('ประชุมทีมเปิด')
+    expect(out).toContain(shown)
+    expect(out).not.toContain('ประชุมลับสุดยอด')
+    expect(out).not.toContain(hidden)
+    expect(out).not.toContain('เตรียมประชุม')
+    expect(out).toContain('do not send to AI')
+    const db = await testDb()
+    // Nothing was saved by the chat: the link was refused and the hand-made row was not edited.
+    expect((await db.select().from(timeEntries)).map((r) => [r.source, r.minutes])).toEqual([['manual', 30]])
+    expect((await lastReply(dev, c.id)).actions.some((a) => a.type === 'timesheet_logged')).toBe(false)
   })
 
   it('team threads and requesters get no timesheet tools', async () => {

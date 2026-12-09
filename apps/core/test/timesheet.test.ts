@@ -1,11 +1,13 @@
-import type { Agenda, MyTimesheet, ProjectTimesheet, TimeEntry, TimesheetAuditEntry, TimesheetScope, TimesheetSuggestions, TimesheetTeam, WorkItemDetail } from '@yoda/shared'
+import { TIMESHEET_TEAM_MAX_ROWS, type Agenda, type MyTimesheet, type ProjectTimesheet, type TimeEntry, type TimesheetAuditEntry, type TimesheetScope, type TimesheetSuggestions, type TimesheetTeam, type WorkItemDetail } from '@yoda/shared'
 import { eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { strFromU8, unzipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { events, notifications, timeEntries, timesheetAudit, workItems } from '../src/db/schema.js'
+import { agendas, events, notifications, projectMembers, timeEntries, timesheetAudit, workItems } from '../src/db/schema.js'
 import { bangkokDate } from '../src/status/health.js'
 import { addDays, mondayOf } from '../src/timesheet/service.js'
+import { ensureSharedSpace } from '../src/projects/shared-space.js'
+import { toCsv } from '../src/timesheet/export.js'
 import { timesheetReminders } from '../src/timesheet/reminders.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
@@ -153,14 +155,19 @@ describe('timesheet', () => {
     const scope = (await call(pm, 'GET', '/timesheet/scope')).json() as TimesheetScope
     expect(scope).toMatchObject({ canViewTeam: true, admin: false, projects: [{ id: p, name: 'ก' }] })
     expect(scope.people.map((x) => x.id).sort()).toEqual([pm.id, dev.id, lead.id].sort())
-    // Non-admin reads are not audited; an admin's are, once per 10 minutes.
-    expect(await db.select().from(timesheetAudit)).toEqual([])
+    // Every read of someone else's rows is audited (PM, lead, admin), once per reader, range and filters per 10 minutes.
     const all = await team(admin)
     expect(all).toHaveLength(4)
     expect(all.every((e) => e.privateNote === null)).toBe(true)
     await team(admin)
-    const audit = (await call(dev, 'GET', '/timesheet/audit')).json() as TimesheetAuditEntry[]
-    expect(audit).toEqual([expect.objectContaining({ actorName: 'boss', action: 'view' })])
+    await team(pm)
+    const actors = async () => ((await call(dev, 'GET', '/timesheet/audit')).json() as TimesheetAuditEntry[]).map((a) => `${a.actorName}:${a.action}`).sort()
+    expect(await actors()).toEqual(['boss:view', 'หัวหน้าสาย:view', 'คุณพีเอ็ม:view'].sort())
+    // A different range is a different read.
+    expect((await call(admin, 'GET', `/timesheet/team?from=${addDays(today(), -1)}&to=${today()}`)).statusCode).toBe(200)
+    expect(await actors()).toEqual(['boss:view', 'boss:view', 'หัวหน้าสาย:view', 'คุณพีเอ็ม:view'].sort())
+    // Reading only one's own rows is not recorded.
+    expect((await db.select().from(timesheetAudit).where(eq(timesheetAudit.subjectId, pm.id)))).toEqual([])
     // PMs read but never write others' rows.
     expect((await call(pm, 'DELETE', `/timesheet/entries/${onP.id}`)).statusCode).toBe(404)
     expect((await call(lead, 'PATCH', `/timesheet/entries/${onQOther.id}`, { minutes: 5 })).statusCode).toBe(404)
@@ -168,9 +175,59 @@ describe('timesheet', () => {
     expect(((await call(dev, 'GET', `/timesheet/entries?${range}`)).json() as MyTimesheet).entries.find((e) => e.id === onP.id)!.privateNote).toBe('โน้ต ก')
   })
 
+  it('a team export that would be cut is refused; the view says so and its totals cover every row', async () => {
+    const p = await project('ก', [[pm, ['PM']], [dev, ['DEV']]])
+    const db = await testDb()
+    const from = addDays(today(), -300)
+    const rows = Array.from({ length: TIMESHEET_TEAM_MAX_ROWS + 5 }, (_, i) => ({
+      personId: dev.id,
+      projectId: p,
+      date: addDays(from, i % 300),
+      minutes: 5,
+      category: 'dev' as const,
+      description: `r${i}`,
+      source: 'manual' as const,
+      createdBy: dev.id,
+    }))
+    for (let i = 0; i < rows.length; i += 1000) await db.insert(timeEntries).values(rows.slice(i, i + 1000))
+    const range = `from=${from}&to=${today()}`
+    const view = (await call(pm, 'GET', `/timesheet/team?${range}`)).json() as TimesheetTeam
+    expect(view).toMatchObject({ truncated: true, totalRows: TIMESHEET_TEAM_MAX_ROWS + 5, totalMinutes: (TIMESHEET_TEAM_MAX_ROWS + 5) * 5 })
+    expect(view.entries).toHaveLength(TIMESHEET_TEAM_MAX_ROWS)
+    for (const format of ['csv', 'xlsx']) {
+      const res = await call(pm, 'GET', `/timesheet/export?format=${format}&scope=team&${range}`)
+      expect(res.statusCode).toBe(422)
+      expect(reason(res)).toBe('too_many_rows')
+    }
+    // A refused export is not recorded as one.
+    expect(await db.select().from(timesheetAudit).where(eq(timesheetAudit.action, 'export'))).toEqual([])
+    // A range that fits exports in full.
+    const fits = await call(pm, 'GET', `/timesheet/export?format=csv&scope=team&from=${today()}&to=${today()}`)
+    expect(fits.statusCode).toBe(200)
+  })
+
+  it('a meeting title only to who was in it; a PM role in the shared space opens no one\'s rows', async () => {
+    const p = await project('ก', [[pm, ['PM']], [dev, ['DEV']]])
+    const db = await testDb()
+    // A meeting the PM was not in (made directly: only agenda editors create meetings through the API).
+    const [ag] = await db.insert(agendas).values({ title: 'คุยเรื่องส่วนตัว', meetingAt: new Date(`${today()}T10:00:00+07:00`), createdBy: dev.id, attendeeIds: [] }).returning()
+    await log(dev, { projectId: p, agendaId: ag!.id, category: 'meeting' })
+    const pmRow = ((await call(pm, 'GET', `/timesheet/team?from=${today()}&to=${today()}`)).json() as TimesheetTeam).entries[0]!
+    expect(pmRow).toMatchObject({ agendaId: ag!.id, agendaTitle: null })
+    expect(((await call(admin, 'GET', `/timesheet/team?from=${today()}&to=${today()}`)).json() as TimesheetTeam).entries[0]!.agendaTitle).toBe('คุยเรื่องส่วนตัว')
+    const csv = (await call(pm, 'GET', `/timesheet/export?format=csv&scope=team&from=${today()}&to=${today()}`)).body
+    expect(csv).not.toContain('คุยเรื่องส่วนตัว')
+
+    const shared = await ensureSharedSpace(db)
+    await db.insert(projectMembers).values({ projectId: shared, personId: outsider.id, roles: ['PM'] }).onConflictDoUpdate({ target: [projectMembers.projectId, projectMembers.personId], set: { roles: ['PM'] } })
+    await log(dev, { projectId: shared, description: 'งานส่วนกลาง' })
+    expect((await call(outsider, 'GET', `/timesheet/team?from=${today()}&to=${today()}`)).statusCode).toBe(403)
+  })
+
   it('exports CSV (BOM, formula guard, private notes only in one\'s own) and XLSX (rows and summary)', async () => {
     const p = await project('ก', [[pm, ['PM']], [dev, ['DEV']]])
     await log(dev, { projectId: p, description: '=HYPERLINK("x")', privateNote: 'ส่วนตัว', minutes: 90 })
+    await log(dev, { projectId: p, description: '  ＝cmd|x', minutes: 30 })
     let res = await call(dev, 'GET', `/timesheet/export?format=csv&scope=me&from=${today()}&to=${today()}`)
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toContain('text/csv')
@@ -178,6 +235,9 @@ describe('timesheet', () => {
     expect(res.body).toContain('บันทึกส่วนตัว')
     expect(res.body).toContain('ส่วนตัว')
     expect(res.body).toContain(`"'=HYPERLINK(""x"")"`)
+    expect(res.body).toContain("'＝cmd|x")
+    // Names are not trimmed: whitespace before a formula sign is caught too.
+    expect(toCsv({ header: ['a'], rows: [[' =1+1'], ['\u3000@SUM(A1)'], ['-'], ['ok - fine']] })).toBe("\ufeffa\r\n' =1+1\r\n'\u3000@SUM(A1)\r\n'-\r\nok - fine\r\n")
     expect(res.body).toContain(',1.5,')
     res = await call(pm, 'GET', `/timesheet/export?format=csv&scope=team&from=${today()}&to=${today()}`)
     expect(res.statusCode).toBe(200)
@@ -194,7 +254,7 @@ describe('timesheet', () => {
     expect(sheet1).toContain('=HYPERLINK(&quot;x&quot;)')
     expect(sheet1).not.toContain('<f>')
     expect(sheet1).not.toContain('ส่วนตัว')
-    expect(strFromU8(files['xl/worksheets/sheet2.xml']!)).toContain('<v>1.5</v>')
+    expect(strFromU8(files['xl/worksheets/sheet2.xml']!)).toContain('<v>2</v>')
   })
 
   it('suggestions from meetings and tasks the person moved; dismissed or logged ones drop out', async () => {
@@ -278,8 +338,10 @@ describe('timesheet reminders', () => {
     await call(admin, 'PUT', '/timesheet/prefs', { reminder: false, reminderTime: '17:30', weekly: false, days: [1, 2, 3, 4, 5] })
     await db.insert(timeEntries).values({ personId: pm.id, date: day, minutes: 480, category: 'dev', description: 'x', source: 'manual' })
     const deps = await testDeps()
-    await timesheetReminders(deps, at)
-    await timesheetReminders(deps, at)
+    // dev: end of day + week; pm: week only. A second tick sends (and counts) nothing.
+    expect(await timesheetReminders(deps, at)).toBe(3)
+    expect(await timesheetReminders(deps, at)).toBe(0)
+    expect((await call(dev, 'PUT', '/timesheet/prefs', { reminder: true, reminderTime: '23:50', weekly: true, days: [1] })).statusCode).toBe(400)
     const rows = await db.select({ personId: notifications.personId, title: notifications.title, dedupeKey: notifications.dedupeKey }).from(notifications).where(eq(notifications.kind, 'timesheet'))
     const of = (id: string) => rows.filter((r) => r.personId === id).map((r) => r.dedupeKey).sort()
     expect(of(dev.id)).toEqual([`timesheet-week:${dev.id}:2099-01-12`, `timesheet:${dev.id}:${day}`])

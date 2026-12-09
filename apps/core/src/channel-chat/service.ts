@@ -18,7 +18,7 @@ import { decideProposal, pendingForDecider, personAsMe } from '../proposals/serv
 import { secretaryChat } from '../secretary/chat.js'
 import { confirmIntake, editIntake, intakeCollecting } from '../secretary/intake.js'
 import { RateLimiter } from '../settings/rate-limit.js'
-import { undoChatEntries } from '../timesheet/service.js'
+import { undoChatMessage } from '../timesheet/service.js'
 import { runWork } from '../work/context.js'
 import {
   lineContent,
@@ -773,13 +773,7 @@ async function handleTimesheetUndo(deps: ChannelChatDeps, channel: ChatChannel, 
   if (!me) return void (await say(deps, channel, externalId, fixedReplies(config.portalUrl).link, replyToken))
   if (!me.isStaff || !messageLimiter.take(me.id).ok) return
   const messageId = TIMESHEET_UNDO_RE.exec(data)![1]!
-  const [m] = await db
-    .select({ actions: messages.actions })
-    .from(messages)
-    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
-    .where(and(eq(messages.id, messageId), eq(conversations.ownerId, me.id)))
-  const card = ((m?.actions ?? []) as ActionCard[]).find((c) => c.type === 'timesheet_logged')
-  const n = card && card.type === 'timesheet_logged' ? await db.transaction((tx) => undoChatEntries(tx, me, card.entryIds)) : 0
+  const n = await db.transaction((tx) => undoChatMessage(tx, me, messageId))
   await say(
     deps,
     channel,

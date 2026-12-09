@@ -34,7 +34,7 @@ import {
   savePrefs,
   timesheetSettings,
   today,
-  undoChatEntries,
+  undoChatMessage,
   updateEntry,
 } from '../timesheet/service.js'
 import { dismissSuggestion, suggestionsFor } from '../timesheet/suggestions.js'
@@ -93,8 +93,8 @@ export function timesheetRoutes(app: FastifyInstance): void {
   // The chat card's ยกเลิก (D3).
   app.post('/timesheet/undo', async (request) => {
     requireStaff(request)
-    const { entryIds } = TimesheetUndo.parse(request.body)
-    return { deleted: await db().transaction((tx) => undoChatEntries(tx, request.me, entryIds)) }
+    const { messageId, entryIds } = TimesheetUndo.parse(request.body)
+    return { deleted: await db().transaction((tx) => undoChatMessage(tx, request.me, messageId, entryIds)) }
   })
 
   app.post('/timesheet/copy-week', async (request) => {

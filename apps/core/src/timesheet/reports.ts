@@ -1,9 +1,9 @@
-import { TIMESHEET_TEAM_MAX_ROWS, type Me, type ProjectTimesheet, type TimeCategory, type TimeEntry, type TimesheetScope, type TimesheetTeamQuery, type WorkItemTime } from '@yoda/shared'
+import { TIMESHEET_TEAM_MAX_ROWS, type Me, type ProjectTimesheet, type TimeCategory, type TimeEntry, type TimesheetScope, type TimesheetTeam, type TimesheetTeamQuery, type WorkItemTime } from '@yoda/shared'
 import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import { forbidden, notFound } from '../auth/plugin.js'
 import { runMinutes } from '../agent-tasks/budget.js'
 import { agentRuns, agentTasks, aiCalls, people, projectMembers, projects, streams, tasks, timeEntries, workItems } from '../db/schema.js'
-import { auditAdminRead, canViewTeam, checkRange, dayStart, loadEntries, viewScope, visibleRows, type Conn } from './service.js'
+import { auditRead, canViewTeam, checkRange, dayStart, loadEntries, refused, viewScope, visibleRows, type Conn } from './service.js'
 
 const staffSql = sql`(${people.isAdmin} or coalesce(${people.staffOverride}, ${people.lastSeenStaff}))`
 
@@ -38,8 +38,12 @@ export async function teamScope(db: Conn, me: Me): Promise<TimesheetScope> {
   return { canViewTeam: true, admin: s.admin, projects: projectRows, streams: streamRows, people: peopleRows }
 }
 
-/** Rows the caller may see in a range, with the filters; private notes only their own. Admin reads are audited (D12). */
-export async function teamEntries(db: Conn, me: Me, q: TimesheetTeamQuery, purpose: 'view' | 'export'): Promise<{ entries: TimeEntry[]; truncated: boolean }> {
+/**
+ * Rows the caller may see in a range, with the filters; private notes only their own. Every read of someone else's
+ * rows is audited (D12, as approved: admins, PMs and stream leads alike). The totals cover every matching row; the
+ * rows stop at TIMESHEET_TEAM_MAX_ROWS (`truncated`), and an export that would be cut is refused instead.
+ */
+export async function teamEntries(db: Conn, me: Me, q: TimesheetTeamQuery, purpose: 'view' | 'export'): Promise<TimesheetTeam> {
   checkRange(q.from, q.to)
   const s = await viewScope(db, me)
   if (!canViewTeam(s)) throw forbidden()
@@ -52,11 +56,14 @@ export async function teamEntries(db: Conn, me: Me, q: TimesheetTeamQuery, purpo
     q.category ? eq(timeEntries.category, q.category) : undefined,
     q.streamId ? sql`exists (select 1 from ${workItems} w where w.id = ${timeEntries.workItemId} and w.stream_id = ${q.streamId})` : undefined,
   )!
-  const rows = await loadEntries(db, me, where, { limit: TIMESHEET_TEAM_MAX_ROWS + 1 })
-  const truncated = rows.length > TIMESHEET_TEAM_MAX_ROWS
-  const entries = truncated ? rows.slice(0, TIMESHEET_TEAM_MAX_ROWS) : rows
-  if (me.isAdmin) await auditAdminRead(db, me, entries.map((e) => e.personId), purpose, { from: q.from, to: q.to, projectId: q.projectId ?? null, personId: q.personId ?? null })
-  return { entries, truncated }
+  const [count] = await db.select({ rows: sql<number>`count(*)::int`, minutes: sql<number>`coalesce(sum(${timeEntries.minutes}), 0)::int` }).from(timeEntries).where(where)
+  const totalRows = Number(count?.rows ?? 0)
+  const truncated = totalRows > TIMESHEET_TEAM_MAX_ROWS
+  // A file that looks complete but is not would mislead: ask for a shorter range or more filters instead.
+  if (purpose === 'export' && truncated) throw refused('too_many_rows')
+  const entries = await loadEntries(db, me, where, { limit: TIMESHEET_TEAM_MAX_ROWS })
+  await auditRead(db, me, entries.map((e) => e.personId), purpose, { from: q.from, to: q.to, projectId: q.projectId ?? null, streamId: q.streamId ?? null, personId: q.personId ?? null, category: q.category ?? null })
+  return { entries, truncated, totalRows, totalMinutes: Number(count?.minutes ?? 0) }
 }
 
 const monthBounds = (month: string) => {

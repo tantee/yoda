@@ -17,7 +17,8 @@ onMounted(() => {
 const DAYS = [1, 2, 3, 4, 5, 6, 7]
 // 2024-01-01 was a Monday: day n is 2024-01-0n.
 const dayName = (d: number) => new Date(Date.UTC(2024, 0, d, 12)).toLocaleDateString(locale.value === 'th' ? 'th-TH' : 'en-GB', { weekday: 'short', timeZone: 'UTC' })
-const timeValid = computed(() => !!prefs.value && /^([01]\d|2[0-3]):[0-5]\d$/.test(prefs.value.reminderTime))
+// At most 23:45: the reminders are checked every 15 minutes within the day.
+const timeValid = computed(() => !!prefs.value && /^([01]\d|2[0-3]):[0-5]\d$/.test(prefs.value.reminderTime) && prefs.value.reminderTime <= '23:45')
 
 async function save() {
   if (!prefs.value || !timeValid.value) return
@@ -49,6 +50,7 @@ async function save() {
         <v-text-field
           v-model="prefs.reminderTime"
           type="time"
+          max="23:45"
           :label="t('timesheet.prefs.time')"
           density="compact"
           :error-messages="timeValid ? '' : t('timesheet.prefs.timeInvalid')"

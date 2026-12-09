@@ -6,7 +6,7 @@ import { HttpError } from '../auth/plugin.js'
 import type { Db } from '../db/client.js'
 import { projects, tasks, timeEntries, workItems } from '../db/schema.js'
 import { ToolRefusal, type PendingAction } from '../secretary/tools.js'
-import { addDays, createEntries, daysBetween, deleteEntry, editableFrom, loadEntries, precheckEntries, taskLabels, timesheetSettings, today, updateEntry, type NewEntry } from './service.js'
+import { addDays, createEntries, daysBetween, deleteEntry, editableFrom, loadEntries, noAiAgendas, precheckEntries, taskLabels, timesheetSettings, today, updateEntry, type NewEntry } from './service.js'
 import { suggestionsFor } from './suggestions.js'
 
 /** The "not linked to any work" choice under a timesheet question. */
@@ -24,13 +24,13 @@ function explain(err: unknown): never {
       case 'future_date':
         throw new ToolRefusal('That date is in the future. Time is logged for today or earlier.')
       case 'outside_edit_window':
-        throw new ToolRefusal('That date is older than the edit window; the person can ask an administrator to correct it.')
+        throw new ToolRefusal('That date is older than the edit window; an administrator can correct it from the team timesheet.')
       case 'day_over_limit':
         throw new ToolRefusal('That would put more than 16 hours on one day. Ask the person to check the hours.')
       case 'time_range':
         throw new ToolRefusal('The end time must be after the start time.')
       case 'not_available':
-        throw new ToolRefusal('That project is marked "do not send to AI": save the row without a link, and tell the person they can link it on the timesheet page.')
+        throw new ToolRefusal('That project or meeting is marked "do not send to AI": save the row without a link, and tell the person they can link it on the timesheet page.')
       case 'invalid_link':
         throw new ToolRefusal('That task, work item, project or meeting does not fit together or is not one the person can see. Use the ids from timesheet_context.')
       case 'range_too_long':
@@ -67,6 +67,11 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
   // Projects marked "do not send to AI": rows on them never reach the model.
   const noAi = new Set((await db.select({ id: projects.id }).from(projects).where(eq(projects.noAi, true))).map((r) => r.id))
   const hiddenProject = (projectId: string) => noAi.has(projectId)
+  /** Rows the model never sees: on a noAi project, or linked to a meeting withheld from the AI. */
+  async function visibleToAi<T extends { projectId: string | null; agendaId: string | null }>(rows: T[]): Promise<T[]> {
+    const withheld = await noAiAgendas(db, rows.map((r) => r.agendaId))
+    return rows.filter((r) => !(r.projectId && hiddenProject(r.projectId)) && !(r.agendaId && withheld.has(r.agendaId)))
+  }
 
   /** The person's own open tasks and the ones that moved in the last two weeks, in projects the AI may see. */
   async function recentWork() {
@@ -96,9 +101,7 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
           date: day,
           today: today(),
           editableFrom: editableFrom(s),
-          logged: logged
-            .filter((e) => !e.projectId || !hiddenProject(e.projectId))
-            .map((e) => ({ id: e.id, minutes: e.minutes, category: e.category, description: e.description, project: e.projectName, workItem: e.workItemTitle, task: e.taskLabel })),
+          logged: (await visibleToAi(logged)).map((e) => ({ id: e.id, minutes: e.minutes, category: e.category, description: e.description, project: e.projectName, workItem: e.workItemTitle, task: e.taskLabel })),
           suggestions: (await suggestionsFor(db, me, day, { ai: true })).map((x) => ({
             kind: x.kind,
             projectId: x.projectId,
@@ -185,10 +188,10 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
         description: z.string().trim().min(1).max(500).optional(),
       }),
       execute: guard(async ({ entryId, delete: remove, ...patch }) => {
-        const [row] = await db.select({ personId: timeEntries.personId, projectId: timeEntries.projectId, date: timeEntries.date }).from(timeEntries).where(eq(timeEntries.id, entryId))
+        const [row] = await db.select({ personId: timeEntries.personId, projectId: timeEntries.projectId, agendaId: timeEntries.agendaId, date: timeEntries.date }).from(timeEntries).where(eq(timeEntries.id, entryId))
         // Own rows only, even for an administrator (corrections of others' rows happen on the web, audited).
         if (!row || row.personId !== me.id) throw new ToolRefusal("Not found among the person's own rows.")
-        if (row.projectId && hiddenProject(row.projectId)) throw new ToolRefusal('That row belongs to a project marked "do not send to AI"; the person can change it on the timesheet page.')
+        if (!(await visibleToAi([row])).length) throw new ToolRefusal('That row belongs to a project or meeting marked "do not send to AI"; the person can change it on the timesheet page.')
         const fix = { ...patch, ...(patch.minutes !== undefined && { minutes: roundMinutes(patch.minutes) }) }
         pending.push(async (wctx) => {
           if (remove) await deleteEntry(wctx.tx, me, entryId, { ai: true })
@@ -205,7 +208,7 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
       execute: guard(async ({ from, to }) => {
         const days = daysBetween(from, to)
         if (days < 0 || days > 62) throw new ToolRefusal('Ask for 62 days or fewer.')
-        const rows = (await loadEntries(db, me, and(eq(timeEntries.personId, me.id), gte(timeEntries.date, from), lte(timeEntries.date, to))!)).filter((e) => !e.projectId || !hiddenProject(e.projectId))
+        const rows = await visibleToAi(await loadEntries(db, me, and(eq(timeEntries.personId, me.id), gte(timeEntries.date, from), lte(timeEntries.date, to))!))
         const perDay = new Map<string, number>()
         const perProject = new Map<string, number>()
         for (const e of rows) {

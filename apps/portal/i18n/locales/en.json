@@ -8006,12 +8006,13 @@
       "not_available": "That work isn't available",
       "outside_edit_window": "That day is past the edit window",
       "range_too_long": "The date range is too long",
-      "time_range": "The start time must be before the end time"
+      "time_range": "The start time must be before the end time",
+      "too_many_rows": "Too many entries to export at once. Pick a shorter range or add filters."
     },
     "privacy": {
       "title": "Who sees your timesheet",
-      "text": "PMs see entries in their projects, stream leads see entries on their streams' items, and admins see everyone's; each admin view is listed below. Private notes are yours alone.",
-      "none": "No admin viewed or changed your entries in the last 90 days.",
+      "text": "PMs see entries in their projects, stream leads see entries on their streams' items, and admins see everyone's. Each time someone else views or exports your entries it is listed below. A project's monthly totals and a work item's time spent are sums, so they are not listed. Meeting titles show only to people who were in that meeting. Private notes are yours alone.",
+      "none": "Nobody else viewed or changed your entries in the last 90 days.",
       "action": {
         "view": "{name} viewed your entries",
         "export": "{name} exported your entries",
@@ -8024,14 +8025,15 @@
       "logged": "Logged to your timesheet",
       "undone": "Undone",
       "total": "Total {h} h",
-      "undo": "Undo"
+      "undo": "Undo",
+      "undoGone": "This can no longer be undone: it was undone already, changed by hand, or is too old. Change it on the Timesheet page."
     },
     "prefs": {
       "title": "Timesheet reminders",
       "hint": "Sent on the channels chosen for \"Timesheet\" in the grid above.",
       "reminder": "Remind me in the evening if I logged nothing that day",
       "time": "Reminder time",
-      "timeInvalid": "Use HH:MM",
+      "timeInvalid": "Use HH:MM, at most 23:45",
       "days": "Days to remind",
       "weekly": "Weekly summary every Friday"
     },
@@ -8046,7 +8048,7 @@
     "team": {
       "title": "Team timesheet",
       "mine": "Mine",
-      "hint": "Entries in projects you manage and on items of streams you lead. Private notes are never shown.",
+      "hint": "Entries in projects you manage and on items of streams you lead. Private notes are never shown. Each view or export is recorded and visible to the people concerned.",
       "hintAdmin": "Admins see everyone. Each view or export is recorded and visible to the people concerned. Private notes are never shown.",
       "noAccess": "You have no team to view yet",
       "noAccessText": "This page is for PMs, stream leads and admins.",
@@ -8065,9 +8067,11 @@
       },
       "weekOf": "Week of {date}",
       "empty": "No entries in this range",
-      "truncated": "Too many entries; only part is shown. Pick a shorter range or add filters.",
+      "truncated": "This range has {n} entries, {h} h in all: too many to show. The entries table shows the first part only and export is off. Pick a shorter range or add filters.",
       "rows": "Entries",
-      "rowsShown": "Showing the first {n}; export to see all"
+      "rowsShown": "Showing the first {n}; export to see all",
+      "pivotCut": "The grouped table shows only when every entry is loaded, so its totals are never wrong. Pick a shorter range or add filters.",
+      "correct": "Correct {name}'s entry"
     },
     "project": {
       "people": "People's time",

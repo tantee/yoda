@@ -1294,7 +1294,8 @@ a project, and optionally to a work item, a task or a meeting, so the project's 
 - **Tell the assistant.** In chat, write something like "today: standup 30 min, fixing the login bug 3 hours". The
   assistant saves it at once and shows a card with the rows; **Undo** removes them (within a day) and **Edit** opens
   the day. When it is not sure what a piece belongs to, it asks one question with choices. It never logs time on
-  work you cannot see, and never on projects where AI is turned off (log those on the page instead).
+  work you cannot see, never on projects where AI is turned off, and never on meetings with a topic of such a project
+  (log those on the page instead). **Undo** removes only the rows of that reply, and not a row you changed by hand since.
 - **The page.** *Week* shows a row per piece of work and a cell per day; click a day to open it. *Day* lists the rows
   with **Edit** and **Delete**, and **Suggested by Yoda**: the meetings you attended, the tasks you moved, your runner
   runs, merge requests and discussions. Meetings come with their length; type the hours for the rest and press **Add**,
@@ -1306,8 +1307,9 @@ a project, and optionally to a work item, a task or a meeting, so the project's 
   an export.
 - **Export** gives your rows as Excel (`.xlsx`, a rows sheet and a summary sheet) or CSV.
 - **Who sees it.** A project's PM sees its rows, a stream lead sees the rows on the stream's items, and admins see
-  everyone's. Each time an admin views or exports your rows, or changes one for you, it is listed at the bottom of
-  your timesheet.
+  everyone's (a PM role in the shared space opens no one's rows). Each time someone else views or exports your rows,
+  or an admin changes one for you, it is listed at the bottom of your timesheet. A project's monthly totals and a work
+  item's time spent are sums and are not listed. A meeting's title shows only to people who were in that meeting.
 - **Reminders.** If you logged nothing on a working day, Yoda reminds you in the evening (17:30 by default) with what
   it would suggest, and sends a weekly summary on Friday afternoon. Change the time and days, or turn them off, in
   **Notification settings → Timesheet reminders**; choose the channels in the *Timesheet reminders* row of the grid.

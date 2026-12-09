@@ -57,11 +57,15 @@ export function summaryTable(entries: TimeEntry[]): { header: string[]; rows: Ce
 
 // ---- CSV ----
 
-/** A cell that a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, tab, CR) is kept as text with a leading `'`. */
+/**
+ * A cell that a spreadsheet could run as a formula is kept as text with a leading `'`: one starting (after any
+ * whitespace) with `=`, `+`, `-`, `@` or their full-width forms, or with a tab or CR.
+ */
+const FORMULA_START = /^[\s\u00a0\u3000]*[=+\-@\uff1d\uff0b\uff0d\uff20]|^[\t\r]/
 function csvCell(v: Cell): string {
   if (v === null) return ''
   if (typeof v === 'number') return String(v)
-  const s = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v
+  const s = FORMULA_START.test(v) ? `'${v}` : v
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 

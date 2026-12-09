@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TimeCategory, type TimesheetScope, type TimesheetSettings, type TimesheetTeam } from '@yoda/shared'
+import { TimeCategory, type TimeEntry, type TimesheetScope, type TimesheetSettings, type TimesheetTeam } from '@yoda/shared'
 import { addDays, categoryLabel, entryWhat, exportPath, hoursText, mondayOf, monthRange, pivot, timesheetError, type PivotKind } from '~/utils/timesheet'
 import { bangkokToday } from '~/utils/status'
 
@@ -107,6 +107,13 @@ async function exportFile(format: 'csv' | 'xlsx') {
   }
 }
 
+// An admin corrects someone's row (any date; links checked as that person sees them; recorded and shown to them).
+const editing = ref<TimeEntry | null>(null)
+function corrected() {
+  editing.value = null
+  void load()
+}
+
 // Department settings (admins): the reminder default and the edit window.
 const settings = ref<TimesheetSettings | null>(null)
 const settingsBusy = ref(false)
@@ -139,7 +146,7 @@ async function saveSettings() {
         <v-btn to="/timesheet" variant="outlined" prepend-icon="mdi-arrow-left">{{ t('timesheet.team.mine') }}</v-btn>
         <v-menu v-if="scope?.canViewTeam">
           <template #activator="{ props: p }">
-            <v-btn v-bind="p" variant="outlined" prepend-icon="mdi-download-outline" :loading="!!exporting" :disabled="!entries.length" data-testid="team-export">{{ t('timesheet.export') }}</v-btn>
+            <v-btn v-bind="p" variant="outlined" prepend-icon="mdi-download-outline" :loading="!!exporting" :disabled="!entries.length || !!data?.truncated" data-testid="team-export">{{ t('timesheet.export') }}</v-btn>
           </template>
           <v-list density="compact">
             <v-list-item prepend-icon="mdi-microsoft-excel" :title="t('timesheet.exportXlsx')" data-testid="team-export-xlsx" @click="exportFile('xlsx')" />
@@ -173,15 +180,16 @@ async function saveSettings() {
       </v-card>
 
       <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-4" data-testid="team-error">{{ loadError }}</v-alert>
-      <v-alert v-if="data?.truncated" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="team-truncated">{{ t('timesheet.team.truncated') }}</v-alert>
+      <v-alert v-if="data?.truncated" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="team-truncated">{{ t('timesheet.team.truncated', { n: data.totalRows, h: hoursText(data.totalMinutes) }) }}</v-alert>
 
       <v-card class="mb-4" data-testid="team-pivot">
         <div class="card-head">
-          <h2>{{ t('timesheet.team.hours') }}<span class="count-pill ml-2">{{ hoursText(table.total) }}</span></h2>
+          <h2>{{ t('timesheet.team.hours') }}<span class="count-pill ml-2" data-testid="team-total">{{ hoursText(data?.totalMinutes ?? table.total) }}</span></h2>
           <v-select v-model="pivotKind" :items="pivots" density="compact" hide-details variant="outlined" class="ts-pivot-select" :aria-label="t('timesheet.team.pivotLabel')" data-testid="team-pivot-kind" />
         </div>
         <v-progress-linear v-if="loading" indeterminate color="primary" height="2" />
         <EmptyState v-if="!entries.length && !loading" data-testid="team-empty" icon="mdi-clock-outline" :title="t('timesheet.team.empty')" />
+        <p v-else-if="data?.truncated" class="card-body text-body-2 text-medium-emphasis mb-0" data-testid="team-pivot-cut">{{ t('timesheet.team.pivotCut') }}</p>
         <div v-else class="ts-scroll">
           <v-table density="compact" class="ts-grid">
             <thead>
@@ -224,6 +232,7 @@ async function saveSettings() {
                 <th>{{ t('timesheet.dialog.category') }}</th>
                 <th>{{ t('timesheet.dialog.description') }}</th>
                 <th class="text-end">{{ t('timesheet.dialog.hours') }}</th>
+                <th v-if="scope.admin" />
               </tr>
             </thead>
             <tbody>
@@ -234,6 +243,9 @@ async function saveSettings() {
                 <td>{{ categoryLabel(e.category, locale) }}</td>
                 <td class="ts-what">{{ e.description }}</td>
                 <td class="text-end">{{ hoursText(e.minutes) }}</td>
+                <td v-if="scope.admin" class="text-end">
+                  <v-btn icon="mdi-pencil-outline" size="x-small" variant="text" :aria-label="t('timesheet.team.correct', { name: e.personName })" data-testid="team-entry-edit" @click="editing = e" />
+                </td>
               </tr>
             </tbody>
           </v-table>
@@ -262,6 +274,16 @@ async function saveSettings() {
         </div>
       </v-card>
     </template>
+    <TimesheetEntryDialog
+      v-if="scope?.admin"
+      :model-value="!!editing"
+      :entry="editing"
+      :date="editing?.date ?? bangkokToday()"
+      editable-from="2000-01-01"
+      :today="bangkokToday()"
+      @update:model-value="v => { if (!v) editing = null }"
+      @saved="corrected"
+    />
   </div>
 </template>
 

@@ -4,9 +4,9 @@ import { hoursText, timesheetError } from '~/utils/timesheet'
 
 /**
  * What the assistant just saved to my timesheet (D3: saved at once, with an undo): the rows, the total, ยกเลิก
- * (removes those rows, within a day) and แก้ไข (the day on the sheet).
+ * (removes the rows of that reply, within a day, unless changed by hand since) and แก้ไข (the day on the sheet).
  */
-const props = defineProps<{ card: Extract<ActionCard, { type: 'timesheet_logged' }> }>()
+const props = defineProps<{ card: Extract<ActionCard, { type: 'timesheet_logged' }>; messageId: string }>()
 const { t } = useI18n()
 const api = useApi()
 const { dateShort } = useDateFormat()
@@ -18,8 +18,9 @@ async function undo() {
   busy.value = true
   error.value = ''
   try {
-    await api('/timesheet/undo', { method: 'POST', body: { entryIds: props.card.entryIds } })
-    undone.value = true
+    const r = await api<{ deleted: number }>('/timesheet/undo', { method: 'POST', body: { messageId: props.messageId, entryIds: props.card.entryIds } })
+    if (r.deleted) undone.value = true
+    else error.value = t('timesheet.card.undoGone')
   } catch (e) {
     error.value = timesheetError(e, t)
   } finally {
@@ -47,7 +48,7 @@ const day = computed(() => props.card.rows[0]?.date)
     </ul>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
     <div v-if="!undone" class="d-flex flex-wrap ga-2 mt-2">
-      <v-btn size="small" variant="outlined" prepend-icon="mdi-undo" :loading="busy" data-testid="timesheet-undo" @click="undo">{{ t('timesheet.card.undo') }}</v-btn>
+      <v-btn v-if="messageId" size="small" variant="outlined" prepend-icon="mdi-undo" :loading="busy" data-testid="timesheet-undo" @click="undo">{{ t('timesheet.card.undo') }}</v-btn>
       <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-pencil-outline" :to="`/timesheet?view=day&date=${day}`" data-testid="timesheet-card-edit">{{ t('timesheet.edit') }}</v-btn>
     </div>
   </div>

@@ -7,6 +7,7 @@ import {
   TIMESHEET_SETTINGS_DEFAULT,
   TIMESHEET_UNDO_HOURS,
   TimeEntry,
+  type ActionCard,
   type ItemAdaptations,
   type Me,
   type TimeCategory,
@@ -24,8 +25,12 @@ import { alias } from 'drizzle-orm/pg-core'
 import { HttpError, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import {
+  agendaItems,
   agendas,
+  conversations,
   departmentSettings,
+  discussions,
+  messages,
   people,
   projectMembers,
   projects,
@@ -44,7 +49,7 @@ export type Conn = Db | Tx
 type EntryRow = typeof timeEntries.$inferSelect
 
 /** 422 `invalid_state` with the reason the sheet and the chat explain. */
-export const refused = (reason: 'future_date' | 'outside_edit_window' | 'day_over_limit' | 'invalid_link' | 'time_range' | 'range_too_long' | 'not_available') =>
+export const refused = (reason: 'future_date' | 'outside_edit_window' | 'day_over_limit' | 'invalid_link' | 'time_range' | 'range_too_long' | 'not_available' | 'too_many_rows') =>
   new HttpError(422, { error: 'invalid_state', reason })
 
 // ---- dates (Asia/Bangkok calendar days as YYYY-MM-DD) ----
@@ -110,7 +115,9 @@ export async function viewScope(db: Conn, me: Me): Promise<ViewScope> {
     db
       .select({ id: projectMembers.projectId })
       .from(projectMembers)
-      .where(and(eq(projectMembers.personId, me.id), sql`'PM' = any(${projectMembers.roles})`)),
+      .innerJoin(projects, eq(projects.id, projectMembers.projectId))
+      // The shared space (งานส่วนกลาง) holds everyone's non-project time: a PM role there opens no one's rows (admins see them).
+      .where(and(eq(projectMembers.personId, me.id), sql`'PM' = any(${projectMembers.roles})`, ne(projects.kind, 'shared'))),
     db.select({ id: streams.id }).from(streams).where(eq(streams.leadId, me.id)),
   ])
   return { admin: me.isAdmin, pmProjects: pm.map((r) => r.id), leadStreams: lead.map((r) => r.id) }
@@ -164,7 +171,10 @@ export async function taskLabels(db: Conn, taskIds: string[]): Promise<Map<strin
 
 const person = alias(people, 'entry_person')
 
-/** Rows matching `where`, newest day first, shaped for `me` (private notes only their own). */
+/**
+ * Rows matching `where`, earliest day first, shaped for `me`: private notes only their own; a meeting's title only to
+ * the row's owner, an admin, or someone who was in that meeting.
+ */
 export async function loadEntries(db: Conn, me: Me, where: SQL, opts: { limit?: number; settings?: TimesheetSettings } = {}): Promise<TimeEntry[]> {
   const q = db
     .select({
@@ -173,6 +183,9 @@ export async function loadEntries(db: Conn, me: Me, where: SQL, opts: { limit?: 
       projectName: projects.name,
       workItemTitle: workItems.title,
       agendaTitle: agendas.title,
+      agendaCreatedBy: agendas.createdBy,
+      agendaChairId: agendas.chairId,
+      agendaAttendeeIds: agendas.attendeeIds,
     })
     .from(timeEntries)
     .innerJoin(person, eq(person.id, timeEntries.personId))
@@ -184,7 +197,7 @@ export async function loadEntries(db: Conn, me: Me, where: SQL, opts: { limit?: 
   const rows = opts.limit ? await q.limit(opts.limit) : await q
   const labels = await taskLabels(db, rows.flatMap((r) => (r.e.taskId ? [r.e.taskId] : [])))
   const from = editableFrom(opts.settings ?? (await timesheetSettings(db)))
-  return rows.map((r) => toEntry(r.e, me, from, { personName: r.personName, projectName: r.projectName, workItemTitle: r.workItemTitle, agendaTitle: r.agendaTitle, taskLabel: r.e.taskId ? (labels.get(r.e.taskId) ?? null) : null }))
+  return rows.map((r) => toEntry(r.e, me, from, { personName: r.personName, projectName: r.projectName, workItemTitle: r.workItemTitle, agendaTitle: r.agendaTitle !== null && (r.e.personId === me.id || me.isAdmin || r.agendaCreatedBy === me.id || r.agendaChairId === me.id || (r.agendaAttendeeIds ?? []).includes(me.id)) ? r.agendaTitle : null, taskLabel: r.e.taskId ? (labels.get(r.e.taskId) ?? null) : null }))
 }
 
 type Names = { personName: string; projectName: string | null; workItemTitle: string | null; agendaTitle: string | null; taskLabel: string | null }
@@ -257,8 +270,26 @@ export async function resolveLinks(db: Conn, me: Me, input: Partial<Links>, opts
   if (agendaId) {
     const [a] = await db.select({ createdBy: agendas.createdBy, chairId: agendas.chairId, attendeeIds: agendas.attendeeIds }).from(agendas).where(eq(agendas.id, agendaId))
     if (!a || !(me.isAdmin || a.createdBy === me.id || a.chairId === me.id || a.attendeeIds.includes(me.id))) throw refused('invalid_link')
+    // A meeting with a topic of a "do not send to AI" project is withheld from the chat as a whole (its title too).
+    if (opts.ai && (await noAiAgendas(db, [agendaId])).size) throw refused('not_available')
   }
   return { projectId, workItemId, taskId, agendaId }
+}
+
+/**
+ * Meetings withheld from the AI: a meeting has no project of its own, so it is withheld when any of its topics belongs
+ * to a project marked "do not send to AI" (its title, and rows linked to it, never reach the model).
+ */
+export async function noAiAgendas(db: Conn, agendaIds: (string | null | undefined)[]): Promise<Set<string>> {
+  const ids = [...new Set(agendaIds.filter((x): x is string => !!x))]
+  if (!ids.length) return new Set()
+  const rows = await db
+    .selectDistinct({ id: agendaItems.agendaId })
+    .from(agendaItems)
+    .innerJoin(discussions, eq(discussions.id, agendaItems.discussionId))
+    .innerJoin(projects, eq(projects.id, discussions.projectId))
+    .where(and(inArray(agendaItems.agendaId, ids), eq(projects.noAi, true)))
+  return new Set(rows.map((r) => r.id))
 }
 
 function checkTimes(start: string | null | undefined, end: string | null | undefined): void {
@@ -404,8 +435,13 @@ export async function deleteEntry(tx: Tx, me: Me, id: string, opts: { ai?: boole
   if (row.personId !== me.id) await audit(tx, me.id, row.personId, 'delete', { entryId: id, detail: { date: row.date, minutes: row.minutes } })
 }
 
-/** The chat card's ยกเลิก: removes exactly those rows the chat saved for `me` in the last TIMESHEET_UNDO_HOURS. */
+/**
+ * The chat card's ยกเลิก: removes those of `entryIds` the chat saved for `me` in the last TIMESHEET_UNDO_HOURS, still
+ * inside the edit window and not changed by hand since.
+ */
 export async function undoChatEntries(tx: Tx, me: Me, entryIds: string[]): Promise<number> {
+  if (!entryIds.length) return 0
+  const from = editableFrom(await timesheetSettings(tx))
   const rows = await tx
     .delete(timeEntries)
     .where(
@@ -414,10 +450,28 @@ export async function undoChatEntries(tx: Tx, me: Me, entryIds: string[]): Promi
         eq(timeEntries.personId, me.id),
         eq(timeEntries.source, 'chat'),
         sql`${timeEntries.createdAt} > now() - make_interval(hours => ${TIMESHEET_UNDO_HOURS})`,
+        sql`${timeEntries.updatedAt} = ${timeEntries.createdAt}`,
+        me.isAdmin ? undefined : gte(timeEntries.date, from),
       ),
     )
     .returning({ id: timeEntries.id })
   return rows.length
+}
+
+/**
+ * Undo the rows one chat reply saved (the web card and the LINE / Telegram quick reply): the message must be in one of
+ * `me`'s own conversations and carry the timesheet card; only rows of that card are removed (`only` narrows them).
+ */
+export async function undoChatMessage(tx: Tx, me: Me, messageId: string, only?: string[]): Promise<number> {
+  const [m] = await tx
+    .select({ actions: messages.actions })
+    .from(messages)
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .where(and(eq(messages.id, messageId), eq(conversations.ownerId, me.id)))
+  const card = ((m?.actions ?? []) as ActionCard[]).find((c) => c.type === 'timesheet_logged')
+  if (!card || card.type !== 'timesheet_logged') return 0
+  const ids = only ? card.entryIds.filter((id) => only.includes(id)) : card.entryIds
+  return undoChatEntries(tx, me, ids)
 }
 
 /** Last week's rows into the week of `weekStart`, on days that have nothing yet, up to today (§3.5). */
@@ -474,19 +528,22 @@ export async function audit(db: Conn, actorId: string, subjectId: string, action
 }
 
 /**
- * An admin read other people's rows (a view or an export): one audit row per person shown, at most one per person,
- * action and admin every 10 minutes (a reload does not flood the owner's list).
+ * Someone read other people's rows (a view or an export: an admin, a PM or a stream lead): one audit row per person
+ * shown. The same read again within 10 minutes (same reader, person, action, range and filters) is not repeated, so a
+ * reload does not flood the owner's list; a different range or filter is recorded.
  */
-export async function auditAdminRead(db: Conn, me: Me, subjectIds: string[], action: 'view' | 'export', detail: Record<string, unknown>): Promise<void> {
+export async function auditRead(db: Conn, me: Me, subjectIds: string[], action: 'view' | 'export', detail: Record<string, unknown>): Promise<void> {
   const others = [...new Set(subjectIds)].filter((id) => id !== me.id)
   if (!others.length) return
+  const d = JSON.stringify(detail)
   await db.execute(sql`
     insert into ${timesheetAudit} (actor_id, subject_id, action, detail)
-    select ${me.id}::uuid, s.id, ${action}, ${JSON.stringify(detail)}::jsonb
+    select ${me.id}::uuid, s.id, ${action}, ${d}::jsonb
     from unnest(${sql`array[${sql.join(others.map((id) => sql`${id}::uuid`), sql`, `)}]`}) as s(id)
     where not exists (
       select 1 from ${timesheetAudit} a
-      where a.actor_id = ${me.id}::uuid and a.subject_id = s.id and a.action = ${action} and a.created_at > now() - interval '10 minutes'
+      where a.actor_id = ${me.id}::uuid and a.subject_id = s.id and a.action = ${action} and a.detail = ${d}::jsonb
+        and a.created_at > now() - interval '10 minutes'
     )`)
 }
 

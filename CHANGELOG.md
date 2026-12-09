@@ -24,8 +24,9 @@ timesheet settings). Runners: no update needed.
   suggestions), and a Friday weekly summary. Each person sets the time and days in notification settings; a new
   *Timesheet reminders* notification kind picks the channels.
 - **Views and permissions.** PMs see their projects' rows, stream leads their streams', admins everyone's; private
-  notes are never shown to others. Each admin view, export or change of someone's rows is recorded and listed on that
-  person's timesheet. A **Time** tab on the project shows people's hours next to the AI cost and runner minutes, and
+  notes are never shown to others, and a meeting's title only to people who were in it. Every view or export of
+  someone else's rows (by an admin, a PM or a lead), and every admin change, is recorded and listed on that person's
+  timesheet. A team export that would be cut (over 5,000 rows) is refused instead. A **Time** tab on the project shows people's hours next to the AI cost and runner minutes, and
   a work item shows the time spent on it.
 - **Export** to Excel (`.xlsx`, a rows sheet and a summary sheet, no formulas) or CSV (spreadsheet formulas
   neutralised), for your own rows or the team view.

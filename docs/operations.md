@@ -2222,6 +2222,10 @@ How it behaves:
   LINE / Telegram as "do not send to AI" in their notification settings. The assistant never reads file content
   in chat (it sees names only, and not even those for "do not send to AI" files); noAi projects stay hidden as on
   the web.
+- Timesheet (1.66, on the web and here): the assistant can add, change or delete only the person's own timesheet rows,
+  in projects they can see, never on a noAi project or on a meeting with a topic of one. Text it reads (merge request
+  titles, topic questions, meeting titles) could try to steer it, but at worst it adds or changes the person's own
+  rows, which show on the reply's card with an undo (LINE / Telegram: the `ยกเลิกที่บันทึก` quick reply).
 - LINE: replies use the event's free reply token when it is still fresh (under about 50 seconds), otherwise a push
   message, which counts against the official account's monthly message quota. When the quota is used up, replies
   stay in the web chat only; the settings change log records it (`channel_chat.push_quota`, once per 10 minutes)

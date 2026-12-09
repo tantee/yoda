@@ -17,7 +17,7 @@ import {
   topicActions,
   workItems,
 } from '../db/schema.js'
-import { addDays, dayStart, taskLabels, type Conn } from './service.js'
+import { addDays, dayStart, noAiAgendas, taskLabels, type Conn } from './service.js'
 
 /** A meeting's length until meetings have an end time (calendar phase 2). */
 export const MEETING_MINUTES_DEFAULT = 60
@@ -154,6 +154,11 @@ export async function suggestionsFor(db: Conn, me: Me, date: string, opts: { ai?
     for (const r of rows) visible.set(r.id, { name: r.name, noAi: r.noAi })
   }
   drafts = drafts.filter((d) => !d.projectId || (visible.has(d.projectId) && !(opts.ai && visible.get(d.projectId)!.noAi)))
+  // For the chat, meetings with a topic of a "do not send to AI" project are left out (their titles included).
+  if (opts.ai) {
+    const withheld = await noAiAgendas(db, drafts.map((d) => d.agendaId))
+    drafts = drafts.filter((d) => !d.agendaId || !withheld.has(d.agendaId))
+  }
 
   // Already logged that day (the same meeting, task or item), or dismissed.
   const logged = await db

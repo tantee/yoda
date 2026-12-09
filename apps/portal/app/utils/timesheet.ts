@@ -128,7 +128,7 @@ export function exportPath(format: 'csv' | 'xlsx', scope: 'me' | 'team', q: Reco
 }
 
 /** Reasons the timesheet API gives (`{ error: 'invalid_state', reason }`), each with its own message. */
-export const TIMESHEET_REASONS = ['day_over_limit', 'future_date', 'invalid_link', 'not_available', 'outside_edit_window', 'range_too_long', 'time_range'] as const
+export const TIMESHEET_REASONS = ['day_over_limit', 'future_date', 'invalid_link', 'not_available', 'outside_edit_window', 'range_too_long', 'time_range', 'too_many_rows'] as const
 
 /** A timesheet error in words: its reason when known, else the generic error text. */
 export function timesheetError(e: unknown, t: (key: string) => string): string {

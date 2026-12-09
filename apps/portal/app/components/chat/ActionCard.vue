@@ -11,6 +11,8 @@ import { questionLive, summaryState, workItemCardLink } from '~/utils/chat'
  */
 const props = defineProps<{
   card: ActionCard
+  /** The message holding the card (the timesheet card's undo is tied to it). */
+  messageId?: string
   proposal?: Proposal
   canDecide?: boolean
   conversationKind?: ConversationKind
@@ -179,7 +181,7 @@ const stateLabel = computed(() => {
       <AgentChatTask v-if="staff" :id="card.agentTaskId" />
     </template>
     <template v-else-if="card.type === 'timesheet_logged'">
-      <TimesheetLoggedCard :card="card" />
+      <TimesheetLoggedCard :card="card" :message-id="messageId ?? ''" />
     </template>
     <template v-else-if="card.type === 'link'">
       <div class="action-card__row">

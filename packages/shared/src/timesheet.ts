@@ -154,7 +154,8 @@ export type TimesheetSuggestions = z.infer<typeof TimesheetSuggestions>
 export const TimesheetDismiss = z.object({ date: IsoDate, key: z.string().min(1).max(120) }).strict()
 export type TimesheetDismiss = z.infer<typeof TimesheetDismiss>
 
-export const TimesheetUndo = z.object({ entryIds: z.array(uuid).min(1).max(10) }).strict()
+/** The web card's undo: the rows of one chat message (`messageId`), as saved by that reply. */
+export const TimesheetUndo = z.object({ messageId: uuid, entryIds: z.array(uuid).min(1).max(10) }).strict()
 export type TimesheetUndo = z.infer<typeof TimesheetUndo>
 
 /** `POST /timesheet/copy-week`: last week's rows into the week starting `weekStart` (a Monday). */
@@ -165,7 +166,8 @@ export type TimesheetCopyWeek = z.infer<typeof TimesheetCopyWeek>
 export const TimesheetPrefs = z
   .object({
     reminder: z.boolean(),
-    reminderTime: HhMm,
+    /** At most 23:45: the reminder job runs every 15 minutes and a later time would never come round that day. */
+    reminderTime: HhMm.refine((t) => t <= '23:45', 'at most 23:45'),
     weekly: z.boolean(),
     days: z.array(z.number().int().min(1).max(7)).max(7),
   })
@@ -205,7 +207,14 @@ export const TimesheetTeamQuery = z.object({
 })
 export type TimesheetTeamQuery = z.infer<typeof TimesheetTeamQuery>
 
-export const TimesheetTeam = z.object({ entries: z.array(TimeEntry), truncated: z.boolean() })
+export const TimesheetTeam = z.object({
+  entries: z.array(TimeEntry),
+  /** More rows matched than `TIMESHEET_TEAM_MAX_ROWS`: `entries` is the earliest part only. */
+  truncated: z.boolean(),
+  /** Over every matching row, cut or not: the totals people can trust. */
+  totalRows: z.number().int(),
+  totalMinutes: z.number().int(),
+})
 export type TimesheetTeam = z.infer<typeof TimesheetTeam>
 
 /** `GET /projects/:id/timesheet?month=YYYY-MM`: human hours next to the project's AI cost and runner minutes. */
