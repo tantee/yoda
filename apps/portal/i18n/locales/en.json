@@ -45,7 +45,8 @@
     "infra": "Infrastructure",
     "workflows": "Workflows",
     "runnerQueue": "Runner queue",
-    "shared": "Shared work"
+    "shared": "Shared work",
+    "timesheet": "Timesheet"
   },
   "projects": {
     "title": "Projects",
@@ -75,7 +76,8 @@
       "appUrls": "App URLs",
       "infra": "Infrastructure",
       "streams": "Streams",
-      "releases": "Releases"
+      "releases": "Releases",
+      "time": "Time"
     },
     "list": {
       "active": "Active",
@@ -1250,7 +1252,8 @@
       "release_update": "Release and release train updates",
       "kudos": "Well done and thanks",
       "coordinator": "AI coordinator: problems and daily digest",
-      "action": "Follow-up actions from topics"
+      "action": "Follow-up actions from topics",
+      "timesheet": "Timesheet reminders"
     },
     "channels": {
       "email": "Email",
@@ -7922,5 +7925,162 @@
     },
     "ask": "Ask AI on the task page looks things up step by step",
     "askHint": "Ask AI uses the secretary's limits (steps, time and tokens) and never asks a runner."
+  },
+  "timesheet": {
+    "title": "Timesheet",
+    "hint": "Record what you spent each day on. You can also tell the AI assistant in chat, e.g. \"meeting 1h, bug fixing 3h today\".",
+    "reminderLink": "Reminder settings",
+    "add": "Add entry",
+    "edit": "Edit",
+    "remove": "Delete",
+    "removeTitle": "Delete this entry?",
+    "removed": "Entry deleted",
+    "save": "Save",
+    "saved": "Saved",
+    "cancel": "Cancel",
+    "today": "Today",
+    "prev": "Previous",
+    "next": "Next",
+    "total": "Total {h} h",
+    "hoursShort": "{h} h",
+    "minutes": "{m} min",
+    "sum": "Total",
+    "what": "Work",
+    "notLinked": "Not linked to any work",
+    "fromChat": "from chat",
+    "view": {
+      "day": "Day",
+      "week": "Week",
+      "month": "Month"
+    },
+    "weekEmpty": "No entries this week yet",
+    "weekHint": "Click a day to see, add or change its entries.",
+    "copyWeek": "Copy last week",
+    "copied": "Copied {n} entries (into empty days only)",
+    "copiedNone": "Nothing to copy (last week is empty, or every day already has entries)",
+    "dayEmpty": "No entries for this day yet",
+    "dayEmptyText": "Add one, pick a suggestion above, or tell the assistant in chat.",
+    "monthEmpty": "No entries yet",
+    "locked": "This day is past the edit window. Days from {date} can still be changed.",
+    "export": "Export",
+    "exportXlsx": "Excel (.xlsx)",
+    "exportCsv": "CSV",
+    "exportFailed": "Export failed. Try again.",
+    "month": {
+      "byProject": "By project",
+      "byCategory": "By type",
+      "byDay": "By day"
+    },
+    "suggestions": {
+      "title": "Suggested by Yoda",
+      "hint": "From what you did in Yoda today; add with one click.",
+      "add": "Add",
+      "dismiss": "Not this",
+      "hours": "h",
+      "runner": "runner {m} min"
+    },
+    "dialog": {
+      "addTitle": "Add timesheet entry",
+      "editTitle": "Edit timesheet entry",
+      "date": "Date",
+      "dateInvalid": "Pick a day inside the edit window, not after today",
+      "hours": "Hours",
+      "hoursHint": "e.g. 1.5, 1:30 or 90m",
+      "hoursIs": "= {h} h",
+      "hoursInvalid": "Enter 5 minutes to 24 hours",
+      "project": "Project",
+      "workItem": "Work item",
+      "workItemNone": "The whole project",
+      "task": "Task: {name}",
+      "meeting": "Meeting: {name}",
+      "category": "Type",
+      "description": "What you did",
+      "descriptionRequired": "Say briefly what you did",
+      "privateNote": "Private note",
+      "privateNoteHint": "Only you see it; never shown to leads or admins"
+    },
+    "reason": {
+      "day_over_limit": "This day already has more than 16 hours. Check the entries.",
+      "future_date": "You can't log time in the future",
+      "invalid_link": "The chosen work doesn't match, or you aren't in that project",
+      "not_available": "That work isn't available",
+      "outside_edit_window": "That day is past the edit window",
+      "range_too_long": "The date range is too long",
+      "time_range": "The start time must be before the end time"
+    },
+    "privacy": {
+      "title": "Who sees your timesheet",
+      "text": "PMs see entries in their projects, stream leads see entries on their streams' items, and admins see everyone's; each admin view is listed below. Private notes are yours alone.",
+      "none": "No admin viewed or changed your entries in the last 90 days.",
+      "action": {
+        "view": "{name} viewed your entries",
+        "export": "{name} exported your entries",
+        "create": "{name} added an entry for you",
+        "update": "{name} changed your entry",
+        "delete": "{name} deleted your entry"
+      }
+    },
+    "card": {
+      "logged": "Logged to your timesheet",
+      "undone": "Undone",
+      "total": "Total {h} h",
+      "undo": "Undo"
+    },
+    "prefs": {
+      "title": "Timesheet reminders",
+      "hint": "Sent on the channels chosen for \"Timesheet\" in the grid above.",
+      "reminder": "Remind me in the evening if I logged nothing that day",
+      "time": "Reminder time",
+      "timeInvalid": "Use HH:MM",
+      "days": "Days to remind",
+      "weekly": "Weekly summary every Friday"
+    },
+    "settings": {
+      "title": "Timesheet settings (department)",
+      "reminderDefault": "Evening reminder on by default",
+      "reminderDefaultHint": "For people who never chose; each person can turn it off in notification settings.",
+      "editWindow": "Edit window (days)",
+      "editWindowHint": "Older entries can't be changed, except by admins (always recorded).",
+      "editWindowInvalid": "Enter 1 to 365 days"
+    },
+    "team": {
+      "title": "Team timesheet",
+      "mine": "Mine",
+      "hint": "Entries in projects you manage and on items of streams you lead. Private notes are never shown.",
+      "hintAdmin": "Admins see everyone. Each view or export is recorded and visible to the people concerned. Private notes are never shown.",
+      "noAccess": "You have no team to view yet",
+      "noAccessText": "This page is for PMs, stream leads and admins.",
+      "from": "From",
+      "to": "To",
+      "stream": "Stream",
+      "person": "Person",
+      "thisWeek": "This week",
+      "lastMonth": "Last month",
+      "hours": "Hours",
+      "pivotLabel": "Group by",
+      "pivot": {
+        "personProject": "Person × project",
+        "projectCategory": "Project × type",
+        "weekPerson": "Week × person"
+      },
+      "weekOf": "Week of {date}",
+      "empty": "No entries in this range",
+      "truncated": "Too many entries; only part is shown. Pick a shorter range or add filters.",
+      "rows": "Entries",
+      "rowsShown": "Showing the first {n}; export to see all"
+    },
+    "project": {
+      "people": "People's time",
+      "ai": "AI cost",
+      "runner": "Runner time",
+      "byItem": "By work item",
+      "byPerson": "By person",
+      "noItem": "No work item",
+      "empty": "Nobody logged time on this project this month",
+      "emptyText": "The team logs time on the Timesheet page or in chat."
+    },
+    "item": {
+      "title": "Time spent"
+    }
   }
 }

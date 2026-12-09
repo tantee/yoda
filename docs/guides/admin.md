@@ -875,6 +875,23 @@ missing; it cannot be deleted or archived.
   administrator can move its items into a project that uses AI; the move is recorded in the audit log and the moved
   files and knowledge stay "do not send to AI".
 
+## Timesheet (1.66)
+
+Staff record their time on **Timesheet** (บันทึกงาน); the staff guide describes it. As an admin you:
+
+- **See everyone's rows** on **Timesheet → Team timesheet** and can export them (Excel or CSV). Private notes are
+  never shown or exported. Every admin view or export is recorded per person, and each person sees it listed on their
+  own timesheet (D12). PMs and stream leads see only their projects' and streams' rows; their views are not listed.
+- **Correct a row** for someone, even outside the edit window; the change is recorded and shown to that person. Links
+  are checked as that person sees them, and a private note is never written by an admin.
+- **Set the department defaults** at the bottom of the Team timesheet page: whether the evening reminder is on for
+  people who never chose (on by default), and the edit window (35 days by default, 1 to 365): older rows can no
+  longer be changed by their owner.
+
+Reminders run every 15 minutes (`timesheet-reminders` job) and go out as the *Timesheet reminders* notification kind
+on the channels each person chose. Chat logging follows the project's AI switch: the assistant never reads or writes
+time on a project where AI is off. There is no approval of timesheets.
+
 ## People and admins
 
 **System → People** lists everyone who has signed in. Names and usernames come from Keycloak; here you edit only

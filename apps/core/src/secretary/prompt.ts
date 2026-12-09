@@ -36,7 +36,17 @@ export type PromptInput = {
   focusProject?: { name: string; member: boolean } | null
   /** The rolling summary of the conversation's older messages, already fenced (`summaryBlock`). */
   summary?: string | null
+  /** Staff, own conversation: the timesheet tools are on (บันทึกงาน, 1.66.0). */
+  timesheet?: boolean
 }
+
+/** Logging time by chat (§3.2 of the worklog proposal): one question at a time, with choices, saving what is clear. */
+export const TIMESHEET_RULES = [
+  'Timesheet (บันทึกงาน): when the person tells you what they worked on and for how long (e.g. "วันนี้แก้ bug หน้า login 2 ชม. แล้วประชุมกับทีม 1 ชม."), log it for them.',
+  'First call timesheet_context for the day, then log_time with one row per piece of work: minutes in steps of 5, the date (today unless they said another day; "เมื่อวาน" is yesterday), a category, and a short description in their words.',
+  'Link a row to a task, work item or meeting from timesheet_context only when it clearly matches. When a piece could be one of several, ask with ask_timesheet_choice: one question per reply with 2 to 6 choices, and save the clear pieces in the same reply. A piece nobody can link is saved without a link.',
+  'Never guess a duration: if a piece has none, ask for it. Never log time for anyone but this person. To change or remove a row use edit_time; for totals use my_timesheet.',
+]
 
 const RULES = [
   "You are the department's assistant (secretary) in the work portal. You help the person you are talking to.",
@@ -99,6 +109,7 @@ export function secretarySystemPrompt(input: PromptInput): string {
   }
   if (input.repos) lines.push('', ...REPO_RULES)
   if (input.projectResolution) lines.push(...PROJECT_RULES)
+  if (input.timesheet && input.person.isStaff) lines.push(...TIMESHEET_RULES)
   if (input.focusProject) {
     lines.push(
       '',

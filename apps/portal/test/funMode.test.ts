@@ -246,6 +246,10 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/workflows/report.vue workflow-report-empty': 'none',
       'app/components/workflow/MoveDialog.vue workflow-move-empty': 'none',
       "app/pages/agenda-items/[id]/deck.vue t('deck.empty')": 'none',
+      'app/components/timesheet/ProjectTab.vue project-timesheet-empty': 'none',
+      'app/pages/timesheet/index.vue timesheet-day-empty': 'none',
+      'app/pages/timesheet/team.vue team-empty': 'none',
+      'app/pages/timesheet/team.vue team-no-access': 'none',
     })
   })
   it('skeleton captions only on whole-page loads: tabs and in-page sections are quiet', () => {
@@ -263,6 +267,9 @@ describe('the gimmick stays on its own surfaces', () => {
     expect(sites).toEqual({
       // whole-page loads: a caption in fun mode
       'app/pages/todo/index.vue SkeletonList': 'caption',
+      'app/pages/timesheet/index.vue SkeletonList': 'caption',
+      'app/pages/timesheet/team.vue SkeletonList': 'caption',
+      'app/components/timesheet/ProjectTab.vue SkeletonList': 'quiet',
       'app/pages/todo/[id].vue SkeletonDetail': 'caption',
       'app/pages/agenda-items/[id]/deck.vue SkeletonDetail': 'caption',
       'app/pages/progress.vue SkeletonList': 'caption',

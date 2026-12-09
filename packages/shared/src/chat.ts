@@ -81,9 +81,19 @@ export const ActionCard = z.discriminatedUnion('type', [
    * Choices the secretary asks the person to pick from (e.g. which project a request is about). Each button sends its
    * label as the person's message, as if typed.
    */
-  z.object({ type: z.literal('choice'), purpose: z.enum(['project']), choices: z.array(z.string().min(1).max(80)).min(1).max(7) }),
+  z.object({ type: z.literal('choice'), purpose: z.enum(['project', 'timesheet']), choices: z.array(z.string().min(1).max(80)).min(1).max(7) }),
   IntakeQuestionCard,
   IntakeSummaryCard,
+  /**
+   * Timesheet rows the secretary saved for the person (บันทึกงาน, 1.66.0): saved at once (D3), with ยกเลิก for
+   * `TIMESHEET_UNDO_HOURS` and แก้ไข opening the sheet on that day.
+   */
+  z.object({
+    type: z.literal('timesheet_logged'),
+    entryIds: z.array(uuid).min(1).max(10),
+    rows: z.array(z.object({ date: z.string(), label: z.string().max(200), minutes: z.number().int() })).max(10),
+    totalMinutes: z.number().int(),
+  }),
 ])
 export type ActionCard = z.infer<typeof ActionCard>
 

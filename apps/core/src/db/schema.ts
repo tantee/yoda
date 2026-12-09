@@ -151,6 +151,10 @@ import {
   type DevProfile,
   type AgendaItemOption,
   type Deck,
+  TimeCategory,
+  TimeEntrySource,
+  TimesheetAuditAction,
+  type TimesheetSettings,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -1362,6 +1366,8 @@ export const departmentSettings = pgTable(
     stepAgent: jsonb('step_agent').$type<Partial<StepAgentSettings>>().notNull().default(sql`'{}'::jsonb`),
     /** The phase coordinator (D6): the kill switch and the default caps per item. */
     coordinator: jsonb('coordinator').$type<DepartmentCoordinator>().notNull().default(sql`'{"killSwitch":false,"capUsd":15,"capRunnerMinutes":600}'::jsonb`),
+    /** บันทึกงาน (1.66.0, admins): the reminder default and the edit window; `{}` reads as the defaults. */
+    timesheet: jsonb('timesheet').$type<Partial<TimesheetSettings>>().notNull().default(sql`'{}'::jsonb`),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -3357,5 +3363,94 @@ export const aiStepRuns = pgTable(
     index('ai_step_runs_agenda_item_idx').on(t.agendaItemId, t.startedAt),
     index('ai_step_runs_state_idx').on(t.state),
     index('ai_step_runs_ended_idx').on(t.endedAt),
+  ],
+)
+
+/**
+ * บันทึกงาน / Timesheet (1.66.0, docs/design/worklog-calendar-proposal.md §3): one piece of work by one person on one
+ * Asia/Bangkok day. Read by the person, the PMs of its project, the leads of its item's stream and admins (§7);
+ * `private_note` by the person only. Links are kept loosely (`set null`) so hours stay in the log when work is removed.
+ */
+export const timeEntries = pgTable(
+  'time_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    date: date('date', { mode: 'string' }).notNull(),
+    minutes: integer('minutes').notNull(),
+    startTime: text('start_time'),
+    endTime: text('end_time'),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    agendaId: uuid('agenda_id').references(() => agendas.id, { onDelete: 'set null' }),
+    category: text('category').notNull(),
+    description: text('description').notNull(),
+    privateNote: text('private_note').notNull().default(''),
+    source: text('source').notNull(),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('time_entries_minutes_check', sql`${t.minutes} between 5 and 1440 and ${t.minutes} % 5 = 0`),
+    check('time_entries_category_check', sql`${t.category} in (${list(TimeCategory.options)})`),
+    check('time_entries_source_check', sql`${t.source} in (${list(TimeEntrySource.options)})`),
+    check('time_entries_description_check', sql`length(${t.description}) between 1 and 500`),
+    check('time_entries_note_check', sql`length(${t.privateNote}) <= 2000`),
+    index('time_entries_person_date_idx').on(t.personId, t.date),
+    index('time_entries_project_date_idx').on(t.projectId, t.date),
+    index('time_entries_work_item_idx').on(t.workItemId),
+  ],
+)
+
+/** A suggestion the person dismissed (ไม่ใช่) for one day: `signal_key` is the suggestion's key. */
+export const timeEntryDismissals = pgTable(
+  'time_entry_dismissals',
+  {
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    date: date('date', { mode: 'string' }).notNull(),
+    signalKey: text('signal_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.personId, t.date, t.signalKey] })],
+)
+
+/** A person's reminder choice (§3.4); no row = the department default with TIMESHEET_PREFS_DEFAULT. */
+export const timesheetPrefs = pgTable('timesheet_prefs', {
+  personId: uuid('person_id')
+    .primaryKey()
+    .references(() => people.id, { onDelete: 'cascade' }),
+  reminder: boolean('reminder').notNull(),
+  reminderTime: text('reminder_time').notNull().default('17:30'),
+  weekly: boolean('weekly').notNull().default(true),
+  days: integer('days').array().notNull().default(sql`'{1,2,3,4,5}'::int[]`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * Who else read or changed a person's timesheet rows (D12): an admin's view or export of other people's rows, and
+ * any change made to a row by someone other than its owner. The owner sees their own list (`GET /timesheet/audit`).
+ */
+export const timesheetAudit = pgTable(
+  'timesheet_audit',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    actorId: uuid('actor_id').references(() => people.id, { onDelete: 'set null' }),
+    subjectId: uuid('subject_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    action: text('action').notNull(),
+    entryId: uuid('entry_id'),
+    detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('timesheet_audit_action_check', sql`${t.action} in (${list(TimesheetAuditAction.options)})`),
+    index('timesheet_audit_subject_idx').on(t.subjectId, t.createdAt),
   ],
 )
