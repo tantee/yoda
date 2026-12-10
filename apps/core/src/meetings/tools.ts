@@ -1,4 +1,4 @@
-import { MEETING_MAX_ATTENDEES, MEETING_MINUTES_DEFAULT, type ActionCard, type Me, type MeetingDraft } from '@yoda/shared'
+import { AwayCreate, FREE_TIME_MAX_DAYS, FREE_TIME_MAX_PEOPLE, MEETING_MAX_ATTENDEES, MEETING_MINUTES_DEFAULT, type ActionCard, type Me, type MeetingDraft } from '@yoda/shared'
 import { tool, type ToolSet } from 'ai'
 import { and, asc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -10,7 +10,9 @@ import { requireDiscussionVisible } from '../discussions/queries.js'
 import { ToolRefusal, type PendingAction } from '../secretary/tools.js'
 import { addDays, daysBetween, noAiAgendas, today } from '../timesheet/service.js'
 import { canSeeProject } from '../work/queries.js'
+import { findFreeTime } from './availability.js'
 import { calendarEvents } from './calendar.js'
+import { addAway } from './planning.js'
 import { meetingConflicts, meetingTimes, staffAmong, whenText } from './service.js'
 
 const uuid = z.string().uuid()
@@ -80,6 +82,7 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
   let proposed = false
   /** Invitations answered on this reply (one card each, at most 3). */
   const answered = new Set<string>()
+  let awaySaved = 0
   const noAi = new Set((await db.select({ id: projects.id }).from(projects).where(eq(projects.noAi, true))).map((r) => r.id))
 
   /** The card for propose_meeting (checked: time, project, people, topics; conflicts listed). */
@@ -183,7 +186,7 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
 
     my_calendar: tool({
       description:
-        "The person's own calendar for a range (Asia/Bangkok dates, up to 31 days): meetings they are in (with agendaId, time, their answer), deadlines of their work items, release train departures and cutoffs of their projects, and their topic actions due.",
+        "The person's own calendar for a range (Asia/Bangkok dates, up to 31 days): meetings they are in (with agendaId, time, their answer), deadlines of their work items, release train departures and cutoffs of their projects, their topic actions due, the days they are away (kind away, end = last day) and public holidays.",
       inputSchema: z.object({ from: isoDate.optional().describe('default today'), to: isoDate.optional().describe('default from + 6 days') }),
       execute: guard(async ({ from, to }) => {
         const start = from ?? today()
@@ -206,9 +209,52 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
                 end: e.end,
                 project: hidden ? null : e.projectName,
                 ...(e.kind === 'meeting' ? { myResponse: e.response, state: e.state } : {}),
+                ...(e.kind === 'away' && e.away ? { part: e.away.part, awayKind: e.away.kind } : {}),
               }
             }),
         }
+      }),
+    }),
+
+    find_free_time: tool({
+      description:
+        'Find times when the person and the given staff are all free (Asia/Bangkok office hours, lunch and public holidays left out, away days counted), from Yoda\'s own calendar only. Required people must be free; a slot may miss optional people (named in `missing`). Range up to 14 days, default the next 7 days from today. Ids come from find_people.',
+      inputSchema: z.object({
+        personIds: z.array(uuid).max(FREE_TIME_MAX_PEOPLE),
+        optionalIds: z.array(uuid).max(FREE_TIME_MAX_PEOPLE).optional(),
+        minutes: z.number().int().min(15).max(480).describe('meeting length, default 60').optional(),
+        from: isoDate.optional().describe('default today'),
+        to: isoDate.optional().describe('default from + 6 days'),
+      }),
+      execute: guard(async ({ personIds, optionalIds, minutes, from, to }) => {
+        const start = from ?? today()
+        const end = to ?? addDays(start, 6)
+        if (end < start || daysBetween(start, end) + 1 > FREE_TIME_MAX_DAYS) throw new ToolRefusal('Use a range of 1 to 14 days.')
+        const slots = await findFreeTime(db, me, { personIds, optionalIds: optionalIds ?? [], minutes: minutes ?? MEETING_MINUTES_DEFAULT, from: start, to: end })
+        return {
+          note: 'Only Yoda\'s calendar is read; say so if the person relies on another calendar.',
+          slots: slots.map((s) => ({ when: whenText(new Date(s.start), new Date(s.end)), start: s.start, end: s.end, ...(s.missing.length ? { missing: s.missing.map((m) => m.name) } : {}) })),
+        }
+      }),
+    }),
+
+    set_away: tool({
+      description:
+        "Record that the person themself will be away (ไม่อยู่): a planning marker that shows on calendars and is counted when finding free time, not a leave request. Dates are Asia/Bangkok; part is full, am (morning) or pm (afternoon, one day only); kind is leave, training, offsite or other. Saved at once: repeat what was saved in your reply. Never for anyone else.",
+      inputSchema: z.object({
+        startDate: isoDate,
+        endDate: isoDate.optional().describe('default startDate'),
+        part: z.enum(['full', 'am', 'pm']).optional(),
+        kind: z.enum(['leave', 'training', 'offsite', 'other']).optional(),
+        note: z.string().trim().max(300).optional(),
+      }),
+      execute: guard(async (input) => {
+        if (awaySaved >= 3) throw new ToolRefusal('At most 3 away periods per reply: the person adds more on the calendar page.')
+        const parsed = AwayCreate.safeParse({ startDate: input.startDate, endDate: input.endDate ?? input.startDate, part: input.part, kind: input.kind, note: input.note })
+        if (!parsed.success) throw new ToolRefusal('Check the dates: the end is on or after the start, and a half day is a single day.')
+        awaySaved++
+        const saved = await addAway(db, me, parsed.data)
+        return { status: 'saved', away: { startDate: saved.startDate, endDate: saved.endDate, part: saved.part, kind: saved.kind, note: saved.note }, note: 'Saved. It can be removed on the calendar page (ไม่อยู่).' }
       }),
     }),
 

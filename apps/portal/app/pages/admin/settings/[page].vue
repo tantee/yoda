@@ -9,6 +9,7 @@ import CopyField from '~/components/settings/CopyField.vue'
 import ProxyHttps from '~/components/settings/ProxyHttps.vue'
 import ReauthDialog from '~/components/settings/ReauthDialog.vue'
 import CodeHosts from '~/components/settings/CodeHosts.vue'
+import WorkCalendar from '~/components/settings/WorkCalendar.vue'
 import RestartBanner from '~/components/settings/RestartBanner.vue'
 import ChannelWebhook from '~/components/settings/ChannelWebhook.vue'
 import {
@@ -218,7 +219,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       {{ t(keyAlert.key) }}
     </v-alert>
 
-    <div class="settings-layout" :class="{ 'settings-layout--full': page.id === 'audit' }">
+    <div class="settings-layout" :class="{ 'settings-layout--full': page.id === 'audit' || page.id === 'calendar' }">
       <nav class="settings-nav" :aria-label="t('settings.navLabel')" data-testid="settings-nav">
         <NuxtLink
           v-for="p in SETTINGS_PAGES"
@@ -239,6 +240,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
       <div class="settings-main">
         <AuditLog v-if="page.id === 'audit'" />
+        <WorkCalendar v-else-if="page.id === 'calendar'" />
         <template v-else-if="!fresh">
           <ErrorState v-if="failure" :error="failure" data-testid="settings-error" @retry="load" />
           <SkeletonList v-else :rows="4" quiet />
@@ -339,7 +341,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
         </template>
       </div>
 
-      <aside v-if="page.id !== 'audit'" class="settings-aside">
+      <aside v-if="page.id !== 'audit' && page.id !== 'calendar'" class="settings-aside">
         <AuditPanel :categories="page.categories" :refresh="auditRefresh" />
       </aside>
     </div>

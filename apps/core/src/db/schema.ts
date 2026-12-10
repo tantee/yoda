@@ -159,6 +159,11 @@ import {
   TimeEntrySource,
   TimesheetAuditAction,
   type TimesheetSettings,
+  type OfficeHours,
+  type Recurrence,
+  AwayKind,
+  AwayPart,
+  CalendarFeedScope,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -1380,6 +1385,8 @@ export const departmentSettings = pgTable(
     coordinator: jsonb('coordinator').$type<DepartmentCoordinator>().notNull().default(sql`'{"killSwitch":false,"capUsd":15,"capRunnerMinutes":600}'::jsonb`),
     /** บันทึกงาน (1.66.0, admins): the reminder default and the edit window; `{}` reads as the defaults. */
     timesheet: jsonb('timesheet').$type<Partial<TimesheetSettings>>().notNull().default(sql`'{}'::jsonb`),
+    /** เวลาทำงาน (1.69.0, admins): the free-time finder's days and hours; null reads as `OFFICE_HOURS_DEFAULT`. */
+    officeHours: jsonb('office_hours').$type<OfficeHours>(),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1590,6 +1597,9 @@ export const agendas = pgTable(
       .default(sql`'{15}'::int[]`),
     /** The .ics SEQUENCE: bumped on every change attendees are told about. */
     sequence: integer('sequence').notNull().default(0),
+    /** ประชุมประจำ (1.69.0): the series this meeting was made from, and the date the series planned it for. */
+    seriesId: uuid('series_id').references(() => meetingSeries.id, { onDelete: 'set null' }),
+    occurrenceDate: date('occurrence_date', { mode: 'string' }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -1609,6 +1619,7 @@ export const agendas = pgTable(
     check('agendas_ends_after_start', sql`${t.endsAt} > ${t.meetingAt}`),
     index('agendas_meeting_at_idx').on(t.meetingAt),
     index('agendas_project_idx').on(t.projectId, t.meetingAt),
+    uniqueIndex('agendas_series_occurrence_idx').on(t.seriesId, t.occurrenceDate),
   ],
 )
 
@@ -1651,6 +1662,110 @@ export const meetingPrefs = pgTable('meeting_prefs', {
     .notNull()
     .defaultNow(),
 })
+
+/** What each meeting of a series is made from (1.69.0): the first meeting's fields, its time of day and length. */
+export type SeriesTemplate = {
+  title: string
+  /** Bangkok wall-clock start, HH:MM. */
+  startTime: string
+  minutes: number
+  projectId: string | null
+  location: string
+  onlineUrl: string | null
+  description: string
+  extraPoints: string[]
+  visibility: string
+  reminderMinutes: number[]
+  chairId: string | null
+  attendeeIds: string[]
+  optionalIds: string[]
+}
+
+/**
+ * ประชุมประจำ (1.69.0, §4.6): a rule and a template. Its meetings exist as `agendas` rows `SERIES_AHEAD_DAYS` ahead,
+ * topped up daily (`meeting-series`). "This and the ones after" ends a series (`until`) and starts a new one.
+ */
+export const meetingSeries = pgTable('meeting_series', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  recurrence: jsonb('recurrence').$type<Recurrence>().notNull(),
+  /** The same rule as an RRULE (RFC 5545), for other calendars. */
+  rule: text('rule').notNull(),
+  /** The first meeting's date (Bangkok). */
+  startDate: date('start_date', { mode: 'string' }).notNull(),
+  /** The last date a meeting may fall on (the rule's own end, or where "this and the ones after" cut it). */
+  until: date('until', { mode: 'string' }),
+  template: jsonb('template').$type<SeriesTemplate>().notNull(),
+  /** Holiday dates skipped when the series invite went out (EXDATE). */
+  skipped: date('skipped', { mode: 'string' })
+    .array()
+    .notNull()
+    .default(sql`'{}'::date[]`),
+  /** The series invite's .ics SEQUENCE. */
+  sequence: integer('sequence').notNull().default(0),
+  createdBy: uuid('created_by')
+    .notNull()
+    .references(() => people.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/** ไม่อยู่ (1.69.0, §4.7): a planning marker, not a leave request (D7). Others see only "ไม่อยู่". */
+export const awayPeriods = pgTable(
+  'away_periods',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    startDate: date('start_date', { mode: 'string' }).notNull(),
+    endDate: date('end_date', { mode: 'string' }).notNull(),
+    part: text('part').notNull().default('full'),
+    kind: text('kind').notNull().default('leave'),
+    note: text('note').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('away_periods_dates', sql`${t.endDate} >= ${t.startDate}`),
+    check('away_periods_part_check', sql`${t.part} in (${list(AwayPart.options)})`),
+    check('away_periods_kind_check', sql`${t.kind} in (${list(AwayKind.options)})`),
+    index('away_periods_person_idx').on(t.personId, t.startDate),
+  ],
+)
+
+/** วันหยุด (1.69.0): public holidays, kept by admins. */
+export const holidays = pgTable('holidays', {
+  date: date('date', { mode: 'string' }).primaryKey(),
+  nameTh: text('name_th').notNull(),
+  nameEn: text('name_en').notNull().default(''),
+  updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * Calendar feeds (1.69.0, §4.9): a secret address another calendar app subscribes to. Only the token's SHA-256 is
+ * kept; the person revokes their own, admins any.
+ */
+export const calendarFeeds = pgTable(
+  'calendar_feeds',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    scope: text('scope').notNull(),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    busyOnly: boolean('busy_only').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('calendar_feeds_token_idx').on(t.tokenHash),
+    index('calendar_feeds_person_idx').on(t.personId),
+    check('calendar_feeds_scope_check', sql`${t.scope} in (${list(CalendarFeedScope.options)})`),
+    check('calendar_feeds_project_scope', sql`(${t.scope} = 'project') = (${t.projectId} is not null)`),
+  ],
+)
 
 export const discussions = pgTable(
   'discussions',

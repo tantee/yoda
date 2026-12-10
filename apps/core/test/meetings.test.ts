@@ -666,9 +666,10 @@ describe('.ics', () => {
     const seen = (await busy(at(2, '08:00'), at(2, '12:00'))).json() as MeetingConflict[]
     expect(seen.find((c) => c.meetingAt === priv.meetingAt)).toMatchObject({ agendaId: null, title: null, response: null })
 
-    // L3: the organiser of a meeting a topic is on may arrange it, but its minutes and outcome are the topic's managers'.
+    // L3: the organiser of a meeting a topic is on may arrange it, but its minutes and outcome are the topic's managers'
+    // (and, since 1.69.0, the minutes also the meeting's chair's: here someone else chairs).
     const d = (await call(pm, 'POST', '/discussions', { projectId: p, question: 'เลือกระบบ', details: 'x', requestBrief: false })).json() as Discussion
-    const own = await meeting(dev, { attendeeIds: [pm.id] })
+    const own = await meeting(dev, { attendeeIds: [pm.id], chairId: pm.id })
     const item = (await call(dev, 'POST', `/discussions/${d.id}/agenda-items`, { agendaId: own.id, makeDeck: false })).json() as { id: string }
     expect((await call(dev, 'PATCH', `/agenda-items/${item.id}`, { minutesAllowed: 30 })).statusCode).toBe(200)
     expect((await call(dev, 'PATCH', `/agenda-items/${item.id}`, { notes: 'ตกลงใช้ A' })).statusCode).toBe(403)

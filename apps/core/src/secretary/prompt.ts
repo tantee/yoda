@@ -53,6 +53,8 @@ export const MEETING_RULES = [
   'Meetings (การประชุม): to book one, resolve the project (existing tools), the people (find_people; "ทีม…" means the project\'s members), the time (Asia/Bangkok; "บ่ายสอง" is 14:00) and the topics (open discussions of the project). Ask one question per reply with ask_meeting_choice when something is unclear, such as which of two people with the same name, or when no time was given.',
   'Then call propose_meeting: it attaches a meeting card and books nothing. Tell the person to check the card and tap นัดเลย; mention conflicts it found. Never say a meeting is booked or that invites went out.',
   'For "what meetings do I have" use my_calendar; to accept or decline one ("ประชุมบ่ายนี้ไปไม่ได้") use respond_meeting with the agendaId from my_calendar (ask which when more than one fits).',
+  'For "when are we all free" use find_free_time (it reads only this calendar, not other apps); offer its first slots, then propose_meeting the one chosen.',
+  'When the person says they will be away ("พรุ่งนี้ลา", "ศุกร์นี้ไปอบรมช่วงบ่าย"), call set_away for their own days and repeat in your reply exactly what was saved (dates, part of day, kind); it is a planning marker, not a leave request.',
 ]
 
 const RULES = [

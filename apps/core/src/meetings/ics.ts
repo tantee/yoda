@@ -23,6 +23,15 @@ export type IcsMeeting = {
   /** The chair's name, shown as the organizer's name. */
   organizerName: string | null
   cancelled: boolean
+  /**
+   * ประชุมประจำ (1.69.0): the series' UID. With `rrule` the event is the whole series (from its first meeting, holidays
+   * and deleted meetings as EXDATE); with `recurrenceId` it is one meeting of it (its planned start), changed or
+   * cancelled on its own.
+   */
+  seriesId?: string | null
+  rrule?: string | null
+  exdates?: Date[]
+  recurrenceId?: Date | null
 }
 
 /** Filled in by the email channel: the sender address and the recipient's address. */
@@ -71,6 +80,8 @@ const VTIMEZONE = ['BEGIN:VTIMEZONE', 'TZID:Asia/Bangkok', 'BEGIN:STANDARD', 'DT
 
 /** A stable UID per meeting, so updates and cancellations replace the same event in the person's calendar. */
 export const meetingUid = (id: string) => `meeting-${id}@yoda`
+/** One UID for a whole series (1.69.0): its meetings are its instances (RECURRENCE-ID). */
+export const seriesUid = (id: string) => `series-${id}@yoda`
 
 export function buildIcs(m: IcsMeeting, method: IcsMethod, now: Date = new Date()): string {
   const cancel = method === 'CANCEL' || m.cancelled
@@ -83,11 +94,13 @@ export function buildIcs(m: IcsMeeting, method: IcsMethod, now: Date = new Date(
     `METHOD:${method}`,
     ...VTIMEZONE,
     'BEGIN:VEVENT',
-    `UID:${meetingUid(m.id)}`,
+    `UID:${m.seriesId ? seriesUid(m.seriesId) : meetingUid(m.id)}`,
+    ...(m.seriesId && m.recurrenceId ? [`RECURRENCE-ID;TZID=Asia/Bangkok:${bangkokStamp(m.recurrenceId)}`] : []),
     `SEQUENCE:${m.sequence}`,
     `DTSTAMP:${utcStamp(now)}`,
     `DTSTART;TZID=Asia/Bangkok:${bangkokStamp(m.meetingAt)}`,
     `DTEND;TZID=Asia/Bangkok:${bangkokStamp(m.endsAt)}`,
+    ...(m.seriesId && m.rrule ? [`RRULE:${m.rrule}`, ...(m.exdates ?? []).map((d) => `EXDATE;TZID=Asia/Bangkok:${bangkokStamp(d)}`)] : []),
     `SUMMARY:${escapeText(m.title)}`,
     ...(desc ? [`DESCRIPTION:${escapeText(desc)}`] : []),
     ...(m.location.trim() || m.onlineUrl ? [`LOCATION:${escapeText(m.location.trim() || m.onlineUrl!)}`] : []),

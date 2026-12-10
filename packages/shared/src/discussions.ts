@@ -6,6 +6,7 @@ import {
   MeetingState,
   MeetingVisibility,
 } from './meetings.js'
+import { MeetingSeriesInfo } from './calendar-planning.js'
 import { Priority } from './work.js'
 
 const uuid = z.string().uuid()
@@ -167,6 +168,9 @@ export const Agenda = z.object({
    * online link, description, minutes, other points, project and topics are left out.
    */
   limited: z.boolean().default(false),
+  /** ประชุมประจำ (1.69.0): the series this meeting belongs to, and the date it was planned for. */
+  series: MeetingSeriesInfo.nullable().default(null),
+  occurrenceDate: z.string().nullable().default(null),
   items: z.array(
     z.object({
       discussionId: uuid,
@@ -180,6 +184,10 @@ export const Agenda = z.object({
       minutesAllowed: z.number().int(),
       outcome: z.enum(['decided', 'continued', 'deferred', 'dropped']).nullable(),
       deckState: z.enum(['none', 'pending', 'ready', 'failed']),
+      /** The topic's minutes on this meeting. */
+      notes: z.string().default(''),
+      /** Whether the caller writes them (1.69.0): the topic's managers and the meeting's chair. */
+      canWriteMinutes: z.boolean().default(false),
     }),
   ),
   createdAt: z.string(),

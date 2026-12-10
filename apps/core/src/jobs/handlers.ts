@@ -44,6 +44,7 @@ import { summarizeImport } from '../imports/service.js'
 import { captureKnowledge } from '../knowledge/capture.js'
 import { coordinatorDigest, coordinatorSweep, coordinatorTick } from '../coordinator/service.js'
 import { meetingReminders } from '../meetings/reminders.js'
+import { topUpSeries } from '../meetings/series.js'
 import { timesheetReminders } from '../timesheet/reminders.js'
 
 /** Registers every job handler on `deps.jobs` (server.ts with pg-boss, tests with InlineJobQueue). */
@@ -84,6 +85,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('meeting-reminders', async () => {
     const n = await meetingReminders(deps)
     if (n) console.info(`meeting-reminders: ${n} notification(s)`)
+  })
+  await deps.jobs.work('meeting-series', async () => {
+    const n = await topUpSeries(deps)
+    if (n) console.info(`meeting-series: ${n} meeting(s) made`)
   })
   await deps.jobs.work('topic-actions-overdue', async () => {
     const n = await notifyOverdueActions(deps)

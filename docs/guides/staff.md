@@ -1375,8 +1375,8 @@ side panel shows the time spent on it to its owner and the PM.
 - **The meeting's page** has tabs: *Details* (time, place, online link, chair, people and their answers), *Agenda*
   (the topics, as before), *Slides*, *Minutes* (an overall summary and other points; saving it marks the meeting
   held) and *Outcomes*. The organiser, the chair, the project's PMs and admins can edit or **Cancel meeting**;
-  cancelling sends the topics back to wait for a meeting. A topic's own minutes and outcome are written by its
-  raiser, a PM of its project or an admin. If you are neither invited nor on the meeting's project, you see only its
+  cancelling sends the topics back to wait for a meeting. A topic's own minutes are written by its raiser, a PM of
+  its project, an admin or (since 1.69) the meeting's chair, in the *Minutes* tab; its outcome only by the first three. If you are neither invited nor on the meeting's project, you see only its
   title, time and attendees.
 - **The calendar** has *Week*, *Month* and *List* views of your meetings, the target dates of your work items (yours,
   or with a task of yours), release train departures and cutoffs, upcoming releases and your follow-up actions. A project's
@@ -1389,6 +1389,35 @@ side panel shows the time spent on it to its owner and the PM.
   **Notification settings → Meetings** you can also get a summary of the day's meetings every morning; choose the
   channels in the *Meetings* row of the grid. The chair is reminded the afternoon before to finish the agenda, and
   after the meeting to record the minutes.
+
+## Planning: recurring meetings, free time, away days and calendar links (1.69)
+
+- **Recurring meetings.** In the booking dialog choose *Repeat*: every working day, every week (pick the days),
+  every 2 weeks or every month (the same weekday of the month as the first meeting, for example the 2nd Tuesday). It
+  ends on a date, after a number of meetings, or never; public holidays are skipped unless you untick *Skip public
+  holidays*. Attendees get one invitation for the whole series, and each meeting has its own page, topics and minutes.
+  Yoda keeps the next 12 weeks of meetings on the calendar and adds more every night.
+- **This one or the ones after.** Editing a meeting of a series asks *This meeting only* or *This and following
+  meetings*; the second changes every later meeting (time, place, people) and sends one update. Cancel and your answer
+  work the same way (*Use this answer for the following meetings of this series too*). A topic marked *Continued* on a
+  meeting of a series goes on the series' next meeting by itself.
+- **Find a time.** **Find a time** in the booking dialog or on the calendar shows the earliest times when everyone
+  is free within office hours (lunch and public holidays left out, away days counted): first the times that suit
+  everyone, then those that miss only optional people, named. It reads only the calendar in Yoda, not other apps.
+  The assistant does the same ("when are Somchai and Nok both free next week?").
+- **Away.** **Away** on the calendar keeps the days you will not be in: all day, a morning or an afternoon, with a
+  kind (leave, training, off-site, other) and a note. It is for planning only, not a leave request: nobody approves
+  it. Others see only *Away* (admins also see the kind); finding a time and the conflict warning count it, and there is
+  no timesheet reminder on a day you are away all day or on a public holiday. Tell the assistant "I'm on leave
+  tomorrow" and it records it and says exactly what it saved.
+- **Holidays** are shaded on the calendar with their name, and a meeting booked on one says so.
+- **Your calendar in other apps.** **Notification settings → My calendar in other apps** makes a secret link to add in
+  Google Calendar, Outlook or Apple Calendar (*add calendar from URL*): your meetings (not those you declined), due
+  dates and away days, or a project's calendar if you are on the project, for the last month and the next six. *Show
+  only "busy"* hides titles. The link is shown once; anyone who has it sees what it shows, so revoke it if it leaks.
+  It stops working by itself when you leave staff or the project. Other apps refresh it every hour or so.
+- **The chair writes the minutes.** The chair of a meeting can write each topic's minutes on the meeting's *Minutes*
+  tab, even for a topic they do not manage; the outcome stays with the topic's managers.
 
 ## Overall status
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AwayKind, AwayPart, Recurrence, SeriesScope } from './calendar-planning.js'
 import { IsoDate } from './work.js'
 
 /**
@@ -80,7 +81,10 @@ const MeetingFields = z.object({
   chairId: uuid.optional(),
 })
 
-export const MeetingCreate = MeetingFields
+export const MeetingCreate = MeetingFields.extend({
+  /** ประชุมประจำ (1.69.0): this meeting is the first of a series. */
+  recurrence: Recurrence.nullable().optional(),
+})
 export type MeetingCreate = z.infer<typeof MeetingCreate>
 
 /** `PATCH /agendas/:id`: any field; a change of time or place sends attendees an update (.ics SEQUENCE + 1). */
@@ -100,6 +104,8 @@ export const MeetingPatch = z
     optionalIds: z.array(uuid).max(MEETING_MAX_ATTENDEES),
     /** บันทึกการประชุม: minutes for the meeting as a whole; saving them marks the meeting held. */
     generalNotes: z.string().max(50000),
+    /** A meeting of a series (1.69.0): change this one only (the default), or this one and the ones after it. */
+    scope: SeriesScope,
   })
   .partial()
 export type MeetingPatch = z.infer<typeof MeetingPatch>
@@ -108,12 +114,16 @@ export type MeetingPatch = z.infer<typeof MeetingPatch>
 export const MeetingRespond = z.object({
   response: z.enum(['accepted', 'declined', 'tentative']),
   comment: z.string().trim().max(500).default(''),
+  /** A meeting of a series (1.69.0): answer this one, or this one and the ones after it. */
+  scope: SeriesScope.default('this'),
 })
 export type MeetingRespond = z.infer<typeof MeetingRespond>
 
 /** `POST /agendas/:id/cancel`. */
 export const MeetingCancel = z.object({
   reason: z.string().trim().max(500).default(''),
+  /** A meeting of a series (1.69.0): cancel this one, or this one and the ones after it (the series ends). */
+  scope: SeriesScope.default('this'),
 })
 export type MeetingCancel = z.infer<typeof MeetingCancel>
 
@@ -137,6 +147,8 @@ export const MeetingConflict = z.object({
   endsAt: z.string(),
   /** Null on a meeting the caller may not see. */
   response: MeetingResponse.nullable(),
+  /** Away then (1.69.0): no meeting, shown as "ไม่อยู่". */
+  away: z.boolean().default(false),
 })
 export type MeetingConflict = z.infer<typeof MeetingConflict>
 
@@ -146,7 +158,7 @@ export type MeetingPrefs = z.infer<typeof MeetingPrefs>
 
 // --- Calendar ---------------------------------------------------------------------------------------------------
 
-export const CalendarEventKind = z.enum(['meeting', 'due', 'train_departure', 'train_cutoff', 'release', 'action'])
+export const CalendarEventKind = z.enum(['meeting', 'due', 'train_departure', 'train_cutoff', 'release', 'action', 'away', 'holiday'])
 export type CalendarEventKind = z.infer<typeof CalendarEventKind>
 
 /** Longest range one calendar request covers (a month view with its edge weeks fits). */
@@ -188,6 +200,13 @@ export const CalendarEvent = z.object({
   state: MeetingState.nullable().default(null),
   /** A private meeting shown only as busy time. */
   busy: z.boolean().default(false),
+  /**
+   * Away (1.69.0): which part of the day, and the kind for the person themself and admins only (null: "ไม่อยู่").
+   * `title` is the person's name; `end` the last day.
+   */
+  away: z.object({ personId: uuid, part: AwayPart, kind: AwayKind.nullable() }).nullable().default(null),
+  /** A public holiday's English name (`title` is the Thai one). */
+  titleEn: z.string().nullable().default(null),
 })
 export type CalendarEvent = z.infer<typeof CalendarEvent>
 

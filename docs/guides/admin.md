@@ -908,6 +908,25 @@ Invitations go out by email with an `.ics` attachment (`METHOD:REQUEST`, updates
 is the sending address. Reminders and the morning digest run every 5 minutes (`meeting-reminders` job) and go out as
 the *Meetings* notification kind on the channels each person chose; the email channel is on for it by default.
 
+## Working hours, holidays and calendar links (1.69)
+
+**System settings → Working hours and holidays** (เวลาทำงานและวันหยุด) holds three things:
+
+- **Working hours**: the days and hours (with an optional lunch break) that **Find a time** looks in, and the days of
+  an "every working day" series. The default is Monday to Friday, 08:30–16:30, lunch 12:00–13:00.
+- **Holidays** per year. **Load public holidays** adds Thailand's fixed-date public holidays for the year (New Year,
+  Chakri, Songkran, Labour Day, Coronation, the King's and Queens' birthdays, Chulalongkorn, Father's Day,
+  Constitution Day, New Year's Eve); add the Buddhist holidays (Makha, Visakha, Asarnha Bucha, Khao Phansa) and any
+  substitution days by hand, then **Save**. Holidays are shaded on calendars, never offered as free time, have no
+  timesheet reminder, and recurring meetings skip them (those booked before a holiday was added keep that meeting).
+- **Calendar links**: every secret calendar link people made for other calendar apps, with when it was last used.
+  **Revoke** one that leaked or whose owner left. A link stops answering by itself when its owner is no longer staff,
+  or no longer on the project of a project link.
+
+Away days (ไม่อยู่) are each person's own planning marker, not leave requests; you see their kind and note on calendars,
+others see only *Away*. A link carries meeting titles, times and links, never descriptions, places or minutes; private
+meetings appear only in the links of the people in them, even for an admin.
+
 ## People and admins
 
 **System → People** lists everyone who has signed in. Names and usernames come from Keycloak; here you edit only

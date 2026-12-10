@@ -31,6 +31,7 @@ import {
   tellDeleted,
   writeAttendees,
 } from '../meetings/service.js'
+import { forgetOccurrence, seriesInfo } from '../meetings/series.js'
 import type { WorkCtx } from '../work/context.js'
 import { requireDiscussionVisible, visibleTo, type DiscussionRow } from './queries.js'
 import { isUndecided, unprocessable, recordDiscussionEvent } from './service.js'
@@ -62,6 +63,9 @@ async function loadAgendas(db: Conn, me: Me, rows: AgendaRow[]): Promise<Agenda[
       minutesAllowed: agendaItems.minutesAllowed,
       outcome: agendaItems.outcome,
       deckState: agendaItems.deckState,
+      notes: agendaItems.notes,
+      raisedBy: discussions.raisedBy,
+      topicProjectId: discussions.projectId,
     })
     .from(agendaItems)
     .innerJoin(discussions, eq(discussions.id, agendaItems.discussionId))
@@ -77,6 +81,7 @@ async function loadAgendas(db: Conn, me: Me, rows: AgendaRow[]): Promise<Agenda[
     : new Map<string, string>()
   const pm = await pmProjects(db, me)
   const seen = await seenProjects(db, me, projectIds)
+  const series = await seriesInfo(db, rows.flatMap((r) => (r.seriesId ? [r.seriesId] : [])))
   return rows.map((a) => {
     const mine = attendees.filter((x) => x.agendaId === a.id)
     const full = meetingContentsWith(me, a, mine.some((x) => x.personId === me.id), seen)
@@ -95,6 +100,8 @@ async function loadAgendas(db: Conn, me: Me, rows: AgendaRow[]): Promise<Agenda[
         state: a.state,
         visibility: a.visibility,
         limited: true,
+        series: a.seriesId ? (series.get(a.seriesId) ?? null) : null,
+        occurrenceDate: a.occurrenceDate,
         items: [],
         createdAt: a.createdAt.toISOString(),
       })
@@ -128,6 +135,8 @@ async function loadAgendas(db: Conn, me: Me, rows: AgendaRow[]): Promise<Agenda[
       myResponse: (mine.find((x) => x.personId === me.id)?.response as MeetingResponse | undefined) ?? null,
       canEdit: canEditWith(me, pm, a),
       limited: false,
+      series: a.seriesId ? (series.get(a.seriesId) ?? null) : null,
+      occurrenceDate: a.occurrenceDate,
       items: items
         .filter((i) => i.agendaId === a.id)
         .map((i, n) => ({
@@ -141,6 +150,9 @@ async function loadAgendas(db: Conn, me: Me, rows: AgendaRow[]): Promise<Agenda[
           minutesAllowed: i.minutesAllowed,
           outcome: i.outcome as Agenda['items'][number]['outcome'],
           deckState: i.deckState as Agenda['items'][number]['deckState'],
+          notes: i.notes,
+          // The topic's managers, and the meeting's chair (1.69.0), write the topic's minutes on this meeting.
+          canWriteMinutes: me.isAdmin || a.chairId === me.id || i.raisedBy === me.id || (!!i.topicProjectId && pm.has(i.topicProjectId)),
         })),
       createdAt: a.createdAt.toISOString(),
     }
@@ -413,6 +425,8 @@ export async function deleteAgenda(ctx: WorkCtx, me: Me, id: string): Promise<vo
   if (!(await canEditMeeting(tx, me, meeting))) throw forbidden()
   // A meeting still to come: its attendees hear it is off (with the .ics cancellation).
   await tellDeleted(ctx, meeting)
+  // A meeting of a series: the daily top-up never makes it again (1.69.0).
+  await forgetOccurrence(tx, meeting)
   const current = await tx.select({ id: agendaItems.discussionId }).from(agendaItems).where(eq(agendaItems.agendaId, id))
   const legacy = await tx.select({ id: discussions.id }).from(discussions).where(eq(discussions.agendaId, id))
   const rows = await lockDiscussions(tx, [...new Set([...current, ...legacy].map((c) => c.id))])

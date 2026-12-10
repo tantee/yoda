@@ -1,11 +1,12 @@
-import { ACTIVE_TASK_STATES, CALENDAR_MAX_DAYS, nextDeparture, type CalendarEvent, type CalendarQuery, type Me, type MeetingResponse, type MeetingState, type TrainCadence } from '@yoda/shared'
+import { ACTIVE_TASK_STATES, CALENDAR_MAX_DAYS, nextDeparture, type AwayKind, type AwayPart, type CalendarEvent, type CalendarQuery, type Me, type MeetingResponse, type MeetingState, type TrainCadence } from '@yoda/shared'
 import { and, asc, eq, gt, gte, inArray, lt, lte, ne, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agendas, discussions, meetingAttendees, projectMembers, projects, releases, releaseTrains, tasks, topicActions, workItems } from '../db/schema.js'
+import { agendas, discussions, meetingAttendees, people, projectMembers, projects, releases, releaseTrains, tasks, topicActions, workItems } from '../db/schema.js'
 import { visibleTo } from '../discussions/queries.js'
 import { addDays, daysBetween, dayStart } from '../timesheet/service.js'
 import { canSeeProject } from '../work/queries.js'
+import { awayBetween, holidaysBetween } from './planning.js'
 import { meetingVisibleTo, myMeetings } from './service.js'
 
 type Conn = Db | Tx
@@ -26,16 +27,16 @@ async function myProjectIds(db: Conn, me: Me): Promise<string[]> {
  * topic actions. `scope=project`: the project's meetings (those `me` may see), open items, trains, releases and open
  * actions on topics `me` may see. Staff only; at most `CALENDAR_MAX_DAYS` days.
  */
-export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery): Promise<CalendarEvent[]> {
+export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery, opts: { maxDays?: number } = {}): Promise<CalendarEvent[]> {
   if (!me.isStaff) throw forbidden()
-  if (daysBetween(q.from, q.to) + 1 > CALENDAR_MAX_DAYS) throw new HttpError(422, { error: 'invalid_state', reason: 'range_too_long' })
+  if (daysBetween(q.from, q.to) + 1 > (opts.maxDays ?? CALENDAR_MAX_DAYS)) throw new HttpError(422, { error: 'invalid_state', reason: 'range_too_long' })
   const projectScope = q.scope === 'project'
   if (projectScope && !(await canSeeProject(db, me, q.projectId!))) throw notFound()
   const projectIds = projectScope ? [q.projectId!] : await myProjectIds(db, me)
   const start = dayStart(q.from)
   const end = dayStart(addDays(q.to, 1))
   const names = new Map<string, string>()
-  const out: CalendarEvent[] = []
+  const out: Ev[] = []
 
   // Meetings overlapping the range.
   const meetings = await db
@@ -71,6 +72,37 @@ export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery): Promis
       busy: false,
     })
   }
+  // Public holidays (1.69.0): shaded days on every calendar.
+  for (const h of await holidaysBetween(db, q.from, q.to)) {
+    out.push({ key: `holiday:${h.date}`, kind: 'holiday', title: h.nameTh, titleEn: h.nameEn || null, start: h.date, end: null, allDay: true, link: null, projectId: null, projectName: null, response: null, state: null, busy: false })
+  }
+
+  // Away (1.69.0, §4.7): one's own with its kind on `me`; the project's members as "ไม่อยู่" on a project calendar
+  // (the kind for admins only). Never the note.
+  const awayOf = projectScope
+    ? (await db.select({ id: projectMembers.personId }).from(projectMembers).where(eq(projectMembers.projectId, q.projectId!))).map((r) => r.id)
+    : [me.id]
+  const awayRows = await awayBetween(db, awayOf, q.from, q.to)
+  const awayNames = awayRows.length ? new Map((await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, [...new Set(awayRows.map((a) => a.personId))]))).map((p) => [p.id, p.name])) : new Map<string, string>()
+  for (const a of awayRows) {
+    const own = a.personId === me.id
+    out.push({
+      key: `away:${a.id}`,
+      kind: 'away',
+      title: awayNames.get(a.personId) ?? '',
+      start: a.startDate,
+      end: a.endDate,
+      allDay: true,
+      link: null,
+      projectId: null,
+      projectName: null,
+      response: null,
+      state: null,
+      busy: false,
+      away: { personId: a.personId, part: a.part as AwayPart, kind: own || me.isAdmin ? (a.kind as AwayKind) : null },
+    })
+  }
+
   if (!projectIds.length && projectScope) return sortEvents(out)
 
   if (projectIds.length) {
@@ -153,6 +185,10 @@ export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery): Promis
   return sortEvents(out)
 }
 
-function sortEvents(list: CalendarEvent[]): CalendarEvent[] {
-  return list.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.title.localeCompare(b.title)))
+type Ev = Omit<CalendarEvent, 'away' | 'titleEn'> & Partial<Pick<CalendarEvent, 'away' | 'titleEn'>>
+
+function sortEvents(list: Ev[]): CalendarEvent[] {
+  return list
+    .map((e) => ({ ...e, away: e.away ?? null, titleEn: e.titleEn ?? null }))
+    .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.title.localeCompare(b.title)))
 }

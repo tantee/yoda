@@ -188,7 +188,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.68.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.69.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -416,26 +416,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.68.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.69.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.68.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.69.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.68.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.68.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.68.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.69.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.69.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.69.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.68.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.69.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.68.0 --dir /srv/yoda
+     sh install.sh --version 1.69.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.68.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.69.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -480,7 +480,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.68.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.69.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -996,7 +996,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.68.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.69.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1063,9 +1063,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.68.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.69.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.68.0` pins the release; without it, the latest):
+   (`--version 1.69.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2095,6 +2095,27 @@ it; the trigger is then settled `skipped` with why `stopped` and no question is 
 step stopped from another Yoda process now ends at its next log write (within about a minute) instead of at the end of
 its run. `read_item` (every step) now returns the item's accepted task results; before 1.67.0 it returned none.
 
+## 8f. Calendar planning and calendar links (1.69.0)
+
+Recurring meetings, free time, away days, holidays and calendar links need nothing to set up; migration
+`0083_calendar_planning` adds `meeting_series`, `away_periods`, `holidays`, `calendar_feeds`, two columns on `agendas`
+(`series_id`, `occurrence_date`) and `office_hours` on the department settings. Admins keep the working hours and the
+year's holidays under **System settings → Working hours and holidays** ([admin guide](guides/admin.md)).
+
+- **The `meeting-series` job** (01:10 Asia/Bangkok) makes each running series' meetings 12 weeks ahead. If it has not
+  run for a while (core down), the next run catches up; nothing is sent for the meetings it makes (the series
+  invitation covered them).
+- **Calendar links** are `https://portal.example.org/api/cal/<token>.ics`, built from the public URL (`org.publicUrl`).
+  They are the one part of the portal API open without a login: the random token (32 bytes) is the only key, and only
+  its SHA-256 is stored. Answers are 404 for an unknown or revoked token, or when its owner is no longer staff (or no
+  longer on the project of a project link). Each address may fetch 120 times a minute (429 after). Core writes the
+  path as `/cal/[redacted]` in its request log; **if a reverse proxy in front of the portal logs request paths, drop
+  or mask `/api/cal/`** there too, or the log holds working links. A link revoked on the profile page or by an admin
+  stops at once; calendar apps keep what they last fetched until they refresh.
+- A link carries meeting titles and times, due dates, release dates and away days for 30 days back and 180 ahead, with
+  a link to each in the portal, never descriptions, places, online links or minutes; with *busy only* the titles are
+  "ไม่ว่าง". Private meetings appear only in the links of the people in them.
+
 ## 9. Email, LINE and Telegram
 
 The portal feed always works. Each outside channel is on only when its variables are set **and** an admin
@@ -2231,6 +2252,8 @@ How it behaves:
   books or answers by itself: each is a card the person confirms (**Book it** / **Confirm**, or the `นัดเลย` /
   `ยืนยัน` quick reply on LINE / Telegram), and nothing is sent to anyone before that. A card tapped after the
   meeting's time is refused.
+- Planning (1.69): the assistant can find free time (from Yoda's calendar only) and record the person's own away days
+  (`set_away`, saved at once and repeated in its reply; a planning marker, never anyone else's days).
 - LINE: replies use the event's free reply token when it is still fresh (under about 50 seconds), otherwise a push
   message, which counts against the official account's monthly message quota. When the quota is used up, replies
   stay in the web chat only; the settings change log records it (`channel_chat.push_quota`, once per 10 minutes)
