@@ -45,6 +45,7 @@ import { agentTaskRoutes } from './routes/agent-tasks.js'
 import { notificationRoutes } from './routes/notifications.js'
 import { adminRoutes } from './routes/admin.js'
 import { motivationRoutes } from './routes/motivation.js'
+import { meetingRoutes } from './routes/meetings.js'
 import { timesheetRoutes } from './routes/timesheet.js'
 import { adminSettingsRoutes } from './routes/admin-settings.js'
 import { gitlabRoutes } from './routes/gitlab.js'
@@ -260,6 +261,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   adminRoutes(app)
   motivationRoutes(app)
   timesheetRoutes(app)
+  meetingRoutes(app)
   adminSettingsRoutes(app)
   gitlabRoutes(app)
   codeHostRoutes(app)

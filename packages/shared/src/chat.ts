@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Attachment } from './knowledge.js'
 import { IntakeQuestionCard, IntakeSummaryCard } from './intake.js'
 import { ChatTrace } from './chat-agent.js'
+import { MeetingDraft } from './meetings.js'
 
 const uuid = z.string().uuid()
 
@@ -81,7 +82,11 @@ export const ActionCard = z.discriminatedUnion('type', [
    * Choices the secretary asks the person to pick from (e.g. which project a request is about). Each button sends its
    * label as the person's message, as if typed.
    */
-  z.object({ type: z.literal('choice'), purpose: z.enum(['project', 'timesheet']), choices: z.array(z.string().min(1).max(80)).min(1).max(7) }),
+  z.object({
+    type: z.literal('choice'),
+    purpose: z.enum(['project', 'timesheet', 'meeting']),
+    choices: z.array(z.string().min(1).max(80)).min(1).max(7),
+  }),
   IntakeQuestionCard,
   IntakeSummaryCard,
   /**
@@ -93,6 +98,29 @@ export const ActionCard = z.discriminatedUnion('type', [
     entryIds: z.array(uuid).min(1).max(10),
     rows: z.array(z.object({ date: z.string(), label: z.string().max(200), minutes: z.number().int() })).max(10),
     totalMinutes: z.number().int(),
+  }),
+  /**
+   * A meeting the secretary prepared (การประชุม, 1.68.0): nothing is created or sent until the person taps นัดเลย
+   * (a meeting notifies other people). `agendaId` is set once it is booked.
+   */
+  z.object({
+    type: z.literal('meeting_proposal'),
+    draft: MeetingDraft,
+    agendaId: uuid.nullable(),
+  }),
+  /**
+   * An answer to the person's own invitation the secretary prepared (1.68.0, review L6): saved only when the person
+   * taps ยืนยัน, so text in a meeting title cannot answer for them. `done` once saved.
+   */
+  z.object({
+    type: z.literal('meeting_response'),
+    agendaId: uuid,
+    title: z.string().max(300),
+    meetingAt: z.string(),
+    endsAt: z.string(),
+    response: z.enum(['accepted', 'declined', 'tentative']),
+    comment: z.string().max(500),
+    done: z.boolean(),
   }),
 ])
 export type ActionCard = z.infer<typeof ActionCard>

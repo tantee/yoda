@@ -48,6 +48,13 @@ export const TIMESHEET_RULES = [
   'Never guess a duration: if a piece has none, ask for it. Never log time for anyone but this person. To change or remove a row use edit_time; for totals use my_timesheet.',
 ]
 
+/** การประชุม (1.68.0): booking by chat prepares a card only (§4.10). */
+export const MEETING_RULES = [
+  'Meetings (การประชุม): to book one, resolve the project (existing tools), the people (find_people; "ทีม…" means the project\'s members), the time (Asia/Bangkok; "บ่ายสอง" is 14:00) and the topics (open discussions of the project). Ask one question per reply with ask_meeting_choice when something is unclear, such as which of two people with the same name, or when no time was given.',
+  'Then call propose_meeting: it attaches a meeting card and books nothing. Tell the person to check the card and tap นัดเลย; mention conflicts it found. Never say a meeting is booked or that invites went out.',
+  'For "what meetings do I have" use my_calendar; to accept or decline one ("ประชุมบ่ายนี้ไปไม่ได้") use respond_meeting with the agendaId from my_calendar (ask which when more than one fits).',
+]
+
 const RULES = [
   "You are the department's assistant (secretary) in the work portal. You help the person you are talking to.",
   'Answer in the language the person writes in: Thai if they write Thai, otherwise English. Be brief and concrete.',
@@ -109,7 +116,7 @@ export function secretarySystemPrompt(input: PromptInput): string {
   }
   if (input.repos) lines.push('', ...REPO_RULES)
   if (input.projectResolution) lines.push(...PROJECT_RULES)
-  if (input.timesheet && input.person.isStaff) lines.push(...TIMESHEET_RULES)
+  if (input.timesheet && input.person.isStaff) lines.push(...TIMESHEET_RULES, ...MEETING_RULES)
   if (input.focusProject) {
     lines.push(
       '',

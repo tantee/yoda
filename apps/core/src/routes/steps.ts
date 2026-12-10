@@ -84,8 +84,12 @@ export function stepRoutes(app: FastifyInstance): void {
       if (!item) throw notFound()
       if (!request.me.isAdmin && !(await mayPlan(db(), request.me, item))) throw forbidden()
     } else if (run.agendaItemId) {
-      const { d } = await visibleItem(db(), request.me, run.agendaItemId)
-      if (!(await canEditItem(db(), request.me, d))) throw forbidden()
+      const { d, meeting } = await visibleItem(
+        db(),
+        request.me,
+        run.agendaItemId,
+      )
+      if (!(await canEditItem(db(), request.me, d, meeting))) throw forbidden()
     } else if (run.taskId) {
       await requireTaskVisible(db(), request.me, run.taskId)
       const [row] = await db().select({ item: workItems }).from(tasks).innerJoin(workItems, eq(workItems.id, tasks.workItemId)).where(eq(tasks.id, run.taskId))

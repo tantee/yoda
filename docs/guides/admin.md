@@ -895,6 +895,19 @@ Reminders run every 15 minutes (`timesheet-reminders` job) and go out as the *Ti
 on the channels each person chose. Chat logging follows the project's AI switch: the assistant never reads or writes
 time on a project where AI is off, or on a meeting with a topic of such a project. There is no approval of timesheets.
 
+## Meetings and the calendar (1.68)
+
+Staff book meetings on **Meetings** and see them on **Calendar**; the staff guide describes both. As an admin you see
+every meeting, private ones included, and can edit or cancel any of them. Besides admins, only a meeting's
+organiser, its chair and the PMs of its project edit it; a PM of another project does not. Others see a private
+meeting only as *busy* unless they are invited or organised it, and a project meeting's place, link, description and
+minutes only when they are invited or on the project. The AI never reads the title of a meeting of a project with AI turned off.
+
+Invitations go out by email with an `.ics` attachment (`METHOD:REQUEST`, updates with a higher `SEQUENCE`, and
+`METHOD:CANCEL`), so the department's mail server must deliver `text/calendar` attachments. The organiser in the file
+is the sending address. Reminders and the morning digest run every 5 minutes (`meeting-reminders` job) and go out as
+the *Meetings* notification kind on the channels each person chose; the email channel is on for it by default.
+
 ## People and admins
 
 **System → People** lists everyone who has signed in. Names and usernames come from Keycloak; here you edit only

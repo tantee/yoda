@@ -33,6 +33,7 @@ import { secretarySystemPrompt } from './prompt.js'
 import { projectContextBlock } from '../ai/project-context.js'
 import { logLine, secretaryTools, type PendingAction } from './tools.js'
 import { timesheetTools } from '../timesheet/tools.js'
+import { meetingTools } from '../meetings/tools.js'
 import { aiTitle, aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
 import { sourcesBlock, stripMachineNotes } from '@yoda/shared'
 import { createWebLookup, type WebLookup } from '../web/lookup.js'
@@ -270,6 +271,8 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
       if (turn) Object.assign(tools, projectTools(db, me!, pending, { conversationId: conversation!.id, thai: turn.turn.thai }))
       // บันทึกงาน (1.66.0): staff log their own time in their own conversation only (a team thread is read by others).
       if (turn && me!.isStaff) Object.assign(tools, await timesheetTools(db, me!, pending, { thai: turn.turn.thai }))
+      // การประชุม (1.68.0): the same rule; a meeting is only prepared as a card the person confirms.
+      if (turn && me!.isStaff) Object.assign(tools, await meetingTools(db, me!, pending, { thai: turn.turn.thai }))
       if (web && withWeb) Object.assign(tools, webTools(web))
       Object.assign(tools, planTool((items) => progress.setPlan(items)))
       attempt = { out: null as never, pending, sentImages, newTopic: historyStats.newTopic }

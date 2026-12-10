@@ -182,7 +182,7 @@ async function saved() {
           <PriorityMark :priority="d.priority" />
         </template>
         <template #actions>
-          <v-btn v-if="undecided && canEditAgendas" variant="outlined" prepend-icon="mdi-calendar-plus" data-testid="add-agenda-btn" @click="addAgendaOpen = true">{{ t('topicAgenda.add') }}</v-btn>
+          <v-btn v-if="undecided && me?.isStaff" variant="outlined" prepend-icon="mdi-calendar-plus" data-testid="add-agenda-btn" @click="addAgendaOpen = true">{{ t('topicAgenda.add') }}</v-btn>
           <v-btn v-if="canDecide" color="primary" prepend-icon="mdi-gavel" data-testid="decide-btn" @click="decideOpen = true">{{ t('discussions.decide.button') }}</v-btn>
           <v-menu v-if="canEdit" location="bottom end">
             <template #activator="{ props: act }">

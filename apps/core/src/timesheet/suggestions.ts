@@ -1,5 +1,5 @@
-import { TimesheetSuggestion, type Me, type SuggestionKind, type TimeCategory } from '@yoda/shared'
-import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm'
+import { MEETING_MINUTES_DEFAULT, TimesheetSuggestion, type Me, type SuggestionKind, type TimeCategory } from '@yoda/shared'
+import { and, eq, gte, inArray, lt, ne, sql } from 'drizzle-orm'
 import { runMinutes } from '../agent-tasks/budget.js'
 import {
   agendas,
@@ -8,6 +8,7 @@ import {
   discussionResponses,
   discussions,
   events,
+  meetingAttendees,
   mergeRequests,
   projectMembers,
   projects,
@@ -18,9 +19,6 @@ import {
   workItems,
 } from '../db/schema.js'
 import { addDays, dayStart, noAiAgendas, taskLabels, type Conn } from './service.js'
-
-/** A meeting's length until meetings have an end time (calendar phase 2). */
-export const MEETING_MINUTES_DEFAULT = 60
 
 /** What a task's work usually is, for the row's category. */
 export function categoryOf(type: string, role: string): TimeCategory {
@@ -57,13 +55,22 @@ export async function suggestionsFor(db: Conn, me: Me, date: string, opts: { ai?
     if (!out.has(d.key)) out.set(d.key, d)
   }
 
-  // Meetings the person was invited to, chaired or created.
+  // Meetings the person was in that day (invited and not declined, or created with no row of their own), not
+  // cancelled: their real length (1.68.0; agendas from before it last an hour).
   const meetings = await db
-    .select({ id: agendas.id, title: agendas.title })
+    .select({ id: agendas.id, title: agendas.title, meetingAt: agendas.meetingAt, endsAt: agendas.endsAt })
     .from(agendas)
-    .where(and(gte(agendas.meetingAt, from), lt(agendas.meetingAt, to), sql`(${me.id}::uuid = any(${agendas.attendeeIds}) or ${agendas.chairId} = ${me.id} or ${agendas.createdBy} = ${me.id})`))
+    .where(
+      and(
+        gte(agendas.meetingAt, from),
+        lt(agendas.meetingAt, to),
+        ne(agendas.state, 'cancelled'),
+        sql`(exists (select 1 from ${meetingAttendees} where ${meetingAttendees.agendaId} = ${agendas.id} and ${meetingAttendees.personId} = ${me.id} and ${meetingAttendees.response} <> 'declined') or (${agendas.createdBy} = ${me.id} and not exists (select 1 from ${meetingAttendees} where ${meetingAttendees.agendaId} = ${agendas.id} and ${meetingAttendees.personId} = ${me.id})))`,
+      ),
+    )
   for (const m of meetings) {
-    add({ key: `meeting:${m.id}`, kind: 'meeting', projectId: null, workItemId: null, taskId: null, agendaId: m.id, category: 'meeting', description: m.title, minutes: MEETING_MINUTES_DEFAULT, runnerMinutes: null })
+    const minutes = Math.max(5, Math.round((m.endsAt.getTime() - m.meetingAt.getTime()) / 300_000) * 5) || MEETING_MINUTES_DEFAULT
+    add({ key: `meeting:${m.id}`, kind: 'meeting', projectId: null, workItemId: null, taskId: null, agendaId: m.id, category: 'meeting', description: m.title, minutes, runnerMinutes: null })
   }
 
   // Tasks the person moved that day (any event they made on a task).

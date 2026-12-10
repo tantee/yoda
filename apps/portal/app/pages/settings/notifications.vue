@@ -301,6 +301,7 @@ onBeforeUnmount(stopTimer)
         </div>
       </v-card>
       <TimesheetPrefsCard v-if="isStaff" />
+      <MeetingsPrefsCard v-if="isStaff" />
     </template>
 
     <AppDialog

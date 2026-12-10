@@ -22,7 +22,7 @@ import type { AppDeps } from '../app.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { AiFailed, AiRefused, errorSummary } from '../ai/gateway.js'
 import type { Db, Tx } from '../db/client.js'
-import { agendaItems, agendas, discussions, people, projectMembers, projects, topicActions, workItems } from '../db/schema.js'
+import { agendaItems, agendas, discussions, meetingAttendees, people, projectMembers, projects, topicActions, workItems } from '../db/schema.js'
 import { fence } from '../knowledge/context-pack.js'
 import { createEntry } from '../knowledge/service.js'
 import { notify, staffWhoSee, type NotifyInput } from '../notifications/service.js'
@@ -594,7 +594,7 @@ export async function runActionProposals(deps: ActionDeps, discussionId: string,
   try {
     if (!deps.ai.available('fast') || (await topicWithheld(db, d))) return
     const items = await db
-      .select({ item: agendaItems, title: agendas.title, at: agendas.meetingAt, chair: agendas.chairId, attendees: agendas.attendeeIds })
+      .select({ item: agendaItems, title: agendas.title, at: agendas.meetingAt, chair: agendas.chairId, attendees: sql<string[]>`coalesce((select array_agg(${meetingAttendees.personId}) from ${meetingAttendees} where ${meetingAttendees.agendaId} = ${agendas.id}), '{}')` })
       .from(agendaItems)
       .innerJoin(agendas, eq(agendas.id, agendaItems.agendaId))
       .where(eq(agendaItems.discussionId, discussionId))

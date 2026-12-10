@@ -5,7 +5,8 @@ import type { Db, Tx } from '../db/client.js'
 import { agendaDeckVersions, agendaItems, agendas, discussions, projects } from '../db/schema.js'
 import type { WorkCtx } from '../work/context.js'
 import { isPmOrAdmin } from '../work/engine.js'
-import { canEditAgendas, createAgenda, insertAgendaItem, lockAgenda, refreshTopicAgenda } from './agendas.js'
+import { createAgenda, insertAgendaItem, refreshTopicAgenda } from './agendas.js'
+import { canEditMeeting, canSeeMeeting, meetingVisibleTo, requireMeetingVisible, type MeetingRow } from '../meetings/service.js'
 import { requireDiscussionVisible, type DiscussionRow } from './queries.js'
 import { isUndecided, lockDiscussion } from './service.js'
 import { requestActionProposals } from './actions.js'
@@ -16,9 +17,9 @@ export type AgendaItemRow = typeof agendaItems.$inferSelect
 
 /**
  * Topic → meeting (1.58). A topic (ประเด็นหารือ) is put on a meeting as an agenda item that carries what the meeting
- * needs. One topic can be on several meetings. Who may: agenda editors (admins, PMs of any project) add topics to
- * meetings; agenda editors and the topic's managers (its raiser, a PM of its project, an admin) edit an item, write
- * its minutes and set its outcome. Everyone else on staff who sees the topic's project reads it.
+ * needs. One topic can be on several meetings. Who may: whoever edits the meeting (1.68.0: its organiser, chair, the
+ * PMs of its project, admins) adds topics to it; they and the topic's managers (its raiser, a PM of its project, an
+ * admin) edit an item; only the topic's managers write its minutes and set its outcome. Everyone else on staff who sees the topic's project reads it.
  */
 
 /** The raiser, a PM of the topic's project or an admin (department topics: admins). */
@@ -27,9 +28,9 @@ async function managesTopic(db: Conn, me: Me, d: Pick<DiscussionRow, 'projectId'
   return d.projectId ? isPmOrAdmin(db, me, d.projectId) : false
 }
 
-/** Whether `me` may edit this item, its minutes and its deck. */
-export async function canEditItem(db: Conn, me: Me, d: Pick<DiscussionRow, 'projectId' | 'raisedBy'>): Promise<boolean> {
-  return (await canEditAgendas(db, me)) || (await managesTopic(db, me, d))
+/** Whether `me` may edit this item, its minutes and its deck: whoever edits the meeting, or manages the topic. */
+export async function canEditItem(db: Conn, me: Me, d: Pick<DiscussionRow, 'projectId' | 'raisedBy'>, meeting: MeetingRow): Promise<boolean> {
+  return (await canEditMeeting(db, me, meeting)) || (await managesTopic(db, me, d))
 }
 
 /** Why the topic may not go to the AI at all (D6 of task views, applied to decks), or null. */
@@ -81,14 +82,15 @@ function toItem(r: Selected, withheld: Withheld | null): AgendaItem {
   }
 }
 
-/** The item's row and its topic, 404 unless both exist and `me` may see the topic. */
-export async function visibleItem(db: Conn, me: Me, id: string): Promise<{ item: AgendaItemRow; d: DiscussionRow }> {
+/** The item's row, its topic and its meeting, 404 unless all exist and `me` may see the topic and the meeting. */
+export async function visibleItem(db: Conn, me: Me, id: string): Promise<{ item: AgendaItemRow; d: DiscussionRow; meeting: MeetingRow }> {
   const [row] = await db
-    .select({ item: agendaItems, d: discussions })
+    .select({ item: agendaItems, d: discussions, meeting: agendas })
     .from(agendaItems)
     .innerJoin(discussions, eq(discussions.id, agendaItems.discussionId))
+    .innerJoin(agendas, eq(agendas.id, agendaItems.agendaId))
     .where(eq(agendaItems.id, id))
-  if (!row) throw notFound()
+  if (!row || !(await canSeeMeeting(db, me, row.meeting))) throw notFound()
   await requireDiscussionVisible(db, me, row.d)
   return row
 }
@@ -98,7 +100,9 @@ export async function listTopicItems(db: Conn, me: Me, discussionId: string, wit
   const [d] = await db.select().from(discussions).where(eq(discussions.id, discussionId))
   if (!d) throw notFound()
   await requireDiscussionVisible(db, me, d)
-  const rows = await select(db).where(eq(agendaItems.discussionId, discussionId)).orderBy(desc(agendas.meetingAt), desc(agendaItems.createdAt))
+  const rows = await select(db)
+    .where(and(eq(agendaItems.discussionId, discussionId), meetingVisibleTo(me)))
+    .orderBy(desc(agendas.meetingAt), desc(agendaItems.createdAt))
   const withheld = await withheldOf(d)
   return rows.map((r) => toItem(r, withheld))
 }
@@ -112,6 +116,7 @@ export async function getAgendaItem(db: Conn, me: Me, id: string, withheldOf: (d
 
 /** The items of one meeting that `me` may see, in agenda order. */
 export async function meetingItems(db: Conn, me: Me, agendaId: string, withheldOf: (d: DiscussionRow) => Promise<Withheld | null>): Promise<AgendaItem[]> {
+  await requireMeetingVisible(db, me, agendaId)
   const rows = await select(db).where(eq(agendaItems.agendaId, agendaId)).orderBy(asc(agendaItems.position), asc(agendaItems.id))
   const out: AgendaItem[] = []
   for (const r of rows) {
@@ -125,18 +130,21 @@ export async function meetingItems(db: Conn, me: Me, agendaId: string, withheldO
 
 /**
  * `POST /discussions/:id/agenda-items`: puts an undecided topic (409 otherwise) on an existing meeting or a new one
- * (`newAgenda`, with its attendees), last on that agenda. Agenda editors only (403). The same topic twice on one
+ * (`newAgenda`, with its attendees), last on that agenda. Whoever edits the meeting (403 otherwise; a new meeting: any
+ * member of staff). The same topic twice on one
  * meeting is 409 `already_on_agenda`. Returns the new item's id.
  */
 export async function addTopicToAgenda(ctx: WorkCtx, me: Me, discussionId: string, input: AgendaItemCreate): Promise<string> {
   const { tx } = ctx
-  if (!(await canEditAgendas(tx, me))) throw forbidden()
+  if (!me.isStaff) throw forbidden()
   const [ref] = await tx.select().from(discussions).where(eq(discussions.id, discussionId))
   if (!ref) throw notFound()
   await requireDiscussionVisible(tx, me, ref)
-  const agendaId = input.newAgenda ? await createAgenda(tx, me, input.newAgenda) : input.agendaId!
-  // Lock order as putAgendaItems: the agenda, then the discussion.
-  await lockAgenda(tx, agendaId)
+  const agendaId = input.newAgenda ? await createAgenda(ctx, me, input.newAgenda) : input.agendaId!
+  // Lock order as putAgendaItems: the agenda, then the discussion. Whoever edits the meeting adds topics to it.
+  const meeting = await requireMeetingVisible(tx, me, agendaId, true)
+  if (!(await canEditMeeting(tx, me, meeting))) throw forbidden()
+  if (meeting.state === 'cancelled') throw invalidState('cancelled')
   const d = await lockDiscussion(tx, discussionId)
   await requireDiscussionVisible(tx, me, d)
   if (!isUndecided(d.state)) throw invalidState()
@@ -145,7 +153,12 @@ export async function addTopicToAgenda(ctx: WorkCtx, me: Me, discussionId: strin
     .from(agendaItems)
     .where(and(eq(agendaItems.agendaId, agendaId), eq(agendaItems.discussionId, discussionId)))
   if (dup) throw invalidState('already_on_agenda')
-  const [last] = await tx.select({ n: sql<number>`coalesce(max(${agendaItems.position}) + 1, 0)::int` }).from(agendaItems).where(eq(agendaItems.agendaId, agendaId))
+  const [last] = await tx
+    .select({
+      n: sql<number>`coalesce(max(${agendaItems.position}) + 1, 0)::int`,
+    })
+    .from(agendaItems)
+    .where(eq(agendaItems.agendaId, agendaId))
   const id = await insertAgendaItem(ctx, me, agendaId, d, last?.n ?? 0, {
     summary: input.summary,
     positions: input.positions,
@@ -157,15 +170,18 @@ export async function addTopicToAgenda(ctx: WorkCtx, me: Me, discussionId: strin
 }
 
 /**
- * `PATCH /agenda-items/:id`: agenda editors and the topic's managers (403 otherwise) edit what the meeting sees, write
- * the minutes (`notes`) and set the outcome. A topic no longer undecided keeps its items readable but its outcome
+ * `PATCH /agenda-items/:id`: whoever edits the meeting and the topic's managers (403 otherwise) edit what the meeting
+ * sees; only the topic's managers write the minutes (`notes`) and set the outcome. A topic no longer undecided keeps its items readable but its outcome
  * and minutes may still be written (the minutes of the meeting that decided it). Setting an outcome other than
  * `decided` takes the topic back to `open` when it is on no other meeting still to come.
  */
 export async function patchAgendaItem(ctx: WorkCtx, me: Me, id: string, patch: AgendaItemPatch): Promise<void> {
   const { tx } = ctx
   const ref = await visibleItem(tx, me, id)
-  if (!(await canEditItem(tx, me, ref.d))) throw forbidden()
+  if (!(await canEditItem(tx, me, ref.d, ref.meeting))) throw forbidden()
+  // The minutes and the outcome speak for the topic and start its AI follow-ups: its managers only (raiser, a PM of
+  // its project, an admin), not whoever booked a meeting it is on (review L3).
+  if ((patch.notes !== undefined || patch.outcome !== undefined) && !(await managesTopic(tx, me, ref.d))) throw forbidden()
   const d = await lockDiscussion(tx, ref.d.id)
   const [item] = await tx.select().from(agendaItems).where(eq(agendaItems.id, id)).for('update')
   if (!item) throw notFound()
@@ -185,12 +201,12 @@ export async function patchAgendaItem(ctx: WorkCtx, me: Me, id: string, patch: A
   emitTopicLive(ctx, d)
 }
 
-/** Removes the topic from that meeting (agenda editors only); its deck goes with it. */
+/** Removes the topic from that meeting (whoever edits the meeting); its deck goes with it. */
 export async function removeAgendaItem(ctx: WorkCtx, me: Me, id: string): Promise<void> {
   const { tx } = ctx
-  if (!(await canEditAgendas(tx, me))) throw forbidden()
   const ref = await visibleItem(tx, me, id)
-  await lockAgenda(tx, ref.item.agendaId)
+  const meeting = await requireMeetingVisible(tx, me, ref.item.agendaId, true)
+  if (!(await canEditMeeting(tx, me, meeting))) throw forbidden()
   const d = await lockDiscussion(tx, ref.d.id)
   await tx.delete(agendaItems).where(eq(agendaItems.id, id))
   await refreshTopicAgenda(tx, d)

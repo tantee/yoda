@@ -4,6 +4,46 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.68.0 — 2026-12-10
+
+**Meetings in a calendar, phase 2 of the work log**, as decided in
+[the proposal](docs/design/worklog-calendar-proposal.md). A meeting agenda is now a full meeting with a time range,
+place, attendees who answer, reminders and an invitation that lands in Outlook or Google Calendar. Migration
+`0082_meetings` (`meeting_attendees`, `meeting_prefs`, the meeting's new columns, and `ics` on notifications); existing
+agendas get a one-hour length, their chair and attendees are copied over, and past ones are marked held. Runners: no
+update needed. The proposal's phase table called this 1.67; 1.67.0 went to work across repositories. Recurring
+meetings, the free-time finder, away periods and calendar feeds are phase 3 (§4.6) and not in this release.
+
+- **Meetings** (การประชุม, the renamed *Meeting agendas* page): book a meeting with a start and end time, a project
+  (or none, for a department meeting), a place and an online link, a description, required and optional attendees
+  (**Project team** adds the project's members) and up to three reminders. Attendees with another meeting at that
+  time are shown before you book (a private meeting shows only as *busy*). A meeting's page has tabs for details,
+  agenda, slides, minutes and outcomes.
+- **Invitations.** Attendees get an email with an `.ics` invitation (and the other channels they chose for the new
+  *Meetings* kind); a change of time or place sends an update, and a cancellation sends a cancel, so calendar apps
+  follow along. Nothing is sent for a meeting that is already over. Anyone who can see a meeting can download its
+  `.ics`.
+- **Answers.** Each attendee answers *Going*, *Maybe* or *Not going* with an optional note; the chair is told when
+  someone declines. A new time asks everyone again.
+- **Who may edit.** The organiser, the chair, the project's PMs and admins edit, cancel or delete a meeting; being a
+  PM of another project gives nothing. A topic's minutes and outcome stay with its managers (its raiser, a PM of its
+  project, an admin).
+- **Who sees what.** Staff outside a project's meeting (not invited, not on the project) see only its title, time and
+  attendees, not its place, online link, description, minutes or topics. **Private** meetings are seen only by their
+  attendees, organiser and admins; others see only *busy*. Meetings of a project with AI turned off are withheld from
+  the AI.
+- **Calendar** (ปฏิทิน, under *Mine*): week, month and list views of my meetings, the due dates of my work, release
+  train departures and cutoffs, upcoming releases and my follow-up actions; a project has the same as a **Calendar**
+  tab. Click a day to book a meeting on it.
+- **Book by chat.** Ask the assistant ("book a meeting with Somchai and Nok on Thursday at 2pm about the login
+  bug"); it finds the people, checks their time and shows a card to **Book it** or **Edit first**. It can also list
+  your calendar and prepare an answer to an invitation, which is sent when you tap **Confirm**. LINE and Telegram get
+  the cards as text with a quick reply.
+- **Reminders** before each meeting (15 minutes by default), an optional morning digest of the day's meetings
+  (Notification settings → Meetings), a reminder to the chair the afternoon before to finish the agenda, and one
+  after the meeting to record the minutes. Recording the minutes marks the meeting held.
+- **Timesheet** suggestions now use a meeting's real length, and skip meetings you declined or that were cancelled.
+
 ## 1.67.0 — 2026-12-10
 
 **Work across repositories.** Planning now decides which of a project's repositories a change actually needs (the

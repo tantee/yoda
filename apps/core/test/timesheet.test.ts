@@ -209,8 +209,8 @@ describe('timesheet', () => {
   it('a meeting title only to who was in it; a PM role in the shared space opens no one\'s rows', async () => {
     const p = await project('ก', [[pm, ['PM']], [dev, ['DEV']]])
     const db = await testDb()
-    // A meeting the PM was not in (made directly: only agenda editors create meetings through the API).
-    const [ag] = await db.insert(agendas).values({ title: 'คุยเรื่องส่วนตัว', meetingAt: new Date(`${today()}T10:00:00+07:00`), createdBy: dev.id, attendeeIds: [] }).returning()
+    // A meeting the PM was not in (made directly, with no attendees).
+    const [ag] = await db.insert(agendas).values({ title: 'คุยเรื่องส่วนตัว', meetingAt: new Date(`${today()}T10:00:00+07:00`), endsAt: new Date(`${today()}T11:00:00+07:00`), createdBy: dev.id, attendeeIds: [] }).returning()
     await log(dev, { projectId: p, agendaId: ag!.id, category: 'meeting' })
     const pmRow = ((await call(pm, 'GET', `/timesheet/team?from=${today()}&to=${today()}`)).json() as TimesheetTeam).entries[0]!
     expect(pmRow).toMatchObject({ agendaId: ag!.id, agendaTitle: null })

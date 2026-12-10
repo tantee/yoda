@@ -39,6 +39,7 @@ import { builtIn, personMayStart, presetById, rolesOf, type ResolvedPreset } fro
 import { agentTaskFiles, filesState, templateByKey } from '../runners/step-files.js'
 import { canGrantWrite, notifyWriteApprovers, writeAllowed, writeViews } from './write.js'
 import { randomUUID } from 'node:crypto'
+import { canSeeMeeting, requireMeetingVisible } from '../meetings/service.js'
 
 type Conn = Db | Tx
 export type AgentTaskRow = typeof agentTasks.$inferSelect
@@ -249,6 +250,7 @@ async function personPreset(tx: Tx, me: Me, projectId: string, body: { presetKey
  */
 async function personInputs(
   tx: Tx,
+  me: Me,
   projectId: string,
   preset: ResolvedPreset,
   body: { attachmentIds?: string[]; agendaId?: string },
@@ -271,8 +273,9 @@ async function personInputs(
     if ((await withoutWithheldFiles(tx, rows)).length !== ids.length) throw unprocessable('attachment_not_usable')
   }
   if (body.agendaId) {
-    const [a] = await tx.select({ id: agendas.id }).from(agendas).where(eq(agendas.id, body.agendaId))
-    if (!a) throw unprocessable('unknown_agenda')
+    const [a] = await tx.select().from(agendas).where(eq(agendas.id, body.agendaId))
+    // A private meeting is read only for someone who is in it (1.68.0).
+    if (!a || !(await canSeeMeeting(tx, me, a))) throw unprocessable('unknown_agenda')
   }
   if ((MEETING_AGENT_PRESETS as readonly string[]).includes(preset.presetKey) && !body.agendaId) throw unprocessable('agenda_required')
   if ((FILE_INPUT_AGENT_PRESETS as readonly string[]).includes(preset.presetKey) && !ids.length) throw unprocessable('input_required')
@@ -303,7 +306,7 @@ export async function createAgentTask(deps: WorkDeps, me: Me, workItemId: string
     }
     const preset = await personPreset(tx, me, ref.projectId, body)
     return insertAgentTask(ctx, {
-      ...(await personInputs(tx, ref.projectId, preset, body)),
+      ...(await personInputs(tx, me, ref.projectId, preset, body)),
       artifactFormat: body.artifactFormat,
       projectId: ref.projectId,
       workItemId,
@@ -346,7 +349,7 @@ export async function createProjectAgentTask(deps: WorkDeps, me: Me, projectId: 
     }
     const preset = await personPreset(tx, me, projectId, body)
     const id = await insertAgentTask(ctx, {
-      ...(await personInputs(tx, projectId, preset, body)),
+      ...(await personInputs(tx, me, projectId, preset, body)),
       artifactFormat: body.artifactFormat,
       projectId,
       workItemId: null,
@@ -607,6 +610,7 @@ export async function listProjectAgentTasks(db: Conn, me: Me, projectId: string,
 /** `GET /agendas/:id/agent-tasks`: the meeting's agent tasks (agenda, minutes) in projects `me` sees, newest first. */
 export async function listAgendaAgentTasks(db: Conn, me: Me, agendaId: string): Promise<AgentTask[]> {
   if (!me.isStaff) throw forbidden()
+  await requireMeetingVisible(db, me, agendaId)
   const rows = await db
     .select()
     .from(agentTasks)

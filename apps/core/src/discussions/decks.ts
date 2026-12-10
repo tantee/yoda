@@ -360,8 +360,8 @@ export async function requestDeck(
 /** `POST /agenda-items/:id/deck/generate` and `…/slides/:key/regenerate`: agenda editors and topic managers. */
 export async function generateDeck(deps: DeckDeps, me: Me, itemId: string, req: { slideKey: string | null; instruction: string }): Promise<void> {
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
-    const { d } = await visibleItem(ctx.tx, me, itemId)
-    if (!(await canEditItem(ctx.tx, me, d))) throw forbidden()
+    const { d, meeting } = await visibleItem(ctx.tx, me, itemId)
+    if (!(await canEditItem(ctx.tx, me, d, meeting))) throw forbidden()
     await requestDeck(ctx, deps, me, itemId, req)
   })
 }
@@ -609,9 +609,9 @@ function mergeSources(deckSources: readonly DeckSource[], prompt: readonly DeckS
 /** What the deck page shows. */
 export async function deckResponse(deps: Pick<DeckDeps, 'db' | 'ai'>, me: Me, itemId: string): Promise<DeckResponse> {
   const { db } = deps
-  const { item, d } = await visibleItem(db, me, itemId)
+  const { item, d, meeting } = await visibleItem(db, me, itemId)
   const v = await latestVersion(db, itemId)
-  const canEdit = await canEditItem(db, me, d)
+  const canEdit = await canEditItem(db, me, d, meeting)
   const withheld = await topicWithheld(db, d)
   const runs = item.deckRunsDay === bangkokDay() ? item.deckRuns : 0
   const [by] = v?.createdBy ? await db.select({ name: people.displayName }).from(people).where(eq(people.id, v.createdBy)) : []
@@ -641,8 +641,8 @@ export async function deckResponse(deps: Pick<DeckDeps, 'db' | 'ai'>, me: Me, it
 export async function saveDeck(deps: DeckDeps, me: Me, itemId: string, input: DeckSave): Promise<number> {
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const { tx } = ctx
-    const { d } = await visibleItem(tx, me, itemId)
-    if (!(await canEditItem(tx, me, d))) throw forbidden()
+    const { d, meeting } = await visibleItem(tx, me, itemId)
+    if (!(await canEditItem(tx, me, d, meeting))) throw forbidden()
     await lockItemRow(tx, itemId)
     const current = await latestVersion(tx, itemId)
     if ((current?.version ?? null) !== input.baseVersion) throw deckError('version_conflict')
@@ -686,8 +686,8 @@ export async function getVersion(db: Db, me: Me, itemId: string, version: number
 /** `POST /agenda-items/:id/deck/versions/:v/restore`: that version's deck becomes the newest (`restore`). */
 export async function restoreVersion(deps: DeckDeps, me: Me, itemId: string, version: number): Promise<number> {
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
-    const { d } = await visibleItem(ctx.tx, me, itemId)
-    if (!(await canEditItem(ctx.tx, me, d))) throw forbidden()
+    const { d, meeting } = await visibleItem(ctx.tx, me, itemId)
+    if (!(await canEditItem(ctx.tx, me, d, meeting))) throw forbidden()
     await lockItemRow(ctx.tx, itemId)
     const [v] = await ctx.tx.select().from(agendaDeckVersions).where(and(eq(agendaDeckVersions.agendaItemId, itemId), eq(agendaDeckVersions.version, version)))
     if (!v) throw notFound()

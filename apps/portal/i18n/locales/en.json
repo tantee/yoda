@@ -29,7 +29,7 @@
       "browsers": "Connected browsers"
     },
     "runners": "Runners",
-    "agendas": "Meeting agendas",
+    "agendas": "Meetings",
     "assistant": "Chat with the assistant",
     "group": {
       "mine": "My work",
@@ -46,7 +46,8 @@
     "workflows": "Workflows",
     "runnerQueue": "Runner queue",
     "shared": "Shared work",
-    "timesheet": "Timesheet"
+    "timesheet": "Timesheet",
+    "calendar": "Calendar"
   },
   "projects": {
     "title": "Projects",
@@ -77,7 +78,8 @@
       "infra": "Infrastructure",
       "streams": "Streams",
       "releases": "Releases",
-      "time": "Time"
+      "time": "Time",
+      "calendar": "Calendar"
     },
     "list": {
       "active": "Active",
@@ -1269,7 +1271,8 @@
       "kudos": "Well done and thanks",
       "coordinator": "AI coordinator: problems and daily digest",
       "action": "Follow-up actions from topics",
-      "timesheet": "Timesheet reminders"
+      "timesheet": "Timesheet reminders",
+      "meeting": "Meetings"
     },
     "channels": {
       "email": "Email",
@@ -1602,7 +1605,7 @@
       "position": "Item {n} of {total}",
       "presentHint": "change item",
       "exit": "Exit",
-      "readOnly": "Only project managers and admins can edit agendas",
+      "readOnly": "Only the chair, the organiser and the project managers can edit the agenda",
       "emptyText": "Create an agenda, then add the discussions the meeting should decide.",
       "nameRequired": "Agenda name (required)",
       "nameMissing": "Enter a name",
@@ -8158,5 +8161,136 @@
     "none": "No role yet",
     "edit": "Edit role",
     "saved": "Role saved"
+  },
+  "calendar": {
+    "title": "Calendar",
+    "subtitle": "Meetings, due dates, trains and upcoming releases in one place",
+    "meetingList": "Meeting list",
+    "today": "Today",
+    "prev": "Previous",
+    "next": "Next",
+    "allDay": "All day",
+    "bookOn": "Book a meeting on {day}",
+    "more": "{n} more",
+    "empty": "Nothing scheduled in this range",
+    "emptyText": "Meetings, due dates and train runs appear here",
+    "view": {
+      "week": "Week",
+      "month": "Month",
+      "list": "List"
+    },
+    "kind": {
+      "meeting": "Meeting",
+      "due": "Due date",
+      "train_departure": "Train departs",
+      "train_cutoff": "Train cutoff",
+      "release": "Upcoming release",
+      "action": "Meeting action"
+    }
+  },
+  "meetings": {
+    "title": "Meetings",
+    "new": "New meeting",
+    "edit": "Edit meeting",
+    "book": "Book meeting",
+    "save": "Save",
+    "mine": "Mine",
+    "all": "All",
+    "empty": "No meetings yet",
+    "emptyText": "Book a meeting, or ask the AI secretary to book one",
+    "day": "Date",
+    "start": "Starts",
+    "end": "Ends",
+    "timeHint": "Thailand time (GMT+7)",
+    "timeInvalid": "The end must be after the start and within 12 hours",
+    "titleRequired": "Enter a meeting title",
+    "titleMissing": "The meeting has no title yet",
+    "project": "Project",
+    "department": "Department meeting (no project)",
+    "location": "Location",
+    "onlineUrl": "Online meeting link",
+    "urlInvalid": "Enter a link starting with https://",
+    "description": "Description",
+    "attendees": "Attendees",
+    "optional": "Optional attendees",
+    "addTeam": "Project team",
+    "chair": "Chair",
+    "private": "Private meeting",
+    "privateHint": "Only attendees see it; others see only that you are busy",
+    "privateShort": "Private",
+    "reminders": "Reminders",
+    "reminderMinutes": "{n} min",
+    "reminderHours": "{n} h",
+    "conflicts": "Some attendees have another meeting",
+    "conflictsHint": "You can still book it, but check the time",
+    "busy": "Busy",
+    "when": "When",
+    "join": "Join online",
+    "ics": "Download .ics",
+    "myAnswer": "My answer",
+    "answerComment": "Note (optional)",
+    "counts": "Accepted {accepted} · Maybe {tentative} · Declined {declined} · No answer {pending}",
+    "extraPoints": "Other points",
+    "minutes": "Minutes",
+    "minutesHint": "An overall summary of the meeting; once saved the meeting counts as held",
+    "topicMinutes": "Decisions by topic",
+    "noSlides": "No slides in this meeting yet",
+    "cancelMenu": "Cancel meeting",
+    "cancelTitle": "Cancel \"{title}\"?",
+    "cancelText": "Attendees get a cancellation with a calendar file. Its topics go back to waiting for an agenda.",
+    "cancelReason": "Reason (optional)",
+    "cancelConfirm": "Cancel meeting",
+    "cancelledNote": "This meeting has been cancelled",
+    "tabs": {
+      "details": "Details",
+      "agenda": "Agenda",
+      "slides": "Slides",
+      "minutes": "Minutes",
+      "outcomes": "Outcomes"
+    },
+    "role": {
+      "chair": "Chair",
+      "required": "Attendee",
+      "optional": "Optional"
+    },
+    "response": {
+      "pending": "No answer",
+      "accepted": "Going",
+      "tentative": "Maybe",
+      "declined": "Not going"
+    },
+    "answer": {
+      "accepted": "Going",
+      "tentative": "Maybe",
+      "declined": "Not going"
+    },
+    "state": {
+      "scheduled": "Scheduled",
+      "held": "Held",
+      "cancelled": "Cancelled"
+    },
+    "card": {
+      "prepared": "Draft meeting",
+      "booked": "Meeting booked",
+      "book": "Book it",
+      "edit": "Edit first",
+      "answered": "Answer sent",
+      "answerPrepared": "Draft answer (not sent yet)",
+      "confirmAnswer": "Confirm"
+    },
+    "online": "Online",
+    "errors": {
+      "time_range": "The end must be after the start and within 12 hours",
+      "invalid_project": "Project not found, or you are not on it",
+      "cancelled": "This meeting has been cancelled",
+      "chair_not_staff": "The chair must be staff",
+      "time_past": "That time has passed; pick a new time first."
+    },
+    "prefs": {
+      "title": "Meetings",
+      "hint": "Sent on the channels chosen for \"Meetings\" in the grid above. Each meeting's own reminders are set on the meeting.",
+      "digest": "A summary of the day's meetings every morning"
+    },
+    "limitedNote": "You see only the title, time and attendees: you are not on this meeting's project."
   }
 }

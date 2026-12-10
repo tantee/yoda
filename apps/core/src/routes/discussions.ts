@@ -31,21 +31,21 @@ export function discussionRoutes(app: FastifyInstance): void {
 
   app.get('/agendas', async (request) => {
     requireStaff(request)
-    const q = z.object({ upcoming: z.enum(['true', 'false']).optional() }).parse(request.query)
-    return listAgendas(db(), request.me, q.upcoming === 'true')
+    const q = z.object({ upcoming: z.enum(['true', 'false']).optional(), mine: z.enum(['true', 'false']).optional(), projectId: z.string().uuid().optional() }).parse(request.query)
+    return listAgendas(db(), request.me, q.upcoming === 'true', { mine: q.mine === 'true', projectId: q.projectId })
   })
 
-  /** → `{ canEdit }`: whether `me` may create and edit agendas (admins, PMs of any project). */
+  /** → `{ canEdit, canCreate }`: any member of staff books meetings (1.68.0); admins and PMs edit department ones. */
   app.get('/agendas/permissions', async (request) => {
     requireStaff(request)
-    return { canEdit: await canEditAgendas(db(), request.me) }
+    return { canEdit: await canEditAgendas(db(), request.me), canCreate: true }
   })
 
   app.post('/agendas', async (request, reply) => {
     requireStaff(request)
     const body = AgendaCreate.parse(request.body)
     const me = request.me
-    const id = await runWork(app.deps, asPerson(me.id), (ctx) => createAgenda(ctx.tx, me, body))
+    const id = await runWork(app.deps, asPerson(me.id), (ctx) => createAgenda(ctx, me, body))
     return reply.status(201).send(await getAgenda(db(), me, id))
   })
 
@@ -77,7 +77,7 @@ export function discussionRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const me = request.me
-    await runWork(app.deps, asPerson(me.id), (ctx) => deleteAgenda(ctx.tx, me, id))
+    await runWork(app.deps, asPerson(me.id), (ctx) => deleteAgenda(ctx, me, id))
     return reply.status(204).send()
   })
 

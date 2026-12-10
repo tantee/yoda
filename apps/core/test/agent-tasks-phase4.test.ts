@@ -187,7 +187,7 @@ describe('meetings: agenda and minutes (D14)', () => {
   let d1: string
   let d2: string
   beforeEach(async () => {
-    const [a] = await deps.db.insert(agendas).values({ title: 'IT steering, December', meetingAt: new Date('2026-12-10T09:00:00+07:00'), createdBy: pm.id }).returning()
+    const [a] = await deps.db.insert(agendas).values({ title: 'IT steering, December', meetingAt: new Date('2026-12-10T09:00:00+07:00'), endsAt: new Date('2026-12-10T10:00:00+07:00'), createdBy: pm.id }).returning()
     agendaId = a!.id
     const [x, y] = await deps.db
       .insert(discussions)

@@ -575,6 +575,13 @@
       "when": 1796837762335,
       "tag": "0081_multi_repo_work",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1796865448664,
+      "tag": "0082_meetings",
+      "breakpoints": true
     }
   ]
 }
