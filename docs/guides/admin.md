@@ -918,7 +918,9 @@ the *Meetings* notification kind on the channels each person chose; the email ch
   Chakri, Songkran, Labour Day, Coronation, the King's and Queens' birthdays, Chulalongkorn, Father's Day,
   Constitution Day, New Year's Eve); add the Buddhist holidays (Makha, Visakha, Asarnha Bucha, Khao Phansa) and any
   substitution days by hand, then **Save**. Holidays are shaded on calendars, never offered as free time, have no
-  timesheet reminder, and recurring meetings skip them (those booked before a holiday was added keep that meeting).
+  timesheet reminder, and recurring meetings skip them. Meetings of a series already on the calendar (the next 12
+  weeks) that fall on a holiday you add are cancelled when you save, and their attendees told; the page says how many.
+  A meeting someone moved to another day stays.
 - **Calendar links**: every secret calendar link people made for other calendar apps, with when it was last used.
   **Revoke** one that leaked or whose owner left. A link stops answering by itself when its owner is no longer staff,
   or no longer on the project of a project link.

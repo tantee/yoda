@@ -3411,6 +3411,7 @@
       "breakEnd": "Break ends",
       "hoursInvalid": "Check the hours: at least one working day, the end after the start, and the break inside the day.",
       "holidays": "Holidays",
+      "holidayCancelled": "Cancelled {n} series meetings that fall on the new holidays, and told their attendees.",
       "holidaysHint": "Holidays are shaded on calendars, never offered as free time, have no timesheet reminder, and series can skip them. Loading the public holidays fills only the fixed-date ones; add the Buddhist holidays (Makha, Visakha, Asarnha Bucha, Khao Phansa) and substitution days by hand.",
       "year": "Year",
       "loadThai": "Load public holidays",

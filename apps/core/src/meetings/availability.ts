@@ -33,7 +33,8 @@ export async function busyTimes(db: Conn, personIds: readonly string[], from: st
         excludeId ? ne(agendas.id, excludeId) : undefined,
       ),
     )
-    .limit(5000)
+  // No row cap: a silent cut would make busy people look free (review L5). Both callers bound the people (30 + 30)
+  // and the days (14), so this stays small.
   const push = (id: string, i: Interval) => out.set(id, [...(out.get(id) ?? []), i])
   for (const r of rows) push(r.personId, { start: r.at.getTime(), end: r.ends.getTime() })
   const hours = await officeHours(db)

@@ -37,7 +37,13 @@ Google or Microsoft calendars is phase 4, a separate proposal.
   open without a login, rate-limited, and the token is masked in core's request log
   ([operations](docs/operations.md#8f-calendar-planning-and-calendar-links-1690)).
 - **The chair writes the minutes.** A meeting's chair writes the minutes of every topic on its agenda (on the
-  meeting's *Minutes* tab), even topics they do not manage; the outcome stays with the topic's managers.
+  meeting's *Minutes* tab), even topics they do not manage; the outcome, and starting the AI's follow-ups, stay with
+  the topic's managers.
+- **From the security review:** *this and following meetings* (edit or cancel) needs the right to edit every later
+  meeting, not only the one clicked, and the new series keeps its organiser; the nightly job re-reads each series
+  under a lock; holidays saved after a series' meetings exist cancel the ones on them (with notices, and the series
+  invite's skipped dates); a series that never ends keeps going past ten years; *Find a time* no longer drops rows
+  past a cap; and each calendar link has its own rate limit besides the per-address one.
 - The assistant gains `find_free_time` and `set_away`, and `my_calendar` lists away days and holidays.
 
 ## 1.68.0 — 2026-12-10

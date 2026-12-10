@@ -199,8 +199,10 @@ export async function patchAgendaItem(ctx: WorkCtx, me: Me, id: string, patch: A
   // ต่อครั้งหน้า on a meeting of a series (§4.6, 1.69.0): the topic goes on the series' next meeting too.
   if (patch.outcome === 'continued' && item.outcome !== 'continued') await carryToNext(ctx, me, ref.meeting, d, item)
   if (patch.outcome !== undefined) await refreshTopicAgenda(tx, d)
-  // Minutes written for the first time, or the item decided here: the AI proposes the actions that follow (1.58).
-  const minutesNow = patch.notes !== undefined && !!patch.notes.trim() && !item.notes.trim()
+  // Minutes written for the first time, or the item decided here: the AI proposes the actions that follow (1.58). Only
+  // the topic's managers start the AI: a chair who does not manage the topic records the minutes, nothing more (any
+  // member of staff can book a meeting and chair it, review L2 of 1.69.0).
+  const minutesNow = manages && patch.notes !== undefined && !!patch.notes.trim() && !item.notes.trim()
   if (minutesNow || (patch.outcome === 'decided' && item.outcome !== 'decided')) await requestActionProposals(ctx, null, d)
   // Minutes on a topic become decision knowledge (1.58): its record is drafted again, or a ประเด็นเปิด summary.
   if (minutesNow) await recordAfterMinutes(ctx, d, id, patch.notes!)
@@ -212,6 +214,9 @@ async function carryToNext(ctx: WorkCtx, me: Me, meeting: MeetingRow, d: Discuss
   const { tx } = ctx
   const next = await nextInSeries(tx, meeting)
   if (!next) return
+  // Never onto a meeting the person cannot see (a private one they are not in, review L4).
+  const [nextRow] = await tx.select().from(agendas).where(eq(agendas.id, next))
+  if (!nextRow || !(await canSeeMeeting(tx, me, nextRow))) return
   const [there] = await tx
     .select({ id: agendaItems.id })
     .from(agendaItems)

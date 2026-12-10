@@ -1,6 +1,7 @@
 import { SERIES_AHEAD_DAYS, type Me, type MeetingCancel, type MeetingCreate, type MeetingPatch, type MeetingSeriesInfo, type Recurrence } from '@yoda/shared'
 import { and, asc, eq, gt, gte, inArray, ne, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
+import { forbidden } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { agendas, meetingAttendees, meetingSeries, type SeriesTemplate } from '../db/schema.js'
 import { notify } from '../notifications/service.js'
@@ -9,7 +10,7 @@ import type { WorkCtx } from '../work/context.js'
 import { buildIcs, type IcsMethod } from './ics.js'
 import { holidaySet, officeHours } from './planning.js'
 import { bangkokInstant, bangkokParts, expandDates, isoWeekday, lastDateByCount, nthOfMonth, normaliseRecurrence, plusDays, toRrule } from './recurrence.js'
-import { chairName, meetingTimes, NOTICE_TITLE, refreshMeetingTopics, refused, updateMeeting, writeAttendees, type MeetingRow, type Notice } from './service.js'
+import { canEditMeeting, chairName, meetingTimes, NOTICE_TITLE, refreshMeetingTopics, refused, tell, updateMeeting, writeAttendees, type MeetingRow, type Notice } from './service.js'
 
 /**
  * ประชุมประจำ (§4.6, 1.69.0). A series is a rule and a template; its meetings are ordinary `agendas` rows made
@@ -129,12 +130,15 @@ async function tellSeries(ctx: WorkCtx, s: SeriesRow, kind: Notice, personIds: s
 export async function materialise(tx: Tx, s: SeriesRow, through: string, actorId: string): Promise<string[]> {
   const end = s.until && s.until < through ? s.until : through
   if (end < s.startDate) return []
-  const skip = new Set(s.skipped)
-  if (s.recurrence.skipHolidays) for (const d of await holidaySet(tx, s.startDate, end)) skip.add(d)
   const have = new Set((await tx.select({ d: agendas.occurrenceDate }).from(agendas).where(eq(agendas.seriesId, s.id))).map((r) => r.d))
+  // The walk starts after the last meeting made: earlier dates are made or deliberately gone (review L1).
+  const lastMade = [...have].reduce<string | null>((m, d) => (d && (!m || d > m) ? d : m), null)
+  const from = lastMade ? plusDays(lastMade, 1) : s.startDate
+  const skip = new Set(s.skipped)
+  if (s.recurrence.skipHolidays) for (const d of await holidaySet(tx, from, end)) skip.add(d)
   const t = s.template
   const made: string[] = []
-  for (const d of expandDates(s.recurrence, s.startDate, end, skip)) {
+  for (const d of expandDates(s.recurrence, s.startDate, end, skip, from)) {
     if (have.has(d)) continue
     const start = bangkokInstant(d, t.startTime)
     const [row] = await tx
@@ -214,17 +218,30 @@ export async function createSeries(ctx: WorkCtx, me: Me, input: MeetingCreate & 
  */
 export async function topUpSeries(deps: Pick<AppDeps, 'db'>, day: string = today()): Promise<number> {
   const live = await deps.db
-    .select()
+    .select({ id: meetingSeries.id })
     .from(meetingSeries)
     .where(sql`${meetingSeries.until} is null or ${meetingSeries.until} >= ${day}`)
   let made = 0
-  for (const s of live) {
-    made += await deps.db.transaction(async (tx) => (await materialise(tx, s, plusDays(day, SERIES_AHEAD_DAYS), s.createdBy)).length)
+  for (const { id } of live) {
+    made += await deps.db.transaction(async (tx) => {
+      // Read again under the lock: a split, a deleted meeting or a template change since the list was read wins (review M2).
+      const s = await lockSeries(tx, id)
+      if (!s || (s.until !== null && s.until < day)) return 0
+      return (await materialise(tx, s, plusDays(day, SERIES_AHEAD_DAYS), s.createdBy)).length
+    })
   }
   return made
 }
 
 // --- This and the ones after --------------------------------------------------------------------------------------
+
+/**
+ * "This and the ones after" acts on every later meeting, so `me` must be able to edit each of them, not only the one
+ * clicked (a single meeting may have moved to another project, review M1).
+ */
+async function requireEditableAll(tx: Tx, me: Me, rows: MeetingRow[]): Promise<void> {
+  for (const r of rows) if (!(await canEditMeeting(tx, me, r))) throw forbidden()
+}
 
 async function lockSeries(tx: Tx, id: string): Promise<SeriesRow | null> {
   const [s] = await tx.select().from(meetingSeries).where(eq(meetingSeries.id, id)).for('update')
@@ -252,6 +269,15 @@ export async function updateFollowing(ctx: WorkCtx, me: Me, row: MeetingRow, pat
   const { tx } = ctx
   const old = await lockSeries(tx, row.seriesId!)
   if (!old || !row.occurrenceDate) return updateMeeting(ctx, me, row.id, { ...patch, scope: 'this' })
+  await requireEditableAll(
+    tx,
+    me,
+    await tx
+      .select()
+      .from(agendas)
+      .where(and(eq(agendas.seriesId, old.id), gt(agendas.occurrenceDate, row.occurrenceDate), eq(agendas.state, 'scheduled'), gt(agendas.meetingAt, new Date())))
+      .for('update'),
+  )
   await updateMeeting(ctx, me, row.id, { ...patch, scope: 'this' }, { quiet: true })
   const [fresh] = await tx.select().from(agendas).where(eq(agendas.id, row.id))
   const people_ = await tx.select().from(meetingAttendees).where(eq(meetingAttendees.agendaId, row.id))
@@ -287,7 +313,7 @@ export async function updateFollowing(ctx: WorkCtx, me: Me, row: MeetingRow, pat
     const rec = { ...old.recurrence, until: end, count: null }
     const [s] = await tx
       .insert(meetingSeries)
-      .values({ recurrence: rec, rule: toRrule(rec, date), startDate: date, until: end, template, skipped: old.skipped.filter((d) => d >= date), createdBy: me.id })
+      .values({ recurrence: rec, rule: toRrule(rec, date), startDate: date, until: end, template, skipped: old.skipped.filter((d) => d >= date), createdBy: old.createdBy })
       .returning()
     target = s!
     await tx
@@ -348,11 +374,20 @@ export async function updateFollowing(ctx: WorkCtx, me: Me, row: MeetingRow, pat
  * `POST /agendas/:id/cancel` with `scope: 'following'`: this meeting and the later ones still to come are cancelled
  * and the series ends the day before (from its first meeting: the whole series is off).
  */
-export async function cancelFollowing(ctx: WorkCtx, row: MeetingRow, input: MeetingCancel): Promise<void> {
+export async function cancelFollowing(ctx: WorkCtx, me: Me, row: MeetingRow, input: MeetingCancel): Promise<void> {
   const { tx } = ctx
   const s = row.seriesId ? await lockSeries(tx, row.seriesId) : null
   const date = row.occurrenceDate
   if (!s || !date) return
+  await requireEditableAll(
+    tx,
+    me,
+    await tx
+      .select()
+      .from(agendas)
+      .where(and(eq(agendas.seriesId, s.id), gte(agendas.occurrenceDate, date), eq(agendas.state, 'scheduled')))
+      .for('update'),
+  )
   const cut = await endSeriesBefore(tx, s, date)
   const off = await tx
     .update(agendas)
@@ -363,6 +398,53 @@ export async function cancelFollowing(ctx: WorkCtx, row: MeetingRow, input: Meet
   const reason = input.reason ? `เหตุผล: ${input.reason}` : ''
   if (date <= s.startDate) await tellSeries(ctx, cut, 'cancel', templatePeople(s.template), reason)
   else await tellSeries(ctx, cut, 'update', templatePeople(s.template), [`ยกเลิกตั้งแต่ ${date}`, reason].filter(Boolean).join('\n'))
+}
+
+/**
+ * Holidays saved after a series' meetings were made (review M3): a series that skips holidays loses its meetings
+ * still to come on those dates. Each is cancelled (its topics and history stay) with the usual cancellation, the date
+ * joins the series' skipped days (EXDATE) and the series' sequence goes up. A meeting moved to another day is left
+ * alone. → how many meetings were cancelled.
+ */
+export async function skipHolidayMeetings(ctx: WorkCtx, names: ReadonlyMap<string, string>): Promise<number> {
+  const { tx } = ctx
+  const dates = [...names.keys()]
+  if (!dates.length) return 0
+  const rows = await tx
+    .select({ a: agendas })
+    .from(agendas)
+    .innerJoin(meetingSeries, eq(meetingSeries.id, agendas.seriesId))
+    .where(
+      and(
+        inArray(agendas.occurrenceDate, dates),
+        eq(agendas.state, 'scheduled'),
+        gt(agendas.meetingAt, new Date()),
+        sql`coalesce((${meetingSeries.recurrence}->>'skipHolidays')::boolean, false)`,
+      ),
+    )
+  const hit = rows.map((r) => r.a).filter((r) => bangkokParts(r.meetingAt).date === r.occurrenceDate)
+  const bySeries = new Map<string, string[]>()
+  for (const r of hit) bySeries.set(r.seriesId!, [...(bySeries.get(r.seriesId!) ?? []), r.occurrenceDate!])
+  for (const [id, days] of bySeries) {
+    const s = await lockSeries(tx, id)
+    if (!s) continue
+    await tx
+      .update(meetingSeries)
+      .set({ skipped: [...new Set([...s.skipped, ...days])].sort(), sequence: s.sequence + 1, updatedAt: sql`now()` })
+      .where(eq(meetingSeries.id, id))
+  }
+  for (const r of hit) {
+    const [fresh] = await tx
+      .update(agendas)
+      .set({ state: 'cancelled', sequence: sql`${agendas.sequence} + 1`, updatedAt: sql`now()` })
+      .where(and(eq(agendas.id, r.id), eq(agendas.state, 'scheduled')))
+      .returning()
+    if (!fresh) continue
+    await refreshMeetingTopics(tx, r.id)
+    const everyone = (await tx.select({ id: meetingAttendees.personId }).from(meetingAttendees).where(eq(meetingAttendees.agendaId, r.id))).map((p) => p.id)
+    await tell(ctx, fresh, 'cancel', everyone, `ตรงกับวันหยุด: ${names.get(r.occurrenceDate!) ?? ''}`)
+  }
+  return hit.length
 }
 
 /** A deleted meeting of a series never comes back (the top-up skips its date). */

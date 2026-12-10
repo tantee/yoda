@@ -56,23 +56,27 @@ function matches(r: Recurrence, startDate: string, d: string): boolean {
   return true
 }
 
-/** Most days walked when expanding (about ten years): a guard, never reached by a real rule. */
-const MAX_WALK = 3700
+/**
+ * Most days walked when expanding (about twenty years): a guard. A counted rule is walked from its start and the
+ * longest (200 monthly meetings) needs about 6,100 days; a rule with no count is walked from `from` (review L1).
+ */
+const MAX_WALK = 7400
 
 /**
  * The rule's dates from `startDate` up to `to` (inclusive), within `until` and `count`. `skip` (holidays, deleted
- * meetings) are left out of the result but still counted.
+ * meetings) are left out of the result but still counted. Dates before `from` are not wanted: with no count the walk
+ * starts there, so a series that never ends keeps going past the walk guard; a count is still counted from the start.
  */
-export function expandDates(r: Recurrence, startDate: string, to: string, skip: ReadonlySet<string> = new Set()): string[] {
+export function expandDates(r: Recurrence, startDate: string, to: string, skip: ReadonlySet<string> = new Set(), from?: string): string[] {
   const last = r.until && r.until < to ? r.until : to
   const out: string[] = []
   let counted = 0
-  let d = startDate
+  let d = r.count === null && from && from > startDate ? from : startDate
   for (let i = 0; i < MAX_WALK && d <= last; i++, d = plusDays(d, 1)) {
     if (!matches(r, startDate, d)) continue
     counted++
     if (r.count !== null && counted > r.count) break
-    if (!skip.has(d)) out.push(d)
+    if (!skip.has(d) && (!from || d >= from)) out.push(d)
   }
   return out
 }

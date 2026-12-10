@@ -2108,7 +2108,7 @@ year's holidays under **System settings → Working hours and holidays** ([admin
 - **Calendar links** are `https://portal.example.org/api/cal/<token>.ics`, built from the public URL (`org.publicUrl`).
   They are the one part of the portal API open without a login: the random token (32 bytes) is the only key, and only
   its SHA-256 is stored. Answers are 404 for an unknown or revoked token, or when its owner is no longer staff (or no
-  longer on the project of a project link). Each address may fetch 120 times a minute (429 after). Core writes the
+  longer on the project of a project link). Each address may fetch 120 times a minute, and each link 10 times a minute and 120 an hour (429 after). Core writes the
   path as `/cal/[redacted]` in its request log; **if a reverse proxy in front of the portal logs request paths, drop
   or mask `/api/cal/`** there too, or the log holds working links. A link revoked on the profile page or by an admin
   stops at once; calendar apps keep what they last fetched until they refresh.

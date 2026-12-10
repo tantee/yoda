@@ -1,9 +1,11 @@
-import { AWAY_MAX_DAYS, OFFICE_HOURS_DEFAULT, OfficeHours, type AwayCreate, type AwayKind, type AwayPart, type AwayPeriod, type Holiday, type Me } from '@yoda/shared'
+import { AWAY_MAX_DAYS, OFFICE_HOURS_DEFAULT, OfficeHours, type AwayCreate, type AwayKind, type AwayPart, type AwayPeriod, type Holiday, type HolidaysSaved, type Me } from '@yoda/shared'
 import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { awayPeriods, departmentSettings, holidays } from '../db/schema.js'
+import type { WorkCtx } from '../work/context.js'
 import { plusDays } from './recurrence.js'
+import { skipHolidayMeetings } from './series.js'
 
 /**
  * Planning data (§4.7, 1.69.0): away periods (ไม่อยู่), public holidays (วันหยุด) and the department's office hours
@@ -44,17 +46,21 @@ export async function holidaySet(db: Conn, from: string, to: string): Promise<Se
 }
 
 /** `PUT /admin/holidays/:year`: the year's list, replacing it (every date must fall in that year). */
-export async function putHolidays(db: Db, me: Me, year: number, list: Holiday[]): Promise<Holiday[]> {
+/**
+ * The year's holidays replaced. Series that skip holidays lose their meetings still to come on them (review M3: the
+ * meetings are made 12 weeks ahead, so a list saved in December already finds January's there).
+ */
+export async function putHolidays(ctx: WorkCtx, me: Me, year: number, list: Holiday[]): Promise<HolidaysSaved> {
   if (!me.isAdmin) throw forbidden()
+  const { tx } = ctx
   const from = `${year}-01-01`
   const to = `${year}-12-31`
   if (list.some((h) => h.date < from || h.date > to)) throw new HttpError(422, { error: 'invalid_state', reason: 'holiday_year' })
   const unique = new Map(list.map((h) => [h.date, h]))
-  await db.transaction(async (tx) => {
-    await tx.delete(holidays).where(and(gte(holidays.date, from), lte(holidays.date, to)))
-    if (unique.size) await tx.insert(holidays).values([...unique.values()].map((h) => ({ date: h.date, nameTh: h.nameTh, nameEn: h.nameEn, updatedBy: me.id })))
-  })
-  return holidaysBetween(db, from, to)
+  await tx.delete(holidays).where(and(gte(holidays.date, from), lte(holidays.date, to)))
+  if (unique.size) await tx.insert(holidays).values([...unique.values()].map((h) => ({ date: h.date, nameTh: h.nameTh, nameEn: h.nameEn, updatedBy: me.id })))
+  const cancelledMeetings = await skipHolidayMeetings(ctx, new Map([...unique.values()].map((h) => [h.date, h.nameTh])))
+  return { holidays: await holidaysBetween(tx, from, to), cancelledMeetings }
 }
 
 /**

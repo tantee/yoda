@@ -51,6 +51,17 @@ describe('recurrence (pure)', () => {
     expect(toRrule(until, '2027-01-04')).toContain('UNTIL=20270111T165959Z')
     expect(Recurrence.safeParse({ freq: 'weekly', until: '2027-01-11', count: 3 }).success).toBe(false)
   })
+
+  it('a series with no end keeps going past ten years; the longest monthly count still has an end (review L1)', () => {
+    const weekly = rec({ freq: 'weekly', weekdays: [1] })
+    // Walked from `from`, not from the series' start.
+    const late = expandDates(weekly, '2027-01-04', '2039-01-31', new Set(), '2039-01-01')
+    expect(late.length).toBe(5)
+    expect(late.every((d) => d >= '2039-01-01' && isoWeekday(d) === 1)).toBe(true)
+    // A counted rule still counts from its start: nothing is left after June.
+    expect(expandDates(rec({ freq: 'weekly', weekdays: [1], count: 2 }), '2027-01-04', '2027-12-31', new Set(), '2027-06-01')).toEqual([])
+    expect(lastDateByCount(rec({ freq: 'monthly', count: 200 }), '2027-01-12')).not.toBeNull()
+  })
 })
 
 describe('free slots (pure)', () => {
@@ -253,6 +264,86 @@ describe('recurring meetings', () => {
     expect((await meetingNotes(dev.id)).at(-1)!.ics).toContain('METHOD:CANCEL')
   })
 
+  it('"this and the ones after" needs edit rights on every later meeting; the new series keeps its organiser (review M1)', async () => {
+    const a = await project('ก', [
+      [pm, ['PM']],
+      [dev, ['DEV']],
+    ])
+    const b = await project('ข', [
+      [qa, ['PM']],
+      [pm, ['DEV']],
+    ])
+    const mon = monday()
+    const first = await book(pm, { meetingAt: iso(mon, '10:00'), attendeeIds: [dev.id], projectId: a, recurrence: { freq: 'weekly', count: 4 } })
+    const sid = first.series!.id
+    const rows = await seriesRows(sid)
+    // One meeting moves to project ข: its PM edits that one, but not the rest of project ก's series through it.
+    expect((await call(pm, 'PATCH', `/agendas/${rows[1]!.id}`, { projectId: b })).statusCode).toBe(200)
+    expect((await call(qa, 'PATCH', `/agendas/${rows[1]!.id}`, { location: 'ห้อง 2' })).statusCode).toBe(200)
+    expect((await call(qa, 'PATCH', `/agendas/${rows[1]!.id}`, { title: 'ของ ข', scope: 'following' })).statusCode).toBe(403)
+    expect((await call(qa, 'POST', `/agendas/${rows[1]!.id}/cancel`, { scope: 'following' })).statusCode).toBe(403)
+    const after = await seriesRows(sid)
+    expect(after.map((r) => [r.title, r.state, r.projectId])).toEqual(rows.map((r, i) => [r.title, 'scheduled', i === 1 ? b : a]))
+    expect(after[1]!.location).toBe('ห้อง 2')
+
+    // An admin splits it: the new series is still the organiser's, not the admin's.
+    const res = await call(admin, 'PATCH', `/agendas/${rows[2]!.id}`, { title: 'ใหม่', scope: 'following' })
+    expect(res.statusCode, res.body).toBe(200)
+    const [split] = await (await testDb()).select().from(meetingSeries).where(eq(meetingSeries.id, (res.json() as Agenda).series!.id))
+    expect(split!.createdBy).toBe(pm.id)
+  })
+
+  it('the daily top-up reads each series again: a split series makes nothing on the moved dates (review M2)', async () => {
+    const mon = monday()
+    const first = await book(pm, { meetingAt: iso(mon, '10:00'), attendeeIds: [dev.id], recurrence: { freq: 'weekly' } })
+    const sid = first.series!.id
+    const rows = await seriesRows(sid)
+    const res = await call(pm, 'PATCH', `/agendas/${rows[2]!.id}`, { title: 'ใหม่', scope: 'following' })
+    expect(res.statusCode, res.body).toBe(200)
+    const next = (res.json() as Agenda).series!.id
+    const deps = await testDeps()
+    await topUpSeries(deps, plusDays(bangkokDate(), 21))
+    // The old series ends the day before the split; the new one has one meeting per date, none twice.
+    expect((await seriesRows(sid)).map((r) => r.occurrenceDate)).toEqual(rows.slice(0, 2).map((r) => r.occurrenceDate))
+    const dates = (await seriesRows(next)).map((r) => r.occurrenceDate)
+    expect(new Set(dates).size).toBe(dates.length)
+    const all = await (await testDb()).select().from(agendas).where(sql`${agendas.seriesId} in (${sid}, ${next})`)
+    expect(new Set(all.map((r) => r.occurrenceDate)).size).toBe(all.length)
+  })
+
+  it('holidays saved after the meetings were made cancel the ones that fall on them (review M3)', async () => {
+    const mon = monday()
+    const skips = await book(pm, { meetingAt: iso(mon, '10:00'), attendeeIds: [dev.id], recurrence: { freq: 'weekly', count: 4 } })
+    const keeps = await book(pm, { title: 'ไม่เว้นวันหยุด', meetingAt: iso(mon, '14:00'), attendeeIds: [dev.id], recurrence: { freq: 'weekly', count: 4, skipHolidays: false } })
+    const holiday = plusDays(mon, 7)
+    // A meeting moved off its day stays.
+    const moved = (await seriesRows(skips.series!.id))[2]!
+    expect((await call(pm, 'PATCH', `/agendas/${moved.id}`, { meetingAt: iso(plusDays(moved.occurrenceDate!, 1), '10:00') })).statusCode).toBe(200)
+    const before = (await meetingNotes(dev.id)).length
+    const put = await call(admin, 'PUT', `/admin/holidays/${holiday.slice(0, 4)}`, {
+      holidays: [
+        { date: holiday, nameTh: 'วันหยุดใหม่' },
+        ...(holiday.slice(0, 4) === moved.occurrenceDate!.slice(0, 4) ? [{ date: moved.occurrenceDate!, nameTh: 'อีกวัน' }] : []),
+      ],
+    })
+    expect(put.statusCode, put.body).toBe(200)
+    expect(put.json()).toMatchObject({ cancelledMeetings: 1, holidays: expect.arrayContaining([expect.objectContaining({ date: holiday })]) })
+    const rows = await seriesRows(skips.series!.id)
+    expect(rows.find((r) => r.occurrenceDate === holiday)!.state).toBe('cancelled')
+    expect(rows.find((r) => r.id === moved.id)!.state).toBe('scheduled')
+    expect((await seriesRows(keeps.series!.id)).every((r) => r.state === 'scheduled')).toBe(true)
+    const [s] = await (await testDb()).select().from(meetingSeries).where(eq(meetingSeries.id, skips.series!.id))
+    expect(s!.skipped).toContain(holiday)
+    expect(s!.sequence).toBe(1)
+    // Dev hears of that one meeting (the series' UID with its RECURRENCE-ID).
+    const fresh = (await meetingNotes(dev.id)).slice(before)
+    expect(fresh).toHaveLength(1)
+    expect(fresh[0]!.ics!.replace(/\r\n /g, '')).toContain(`RECURRENCE-ID;TZID=Asia/Bangkok:${holiday.replace(/-/g, '')}T100000`)
+    expect(fresh[0]!.ics).toContain('METHOD:CANCEL')
+    // Saving the same list again changes nothing.
+    expect((await call(admin, 'PUT', `/admin/holidays/${holiday.slice(0, 4)}`, { holidays: [{ date: holiday, nameTh: 'วันหยุดใหม่' }] })).json()).toMatchObject({ cancelledMeetings: 0 })
+  })
+
   it('a topic continued (ต่อครั้งหน้า) goes on the next meeting of the series', async () => {
     const p = await project('ก', [
       [pm, ['PM']],
@@ -415,6 +506,15 @@ describe('calendar feeds', () => {
     expect((await call(admin, 'DELETE', `/admin/calendar-feeds/${busy.feed.id}`)).statusCode).toBe(204)
 
     expect(maskFeedToken(`/api${path}`)).toBe('/api/cal/[redacted]')
+  })
+
+  it('one feed is limited on its own, whatever the address (review L6)', async () => {
+    const { url } = (await call(dev, 'POST', '/me/calendar-feeds', { scope: 'me' })).json() as CalendarFeedCreated
+    const path = url.slice(url.indexOf('/cal/'))
+    for (let i = 0; i < 10; i++) expect((await app.inject({ method: 'GET', url: path, remoteAddress: `10.0.0.${i + 1}` })).statusCode).toBe(200)
+    const over = await app.inject({ method: 'GET', url: path, remoteAddress: '10.0.0.99' })
+    expect(over.statusCode).toBe(429)
+    expect(over.headers['retry-after']).toBeDefined()
   })
 
   it('a project feed is for members; private meetings only for the people in them', async () => {

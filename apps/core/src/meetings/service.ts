@@ -422,7 +422,7 @@ export async function cancelMeeting(ctx: WorkCtx, me: Me, id: string, input: Mee
   const row = await requireMeetingEditable(tx, me, id)
   if (row.state === 'cancelled') return
   // This meeting and the later ones of its series (1.69.0): the series ends the day before.
-  if (input.scope === 'following' && row.seriesId) return cancelFollowing(ctx, row, input)
+  if (input.scope === 'following' && row.seriesId) return cancelFollowing(ctx, me, row, input)
   const [fresh] = await tx
     .update(agendas)
     .set({ state: 'cancelled', sequence: row.sequence + 1, updatedAt: sql`now()` })

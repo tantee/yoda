@@ -50,6 +50,12 @@ export type Holiday = z.infer<typeof Holiday>
 export const HolidaysPut = z.object({ holidays: z.array(Holiday).max(60) })
 export type HolidaysPut = z.infer<typeof HolidaysPut>
 
+/** `PUT /admin/holidays/:year`: the year's list, and how many series meetings still to come were cancelled for it. */
+export interface HolidaysSaved {
+  holidays: Holiday[]
+  cancelledMeetings: number
+}
+
 export const HolidaysQuery = z
   .object({ from: IsoDate, to: IsoDate })
   .refine((q) => q.from <= q.to, { message: 'from after to', path: ['to'] })

@@ -1,4 +1,5 @@
 import { AwayCreate, AwayQuery, CalendarFeedCreate, FreeTimeQuery, HolidaysPut, HolidaysQuery, OfficeHours } from '@yoda/shared'
+import { createHash } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { HttpError, requireAdmin, requireStaff } from '../auth/plugin.js'
@@ -6,6 +7,7 @@ import { findFreeTime } from '../meetings/availability.js'
 import { allFeeds, createFeed, feedCalendar, myFeeds, revokeFeed } from '../meetings/feeds.js'
 import { addAway, holidaysBetween, myAway, officeHours, putHolidays, putOfficeHours, removeAway, thaiFixedHolidays } from '../meetings/planning.js'
 import { RateLimiter } from '../settings/rate-limit.js'
+import { runWork } from '../work/context.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const YearParams = z.object({ year: z.coerce.number().int().min(2000).max(2100) })
@@ -19,6 +21,9 @@ export function planningRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
   // Calendar apps poll every few minutes to hours; this leaves room for a whole office behind one address.
   const feedLimit = new RateLimiter([{ max: 120, windowMs: 60_000 }])
+  // Per feed as well as per address (review L6): one valid token cannot make the server build calendars at the
+  // address rate from many addresses. Calendar apps poll a feed every few minutes at most.
+  const perFeedLimit = new RateLimiter([{ max: 10, windowMs: 60_000 }, { max: 120, windowMs: 3_600_000 }])
   const tokenLimit = new RateLimiter([{ max: 30, windowMs: 60_000 }])
 
   // Free time reads colleagues' busy times (times only): enough for a dialog, not for mapping someone's weeks.
@@ -68,7 +73,9 @@ export function planningRoutes(app: FastifyInstance): void {
   app.put('/admin/holidays/:year', async (request) => {
     requireAdmin(request)
     const { year } = YearParams.parse(request.params)
-    return putHolidays(db(), request.me, year, HolidaysPut.parse(request.body).holidays)
+    const list = HolidaysPut.parse(request.body).holidays
+    const me = request.me
+    return runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => putHolidays(ctx, me, year, list))
   })
   /** The year's fixed-date Thai public holidays, for the admin to review and save (nothing is written). */
   app.get('/admin/holidays/:year/thai', async (request) => {
@@ -115,6 +122,11 @@ export function planningRoutes(app: FastifyInstance): void {
     }
     const { file } = z.object({ file: z.string().max(100) }).parse(request.params)
     const token = file.endsWith('.ics') ? file.slice(0, -4) : file
+    const f = perFeedLimit.take(createHash('sha256').update(token).digest('hex'))
+    if (!f.ok) {
+      reply.header('retry-after', String(f.retryAfter))
+      throw new HttpError(429, { error: 'rate_limited' })
+    }
     const ics = await feedCalendar(app.deps.db, token, app.deps.config.portalUrl)
     if (!ics) throw new HttpError(404, { error: 'not_found' })
     reply.header('content-type', 'text/calendar; charset=utf-8')

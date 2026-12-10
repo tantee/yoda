@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { OfficeHours, type CalendarFeed, type Holiday } from '@yoda/shared'
+import { OfficeHours, type CalendarFeed, type Holiday, type HolidaysSaved } from '@yoda/shared'
 import { bangkokToday } from '~/utils/status'
 
 /**
@@ -18,6 +18,8 @@ const year = ref(Number(bangkokToday().slice(0, 4)))
 const list = ref<Holiday[]>([])
 const holidaysDirty = ref(false)
 const holidaysSaved = ref(false)
+/** Series meetings still to come that the last save cancelled (they fell on a new holiday). */
+const holidayCancelled = ref(0)
 const newDate = ref('')
 const newTh = ref('')
 const newEn = ref('')
@@ -102,7 +104,9 @@ const loadThai = () =>
 const saveHolidays = () =>
   run(async () => {
     holidaysSaved.value = false
-    list.value = await api<Holiday[]>(`/admin/holidays/${year.value}`, { method: 'PUT', body: { holidays: list.value } })
+    const saved = await api<HolidaysSaved>(`/admin/holidays/${year.value}`, { method: 'PUT', body: { holidays: list.value } })
+    list.value = saved.holidays
+    holidayCancelled.value = saved.cancelledMeetings
     holidaysDirty.value = false
     holidaysSaved.value = true
   })
@@ -148,6 +152,7 @@ const revoke = (f: CalendarFeed) =>
       </div>
       <div class="card-body">
         <p class="text-body-2 text-medium-emphasis">{{ t('settings.workCalendar.holidaysHint') }}</p>
+        <v-alert v-if="holidaysSaved && !holidaysDirty && holidayCancelled" type="info" variant="tonal" density="compact" class="mb-3" data-testid="holidays-cancelled">{{ t('settings.workCalendar.holidayCancelled', { n: holidayCancelled }) }}</v-alert>
         <div class="d-flex flex-wrap align-center ga-2 mb-3">
           <v-select v-model="year" :items="yearItems" :label="t('settings.workCalendar.year')" density="compact" hide-details class="wc-year" data-testid="holidays-year" />
           <v-btn variant="tonal" prepend-icon="mdi-download-outline" :loading="busy" data-testid="holidays-thai" @click="loadThai">{{ t('settings.workCalendar.loadThai') }}</v-btn>

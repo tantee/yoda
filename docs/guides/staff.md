@@ -1417,7 +1417,8 @@ side panel shows the time spent on it to its owner and the PM.
   only "busy"* hides titles. The link is shown once; anyone who has it sees what it shows, so revoke it if it leaks.
   It stops working by itself when you leave staff or the project. Other apps refresh it every hour or so.
 - **The chair writes the minutes.** The chair of a meeting can write each topic's minutes on the meeting's *Minutes*
-  tab, even for a topic they do not manage; the outcome stays with the topic's managers.
+  tab, even for a topic they do not manage; the outcome stays with the topic's managers, and so does starting the
+  AI's follow-ups (suggested actions and the decision record), which only a manager's minutes or outcome start.
 
 ## Overall status
 

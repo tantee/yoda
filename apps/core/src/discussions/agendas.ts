@@ -151,7 +151,8 @@ async function loadAgendas(db: Conn, me: Me, rows: AgendaRow[]): Promise<Agenda[
           outcome: i.outcome as Agenda['items'][number]['outcome'],
           deckState: i.deckState as Agenda['items'][number]['deckState'],
           notes: i.notes,
-          // The topic's managers, and the meeting's chair (1.69.0), write the topic's minutes on this meeting.
+          // The topic's managers, and the meeting's chair (1.69.0), write the topic's minutes on this meeting. Keep in
+          // step with `managesTopic` in agenda-items.ts (the raiser, a PM of the topic's project, an admin).
           canWriteMinutes: me.isAdmin || a.chairId === me.id || i.raisedBy === me.id || (!!i.topicProjectId && pm.has(i.topicProjectId)),
         })),
       createdAt: a.createdAt.toISOString(),
