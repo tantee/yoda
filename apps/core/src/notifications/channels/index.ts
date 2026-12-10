@@ -6,9 +6,21 @@ import { lineChannel, lineConfigured } from './line.js'
 import { telegramChannel, telegramConfigured } from './telegram.js'
 
 /** Who to reach: the person, their email address (email channel) or their linked LINE / Telegram id. */
-export type ChannelTarget = { personId: string; email?: string; externalId?: string }
-/** Only the notification's own title and body, plus the absolute portal link. */
-export type ChannelMessage = { title: string; body: string; url: string }
+export type ChannelTarget = {
+  personId: string
+  email?: string
+  externalId?: string
+}
+/**
+ * Only the notification's own title and body, plus the absolute portal link. `ics`: a meeting invite, update or
+ * cancellation (1.68.0), attached by email only (chat channels send the text).
+ */
+export type ChannelMessage = {
+  title: string
+  body: string
+  url: string
+  ics?: string | null
+}
 
 export type Channel = {
   name: ChannelName

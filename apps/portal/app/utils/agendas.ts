@@ -14,11 +14,12 @@ export function meetingIso(day: string | null, time: string | null): string | nu
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
 }
 
-/** Upcoming meetings soonest first, past ones latest first. */
-export function splitAgendas<T extends { meetingAt: string }>(list: readonly T[], now: number): { upcoming: T[]; past: T[] } {
+/** Upcoming meetings (not yet ended: a meeting under way is still upcoming) soonest first, past ones latest first. */
+export function splitAgendas<T extends { meetingAt: string; endsAt?: string }>(list: readonly T[], now: number): { upcoming: T[]; past: T[] } {
   const at = (a: T) => new Date(a.meetingAt).getTime()
+  const end = (a: T) => (a.endsAt ? new Date(a.endsAt).getTime() : at(a))
   return {
-    upcoming: list.filter(a => at(a) >= now).sort((a, b) => at(a) - at(b)),
-    past: list.filter(a => at(a) < now).sort((a, b) => at(b) - at(a)),
+    upcoming: list.filter(a => end(a) >= now).sort((a, b) => at(a) - at(b)),
+    past: list.filter(a => end(a) < now).sort((a, b) => at(b) - at(a)),
   }
 }

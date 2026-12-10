@@ -26,9 +26,9 @@ The side menu groups the pages:
 
 | Group | Pages |
 | --- | --- |
-| My work | **To-do**, **Chat** |
+| My work | **To-do**, **Chat**, **Calendar**, **Timesheet** |
 | Projects | **Projects**, **Overall status**, **Runners** |
-| Meetings | **Discussions**, **Meeting agendas** |
+| Meetings | **Discussions**, **Meetings** |
 | System (admins only) | **People**, **AI budget**, **System settings** |
 
 The search box at the top (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd>) finds work items, projects and people.
@@ -1355,6 +1355,40 @@ PMs, stream leads and admins also get **Team timesheet** (the button on the page
 person and type, see hours as person × project, project × type or week × person, and export. A project's PM sees a
 **Time** tab on the project (people's hours next to the AI cost and runner minutes for a month), and a work item's
 side panel shows the time spent on it to its owner and the PM.
+
+## Meetings and the calendar (1.68)
+
+**Meetings** (การประชุม, formerly *Meeting agendas*) are now real meetings with a time range, and **Calendar**
+(ปฏิทิน, in the side menu under *Mine*) shows them next to the other dates of your work.
+
+- **Book a meeting.** **New meeting** on the Meetings page, or click a day on the calendar. Set the day, the start
+  and end (Thailand time), a project (or none, for a department meeting), the place and an online link (`https://`),
+  a description, the attendees (**Project team** adds the project's members) and optional attendees, and up to three
+  reminders. If an attendee has another meeting at that time, the dialog says so before you book; you can still book.
+- **Private.** Tick *Private meeting* and only its attendees, its organiser and admins see it; others see only that
+  they are busy. The assistant never reads the title of a meeting of a project with AI turned off.
+- **Invitations.** Attendees get an email with an invitation (`.ics`) that Outlook and Google Calendar add to the
+  calendar; a new time or place sends an update, and cancelling sends a cancellation. **Download .ics** in the
+  meeting's ⋯ menu adds it by hand.
+- **Answer.** On the meeting's page, answer **Going**, **Maybe** or **Not going**, with a note if you like. The chair
+  is told when someone will not come. When the time changes, everyone is asked again.
+- **The meeting's page** has tabs: *Details* (time, place, online link, chair, people and their answers), *Agenda*
+  (the topics, as before), *Slides*, *Minutes* (an overall summary and other points; saving it marks the meeting
+  held) and *Outcomes*. The organiser, the chair, the project's PMs and admins can edit or **Cancel meeting**;
+  cancelling sends the topics back to wait for a meeting. A topic's own minutes and outcome are written by its
+  raiser, a PM of its project or an admin. If you are neither invited nor on the meeting's project, you see only its
+  title, time and attendees.
+- **The calendar** has *Week*, *Month* and *List* views of your meetings, the target dates of your work items (yours,
+  or with a task of yours), release train departures and cutoffs, upcoming releases and your follow-up actions. A project's
+  **Calendar** tab shows the same for the project.
+- **Ask the assistant.** In chat, "book a meeting with Somchai and Nok on Thursday 2pm about the login bug": the
+  assistant finds the people, checks their time and shows a card; **Book it** books it as shown, **Edit first** opens
+  the dialog. It can also tell you what is on your calendar and prepare your answer to an invitation: the answer is sent
+  when you tap **Confirm** on its card.
+- **Reminders.** Each meeting reminds its attendees before it starts (15 minutes unless changed). In
+  **Notification settings → Meetings** you can also get a summary of the day's meetings every morning; choose the
+  channels in the *Meetings* row of the grid. The chair is reminded the afternoon before to finish the agenda, and
+  after the meeting to record the minutes.
 
 ## Overall status
 

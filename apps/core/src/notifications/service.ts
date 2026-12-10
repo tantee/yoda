@@ -13,6 +13,8 @@ export type NotifyInput = {
   link: string | null
   /** Notifications with the same key for the same person are created once. */
   dedupeKey: string | null
+  /** A meeting invite, update or cancellation (1.68.0): the .ics the email channel attaches. */
+  ics?: string | null
 }
 
 /**

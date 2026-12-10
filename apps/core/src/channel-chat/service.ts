@@ -36,6 +36,8 @@ import {
   type QuickReply,
 } from './platform.js'
 import { cardText, fixedReplies, markerText, plainText, summaryCardText, type CardLine } from './render.js'
+import { confirmMeetingCard, confirmMeetingResponse } from '../meetings/confirm.js'
+import { whenText } from '../meetings/service.js'
 
 /**
  * Chatting with the secretary from LINE and Telegram (on top of their notifications). A linked person's messages
@@ -576,6 +578,7 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
     : []
   const decidable = me.isStaff && props.some((p) => p.state === 'pending') ? new Set((await pendingForDecider(deps.db, me)).map((p) => p.id)) : new Set<string>()
   let n = 0
+  let answerN = 0
   for (const c of cards) {
     let line: CardLine | null = null
     if (c.type === 'intake_question') {
@@ -599,6 +602,28 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
       const rows = c.rows.map((r) => `• ${r.date} ${minutesToHours(r.minutes)} ชม. ${r.label}`)
       parts.push([`บันทึกงานแล้ว ${minutesToHours(c.totalMinutes)} ชม. / Time logged`, ...rows, `${portal}/timesheet${c.rows[0] ? `?date=${c.rows[0].date}` : ''}`].join('\n'))
       if (messageId) quick.push({ label: 'ยกเลิกที่บันทึก', data: `yoda:t:${messageId}:u` })
+    } else if (c.type === 'meeting_proposal') {
+      // การประชุม (1.68.0): the meeting as text; นัดเลย books it, แก้ไข is on the web.
+      const d = c.draft
+      const who = d.attendees.map((a) => `${a.name}${a.optional ? ' (ไม่บังคับ)' : ''}`).join(', ')
+      const lines = [
+        `${c.agendaId ? 'นัดประชุมแล้ว' : 'นัดประชุม (ยังไม่ได้นัด)'}: ${d.title}`,
+        whenText(new Date(d.meetingAt), new Date(d.endsAt)),
+        d.location || d.onlineUrl ? `ที่: ${[d.location, d.onlineUrl ? 'ออนไลน์' : ''].filter(Boolean).join(' · ')}` : '',
+        who ? `ผู้เข้าร่วม: ${who}` : '',
+        d.topics.length ? `หัวข้อ: ${d.topics.map((t) => t.question).join(' · ')}` : '',
+        ...(d.conflicts.length ? ['ชนกับ:', ...d.conflicts.map((x) => `• ${x}`)] : []),
+        c.agendaId ? `${portal}/agendas/${c.agendaId}` : `แก้ไขก่อนนัดได้ที่ ${portal}/chat`,
+      ]
+      parts.push(lines.filter(Boolean).join('\n'))
+      if (messageId && !c.agendaId && me.isStaff) quick.push({ label: 'นัดเลย', data: `yoda:m:${messageId}:c` })
+    } else if (c.type === 'meeting_response') {
+      // An answer to the person's own invitation (review L6): saved only on ยืนยัน.
+      const word = { accepted: 'เข้าร่วม', tentative: 'ยังไม่แน่ใจ', declined: 'ไม่เข้าร่วม' }[c.response]
+      const head = c.done ? `ตอบแล้ว: ${word}` : `ตอบว่า "${word}" (ยังไม่ได้ส่ง)`
+      parts.push([`${head} · ${c.title}`, whenText(new Date(c.meetingAt), new Date(c.endsAt)), c.comment ? `หมายเหตุ: ${c.comment}` : '', `${portal}/agendas/${c.agendaId}`].filter(Boolean).join('\n'))
+      if (messageId && !c.done && me.isStaff) quick.push({ label: `ยืนยัน: ${word}`.slice(0, 20), data: `yoda:r:${messageId}:${answerN}` })
+      answerN++
     } else if (c.type === 'link') {
       const to = c.to.startsWith('/') && !c.to.startsWith('//') ? `${portal}${c.to}` : undefined
       parts.push([c.label, to].filter(Boolean).join('\n'))
@@ -680,6 +705,14 @@ export async function answerDecision(
   }
   if (TIMESHEET_UNDO_RE.test(data)) {
     await handleTimesheetUndo(deps, channel, externalId, data, replyToken ?? null)
+    return
+  }
+  if (MEETING_CONFIRM_RE.test(data)) {
+    await handleMeetingConfirm(deps, channel, externalId, data, replyToken ?? null)
+    return
+  }
+  if (MEETING_ANSWER_RE.test(data)) {
+    await handleMeetingAnswer(deps, channel, externalId, data, replyToken ?? null)
     return
   }
   const answer = await handleDecision(deps, channel, externalId, data)
@@ -781,6 +814,48 @@ async function handleTimesheetUndo(deps: ChannelChatDeps, channel: ChatChannel, 
     n ? `ยกเลิกแล้ว ${n} รายการ\nUndone: ${n} row(s).` : 'ยกเลิกไม่ได้ อาจยกเลิกไปแล้วหรือเกินเวลาที่ยกเลิกได้ แก้ไขได้ที่หน้าบันทึกงาน\nThis can no longer be undone; change it on the timesheet page.',
     replyToken,
   )
+}
+
+/** นัดเลย under a meeting card (1.68.0): the secretary reply that prepared it. */
+const MEETING_CONFIRM_RE = /^yoda:m:([0-9a-f-]{36}):c$/
+
+/** The linked person books the meeting a secretary reply in one of their own conversations prepared, as the web card does. */
+async function handleMeetingConfirm(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null): Promise<void> {
+  const { db, config } = deps
+  if (!(await chatOn(db, config, channel))) return
+  const personId = await linkedPerson(db, channel, externalId)
+  const me = personId ? await personAsMe(db, personId) : null
+  if (!me) return void (await say(deps, channel, externalId, fixedReplies(config.portalUrl).link, replyToken))
+  if (!me.isStaff || !messageLimiter.take(me.id).ok) return
+  const messageId = MEETING_CONFIRM_RE.exec(data)![1]!
+  try {
+    const agendaId = await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => confirmMeetingCard(ctx, me, messageId))
+    await say(deps, channel, externalId, `นัดประชุมแล้ว ส่งคำเชิญถึงผู้เข้าร่วมแล้ว\nMeeting booked, invites sent.\n${config.portalUrl}/agendas/${agendaId}`, replyToken)
+  } catch (err) {
+    if (!(err instanceof HttpError)) throw err
+    await say(deps, channel, externalId, `นัดไม่สำเร็จ ลองนัดอีกครั้งที่หน้าปฏิทิน\nThe meeting could not be booked; book it on the calendar page.\n${config.portalUrl}/calendar`, replyToken)
+  }
+}
+
+/** ยืนยัน under an answer card (review L6): the reply and the meeting it answers. */
+const MEETING_ANSWER_RE = /^yoda:r:([0-9a-f-]{36}):([0-2])$/
+
+/** The linked person saves the answer a secretary reply in one of their own conversations prepared, as the web card does. */
+async function handleMeetingAnswer(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null): Promise<void> {
+  const { db, config } = deps
+  if (!(await chatOn(db, config, channel))) return
+  const personId = await linkedPerson(db, channel, externalId)
+  const me = personId ? await personAsMe(db, personId) : null
+  if (!me) return void (await say(deps, channel, externalId, fixedReplies(config.portalUrl).link, replyToken))
+  if (!me.isStaff || !messageLimiter.take(me.id).ok) return
+  const [, messageId, n] = MEETING_ANSWER_RE.exec(data)!
+  try {
+    const agendaId = await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => confirmMeetingResponse(ctx, me, messageId!, { n: Number(n) }))
+    await say(deps, channel, externalId, `ส่งคำตอบแล้ว\nAnswer sent.\n${config.portalUrl}/agendas/${agendaId}`, replyToken)
+  } catch (err) {
+    if (!(err instanceof HttpError)) throw err
+    await say(deps, channel, externalId, `ส่งคำตอบไม่สำเร็จ ตอบได้ที่หน้าปฏิทิน\nThe answer could not be sent; answer on the meeting page.\n${config.portalUrl}/calendar`, replyToken)
+  }
 }
 
 // --- Conversations: /new, /chats, switching ---------------------------------------------------------------------

@@ -69,7 +69,7 @@ export async function deliver(deps: DeliverDeps, notificationId: string, run?: P
       ),
     )
   const channels = createChannels(deps)
-  const msg = { title: n.title, body: n.body, url: `${deps.config.portalUrl}${n.link ?? ''}` }
+  const msg = { title: n.title, body: n.body, url: `${deps.config.portalUrl}${n.link ?? ''}`, ics: n.ics }
   let transient = 0
   for (const name of wanted) {
     if (done.some((d) => d.channel === name)) continue

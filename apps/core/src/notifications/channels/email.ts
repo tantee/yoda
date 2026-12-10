@@ -1,8 +1,16 @@
 import { createTransport } from 'nodemailer'
 import type { Config } from '../../config.js'
+import { icsMethod, personalizeIcs } from '../../meetings/ics.js'
 import { ChannelError, renderText, type Channel, type ChannelDeps } from './index.js'
 
-export type MailMessage = { from: string; to: string; subject: string; text: string }
+/** `icalEvent`: a meeting invite (nodemailer sends it as a text/calendar part with its method, and as an .ics file). */
+export type MailMessage = {
+  from: string
+  to: string
+  subject: string
+  text: string
+  icalEvent?: { method: string; filename: string; content: string }
+}
 /** The part of a nodemailer transport the email channel uses; tests inject a fake through `deps.mailTransport`. */
 export type MailTransport = { sendMail(msg: MailMessage): Promise<unknown> }
 
@@ -53,11 +61,21 @@ export function emailChannel(deps: ChannelDeps): Channel {
       if (!target.email) throw new ChannelError('no_address', true)
       const transport = deps.mailTransport ?? (own ??= createMailTransport(config))
       try {
+        const method = msg.ics ? icsMethod(msg.ics) : null
         await transport.sendMail({
           from: config.mailFrom!,
           to: target.email,
           subject: oneLine(msg.title),
           text: renderText(msg, config.portalUrl),
+          ...(msg.ics && method
+            ? {
+                icalEvent: {
+                  method,
+                  filename: method === 'CANCEL' ? 'cancel.ics' : 'invite.ics',
+                  content: personalizeIcs(msg.ics, config.mailFrom!, target.email),
+                },
+              }
+            : {}),
         })
       } catch (err) {
         throw toChannelError(err)

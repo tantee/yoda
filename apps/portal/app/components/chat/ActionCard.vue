@@ -123,7 +123,7 @@ const stateLabel = computed(() => {
           :variant="c === card.choices[card.choices.length - 1] ? 'outlined' : 'tonal'"
           color="primary"
           rounded="pill"
-          :prepend-icon="c === card.choices[card.choices.length - 1] ? undefined : card.purpose === 'timesheet' ? 'mdi-clock-outline' : 'mdi-folder-outline'"
+          :prepend-icon="c === card.choices[card.choices.length - 1] ? undefined : card.purpose === 'timesheet' ? 'mdi-clock-outline' : card.purpose === 'meeting' ? 'mdi-calendar-outline' : 'mdi-folder-outline'"
           :disabled="!latestQuestion || busy"
           data-testid="choice-button"
           @click="emit('answer', c)"
@@ -182,6 +182,12 @@ const stateLabel = computed(() => {
     </template>
     <template v-else-if="card.type === 'timesheet_logged'">
       <TimesheetLoggedCard :card="card" :message-id="messageId ?? ''" />
+    </template>
+    <template v-else-if="card.type === 'meeting_proposal'">
+      <MeetingsProposalCard :card="card" :message-id="messageId ?? ''" />
+    </template>
+    <template v-else-if="card.type === 'meeting_response'">
+      <MeetingsAnswerCard :card="card" :message-id="messageId ?? ''" />
     </template>
     <template v-else-if="card.type === 'link'">
       <div class="action-card__row">

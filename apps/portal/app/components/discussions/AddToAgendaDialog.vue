@@ -44,8 +44,9 @@ watch(open, async (v) => {
     api<Person[]>('/people').catch(() => [] as Person[]),
     api<DiscussionResponse[]>(`/discussions/${props.discussion.id}/responses`).catch(() => [] as DiscussionResponse[]),
   ])
-  agendas.value = list
-  mode.value = list.length ? 'existing' : 'new'
+  // Only meetings I edit take topics (their organiser, chair, the project's PMs, admins).
+  agendas.value = list.filter(a => a.canEdit && a.state !== 'cancelled')
+  mode.value = agendas.value.length ? 'existing' : 'new'
   // The topic's people first: its raiser and everyone who answered.
   const topicPeople = new Set([props.discussion.raisedById, ...said.map(r => r.authorId)])
   people.value = [...ppl.filter(p => p.isStaff)].sort((a, b) => Number(topicPeople.has(b.id)) - Number(topicPeople.has(a.id)) || a.displayName.localeCompare(b.displayName, 'th'))

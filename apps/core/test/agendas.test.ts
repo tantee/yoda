@@ -53,22 +53,19 @@ describe('agendas', () => {
     await app.close()
   })
 
-  it('GET /agendas/permissions: admins and PMs of any project may edit; other staff not; requesters 403', async () => {
+  it('GET /agendas/permissions: only admins edit every meeting (1.68.0, review M2); staff book their own; requesters 403', async () => {
     const can = async (who: Who) => {
       const res = await call(who, 'GET', '/agendas/permissions')
       expect(res.statusCode, res.body).toBe(200)
       return (res.json() as { canEdit: boolean }).canEdit
     }
     expect(await can(admin)).toBe(true)
+    await project('ก', [[pm, ['PM']], [dev, ['DEV']]])
+    // Being a PM of a project no longer edits other people's meetings; each meeting says who edits it (`canEdit`).
     expect(await can(pm)).toBe(false)
-    const p = await project('ก', [[pm, ['PM']], [admin, ['PM']], [dev, ['DEV']]])
-    expect(await can(pm)).toBe(true)
     expect(await can(dev)).toBe(false)
-    expect(await can(outsider)).toBe(false)
+    expect((await call(dev, 'GET', '/agendas/permissions')).json()).toMatchObject({ canCreate: true })
     expect((await call(nurse, 'GET', '/agendas/permissions')).statusCode).toBe(403)
-    // Losing the PM role takes the right away at once (the admin stays the project's PM).
-    expect((await call(admin, 'PUT', `/projects/${p}/members/${pm.id}`, { roles: ['DEV'] })).statusCode).toBe(200)
-    expect(await can(pm)).toBe(false)
   })
 
   it('a PM schedules three discussions in order, reorders, removes one, deletes the agenda', async () => {
@@ -131,14 +128,17 @@ describe('agendas', () => {
     expect((await put(pm, ag2.id, [a.id, a.id])).statusCode).toBe(422)
   })
 
-  it('a DEV-only member views but cannot edit; requesters get 403', async () => {
+  it('a DEV-only member views but cannot edit a PM\'s meeting; requesters get 403', async () => {
     const p = await project('ก', [[pm, ['PM']], [dev, ['DEV']]])
     const d = await raise(pm, { projectId: p, question: 'ก' })
     const ag = await agenda()
     await put(pm, ag.id, [d.id])
     expect((await call(dev, 'GET', `/agendas/${ag.id}`)).json().items).toHaveLength(1)
     expect((await call(dev, 'GET', '/agendas?upcoming=true')).json()).toHaveLength(1)
-    expect((await call(dev, 'POST', '/agendas', { title: 'x', meetingAt: MEETING })).statusCode).toBe(403)
+    // Any staff member books (and deletes) their own meetings (1.68, D9), but not someone else's.
+    const own = await call(dev, 'POST', '/agendas', { title: 'x', meetingAt: MEETING })
+    expect(own.statusCode).toBe(201)
+    expect((await call(dev, 'DELETE', `/agendas/${own.json().id}`)).statusCode).toBe(204)
     expect((await put(dev, ag.id, [])).statusCode).toBe(403)
     expect((await call(dev, 'DELETE', `/agendas/${ag.id}`)).statusCode).toBe(403)
     expect((await put(outsider, ag.id, [])).statusCode).toBe(403)
@@ -156,7 +156,7 @@ describe('agendas', () => {
     expect((await call(admin, 'GET', '/agendas')).json()).toHaveLength(2)
   })
 
-  it('a staff member outside project B sees the agenda without its item; editing keeps hidden items', async () => {
+  it('a staff member outside project B sees the agenda without its item; a chair editing keeps hidden items', async () => {
     const pa = await project('A', [[pm, ['PM']], [outsider, ['DEV']]])
     const pb = await project('B', [[pm, ['PM']]])
     const outPm = await login(app, 'outpm', { staff: true })
@@ -167,7 +167,10 @@ describe('agendas', () => {
     await put(pm, ag.id, [da.id, db_.id])
     expect((await call(outsider, 'GET', `/agendas/${ag.id}`)).json().items.map((i: { discussionId: string }) => i.discussionId)).toEqual([da.id])
     expect((await call(outsider, 'GET', '/agendas')).json()[0].items).toHaveLength(1)
-    // A PM who cannot see B: cannot list B's discussion (404); removing A leaves B's item untouched.
+    // Being a PM elsewhere edits nothing (review M2); named chair, someone who cannot see B: cannot list B's discussion
+    // (404); removing A leaves B's item untouched.
+    expect((await put(outPm, ag.id, [])).statusCode).toBe(403)
+    expect((await call(pm, 'PUT', `/agendas/${ag.id}/chair`, { chairId: outPm.id })).statusCode).toBe(200)
     expect((await put(outPm, ag.id, [db_.id])).statusCode).toBe(404)
     expect((await put(outPm, ag.id, [])).statusCode).toBe(200)
     expect(await state(da.id)).toMatchObject({ state: 'open', agendaId: null })

@@ -1,4 +1,4 @@
-import { Deck, plainDeck, stitchMeetingDeck, type Agenda, type AgendaItem, type DeckResponse, type DeckVersionSummary, type Discussion, type DiscussionResponse, type KnowledgeEntry, type Me, type MeetingDeckResponse, type ProjectDetail, type RelatedDecision, type Slide, type TopicAction, type TopicFollowUp, type TopicKnowledge } from '@yoda/shared'
+import { Agenda, Deck, plainDeck, stitchMeetingDeck, type AgendaItem, type DeckResponse, type DeckVersionSummary, type Discussion, type DiscussionResponse, type KnowledgeEntry, type Me, type MeetingDeckResponse, type ProjectDetail, type RelatedDecision, type Slide, type TopicAction, type TopicFollowUp, type TopicKnowledge } from '@yoda/shared'
 import sample from './t-his-deck.json'
 
 /**
@@ -110,15 +110,16 @@ const items: Record<string, AgendaItem> = {
   [IDS.itemNight]: item({ id: IDS.itemNight, discussionId: IDS.topicNight, question: NIGHT, position: 0, minutesAllowed: 15, summary: 'ขยายเวลาคลินิกนอกเวลา', options: [], positions: '', notes: '', outcome: 'continued', deckState: 'none', deckVersion: null }),
 }
 
-const agenda: Agenda = {
+const agenda: Agenda = Agenda.parse({
   id: IDS.agenda, title: MEETING, meetingAt: MEETING_AT, createdById: IDS.me, chairId: IDS.me, chairName: people.find(p => p.id === IDS.me)?.displayName ?? null,
-  attendees: people.map(p => ({ id: p.id, name: p.displayName })),
+  endsAt: new Date(Date.parse(MEETING_AT) + 3600_000).toISOString(),
+  attendees: people.map(p => ({ id: p.id, name: p.displayName, role: p.id === IDS.me ? 'chair' : 'required', response: 'accepted' })),
   items: [
     { discussionId: IDS.topicNight, agendaItemId: IDS.itemNight, position: 0, question: NIGHT, projectName: 'T-HIS', state: 'scheduled', priority: 'normal', minutesAllowed: 15, outcome: 'continued', deckState: 'none' },
     { discussionId: IDS.topic, agendaItemId: IDS.item, position: 1, question: QUESTION, projectName: PROJECT, state: 'decided', priority: 'high', minutesAllowed: 20, outcome: 'decided', deckState: 'ready' },
   ],
   createdAt: '2026-12-08T02:00:00.000Z',
-}
+})
 
 export const deck = Deck.parse(sample)
 

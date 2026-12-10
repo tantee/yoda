@@ -1,7 +1,8 @@
 import type { AgendaPermissions } from '@yoda/shared'
 
 /**
- * Agendas are edited by admins and by PMs of any project (the server enforces; this only hides the controls).
+ * Every meeting is edited by admins only; each meeting's own `canEdit` covers its organiser, chair and project PMs
+ * (the server enforces; this only hides the controls).
  * Asked of the server on mount and whenever `me` changes (one cheap call, no per-project scan).
  */
 export function useCanEditAgendas() {

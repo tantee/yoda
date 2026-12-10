@@ -23,6 +23,10 @@ import {
 } from 'drizzle-orm/pg-core'
 import {
   AccountType,
+  AttendeeRole,
+  MeetingResponse,
+  MeetingState,
+  MeetingVisibility,
   ActorKind,
   CoordinatorAskReason,
   CoordinatorAskState,
@@ -1097,8 +1101,12 @@ export const notifications = pgTable(
     body: text('body').notNull().default(''),
     link: text('link'),
     dedupeKey: text('dedupe_key'),
+    /** A meeting invite, update or cancellation (1.68.0): the .ics the email carries, as it was when sent. */
+    ics: text('ics'),
     readAt: timestamp('read_at', { withTimezone: true }),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (t) => [
     check('notifications_kind_check', sql`${t.kind} in (${list(NotificationKind.options)})`),
@@ -1534,22 +1542,114 @@ export const gitlabSettings = pgTable(
   (t) => [check('gitlab_settings_single_row', sql`${t.id} = 1`)],
 )
 
-export const agendas = pgTable('agendas', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  title: text('title').notNull(),
-  meetingAt: timestamp('meeting_at', { withTimezone: true }).notNull(),
-  createdBy: uuid('created_by')
+export const agendas = pgTable(
+  'agendas',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    title: text('title').notNull(),
+    meetingAt: timestamp('meeting_at', { withTimezone: true }).notNull(),
+    /** The end (1.68.0); older agendas got `meeting_at` + 60 minutes. */
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    /**
+     * Who is invited (1.58): people ids, no foreign key. Since 1.68.0 a read-only mirror of `meeting_attendees` (every
+     * attendee but the chair), kept for one release, then dropped.
+     */
+    attendeeIds: uuid('attendee_ids')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    /**
+     * Who chairs the meeting (1.58): its creator unless an agenda editor names another member of staff. A chair manages
+     * the actions and decision records of the meeting's topics only where they are also a PM or the lead of the topic's
+     * stream (`canManageActions`): chairing never grants more than the person already has.
+     */
+    chairId: uuid('chair_id').references(() => people.id, {
+      onDelete: 'set null',
+    }),
+    /** A project meeting (1.68.0): on the project's calendar, editable by its PMs. Null: a department meeting. */
+    projectId: uuid('project_id').references(() => projects.id, {
+      onDelete: 'set null',
+    }),
+    location: text('location').notNull().default(''),
+    onlineUrl: text('online_url'),
+    description: text('description').notNull().default(''),
+    extraPoints: jsonb('extra_points')
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /** บันทึกการประชุม for the meeting as a whole (per-topic minutes stay on `agenda_items.notes`). */
+    generalNotes: text('general_notes').notNull().default(''),
+    state: text('state').notNull().default('scheduled'),
+    visibility: text('visibility').notNull().default('staff'),
+    reminderMinutes: integer('reminder_minutes')
+      .array()
+      .notNull()
+      .default(sql`'{15}'::int[]`),
+    /** The .ics SEQUENCE: bumped on every change attendees are told about. */
+    sequence: integer('sequence').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check(
+      'agendas_state_check',
+      sql`${t.state} in (${list(MeetingState.options)})`,
+    ),
+    check(
+      'agendas_visibility_check',
+      sql`${t.visibility} in (${list(MeetingVisibility.options)})`,
+    ),
+    check('agendas_ends_after_start', sql`${t.endsAt} > ${t.meetingAt}`),
+    index('agendas_meeting_at_idx').on(t.meetingAt),
+    index('agendas_project_idx').on(t.projectId, t.meetingAt),
+  ],
+)
+
+/** Who is invited to a meeting (1.68.0), with their role and answer. The chair has a row too (role `chair`). */
+export const meetingAttendees = pgTable(
+  'meeting_attendees',
+  {
+    agendaId: uuid('agenda_id')
+      .notNull()
+      .references(() => agendas.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    role: text('role').notNull().default('required'),
+    response: text('response').notNull().default('pending'),
+    comment: text('comment').notNull().default(''),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.agendaId, t.personId] }),
+    check(
+      'meeting_attendees_role_check',
+      sql`${t.role} in (${list(AttendeeRole.options)})`,
+    ),
+    check(
+      'meeting_attendees_response_check',
+      sql`${t.response} in (${list(MeetingResponse.options)})`,
+    ),
+    index('meeting_attendees_person_idx').on(t.personId),
+  ],
+)
+
+/** Meeting notification choices (1.68.0): the 08:00 'ประชุมวันนี้' digest, off unless turned on. */
+export const meetingPrefs = pgTable('meeting_prefs', {
+  personId: uuid('person_id')
+    .primaryKey()
+    .references(() => people.id, { onDelete: 'cascade' }),
+  digest: boolean('digest').notNull().default(false),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
-    .references(() => people.id),
-  /** Who is invited (1.58): people ids, no foreign key (a removed person just drops off the list). */
-  attendeeIds: uuid('attendee_ids').array().notNull().default(sql`'{}'::uuid[]`),
-  /**
-   * Who chairs the meeting (1.58): its creator unless an agenda editor names another member of staff. A chair manages
-   * the actions and decision records of the meeting's topics only where they are also a PM or the lead of the topic's
-   * stream (`canManageActions`): chairing never grants more than the person already has.
-   */
-  chairId: uuid('chair_id').references(() => people.id, { onDelete: 'set null' }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    .defaultNow(),
 })
 
 export const discussions = pgTable(

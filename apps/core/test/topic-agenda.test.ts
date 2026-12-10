@@ -139,11 +139,12 @@ describe('topic → meeting agenda item → deck (1.58)', () => {
     const p = await project('T-HIS')
     const d = await topic(p)
     expect((await call(pm, 'POST', `/discussions/${d.id}/responses`, { kind: 'vote', optionKey: 'a', text: 'ทดลองเร็ว' })).statusCode).toBe(200)
-    // A DEV is not an agenda editor; a staff member outside the project does not see the topic.
-    expect((await addToMeeting(dev, d.id, { newAgenda: { title: 'x', meetingAt: MEETING } })).statusCode).toBe(403)
     const res = await addToMeeting(pm, d.id, { newAgenda: { title: 'ประชุมสถาปัตยกรรม', meetingAt: MEETING, attendeeIds: [pm.id, dev.id] }, minutesAllowed: 20, makeDeck: false })
     expect(res.statusCode, res.body).toBe(201)
     const item = res.json() as AgendaItem
+    // Any staff member books meetings (1.68, D9), but a DEV invited to the PM's meeting does not edit its agenda; a
+    // staff member outside the project does not see the topic.
+    expect((await addToMeeting(dev, d.id, { agendaId: item.agendaId, makeDeck: false })).statusCode).toBe(403)
     expect(item).toMatchObject({ agendaTitle: 'ประชุมสถาปัตยกรรม', minutesAllowed: 20, outcome: null, deckState: 'none', deckVersion: null })
     expect(item.options.map((o) => [o.title, o.votes])).toEqual([['PWA + IndexedDB', 1], ['Native app + SQLite', 0]])
     expect(item.positions).toContain('ทดลองเร็ว')

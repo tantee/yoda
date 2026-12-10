@@ -1,7 +1,10 @@
 import {
   AGENDA_MINUTES_DEFAULT,
-  type Agenda,
-  type AgendaCreate,
+  Agenda,
+  type AttendeeRole,
+  type MeetingResponse,
+  type MeetingState,
+  type MeetingVisibility,
   type AgendaItemOption,
   type AgendaItemsPut,
   type DiscussionBrief,
@@ -9,10 +12,25 @@ import {
   type Me,
   type Priority,
 } from '@yoda/shared'
-import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
-import { forbidden, HttpError, notFound } from '../auth/plugin.js'
+import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm'
+import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agendaItems, agendas, discussionResponses, discussions, people, projectMembers, projects } from '../db/schema.js'
+import { agendaItems, agendas, discussionResponses, discussions, meetingAttendees, people, projectMembers, projects } from '../db/schema.js'
+import {
+  attendeesOf,
+  canEditMeeting,
+  canEditWith,
+  createMeeting,
+  meetingVisibleTo,
+  myMeetings,
+  meetingContentsWith,
+  pmProjects,
+  requireMeetingVisible,
+  seenProjects,
+  staffAmong,
+  tellDeleted,
+  writeAttendees,
+} from '../meetings/service.js'
 import type { WorkCtx } from '../work/context.js'
 import { requireDiscussionVisible, visibleTo, type DiscussionRow } from './queries.js'
 import { isUndecided, unprocessable, recordDiscussionEvent } from './service.js'
@@ -20,19 +38,17 @@ import { isUndecided, unprocessable, recordDiscussionEvent } from './service.js'
 type Conn = Db | Tx
 type AgendaRow = typeof agendas.$inferSelect
 
-/** Editors: admins and PMs of any project. Everyone else on staff only views. */
-export async function canEditAgendas(db: Conn, me: Me): Promise<boolean> {
-  if (me.isAdmin) return true
-  const [row] = await db
-    .select({ one: sql<number>`1` })
-    .from(projectMembers)
-    .where(and(eq(projectMembers.personId, me.id), sql`'PM' = any(${projectMembers.roles})`))
-    .limit(1)
-  return !!row
+/**
+ * Edits every meeting: admins only. Since 1.68.0 any member of staff books meetings, and each meeting says whether
+ * `me` edits it (`canEdit`: organiser, chair, the project's PMs, admins; `canEditMeeting`).
+ */
+export async function canEditAgendas(_db: Conn, me: Me): Promise<boolean> {
+  return me.isAdmin
 }
 
 async function loadAgendas(db: Conn, me: Me, rows: AgendaRow[]): Promise<Agenda[]> {
   if (!rows.length) return []
+  const ids = rows.map((r) => r.id)
   const items = await db
     .select({
       agendaId: agendaItems.agendaId,
@@ -50,90 +66,142 @@ async function loadAgendas(db: Conn, me: Me, rows: AgendaRow[]): Promise<Agenda[
     .from(agendaItems)
     .innerJoin(discussions, eq(discussions.id, agendaItems.discussionId))
     .leftJoin(projects, eq(projects.id, discussions.projectId))
-    .where(and(inArray(agendaItems.agendaId, rows.map((r) => r.id)), visibleTo(me)))
+    .where(and(inArray(agendaItems.agendaId, ids), visibleTo(me)))
     .orderBy(asc(agendaItems.position), asc(agendaItems.id))
-  const attendeeIds = [...new Set([...rows.flatMap((r) => r.attendeeIds), ...rows.flatMap((r) => (r.chairId ? [r.chairId] : []))])]
-  const names = attendeeIds.length
-    ? new Map((await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, attendeeIds))).map((p) => [p.id, p.name]))
+  const attendees = await attendeesOf(db, ids)
+  const personIds = [...new Set(rows.flatMap((r) => [r.createdBy, ...(r.chairId ? [r.chairId] : [])]))]
+  const names = new Map((await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, personIds))).map((p) => [p.id, p.name]))
+  const projectIds = [...new Set(rows.flatMap((r) => (r.projectId ? [r.projectId] : [])))]
+  const projectNames = projectIds.length
+    ? new Map((await db.select({ id: projects.id, name: projects.name }).from(projects).where(inArray(projects.id, projectIds))).map((p) => [p.id, p.name]))
     : new Map<string, string>()
-  return rows.map((a) => ({
-    id: a.id,
-    title: a.title,
-    meetingAt: a.meetingAt.toISOString(),
-    createdById: a.createdBy,
-    chairId: a.chairId,
-    chairName: a.chairId ? (names.get(a.chairId) ?? null) : null,
-    attendees: a.attendeeIds.filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id)! })),
-    items: items
-      .filter((i) => i.agendaId === a.id)
-      .map((i, n) => ({
-        discussionId: i.discussionId,
-        agendaItemId: i.agendaItemId,
-        position: n,
-        question: i.question,
-        projectName: i.projectName,
-        state: i.state as DiscussionState,
-        priority: i.priority as Priority,
-        minutesAllowed: i.minutesAllowed,
-        outcome: i.outcome as Agenda['items'][number]['outcome'],
-        deckState: i.deckState as Agenda['items'][number]['deckState'],
+  const pm = await pmProjects(db, me)
+  const seen = await seenProjects(db, me, projectIds)
+  return rows.map((a) => {
+    const mine = attendees.filter((x) => x.agendaId === a.id)
+    const full = meetingContentsWith(me, a, mine.some((x) => x.personId === me.id), seen)
+    if (!full) {
+      // Title, time and attendees only (§7, review M1): nothing of the project's meeting itself.
+      return Agenda.parse({
+        id: a.id,
+        title: a.title,
+        meetingAt: a.meetingAt.toISOString(),
+        endsAt: a.endsAt.toISOString(),
+        createdById: a.createdBy,
+        createdByName: names.get(a.createdBy) ?? null,
+        chairId: a.chairId,
+        chairName: a.chairId ? (names.get(a.chairId) ?? null) : null,
+        attendees: mine.map((x) => ({ id: x.personId, name: x.name, role: x.role, response: x.response, comment: '' })),
+        state: a.state,
+        visibility: a.visibility,
+        limited: true,
+        items: [],
+        createdAt: a.createdAt.toISOString(),
+      })
+    }
+    return {
+      id: a.id,
+      title: a.title,
+      meetingAt: a.meetingAt.toISOString(),
+      endsAt: a.endsAt.toISOString(),
+      createdById: a.createdBy,
+      createdByName: names.get(a.createdBy) ?? null,
+      chairId: a.chairId,
+      chairName: a.chairId ? (names.get(a.chairId) ?? null) : null,
+      attendees: mine.map((x) => ({
+        id: x.personId,
+        name: x.name,
+        role: x.role as AttendeeRole,
+        response: x.response as MeetingResponse,
+        comment: x.comment,
       })),
-    createdAt: a.createdAt.toISOString(),
-  }))
+      projectId: a.projectId,
+      projectName: a.projectId ? (projectNames.get(a.projectId) ?? null) : null,
+      location: a.location,
+      onlineUrl: a.onlineUrl,
+      description: a.description,
+      extraPoints: a.extraPoints,
+      generalNotes: a.generalNotes,
+      state: a.state as MeetingState,
+      visibility: a.visibility as MeetingVisibility,
+      reminderMinutes: a.reminderMinutes,
+      myResponse: (mine.find((x) => x.personId === me.id)?.response as MeetingResponse | undefined) ?? null,
+      canEdit: canEditWith(me, pm, a),
+      limited: false,
+      items: items
+        .filter((i) => i.agendaId === a.id)
+        .map((i, n) => ({
+          discussionId: i.discussionId,
+          agendaItemId: i.agendaItemId,
+          position: n,
+          question: i.question,
+          projectName: i.projectName,
+          state: i.state as DiscussionState,
+          priority: i.priority as Priority,
+          minutesAllowed: i.minutesAllowed,
+          outcome: i.outcome as Agenda['items'][number]['outcome'],
+          deckState: i.deckState as Agenda['items'][number]['deckState'],
+        })),
+      createdAt: a.createdAt.toISOString(),
+    }
+  })
 }
 
-/** Agendas with the discussions `me` can see; `upcoming` = meeting not yet past, soonest first (else newest first). */
-export async function listAgendas(db: Conn, me: Me, upcoming: boolean): Promise<Agenda[]> {
+/**
+ * Meetings `me` may see (private ones only when they are in them), with the discussions they can see. `upcoming` =
+ * not yet ended, soonest first (else newest first); `mine` = only meetings they are invited to, chair or created;
+ * `projectId` = that project's meetings.
+ */
+export async function listAgendas(db: Conn, me: Me, upcoming: boolean, opts: { mine?: boolean; projectId?: string } = {}): Promise<Agenda[]> {
+  // A project's meetings only for someone who sees the project (review M1), not probed.
+  if (opts.projectId && !(await seenProjects(db, me, [opts.projectId])).has(opts.projectId)) throw notFound()
+  const where = and(
+    meetingVisibleTo(me),
+    upcoming ? gte(agendas.endsAt, sql`now()`) : undefined,
+    opts.mine ? myMeetings(me.id) : undefined,
+    opts.projectId ? eq(agendas.projectId, opts.projectId) : undefined,
+  )
   const rows = upcoming
-    ? await db.select().from(agendas).where(gte(agendas.meetingAt, sql`now()`)).orderBy(asc(agendas.meetingAt), asc(agendas.id))
-    : await db.select().from(agendas).orderBy(desc(agendas.meetingAt), asc(agendas.id))
+    ? await db.select().from(agendas).where(where).orderBy(asc(agendas.meetingAt), asc(agendas.id)).limit(500)
+    : await db.select().from(agendas).where(where).orderBy(desc(agendas.meetingAt), asc(agendas.id)).limit(500)
   return loadAgendas(db, me, rows)
 }
 
 export async function getAgenda(db: Conn, me: Me, id: string): Promise<Agenda> {
-  const [row] = await db.select().from(agendas).where(eq(agendas.id, id))
-  if (!row) throw notFound()
+  const row = await requireMeetingVisible(db, me, id)
   return (await loadAgendas(db, me, [row]))[0]!
-}
-
-/** Only ids of people who exist, once each (a typo or a removed person is dropped, not refused). */
-async function knownPeople(db: Conn, ids: readonly string[]): Promise<string[]> {
-  const unique = [...new Set(ids)]
-  if (!unique.length) return []
-  const found = new Set((await db.select({ id: people.id }).from(people).where(inArray(people.id, unique))).map((p) => p.id))
-  return unique.filter((id) => found.has(id))
 }
 
 /** A person who is on staff now (an admin, or staff by override or at their last sign-in). */
 export async function isStaffPerson(db: Conn, id: string): Promise<boolean> {
-  const [p] = await db
-    .select({ id: people.id })
-    .from(people)
-    .where(and(eq(people.id, id), sql`(${people.isAdmin} or coalesce(${people.staffOverride}, ${people.lastSeenStaff}))`))
-  return !!p
+  return (await staffAmong(db, [id])).length > 0
 }
 
-export async function createAgenda(tx: Tx, me: Me, input: Omit<AgendaCreate, 'attendeeIds'> & { attendeeIds?: string[] }): Promise<string> {
-  if (!(await canEditAgendas(tx, me))) throw forbidden()
-  const chairId = input.chairId ?? me.id
-  if (chairId !== me.id && !(await isStaffPerson(tx, chairId))) throw new HttpError(422, { error: 'invalid_state', reason: 'chair_not_staff' })
-  const [row] = await tx
-    .insert(agendas)
-    .values({ title: input.title, meetingAt: new Date(input.meetingAt), createdBy: me.id, chairId, attendeeIds: await knownPeople(tx, input.attendeeIds ?? []) })
-    .returning({ id: agendas.id })
-  return row!.id
+/** A new meeting (1.68.0: any member of staff, D9); see `createMeeting`. */
+export async function createAgenda(ctx: WorkCtx, me: Me, input: unknown): Promise<string> {
+  return createMeeting(ctx, me, input)
 }
 
 /**
- * `PUT /agendas/:id/chair` (1.58): an agenda editor who created the meeting or chairs it now (or an admin) names its
- * chair, a member of staff. Chairing grants nothing on its own: see `canManageActions`.
+ * `PUT /agendas/:id/chair` (1.58): whoever may edit the meeting names its chair, a member of staff. Chairing grants
+ * nothing on its own: see `canManageActions`. The old chair stays invited as a required attendee.
  */
 export async function setAgendaChair(tx: Tx, me: Me, id: string, chairId: string): Promise<void> {
-  if (!(await canEditAgendas(tx, me))) throw forbidden()
-  const row = await lockAgenda(tx, id)
-  if (!me.isAdmin && row.createdBy !== me.id && row.chairId !== me.id) throw forbidden()
-  if (!(await isStaffPerson(tx, chairId))) throw new HttpError(422, { error: 'invalid_state', reason: 'chair_not_staff' })
-  await tx.update(agendas).set({ chairId }).where(eq(agendas.id, id))
+  const row = await requireMeetingVisible(tx, me, id, true)
+  if (!(await canEditMeeting(tx, me, row))) throw forbidden()
+  if (!(await isStaffPerson(tx, chairId)))
+    throw new HttpError(422, {
+      error: 'invalid_state',
+      reason: 'chair_not_staff',
+    })
+  await tx
+    .update(agendas)
+    .set({ chairId, updatedAt: sql`now()` })
+    .where(eq(agendas.id, id))
+  const current = await tx.select().from(meetingAttendees).where(eq(meetingAttendees.agendaId, id))
+  const required = current.filter((a) => a.role === 'required' || a.role === 'chair').map((a) => a.personId)
+  const optional = current.filter((a) => a.role === 'optional').map((a) => a.personId)
+  await writeAttendees(tx, id, chairId, required, optional, me.id)
 }
 
 export async function lockAgenda(tx: Tx, id: string): Promise<AgendaRow> {
@@ -166,18 +234,36 @@ const clipText = (s: string, max: number) => {
 export async function agendaSnapshot(
   db: Conn,
   d: Pick<DiscussionRow, 'id' | 'question' | 'details' | 'brief'>,
-): Promise<{ summary: string; options: AgendaItemOption[]; positions: string; decisionNeeded: string }> {
+): Promise<{
+  summary: string
+  options: AgendaItemOption[]
+  positions: string
+  decisionNeeded: string
+}> {
   const brief = d.brief as DiscussionBrief | null
   const ready = brief && brief.status !== 'pending' ? brief : null
   const said = await db
-    .select({ kind: discussionResponses.kind, optionKey: discussionResponses.optionKey, text: discussionResponses.text, name: people.displayName })
+    .select({
+      kind: discussionResponses.kind,
+      optionKey: discussionResponses.optionKey,
+      text: discussionResponses.text,
+      name: people.displayName,
+    })
     .from(discussionResponses)
     .innerJoin(people, eq(people.id, discussionResponses.authorId))
     .where(eq(discussionResponses.discussionId, d.id))
     .orderBy(asc(discussionResponses.createdAt), asc(discussionResponses.id))
   const votes = new Map<string, number>()
   for (const r of said) if (r.kind === 'vote' && r.optionKey) votes.set(r.optionKey, (votes.get(r.optionKey) ?? 0) + 1)
-  const options = (ready?.options ?? []).map((o) => ({ key: o.key, title: o.title, pros: o.pros, cons: o.cons, cost: '', risk: '', votes: votes.get(o.key) ?? 0 }))
+  const options = (ready?.options ?? []).map((o) => ({
+    key: o.key,
+    title: o.title,
+    pros: o.pros,
+    cons: o.cons,
+    cost: '',
+    risk: '',
+    votes: votes.get(o.key) ?? 0,
+  }))
   const th = isThai(d.question)
   const titleOf = new Map(options.map((o) => [o.key, o.title]))
   const positions = said
@@ -196,7 +282,12 @@ export async function agendaSnapshot(
     : th
       ? `พิจารณาและให้ข้อสรุป: ${d.question}`
       : `Discuss and conclude: ${d.question}`
-  return { summary, options, positions: clipText(positions, 4000), decisionNeeded: clipText(decisionNeeded, 1000) }
+  return {
+    summary,
+    options,
+    positions: clipText(positions, 4000),
+    decisionNeeded: clipText(decisionNeeded, 1000),
+  }
 }
 
 /**
@@ -205,12 +296,15 @@ export async function agendaSnapshot(
  */
 export async function refreshTopicAgenda(tx: Tx, d: Pick<DiscussionRow, 'id' | 'state' | 'agendaId'>): Promise<void> {
   const rows = await tx
-    .select({ agendaId: agendaItems.agendaId, outcome: agendaItems.outcome })
+    .select({ agendaId: agendaItems.agendaId, outcome: agendaItems.outcome, visibility: agendas.visibility })
     .from(agendaItems)
     .innerJoin(agendas, eq(agendas.id, agendaItems.agendaId))
-    .where(eq(agendaItems.discussionId, d.id))
+    // A cancelled meeting no longer holds the topic (1.68.0).
+    .where(and(eq(agendaItems.discussionId, d.id), ne(agendas.state, 'cancelled')))
     .orderBy(desc(agendas.meetingAt), desc(agendaItems.createdAt))
-  const latest = rows[0]?.agendaId ?? null
+  // The topic's link is to a meeting everyone who sees the topic can open: a private one only when there is no other
+  // (review L4); the topic page lists the meetings each reader sees.
+  const latest = (rows.find((r) => r.visibility === 'staff') ?? rows[0])?.agendaId ?? null
   const set: Partial<typeof discussions.$inferInsert> = {}
   if (latest !== d.agendaId) set.agendaId = latest
   if (isUndecided(d.state)) {
@@ -227,7 +321,12 @@ export async function insertAgendaItem(
   agendaId: string,
   d: DiscussionRow,
   position: number,
-  overrides: Partial<{ summary: string; positions: string; decisionNeeded: string; minutesAllowed: number }> = {},
+  overrides: Partial<{
+    summary: string
+    positions: string
+    decisionNeeded: string
+    minutesAllowed: number
+  }> = {},
 ): Promise<string> {
   const snap = await agendaSnapshot(ctx.tx, d)
   const [row] = await ctx.tx
@@ -244,7 +343,9 @@ export async function insertAgendaItem(
       createdBy: me.id,
     })
     .returning({ id: agendaItems.id })
-  await recordDiscussionEvent(ctx, d, 'discussion.scheduled', { payload: { agendaId, agendaItemId: row!.id } })
+  await recordDiscussionEvent(ctx, d, 'discussion.scheduled', {
+    payload: { agendaId, agendaItemId: row!.id },
+  })
   return row!.id
 }
 
@@ -257,9 +358,10 @@ export async function insertAgendaItem(
  */
 export async function putAgendaItems(ctx: WorkCtx, me: Me, id: string, input: AgendaItemsPut): Promise<void> {
   const { tx } = ctx
-  if (!(await canEditAgendas(tx, me))) throw forbidden()
   if (new Set(input.discussionIds).size !== input.discussionIds.length) throw unprocessable()
-  await lockAgenda(tx, id)
+  const meeting = await requireMeetingVisible(tx, me, id, true)
+  if (!(await canEditMeeting(tx, me, meeting))) throw forbidden()
+  if (meeting.state === 'cancelled') throw invalidState('cancelled')
   const current = await tx.select().from(agendaItems).where(eq(agendaItems.agendaId, id))
   const byTopic = new Map(current.map((c) => [c.discussionId, c]))
   const ids = [...new Set([...current.map((c) => c.discussionId), ...input.discussionIds])]
@@ -305,9 +407,12 @@ export async function putAgendaItems(ctx: WorkCtx, me: Me, id: string, input: Ag
  * Deletes the agenda with its items (and their decks). Each topic on it then points at its latest other meeting;
  * an undecided one with no other open item returns to `open`. Decided/withdrawn ones keep their state.
  */
-export async function deleteAgenda(tx: Tx, me: Me, id: string): Promise<void> {
-  if (!(await canEditAgendas(tx, me))) throw forbidden()
-  await lockAgenda(tx, id)
+export async function deleteAgenda(ctx: WorkCtx, me: Me, id: string): Promise<void> {
+  const { tx } = ctx
+  const meeting = await requireMeetingVisible(tx, me, id, true)
+  if (!(await canEditMeeting(tx, me, meeting))) throw forbidden()
+  // A meeting still to come: its attendees hear it is off (with the .ics cancellation).
+  await tellDeleted(ctx, meeting)
   const current = await tx.select({ id: agendaItems.discussionId }).from(agendaItems).where(eq(agendaItems.agendaId, id))
   const legacy = await tx.select({ id: discussions.id }).from(discussions).where(eq(discussions.agendaId, id))
   const rows = await lockDiscussions(tx, [...new Set([...current, ...legacy].map((c) => c.id))])

@@ -1,4 +1,11 @@
 import { z } from 'zod'
+import {
+  MeetingAttendee,
+  MeetingCreate,
+  MeetingResponse,
+  MeetingState,
+  MeetingVisibility,
+} from './meetings.js'
 import { Priority } from './work.js'
 
 const uuid = z.string().uuid()
@@ -131,12 +138,35 @@ export const Agenda = z.object({
   id: uuid,
   title: z.string(),
   meetingAt: z.string(),
+  /** The end (1.68.0); agendas before it last `MEETING_MINUTES_DEFAULT`. */
+  endsAt: z.string().default(""),
   createdById: uuid,
+  createdByName: z.string().nullable().default(null),
   /** Who chairs it (1.58): the creator unless an agenda editor named another member of staff; null if they left. */
   chairId: uuid.nullable().default(null),
   chairName: z.string().nullable().default(null),
-  /** Who is invited (1.58). */
-  attendees: z.array(z.object({ id: uuid, name: z.string() })).default([]),
+  /** Who is invited (1.58), with their role and answer (1.68.0). The chair is listed too. */
+  attendees: z.array(MeetingAttendee).default([]),
+  /** Meeting fields (1.68.0). */
+  projectId: uuid.nullable().default(null),
+  projectName: z.string().nullable().default(null),
+  location: z.string().default(""),
+  onlineUrl: z.string().nullable().default(null),
+  description: z.string().default(""),
+  extraPoints: z.array(z.string()).default([]),
+  generalNotes: z.string().default(""),
+  state: MeetingState.default("scheduled"),
+  visibility: MeetingVisibility.default("staff"),
+  reminderMinutes: z.array(z.number().int()).default([15]),
+  /** The caller's own answer, null when not invited. */
+  myResponse: MeetingResponse.nullable().default(null),
+  /** Whether the caller may edit the meeting (creator, chair, PM of its project, admin). */
+  canEdit: z.boolean().default(false),
+  /**
+   * Only the title, time and attendees (review M1): a project meeting seen by staff outside the project. Its place,
+   * online link, description, minutes, other points, project and topics are left out.
+   */
+  limited: z.boolean().default(false),
   items: z.array(
     z.object({
       discussionId: uuid,
@@ -156,13 +186,8 @@ export const Agenda = z.object({
 })
 export type Agenda = z.infer<typeof Agenda>
 
-export const AgendaCreate = z.object({
-  title: z.string().trim().min(1).max(200),
-  meetingAt: z.string().datetime({ offset: true }),
-  attendeeIds: z.array(uuid).max(100).default([]),
-  /** The chair (1.58); the creator when left out. */
-  chairId: uuid.optional(),
-})
+/** A new meeting (1.68.0: any member of staff books one, D9). */
+export const AgendaCreate = MeetingCreate
 export type AgendaCreate = z.infer<typeof AgendaCreate>
 
 /** `PUT /agendas/:id/chair` (1.58): names the meeting's chair (a member of staff). */
@@ -172,6 +197,12 @@ export type AgendaChairPut = z.infer<typeof AgendaChairPut>
 export const AgendaItemsPut = z.object({ discussionIds: z.array(uuid).max(50) })
 export type AgendaItemsPut = z.infer<typeof AgendaItemsPut>
 
-/** `GET /agendas/permissions`: whether the caller may create and edit agendas. */
-export const AgendaPermissions = z.object({ canEdit: z.boolean() })
+/**
+ * `GET /agendas/permissions`: `canCreate`, whether the caller may book a meeting (any member of staff, 1.68.0)
+ * `canEdit`, whether they edit meetings they did not create (admins, PMs of any project).
+ */
+export const AgendaPermissions = z.object({
+  canEdit: z.boolean(),
+  canCreate: z.boolean().default(true),
+})
 export type AgendaPermissions = z.infer<typeof AgendaPermissions>

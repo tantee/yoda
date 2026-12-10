@@ -617,7 +617,13 @@ async function main(): Promise<void> {
       .returning()
     PR[p.key] = row!.id
     PROJECT_PM[row!.id] = p.pm
-    await db.insert(projectMembers).values(p.members.map(([u, roles]) => ({ projectId: row!.id, personId: P[u]!.id, roles })))
+    await db.insert(projectMembers).values(
+      p.members.map(([u, roles]) => ({
+        projectId: row!.id,
+        personId: P[u]!.id,
+        roles,
+      })),
+    )
   }
   await db.update(departmentSettings).set({ aiBudgetUsd: '20.00', updatedBy: P.somchai!.id }).where(eq(departmentSettings.id, 1))
   // The shared space (งานส่วนกลาง, 1.43.0): every staff member, admins as its coordinators.
@@ -1119,11 +1125,29 @@ async function main(): Promise<void> {
 
   // Agenda: next Monday 10:00 Bangkok, with two discussions scheduled.
   const nextMonday = new Date(now)
-  nextMonday.setUTCDate(nextMonday.getUTCDate() + ((8 - nextMonday.getUTCDay()) % 7 || 7))
+  nextMonday.setUTCDate(
+    nextMonday.getUTCDate() + ((8 - nextMonday.getUTCDay()) % 7 || 7),
+  )
   nextMonday.setUTCHours(3, 0, 0, 0)
-  const agendaId = await work('somchai', (ctx) => createAgenda(ctx.tx, me('somchai'), { title: 'ประชุมทีม IT ประจำสัปดาห์', meetingAt: nextMonday.toISOString() }))
-  await work('somchai', (ctx) => putAgendaItems(ctx, me('somchai'), agendaId, { discussionIds: [dOt, dSms] }))
-  const pastAgenda = await work('somchai', (ctx) => createAgenda(ctx.tx, me('somchai'), { title: 'ประชุมทบทวนสถาปัตยกรรม', meetingAt: daysAgo(6).toISOString() }))
+  const agendaId = await work('somchai', (ctx) =>
+    createAgenda(ctx, me('somchai'), {
+      title: 'ประชุมทีม IT ประจำสัปดาห์',
+      meetingAt: nextMonday.toISOString(),
+      location: 'ห้องประชุม 2',
+      attendeeIds: [],
+    }),
+  )
+  await work('somchai', (ctx) =>
+    putAgendaItems(ctx, me('somchai'), agendaId, {
+      discussionIds: [dOt, dSms],
+    }),
+  )
+  const pastAgenda = await work('somchai', (ctx) =>
+    createAgenda(ctx, me('somchai'), {
+      title: 'ประชุมทบทวนสถาปัตยกรรม',
+      meetingAt: daysAgo(6).toISOString(),
+    }),
+  )
   void pastAgenda
   void dDw
   void dLab
@@ -1253,9 +1277,29 @@ async function main(): Promise<void> {
   await db.execute(sql`update notifications set read_at = now() where created_at < now() - interval '2 days' and read_at is null`)
 
   // Notification channel settings and prefs.
-  await db.update(notificationChannelSettings).set({ emailEnabled: true, lineEnabled: true, telegramEnabled: true, updatedBy: P.somchai!.id }).where(eq(notificationChannelSettings.id, 1))
-  await db.insert(notificationPrefs).values({ personId: P.somchai!.id, kinds: { task_assigned: ['email', 'telegram'], budget_alert: ['email'], discussion: ['telegram'] } as never })
-  await db.insert(channelLinks).values({ personId: P.somchai!.id, channel: 'line', externalId: 'Udemo0000000000000000000000000001', linkedAt: daysAgo(20) })
+  await db
+    .update(notificationChannelSettings)
+    .set({
+      emailEnabled: true,
+      lineEnabled: true,
+      telegramEnabled: true,
+      updatedBy: P.somchai!.id,
+    })
+    .where(eq(notificationChannelSettings.id, 1))
+  await db.insert(notificationPrefs).values({
+    personId: P.somchai!.id,
+    kinds: {
+      task_assigned: ['email', 'telegram'],
+      budget_alert: ['email'],
+      discussion: ['telegram'],
+    } as never,
+  })
+  await db.insert(channelLinks).values({
+    personId: P.somchai!.id,
+    channel: 'line',
+    externalId: 'Udemo0000000000000000000000000001',
+    linkedAt: daysAgo(20),
+  })
 
   // Back-date ------------------------------------------------------------------
   await backdate()

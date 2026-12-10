@@ -1,16 +1,37 @@
 <script setup lang="ts">
-import type { Agenda, Discussion } from '@yoda/shared'
+import type { Agenda, Discussion, MeetingResponse } from '@yoda/shared'
 import { moveItem } from '~/utils/agendas'
 import { briefFailKey } from '~/utils/discussions'
+import { RESPONSE_COLOR, timeRange } from '~/utils/meetings'
+
+/**
+ * การประชุม (1.58, 1.68.0): a meeting's page. รายละเอียด (time, place, link, people and their answers, my answer),
+ * วาระ (topics and other points), สไลด์, บันทึกการประชุม (minutes; the runner can draft them) and ผลลัพธ์ (actions).
+ * Who edits: its creator, chair, the PMs of its project (any PM for a department meeting) and admins.
+ */
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const api = useApi()
 const id = route.params.id as string
-const canEdit = useCanEditAgendas()
+const TABS = ['details', 'agenda', 'slides', 'minutes', 'outcomes'] as const
+type Tab = (typeof TABS)[number]
+const tab = ref<Tab>(TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'details')
+watch(tab, v => router.replace({ query: { ...route.query, tab: v === 'details' ? undefined : v } }))
 
 const agenda = ref<Agenda | null>(null)
+// A project meeting seen from outside its project: the details tab only (title, time, attendees).
+const shownTabs = computed<readonly Tab[]>(() => (agenda.value?.limited ? ['details'] : TABS))
+watch(shownTabs, (v) => { if (!v.includes(tab.value)) tab.value = 'details' })
+const canEdit = computed(() => !!agenda.value?.canEdit && agenda.value.state !== 'cancelled')
+const editOpen = ref(false)
+const cancelOpen = ref(false)
+const cancelReason = ref('')
+const cancelError = ref('')
+const notes = ref('')
+const notesSaved = ref(false)
+const answerComment = ref('')
 useBreadcrumb(() => (agenda.value ? [{ label: agenda.value.title }] : []))
 const full = ref<Record<string, Discussion>>({})
 const candidates = ref<Discussion[]>([])
@@ -25,7 +46,7 @@ const busy = ref(false)
 const deleteOpen = ref(false)
 const addId = ref<string | null>(null)
 
-const { dateTimeLong: fmt } = useDateFormat()
+const { dateTimeLong: fmt, date: fmtDate } = useDateFormat()
 const ids = computed(() => agenda.value?.items.map(i => i.discussionId) ?? [])
 /** The projects of the agenda's discussions: where a runner task about the meeting may run. */
 const agendaProjects = computed(() => {
@@ -43,11 +64,12 @@ async function load() {
     const a = await api<Agenda>(`/agendas/${id}`)
     if (mine !== seq) return
     agenda.value = a
+    if (!notesDirty.value) notes.value = a.generalNotes
     loadError.value = ''
     const details = await Promise.all(a.items.map(i => api<Discussion>(`/discussions/${i.discussionId}`).catch(() => null)))
     if (mine !== seq) return
     full.value = Object.fromEntries(details.filter((x): x is Discussion => !!x).map(x => [x.id, x]))
-    if (canEdit.value) candidates.value = await api<Discussion[]>('/discussions', { query: { state: 'open' } })
+    if (a.canEdit) candidates.value = await api<Discussion[]>('/discussions', { query: { state: 'open' } })
   } catch (e) {
     if (mine !== seq) return
     notFound.value = !agenda.value && errorKey(e) === 'errors.notFound'
@@ -64,9 +86,6 @@ onBeforeUnmount(() => {
   if (timer) clearTimeout(timer)
 })
 onMounted(load)
-watch(canEdit, (v) => {
-  if (v) loadSoon()
-})
 useLiveEvents((e) => {
   if (e.type.startsWith('discussion.')) loadSoon()
 }, loadSoon)
@@ -125,6 +144,67 @@ async function meetingPptx() {
     error.value = t((e as { key?: string }).key ?? 'errors.generic')
   }
 }
+const notesDirty = computed(() => !!agenda.value && notes.value !== agenda.value.generalNotes)
+async function patch(body: Record<string, unknown>) {
+  busy.value = true
+  error.value = ''
+  try {
+    agenda.value = await api<Agenda>(`/agendas/${id}`, { method: 'PATCH', body })
+    return true
+  } catch (e) {
+    error.value = t(errorKey(e))
+    return false
+  } finally {
+    busy.value = false
+  }
+}
+async function saveNotes() {
+  notesSaved.value = false
+  if (await patch({ generalNotes: notes.value })) notesSaved.value = true
+}
+async function answer(response: Exclude<MeetingResponse, 'pending'>) {
+  busy.value = true
+  error.value = ''
+  try {
+    agenda.value = await api<Agenda>(`/agendas/${id}/response`, { method: 'POST', body: { response, comment: answerComment.value.trim() } })
+  } catch (e) {
+    error.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
+function openCancel() {
+  cancelReason.value = ''
+  cancelError.value = ''
+  cancelOpen.value = true
+}
+async function cancelMeeting() {
+  busy.value = true
+  cancelError.value = ''
+  try {
+    agenda.value = await api<Agenda>(`/agendas/${id}/cancel`, { method: 'POST', body: { reason: cancelReason.value.trim() } })
+    cancelOpen.value = false
+  } catch (e) {
+    cancelError.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
+async function downloadIcs() {
+  error.value = ''
+  try {
+    await downloadPath(`/agendas/${id}/meeting.ics`, `${(agenda.value?.title ?? 'meeting').slice(0, 80)}.ics`)
+  } catch (e) {
+    error.value = t((e as { key?: string }).key ?? 'errors.generic')
+  }
+}
+const invited = computed(() => !!agenda.value?.myResponse)
+const when = computed(() => (agenda.value ? `${fmtDate(agenda.value.meetingAt)} ${timeRange({ start: agenda.value.meetingAt, end: agenda.value.endsAt || null, allDay: false })}` : ''))
+const counts = computed(() => {
+  const c = { accepted: 0, tentative: 0, declined: 0, pending: 0 }
+  for (const a of agenda.value?.attendees ?? []) c[a.response]++
+  return c
+})
 const totalMinutes = computed(() => agenda.value?.items.reduce((n, i) => n + (i.minutesAllowed ?? 0), 0) ?? 0)
 function openDelete() {
   deleteError.value = ''
@@ -158,28 +238,85 @@ async function deleteAgenda() {
       <div class="no-print">
         <PageHeader :title="agenda.title">
           <template #actions>
-            <v-btn variant="outlined" prepend-icon="mdi-printer-outline" data-testid="print-btn" @click="printPage">{{ t('discussions.agenda.print') }}</v-btn>
-            <v-btn variant="outlined" prepend-icon="mdi-microsoft-powerpoint" :disabled="!agenda.items.length" data-testid="meeting-pptx" @click="meetingPptx">PPTX</v-btn>
-            <v-btn variant="outlined" prepend-icon="mdi-presentation" :to="`/agendas/${id}/present`" :disabled="!agenda.items.length" data-testid="present-btn">{{ t('discussions.agenda.present') }}</v-btn>
-            <v-btn color="primary" prepend-icon="mdi-play" :to="`/agendas/${id}/slides`" :disabled="!agenda.items.length" data-testid="meeting-slides">{{ t('deck.meetingDeck') }}</v-btn>
-            <v-menu v-if="canEdit" location="bottom end">
+            <v-btn v-if="agenda.onlineUrl && agenda.state !== 'cancelled'" color="primary" prepend-icon="mdi-video-outline" :href="agenda.onlineUrl" target="_blank" rel="noopener noreferrer" data-testid="meeting-join">{{ t('meetings.join') }}</v-btn>
+            <v-btn v-if="canEdit" variant="outlined" prepend-icon="mdi-pencil-outline" data-testid="meeting-edit" @click="editOpen = true">{{ t('meetings.edit') }}</v-btn>
+            <v-menu location="bottom end">
               <template #activator="{ props: act }">
                 <v-btn v-bind="act" icon="mdi-dots-horizontal" variant="outlined" size="small" :aria-label="t('discussions.more')" :title="t('discussions.more')" data-testid="agenda-more" />
               </template>
               <v-list density="compact">
-                <v-list-item base-color="error" prepend-icon="mdi-delete-outline" :title="t('discussions.agenda.deleteMenu')" data-testid="agenda-delete" @click="openDelete" />
+                <v-list-item prepend-icon="mdi-calendar-export-outline" :title="t('meetings.ics')" data-testid="meeting-ics" @click="downloadIcs" />
+                <v-list-item prepend-icon="mdi-printer-outline" :title="t('discussions.agenda.print')" data-testid="print-btn" @click="printPage" />
+                <template v-if="canEdit">
+                  <v-divider class="my-1" />
+                  <v-list-item prepend-icon="mdi-calendar-remove-outline" :title="t('meetings.cancelMenu')" data-testid="meeting-cancel" @click="openCancel" />
+                </template>
+                <v-list-item v-if="agenda.canEdit" base-color="error" prepend-icon="mdi-delete-outline" :title="t('discussions.agenda.deleteMenu')" data-testid="agenda-delete" @click="openDelete" />
               </v-list>
             </v-menu>
           </template>
           <template #meta>
-            <span data-testid="agenda-when"><v-icon icon="mdi-calendar-clock-outline" size="16" aria-hidden="true" /> {{ fmt(agenda.meetingAt) }}</span>
-            <span>{{ t('discussions.agenda.items', { n: agenda.items.length }) }}</span>
-            <span v-if="totalMinutes"><v-icon icon="mdi-timer-outline" size="16" aria-hidden="true" /> {{ t('topicAgenda.totalMinutes', { n: totalMinutes }) }}</span>
-            <span v-if="agenda.attendees?.length" data-testid="agenda-attendees-list"><v-icon icon="mdi-account-group-outline" size="16" aria-hidden="true" /> {{ agenda.attendees.map(a => a.name).join(', ') }}</span>
+            <span data-testid="agenda-when"><v-icon icon="mdi-calendar-clock-outline" size="16" aria-hidden="true" /> {{ when }}</span>
+            <span v-if="agenda.location"><v-icon icon="mdi-map-marker-outline" size="16" aria-hidden="true" /> {{ agenda.location }}</span>
+            <span v-if="agenda.projectName"><v-icon icon="mdi-folder-outline" size="16" aria-hidden="true" /> {{ agenda.projectName }}</span>
+            <span v-if="agenda.visibility === 'private'"><v-icon icon="mdi-lock-outline" size="16" aria-hidden="true" /> {{ t('meetings.privateShort') }}</span>
+            <v-chip v-if="agenda.state !== 'scheduled'" size="x-small" variant="tonal" :color="agenda.state === 'cancelled' ? 'error' : 'success'" data-testid="meeting-state">{{ t(`meetings.state.${agenda.state}`) }}</v-chip>
+          </template>
+          <template #tabs>
+            <v-tabs v-model="tab" density="compact" color="primary" show-arrows data-testid="meeting-tabs">
+              <v-tab v-for="k in shownTabs" :key="k" :value="k" :data-testid="`tab-${k}`">{{ t(`meetings.tabs.${k}`) }}</v-tab>
+            </v-tabs>
           </template>
         </PageHeader>
+        <v-alert v-if="agenda.limited" type="info" variant="tonal" density="compact" class="mb-4" data-testid="meeting-limited">{{ t('meetings.limitedNote') }}</v-alert>
+        <v-alert v-if="agenda.state === 'cancelled'" type="error" variant="tonal" density="compact" class="mb-4" data-testid="meeting-cancelled">{{ t('meetings.cancelledNote') }}</v-alert>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" data-testid="action-error">{{ error }}</v-alert>
 
+        <!-- รายละเอียด -->
+        <template v-if="tab === 'details'">
+          <v-card v-if="invited && agenda.state !== 'cancelled'" class="mb-4" data-testid="meeting-rsvp">
+            <div class="card-head"><h2>{{ t('meetings.myAnswer') }}</h2><v-chip size="small" variant="tonal" :color="RESPONSE_COLOR[agenda.myResponse!]">{{ t(`meetings.response.${agenda.myResponse}`) }}</v-chip></div>
+            <div class="card-body mtg-rsvp">
+              <v-text-field v-model="answerComment" :label="t('meetings.answerComment')" maxlength="500" density="compact" hide-details data-testid="rsvp-comment" />
+              <div class="mtg-rsvp__btns">
+                <v-btn color="success" variant="tonal" prepend-icon="mdi-check" :loading="busy" data-testid="rsvp-accepted" @click="answer('accepted')">{{ t('meetings.answer.accepted') }}</v-btn>
+                <v-btn color="warning" variant="tonal" prepend-icon="mdi-help" :disabled="busy" data-testid="rsvp-tentative" @click="answer('tentative')">{{ t('meetings.answer.tentative') }}</v-btn>
+                <v-btn color="error" variant="tonal" prepend-icon="mdi-close" :disabled="busy" data-testid="rsvp-declined" @click="answer('declined')">{{ t('meetings.answer.declined') }}</v-btn>
+              </div>
+            </div>
+          </v-card>
+          <v-card class="mb-4" data-testid="meeting-details">
+            <div class="card-head"><h2>{{ t('meetings.tabs.details') }}</h2></div>
+            <dl class="card-body mtg-dl">
+              <dt>{{ t('meetings.when') }}</dt><dd>{{ when }}</dd>
+              <template v-if="agenda.location"><dt>{{ t('meetings.location') }}</dt><dd>{{ agenda.location }}</dd></template>
+              <template v-if="agenda.onlineUrl"><dt>{{ t('meetings.onlineUrl') }}</dt><dd><a :href="agenda.onlineUrl" target="_blank" rel="noopener noreferrer">{{ agenda.onlineUrl }}</a></dd></template>
+              <dt>{{ t('meetings.chair') }}</dt><dd>{{ agenda.chairName ?? '—' }}</dd>
+              <template v-if="agenda.description"><dt>{{ t('meetings.description') }}</dt><dd class="pre">{{ agenda.description }}</dd></template>
+              <dt>{{ t('meetings.reminders') }}</dt><dd>{{ agenda.reminderMinutes.map(m => (m >= 60 ? t('meetings.reminderHours', { n: m / 60 }) : t('meetings.reminderMinutes', { n: m }))).join(', ') || '—' }}</dd>
+            </dl>
+          </v-card>
+          <v-card data-testid="meeting-people">
+            <div class="card-head">
+              <h2>{{ t('meetings.attendees') }}<span class="count-pill ml-2">{{ agenda.attendees.length }}</span></h2>
+              <span class="text-caption text-medium-emphasis">{{ t('meetings.counts', counts) }}</span>
+            </div>
+            <ul class="mtg-people" data-testid="agenda-attendees-list">
+              <li v-for="p in agenda.attendees" :key="p.id">
+                <span class="mtg-people__name">{{ p.name }}<span v-if="p.role !== 'required'" class="text-caption text-medium-emphasis"> · {{ t(`meetings.role.${p.role}`) }}</span></span>
+                <span v-if="p.comment" class="text-caption text-medium-emphasis mtg-people__comment">“{{ p.comment }}”</span>
+                <v-chip size="x-small" variant="tonal" :color="RESPONSE_COLOR[p.response]">{{ t(`meetings.response.${p.response}`) }}</v-chip>
+              </li>
+            </ul>
+          </v-card>
+        </template>
+
+        <!-- วาระ -->
+        <template v-if="tab === 'agenda'">
+        <v-card v-if="agenda.extraPoints.length" class="mb-4" data-testid="meeting-extra">
+          <div class="card-head"><h2>{{ t('meetings.extraPoints') }}</h2></div>
+          <ol class="card-body mtg-extra"><li v-for="(x, i) in agenda.extraPoints" :key="i">{{ x }}</li></ol>
+        </v-card>
         <v-card class="agenda-card">
           <div class="card-head">
             <h2>{{ t('discussions.agenda.itemsTitle') }}</h2>
@@ -245,14 +382,62 @@ async function deleteAgenda() {
             <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="!addId" :loading="busy" data-testid="add-btn" @click="add">{{ t('discussions.agenda.addAction') }}</v-btn>
           </div>
         </v-card>
-        <DiscussionsMeetingActions v-if="viewer?.isStaff" class="mt-6" :agenda-id="id" />
-        <AgentAgendaTasks v-if="viewer?.isStaff" class="mt-6" :agenda-id="id" :projects="agendaProjects" />
+        </template>
+
+        <!-- สไลด์ -->
+        <v-card v-if="tab === 'slides'" data-testid="meeting-slides-tab">
+          <div class="card-head"><h2>{{ t('meetings.tabs.slides') }}</h2></div>
+          <div class="card-body">
+            <div class="mtg-slide-btns mb-3">
+              <v-btn color="primary" prepend-icon="mdi-play" :to="`/agendas/${id}/slides`" :disabled="!agenda.items.length" data-testid="meeting-slides">{{ t('deck.meetingDeck') }}</v-btn>
+              <v-btn variant="outlined" prepend-icon="mdi-presentation" :to="`/agendas/${id}/present`" :disabled="!agenda.items.length" data-testid="present-btn">{{ t('discussions.agenda.present') }}</v-btn>
+              <v-btn variant="outlined" prepend-icon="mdi-microsoft-powerpoint" :disabled="!agenda.items.length" data-testid="meeting-pptx" @click="meetingPptx">PPTX</v-btn>
+            </div>
+            <p v-if="!agenda.items.length" class="text-body-2 text-medium-emphasis mb-0">{{ t('meetings.noSlides') }}</p>
+            <ul v-else class="mtg-decks">
+              <li v-for="(it, i) in agenda.items" :key="it.agendaItemId">
+                <span class="tabular-nums text-medium-emphasis">{{ i + 1 }}.</span>
+                <span class="mtg-decks__q">{{ it.question }}</span>
+                <NuxtLink :to="`/agenda-items/${it.agendaItemId}/deck`" class="text-body-2">{{ it.deckState === 'pending' ? t('deck.preparing') : t('deck.open') }}</NuxtLink>
+              </li>
+            </ul>
+          </div>
+        </v-card>
+
+        <!-- บันทึกการประชุม -->
+        <template v-if="tab === 'minutes'">
+          <v-card class="mb-4" data-testid="meeting-minutes">
+            <div class="card-head">
+              <h2>{{ t('meetings.minutes') }}</h2>
+              <span v-if="notesSaved && !notesDirty" class="text-caption text-medium-emphasis d-flex align-center ga-1"><v-icon icon="mdi-check" size="14" color="success" aria-hidden="true" />{{ t('notifications.settings.saved') }}</span>
+            </div>
+            <div class="card-body">
+              <p class="text-body-2 text-medium-emphasis">{{ t('meetings.minutesHint') }}</p>
+              <v-textarea v-model="notes" :label="t('meetings.minutes')" :readonly="!canEdit" rows="6" auto-grow maxlength="50000" data-testid="minutes-text" />
+              <v-btn v-if="canEdit" color="primary" :disabled="!notesDirty" :loading="busy" data-testid="minutes-save" @click="saveNotes">{{ t('common.save') }}</v-btn>
+            </div>
+          </v-card>
+          <v-card v-if="agenda.items.length" class="mb-4">
+            <div class="card-head"><h2>{{ t('meetings.topicMinutes') }}</h2></div>
+            <ul class="mtg-decks card-body">
+              <li v-for="(it, i) in agenda.items" :key="it.agendaItemId">
+                <span class="tabular-nums text-medium-emphasis">{{ i + 1 }}.</span>
+                <NuxtLink :to="`/agenda-items/${it.agendaItemId}`" class="row-link mtg-decks__q">{{ it.question }}</NuxtLink>
+                <v-chip v-if="it.outcome" size="x-small" variant="tonal">{{ t(`topicAgenda.outcome.${it.outcome}`) }}</v-chip>
+              </li>
+            </ul>
+          </v-card>
+          <AgentAgendaTasks v-if="viewer?.isStaff" :agenda-id="id" :projects="agendaProjects" />
+        </template>
+
+        <!-- ผลลัพธ์ -->
+        <DiscussionsMeetingActions v-if="tab === 'outcomes' && viewer?.isStaff" :agenda-id="id" />
       </div>
 
       <!-- Printable layout: shown only when printing. -->
       <div class="print-only agenda-print" data-testid="print-layout">
         <h1>{{ agenda.title }}</h1>
-        <p>{{ fmt(agenda.meetingAt) }}</p>
+        <p>{{ when }}<template v-if="agenda.location"> · {{ agenda.location }}</template></p>
         <section v-for="(it, i) in agenda.items" :key="it.discussionId" class="print-item">
           <h2>{{ i + 1 }}. {{ it.question }}</h2>
           <p class="meta">{{ it.projectName ?? t('discussions.department') }} · {{ t(`priority.${it.priority}`) }}</p>
@@ -279,6 +464,16 @@ async function deleteAgenda() {
         </section>
       </div>
 
+      <MeetingsMeetingDialog v-model="editOpen" :agenda="agenda" @saved="a => { agenda = a; load() }" />
+      <AppDialog v-model="cancelOpen" :title="t('meetings.cancelTitle', { title: agenda.title })" size="confirm" :busy="busy" data-testid="meeting-cancel-dialog">
+        <p class="text-body-2">{{ t('meetings.cancelText') }}</p>
+        <v-text-field v-model="cancelReason" :label="t('meetings.cancelReason')" maxlength="500" data-testid="meeting-cancel-reason" />
+        <v-alert v-if="cancelError" type="error" variant="tonal" density="compact">{{ cancelError }}</v-alert>
+        <template #actions>
+          <v-btn variant="text" :disabled="busy" autofocus @click="cancelOpen = false">{{ t('common.close') }}</v-btn>
+          <v-btn color="error" variant="flat" :loading="busy" data-testid="meeting-cancel-confirm" @click="cancelMeeting">{{ t('meetings.cancelConfirm') }}</v-btn>
+        </template>
+      </AppDialog>
       <ConfirmDialog
         v-model="deleteOpen"
         :title="t('discussions.agenda.deleteTitle', { title: agenda.title })"
@@ -297,6 +492,28 @@ async function deleteAgenda() {
 
 <style scoped>
 .agenda-items { list-style: none; margin: 0; padding: 0; }
+.mtg-rsvp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.mtg-rsvp > .v-input { flex: 1 1 240px; }
+.mtg-rsvp__btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.mtg-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+.mtg-dl dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.mtg-dl dd { margin: 0; overflow-wrap: anywhere; }
+.mtg-dl .pre, .pre { white-space: pre-wrap; }
+.mtg-people, .mtg-decks { list-style: none; margin: 0; padding: 0; }
+.mtg-people li { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.mtg-people li:first-child { border-top: 0; }
+.mtg-people__name { flex: 1 1 auto; min-width: 0; }
+.mtg-people__comment { flex: 0 1 40%; overflow-wrap: anywhere; }
+.mtg-decks li { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.mtg-decks__q { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.mtg-slide-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.mtg-extra { margin: 0; padding-left: 36px; }
+@media (max-width: 599px) {
+  .mtg-dl { grid-template-columns: 1fr; gap: 2px; }
+  .mtg-dl dd { margin-bottom: 6px; }
+  .mtg-people li { flex-wrap: wrap; }
+  .mtg-people__comment { flex-basis: 100%; order: 3; }
+}
 .agenda-item { display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 12px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); background: rgb(var(--v-theme-surface)); }
 .agenda-item:first-child { border-top: 0; }
 .agenda-item__handle[draggable='true'] { cursor: grab; }

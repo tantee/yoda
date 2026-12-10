@@ -24,7 +24,7 @@ const statusError = ref('')
 const knowledgeTotal = ref<number | null>(null)
 /** Bumped by the overdue KPI: the work items tab turns its overdue filter on. */
 const overdueRequest = ref(0)
-const TABS = ['status', 'items', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'time'] as const
+const TABS = ['status', 'items', 'calendar', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'time'] as const
 // Only staff reach project pages (a staff path), so the status tab is the default.
 const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
 const statusTab = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
@@ -187,6 +187,7 @@ useLiveEvents((e) => {
               {{ t('projects.tabs.items') }}<span v-if="activeItems !== null" class="count-pill ml-2">{{ activeItems }}</span>
             </v-tab>
             <template v-if="!shared">
+              <v-tab value="calendar" data-testid="tab-calendar">{{ t('projects.tabs.calendar') }}</v-tab>
               <v-tab value="streams" data-testid="tab-streams">{{ t('projects.tabs.streams') }}</v-tab>
               <v-tab value="releases" data-testid="tab-releases">{{ t('projects.tabs.releases') }}</v-tab>
             </template>
@@ -237,6 +238,9 @@ useLiveEvents((e) => {
             @create="createOpen = true"
             @retry="loadItems"
           />
+        </v-window-item>
+        <v-window-item value="calendar">
+          <MeetingsCalendarView v-if="tab === 'calendar' && !shared" scope="project" :project-id="id" />
         </v-window-item>
         <v-window-item value="streams">
           <ProjectStreamsTab v-if="tab === 'streams' && !shared" :project-id="id" :members="project.members" :can-manage="canManage" :me-id="me?.id ?? null" @changed="loadItems" />

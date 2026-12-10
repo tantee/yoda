@@ -30,6 +30,7 @@ import {
   conversations,
   departmentSettings,
   discussions,
+  meetingAttendees,
   messages,
   people,
   projectMembers,
@@ -185,7 +186,8 @@ export async function loadEntries(db: Conn, me: Me, where: SQL, opts: { limit?: 
       agendaTitle: agendas.title,
       agendaCreatedBy: agendas.createdBy,
       agendaChairId: agendas.chairId,
-      agendaAttendeeIds: agendas.attendeeIds,
+      // In that meeting (1.68.0: `meeting_attendees`, not the old `attendee_ids` mirror).
+      agendaIn: sql<boolean>`exists (select 1 from ${meetingAttendees} where ${meetingAttendees.agendaId} = ${agendas.id} and ${meetingAttendees.personId} = ${me.id})`,
     })
     .from(timeEntries)
     .innerJoin(person, eq(person.id, timeEntries.personId))
@@ -197,7 +199,7 @@ export async function loadEntries(db: Conn, me: Me, where: SQL, opts: { limit?: 
   const rows = opts.limit ? await q.limit(opts.limit) : await q
   const labels = await taskLabels(db, rows.flatMap((r) => (r.e.taskId ? [r.e.taskId] : [])))
   const from = editableFrom(opts.settings ?? (await timesheetSettings(db)))
-  return rows.map((r) => toEntry(r.e, me, from, { personName: r.personName, projectName: r.projectName, workItemTitle: r.workItemTitle, agendaTitle: r.agendaTitle !== null && (r.e.personId === me.id || me.isAdmin || r.agendaCreatedBy === me.id || r.agendaChairId === me.id || (r.agendaAttendeeIds ?? []).includes(me.id)) ? r.agendaTitle : null, taskLabel: r.e.taskId ? (labels.get(r.e.taskId) ?? null) : null }))
+  return rows.map((r) => toEntry(r.e, me, from, { personName: r.personName, projectName: r.projectName, workItemTitle: r.workItemTitle, agendaTitle: r.agendaTitle !== null && (r.e.personId === me.id || me.isAdmin || r.agendaCreatedBy === me.id || r.agendaChairId === me.id || !!r.agendaIn) ? r.agendaTitle : null, taskLabel: r.e.taskId ? (labels.get(r.e.taskId) ?? null) : null }))
 }
 
 type Names = { personName: string; projectName: string | null; workItemTitle: string | null; agendaTitle: string | null; taskLabel: string | null }
@@ -268,8 +270,11 @@ export async function resolveLinks(db: Conn, me: Me, input: Partial<Links>, opts
     if (opts.ai && p.noAi) throw refused('not_available')
   }
   if (agendaId) {
-    const [a] = await db.select({ createdBy: agendas.createdBy, chairId: agendas.chairId, attendeeIds: agendas.attendeeIds }).from(agendas).where(eq(agendas.id, agendaId))
-    if (!a || !(me.isAdmin || a.createdBy === me.id || a.chairId === me.id || a.attendeeIds.includes(me.id))) throw refused('invalid_link')
+    const [a] = await db
+      .select({ createdBy: agendas.createdBy, chairId: agendas.chairId, inIt: sql<boolean>`exists (select 1 from ${meetingAttendees} where ${meetingAttendees.agendaId} = ${agendas.id} and ${meetingAttendees.personId} = ${me.id})` })
+      .from(agendas)
+      .where(eq(agendas.id, agendaId))
+    if (!a || !(me.isAdmin || a.createdBy === me.id || a.chairId === me.id || a.inIt)) throw refused('invalid_link')
     // A meeting with a topic of a "do not send to AI" project is withheld from the chat as a whole (its title too).
     if (opts.ai && (await noAiAgendas(db, [agendaId])).size) throw refused('not_available')
   }
@@ -277,19 +282,27 @@ export async function resolveLinks(db: Conn, me: Me, input: Partial<Links>, opts
 }
 
 /**
- * Meetings withheld from the AI: a meeting has no project of its own, so it is withheld when any of its topics belongs
- * to a project marked "do not send to AI" (its title, and rows linked to it, never reach the model).
+ * Meetings withheld from the AI: a meeting of a project marked "do not send to AI" (1.68.0), or one with any topic of
+ * such a project (its title, and rows linked to it, never reach the model).
  */
-export async function noAiAgendas(db: Conn, agendaIds: (string | null | undefined)[]): Promise<Set<string>> {
+export async function noAiAgendas(
+  db: Conn,
+  agendaIds: (string | null | undefined)[],
+): Promise<Set<string>> {
   const ids = [...new Set(agendaIds.filter((x): x is string => !!x))]
   if (!ids.length) return new Set()
-  const rows = await db
+  const byTopic = await db
     .selectDistinct({ id: agendaItems.agendaId })
     .from(agendaItems)
     .innerJoin(discussions, eq(discussions.id, agendaItems.discussionId))
     .innerJoin(projects, eq(projects.id, discussions.projectId))
     .where(and(inArray(agendaItems.agendaId, ids), eq(projects.noAi, true)))
-  return new Set(rows.map((r) => r.id))
+  const byProject = await db
+    .select({ id: agendas.id })
+    .from(agendas)
+    .innerJoin(projects, eq(projects.id, agendas.projectId))
+    .where(and(inArray(agendas.id, ids), eq(projects.noAi, true)))
+  return new Set([...byTopic, ...byProject].map((r) => r.id))
 }
 
 function checkTimes(start: string | null | undefined, end: string | null | undefined): void {
@@ -523,8 +536,20 @@ async function ownerAsMe(db: Conn, personId: string): Promise<Me> {
 
 // ---- audit (D12) ----
 
-export async function audit(db: Conn, actorId: string, subjectId: string, action: TimesheetAuditAction, more: { entryId?: string; detail?: Record<string, unknown> } = {}): Promise<void> {
-  await db.insert(timesheetAudit).values({ actorId, subjectId, action, entryId: more.entryId ?? null, detail: more.detail ?? {} })
+export async function audit(
+  db: Conn,
+  actorId: string,
+  subjectId: string,
+  action: TimesheetAuditAction,
+  more: { entryId?: string; detail?: Record<string, unknown> } = {},
+): Promise<void> {
+  await db.insert(timesheetAudit).values({
+    actorId,
+    subjectId,
+    action,
+    entryId: more.entryId ?? null,
+    detail: more.detail ?? {},
+  })
 }
 
 /**
