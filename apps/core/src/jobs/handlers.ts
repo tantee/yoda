@@ -1,7 +1,7 @@
 import { resumeStepRun } from '../ai/step-jobs.js'
 import { staleWaits, trimStepLogs } from '../ai/steps.js'
 import type { AppDeps } from '../app.js'
-import { runPhasePlan, runPhaseSync } from '../work/phases.js'
+import { runPhasePlan, runPhaseSync, runRepoScope } from '../work/phases.js'
 import { runDraft } from '../ai/drafter.js'
 import { runBriefing } from '../work/briefing.js'
 import { runBrief } from '../discussions/brief.js'
@@ -113,6 +113,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('notify-deliver', (run) => deliver(deps, run.id, run))
   await deps.jobs.work('step-suggest', (run) => suggestSteps(deps, run))
   await deps.jobs.work('phase-plan', (run) => runPhasePlan(deps, run))
+  await deps.jobs.work('repo-scope', (run) => runRepoScope(deps, run))
   await deps.jobs.work('phase-sync', (run) => runPhaseSync(deps, run))
   // The phase coordinator, phase A (watch): a tick per item after a phase changes, a sweep every 10 minutes, the digest.
   await deps.jobs.work('coordinator-tick', async (run) => {

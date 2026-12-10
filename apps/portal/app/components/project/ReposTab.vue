@@ -31,6 +31,33 @@ function editProfile(r: Repo) {
   profileOpen.value = true
 }
 const profileSaved = ref(false)
+// 1.67.0: the repository's role in the project (what planning across repositories reads).
+const roleRepo = ref<Repo | null>(null)
+const roleText = ref('')
+const roleBusy = ref(false)
+const roleError = ref('')
+const roleSaved = ref(false)
+const roleOpen = computed({ get: () => !!roleRepo.value, set: (v) => { if (!v) roleRepo.value = null } })
+function editRole(r: Repo) {
+  roleRepo.value = r
+  roleText.value = r.role ?? ''
+  roleError.value = ''
+}
+async function saveRole() {
+  if (!roleRepo.value) return
+  roleBusy.value = true
+  roleError.value = ''
+  try {
+    await api(`/projects/${props.projectId}/repos/${roleRepo.value.id}/role`, { method: 'PUT', body: { role: roleText.value.trim() } })
+    roleRepo.value = null
+    roleSaved.value = true
+    await load()
+  } catch (e) {
+    roleError.value = t(errorKey(e))
+  } finally {
+    roleBusy.value = false
+  }
+}
 
 const code = (e: unknown) => (e as { data?: { error?: string } })?.data?.error
 
@@ -156,7 +183,13 @@ onMounted(() => {
               <v-icon icon="mdi-source-branch" size="14" aria-hidden="true" /> {{ t('gitlab.repos.defaultBranch') }}: {{ r.defaultBranch ?? '—' }}
               <span v-if="several && hostName(r)" class="ml-3" data-testid="repo-host"><v-icon icon="mdi-server-network-outline" size="14" aria-hidden="true" /> {{ hostName(r) }}</span>
             </div>
+            <div class="text-caption mt-1" data-testid="repo-role">
+              <v-icon icon="mdi-tag-outline" size="14" aria-hidden="true" />
+              <span v-if="r.role"> {{ r.role }}</span>
+              <span v-else class="text-medium-emphasis"> {{ t('repoRole.none') }}</span>
+            </div>
           </div>
+          <v-btn v-if="canManage" variant="text" size="small" prepend-icon="mdi-tag-edit-outline" :title="t('repoRole.hint')" data-testid="repo-role-edit" @click="editRole(r)">{{ t('repoRole.edit') }}</v-btn>
           <v-btn
             v-if="canManage"
             variant="text"
@@ -241,6 +274,16 @@ onMounted(() => {
     </v-card>
     <WorkItemImportBranchDialog v-if="canImport" v-model="branchImportOpen" :project-id="projectId" @created="(item) => navigateTo(`/work-items/${item.id}`)" />
     <ProjectDevProfileDialog v-model="profileOpen" :project-id="projectId" :repo="profileRepo" @saved="profileSaved = true; load()" />
+    <AppDialog v-model="roleOpen" :title="t('repoRole.label')" size="form" :busy="roleBusy" data-testid="repo-role-dialog">
+      <p class="text-caption text-medium-emphasis mb-3">{{ roleRepo?.pathWithNamespace }}</p>
+      <v-alert v-if="roleError" type="error" variant="tonal" density="compact" class="mb-3">{{ roleError }}</v-alert>
+      <v-textarea v-model="roleText" :label="t('repoRole.label')" :hint="t('repoRole.hint')" persistent-hint rows="2" auto-grow counter="500" maxlength="500" data-testid="repo-role-input" />
+      <template #actions>
+        <v-btn variant="text" @click="roleRepo = null">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="roleBusy" data-testid="repo-role-save" @click="saveRole">{{ t('repoWork.save') }}</v-btn>
+      </template>
+    </AppDialog>
+    <v-snackbar v-model="roleSaved" :timeout="3000" location="top">{{ t('repoRole.saved') }}</v-snackbar>
     <v-snackbar v-model="profileSaved" :timeout="3000" location="top">{{ t('devProfile.saved') }}</v-snackbar>
   </div>
 </template>

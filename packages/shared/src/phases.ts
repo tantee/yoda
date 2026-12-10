@@ -45,6 +45,11 @@ export const PhaseInput = z.object({
   shipsSeparately: z.boolean().default(false),
   featureFlag: z.string().regex(FEATURE_FLAG).nullable().default(null),
   branchMode: PhaseBranchMode.nullable().default(null),
+  /**
+   * 1.67.0: the repositories the phase changes (ids of the item's repositories). In a work item across several
+   * repositories each phase works exactly one; empty: every repository of the item (one-repository items, as before).
+   */
+  repoIds: z.array(uuid).max(20).default([]),
 })
 export type PhaseInput = z.infer<typeof PhaseInput>
 
@@ -79,6 +84,8 @@ export const PhaseView = z.object({
   state: PhaseShownState,
   wait: PhaseWait.nullable(),
   cancelReason: z.string().nullable(),
+  /** 1.67.0: the repositories it changes (empty: every repository of the item). */
+  repos: z.array(z.object({ id: uuid, path: z.string() })).default([]),
   /** The phase's own work item, once it started. */
   child: z
     .object({
@@ -118,6 +125,8 @@ export const PhasePlanView = z.object({
   canPlan: z.boolean(),
   /** The step's own tasks started without phases: a plan can no longer apply until it is reopened. */
   stepStarted: z.boolean(),
+  /** 1.67.0: the item's repositories (for the phase editor's repository choice), with their scope. */
+  repos: z.array(z.object({ id: uuid, path: z.string(), role: z.string().nullable(), scope: z.enum(['change', 'no_change']).nullable() })).default([]),
 })
 export type PhasePlanView = z.infer<typeof PhasePlanView>
 

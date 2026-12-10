@@ -88,7 +88,8 @@ import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { blockingDefectCount, foundDefects } from '../test-env/defects.js'
 import { getTestEnvironment, NO_TEST_ENVIRONMENT_RESULT } from '../test-env/service.js'
 import { agentTaskSkipped, queueWorkflowAgentTask, skippedResult } from '../agent-tasks/workflow.js'
-import { cancelPhases, finishPhaseItem, maybeStartPlanning, phasedStepComplete, phaseItemPassed, phaseTurn, redoPhases } from './phases.js'
+import { blockingRepos } from './repo-plan.js'
+import { cancelPhases, finishPhaseItem, maybeDecideRepos, maybeStartPlanning, phasedStepComplete, phaseItemPassed, phaseTurn, redoPhases } from './phases.js'
 
 const ACTIVE_STATES: readonly TaskState[] = ACTIVE_TASK_STATES
 const isActive = (state: string) => (ACTIVE_STATES as readonly string[]).includes(state)
@@ -449,6 +450,8 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
       // One that ships on its own goes on through the later steps (QC, acceptance, the release approvals) itself.
       if (item.parentId && step.repeatPerPhase && (await finishPhaseItem(ctx, item)) === 'stop') return
       if (next?.repeatPerPhase && !item.parentId) await maybeStartPlanning(ctx, item)
+      // 1.67.0: a code step without phases on an item linked to several repositories: the AI decides which it needs.
+      else await maybeDecideRepos(ctx, item, next)
       // D14: an item sent back goes on towards the step that sent it without a step-advance proposal (that move was
       // decided when it was sent back). Steps in between whose tasks are still accepted pass at once; an approval in
       // between was superseded, so its step waits for it again.
@@ -1098,6 +1101,12 @@ export async function submitTask(
   await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
 
   if (via && decides) throw invalidState('approval_not_applicable')
+  // 1.67.0: a code change across repositories is done only when every repository it needs has its merge request, or a
+  // person said (with the reason) that it needs no change (repo-plan.ts `blockingRepos`).
+  if (!decides) {
+    const waiting = await reposBlockingCode(tx, item, task)
+    if (waiting.length) throw new HttpError(409, { error: 'invalid_state', reason: 'repos_pending', repos: waiting })
+  }
   if (!decides || result.decision === 'approve') {
     const heads = await reviewedHeads(tx, item, task)
     await acceptTask(ctx, item, task, result, via ? { reason: 'runner_result', payload: { ...heads, ...via } } : { payload: heads })
@@ -1257,6 +1266,17 @@ export async function acceptTaskAsSystem(
  * when the apply was scheduled (`expect`: same assignee, same state, no change since); the caller has checked floors
  * and gates. Returns false (nothing changed) when the task is no longer there to take it.
  */
+/**
+ * 1.67.0: the repositories (paths) a code-change task waits for before it may be done: across repositories, each one
+ * the work needs without its merge request or a person's "no change" (repo-plan.ts `blockingRepos`). Empty for any
+ * other task.
+ */
+export async function reposBlockingCode(tx: Tx, item: WorkItemRow, task: TaskRow): Promise<string[]> {
+  const capability = (await taskDefinition(tx, task, item))?.steps.find((st) => st.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)?.capability
+  if (capability !== 'code-change') return []
+  return (await blockingRepos(tx, item.id)).map((r) => r.path)
+}
+
 export async function acceptRunnerResultAsSystem(
   ctx: WorkCtx,
   taskId: string,
@@ -1269,6 +1289,8 @@ export async function acceptRunnerResultAsSystem(
   if (item.state !== 'active' || task.stepKey !== item.currentStepKey || task.supersededAt || !isActive(task.state)) return false
   if (task.type !== 'human' || task.executor !== 'human' || task.role === 'REQUESTER' || task.role === 'OWNER') return false
   if (task.assigneeId !== expect.assigneeId || task.state !== expect.state || task.updatedAt.toISOString() !== expect.updatedAt) return false
+  // The same rule as a person's submit (security review M3): a code change is not done while a repository waits.
+  if ((await reposBlockingCode(tx, item, task)).length) return false
   const ids = [...new Set(result.attachmentIds)]
   if (ids.length) {
     const rows = await tx

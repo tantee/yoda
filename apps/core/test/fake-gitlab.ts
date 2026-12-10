@@ -194,6 +194,11 @@ export class FakeGitLab {
     if (parts[2] === 'merge_requests' && parts.length >= 4) {
       const k = `${project.id}/${parts[3]}`
       const head = this.mrHeads.get(k)
+      if (parts.length === 5 && parts[4] === 'notes' && method === 'POST') {
+        const nk = `mr:${k}`
+        this.notes.set(nk, [...(this.notes.get(nk) ?? []), (body as { body?: string } | undefined)?.body ?? ''])
+        return send(201, { id: 1 })
+      }
       if (parts.length === 5 && parts[4] === 'approve' && method === 'POST') {
         const sha = (body as { sha?: string } | undefined)?.sha ?? null
         if (head && sha && sha !== head.sha) return send(409, { message: 'SHA does not match HEAD of source branch' })

@@ -11,7 +11,7 @@ const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
 const api = useApi()
 
-const FIELDS = ['install', 'test', 'testChanged', 'lint', 'typecheck', 'coverage', 'start', 'url', 'seed'] as const
+const FIELDS = ['install', 'test', 'testChanged', 'lint', 'typecheck', 'codegen', 'coverage', 'start', 'url', 'seed'] as const
 type Field = (typeof FIELDS)[number]
 const form = ref<Record<Field, string>>(blank())
 const ui = ref('')

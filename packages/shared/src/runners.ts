@@ -385,6 +385,64 @@ export const WriteKnowledgeInput = RunRef.extend({
 })
 export type WriteKnowledgeInput = z.infer<typeof WriteKnowledgeInput>
 
+/** Codegen config files a repository may hold at its top level (1.67.0: the runner's detection, core's check). */
+export const CODEGEN_CONFIG_FILES = [
+  'codegen.yml',
+  'codegen.yaml',
+  'codegen.ts',
+  'codegen.js',
+  'codegen.json',
+  'codegen.config.ts',
+  'codegen.config.js',
+  'graphql.config.yml',
+  'graphql.config.ts',
+  'graphql.config.js',
+  '.graphqlrc',
+  '.graphqlrc.yml',
+  '.graphqlrc.json',
+  'apollo.config.js',
+  'orval.config.ts',
+  'openapitools.json',
+] as const
+/** A codegen command the runner may report: a package.json script run by its package manager, or graphql-codegen alone. */
+export const CODEGEN_COMMAND = /^(pnpm|yarn|bun|npm) run [\w:.-]{1,100}$|^npx graphql-codegen$/
+const CODEGEN_BY_SCRIPT = /^package\.json script "([\w:.-]{1,100})"$/
+
+/**
+ * 1.67.0 `record_convention`: the runner itself (never its agent: every agent CLI is denied the tool) reports the codegen
+ * command it detected in the run's repository. Structured fields only (security re-review N1): core checks them (the
+ * repository is the run's, the command one the runner can detect, `by` its script or config file) and writes the note
+ * itself, as a `fact` on the project's Knowledge page: an unverified draft, once per project and repository.
+ */
+export const RecordConventionInput = RunRef.extend({
+  repoId: uuid,
+  command: z.string().max(120).regex(CODEGEN_COMMAND),
+  by: z.string().min(1).max(120),
+  configs: z.array(z.enum(CODEGEN_CONFIG_FILES)).max(CODEGEN_CONFIG_FILES.length),
+})
+export type RecordConventionInput = z.infer<typeof RecordConventionInput>
+
+/** Whether `by` names where `command` came from: its package.json script, or (for graphql-codegen) a codegen config. */
+export function codegenByMatches(cg: Pick<RecordConventionInput, 'command' | 'by' | 'configs'>): boolean {
+  const script = CODEGEN_BY_SCRIPT.exec(cg.by)?.[1]
+  if (script) return cg.command.endsWith(` run ${script}`)
+  return cg.command === 'npx graphql-codegen' && cg.by.startsWith('codegen') && (cg.configs as readonly string[]).includes(cg.by)
+}
+
+/** The convention note for a repository's codegen command (built by core from checked fields, never sent as text). */
+export function codegenConvention(repoPath: string, cg: Pick<RecordConventionInput, 'command' | 'by' | 'configs'>): { title: string; body: string } {
+  return {
+    title: `Convention: codegen in ${repoPath}`,
+    body: [
+      `${repoPath} regenerates code from another repository's contract with \`${cg.command}\` (found by ${cg.by}).`,
+      cg.configs.length ? `Its codegen configuration: ${cg.configs.map((c) => `\`${c}\``).join(', ')}.` : '',
+      "Run it after the upstream change (for example the backend's updated GraphQL schema) is available, and commit the generated files with the change. To make it explicit, set `codegen` in the repository's dev profile (`.yoda/dev.yml` or the project settings).",
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+  }
+}
+
 /** `list_stale_knowledge`: the entries a refresh run reviews (agent runs whose task outputs knowledge). */
 export const ListStaleInput = RunRef.extend({ limit: z.number().int().min(1).max(20).optional() })
 export type ListStaleInput = z.infer<typeof ListStaleInput>
@@ -484,6 +542,11 @@ export const SubmitInput = RunRef.extend({
   branch: z.string().min(1).max(200).optional(),
   /** A code run's agent session (runner 1.44+, D8): kept for a follow-up, with the agent's digest. */
   session: RunSessionReport.optional(),
+  /**
+   * The repository a code run worked (runner 1.67+): on an item across repositories, a run that pushed nothing there
+   * marks it "no change" when its summary says why (`YODA-NO-CHANGE: …`).
+   */
+  repoId: z.string().uuid().optional(),
 })
 export type SubmitInput = z.infer<typeof SubmitInput>
 
@@ -504,6 +567,12 @@ export const ReleaseInput = RunRef.extend({
   failed: z.boolean(),
 })
 export type ReleaseInput = z.infer<typeof ReleaseInput>
+
+/**
+ * Runners that know the outcome `repos_pending` (1.67.0): their run did one repository of an item across several and
+ * the task stays open for the next. Older runners are told `needs_person` (they only log it).
+ */
+export const RUNNER_REPOS_VERSION = '1.67.0'
 
 /** Runners that copy an agent task's input files into `in/` (and have the file tools). */
 export const RUNNER_AGENT_FILES_VERSION = '1.24.0'

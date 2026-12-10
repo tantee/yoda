@@ -69,6 +69,13 @@ const REASONS: Record<string, string> = {
   phase_item: 'errors.phase.phase_item',
   defect_item: 'errors.phase.defect_item',
   ships_alone_on_shared: 'errors.phase.ships_alone_on_shared',
+  // 1.67.0: work across repositories.
+  phase_repo_required: 'errors.repos.phase_repo_required',
+  repo_not_covered: 'errors.repos.repo_not_covered',
+  unknown_repo: 'errors.repos.unknown_repo',
+  repos_pending: 'errors.repos.repos_pending',
+  repo_has_mr: 'errors.repos.repo_has_mr',
+  code_step_passed: 'errors.repos.code_step_passed',
   // The phase coordinator (phase A).
   coordinator_not_on: 'coordinator.errors.notOn',
   already_paused: 'coordinator.errors.alreadyPaused',
@@ -112,6 +119,12 @@ export function errorKey(e: unknown): string {
 
 /** Named values an error message needs (the policy tags a workflow lacks), translated with `t`. */
 export function errorParams(e: unknown, t: (key: string) => string): Record<string, string> {
-  const missing = (e as { data?: { missing?: unknown } })?.data?.missing
-  return { tags: Array.isArray(missing) ? missing.map(m => t(`policyTag.${String(m)}`)).join(', ') : '' }
+  const data = (e as { data?: { missing?: unknown; repos?: unknown } })?.data
+  const missing = data?.missing
+  // 1.67.0: the repositories still waiting (repos_pending, repo_not_covered).
+  const repos = data?.repos
+  return {
+    tags: Array.isArray(missing) ? missing.map(m => t(`policyTag.${String(m)}`)).join(', ') : '',
+    ...(Array.isArray(repos) ? { repos: repos.map(String).join(', ') } : {}),
+  }
 }

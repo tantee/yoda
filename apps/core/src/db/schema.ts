@@ -355,6 +355,8 @@ export const workItems = pgTable(
     breaking: boolean('breaking').notNull().default(false),
     /** Development phases (1.53.0): the item this one is a phase of (it runs only the repeated step). */
     parentId: uuid('parent_id').references((): AnyPgColumn => workItems.id, { onDelete: 'cascade' }),
+    /** 1.67.0: the AI is deciding which repositories this change needs (job `repo-scope`); runners wait for it. */
+    reposDecidingAt: timestamp('repos_deciding_at', { withTimezone: true }),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -407,6 +409,8 @@ export const workItemPhases = pgTable(
     acceptance: text('acceptance').notNull().default(''),
     testCases: text('test_cases').notNull().default(''),
     dependsOn: uuid('depends_on').array().notNull().default(sql`'{}'::uuid[]`),
+    /** 1.67.0: the repositories the phase changes (`project_repos.id`); empty: every repository of the item. */
+    repoIds: uuid('repo_ids').array().notNull().default(sql`'{}'::uuid[]`),
     shipsSeparately: boolean('ships_separately').notNull().default(false),
     featureFlag: text('feature_flag'),
     branchMode: text('branch_mode'),
@@ -623,7 +627,7 @@ export const coordinatorReplans = pgTable(
   },
   (t) => [
     uniqueIndex('coordinator_replans_trigger_idx').on(t.workItemId, t.triggerKey),
-    check('coordinator_replans_trigger_check', sql`${t.trigger} in ('new_scope', 'split', 'send_back')`),
+    check('coordinator_replans_trigger_check', sql`${t.trigger} in ('new_scope', 'split', 'send_back', 'repos_changed')`),
     check('coordinator_replans_outcome_check', sql`${t.outcome} in ('pending', 'proposed', 'none', 'invalid', 'skipped', 'applied', 'kept', 'moot')`),
   ],
 )
@@ -1397,6 +1401,8 @@ export const projectRepos = pgTable(
     installationId: bigint('installation_id', { mode: 'number' }),
     /** Large projects D11: the repo's dev profile from the project settings (a `.yoda/dev.yml` in the repo wins). */
     devProfile: jsonb('dev_profile').$type<DevProfile>(),
+    /** 1.67.0: what the repository is in the project (a person's words), read when a change is planned across repos. */
+    role: text('role'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1450,9 +1456,22 @@ export const workItemRepos = pgTable(
     importedRepoKey: text('imported_repo_key'),
     importedBy: uuid('imported_by').references(() => people.id, { onDelete: 'set null' }),
     importedAt: timestamp('imported_at', { withTimezone: true }),
+    /**
+     * Work across repositories (1.67.0): does the change need this repository (`change`), or not (`no_change`, with
+     * the reason, shown on the task page)? Null: not decided, which counts as needing work. `scopeOrder`: its place in
+     * the order of work (1 first); `scopeBy`: the person who decided (null with `scopeSource` `ai`).
+     */
+    scope: text('scope'),
+    scopeReason: text('scope_reason'),
+    scopeOrder: integer('scope_order'),
+    scopeSource: text('scope_source'),
+    scopeBy: uuid('scope_by').references(() => people.id, { onDelete: 'set null' }),
+    scopeAt: timestamp('scope_at', { withTimezone: true }),
   },
   (t) => [
     primaryKey({ columns: [t.workItemId, t.repoId] }),
+    check('work_item_repos_scope_check', sql`${t.scope} is null or ${t.scope} in ('change', 'no_change')`),
+    check('work_item_repos_scope_source_check', sql`${t.scopeSource} is null or ${t.scopeSource} in ('ai', 'person')`),
     check('work_item_repos_sync_status_check', sql`${t.syncStatus} in (${list(IssueSyncStatus.options)})`),
     // A GitLab issue belongs to at most one work item.
     uniqueIndex('work_item_repos_repo_issue_unique').on(t.repoId, t.issueIid).where(sql`${t.issueIid} is not null`),

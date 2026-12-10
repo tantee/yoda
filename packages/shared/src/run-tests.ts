@@ -77,6 +77,11 @@ export const DevProfile = z
       .refine((v) => evidenceUrlProblem(v, ['*']) !== 'not_a_url', 'an http(s) address without a user or password')
       .optional(),
     seed: DevCommand.optional(),
+    /**
+     * 1.67.0: how the repo regenerates code from another repository's contract (e.g. GraphQL types from a backend's
+     * schema): run after the upstream repository's change is checked out beside the worktree.
+     */
+    codegen: DevCommand.optional(),
     /** Paths (globs) of the user interface: a change there asks for screenshots as evidence. */
     ui: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
   })

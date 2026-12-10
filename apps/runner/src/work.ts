@@ -1,14 +1,15 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, commitLeftovers, EnvironmentError, fileAtRef, filesAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
-import { buildAgentPrompt, buildPrompt, followUpPrompt } from './prompt.js'
+import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } from './prompt.js'
+import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
@@ -238,12 +239,21 @@ function mrTitle(packText: string, summary: string): string {
  * The repo this run works. The first version works one repo per run: the first with a default branch. The
  * context pack carries no MR state, so "the first without a merged MR" cannot be told apart yet.
  */
-function pickRepo(code: RunCode): { repo: RunCode['repos'][number] | undefined; note: string | null } {
+export function pickRepo(code: RunCode): { repo: RunCode['repos'][number] | undefined; note: string | null } {
   // Core 1.47+: an imported branch lives in one repo; that is the one to work.
-  const imported = code.imported ? code.repos.find((r) => r.repoId === code.imported!.repoId) : undefined
-  const repo = imported ?? code.repos.find((r) => r.defaultBranch) ?? code.repos[0]
+  const found = code.imported ? code.repos.find((r) => r.repoId === code.imported!.repoId) : undefined
+  // Core 1.67+: once the imported repository has its merge request, the ones still waiting come first.
+  const imported = found && (found.pending !== false || !code.repos.some((r) => r.pending)) ? found : undefined
+  // Core 1.67+: the repositories still waiting for the change come first (in the order of work); work the first.
+  const repo = imported ?? code.repos.find((r) => r.pending && r.defaultBranch) ?? code.repos.find((r) => r.defaultBranch) ?? code.repos[0]
   const others = code.repos.filter((r) => r !== repo).map((r) => r.path)
-  const note = repo && others.length ? `Note: this runner works one repository per run; it worked ${repo.path} only (also linked: ${others.join(', ')}).` : null
+  const waiting = code.repos.filter((r) => r !== repo && r.pending).map((r) => r.path)
+  const note =
+    repo && others.length
+      ? waiting.length
+        ? `Note: this run worked ${repo.path}; the next run works ${waiting.join(', ')} (one repository per run, in order).`
+        : `Note: this runner works one repository per run; it worked ${repo.path} only (also linked: ${others.join(', ')}).`
+      : null
   // D3 (core 1.45): a stream-mode item starts from, checks new commits against and never pushes its stream branch;
   // from here on that branch stands where the default branch does. The runner branch pattern still refuses any push
   // to a branch that is not the runner's own (the default branch included).
@@ -833,6 +843,10 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     // folder beside the worktree that the agent may write.
     let dev: LoadedProfile | null = null
     let checksPlan: ChecksPlan = { mode: 'off', why: 'not a code change' }
+    /** 1.67.0: the upstream checkouts (and the ones this runner could not make), and this repository's codegen. */
+    const upstream: UpstreamCheckout[] = []
+    const upstreamMissing: { path: string; ref: string; mrUrl: string; why: string }[] = []
+    let codegen: Codegen | null = null
     if (code && repo && workspace) {
       dev = await loadDevProfile(workspace, `origin/${repo.defaultBranch}`, repo.devProfile)
       if (dev.problem) log(`run ${runId}: dev profile ignored: ${dev.problem}`)
@@ -844,6 +858,35 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         dev = { ...dev, profile: rest }
       }
       checksPlan = await planChecks(cfg, pack.code.checks?.allowUnsandboxed ?? false)
+      // 1.67.0: the work in other repositories this change builds on, read-only beside the worktree, and how this
+      // repository regenerates code from it (codegen), learnt from the repository and recorded as a convention.
+      if (pack.code.upstream?.length) {
+        for (const u of pack.code.upstream) {
+          const r = { repoId: u.repoId, path: u.path, webUrl: u.webUrl, defaultBranch: u.defaultBranch, host: u.host ?? null, connection: u.connection ?? null, issueIid: null, issueUrl: null }
+          try {
+            const ws = await withRepoLock(u.path, () => prepareReadOnly(cfg, r, u.ref, { runId }))
+            agentSpaces.push({ key: u.path, ws })
+            extraDirs.push({ path: ws.dir, writable: false })
+            upstream.push({ path: u.path, dir: relative(dir, ws.dir), at: ws.at, fellBack: ws.fellBack, from: u.from, mrUrl: u.mrUrl, contracts: await contractFiles(ws.dir) })
+            log(`run ${runId}: upstream ${u.path} at ${ws.at}${ws.fellBack ? ` (${u.ref} is gone; its default branch instead)` : ''}`)
+          } catch (err) {
+            upstreamMissing.push({ path: u.path, ref: u.ref, mrUrl: u.mrUrl, why: shortError(err) })
+            log(`run ${runId}: cannot check out upstream ${u.path} (${shortError(err)})`)
+          }
+        }
+      }
+      // From the default branch, as the dev profile (security review L3): not the run's (imported or AI) branch.
+      const atDefault = `origin/${repo.defaultBranch}`
+      const at = workspace
+      codegen = await detectCodegen({ list: () => filesAtRef(at, atDefault, ''), read: (path) => fileAtRef(at, atDefault, path) }, dev.profile ?? repo.devProfile ?? null).catch(() => null)
+      if (codegen && codegen.source !== 'profile' && upstream.length) {
+        // Structured fields only: core checks them and writes the note (security re-review N1).
+        const { command, by, configs } = codegen
+        await onRun(() => core.recordConvention({ runId, repoId: repo.repoId, command, by, configs: configs as RecordConventionInput['configs'] })).catch((err: unknown) => {
+          if (err instanceof Stop) throw err
+          log(`run ${runId}: could not record the codegen convention: ${shortError(err)}`)
+        })
+      }
       if (checksPlan.mode === 'off' && cfg.verify) log(`run ${runId}: checks skipped: ${checksPlan.why}`)
       evidenceDir = join(cfg.workRoot, runId, 'evidence')
       await mkdir(evidenceDir, { recursive: true })
@@ -859,6 +902,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         outPrefix: stepOut ? `${relative(dir, stepOut)}/` : 'out/',
       },
       dev && evidenceDir ? { profile: dev.profile, source: dev.source, evidencePrefix: `${relative(dir, evidenceDir)}/`, verified: checksPlan.mode !== 'off' && !!dev.profile?.test } : undefined,
+      code && (upstream.length || upstreamMissing.length || (codegen && pack.code.repos.length > 1)) ? { upstream, missing: upstreamMissing, codegen } : undefined,
     )
 
     const agentInput = { dir, prompt, timeoutMs: cfg.maxTurnsMinutes * 60_000, signal, ...(extraDirs.length ? { extraDirs } : {}) }
@@ -1032,7 +1076,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     keepForFollowUp = !!packSession && !!workspace && cfg.keepWorktreesGb > 0
     const sessionReport = packSession ? { session: { id: agentSession, kept: keepForFollowUp, ...(digest ? { digest } : {}) } } : {}
     const { outcome } = await onRun(() =>
-      core.submitResult({ runId, text: text.slice(0, 50000), ...(usage ? { usage } : {}), ...(tests ? { tests } : {}), ...sessionReport }),
+      core.submitResult({ runId, text: text.slice(0, 50000), ...(usage ? { usage } : {}), ...(tests ? { tests } : {}), ...sessionReport, ...(code && repo ? { repoId: repo.repoId } : {}) }),
     )
     log(`run ${runId}: submitted (${outcome})${noChanges ? ', no code changes' : ''}${failing ? ', checks failing: waits for a person' : ''}`)
     return { status: 'submitted', runId, outcome, mrUrl }

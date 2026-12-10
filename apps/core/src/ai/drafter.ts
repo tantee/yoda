@@ -207,6 +207,13 @@ export function checkDraft(raw: string, opts: { def: WorkflowTemplateDef | null;
   return { value: { text, meta, fields }, problems }
 }
 
+/**
+ * 1.67.0: a design across repositories names each repository the change touches and the order of the work, so the
+ * phase plan (and every run after it) covers them all.
+ */
+const DESIGN_REPOS_RULE =
+  'When the project links several repositories, say in the design which ones this change touches, what changes in each, and in what order: a repository that consumes another one\'s contract comes after it (for example a web UI that regenerates its GraphQL types with codegen from a backend\'s updated schema comes after the backend change, and says which codegen command it runs). Name a repository that needs no change and why.'
+
 /** The draft step's profile: its prompt, tools, checks and runner offer. */
 export async function draftProfile(deps: DrafterDeps, task: TaskRow): Promise<{ profile: StepProfile<DraftValue>; overBudget: boolean }> {
   const [item] = await deps.db.select().from(workItems).where(eq(workItems.id, task.workItemId))
@@ -226,7 +233,7 @@ export async function draftProfile(deps: DrafterDeps, task: TaskRow): Promise<{ 
       workItemId: task.workItemId,
       billing: { projectId: task.projectId },
       feature: 'drafter',
-      system: [SYSTEM_PROMPT, view ? viewPrompt(view) : '', ...LOOP_DRAFT_RULES, doneRules(checklist)].filter(Boolean).join('\n'),
+      system: [SYSTEM_PROMPT, view ? viewPrompt(view) : '', ...LOOP_DRAFT_RULES, doneRules(checklist), design ? DESIGN_REPOS_RULE : ''].filter(Boolean).join('\n'),
       prompt: renderContextPack(pack),
       requesterFacing: facing,
       maxOutputTokens: DRAFT_MAX_OUTPUT_TOKENS,

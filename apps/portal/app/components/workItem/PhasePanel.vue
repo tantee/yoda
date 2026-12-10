@@ -52,7 +52,7 @@ async function act(fn: () => Promise<PhasePlanView>): Promise<boolean> {
     emit('changed')
     return true
   } catch (e) {
-    error.value = t(errorKey(e))
+    error.value = t(errorKey(e), errorParams(e, t))
     return false
   } finally {
     busy.value = false
@@ -110,6 +110,7 @@ function openEditor() {
     shipsSeparately: p.shipsSeparately,
     featureFlag: p.featureFlag,
     branchMode: p.branchMode,
+    repoIds: p.repos.map(r => r.id),
     locked: !!p.child,
   }))
   if (rows.value.length < 2) {
@@ -121,7 +122,7 @@ function openEditor() {
   editOpen.value = true
 }
 function blank(at: number, from?: Row): Row {
-  return { key: newKey(), title: '', scope: '', acceptance: '', testCases: '', dependsOn: at > 0 ? [at - 1] : [], shipsSeparately: false, featureFlag: null, branchMode: null, locked: false, ...(from?.id ? { splitFrom: from.id } : {}) }
+  return { key: newKey(), title: '', scope: '', acceptance: '', testCases: '', dependsOn: at > 0 ? [at - 1] : [], shipsSeparately: false, featureFlag: null, branchMode: null, repoIds: [], locked: false, ...(from?.id ? { splitFrom: from.id } : {}) }
 }
 function move(i: number, by: -1 | 1) {
   rows.value = moveRow(rows.value, i, by)
@@ -135,10 +136,17 @@ function add() {
 function split(i: number) {
   rows.value = splitRow(rows.value, i, blank(i + 1, rows.value[i]))
 }
+/* 1.67.0: work across repositories: each phase picks the one repository it works. */
+/* The picker shows with two or more linked repositories; a phase must pick one when two or more are planned (or picked). */
+const planRepos = computed(() => (view.value?.repos ?? []).filter(r => r.scope !== 'no_change'))
+const multiRepo = computed(() => planRepos.value.length >= 2)
+const repoItems = computed(() => planRepos.value.map(r => ({ value: r.id, title: r.path, subtitle: r.role ?? undefined })))
+const repoRequired = computed(() => (view.value?.repos ?? []).filter(r => r.scope === 'change').length >= 2 || new Set(rows.value.flatMap(x => x.repoIds)).size >= 2)
+const repoOk = (r: Row) => !repoRequired.value || r.repoIds.length === 1
 const depItems = (i: number) => rows.value.slice(0, i).map((r, k) => ({ value: k, title: `${t('phases.phaseN', { n: k + 1 })} ${r.title}` }))
 const flagOk = (r: Row) => !r.shipsSeparately || (!!r.featureFlag && FEATURE_FLAG.test(r.featureFlag))
 const editValid = computed(
-  () => rows.value.length >= 2 && rows.value.every(r => r.title.trim() && flagOk(r)) && (!confirmed.value || !!editReason.value.trim()),
+  () => rows.value.length >= 2 && rows.value.every(r => r.title.trim() && flagOk(r) && repoOk(r)) && (!confirmed.value || !!editReason.value.trim()),
 )
 async function save() {
   if (!editValid.value) return
@@ -211,6 +219,7 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
                   <v-chip v-if="p.shipsSeparately" size="x-small" variant="tonal" color="info" prepend-icon="mdi-flag-outline" data-testid="phase-ships">
                     {{ t('phases.shipsAlone', { flag: p.featureFlag }) }}
                   </v-chip>
+                  <v-chip v-for="r in p.repos" :key="r.id" size="x-small" variant="outlined" prepend-icon="mdi-source-repository" data-testid="phase-repo-chip">{{ r.path }}</v-chip>
                   <v-chip v-if="(p.branchMode ?? plan?.branchMode) === 'stacked' && p.dependsOn.length" size="x-small" variant="outlined" prepend-icon="mdi-source-branch">{{ t('phases.stackedChip') }}</v-chip>
                 </div>
                 <div v-if="p.wait" class="text-caption text-medium-emphasis mt-1" data-testid="phase-wait">
@@ -283,6 +292,20 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
             <v-textarea v-model="r.acceptance" :label="t('phases.fieldAcceptance')" :readonly="r.locked" rows="2" auto-grow density="compact" />
             <v-textarea v-model="r.testCases" :label="t('phases.fieldTests')" :readonly="r.locked" rows="2" auto-grow density="compact" />
           </div>
+          <v-select
+            v-if="multiRepo"
+            :model-value="r.repoIds[0] ?? null"
+            :items="repoItems"
+            :label="t('phases.fieldRepo')"
+            :hint="t('phases.repoHint')"
+            persistent-hint
+            :readonly="r.locked"
+            :error-messages="repoOk(r) ? [] : [t('errors.repos.phase_repo_required')]"
+            density="compact"
+            class="mb-2"
+            data-testid="phase-repo"
+            @update:model-value="(v: string | null) => (r.repoIds = v ? [v] : [])"
+          />
           <div class="ph-two">
             <v-select v-model="r.dependsOn" :items="depItems(i)" :label="t('phases.fieldDepends')" :hint="t('phases.dependsHint')" persistent-hint :readonly="r.locked" multiple chips density="compact" />
             <v-select v-model="r.branchMode" :items="phaseBranchItems" :label="t('phases.fieldBranch')" :readonly="r.locked" density="compact" />

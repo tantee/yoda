@@ -39,6 +39,7 @@ const assignOpen = ref(false)
 const raiseOpen = ref(false)
 const discussions = ref<Discussion[]>([])
 const codePanel = ref<{ reload: () => Promise<void> } | null>(null)
+const repoWork = ref<{ reload: () => Promise<void> } | null>(null)
 const phasePanel = ref<{ reload: () => Promise<void> } | null>(null)
 const agentPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const expanded = ref<Record<string, boolean>>({})
@@ -161,6 +162,7 @@ async function load() {
     loadError.value = ''
     notFound.value = false
     void codePanel.value?.reload()
+    void repoWork.value?.reload()
     void phasePanel.value?.reload()
     void agentPanel.value?.reload()
     try {
@@ -648,6 +650,8 @@ useLiveEvents((e) => {
           </v-card>
 
           <WorkItemTestEnvPanel v-if="me?.isStaff" :work-item-id="item.id" />
+
+          <WorkItemRepoWorkPanel v-if="me?.isStaff" ref="repoWork" :work-item-id="item.id" :active="isActive" @changed="load" />
 
           <WorkItemCodePanel
             v-if="me?.isStaff"

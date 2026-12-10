@@ -4,6 +4,78 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.67.0 — 2026-12-10
+
+**Work across repositories.** Planning now decides which of a project's repositories a change actually needs (the
+planned set). A change that needs several (for example a GraphQL backend and a web UI that generates its types from
+the backend's schema) is developed and checked per repository, in order, and is never finished while a planned
+repository is untouched; a UI-only or backend-only change on a two-repository project stays an ordinary
+one-repository item. Before, the runner worked only the first repository, the code task was done on the first merge
+request, and the item completed with the other repositories unchanged. Migration `0081_multi_repo_work` (a
+repository's role in the project, each phase's repository, and per work item and repository whether the change needs
+it, with the reason). Runners: update to 1.67.0 for one repository per run in order, read-only checkouts of the
+upstream change and codegen; when an older runner meets a change planned across repositories, the PM is told to
+upgrade it.
+
+- **Planning decides the repositories.** Every work item links all of the project's repositories by default, so
+  linking says nothing; planning decides from the requirements and design, each repository's role (Project →
+  Repositories → role, e.g. "GraphQL backend: the schema source") and conventions, and the code. At design approval
+  the phase-plan AI reads the repositories and says per repository whether this change needs it, and why not when it
+  does not. One repository: no phase plan, the item runs as before. Two or more: one phase per repository in the
+  order the dependency needs (backend first, then the UI that runs codegen against the new schema); a plan that
+  leaves one out, or puts two in one phase, is sent back. A bug fix (no phases) gets the same decision from a short AI
+  call before its code step. The design step's AI is asked to name the repositories and their order too.
+- **The UI phase builds on the backend's result.** A phase that depends on another repository's phase gets that
+  change checked out read-only beside its worktree (the branch while its merge request is open, the target branch
+  once merged), with the schema and OpenAPI files it holds. The runner learns the repository's codegen command (the
+  dev profile's new `codegen`, a package.json script or a codegen config), runs it against the upstream schema, and
+  records it as a project convention. When the schema can only come from a running server, or the upstream change
+  could not be checked out, the AI asks a person what is missing instead of skipping the codegen.
+- **One merge request per repository, linked.** Each repository's merge request links the work item and the other
+  repositories' merge requests, and the earlier ones get a comment naming the new one. Each phase's code review
+  covers its repository's merge request; an item without phases is reviewed with all of them, and its accepted code
+  result lists every repository's merge request for the steps after it (QC included).
+- **Not done until every planned repository is.** With two or more planned, the code task stays open while one of
+  them has no merge request (the next run works it first), and a person cannot submit it by hand either. A run that
+  changed nothing in its planned repository must say why (`YODA-NO-CHANGE: <reason>`), which is shown on the work
+  item; without a reason the AI stops and a person decides. When every phase is finished but a planned repository is
+  still untouched, a phase is added for it and the planners are told; the coordinator raises "repository untouched".
+  Repositories outside the plan never hold the work.
+- **The work item page shows the plan per repository**: which repositories are in the plan and the AI's reason for
+  each (in it, or why not), its role, its status (to do, merge request open, merged, not in the plan), its phases and
+  its merge requests. A PM, SA or DEV adds a repository to the plan or takes one out. The phase editor picks the
+  repository of each phase.
+- **An older runner is called out.** A runner older than 1.67.0 only works the first repository: on a change planned
+  across repositories it stops, the PMs are told to upgrade it (or have a person do the rest), and the work item page
+  says so.
+- **A bug fix waits for its repository decision.** On an item without phases, runners wait (up to 5 minutes) while
+  the AI decides the repositories, so none starts on the wrong one; past that they go on as before and the work item
+  page says the decision timed out (or failed, or came too late to use). A person's decision ends the wait.
+- **Adding or removing a repository re-plans the phases.** On a phased item, adding a repository no phase works, or
+  taking out one a planned phase still works, asks the AI coordinator for a re-plan (a phase for the new repository in
+  dependency order, or the leftover phases removed) that the PM applies or keeps; where the coordinator is off, the
+  planners are told to edit the plan. An item the AI planned as one repository that gets a second before its code
+  started is planned again.
+- **Security review fixes.** A run that works a repository that no longer waits (an imported branch's repository
+  again, or a fallback past an empty repository) stops for a person instead of being sent again forever, and the
+  imported branch's repository comes first only while it is pending. A repository cannot be added once the code step
+  is done (send the item back first), nor taken out while it has a merge request; taking one out releases a code
+  task held for it. A person's "no change" on a phase is the work item's too, and the coordinator no longer raises
+  "repository untouched" for a phase that said no change. An automatic apply of an agent result cannot complete a
+  code task while a repository waits. The runner records its codegen convention with its own tool (the agent's
+  `write_knowledge` writes on the work item only), detects codegen from the default branch and plain script names,
+  and denies Claude file edits in read-only folders. A one-repository plan is kept as a `single` plan (no new plan
+  on a send-back), the runner-upgrade warning covers phases, and adding a phase's repository is audited.
+- **Security re-review fixes.** The runner's own tools (`record_convention`, the infra collector's) are denied to the
+  agent of every Claude run, code runs included and whatever the runner's `disallowedTools` says; `record_convention`
+  takes structured fields only (the run's repository, a package-manager script or `npx graphql-codegen`, the script or
+  config file it was found by) and core writes the note's text. A re-plan for a repository a person added or took out
+  applies even when the coordinator's own re-plans are used up, and does not count against them (shown as "re-planned
+  for the changed repositories"). The AI may remove a phase only in such a re-plan, and only one that works no
+  repository still in the plan. The planners' "edit the phase plan" notice is sent once per repository and direction,
+  and a phase's "no change" no longer takes a repository out of the work item's plan when another phase has a merge
+  request in it.
+
 ## 1.66.0 — 2026-12-09
 
 **Timesheet (บันทึกงาน), phase 1 of the work log**, as decided in

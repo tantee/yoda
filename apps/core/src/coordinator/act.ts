@@ -36,6 +36,7 @@ import {
   tasks,
   workItemPhases,
   workItems,
+  coordinatorReplans,
 } from '../db/schema.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { notify, projectPms } from '../notifications/service.js'
@@ -1037,7 +1038,7 @@ async function splitPhase(ctx: WorkCtx, me: Me, item: WorkItemRow, stuck: Awaite
       const p = o.p
       // A planned phase that waited for the stuck one waits for the second half instead.
       const deps = p.state === 'planned' ? [...new Set(p.dependsOn.map((d) => (d === stuck.id ? second : at(d))))] : p.dependsOn.map(at)
-      return { id: p.id, title: p.title, scope: p.scope, acceptance: p.acceptance, testCases: p.testCases, dependsOn: deps.filter((d) => d >= 0 && d < i), shipsSeparately: p.shipsSeparately, featureFlag: p.featureFlag, branchMode: p.branchMode as PhaseInput['branchMode'] }
+      return { id: p.id, title: p.title, scope: p.scope, acceptance: p.acceptance, testCases: p.testCases, dependsOn: deps.filter((d) => d >= 0 && d < i), shipsSeparately: p.shipsSeparately, featureFlag: p.featureFlag, branchMode: p.branchMode as PhaseInput['branchMode'], repoIds: p.repoIds }
     }
     const first = o.kind === 'first'
     const part = first ? draft.first : draft.second
@@ -1055,6 +1056,7 @@ async function splitPhase(ctx: WorkCtx, me: Me, item: WorkItemRow, stuck: Awaite
       shipsSeparately: stuck.shipsSeparately,
       featureFlag: stuck.featureFlag,
       branchMode: stuck.branchMode as PhaseInput['branchMode'],
+      repoIds: stuck.repoIds,
     }
   })
   const [plan] = await ctx.tx.select({ branchMode: phasePlans.branchMode }).from(phasePlans).where(eq(phasePlans.workItemId, item.id))
@@ -1077,8 +1079,12 @@ async function answerReplan(ctx: WorkCtx, me: Me, item: WorkItemRow, q: Question
   }
   const note = input.note || null
   const n = q.phaseId ? (numbering(await phasesOf(ctx.tx, item.id)).get(q.phaseId) ?? null) : null
+  // A re-plan for a repository added to or taken out of the plan (1.67.0) is the PM's own change: outside the AI's
+  // re-plan limit when proposed, so outside it when applied too, and not counted against it (re-review N2).
+  const [claim] = typeof p.replanId === 'string' ? await ctx.tx.select({ trigger: coordinatorReplans.trigger }).from(coordinatorReplans).where(eq(coordinatorReplans.id, p.replanId)) : []
+  const forRepos = claim?.trigger === 'repos_changed'
   if (input.choice === 'apply_replan') {
-    if ((await replansUsed(ctx.tx, item.id)) >= COORDINATOR_LIMITS.replansPerItem) throw new HttpError(409, { error: 'invalid_state', reason: 'replan_limit' })
+    if (!forRepos && (await replansUsed(ctx.tx, item.id)) >= COORDINATOR_LIMITS.replansPerItem) throw new HttpError(409, { error: 'invalid_state', reason: 'replan_limit' })
     const phases = z.array(PhaseInputSchema).safeParse(p.input)
     if (!phases.success) throw invalidState('question_moot')
     const [plan] = await ctx.tx.select({ branchMode: phasePlans.branchMode }).from(phasePlans).where(eq(phasePlans.workItemId, item.id))
@@ -1091,8 +1097,9 @@ async function answerReplan(ctx: WorkCtx, me: Me, item: WorkItemRow, q: Question
   await log(ctx, item, { kind: 'person', code: 'answered', phaseId: q.phaseId, params: { questionId: q.id, choice: input.choice, reason: q.reason, phase: n }, actorId: me.id, reason: note })
   if (input.choice === 'apply_replan') {
     const changes = Array.isArray((p.replan as { changes?: unknown[] } | undefined)?.changes) ? (p.replan as { changes: unknown[] }).changes.length : 0
-    await log(ctx, item, { kind: 'person', code: 'acted', phaseId: q.phaseId, params: { action: 'replan', changes, phase: n }, actorId: me.id })
-    await recordEvent(ctx, { type: 'work_item.coordinator_acted', projectId: item.projectId, workItemId: item.id, taskId: null, reason: note, payload: { action: 'replan', questionId: q.id, changes } })
+    const action = forRepos ? 'replan_repos' : 'replan'
+    await log(ctx, item, { kind: 'person', code: 'acted', phaseId: q.phaseId, params: { action, changes, phase: n }, actorId: me.id })
+    await recordEvent(ctx, { type: 'work_item.coordinator_acted', projectId: item.projectId, workItemId: item.id, taskId: null, reason: note, payload: { action, questionId: q.id, changes } })
   }
   await recordEvent(ctx, { type: 'work_item.coordinator_answered', projectId: item.projectId, workItemId: item.id, taskId: null, reason: note, payload: { questionId: q.id, choice: input.choice, phase: n } })
   if (q.state === 'open') await promote(ctx, item, q.askedTo)

@@ -406,6 +406,11 @@ export class GitLabClient {
     await this.request('PUT', `/projects/${this.proj(projectId)}/issues/${iid}`, input)
   }
 
+  /** 1.67.0: a note on a merge request (links a work item's merge requests across repositories). */
+  async addMergeRequestNote(projectId: number, iid: number, body: string): Promise<void> {
+    await this.request('POST', `/projects/${this.proj(projectId)}/merge_requests/${iid}/notes`, { body })
+  }
+
   async addIssueNote(projectId: number, iid: number, body: string): Promise<void> {
     await this.request('POST', `/projects/${this.proj(projectId)}/issues/${iid}/notes`, { body })
   }

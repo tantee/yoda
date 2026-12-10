@@ -25,6 +25,7 @@ export const SIGNAL_ICON: Record<CoordinatorSignal, string> = {
   phase_idle: 'mdi-sleep',
   budget_warn: 'mdi-cash-alert',
   budget_cap: 'mdi-cash-remove',
+  repo_untouched: 'mdi-source-repository-multiple',
 }
 
 /** Phase C, the independent review: a finding's severity and a round's state (or verdict). */
@@ -58,16 +59,17 @@ export function signalText(s: { signal: CoordinatorSignal; params: Record<string
       mr: str(p.mrIid),
       used: Number(p.used ?? 0),
       cap: Number(p.cap ?? 0),
+      repo: str(p.repo),
     },
   }
 }
 
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
-const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back', 'review_fix', 'review_attach', 'replan', 'update_branch']
+const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back', 'review_fix', 'review_attach', 'replan', 'replan_repos', 'update_branch']
 const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit', 'replan']
 const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again', 'apply_replan', 'keep_plan']
 const GATE_REASONS = ['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual', 'unchanged', 'timeout']
-const TRIGGERS = ['new_scope', 'split', 'send_back']
+const TRIGGERS = ['new_scope', 'split', 'send_back', 'repos_changed']
 const trigger = (v: unknown) => (TRIGGERS.includes(String(v)) ? String(v) : 'new_scope')
 const askReason = (v: unknown) => (REASONS.includes(String(v)) ? String(v) : 'retries_used')
 const choice = (v: unknown) => (CHOICES.includes(String(v)) ? String(v) : 'wait')
@@ -141,7 +143,7 @@ export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Tex
     case 'acted': {
       const action = ACTIONS.includes(String(e.params.action)) ? String(e.params.action) : 'nudge'
       const who = e.kind === 'person' ? 'Person' : ''
-      return { key: `coordinator.log.acted.${action}${who}`, params: { phase, runner: str(e.params.runner), minutes: Number(e.params.minutes ?? 0), name: e.actorName ?? '' } }
+      return { key: `coordinator.log.acted.${action}${who}`, params: { phase, runner: str(e.params.runner), minutes: Number(e.params.minutes ?? 0), changes: Number(e.params.changes ?? 0), name: e.actorName ?? '' } }
     }
     case 'asked':
       return { key: 'coordinator.log.asked', params: { phase, person: str(e.params.person) }, inner: { key: `coordinator.ask.short.${askReason(e.params.reason)}`, params: {} } }
@@ -198,7 +200,7 @@ export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Tex
 
 /** Phase D: a change of a proposed re-plan ("Add: …", "Split …", "Move … to 3"). The titles are the AI's: plain text. */
 export function changeText(c: ReplanChange): Text {
-  return { key: `coordinator.replan.op.${['add', 'split', 'edit', 'move'].includes(c.op) ? c.op : 'edit'}`, params: { title: c.title, from: c.from ?? '', position: c.position ?? 0 } }
+  return { key: `coordinator.replan.op.${['add', 'split', 'edit', 'move', 'remove'].includes(c.op) ? c.op : 'edit'}`, params: { title: c.title, from: c.from ?? '', position: c.position ?? 0 } }
 }
 
 export const NEED_ICON: Record<MergeStep['needs'][number]['code'], string> = {

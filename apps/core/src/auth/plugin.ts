@@ -83,6 +83,8 @@ export class HttpError extends Error {
       count?: number
       /** The records an error is about (`invalid_state` reason `comment_changed`: the review comments edited meanwhile). */
       ids?: string[]
+      /** The repositories an error is about (`invalid_state` reason `repos_pending`; `repo_not_covered`), by path. */
+      repos?: string[]
     },
   ) {
     super(body.error)

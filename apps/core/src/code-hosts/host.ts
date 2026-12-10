@@ -90,6 +90,8 @@ export interface CodeHost {
   relatedChangeRequests(repo: HostRepoRef, issue: number): Promise<HostChangeRequest[]>
   /** Opens one; an open one for the same source branch is returned instead (idempotent). */
   openChangeRequest(repo: HostRepoRef, input: OpenChangeRequest): Promise<{ number: number; url: string; state: string; headSha: string | null }>
+  /** 1.67.0: a comment on a change request (links the merge requests of one work item across repositories). */
+  commentOnChangeRequest?(repo: HostRepoRef, n: number, body: string): Promise<void>
   /** The aggregated CI state of a commit (GitHub checks and statuses, §4.4); GitLab reports pipelines by webhook. */
   checksStatus?(repo: HostRepoRef, sha: string): Promise<PipelineStatus>
   /**

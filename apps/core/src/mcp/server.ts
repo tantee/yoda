@@ -22,6 +22,7 @@ import {
   FetchUrlInput,
   WebSearchInput,
   WriteKnowledgeInput,
+  RecordConventionInput,
   GetInfraAssetInput,
   InfraContextInput,
   InfraGraphInput,
@@ -32,6 +33,7 @@ import {
   ReportSnapshotInput,
   KeptSessionsInput,
   CheckPushInput,
+  codegenByMatches,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
@@ -48,7 +50,7 @@ import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
 import { attachTaskRunFile, readTaskRunFile } from '../runners/run-files.js'
-import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
+import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
   description: string
@@ -143,6 +145,17 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
         'Save a fact, memory, document or progress note on the run\'s work item (or project), as a draft for people to confirm. Give sources for what it rests on: { repo, path, commit } for files of a linked repository, { url } for web pages, { knowledgeId } for other entries; a push that changes a cited file marks it for review. With supersedes (the id of a current entry) it is a proposed new version of that entry: the full corrected text, which people compare side by side and confirm. Agent tasks may write only when they hand back knowledge (refresh). Returns { entryId }.',
       input: WriteKnowledgeInput,
       run: async (i) => ({ entryId: await byRun(i.runId, () => agentWriteKnowledge(deps, rc, i), () => writeKnowledge(deps, rc, i)) }),
+    }),
+    record_convention: tool({
+      description:
+        "The runner's own tool (never an agent's): report the codegen command it detected in the run's repository (repoId, the command, the package.json script or config file it was found by, the repository's codegen config files). Core checks them and records the convention as an unverified fact on the project's Knowledge page, once per project and repository. Returns { entryId }.",
+      input: RecordConventionInput,
+      run: async (i) => {
+        if (await isAgentRun(deps, i.runId)) throw new HttpError(409, { error: 'invalid_state', reason: 'task_unavailable' })
+        // Structured fields, checked here; core writes the note's text (security re-review N1).
+        if (!codegenByMatches(i)) throw new HttpError(400, { error: 'bad_request', reason: 'codegen_by' })
+        return { entryId: await recordConvention(deps, rc, i) }
+      },
     }),
     list_stale_knowledge: tool({
       description:
@@ -319,7 +332,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.66.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.67.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

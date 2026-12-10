@@ -299,7 +299,15 @@
     },
     "branchNotOwned": "Only the branch Yoda made for this item can be updated here, not an imported or shared branch. Update it on the code host.",
     "updateRunning": "This branch is already being updated. Try again in a minute.",
-    "stepEnded": "This run has already ended."
+    "stepEnded": "This run has already ended.",
+    "repos": {
+      "phase_repo_required": "This work spans several repositories: each phase picks the one repository it works",
+      "repo_not_covered": "No phase works these repositories that need the change: {repos}",
+      "unknown_repo": "The repository picked is not linked to this work item",
+      "repos_pending": "Not yet: these repositories have no merge request: {repos} (open one, or say why it needs no change)",
+      "repo_has_mr": "This repository has a merge request: it can't be taken out of the plan",
+      "code_step_passed": "This work is past its code step: send it back to the code step before adding a repository to the plan"
+    }
   },
   "todo": {
     "myTasks": "My tasks",
@@ -621,7 +629,12 @@
       "coordinator_review_started": "Independent review started",
       "coordinator_review_done": "Independent review finished",
       "coordinator_review_skipped": "Independent review skipped",
-      "coordinator_review_gate": "Code review opened after the independent review"
+      "coordinator_review_gate": "Code review opened after the independent review",
+      "repo_scope": "Repository scope decided",
+      "phase_added_for_repo": "Phase added for an untouched repository",
+      "repos_planned": "Repositories this change needs planned",
+      "repos_plan_failed": "The AI did not decide which repositories this change needs",
+      "repos_replan": "Planned repositories changed: phases to re-plan"
     },
     "status": {
       "weekly_summary": "Weekly AI summary written",
@@ -690,7 +703,9 @@
       "coordinator_retry": "The AI coordinator re-queued a stalled run",
       "coordinator_move": "The AI coordinator moved the work to another runner",
       "coordinator_take_over": "A person took the phase over from the AI",
-      "ai_stopped": "someone stopped the AI draft"
+      "ai_stopped": "someone stopped the AI draft",
+      "repo_untouched": "The AI changed nothing in a repository the work needs and gave no reason: a person decides to send it back to the AI or mark it as needing no change",
+      "runner_upgrade_needed": "An older runner works only the first repository: upgrade the runner to 1.67.0 or later"
     },
     "ai": {
       "drafted": "AI drafted a result",
@@ -753,7 +768,8 @@
       "review_missing": "Merged by a release, code review missing; the item is held",
       "branch_imported": "Branch / merge request made outside Yoda imported",
       "branch_unlinked": "Imported branch unlinked (nothing changed on the code host)",
-      "push_held": "Runner held back its push: someone else pushed to the branch"
+      "push_held": "Runner held back its push: someone else pushed to the branch",
+      "repos_pending": "Repositories still waiting"
     },
     "agent_task": {
       "created": "Runner task requested",
@@ -5925,6 +5941,7 @@
     "testChanged": "Test changed files",
     "lint": "Lint",
     "typecheck": "Typecheck",
+    "codegen": "Generate code from a schema (codegen), e.g. pnpm run codegen",
     "coverage": "Coverage",
     "start": "Start the app for screenshots",
     "url": "Local app address",
@@ -7053,7 +7070,9 @@
       "depends_on": "Waits for {phases}",
       "merge": "Waits for {phases} to merge"
     },
-    "replanHint": "The confirmed plan is replaced by a new one from the AI, which a PM or SA confirms again. Give a reason: it is recorded on the timeline."
+    "replanHint": "The confirmed plan is replaced by a new one from the AI, which a PM or SA confirms again. Give a reason: it is recorded on the timeline.",
+    "fieldRepo": "Repository this phase works",
+    "repoHint": "Work across repositories: each phase works one repository, and a phase that builds on another repository's change waits for that phase"
   },
   "motivation": {
     "private": "Only you see this. Nobody is ranked or compared, and it is in no report.",
@@ -7233,7 +7252,8 @@
       "budget_cap": {
         "usd": "AI spend reached the cap of {cap} USD",
         "minutes": "Runner time reached the cap of {cap} minutes"
-      }
+      },
+      "repo_untouched": "Repository {repo} has no merge request although the plan changes it"
     },
     "log": {
       "raisedPhase": "Phase {phase}: {what}",
@@ -7271,6 +7291,8 @@
         "review_fixPerson": "Phase {phase}: {name} sent the code back to be fixed",
         "replan": "Re-planned the phases ({changes} changes)",
         "replanPerson": "{name} applied the revised phase plan ({changes} changes)",
+        "replan_repos": "Re-planned the phases for the changed repositories ({changes} changes)",
+        "replan_reposPerson": "{name} applied the phase plan revised for the changed repositories ({changes} changes)",
         "update_branch": "Phase {phase}: updated its branch from the target branch",
         "update_branchPerson": "Phase {phase}: {name} updated its branch"
       },
@@ -7526,13 +7548,15 @@
       "trigger": {
         "new_scope": "Phase {phase} turned up new scope",
         "split": "Phase {phase} was split",
-        "send_back": "Phase {phase} was sent back"
+        "send_back": "Phase {phase} was sent back",
+        "repos_changed": "A repository was added to or taken out of the plan"
       },
       "op": {
         "add": "Add: {title}",
         "split": "Split “{from}” into: {title}",
         "edit": "Change: {title}",
-        "move": "Move “{title}” to position {position}"
+        "move": "Move “{title}” to position {position}",
+        "remove": "Remove: {title}"
       },
       "after": "The plan after the change",
       "new": "new",
@@ -8086,5 +8110,53 @@
     "item": {
       "title": "Time spent"
     }
+  },
+  "repoWork": {
+    "title": "Work per repository",
+    "pending": "{n} repositories still to do",
+    "allDone": "Every repository has its change or a reason it needs none",
+    "hint": "The work is done when every repository in the plan has a merge request (repositories outside the plan need no change). A PM adjusts the plan with add and remove.",
+    "order": "Step {n}",
+    "status": {
+      "undecided": "Not in the plan",
+      "pending": "To do",
+      "in_review": "MR open",
+      "merged": "Merged",
+      "no_change": "No change needed"
+    },
+    "decidedBy": {
+      "ai": "Decided by the AI",
+      "person": "Decided by {name}"
+    },
+    "noChangeWhy": "Not in the plan because",
+    "changeWhat": "In the plan",
+    "phase": "Phase {n}: {title}",
+    "phaseMr": "Phase {n}",
+    "markChange": "Add to the plan",
+    "markNoChange": "Remove from the plan",
+    "noChangeTitle": "Remove {path} from the plan",
+    "noChangeHint": "Why this change does not need this repository (optional; shown to the team)",
+    "reasonLabel": "Reason",
+    "save": "Save",
+    "planned": "Plan: this change needs {n} repositories ({repos})",
+    "unplanned": "Not planned yet which repositories this change needs (the AI decides before coding starts, or a PM adds them)",
+    "runnerUpgrade": "The runner that took this work is older than 1.67.0 and only works the first repository: upgrade the runner and send it to the AI again, or have a person do the rest",
+    "decision": {
+      "deciding": "The AI is deciding which repositories this work needs: runners start on the code once it answers (at most 5 minutes)",
+      "timed_out": "The AI did not decide in time, so the work goes on as before: the runner works the first repository. A PM can add repositories to the plan",
+      "failed": {
+        "no_ai": "The AI was not asked which repositories this work needs: it goes on as before (the first repository). A PM can add repositories to the plan",
+        "failed": "The AI could not decide which repositories this work needs: it goes on as before (the first repository). A PM can add repositories to the plan",
+        "none": "The AI named no repository to change: the work goes on as before (the first repository). A PM can add repositories to the plan",
+        "late": "The AI answered after the code was done, so its answer was not used. If another repository needs changes, send the work back to the code step and add it to the plan"
+      }
+    }
+  },
+  "repoRole": {
+    "label": "Repository role",
+    "hint": "e.g. \"GraphQL backend: the schema source\" or \"web UI: generates its types from the backend schema (codegen)\". The AI plans work across repositories with it",
+    "none": "No role yet",
+    "edit": "Edit role",
+    "saved": "Role saved"
   }
 }

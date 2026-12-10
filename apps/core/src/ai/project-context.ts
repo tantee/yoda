@@ -37,6 +37,9 @@ export type ProjectContext = {
     host: string | null
     defaultBranch: string | null
     connection: { name: string; type: string; enabled: boolean; lastTestOk: boolean | null } | null
+    /** 1.67.0: the repository's role in the project (a person's words), and its codegen command when set. */
+    role?: string | null
+    codegen?: string | null
   }[]
   /** Staff only (`withPeople`): names and roles. */
   members: { name: string; roles: string[] }[] | null
@@ -81,6 +84,8 @@ export async function loadProjectContext(
         path: projectRepos.pathWithNamespace,
         webUrl: projectRepos.webUrl,
         defaultBranch: projectRepos.defaultBranch,
+        role: projectRepos.role,
+        devProfile: projectRepos.devProfile,
         connectionName: codeHostConnections.name,
         connectionType: codeHostConnections.type,
         enabled: codeHostConnections.enabled,
@@ -158,6 +163,8 @@ export async function loadProjectContext(
     host: hostOf(r.webUrl),
     defaultBranch: r.defaultBranch,
     connection: r.connectionName ? { name: r.connectionName, type: r.connectionType!, enabled: r.enabled!, lastTestOk: r.lastTestOk } : null,
+    role: r.role ?? null,
+    codegen: r.devProfile?.codegen ?? null,
   }))
   const repoRunners = runnerRows.filter((r) => r.capabilities.some((c) => REPO_CAPABILITIES.includes(c)))
 
@@ -219,6 +226,11 @@ export function renderProjectContext(c: ProjectContext): string {
         ? `connection "${oneLine(r.connection.name)}" (${r.connection.type}${!r.connection.enabled ? ', turned off' : r.connection.lastTestOk === false ? ', last test failed' : ''})`
         : 'no connection'
       lines.push(`- ${oneLine(r.path)}: ${r.webUrl}, host ${r.host ?? '?'}, default branch ${r.defaultBranch ?? 'none (empty repository)'}, ${conn}`)
+      if (r.role) lines.push(`  Role: ${oneLine(r.role)}`)
+      if (r.codegen) lines.push(`  Codegen (from another repository's contract): \`${oneLine(r.codegen)}\``)
+    }
+    if (c.repos.length > 1) {
+      lines.push('A change may span several of these repositories: each one it needs gets its own merge request, in dependency order (a repository that consumes another\'s contract, such as GraphQL types generated from a backend schema, comes after it).')
     }
   } else {
     lines.push('No repositories are linked to this project.')
