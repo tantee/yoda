@@ -46,6 +46,7 @@ import { notificationRoutes } from './routes/notifications.js'
 import { adminRoutes } from './routes/admin.js'
 import { motivationRoutes } from './routes/motivation.js'
 import { meetingRoutes } from './routes/meetings.js'
+import { planningRoutes } from './routes/planning.js'
 import { timesheetRoutes } from './routes/timesheet.js'
 import { adminSettingsRoutes } from './routes/admin-settings.js'
 import { gitlabRoutes } from './routes/gitlab.js'
@@ -147,7 +148,20 @@ export const LOGGER_OPTIONS = {
     ],
     censor: '[redacted]',
   },
+  serializers: {
+    // Fastify's request line, with a calendar feed's secret token (the whole key to the feed, 1.69.0) masked.
+    req: (req: { method?: string; url?: string; host?: string; ip?: string; socket?: { remotePort?: number } }) => ({
+      method: req.method,
+      url: maskFeedToken(req.url ?? ''),
+      host: req.host,
+      remoteAddress: req.ip,
+      remotePort: req.socket?.remotePort,
+    }),
+  },
 } satisfies Exclude<FastifyServerOptions['logger'], boolean | undefined>
+
+/** `/cal/<token>.ics` (and `/api/cal/…`) with the token replaced, for logs. */
+export const maskFeedToken = (url: string) => url.replace(/\/cal\/[^/?#]+/, '/cal/[redacted]')
 
 /**
  * The client address and scheme come from X-Forwarded-For / -Proto only when the direct peer is internal (the
@@ -262,6 +276,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   motivationRoutes(app)
   timesheetRoutes(app)
   meetingRoutes(app)
+  planningRoutes(app)
   adminSettingsRoutes(app)
   gitlabRoutes(app)
   codeHostRoutes(app)

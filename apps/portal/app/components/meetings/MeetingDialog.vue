@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { MEETING_REMINDER_CHOICES, type Agenda, type MeetingConflict, type MeetingDraft, type Person, type ProjectDetail, type ProjectListItem } from '@yoda/shared'
-import { bangkokParts, meetingRange, plusMinutes, timeRange } from '~/utils/meetings'
+import { MEETING_REMINDER_CHOICES, type Agenda, type Holiday, type MeetingConflict, type MeetingDraft, type Person, type ProjectDetail, type ProjectListItem, type SeriesScope } from '@yoda/shared'
+import { bangkokParts, isoWeekdayOf, meetingRange, plusMinutes, recurrenceBody, REPEAT_NONE, timeRange, type RepeatForm } from '~/utils/meetings'
 import { bangkokToday } from '~/utils/status'
 
 /**
  * นัดประชุม / แก้ไขการประชุม (1.68.0, §4.3): title, day, start and end (Bangkok time), people (required and optional,
  * with "ทีมโครงการ" to add a project's members), project, place and online link, who sees it, reminders and a short
  * description. Conflicts show while picking (warn, never block). From the chat's meeting card (`draft`), saving books
- * that card's meeting.
+ * that card's meeting. 1.69.0: a new meeting may repeat (ประชุมประจำ); a meeting of a series is changed alone or with
+ * the ones after it; หาเวลาว่าง picks a time everyone is free; a public holiday on the day is pointed out.
  */
 const props = defineProps<{
   modelValue: boolean
@@ -16,6 +17,9 @@ const props = defineProps<{
   /** A new meeting's day and start (`YYYY-MM-DD`, `HH:MM`). */
   day?: string | null
   start?: string | null
+  /** A new meeting's end (`HH:MM`) and required people (from หาเวลาว่าง on the calendar). */
+  end?: string | null
+  peopleIds?: string[] | null
   projectId?: string | null
   /** The chat's meeting card to book as edited. */
   draft?: { messageId: string; draft: MeetingDraft } | null
@@ -42,6 +46,10 @@ const tried = ref(false)
 const busy = ref(false)
 const error = ref('')
 const conflicts = ref<MeetingConflict[]>([])
+const repeat = ref<RepeatForm>({ ...REPEAT_NONE })
+const scope = ref<SeriesScope>('this')
+const freeOpen = ref(false)
+const holiday = ref<Holiday | null>(null)
 
 const people = ref<Person[]>([])
 const projects = ref<ProjectListItem[]>([])
@@ -50,7 +58,15 @@ const projectItems = computed(() => [{ value: null, title: t('meetings.departmen
 const reminderItems = computed(() => MEETING_REMINDER_CHOICES.map(m => ({ value: m, title: m >= 60 ? t('meetings.reminderHours', { n: m / 60 }) : t('meetings.reminderMinutes', { n: m }) })))
 const range = computed(() => meetingRange(day.value, start.value, end.value))
 const urlValid = computed(() => !onlineUrl.value.trim() || /^https:\/\/\S+$/i.test(onlineUrl.value.trim()))
-const valid = computed(() => !!title.value.trim() && !!range.value && urlValid.value)
+const recurrence = computed(() => recurrenceBody(repeat.value))
+const valid = computed(() => !!title.value.trim() && !!range.value && urlValid.value && recurrence.value !== undefined)
+const weekdayItems = computed(() => [1, 2, 3, 4, 5, 6, 7].map(n => ({ value: n, title: t(`meetings.weekday.${n}`) })))
+const repeatItems = computed(() => (['none', 'daily', 'weekly', 'biweekly', 'monthly'] as const).map(v => ({ value: v, title: t(`meetings.repeat.freq.${v}`) })))
+const endItems = computed(() => (['never', 'until', 'count'] as const).map(v => ({ value: v, title: t(`meetings.repeat.end.${v}`) })))
+const minutes = computed(() => {
+  const r = range.value
+  return r ? Math.round((Date.parse(r.endsAt) - Date.parse(r.meetingAt)) / 60_000) : 60
+})
 const dirty = computed(() => !!title.value.trim() || required.value.length > 0)
 const editing = computed(() => !!props.agenda)
 
@@ -60,6 +76,8 @@ function reset() {
   error.value = ''
   tried.value = false
   conflicts.value = []
+  repeat.value = { ...REPEAT_NONE }
+  scope.value = 'this'
   if (a) {
     const s = bangkokParts(a.meetingAt)
     title.value = a.title
@@ -92,8 +110,8 @@ function reset() {
     title.value = ''
     day.value = props.day ?? bangkokToday()
     start.value = props.start ?? '09:00'
-    end.value = plusMinutes(start.value, 60)
-    required.value = []
+    end.value = props.end ?? plusMinutes(start.value, 60)
+    required.value = (props.peopleIds ?? []).filter(id => id !== me.value?.id)
     optional.value = []
     projectId.value = props.projectId ?? null
     location.value = ''
@@ -118,6 +136,27 @@ watch(start, (s, old) => {
   const len = mins(end.value) - mins(old)
   if (len > 0) end.value = plusMinutes(s, len)
 })
+
+// A public holiday on the day (1.69.0): pointed out, never blocking.
+watch(day, async (d) => {
+  holiday.value = null
+  if (!open.value || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return
+  const list = await api<Holiday[]>('/holidays', { query: { from: d, to: d } }).catch(() => [] as Holiday[])
+  if (d === day.value) holiday.value = list[0] ?? null
+}, { immediate: true })
+
+// Weekly repeats start on the meeting's own weekday.
+watch(() => repeat.value.freq, (f) => {
+  if ((f === 'weekly' || f === 'biweekly') && !repeat.value.weekdays.length && day.value) repeat.value.weekdays = [isoWeekdayOf(day.value)]
+})
+
+function pickSlot(slot: { start: string; end: string }) {
+  const s = bangkokParts(slot.start)
+  day.value = s.date
+  start.value = s.time
+  // After the start watcher has kept the old length.
+  nextTick(() => { end.value = bangkokParts(slot.end).time })
+}
 
 async function addTeam() {
   if (!projectId.value) return
@@ -154,7 +193,9 @@ onBeforeUnmount(() => {
 })
 
 function body() {
+  const extra = props.agenda ? (props.agenda.series ? { scope: scope.value } : {}) : recurrence.value ? { recurrence: recurrence.value } : {}
   return {
+    ...extra,
     title: title.value.trim(),
     ...range.value!,
     projectId: projectId.value,
@@ -189,7 +230,7 @@ async function save() {
   }
 }
 
-const conflictLine = (c: MeetingConflict) => `${c.name}: ${c.title ?? t('meetings.busy')} ${timeRange({ start: c.meetingAt, end: c.endsAt, allDay: false })}`
+const conflictLine = (c: MeetingConflict) => (c.away ? `${c.name}: ${t('calendar.away')}` : `${c.name}: ${c.title ?? t('meetings.busy')} ${timeRange({ start: c.meetingAt, end: c.endsAt, allDay: false })}`)
 </script>
 
 <template>
@@ -208,7 +249,29 @@ const conflictLine = (c: MeetingConflict) => `${c.name}: ${c.title ?? t('meeting
       <v-text-field v-model="start" type="time" :label="t('meetings.start')" data-testid="meeting-start" />
       <v-text-field v-model="end" type="time" :label="t('meetings.end')" :error-messages="tried && !range ? [t('meetings.timeInvalid')] : []" data-testid="meeting-end" />
     </div>
-    <p class="text-caption text-medium-emphasis mt-n2 mb-3">{{ t('meetings.timeHint') }}</p>
+    <div class="d-flex flex-wrap align-center ga-2 mt-n2 mb-3">
+      <span class="text-caption text-medium-emphasis flex-grow-1">{{ t('meetings.timeHint') }}</span>
+      <v-btn size="small" variant="tonal" prepend-icon="mdi-calendar-search" data-testid="meeting-find-time" @click="freeOpen = true">{{ t('meetings.freeTime.find') }}</v-btn>
+    </div>
+    <v-alert v-if="holiday" type="info" variant="tonal" density="compact" class="mb-3" data-testid="meeting-holiday">{{ t('meetings.onHoliday', { name: holiday.nameTh }) }}</v-alert>
+    <v-radio-group v-if="agenda?.series" v-model="scope" inline hide-details class="mb-3" :label="t('meetings.scope.label')" data-testid="meeting-scope">
+      <v-radio value="this" :label="t('meetings.scope.this')" />
+      <v-radio value="following" :label="t('meetings.scope.following')" data-testid="meeting-scope-following" />
+    </v-radio-group>
+    <div v-if="!editing" class="mtg-repeat" data-testid="meeting-repeat">
+      <v-select v-model="repeat.freq" :items="repeatItems" :label="t('meetings.repeat.label.title')" prepend-inner-icon="mdi-repeat" data-testid="meeting-repeat-freq" />
+      <template v-if="repeat.freq !== 'none'">
+        <v-select v-model="repeat.end" :items="endItems" :label="t('meetings.repeat.endLabel')" data-testid="meeting-repeat-end" />
+        <v-text-field v-if="repeat.end === 'until'" v-model="repeat.until" type="date" :label="t('meetings.repeat.until')" :error-messages="tried && recurrence === undefined ? [t('meetings.repeat.endMissing')] : []" data-testid="meeting-repeat-until" />
+        <v-text-field v-else-if="repeat.end === 'count'" v-model.number="repeat.count" type="number" min="1" max="200" :label="t('meetings.repeat.count')" :error-messages="tried && recurrence === undefined ? [t('meetings.repeat.endMissing')] : []" data-testid="meeting-repeat-count" />
+      </template>
+    </div>
+    <template v-if="!editing && repeat.freq !== 'none'">
+      <v-chip-group v-if="repeat.freq === 'weekly' || repeat.freq === 'biweekly'" v-model="repeat.weekdays" multiple column selected-class="text-primary" :aria-label="t('meetings.repeat.weekdays')" data-testid="meeting-repeat-days">
+        <v-chip v-for="w in weekdayItems" :key="w.value" :value="w.value" filter size="small" variant="outlined">{{ w.title }}</v-chip>
+      </v-chip-group>
+      <v-checkbox v-model="repeat.skipHolidays" :label="t('meetings.repeat.skipHolidays')" density="compact" hide-details class="mb-3" data-testid="meeting-repeat-holidays" />
+    </template>
     <v-select v-model="projectId" :items="projectItems" :label="t('meetings.project')" data-testid="meeting-project" />
     <div class="mtg-people">
       <v-autocomplete v-model="required" :items="peopleItems" :label="t('meetings.attendees')" multiple chips closable-chips data-testid="meeting-attendees" />
@@ -243,6 +306,7 @@ const conflictLine = (c: MeetingConflict) => `${c.name}: ${c.title ?? t('meeting
       <v-btn variant="text" :disabled="busy" @click="open = false">{{ t('common.cancel') }}</v-btn>
       <v-btn color="primary" :loading="busy" data-testid="meeting-save" @click="save">{{ editing ? t('common.save') : t('meetings.book') }}</v-btn>
     </template>
+    <MeetingsFreeTimeDialog v-model="freeOpen" :people-ids="required" :optional-ids="optional" :minutes="minutes" :from="day" :exclude-id="agenda?.id ?? null" @pick="pickSlot" />
   </AppDialog>
 </template>
 
@@ -253,10 +317,11 @@ const conflictLine = (c: MeetingConflict) => `${c.name}: ${c.title ?? t('meeting
 .mtg-people > .v-input { flex: 1 1 auto; }
 .mtg-team { margin-top: 12px; }
 .mtg-conflicts { margin: 4px 0; padding-left: 18px; }
+.mtg-repeat { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 12px; }
 @media (max-width: 599px) {
   .mtg-when { grid-template-columns: 1fr 1fr; }
   .mtg-when > :first-child { grid-column: 1 / -1; }
-  .mtg-place, .mtg-opts { grid-template-columns: 1fr; }
+  .mtg-place, .mtg-opts, .mtg-repeat { grid-template-columns: 1fr; }
   .mtg-people { flex-direction: column; align-items: stretch; }
   .mtg-team { margin-top: -8px; margin-bottom: 12px; }
 }

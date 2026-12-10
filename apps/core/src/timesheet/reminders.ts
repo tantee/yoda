@@ -7,6 +7,7 @@ import { runWork } from '../work/context.js'
 import { bangkokDate } from '../status/health.js'
 import { addDays, isoWeekday, mondayOf, timesheetSettings } from './service.js'
 import { suggestionsFor } from './suggestions.js'
+import { fullAwayDays, holidaySet } from '../meetings/planning.js'
 
 export type ReminderDeps = Pick<AppDeps, 'db' | 'bus' | 'jobs' | 'config'>
 
@@ -69,11 +70,16 @@ export async function timesheetReminders(deps: ReminderDeps, at: Date = new Date
       return ctx.emitted.length > before
     })
 
+  // Public holidays and days someone is away all day (1.69.0) are not working days: no reminder, not missing.
+  const holidays = await holidaySet(deps.db, monday, day)
+  const away = await fullAwayDays(deps.db, ids, monday, day)
+  const off = (id: string, d: string) => holidays.has(d) || !!away.get(id)?.has(d)
+
   let sent = 0
   for (const p of staff) {
     const prefs = prefsFor(p.id)
     const days = byPerson.get(p.id) ?? new Map<string, number>()
-    if (prefs.reminder && prefs.days.includes(weekday) && time >= prefs.reminderTime && !days.has(day) && !done.has(dayKey(p.id))) {
+    if (prefs.reminder && prefs.days.includes(weekday) && !off(p.id, day) && time >= prefs.reminderTime && !days.has(day) && !done.has(dayKey(p.id))) {
       const me: Me = { id: p.id, username: p.username, displayName: p.displayName, email: p.email, isAdmin: p.isAdmin, isStaff: true }
       const hints = (await suggestionsFor(deps.db, me, day)).slice(0, 3).map((s) => s.description)
       const fresh = await send({
@@ -87,7 +93,7 @@ export async function timesheetReminders(deps: ReminderDeps, at: Date = new Date
       if (fresh) sent++
     }
     if (prefs.weekly && weekday === WEEKLY_DAY && time >= WEEKLY_TIME && !done.has(weekKey(p.id))) {
-      const workdays = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(monday, i)).filter((d) => d <= day && prefs.days.includes(isoWeekday(d)))
+      const workdays = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(monday, i)).filter((d) => d <= day && prefs.days.includes(isoWeekday(d)) && !off(p.id, d))
       const missing = workdays.filter((d) => !days.has(d))
       const total = [...days.values()].reduce((n, m) => n + m, 0)
       const fresh = await send({

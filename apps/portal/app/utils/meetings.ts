@@ -1,4 +1,4 @@
-import type { CalendarEvent, MeetingResponse } from '@yoda/shared'
+import type { CalendarEvent, MeetingResponse, Recurrence, RecurrenceFreq } from '@yoda/shared'
 import { addDays, mondayOf } from '~/utils/timesheet'
 
 /**
@@ -80,6 +80,8 @@ export const EVENT_ICON: Record<CalendarEvent['kind'], string> = {
   train_cutoff: 'mdi-lock-clock',
   release: 'mdi-rocket-launch-outline',
   action: 'mdi-checkbox-marked-outline',
+  away: 'mdi-account-off-outline',
+  holiday: 'mdi-flag-variant-outline',
 }
 
 /** The chip colour of my answer. */
@@ -102,4 +104,64 @@ export function plusMinutes(time: string, minutes: number): string {
   const [h, m] = time.split(':').map(Number) as [number, number]
   const total = Math.min(23 * 60 + 59, h * 60 + m + minutes)
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+/** ISO weekday (1 = Monday … 7 = Sunday) of a `YYYY-MM-DD` day. */
+export function isoWeekdayOf(day: string): number {
+  const w = new Date(`${day}T12:00:00Z`).getUTCDay()
+  return w === 0 ? 7 : w
+}
+
+/**
+ * Multi-day all-day entries (an away period) once on each of their days inside the range, so the week and month
+ * views show the band every day. Keys stay unique per day.
+ */
+export function spreadDays<T extends Pick<CalendarEvent, 'key' | 'start' | 'end' | 'allDay'>>(events: readonly T[], from: string, to: string): T[] {
+  const out: T[] = []
+  for (const e of events) {
+    if (!e.allDay || !e.end || e.end <= e.start.slice(0, 10)) {
+      out.push(e)
+      continue
+    }
+    for (let d = e.start.slice(0, 10) < from ? from : e.start.slice(0, 10); d <= e.end && d <= to; d = addDays(d, 1)) out.push({ ...e, key: `${e.key}:${d}`, start: d })
+  }
+  return out
+}
+
+/** The booking dialog's repeat choices. */
+export type RepeatForm = { freq: RecurrenceFreq | 'none'; weekdays: number[]; end: 'never' | 'until' | 'count'; until: string; count: number; skipHolidays: boolean }
+
+export const REPEAT_NONE: RepeatForm = { freq: 'none', weekdays: [], end: 'never', until: '', count: 10, skipHolidays: true }
+
+/** The `recurrence` the API takes, or null for a one-off meeting (or an end that is not filled in). */
+export function recurrenceBody(f: RepeatForm): Recurrence | null | undefined {
+  if (f.freq === 'none') return null
+  const weekdays = f.freq === 'weekly' || f.freq === 'biweekly' ? [...new Set(f.weekdays)].sort() : []
+  if (f.end === 'until' && !/^\d{4}-\d{2}-\d{2}$/.test(f.until)) return undefined
+  if (f.end === 'count' && !(Number.isInteger(Number(f.count)) && Number(f.count) >= 1 && Number(f.count) <= 200)) return undefined
+  return {
+    freq: f.freq,
+    weekdays,
+    until: f.end === 'until' ? f.until : null,
+    count: f.end === 'count' ? Number(f.count) : null,
+    skipHolidays: f.skipHolidays,
+  }
+}
+
+type Translate = (key: string, values?: Record<string, unknown>) => string
+
+/** "ทุกสัปดาห์ วันจันทร์, พุธ · ถึง …" from a series' rule (the meeting page). */
+export function recurrenceLabel(r: Recurrence, startDate: string, t: Translate, dayName: (iso: number) => string, fmtDate: (d: string) => string): string {
+  const days = r.weekdays.map(dayName).join(', ')
+  const nth = Math.ceil(Number(startDate.slice(8, 10)) / 7)
+  const head =
+    r.freq === 'daily'
+      ? t('meetings.repeat.label.daily')
+      : r.freq === 'monthly'
+        ? nth >= 5
+          ? t('meetings.repeat.label.monthlyLast', { day: dayName(isoWeekdayOf(startDate)) })
+          : t('meetings.repeat.label.monthly', { day: dayName(isoWeekdayOf(startDate)), n: nth })
+        : t(`meetings.repeat.label.${r.freq}`, { days })
+  const end = r.until ? t('meetings.repeat.label.until', { date: fmtDate(r.until) }) : r.count !== null ? t('meetings.repeat.label.count', { n: r.count }) : ''
+  return [head, end].filter(Boolean).join(' · ')
 }

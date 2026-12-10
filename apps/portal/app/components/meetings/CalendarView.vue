@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import type { Agenda, CalendarEvent } from '@yoda/shared'
 import { isIsoDate } from '~/utils/timesheet'
-import { byDay, EVENT_ICON, monthGrid, rangeFor, RESPONSE_COLOR, shiftAnchor, timeRange, weekOf, type CalendarView } from '~/utils/meetings'
+import { bangkokParts, byDay, EVENT_ICON, monthGrid, rangeFor, RESPONSE_COLOR, shiftAnchor, spreadDays, timeRange, weekOf, type CalendarView } from '~/utils/meetings'
 import { bangkokToday } from '~/utils/status'
 
 /**
  * ปฏิทิน (1.68.0, §4.2): meetings, work item due dates, release train departures and cutoffs, release dates and
  * topic actions due, in a week, month or list view (our own grid: Bangkok days, Buddhist-era dates in Thai). The
  * personal calendar (`scope="me"`) or a project's (`scope="project"`). Days are clickable to book a meeting then.
+ * 1.69.0: public holidays shade their day; away days show as a band (one's own with its kind, others' as "ไม่อยู่");
+ * ไม่อยู่ keeps one's own away days; หาเวลาว่าง finds a time and books it.
  */
 const props = defineProps<{ scope: 'me' | 'project'; projectId?: string }>()
 const { t, locale } = useI18n()
@@ -24,10 +26,17 @@ const loadError = ref('')
 const loadFailure = ref<unknown>(null)
 const dialogOpen = ref(false)
 const dialogDay = ref<string | null>(null)
+const dialogStart = ref<string | null>(null)
+const dialogEnd = ref<string | null>(null)
+const dialogPeople = ref<string[]>([])
+const awayOpen = ref(false)
+const freeOpen = ref(false)
+const { me } = useMe()
 const today = bangkokToday()
 
 const range = computed(() => rangeFor(view.value, anchor.value))
-const days = computed(() => byDay(events.value))
+const days = computed(() => byDay(spreadDays(events.value, range.value.from, range.value.to)))
+const holidays = computed(() => new Map(events.value.filter(e => e.kind === 'holiday').map(e => [e.start.slice(0, 10), title(e)])))
 const weekDays = computed(() => weekOf(anchor.value))
 const grid = computed(() => monthGrid(anchor.value))
 const listDays = computed(() => [...days.value.keys()].filter(d => d >= range.value.from && d <= range.value.to).sort())
@@ -66,6 +75,17 @@ const step = (dir: -1 | 1) => { anchor.value = shiftAnchor(view.value, anchor.va
 const goToday = () => { anchor.value = today }
 function book(day: string | null) {
   dialogDay.value = day && day >= today ? day : today
+  dialogStart.value = null
+  dialogEnd.value = null
+  dialogPeople.value = []
+  dialogOpen.value = true
+}
+function bookSlot(slot: { start: string; end: string; peopleIds: string[] }) {
+  const s = bangkokParts(slot.start)
+  dialogDay.value = s.date
+  dialogStart.value = s.time
+  dialogEnd.value = bangkokParts(slot.end).time
+  dialogPeople.value = slot.peopleIds
   dialogOpen.value = true
 }
 async function onSaved(a: Agenda) {
@@ -73,6 +93,16 @@ async function onSaved(a: Agenda) {
 }
 
 const label = (e: CalendarEvent) => t(`calendar.kind.${e.kind}`)
+/** A holiday in the reader's language; an away band: one's own with its kind, someone else's as "<name> ไม่อยู่". */
+function title(e: CalendarEvent): string {
+  if (e.kind === 'holiday') return locale.value === 'en' && e.titleEn ? e.titleEn : e.title
+  if (e.kind === 'away' && e.away) {
+    const part = e.away.part !== 'full' ? ` (${t(`calendar.awayPart.${e.away.part}`)})` : ''
+    if (e.away.personId === me.value?.id) return `${e.away.kind ? t(`calendar.awayKind.${e.away.kind}`) : t('calendar.away')}${part}`
+    return `${e.title} ${t('calendar.away')}${e.away.kind ? ` · ${t(`calendar.awayKind.${e.away.kind}`)}` : ''}${part}`
+  }
+  return e.title
+}
 const weekday = (d: string) => fmt(d, { weekday: 'short' })
 const dayNum = (d: string) => fmt(d, { day: 'numeric' })
 const inMonth = (d: string) => d.slice(0, 7) === anchor.value.slice(0, 7)
@@ -92,6 +122,8 @@ const MONTH_SHOWN = 3
         <v-btn-toggle v-model="view" mandatory density="compact" variant="outlined" color="primary" data-testid="cal-view">
           <v-btn v-for="v in VIEWS" :key="v" :value="v" size="small">{{ t(`calendar.view.${v}`) }}</v-btn>
         </v-btn-toggle>
+        <v-btn v-if="scope === 'me'" variant="outlined" prepend-icon="mdi-account-off-outline" data-testid="cal-away" @click="awayOpen = true">{{ t('calendar.away') }}</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-calendar-search" data-testid="cal-free-time" @click="freeOpen = true">{{ t('meetings.freeTime.find') }}</v-btn>
         <v-btn color="primary" prepend-icon="mdi-calendar-plus" data-testid="cal-book" @click="book(null)">{{ t('meetings.new') }}</v-btn>
       </div>
     </div>
@@ -101,19 +133,20 @@ const MONTH_SHOWN = 3
 
     <!-- Week: seven day columns (a list per day on a phone). -->
     <v-card v-else-if="view === 'week'" class="cal-week" data-testid="cal-week">
-      <section v-for="d in weekDays" :key="d" class="cal-day" :class="{ 'cal-day--today': d === today }" data-testid="cal-day">
+      <section v-for="d in weekDays" :key="d" class="cal-day" :class="{ 'cal-day--today': d === today, 'cal-day--holiday': holidays.has(d) }" data-testid="cal-day">
         <button type="button" class="cal-day__head" :aria-label="t('calendar.bookOn', { day: fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }) })" @click="book(d)">
           <span class="text-caption">{{ weekday(d) }}</span>
           <span class="cal-day__num">{{ dayNum(d) }}</span>
         </button>
+        <div v-if="holidays.has(d)" class="cal-holiday text-caption" data-testid="cal-holiday">{{ holidays.get(d) }}</div>
         <ul class="cal-events">
-          <li v-for="e in days.get(d) ?? []" :key="e.key">
-            <NuxtLink :to="e.link ?? undefined" class="cal-ev" :class="[`cal-ev--${e.kind}`, { 'cal-ev--cancelled': e.state === 'cancelled', 'cal-ev--declined': e.response === 'declined' }]" :title="`${label(e)}: ${e.title}`" data-testid="cal-event">
+          <li v-for="e in (days.get(d) ?? []).filter(x => x.kind !== 'holiday')" :key="e.key">
+            <NuxtLink :to="e.link ?? undefined" class="cal-ev" :class="[`cal-ev--${e.kind}`, { 'cal-ev--cancelled': e.state === 'cancelled', 'cal-ev--declined': e.response === 'declined' }]" :title="`${label(e)}: ${title(e)}`" data-testid="cal-event">
               <v-icon :icon="EVENT_ICON[e.kind]" size="14" aria-hidden="true" />
               <span class="cal-ev__body">
                 <span v-if="!e.allDay" class="cal-ev__time tabular-nums">{{ timeRange(e) }}</span>
-                <span class="cal-ev__title">{{ e.title }}</span>
-                <span v-if="e.kind !== 'meeting'" class="cal-ev__kind">{{ label(e) }}</span>
+                <span class="cal-ev__title">{{ title(e) }}</span>
+                <span v-if="e.kind !== 'meeting' && e.kind !== 'away'" class="cal-ev__kind">{{ label(e) }}</span>
               </span>
               <v-icon v-if="e.response" :icon="e.response === 'accepted' ? 'mdi-check' : e.response === 'declined' ? 'mdi-close' : 'mdi-help'" :color="RESPONSE_COLOR[e.response]" size="14" :aria-label="t(`meetings.response.${e.response}`)" />
             </NuxtLink>
@@ -125,10 +158,10 @@ const MONTH_SHOWN = 3
     <!-- Month: a 6 × 7 grid, a few entries per day. -->
     <v-card v-else-if="view === 'month'" class="cal-month" data-testid="cal-month">
       <div v-for="d in weekDays" :key="`h-${d}`" class="cal-month__wd text-caption" aria-hidden="true">{{ weekday(d) }}</div>
-      <div v-for="d in grid" :key="d" class="cal-cell" :class="{ 'cal-cell--out': !inMonth(d), 'cal-cell--today': d === today }">
+      <div v-for="d in grid" :key="d" class="cal-cell" :class="{ 'cal-cell--out': !inMonth(d), 'cal-cell--today': d === today, 'cal-cell--holiday': holidays.has(d) }" :title="holidays.get(d)">
         <button type="button" class="cal-cell__num" :aria-label="t('calendar.bookOn', { day: fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }) })" @click="book(d)">{{ dayNum(d) }}</button>
-        <NuxtLink v-for="e in (days.get(d) ?? []).slice(0, MONTH_SHOWN)" :key="e.key" :to="e.link ?? undefined" class="cal-chip" :class="[`cal-ev--${e.kind}`, { 'cal-ev--cancelled': e.state === 'cancelled' }]" :title="`${label(e)}: ${e.title}`" data-testid="cal-event">
-          <span v-if="!e.allDay" class="tabular-nums">{{ timeRange(e).slice(0, 5) }}</span> {{ e.title }}
+        <NuxtLink v-for="e in (days.get(d) ?? []).slice(0, MONTH_SHOWN)" :key="e.key" :to="e.link ?? undefined" class="cal-chip" :class="[`cal-ev--${e.kind}`, { 'cal-ev--cancelled': e.state === 'cancelled' }]" :title="`${label(e)}: ${title(e)}`" data-testid="cal-event">
+          <span v-if="!e.allDay" class="tabular-nums">{{ timeRange(e).slice(0, 5) }}</span> {{ title(e) }}
         </NuxtLink>
         <button v-if="(days.get(d)?.length ?? 0) > MONTH_SHOWN" type="button" class="cal-more text-caption" @click="view = 'list'; anchor = d">{{ t('calendar.more', { n: days.get(d)!.length - MONTH_SHOWN }) }}</button>
       </div>
@@ -145,8 +178,8 @@ const MONTH_SHOWN = 3
               <span class="cal-list__time tabular-nums text-medium-emphasis">{{ e.allDay ? t('calendar.allDay') : timeRange(e) }}</span>
               <v-icon :icon="EVENT_ICON[e.kind]" size="18" aria-hidden="true" />
               <div class="cal-list__main">
-                <NuxtLink v-if="e.link" :to="e.link" class="row-link" :class="{ 'cal-ev--cancelled': e.state === 'cancelled' }">{{ e.title }}</NuxtLink>
-                <span v-else>{{ e.title }}</span>
+                <NuxtLink v-if="e.link" :to="e.link" class="row-link" :class="{ 'cal-ev--cancelled': e.state === 'cancelled' }">{{ title(e) }}</NuxtLink>
+                <span v-else>{{ title(e) }}</span>
                 <div class="text-caption text-medium-emphasis">{{ label(e) }}<template v-if="e.projectName"> · {{ e.projectName }}</template><template v-if="e.state === 'cancelled'"> · {{ t('meetings.state.cancelled') }}</template></div>
               </div>
               <v-chip v-if="e.response" size="x-small" variant="tonal" :color="RESPONSE_COLOR[e.response]">{{ t(`meetings.response.${e.response}`) }}</v-chip>
@@ -156,7 +189,9 @@ const MONTH_SHOWN = 3
       </v-card>
     </template>
 
-    <MeetingsMeetingDialog v-model="dialogOpen" :day="dialogDay" :project-id="projectId ?? null" @saved="onSaved" />
+    <MeetingsMeetingDialog v-model="dialogOpen" :day="dialogDay" :start="dialogStart" :end="dialogEnd" :people-ids="dialogPeople" :project-id="projectId ?? null" @saved="onSaved" />
+    <MeetingsAwayDialog v-if="scope === 'me'" v-model="awayOpen" @changed="load" />
+    <MeetingsFreeTimeDialog v-model="freeOpen" :from="anchor" @pick="bookSlot" />
   </div>
 </template>
 
@@ -180,6 +215,10 @@ const MONTH_SHOWN = 3
 .cal-ev__kind { font-size: .7rem; opacity: .75; }
 .cal-ev--due, .cal-ev--action { border-left-color: rgb(var(--v-theme-warning)); background: rgba(var(--v-theme-warning), .1); }
 .cal-ev--train_departure, .cal-ev--train_cutoff, .cal-ev--release { border-left-color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), .1); }
+.cal-ev--away { border-left-color: rgb(var(--v-theme-secondary)); background: rgba(var(--v-theme-on-surface), .06); font-style: italic; }
+.cal-ev--holiday { border-left-color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), .08); }
+.cal-day--holiday, .cal-cell--holiday { background: rgba(var(--v-theme-error), .05); }
+.cal-holiday { color: rgb(var(--v-theme-error)); padding: 0 4px 4px; overflow-wrap: anywhere; }
 .cal-ev--cancelled { text-decoration: line-through; opacity: .6; }
 .cal-ev--declined { opacity: .6; }
 .cal-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }

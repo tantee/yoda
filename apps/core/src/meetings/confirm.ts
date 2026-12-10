@@ -72,7 +72,7 @@ export async function confirmMeetingResponse(ctx: WorkCtx, me: Me, messageId: st
   const card = cards[index]
   if (!m || m.authorKind !== 'ai' || !card || card.type !== 'meeting_response') throw notFound()
   if (card.done) return card.agendaId
-  await respondMeeting(ctx, me, card.agendaId, { response: card.response, comment: card.comment })
+  await respondMeeting(ctx, me, card.agendaId, { response: card.response, comment: card.comment, scope: 'this' })
   const next = cards.map((c, i) => (i === index ? { ...card, done: true } : c))
   await tx.update(messages).set({ actions: next }).where(eq(messages.id, messageId))
   return card.agendaId

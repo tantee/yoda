@@ -7,7 +7,7 @@ import { errorKey } from './errors'
  * category list, and per category a form built from the registry. Everything here is pure so it can be tested.
  */
 
-export type SettingsPageId = 'general' | 'network' | 'signin' | 'ai' | 'gitlab' | 'channels' | 'runners' | 'extension' | 'backups' | 'storage' | 'security' | 'audit'
+export type SettingsPageId = 'general' | 'network' | 'signin' | 'ai' | 'gitlab' | 'channels' | 'runners' | 'extension' | 'backups' | 'storage' | 'security' | 'calendar' | 'audit'
 export type SettingsPage = { id: SettingsPageId; icon: string; categories: SettingCategory[] }
 
 /** The category list, in the mockup's order. Email, LINE and Telegram share one page (notification channels). */
@@ -23,6 +23,8 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   { id: 'backups', icon: 'mdi-backup-restore', categories: ['backups'] },
   { id: 'storage', icon: 'mdi-database-outline', categories: ['storage'] },
   { id: 'security', icon: 'mdi-shield-key-outline', categories: ['security'] },
+  // เวลาทำงานและวันหยุด (1.69.0): office hours, public holidays and calendar feeds; not registry settings.
+  { id: 'calendar', icon: 'mdi-calendar-clock-outline', categories: [] },
   { id: 'audit', icon: 'mdi-history', categories: [] },
 ]
 

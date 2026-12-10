@@ -7,6 +7,7 @@ import type { WorkCtx } from '../work/context.js'
 import { isPmOrAdmin } from '../work/engine.js'
 import { createAgenda, insertAgendaItem, refreshTopicAgenda } from './agendas.js'
 import { canEditMeeting, canSeeMeeting, meetingVisibleTo, requireMeetingVisible, type MeetingRow } from '../meetings/service.js'
+import { nextInSeries } from '../meetings/series.js'
 import { requireDiscussionVisible, type DiscussionRow } from './queries.js'
 import { isUndecided, lockDiscussion } from './service.js'
 import { requestActionProposals } from './actions.js'
@@ -171,7 +172,7 @@ export async function addTopicToAgenda(ctx: WorkCtx, me: Me, discussionId: strin
 
 /**
  * `PATCH /agenda-items/:id`: whoever edits the meeting and the topic's managers (403 otherwise) edit what the meeting
- * sees; only the topic's managers write the minutes (`notes`) and set the outcome. A topic no longer undecided keeps its items readable but its outcome
+ * sees; the topic's managers and the meeting's chair (1.69.0) write the minutes (`notes`), only the managers set the outcome. A topic no longer undecided keeps its items readable but its outcome
  * and minutes may still be written (the minutes of the meeting that decided it). Setting an outcome other than
  * `decided` takes the topic back to `open` when it is on no other meeting still to come.
  */
@@ -179,9 +180,12 @@ export async function patchAgendaItem(ctx: WorkCtx, me: Me, id: string, patch: A
   const { tx } = ctx
   const ref = await visibleItem(tx, me, id)
   if (!(await canEditItem(tx, me, ref.d, ref.meeting))) throw forbidden()
-  // The minutes and the outcome speak for the topic and start its AI follow-ups: its managers only (raiser, a PM of
-  // its project, an admin), not whoever booked a meeting it is on (review L3).
-  if ((patch.notes !== undefined || patch.outcome !== undefined) && !(await managesTopic(tx, me, ref.d))) throw forbidden()
+  // The outcome speaks for the topic and starts its AI follow-ups: its managers only (raiser, a PM of its project, an
+  // admin), not whoever booked a meeting it is on (review L3). The minutes also the meeting's chair (1.69.0): they run
+  // the meeting and record what was said, even on a topic they do not manage.
+  const manages = patch.notes !== undefined || patch.outcome !== undefined ? await managesTopic(tx, me, ref.d) : false
+  if (patch.outcome !== undefined && !manages) throw forbidden()
+  if (patch.notes !== undefined && !manages && ref.meeting.chairId !== me.id) throw forbidden()
   const d = await lockDiscussion(tx, ref.d.id)
   const [item] = await tx.select().from(agendaItems).where(eq(agendaItems.id, id)).for('update')
   if (!item) throw notFound()
@@ -192,13 +196,37 @@ export async function patchAgendaItem(ctx: WorkCtx, me: Me, id: string, patch: A
   }
   if (!Object.keys(set).length) return
   await tx.update(agendaItems).set({ ...set, updatedAt: sql`now()` }).where(eq(agendaItems.id, id))
+  // ต่อครั้งหน้า on a meeting of a series (§4.6, 1.69.0): the topic goes on the series' next meeting too.
+  if (patch.outcome === 'continued' && item.outcome !== 'continued') await carryToNext(ctx, me, ref.meeting, d, item)
   if (patch.outcome !== undefined) await refreshTopicAgenda(tx, d)
-  // Minutes written for the first time, or the item decided here: the AI proposes the actions that follow (1.58).
-  const minutesNow = patch.notes !== undefined && !!patch.notes.trim() && !item.notes.trim()
+  // Minutes written for the first time, or the item decided here: the AI proposes the actions that follow (1.58). Only
+  // the topic's managers start the AI: a chair who does not manage the topic records the minutes, nothing more (any
+  // member of staff can book a meeting and chair it, review L2 of 1.69.0).
+  const minutesNow = manages && patch.notes !== undefined && !!patch.notes.trim() && !item.notes.trim()
   if (minutesNow || (patch.outcome === 'decided' && item.outcome !== 'decided')) await requestActionProposals(ctx, null, d)
   // Minutes on a topic become decision knowledge (1.58): its record is drafted again, or a ประเด็นเปิด summary.
   if (minutesNow) await recordAfterMinutes(ctx, d, id, patch.notes!)
   emitTopicLive(ctx, d)
+}
+
+/** The topic on the next meeting of the same series still to come, unless it is there already. */
+async function carryToNext(ctx: WorkCtx, me: Me, meeting: MeetingRow, d: DiscussionRow, item: AgendaItemRow): Promise<void> {
+  const { tx } = ctx
+  const next = await nextInSeries(tx, meeting)
+  if (!next) return
+  // Never onto a meeting the person cannot see (a private one they are not in, review L4).
+  const [nextRow] = await tx.select().from(agendas).where(eq(agendas.id, next))
+  if (!nextRow || !(await canSeeMeeting(tx, me, nextRow))) return
+  const [there] = await tx
+    .select({ id: agendaItems.id })
+    .from(agendaItems)
+    .where(and(eq(agendaItems.agendaId, next), eq(agendaItems.discussionId, d.id)))
+  if (there) return
+  const [last] = await tx
+    .select({ n: sql<number>`coalesce(max(${agendaItems.position}) + 1, 0)::int` })
+    .from(agendaItems)
+    .where(eq(agendaItems.agendaId, next))
+  await insertAgendaItem(ctx, me, next, d, last?.n ?? 0, { summary: item.summary, positions: item.positions, decisionNeeded: item.decisionNeeded, minutesAllowed: item.minutesAllowed })
 }
 
 /** Removes the topic from that meeting (whoever edits the meeting); its deck goes with it. */

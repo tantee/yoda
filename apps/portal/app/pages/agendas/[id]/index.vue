@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { Agenda, Discussion, MeetingResponse } from '@yoda/shared'
+import type { Agenda, Discussion, MeetingResponse, SeriesScope } from '@yoda/shared'
 import { moveItem } from '~/utils/agendas'
 import { briefFailKey } from '~/utils/discussions'
-import { RESPONSE_COLOR, timeRange } from '~/utils/meetings'
+import { recurrenceLabel, RESPONSE_COLOR, timeRange } from '~/utils/meetings'
 
 /**
  * การประชุม (1.58, 1.68.0): a meeting's page. รายละเอียด (time, place, link, people and their answers, my answer),
@@ -32,6 +32,9 @@ const cancelError = ref('')
 const notes = ref('')
 const notesSaved = ref(false)
 const answerComment = ref('')
+// ประชุมประจำ (1.69.0): answer or cancel this meeting only, or with the ones after it.
+const answerFollowing = ref(false)
+const cancelScope = ref<SeriesScope>('this')
 useBreadcrumb(() => (agenda.value ? [{ label: agenda.value.title }] : []))
 const full = ref<Record<string, Discussion>>({})
 const candidates = ref<Discussion[]>([])
@@ -162,11 +165,30 @@ async function saveNotes() {
   notesSaved.value = false
   if (await patch({ generalNotes: notes.value })) notesSaved.value = true
 }
+// Each topic's minutes on this meeting (1.69.0): its managers and the meeting's chair write them here.
+const itemNotes = ref<Record<string, string>>({})
+const itemSaved = ref<string | null>(null)
+const itemNote = (it: Agenda['items'][number]) => itemNotes.value[it.agendaItemId] ?? it.notes
+async function saveItemNotes(it: Agenda['items'][number]) {
+  busy.value = true
+  error.value = ''
+  itemSaved.value = null
+  try {
+    await api(`/agenda-items/${it.agendaItemId}`, { method: 'PATCH', body: { notes: itemNote(it) } })
+    agenda.value = await api<Agenda>(`/agendas/${id}`)
+    delete itemNotes.value[it.agendaItemId]
+    itemSaved.value = it.agendaItemId
+  } catch (e) {
+    error.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
 async function answer(response: Exclude<MeetingResponse, 'pending'>) {
   busy.value = true
   error.value = ''
   try {
-    agenda.value = await api<Agenda>(`/agendas/${id}/response`, { method: 'POST', body: { response, comment: answerComment.value.trim() } })
+    agenda.value = await api<Agenda>(`/agendas/${id}/response`, { method: 'POST', body: { response, comment: answerComment.value.trim(), scope: answerFollowing.value ? 'following' : 'this' } })
   } catch (e) {
     error.value = t(errorKey(e))
   } finally {
@@ -176,13 +198,14 @@ async function answer(response: Exclude<MeetingResponse, 'pending'>) {
 function openCancel() {
   cancelReason.value = ''
   cancelError.value = ''
+  cancelScope.value = 'this'
   cancelOpen.value = true
 }
 async function cancelMeeting() {
   busy.value = true
   cancelError.value = ''
   try {
-    agenda.value = await api<Agenda>(`/agendas/${id}/cancel`, { method: 'POST', body: { reason: cancelReason.value.trim() } })
+    agenda.value = await api<Agenda>(`/agendas/${id}/cancel`, { method: 'POST', body: { reason: cancelReason.value.trim(), scope: cancelScope.value } })
     cancelOpen.value = false
   } catch (e) {
     cancelError.value = t(errorKey(e))
@@ -190,6 +213,10 @@ async function cancelMeeting() {
     busy.value = false
   }
 }
+const repeats = computed(() => {
+  const s = agenda.value?.series
+  return s ? recurrenceLabel(s.recurrence, s.startDate, t, n => t(`meetings.weekday.${n}`), fmtDate) : ''
+})
 async function downloadIcs() {
   error.value = ''
   try {
@@ -260,6 +287,7 @@ async function deleteAgenda() {
             <span v-if="agenda.location"><v-icon icon="mdi-map-marker-outline" size="16" aria-hidden="true" /> {{ agenda.location }}</span>
             <span v-if="agenda.projectName"><v-icon icon="mdi-folder-outline" size="16" aria-hidden="true" /> {{ agenda.projectName }}</span>
             <span v-if="agenda.visibility === 'private'"><v-icon icon="mdi-lock-outline" size="16" aria-hidden="true" /> {{ t('meetings.privateShort') }}</span>
+            <span v-if="repeats" data-testid="meeting-series"><v-icon icon="mdi-repeat" size="16" aria-hidden="true" /> {{ repeats }}</span>
             <v-chip v-if="agenda.state !== 'scheduled'" size="x-small" variant="tonal" :color="agenda.state === 'cancelled' ? 'error' : 'success'" data-testid="meeting-state">{{ t(`meetings.state.${agenda.state}`) }}</v-chip>
           </template>
           <template #tabs>
@@ -283,6 +311,7 @@ async function deleteAgenda() {
                 <v-btn color="warning" variant="tonal" prepend-icon="mdi-help" :disabled="busy" data-testid="rsvp-tentative" @click="answer('tentative')">{{ t('meetings.answer.tentative') }}</v-btn>
                 <v-btn color="error" variant="tonal" prepend-icon="mdi-close" :disabled="busy" data-testid="rsvp-declined" @click="answer('declined')">{{ t('meetings.answer.declined') }}</v-btn>
               </div>
+              <v-checkbox v-if="agenda.series" v-model="answerFollowing" :label="t('meetings.scope.answerFollowing')" density="compact" hide-details data-testid="rsvp-following" />
             </div>
           </v-card>
           <v-card class="mb-4" data-testid="meeting-details">
@@ -419,11 +448,31 @@ async function deleteAgenda() {
           </v-card>
           <v-card v-if="agenda.items.length" class="mb-4">
             <div class="card-head"><h2>{{ t('meetings.topicMinutes') }}</h2></div>
-            <ul class="mtg-decks card-body">
-              <li v-for="(it, i) in agenda.items" :key="it.agendaItemId">
-                <span class="tabular-nums text-medium-emphasis">{{ i + 1 }}.</span>
-                <NuxtLink :to="`/agenda-items/${it.agendaItemId}`" class="row-link mtg-decks__q">{{ it.question }}</NuxtLink>
-                <v-chip v-if="it.outcome" size="x-small" variant="tonal">{{ t(`topicAgenda.outcome.${it.outcome}`) }}</v-chip>
+            <ul class="mtg-topic-minutes card-body">
+              <li v-for="(it, i) in agenda.items" :key="it.agendaItemId" data-testid="topic-minutes">
+                <div class="mtg-decks__row">
+                  <span class="tabular-nums text-medium-emphasis">{{ i + 1 }}.</span>
+                  <NuxtLink :to="`/discussions/${it.discussionId}`" class="row-link mtg-decks__q">{{ it.question }}</NuxtLink>
+                  <v-chip v-if="it.outcome" size="x-small" variant="tonal">{{ t(`topicAgenda.outcome.${it.outcome}`) }}</v-chip>
+                </div>
+                <template v-if="it.canWriteMinutes">
+                  <v-textarea
+                    :model-value="itemNote(it)"
+                    :label="t('topicAgenda.minutesLabel')"
+                    rows="2"
+                    auto-grow
+                    maxlength="20000"
+                    hide-details
+                    class="mt-2"
+                    data-testid="topic-minutes-text"
+                    @update:model-value="(v: string) => (itemNotes[it.agendaItemId] = v)"
+                  />
+                  <div class="d-flex align-center ga-2 mt-2">
+                    <v-btn size="small" color="primary" variant="tonal" :disabled="itemNote(it) === it.notes" :loading="busy" data-testid="topic-minutes-save" @click="saveItemNotes(it)">{{ t('common.save') }}</v-btn>
+                    <span v-if="itemSaved === it.agendaItemId" class="text-caption text-medium-emphasis"><v-icon icon="mdi-check" size="14" color="success" aria-hidden="true" />{{ t('notifications.settings.saved') }}</span>
+                  </div>
+                </template>
+                <div v-else-if="it.notes" class="mtg-topic-minutes__text text-body-2 mt-1">{{ it.notes }}</div>
               </li>
             </ul>
           </v-card>
@@ -467,6 +516,10 @@ async function deleteAgenda() {
       <MeetingsMeetingDialog v-model="editOpen" :agenda="agenda" @saved="a => { agenda = a; load() }" />
       <AppDialog v-model="cancelOpen" :title="t('meetings.cancelTitle', { title: agenda.title })" size="confirm" :busy="busy" data-testid="meeting-cancel-dialog">
         <p class="text-body-2">{{ t('meetings.cancelText') }}</p>
+        <v-radio-group v-if="agenda.series" v-model="cancelScope" hide-details class="mb-2" data-testid="meeting-cancel-scope">
+          <v-radio value="this" :label="t('meetings.scope.this')" />
+          <v-radio value="following" :label="t('meetings.scope.cancelFollowing')" data-testid="meeting-cancel-following" />
+        </v-radio-group>
         <v-text-field v-model="cancelReason" :label="t('meetings.cancelReason')" maxlength="500" data-testid="meeting-cancel-reason" />
         <v-alert v-if="cancelError" type="error" variant="tonal" density="compact">{{ cancelError }}</v-alert>
         <template #actions>
@@ -526,6 +579,9 @@ async function deleteAgenda() {
 .agenda-add { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; padding: 12px 16px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .agenda-add > .v-input { flex: 1 1 280px; }
 .agenda-add > .v-btn { margin-top: 2px; }
+.mtg-topic-minutes { list-style: none; margin: 0; display: flex; flex-direction: column; gap: 16px; }
+.mtg-decks__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mtg-topic-minutes__text { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 10px; background: rgba(var(--v-theme-on-surface), .03); border-left: 3px solid rgb(var(--v-theme-primary)); }
 </style>
 
 <style>

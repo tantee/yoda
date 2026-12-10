@@ -2410,7 +2410,8 @@
       "storage": "Storage and database",
       "security": "Security",
       "audit": "Change log",
-      "network": "Network / HTTPS"
+      "network": "Network / HTTPS",
+      "calendar": "Working hours and holidays"
     },
     "category": {
       "general": "General",
@@ -3398,6 +3399,31 @@
       "reasoning": "Most reasoning (thinking) allowed",
       "reasoningHelp": "The most this provider's models may think before answering (Anthropic extended/adaptive thinking, OpenAI reasoning effort). The level used is set in the department's and project's assistant settings. Off never asks for it.",
       "reasoningNone": "Yoda does not set reasoning for this provider type, so this has no effect."
+    },
+    "workCalendar": {
+      "hours": "Working hours",
+      "hoursHint": "Used when finding a time for meetings, and as the days of an \"every working day\" series.",
+      "days": "Working days",
+      "start": "Start",
+      "end": "End",
+      "lunch": "Lunch break",
+      "breakStart": "Break starts",
+      "breakEnd": "Break ends",
+      "hoursInvalid": "Check the hours: at least one working day, the end after the start, and the break inside the day.",
+      "holidays": "Holidays",
+      "holidayCancelled": "Cancelled {n} series meetings that fall on the new holidays, and told their attendees.",
+      "holidaysHint": "Holidays are shaded on calendars, never offered as free time, have no timesheet reminder, and series can skip them. Loading the public holidays fills only the fixed-date ones; add the Buddhist holidays (Makha, Visakha, Asarnha Bucha, Khao Phansa) and substitution days by hand.",
+      "year": "Year",
+      "loadThai": "Load public holidays",
+      "noHolidays": "No holidays this year yet",
+      "remove": "Remove {name}",
+      "date": "Date",
+      "nameTh": "Name (Thai)",
+      "nameEn": "Name (English)",
+      "add": "Add",
+      "feeds": "All calendar links",
+      "feedsHint": "Every calendar link people have made. Revoke one if it leaked or its owner left.",
+      "noFeeds": "Nobody has made a calendar link yet"
     }
   },
   "boot": {
@@ -8185,7 +8211,51 @@
       "train_departure": "Train departs",
       "train_cutoff": "Train cutoff",
       "release": "Upcoming release",
-      "action": "Meeting action"
+      "action": "Meeting action",
+      "away": "Away",
+      "holiday": "Holiday"
+    },
+    "away": "Away",
+    "awayTitle": "My away days",
+    "awayHint": "For planning only, not a leave request. Others see only \"Away\". Finding a time skips it, and there is no timesheet reminder on a day you are away all day.",
+    "awayFrom": "From",
+    "awayTo": "To (empty for one day)",
+    "awayInvalid": "Check the dates; a half day must be a single day",
+    "awayPartLabel": "Part of day",
+    "awayKindLabel": "Kind",
+    "awayNote": "Note",
+    "awayNoteHint": "Only you and admins see it",
+    "awayAdd": "Add",
+    "awayNone": "No away days yet",
+    "awayRemove": "Remove away {when}",
+    "awayKind": {
+      "leave": "Leave",
+      "training": "Training",
+      "offsite": "Off-site",
+      "other": "Other"
+    },
+    "awayPart": {
+      "full": "All day",
+      "am": "Morning",
+      "pm": "Afternoon"
+    },
+    "feeds": {
+      "title": "My calendar in other apps",
+      "hint": "Make a secret link to add in Google Calendar, Outlook or Apple Calendar (add calendar from URL) to see your Yoda meetings and due dates there. Anyone with the link sees what it shows, so you can revoke it at any time.",
+      "scope": "Show",
+      "scopeMe": "My calendar",
+      "scopeProject": "A project's calendar",
+      "busyOnly": "Show only \"busy\", no titles",
+      "busyOnlyShort": "busy only",
+      "create": "Create link",
+      "address": "Calendar link (copy it now)",
+      "once": "The link is shown only once. If you lose it, create a new one and revoke the old one.",
+      "myFeed": "My calendar",
+      "projectFeed": "Project {name}",
+      "created": "Created {when}",
+      "used": "Last used {when}",
+      "neverUsed": "Never used",
+      "revoke": "Revoke"
     }
   },
   "meetings": {
@@ -8284,13 +8354,77 @@
       "invalid_project": "Project not found, or you are not on it",
       "cancelled": "This meeting has been cancelled",
       "chair_not_staff": "The chair must be staff",
-      "time_past": "That time has passed; pick a new time first."
+      "time_past": "That time has passed; pick a new time first.",
+      "range_too_long": "That date range is too long",
+      "holiday_year": "Holidays must fall in the chosen year",
+      "too_many_feeds": "You already have 10 calendar links. Revoke an old one first."
     },
     "prefs": {
       "title": "Meetings",
       "hint": "Sent on the channels chosen for \"Meetings\" in the grid above. Each meeting's own reminders are set on the meeting.",
       "digest": "A summary of the day's meetings every morning"
     },
-    "limitedNote": "You see only the title, time and attendees: you are not on this meeting's project."
+    "limitedNote": "You see only the title, time and attendees: you are not on this meeting's project.",
+    "weekday": {
+      "1": "Monday",
+      "2": "Tuesday",
+      "3": "Wednesday",
+      "4": "Thursday",
+      "5": "Friday",
+      "6": "Saturday",
+      "7": "Sunday"
+    },
+    "repeat": {
+      "freq": {
+        "none": "Does not repeat",
+        "daily": "Every working day",
+        "weekly": "Every week",
+        "biweekly": "Every 2 weeks",
+        "monthly": "Every month (same weekday)"
+      },
+      "end": {
+        "never": "No end date",
+        "until": "Until a date",
+        "count": "A number of times"
+      },
+      "endLabel": "Ends",
+      "until": "Last day",
+      "count": "Number of meetings",
+      "endMissing": "Give a last day, or 1–200 meetings",
+      "weekdays": "Meeting days",
+      "skipHolidays": "Skip public holidays",
+      "label": {
+        "title": "Repeat",
+        "daily": "Every working day",
+        "weekly": "Every week on {days}",
+        "biweekly": "Every 2 weeks on {days}",
+        "monthly": "Every month on {day} no. {n}",
+        "monthlyLast": "Every month on the last {day}",
+        "until": "until {date}",
+        "count": "{n} times"
+      }
+    },
+    "scope": {
+      "label": "Change",
+      "this": "This meeting only",
+      "following": "This and following meetings",
+      "answerFollowing": "Use this answer for the following meetings of this series too",
+      "cancelFollowing": "This and following meetings (ends the series)"
+    },
+    "freeTime": {
+      "find": "Find a time",
+      "title": "Find a time",
+      "yodaOnly": "Looks only at the calendar in Yoda (meetings, away days and holidays), not calendars in other apps.",
+      "minutes": "{n} min",
+      "days": "{n} days",
+      "length": "Length",
+      "from": "From",
+      "range": "Look over",
+      "search": "Search",
+      "none": "No time when everyone is free in this range. Try a longer range or fewer people.",
+      "missing": "Busy: {names}",
+      "everyone": "Everyone free"
+    },
+    "onHoliday": "This day is a holiday: {name}"
   }
 }

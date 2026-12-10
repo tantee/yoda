@@ -4,6 +4,48 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.69.0 — 2026-12-10
+
+**Planning, phase 3 of the work log**, as decided in [the proposal](docs/design/worklog-calendar-proposal.md) (§4.5–§4.9):
+recurring meetings, finding a time everyone is free, away days and public holidays, and calendar links for other
+calendar apps. Migration `0083_calendar_planning` (`meeting_series`, `away_periods`, `holidays`, `calendar_feeds`, a
+meeting's series and planned date, and the department's working hours). Runners: no update needed. Syncing with
+Google or Microsoft calendars is phase 4, a separate proposal.
+
+- **Recurring meetings** (ประชุมประจำ): repeat every working day, every week on chosen days, every 2 weeks, or monthly
+  on the same weekday (the 2nd Tuesday, the last Friday), until a date, a number of times or for good, skipping public
+  holidays unless told not to. Attendees get one invitation for the whole series (an `.ics` with the rule, holidays
+  left out), and each meeting has its own page, topics, minutes and reminders; the next 12 weeks exist on the calendar
+  and a nightly job adds more. Editing, cancelling or answering asks *this meeting only* or *this and following
+  meetings*; the second ends the series the day before and starts a new one, with one update to everyone. A topic
+  marked *Continued* goes on the series' next meeting by itself.
+- **Find a time** (หาเวลาว่าง), in the booking dialog, on the calendar and in chat: the earliest times in working hours
+  when everyone required is free (lunch and holidays left out, away days counted), first those that suit everyone,
+  then those that miss only optional people, named. It reads Yoda's own calendar only and shows times, never what
+  people are busy with.
+- **Away days** (ไม่อยู่): each person records the days they will be out (all day, morning or afternoon; leave,
+  training, off-site or other, with a note), on the calendar or by telling the assistant. A planning marker, not a
+  leave request. Others see only *Away* (admins also the kind); the conflict warning and *Find a time* count it, and
+  no timesheet reminder goes out on a day away or a public holiday.
+- **Holidays and working hours** (admins, **System settings → Working hours and holidays**): the department's working
+  days and hours with a lunch break, and each year's holidays, with Thailand's fixed-date public holidays a click away
+  (the Buddhist and substitution days are added by hand). Holidays are shaded on calendars.
+- **Calendar links** (Notification settings → *My calendar in other apps*): a secret address for Google Calendar,
+  Outlook or Apple Calendar with your meetings (not declined ones), due dates and away days, or a project's calendar
+  for its members; *busy only* hides titles. The address is shown once and only its hash is kept; you revoke your own,
+  admins any. It stops answering when its owner leaves staff or the project. The endpoint is the one part of the API
+  open without a login, rate-limited, and the token is masked in core's request log
+  ([operations](docs/operations.md#8f-calendar-planning-and-calendar-links-1690)).
+- **The chair writes the minutes.** A meeting's chair writes the minutes of every topic on its agenda (on the
+  meeting's *Minutes* tab), even topics they do not manage; the outcome, and starting the AI's follow-ups, stay with
+  the topic's managers.
+- **From the security review:** *this and following meetings* (edit or cancel) needs the right to edit every later
+  meeting, not only the one clicked, and the new series keeps its organiser; the nightly job re-reads each series
+  under a lock; holidays saved after a series' meetings exist cancel the ones on them (with notices, and the series
+  invite's skipped dates); a series that never ends keeps going past ten years; *Find a time* no longer drops rows
+  past a cap; and each calendar link has its own rate limit besides the per-address one.
+- The assistant gains `find_free_time` and `set_away`, and `my_calendar` lists away days and holidays.
+
 ## 1.68.0 — 2026-12-10
 
 **Meetings in a calendar, phase 2 of the work log**, as decided in

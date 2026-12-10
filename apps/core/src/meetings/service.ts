@@ -20,13 +20,17 @@ import { notify } from '../notifications/service.js'
 import type { WorkCtx } from '../work/context.js'
 import { isPmOrAdmin } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
+import { awayIntervals } from './freetime.js'
 import { buildIcs, type IcsMethod } from './ics.js'
+import { awayBetween, officeHours } from './planning.js'
+import { bangkokParts } from './recurrence.js'
+import { cancelFollowing, createSeries, laterInSeries, plannedStart, updateFollowing } from './series.js'
 
 type Conn = Db | Tx
 export type MeetingRow = typeof agendas.$inferSelect
 
 /** 422 with the reason the dialog explains. */
-const refused = (reason: 'time_range' | 'chair_not_staff' | 'invalid_project' | 'not_invited' | 'cancelled') => new HttpError(422, { error: 'invalid_state', reason })
+export const refused = (reason: 'time_range' | 'chair_not_staff' | 'invalid_project' | 'not_invited' | 'cancelled') => new HttpError(422, { error: 'invalid_state', reason })
 
 // --- Who sees and who edits ----------------------------------------------------------------------------------------
 
@@ -224,7 +228,7 @@ function placeText(row: Pick<MeetingRow, 'location' | 'onlineUrl'>): string {
   return [row.location.trim(), row.onlineUrl ? 'ออนไลน์' : ''].filter(Boolean).join(' · ')
 }
 
-async function chairName(db: Conn, row: Pick<MeetingRow, 'chairId'>): Promise<string | null> {
+export async function chairName(db: Conn, row: Pick<MeetingRow, 'chairId'>): Promise<string | null> {
   if (!row.chairId) return null
   const [p] = await db.select({ name: people.displayName }).from(people).where(eq(people.id, row.chairId))
   return p?.name ?? null
@@ -232,10 +236,12 @@ async function chairName(db: Conn, row: Pick<MeetingRow, 'chairId'>): Promise<st
 
 /** The meeting's .ics for one method (the email channel adds sender and recipient). */
 export async function meetingIcs(db: Conn, row: MeetingRow, method: IcsMethod, portalUrl: string | null): Promise<string> {
+  // A meeting of a series (1.69.0): that instance of the series' event, by its planned start.
+  const planned = await plannedStart(db, row)
   return buildIcs(
     {
       id: row.id,
-      sequence: row.sequence,
+      sequence: Math.max(row.sequence, planned?.sequence ?? 0),
       title: row.title,
       description: row.description,
       location: row.location,
@@ -245,14 +251,16 @@ export async function meetingIcs(db: Conn, row: MeetingRow, method: IcsMethod, p
       endsAt: row.endsAt,
       organizerName: await chairName(db, row),
       cancelled: row.state === 'cancelled',
+      seriesId: planned?.seriesId ?? null,
+      recurrenceId: planned?.at ?? null,
     },
     method,
   )
 }
 
-type Notice = 'invite' | 'update' | 'cancel' | 'removed'
+export type Notice = 'invite' | 'update' | 'cancel' | 'removed'
 
-const NOTICE_TITLE: Record<Notice, string> = {
+export const NOTICE_TITLE: Record<Notice, string> = {
   invite: 'คุณได้รับเชิญประชุม',
   update: 'การประชุมมีการเปลี่ยนแปลง',
   cancel: 'ยกเลิกการประชุม',
@@ -260,7 +268,7 @@ const NOTICE_TITLE: Record<Notice, string> = {
 }
 
 /** Invite, update or cancellation to each person (never the one acting), with the .ics for email. */
-async function tell(ctx: WorkCtx, row: MeetingRow, kind: Notice, personIds: string[], extra = ''): Promise<void> {
+export async function tell(ctx: WorkCtx, row: MeetingRow, kind: Notice, personIds: string[], extra = ''): Promise<void> {
   const to = personIds.filter((id) => id !== ctx.actorId)
   // A meeting already over (booked or changed afterwards, to keep its record): no invitations or updates (review L5).
   if (!to.length || row.endsAt.getTime() <= Date.now()) return
@@ -297,6 +305,8 @@ export async function createMeeting(ctx: WorkCtx, me: Me, raw: unknown): Promise
   if (chairId !== me.id && !(await staffAmong(tx, [chairId])).length) throw refused('chair_not_staff')
   const projectId = input.projectId ?? null
   if (projectId && !(await canSeeProject(tx, me, projectId))) throw refused('invalid_project')
+  // ประชุมประจำ (1.69.0): the series makes its meetings and sends one invite for them all.
+  if (input.recurrence) return createSeries(ctx, me, { ...input, recurrence: input.recurrence }, chairId, projectId)
   const [row] = await tx
     .insert(agendas)
     .values({
@@ -327,10 +337,12 @@ const MATERIAL = ['title', 'meetingAt', 'endsAt', 'location', 'onlineUrl'] as co
  * .ics SEQUENCE and sends attendees an update (a new time also asks them again); people added get an invite, people
  * removed a cancellation. Saving minutes (`generalNotes`) marks the meeting held. A cancelled meeting is read-only.
  */
-export async function updateMeeting(ctx: WorkCtx, me: Me, id: string, patch: MeetingPatch): Promise<void> {
+export async function updateMeeting(ctx: WorkCtx, me: Me, id: string, patch: MeetingPatch, opts: { quiet?: boolean } = {}): Promise<void> {
   const { tx } = ctx
   const row = await requireMeetingEditable(tx, me, id)
   if (row.state === 'cancelled') throw refused('cancelled')
+  // This meeting and the later ones of its series (1.69.0): the series sends one update for them all.
+  if (patch.scope === 'following' && row.seriesId) return updateFollowing(ctx, me, row, patch)
   const set: Partial<typeof agendas.$inferInsert> = {}
   if (patch.meetingAt !== undefined || patch.endsAt !== undefined) {
     const start = patch.meetingAt ?? row.meetingAt
@@ -378,6 +390,7 @@ export async function updateMeeting(ctx: WorkCtx, me: Me, id: string, patch: Mee
       .where(and(eq(meetingAttendees.agendaId, id), ne(meetingAttendees.role, 'chair'), ne(meetingAttendees.personId, me.id)))
   }
   if (retimed || set.title !== undefined) await refreshMeetingTopics(tx, id)
+  if (opts.quiet) return
   if (people_.removed.length) await tell(ctx, { ...fresh!, sequence: fresh!.sequence + 1 }, 'removed', people_.removed)
   if (people_.added.length) await tell(ctx, fresh!, 'invite', people_.added)
   if (material) {
@@ -392,7 +405,7 @@ export async function updateMeeting(ctx: WorkCtx, me: Me, id: string, patch: Mee
 }
 
 /** Each topic on the meeting points at its latest live meeting again (a cancelled or moved meeting changes it). */
-async function refreshMeetingTopics(tx: Tx, agendaId: string): Promise<void> {
+export async function refreshMeetingTopics(tx: Tx, agendaId: string): Promise<void> {
   const { refreshTopicAgenda } = await import('../discussions/agendas.js')
   const ids = (await tx.select({ id: agendaItems.discussionId }).from(agendaItems).where(eq(agendaItems.agendaId, agendaId))).map((r) => r.id)
   if (!ids.length) return
@@ -408,6 +421,8 @@ export async function cancelMeeting(ctx: WorkCtx, me: Me, id: string, input: Mee
   const { tx } = ctx
   const row = await requireMeetingEditable(tx, me, id)
   if (row.state === 'cancelled') return
+  // This meeting and the later ones of its series (1.69.0): the series ends the day before.
+  if (input.scope === 'following' && row.seriesId) return cancelFollowing(ctx, me, row, input)
   const [fresh] = await tx
     .update(agendas)
     .set({ state: 'cancelled', sequence: row.sequence + 1, updatedAt: sql`now()` })
@@ -441,10 +456,12 @@ export async function respondMeeting(ctx: WorkCtx, me: Me, id: string, input: Me
     .where(and(eq(meetingAttendees.agendaId, id), eq(meetingAttendees.personId, me.id)))
     .for('update')
   if (!mine) throw refused('not_invited')
+  // "This and the ones after" (1.69.0): the same answer on the later meetings of the series they are invited to.
+  const ids = input.scope === 'following' ? [id, ...(await laterInSeries(tx, row))] : [id]
   await tx
     .update(meetingAttendees)
     .set({ response: input.response, comment: input.comment, respondedAt: new Date() })
-    .where(and(eq(meetingAttendees.agendaId, id), eq(meetingAttendees.personId, me.id)))
+    .where(and(inArray(meetingAttendees.agendaId, ids), eq(meetingAttendees.personId, me.id)))
   if (input.response === 'declined' && mine.response !== 'declined' && row.chairId && row.chairId !== me.id) {
     await notify(ctx, {
       personId: row.chairId,
@@ -507,7 +524,19 @@ export async function meetingConflicts(db: Conn, me: Me, q: MeetingConflictQuery
       endsAt: r.a.endsAt.toISOString(),
       // Someone's answer only on a meeting the caller sees.
       response: visible ? (r.response as MeetingResponse) : null,
+      away: false,
     })
+  }
+  // Away then (1.69.0): "ไม่อยู่" only, never the kind or the note.
+  const away = await awayBetween(db, ids, bangkokParts(start).date, bangkokParts(end).date)
+  if (away.length) {
+    const hours = await officeHours(db)
+    const names = new Map((await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, [...new Set(away.map((a) => a.personId))]))).map((p) => [p.id, p.name]))
+    for (const a of away) {
+      const hit = awayIntervals(a, hours).find((i) => i.start < end.getTime() && i.end > start.getTime())
+      if (!hit) continue
+      out.push({ personId: a.personId, name: names.get(a.personId) ?? '', agendaId: null, title: null, meetingAt: new Date(hit.start).toISOString(), endsAt: new Date(hit.end).toISOString(), response: null, away: true })
+    }
   }
   return out
 }
