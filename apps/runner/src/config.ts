@@ -48,6 +48,12 @@ export const YODA_TOOLS = [
 /** Core's tools the runner calls itself and its agent never may (1.67+): a convention it detected (codegen). */
 export const RUNNER_OWN_TOOLS = ['record_convention'] as const
 
+/**
+ * Claude Code rules for core tools only the runner itself calls (its convention note, the infra collector): denied to
+ * the agent of every run, whatever the operator's `disallowedTools` says (a custom list replaces the default).
+ */
+export const RUNNER_ONLY_TOOL_RULES = (): string[] => [...RUNNER_OWN_TOOLS, ...INFRA_RUNNER_TOOLS].map((t) => `mcp__yoda__${t}`)
+
 /** Core's collector tools (1.23+): an infra runner's own, called by `yoda-runner` itself and never by an agent. */
 export const INFRA_RUNNER_TOOLS = ['infra_list_sources', 'report_infra_snapshot', 'infra_claim_step', 'report_infra_step', 'record_infra_verification'] as const
 
@@ -106,6 +112,8 @@ export const DEFAULT_DISALLOWED_TOOLS = [
   'mcp__yoda__open_merge_request',
   'mcp__yoda__submit_result',
   'mcp__yoda__release_task',
+  // The runner's own tools (1.67+, security re-review N1): never the agent's, in any run.
+  'mcp__yoda__record_convention',
 ]
 
 /**

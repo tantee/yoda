@@ -66,6 +66,15 @@ upgrade it.
   `write_knowledge` writes on the work item only), detects codegen from the default branch and plain script names,
   and denies Claude file edits in read-only folders. A one-repository plan is kept as a `single` plan (no new plan
   on a send-back), the runner-upgrade warning covers phases, and adding a phase's repository is audited.
+- **Security re-review fixes.** The runner's own tools (`record_convention`, the infra collector's) are denied to the
+  agent of every Claude run, code runs included and whatever the runner's `disallowedTools` says; `record_convention`
+  takes structured fields only (the run's repository, a package-manager script or `npx graphql-codegen`, the script or
+  config file it was found by) and core writes the note's text. A re-plan for a repository a person added or took out
+  applies even when the coordinator's own re-plans are used up, and does not count against them (shown as "re-planned
+  for the changed repositories"). The AI may remove a phase only in such a re-plan, and only one that works no
+  repository still in the plan. The planners' "edit the phase plan" notice is sent once per repository and direction,
+  and a phase's "no change" no longer takes a repository out of the work item's plan when another phase has a merge
+  request in it.
 
 ## 1.66.0 — 2026-12-09
 

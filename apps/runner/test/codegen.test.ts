@@ -90,7 +90,7 @@ describe('upstreamRules', () => {
   })
 
   it('a convention note records the learnt command', () => {
-    const note = codegenConvention('shop/web', { command: 'pnpm run codegen', source: 'script', by: 'package.json script "codegen"', configs: [] })
+    const note = codegenConvention('shop/web', { command: 'pnpm run codegen', by: 'package.json script "codegen"', configs: [] })
     expect(note.title).toBe('Convention: codegen in shop/web')
     expect(note.body).toContain('`pnpm run codegen`')
   })

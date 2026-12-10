@@ -7291,6 +7291,8 @@
         "review_fixPerson": "เฟส {phase}: {name} ส่งโค้ดกลับไปแก้",
         "replan": "ปรับแผนเฟส ({changes} รายการ)",
         "replanPerson": "{name} ใช้แผนเฟสที่ปรับใหม่ ({changes} รายการ)",
+        "replan_repos": "ปรับแผนเฟสตาม repository ที่เปลี่ยน ({changes} รายการ)",
+        "replan_reposPerson": "{name} ใช้แผนเฟสที่ปรับตาม repository ที่เปลี่ยน ({changes} รายการ)",
         "update_branch": "เฟส {phase}: อัปเดต branch จาก branch ปลายทาง",
         "update_branchPerson": "เฟส {phase}: {name} อัปเดต branch"
       },

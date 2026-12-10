@@ -7291,6 +7291,8 @@
         "review_fixPerson": "Phase {phase}: {name} sent the code back to be fixed",
         "replan": "Re-planned the phases ({changes} changes)",
         "replanPerson": "{name} applied the revised phase plan ({changes} changes)",
+        "replan_repos": "Re-planned the phases for the changed repositories ({changes} changes)",
+        "replan_reposPerson": "{name} applied the phase plan revised for the changed repositories ({changes} changes)",
         "update_branch": "Phase {phase}: updated its branch from the target branch",
         "update_branchPerson": "Phase {phase}: {name} updated its branch"
       },

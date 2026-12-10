@@ -132,6 +132,12 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
       'mcp__yoda__open_merge_request',
       'mcp__yoda__submit_result',
       'mcp__yoda__release_task',
+      'mcp__yoda__record_convention',
+      'mcp__yoda__infra_list_sources',
+      'mcp__yoda__report_infra_snapshot',
+      'mcp__yoda__infra_claim_step',
+      'mcp__yoda__report_infra_step',
+      'mcp__yoda__record_infra_verification',
       '--permission-mode',
       'acceptEdits',
       '--model',
@@ -177,13 +183,27 @@ printf '%s\\n' '${JSON.stringify(claudeResult)}'`,
     expect(r).toMatchObject({ ok: true, summary: 'Fixed the login button.' })
   })
 
-  it('takes the tool lists from config, and leaves out an empty list', async () => {
+  it('takes the tool lists from config, and leaves out an empty allow list', async () => {
     stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
     const ex = claudeExecutor(cfg({ allowedTools: ['mcp__yoda', 'Read'], disallowedTools: [] }), { env: env() })
     await ex.run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000 })
     const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
-    expect(args.slice(7, 11)).toEqual(['--allowedTools', 'mcp__yoda', 'Read', '--permission-mode'])
-    expect(args).not.toContain('--disallowedTools')
+    expect(args.slice(7, 11)).toEqual(['--allowedTools', 'mcp__yoda', 'Read', '--disallowedTools'])
+    // An empty operator denylist still denies the runner's own tools (security re-review N1).
+    expect(args.slice(args.indexOf('--disallowedTools') + 1)).toEqual(expect.arrayContaining(['mcp__yoda__record_convention']))
+  })
+
+  it("denies the runner's own tools to the agent of every code run, whatever the operator's denylist says", async () => {
+    stub('claude', `printf '%s\\n' "$@" > "$STUB_OUT/claude-args"\ncat > /dev/null\nprintf '%s\\n' '${JSON.stringify(claudeResult)}'`)
+    const own = ['mcp__yoda__record_convention', 'mcp__yoda__report_infra_snapshot', 'mcp__yoda__infra_claim_step', 'mcp__yoda__record_infra_verification']
+    for (const c of [cfg(), cfg({ disallowedTools: ['Bash(git push:*)'] }), cfg({ allowedTools: ['mcp__yoda'], disallowedTools: [] })]) {
+      await claudeExecutor(c, { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 10_000 })
+      const args = readFileSync(join(out, 'claude-args'), 'utf8').trim().split('\n')
+      const denied = args.slice(args.indexOf('--disallowedTools') + 1)
+      expect(args).toContain('--disallowedTools')
+      expect(denied).toEqual(expect.arrayContaining(own))
+      expect(denied.filter((r) => r === 'mcp__yoda__record_convention')).toHaveLength(1)
+    }
   })
 
   it('gives the agent the step folders beside the worktree with --add-dir', async () => {

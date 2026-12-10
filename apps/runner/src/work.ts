@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
+import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
@@ -9,7 +9,7 @@ import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
 import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } from './prompt.js'
-import { codegenConvention, contractFiles, detectCodegen, type Codegen } from './codegen.js'
+import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { SessionSink, type SinkOptions } from './session.js'
 import { loadDevProfile, touchesUi, type LoadedProfile } from './devprofile.js'
 import { checksSummary, planChecks, retryPrompt, runChecks, type Check, type ChecksPlan } from './verify.js'
@@ -880,8 +880,9 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       const at = workspace
       codegen = await detectCodegen({ list: () => filesAtRef(at, atDefault, ''), read: (path) => fileAtRef(at, atDefault, path) }, dev.profile ?? repo.devProfile ?? null).catch(() => null)
       if (codegen && codegen.source !== 'profile' && upstream.length) {
-        const note = codegenConvention(repo.path, codegen)
-        await onRun(() => core.recordConvention({ runId, title: note.title, body: note.body })).catch((err: unknown) => {
+        // Structured fields only: core checks them and writes the note (security re-review N1).
+        const { command, by, configs } = codegen
+        await onRun(() => core.recordConvention({ runId, repoId: repo.repoId, command, by, configs: configs as RecordConventionInput['configs'] })).catch((err: unknown) => {
           if (err instanceof Stop) throw err
           log(`run ${runId}: could not record the codegen convention: ${shortError(err)}`)
         })

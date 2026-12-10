@@ -98,6 +98,17 @@ async function reposWithMr(db: Conn, workItemId: string): Promise<Set<string>> {
   return new Set(rows.map((r) => r.repoId))
 }
 
+/**
+ * A phase's "no change" for a repository, passed up to its work item's plan: only while no other part of the work item
+ * (the item itself, another live phase) has an opened or merged merge request in it (re-review L4). Another phase's
+ * work in the repository stands; this phase's word is its own.
+ */
+async function noChangeToParent(ctx: WorkCtx, item: Pick<WorkItemRow, 'parentId' | 'projectId'>, repoId: string, scope: Parameters<typeof setScope>[3]): Promise<void> {
+  if (!item.parentId) return
+  if ((await reposWithMr(ctx.tx, item.parentId)).has(repoId)) return
+  await setScope(ctx, { id: item.parentId, projectId: item.projectId, parentId: null }, repoId, scope)
+}
+
 /** The planned set: the repositories planning (or a person) said this change needs, in the order of work. */
 export function plannedRepos<T extends Pick<RepoLinkRow, 'scope'>>(links: T[]): T[] {
   return links.filter((l) => l.scope === 'change')
@@ -307,7 +318,7 @@ export async function putRepoScope(ctx: WorkCtx, me: Me, itemId: string, repoId:
   if (item.reposDecidingAt) await ctx.tx.update(workItems).set({ reposDecidingAt: null }).where(eq(workItems.id, item.id))
   if (item.parentId && input.scope === 'no_change') {
     // The work item's plan learns it too (security review M2), as from a runner (no lock on the parent: one row).
-    await setScope(ctx, { id: item.parentId, projectId: item.projectId, parentId: null }, repoId, { scope: 'no_change', reason: input.reason || null, by: me.id, via: 'phase' })
+    await noChangeToParent(ctx, item, repoId, { scope: 'no_change', reason: input.reason || null, by: me.id, via: 'phase' })
   }
   if (!nowPlanned) await acceptWhenAllRepos(ctx, item, 'repos_complete')
   // A phased item: the step may be done now (or need a phase for the repository).
@@ -538,7 +549,7 @@ export async function holdForRepos(
     }
     await setScope(ctx, item, worked.repoId, { scope: 'no_change', reason, by: null, via: 'runner', runId: run.id })
     // A phase's repository: the work item's plan learns it too.
-    if (item.parentId) await setScope(ctx, { id: item.parentId, projectId: item.projectId, parentId: null }, worked.repoId, { scope: 'no_change', reason, by: null, via: 'phase', runId: run.id })
+    if (item.parentId) await noChangeToParent(ctx, item, worked.repoId, { scope: 'no_change', reason, by: null, via: 'phase', runId: run.id })
     pending = await pendingRepos(tx, item.id)
     if (!pending.length) return 'go'
   } else if (input.repoId) {

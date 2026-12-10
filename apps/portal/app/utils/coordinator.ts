@@ -65,7 +65,7 @@ export function signalText(s: { signal: CoordinatorSignal; params: Record<string
 }
 
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
-const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back', 'review_fix', 'review_attach', 'replan', 'update_branch']
+const ACTIONS = ['nudge', 'retry', 'move', 'hold', 'resume', 'split', 'send_back', 'take_over', 'give_back', 'review_fix', 'review_attach', 'replan', 'replan_repos', 'update_branch']
 const REASONS = ['runner_gone', 'repeated_rework', 'checks_failing', 'retries_used', 'moves_used', 'review_limit', 'replan']
 const CHOICES = ['move_now', 'wait', 'retry', 'split', 'send_back', 'take_over', 'person_review', 'fix_again', 'apply_replan', 'keep_plan']
 const GATE_REASONS = ['clean', 'limit', 'skipped', 'no_runner', 'no_ai', 'budget', 'no_diff', 'no_mr', 'failed', 'stopped', 'paused', 'manual', 'unchanged', 'timeout']
@@ -143,7 +143,7 @@ export function logText(e: CoordinatorLogEntry, time: Fmt): Text & { inner?: Tex
     case 'acted': {
       const action = ACTIONS.includes(String(e.params.action)) ? String(e.params.action) : 'nudge'
       const who = e.kind === 'person' ? 'Person' : ''
-      return { key: `coordinator.log.acted.${action}${who}`, params: { phase, runner: str(e.params.runner), minutes: Number(e.params.minutes ?? 0), name: e.actorName ?? '' } }
+      return { key: `coordinator.log.acted.${action}${who}`, params: { phase, runner: str(e.params.runner), minutes: Number(e.params.minutes ?? 0), changes: Number(e.params.changes ?? 0), name: e.actorName ?? '' } }
     }
     case 'asked':
       return { key: 'coordinator.log.asked', params: { phase, person: str(e.params.person) }, inner: { key: `coordinator.ask.short.${askReason(e.params.reason)}`, params: {} } }

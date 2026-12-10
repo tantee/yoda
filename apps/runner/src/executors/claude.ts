@@ -1,5 +1,5 @@
 import { RunUsage } from '@yoda/shared'
-import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { runProcess } from './process.js'
 import { agentEnv, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
@@ -154,7 +154,8 @@ export function claudeExecutor(
         input.mcpConfigPath,
         '--strict-mcp-config',
         ...(tools.allowed.length ? ['--allowedTools', ...tools.allowed] : []),
-        ...(tools.disallowed.length || readOnly.length ? ['--disallowedTools', ...tools.disallowed, ...readOnly] : []),
+        '--disallowedTools',
+        ...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...readOnly]),
         // A workflow step's in/ and out/ sit next to the worktree, never in it (nothing there is committed).
         ...(input.extraDirs ?? []).flatMap((d) => ['--add-dir', d.path]),
         '--permission-mode',

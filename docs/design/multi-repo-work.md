@@ -63,8 +63,10 @@ regenerate the GraphQL types from the updated schema and build the UI change on 
    event `work_item.repos_replan` is recorded. Where the coordinator watches the project it re-plans
    (`replanItem`, trigger `repos_changed`): the AI adds a phase for the repository (`repo` names it, placed after the
    phases it builds on) or removes the planned phases that work only the removed one (kind `remove`; their dependants
-   wait for what they waited for), and the PM approves or keeps the plan, like any re-plan (not counted against the
-   two-re-plan limit, which is for the AI's own). With no proposal (the AI proposes none, or none that applies) the
+   wait for what they waited for), and the PM approves or keeps the plan, like any re-plan (neither proposing nor
+   applying it is held by the two-re-plan limit, which is for the AI's own, and the applied one is logged as
+   `replan_repos`, which that limit does not count). `remove` is accepted only in such a re-plan and only for a phase
+   that works no repository still in the plan. With no proposal (the AI proposes none, or none that applies) the
    planners are told to edit the plan. Where the coordinator does not watch, the planners are told at once, and if it
    starts watching later it still takes the change while it holds. An item planned as one repository by the AI (no
    plan, or `single`) that gets a second one before its code started is planned again. Left as it is, a repository
@@ -115,8 +117,13 @@ regenerate the GraphQL types from the updated schema and build the UI change on 
 
 - The codegen command is detected from the repository's default branch (`origin/<default>`, like the dev profile),
   never the run's branch, and only from a plain package.json script name (`[\w:.-]`).
-- The convention note goes through the runner's own tool `record_convention`, which the agent's CLI is denied; the
-  agent's `write_knowledge` writes on the work item only.
+- The convention note goes through the runner's own tool `record_convention`, which the agent of every Claude run is
+  denied (agent tasks and code runs alike, added to whatever `disallowedTools` the runner sets; Codex allowlists core's
+  tools); the agent's `write_knowledge` writes on the work item only.
+- `record_convention` takes structured fields, not text: `{ runId, repoId, command, by, configs }`. Core checks that the
+  repository is linked to the run's work item, that the command is `<pnpm|yarn|bun|npm> run <script>` or
+  `npx graphql-codegen`, that `by` names that script (or a codegen config for graphql-codegen) and that the configs are
+  known codegen file names, then writes the note itself, once per project and repository.
 - A read-only folder (an upstream checkout, a step's `in/`) is denied file edits by Claude Code rules too, not only by
   the prompt.
 

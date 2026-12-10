@@ -83,16 +83,24 @@ export type BuiltReplan = { input: PhaseInput[]; changes: ReplanChange[]; shown:
  * the entry before it; a split's first part keeps the phase's dependencies and its second follows the first (phases
  * that waited for the split one wait for its second part). Mirrors `savePhasePlan`'s checks so a proposal applies.
  */
-export function buildReplan(live: PhaseRow[], steps: AiReplan['steps'], repos: ReplanRepos = new Map()): BuiltReplan | 'none' | 'invalid' {
-  const out = replanWhy(live, steps, repos)
+export function buildReplan(live: PhaseRow[], steps: AiReplan['steps'], repos: ReplanRepos = new Map(), planned?: ReadonlySet<string>): BuiltReplan | 'none' | 'invalid' {
+  const out = replanWhy(live, steps, repos, planned)
   return typeof out === 'object' && 'invalid' in out ? 'invalid' : out
 }
 
 /** The item's repositories by path (1.67.0): what an added phase may name as its repository. */
 export type ReplanRepos = Map<string, string>
 
+/**
+ * The repositories in the plan (scope "change") when a person changed the planned set (trigger `repos_changed`), else
+ * undefined: only then may a re-plan remove a phase, and only one that works no repository in the plan (re-review N3).
+ */
+export function removablePlanned(trigger: Trigger['trigger'], links: Pick<RepoLinkRow, 'repoId' | 'scope'>[]): ReadonlySet<string> | undefined {
+  return trigger === 'repos_changed' ? new Set(links.filter((l) => l.scope === 'change').map((l) => l.repoId)) : undefined
+}
+
 /** `buildReplan` with why a draft cannot be a plan (what the agentic re-plan's check tells the model, 1.65.0). */
-export function replanWhy(live: PhaseRow[], steps: AiReplan['steps'], repos: ReplanRepos = new Map()): BuiltReplan | 'none' | { invalid: string } {
+export function replanWhy(live: PhaseRow[], steps: AiReplan['steps'], repos: ReplanRepos = new Map(), planned?: ReadonlySet<string>): BuiltReplan | 'none' | { invalid: string } {
   const bad = (invalid: string) => ({ invalid })
   const byNumber = new Map(live.map((p, i) => [i + 1, p]))
   const used = new Set<string>()
@@ -128,6 +136,9 @@ export function replanWhy(live: PhaseRow[], steps: AiReplan['steps'], repos: Rep
       continue
     }
     if (s.kind === 'remove') {
+      // Only for a repository a person took out of the plan, and only a phase that works none still in it.
+      if (!planned) return bad(`Phase ${s.phase} cannot be removed: phases are removed only when a person takes their repository out of the plan. Keep, edit or split it.`)
+      if (!p.repoIds.length || p.repoIds.some((r) => planned.has(r))) return bad(`Phase ${s.phase} works a repository still in the plan: keep it (remove only the phases of a repository taken out).`)
       removed.set(p.id, [...p.dependsOn])
       changes.push({ op: 'remove', title: p.title, from: null, position: null, why: s.why })
       continue
@@ -367,13 +378,13 @@ const ReplanSubmit = z.object({
  * The code checks of a re-plan draft: "no change" passes as it is; a change must make a plan that applies (the same
  * rules as `buildReplan`, with why), change something, say why in Thai for the PM, and give each change its reason.
  */
-export function checkReplan(input: unknown, live: PhaseRow[], repos: ReplanRepos = new Map()): { value: AiReplan | null; problems: string[] } {
+export function checkReplan(input: unknown, live: PhaseRow[], repos: ReplanRepos = new Map(), planned?: ReadonlySet<string>): { value: AiReplan | null; problems: string[] } {
   const parsed = AiReplan.safeParse(input)
   if (!parsed.success) return { value: null, problems: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.') || 're-plan'}: ${i.message}`) }
   const v = parsed.data
   if (!v.change) return { value: v, problems: [] }
   const problems: string[] = []
-  const built = replanWhy(live, v.steps, repos)
+  const built = replanWhy(live, v.steps, repos, planned)
   if (built === 'none') problems.push('You set change true, but the steps change nothing: set change false, or list the change.')
   else if ('invalid' in built) problems.push(built.invalid)
   if (!v.reasonTh.trim()) problems.push('Write reasonTh: one or two short Thai sentences for the project manager.')
@@ -442,7 +453,7 @@ function phaseTools(deps: ActDeps, item: WorkItemRow, live: PhaseRow[]): ToolSet
   }
 }
 
-function replanProfile(deps: ActDeps, item: WorkItemRow, live: PhaseRow[], prompt: string, repos: ReplanRepos): StepProfile<AiReplan> {
+function replanProfile(deps: ActDeps, item: WorkItemRow, live: PhaseRow[], prompt: string, repos: ReplanRepos, planned: ReadonlySet<string> | undefined): StepProfile<AiReplan> {
   return {
     kind: 'replan',
     subject: { workItemId: item.id },
@@ -462,7 +473,7 @@ function replanProfile(deps: ActDeps, item: WorkItemRow, live: PhaseRow[], promp
     output: {
       mode: 'object',
       inputSchema: ReplanSubmit,
-      check: async (input) => checkReplan(input, live, repos),
+      check: async (input) => checkReplan(input, live, repos, planned),
       fromText: (text) => jsonValues(text).find((v) => v && typeof v === 'object' && 'change' in (v as object)) ?? null,
     },
     question: false,
@@ -500,7 +511,7 @@ async function aiReplan(deps: ActDeps, item: WorkItemRow, live: PhaseRow[], t: T
         if (limits.maxTokens < REPLAN_MIN_TOKENS) limits = null
       }
       if (limits) {
-        const end = await runStep(sd, replanProfile(deps, item, live, prompt, repos), limits, { isFinalAttempt: true, signal: run.signal })
+        const end = await runStep(sd, replanProfile(deps, item, live, prompt, repos, removablePlanned(t.trigger, links)), limits, { isFinalAttempt: true, signal: run.signal })
         if (end.kind === 'done') return end.value
         if (end.kind === 'cancelled') return 'stopped'
         if (end.kind !== 'fallback') return null
@@ -584,7 +595,7 @@ export async function replanItem(deps: ActDeps, item: WorkItemRow, now: Date, op
     await settle('skipped', 'no_ai')
     return 0
   }
-  const built = ai.change ? buildReplan(live, ai.steps, new Map(links.map((l) => [l.path, l.repoId]))) : 'none'
+  const built = ai.change ? buildReplan(live, ai.steps, new Map(links.map((l) => [l.path, l.repoId])), removablePlanned(t.trigger, links)) : 'none'
   if (built === 'none' || built === 'invalid') {
     await settle(built)
     return 0

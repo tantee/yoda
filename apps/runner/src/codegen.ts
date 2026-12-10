@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
-import type { DevProfile } from '@yoda/shared'
+import { CODEGEN_CONFIG_FILES, type DevProfile } from '@yoda/shared'
 
 /**
  * Work across repositories (1.67.0): how a repository regenerates code from another repository's contract (GraphQL
@@ -21,7 +21,7 @@ export type Codegen = {
 
 /** package.json script names that regenerate code from a contract, best first. */
 const SCRIPT_NAMES = [/^codegen$/i, /^(graphql|gql)[:-]?codegen$/i, /^codegen[:-]/i, /^generate[:-](types|graphql|gql|api|client|schema)$/i, /^(gen|generate)$/i, /^(graphql|gql)[:-]gen(erate)?$/i]
-const CONFIG_FILES = ['codegen.yml', 'codegen.yaml', 'codegen.ts', 'codegen.js', 'codegen.json', 'codegen.config.ts', 'codegen.config.js', 'graphql.config.yml', 'graphql.config.ts', 'graphql.config.js', '.graphqlrc', '.graphqlrc.yml', '.graphqlrc.json', 'apollo.config.js', 'orval.config.ts', 'openapitools.json']
+const CONFIG_FILES: readonly string[] = CODEGEN_CONFIG_FILES
 
 /** What detection reads: a repository's top-level file names and a file's text (null when missing). */
 export type RepoFiles = { list(): Promise<string[]>; read(path: string): Promise<string | null> }
@@ -102,16 +102,5 @@ export async function contractFiles(dir: string, max = 12, depth = 6): Promise<s
   return out
 }
 
-/** The knowledge note that records a codegen learnt from the repository as the project's convention. */
-export function codegenConvention(repoPath: string, cg: Codegen): { title: string; body: string } {
-  return {
-    title: `Convention: codegen in ${repoPath}`,
-    body: [
-      `${repoPath} regenerates code from another repository's contract with \`${cg.command}\` (found by ${cg.by}).`,
-      cg.configs.length ? `Its codegen configuration: ${cg.configs.map((c) => `\`${c}\``).join(', ')}.` : '',
-      'Run it after the upstream change (for example the backend\'s updated GraphQL schema) is available, and commit the generated files with the change. To make it explicit, set `codegen` in the repository\'s dev profile (`.yoda/dev.yml` or the project settings).',
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
-  }
-}
+/** The convention note (core builds it from the checked fields; kept here for the runner's tests). */
+export { codegenConvention } from '@yoda/shared'

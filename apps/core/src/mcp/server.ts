@@ -33,6 +33,7 @@ import {
   ReportSnapshotInput,
   KeptSessionsInput,
   CheckPushInput,
+  codegenByMatches,
 } from '@yoda/shared'
 import type { FastifyBaseLogger } from 'fastify'
 import { z, ZodError } from 'zod'
@@ -49,7 +50,7 @@ import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
 import { attachTaskRunFile, readTaskRunFile } from '../runners/run-files.js'
-import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, submitResult, writeKnowledge } from '../runners/work.js'
+import { askHuman, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
 
 type ToolDef<S extends z.AnyZodObject> = {
   description: string
@@ -147,11 +148,13 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     record_convention: tool({
       description:
-        "The runner's own tool (never an agent's): record a convention it detected in the run's repository (such as its codegen command) as an unverified fact on the project's Knowledge page, once per project and title. Returns { entryId }.",
+        "The runner's own tool (never an agent's): report the codegen command it detected in the run's repository (repoId, the command, the package.json script or config file it was found by, the repository's codegen config files). Core checks them and records the convention as an unverified fact on the project's Knowledge page, once per project and repository. Returns { entryId }.",
       input: RecordConventionInput,
       run: async (i) => {
         if (await isAgentRun(deps, i.runId)) throw new HttpError(409, { error: 'invalid_state', reason: 'task_unavailable' })
-        return { entryId: await writeKnowledge(deps, rc, { runId: i.runId, type: 'fact', title: i.title, body: i.body }, { projectFact: true }) }
+        // Structured fields, checked here; core writes the note's text (security re-review N1).
+        if (!codegenByMatches(i)) throw new HttpError(400, { error: 'bad_request', reason: 'codegen_by' })
+        return { entryId: await recordConvention(deps, rc, i) }
       },
     }),
     list_stale_knowledge: tool({

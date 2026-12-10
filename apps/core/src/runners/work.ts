@@ -14,7 +14,9 @@ import type {
   StepFile,
   StepFileLeftOut,
   PackSession,
+  RecordConventionInput,
 } from '@yoda/shared'
+import { codegenConvention } from '@yoda/shared'
 import { RUNNER_REPOS_VERSION, runnerReaches } from '@yoda/shared'
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -290,24 +292,13 @@ async function writeDraft(
 }
 
 /** Writes a draft knowledge entry on a live run's work item. */
-export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: WriteKnowledgeInput, opts: { projectFact?: boolean } = {}): Promise<string> {
+export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: WriteKnowledgeInput): Promise<string> {
   const now = nowOf(deps)
   return runWork(deps, asOwner(rc), async (ctx) => {
     const { item, task } = await lockLiveRun(ctx.tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
-    if (input.supersedes && !opts.projectFact) {
+    if (input.supersedes) {
       return proposeVersion(ctx, rc.owner, { targetId: input.supersedes, projectId: task.projectId, title: input.title, body: input.body, sources: input.sources, sourceRef: task.id })
-    }
-    // 1.67.0: a project convention the runner detected (`record_convention`, never the agent's own tool): a fact, once
-    // per project and title, whichever run learnt it first.
-    if (opts.projectFact) {
-      const [known] = await ctx.tx
-        .select({ id: knowledgeEntries.id })
-        .from(knowledgeEntries)
-        .where(and(eq(knowledgeEntries.projectId, task.projectId), isNull(knowledgeEntries.workItemId), eq(knowledgeEntries.title, input.title), isNull(knowledgeEntries.supersededAt)))
-        .limit(1)
-      if (known) return known.id
-      return createAiEntryOnce(ctx, rc.owner, { scope: 'project', projectId: task.projectId, type: 'fact', title: input.title, body: input.body, sources: input.sources, noAi: false, sourceRef: task.id })
     }
     // Once per task and title: a retried run does not post the same entry twice (see `createAiEntryOnce`).
     return createAiEntryOnce(ctx, rc.owner, {
@@ -321,6 +312,30 @@ export async function writeKnowledge(deps: RunnerDeps, rc: RunnerCtx, input: Wri
       noAi: false,
       sourceRef: task.id,
     })
+  })
+}
+
+/**
+ * 1.67.0 `record_convention` (the runner's own tool, never its agent's): the codegen command the runner detected in the
+ * run's repository, as a `fact` on the project's Knowledge page, once per project and repository, whichever run learnt
+ * it first. Core writes the text from checked fields (security re-review N1): the repository must be linked to the
+ * run's work item; the command and file names are checked by the input schema and `codegenByMatches`.
+ */
+export async function recordConvention(deps: RunnerDeps, rc: RunnerCtx, input: RecordConventionInput): Promise<string> {
+  const now = nowOf(deps)
+  return runWork(deps, asOwner(rc), async (ctx) => {
+    const { item, task } = await lockLiveRun(ctx.tx, rc, input.runId, now)
+    if (!workable(rc, item, task)) throw invalidState('task_unavailable')
+    const repo = (await itemRepoLinks(ctx.tx, item.id)).find((l) => l.repoId === input.repoId)
+    if (!repo) throw invalidState('repo_not_linked')
+    const { title, body } = codegenConvention(repo.path, input)
+    const [known] = await ctx.tx
+      .select({ id: knowledgeEntries.id })
+      .from(knowledgeEntries)
+      .where(and(eq(knowledgeEntries.projectId, task.projectId), isNull(knowledgeEntries.workItemId), eq(knowledgeEntries.title, title), isNull(knowledgeEntries.supersededAt)))
+      .limit(1)
+    if (known) return known.id
+    return createAiEntryOnce(ctx, rc.owner, { scope: 'project', projectId: task.projectId, type: 'fact', title, body, noAi: false, sourceRef: task.id })
   })
 }
 

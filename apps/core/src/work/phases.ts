@@ -1081,7 +1081,8 @@ export async function replanForRepos(ctx: WorkCtx, change: NonNullable<ScopeChan
         ? `มีการเพิ่ม repository ${change.path} ในแผน แต่ยังไม่มีเฟสใดทำ กรุณาเพิ่มเฟสให้ repository นี้ในแผนเฟส (ถ้าไม่แก้ ระบบจะเพิ่มเฟสต่อท้ายเมื่อเฟสอื่นเสร็จ)`
         : `มีการนำ repository ${change.path} ออกจากแผน แต่ยังมีเฟสที่ยังไม่เริ่มทำ repository นี้ กรุณานำเฟสนั้นออกจากแผนเฟส`,
       link: `/work-items/${item.id}#phases`,
-      dedupeKey: `repos-replan:${item.id}:${change.repoId}:${change.added ? 'add' : 'remove'}:${Date.now()}`,
+      // Once per item, repository and direction (re-review N4): toggling a repository does not repeat the notice.
+      dedupeKey: `repos-replan:${item.id}:${change.repoId}:${change.added ? 'add' : 'remove'}`,
     })
   }
 }
