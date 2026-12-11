@@ -83,6 +83,7 @@ export const EVENT_ICON: Record<CalendarEvent['kind'], string> = {
   action: 'mdi-checkbox-marked-outline',
   away: 'mdi-account-off-outline',
   holiday: 'mdi-flag-variant-outline',
+  hr_deadline: 'mdi-flag-checkered',
 }
 
 /** The chip colour of my answer. */

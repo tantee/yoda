@@ -259,6 +259,13 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/components/staff/StaffUnits.vue units-empty': 'none',
       'app/components/staff/StaffGrants.vue grants-empty': 'none',
       'app/components/staff/StaffAudit.vue audit-empty': 'none',
+      'app/pages/staff/skills.vue skills-empty': 'none',
+      'app/pages/staff/catalogue.vue competencies-empty': 'none',
+      'app/pages/staff/catalogue.vue tracks-empty': 'none',
+      'app/pages/staff/catalogue.vue rubrics-empty': 'none',
+      'app/pages/staff/catalogue.vue policies-empty': 'none',
+      'app/pages/staff/cycles.vue cycles-empty': 'none',
+      'app/pages/staff/cycles.vue cycle-no-timeline': 'none',
     })
   })
   it('skeleton captions only on whole-page loads: tabs and in-page sections are quiet', () => {
@@ -289,6 +296,12 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/components/staff/StaffGrants.vue SkeletonList': 'quiet',
       'app/components/staff/StaffAudit.vue SkeletonList': 'quiet',
       'app/components/staff/StaffEditDialog.vue SkeletonList': 'quiet',
+      'app/pages/staff/skills.vue SkeletonList': 'caption',
+      'app/components/staff/SkillDetailDialog.vue SkeletonList': 'quiet',
+      'app/pages/staff/catalogue.vue SkeletonList': 'caption',
+      'app/pages/staff/catalogue.vue SkeletonList #2': 'quiet',
+      'app/pages/staff/cycles.vue SkeletonList': 'caption',
+      'app/pages/staff/cycles.vue SkeletonList #2': 'quiet',
       'app/pages/todo/[id].vue SkeletonDetail': 'caption',
       'app/pages/agenda-items/[id]/deck.vue SkeletonDetail': 'caption',
       'app/pages/progress.vue SkeletonList': 'caption',

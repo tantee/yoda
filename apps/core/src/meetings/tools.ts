@@ -217,7 +217,8 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
         const start = from ?? today()
         const end = to ?? addDays(start, 6)
         if (end < start || daysBetween(start, end) + 1 > MY_CALENDAR_MAX_DAYS) throw new ToolRefusal('Use a range of 1 to 31 days.')
-        const events = await calendarEvents(db, me, { from: start, to: end, scope: 'me' })
+        // No staff and competency cycle dates: they go to the department's model, which HR AI may not allow (L1).
+        const events = await calendarEvents(db, me, { from: start, to: end, scope: 'me' }, { hr: false })
         const withheld = await noAiAgendas(db, events.filter((e) => e.kind === 'meeting').map((e) => e.key.slice('meeting:'.length)))
         // นัดหมายส่วนตัว (1.71.0): the person's own entries, notes included (their own data, for their own question).
         const entryIds = [...new Set(events.flatMap((e) => (e.personal ? [e.personal.entryId] : [])))]

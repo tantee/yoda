@@ -294,6 +294,11 @@ Rules behind the table:
 - Holding two roles never skips a stage: a supervisor who is also on the committee performs two separate actions.
 - HR admin can act on behalf (for example submit for someone who is away); the audit row records actor and subject.
 - Requesters, and staff without a staff profile, get 404 on every HR endpoint.
+- **Exemption: HR admins may approve their own skill drafts.** Everyone else's draft needs a second person to
+  approve it. HR admins are exempt so that a small department with one directory admin can keep the registry moving
+  (security review of 1.74.0, L5). Every such decision is stored with `self_approved = true`, is marked in the hr_audit
+  row (`after.selfApproved`), and is shown with a chip in the skill's history, so it can be reviewed afterwards.
+- Cancelling a skill draft is for its author or an HR admin. An HR admin can reopen a cancelled draft.
 
 ### 7.2 PDPA
 
@@ -318,6 +323,12 @@ Rules behind the table:
 - A department switch **HR AI** (off → every HR AI feature hidden; the module works fully by hand).
 - An **HR model** setting (D7): HR jobs go only to the provider chosen there; the default is "self-hosted only", so
   a cloud provider must be chosen on purpose.
+- **What counts as self-hosted** (security review of 1.74.0, M1) depends on where the model runs, not on the
+  provider type. A provider counts only if it is a self-hosted type (vLLM, Ollama and the like), its base-URL host is
+  loopback or private (RFC 1918 or ULA) or on the administrator's allow-list, and its model is not an Ollama cloud
+  tag (`:cloud`, `-cloud`). Anything else, including a missing endpoint, is refused. While HR AI is on, a change of
+  draft provider, host or model is written to hr_audit (`ai_settings`) and sent to the HR admins. The HR AI card shows
+  the draft model's host.
 - Per evidence file `no_ai` (reusing `attachments.no_ai`); per person "do not use AI on my portfolio".
 - What is sent: skill titles and texts, FC and criterion texts and IDs, the person's track, current and expected
   level, chosen skills, and the evidence's extracted text. Never names, employee IDs, units, supervisors or other

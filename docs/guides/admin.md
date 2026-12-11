@@ -1038,6 +1038,77 @@ Keycloak keeps that attribute admin-only. If it lets users edit attributes the u
 warning appears on this page and in sign-in settings. Filling the attribute from AD takes one LDAP mapper
 ([operations guide, section 4c](../operations.md#4c-built-in-keycloak)).
 
+## Competencies, skills and cycles (1.74)
+
+Phase 2 of the [proposal](../design/staff-management-proposal.md) adds the competency catalogue, one skill registry
+for the department, and the yearly assessment cycle with its timeline and frozen skill set. It needs the staff
+directory on (section above) and uses the same HR roles. The catalogue content is your organisation's own: Yoda
+ships none, and nothing in the registry is personal data.
+
+**Who does what**
+
+| | Staff | Supervisor | Directory reader | Directory admin |
+|---|---|---|---|---|
+| Approved skills, catalogue, published cycles, skill sets | read | read | read | read |
+| Skill drafts and history | | read | read | read |
+| Add, revise, approve or cancel skill drafts | | during the skill revision phase; not their own draft | | any time |
+| Retire or merge skills | | | | yes |
+| Draft cycles, draft rubric versions, catalogue export | | | read | read |
+| Catalogue, rubrics, policies, cycles, timelines, skill sets | | | | manage |
+
+Every write is recorded in the access history (ประวัติการเข้าถึง) with who, when and the reason.
+
+**The catalogue** (บุคลากร → สมรรถนะและสายงาน):
+
+![The catalogue: rubric versions](../images/hr-rubrics.webp)
+
+- **Competencies** and **career tracks**: codes, Thai and English names, the track group (tracks of one group share
+  a committee) and the highest level. Codes cannot be reused; a competency or track no longer used is set *not in
+  use*, never deleted.
+- **Import / Export JSON.** One JSON file with any of `competencies`, `tracks`, `rubric`, `policy` and `skills`
+  (the export's format is the reference; start from an export). **Import** checks the whole file first and shows
+  per section what would be created or changed and every error row; nothing is written until you press **Import**,
+  and a file with any error writes nothing. A retried import writes once (the same person and the same file). At
+  most 5,000 rows a section, 8 MB.
+- **Rubric versions** (track requirements, criteria, pass thresholds) come in by import as a *draft*. **Approve**
+  makes one usable by a cycle; an approved version never changes, even in the database, and a change is a new
+  version. **Retire** an old one.
+- **Certification policies** are versions too: validity per level (a number of fiscal years, or continuing), whether
+  a continuing certification needs renewing after a major catalogue update, whether a fail steps the level down
+  the next year, and whether people who did not sit must sit next year. A cycle names the version it uses.
+
+**The skill registry** (บุคลากร → ทะเบียนทักษะ): see the [staff guide](staff.md#skills-competencies-and-assessment-cycles-174)
+for adding and revising. As directory admin you can also add, revise and approve outside the skill revision phase,
+**retire** a skill (it stays in earlier skill sets) and **merge** a duplicate into the skill that stays (its names
+become earlier names of that skill, so search still finds them; its history stays).
+
+**Cycles** (บุคลากร → รอบประเมิน):
+
+![A cycle: its timeline, the timeline publishes and the frozen skill set](../images/hr-cycles.webp)
+
+1. **New cycle**: a name, the assessment and certification fiscal years (Buddhist era on screen), the certification
+   policy and an approved rubric version. A new cycle is a draft that only directory admins and readers see.
+2. **Publish timeline**: the dates of the phases the cycle uses (skill revision, supervisor planning, portfolio,
+   submission, supervisor review, committee review, exam registration, exams, results, certification takes
+   effect). The first publish publishes the cycle: staff see it, the dates appear on their calendars, and reminders
+   start. A later change needs a reason; every publish is kept.
+3. **Freeze skill set**: stores the current revision of every approved skill for this cycle and compares it with
+   the previous cycle's set (new, updated, unchanged, retired). Once per cycle; it never changes.
+4. **Start the cycle**, then **Close** it when it is over (its timeline is then final) and **Archive** it. Reopening
+   a closed cycle needs a reason.
+
+**HR AI.** As Yoda administrator you open **System → People → HR roles**: the **HR AI** card switches the AI buttons
+of the registry (draft a skill, compare similar skills) on or off. It is **off by default**. On, it uses **self-hosted
+models only** unless you choose the department's draft model, which may be a cloud service; choosing that notifies
+every directory admin. Only skill and competency texts are sent, never names, employee IDs or units, and the cost is
+logged as `hr-*` against the department's AI budget. With HR AI off, everything works by hand.
+
+The card shows the draft model and the host it runs on. "Self-hosted" means its address is local or private
+(localhost, 10.x, 172.16–31.x, 192.168.x, IPv6 fc00::/7), or a host you list under **Hosts also counted as
+self-hosted**. A vLLM or Ollama provider that points at a public address doesn't count, and neither does an Ollama
+cloud model (a tag such as `:cloud`). While HR AI is on, any change of the draft provider or model in the AI settings
+is recorded in the access history and sent to the directory admins.
+
 ## The built-in Keycloak
 
 On an install made with `install.sh --with-keycloak`, people sign in to Yoda's own Keycloak at

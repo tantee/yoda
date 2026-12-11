@@ -16,7 +16,8 @@ import { plusDays } from './recurrence.js'
  * still a member; private meetings appear only to the people in them, declined and cancelled ones not at all.
  * Busy-only feeds say "ไม่ว่าง" instead of titles. The feed carries titles, times and a link, never descriptions,
  * places or minutes. A `me` feed made with `includePersonal` (1.71.0) adds the person's own personal entries (title
- * and time only, never notes or places).
+ * and time only, never notes or places). One made with `includeHr` (1.74.0) adds the staff and competency cycle dates
+ * the person would see on their calendar; no feed carries them otherwise.
  */
 
 type Conn = Db | Tx
@@ -46,6 +47,7 @@ async function toFeeds(db: Conn, rows: FeedRow[]): Promise<CalendarFeed[]> {
     projectName: r.projectId ? (names.get(r.projectId) ?? null) : null,
     busyOnly: r.busyOnly,
     includePersonal: r.includePersonal,
+    includeHr: r.includeHr,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
   }))
@@ -71,7 +73,7 @@ export async function createFeed(db: Conn, me: Me, input: CalendarFeedCreate, po
   const token = randomBytes(32).toString('base64url')
   const [row] = await db
     .insert(calendarFeeds)
-    .values({ personId: me.id, scope: input.scope, projectId: input.scope === 'project' ? input.projectId! : null, tokenHash: feedTokenHash(token), busyOnly: input.busyOnly, includePersonal: input.scope === 'me' && input.includePersonal })
+    .values({ personId: me.id, scope: input.scope, projectId: input.scope === 'project' ? input.projectId! : null, tokenHash: feedTokenHash(token), busyOnly: input.busyOnly, includePersonal: input.scope === 'me' && input.includePersonal, includeHr: input.scope === 'me' && input.includeHr })
     .returning()
   const path = `/api/cal/${token}.ics`
   return { feed: (await toFeeds(db, [row!]))[0]!, url: portalUrl ? `${portalUrl.replace(/\/+$/, '')}${path}` : path }
@@ -141,7 +143,8 @@ export async function feedCalendar(db: Db, token: string, portalUrl: string | nu
     me,
     { from: plusDays(day, -FEED_DAYS_BACK), to: plusDays(day, FEED_DAYS_AHEAD), scope: feed.scope as 'me' | 'project', projectId: feed.projectId ?? undefined },
     // Personal entries (1.71.0) only in the owner's own feed that asked for them.
-    { maxDays: FEED_DAYS_BACK + FEED_DAYS_AHEAD + 1, personal: feed.scope === 'me' && feed.includePersonal },
+    // Cycle dates (1.74.0) only in a `me` feed whose owner asked for them (security review L2).
+    { maxDays: FEED_DAYS_BACK + FEED_DAYS_AHEAD + 1, personal: feed.scope === 'me' && feed.includePersonal, hr: feed.scope === 'me' && feed.includeHr },
   )
   const kept = events.filter((e) => e.kind !== 'meeting' || (e.state !== 'cancelled' && e.response !== 'declined'))
   if (!feed.lastUsedAt || now.getTime() - feed.lastUsedAt.getTime() > 3_600_000) {

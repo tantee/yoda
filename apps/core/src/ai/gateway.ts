@@ -11,7 +11,7 @@ import { aiCalls, events, people, projects } from '../db/schema.js'
 import type { LiveBus } from '../live/bus.js'
 import { notify } from '../notifications/service.js'
 import { recordEvent, runWork } from '../work/context.js'
-import { EMBEDDING_DIMENSIONS, parseModelId, type AiJob, type ModelJob, type ModelSet, type ReasoningKind } from './models.js'
+import { EMBEDDING_DIMENSIONS, parseModelId, type AiJob, type ModelEndpoint, type ModelJob, type ModelSet, type ReasoningKind } from './models.js'
 import prices from './prices.json' with { type: 'json' }
 import searchPrices from './search-prices.json' with { type: 'json' }
 
@@ -402,6 +402,16 @@ export class AiGateway {
   }
 
   /**
+   * Where the job's calls go (provider, type, URL) with its model id, or null when it has no usable model. HR AI's
+   * "self-hosted only" (D7) decides on this: the provider type alone does not say where the server is.
+   */
+  endpoint(job: ModelJob): (ModelEndpoint & { modelId: string }) | null {
+    const ep = this.deps.models.endpoints?.[job]
+    const modelId = this.deps.models.ids[job]
+    return this.available(job) && ep && modelId ? { ...ep, modelId } : null
+  }
+
+  /**
    * One text answer. `feature` names the caller in the failure log. Like generateObject (1.54.1): room and a low
    * effort for models that think by default, `<think>` blocks stripped, and one retry of an empty answer or a
    * transient provider error.
@@ -540,12 +550,14 @@ export class AiGateway {
       /** The work item it is about when no task is (phase planning), so the coordinator counts it (1.57). */
       workItemId?: string | null
       feature?: string
+      /** Use the draft model's client that refuses redirects (HR AI, N1); not configured when there is none. */
+      noRedirect?: boolean
     },
     attempt: { extraRoom?: boolean } = {},
   ): Promise<{ object: T; model: string }> {
     const { models } = this.deps
     const spec = models.ids[input.job]
-    const lm = models[input.job]
+    const lm = input.noRedirect ? (input.job === 'draft' ? models.noRedirect?.draft : undefined) : models[input.job]
     if (!spec || !lm) throw new AiFailed('not_configured')
     const { provider, model } = parseModelId(spec)
     const projectId = billedProject(input.billing)

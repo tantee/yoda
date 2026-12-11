@@ -7,7 +7,8 @@ import { AiGateway } from '../src/ai/gateway.js'
 import { buildModels } from '../src/ai/models.js'
 import { buildApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
-import { aiCalls } from '../src/db/schema.js'
+import { eq } from 'drizzle-orm'
+import { aiCalls, departmentSettings, hrAudit, hrGrants, notifications, people } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { masterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
 import { resolveConfig } from '../src/settings/live.js'
@@ -251,5 +252,25 @@ describe('provider tests and billing per provider', () => {
     await gw.embed({ projectId: null, texts: ['a'] })
     const [row] = await deps.db.select().from(aiCalls)
     expect(row).toMatchObject({ provider: 'local-llama', model: 'bge-m3', ok: true, costUsd: '0.000000' })
+  })
+})
+
+describe('HR AI notices a draft model change on an AI settings save (1.74.0, security review M1)', () => {
+  it('writes an ai_settings row with the administrator as actor and tells the HR admins, only while HR AI is on', async () => {
+    await boot()
+    const db = await testDb()
+    const [boss] = await db.select().from(people).where(eq(people.username, 'boss'))
+    await db.insert(departmentSettings).values({ id: 1, hrAi: true, hrAiModel: 'self_hosted', hrAiDraft: 'none' }).onConflictDoUpdate({ target: departmentSettings.id, set: { hrAi: true, hrAiDraft: 'none' } })
+    await db.insert(hrGrants).values({ personId: boss!.id, grant: 'hr_admin', grantedBy: boss!.id })
+    vi.spyOn(app!.deps.ai, 'endpoint').mockReturnValue({ provider: 'gw', type: 'vllm', url: 'https://api.together.xyz/v1', selfHostedType: true, modelId: 'gw:Qwen/Qwen3-32B' })
+    const res = await put({ 'ai.modelFast': 'anthropic:claude-haiku-5-5' })
+    expect(res.statusCode, res.body).toBe(200)
+    const rows = await db.select().from(hrAudit).where(eq(hrAudit.action, 'ai_settings'))
+    expect(rows).toEqual([expect.objectContaining({ actorId: boss!.id, reason: 'draft model changed while HR AI is on', after: { draft: expect.objectContaining({ host: 'api.together.xyz', problem: 'public_host' }) } })])
+    const told = await db.select().from(notifications).where(eq(notifications.personId, boss!.id))
+    expect(told.map((n) => n.title)).toContain('โมเดลร่างของ AI ด้านบุคลากรเปลี่ยน')
+    // The same model again: nothing new.
+    expect((await put({ 'ai.modelFast': 'anthropic:claude-haiku-5-5' })).statusCode).toBe(200)
+    expect(await db.select().from(hrAudit).where(eq(hrAudit.action, 'ai_settings'))).toHaveLength(1)
   })
 })

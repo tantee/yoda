@@ -149,6 +149,8 @@ function title(e: CalendarEvent): string {
     if (e.away.personId === me.value?.id) return `${e.away.kind ? t(`calendar.awayKind.${e.away.kind}`) : t('calendar.away')}${part}`
     return `${e.title} ${t('calendar.away')}${e.away.kind ? ` · ${t(`calendar.awayKind.${e.away.kind}`)}` : ''}${part}`
   }
+  // A cycle phase opening or closing (บุคลากรและสมรรถนะ), named in the reader's language.
+  if (e.kind === 'hr_deadline' && e.hr) return t(`calendar.hr.${e.hr.edge}`, { phase: t(`staff.cycle.phase.${e.hr.phase}`), cycle: e.hr.cycleLabel })
   return e.title
 }
 const weekday = (d: string) => fmt(d, { weekday: 'short' })

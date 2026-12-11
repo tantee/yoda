@@ -4,6 +4,46 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.74.0 — 2026-12-11
+
+**Competencies, skills and assessment cycles (บุคลากรและสมรรถนะ), phase 2 of staff and competency**, as approved in
+[the proposal](docs/design/staff-management-proposal.md) (decisions D1–D20, §11 phase 2). Needs the staff directory
+on. Migration `0087_staff_catalogue`. Runners: no update needed.
+
+- **The competency catalogue** (บุคลากร → สมรรถนะและสายงาน): competencies, career tracks, versioned rubrics (track
+  requirements, criteria, pass thresholds) and versioned certification policies. Directory admins keep it; everyone
+  in the directory reads the approved parts. **JSON import and export**: the whole file is checked first and written
+  all or nothing, and a retried import writes once. The content is each organisation's own (D11); Yoda ships none.
+  An approved rubric version never changes, enforced by database triggers.
+- **One skill registry** (บุคลากร → ทะเบียนทักษะ): codes, kind, linked competencies with a reason, four levels with
+  evidence examples. Every change is a new revision that someone approves; nobody approves their own draft except a
+  directory admin. Supervisors add, revise and approve during the cycle's *skill revision* phase; directory admins
+  any time, and they retire skills and merge duplicates (earlier names stay searchable). Similar skills are listed
+  before a new one is saved (trigram search). Staff see approved skills only. Revisions and decisions are
+  append-only.
+- **Assessment cycles** (บุคลากร → รอบประเมิน): a cycle names its fiscal years, policy version and rubric version.
+  Publishing its **timeline** (ten phases, each a date range) publishes the cycle. A later change needs a reason, and
+  every publish is kept. Cycles move draft → published → running → closed → archived; reopening needs a reason.
+- **Frozen skill sets**: once per cycle, the current revision of every approved skill is frozen and compared with
+  the previous cycle's set (new, updated, unchanged, retired or merged).
+- **Calendar and reminders**: the phase dates appear on the personal calendar. A daily job sends a reminder when a
+  phase opens, three days before it closes and on its last day, to the people the phase concerns.
+- **HR AI** (D7), off by default and set by a Yoda administrator: draft a skill's details from its name, and compare
+  a new skill with similar ones. Self-hosted models only unless the administrator chooses the department's draft
+  model, which notifies the directory admins. Only skill and competency texts are sent, never names, employee IDs
+  or units. Each AI draft is recorded, and a saved skill names the draft it came from. A model counts as self-hosted
+  only when its address is local, private or on the administrator's allow-list, and it is not an Ollama cloud model.
+  The card shows the draft model's host, and a change of draft model or of the allow-list while HR AI is on is
+  recorded and sent to the directory admins. HR AI calls refuse redirects. AI drafts and duplicate checks are
+  rate-limited per person.
+- Only the author or a directory admin cancels a skill draft; a directory admin can reopen a cancelled one. A
+  directory admin approving their own draft is allowed, and the history marks it. Merging a skill keeps only its
+  approved title as an alias.
+- HR cycle dates are left out of the calendar AI tool and out of calendar feeds unless the person opts in on a
+  personal feed. People marked *left* no longer see them.
+- Every write is recorded in the access history, catalogue imports item by item. The append-only tables also refuse
+  `TRUNCATE`.
+
 ## 1.73.0 — 2026-12-11
 
 **Staff directory (บุคลากร), phase 1 of staff and competency**, as approved in

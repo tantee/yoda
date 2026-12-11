@@ -610,6 +610,13 @@
       "when": 1796983234573,
       "tag": "0086_staff_directory",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1796988508860,
+      "tag": "0087_staff_catalogue",
+      "breakpoints": true
     }
   ]
 }

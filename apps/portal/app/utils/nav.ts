@@ -30,12 +30,16 @@ const TESTER: NavItem = { ...item('tester', '/tester', 'mdi-puzzle-outline'), im
 const MY_RECORD = item('staff.me', '/staff/me', 'mdi-card-account-details-outline')
 const MY_TEAM = item('staff.team', '/staff/team', 'mdi-account-supervisor-outline')
 const DIRECTORY = item('staff.directory', '/admin/people', 'mdi-badge-account-horizontal-outline')
+/** Phase 2 (1.74.0): the skill registry, the catalogue and cycles, for everyone in the directory. */
+const SKILLS = item('staff.skills', '/staff/skills', 'mdi-lightbulb-group-outline')
+const CATALOGUE = item('staff.catalogue', '/staff/catalogue', 'mdi-bookshelf')
+const CYCLES = item('staff.cycles', '/staff/cycles', 'mdi-timeline-clock-outline')
 
 /**
  * What the menu needs from `GET /hr/me`: null while unknown, for requesters, or with the module off (the default).
  * `reader`: holds hr_admin or hr_viewer; `hrAdmin`: holds hr_admin.
  */
-export type HrNav = { isSupervisor: boolean; reader: boolean; hrAdmin: boolean } | null
+export type HrNav = { isSupervisor: boolean; reader: boolean; hrAdmin: boolean; enrolled: boolean } | null
 
 export function hrNavOf(hr: HrMe | null | undefined): HrNav {
   if (!hr?.module) return null
@@ -43,6 +47,7 @@ export function hrNavOf(hr: HrMe | null | undefined): HrNav {
     isSupervisor: hr.isSupervisor,
     reader: hr.grants.includes('hr_admin') || hr.grants.includes('hr_viewer'),
     hrAdmin: hr.grants.includes('hr_admin'),
+    enrolled: hr.enrolled,
   }
 }
 
@@ -66,6 +71,7 @@ export function navGroupsFor(me: Me, hr: HrNav = null): NavGroup[] {
   if (hr) {
     const items = [MY_RECORD]
     if (hr.isSupervisor) items.push(MY_TEAM)
+    if (hr.enrolled || hr.reader) items.push(SKILLS, CATALOGUE, CYCLES)
     // A Yoda administrator reaches the directory from ระบบ → บุคลากร.
     if (hr.reader && !me.isAdmin) items.push(DIRECTORY)
     groups.push({ key: 'nav.group.staff', items })

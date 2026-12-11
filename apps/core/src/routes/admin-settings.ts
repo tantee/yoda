@@ -45,6 +45,7 @@ import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
 import type { Db } from '../db/client.js'
 import { knowledgeChunks, knowledgeEntries, projectBots } from '../db/schema.js'
 import { RateLimiter } from '../settings/rate-limit.js'
+import { syncHrAiDraft } from '../staff/competency.js'
 import { DEFAULT_STAFF_GROUP } from '../keycloak/admin.js'
 import { proxyApply, proxyTest, statusOf } from './proxy.js'
 import {
@@ -529,6 +530,8 @@ export function adminSettingsRoutes(app: FastifyInstance): void {
       if (n > 0) warnings.push({ key: 'ai.embeddingModel', code: 'embedding_model_changed', count: n })
     }
     if (plan) catalogOf(app.deps).prune(storeProviders(s).map((p) => p.id))
+    // HR AI (D7, security review M1): a new draft provider or model while HR AI is on is recorded and sent to HR admins.
+    if (category === 'ai') await syncHrAiDraft(app.deps, request.me.id)
     return {
       applied: result.changed,
       cleared: result.cleared,

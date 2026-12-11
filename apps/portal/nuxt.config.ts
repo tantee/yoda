@@ -61,6 +61,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/staff/StaffMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // Phase 2: the skill registry, the catalogue and the assessment cycles with sample data.
+        pages.push({
+          name: 'mockup-competency',
+          path: '/_mockups/competency/:view?',
+          file: fileURLToPath(new URL('./app/mockups/competency/CompetencyMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         pages.push({
           name: 'mockup-topic-agenda',
           path: '/_mockups/topic-agenda/:view/:id',

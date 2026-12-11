@@ -12,7 +12,8 @@
     "cancel": "Cancel",
     "error": "Something went wrong. Please try again.",
     "close": "Close",
-    "send": "Send"
+    "send": "Send",
+    "confirm": "Confirm"
   },
   "nav": {
     "chat": "Chat",
@@ -52,7 +53,10 @@
     "staff": {
       "me": "My record",
       "team": "My team",
-      "directory": "Staff directory"
+      "directory": "Staff directory",
+      "skills": "Skill registry",
+      "catalogue": "Competencies and tracks",
+      "cycles": "Assessment cycles"
     }
   },
   "projects": {
@@ -1299,7 +1303,8 @@
       "action": "Follow-up actions from topics",
       "timesheet": "Timesheet reminders",
       "meeting": "Meetings",
-      "personal": "Personal entry reminders"
+      "personal": "Personal entry reminders",
+      "hr_deadline": "Staff and competency deadlines"
     },
     "channels": {
       "email": "Email",
@@ -8246,7 +8251,8 @@
       "action": "Meeting action",
       "away": "Away",
       "holiday": "Holiday",
-      "personal": "Personal"
+      "personal": "Personal",
+      "hr_deadline": "Staff and competency dates"
     },
     "away": "Away",
     "awayTitle": "My away days",
@@ -8290,7 +8296,9 @@
       "neverUsed": "Never used",
       "revoke": "Revoke",
       "includePersonal": "Include my personal entries",
-      "withPersonal": "with personal entries"
+      "withPersonal": "with personal entries",
+      "includeHr": "Include my HR cycle dates",
+      "withHr": "with HR dates"
     },
     "legend": "Show on the calendar",
     "group": {
@@ -8299,6 +8307,10 @@
       "work": "Work and due dates",
       "releases": "Releases and trains",
       "away": "Away"
+    },
+    "hr": {
+      "opens": "{phase} opens · {cycle}",
+      "closes": "{phase} closes · {cycle}"
     }
   },
   "meetings": {
@@ -8775,7 +8787,26 @@
         "import": "CSV import",
         "module": "Switched the module",
         "link_hold": "Held a link for approval",
-        "link_reject": "Rejected a link"
+        "link_reject": "Rejected a link",
+        "catalogue_create": "Added to the catalogue",
+        "catalogue_update": "Changed the catalogue",
+        "catalogue_import": "Imported the catalogue",
+        "rubric_approve": "Approved a rubric version",
+        "rubric_retire": "Retired a rubric version",
+        "policy_create": "New policy version",
+        "skill_create": "Added a skill",
+        "skill_revise": "Drafted a skill revision",
+        "skill_approve": "Approved a skill",
+        "skill_obsolete": "Retired a skill",
+        "skill_cancel": "Cancelled a skill draft",
+        "skill_merge": "Merged skills",
+        "skill_ai": "AI skill draft",
+        "cycle_create": "Created a cycle",
+        "cycle_update": "Changed a cycle",
+        "timeline_publish": "Published a timeline",
+        "release_freeze": "Froze a skill set",
+        "ai_settings": "Changed HR AI",
+        "skill_reopen": "Skill draft reopened"
       },
       "subjects": "{n} records"
     },
@@ -8819,7 +8850,29 @@
       "bootstrapOnly": "While there is no directory admin, only the directory admin role can be granted",
       "commandMismatch": "This import was already sent with another file or by someone else; check the file again",
       "noPendingLink": "There is no link waiting for approval any more",
-      "recordLinked": "This record is already linked to an account"
+      "recordLinked": "This record is already linked to an account",
+      "windowClosed": "The skill revision window is closed.",
+      "ownDraft": "Someone else approves your own draft.",
+      "noDraft": "There is no draft waiting.",
+      "skillClosed": "This skill is retired, merged or cancelled.",
+      "noChange": "Nothing changed from the current text.",
+      "mergeTarget": "Choose another approved skill to keep.",
+      "badAiReceipt": "That AI draft is not yours or no longer valid.",
+      "unknownCompetency": "A competency code is not in the catalogue.",
+      "codeTaken": "That code is already used.",
+      "rubricNotDraft": "Only a draft rubric version can be approved.",
+      "rubricNotApproved": "That rubric version is not approved.",
+      "unknownPolicy": "That policy does not exist.",
+      "unknownRubric": "That rubric version does not exist.",
+      "certBeforeAssessment": "The certification year cannot come before the assessment year.",
+      "badMove": "The cycle cannot move to that state from here.",
+      "reasonRequired": "A reason is needed.",
+      "cycleClosed": "The cycle is closed: its timeline is final.",
+      "cycleNotPublished": "Publish the cycle's timeline first.",
+      "alreadyFrozen": "This cycle's skill set is already frozen.",
+      "importRefused": "The file has errors: nothing was imported.",
+      "cancelNotOwn": "Only the person who wrote this draft or an HR admin can cancel it.",
+      "notCancelled": "Only a cancelled draft can be reopened."
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -8994,6 +9047,323 @@
       "pendingText": "{name} ({username}) signed in with this employee ID. The record leads people, so the link waits for a directory admin.",
       "approve": "Approve the link",
       "reject": "Reject"
+    },
+    "level": {
+      "1": "1 Basic",
+      "2": "2 Intermediate",
+      "3": "3 Advanced",
+      "4": "4 Expert"
+    },
+    "skills": {
+      "hint": "One registry for the department. Every change is a new revision and needs someone to approve it.",
+      "add": "Add skill",
+      "addTitle": "Add a skill",
+      "reviseTitle": "New draft of {code}",
+      "windowOpen": "The skill revision window of {cycle} is open until {date}",
+      "windowHint": "Supervisors can add, revise and approve skills during this window. Someone else approves your own drafts.",
+      "search": "Search names, earlier names or codes",
+      "allFc": "All competencies",
+      "filter": {
+        "all": "All",
+        "waiting": "Waiting for approval",
+        "approved": "Approved",
+        "closed": "Retired"
+      },
+      "empty": "No skills yet",
+      "emptyText": "Add skills here, or import the catalogue (Competencies and tracks → Import).",
+      "noMatch": "No skill matches",
+      "staffNote": "You see approved skills. Drafts and their history are for supervisors and HR.",
+      "field": {
+        "title": "Skill",
+        "kind": "Kind",
+        "fc": "Competencies",
+        "state": "State",
+        "updated": "Updated",
+        "description": "Description",
+        "rationale": "Why it supports {fc}",
+        "expectation": "Expectation",
+        "evidence": "Evidence examples (one per line)",
+        "reason": "Reason",
+        "evidenceList": "Evidence examples"
+      },
+      "reasonHint": "Optional: what changed and why",
+      "kind": {
+        "hard": "Hard",
+        "soft": "Soft"
+      },
+      "state": {
+        "draft": "Waiting for approval",
+        "approved": "Approved",
+        "obsolete": "Retired",
+        "merged": "Merged",
+        "cancelled": "Cancelled"
+      },
+      "hasDraft": "New draft",
+      "origin": {
+        "ai": "AI-drafted",
+        "import": "Imported",
+        "human": "By hand"
+      },
+      "aliases": "Earlier names: {names}",
+      "mergedInto": "Merged into {code} {title}",
+      "draftSeq": "Draft revision {seq}",
+      "currentSeq": "In use: revision {seq}",
+      "byOn": "{name} · {date}",
+      "level": "Level",
+      "levels": "Expectations by level",
+      "approve": "Approve this revision",
+      "cancelDraft": "Cancel draft",
+      "ownDraftHint": "Your own draft: someone else approves it.",
+      "history": "History",
+      "decision": {
+        "approve": "Approved revision {seq}",
+        "cancel_draft": "Cancelled draft {seq}",
+        "obsolete": "Retired",
+        "merge": "Merged into {code}",
+        "reopen": "Reopened the draft"
+      },
+      "role": {
+        "hr_admin": "HR admin",
+        "supervisor": "supervisor"
+      },
+      "revisionLine": "Revision {seq} · {name}",
+      "revise": "Revise",
+      "obsolete": "Retire",
+      "obsoleteTitle": "Retire this skill?",
+      "obsoleteHint": "It stays in the history and in earlier releases, but is no longer offered.",
+      "merge": "Merge into another skill",
+      "mergeTitle": "Merge into another skill",
+      "mergeHint": "Choose the skill that stays. This skill's names become its earlier names; its history stays.",
+      "mergeInto": "Skill that stays",
+      "similar": "Similar skills already exist",
+      "verdict": {
+        "same": "AI: the same",
+        "overlapping": "AI: overlapping",
+        "different": "AI: different"
+      },
+      "compareAi": "Ask the AI to compare",
+      "compareFailed": "The AI could not compare them this time.",
+      "trackContext": "Track (optional)",
+      "aiDraft": "Draft with AI",
+      "aiPrivacy": "Only the skill name, track and competency texts are sent; never names or employee IDs.",
+      "aiNote": "Drafted by AI: check and edit before saving. It still needs approving.",
+      "aiDropped": "Dropped competency codes not in the catalogue: {codes}",
+      "aiBlock": {
+        "off": "HR AI is off (ask a Yoda administrator).",
+        "not_configured": "No draft model is set up.",
+        "self_hosted_only": "HR AI is set to self-hosted models only, and the draft model is not self-hosted.",
+        "public_host": "The draft model runs on a public host that is not on the self-hosted list.",
+        "cloud_model": "The draft model is a cloud model (an Ollama cloud tag), so HR text would leave the department."
+      },
+      "saveDraft": "Save as draft",
+      "reopen": "Reopen draft",
+      "selfApproved": "own draft (HR admin)"
+    },
+    "catalogue": {
+      "hint": "The organisation's own data, imported or entered by HR admins.",
+      "export": "Export JSON",
+      "importAction": "Import",
+      "tab": {
+        "competencies": "Competencies",
+        "tracks": "Career tracks",
+        "rubrics": "Rubric versions",
+        "policies": "Certification policies"
+      },
+      "code": "Code",
+      "name": "Name",
+      "nameTh": "Name (Thai)",
+      "nameEn": "Name (English)",
+      "description": "Description",
+      "active": "In use",
+      "inactive": "Not in use",
+      "group": "Track group",
+      "groupHint": "Tracks of one group share a committee.",
+      "maxLevel": "Highest level",
+      "addCompetency": "Add competency",
+      "editCompetency": "Edit competency",
+      "addTrack": "Add track",
+      "editTrack": "Edit track",
+      "emptyCompetencies": "No competencies yet",
+      "emptyTracks": "No career tracks yet",
+      "emptyRubrics": "No rubric versions yet",
+      "emptyRubricsText": "Rubric versions arrive with an import (a draft, approved here).",
+      "emptyPolicies": "No certification policy yet",
+      "emptyText": "Add one here or import the catalogue.",
+      "rubric": {
+        "label": "Version",
+        "state": "State",
+        "stateName": {
+          "draft": "Draft",
+          "approved": "Approved",
+          "retired": "Retired"
+        },
+        "approvedBy": "by {name}, {date}",
+        "requirements": "Track requirements",
+        "criteria": "Criteria",
+        "criterion": "Criterion",
+        "thresholds": "Pass thresholds",
+        "careerLevel": "Career level",
+        "required": "Required level",
+        "manual": "Manual review",
+        "approve": "Approve",
+        "retire": "Retire",
+        "immutable": "An approved version never changes; a change is a new version."
+      },
+      "policy": {
+        "add": "New policy version",
+        "hint": "A change is a new version; a cycle names the version it uses.",
+        "version": "Version {n}",
+        "label": "Name",
+        "validity": "{level}: valid for",
+        "continues": "Continues",
+        "years": "{n} fiscal year(s)",
+        "renewOnMajorUpdate": "A continuing certification needs renewing after a major update",
+        "failStepDown": "A fail drops the level by one the next year",
+        "mandatorySitting": "People who did not sit this year must sit next year",
+        "note": "Note"
+      },
+      "import": {
+        "title": "Import the catalogue (JSON)",
+        "hint": "A JSON file with any of: competencies, tracks, rubric, policy, skills (the export's format). It is checked first; nothing is written until you apply it. Rubric versions arrive as drafts, skills as drafts waiting for approval.",
+        "file": "JSON file",
+        "notJson": "The file is not valid JSON.",
+        "section": "Section",
+        "sections": {
+          "competencies": "Competencies",
+          "tracks": "Career tracks",
+          "rubric": "Rubric version (new draft)",
+          "policy": "Certification policy",
+          "skills": "Skills (drafts waiting for approval)"
+        },
+        "hasErrors": "Some rows have errors: fix the file and check it again.",
+        "applied": "Imported.",
+        "apply": "Import",
+        "fileError": {
+          "not_an_object": "The file must be one JSON object.",
+          "empty": "The file has none of the sections.",
+          "too_large": "The file is too large."
+        },
+        "error": {
+          "invalid": "not valid: {value}",
+          "duplicate": "appears twice: {value}",
+          "not_a_list": "must be a list",
+          "too_many_rows": "too many rows",
+          "unknown_competency": "unknown competency {value}",
+          "unknown_track": "unknown track {value}",
+          "unknown_skill": "unknown skill code {value}",
+          "skill_closed": "{value} is retired or merged",
+          "label_taken": "a different rubric version is already named \"{value}\""
+        }
+      }
+    },
+    "cycle": {
+      "hint": "Each cycle's phase dates, its state and the skill set frozen for it.",
+      "add": "New cycle",
+      "empty": "No cycles yet",
+      "emptyText": "Create a cycle, then publish its timeline.",
+      "defaultLabel": "Fiscal year {year}",
+      "label": "Name",
+      "assessmentFy": "Assessment fiscal year (B.E.)",
+      "certificationFy": "Certification fiscal year (B.E.)",
+      "policy": "Certification policy",
+      "rubric": "Rubric version (approved)",
+      "years": "Assessment {a} · certification {c}",
+      "state": {
+        "draft": "Draft",
+        "published": "Published",
+        "active": "Running",
+        "closed": "Closed",
+        "archived": "Archived"
+      },
+      "move": {
+        "active": "Start the cycle",
+        "closed": "Close the cycle",
+        "archived": "Archive",
+        "published": "Publish",
+        "draft": "Back to draft"
+      },
+      "moveHint": {
+        "active": "The cycle is running. Reopening a closed cycle needs a reason.",
+        "closed": "A closed cycle's timeline can no longer change.",
+        "archived": "An archived cycle is kept for the record only.",
+        "published": "",
+        "draft": ""
+      },
+      "publishTimeline": "Publish timeline",
+      "editTimeline": "Change and publish timeline",
+      "timelineTitle": "Timeline of {cycle}",
+      "timelineFirst": "Publishing the timeline publishes the cycle: everyone in the directory sees it, on their calendar too.",
+      "timelineAgain": "Each publish is a new revision; the earlier ones stay in the history. A change needs a reason.",
+      "phaseCol": "Phase",
+      "opens": "Opens",
+      "closes": "Closes",
+      "status": "Now",
+      "phaseStatus": {
+        "open": "Open",
+        "upcoming": "Not open yet",
+        "closed": "Closed"
+      },
+      "problem": {
+        "none": "Choose at least one phase.",
+        "missing": "{phase}: both dates are needed.",
+        "order": "{phase}: it opens after it closes."
+      },
+      "reason": "Reason",
+      "reasonOptional": "Optional for the first publish",
+      "reasonRequired": "Required: why the dates change",
+      "publish": "Publish",
+      "noTimeline": "No timeline published yet",
+      "revisions": "Timeline publishes",
+      "revision": "Revision {n}",
+      "phase": {
+        "skill_revision": "Skill revision",
+        "supervisor_planning": "Supervisor planning",
+        "portfolio": "Portfolio",
+        "submission": "Submission",
+        "supervisor_review": "Supervisor review",
+        "committee_review": "Committee review",
+        "exam_registration": "Exam registration",
+        "exam_sessions": "Exams",
+        "results": "Results",
+        "certification_effective": "Certification takes effect"
+      }
+    },
+    "release": {
+      "title": "Skill set of the cycle",
+      "none": "Not frozen yet.",
+      "freeze": "Freeze skill set",
+      "freezeHint": "Every approved skill's current revision is frozen for this cycle and compared with the previous cycle's set. A frozen set never changes, and each cycle has one.",
+      "frozen": "Frozen {date} by {name}",
+      "against": "compared with {cycle}",
+      "change": {
+        "new": "New",
+        "updated": "Updated",
+        "unchanged": "Unchanged"
+      },
+      "obsolete": "Retired",
+      "total": "{n} skills in all",
+      "showUnchanged": "Show {n} unchanged",
+      "changeCol": "Change",
+      "seq": "Revision",
+      "mergedInto": "merged into {code}",
+      "noChanges": "No changes since the previous set."
+    },
+    "hrAi": {
+      "title": "HR AI",
+      "hint": "Off: every HR AI button is hidden and the module works fully by hand.",
+      "selfHosted": "Self-hosted models only (recommended)",
+      "department": "The department's draft model ({model}), which may be a cloud service",
+      "blocked": "The draft model is not self-hosted, so HR AI buttons stay unavailable until a self-hosted model is set up.",
+      "privacy": "Never sent: names, employee IDs, units or anyone else's data. Only skill and competency texts. Cost is logged as hr-* against the department budget.",
+      "draftAt": "Draft model: {model} at {host}",
+      "isSelfHosted": "self-hosted",
+      "problem": {
+        "cloud_provider": "cloud provider",
+        "public_host": "public host",
+        "cloud_model": "cloud model"
+      },
+      "hosts": "Hosts also counted as self-hosted",
+      "hostsHint": "One host name per line. Local and private addresses (localhost, 10.x, 172.16–31.x, 192.168.x, fc00::/7) count already; add only hosts your department runs itself. Private means reachable only inside the network, not that the model runs inside it: a server on a private address may still pass requests to a cloud service (an Ollama model alias can hide a cloud model), so check what each listed server does."
     }
   }
 }

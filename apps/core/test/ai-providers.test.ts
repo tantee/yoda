@@ -406,6 +406,10 @@ describe('presets, migration and per-role selection in buildModels', () => {
     const m = buildModels(cfg, () => {})
     expect(m.ids).toEqual({ draft: 'openai:qwen3:8b', fast: null, embed: 'openai:bge-m3' })
     expect(m.free).toEqual({ draft: true, fast: false, embed: true })
+    // HR AI's draft model on a client that refuses redirects (N1); none without a draft model.
+    expect(m.noRedirect?.draft).toBeTruthy()
+    expect(m.noRedirect?.draft).not.toBe(m.draft)
+    expect(buildModels({ ...cfg, aiModelDraft: '' }, () => {}).noRedirect).toEqual({})
   })
 
   it('an OpenAI install before presets: no base URL is OpenAI, key required, paid, dimensions sent', () => {

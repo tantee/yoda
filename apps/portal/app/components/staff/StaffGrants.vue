@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HrAiCard from '~/components/staff/HrAiCard.vue'
 import { HR_GRANTABLE, type HrGrant, type HrGrantable, type Person, type StaffModuleState, type StaffProfile } from '@yoda/shared'
 import { hrErrorKey } from '~/utils/staff'
 
@@ -94,6 +95,7 @@ const canGrant = computed(() => props.hrAdmin || bootstrap.value)
       </div>
       <v-btn :color="moduleOn ? undefined : 'primary'" :variant="moduleOn ? 'outlined' : 'flat'" data-testid="staff-module-toggle" @click="switchOpen = true">{{ t(moduleOn ? 'staff.module.turnOff' : 'staff.module.turnOn') }}</v-btn>
     </v-card>
+    <HrAiCard v-if="yodaAdmin && moduleOn" />
     <v-alert v-if="state?.keycloakWarnings.includes('unmanaged_attributes_editable')" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="staff-keycloak-warning">{{ t('staff.grants.keycloakWarn') }}</v-alert>
     <v-alert v-if="bootstrap" type="info" variant="tonal" class="mb-4" data-testid="staff-bootstrap">
       <div class="font-weight-medium">{{ t('staff.grants.bootstrapTitle') }}</div>

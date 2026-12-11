@@ -16,6 +16,7 @@ const projectId = ref<string | null>(null)
 const busyOnly = ref(false)
 /** 1.71.0: my personal entries too (my own calendar only; off unless asked). */
 const includePersonal = ref(false)
+const includeHr = ref(false)
 const created = ref<string | null>(null)
 const busy = ref(false)
 const error = ref('')
@@ -46,7 +47,7 @@ async function create() {
   error.value = ''
   created.value = null
   try {
-    const r = await api<CalendarFeedCreated>('/me/calendar-feeds', { method: 'POST', body: { scope: scope.value, ...(scope.value === 'project' ? { projectId: projectId.value } : {}), busyOnly: busyOnly.value, ...(scope.value === 'me' ? { includePersonal: includePersonal.value } : {}) } })
+    const r = await api<CalendarFeedCreated>('/me/calendar-feeds', { method: 'POST', body: { scope: scope.value, ...(scope.value === 'project' ? { projectId: projectId.value } : {}), busyOnly: busyOnly.value, ...(scope.value === 'me' ? { includePersonal: includePersonal.value, includeHr: includeHr.value } : {}) } })
     created.value = absolute(r.url)
     await load()
   } catch (e) {
@@ -85,6 +86,7 @@ const feedLabel = (f: CalendarFeed) => (f.scope === 'project' ? t('calendar.feed
       </div>
       <v-switch v-model="busyOnly" color="primary" inset hide-details :label="t('calendar.feeds.busyOnly')" class="mb-2" data-testid="feeds-busy-only" />
       <v-switch v-if="scope === 'me'" v-model="includePersonal" color="primary" inset hide-details :label="t('calendar.feeds.includePersonal')" class="mb-2" data-testid="feeds-include-personal" />
+      <v-switch v-if="scope === 'me'" v-model="includeHr" color="primary" inset hide-details :label="t('calendar.feeds.includeHr')" class="mb-2" data-testid="feeds-include-hr" />
       <v-btn color="primary" variant="tonal" prepend-icon="mdi-link-variant-plus" :loading="busy" :disabled="scope === 'project' && !projectId" data-testid="feeds-create" @click="create">{{ t('calendar.feeds.create') }}</v-btn>
       <div v-if="created" class="mt-4" data-testid="feeds-created">
         <CopyField :label="t('calendar.feeds.address')" :value="created" testid="feeds-url" />
@@ -94,7 +96,7 @@ const feedLabel = (f: CalendarFeed) => (f.scope === 'project' ? t('calendar.feed
         <li v-for="f in feeds" :key="f.id" class="feeds-row" data-testid="feeds-row">
           <v-icon icon="mdi-calendar-sync-outline" size="18" aria-hidden="true" />
           <div class="feeds-row__main">
-            <div>{{ feedLabel(f) }}<template v-if="f.busyOnly"> · {{ t('calendar.feeds.busyOnlyShort') }}</template><template v-if="f.includePersonal"> · {{ t('calendar.feeds.withPersonal') }}</template></div>
+            <div>{{ feedLabel(f) }}<template v-if="f.busyOnly"> · {{ t('calendar.feeds.busyOnlyShort') }}</template><template v-if="f.includePersonal"> · {{ t('calendar.feeds.withPersonal') }}</template><template v-if="f.includeHr"> · {{ t('calendar.feeds.withHr') }}</template></div>
             <div class="text-caption text-medium-emphasis">{{ t('calendar.feeds.created', { when: fmt(f.createdAt) }) }} · {{ f.lastUsedAt ? t('calendar.feeds.used', { when: fmt(f.lastUsedAt) }) : t('calendar.feeds.neverUsed') }}</div>
           </div>
           <v-btn variant="text" color="error" size="small" :disabled="busy" data-testid="feeds-revoke" @click="revoke(f)">{{ t('calendar.feeds.revoke') }}</v-btn>

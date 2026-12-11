@@ -29,6 +29,16 @@ export type ModelSet = {
   ids: Record<ModelJob, string | null>
   /** Jobs on a self-hosted provider (Ollama, vLLM): calls cost 0 and are allowed under a budget. */
   free?: Partial<Record<ModelJob, boolean>>
+  /**
+   * Where each job's calls go: the provider's id and type and the URL it talks to (HR AI checks the host itself,
+   * not only the type, D7). Missing for a job without a usable model.
+   */
+  endpoints?: Partial<Record<ModelJob, ModelEndpoint>>
+  /**
+   * The draft model again, on a client whose fetch refuses redirects (HR AI, security review N1): the host HR AI
+   * checked is the host that gets the text, so a self-hosted URL cannot bounce the request to a cloud service.
+   */
+  noRedirect?: Partial<Record<'draft', LanguageModel>>
   /** Jobs whose provider reads images in chat messages (cloud services that do); missing = no. */
   images?: Partial<Record<ModelJob, boolean>>
   /** False when the embedding provider must not be sent `dimensions` (vLLM refuses it); default true. */
@@ -51,6 +61,9 @@ export type ModelSet = {
   /** Whether a job's reasoning text may be shown: false where the model returns its raw thinking, not a summary. */
   reasoningShown?: Partial<Record<'draft' | 'fast', boolean>>
 }
+
+/** A job's provider as HR AI sees it: never the key. */
+export type ModelEndpoint = { provider: string; type: AiProviderType; url: string | null; selfHostedType: boolean }
 
 /** The API family a job's reasoning goes through: each takes its own parameters. */
 export type ReasoningKind = 'anthropic' | 'openai' | 'openrouter'
@@ -119,6 +132,9 @@ export function providerProblem(p: ResolvedAiProvider | undefined): 'unknown' | 
   return null
 }
 
+/** fetch that fails on any redirect instead of following it (HR AI's draft calls, N1). */
+export const noRedirectFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: 'error' })
+
 /**
  * Builds the models of the three roles from the providers. A provider is usable when it is switched on, has a URL
  * and, unless its type needs none (Ollama), a key; a role on an unusable or unknown provider has no model.
@@ -138,12 +154,14 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     search?(model: string): Omit<NativeWebSearch, 'id'> | null
   }
   const clients = new Map<string, Client>()
-  const clientOf = (p: ResolvedAiProvider): Client => {
-    const known = clients.get(p.id)
+  const clientOf = (p: ResolvedAiProvider, strict = false): Client => {
+    const key = strict ? `${p.id}\u0000strict` : p.id
+    const known = clients.get(key)
     if (known) return known
+    const fetchOpt = strict ? { fetch: noRedirectFetch } : {}
     let c: Client
     if (providerSpec(p.type).api === 'anthropic') {
-      const a = createAnthropic({ apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: `${p.baseUrl}/v1` } : {}) })
+      const a = createAnthropic({ apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: `${p.baseUrl}/v1` } : {}), ...fetchOpt })
       c = {
         chat: (m) => a(m),
         // One search per call: core asks once per query and filters the query first.
@@ -151,13 +169,13 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
       }
     } else {
       // A keyless server (Ollama) ignores the header, but the SDK needs a value (else it reads OPENAI_API_KEY).
-      const o = createOpenAI({ apiKey: p.apiKey || 'none', baseURL: p.url ?? undefined })
+      const o = createOpenAI({ apiKey: p.apiKey || 'none', baseURL: p.url ?? undefined, ...fetchOpt })
       // Other OpenAI-compatible services (OpenRouter, DeepSeek, vLLM, Ollama, ...) chat through the compatible client
       // (1.47.1): it reads the reasoning they return beside the answer (`reasoning_content` / `reasoning`, which
       // OpenAI's client drops, so a step that only reasoned looked empty), sends it back on tool steps (DeepSeek's
       // thinking mode needs it) and passes provider options (OpenRouter's `reasoning`) into the request body.
       const compatible =
-        p.type === 'openai' ? null : createOpenAICompatible({ name: p.type, apiKey: p.apiKey || 'none', baseURL: p.url ?? '', includeUsage: true })
+        p.type === 'openai' ? null : createOpenAICompatible({ name: p.type, apiKey: p.apiKey || 'none', baseURL: p.url ?? '', includeUsage: true, ...fetchOpt })
       c = {
         chat: (m) => (compatible ? compatible.chatModel(m) : o.chat(m)),
         // Reasoning with tools, and its summaries, need the Responses API (Chat Completions drops one or the other).
@@ -171,7 +189,7 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
               : null,
       }
     }
-    clients.set(p.id, c)
+    clients.set(key, c)
     return c
   }
 
@@ -222,6 +240,12 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     embed: embed.model,
     ids: { draft: draft.id, fast: fast.id, embed: embed.id },
     free: { draft: isFree(draft.provider), fast: isFree(fast.provider), embed: isFree(embed.provider) },
+    noRedirect: draft.provider && draft.id ? { draft: clientOf(draft.provider, true).chat(parseModelId(draft.id).model) } : {},
+    endpoints: Object.fromEntries(
+      ([['draft', draft.provider], ['fast', fast.provider], ['embed', embed.provider]] as const).flatMap(([job, p]) =>
+        p ? [[job, { provider: p.id, type: p.type, url: p.url, selfHostedType: providerSpec(p.type).selfHosted }]] : [],
+      ),
+    ),
     images: { draft: !!draft.provider && providerSpec(draft.provider.type).images, fast: !!fast.provider && providerSpec(fast.provider.type).images },
     embedDimensions: embed.provider ? providerSpec(embed.provider.type).sendsDimensions : true,
     webSearch,
