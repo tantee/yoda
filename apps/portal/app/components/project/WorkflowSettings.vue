@@ -84,22 +84,22 @@ const defaultItems = computed(() => enabled.value.map(w => ({ value: w.key, titl
 
       <h3 class="text-body-1 font-weight-medium mb-2">{{ t('workflow.enabled') }}</h3>
       <div class="wf-list mb-4">
-        <div v-for="w in all" :key="w.key" class="wf-row" :data-testid="`workflow-row-${w.key}`">
-          <v-checkbox-btn
-            :model-value="!settings.disabled.includes(w.key)"
-            :disabled="!canManage || busy"
-            :aria-label="localized(w.name, locale)"
-            @update:model-value="(v: boolean | null) => toggle(w.key, v)"
-          />
-          <div class="wf-row__body">
-            <div class="text-body-2 font-weight-medium">
-              {{ localized(w.name, locale) }}
-              <v-chip v-for="tag in w.policyTags" :key="tag" size="x-small" variant="tonal" class="ml-1">{{ t(`policyTag.${tag}`) }}</v-chip>
-              <v-chip v-if="w.fastTrack" size="x-small" color="warning" variant="tonal" class="ml-1">{{ t('workflow.fastTrack') }}</v-chip>
-            </div>
-            <div v-if="w.description" class="text-caption text-medium-emphasis">{{ localized(w.description, locale) }}</div>
-          </div>
-        </div>
+        <CheckRow
+          v-for="w in all"
+          :key="w.key"
+          :model-value="!settings.disabled.includes(w.key)"
+          :disabled="!canManage || busy"
+          :aria-label="localized(w.name, locale)"
+          :data-testid="`workflow-row-${w.key}`"
+          @update:model-value="(v: boolean) => toggle(w.key, v)"
+        >
+          <span class="d-block text-body-2 font-weight-medium">
+            {{ localized(w.name, locale) }}
+            <v-chip v-for="tag in w.policyTags" :key="tag" size="x-small" variant="tonal" class="ml-1">{{ t(`policyTag.${tag}`) }}</v-chip>
+            <v-chip v-if="w.fastTrack" size="x-small" color="warning" variant="tonal" class="ml-1">{{ t('workflow.fastTrack') }}</v-chip>
+          </span>
+          <span v-if="w.description" class="d-block text-caption text-medium-emphasis">{{ localized(w.description, locale) }}</span>
+        </CheckRow>
       </div>
 
       <h3 class="text-body-1 font-weight-medium mb-2">{{ t('workflow.defaults') }}</h3>
@@ -126,9 +126,7 @@ const defaultItems = computed(() => enabled.value.map(w => ({ value: w.key, titl
 </template>
 
 <style scoped>
-.wf-list { display: grid; gap: 4px; }
-.wf-row { display: flex; align-items: flex-start; gap: 4px; }
-.wf-row__body { padding-top: 8px; min-width: 0; overflow-wrap: anywhere; }
+.wf-list { display: grid; gap: 2px; }
 .wf-defaults { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr); gap: 8px 12px; align-items: center; }
 @media (max-width: 599px) { .wf-defaults { grid-template-columns: minmax(0, 1fr); } }
 </style>
