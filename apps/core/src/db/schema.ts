@@ -1588,6 +1588,8 @@ export const mergeRequests = pgTable(
     headSha: text('head_sha'),
     /** The commit that landed on the target branch (merge or squash commit), once merged; null when the host did not say. */
     mergeCommitSha: text('merge_commit_sha'),
+    /** 1.76.0: the author's login on the host, when the host said (GitHub, GitLab's open hook, reconcile); null otherwise. */
+    authorLogin: text('author_login'),
     draft: boolean('draft').notNull().default(false),
     pipeline: text('pipeline').notNull().default('none'),
     /** Large projects §4.3: the branch it merges into, and its health as the host last reported it. */

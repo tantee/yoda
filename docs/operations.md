@@ -2279,13 +2279,21 @@ settings. Nothing is visible until the staff directory is on.
 
 Phase 4 of [the staff and competency proposal](design/staff-management-proposal.md). Migration
 `0089_staff_portfolio` adds `portfolios`, `evidence_files`, `evidence_items`, `evidence_links` and
-`evidence_analyses`, and `hr_evidence_retention_years` (default 2) on the department settings. Nothing is visible
+`evidence_analyses`, `hr_evidence_retention_years` (default 2) on the department settings, and
+`merge_requests.author_login` (the author the code host named: GitHub, GitLab's open event and reconcile). A
+merged MR is the person's evidence only when they own its work item and, when the author is known, wrote it. Nothing is visible
 until the staff directory is on.
 
 - **Storage.** Evidence files are stored under `hr/evidence/<staff record>/` in the same object store as
   attachments, never in `attachments`: they are not reachable through project routes. Up to 25 MB; PDF, Word
   (.docx), text, Markdown, PNG and JPEG. The text is extracted per page when the file is added (at most 200 pages
-  of 20,000 characters) and kept in `evidence_files.page_texts`; pictures and scans have no text (no OCR).
+  of 20,000 characters, 1,000,000 in all) and kept in `evidence_files.page_texts`; pictures and scans have no text
+  (no OCR). The bytes must match the declared type (PDF, zip, PNG, JPEG magic), and a Word file's zip directory is
+  read first: over 50 MB unpacked or packed more than 100 to 1 is refused (415, an `evidence_refused` hr_audit row).
+  PDFs and Word files are parsed in a worker thread with a 256 MB heap and a 20-second limit, two at a time; a
+  parser that fails, times out or runs out of memory leaves the file unreadable (noted in the `evidence_add` row),
+  never the server. Project attachments use the same sandbox. Uploads are limited to 20 a minute and 120 an hour
+  per person (429).
 - **Append-only.** Triggers refuse `DELETE` and `TRUNCATE` on `portfolios` and `evidence_items` (removing evidence
   sets `removed_at`). `evidence_files` allow only the retention purge (`purged_at` once, `page_texts` cleared).
   `evidence_analyses` allow finishing a running reading once, then only the purge (facts, suggestions and missing
@@ -2302,7 +2310,11 @@ until the staff directory is on.
 - **Retention (D17).** The daily `hr-evidence-retention` job (03:40) removes, for staff who left more than
   `hr_evidence_retention_years` fiscal years after the fiscal year they left, the stored files, the page texts,
   the items' titles and explanations and the AI readings, and writes an `evidence_purge` hr_audit row per person.
-  Links, coverage counts and hr_audit stay. Set it on แฟ้มผลงานของทีม (HR admins, 1 to 10).
+  Links, coverage counts and hr_audit stay. Set it on แฟ้มผลงานของทีม (HR admins, 1 to 10). It acts only on a
+  leaving date recorded through the directory (an hr_audit row) at least 30 days earlier, tells the HR admins who
+  is due at least 14 days ahead (an `evidence_purge_notice` row and a notification), and marks a file purged only
+  once storage removed it: a file storage kept, and its evidence, are retried the next day. A reading that finishes
+  after its evidence was purged keeps nothing (the trigger refuses it too).
 - **Backups.** Evidence files are in the object-store backup and their text in the database dumps: handle both as
   HR records. A restored backup can bring back files purged after it was taken; the next daily run removes them
   again.

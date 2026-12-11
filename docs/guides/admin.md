@@ -1240,6 +1240,8 @@ from the AI. Pictures and scans are not read (no OCR).
 **Retention** (D17): on **แฟ้มผลงานของทีม**, *Keep evidence of leavers* (default 2 fiscal years). A daily job
 removes the evidence files and the extracted text, titles and AI readings of people who left once that many fiscal
 years have passed after the fiscal year they left. The links, the coverage counts and the access history stay.
+It only trusts a leaving date recorded in the directory at least 30 days earlier, and notifies the directory
+admins with the list at least 14 days before removing anything: correct a wrong leaving date before then.
 
 ## The built-in Keycloak
 

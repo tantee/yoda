@@ -46,6 +46,11 @@ export function staffPortfolioRoutes(app: FastifyInstance): void {
     { max: 10, windowMs: 60_000 },
     { max: 60, windowMs: 3_600_000 },
   ])
+  // Uploads are parsed in a sandbox, still costly: 20 a minute, 120 an hour per person (security review P1).
+  const uploadLimit = new RateLimiter([
+    { max: 20, windowMs: 60_000 },
+    { max: 120, windowMs: 3_600_000 },
+  ])
 
   app.get('/hr/portfolio/mine', async (request) => {
     const a = await gate(request)
@@ -95,6 +100,11 @@ export function staffPortfolioRoutes(app: FastifyInstance): void {
     const a = await gate(request)
     const { id } = IdParams.parse(request.params)
     if (!request.isMultipart()) throw unsupportedType()
+    const limited = uploadLimit.take(a.me.id)
+    if (!limited.ok) {
+      reply.header('retry-after', String(limited.retryAfter))
+      throw new HttpError(429, { error: 'rate_limited', retryAfter: limited.retryAfter })
+    }
     let file: Upload | undefined
     const fields: Record<string, string> = {}
     try {

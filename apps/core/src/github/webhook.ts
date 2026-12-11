@@ -51,6 +51,7 @@ const PullEvent = z.object({
     draft: z.boolean().nullish(),
     head: z.object({ ref: z.string(), sha: z.string(), repo: z.object({ id: z.number().int() }).nullish() }),
     base: z.object({ ref: z.string(), repo: z.object({ id: z.number().int() }) }),
+    user: z.object({ id: z.number().int(), login: z.string().max(255) }).nullish(),
   }),
 })
 
@@ -158,6 +159,7 @@ async function onPullRequest(ctx: WorkCtx, e: z.infer<typeof PullEvent>, scope: 
     headSha: cr.headSha,
     mergeCommitSha: cr.mergeCommitSha ?? null,
     draft: cr.draft,
+    author: cr.author ?? null,
   })
   // An infra change as code was merged: its workflows now apply it; the merge must land the approved head (§6.1).
   if (cr.state === 'merged') {

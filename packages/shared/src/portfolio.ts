@@ -109,6 +109,8 @@ export const YodaRef = z.object({
   title: z.string().nullable(),
   projectName: z.string().nullable(),
   date: z.string().nullable(),
+  /** A merge request's author on the code host, when known (and the reader can see the project). */
+  author: z.string().nullable(),
   /** In a "do not send to AI" project, or marked so itself: linked, never sent to the AI. */
   noAi: z.boolean(),
 })
@@ -300,6 +302,8 @@ export const YodaWorkOption = z.object({
   title: z.string(),
   projectName: z.string(),
   date: z.string(),
+  /** A merge request's author on the code host, when known. */
+  author: z.string().nullable(),
   noAi: z.boolean(),
   /** Already evidence in this portfolio. */
   added: z.boolean(),

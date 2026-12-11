@@ -1,5 +1,5 @@
 {
-  "id": "2dae4774-69e0-4f2a-bcf8-30a6e94c8bce",
+  "id": "b863a622-fe94-426e-8135-744bff02e93f",
   "prevId": "5e39131e-8da7-4767-8f75-72c15b321dfe",
   "version": "7",
   "dialect": "postgresql",
@@ -9502,7 +9502,7 @@
       "checkConstraints": {
         "hr_audit_action_check": {
           "name": "hr_audit_action_check",
-          "value": "\"hr_audit\".\"action\" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings', 'plan_update', 'plan_submit', 'plan_approve', 'plan_return', 'plan_reset', 'plan_reopen', 'expectation_set', 'goal_set', 'idp_update', 'idp_comment', 'idp_ai', 'cert_create', 'cert_verify', 'cert_reverify', 'cutover_import', 'portfolio_open', 'portfolio_update', 'evidence_add', 'evidence_update', 'evidence_remove', 'evidence_link', 'evidence_unlink', 'evidence_ai', 'evidence_purge')"
+          "value": "\"hr_audit\".\"action\" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings', 'plan_update', 'plan_submit', 'plan_approve', 'plan_return', 'plan_reset', 'plan_reopen', 'expectation_set', 'goal_set', 'idp_update', 'idp_comment', 'idp_ai', 'cert_create', 'cert_verify', 'cert_reverify', 'cutover_import', 'portfolio_open', 'portfolio_update', 'evidence_add', 'evidence_update', 'evidence_remove', 'evidence_link', 'evidence_unlink', 'evidence_ai', 'evidence_purge', 'evidence_purge_notice', 'evidence_refused')"
         }
       },
       "isRLSEnabled": false
@@ -13583,6 +13583,12 @@
         },
         "merge_commit_sha": {
           "name": "merge_commit_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "author_login": {
+          "name": "author_login",
           "type": "text",
           "primaryKey": false,
           "notNull": false

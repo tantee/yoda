@@ -87,7 +87,10 @@ const httpUrl = z.string().url().refine((u) => /^https?:\/\//i.test(u))
 const MrHook = z.object({
   object_kind: z.literal('merge_request'),
   project: Project,
+  /** Who triggered the event: on `open` that is the author. */
+  user: z.object({ username: z.string().max(255) }).nullish(),
   object_attributes: z.object({
+    action: z.string().nullish(),
     iid: z.number().int().positive(),
     title: z.string(),
     url: httpUrl,
@@ -313,6 +316,8 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope:
     headSha: a.last_commit?.id ?? undefined,
     // The commit on the target branch: the merge commit, the squash commit, or (a fast-forward merge) the head.
     mergeCommitSha: a.state === 'merged' ? (a.merge_commit_sha ?? a.squash_commit_sha ?? a.last_commit?.id ?? null) : null,
+    // GitLab's hook names the author only as the actor of the `open` event.
+    author: a.action === 'open' ? (hook.user?.username ?? null) : null,
   })
   // An infra change as code was merged: its pipeline now applies it; the merge must land the approved head (§6.1).
   if (a.state === 'merged') {
@@ -344,6 +349,8 @@ export type MergeRequestInput = {
   /** The commit that landed on the target branch, once merged (test environments). */
   mergeCommitSha?: string | null
   draft?: boolean
+  /** The author's login on the host, when it said; kept once known (never overwritten). */
+  author?: string | null
   /** The work item the MR belongs to in this repo, when the caller knows it (core opened the MR for a run). */
   linkTo?: { repoId: string; workItemId: string }
 }
@@ -369,7 +376,7 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
     const match = a.linkTo?.repoId === repo.id ? a.linkTo.workItemId : await matchWorkItem(ctx.tx, repo, a.description, a.sourceBranch)
     const [inserted] = await ctx.tx
       .insert(mergeRequests)
-      .values({ repoId: repo.id, mrIid: a.iid, workItemId: match, title, url: a.url, state, sourceBranch, headSha: a.headSha ?? null, mergeCommitSha: a.mergeCommitSha ?? null, draft: a.draft ?? false })
+      .values({ repoId: repo.id, mrIid: a.iid, workItemId: match, title, url: a.url, state, sourceBranch, headSha: a.headSha ?? null, mergeCommitSha: a.mergeCommitSha ?? null, authorLogin: a.author ? clip(a.author, 255) : null, draft: a.draft ?? false })
       .onConflictDoNothing()
       .returning()
     let row = inserted
@@ -392,6 +399,7 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
           ...(a.headSha ? { headSha: a.headSha } : {}),
           ...(a.mergeCommitSha ? { mergeCommitSha: a.mergeCommitSha } : {}),
           ...(a.draft !== undefined ? { draft: a.draft } : {}),
+          ...(a.author && !old!.authorLogin ? { authorLogin: clip(a.author, 255) } : {}),
           // Once linked, an MR stays linked (a later description edit may drop the reference).
           workItemId: match ?? old!.workItemId,
           updatedAt: sql`now()`,

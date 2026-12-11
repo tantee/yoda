@@ -72,7 +72,7 @@ async function add() {
           :active="picked?.id === o.id"
           :disabled="o.added"
           :title="o.title"
-          :subtitle="`${t(`staff.portfolio.yodaKind.${o.kind}`)} · ${o.projectName} · ${date(o.date)}`"
+          :subtitle="`${t(`staff.portfolio.yodaKind.${o.kind}`)} · ${o.projectName} · ${date(o.date)}${o.author ? ` · ${t('staff.portfolio.byAuthor', { author: o.author })}` : ''}`"
           data-testid="yoda-work-option"
           @click="picked = o"
         >

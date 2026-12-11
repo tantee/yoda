@@ -95,6 +95,7 @@ CREATE TABLE "portfolios" (
 --> statement-breakpoint
 ALTER TABLE "hr_audit" DROP CONSTRAINT "hr_audit_action_check";--> statement-breakpoint
 ALTER TABLE "department_settings" ADD COLUMN "hr_evidence_retention_years" integer DEFAULT 2 NOT NULL;--> statement-breakpoint
+ALTER TABLE "merge_requests" ADD COLUMN "author_login" text;--> statement-breakpoint
 ALTER TABLE "evidence_analyses" ADD CONSTRAINT "evidence_analyses_evidence_id_evidence_items_id_fk" FOREIGN KEY ("evidence_id") REFERENCES "public"."evidence_items"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "evidence_analyses" ADD CONSTRAINT "evidence_analyses_rubric_version_id_rubric_versions_id_fk" FOREIGN KEY ("rubric_version_id") REFERENCES "public"."rubric_versions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "evidence_analyses" ADD CONSTRAINT "evidence_analyses_created_by_people_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."people"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -122,7 +123,7 @@ CREATE UNIQUE INDEX "evidence_links_criterion_idx" ON "evidence_links" USING btr
 CREATE UNIQUE INDEX "evidence_links_skill_idx" ON "evidence_links" USING btree ("evidence_id","skill_id") WHERE "evidence_links"."skill_id" is not null;--> statement-breakpoint
 CREATE UNIQUE INDEX "portfolios_open_idx" ON "portfolios" USING btree ("staff_id","cycle_id") WHERE "portfolios"."state" = 'open';--> statement-breakpoint
 CREATE INDEX "portfolios_cycle_idx" ON "portfolios" USING btree ("cycle_id");--> statement-breakpoint
-ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_action_check" CHECK ("hr_audit"."action" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings', 'plan_update', 'plan_submit', 'plan_approve', 'plan_return', 'plan_reset', 'plan_reopen', 'expectation_set', 'goal_set', 'idp_update', 'idp_comment', 'idp_ai', 'cert_create', 'cert_verify', 'cert_reverify', 'cutover_import', 'portfolio_open', 'portfolio_update', 'evidence_add', 'evidence_update', 'evidence_remove', 'evidence_link', 'evidence_unlink', 'evidence_ai', 'evidence_purge'));--> statement-breakpoint
+ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_action_check" CHECK ("hr_audit"."action" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings', 'plan_update', 'plan_submit', 'plan_approve', 'plan_return', 'plan_reset', 'plan_reopen', 'expectation_set', 'goal_set', 'idp_update', 'idp_comment', 'idp_ai', 'cert_create', 'cert_verify', 'cert_reverify', 'cutover_import', 'portfolio_open', 'portfolio_update', 'evidence_add', 'evidence_update', 'evidence_remove', 'evidence_link', 'evidence_unlink', 'evidence_ai', 'evidence_purge', 'evidence_purge_notice', 'evidence_refused'));--> statement-breakpoint
 CREATE TRIGGER portfolios_no_delete BEFORE DELETE ON "portfolios"
 FOR EACH ROW EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
 CREATE TRIGGER portfolios_no_truncate BEFORE TRUNCATE ON "portfolios"
@@ -157,8 +158,14 @@ BEGIN
      IS DISTINCT FROM (OLD.evidence_id, OLD.content_hash, OLD.rubric_version_id, OLD.input_hash, OLD.prompt_version, OLD.created_by, OLD.created_at) THEN
     RAISE EXCEPTION 'evidence analyses are append-only';
   END IF;
-  -- A running reading is finished once; afterwards only retention (D17) clears its text, once.
+  -- A running reading is finished once; afterwards only retention (D17) clears its text, once. A reading of evidence
+  -- that retention purged meanwhile keeps nothing (security review P5).
   IF OLD.state = 'running' AND OLD.purged_at IS NULL AND NEW.purged_at IS NULL THEN
+    IF NEW.state <> 'running'
+       AND (NEW.facts <> '[]'::jsonb OR NEW.suggestions <> '[]'::jsonb OR NEW.missing <> '[]'::jsonb)
+       AND EXISTS (SELECT 1 FROM evidence_items i WHERE i.id = NEW.evidence_id AND i.purged_at IS NOT NULL) THEN
+      RAISE EXCEPTION 'evidence analyses: the evidence was purged';
+    END IF;
     RETURN NEW;
   END IF;
   IF OLD.purged_at IS NULL AND NEW.purged_at IS NOT NULL

@@ -99,6 +99,8 @@ export const HrAuditAction = z.enum([
   'evidence_unlink',
   'evidence_ai',
   'evidence_purge',
+  'evidence_purge_notice',
+  'evidence_refused',
 ])
 export type HrAuditAction = z.infer<typeof HrAuditAction>
 

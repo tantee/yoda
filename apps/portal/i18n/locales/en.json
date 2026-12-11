@@ -8810,7 +8810,18 @@
         "timeline_publish": "Published a timeline",
         "release_freeze": "Froze a skill set",
         "ai_settings": "Changed HR AI",
-        "skill_reopen": "Skill draft reopened"
+        "skill_reopen": "Skill draft reopened",
+        "portfolio_open": "Opened a portfolio",
+        "portfolio_update": "Changed a portfolio",
+        "evidence_add": "Added evidence",
+        "evidence_update": "Changed evidence",
+        "evidence_remove": "Removed evidence",
+        "evidence_link": "Linked evidence",
+        "evidence_unlink": "Unlinked evidence",
+        "evidence_ai": "AI read evidence",
+        "evidence_purge": "Evidence removed (retention)",
+        "evidence_purge_notice": "Evidence removal announced",
+        "evidence_refused": "Evidence file refused"
       },
       "subjects": "{n} records"
     },
@@ -9713,7 +9724,9 @@
       "colCriteria": "Criteria",
       "colStale": "Stale",
       "retention": "Keep evidence of leavers (fiscal years)",
-      "retentionHint": "Evidence files and text of people who left are removed this many fiscal years after the year they left; links and the access history stay."
+      "retentionHint": "Evidence files and text of people who left are removed this many fiscal years after the year they left; links and the access history stay.",
+      "notVisible": "You can no longer see this work in Yoda",
+      "byAuthor": "by {author}"
     }
   }
 }

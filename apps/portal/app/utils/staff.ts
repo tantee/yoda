@@ -93,6 +93,7 @@ const HR_REASONS: Record<string, string> = {
   not_readable: 'staff.portfolio.aiBlock.not_readable',
   removed: 'staff.portfolio.aiBlock.removed',
   purged: 'staff.portfolio.purged',
+  not_visible: 'staff.portfolio.notVisible',
 }
 const HR_CODES: Record<string, string> = {
   version_conflict: 'staff.err.versionConflict',

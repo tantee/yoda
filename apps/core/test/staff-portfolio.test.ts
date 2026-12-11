@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mergeRequests, notifications, projectRepos } from '../src/db/schema.js'
+import { extractInWorker, refusalOf, zipRefusal } from '../src/extract/sandbox.js'
+import { zipSync } from 'fflate'
 import { evidenceAnalyses, evidenceFiles, evidenceItems, hrAudit, projectMembers, projects, staffProfiles, workflowTemplates, workItems } from '../src/db/schema.js'
 import { coverageOf, criteriaFor, gapsOf, isStale, minEvidenceOf, minusMonths, reaches } from '../src/staff/coverage.js'
 import { buildInput, checkOutput, documentBlock, EvidenceOutput, looksLikeInjection, looksPersonal, redact, type Target } from '../src/staff/evidence-ai.js'
@@ -507,7 +510,7 @@ describe('portfolios and evidence (phase 4)', () => {
     const failed = await ok<EvidenceAiResult>(dev, 'POST', `/hr/evidence/${e2.id}/ai-read`)
     expect(failed).toMatchObject({ outcome: 'failed', evidence: { analysis: { state: 'failed', suggestions: [] } } })
     // A picture has no text: unreadable, without a call.
-    const pic = await upload(dev, p.id, { name: 'ใบรับรอง.png', type: 'image/png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47]) }, { title: 'ใบรับรอง', workDate: today() })
+    const pic = await upload(dev, p.id, { name: 'ใบรับรอง.png', type: 'image/png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]) }, { title: 'ใบรับรอง', workDate: today() })
     const picItem = pic.json() as EvidenceItem
     expect(picItem.aiBlock).toBe('not_readable')
     const calls = generate.mock.calls.length
@@ -537,31 +540,58 @@ describe('portfolios and evidence (phase 4)', () => {
     expect(generate).not.toHaveBeenCalled()
   })
 
-  it('purges evidence files and text after the retention, keeping links and the audit (D17)', async () => {
+  it('purges evidence files and text after the retention, only on a recorded leaving date, after telling HR, retrying what storage kept (D17, P3)', async () => {
     const { p } = await devPortfolio()
     const e = await addFile(dev, p.id, 'ผลงานที่ต้องลบภายหลัง')
+    const e2 = await addFile(dev, p.id, 'ผลงานชิ้นที่สอง')
     await ok(dev, 'POST', `/hr/evidence/${e.id}/links`, { criterionId: criterion(p, 'K2-2').id })
     await fails(viewer, 'PUT', '/hr/portfolio/settings', { evidenceRetentionYears: 3 }, 403)
     expect(await ok(hr, 'PUT', '/hr/portfolio/settings', { evidenceRetentionYears: 1 })).toEqual({ evidenceRetentionYears: 1 })
     const db = await testDb()
-    const [f] = await db.select().from(evidenceFiles)
-    // Still employed, or left recently: kept.
-    expect(await purgeLeaverEvidence(app.deps)).toBe(0)
-    await db.update(staffProfiles).set({ employment: 'left', leftOn: addDays(today(), -10) }).where(eq(staffProfiles.id, ids.dev!))
-    expect(await purgeLeaverEvidence(app.deps)).toBe(0)
-    // Left in fiscal year 2024 and kept one fiscal year: due after 30 September 2025.
-    await db.update(staffProfiles).set({ leftOn: '2024-05-01' }).where(eq(staffProfiles.id, ids.dev!))
+    const files = await db.select().from(evidenceFiles)
+    const later = (days: number) => addDays(today(), days)
+    // Still employed: kept.
+    expect(await purgeLeaverEvidence(app.deps, later(400))).toBe(0)
+    // A leaving date written straight into the database (no directory record of it) purges nothing.
+    await db.update(staffProfiles).set({ employment: 'left', leftOn: '2024-05-01' }).where(eq(staffProfiles.id, ids.dev!))
+    expect(await purgeLeaverEvidence(app.deps, later(400))).toBe(0)
+    expect(await db.select().from(hrAudit).where(eq(hrAudit.action, 'evidence_purge_notice'))).toHaveLength(0)
+    // Recorded in the directory: left in fiscal year 2024 and kept one fiscal year, so due since 1 October 2025.
+    await db.update(staffProfiles).set({ employment: 'active', leftOn: null }).where(eq(staffProfiles.id, ids.dev!))
+    const rec = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${ids.dev}`)
+    await ok(hr, 'PATCH', `/hr/staff/${ids.dev}`, { version: rec.version, employment: 'left', leftOn: '2024-05-01', reason: 'ลาออก' })
     const removed = vi.spyOn(app.deps.storage, 'remove')
-    expect(await purgeLeaverEvidence(app.deps, '2025-09-30')).toBe(0)
-    expect(await purgeLeaverEvidence(app.deps, '2025-10-01')).toBe(1)
-    expect(removed).toHaveBeenCalledWith(f!.storageKey)
-    expect((await db.select().from(evidenceFiles))[0]).toMatchObject({ pageTexts: null })
-    expect((await db.select().from(evidenceItems))[0]).toMatchObject({ title: '', explanation: '' })
-    expect((await db.select().from(hrAudit).where(eq(hrAudit.action, 'evidence_purge')))).toHaveLength(1)
-    expect(await purgeLeaverEvidence(app.deps, '2025-10-02')).toBe(0)
+    // Recorded today: not before 30 days.
+    expect(await purgeLeaverEvidence(app.deps, later(29))).toBe(0)
+    // Then HR admins are told first (once), with the list; nothing is removed yet.
+    expect(await purgeLeaverEvidence(app.deps, later(30))).toBe(0)
+    expect(await purgeLeaverEvidence(app.deps, later(31))).toBe(0)
+    const notices = await db.select().from(hrAudit).where(eq(hrAudit.action, 'evidence_purge_notice'))
+    expect(notices).toHaveLength(1)
+    expect(notices[0]!.after).toMatchObject({ leftOn: '2024-05-01', noticeOn: later(30) })
+    const told = await db.select().from(notifications).where(eq(notifications.personId, hr.id))
+    expect(told.some((n) => n.title.includes('จะถูกลบ') && n.body.includes('dev'))).toBe(true)
+    expect(removed).not.toHaveBeenCalled()
+    expect(await purgeLeaverEvidence(app.deps, later(43))).toBe(0)
+    // 14 days after the notice: purged. Storage refuses one file: it stays (with its item) and is retried.
+    const keep = files.find((f) => f.id === e2.file!.id)!
+    removed.mockImplementation(async (key: string) => {
+      if (key === keep.storageKey) throw new Error('storage down')
+    })
+    expect(await purgeLeaverEvidence(app.deps, later(44))).toBe(1)
+    const after1 = await db.select().from(evidenceFiles)
+    expect(after1.find((f) => f.id === keep.id)).toMatchObject({ purgedAt: null })
+    expect(after1.find((f) => f.id !== keep.id)).toMatchObject({ pageTexts: null })
+    expect((await db.select().from(evidenceItems).where(eq(evidenceItems.id, e.id)))[0]).toMatchObject({ title: '', explanation: '' })
+    expect((await db.select().from(evidenceItems).where(eq(evidenceItems.id, e2.id)))[0]!.purgedAt).toBeNull()
+    removed.mockImplementation(async () => {})
+    expect(await purgeLeaverEvidence(app.deps, later(45))).toBe(1)
+    expect((await db.select().from(evidenceFiles)).every((f) => f.purgedAt)).toBe(true)
+    expect(await db.select().from(hrAudit).where(eq(hrAudit.action, 'evidence_purge'))).toHaveLength(2)
+    expect(await purgeLeaverEvidence(app.deps, later(46))).toBe(0)
     const got = await call(viewer, 'GET', `/hr/evidence/${e.id}/file`)
     expect([got.statusCode, got.json().reason]).toEqual([404, 'purged'])
-    expect((await portfolio(viewer, p.id)).evidence[0]).toMatchObject({ purged: true, aiBlock: 'removed', links: [expect.objectContaining({ criterionCode: 'K2-2' })] })
+    expect((await portfolio(viewer, p.id)).evidence.find((x) => x.id === e.id)).toMatchObject({ purged: true, aiBlock: 'removed', links: [expect.objectContaining({ criterionCode: 'K2-2' })] })
   })
 
   it('exports my portfolio with my data, and a reverify is never by the first verifier (1.75.0 review)', async () => {
@@ -580,5 +610,149 @@ describe('portfolios and evidence (phase 4)', () => {
     await ok(viewer, 'PATCH', `/hr/staff/${y.id}`, { version: y.version, personId: hr.id, reason: 'ระเบียนของผู้ดูแล' })
     await fails(viewer, 'POST', `/hr/certifications/${cert.id}/reverify`, { reason: 'ตรวจอีกครั้ง' }, 403, 'four_eyes')
     await ok(sup2, 'POST', `/hr/certifications/${cert.id}/reverify`, { reason: 'ตรวจอีกครั้งโดยคนที่สาม' }, 204)
+  })
+
+  it('refuses bytes that are not their type and zip bombs, records it, and limits uploads per person (P1)', async () => {
+    const { p } = await devPortfolio()
+    const db = await testDb()
+    const fake = await upload(dev, p.id, { name: 'x.pdf', type: 'application/pdf', data: Buffer.from('MZ not a pdf') }, { title: 'x', workDate: today() })
+    expect([fake.statusCode, fake.json().reason]).toEqual([415, 'type_mismatch'])
+    const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    const bomb = Buffer.from(zipSync({ 'word/document.xml': new Uint8Array(2 * 1024 * 1024) }, { level: 9 }))
+    const r = await upload(dev, p.id, { name: 'b.docx', type: docx, data: bomb }, { title: 'b', workDate: today() })
+    expect([r.statusCode, r.json().reason]).toEqual([415, 'zip_ratio'])
+    const refused = await db.select().from(hrAudit).where(eq(hrAudit.action, 'evidence_refused'))
+    expect(refused.map((x) => x.reason).sort()).toEqual(['type_mismatch', 'zip_ratio'])
+    expect(await db.select().from(evidenceFiles)).toHaveLength(0)
+    // A PDF the parser cannot read is kept as unreadable, and the failure is in the record.
+    const broken = await upload(dev, p.id, { name: 'broken.pdf', type: 'application/pdf', data: Buffer.from('%PDF-1.4\n garbage') }, { title: 'เสีย', workDate: today() })
+    expect(broken.statusCode, broken.body).toBe(201)
+    expect((broken.json() as EvidenceItem).file!.unreadablePages).toEqual([1])
+    const add = (await db.select().from(hrAudit).where(eq(hrAudit.action, 'evidence_add')))[0]!
+    expect(add.after).toMatchObject({ extraction: 'unparsable' })
+    // 20 a minute per person.
+    for (let i = 0; i < 17; i++) await addFile(dev, p.id, `ชิ้นที่ ${i}`)
+    const over = await upload(dev, p.id, { name: 'late.txt', type: 'text/plain', data: Buffer.from('เกิน') }, { title: 'เกิน', workDate: today() })
+    expect(over.statusCode).toBe(429)
+  })
+
+  it('shows Yoda work only to readers who can see its project, and reads it only while the person still can (P2)', async () => {
+    const { p } = await devPortfolio()
+    const db = await testDb()
+    const [tpl] = await db.select({ id: workflowTemplates.id }).from(workflowTemplates).limit(1)
+    const [proj] = await db.insert(projects).values({ name: 'โครงการลับ' }).returning()
+    await db.insert(projectMembers).values({ projectId: proj!.id, personId: dev.id, roles: ['DEV'] })
+    const [w] = await db.insert(workItems).values({ projectId: proj!.id, templateId: tpl!.id, title: 'งานในโครงการลับ', description: 'รายละเอียดภายใน', ownerId: dev.id, state: 'done' }).returning()
+    const e = await ok<EvidenceItem>(dev, 'POST', `/hr/portfolios/${p.id}/evidence/yoda`, { kind: 'work_item', refId: w!.id }, 201)
+    vi.spyOn(app.deps.ai, 'endpoint').mockReturnValue(LOCAL)
+    await ok<HrAiState>(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'self_hosted' })
+    vi.spyOn(app.deps.ai, 'generateObject').mockResolvedValue({ model: 'local:qwen3:32b', object: { documentType: 'งาน', facts: [{ page: 1, excerpt: 'รายละเอียดภายใน', fact: 'ทำงาน' }], suggestions: [], missing: [], personalData: false } } as never)
+    expect((await ok<EvidenceAiResult>(dev, 'POST', `/hr/evidence/${e.id}/ai-read`)).outcome).toBe('proposed')
+    // The person sees it all; the supervisor (not in the project) sees the evidence's title, no project, no quotes.
+    const own = (await portfolio(dev, p.id)).evidence[0]!
+    expect(own.yodaRef).toMatchObject({ title: 'งานในโครงการลับ', projectName: 'โครงการลับ' })
+    expect(own.analysis!.facts[0]!.excerpt).toBe('รายละเอียดภายใน')
+    const lead = (await portfolio(sup, p.id)).evidence[0]!
+    expect(lead.title).toBe('งานในโครงการลับ')
+    expect(lead.yodaRef).toMatchObject({ title: null, projectName: null, date: null })
+    expect(lead.analysis!.facts).toEqual([{ page: 1, excerpt: '', fact: 'ทำงาน' }])
+    // A member of the project reads it whole.
+    await db.insert(projectMembers).values({ projectId: proj!.id, personId: sup.id, roles: ['DEV'] })
+    expect((await portfolio(sup, p.id)).evidence[0]!.analysis!.facts[0]!.excerpt).toBe('รายละเอียดภายใน')
+    // The person left the project: no more reading.
+    await db.delete(projectMembers).where(and(eq(projectMembers.projectId, proj!.id), eq(projectMembers.personId, dev.id)))
+    await db.update(workItems).set({ description: 'เปลี่ยนแล้ว' }).where(eq(workItems.id, w!.id))
+    await fails(dev, 'POST', `/hr/evidence/${e.id}/ai-read`, undefined, 409, 'not_visible')
+  })
+
+  it('keeps nothing of a reading when retention purged the evidence meanwhile (P5)', async () => {
+    const { p } = await devPortfolio()
+    const e = await addFile(dev, p.id, 'เอกสารที่จะถูกลบระหว่างอ่าน')
+    vi.spyOn(app.deps.ai, 'endpoint').mockReturnValue(LOCAL)
+    await ok<HrAiState>(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'self_hosted' })
+    const db = await testDb()
+    vi.spyOn(app.deps.ai, 'generateObject').mockImplementation(async () => {
+      await db.update(evidenceItems).set({ title: '', explanation: '', purgedAt: new Date() }).where(eq(evidenceItems.id, e.id))
+      return { model: 'local:qwen3:32b', object: { documentType: 'x', facts: [{ page: 1, excerpt: 'เอกสาร', fact: 'f' }], suggestions: [], missing: [], personalData: false } } as never
+    })
+    await fails(dev, 'POST', `/hr/evidence/${e.id}/ai-read`, undefined, 409, 'removed')
+    const [an] = await db.select().from(evidenceAnalyses).where(eq(evidenceAnalyses.evidenceId, e.id))
+    expect(an).toMatchObject({ state: 'failed', facts: [] })
+    // The database refuses it too.
+    const [running] = await db.insert(evidenceAnalyses).values({ evidenceId: e.id, contentHash: 'h', inputHash: 'i', promptVersion: 'v', createdBy: dev.id, pageCount: 1, unreadablePages: [] }).returning()
+    await refused(db.update(evidenceAnalyses).set({ state: 'proposed', facts: [{ page: 1, excerpt: 'x', fact: 'y' }], finishedAt: new Date() }).where(eq(evidenceAnalyses.id, running!.id)), /purged/)
+    await db.update(evidenceAnalyses).set({ state: 'failed', finishedAt: new Date() }).where(eq(evidenceAnalyses.id, running!.id))
+  })
+
+  it('counts a merged MR as the person\'s only when they wrote it, when the host said who did (P7)', async () => {
+    const { p } = await devPortfolio()
+    const db = await testDb()
+    const [tpl] = await db.select({ id: workflowTemplates.id }).from(workflowTemplates).limit(1)
+    const [proj] = await db.insert(projects).values({ name: 'ระบบยา' }).returning()
+    await db.insert(projectMembers).values({ projectId: proj!.id, personId: dev.id, roles: ['DEV'] })
+    const [repo] = await db.insert(projectRepos).values({ projectId: proj!.id, externalId: 77, pathWithNamespace: 'rx/app', webUrl: 'https://gitlab.example/rx/app', defaultBranch: 'main' }).returning()
+    const [w] = await db.insert(workItems).values({ projectId: proj!.id, templateId: tpl!.id, title: 'คำนวณขนาดยา', ownerId: dev.id, state: 'done' }).returning()
+    const mr = (iid: number, authorLogin: string | null) =>
+      db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: iid, workItemId: w!.id, title: `MR ${iid}`, url: `https://gitlab.example/rx/app/-/merge_requests/${iid}`, state: 'merged', sourceBranch: `b${iid}`, authorLogin }).returning()
+    const [byMe] = await mr(1, 'DEV')
+    const [byOther] = await mr(2, 'dev2')
+    const [unknown] = await mr(3, null)
+    const options = await ok<{ id: string; author: string | null }[]>(dev, 'GET', `/hr/portfolios/${p.id}/yoda-work`)
+    expect(options.filter((o) => o.id !== w!.id).map((o) => [o.id, o.author]).sort()).toEqual([[byMe!.id, 'DEV'], [unknown!.id, null]].sort())
+    await fails(dev, 'POST', `/hr/portfolios/${p.id}/evidence/yoda`, { kind: 'merge_request', refId: byOther!.id }, 404)
+    const e = await ok<EvidenceItem>(dev, 'POST', `/hr/portfolios/${p.id}/evidence/yoda`, { kind: 'merge_request', refId: byMe!.id }, 201)
+    expect(e.yodaRef).toMatchObject({ kind: 'merge_request', author: 'DEV' })
+  })
+})
+
+describe('the extraction sandbox (P1)', () => {
+  const limits = { maxPages: 3, maxPageChars: 100, maxTotalChars: 150 }
+  it('ends a parser that hangs or eats memory, without stalling the event loop', async () => {
+    let ticks = 0
+    const t = setInterval(() => ticks++, 20)
+    expect(await extractInWorker('spin', new Uint8Array(1), limits, { timeoutMs: 500 })).toEqual({ ok: false, reason: 'timeout' })
+    clearInterval(t)
+    expect(ticks).toBeGreaterThan(5)
+    expect(await extractInWorker('grow', new Uint8Array(1), limits, { timeoutMs: 30_000 })).toEqual({ ok: false, reason: 'memory' })
+  }, 60_000)
+
+  it('reads a PDF page by page up to the page and character budget', async () => {
+    const pages = ['Alpha page one', 'Beta page two', 'Gamma page three', 'Delta page four', 'Epsilon page five']
+    const objs: string[] = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pages.map((_, i) => `${3 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`]
+    pages.forEach((t, i) => {
+      const content = `BT /F1 12 Tf 20 80 Td (${t}) Tj ET`
+      objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents ${4 + i * 2} 0 R /Resources << /Font << /F1 ${3 + pages.length * 2} 0 R >> >> >>`)
+      objs.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`)
+    })
+    objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+    let out = '%PDF-1.4\n'
+    const offsets: number[] = []
+    objs.forEach((o, i) => {
+      offsets.push(out.length)
+      out += `${i + 1} 0 obj\n${o}\nendobj\n`
+    })
+    const xref = out.length
+    out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+    const pdf = Buffer.from(out, 'latin1')
+    expect(await extractInWorker('pdf', pdf, { maxPages: 3, maxPageChars: 100, maxTotalChars: 1000 })).toEqual({ ok: true, pages: pages.slice(0, 3), pageCount: 5, truncated: true })
+    const r = await extractInWorker('pdf', pdf, { maxPages: 10, maxPageChars: 100, maxTotalChars: 20 })
+    expect(r).toMatchObject({ ok: true, pageCount: 5, truncated: true })
+    expect((r as { pages: string[] }).pages.join('').length).toBeLessThanOrEqual(20)
+    expect(await extractPages(pdf, 'application/pdf')).toEqual(pages)
+  })
+
+  it('reads a zip directory before inflating, and sniffs the bytes against the type', () => {
+    const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    const random = new Uint8Array(4096).map(() => Math.floor(Math.random() * 256))
+    expect(zipRefusal(zipSync({ 'word/document.xml': random }))).toBeNull()
+    expect(zipRefusal(zipSync({ 'a.xml': new Uint8Array(1024 * 1024) }, { level: 9 }))).toBe('zip_ratio')
+    const big = zipSync(Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`p${i}.bin`, [new Uint8Array(9 * 1024 * 1024).map((_, j) => (j * 2654435761 + i) >>> 24), { level: 0 }]])) as never)
+    expect(zipRefusal(big)).toBe('zip_too_large')
+    expect(zipRefusal(Buffer.from('PK\u0003\u0004 truncated'))).toBe('zip_invalid')
+    expect(refusalOf(Buffer.from('%PDF-1.7'), 'application/pdf')).toBeNull()
+    expect(refusalOf(Buffer.from('%PDF-1.7'), docx)).toBe('type_mismatch')
+    expect(refusalOf(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), 'image/jpeg')).toBe('type_mismatch')
+    expect(refusalOf(Buffer.from('%PDF-1.7 disguised'), 'text/plain')).toBe('type_mismatch')
+    expect(refusalOf(Buffer.from('ข้อความธรรมดา'), 'text/plain')).toBeNull()
   })
 })

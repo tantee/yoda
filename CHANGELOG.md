@@ -29,7 +29,12 @@ Runners: no update needed.
 - **แฟ้มผลงานของทีม** (team portfolios): supervisors read their team's today, directory readers everyone's
   (recorded in each person's access history).
 - **Retention**: a daily job removes leavers' evidence files, texts and readings after a set number of fiscal years
-  (default 2; directory admins set it); links and the access history stay.
+  (default 2; directory admins set it), only on a leaving date recorded in the directory 30 days before and after
+  telling the directory admins 14 days ahead; links and the access history stay.
+- **Safer file reading**: PDFs and Word files (evidence and project attachments) are parsed in a sandboxed worker
+  with a memory and time limit; bytes that are not their type and Word zip bombs are refused; uploads of evidence
+  are rate-limited. Yoda work shows its project and the AI's quotes only to readers who can see the project, and a
+  merged MR counts as the person's only when they wrote it (when the code host said who did).
 - **Certification re-verification** is now refused for the admin who first verified the certification too, not only
   for who recorded it. The admin guide and operations §8i note that with only two directory admins a third (the HR
   head, say) is needed for the admins' own certifications.

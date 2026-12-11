@@ -50,15 +50,17 @@ import {
   trackRequirements,
   workItems,
 } from '../db/schema.js'
-import { runWork } from '../work/context.js'
+import { runWork, type WorkDeps } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
 import { fiscalYearEnd, fiscalYearOf } from './certification.js'
 import { hashOf, hrAiBlock, requireHrAi } from './competency.js'
 import { coverageOf, gapsOf, isStale, type CriterionRow, type PlanSkill, type ReqRow, type ThresholdRow } from './coverage.js'
 import { buildInput, checkOutput, EVIDENCE_PROMPT, EVIDENCE_SYSTEM, EvidenceOutput, looksLikeInjection, looksPersonal, type Target } from './evidence-ai.js'
-import { EVIDENCE_TYPES, extractPages, unreadablePages } from './evidence-extract.js'
+import { refusalOf } from '../extract/sandbox.js'
+import { bangkokDate } from '../status/health.js'
+import { EVIDENCE_TYPES, extractEvidence, unreadablePages } from './evidence-extract.js'
 import { cycleRow, goalsOf, latestExpectations, planCycles, planOf, planSkillRows } from './planning.js'
-import { audit, auditReads, supervisorOn, teamOf, today, versionConflict, type HrAccess } from './service.js'
+import { audit, auditReads, notifyHrAdmins, supervisorOn, teamOf, today, versionConflict, type HrAccess } from './service.js'
 
 /**
  * บุคลากรและสมรรถนะ, phase 4 (proposal §6.4, §7.1, §8, §9): portfolios and evidence.
@@ -118,17 +120,22 @@ async function rulesFor(db: Db | Tx, cycle: CycleRow, p: PortfolioRow): Promise<
   const plan = supervisorId ? await planOf(db, cycle.id, supervisorId) : null
   const slots = plan?.state === 'approved' ? await planSkillRows(db, plan.id) : []
   const skills = [...new Map(slots.filter((s) => s.trackId === p.trackId && s.state === 'approved').map((s) => [s.ref.skillId, { skillId: s.ref.skillId, title: s.ref.title, competencyCode: s.competencyCode ?? '' }])).values()]
-  if (!cycle.rubricVersionId) return { reqs: [], criteria: [], thresholds: [], skills }
+  return { ...(await rubricRules(db, cycle, p.trackId, p.targetLevel)), skills }
+}
+
+/** The rubric part of the rules: the track's requirements at a career level, their criteria and thresholds. */
+async function rubricRules(db: Db | Tx, cycle: CycleRow, trackId: string, targetLevel: number): Promise<Omit<Rules, 'skills'>> {
+  if (!cycle.rubricVersionId) return { reqs: [], criteria: [], thresholds: [] }
   const reqs = (
     await db
       .select({ competencyId: competencies.id, code: competencies.code, title: competencies.titleTh, requiredLevel: trackRequirements.requiredLevel })
       .from(trackRequirements)
       .innerJoin(competencies, eq(competencies.id, trackRequirements.competencyId))
-      .where(and(eq(trackRequirements.rubricVersionId, cycle.rubricVersionId), eq(trackRequirements.trackId, p.trackId), eq(trackRequirements.careerLevel, p.targetLevel)))
+      .where(and(eq(trackRequirements.rubricVersionId, cycle.rubricVersionId), eq(trackRequirements.trackId, trackId), eq(trackRequirements.careerLevel, targetLevel)))
       .orderBy(asc(competencies.code))
   ).filter((r) => r.requiredLevel > 0)
   const compIds = reqs.map((r) => r.competencyId)
-  if (!compIds.length) return { reqs, criteria: [], thresholds: [], skills }
+  if (!compIds.length) return { reqs, criteria: [], thresholds: [] }
   const [criteria, thresholds] = await Promise.all([
     db.select().from(rubricCriteria).where(and(eq(rubricCriteria.rubricVersionId, cycle.rubricVersionId), inArray(rubricCriteria.competencyId, compIds))),
     db.select().from(rubricThresholds).where(and(eq(rubricThresholds.rubricVersionId, cycle.rubricVersionId), inArray(rubricThresholds.competencyId, compIds))),
@@ -137,7 +144,6 @@ async function rulesFor(db: Db | Tx, cycle: CycleRow, p: PortfolioRow): Promise<
     reqs,
     criteria: criteria.map((c) => ({ id: c.id, competencyId: c.competencyId, variant: c.variant, level: c.level, code: c.code, title: c.title, manualReview: c.manualReview, rule: c.rule })),
     thresholds: thresholds.map((t) => ({ competencyId: t.competencyId, variant: t.variant, level: t.level, minPercent: Number(t.minPercent), operator: t.operator as '>' | '>=' })),
-    skills,
   }
 }
 
@@ -193,11 +199,15 @@ async function itemFor(tx: Tx, a: HrAccess, id: string): Promise<{ item: ItemRow
 
 // ---- Yoda work as evidence (§8) ----
 
-type ResolvedRef = { title: string; text: string; projectId: string | null; projectName: string | null; date: string; noAi: boolean }
+/** A merge request counts as the person's when the host's author is unknown or is them (security review P7). */
+const authoredBy = (login: string | null, username: string) => !login || login.toLowerCase() === username.toLowerCase()
+
+type ResolvedRef = { title: string; text: string; projectId: string | null; projectName: string | null; date: string; author: string | null; noAi: boolean }
 
 /**
- * A piece of the person's own Yoda work: a work item they own that is done, a merged MR of one, a confirmed knowledge
- * entry or decision record they wrote; in a project they can still see. Null when it is none of those.
+ * A piece of the person's own Yoda work: a work item they own that is done, a merged MR of one (written by them when
+ * the host told us its author), a confirmed knowledge entry or decision record they wrote; in a project they can
+ * still see. Null when it is none of those. `mine = false` reads the item whatever it is (its title, project, flags).
  */
 async function resolveRef(db: Db | Tx, a: HrAccess, kind: YodaRefKind, id: string, mine = true): Promise<ResolvedRef | null> {
   const meId = a.me.id
@@ -209,7 +219,7 @@ async function resolveRef(db: Db | Tx, a: HrAccess, kind: YodaRefKind, id: strin
       .innerJoin(projects, eq(projects.id, workItems.projectId))
       .where(eq(workItems.id, id))
     if (w && (!mine || (w.w.ownerId === meId && w.w.state === 'done'))) {
-      r = { title: w.w.title, text: `${w.w.title}\n${w.w.description}`, projectId: w.w.projectId, projectName: w.projectName, date: w.w.updatedAt.toISOString().slice(0, 10), noAi: w.projectNoAi }
+      r = { title: w.w.title, text: `${w.w.title}\n${w.w.description}`, projectId: w.w.projectId, projectName: w.projectName, date: w.w.updatedAt.toISOString().slice(0, 10), author: null, noAi: w.projectNoAi }
     }
   } else if (kind === 'merge_request') {
     const [m] = await db
@@ -219,8 +229,8 @@ async function resolveRef(db: Db | Tx, a: HrAccess, kind: YodaRefKind, id: strin
       .innerJoin(projects, eq(projects.id, projectRepos.projectId))
       .leftJoin(workItems, eq(workItems.id, mergeRequests.workItemId))
       .where(eq(mergeRequests.id, id))
-    if (m && (!mine || (m.m.state === 'merged' && m.ownerId === meId))) {
-      r = { title: `MR !${m.m.mrIid}: ${m.m.title}`, text: m.m.title, projectId: m.projectId, projectName: m.projectName, date: m.m.updatedAt.toISOString().slice(0, 10), noAi: m.projectNoAi }
+    if (m && (!mine || (m.m.state === 'merged' && m.ownerId === meId && authoredBy(m.m.authorLogin, a.me.username)))) {
+      r = { title: `MR !${m.m.mrIid}: ${m.m.title}`, text: m.m.title, projectId: m.projectId, projectName: m.projectName, date: m.m.updatedAt.toISOString().slice(0, 10), author: m.m.authorLogin, noAi: m.projectNoAi }
     }
   } else {
     const [k] = await db
@@ -230,7 +240,7 @@ async function resolveRef(db: Db | Tx, a: HrAccess, kind: YodaRefKind, id: strin
       .where(eq(knowledgeEntries.id, id))
     const isDecision = !!k?.k.decisionState
     if (k && (kind === 'decision') === isDecision && (!mine || (k.k.createdBy === meId && k.k.status === 'confirmed'))) {
-      r = { title: k.k.title, text: `${k.k.title}\n${k.k.body}`, projectId: k.k.projectId, projectName: k.projectName, date: k.k.createdAt.toISOString().slice(0, 10), noAi: k.k.noAi || !!k.projectNoAi }
+      r = { title: k.k.title, text: `${k.k.title}\n${k.k.body}`, projectId: k.k.projectId, projectName: k.projectName, date: k.k.createdAt.toISOString().slice(0, 10), author: null, noAi: k.k.noAi || !!k.projectNoAi }
     }
   }
   if (r && mine && r.projectId && !(await canSeeProject(db, a.me, r.projectId))) return null
@@ -251,7 +261,7 @@ export async function yodaWorkOptions(db: Db, a: HrAccess, portfolioId: string):
       .orderBy(desc(workItems.updatedAt))
       .limit(30),
     db
-      .select({ id: mergeRequests.id, iid: mergeRequests.mrIid, title: mergeRequests.title, projectId: projects.id, projectName: projects.name, date: mergeRequests.updatedAt, noAi: projects.noAi })
+      .select({ id: mergeRequests.id, iid: mergeRequests.mrIid, title: mergeRequests.title, author: mergeRequests.authorLogin, projectId: projects.id, projectName: projects.name, date: mergeRequests.updatedAt, noAi: projects.noAi })
       .from(mergeRequests)
       .innerJoin(workItems, eq(workItems.id, mergeRequests.workItemId))
       .innerJoin(projectRepos, eq(projectRepos.id, mergeRequests.repoId))
@@ -276,18 +286,19 @@ export async function yodaWorkOptions(db: Db, a: HrAccess, portfolioId: string):
     return seen.get(projectId)!
   }
   const out: YodaWorkOption[] = []
-  for (const w of items) if (await visible(w.projectId)) out.push({ kind: 'work_item', id: w.id, title: w.title, projectName: w.projectName, date: w.date.toISOString().slice(0, 10), noAi: w.noAi, added: have.has(w.id) })
-  for (const m of mrs) if (await visible(m.projectId)) out.push({ kind: 'merge_request', id: m.id, title: `MR !${m.iid}: ${m.title}`, projectName: m.projectName, date: m.date.toISOString().slice(0, 10), noAi: m.noAi, added: have.has(m.id) })
+  for (const w of items) if (await visible(w.projectId)) out.push({ kind: 'work_item', id: w.id, title: w.title, projectName: w.projectName, date: w.date.toISOString().slice(0, 10), author: null, noAi: w.noAi, added: have.has(w.id) })
+  for (const m of mrs) if (authoredBy(m.author, a.me.username) && (await visible(m.projectId))) out.push({ kind: 'merge_request', id: m.id, title: `MR !${m.iid}: ${m.title}`, projectName: m.projectName, date: m.date.toISOString().slice(0, 10), author: m.author, noAi: m.noAi, added: have.has(m.id) })
   for (const k of entries) {
     if (!(await visible(k.projectId))) continue
-    out.push({ kind: k.decision ? 'decision' : 'knowledge', id: k.id, title: k.title, projectName: k.projectName ?? '', date: k.date.toISOString().slice(0, 10), noAi: k.noAi || !!k.projectNoAi, added: have.has(k.id) })
+    out.push({ kind: k.decision ? 'decision' : 'knowledge', id: k.id, title: k.title, projectName: k.projectName ?? '', date: k.date.toISOString().slice(0, 10), author: null, noAi: k.noAi || !!k.projectNoAi, added: have.has(k.id) })
   }
   return out
 }
 
 // ---- reading ----
 
-function analysisOut(r: AnalysisRow): EvidenceAnalysis {
+/** `withhold`: the facts' quotes are left out (Yoda work whose project the reader cannot see). */
+function analysisOut(r: AnalysisRow, withhold = false): EvidenceAnalysis {
   return {
     id: r.id,
     state: r.state as EvidenceAnalysis['state'],
@@ -295,7 +306,7 @@ function analysisOut(r: AnalysisRow): EvidenceAnalysis {
     documentType: r.documentType,
     pageCount: r.pageCount,
     unreadablePages: r.unreadablePages,
-    facts: r.facts,
+    facts: withhold ? r.facts.map((f) => ({ ...f, excerpt: '' })) : r.facts,
     suggestions: r.suggestions,
     missing: r.missing,
     flags: r.flags,
@@ -347,12 +358,31 @@ async function build(deps: Pick<AppDeps, 'db'> & Partial<AppDeps>, a: HrAccess, 
   const staleCount = items.filter((i) => stale.get(i.id)).length
   const coverage: Coverage = { rubricVersionId: cycle!.rubricVersionId, ...cov, staleCount, gaps: gapsOf(cov, staleCount) }
   const hrBlock = role === 'own' && deps.ai ? await hrAiBlock(deps as AppDeps) : null
+  // Yoda work is shown as it is now, and only to a reader who can see its project (security review P2): anyone else
+  // gets the evidence's own title, and no excerpts of the AI's reading of it.
   const refs = new Map<string, ResolvedRef | null>()
-  for (const i of items) if (i.yodaKind && i.yodaId) refs.set(i.id, await resolveRef(db, a, i.yodaKind as YodaRefKind, i.yodaId, false))
+  const seen = new Map<string, boolean>()
+  const canSee = async (projectId: string | null) => {
+    if (!projectId) return true
+    if (!seen.has(projectId)) seen.set(projectId, await canSeeProject(db, a.me, projectId))
+    return seen.get(projectId)!
+  }
+  const shown = new Map<string, boolean>()
+  for (const i of items) {
+    if (!i.yodaKind || !i.yodaId) continue
+    const ref = await resolveRef(db, a, i.yodaKind as YodaRefKind, i.yodaId, false)
+    refs.set(i.id, ref)
+    shown.set(i.id, !!ref && (await canSee(ref.projectId)))
+  }
   const evidence: EvidenceItem[] = items.map((i) => {
     const f = i.fileId ? fileById.get(i.fileId) : undefined
     const ref = refs.get(i.id)
-    const yodaRef: YodaRef | null = i.yodaKind && i.yodaId ? { kind: i.yodaKind as YodaRefKind, id: i.yodaId, title: ref?.title ?? null, projectName: ref?.projectName ?? null, date: ref?.date ?? null, noAi: ref?.noAi ?? true } : null
+    const see = shown.get(i.id) ?? true
+    const yodaRef: YodaRef | null =
+      i.yodaKind && i.yodaId
+        ? { kind: i.yodaKind as YodaRefKind, id: i.yodaId, title: see ? (ref?.title ?? null) : null, projectName: see ? (ref?.projectName ?? null) : null, date: see ? (ref?.date ?? null) : null, author: see ? (ref?.author ?? null) : null, noAi: ref?.noAi ?? true }
+        : null
+    const reading = latest.get(i.id)
     const aiBlock: EvidenceAiBlock | null = i.purgedAt
       ? 'removed'
       : i.noAi
@@ -392,7 +422,7 @@ async function build(deps: Pick<AppDeps, 'db'> & Partial<AppDeps>, a: HrAccess, 
           origin: x.l.origin as 'person' | 'ai',
           confirmedAt: x.l.confirmedAt.toISOString(),
         })),
-      analysis: latest.has(i.id) ? analysisOut(latest.get(i.id)!) : null,
+      analysis: reading ? analysisOut(reading, role !== 'own' && !see) : null,
       version: i.version,
       createdAt: i.createdAt.toISOString(),
       purged: !!i.purgedAt,
@@ -499,7 +529,6 @@ export async function myPortfolio(deps: AppDeps, a: HrAccess, cycleId?: string):
  */
 export async function portfolioSummaries(deps: AppDeps, a: HrAccess, cycleId: string): Promise<PortfolioSummary[]> {
   const db = deps.db
-  await cycleRow(db, cycleId)
   let staff: ProfileRow[]
   if (a.hrReader) {
     staff = await db.select().from(staffProfiles).where(eq(staffProfiles.employment, 'active')).orderBy(asc(staffProfiles.displayName))
@@ -509,26 +538,63 @@ export async function portfolioSummaries(deps: AppDeps, a: HrAccess, cycleId: st
     staff = await db.select().from(staffProfiles).where(inArray(staffProfiles.id, team.map((t) => t.staffId))).orderBy(asc(staffProfiles.displayName))
   } else throw forbidden()
   if (!staff.length) return []
-  const open = await db.select().from(portfolios).where(and(eq(portfolios.cycleId, cycleId), eq(portfolios.state, 'open'), inArray(portfolios.staffId, staff.map((s) => s.id))))
+  // Counts in bulk (security review P4): one query per table for the whole list, the rubric's rules once per track
+  // and level; the plan's skills do not count in the criteria, so they are not read here.
+  const cycle = await cycleRow(db, cycleId)
+  const open = await db
+    .select({ p: portfolios, trackCode: careerTracks.code })
+    .from(portfolios)
+    .innerJoin(careerTracks, eq(careerTracks.id, portfolios.trackId))
+    .where(and(eq(portfolios.cycleId, cycleId), eq(portfolios.state, 'open'), inArray(portfolios.staffId, staff.map((s) => s.id))))
+  const pids = open.map((x) => x.p.id)
+  const [cutoff, policy, items] = await Promise.all([
+    cutoffOf(db, cycle),
+    policyOf(db, cycle),
+    pids.length
+      ? db
+          .select({ id: evidenceItems.id, portfolioId: evidenceItems.portfolioId, workDate: evidenceItems.workDate, staleAfter: evidenceItems.staleAfter })
+          .from(evidenceItems)
+          .where(and(inArray(evidenceItems.portfolioId, pids), isNull(evidenceItems.removedAt)))
+      : [],
+  ])
+  const links = items.length
+    ? await db
+        .selectDistinct({ evidenceId: evidenceLinks.evidenceId, criterionId: evidenceLinks.criterionId })
+        .from(evidenceLinks)
+        .where(and(inArray(evidenceLinks.evidenceId, items.map((i) => i.id)), isNotNull(evidenceLinks.criterionId)))
+    : []
+  const rulesBy = new Map<string, Omit<Rules, 'skills'>>()
+  const now = today()
   const out: PortfolioSummary[] = []
   for (const s of staff) {
-    const p = open.find((x) => x.staffId === s.id)
-    if (!p) {
+    const row = open.find((x) => x.p.staffId === s.id)
+    if (!row) {
       out.push({ staffId: s.id, name: s.displayName, employeeId: s.employeeId, portfolioId: null, trackCode: null, targetLevel: null, evidenceCount: 0, criteriaMet: 0, criteria: 0, staleCount: 0 })
       continue
     }
-    const { portfolio } = await build({ db }, a, p, 'hr')
+    const p = row.p
+    const key = `${p.trackId}:${p.targetLevel}`
+    if (!rulesBy.has(key)) rulesBy.set(key, await rubricRules(db, cycle, p.trackId, p.targetLevel))
+    const mine = items.filter((i) => i.portfolioId === p.id)
+    const stale = new Set(mine.filter((i) => isStale(i, { today: now, cutoff: cutoff.closesOn, maxAgeMonths: policy?.evidenceMaxAgeMonths })).map((i) => i.id))
+    const ids = new Set(mine.map((i) => i.id))
+    const cov = coverageOf({
+      ...rulesBy.get(key)!,
+      skills: [],
+      links: links.filter((l) => ids.has(l.evidenceId)).map((l) => ({ evidenceId: l.evidenceId, criterionId: l.criterionId, skillId: null })),
+      counted: new Set(mine.filter((i) => !stale.has(i.id)).map((i) => i.id)),
+    })
     out.push({
       staffId: s.id,
       name: s.displayName,
       employeeId: s.employeeId,
       portfolioId: p.id,
-      trackCode: portfolio.trackCode,
+      trackCode: row.trackCode,
       targetLevel: p.targetLevel,
-      evidenceCount: portfolio.evidence.length,
-      criteriaMet: portfolio.coverage.criteriaMet,
-      criteria: portfolio.coverage.criteria,
-      staleCount: portfolio.coverage.staleCount,
+      evidenceCount: mine.length,
+      criteriaMet: cov.criteriaMet,
+      criteria: cov.criteria,
+      staleCount: stale.size,
     })
   }
   if (a.hrReader) await auditReads(db, a, 'view_list', staff.map(subjectOf), 'portfolio', { cycleId })
@@ -604,8 +670,14 @@ export type Upload = { name: string; type: string; buf: Buffer }
 export async function addFileEvidence(deps: AppDeps, a: HrAccess, portfolioId: string, file: Upload, fields: EvidenceFields): Promise<EvidenceItem> {
   if (!EVIDENCE_TYPES.has(file.type)) throw new HttpError(415, { error: 'unsupported_type' })
   // Checked before the upload is stored, and again in the transaction that writes the rows.
-  await deps.db.transaction((tx) => writable(tx, a, portfolioId))
-  const pages = await extractPages(file.buf, file.type)
+  const { p: target } = await deps.db.transaction((tx) => writable(tx, a, portfolioId))
+  // Bytes that are not their type, or a Word file that would unpack too far, are refused and recorded (review P1).
+  const refusal = refusalOf(file.buf, file.type)
+  if (refusal) {
+    await audit(deps.db, { actorId: a.me.id, action: 'evidence_refused', objectKind: 'portfolio', objectId: target.id, subjectStaffId: target.staffId, subjectPersonId: a.me.id, subjectName: a.profile!.displayName, reason: refusal, after: { contentType: file.type, sizeBytes: file.buf.length, contentHash: sha256(file.buf) } })
+    throw new HttpError(415, { error: 'unsupported_type', reason: refusal })
+  }
+  const { pages, failed } = await extractEvidence(file.buf, file.type)
   const fileName = sanitizeFileName(file.name)
   const storageKey = `hr/evidence/${a.profile!.id}/${randomUUID()}/${fileName}`
   await deps.storage.put(storageKey, file.buf, file.type)
@@ -621,7 +693,7 @@ export async function addFileEvidence(deps: AppDeps, a: HrAccess, portfolioId: s
         .insert(evidenceItems)
         .values({ portfolioId: p.id, staffId: p.staffId, title: fields.title, workDate: fields.workDate, ownerRole: fields.ownerRole, explanation: fields.explanation, fileId: f!.id, contentHash, staleAfter: fields.staleAfter, noAi: fields.noAi, createdBy: a.me.id })
         .returning()
-      await audit(tx, { actorId: a.me.id, action: 'evidence_add', objectKind: 'evidence', objectId: item!.id, subjectStaffId: p.staffId, subjectPersonId: a.me.id, subjectName: a.profile!.displayName, after: { source: 'file', pages: pages.length, contentHash, noAi: fields.noAi } })
+      await audit(tx, { actorId: a.me.id, action: 'evidence_add', objectKind: 'evidence', objectId: item!.id, subjectStaffId: p.staffId, subjectPersonId: a.me.id, subjectName: a.profile!.displayName, after: { source: 'file', pages: pages.length, contentHash, noAi: fields.noAi, ...(failed && { extraction: failed }) } })
       return item!.id
     })
     return itemOut(deps, a, id)
@@ -748,8 +820,9 @@ export async function aiReadEvidence(deps: AppDeps, a: HrAccess, id: string): Pr
     const [f] = await db.select().from(evidenceFiles).where(eq(evidenceFiles.id, item.fileId))
     pages = f?.pageTexts ?? ['']
   } else {
-    const ref = await resolveRef(db, a, item.yodaKind as YodaRefKind, item.yodaId!, false)
-    if (!ref) throw invalidState('not_readable')
+    // Only what the person can still see as theirs is read (security review P2).
+    const ref = await resolveRef(db, a, item.yodaKind as YodaRefKind, item.yodaId!)
+    if (!ref) throw invalidState('not_visible')
     if (ref.noAi) throw invalidState('project_no_ai')
     pages = [ref.text]
   }
@@ -796,7 +869,13 @@ export async function aiReadEvidence(deps: AppDeps, a: HrAccess, id: string): Pr
   }
   const kept = checkOutput(object, sentPages, keys)
   const flags = { personalData: object.personalData || looksPersonal(pages), injectionSuspected: looksLikeInjection(pages), dropped: kept.dropped }
-  await runWork(deps, { id: a.me.id, kind: 'person' }, async (ctx) => {
+  const finished = await runWork(deps, { id: a.me.id, kind: 'person' }, async (ctx) => {
+    // Retention may have purged the evidence while the model read it: nothing of the reading is kept (review P5).
+    const [now] = await ctx.tx.select({ purgedAt: evidenceItems.purgedAt }).from(evidenceItems).where(eq(evidenceItems.id, id)).for('update')
+    if (now?.purgedAt) {
+      await ctx.tx.update(evidenceAnalyses).set({ state: 'failed', finishedAt: new Date() }).where(eq(evidenceAnalyses.id, row!.id))
+      return false
+    }
     await ctx.tx
       .update(evidenceAnalyses)
       .set({ state: 'proposed', documentType: kept.documentType, facts: kept.facts, suggestions: kept.suggestions, missing: kept.missing, flags, model, finishedAt: new Date() })
@@ -809,7 +888,9 @@ export async function aiReadEvidence(deps: AppDeps, a: HrAccess, id: string): Pr
       subjectStaffId: p.staffId,
       after: { model, promptVersion: EVIDENCE_PROMPT, inputHash, outputHash: hashOf(object), facts: kept.facts.length, suggestions: kept.suggestions.length, ...flags },
     })
+    return true
   })
+  if (!finished) throw invalidState('removed')
   return { evidence: await itemOut(deps, a, id), outcome: 'proposed' }
 }
 
@@ -827,43 +908,120 @@ export async function setEvidenceRetention(tx: Tx, a: HrAccess, years: number): 
   await audit(tx, { actorId: a.me.id, action: 'module', objectKind: 'retention', before: { evidenceYears: before }, after: { evidenceYears: years } })
 }
 
+/** Retention (security review P3): a leaving date counts once recorded this long; HR admins are told this long ahead. */
+export const PURGE_RULES = { leftSettledDays: 30, noticeDays: 14 }
+
+/**
+ * When the leaving date the purge relies on was recorded: the latest directory change of the record's leaving date
+ * (hr_audit), if it set the date the record holds now. Null when the audit does not show it (a database edit).
+ */
+async function leftRecordedAt(db: Db | Tx, staffId: string, leftOn: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ at: hrAudit.createdAt, after: sql<string | null>`${hrAudit.after}->>'leftOn'` })
+    .from(hrAudit)
+    .where(
+      and(
+        eq(hrAudit.subjectStaffId, staffId),
+        eq(hrAudit.objectKind, 'staff'),
+        sql`${hrAudit.after} ? 'leftOn'`,
+        sql`(${hrAudit.before} is null or ${hrAudit.before}->>'leftOn' is distinct from ${hrAudit.after}->>'leftOn')`,
+      ),
+    )
+    .orderBy(desc(hrAudit.createdAt))
+    .limit(1)
+  return row && row.after === leftOn ? row.at : null
+}
+
 /**
  * The daily purge (D17): for people who left more than the set number of fiscal years ago (counted from the end of the
  * fiscal year they left in), evidence files are removed from storage and their page text, the evidence's title and
- * explanation and the AI readings' text are cleared. Links, certifications and the audit stay. One `evidence_purge`
- * row per person.
+ * explanation and the AI readings' text are cleared. Links, certifications and the audit stay.
+ *
+ * Guards (security review P3): the leaving date must have been recorded in the directory (hr_audit) at least 30 days
+ * before; HR admins are told who is due at least 14 days ahead (one `evidence_purge_notice` row per person and leaving
+ * date); a file is marked purged only once storage removed it (the rest is retried the next day), and an item only
+ * with its file. One `evidence_purge` row per person and run that removed something. Returns how many people.
  */
-export async function purgeLeaverEvidence(deps: Pick<AppDeps, 'db' | 'storage'>, date = today()): Promise<number> {
+export async function purgeLeaverEvidence(deps: WorkDeps & Pick<AppDeps, 'storage'>, date = today()): Promise<number> {
   const db = deps.db
   const years = await evidenceRetentionYears(db)
   const left = await db
     .select({ id: staffProfiles.id, personId: staffProfiles.personId, displayName: staffProfiles.displayName, leftOn: staffProfiles.leftOn })
     .from(staffProfiles)
     .where(and(eq(staffProfiles.employment, 'left'), isNotNull(staffProfiles.leftOn)))
+  const announce: { s: (typeof left)[number]; due: string }[] = []
   let n = 0
   for (const s of left) {
-    if (fiscalYearEnd(fiscalYearOf(s.leftOn!) + years) >= date) continue
-    const files = await db.select().from(evidenceFiles).where(and(eq(evidenceFiles.staffId, s.id), isNull(evidenceFiles.purgedAt)))
-    const items = await db.select({ id: evidenceItems.id }).from(evidenceItems).where(and(eq(evidenceItems.staffId, s.id), isNull(evidenceItems.purgedAt)))
-    if (!files.length && !items.length) continue
-    for (const f of files) await deps.storage.remove(f.storageKey).catch(() => {})
-    await db.transaction(async (tx) => {
-      if (files.length) await tx.update(evidenceFiles).set({ pageTexts: null, purgedAt: new Date() }).where(inArray(evidenceFiles.id, files.map((f) => f.id)))
-      const ids = items.map((i) => i.id)
-      if (ids.length) {
-        await tx.update(evidenceItems).set({ title: '', explanation: '', purgedAt: new Date(), updatedAt: sql`now()` }).where(inArray(evidenceItems.id, ids))
-        await tx
-          .update(evidenceAnalyses)
-          .set({ facts: [], suggestions: [], missing: [], purgedAt: new Date() })
-          .where(and(inArray(evidenceAnalyses.evidenceId, ids), isNull(evidenceAnalyses.purgedAt), ne(evidenceAnalyses.state, 'running')))
+    const due = addDaysIso(fiscalYearEnd(fiscalYearOf(s.leftOn!) + years), 1)
+    if (addDaysIso(date, PURGE_RULES.noticeDays) < due) continue
+    const [held] = await db.select({ id: evidenceFiles.id }).from(evidenceFiles).where(and(eq(evidenceFiles.staffId, s.id), isNull(evidenceFiles.purgedAt))).limit(1)
+    const [text] = await db.select({ id: evidenceItems.id }).from(evidenceItems).where(and(eq(evidenceItems.staffId, s.id), isNull(evidenceItems.purgedAt))).limit(1)
+    if (!held && !text) continue
+    const recorded = await leftRecordedAt(db, s.id, s.leftOn!)
+    if (!recorded || bangkokDate(recorded) > addDaysIso(date, -PURGE_RULES.leftSettledDays)) continue
+    const [notice] = await db
+      .select({ on: sql<string>`${hrAudit.after}->>'noticeOn'` })
+      .from(hrAudit)
+      .where(and(eq(hrAudit.subjectStaffId, s.id), eq(hrAudit.action, 'evidence_purge_notice'), sql`${hrAudit.after}->>'leftOn' = ${s.leftOn}`))
+      .orderBy(asc(hrAudit.createdAt))
+      .limit(1)
+    if (!notice) {
+      announce.push({ s, due })
+      continue
+    }
+    if (date < due || notice.on > addDaysIso(date, -PURGE_RULES.noticeDays)) continue
+    if (await purgeOne(deps, s, years)) n++
+  }
+  if (announce.length) {
+    await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+      for (const { s, due } of announce) {
+        await audit(ctx.tx, { actorId: null, action: 'evidence_purge_notice', objectKind: 'evidence', subjectStaffId: s.id, subjectPersonId: s.personId, subjectName: s.displayName, reason: `retention: left ${s.leftOn}, kept ${years} fiscal years`, after: { leftOn: s.leftOn, noticeOn: date, purgeFrom: due } })
       }
-      await audit(tx, { actorId: null, action: 'evidence_purge', objectKind: 'evidence', subjectStaffId: s.id, subjectPersonId: s.personId, subjectName: s.displayName, reason: `retention: left ${s.leftOn}, kept ${years} fiscal years`, after: { files: files.length, items: items.length } })
+      await notifyHrAdmins(ctx, {
+        kind: 'action',
+        title: `หลักฐานแฟ้มผลงานของผู้พ้นสภาพ ${announce.length} คนจะถูกลบ`,
+        body: `เมื่อพ้นระยะเก็บรักษา ${years} ปีงบประมาณ ไฟล์และข้อความหลักฐานของบุคคลต่อไปนี้จะถูกลบตั้งแต่วันที่ระบุ: ${announce.map((x) => `${x.s.displayName} (${x.due})`).join(', ')} ถ้าวันที่พ้นสภาพไม่ถูกต้อง ให้แก้ในทะเบียนก่อนวันนั้น`,
+        link: '/staff/portfolios',
+        dedupeKey: `evidence-purge-notice:${date}`,
+      })
     })
-    n++
   }
   return n
 }
 
+const addDaysIso = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
+
+async function purgeOne(deps: Pick<AppDeps, 'db' | 'storage'>, s: { id: string; personId: string | null; displayName: string; leftOn: string | null }, years: number): Promise<boolean> {
+  const db = deps.db
+  const files = await db.select().from(evidenceFiles).where(and(eq(evidenceFiles.staffId, s.id), isNull(evidenceFiles.purgedAt)))
+  const removed: string[] = []
+  for (const f of files) {
+    try {
+      await deps.storage.remove(f.storageKey)
+      removed.push(f.id)
+    } catch {
+      // Kept as it is; the next run tries again.
+    }
+  }
+  const failedFiles = new Set(files.filter((f) => !removed.includes(f.id)).map((f) => f.id))
+  const items = (await db.select({ id: evidenceItems.id, fileId: evidenceItems.fileId }).from(evidenceItems).where(and(eq(evidenceItems.staffId, s.id), isNull(evidenceItems.purgedAt)))).filter(
+    (i) => !i.fileId || !failedFiles.has(i.fileId),
+  )
+  if (!removed.length && !items.length) return false
+  await db.transaction(async (tx) => {
+    if (removed.length) await tx.update(evidenceFiles).set({ pageTexts: null, purgedAt: new Date() }).where(inArray(evidenceFiles.id, removed))
+    const ids = items.map((i) => i.id)
+    if (ids.length) {
+      await tx.update(evidenceItems).set({ title: '', explanation: '', purgedAt: new Date(), updatedAt: sql`now()` }).where(inArray(evidenceItems.id, ids))
+      await tx
+        .update(evidenceAnalyses)
+        .set({ facts: [], suggestions: [], missing: [], purgedAt: new Date() })
+        .where(and(inArray(evidenceAnalyses.evidenceId, ids), isNull(evidenceAnalyses.purgedAt), ne(evidenceAnalyses.state, 'running')))
+    }
+    await audit(tx, { actorId: null, action: 'evidence_purge', objectKind: 'evidence', subjectStaffId: s.id, subjectPersonId: s.personId, subjectName: s.displayName, reason: `retention: left ${s.leftOn}, kept ${years} fiscal years`, after: { files: removed.length, items: ids.length, retry: failedFiles.size } })
+  })
+  return true
+}
 
 /** Everything of mine phase 4 keeps, for the export of my data (§7.2): the text, not the files' bytes. */
 export async function myPortfolioExport(db: Db | Tx, staffId: string): Promise<Record<string, unknown>> {

@@ -72,7 +72,10 @@ describe('portfolio helpers', () => {
   })
 
   it('names every refusal and block in both languages', () => {
-    for (const reason of ['cutoff_passed', 'portfolio_closed', 'not_in_checklist', 'not_suggested', 'already_added', 'file_no_ai', 'portfolio_no_ai', 'project_no_ai', 'not_readable', 'removed', 'purged']) {
+    for (const act of ['portfolio_open', 'portfolio_update', 'evidence_add', 'evidence_update', 'evidence_remove', 'evidence_link', 'evidence_unlink', 'evidence_ai', 'evidence_purge', 'evidence_purge_notice', 'evidence_refused']) {
+      for (const l of [en, th]) expect(typeof at(l, `staff.audit.action.${act}`), act).toBe('string')
+    }
+    for (const reason of ['cutoff_passed', 'portfolio_closed', 'not_in_checklist', 'not_suggested', 'already_added', 'file_no_ai', 'portfolio_no_ai', 'project_no_ai', 'not_readable', 'removed', 'purged', 'not_visible']) {
       const key = hrErrorKey({ data: { error: 'invalid_state', reason } })
       expect(key).not.toBe('errors.generic')
       for (const l of [en, th]) expect(typeof at(l, key), `${key}`).toBe('string')

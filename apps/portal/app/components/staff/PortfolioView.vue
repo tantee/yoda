@@ -177,7 +177,7 @@ async function download(e: EvidenceItem) {
                 <div class="text-caption text-medium-emphasis">
                   {{ date(e.workDate) }} · {{ t(`staff.portfolio.role.${e.ownerRole}`) }}
                   <template v-if="e.file"> · {{ e.file.fileName }} · {{ t('staff.portfolio.pages', { n: e.file.pageCount }) }}</template>
-                  <template v-if="e.yodaRef"> · {{ t(`staff.portfolio.yodaKind.${e.yodaRef.kind}`) }} · {{ e.yodaRef.projectName ?? t('staff.portfolio.yodaGone') }}</template>
+                  <template v-if="e.yodaRef"> · {{ t(`staff.portfolio.yodaKind.${e.yodaRef.kind}`) }} · {{ e.yodaRef.projectName ?? t('staff.portfolio.yodaGone') }}<template v-if="e.yodaRef.author"> · {{ t('staff.portfolio.byAuthor', { author: e.yodaRef.author }) }}</template></template>
                 </div>
                 <p v-if="e.explanation" class="text-body-2 mt-1" style="white-space: pre-wrap">{{ e.explanation }}</p>
                 <div class="mt-1">
