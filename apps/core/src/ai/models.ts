@@ -29,6 +29,11 @@ export type ModelSet = {
   ids: Record<ModelJob, string | null>
   /** Jobs on a self-hosted provider (Ollama, vLLM): calls cost 0 and are allowed under a budget. */
   free?: Partial<Record<ModelJob, boolean>>
+  /**
+   * Where each job's calls go: the provider's id and type and the URL it talks to (HR AI checks the host itself,
+   * not only the type, D7). Missing for a job without a usable model.
+   */
+  endpoints?: Partial<Record<ModelJob, ModelEndpoint>>
   /** Jobs whose provider reads images in chat messages (cloud services that do); missing = no. */
   images?: Partial<Record<ModelJob, boolean>>
   /** False when the embedding provider must not be sent `dimensions` (vLLM refuses it); default true. */
@@ -51,6 +56,9 @@ export type ModelSet = {
   /** Whether a job's reasoning text may be shown: false where the model returns its raw thinking, not a summary. */
   reasoningShown?: Partial<Record<'draft' | 'fast', boolean>>
 }
+
+/** A job's provider as HR AI sees it: never the key. */
+export type ModelEndpoint = { provider: string; type: AiProviderType; url: string | null; selfHostedType: boolean }
 
 /** The API family a job's reasoning goes through: each takes its own parameters. */
 export type ReasoningKind = 'anthropic' | 'openai' | 'openrouter'
@@ -222,6 +230,11 @@ export function buildModels(config: Config, warn: Warn = (m) => console.warn(m))
     embed: embed.model,
     ids: { draft: draft.id, fast: fast.id, embed: embed.id },
     free: { draft: isFree(draft.provider), fast: isFree(fast.provider), embed: isFree(embed.provider) },
+    endpoints: Object.fromEntries(
+      ([['draft', draft.provider], ['fast', fast.provider], ['embed', embed.provider]] as const).flatMap(([job, p]) =>
+        p ? [[job, { provider: p.id, type: p.type, url: p.url, selfHostedType: providerSpec(p.type).selfHosted }]] : [],
+      ),
+    ),
     images: { draft: !!draft.provider && providerSpec(draft.provider.type).images, fast: !!fast.provider && providerSpec(fast.provider.type).images },
     embedDimensions: embed.provider ? providerSpec(embed.provider.type).sendsDimensions : true,
     webSearch,

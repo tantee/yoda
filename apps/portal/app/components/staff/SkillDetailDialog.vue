@@ -42,7 +42,8 @@ watch(open, (v) => {
 })
 
 const canApprove = computed(() => !!skill.value?.draft && props.context.canDecide && (!skill.value.ownDraft || props.context.manage))
-const canCancel = computed(() => !!skill.value?.draft && props.context.canDecide)
+const canCancel = computed(() => !!skill.value?.draft && props.context.canDecide && (skill.value.ownDraft || props.context.manage))
+const canReopen = computed(() => skill.value?.state === 'cancelled' && props.context.manage)
 const open_ = computed(() => !!skill.value && ['draft', 'approved'].includes(skill.value.state))
 const survivors = computed(() => props.skills.filter(s => s.state === 'approved' && s.id !== skill.value?.id).map(s => ({ value: s.id, title: `${s.title} (${s.code})` })))
 
@@ -65,6 +66,7 @@ async function decide(body: Record<string, unknown>, url = 'decisions') {
 const approve = () => decide({ decision: 'approve' })
 const cancelDraft = () => decide({ decision: 'cancel_draft' })
 const obsolete = () => decide({ decision: 'obsolete' })
+const reopen = () => decide({ decision: 'reopen' })
 const merge = () => decide({ intoId: mergeInto.value }, 'merge')
 
 const levelsOf = (r: SkillRevision) => [...r.levels].sort((a, b) => a.level - b.level)
@@ -115,6 +117,7 @@ const levelsOf = (r: SkillRevision) => [...r.levels].sort((a, b) => a.level - b.
         <ul class="skill-history mb-2" data-testid="skill-history">
           <li v-for="d in skill.decisions" :key="d.id">
             <span class="font-weight-medium">{{ t(`staff.skills.decision.${d.decision}`, { seq: d.revisionSeq ?? '', code: d.mergedInto ?? '' }) }}</span>
+            <v-chip v-if="d.selfApproved" size="x-small" color="warning" variant="tonal" class="ml-1" data-testid="skill-self-approved">{{ t('staff.skills.selfApproved') }}</v-chip>
             · {{ d.actorName ?? '–' }} ({{ t(`staff.skills.role.${d.actorRole}`) }}) · {{ dateTime(d.createdAt) }}<template v-if="d.reason"> · “{{ d.reason }}”</template>
           </li>
           <li v-for="r in skill.revisions" :key="r.id" class="text-medium-emphasis">{{ t('staff.skills.revisionLine', { seq: r.seq, name: r.createdBy ?? t(`staff.skills.origin.${r.origin}`) }) }} · {{ dateTime(r.createdAt) }}</li>
@@ -123,6 +126,7 @@ const levelsOf = (r: SkillRevision) => [...r.levels].sort((a, b) => a.level - b.
     </template>
 
     <template #actions>
+      <v-btn v-if="canReopen" variant="text" :disabled="busy" data-testid="skill-reopen" @click="reopen">{{ t('staff.skills.reopen') }}</v-btn>
       <template v-if="skill && open_">
         <v-btn v-if="context.manage" variant="text" color="error" :disabled="busy" data-testid="skill-obsolete" @click="confirm = 'obsolete'">{{ t('staff.skills.obsolete') }}</v-btn>
         <v-btn v-if="context.manage" variant="text" :disabled="busy || !survivors.length" data-testid="skill-merge" @click="confirm = 'merge'">{{ t('staff.skills.merge') }}</v-btn>

@@ -2185,14 +2185,20 @@ Phase 2 of [the staff and competency proposal](design/staff-management-proposal.
 the department settings. Nothing is visible until the staff directory is on.
 
 - **Append-only tables.** Database triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `skill_revisions`,
-  `skill_decisions`, `hr_cycle_phases`, `skill_releases` and `cert_policies`, and any change to the rows of a rubric
+  `skill_decisions`, `hr_cycle_phases`, `skill_releases`, `cert_policies`, `rubric_versions`, `track_requirements`,
+  `rubric_criteria` and `rubric_thresholds` (`TRUNCATE` on all of them), and any change to the rows of a rubric
   version that is no longer a draft (`rubric_versions` may only go from approved to retired). As in section 8g,
   the triggers stop the application and other database users, not the database owner.
 - **Catalogue content** is per organisation; Yoda ships none. Import it as JSON (admin guide). Keep the source
   file with your HR records: the import stores its SHA-256, not the file.
 - **HR AI** (`hr_ai`, default off; `hr_ai_model`, default `self_hosted`). Set in **System → People → HR roles**.
   With `self_hosted`, the buttons are offered only when the department's *draft* model runs on a self-hosted
-  provider type (Ollama, vLLM and the like, as set in the AI settings). The features are logged as `hr-skill-draft` and
+  provider type (Ollama, vLLM and the like, as set in the AI settings) **and** its base-URL host is loopback, private
+  (RFC 1918, ULA) or listed in `hr_ai_hosts` (the card's allow-list, at most 20 host names). Ollama cloud model tags
+  (`:cloud`, `-cloud`) are refused. The fingerprint of the draft endpoint is kept in `hr_ai_draft`. When it
+  changes while HR AI is on, an `ai_settings` row is written to hr_audit and the directory admins are notified (on the AI settings save, or
+  else at the next HR AI use). `POST /hr/skills/ai-draft` is limited to 10 a minute and 60 an hour per person,
+  and `/hr/skills/duplicates` to 30 a minute and 300 an hour (429 with `Retry-After`). The features are logged as `hr-skill-draft` and
   `hr-skill-duplicate` in the AI work log and count against the department budget. They send skill titles, track
   names and catalogue texts only; candidates in a duplicate check go as opaque keys.
 - **Deadline reminders.** The job `hr-deadline-reminders` runs daily at 08:00 (Asia/Bangkok). For each published or
@@ -2200,8 +2206,12 @@ the department settings. Nothing is visible until the staff directory is on.
   its last day: supervisor phases to supervisors and directory admins, committee review to directory admins, the
   rest to everyone with a staff record. Each person gets each reminder once. People choose the channels under
   notification settings (*Staff and competency deadlines*).
-- **Calendar.** The phase dates of published cycles appear on the personal calendar of everyone with a staff record
-  or an HR role (read from the cycle, not stored per person).
+- **Calendar.** The phase dates of published cycles appear on the personal calendar of everyone with an active staff
+  record or an HR role (read from the cycle, not stored per person). They are left out of the calendar AI tool, and
+  out of calendar feeds (ICS) unless the person ticks *Include my HR cycle dates* on a personal feed
+  (`calendar_feeds.include_hr`).
+- **Catalogue import audit.** An import writes one hr_audit row per created or changed competency, track, rubric,
+  policy and skill (before and after, reason `catalogue import`), like the manual edits do.
 - **Backups.** The registry and cycles are in the database dumps (section 6). They hold no personal data apart from
   who wrote or decided what.
 

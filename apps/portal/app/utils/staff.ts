@@ -60,6 +60,10 @@ const HR_REASONS: Record<string, string> = {
   hr_ai_off: 'staff.skills.aiBlock.off',
   hr_ai_not_configured: 'staff.skills.aiBlock.not_configured',
   hr_ai_self_hosted_only: 'staff.skills.aiBlock.self_hosted_only',
+  hr_ai_public_host: 'staff.skills.aiBlock.public_host',
+  hr_ai_cloud_model: 'staff.skills.aiBlock.cloud_model',
+  cancel_not_own: 'staff.err.cancelNotOwn',
+  not_cancelled: 'staff.err.notCancelled',
 }
 const HR_CODES: Record<string, string> = {
   version_conflict: 'staff.err.versionConflict',

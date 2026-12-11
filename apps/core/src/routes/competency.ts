@@ -23,7 +23,8 @@ import {
 import { sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { forbidden, requireAdmin } from '../auth/plugin.js'
+import { forbidden, HttpError, requireAdmin } from '../auth/plugin.js'
+import { RateLimiter } from '../settings/rate-limit.js'
 import { departmentSettings } from '../db/schema.js'
 import { runWork } from '../work/context.js'
 import {
@@ -41,7 +42,7 @@ import {
   updateCompetency,
   updateTrack,
 } from '../staff/catalogue.js'
-import { competencyAccess, competencyContext, hrAiSettings } from '../staff/competency.js'
+import { competencyAccess, competencyContext, draftEndpoint, hrAiSettings, syncHrAiDraft } from '../staff/competency.js'
 import { createCycle, cycleDetail, freezeRelease, listCycles, listReleases, publishTimeline, releaseDetail, updateCycle } from '../staff/cycles.js'
 import { audit, hrGate, notifyHrAdmins, requireHrAdmin, requireHrReader } from '../staff/service.js'
 import { aiSkillDraft, checkDuplicates, createSkill, decideSkill, listSkills, mergeSkill, reviseSkill, skillDetail } from '../staff/skills.js'
@@ -55,6 +56,23 @@ const IdParams = z.object({ id: z.string().uuid() })
  * not audited; every write is (hr_audit).
  */
 export function competencyRoutes(app: FastifyInstance): void {
+  // Per person, per core process (security review L7): AI drafts 10 / min and 60 / hour; duplicate checks (each may
+  // call the AI) 30 / min and 300 / hour.
+  const aiDraftLimit = new RateLimiter([
+    { max: 10, windowMs: 60_000 },
+    { max: 60, windowMs: 3_600_000 },
+  ])
+  const duplicateLimit = new RateLimiter([
+    { max: 30, windowMs: 60_000 },
+    { max: 300, windowMs: 3_600_000 },
+  ])
+  const limit = (limiter: RateLimiter, request: FastifyRequest, reply: { header(k: string, v: string): unknown }) => {
+    const r = limiter.take(request.me.id)
+    if (!r.ok) {
+      reply.header('retry-after', String(r.retryAfter))
+      throw new HttpError(429, { error: 'rate_limited', retryAfter: r.retryAfter })
+    }
+  }
   const db = () => app.deps.db
   const gate = async (request: FastifyRequest) => competencyAccess(db(), await hrGate(db(), request.me))
   const admin = async (request: FastifyRequest) => {
@@ -65,31 +83,42 @@ export function competencyRoutes(app: FastifyInstance): void {
 
   // ---- HR AI (Yoda admins: the department switch and the HR model setting, D7) ----
 
+  const hrAiState = async (): Promise<HrAiState> => {
+    await syncHrAiDraft(app.deps)
+    const s = await hrAiSettings(db())
+    const d = draftEndpoint(app.deps, s.hosts)
+    return HrAiState.parse({ enabled: s.enabled, model: s.model, hosts: s.hosts, draftModel: d.ep?.modelId ?? null, draftHost: d.host, draftSelfHosted: !!d.ep && !d.problem, draftProblem: d.ep ? d.problem : null })
+  }
+
   app.get('/admin/hr-ai', async (request) => {
     requireAdmin(request)
-    const s = await hrAiSettings(db())
-    return HrAiState.parse({ ...s, draftModel: app.deps.ai.available('draft') ? app.deps.ai.modelId('draft') : null, draftSelfHosted: app.deps.ai.selfHosted('draft') })
+    return hrAiState()
   })
 
-  /** Changing it is audited, and HR admins are told when HR text may now go to the department's (possibly cloud) model. */
+  /**
+   * Changing it is audited, and HR admins are told when HR text may now go to the department's (possibly cloud) model.
+   * Turning it on (or changing it) records the draft model it starts with, so a later change of that model is noticed.
+   */
   app.put('/admin/hr-ai', async (request) => {
     requireAdmin(request)
     const next = HrAiSettings.parse(request.body)
     await runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
-      const before = await hrAiSettings(ctx.tx)
-      const values = { hrAi: next.enabled, hrAiModel: next.model, updatedBy: request.me.id, updatedAt: sql`now()` }
+      const { draftSeen: _seen, ...before } = await hrAiSettings(ctx.tx)
+      const d = draftEndpoint(app.deps, next.hosts)
+      const values = { hrAi: next.enabled, hrAiModel: next.model, hrAiHosts: next.hosts, hrAiDraft: next.enabled ? d.fingerprint : null, updatedBy: request.me.id, updatedAt: sql`now()` }
       await ctx.tx.insert(departmentSettings).values({ id: 1, ...values }).onConflictDoUpdate({ target: departmentSettings.id, set: values })
-      await audit(ctx.tx, { actorId: request.me.id, action: 'ai_settings', objectKind: 'module', before, after: next })
+      const draft = d.ep ? { model: d.ep.modelId, host: d.host, problem: d.problem } : null
+      await audit(ctx.tx, { actorId: request.me.id, action: 'ai_settings', objectKind: 'module', before, after: { ...next, draft } })
       if (next.enabled && next.model === 'department' && (before.model !== 'department' || !before.enabled)) {
         await notifyHrAdmins(ctx, {
           title: 'AI ด้านบุคลากรใช้โมเดลร่างของฝ่ายได้แล้ว',
-          body: `${request.me.displayName} ตั้งให้ข้อความด้านบุคลากร (ทักษะและสมรรถนะ) ส่งไปยังโมเดลร่างของฝ่ายได้ ซึ่งอาจเป็นบริการภายนอก`,
+          body: `${request.me.displayName} ตั้งให้ข้อความด้านบุคลากร (ทักษะและสมรรถนะ) ส่งไปยังโมเดลร่างของฝ่ายได้ ซึ่งอาจเป็นบริการภายนอก${d.ep ? ` (ตอนนี้คือ ${d.ep.modelId} ที่ ${d.host ?? 'ไม่ทราบโฮสต์'})` : ''}`,
           link: '/staff/skills',
           dedupeKey: `hr-ai-model:${Date.now()}`,
         })
       }
     })
-    return next
+    return hrAiState()
   })
 
   // ---- what the pages need to know ----
@@ -220,15 +249,17 @@ export function competencyRoutes(app: FastifyInstance): void {
   })
 
   /** Trigram candidates, and (asked, HR AI on) the AI's same / overlapping / different. */
-  app.post('/hr/skills/duplicates', async (request) => {
+  app.post('/hr/skills/duplicates', async (request, reply) => {
     const c = await gate(request)
     if (!c.seesDrafts) throw forbidden()
+    limit(duplicateLimit, request, reply)
     return checkDuplicates(app.deps, c, DuplicateCheckRequest.parse(request.body))
   })
 
   /** An AI draft (a proposal; saving it makes a draft revision that still needs approving). */
-  app.post('/hr/skills/ai-draft', async (request) => {
+  app.post('/hr/skills/ai-draft', async (request, reply) => {
     const c = await gate(request)
+    limit(aiDraftLimit, request, reply)
     return aiSkillDraft(app.deps, c, SkillAiDraftRequest.parse(request.body))
   })
 

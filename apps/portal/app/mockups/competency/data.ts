@@ -106,7 +106,7 @@ export const SKILL_DETAIL: SkillDetail = {
     levels: [...rev(1, '').levels, { level: 4, expectation: 'กำหนดแนวทางการทบทวนของฝ่าย และวัดผลว่าช่วยลดข้อบกพร่องได้', evidence: ['แนวทางการทบทวนที่ฝ่ายใช้'] }],
   }),
   revisions: [],
-  decisions: [{ id: id(2601), decision: 'approve', revisionSeq: 1, reason: '', actorName: 'ปรียา บุคคล', actorRole: 'hr_admin', mergedInto: null, createdAt: at('2026-01-22') }],
+  decisions: [{ id: id(2601), decision: 'approve', revisionSeq: 1, reason: '', actorName: 'ปรียา บุคคล', actorRole: 'hr_admin', mergedInto: null, selfApproved: false, createdAt: at('2026-01-22') }],
   ownDraft: false,
 }
 SKILL_DETAIL.revisions = [SKILL_DETAIL.draft!, SKILL_DETAIL.current!]
@@ -167,7 +167,7 @@ export const IMPORT_RESULT: CatalogueImportResult = {
   errors: [],
 }
 
-export const HR_AI: HrAiState = { enabled: true, model: 'self_hosted', draftModel: 'local/qwen3-32b', draftSelfHosted: true }
+export const HR_AI: HrAiState = { enabled: true, model: 'self_hosted', hosts: [], draftModel: 'local/qwen3-32b', draftHost: '10.0.0.20', draftSelfHosted: true, draftProblem: null }
 
 export type View = 'skills' | 'skill' | 'staff-skills' | 'catalogue' | 'rubrics' | 'policies' | 'cycles' | 'hr-ai'
 

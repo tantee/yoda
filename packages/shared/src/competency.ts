@@ -189,7 +189,8 @@ export type SkillOrigin = z.infer<typeof SkillOrigin>
 export const SkillState = z.enum(['draft', 'approved', 'obsolete', 'merged', 'cancelled'])
 export type SkillState = z.infer<typeof SkillState>
 
-export const SkillDecisionKind = z.enum(['approve', 'obsolete', 'cancel_draft', 'merge'])
+/** `reopen` (HR admins): a cancelled new skill's last draft waits for a decision again. */
+export const SkillDecisionKind = z.enum(['approve', 'obsolete', 'cancel_draft', 'merge', 'reopen'])
 export type SkillDecisionKind = z.infer<typeof SkillDecisionKind>
 
 /** The role a decision was taken in (kept as it was at the time). */
@@ -248,6 +249,8 @@ export const SkillDecision = z.object({
   actorName: z.string().nullable(),
   actorRole: SkillActorRole,
   mergedInto: z.string().nullable(),
+  /** An HR admin approved their own draft (allowed for HR admins only, and marked). */
+  selfApproved: z.boolean().default(false),
   createdAt: z.string(),
 })
 export type SkillDecision = z.infer<typeof SkillDecision>
@@ -305,7 +308,7 @@ export const SkillRevise = SkillContent.extend({
 export type SkillRevise = z.infer<typeof SkillRevise>
 
 export const SkillDecide = z.object({
-  decision: z.enum(['approve', 'obsolete', 'cancel_draft']),
+  decision: z.enum(['approve', 'obsolete', 'cancel_draft', 'reopen']),
   version: z.number().int(),
   reason: Reason.default(''),
   commandId: CommandId,
@@ -539,15 +542,46 @@ export type ReleaseFreeze = z.infer<typeof ReleaseFreeze>
 export const HrAiModel = z.enum(['self_hosted', 'department'])
 export type HrAiModel = z.infer<typeof HrAiModel>
 
-export const HrAiSettings = z.object({ enabled: z.boolean(), model: HrAiModel })
+/** A host an admin allows as self-hosted (a compose service name, an internal DNS name): no scheme, port or path. */
+export const HrAiHost = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(253)
+  .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/, 'a host name, no scheme, port or path')
+export const HR_AI_HOSTS_MAX = 20
+
+export const HrAiSettings = z.object({
+  enabled: z.boolean(),
+  model: HrAiModel,
+  /** Hosts that count as self-hosted besides loopback and private addresses. */
+  hosts: z.array(HrAiHost).max(HR_AI_HOSTS_MAX).default([]),
+})
 export type HrAiSettings = z.infer<typeof HrAiSettings>
 
-/** GET /admin/hr-ai (Yoda admins): the settings and whether the draft model is self-hosted today. */
-export const HrAiState = HrAiSettings.extend({ draftModel: z.string().nullable(), draftSelfHosted: z.boolean() })
+/**
+ * Why the draft model is not self-hosted for HR AI (D7): its provider type is a cloud service, its base URL's host is
+ * neither loopback, private nor allowed, or the model is an Ollama cloud model (`…:cloud`, `…-cloud`).
+ */
+export const HrAiEndpointProblem = z.enum(['cloud_provider', 'public_host', 'cloud_model'])
+export type HrAiEndpointProblem = z.infer<typeof HrAiEndpointProblem>
+
+/** GET /admin/hr-ai (Yoda admins): the settings and where the draft model runs today. */
+export const HrAiState = HrAiSettings.extend({
+  draftModel: z.string().nullable(),
+  /** The draft provider's host (from its base URL, or the service's own), for the admin to check. */
+  draftHost: z.string().nullable(),
+  draftSelfHosted: z.boolean(),
+  draftProblem: HrAiEndpointProblem.nullable(),
+})
 export type HrAiState = z.infer<typeof HrAiState>
 
-/** Why an HR AI button is not offered: switched off, no model, or only a cloud model while self-hosted is required. */
-export const HrAiBlock = z.enum(['off', 'not_configured', 'self_hosted_only'])
+/**
+ * Why an HR AI button is not offered: switched off, no model, or the draft model is not self-hosted while
+ * self-hosted is required (`self_hosted_only`: a cloud provider type, `public_host`, `cloud_model`).
+ */
+export const HrAiBlock = z.enum(['off', 'not_configured', 'self_hosted_only', 'public_host', 'cloud_model'])
 export type HrAiBlock = z.infer<typeof HrAiBlock>
 
 export const SkillWindow = z.object({ cycleId: uuid, label: z.string(), opensOn: IsoDate, closesOn: IsoDate })

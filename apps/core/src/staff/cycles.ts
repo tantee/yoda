@@ -318,7 +318,8 @@ async function livePhases(db: Db | Tx, where?: ReturnType<typeof and>) {
 export async function hrCalendarEvents(db: Db | Tx, me: Me, from: string, to: string): Promise<CalendarEvent[]> {
   if (!me.isStaff) return []
   const a = await hrAccess(db, me)
-  if (!a.module || (!a.profile && !a.hrReader)) return []
+  // A staff record that is still active (people who left keep their record, linked), or an HR role (L2).
+  if (!a.module || (!(a.profile && a.profile.employment === 'active') && !a.hrReader)) return []
   const rows = await livePhases(db, or(and(gte(hrCyclePhases.opensOn, from), lte(hrCyclePhases.opensOn, to)), and(gte(hrCyclePhases.closesOn, from), lte(hrCyclePhases.closesOn, to))))
   const out: CalendarEvent[] = []
   for (const r of rows) {

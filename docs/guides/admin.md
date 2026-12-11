@@ -1103,6 +1103,12 @@ models only** unless you choose the department's draft model, which may be a clo
 every directory admin. Only skill and competency texts are sent, never names, employee IDs or units, and the cost is
 logged as `hr-*` against the department's AI budget. With HR AI off, everything works by hand.
 
+The card shows the draft model and the host it runs on. "Self-hosted" means its address is local or private
+(localhost, 10.x, 172.16–31.x, 192.168.x, IPv6 fc00::/7), or a host you list under **Hosts also counted as
+self-hosted**. A vLLM or Ollama provider that points at a public address doesn't count, and neither does an Ollama
+cloud model (a tag such as `:cloud`). While HR AI is on, any change of the draft provider or model in the AI settings
+is recorded in the access history and sent to the directory admins.
+
 ## The built-in Keycloak
 
 On an install made with `install.sh --with-keycloak`, people sign in to Yoda's own Keycloak at

@@ -8296,7 +8296,9 @@
       "neverUsed": "Never used",
       "revoke": "Revoke",
       "includePersonal": "Include my personal entries",
-      "withPersonal": "with personal entries"
+      "withPersonal": "with personal entries",
+      "includeHr": "Include my HR cycle dates",
+      "withHr": "with HR dates"
     },
     "legend": "Show on the calendar",
     "group": {
@@ -8803,7 +8805,8 @@
         "cycle_update": "Changed a cycle",
         "timeline_publish": "Published a timeline",
         "release_freeze": "Froze a skill set",
-        "ai_settings": "Changed HR AI"
+        "ai_settings": "Changed HR AI",
+        "skill_reopen": "Skill draft reopened"
       },
       "subjects": "{n} records"
     },
@@ -8867,7 +8870,9 @@
       "cycleClosed": "The cycle is closed: its timeline is final.",
       "cycleNotPublished": "Publish the cycle's timeline first.",
       "alreadyFrozen": "This cycle's skill set is already frozen.",
-      "importRefused": "The file has errors: nothing was imported."
+      "importRefused": "The file has errors: nothing was imported.",
+      "cancelNotOwn": "Only the person who wrote this draft or an HR admin can cancel it.",
+      "notCancelled": "Only a cancelled draft can be reopened."
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -9114,7 +9119,8 @@
         "approve": "Approved revision {seq}",
         "cancel_draft": "Cancelled draft {seq}",
         "obsolete": "Retired",
-        "merge": "Merged into {code}"
+        "merge": "Merged into {code}",
+        "reopen": "Reopened the draft"
       },
       "role": {
         "hr_admin": "HR admin",
@@ -9145,9 +9151,13 @@
       "aiBlock": {
         "off": "HR AI is off (ask a Yoda administrator).",
         "not_configured": "No draft model is set up.",
-        "self_hosted_only": "HR AI is set to self-hosted models only, and the draft model is not self-hosted."
+        "self_hosted_only": "HR AI is set to self-hosted models only, and the draft model is not self-hosted.",
+        "public_host": "The draft model runs on a public host that is not on the self-hosted list.",
+        "cloud_model": "The draft model is a cloud model (an Ollama cloud tag), so HR text would leave the department."
       },
-      "saveDraft": "Save as draft"
+      "saveDraft": "Save as draft",
+      "reopen": "Reopen draft",
+      "selfApproved": "own draft (HR admin)"
     },
     "catalogue": {
       "hint": "The organisation's own data, imported or entered by HR admins.",
@@ -9344,7 +9354,16 @@
       "selfHosted": "Self-hosted models only (recommended)",
       "department": "The department's draft model ({model}), which may be a cloud service",
       "blocked": "The draft model is not self-hosted, so HR AI buttons stay unavailable until a self-hosted model is set up.",
-      "privacy": "Never sent: names, employee IDs, units or anyone else's data. Only skill and competency texts. Cost is logged as hr-* against the department budget."
+      "privacy": "Never sent: names, employee IDs, units or anyone else's data. Only skill and competency texts. Cost is logged as hr-* against the department budget.",
+      "draftAt": "Draft model: {model} at {host}",
+      "isSelfHosted": "self-hosted",
+      "problem": {
+        "cloud_provider": "cloud provider",
+        "public_host": "public host",
+        "cloud_model": "cloud model"
+      },
+      "hosts": "Hosts also counted as self-hosted",
+      "hostsHint": "One host name per line. Local and private addresses (localhost, 10.x, 172.16–31.x, 192.168.x, fc00::/7) count already; add only hosts your department runs itself."
     }
   }
 }

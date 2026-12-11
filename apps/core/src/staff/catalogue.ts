@@ -40,6 +40,9 @@ const trackOut = (r: TrackRow): CareerTrack => ({ id: r.id, code: r.code, nameTh
 
 const codeTaken = () => invalidState('code_taken')
 
+/** The reason on each item an import writes (one access history row per item, as the manual routes write: L6). */
+const IMPORT_REASON = 'catalogue import'
+
 // ---- competencies and tracks ----
 
 export async function listCompetencies(db: Db | Tx): Promise<Competency[]> {
@@ -233,10 +236,16 @@ async function plan(tx: Tx, bundle: unknown): Promise<Plan> {
     const old = storedComps.get(c.code)
     if (!old) {
       counts.competencies.create++
-      writes.push(async (t) => void (await t.insert(competencies).values(c)))
+      writes.push(async (t, me) => {
+        const [row] = await t.insert(competencies).values(c).returning()
+        await audit(t, { actorId: me.id, action: 'catalogue_create', objectKind: 'competency', objectId: row!.id, reason: IMPORT_REASON, after: { code: row!.code, ...compFields(row!) } })
+      })
     } else if (hashOf(compFields(old)) !== hashOf(compFields(c))) {
       counts.competencies.update++
-      writes.push(async (t) => void (await t.update(competencies).set({ ...compFields(c), updatedAt: sql`now()` }).where(eq(competencies.id, old.id))))
+      writes.push(async (t, me) => {
+        const [row] = await t.update(competencies).set({ ...compFields(c), updatedAt: sql`now()` }).where(eq(competencies.id, old.id)).returning()
+        await audit(t, { actorId: me.id, action: 'catalogue_update', objectKind: 'competency', objectId: old.id, reason: IMPORT_REASON, before: { code: old.code, ...compFields(old) }, after: { code: row!.code, ...compFields(row!) } })
+      })
     } else counts.competencies.unchanged++
   }
   const compCodes = new Set([...storedComps.keys(), ...comps.filter((c): c is CompetencyInput => !!c).map((c) => c.code)])
@@ -253,10 +262,16 @@ async function plan(tx: Tx, bundle: unknown): Promise<Plan> {
     const old = storedTracks.get(t.code)
     if (!old) {
       counts.tracks.create++
-      writes.push(async (x) => void (await x.insert(careerTracks).values(t)))
+      writes.push(async (x, me) => {
+        const [row] = await x.insert(careerTracks).values(t).returning()
+        await audit(x, { actorId: me.id, action: 'catalogue_create', objectKind: 'track', objectId: row!.id, reason: IMPORT_REASON, after: { code: row!.code, ...trackFields(row!) } })
+      })
     } else if (hashOf(trackFields(old)) !== hashOf(trackFields(t))) {
       counts.tracks.update++
-      writes.push(async (x) => void (await x.update(careerTracks).set({ ...trackFields(t), updatedAt: sql`now()` }).where(eq(careerTracks.id, old.id))))
+      writes.push(async (x, me) => {
+        const [row] = await x.update(careerTracks).set({ ...trackFields(t), updatedAt: sql`now()` }).where(eq(careerTracks.id, old.id)).returning()
+        await audit(x, { actorId: me.id, action: 'catalogue_update', objectKind: 'track', objectId: old.id, reason: IMPORT_REASON, before: { code: old.code, ...trackFields(old) }, after: { code: row!.code, ...trackFields(row!) } })
+      })
     } else counts.tracks.unchanged++
   }
   const trackCodes = new Set([...storedTracks.keys(), ...tracks.filter((t): t is CareerTrackInput => !!t).map((t) => t.code)])
@@ -300,6 +315,7 @@ async function plan(tx: Tx, bundle: unknown): Promise<Plan> {
           const id = v!.id
           if (r.requirements.length) await t.insert(trackRequirements).values(r.requirements.map((q) => ({ rubricVersionId: id, trackId: trk.get(q.trackCode)!, competencyId: comp.get(q.competencyCode)!, careerLevel: q.careerLevel, requiredLevel: q.requiredLevel })))
           if (r.criteria.length) await t.insert(rubricCriteria).values(r.criteria.map((x) => ({ rubricVersionId: id, competencyId: comp.get(x.competencyCode)!, variant: x.variant, level: x.level, code: x.code, title: x.title, manualReview: x.manualReview, rule: x.rule })))
+          await audit(t, { actorId: me.id, action: 'catalogue_create', objectKind: 'rubric', objectId: id, reason: IMPORT_REASON, after: { label: r.label, state: 'draft', sourceHash, counts: { requirements: r.requirements.length, criteria: r.criteria.length, thresholds: r.thresholds.length } } })
           if (r.thresholds.length) await t.insert(rubricThresholds).values(r.thresholds.map((x) => ({ rubricVersionId: id, competencyId: comp.get(x.competencyCode)!, variant: x.variant, level: x.level, minPercent: String(x.minPercent), operator: x.operator })))
         })
       }
@@ -358,7 +374,10 @@ async function plan(tx: Tx, bundle: unknown): Promise<Plan> {
     const hash = contentHash(content)
     if (!target) {
       counts.skills.create++
-      writes.push(async (t, me) => void (await insertSkill(t, { actorId: me.id, content, origin: 'import', reason: 'import', aliases })))
+      writes.push(async (t, me) => {
+        const { skill, revision } = await insertSkill(t, { actorId: me.id, content, origin: 'import', reason: 'import', aliases })
+        await audit(t, { actorId: me.id, action: 'skill_create', objectKind: 'skill', objectId: skill.id, reason: IMPORT_REASON, after: { code: skill.code, seq: revision.seq, title: revision.title, origin: 'import' } })
+      })
       return
     }
     if (!['draft', 'approved'].includes(target.state)) {
@@ -373,7 +392,10 @@ async function plan(tx: Tx, bundle: unknown): Promise<Plan> {
     counts.skills.update++
     writes.push(async (t, me) => {
       const [row] = await t.select().from(skills).where(eq(skills.id, target.id)).for('update')
-      await insertRevision(t, row!, { actorId: me.id, content: normalizeContent(content), origin: 'import', reason: 'import' })
+      const before = row!.draftRevisionId ?? row!.currentRevisionId
+      const [prev] = before ? await t.select({ seq: skillRevisions.seq, title: skillRevisions.title }).from(skillRevisions).where(eq(skillRevisions.id, before)) : []
+      const out = await insertRevision(t, row!, { actorId: me.id, content: normalizeContent(content), origin: 'import', reason: 'import' })
+      await audit(t, { actorId: me.id, action: 'skill_revise', objectKind: 'skill', objectId: row!.id, reason: IMPORT_REASON, before: prev ? { seq: prev.seq, title: prev.title } : null, after: { code: row!.code, seq: out.revision.seq, title: out.revision.title, origin: 'import' } })
     })
   })
 

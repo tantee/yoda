@@ -66,6 +66,7 @@ export const HrAuditAction = z.enum([
   'skill_obsolete',
   'skill_cancel',
   'skill_merge',
+  'skill_reopen',
   'skill_ai',
   'cycle_create',
   'cycle_update',

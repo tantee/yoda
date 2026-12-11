@@ -31,8 +31,16 @@ on. Migration `0087_staff_catalogue`. Runners: no update needed.
 - **HR AI** (D7), off by default and set by a Yoda administrator: draft a skill's details from its name, and compare
   a new skill with similar ones. Self-hosted models only unless the administrator chooses the department's draft
   model, which notifies the directory admins. Only skill and competency texts are sent, never names, employee IDs
-  or units. Each AI draft is recorded, and a saved skill names the draft it came from.
-- Every write is recorded in the access history.
+  or units. Each AI draft is recorded, and a saved skill names the draft it came from. A model counts as self-hosted
+  only when its address is local, private or on the administrator's allow-list, and it is not an Ollama cloud model.
+  The card shows the draft model's host, and a change of draft model while HR AI is on is recorded and sent to the
+  directory admins. AI drafts and duplicate checks are rate-limited per person.
+- Only the author or a directory admin cancels a skill draft; a directory admin can reopen a cancelled one. A
+  directory admin approving their own draft is allowed, and the history marks it.
+- HR cycle dates are left out of the calendar AI tool and out of calendar feeds unless the person opts in on a
+  personal feed. People marked *left* no longer see them.
+- Every write is recorded in the access history, catalogue imports item by item. The append-only tables also refuse
+  `TRUNCATE`.
 
 ## 1.73.0 — 2026-12-11
 

@@ -1434,6 +1434,16 @@ export const departmentSettings = pgTable(
     hrAi: boolean('hr_ai').notNull().default(false),
     /** Which models may read HR text (D7): `self_hosted` (the default) or the department's draft model. */
     hrAiModel: text('hr_ai_model').notNull().default('self_hosted'),
+    /**
+     * Hosts (besides loopback and private addresses) whose models count as self-hosted for HR AI, such as a compose
+     * service name (`ollama`) or an internal DNS name. Admin-entered; matched exactly, case-insensitively.
+     */
+    hrAiHosts: text('hr_ai_hosts').array().notNull().default(sql`'{}'::text[]`),
+    /**
+     * The draft model HR AI last saw (provider, type, host, model, as canonical JSON): a change while HR AI is on is
+     * audited and sent to the HR admins (D7).
+     */
+    hrAiDraft: text('hr_ai_draft'),
     updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1808,6 +1818,8 @@ export const calendarFeeds = pgTable(
     busyOnly: boolean('busy_only').notNull().default(false),
     /** A `me` feed with the person's own personal entries (1.71.0). Off for feeds made before. */
     includePersonal: boolean('include_personal').notNull().default(false),
+    /** A `me` feed with the staff and competency cycle dates (1.74.0). Off unless the person asks for them. */
+    includeHr: boolean('include_hr').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   },
@@ -4296,6 +4308,8 @@ export const skillDecisions = pgTable(
     actorId: uuid('actor_id').references(() => people.id),
     actorRole: text('actor_role').notNull(),
     commandId: uuid('command_id').unique(),
+    /** An HR admin approved a draft they wrote themselves (allowed for HR admins only, marked: proposal §7.1). */
+    selfApproved: boolean('self_approved').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

@@ -3134,6 +3134,13 @@
           "notNull": true,
           "default": false
         },
+        "include_hr": {
+          "name": "include_hr",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -6442,6 +6449,19 @@
           "notNull": true,
           "default": "'self_hosted'"
         },
+        "hr_ai_hosts": {
+          "name": "hr_ai_hosts",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "hr_ai_draft": {
+          "name": "hr_ai_draft",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "updated_by": {
           "name": "updated_by",
           "type": "uuid",
@@ -8085,7 +8105,7 @@
       "checkConstraints": {
         "hr_audit_action_check": {
           "name": "hr_audit_action_check",
-          "value": "\"hr_audit\".\"action\" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings')"
+          "value": "\"hr_audit\".\"action\" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings')"
         }
       },
       "isRLSEnabled": false
@@ -16852,6 +16872,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "self_approved": {
+          "name": "self_approved",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -16951,7 +16978,7 @@
       "checkConstraints": {
         "skill_decisions_decision_check": {
           "name": "skill_decisions_decision_check",
-          "value": "\"skill_decisions\".\"decision\" in ('approve', 'obsolete', 'cancel_draft', 'merge')"
+          "value": "\"skill_decisions\".\"decision\" in ('approve', 'obsolete', 'cancel_draft', 'merge', 'reopen')"
         },
         "skill_decisions_role_check": {
           "name": "skill_decisions_role_check",

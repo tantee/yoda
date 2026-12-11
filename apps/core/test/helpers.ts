@@ -55,13 +55,17 @@ export async function resetDb(db: Db): Promise<void> {
   await reseed(db)
 }
 
+/** Tables whose triggers refuse TRUNCATE (0086, 0087). */
+const NO_TRUNCATE = ['hr_audit', 'skill_revisions', 'skill_decisions', 'hr_cycle_phases', 'skill_releases', 'cert_policies', 'rubric_versions', 'track_requirements', 'rubric_criteria', 'rubric_thresholds']
+
 async function truncateAll(db: Db): Promise<void> {
-  // hr_audit refuses TRUNCATE (append-only): the owner (this test role) disables its triggers for this transaction.
+  // hr_audit and the append-only HR tables refuse TRUNCATE: the owner (this test role) disables their triggers for
+  // this transaction.
   await db.transaction(async (tx) => {
     await tx.execute(sql`select set_config('client_min_messages', 'warning', true)`)
-    await tx.execute(sql`ALTER TABLE hr_audit DISABLE TRIGGER USER`)
+    for (const t of NO_TRUNCATE) await tx.execute(sql.raw(`ALTER TABLE ${t} DISABLE TRIGGER USER`))
     await tx.execute(sql`TRUNCATE skill_releases, hr_cycle_phases, hr_cycles, skill_decisions, skill_revisions, skills, cert_policies, rubric_thresholds, rubric_criteria, track_requirements, rubric_versions, career_tracks, competencies, hr_audit, hr_grants, reporting_lines, staff_profiles, org_units, infra_audit, infra_links, infra_asset_projects, infra_assets, infra_sources, project_test_environments, work_item_test_status, telegram_poll_state, telegram_updates_seen, intake_sessions, channel_chat_batches, channel_chat_prefs, deploy_environments, project_app_urls, defect_reports, extension_refresh_tokens, extension_auth_codes, extension_grants, local_sessions, local_recovery_codes, local_admins, settings_audit, settings, setup_state, channel_link_attempts, notification_deliveries, notification_prefs, channel_links, channel_link_codes, notification_channel_settings, runner_settings, agent_runs, runners, gitlab_settings, gitlab_deliveries, merge_requests, work_item_repos, project_repos, code_host_installations, code_host_connections, department_settings, topic_actions, agenda_deck_versions, agenda_items, discussion_responses, discussions, agendas, notifications, proposals, conversation_reads, messages, conversations, ai_calls, knowledge_chunks, knowledge_entries, attachments, people, projects, project_members, events, task_drafts, tasks, work_items, workflow_drafts, workflow_registry, step_suggestions, workflow_templates CASCADE`)
-    await tx.execute(sql`ALTER TABLE hr_audit ENABLE TRIGGER USER`)
+    for (const t of NO_TRUNCATE) await tx.execute(sql.raw(`ALTER TABLE ${t} ENABLE TRIGGER USER`))
     await tx.execute(sql`ALTER SEQUENCE skill_code_seq RESTART`)
   })
 }

@@ -1,5 +1,6 @@
 import type {
   CalendarEvent,
+  CalendarFeedCreated,
   CatalogueImportResult,
   CertPolicy,
   CompetencyContext,
@@ -21,6 +22,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hrAudit, notifications, rubricVersions, skillRevisions } from '../src/db/schema.js'
+import { meetingTools } from '../src/meetings/tools.js'
 import { hrDeadlineReminders } from '../src/staff/cycles.js'
 import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
@@ -92,6 +94,10 @@ const BUNDLE = {
     { kind: 'soft', title: 'การสื่อสารกับผู้ใช้งาน', fcLinks: [{ code: 'DEMO-C1' }] },
   ],
 }
+
+/** Draft model endpoints (what the gateway reports): a self-hosted server on a private address, and a cloud service. */
+const LOCAL = { provider: 'local', type: 'ollama' as const, url: 'http://192.168.1.20:11434/v1', selfHostedType: true, modelId: 'local:qwen3:32b' }
+const CLOUD = { provider: 'openai', type: 'openai' as const, url: 'https://api.openai.com/v1', selfHostedType: false, modelId: 'openai:gpt-5' }
 
 const content = (title: string, extra: Record<string, unknown> = {}) => ({ kind: 'hard', title, description: `${title} (คำอธิบาย)`, fcLinks: [{ code: 'DEMO-C2', rationale: '' }], levels: [], ...extra })
 
@@ -374,8 +380,8 @@ describe('competency catalogue, skills and cycles (phase 2)', () => {
         ],
       },
     } as never)
-    // A self-hosted draft model passes "self-hosted only".
-    const selfHosted = vi.spyOn(app.deps.ai, 'selfHosted').mockReturnValue(true)
+    // A self-hosted draft model (a self-hosted provider type on a private address) passes "self-hosted only".
+    const endpoint = vi.spyOn(app.deps.ai, 'endpoint').mockReturnValue(LOCAL)
     const draft = await ok<SkillAiDraft>(sup, 'POST', '/hr/skills/ai-draft', ask)
     expect(draft.dropped).toEqual(['RAMA-X1'])
     expect(draft.content.fcLinks).toEqual([{ code: 'DEMO-C2', rationale: 'งานพัฒนา' }])
@@ -391,7 +397,7 @@ describe('competency catalogue, skills and cycles (phase 2)', () => {
     const [receipt] = await (await testDb()).select().from(hrAudit).where(and(eq(hrAudit.id, draft.receiptId), eq(hrAudit.action, 'skill_ai')))
     expect(receipt!.after).toMatchObject({ model: 'ollama:demo', promptVersion: 'hr-skill-draft/1' })
     // A cloud draft model under "self-hosted only" is refused again; the department setting allows it, and HR admins are told.
-    selfHosted.mockReturnValue(false)
+    endpoint.mockReturnValue(CLOUD)
     await fails(sup, 'POST', '/hr/skills/ai-draft', ask, 409, 'hr_ai_self_hosted_only')
     await ok(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'department' })
     await ok(sup, 'POST', '/hr/skills/ai-draft', ask)
@@ -526,5 +532,141 @@ describe('competency catalogue, skills and cycles (phase 2)', () => {
     expect(r2.obsolete).toEqual([expect.objectContaining({ title: 'การสื่อสารกับผู้ใช้งาน', previousSeq: 1, mergedInto: null })])
     expect((await ok<Cycle[]>(dev, 'GET', '/hr/cycles')).find((x) => x.id === c2.id)!.releaseId).toBe(r2.id)
     await refused((await testDb()).execute(sql`update skill_releases set revision_ids = '{}'`), /append-only/)
+  })
+
+  it('M1: self-hosted means a private, loopback or allowed host and no Ollama cloud model; a draft model change while on is recorded and sent to HR admins', async () => {
+    await enrol()
+    await importBundle()
+    await openWindow()
+    const ask = { title: 'การทดสอบประสิทธิภาพ', kind: 'hard' }
+    vi.spyOn(app.deps.ai, 'generateObject').mockResolvedValue({ model: 'm', object: { description: 'x', fcLinks: [], levels: [] } } as never)
+    const endpoint = vi.spyOn(app.deps.ai, 'endpoint').mockReturnValue(LOCAL)
+    await ok(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'self_hosted' })
+    expect(await ok(boss, 'GET', '/admin/hr-ai')).toMatchObject({ draftModel: 'local:qwen3:32b', draftHost: '192.168.1.20', draftSelfHosted: true, draftProblem: null, hosts: [] })
+    await ok(sup, 'POST', '/hr/skills/ai-draft', ask)
+    // A vLLM provider pointed at a cloud service: a self-hosted type is not enough.
+    endpoint.mockReturnValue({ ...LOCAL, type: 'vllm', url: 'https://api.together.xyz/v1', modelId: 'local:Qwen/Qwen3-32B' })
+    await fails(sup, 'POST', '/hr/skills/ai-draft', ask, 409, 'hr_ai_public_host')
+    expect((await ok<CompetencyContext>(sup, 'GET', '/hr/competency/context')).aiBlock).toBe('public_host')
+    expect(await ok(boss, 'GET', '/admin/hr-ai')).toMatchObject({ draftHost: 'api.together.xyz', draftSelfHosted: false, draftProblem: 'public_host' })
+    // An Ollama cloud model on a local server.
+    endpoint.mockReturnValue({ ...LOCAL, url: 'http://127.0.0.1:11434/v1', modelId: 'local:gpt-oss:120b-cloud' })
+    await fails(sup, 'POST', '/hr/skills/ai-draft', ask, 409, 'hr_ai_cloud_model')
+    // A compose service name counts only once the administrator allows it.
+    endpoint.mockReturnValue({ ...LOCAL, url: 'http://ollama:11434/v1' })
+    await fails(sup, 'POST', '/hr/skills/ai-draft', ask, 409, 'hr_ai_public_host')
+    await fails(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'self_hosted', hosts: ['http://ollama:11434'] }, 400)
+    await ok(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'self_hosted', hosts: ['Ollama'] })
+    await ok(sup, 'POST', '/hr/skills/ai-draft', ask)
+    // Every change of the draft model while HR AI was on is in the access history and was sent to the HR admins, once each.
+    const db = await testDb()
+    // (Turning HR AI on records the model it starts with: that is not a change.)
+    const rows = (await db.select().from(hrAudit).where(eq(hrAudit.action, 'ai_settings')).orderBy(hrAudit.createdAt)).filter((r) => r.reason === 'draft model changed while HR AI is on')
+    expect(rows.map((r) => (r.after as { draft: { host: string; model: string } }).draft)).toEqual([
+      expect.objectContaining({ host: 'api.together.xyz', problem: 'public_host' }),
+      expect.objectContaining({ host: '127.0.0.1', problem: 'cloud_model' }),
+      expect.objectContaining({ host: 'ollama', model: 'local:qwen3:32b', problem: 'public_host' }),
+    ])
+    expect(rows[0]!.before).toEqual({ draft: { provider: 'local', type: 'ollama', host: '192.168.1.20', model: 'local:qwen3:32b' } })
+    const told = (await db.select().from(notifications).where(eq(notifications.personId, hr.id))).filter((n) => n.title === 'โมเดลร่างของ AI ด้านบุคลากรเปลี่ยน')
+    expect(told).toHaveLength(3)
+    expect(told.some((n) => n.body.includes('api.together.xyz'))).toBe(true)
+    // An AI settings save checks too, with the administrator as actor; HR AI off records nothing.
+    await ok(boss, 'PUT', '/admin/hr-ai', { enabled: false, model: 'self_hosted', hosts: ['ollama'] })
+    endpoint.mockReturnValue(CLOUD)
+    await ok(boss, 'GET', '/admin/hr-ai')
+    expect((await db.select().from(hrAudit).where(eq(hrAudit.action, 'ai_settings'))).filter((r) => r.reason === 'draft model changed while HR AI is on')).toHaveLength(3)
+  })
+
+  it('L1, L2: cycle dates stay out of the AI calendar tool, out of feeds unless asked for, and off the calendar of people who left', async () => {
+    const ids = await enrol()
+    const c = await ok<Cycle>(hr, 'POST', '/hr/cycles', { label: 'รอบทดลอง', assessmentFy: 2027, certificationFy: 2028 }, 201)
+    await ok(hr, 'POST', `/hr/cycles/${c.id}/timeline`, { version: c.version, phases: [{ phase: 'portfolio', opensOn: today(), closesOn: addDays(today(), 3) }] })
+    const q = `from=${today()}&to=${addDays(today(), 5)}&scope=me`
+    expect((await ok<CalendarEvent[]>(dev, 'GET', `/calendar?${q}`)).filter((e) => e.kind === 'hr_deadline')).toHaveLength(2)
+    // The chat's my_calendar tool (the department's model) never gets them.
+    const db = await testDb()
+    const me = { id: dev.id, username: 'dev', displayName: 'สมใจ ทดสอบ', email: null, isAdmin: false, isStaff: true }
+    const tools = (await meetingTools(db, me, [], { thai: true })) as Record<string, { execute: (input: unknown, opts: unknown) => Promise<unknown> }>
+    const cal = (await tools.my_calendar!.execute({ from: today(), to: addDays(today(), 5) }, { toolCallId: 't', messages: [] })) as { events: { kind: string }[] }
+    expect(cal.events.filter((e) => e.kind === 'hr_deadline')).toEqual([])
+    // Feeds: only a `me` feed that asked for them.
+    const feedBody = async (body: Record<string, unknown>) => {
+      const { url } = await ok<CalendarFeedCreated>(dev, 'POST', '/me/calendar-feeds', body, 201)
+      // Unfolded: long ICS lines are folded at 75 octets (Thai is 3 octets a letter).
+      return (await app.inject({ method: 'GET', url: url.slice(url.indexOf('/cal/')) })).body.replace(/\r\n[ \t]/g, '')
+    }
+    expect(await feedBody({ scope: 'me' })).not.toContain('รอบทดลอง')
+    expect(await feedBody({ scope: 'me', includeHr: true })).toContain('รอบทดลอง')
+    await fails(dev, 'POST', '/me/calendar-feeds', { scope: 'project', projectId: randomUUID(), includeHr: true }, 400)
+    // Someone who left keeps their (linked) record but no longer gets the cycle's dates.
+    const d = await ok<StaffDetail>(hr, 'GET', `/hr/staff/${ids.dev}`)
+    await ok(hr, 'PATCH', `/hr/staff/${ids.dev}`, { version: d.version, employment: 'left', leftOn: today(), reason: 'ลาออก' })
+    expect((await ok<CalendarEvent[]>(dev, 'GET', `/calendar?${q}`)).filter((e) => e.kind === 'hr_deadline')).toEqual([])
+    expect(await feedBody({ scope: 'me', includeHr: true })).not.toContain('รอบทดลอง')
+  })
+
+  it('L3, L4, L5: staff search approved names only; only the author or an HR admin cancels a draft, HR admins reopen; self-approval is marked', async () => {
+    await enrol()
+    await importBundle()
+    await openWindow()
+    const made = await ok<SkillReceipt>(sup, 'POST', '/hr/skills', { ...content('การวางแผนกู้คืนระบบ'), commandId: randomUUID() }, 201)
+    // L3: the draft's title is not findable by staff, even by searching for it.
+    expect(await ok<SkillSummary[]>(dev, 'GET', `/hr/skills?q=${encodeURIComponent('กู้คืน')}`)).toEqual([])
+    expect((await ok<SkillSummary[]>(sup2, 'GET', `/hr/skills?q=${encodeURIComponent('กู้คืน')}`)).map((s) => s.id)).toEqual([made.skillId])
+    const api = (await skillByTitle(hr, 'การออกแบบ API แบบ REST'))!
+    const a1 = await ok<SkillReceipt>(hr, 'POST', `/hr/skills/${api.id}/decisions`, { decision: 'approve', version: api.version, commandId: randomUUID() })
+    await ok(sup, 'POST', `/hr/skills/${api.id}/revisions`, { ...content('การออกแบบ API แบบ GraphQL'), version: a1.version, commandId: randomUUID() })
+    expect(await ok<SkillSummary[]>(dev, 'GET', `/hr/skills?q=${encodeURIComponent('GraphQL')}`)).toEqual([])
+    expect((await ok<SkillSummary[]>(dev, 'GET', `/hr/skills?q=${encodeURIComponent('REST')}`)).map((s) => s.id)).toEqual([api.id])
+    // L4: another supervisor cannot cancel it; the author can, an HR admin can.
+    await fails(sup2, 'POST', `/hr/skills/${made.skillId}/decisions`, { decision: 'cancel_draft', version: made.version, commandId: randomUUID() }, 409, 'cancel_not_own')
+    const cancelled = await ok<SkillReceipt>(sup, 'POST', `/hr/skills/${made.skillId}/decisions`, { decision: 'cancel_draft', version: made.version, commandId: randomUUID() })
+    expect(cancelled.state).toBe('cancelled')
+    await fails(sup, 'POST', `/hr/skills/${made.skillId}/decisions`, { decision: 'reopen', version: cancelled.version, commandId: randomUUID() }, 403)
+    const reopened = await ok<SkillReceipt>(hr, 'POST', `/hr/skills/${made.skillId}/decisions`, { decision: 'reopen', version: cancelled.version, reason: 'ยกเลิกผิด', commandId: randomUUID() })
+    expect(reopened.state).toBe('draft')
+    expect(await ok<SkillDetail>(sup2, 'GET', `/hr/skills/${made.skillId}`)).toMatchObject({ state: 'draft', draftSeq: 1 })
+    await fails(hr, 'POST', `/hr/skills/${made.skillId}/decisions`, { decision: 'reopen', version: reopened.version, commandId: randomUUID() }, 409, 'not_cancelled')
+    // L5: an HR admin approving their own draft is allowed, and marked.
+    const own = await ok<SkillReceipt>(hr, 'POST', '/hr/skills', { ...content('การจัดการสิทธิ์ผู้ใช้'), commandId: randomUUID() }, 201)
+    await ok(hr, 'POST', `/hr/skills/${own.skillId}/decisions`, { decision: 'approve', version: own.version, commandId: randomUUID() })
+    const detail = await ok<SkillDetail>(viewer, 'GET', `/hr/skills/${own.skillId}`)
+    expect(detail.decisions).toEqual([expect.objectContaining({ decision: 'approve', actorRole: 'hr_admin', selfApproved: true })])
+    expect((await ok<SkillDetail>(viewer, 'GET', `/hr/skills/${made.skillId}`)).decisions.every((d) => !d.selfApproved)).toBe(true)
+    const [row] = await (await testDb()).select().from(hrAudit).where(and(eq(hrAudit.action, 'skill_approve'), eq(hrAudit.objectId, own.skillId)))
+    expect(row!.after).toMatchObject({ selfApproved: true })
+  })
+
+  it('L6: a catalogue import writes one access history row per item, with before and after', async () => {
+    await enrol()
+    await importBundle()
+    const db = await testDb()
+    const rowsOf = async (action: string) => (await db.select().from(hrAudit).where(eq(hrAudit.action, action as never))).filter((r) => r.reason === 'catalogue import')
+    expect((await rowsOf('catalogue_create')).map((r) => r.objectKind).sort()).toEqual(['competency', 'competency', 'competency', 'rubric', 'track', 'track'])
+    expect(await rowsOf('skill_create')).toHaveLength(2)
+    await importBundle({ competencies: [{ ...BUNDLE.competencies[0]!, titleEn: 'Requirements' }], skills: [{ ...BUNDLE.skills[1]!, description: 'ใหม่' }] })
+    const [upd] = await rowsOf('catalogue_update')
+    expect(upd).toMatchObject({ objectKind: 'competency', before: expect.objectContaining({ code: 'DEMO-C1', titleEn: 'Requirements analysis' }), after: expect.objectContaining({ titleEn: 'Requirements' }) })
+    expect((await rowsOf('skill_revise'))[0]).toMatchObject({ before: { seq: 1, title: 'การสื่อสารกับผู้ใช้งาน' }, after: expect.objectContaining({ seq: 2 }) })
+  })
+
+  it('L7, L8: AI drafts and duplicate checks are rate-limited per person; the append-only tables refuse TRUNCATE', async () => {
+    await enrol()
+    await importBundle()
+    await openWindow()
+    for (let i = 0; i < 10; i++) await fails(sup, 'POST', '/hr/skills/ai-draft', { title: `ทักษะ ${i}` }, 409, 'hr_ai_off')
+    const limited = await call(sup, 'POST', '/hr/skills/ai-draft', { title: 'อีกครั้ง' })
+    expect(limited.statusCode).toBe(429)
+    expect(limited.headers['retry-after']).toBeTruthy()
+    // Per person: someone else is not held back.
+    await fails(sup2, 'POST', '/hr/skills/ai-draft', { title: 'อีกครั้ง' }, 409, 'hr_ai_off')
+    for (let i = 0; i < 30; i++) await ok(sup, 'POST', '/hr/skills/duplicates', { title: `ทักษะ ${i}` })
+    expect((await call(sup, 'POST', '/hr/skills/duplicates', { title: 'อีกครั้ง' })).statusCode).toBe(429)
+    const db = await testDb()
+    for (const t of ['skill_revisions', 'skill_decisions', 'hr_cycle_phases', 'skill_releases', 'cert_policies', 'rubric_versions', 'track_requirements', 'rubric_criteria', 'rubric_thresholds']) {
+      await refused(db.execute(sql.raw(`truncate ${t} cascade`)), /append-only/)
+    }
+    await refused(db.execute(sql`truncate skills cascade`), /append-only/)
   })
 })

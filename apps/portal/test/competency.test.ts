@@ -7,6 +7,7 @@ import {
   contentToSave,
   editableContent,
   parseBundle,
+  parseHosts,
   phaseStatus,
   skillCounts,
   skillRows,
@@ -117,6 +118,10 @@ describe('catalogue import', () => {
     expect(catalogueApplicable(result({ errors: [{ section: 'tracks', index: 0, code: 'invalid' }] }))).toBe(false)
     expect(catalogueApplicable(result({ counts: { competencies: { ...zero, unchanged: 3 }, tracks: zero, rubric: zero, policy: zero, skills: zero } }))).toBe(false)
   })
+  it('reads the HR AI host allow-list as typed', () => {
+    expect(parseHosts(' GPU.Example.org\nhttps://llm.example.org:8443/v1, gpu.example.org ')).toEqual(['gpu.example.org', 'llm.example.org'])
+    expect(parseHosts('')).toEqual([])
+  })
   it('reads a bundle file, or says it is not JSON', () => {
     expect(parseBundle('{"competencies":[]}')).toEqual({ competencies: [] })
     expect(parseBundle('{oops')).toBeNull()
@@ -128,6 +133,7 @@ describe('phase 2 refusals have words', () => {
   it.each([
     'window_closed', 'own_draft', 'no_draft', 'skill_closed', 'no_change', 'merge_target', 'bad_ai_receipt', 'unknown_competency',
     'code_taken', 'rubric_not_draft', 'rubric_not_approved', 'cycle_closed', 'cycle_not_published', 'already_frozen', 'reason_required',
+    'hr_ai_public_host', 'hr_ai_cloud_model', 'cancel_not_own', 'not_cancelled',
   ])('%s', (reason) => {
     const key = hrErrorKey({ data: { error: 'invalid_state', reason } })
     expect(key).not.toBe('staff.err.generic')

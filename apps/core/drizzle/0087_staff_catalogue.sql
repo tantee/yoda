@@ -116,7 +116,7 @@ CREATE TABLE "skill_decisions" (
 	"command_id" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "skill_decisions_command_id_unique" UNIQUE("command_id"),
-	CONSTRAINT "skill_decisions_decision_check" CHECK ("skill_decisions"."decision" in ('approve', 'obsolete', 'cancel_draft', 'merge')),
+	CONSTRAINT "skill_decisions_decision_check" CHECK ("skill_decisions"."decision" in ('approve', 'obsolete', 'cancel_draft', 'merge', 'reopen')),
 	CONSTRAINT "skill_decisions_role_check" CHECK ("skill_decisions"."actor_role" in ('hr_admin', 'supervisor'))
 );
 --> statement-breakpoint
@@ -222,8 +222,12 @@ CREATE UNIQUE INDEX "skill_revisions_seq_idx" ON "skill_revisions" USING btree (
 CREATE INDEX "skills_search_trgm_idx" ON "skills" USING gin ("search_text" gin_trgm_ops);--> statement-breakpoint
 CREATE UNIQUE INDEX "track_requirements_unique_idx" ON "track_requirements" USING btree ("rubric_version_id","track_id","competency_id","career_level");--> statement-breakpoint
 ALTER TABLE "department_settings" ADD CONSTRAINT "department_settings_hr_ai_model_check" CHECK ("department_settings"."hr_ai_model" in ('self_hosted', 'department'));--> statement-breakpoint
-ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_action_check" CHECK ("hr_audit"."action" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings'));--> statement-breakpoint
+ALTER TABLE "hr_audit" ADD CONSTRAINT "hr_audit_action_check" CHECK ("hr_audit"."action" in ('view', 'view_list', 'export', 'create', 'update', 'link', 'unlink', 'line_add', 'line_end', 'line_revoke', 'link_hold', 'link_reject', 'grant', 'revoke', 'unit_create', 'unit_update', 'import', 'module', 'catalogue_create', 'catalogue_update', 'catalogue_import', 'rubric_approve', 'rubric_retire', 'policy_create', 'skill_create', 'skill_revise', 'skill_approve', 'skill_obsolete', 'skill_cancel', 'skill_merge', 'skill_reopen', 'skill_ai', 'cycle_create', 'cycle_update', 'timeline_publish', 'release_freeze', 'ai_settings'));--> statement-breakpoint
 ALTER TABLE "notifications" ADD CONSTRAINT "notifications_kind_check" CHECK ("notifications"."kind" in ('task_assigned', 'proposal_pending', 'request_update', 'work_item_stuck', 'secretary_message', 'budget_alert', 'discussion', 'security_alert', 'infra_alert', 'release_update', 'kudos', 'coordinator', 'action', 'timesheet', 'meeting', 'personal', 'hr_deadline'));--> statement-breakpoint
+ALTER TABLE "calendar_feeds" ADD COLUMN "include_hr" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "department_settings" ADD COLUMN "hr_ai_hosts" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "department_settings" ADD COLUMN "hr_ai_draft" text;--> statement-breakpoint
+ALTER TABLE "skill_decisions" ADD COLUMN "self_approved" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 CREATE SEQUENCE "skill_code_seq";--> statement-breakpoint
 CREATE FUNCTION hr_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -281,4 +285,22 @@ BEGIN
 END
 $$;--> statement-breakpoint
 CREATE TRIGGER rubric_versions_locked BEFORE UPDATE OR DELETE ON "rubric_versions"
-  FOR EACH ROW EXECUTE FUNCTION rubric_version_locked();
+  FOR EACH ROW EXECUTE FUNCTION rubric_version_locked();--> statement-breakpoint
+CREATE TRIGGER skill_revisions_no_truncate BEFORE TRUNCATE ON "skill_revisions"
+  FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER skill_decisions_no_truncate BEFORE TRUNCATE ON "skill_decisions"
+  FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER hr_cycle_phases_no_truncate BEFORE TRUNCATE ON "hr_cycle_phases"
+  FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER skill_releases_no_truncate BEFORE TRUNCATE ON "skill_releases"
+  FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER cert_policies_no_truncate BEFORE TRUNCATE ON "cert_policies"
+  FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER rubric_versions_no_truncate BEFORE TRUNCATE ON "rubric_versions"
+  FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER track_requirements_no_truncate BEFORE TRUNCATE ON "track_requirements"
+  FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER rubric_criteria_no_truncate BEFORE TRUNCATE ON "rubric_criteria"
+  FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();--> statement-breakpoint
+CREATE TRIGGER rubric_thresholds_no_truncate BEFORE TRUNCATE ON "rubric_thresholds"
+  FOR EACH STATEMENT EXECUTE FUNCTION hr_append_only();

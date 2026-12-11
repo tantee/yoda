@@ -124,3 +124,13 @@ export function parseBundle(text: string): unknown | null {
     return null
   }
 }
+
+/** The HR AI allow-list as typed (one host per line, or comma separated): trimmed, lowercased, scheme/port/path dropped, de-duplicated. */
+export function parseHosts(text: string): string[] {
+  const out: string[] = []
+  for (const raw of text.split(/[\s,]+/)) {
+    const h = raw.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '')
+    if (h && !out.includes(h)) out.push(h)
+  }
+  return out
+}

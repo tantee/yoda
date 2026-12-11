@@ -204,11 +204,12 @@ export async function reviseSkill(
 }
 
 /**
- * Approve or cancel the waiting draft, or retire the skill. Approve: never one's own draft (cross-creator
- * confirmation) unless HR admin. Retiring (obsolete) is an HR admin's.
+ * Approve or cancel the waiting draft, retire the skill, or reopen a cancelled one. Approve: never one's own draft
+ * (cross-creator confirmation) unless HR admin, and then the decision is marked `selfApproved`. Cancel: the draft's
+ * author or an HR admin. Retiring (obsolete) and reopening are an HR admin's.
  */
 export async function decideSkill(tx: Tx, c: CompetencyAccess, id: string, body: SkillDecide): Promise<SkillReceipt> {
-  if (body.decision === 'obsolete') {
+  if (body.decision === 'obsolete' || body.decision === 'reopen') {
     if (!c.hrAdmin) throw new HttpError(403, { error: 'forbidden' })
   } else requireDraft(c)
   const inputHash = hashOf({ op: 'decide', id, ...body, commandId: undefined })
@@ -219,9 +220,12 @@ export async function decideSkill(tx: Tx, c: CompetencyAccess, id: string, body:
   const draft = skill.draftRevisionId ? await revisionById(tx, skill.draftRevisionId) : null
   let set: Partial<typeof skills.$inferInsert>
   let revisionId: string | null = null
+  // An HR admin may approve their own draft (proposal §7.1, kept by the security review L5); it is marked.
+  let selfApproved = false
   if (body.decision === 'approve') {
     if (!draft) throw invalidState('no_draft')
     if (draft.createdBy === c.me.id && !c.hrAdmin) throw invalidState('own_draft')
+    selfApproved = draft.createdBy === c.me.id
     const current = skill.currentRevisionId ? await revisionById(tx, skill.currentRevisionId) : null
     // A renamed skill keeps its old name as an alias (searchable, and the duplicate check sees it).
     const aliases = current && current.title !== draft.title ? [...new Set([...skill.aliases, current.title])].filter((a) => a !== draft.title) : skill.aliases.filter((a) => a !== draft.title)
@@ -229,16 +233,25 @@ export async function decideSkill(tx: Tx, c: CompetencyAccess, id: string, body:
     revisionId = draft.id
   } else if (body.decision === 'cancel_draft') {
     if (!draft) throw invalidState('no_draft')
+    // Only the draft's author or an HR admin cancels it (security review L4): a supervisor cannot end another's work.
+    if (draft.createdBy !== c.me.id && !c.hrAdmin) throw invalidState('cancel_not_own')
     const current = skill.currentRevisionId ? await revisionById(tx, skill.currentRevisionId) : null
     set = { draftRevisionId: null, state: current ? skill.state : 'cancelled', searchText: searchTextOf([current?.title ?? draft.title], skill.aliases) }
     revisionId = draft.id
+  } else if (body.decision === 'reopen') {
+    // A cancelled new skill: its last draft waits for a decision again (HR admins, L4).
+    if (skill.state !== 'cancelled') throw invalidState('not_cancelled')
+    const [last] = await tx.select().from(skillRevisions).where(eq(skillRevisions.skillId, skill.id)).orderBy(desc(skillRevisions.seq)).limit(1)
+    if (!last) throw invalidState('no_draft')
+    set = { state: 'draft', draftRevisionId: last.id, searchText: searchTextOf([last.title], skill.aliases) }
+    revisionId = last.id
   } else {
     if (!['draft', 'approved'].includes(skill.state)) throw invalidState('skill_closed')
     set = { state: 'obsolete', draftRevisionId: null }
   }
   const [decision] = await tx
     .insert(skillDecisions)
-    .values({ skillId: skill.id, revisionId, decision: body.decision, reason: body.reason, actorId: c.me.id, actorRole: roleOf(c), commandId: body.commandId })
+    .values({ skillId: skill.id, revisionId, decision: body.decision, reason: body.reason, actorId: c.me.id, actorRole: roleOf(c), commandId: body.commandId, selfApproved })
     .returning()
   const [out] = await tx
     .update(skills)
@@ -246,10 +259,10 @@ export async function decideSkill(tx: Tx, c: CompetencyAccess, id: string, body:
     .where(eq(skills.id, skill.id))
     .returning()
   const receipt = receiptOf(out!, { revisionId, decisionId: decision!.id })
-  const action = body.decision === 'approve' ? 'skill_approve' : body.decision === 'cancel_draft' ? 'skill_cancel' : 'skill_obsolete'
+  const action = ({ approve: 'skill_approve', cancel_draft: 'skill_cancel', reopen: 'skill_reopen', obsolete: 'skill_obsolete' } as const)[body.decision]
   await auditCommand(
     tx,
-    { actorId: c.me.id, action, objectKind: 'skill', objectId: skill.id, reason: body.reason, before: { state: skill.state }, after: { code: skill.code, state: out!.state }, commandId: body.commandId },
+    { actorId: c.me.id, action, objectKind: 'skill', objectId: skill.id, reason: body.reason, before: { state: skill.state }, after: { code: skill.code, state: out!.state, ...(selfApproved ? { selfApproved: true } : {}) }, commandId: body.commandId },
     inputHash,
     receipt,
   )
@@ -328,7 +341,8 @@ async function mergedTargets(db: Db | Tx, rows: Joined[]): Promise<Map<string, {
 }
 
 function summaryOf(r: Joined, seesDrafts: boolean, merged: Map<string, { id: string; code: string; title: string }>): SkillSummary {
-  const shown = r.cur ?? r.drf
+  // Staff never get a draft's text, even as the title of a skill that has no approved revision.
+  const shown = seesDrafts ? (r.cur ?? r.drf) : r.cur
   return {
     id: r.s.id,
     code: r.s.code,
@@ -353,7 +367,13 @@ export async function listSkills(db: Db, c: CompetencyAccess, q: SkillListQuery)
   if (q.state) conds.push(eq(skills.state, q.state))
   if (q.q) {
     const like = `%${q.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
-    conds.push(sql`(${skills.searchText} ilike ${like} or ${skills.code} ilike ${like})`)
+    // Staff search the approved title and the earlier names only: `search_text` also holds a waiting draft's title,
+    // which they may not see (security review L3).
+    conds.push(
+      c.seesDrafts
+        ? sql`(${skills.searchText} ilike ${like} or ${skills.code} ilike ${like})`
+        : sql`(${cur.title} ilike ${like} or ${skills.code} ilike ${like} or exists (select 1 from unnest(${skills.aliases}) a where a ilike ${like}))`,
+    )
   }
   if (q.fc) {
     const has = sql`jsonb_path_exists(coalesce(${cur.fcLinks}, '[]'::jsonb), '$[*] ? (@.code == $c)', jsonb_build_object('c', ${q.fc}::text))`
@@ -416,6 +436,7 @@ export async function skillDetail(db: Db | Tx, c: CompetencyAccess, id: string):
         actorName: d.actorId ? (names.get(d.actorId) ?? null) : null,
         actorRole: d.actorRole as SkillDecision['actorRole'],
         mergedInto: d.mergedIntoId ? (codeOf.get(d.mergedIntoId) ?? null) : null,
+        selfApproved: d.selfApproved,
         createdAt: d.createdAt.toISOString(),
       }),
     ),
@@ -459,7 +480,7 @@ const DUPLICATE_SYSTEM = [
   'Give a one-sentence reason. Use only the candidate keys you were given.',
 ].join('\n')
 
-export async function checkDuplicates(deps: Pick<AppDeps, 'db' | 'ai'>, c: CompetencyAccess, body: DuplicateCheckRequest): Promise<DuplicateCheckResult> {
+export async function checkDuplicates(deps: AppDeps, c: CompetencyAccess, body: DuplicateCheckRequest): Promise<DuplicateCheckResult> {
   const found = await similarSkills(deps.db, body.title, body.excludeId)
   const out = (ai: DuplicateCheckResult['ai'], verdicts = new Map<string, { verdict: DuplicateVerdict; reason: string }>()): DuplicateCheckResult => ({
     ai,
@@ -515,7 +536,7 @@ const cut = (s: string, n: number) => s.trim().slice(0, n)
  * revision that still needs approving. The call is kept as a `skill_ai` audit row (model, prompt version, input hash):
  * its id is the receipt a saved revision names.
  */
-export async function aiSkillDraft(deps: Pick<AppDeps, 'db' | 'ai'>, c: CompetencyAccess, body: SkillAiDraftRequest): Promise<SkillAiDraft> {
+export async function aiSkillDraft(deps: AppDeps, c: CompetencyAccess, body: SkillAiDraftRequest): Promise<SkillAiDraft> {
   requireDraft(c)
   await requireHrAi(deps)
   const db = deps.db

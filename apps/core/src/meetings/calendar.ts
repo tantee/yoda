@@ -30,7 +30,8 @@ async function myProjectIds(db: Conn, me: Me): Promise<string[]> {
  * topic actions. `scope=project`: the project's meetings (those `me` may see), open items, trains, releases and open
  * actions on topics `me` may see. Staff only; at most `CALENDAR_MAX_DAYS` days.
  */
-export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery, opts: { maxDays?: number; personal?: boolean } = {}): Promise<CalendarEvent[]> {
+/** `hr`: include the staff and competency cycle dates (default yes: the portal; feeds only when asked, the AI tool never). */
+export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery, opts: { maxDays?: number; personal?: boolean; hr?: boolean } = {}): Promise<CalendarEvent[]> {
   if (!me.isStaff) throw forbidden()
   if (daysBetween(q.from, q.to) + 1 > (opts.maxDays ?? CALENDAR_MAX_DAYS)) throw new HttpError(422, { error: 'invalid_state', reason: 'range_too_long' })
   const projectScope = q.scope === 'project'
@@ -207,7 +208,7 @@ export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery, opts: {
     out.push({ key: `action:${a.id}`, kind: 'action', title: a.title, start: a.dueDate!, end: null, allDay: true, link: `/discussions/${a.discussionId}`, projectId: a.projectId, projectName: a.projectName, response: null, state: null, busy: false })
   }
   // บุคลากรและสมรรถนะ (1.74.0): cycle phases opening and closing, on one's own calendar only.
-  if (!projectScope) out.push(...(await hrCalendarEvents(db, me, q.from, q.to)))
+  if (!projectScope && opts.hr !== false) out.push(...(await hrCalendarEvents(db, me, q.from, q.to)))
   return sortEvents(out)
 }
 

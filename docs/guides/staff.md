@@ -1571,7 +1571,8 @@ department's skills and its yearly assessment, not people.
   name or its code. Staff see approved skills only.
 - **Supervisors** see drafts too, and while the **skill revision** phase of a published cycle is open (the banner
   says until when) they can **add a skill**, **revise** one (a new draft revision; the approved text stays in use
-  until the draft is approved) and **approve** or **cancel** a draft. Someone else approves your own draft. Before
+  until the draft is approved) and **approve** a draft, or **cancel** one they wrote. Someone else approves your own
+  draft (a directory admin may approve their own, and the history marks it). Before
   saving a new skill, Yoda lists similar skills already in the registry, so the same skill is not added twice.
 - **Every change is a revision.** Nothing is overwritten: a skill's history lists every revision and every
   decision, with who and when. A change made by someone else meanwhile is refused; open the skill again.
@@ -1588,7 +1589,8 @@ department's skills and its yearly assessment, not people.
   dates also appear on your **calendar** (นัดหมายส่วนตัว), and you get a reminder when a phase that concerns you
   opens, three days before it closes, and on its last day. Supervisor phases go to supervisors, committee review to
   HR, the rest to everyone. Below the timeline is the cycle's **skill set**: the skills frozen for that cycle, and
-  what is new, updated or retired since the previous cycle.
+  what is new, updated or retired since the previous cycle. The dates stay out of the calendar assistant, and out
+  of a calendar link unless you tick *Include my HR cycle dates* when you make a personal one.
 
 The portfolio, supervisor plans, committee review and exams come in later phases.
 

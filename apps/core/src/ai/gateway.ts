@@ -11,7 +11,7 @@ import { aiCalls, events, people, projects } from '../db/schema.js'
 import type { LiveBus } from '../live/bus.js'
 import { notify } from '../notifications/service.js'
 import { recordEvent, runWork } from '../work/context.js'
-import { EMBEDDING_DIMENSIONS, parseModelId, type AiJob, type ModelJob, type ModelSet, type ReasoningKind } from './models.js'
+import { EMBEDDING_DIMENSIONS, parseModelId, type AiJob, type ModelEndpoint, type ModelJob, type ModelSet, type ReasoningKind } from './models.js'
 import prices from './prices.json' with { type: 'json' }
 import searchPrices from './search-prices.json' with { type: 'json' }
 
@@ -401,9 +401,14 @@ export class AiGateway {
     return !!this.deps.models.ids[job] && !!this.deps.models[job]
   }
 
-  /** The job's model runs on a self-hosted provider (Ollama, vLLM, …): HR AI's "self-hosted only" (D7) needs this. */
-  selfHosted(job: ModelJob): boolean {
-    return this.available(job) && !!this.deps.models.free?.[job]
+  /**
+   * Where the job's calls go (provider, type, URL) with its model id, or null when it has no usable model. HR AI's
+   * "self-hosted only" (D7) decides on this: the provider type alone does not say where the server is.
+   */
+  endpoint(job: ModelJob): (ModelEndpoint & { modelId: string }) | null {
+    const ep = this.deps.models.endpoints?.[job]
+    const modelId = this.deps.models.ids[job]
+    return this.available(job) && ep && modelId ? { ...ep, modelId } : null
   }
 
   /**
