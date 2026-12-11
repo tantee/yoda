@@ -72,8 +72,7 @@ async function reset() {
     return
   }
   if (!props.entryId) {
-    const day = props.day && props.day >= bangkokToday() ? props.day : props.day ?? bangkokToday()
-    form.value = blankForm(day, props.start ?? '09:00', props.end ?? undefined)
+    form.value = blankForm(props.day ?? bangkokToday(), props.start ?? '09:00', props.end ?? undefined)
     if (props.start && !props.end) form.value.end = form.value.start.replace(/^(\d{2})/, h => String(Math.min(23, Number(h) + 1)).padStart(2, '0'))
     return
   }
