@@ -58,7 +58,9 @@ the task to show what the runner's tool policy refused.
   `--template` in any abbreviation, `-F`/`-t` in a commit's short options (`-aF<file>`), and `-C`, `--git-dir`,
   `-c` settings that would take git elsewhere or run a program. An agent task's `git grep` and `git blame` are guarded
   too: before, `git grep -O<program>` ran any program on the runner's machine from a read-only agent task, and
-  `git blame --contents <file>` or `-S <file>` read files outside the repository. Text that only looks like a path (a
+  `git blame --contents <file>` or `-S <file>` read files outside the repository. Options that read or write a file
+  or run a program (`--output`, `--orderfile`, `--pathspec-from-file`, grep's `-f`, blame's `--contents`, `-S` and
+  `--ignore-revs-file`, …) are refused outright, not path-checked. Text that only looks like a path (a
   message or pattern starting with `/`) passes. Other git commands (a build tool's `git clone`) pass through. Codex's
   shell commands no longer get the runner token; Codex's own sandbox still lets its agent read files anywhere (the
   runner's config file included), so the guard does not change what a Codex agent can read. A shell alias or function

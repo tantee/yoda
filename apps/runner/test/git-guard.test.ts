@@ -120,6 +120,57 @@ describe('the code agent\'s git guard (1.70.0, security re-review N1)', () => {
     expect(run('git diff -U3 -M50% a.txt').code).toBe(0)
   })
 
+  it('blame\'s file options are refused outright, from a subfolder too: git reads them from the repository\'s top (re-review B1)', () => {
+    const deep = join(clone, 'a', 'b')
+    mkdirSync(deep, { recursive: true })
+    // From a/b, ../runner-config.json does not exist; from the top it is the file outside.
+    for (const cmd of [
+      'git blame --contents ../runner-config.json ../../a.txt',
+      'git blame --contents=../runner-config.json ../../a.txt',
+      'git blame --cont=../runner-config.json ../../a.txt',
+      'git blame -S ../runner-config.json ../../a.txt',
+      'git blame -S../runner-config.json ../../a.txt',
+      'git blame --ignore-revs-file ../runner-config.json ../../a.txt',
+      'git blame --ignore-revs-f=../runner-config.json ../../a.txt',
+      'git blame --contents a.txt ../../a.txt',
+      'git grep -f ../../a.txt HEAD',
+      'git diff -- ../runner-config.json',
+      'git log -n 1 -- ../runner-config.json',
+    ]) {
+      const r = run(cmd, deep)
+      expect(r.code, cmd).toBe(128)
+      expect(r.out, cmd).toContain('yoda-runner: git')
+      expect(r.out, cmd).not.toContain('yoda_rt_secret')
+    }
+    expect(run('git blame -L 1,1 ../../a.txt', deep).code).toBe(0)
+    expect(run('git log -n 1 --oneline -- ../../a.txt', deep).code).toBe(0)
+  })
+
+  it('--output is refused whatever comes before it; --pretty and --format take no separate value (re-review B2)', () => {
+    const target = join(tmp.dir, 'bashrc')
+    for (const cmd of [
+      `git log --pretty --output=${target} -1`,
+      `git log --format --output=${target} -1`,
+      `git show --pretty --outp=${target}`,
+      `git diff --stat --output ${target}`,
+      `git log --grep x --output=${target} -1`,
+    ]) expect(run(cmd).code, cmd).toBe(128)
+    expect(existsSync(target)).toBe(false)
+    expect(run('git log --pretty=format:%s -1').code).toBe(0)
+    expect(run('git log --format=%h -1').code).toBe(0)
+  })
+
+  it('follows -C, stacked ones too, and refuses git settings that move the worktree or run a pager', () => {
+    for (const cmd of [
+      'git -C sub log -n 1 -- ../../runner-config.json',
+      'git -C sub -C .. -C .. log -n 1',
+      'git -c core.worktree=/ status',
+      'git -c core.bare=true status',
+      'git -c pager.log="sh -c id" log -1',
+    ]) expect(run(cmd).code, cmd).toBe(128)
+    expect(run('git -C sub log -n 1 --oneline').code).toBe(0)
+  })
+
   it('text that only looks like a path passes (a message, a pattern starting with /)', () => {
     expect(run('git commit -q --allow-empty --message=/api/orders && git log -1 --format=%s').out).toContain('/api/orders')
     expect(run('git commit -q --allow-empty -m /no/such/path && git log -1 --format=%s').out).toContain('/no/such/path')

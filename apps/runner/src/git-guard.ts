@@ -11,12 +11,14 @@ import { delimiter, join } from 'node:path'
  * arguments as git does and refuses, for the commands an agent may run (add, commit, status, diff, log, show, restore,
  * rm, mv, and an agent task's grep and blame):
  *
- * - `--no-index`, `--output`, `--exec-path` in any unambiguous abbreviation; a commit's `--file` / `--template` and
- *   `-F` / `-t` in its short-option cluster; grep's `-O` / `--open-files-in-pager` (it runs a program: security
- *   re-review H1);
+ * - options that read or write a file or run a program, outright, in any abbreviation git accepts and in short-option
+ *   clusters: `--no-index`, `--output`, `--exec-path`, `--pathspec-from-file`, `--orderfile` / `-O`; a commit's
+ *   `--file` / `--template` / `-F` / `-t`; grep's `-O` / `--open-files-in-pager` (runs a program: security re-review
+ *   H1) and `-f` / `--file`; blame's `--contents`, `-S` and `--ignore-revs-file` (git reads those from the repository's
+ *   top, not the current folder);
  * - a path argument or option value naming an existing file outside the worktree and the run's other folders
- *   (symbolic links followed), so `git blame --contents <file>` or `-S <file>` and `git grep -f <file>` too; text that
- *   only looks like a path (`-m "/api fix"`, `--grep=/api`) passes;
+ *   (symbolic links followed; a relative one looked up from the folder git works in, after any `-C`, and from the
+ *   repository's top); text that only looks like a path (`-m "/api fix"`, `--grep=/api`) passes;
  * - global options that move git elsewhere (`-C`, `--git-dir`, `--work-tree` outside those folders, `--exec-path`) or
  *   set a config key that runs a program (`-c core.fsmonitor=…`, `alias.*`, `*.textconv`, …).
  *
@@ -32,23 +34,29 @@ import path from 'node:path'
 const REAL = __REAL__
 const ROOTS = __ROOTS__
 const GUARDED = new Set(['add', 'commit', 'status', 'diff', 'log', 'show', 'restore', 'rm', 'mv', 'grep', 'blame'])
-// Long options refused in any unambiguous abbreviation: everywhere, and per command.
-const FORBIDDEN_LONG = ['no-index', 'output', 'exec-path']
-const FORBIDDEN_BY_CMD = { commit: ['file', 'template'], grep: ['open-files-in-pager'] }
-// Short options per command: refused letters, letters that take a value (the rest of the cluster or the next
-// argument), the ones whose value is a file (path-checked), and letters with an optional attached value.
-const SHORT = {
-  commit: { refuse: 'Ft', value: 'mcC', file: '', optional: 'Su' },
-  grep: { refuse: 'O', value: 'efABCm', file: 'f', optional: '' },
-  blame: { refuse: '', value: 'LS', file: 'S', optional: '' },
-  // -O<orderfile> is a file; -S/-G/-I/-L/-n take text or numbers; -U/-l/-B/-M/-C/-X a number attached, if any.
-  diff: { refuse: '', value: 'OSGIL', file: 'O', optional: 'UlBMCX' },
-  log: { refuse: '', value: 'OSGILn', file: 'O', optional: 'UlBMCX' },
-  show: { refuse: '', value: 'OSGILn', file: 'O', optional: 'UlBMCX' },
+// Options that read or write a file, or run a program, refused outright (in any abbreviation git accepts): an agent
+// needs none of them, and checking their paths has proved fragile (git reads some from the repository's top, not the
+// current folder). Everywhere, and per command.
+const FORBIDDEN_LONG = ['no-index', 'output', 'exec-path', 'pathspec-from-file', 'orderfile']
+const FORBIDDEN_BY_CMD = {
+  commit: ['file', 'template'],
+  grep: ['open-files-in-pager', 'file'],
+  blame: ['contents', 'ignore-revs-file'],
 }
-// Long options whose separate value is text, not a path (not checked, so a message or pattern may start with /).
-const TEXT_LONG = { commit: ['message', 'author', 'date', 'trailer'], log: ['grep', 'author', 'committer', 'format', 'pretty'], grep: ['regexp'] }
-const RISKY_CONFIG = /^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|credential|diff\.external|.*\.(textconv|command|clean|smudge|process|cmd)$|gpg\.|alias\.|protocol\.|url\.|remote\.|include|sequence\.editor|uploadpack\.|receive\.|http\.|filter\.)/i
+// Short options per command: refused letters, letters that take a value (the rest of the cluster or the next
+// argument), and letters with an optional attached value.
+const SHORT = {
+  commit: { refuse: 'Ft', value: 'mcC', optional: 'Su' },
+  grep: { refuse: 'Of', value: 'eABCm', optional: '' },
+  blame: { refuse: 'S', value: 'L', optional: '' },
+  // -O<orderfile> reads a file; -S/-G/-I/-L/-n take text or numbers; -U/-l/-B/-M/-C/-X a number attached, if any.
+  diff: { refuse: 'O', value: 'SGIL', optional: 'UlBMCX' },
+  log: { refuse: 'O', value: 'SGILn', optional: 'UlBMCX' },
+  show: { refuse: 'O', value: 'SGILn', optional: 'UlBMCX' },
+}
+// Long options that take their text as the next argument (exact names: git takes --pretty / --format only with =).
+const TEXT_LONG = { commit: ['message', 'author', 'date', 'trailer'], log: ['grep', 'author', 'committer'], show: ['grep', 'author', 'committer'], grep: ['regexp'] }
+const RISKY_CONFIG = /^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand|worktree|bare)|pager\.|credential|diff\.external|.*\.(textconv|command|clean|smudge|process|cmd)$|gpg\.|alias\.|protocol\.|url\.|remote\.|include|sequence\.editor|uploadpack\.|receive\.|http\.|filter\.)/i
 
 const args = process.argv.slice(2)
 const refuse = (why) => {
@@ -64,7 +72,7 @@ function canon(p) {
   if (existsSync(p)) {
     try { return realpathSync.native(p) } catch {}
   }
-  const abs = p.startsWith('/') ? p : process.cwd() + '/' + p
+  const abs = p.startsWith('/') ? p : here + '/' + p
   let cur = abs
   const rest = []
   while (cur.length > 1 && !existsSync(cur)) {
@@ -76,27 +84,47 @@ function canon(p) {
   try { base = realpathSync.native(cur) } catch {}
   return path.resolve(base, ...rest)
 }
+// The folder git works in: the current one, moved by each -C in turn.
+let here = process.cwd()
 const inside = (p) => {
   const c = canon(p)
   return ROOTS.some((r) => c === r || c.startsWith(r + path.sep))
 }
 // Only what exists on disk can be read: an argument naming an existing file or folder outside the run's folders is
 // refused (symbolic links followed); text that only looks like a path (a message, a pattern starting with /) is not.
-// The options that would write a file (--output) are refused outright.
+// A relative path is looked up from the folder git works in and from the repository's top (git reads some paths
+// from there): outside from either, it is refused.
+let tops = null
+const repoTops = () => {
+  if (tops) return tops
+  const t = spawnSync(REAL, ['rev-parse', '--show-toplevel'], { cwd: here, encoding: 'utf8' })
+  tops = t.status === 0 && t.stdout.trim() ? [t.stdout.trim()] : []
+  return tops
+}
 const checkPath = (v, what) => {
   if (!v || v === '-') return
   if (v.startsWith('~')) refuse(what + ' ' + v + ' is outside the worktree')
-  if (existsSync(v) && !inside(v)) refuse(what + ' ' + v + ' is outside the worktree')
+  const bases = v.startsWith('/') ? [''] : [here, ...repoTops()]
+  for (const b of bases) {
+    const p = b ? b + '/' + v : v
+    if (existsSync(p) && !inside(p)) refuse(what + ' ' + v + ' is outside the worktree')
+  }
 }
 const forbiddenLong = (cmd, name) => [...FORBIDDEN_LONG, ...(FORBIDDEN_BY_CMD[cmd] ?? [])].find((f) => name.length > 0 && f.startsWith(name))
-const textLong = (cmd, name) => (TEXT_LONG[cmd] ?? []).some((f) => name.length > 1 && f.startsWith(name))
+const textLong = (cmd, name) => (TEXT_LONG[cmd] ?? []).includes(name)
 
 // Global options, before the command.
 let i = 0
 while (i < args.length && args[i].startsWith('-')) {
   const a = args[i]
   const takeValue = () => (a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++i])
-  if (a === '-C') checkPath(args[++i] ?? '', 'folder')
+  if (a === '-C') {
+    const d = args[++i] ?? ''
+    if (d) {
+      checkPath(d, 'folder')
+      here = canon(d.startsWith('/') ? d : here + '/' + d)
+    }
+  }
   else if (a === '-c') {
     const kv = args[++i] ?? ''
     if (RISKY_CONFIG.test(kv.split('=')[0])) refuse('config ' + kv.split('=')[0] + ' may run a program')
@@ -113,7 +141,7 @@ while (i < args.length && args[i].startsWith('-')) {
 const cmd = args[i]
 
 if (cmd && GUARDED.has(cmd)) {
-  if (!inside(process.cwd())) refuse('the current folder ' + process.cwd() + ' is outside the worktree')
+  if (!inside(here)) refuse('the folder ' + here + ' is outside the worktree')
   const rest = args.slice(i + 1)
   let paths = false
   for (let j = 0; j < rest.length; j++) {
@@ -138,8 +166,7 @@ if (cmd && GUARDED.has(cmd)) {
           const c = a[k]
           if (sh.refuse.includes(c)) refuse('-' + c)
           if (sh.value.includes(c)) {
-            const v = k < a.length - 1 ? a.slice(k + 1) : rest[++j]
-            if (sh.file.includes(c)) checkPath(v ?? '', '-' + c)
+            if (k === a.length - 1) j++
             break
           }
           if (sh.optional.includes(c)) break

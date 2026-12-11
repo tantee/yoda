@@ -415,10 +415,14 @@ edit `.git`. Its `git` (an agent task's too) is a wrapper the executor puts firs
 (`src/git-guard.ts`): it parses the arguments as git does and, for add, commit, status, diff, log, show, restore, rm
 and mv, refuses a path or option value outside the run's folders (symbolic links followed; this catches
 `git diff /dev/null <file>`, which implies `--no-index`), `--no-index`, `--output`, `--file`, `--template` in any
-abbreviation, `-F`/`-t` among a commit's short options, an agent task's `git grep -O` / `--open-files-in-pager` (it
-runs a program) and `git blame --contents` / `-S` / `git grep -f` with a file outside, and global options or `-c`
-settings that move git elsewhere or run a program. Paths are resolved as the system does (symbolic links followed, `..`
-taken after each link, not lexically). Only an existing file or folder outside counts, so a message or
+abbreviation, `-F`/`-t` among a commit's short options, and global options or `-c` settings that move git elsewhere,
+change the worktree or run a program (a pager too). Options that read or write a file or run a program are refused
+outright rather than path-checked, in any abbreviation and in short-option clusters: `--no-index`, `--output`,
+`--pathspec-from-file`, `-O` / `--orderfile`, a commit's `-F` / `--file` / `-t` / `--template`, an agent task's
+`git grep -O` / `--open-files-in-pager` (it runs a program) and `-f` / `--file`, and `git blame --contents` / `-S` /
+`--ignore-revs-file` (git reads those from the repository's top, so a path check from the current folder missed
+them). Paths are resolved as the system does (symbolic links followed, `..` taken after each link, not lexically), a
+relative one from both the folder git works in (after each `-C`) and the repository's top. Only an existing file or folder outside counts, so a message or
 pattern starting with `/` passes. Two limits: Codex's own sandbox lets its agent read any file the runner's user can
 (the runner's config file included), whatever the guard says; and a shell alias or function named `git` in the runner
 user's shell profile (Claude Code's shell keeps them) would run instead of the wrapper, so keep none on a runner's
