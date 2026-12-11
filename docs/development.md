@@ -415,8 +415,13 @@ edit `.git`. Its `git` (an agent task's too) is a wrapper the executor puts firs
 (`src/git-guard.ts`): it parses the arguments as git does and, for add, commit, status, diff, log, show, restore, rm
 and mv, refuses a path or option value outside the run's folders (symbolic links followed; this catches
 `git diff /dev/null <file>`, which implies `--no-index`), `--no-index`, `--output`, `--file`, `--template` in any
-abbreviation, `-F`/`-t` among a commit's short options, and global options or `-c` settings that move git elsewhere
-or run a program. Prefix rules alone cannot: the `Bash(git … --no-index:*)` style denials stay as a first line.
+abbreviation, `-F`/`-t` among a commit's short options, an agent task's `git grep -O` / `--open-files-in-pager` (it
+runs a program) and `git blame --contents` / `-S` / `git grep -f` with a file outside, and global options or `-c`
+settings that move git elsewhere or run a program. Only an existing file or folder outside counts, so a message or
+pattern starting with `/` passes. Two limits: Codex's own sandbox lets its agent read any file the runner's user can
+(the runner's config file included), whatever the guard says; and a shell alias or function named `git` in the runner
+user's shell profile (Claude Code's shell keeps them) would run instead of the wrapper, so keep none on a runner's
+machine. Prefix rules alone cannot: the `Bash(git … --no-index:*)` style denials stay as a first line.
 Other git commands pass through (the agent's rules never allow them directly; a build tool may clone). A script the
 agent changed still runs as the
 runner's user (it can read an unencrypted SSH key, for example), so protected branches on the code host stay the

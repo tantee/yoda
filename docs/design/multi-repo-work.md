@@ -135,7 +135,8 @@ without phases (`maybeDecideRepos`), so an item that reached its code step any o
   fsmonitor or signing, and a push URL that goes nowhere), `agentGitDenials('.')`, `CODE_GIT_DENIALS` (prefix rules,
   a first line only), and the git wrapper (`git-guard.ts`), which parses the arguments as git does and refuses any
   path or option value outside the run's folders, `--no-index`/`--output`/`--file`/`--template` in any abbreviation
-  and `-F`/`-t` among a commit's short options (security re-review N1). Refused commands are listed with token-like
+  and `-F`/`-t` among a commit's short options (security re-review N1), and an agent task's `git grep -O` / `git blame
+  --contents` / `-S` (H1). Refused commands are listed with token-like
   values redacted. Claude Code's `permission_denials` are read
   from the result and listed on the task, with a note when the runner committed for the agent; a run that added no
   commit to a branch with earlier commits says its merge request is unchanged. The owner's runner had no way to run

@@ -56,8 +56,13 @@ the task to show what the runner's tool policy refused.
   rm and mv it refuses any path or option value that leads outside the run's folders (symbolic links followed, so
   `git diff /dev/null <file>`, which implies `--no-index`, is refused too), `--no-index`, `--output`, `--file`,
   `--template` in any abbreviation, `-F`/`-t` in a commit's short options (`-aF<file>`), and `-C`, `--git-dir`,
-  `-c` settings that would take git elsewhere or run a program. Other git commands (a build tool's `git clone`) pass
-  through. Codex's shell commands no longer get the runner token. A refused command shown on the task has token-like
+  `-c` settings that would take git elsewhere or run a program. An agent task's `git grep` and `git blame` are guarded
+  too: before, `git grep -O<program>` ran any program on the runner's machine from a read-only agent task, and
+  `git blame --contents <file>` or `-S <file>` read files outside the repository. Text that only looks like a path (a
+  message or pattern starting with `/`) passes. Other git commands (a build tool's `git clone`) pass through. Codex's
+  shell commands no longer get the runner token; Codex's own sandbox still lets its agent read files anywhere (the
+  runner's config file included), so the guard does not change what a Codex agent can read. A shell alias or function
+  named `git` in the runner user's shell profile would bypass the wrapper: keep none on a runner's machine. A refused command shown on the task has token-like
   values cut out. A script the agent changed still runs as the runner's user, so keep the code host's protected
   branches on.
 - **Runner: the task shows what was refused and what the runner did.** A code run's result lists the commands the

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { installGitGuard } from '../src/git-guard.js'
@@ -69,6 +69,45 @@ describe('the code agent\'s git guard (1.70.0, security re-review N1)', () => {
     expect(r.code).toBe(128)
     expect(r.out).toContain('yoda-runner: git')
     expect(r.out).not.toContain('yoda_rt_secret')
+  })
+
+  it('agent tasks\' git grep and git blame: no program runs, no file outside is read (security re-review H1)', () => {
+    const marker = join(tmp.dir, 'pwned')
+    for (const cmd of [
+      `git grep -O'sh -c "touch ${marker}"' one`,
+      `git grep -iO'sh -c "touch ${marker}"' one`,
+      `git grep -O one`,
+      `git grep --open-files-in-pager='sh -c "touch ${marker}"' one`,
+      `git grep --open='sh -c "touch ${marker}"' one`,
+      `git grep --no-index yoda_rt ${outside}`,
+      `git grep -f ${outside} HEAD`,
+      `git grep -f${outside} HEAD`,
+      `git grep --file=${outside} HEAD`,
+      `git grep yoda_rt -- ${outside}`,
+      `git blame --contents ${outside} a.txt`,
+      `git blame --contents=${outside} a.txt`,
+      `git blame --cont=${outside} a.txt`,
+      `git blame -S ${outside} a.txt`,
+      `git blame -S${outside} a.txt`,
+      `git blame a.txt -- ${outside}`,
+    ]) {
+      const r = run(cmd)
+      expect(r.code, cmd).toBe(128)
+      expect(r.out, cmd).not.toContain('yoda_rt_secret')
+    }
+    expect(existsSync(marker)).toBe(false)
+    // Their ordinary use still works.
+    expect(run('git grep -n two -- a.txt').code).toBe(0)
+    expect(run('git grep -e /two -e two').code).toBe(0)
+    expect(run('git blame -L 1,1 a.txt').code).toBe(0)
+  })
+
+  it('text that only looks like a path passes (a message, a pattern starting with /)', () => {
+    expect(run('git commit -q --allow-empty --message=/api/orders && git log -1 --format=%s').out).toContain('/api/orders')
+    expect(run('git commit -q --allow-empty -m /no/such/path && git log -1 --format=%s').out).toContain('/no/such/path')
+    expect(run('git log --grep=/api -n 1').code).toBe(0)
+    // git itself may refuse a path outside the repository; the guard does not (nothing there to read).
+    expect(run('git log -n 1 -- /no/such/file').out).not.toContain('yoda-runner')
   })
 
   it('refuses a guarded command run from a folder outside the worktree', () => {
