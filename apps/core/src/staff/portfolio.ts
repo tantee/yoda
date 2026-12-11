@@ -297,21 +297,27 @@ export async function yodaWorkOptions(db: Db, a: HrAccess, portfolioId: string):
 
 // ---- reading ----
 
-/** `withhold`: the facts' quotes are left out (Yoda work whose project the reader cannot see). */
+/**
+ * `withhold`: Yoda work whose project the reader cannot see (review of 1.76.0, P2 and L3): only counts, the
+ * suggestions' codes and confidence; nothing the AI read or wrote about the work (type, facts, reasons, pages, missing).
+ */
 function analysisOut(r: AnalysisRow, withhold = false): EvidenceAnalysis {
   return {
     id: r.id,
     state: r.state as EvidenceAnalysis['state'],
     contentHash: r.contentHash,
-    documentType: r.documentType,
+    documentType: withhold ? '' : r.documentType,
     pageCount: r.pageCount,
-    unreadablePages: r.unreadablePages,
-    facts: withhold ? r.facts.map((f) => ({ ...f, excerpt: '' })) : r.facts,
-    suggestions: r.suggestions,
-    missing: r.missing,
+    unreadablePages: withhold ? [] : r.unreadablePages,
+    facts: withhold ? [] : r.facts,
+    suggestions: withhold ? r.suggestions.map((x) => ({ ...x, page: null, reason: '' })) : r.suggestions,
+    missing: withhold ? [] : r.missing,
     flags: r.flags,
     model: r.model,
     createdAt: r.createdAt.toISOString(),
+    withheld: withhold,
+    factCount: r.facts.length,
+    missingCount: r.missing.length,
   }
 }
 
@@ -672,12 +678,12 @@ export async function addFileEvidence(deps: AppDeps, a: HrAccess, portfolioId: s
   // Checked before the upload is stored, and again in the transaction that writes the rows.
   const { p: target } = await deps.db.transaction((tx) => writable(tx, a, portfolioId))
   // Bytes that are not their type, or a Word file that would unpack too far, are refused and recorded (review P1).
-  const refusal = refusalOf(file.buf, file.type)
+  const refusal = await refusalOf(file.buf, file.type)
   if (refusal) {
     await audit(deps.db, { actorId: a.me.id, action: 'evidence_refused', objectKind: 'portfolio', objectId: target.id, subjectStaffId: target.staffId, subjectPersonId: a.me.id, subjectName: a.profile!.displayName, reason: refusal, after: { contentType: file.type, sizeBytes: file.buf.length, contentHash: sha256(file.buf) } })
     throw new HttpError(415, { error: 'unsupported_type', reason: refusal })
   }
-  const { pages, failed } = await extractEvidence(file.buf, file.type)
+  const { pages, failed } = await extractEvidence(file.buf, file.type, a.me.id)
   const fileName = sanitizeFileName(file.name)
   const storageKey = `hr/evidence/${a.profile!.id}/${randomUUID()}/${fileName}`
   await deps.storage.put(storageKey, file.buf, file.type)

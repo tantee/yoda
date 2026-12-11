@@ -79,6 +79,13 @@ describe('template library', () => {
     ])
   })
 
+  it('limits template uploads per person (review of 1.76.0, L1)', async () => {
+    for (let i = 0; i < 20; i++) expect((await send(admin, 'POST', '/admin/file-templates', { key: `k${i}`, name: `T${i}` }, md('x'))).statusCode).toBe(201)
+    const over = await send(admin, 'POST', '/admin/file-templates', { key: 'late', name: 'Late' }, md('x'))
+    expect(over.statusCode).toBe(429)
+    expect(over.headers['retry-after']).toBeDefined()
+  })
+
   it('refuses a duplicate live key, an unknown format and a key change; archiving frees the key', async () => {
     const first = (await send(admin, 'POST', '/admin/file-templates', { key: 'brief', name: 'Brief' }, md('a'))).json() as FileTemplateView
     const dup = await send(admin, 'POST', '/admin/file-templates', { key: 'brief', name: 'Again' }, md('b'))

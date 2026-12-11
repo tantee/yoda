@@ -2,7 +2,7 @@ import { EvidenceFields, EvidenceFromYoda, EvidenceLinkInput, EvidencePatch, Evi
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { HttpError, tooLarge, unsupportedType } from '../auth/plugin.js'
-import { RateLimiter } from '../settings/rate-limit.js'
+import { RateLimiter, UPLOAD_LIMITS } from '../settings/rate-limit.js'
 import {
   addFileEvidence,
   addYodaEvidence,
@@ -47,10 +47,7 @@ export function staffPortfolioRoutes(app: FastifyInstance): void {
     { max: 60, windowMs: 3_600_000 },
   ])
   // Uploads are parsed in a sandbox, still costly: 20 a minute, 120 an hour per person (security review P1).
-  const uploadLimit = new RateLimiter([
-    { max: 20, windowMs: 60_000 },
-    { max: 120, windowMs: 3_600_000 },
-  ])
+  const uploadLimit = new RateLimiter(UPLOAD_LIMITS)
 
   app.get('/hr/portfolio/mine', async (request) => {
     const a = await gate(request)

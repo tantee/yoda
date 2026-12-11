@@ -1,4 +1,4 @@
-import { DOCX, extractInWorker, refusalOf } from '../extract/sandbox.js'
+import { DOCX, extractSandboxed, refusalOf } from '../extract/sandbox.js'
 
 const MAX_CHARS = 500_000
 const MAX_PDF_PAGES = 500
@@ -6,17 +6,18 @@ const PLAIN = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/j
 
 /**
  * Text of an uploaded file for search and AI context; null when none can be extracted. A PDF or Word file is parsed
- * in a sandboxed worker (extract/sandbox.ts: heap limit, timeout, page and character budget) and only when its bytes
- * are what its type says and a Word file's zip is not a bomb. Never throws.
+ * in a sandboxed child process (extract/sandbox.ts: memory limit, timeout, page and character budget; one at a time
+ * for `owner`, the person uploading) and only when its bytes are what its type says and a Word file's zip is not a
+ * bomb. Never throws.
  */
-export async function extractText(buf: Buffer, contentType: string, _fileName: string): Promise<string | null> {
+export async function extractText(buf: Buffer, contentType: string, _fileName: string, owner: string | null = null): Promise<string | null> {
   try {
     let text: string | null = null
-    if (refusalOf(buf, contentType)) return null
+    if (await refusalOf(buf, contentType)) return null
     if (PLAIN.has(contentType)) {
       text = new TextDecoder('utf-8').decode(buf.subarray(0, MAX_CHARS * 4))
     } else if (contentType === 'application/pdf' || contentType === DOCX) {
-      const r = await extractInWorker(contentType === DOCX ? 'docx' : 'pdf', buf, { maxPages: MAX_PDF_PAGES, maxPageChars: MAX_CHARS, maxTotalChars: MAX_CHARS })
+      const r = await extractSandboxed(contentType === DOCX ? 'docx' : 'pdf', buf, { maxPages: MAX_PDF_PAGES, maxPageChars: MAX_CHARS, maxTotalChars: MAX_CHARS }, { owner })
       if (r.ok) text = r.pages.join('\n')
     }
     if (text == null) return null

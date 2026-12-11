@@ -31,10 +31,12 @@ Runners: no update needed.
 - **Retention**: a daily job removes leavers' evidence files, texts and readings after a set number of fiscal years
   (default 2; directory admins set it), only on a leaving date recorded in the directory 30 days before and after
   telling the directory admins 14 days ahead; links and the access history stay.
-- **Safer file reading**: PDFs and Word files (evidence and project attachments) are parsed in a sandboxed worker
-  with a memory and time limit; bytes that are not their type and Word zip bombs are refused; uploads of evidence
-  are rate-limited. Yoda work shows its project and the AI's quotes only to readers who can see the project, and a
-  merged MR counts as the person's only when they wrote it (when the code host said who did).
+- **Safer file reading**: PDFs and Word files (evidence, project attachments and chat files) are parsed in a separate
+  process with an OS memory limit and a time limit, a few at a time, so a file built to unpack to gigabytes ends that
+  process, not the server; bytes that are not their type and Word zip bombs (checked by unpacking, not by the sizes
+  the file claims) are refused; evidence, attachment and template uploads are rate-limited per person. Yoda work
+  shows its project and the AI's reading only to readers who can see the project (others see the title and counts),
+  and a merged MR counts as the person's only when they wrote it (when the code host said who did).
 - **Certification re-verification** is now refused for the admin who first verified the certification too, not only
   for who recorded it. The admin guide and operations §8i note that with only two directory admins a third (the HR
   head, say) is needed for the admins' own certifications.

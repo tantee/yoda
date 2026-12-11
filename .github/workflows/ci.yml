@@ -95,6 +95,8 @@ jobs:
       - uses: actions/checkout@v4
       # Build-only: images are published by the release workflow (release.yml) on v* tags, never from here.
       - run: docker build -f apps/core/Dockerfile -t yoda/core .
+      # The PDF and Word parsers run in a child process under a data limit (operations §8j): check it in the image.
+      - run: docker run --rm yoda/core node dist/extract-check.js
       - run: docker build -f apps/portal/Dockerfile -t yoda/portal .
       - run: docker build -f apps/runner/Dockerfile -t yoda/runner .
       - run: docker build -f ops/backup/Dockerfile -t yoda/backup ops/backup

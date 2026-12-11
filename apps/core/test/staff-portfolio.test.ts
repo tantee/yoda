@@ -4,8 +4,6 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mergeRequests, notifications, projectRepos } from '../src/db/schema.js'
-import { extractInWorker, refusalOf, zipRefusal } from '../src/extract/sandbox.js'
-import { zipSync } from 'fflate'
 import { evidenceAnalyses, evidenceFiles, evidenceItems, hrAudit, projectMembers, projects, staffProfiles, workflowTemplates, workItems } from '../src/db/schema.js'
 import { coverageOf, criteriaFor, gapsOf, isStale, minEvidenceOf, minusMonths, reaches } from '../src/staff/coverage.js'
 import { buildInput, checkOutput, documentBlock, EvidenceOutput, looksLikeInjection, looksPersonal, redact, type Target } from '../src/staff/evidence-ai.js'
@@ -13,6 +11,7 @@ import { extractPages, unreadablePages } from '../src/staff/evidence-extract.js'
 import { purgeLeaverEvidence } from '../src/staff/portfolio.js'
 import { bangkokDate } from '../src/status/health.js'
 import { addDays } from '../src/timesheet/service.js'
+import { zipSync } from 'fflate'
 import { linkOwnRecord, resetDb, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
@@ -646,7 +645,7 @@ describe('portfolios and evidence (phase 4)', () => {
     const e = await ok<EvidenceItem>(dev, 'POST', `/hr/portfolios/${p.id}/evidence/yoda`, { kind: 'work_item', refId: w!.id }, 201)
     vi.spyOn(app.deps.ai, 'endpoint').mockReturnValue(LOCAL)
     await ok<HrAiState>(boss, 'PUT', '/admin/hr-ai', { enabled: true, model: 'self_hosted' })
-    vi.spyOn(app.deps.ai, 'generateObject').mockResolvedValue({ model: 'local:qwen3:32b', object: { documentType: 'งาน', facts: [{ page: 1, excerpt: 'รายละเอียดภายใน', fact: 'ทำงาน' }], suggestions: [], missing: [], personalData: false } } as never)
+    vi.spyOn(app.deps.ai, 'generateObject').mockResolvedValue({ model: 'local:qwen3:32b', object: { documentType: 'งาน', facts: [{ page: 1, excerpt: 'รายละเอียดภายใน', fact: 'ทำงาน' }], suggestions: [{ key: 'c1', confidence: 'high', page: 1, reason: 'เหตุผลจากงาน' }], missing: ['ขาดผลลัพธ์'], personalData: false } } as never)
     expect((await ok<EvidenceAiResult>(dev, 'POST', `/hr/evidence/${e.id}/ai-read`)).outcome).toBe('proposed')
     // The person sees it all; the supervisor (not in the project) sees the evidence's title, no project, no quotes.
     const own = (await portfolio(dev, p.id)).evidence[0]!
@@ -655,7 +654,12 @@ describe('portfolios and evidence (phase 4)', () => {
     const lead = (await portfolio(sup, p.id)).evidence[0]!
     expect(lead.title).toBe('งานในโครงการลับ')
     expect(lead.yodaRef).toMatchObject({ title: null, projectName: null, date: null })
-    expect(lead.analysis!.facts).toEqual([{ page: 1, excerpt: '', fact: 'ทำงาน' }])
+    // Of the reading only counts and the suggestions' codes and confidence (L3): no fact, reason, page or missing item.
+    expect(lead.analysis).toMatchObject({ withheld: true, factCount: 1, missingCount: 1, facts: [], missing: [], documentType: '', unreadablePages: [] })
+    expect(lead.analysis!.suggestions).toEqual([expect.objectContaining({ code: own.analysis!.suggestions[0]!.code, confidence: 'high', page: null, reason: '' })])
+    expect(own.analysis!.suggestions[0]).toMatchObject({ page: 1, reason: 'เหตุผลจากงาน' })
+    expect(JSON.stringify(lead.analysis)).not.toMatch(/ทำงาน|ภายใน|เหตุผล|ขาด/)
+    expect(own.analysis).toMatchObject({ withheld: false, factCount: 1, missingCount: 1 })
     // A member of the project reads it whole.
     await db.insert(projectMembers).values({ projectId: proj!.id, personId: sup.id, roles: ['DEV'] })
     expect((await portfolio(sup, p.id)).evidence[0]!.analysis!.facts[0]!.excerpt).toBe('รายละเอียดภายใน')
@@ -702,57 +706,5 @@ describe('portfolios and evidence (phase 4)', () => {
     await fails(dev, 'POST', `/hr/portfolios/${p.id}/evidence/yoda`, { kind: 'merge_request', refId: byOther!.id }, 404)
     const e = await ok<EvidenceItem>(dev, 'POST', `/hr/portfolios/${p.id}/evidence/yoda`, { kind: 'merge_request', refId: byMe!.id }, 201)
     expect(e.yodaRef).toMatchObject({ kind: 'merge_request', author: 'DEV' })
-  })
-})
-
-describe('the extraction sandbox (P1)', () => {
-  const limits = { maxPages: 3, maxPageChars: 100, maxTotalChars: 150 }
-  it('ends a parser that hangs or eats memory, without stalling the event loop', async () => {
-    let ticks = 0
-    const t = setInterval(() => ticks++, 20)
-    expect(await extractInWorker('spin', new Uint8Array(1), limits, { timeoutMs: 500 })).toEqual({ ok: false, reason: 'timeout' })
-    clearInterval(t)
-    expect(ticks).toBeGreaterThan(5)
-    expect(await extractInWorker('grow', new Uint8Array(1), limits, { timeoutMs: 30_000 })).toEqual({ ok: false, reason: 'memory' })
-  }, 60_000)
-
-  it('reads a PDF page by page up to the page and character budget', async () => {
-    const pages = ['Alpha page one', 'Beta page two', 'Gamma page three', 'Delta page four', 'Epsilon page five']
-    const objs: string[] = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pages.map((_, i) => `${3 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`]
-    pages.forEach((t, i) => {
-      const content = `BT /F1 12 Tf 20 80 Td (${t}) Tj ET`
-      objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents ${4 + i * 2} 0 R /Resources << /Font << /F1 ${3 + pages.length * 2} 0 R >> >> >>`)
-      objs.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`)
-    })
-    objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
-    let out = '%PDF-1.4\n'
-    const offsets: number[] = []
-    objs.forEach((o, i) => {
-      offsets.push(out.length)
-      out += `${i + 1} 0 obj\n${o}\nendobj\n`
-    })
-    const xref = out.length
-    out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
-    const pdf = Buffer.from(out, 'latin1')
-    expect(await extractInWorker('pdf', pdf, { maxPages: 3, maxPageChars: 100, maxTotalChars: 1000 })).toEqual({ ok: true, pages: pages.slice(0, 3), pageCount: 5, truncated: true })
-    const r = await extractInWorker('pdf', pdf, { maxPages: 10, maxPageChars: 100, maxTotalChars: 20 })
-    expect(r).toMatchObject({ ok: true, pageCount: 5, truncated: true })
-    expect((r as { pages: string[] }).pages.join('').length).toBeLessThanOrEqual(20)
-    expect(await extractPages(pdf, 'application/pdf')).toEqual(pages)
-  })
-
-  it('reads a zip directory before inflating, and sniffs the bytes against the type', () => {
-    const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    const random = new Uint8Array(4096).map(() => Math.floor(Math.random() * 256))
-    expect(zipRefusal(zipSync({ 'word/document.xml': random }))).toBeNull()
-    expect(zipRefusal(zipSync({ 'a.xml': new Uint8Array(1024 * 1024) }, { level: 9 }))).toBe('zip_ratio')
-    const big = zipSync(Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`p${i}.bin`, [new Uint8Array(9 * 1024 * 1024).map((_, j) => (j * 2654435761 + i) >>> 24), { level: 0 }]])) as never)
-    expect(zipRefusal(big)).toBe('zip_too_large')
-    expect(zipRefusal(Buffer.from('PK\u0003\u0004 truncated'))).toBe('zip_invalid')
-    expect(refusalOf(Buffer.from('%PDF-1.7'), 'application/pdf')).toBeNull()
-    expect(refusalOf(Buffer.from('%PDF-1.7'), docx)).toBe('type_mismatch')
-    expect(refusalOf(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), 'image/jpeg')).toBe('type_mismatch')
-    expect(refusalOf(Buffer.from('%PDF-1.7 disguised'), 'text/plain')).toBe('type_mismatch')
-    expect(refusalOf(Buffer.from('ข้อความธรรมดา'), 'text/plain')).toBeNull()
   })
 })

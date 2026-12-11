@@ -4,7 +4,7 @@
  * an image has no text (no OCR in v1: the page is unreadable and a person reads it). Never throws.
  */
 
-import { DOCX, extractInWorker } from '../extract/sandbox.js'
+import { DOCX, extractSandboxed } from '../extract/sandbox.js'
 
 export const EVIDENCE_TYPES: ReadonlySet<string> = new Set([
   'application/pdf',
@@ -27,21 +27,22 @@ function clean(text: string): string {
 export type EvidenceText = {
   /** One text per page (empty: no text on that page). At least one page. */
   pages: string[]
-  /** Why the parser gave nothing (timeout, memory, crashed, unparsable), or null. The file is kept as unreadable. */
+  /** Why the parser gave nothing (timeout, memory, crashed, unparsable, busy), or null. The file is kept as unreadable. */
   failed: string | null
 }
 
 /**
- * The page texts of an evidence file. A PDF or Word file is parsed in a sandboxed worker (extract/sandbox.ts: a heap
- * limit, a 20 s timeout, at most MAX_PAGES pages and MAX_TOTAL_CHARS characters); a failure gives one unreadable
- * page. The caller checks `refusalOf` first (the bytes match the type, a Word file's zip is not a bomb). Never throws.
+ * The page texts of an evidence file. A PDF or Word file is parsed in a sandboxed child process (extract/sandbox.ts:
+ * a memory limit, a 20 s timeout, at most MAX_PAGES pages and MAX_TOTAL_CHARS characters, one at a time for `owner`);
+ * a failure gives one unreadable page. The caller checks `refusalOf` first (the bytes match the type, a Word file's
+ * zip is not a bomb). Never throws.
  */
-export async function extractEvidence(buf: Buffer, contentType: string): Promise<EvidenceText> {
+export async function extractEvidence(buf: Buffer, contentType: string, owner: string | null = null): Promise<EvidenceText> {
   const limits = { maxPages: MAX_PAGES, maxPageChars: MAX_PAGE_CHARS, maxTotalChars: MAX_TOTAL_CHARS }
   let pages: string[] = ['']
   let failed: string | null = null
   if (contentType === 'application/pdf' || contentType === DOCX) {
-    const r = await extractInWorker(contentType === DOCX ? 'docx' : 'pdf', buf, limits)
+    const r = await extractSandboxed(contentType === DOCX ? 'docx' : 'pdf', buf, limits, { owner })
     if (r.ok) pages = r.pages
     else failed = r.reason
   } else if (contentType === 'text/plain' || contentType === 'text/markdown') {

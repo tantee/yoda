@@ -2281,19 +2281,31 @@ Phase 4 of [the staff and competency proposal](design/staff-management-proposal.
 `0089_staff_portfolio` adds `portfolios`, `evidence_files`, `evidence_items`, `evidence_links` and
 `evidence_analyses`, `hr_evidence_retention_years` (default 2) on the department settings, and
 `merge_requests.author_login` (the author the code host named: GitHub, GitLab's open event and reconcile). A
-merged MR is the person's evidence only when they own its work item and, when the author is known, wrote it. Nothing is visible
-until the staff directory is on.
+merged MR is the person's evidence only when they own its work item and, when the author is known, wrote it: the
+host login is compared with the person's Yoda username (case ignored), as branch imports match writers, because
+Yoda stores no separate GitLab or GitHub account per person. Readers who cannot see a Yoda item's project get its
+title only, and of its AI reading only the counts and the suggested criteria with their confidence (no facts,
+quotes, reasons, pages or missing items). Nothing is visible until the staff directory is on.
 
 - **Storage.** Evidence files are stored under `hr/evidence/<staff record>/` in the same object store as
   attachments, never in `attachments`: they are not reachable through project routes. Up to 25 MB; PDF, Word
   (.docx), text, Markdown, PNG and JPEG. The text is extracted per page when the file is added (at most 200 pages
   of 20,000 characters, 1,000,000 in all) and kept in `evidence_files.page_texts`; pictures and scans have no text
   (no OCR). The bytes must match the declared type (PDF, zip, PNG, JPEG magic), and a Word file's zip directory is
-  read first: over 50 MB unpacked or packed more than 100 to 1 is refused (415, an `evidence_refused` hr_audit row).
-  PDFs and Word files are parsed in a worker thread with a 256 MB heap and a 20-second limit, two at a time; a
-  parser that fails, times out or runs out of memory leaves the file unreadable (noted in the `evidence_add` row),
-  never the server. Project attachments use the same sandbox. Uploads are limited to 20 a minute and 120 an hour
-  per person (429).
+  read first: over 50 MB unpacked or packed more than 100 to 1 is refused (415, an `evidence_refused` hr_audit row),
+  and then every entry is inflated (streamed and counted, nothing kept) to prove its declared size: an entry that
+  unpacks to more or other than it says is refused the same way.
+  PDFs and Word files are parsed in a **child process** of core: `node` with a 256 MB heap
+  (`--max-old-space-size`), started through `/bin/sh` with `ulimit -d 524288` (512 MB of data memory, which counts
+  the buffers pdf.js and jszip inflate into, not only the heap) and `ulimit -c 0` (no core dump when it aborts), no
+  environment (no database URL or keys), the temporary directory as working directory, stdout and stderr closed,
+  and killed after 20 seconds. Two run at a time and one per person; with eight already waiting a
+  new one is not queued. A parser that fails, times out, runs out of memory or is not queued leaves the file
+  unreadable (noted in the `evidence_add` row as `timeout`, `memory`, `crashed`, `unparsable` or `busy`), never the
+  server. Project attachments and chat files use the same sandbox. The core image needs `/bin/sh` (the Alpine base
+  has it); if the limit cannot be set the child exits and the file stays unreadable rather than parse unlimited. On
+  macOS (development) there is no data limit, only the heap limit and the timeout. Evidence, attachment and template
+  uploads are each limited to 20 a minute and 120 an hour per person (429 with `Retry-After`).
 - **Append-only.** Triggers refuse `DELETE` and `TRUNCATE` on `portfolios` and `evidence_items` (removing evidence
   sets `removed_at`). `evidence_files` allow only the retention purge (`purged_at` once, `page_texts` cleared).
   `evidence_analyses` allow finishing a running reading once, then only the purge (facts, suggestions and missing

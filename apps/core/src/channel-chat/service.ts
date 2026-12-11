@@ -469,7 +469,7 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
 /** Stores a chat file as the person's upload in their own conversation (as `POST /conversations/:id/attachments`). */
 async function storeFile(deps: ChannelChatDeps, conversationId: string, personId: string, fileName: string, type: string, buf: Buffer, noAi: boolean): Promise<string> {
   const storageKey = `conversations/${conversationId}/${randomUUID()}/${fileName}`
-  const extracted = await extractText(buf, type, fileName)
+  const extracted = await extractText(buf, type, fileName, personId)
   await deps.storage.put(storageKey, buf, type)
   try {
     const [row] = await deps.db

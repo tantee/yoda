@@ -19,6 +19,7 @@ import { canManageProject } from '../projects/access.js'
 import { propagateAttachmentNoAi } from '../knowledge/service.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
+import { RateLimiter, UPLOAD_LIMITS } from '../settings/rate-limit.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const ListQuery = z.object({ workItemId: z.string().uuid().optional(), taskId: z.string().uuid().optional() })
@@ -32,10 +33,17 @@ type Upload = { name: string; type: string; buf: Buffer }
 export function attachmentRoutes(app: FastifyInstance, opts: { onStored: AttachmentStoredHook }): void {
   const db = () => app.deps.db
   const storage = () => app.deps.storage
+  // Per person, across both upload routes: every file may be parsed (review of 1.76.0, L1).
+  const uploadLimit = new RateLimiter(UPLOAD_LIMITS)
 
   /** Reads the single `file` part (type-checked, size-limited by the multipart plugin) and the text fields. */
-  async function readUpload(request: FastifyRequest): Promise<{ file: Upload; fields: Record<string, string> }> {
+  async function readUpload(request: FastifyRequest, reply: FastifyReply): Promise<{ file: Upload; fields: Record<string, string> }> {
     if (!request.isMultipart()) throw unsupportedType()
+    const limited = uploadLimit.take(request.me.id)
+    if (!limited.ok) {
+      reply.header('retry-after', String(limited.retryAfter))
+      throw new HttpError(429, { error: 'rate_limited', retryAfter: limited.retryAfter })
+    }
     let file: Upload | undefined
     const fields: Record<string, string> = {}
     try {
@@ -71,7 +79,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
   ): Promise<{ row: typeof attachments.$inferSelect; text: string | null }> {
     const fileName = sanitizeFileName(file.name)
     const storageKey = `${prefix}/${randomUUID()}/${fileName}`
-    const text = await extractText(file.buf, file.type, fileName)
+    const text = await extractText(file.buf, file.type, fileName, values.uploadedBy ?? null)
     await storage().put(storageKey, file.buf, file.type)
     try {
       const [row] = await db()
@@ -101,7 +109,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
     const { id: projectId } = IdParams.parse(request.params)
     const me = request.me
     if (!(await canSeeProject(db(), me, projectId))) throw notFound()
-    const { file, fields } = await readUpload(request)
+    const { file, fields } = await readUpload(request, reply)
 
     const workItemId = OptionalUuid.parse(fields.workItemId || undefined)
     const taskId = OptionalUuid.parse(fields.taskId || undefined)
@@ -151,7 +159,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
     const { id: conversationId } = IdParams.parse(request.params)
     const me = request.me
     const conversation = await requireConversation(db(), me, conversationId)
-    const { file, fields } = await readUpload(request)
+    const { file, fields } = await readUpload(request, reply)
     const noAi = z.enum(['true', 'false']).optional().parse(fields.noAi || undefined) === 'true'
     const { row } = await storeUpload(`conversations/${conversationId}`, file, {
       projectId: conversation.projectId,

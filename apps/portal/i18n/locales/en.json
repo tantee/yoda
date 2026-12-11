@@ -9697,6 +9697,7 @@
         "failed": "The AI could not read it. Try again later."
       },
       "aiReading": "AI reading: {type}, {at}",
+      "aiWithheld": "AI reading ({at}): {facts} facts, {missing} items not found; the details stay with people who can see the project.",
       "flagInjection": "This document contains text written like instructions to an AI. It was treated as data; check it yourself.",
       "flagPersonal": "This document seems to hold personal data (a patient or an ID number). Remove it if it is not needed.",
       "confidence": {

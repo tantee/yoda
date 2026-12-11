@@ -206,7 +206,10 @@ async function download(e: EvidenceItem) {
 
             <p v-if="aiNote[e.id]" class="text-caption mt-2">{{ aiNote[e.id] }}</p>
             <div v-if="e.analysis && e.analysis.state === 'proposed'" class="mt-3 pa-2 rounded border" data-testid="evidence-analysis">
-              <div class="text-caption text-medium-emphasis mb-1">
+              <div v-if="e.analysis.withheld" class="text-caption text-medium-emphasis mb-1" data-testid="analysis-withheld">
+                {{ t('staff.portfolio.aiWithheld', { at: dateTime(e.analysis.createdAt), facts: e.analysis.factCount, missing: e.analysis.missingCount }) }}
+              </div>
+              <div v-else class="text-caption text-medium-emphasis mb-1">
                 {{ t('staff.portfolio.aiReading', { type: e.analysis.documentType || '–', at: dateTime(e.analysis.createdAt) }) }}
               </div>
               <v-alert v-if="e.analysis.flags.injectionSuspected" type="warning" variant="tonal" density="compact" class="mb-1" data-testid="analysis-injection">{{ t('staff.portfolio.flagInjection') }}</v-alert>

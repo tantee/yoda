@@ -1,6 +1,7 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { requireStaff, tooLarge, unsupportedType } from '../auth/plugin.js'
+import { HttpError, requireStaff, tooLarge, unsupportedType } from '../auth/plugin.js'
+import { RateLimiter, UPLOAD_LIMITS } from '../settings/rate-limit.js'
 import { archiveFileTemplate, listFileTemplates, saveFileTemplate, templateForDownload, type TemplateUpload } from '../file-templates/service.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -10,11 +11,16 @@ const ProjectTemplateParams = z.object({ id: z.string().uuid(), templateId: z.st
  * Reads a template form: `multipart/form-data` with `key`, `name`, `description` and (for a new template or a new
  * file) one `file` part; or JSON with the text fields only (an edit that keeps the file).
  */
-async function readForm(request: FastifyRequest): Promise<{ fields: Record<string, string | boolean>; file: TemplateUpload | null }> {
+async function readForm(request: FastifyRequest, reply: FastifyReply, limiter: RateLimiter): Promise<{ fields: Record<string, string | boolean>; file: TemplateUpload | null }> {
   if (!request.isMultipart()) {
     const body = z.record(z.union([z.string(), z.boolean()])).safeParse(request.body ?? {})
     if (!body.success) throw unsupportedType()
     return { fields: body.data, file: null }
+  }
+  const limited = limiter.take(request.me.id)
+  if (!limited.ok) {
+    reply.header('retry-after', String(limited.retryAfter))
+    throw new HttpError(429, { error: 'rate_limited', retryAfter: limited.retryAfter })
   }
   const fields: Record<string, string | boolean> = {}
   let file: TemplateUpload | null = null
@@ -49,19 +55,21 @@ const input = (f: Record<string, string | boolean>) => ({
  * project templates (the project's PMs and admins edit; members list them with the department's).
  */
 export function fileTemplateRoutes(app: FastifyInstance): void {
+  // Per person, across the template routes (review of 1.76.0, L1).
+  const uploadLimit = new RateLimiter(UPLOAD_LIMITS)
   app.get('/admin/file-templates', async (request) => {
     requireStaff(request)
     return listFileTemplates(app.deps.db, request.me, null)
   })
   app.post('/admin/file-templates', async (request, reply) => {
     requireStaff(request)
-    const { fields, file } = await readForm(request)
+    const { fields, file } = await readForm(request, reply, uploadLimit)
     return reply.status(201).send(await saveFileTemplate(app.deps, request.me, null, null, input(fields), file))
   })
-  app.put('/admin/file-templates/:id', async (request) => {
+  app.put('/admin/file-templates/:id', async (request, reply) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
-    const { fields, file } = await readForm(request)
+    const { fields, file } = await readForm(request, reply, uploadLimit)
     return saveFileTemplate(app.deps, request.me, null, id, input(fields), file)
   })
   app.delete('/admin/file-templates/:id', async (request, reply) => {
@@ -79,13 +87,13 @@ export function fileTemplateRoutes(app: FastifyInstance): void {
   app.post('/projects/:id/file-templates', async (request, reply) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
-    const { fields, file } = await readForm(request)
+    const { fields, file } = await readForm(request, reply, uploadLimit)
     return reply.status(201).send(await saveFileTemplate(app.deps, request.me, id, null, input(fields), file))
   })
-  app.put('/projects/:id/file-templates/:templateId', async (request) => {
+  app.put('/projects/:id/file-templates/:templateId', async (request, reply) => {
     requireStaff(request)
     const { id, templateId } = ProjectTemplateParams.parse(request.params)
-    const { fields, file } = await readForm(request)
+    const { fields, file } = await readForm(request, reply, uploadLimit)
     return saveFileTemplate(app.deps, request.me, id, templateId, input(fields), file)
   })
   app.delete('/projects/:id/file-templates/:templateId', async (request, reply) => {

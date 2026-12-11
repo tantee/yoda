@@ -83,6 +83,6 @@ describe('portfolio helpers', () => {
     for (const b of ['file_no_ai', 'portfolio_no_ai', 'project_no_ai', 'not_readable', 'removed', 'not_owner', 'hr_ai_off', 'hr_ai_cloud_model']) {
       for (const l of [en, th]) expect(typeof at(l, portfolioAiBlockKey(b)), b).toBe('string')
     }
-    for (const k of ['nav.staff.portfolio', 'nav.staff.portfolios']) for (const l of [en, th]) expect(typeof at(l, k)).toBe('string')
+    for (const k of ['nav.staff.portfolio', 'nav.staff.portfolios', 'staff.portfolio.aiWithheld']) for (const l of [en, th]) expect(typeof at(l, k)).toBe('string')
   })
 })

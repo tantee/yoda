@@ -163,6 +163,13 @@ export const EvidenceAnalysis = z.object({
   }),
   model: z.string().nullable(),
   createdAt: z.string(),
+  /**
+   * The reader cannot see the Yoda work's project (security review of 1.76.0, L3): the document type, facts, missing
+   * items, and the suggestions' pages and reasons are left out; the counts, the suggestions' codes and confidence stay.
+   */
+  withheld: z.boolean(),
+  factCount: z.number().int(),
+  missingCount: z.number().int(),
 })
 export type EvidenceAnalysis = z.infer<typeof EvidenceAnalysis>
 

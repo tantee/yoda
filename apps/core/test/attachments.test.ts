@@ -185,6 +185,16 @@ describe('attachments API', () => {
     expect((await call(member, 'GET', `/projects/${p}/attachments`)).json()).toEqual([])
   })
 
+  it('limits uploads per person: 20 a minute across both routes (review of 1.76.0, L1)', async () => {
+    const p = await newProject()
+    for (let i = 0; i < 20; i++) expect((await upload(member, p, { name: `n${i}.txt`, type: 'text/plain', data: Buffer.from('บันทึก') })).statusCode).toBe(201)
+    const over = await upload(member, p, { name: 'one-more.txt', type: 'text/plain', data: Buffer.from('บันทึก') })
+    expect(over.statusCode).toBe(429)
+    expect(over.json()).toMatchObject({ error: 'rate_limited' })
+    expect(Number(over.headers['retry-after'])).toBeGreaterThan(0)
+    expect((await upload(pm, p, { name: 'pm.txt', type: 'text/plain', data: Buffer.from('ok') })).statusCode).toBe(201)
+  })
+
   it('rejects files over 25 MB with 413 and writes nothing', async () => {
     const p = await newProject()
     const res = await upload(member, p, { name: 'big.txt', type: 'text/plain', data: Buffer.alloc(26 * 1024 * 1024, 97) })
