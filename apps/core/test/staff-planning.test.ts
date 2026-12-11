@@ -506,10 +506,13 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     const comp = await ok<MyCompetency>(hr, 'GET', '/hr/me/competency')
     expect(comp.certifications.find((c) => c.id === c1.id)!.status).toBe('needs_reverification')
     await fails(hr, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ของฉันเอง' }, 403, 'self_certification')
-    await fails(viewer, 'POST', `/hr/certifications/${c1.id}/reverify`, {}, 409, 'reason_required')
-    await ok(viewer, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ตรวจเอกสารผลสอบอีกครั้ง' }, 204)
+    // Nor by who verified it the first time (1.76.0): a third HR admin looks again.
+    await fails(viewer, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ตรวจเอกสารผลสอบอีกครั้ง' }, 403, 'four_eyes')
+    await ok(hr, 'POST', '/hr/grants', { personId: sup2.id, grant: 'hr_admin' }, 201)
+    await fails(sup2, 'POST', `/hr/certifications/${c1.id}/reverify`, {}, 409, 'reason_required')
+    await ok(sup2, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ตรวจเอกสารผลสอบอีกครั้ง' }, 204)
     expect((await certsOf(y.id)).find((c) => c.id === c1.id)!.status).toBe('renewal_due')
-    await fails(viewer, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ซ้ำ' }, 409, 'already_verified')
+    await fails(sup2, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ซ้ำ' }, 409, 'already_verified')
     // Verifying the unverified one now is that second look: it needs a reason, and then counts.
     await fails(viewer, 'POST', `/hr/certifications/${c2.id}/verify`, {}, 409, 'reason_required')
     await ok(viewer, 'POST', `/hr/certifications/${c2.id}/verify`, { reason: 'ตรวจเอกสารผลสอบแล้ว' }, 204)

@@ -1,7 +1,8 @@
-import type { Attachment } from '@yoda/shared'
+import type { Attachment, EvidenceItem } from '@yoda/shared'
 import type Keycloak from 'keycloak-js'
 import { loginLocale } from '~/utils/loginLocale'
 import { requireKeycloak, sessionEnded } from '~/utils/session'
+import { validateEvidence } from '~/utils/portfolio'
 import { validateUpload } from '~/utils/upload'
 
 export class UploadError extends Error {
@@ -116,6 +117,23 @@ export function useUpload() {
     return (await res.json()) as T
   }
 
+  /**
+   * A file as evidence in my portfolio (บุคลากรและสมรรถนะ, phase 4). A refusal keeps the server's body as `data`, so
+   * `hrErrorKey` names it (`cutoff_passed`, `portfolio_closed`, ...).
+   */
+  async function sendEvidence(portfolioId: string, file: File, fields: Record<string, string>): Promise<EvidenceItem> {
+    const bad = validateEvidence(file)
+    if (bad) throw new UploadError(bad)
+    const form = new FormData()
+    for (const [k, v] of Object.entries(fields)) form.append(k, v)
+    form.append('file', file, file.name) // file last so fields are parsed first
+    const res = await fetch(`/api/hr/portfolios/${portfolioId}/evidence`, { method: 'POST', headers: await authHeaders(), body: form })
+    if (res.status === 413) throw new UploadError('errors.tooLarge')
+    if (res.status === 415) throw new UploadError('errors.unsupportedType')
+    if (!res.ok) throw Object.assign(new Error('evidence_upload'), { statusCode: res.status, data: await res.json().catch(() => null) })
+    return (await res.json()) as EvidenceItem
+  }
+
   /** A library template's file, saved through an object URL. */
   async function downloadTemplate(templateId: string, fileName: string): Promise<void> {
     const res = await fetch(`/api/file-templates/${templateId}/download`, { headers: await authHeaders() })
@@ -144,5 +162,5 @@ export function useUpload() {
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
 
-  return { upload, uploadToConversation, download, downloadShared, fetchBlob, saveTemplate, downloadTemplate, downloadPath }
+  return { upload, uploadToConversation, sendEvidence, download, downloadShared, fetchBlob, saveTemplate, downloadTemplate, downloadPath }
 }

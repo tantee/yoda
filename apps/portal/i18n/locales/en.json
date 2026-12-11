@@ -58,7 +58,9 @@
       "catalogue": "Competencies and tracks",
       "cycles": "Assessment cycles",
       "competency": "My competency",
-      "plans": "Team plans"
+      "plans": "Team plans",
+      "portfolio": "My portfolio",
+      "portfolios": "Team portfolios"
     }
   },
   "projects": {
@@ -8894,7 +8896,12 @@
       "selfLink": "Another HR admin links or unlinks your own staff record.",
       "reasonTooShort": "Give a reason of at least 10 characters.",
       "recordedByPerson": "This account recorded or verified a certification on this record: give a reason to link it. That certification then needs another HR admin to verify it again before it counts.",
-      "reverifyNotNeeded": "This certification does not need another verification."
+      "reverifyNotNeeded": "This certification does not need another verification.",
+      "cutoffPassed": "The portfolio cut-off has passed: nothing can be added or changed",
+      "portfolioClosed": "This portfolio is closed",
+      "notInChecklist": "Not in this portfolio's checklist",
+      "notSuggested": "The AI did not suggest this one; link it yourself",
+      "alreadyAdded": "Already in this portfolio"
     },
     "grant": {
       "hr_admin": "Directory admin",
@@ -9589,6 +9596,124 @@
         "idp_exists": "Yoda already holds a written IDP for this person and cycle",
         "plan_exists": "the supervisor already has a plan for this cycle in Yoda"
       }
+    },
+    "portfolio": {
+      "hint": "Your evidence for this cycle: what the rubric asks of your level, what is covered and what is missing, until the cut-off.",
+      "readHint": "Read-only. An HR reader's opening is recorded in the person's access history.",
+      "listHint": "Each person's portfolio for the cycle: your team today, or everyone for HR readers.",
+      "listEmpty": "Nobody to show.",
+      "open": "Open my portfolio",
+      "openNamed": "Open {name}'s portfolio",
+      "changeTrack": "Change track or level",
+      "changeTrackHint": "The current portfolio is closed and kept; the new one starts empty.",
+      "closedList": "Earlier portfolios of this cycle (kept):",
+      "suggested": {
+        "expectation": "From the level your supervisor's approved plan expects",
+        "goal": "From your own goal"
+      },
+      "cutoff": {
+        "none": "No portfolio phase in this cycle's timeline yet",
+        "closed": "Closed on {date}",
+        "today": "Last day today ({date})",
+        "daysLeft": "{n} days left (until {date})"
+      },
+      "state": {
+        "open": "Open",
+        "submitted": "Submitted",
+        "withdrawn": "Withdrawn",
+        "closed": "Closed"
+      },
+      "portfolioNoAi": "Do not send this portfolio to AI",
+      "coverage": "Checklist: {met} of {total} criteria",
+      "coverageHint": "From the rubric version of the cycle. A checklist, not a score: the committee decides.",
+      "noChecklist": "The rubric has no criteria for this track and level.",
+      "requiredLevel": "Required level {n}",
+      "threshold": "Threshold {op} {n}%",
+      "manualReview": "Committee checks",
+      "planSkills": "Skills in your supervisor's plan",
+      "gaps": "What is missing",
+      "evidence": "Evidence ({n})",
+      "noEvidence": "No evidence yet",
+      "noEvidenceText": "Add a file, or link your own work in Yoda.",
+      "addFile": "Add a file",
+      "addYoda": "Add from Yoda",
+      "add": "Add",
+      "added": "Added",
+      "editEvidence": "Edit details",
+      "file": "File",
+      "fileHint": "PDF, Word (.docx), text, Markdown, PNG or JPEG, up to 25 MB. Pictures and scans cannot be read by the AI.",
+      "evidenceTitle": "Title",
+      "workDate": "Date of the work",
+      "ownerRole": "My part",
+      "role": {
+        "lead": "Led it",
+        "member": "Took part",
+        "reviewer": "Reviewed it",
+        "other": "Other"
+      },
+      "explanation": "What it shows (optional)",
+      "explanationHint": "Say what you did and which criterion it supports.",
+      "staleAfter": "Counts until (optional)",
+      "staleAfterHint": "After this date it is shown as stale and no longer counted.",
+      "fileNoAi": "Do not send this file to AI",
+      "noAiShort": "No AI",
+      "search": "Search title or project",
+      "yodaHint": "Your own work: done work items, merged merge requests, confirmed knowledge and decisions. Linked, not copied.",
+      "yodaEmpty": "Nothing to add.",
+      "yodaKind": {
+        "work_item": "Work item",
+        "merge_request": "Merge request",
+        "knowledge": "Knowledge",
+        "decision": "Decision"
+      },
+      "yodaGone": "no longer visible",
+      "pages": "{n} pages",
+      "pageN": "page {n}",
+      "stale": "Stale: not counted",
+      "unreadable": "No text on page {pages}",
+      "download": "Download",
+      "link": "Link to a criterion or skill",
+      "linkTo": "Criterion or skill",
+      "remove": "Remove",
+      "removeHint": "It leaves the checklist; the record is kept.",
+      "removeReason": "Reason (optional)",
+      "aiRead": "Ask AI to read it",
+      "aiUnavailable": "AI reading is not available: {why}",
+      "aiOutcome": {
+        "proposed": "Read. Check the suggestions below.",
+        "cached": "Already read; nothing changed since.",
+        "unreadable": "No text to read (a picture or a scan).",
+        "failed": "The AI could not read it. Try again later."
+      },
+      "aiReading": "AI reading: {type}, {at}",
+      "flagInjection": "This document contains text written like instructions to an AI. It was treated as data; check it yourself.",
+      "flagPersonal": "This document seems to hold personal data (a patient or an ID number). Remove it if it is not needed.",
+      "confidence": {
+        "high": "Likely",
+        "medium": "Possible",
+        "low": "Unsure"
+      },
+      "accept": "Link",
+      "missing": "Not found in the document: {list}",
+      "aiDisclaimer": "Suggestions only. Nothing is linked until you confirm it, and the AI gives no score.",
+      "aiBlock": {
+        "file_no_ai": "This file is marked do not send to AI",
+        "portfolio_no_ai": "This portfolio is marked do not send to AI",
+        "project_no_ai": "Its project is marked do not send to AI",
+        "not_readable": "No text to read",
+        "removed": "Removed",
+        "not_owner": "Only the owner asks"
+      },
+      "purged": "Removed after the retention period",
+      "summary": "{met} of {total} criteria covered, {n} pieces of evidence",
+      "notOpenedYet": "Not opened yet.",
+      "notOpened": "Not opened",
+      "goTo": "Open my portfolio",
+      "colEvidence": "Evidence",
+      "colCriteria": "Criteria",
+      "colStale": "Stale",
+      "retention": "Keep evidence of leavers (fiscal years)",
+      "retentionHint": "Evidence files and text of people who left are removed this many fiscal years after the year they left; links and the access history stay."
     }
   }
 }

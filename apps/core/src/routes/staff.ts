@@ -1,3 +1,4 @@
+import { myPortfolioExport } from '../staff/portfolio.js'
 import { myPlanningExport } from '../staff/planning.js'
 import {
   GrantInput,
@@ -169,6 +170,7 @@ export function staffRoutes(app: FastifyInstance): void {
       auditOfMyData: log.map((l) => ({ ...l, createdAt: l.createdAt.toISOString() })),
       // Phase 3 (1.75.0): expectations, goals, IDPs, certifications and exam history.
       competency: a.profile ? await myPlanningExport(db(), a.profile.id) : null,
+      portfolio: a.profile ? await myPortfolioExport(db(), a.profile.id) : null,
     }
     reply.header('content-disposition', 'attachment; filename="my-staff-data.json"')
     reply.header('cache-control', 'no-store')

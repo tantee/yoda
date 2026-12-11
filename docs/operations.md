@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.75.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.76.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -423,26 +423,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.75.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.76.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.75.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.76.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.75.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.75.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.75.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.76.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.76.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.76.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.75.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.76.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.75.0 --dir /srv/yoda
+     sh install.sh --version 1.76.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.75.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.76.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -487,7 +487,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.75.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.76.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1014,7 +1014,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.75.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.76.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1081,9 +1081,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.75.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.76.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.75.0` pins the release; without it, the latest):
+   (`--version 1.76.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2268,8 +2268,44 @@ settings. Nothing is visible until the staff directory is on.
   they verify with a reason and each row shows the *verified by who recorded it* badge: someone outside the HR
   admin role (the HR head, say) should then go through every row with that badge against the former system's
   records, and record that check with your HR records.
+- **Two HR admins are not enough for their own certifications.** Nobody records or verifies a certification about
+  themselves, and who recorded one does not verify it, so with only two HR admins a third holder of `hr_admin` (for
+  example the HR head) is needed to verify an HR admin's own certification. A re-verification is refused (403
+  `four_eyes`) for who recorded the certification and for who first verified it.
 - **Backups.** Plans, IDPs and certifications are personal data in the database dumps (section 6); handle the dumps
   as HR records.
+
+## 8j. Portfolios and evidence (1.76.0)
+
+Phase 4 of [the staff and competency proposal](design/staff-management-proposal.md). Migration
+`0089_staff_portfolio` adds `portfolios`, `evidence_files`, `evidence_items`, `evidence_links` and
+`evidence_analyses`, and `hr_evidence_retention_years` (default 2) on the department settings. Nothing is visible
+until the staff directory is on.
+
+- **Storage.** Evidence files are stored under `hr/evidence/<staff record>/` in the same object store as
+  attachments, never in `attachments`: they are not reachable through project routes. Up to 25 MB; PDF, Word
+  (.docx), text, Markdown, PNG and JPEG. The text is extracted per page when the file is added (at most 200 pages
+  of 20,000 characters) and kept in `evidence_files.page_texts`; pictures and scans have no text (no OCR).
+- **Append-only.** Triggers refuse `DELETE` and `TRUNCATE` on `portfolios` and `evidence_items` (removing evidence
+  sets `removed_at`). `evidence_files` allow only the retention purge (`purged_at` once, `page_texts` cleared).
+  `evidence_analyses` allow finishing a running reading once, then only the purge (facts, suggestions and missing
+  cleared); `DELETE` and `TRUNCATE` are refused. As in section 8g, the triggers stop the application, not the
+  database owner.
+- **AI reading.** `POST /hr/evidence/:id/ai-read` uses HR AI with the self-hosted rule and redirect refusal of
+  section 8h, is limited to 10 a minute and 60 an hour per person (429 with `Retry-After`), and is logged as
+  `hr-evidence` in the AI work log against the department budget. The prompt carries the redacted pages (name and
+  employee ID replaced), the criteria and skills under opaque keys, and the dates; at most 60,000 characters. The
+  document is fenced as data; text that reads like instructions is flagged, not followed. The answer is validated
+  against a schema and against the document (pages, quotes, keys); what fails is dropped and counted. The same
+  input is not sent again. hr_audit keeps an `evidence_ai` receipt (model, prompt version `hr-evidence/1`, input
+  hash, counts), not the text. A reading still *running* after an hour is marked failed by the daily job.
+- **Retention (D17).** The daily `hr-evidence-retention` job (03:40) removes, for staff who left more than
+  `hr_evidence_retention_years` fiscal years after the fiscal year they left, the stored files, the page texts,
+  the items' titles and explanations and the AI readings, and writes an `evidence_purge` hr_audit row per person.
+  Links, coverage counts and hr_audit stay. Set it on แฟ้มผลงานของทีม (HR admins, 1 to 10).
+- **Backups.** Evidence files are in the object-store backup and their text in the database dumps: handle both as
+  HR records. A restored backup can bring back files purged after it was taken; the next daily run removes them
+  again.
 
 ## 9. Email, LINE and Telegram
 

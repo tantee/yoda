@@ -156,6 +156,11 @@ export const CertPolicyRules = z.object({
   failStepDown: z.boolean(),
   /** People who did not sit this year must sit the next. */
   mandatorySitting: z.boolean(),
+  /**
+   * Phase 4: evidence whose work date is more than this many months before the cycle's portfolio cut-off is stale
+   * (shown, not counted). Absent or null: evidence goes stale only on its own `staleAfter` date.
+   */
+  evidenceMaxAgeMonths: z.number().int().min(1).max(120).nullable().optional(),
   note: LongText.default(''),
 })
 export type CertPolicyRules = z.infer<typeof CertPolicyRules>

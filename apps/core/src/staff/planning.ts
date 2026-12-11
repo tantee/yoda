@@ -117,7 +117,7 @@ export async function planCycles(db: Db | Tx): Promise<PlanCycle[]> {
   return planCyclesOut(db, rows)
 }
 
-async function cycleRow(db: Db | Tx, id: string): Promise<CycleRow> {
+export async function cycleRow(db: Db | Tx, id: string): Promise<CycleRow> {
   const [row] = await db.select().from(hrCycles).where(eq(hrCycles.id, id))
   if (!row || !PLAN_CYCLE_STATES.includes(row.state)) throw notFound()
   return row
@@ -161,13 +161,13 @@ export async function trackOptions(db: Db | Tx): Promise<CareerTrackOption[]> {
 
 // ---- reading a plan ----
 
-async function planOf(db: Db | Tx, cycleId: string, supervisorId: string): Promise<PlanRow | null> {
+export async function planOf(db: Db | Tx, cycleId: string, supervisorId: string): Promise<PlanRow | null> {
   const [row] = await db.select().from(teamPlans).where(and(eq(teamPlans.cycleId, cycleId), eq(teamPlans.supervisorId, supervisorId)))
   return row ?? null
 }
 
 /** The latest expectation per person in a cycle. */
-async function latestExpectations(db: Db | Tx, cycleId: string, staffIds: string[]): Promise<Map<string, ExpRow>> {
+export async function latestExpectations(db: Db | Tx, cycleId: string, staffIds: string[]): Promise<Map<string, ExpRow>> {
   if (!staffIds.length) return new Map()
   const rows = await db
     .select()
@@ -237,7 +237,7 @@ async function editorNames(db: Db | Tx, rows: IdpRow[]): Promise<Map<string, str
   return new Map((await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, ids))).map((p) => [p.id, p.name]))
 }
 
-async function goalsOf(db: Db | Tx, cycleId: string, staffIds: string[]): Promise<Map<string, PersonalGoal>> {
+export async function goalsOf(db: Db | Tx, cycleId: string, staffIds: string[]): Promise<Map<string, PersonalGoal>> {
   if (!staffIds.length) return new Map()
   const rows = await db
     .select({ g: personalGoals, trackCode: careerTracks.code, trackName: careerTracks.nameTh })
@@ -249,9 +249,9 @@ async function goalsOf(db: Db | Tx, cycleId: string, staffIds: string[]): Promis
   )
 }
 
-type SkillSlot = { trackId: string | null; competencyId: string | null; competencyCode: string | null; ref: PlanSkillRef; state: string; links: string[] }
+export type SkillSlot = { trackId: string | null; competencyId: string | null; competencyCode: string | null; ref: PlanSkillRef; state: string; links: string[] }
 
-async function planSkillRows(db: Db | Tx, planId: string | null): Promise<SkillSlot[]> {
+export async function planSkillRows(db: Db | Tx, planId: string | null): Promise<SkillSlot[]> {
   if (!planId) return []
   const rows = await db
     .select({ p: teamPlanSkills, code: skills.code, state: skills.state, currentRevisionId: skills.currentRevisionId, competencyCode: competencies.code })

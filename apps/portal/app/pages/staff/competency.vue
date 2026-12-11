@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { CareerTrackOption, Idp, MyCompetency, PersonalGoal } from '@yoda/shared'
+import type { CareerTrackOption, Idp, MyCompetency, MyPortfolio, PersonalGoal } from '@yoda/shared'
 import CertificationTable from '~/components/staff/CertificationTable.vue'
 import { beYear } from '~/utils/competency'
 import { CERT_STATUS_COLOR, levelsUpTo } from '~/utils/planning'
+import { countdownOf } from '~/utils/portfolio'
 import { hrErrorKey } from '~/utils/staff'
 
 /**
@@ -17,6 +18,8 @@ const router = useRouter()
 const { date, dateTime } = useDateFormat()
 
 const data = ref<MyCompetency | null>(null)
+const portfolio = ref<MyPortfolio | null>(null)
+const countdown = computed(() => (portfolio.value ? countdownOf(portfolio.value.cutoff) : null))
 const tracks = ref<CareerTrackOption[]>([])
 const loadFailure = ref<unknown>(null)
 async function load(cycleId?: string) {
@@ -28,6 +31,8 @@ async function load(cycleId?: string) {
     tracks.value = tr
     resetGoal(d.goal)
     comment.value = d.idp?.staffComment ?? ''
+    // แฟ้มผลงาน (phase 4): a summary with a link; the page works without it.
+    portfolio.value = d.cycle ? await api<MyPortfolio>(`/hr/portfolio/mine?cycleId=${d.cycle.id}`).catch(() => null) : null
   } catch (e) {
     loadFailure.value = e
   }
@@ -130,6 +135,18 @@ async function saveComment() {
         </v-col>
 
         <v-col cols="12" md="6">
+          <v-card v-if="portfolio && countdown" class="mb-4" data-testid="my-portfolio-summary">
+            <v-card-title class="text-subtitle-1">{{ t('nav.staff.portfolio') }}</v-card-title>
+            <v-card-text>
+              <v-chip :color="countdown.color" size="small" variant="tonal" prepend-icon="mdi-timer-sand">{{ t(countdown.key, { ...countdown.values, date: countdown.values.date ? date(String(countdown.values.date)) : '' }) }}</v-chip>
+              <p v-if="portfolio.portfolio" class="text-body-2 mt-2">
+                {{ t('staff.portfolio.summary', { met: portfolio.portfolio.coverage.criteriaMet, total: portfolio.portfolio.coverage.criteria, n: portfolio.portfolio.evidence.length }) }}
+              </p>
+              <p v-else class="text-body-2 text-medium-emphasis mt-2">{{ t('staff.portfolio.notOpenedYet') }}</p>
+              <v-btn size="small" variant="tonal" class="mt-2" :to="`/staff/portfolio?cycle=${portfolio.cycleId}`" data-testid="my-portfolio-link">{{ t('staff.portfolio.goTo') }}</v-btn>
+            </v-card-text>
+          </v-card>
+
           <v-card class="mb-4" data-testid="my-idp">
             <v-card-title class="text-subtitle-1">{{ t('staff.idp.title') }}</v-card-title>
             <v-card-text>
