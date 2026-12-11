@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { installGitGuard } from '../src/git-guard.js'
@@ -158,6 +158,18 @@ describe('the code agent\'s git guard (1.70.0, security re-review N1)', () => {
     expect(existsSync(target)).toBe(false)
     expect(run('git log --pretty=format:%s -1').code).toBe(0)
     expect(run('git log --format=%h -1').code).toBe(0)
+  })
+
+  it('refuses --output even where it would be taken as another option\'s value (git diff -L opens it before failing)', () => {
+    const target = join(tmp.dir, 'kept.txt')
+    writeFileSync(target, '123456789')
+    for (const cmd of [`git diff -L --output=${target}`, `git diff -L --outp=${target}`, `git log -L --output=${target} -1`, `git commit -m --output=${target}`, `git log --grep --output=${target} -1`]) {
+      expect(run(cmd).code, cmd).toBe(128)
+    }
+    expect(readFileSync(target, 'utf8')).toBe('123456789')
+    // blame's --ignore-rev is itself, not an abbreviation of the refused --ignore-revs-file.
+    expect(run('git blame --ignore-rev HEAD -L 1,1 a.txt').out).not.toContain('yoda-runner')
+    expect(run('git blame --ignore-revs=x a.txt').code).toBe(128)
   })
 
   it('follows -C, stacked ones too, and refuses git settings that move the worktree or run a pager', () => {

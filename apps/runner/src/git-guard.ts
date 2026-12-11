@@ -50,12 +50,12 @@ const SHORT = {
   grep: { refuse: 'Of', value: 'eABCm', optional: '' },
   blame: { refuse: 'S', value: 'L', optional: '' },
   // -O<orderfile> reads a file; -S/-G/-I/-L/-n take text or numbers; -U/-l/-B/-M/-C/-X a number attached, if any.
-  diff: { refuse: 'O', value: 'SGIL', optional: 'UlBMCX' },
+  diff: { refuse: 'O', value: 'SGI', optional: 'UlBMCX' },
   log: { refuse: 'O', value: 'SGILn', optional: 'UlBMCX' },
   show: { refuse: 'O', value: 'SGILn', optional: 'UlBMCX' },
 }
 // Long options that take their text as the next argument (exact names: git takes --pretty / --format only with =).
-const TEXT_LONG = { commit: ['message', 'author', 'date', 'trailer'], log: ['grep', 'author', 'committer'], show: ['grep', 'author', 'committer'], grep: ['regexp'] }
+const TEXT_LONG = { commit: ['message', 'author', 'date', 'trailer'], log: ['grep', 'author', 'committer'], show: ['grep', 'author', 'committer'] }
 const RISKY_CONFIG = /^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand|worktree|bare)|pager\.|credential|diff\.external|.*\.(textconv|command|clean|smudge|process|cmd)$|gpg\.|alias\.|protocol\.|url\.|remote\.|include|sequence\.editor|uploadpack\.|receive\.|http\.|filter\.)/i
 
 const args = process.argv.slice(2)
@@ -110,7 +110,10 @@ const checkPath = (v, what) => {
     if (existsSync(p) && !inside(p)) refuse(what + ' ' + v + ' is outside the worktree')
   }
 }
-const forbiddenLong = (cmd, name) => [...FORBIDDEN_LONG, ...(FORBIDDEN_BY_CMD[cmd] ?? [])].find((f) => name.length > 0 && f.startsWith(name))
+// Harmless options that are also a prefix of a refused one: git takes an exact name as itself.
+const EXACT_OK = { blame: ['ignore-rev'] }
+const forbiddenLong = (cmd, name) =>
+  (EXACT_OK[cmd] ?? []).includes(name) ? undefined : [...FORBIDDEN_LONG, ...(FORBIDDEN_BY_CMD[cmd] ?? [])].find((f) => name.length > 0 && f.startsWith(name))
 const textLong = (cmd, name) => (TEXT_LONG[cmd] ?? []).includes(name)
 
 // Global options, before the command.
@@ -143,6 +146,14 @@ const cmd = args[i]
 if (cmd && GUARDED.has(cmd)) {
   if (!inside(here)) refuse('the folder ' + here + ' is outside the worktree')
   const rest = args.slice(i + 1)
+  // Every argument that reads as a long option, the ones taken as another option's value too (git diff -L
+  // --output=<file>: git opens the file before it fails): a message or pattern that reads so is refused as well.
+  for (const a of rest) {
+    if (!a.startsWith('--') || a === '--') continue
+    const eq = a.indexOf('=')
+    const bad = forbiddenLong(cmd, (eq >= 0 ? a.slice(2, eq) : a.slice(2)).toLowerCase())
+    if (bad) refuse('--' + bad)
+  }
   let paths = false
   for (let j = 0; j < rest.length; j++) {
     const a = rest[j]
