@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ทะเบียนบุคลากร (ระยะที่ 1)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"><link href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css" rel="stylesheet">
+<style>
+/* Yoda portal design refresh: tokens mirror the proposed Vuetify theme (docs/design/portal-design-refresh.md). */
+:root {
+  --nav: #0B2545; --nav-hover: #12305A; --nav-active: #173A66; --nav-text: #C3D0E2; --nav-label: #8BA0BF; --nav-accent: #6FA8FF;
+  --primary: #1F5FBF; --primary-hover: #184C99; --primary-soft: #E8F0FB; --on-primary-soft: #1A4F9E;
+  --bg: #F4F6F9; --surface: #FFFFFF; --surface-variant: #EDF1F6; --border: #D8DEE7; --border-strong: #8A95A5;
+  --text: #1A2433; --text-2: #556275; --text-3: #6B7789;
+  --success: #1D6B3A; --success-soft: #E5F3EA; --success-dot: #2F8A4F;
+  --warning: #7A4F00; --warning-soft: #FCF0D7; --warning-dot: #B07800;
+  --error: #B3261E; --error-ink: #A8261D; --error-soft: #FBE8E6; --error-dot: #D0342C;
+  --info: #1A4F9E; --info-soft: #E8F0FB; --info-dot: #2F6FD0;
+  --neutral: #465264; --neutral-soft: #EDF1F6; --neutral-dot: #7A8699;
+  --ai: #4A3FA0; --ai-soft: #EFEDFB; --ai-dot: #6A5CD6;
+  --radius: 8px; --radius-sm: 6px;
+  --rail: 248px; --bar: 56px;
+  --font: 'IBM Plex Sans Thai', 'IBM Plex Sans', system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: var(--font); font-size: 14px; line-height: 1.6; color: var(--text); background: var(--bg); letter-spacing: 0; -webkit-font-smoothing: antialiased; }
+:lang(en), .latin { font-family: 'IBM Plex Sans', 'IBM Plex Sans Thai', system-ui, sans-serif; }
+a { color: var(--primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+.num { font-variant-numeric: tabular-nums; }
+.mdi::before { line-height: 1; }
+h1, h2, h3, p { margin: 0; }
+
+/* Type scale: 12 / 13 / 14 / 16 / 20 / 24 */
+.t-page { font-size: 20px; line-height: 1.4; font-weight: 600; }
+.t-section { font-size: 16px; line-height: 1.5; font-weight: 600; }
+.t-body { font-size: 14px; }
+.t-meta { font-size: 13px; color: var(--text-2); }
+.t-caption { font-size: 12px; color: var(--text-2); line-height: 1.5; }
+.t-kpi { font-size: 24px; line-height: 1.3; font-weight: 600; font-variant-numeric: tabular-nums; }
+.muted { color: var(--text-2); }
+.strong { font-weight: 600; }
+
+/* ---------------- shell ---------------- */
+.app { display: grid; grid-template-columns: var(--rail) 1fr; min-height: 100vh; }
+.rail { background: var(--nav); color: var(--nav-text); min-height: 100vh; }
+.rail-inner { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 12px 12px 16px; overflow-y: auto; }
+.brand { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px; margin-bottom: 12px; color: #fff; }
+.brand-mark { width: 30px; height: 30px; border-radius: 7px; background: #fff; color: var(--nav); display: grid; place-items: center; font-weight: 700; font-size: 15px; font-family: 'IBM Plex Sans', sans-serif; }
+.brand-name { font-weight: 600; font-size: 15px; line-height: 1.2; }
+.brand-sub { font-size: 12px; color: var(--nav-label); line-height: 1.3; }
+.nav-group { margin-top: 12px; }
+.nav-label { font-size: 12px; color: var(--nav-label); padding: 4px 12px 4px; font-weight: 500; }
+.nav-item { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; border-radius: var(--radius-sm); color: var(--nav-text); font-size: 14px; position: relative; }
+.nav-item:hover { background: var(--nav-hover); text-decoration: none; }
+.nav-item .mdi { font-size: 20px; width: 20px; text-align: center; }
+.nav-item.active { background: var(--nav-active); color: #fff; font-weight: 500; }
+.nav-item.active::before { content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--nav-accent); }
+.nav-count { margin-left: auto; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; background: #1E3E6B; color: #DCE6F5; font-size: 12px; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.nav-item.active .nav-count { background: #9CC2FF; color: var(--nav); font-weight: 600; }
+.rail-foot { margin-top: auto; padding: 12px 12px 0; font-size: 12px; color: var(--nav-label); border-top: 1px solid #1E3E6B; }
+
+.main { min-width: 0; display: flex; flex-direction: column; }
+.topbar { position: sticky; top: 0; z-index: 5; height: var(--bar); background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 16px; padding: 0 24px; }
+.icon-btn.menu-btn { display: none; }
+.crumbs { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--text-2); min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; }
+.crumbs a { color: var(--text-2); }
+.crumbs .sep { color: var(--border-strong); font-size: 16px; }
+.crumbs .here { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.search { display: flex; align-items: center; gap: 8px; width: 300px; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text-3); font-size: 13px; }
+.search .mdi { font-size: 18px; }
+.kbd { margin-left: auto; font-size: 12px; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; color: var(--text-2); background: #fff; font-family: 'IBM Plex Sans', sans-serif; }
+.icon-btn { width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; color: var(--text-2); display: grid; place-items: center; position: relative; cursor: pointer; font-size: 20px; }
+.icon-btn:hover { background: var(--surface-variant); }
+.bell-badge { position: absolute; top: 3px; right: 0; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--error); color: #fff; font-size: 11px; font-weight: 600; display: grid; place-items: center; border: 2px solid #fff; font-family: 'IBM Plex Sans', sans-serif; }
+.user { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 4px; border-radius: 20px; cursor: pointer; }
+.user:hover { background: var(--surface-variant); }
+.avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--primary-soft); color: var(--on-primary-soft); display: grid; place-items: center; font-size: 13px; font-weight: 600; flex: none; }
+.person { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.avatar.sm { width: 24px; height: 24px; font-size: 11px; }
+.user-name { font-size: 13px; line-height: 1.3; }
+.user-role { font-size: 12px; color: var(--text-2); line-height: 1.3; }
+
+.content { padding: 24px; width: 100%; }
+.content.reading { max-width: 1280px; }
+
+/* page header */
+.page-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+.page-head .titles { flex: 1 1 420px; min-width: 0; }
+.page-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.page-meta .mdi { font-size: 16px; margin-right: 4px; vertical-align: -2px; color: var(--text-3); }
+.page-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 0 0 20px; overflow-x: auto; scrollbar-width: none; }
+.tab { height: 40px; padding: 0 14px; display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 14px; font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.tab.active { color: var(--primary); border-color: var(--primary); }
+.tab .count { font-size: 12px; background: var(--surface-variant); color: var(--text-2); border-radius: 10px; padding: 0 7px; font-variant-numeric: tabular-nums; }
+.tab.active .count { background: var(--primary-soft); color: var(--on-primary-soft); }
+
+/* buttons: 36px, no uppercase, no tracking */
+.btn { height: 36px; padding: 0 16px; border-radius: var(--radius-sm); border: 1px solid transparent; font: inherit; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.btn .mdi { font-size: 18px; }
+.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-tonal { background: var(--primary-soft); color: var(--on-primary-soft); }
+.btn-outline { background: #fff; color: var(--text); border-color: var(--border); }
+.btn-outline:hover { background: var(--bg); }
+.btn-text { background: transparent; color: var(--primary); padding: 0 10px; }
+.btn-danger-text { background: transparent; color: var(--error); padding: 0 10px; }
+.btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.btn-icon { width: 36px; padding: 0; justify-content: center; }
+
+/* cards */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.card-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); min-height: 48px; }
+.card-head .t-section { flex: 1; }
+.card-body { padding: 16px; }
+.section-title { display: flex; align-items: center; gap: 8px; margin: 24px 0 10px; }
+.section-title:first-child { margin-top: 0; }
+.section-title .count { font-size: 12px; color: var(--text-2); background: var(--surface-variant); border-radius: 10px; padding: 0 8px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* chips: soft bg + strong text + dot/icon, 24px */
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 8px; border-radius: 12px; font-size: 12px; font-weight: 500; white-space: nowrap; line-height: 1; }
+.chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.chip.icon::before { display: none; }
+.chip .mdi { font-size: 14px; }
+.chip.success { background: var(--success-soft); color: var(--success); } .chip.success::before { background: var(--success-dot); }
+.chip.warning { background: var(--warning-soft); color: var(--warning); } .chip.warning::before { background: var(--warning-dot); }
+.chip.error { background: var(--error-soft); color: var(--error-ink); } .chip.error::before { background: var(--error-dot); }
+.chip.info { background: var(--info-soft); color: var(--info); } .chip.info::before { background: var(--info-dot); }
+.chip.neutral { background: var(--neutral-soft); color: var(--neutral); } .chip.neutral::before { background: var(--neutral-dot); }
+.chip.ai { background: var(--ai-soft); color: var(--ai); } .chip.ai::before { background: var(--ai-dot); }
+.chip.outline { background: #fff; border: 1px solid var(--border); color: var(--text-2); }
+.chip.outline::before { display: none; }
+/* priority: a glyph, not a colour flood */
+.prio { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
+.prio .mdi { font-size: 16px; }
+.prio.urgent { color: var(--error-ink); font-weight: 600; }
+.prio.high { color: var(--warning); font-weight: 500; }
+.prio.normal { color: var(--text-2); }
+.prio.low { color: var(--text-3); }
+
+/* tables: 40px rows */
+.table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.table th { text-align: left; font-weight: 500; font-size: 12px; color: var(--text-2); height: 36px; padding: 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.table td { height: 40px; padding: 6px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.table tr:last-child td { border-bottom: 0; }
+.table tbody tr:hover td { background: #F8FAFC; }
+.table .r { text-align: right; }
+.cell-title { font-weight: 500; color: var(--text); }
+.cell-sub { font-size: 12px; color: var(--text-2); line-height: 1.5; }
+
+/* step track: the signature element (workflow position at a glance) */
+.track { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; width: 96px; }
+.track i { height: 6px; border-radius: 2px; background: #C4CCD8; }
+.track i.done { background: var(--primary); }
+.track i.now { background: #fff; box-shadow: inset 0 0 0 2px var(--primary); }
+.track-label { font-size: 12px; color: var(--text-2); margin-top: 4px; white-space: nowrap; }
+
+.ai-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; color: var(--ai); }
+.ai-label .mdi { font-size: 15px; }
+
+.alert { display: flex; gap: 12px; padding: 12px 16px; border-radius: var(--radius); border: 1px solid; font-size: 14px; }
+.alert > .mdi { font-size: 20px; line-height: 1.2; }
+.alert.warning { background: var(--warning-soft); border-color: #EFD9A8; color: var(--text); } .alert.warning > .mdi { color: var(--warning-dot); }
+.alert.info { background: var(--info-soft); border-color: #C9DAF3; } .alert.info > .mdi { color: var(--info-dot); }
+.alert .alert-title { font-weight: 600; }
+
+.divider { height: 1px; background: var(--border); margin: 16px 0; border: 0; }
+.row { display: flex; align-items: center; gap: 8px; }
+.grow { flex: 1; min-width: 0; }
+.stack > * + * { margin-top: 8px; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar { height: 6px; border-radius: 3px; background: var(--surface-variant); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--primary); border-radius: 3px; }
+.bar.warn > i { background: var(--warning-dot); }
+.field { height: 36px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); display: flex; align-items: center; padding: 0 10px; gap: 8px; font-size: 14px; color: var(--text-3); background: #fff; }
+.field .mdi { font-size: 18px; color: var(--text-2); }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; overflow: hidden; }
+.seg span { height: 32px; padding: 0 12px; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); border-right: 1px solid var(--border); white-space: nowrap; }
+.seg span:last-child { border-right: 0; }
+.seg span.on { background: var(--primary-soft); color: var(--on-primary-soft); font-weight: 500; }
+.seg .n { font-variant-numeric: tabular-nums; }
+
+/* bottom nav: mobile only */
+.bottom-nav { display: none; }
+
+@media (max-width: 1023px) {
+  .app { grid-template-columns: 1fr; }
+  .rail { display: none; }
+  .icon-btn.menu-btn { display: grid; margin-left: -8px; }
+  .search { display: none; }
+  .user-text { display: none; }
+  .topbar { padding: 0 12px 0 16px; gap: 8px; }
+  .content { padding: 16px 16px 24px; }
+  .bottom-nav { display: grid; grid-template-columns: repeat(4, 1fr); position: sticky; bottom: 0; height: 64px; background: #fff; border-top: 1px solid var(--border); z-index: 6; }
+  .bottom-nav a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; color: var(--text-2); position: relative; }
+  .bottom-nav a .mdi { font-size: 22px; line-height: 1; }
+  .bottom-nav a.active { color: var(--primary); font-weight: 500; }
+  .bottom-nav a.active .mdi { background: var(--primary-soft); border-radius: 12px; padding: 2px 16px; }
+  .bottom-nav .bn-badge { position: absolute; top: 6px; left: calc(50% + 8px); min-width: 18px; height: 18px; border-radius: 9px; background: var(--error); color: #fff; font-size: 11px; display: grid; place-items: center; padding: 0 4px; font-weight: 600; }
+  .page-head { gap: 12px; }
+  .page-head .titles { flex-basis: 100%; }
+  .page-actions { width: 100%; }
+  .hide-sm { display: none !important; }
+}
+@media (min-width: 1024px) { .show-sm { display: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+
+.filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }
+.decisions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.decision { display: flex; flex-direction: column; padding: 14px 16px; gap: 10px; }
+.decision .kind { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); font-weight: 500; }
+.decision .kind .mdi { font-size: 18px; color: var(--primary); }
+.decision h3 { font-size: 14px; font-weight: 600; line-height: 1.5; }
+.decision .ctx { font-size: 13px; color: var(--text-2); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.decision .ctx .mdi { font-size: 15px; vertical-align: -2px; margin-right: 3px; }
+.decision .change { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.decision .reason { font-size: 13px; color: var(--text-2); background: var(--bg); border-radius: var(--radius-sm); padding: 8px 10px; }
+.decision .actions { display: flex; gap: 8px; align-items: center; margin-top: auto; padding-top: 4px; }
+.decision .actions .hint { font-size: 12px; color: var(--text-2); margin-right: auto; }
+.decision .field { height: 32px; font-size: 13px; flex: 1; max-width: 260px; }
+.table .act { text-align: right; white-space: nowrap; width: 1%; }
+.wait { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.wait .mdi { font-size: 16px; }
+.wait.ai { color: var(--ai); } .wait.err { color: var(--error-ink); } .wait.run { color: var(--text-2); } .wait.need { color: var(--warning); }
+.spin { animation: spin 1.4s linear infinite; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.m-list { display: none; }
+@media (max-width: 1023px) {
+  .decisions { grid-template-columns: 1fr; }
+  .tbl-wrap { display: none; }
+  .m-list { display: block; }
+  .m-row { padding: 12px 14px; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+  .m-row:last-child { border-bottom: 0; }
+  .m-row .cell-title { grid-column: 1; }
+  .m-row .m-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12px; color: var(--text-2); }
+  .filters .seg { width: 100%; overflow-x: auto; }
+  .decision .field { max-width: none; }
+}
+
+/* staff directory, phase 1 (docs/design/staff-management-proposal.md §11) */
+.view-switch { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.view { display: none; } .view.on { display: block; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; }
+.dl { display: grid; grid-template-columns: 160px 1fr; gap: 8px 12px; font-size: 14px; margin: 0; }
+.dl dt { color: var(--text-2); } .dl dd { margin: 0; }
+.priv { font-size: 12px; color: var(--text-2); display: flex; gap: 6px; align-items: center; margin-top: 12px; }
+.switch { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; }
+.switch i { width: 36px; height: 20px; border-radius: 10px; background: var(--border-strong); position: relative; }
+.switch i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+.switch.on i { background: var(--primary); } .switch.on i::after { left: 18px; }
+.mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; }
+.dialog { max-width: 880px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(11,37,69,.12); }
+.dialog-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; }
+.dialog-body { padding: 16px 20px; }
+.dialog-foot { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+.sum { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; font-size: 13px; }
+.sum b { font-size: 18px; margin-right: 4px; font-variant-numeric: tabular-nums; }
+.empty { text-align: center; padding: 40px 24px; }
+.empty .mdi { font-size: 48px; color: var(--text-3); }
+@media (max-width: 960px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="rail" aria-label="เมนูหลัก"><div class="rail-inner">
+<div class="brand"><div class="brand-mark">Y</div><div><div class="brand-name">Yoda</div><div class="brand-sub">พอร์ทัลงานฝ่าย IT</div></div></div>
+<div class="nav-group">
+<div class="nav-label">งานของฉัน</div>
+<a class="nav-item" href="#"><span class="mdi mdi-checkbox-marked-circle-outline"></span><span>งานที่ต้องทำ</span></a>
+<a class="nav-item" href="#"><span class="mdi mdi-calendar-month-outline"></span><span>ปฏิทิน</span></a>
+<a class="nav-item" href="#"><span class="mdi mdi-clock-edit-outline"></span><span>บันทึกงาน</span></a>
+</div>
+<div class="nav-group">
+<div class="nav-label">บุคลากร</div>
+<a class="nav-item" href="#" data-view="me"><span class="mdi mdi-card-account-details-outline"></span><span>ข้อมูลของฉัน</span></a>
+<a class="nav-item" href="#" data-view="team"><span class="mdi mdi-account-supervisor-outline"></span><span>ทีมของฉัน</span></a>
+<a class="nav-item" href="#" data-view="directory"><span class="mdi mdi-badge-account-horizontal-outline"></span><span>ทะเบียนบุคลากร</span></a>
+</div>
+<div class="nav-group">
+<div class="nav-label">ระบบ</div>
+<a class="nav-item" href="#" data-view="directory"><span class="mdi mdi-account-group-outline"></span><span>บุคลากร</span></a>
+</div>
+<div class="rail-foot">ฝ่ายเทคโนโลยีสารสนเทศ</div>
+</div></aside>
+<div class="main">
+<header class="topbar">
+<nav class="crumbs" aria-label="breadcrumb"><a href="#">บุคลากร</a><span class="mdi mdi-chevron-right sep"></span><span class="here" id="crumb">ทะเบียนบุคลากร</span></nav>
+<button class="icon-btn" aria-label="การแจ้งเตือน"><span class="mdi mdi-bell-outline"></span></button>
+<div class="user" role="button" aria-label="เมนูผู้ใช้"><span class="avatar">ปร</span><span class="user-text"><div class="user-name">ปรียา บุคคล</div><div class="user-role">เจ้าหน้าที่ · ผู้ดูแลบุคลากร</div></span></div>
+</header>
+<main class="content reading">
+
+<div class="view-switch" role="tablist" aria-label="มุมมองตัวอย่าง">
+  <button class="btn btn-tonal btn-sm" data-view="directory" role="tab">ทะเบียน (ผู้ดูแลบุคลากร)</button>
+  <button class="btn btn-outline btn-sm" data-view="import" role="tab">นำเข้า CSV (ตรวจก่อน)</button>
+  <button class="btn btn-outline btn-sm" data-view="edit" role="tab">แก้ข้อมูลบุคลากร</button>
+  <button class="btn btn-outline btn-sm" data-view="me" role="tab">ข้อมูลของฉัน</button>
+  <button class="btn btn-outline btn-sm" data-view="team" role="tab">ทีมของฉัน</button>
+  <button class="btn btn-outline btn-sm" data-view="notenrolled" role="tab">ยังไม่ลงทะเบียน</button>
+  <button class="btn btn-outline btn-sm" data-view="yodaadmin" role="tab">ผู้ดูแลระบบ Yoda</button>
+  <span class="t-caption" style="align-self:center">ข้อมูลในภาพเป็นข้อมูลสมมติทั้งหมด</span>
+</div>
+
+<!-- ============ Admin → บุคลากร, as seen by an HR admin ============ -->
+<section class="view on" id="view-directory">
+<div class="page-head">
+  <div class="titles">
+    <h1 class="t-page">บุคลากร</h1>
+    <div class="page-meta"><span>ชื่อและบัญชีมาจาก Keycloak ข้อมูลบุคลากร (รหัสพนักงาน หน่วยงาน ตำแหน่ง หัวหน้า) ดูแลโดยผู้ดูแลบุคลากร</span></div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-outline"><span class="mdi mdi-file-delimited-outline"></span>ส่งออก CSV</button>
+    <button class="btn btn-outline" data-view="import"><span class="mdi mdi-file-upload-outline"></span>นำเข้า CSV</button>
+    <button class="btn btn-primary"><span class="mdi mdi-account-plus-outline"></span>ลงทะเบียนบุคลากร</button>
+  </div>
+</div>
+
+<div class="tabs" role="tablist"><a class="tab active" href="#">บุคลากร <span class="count">32</span></a><a class="tab" href="#">รอลงทะเบียน <span class="count">2</span></a><a class="tab" href="#">หน่วยงาน <span class="count">5</span></a><a class="tab" href="#">สิทธิ์ด้านบุคลากร</a><a class="tab" href="#">ประวัติการเข้าถึง</a></div>
+
+<div class="filters" style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap">
+  <div class="field" style="width:320px"><span class="mdi mdi-magnify"></span>ค้นหาชื่อ รหัสพนักงาน หรือตำแหน่ง</div>
+  <div class="field" style="width:220px">ทุกหน่วยงาน<span class="mdi mdi-menu-down" style="margin-left:auto"></span></div>
+  <div class="field" style="width:180px">ปฏิบัติงานอยู่<span class="mdi mdi-menu-down" style="margin-left:auto"></span></div>
+</div>
+
+<div class="card">
+<table class="table">
+  <thead><tr><th>ชื่อ</th><th>รหัสพนักงาน</th><th>หน่วยงาน</th><th>ตำแหน่ง</th><th>หัวหน้า</th><th>สิทธิ์ด้านบุคลากร</th><th><span class="d-sr-only">การดำเนินการ</span></th></tr></thead>
+  <tbody>
+  <tr><td><span class="person"><span class="avatar">กว</span><span><div class="cell-title">กมล วิชาการ</div><div class="cell-sub">kamol.w</div></span></span></td><td class="mono">000412</td><td>งานพัฒนาระบบ</td><td>หัวหน้างานพัฒนาระบบ</td><td class="t-meta">สุนทร ผู้อำนวยการ</td><td>–</td><td><a href="#" data-view="edit">แก้ไข</a></td></tr>
+  <tr><td><span class="person"><span class="avatar">สม</span><span><div class="cell-title">สมใจ ทดสอบ</div><div class="cell-sub">somjai.t</div></span></span></td><td class="mono">000587</td><td>งานพัฒนาระบบ</td><td>นักวิชาการคอมพิวเตอร์</td><td>กมล วิชาการ</td><td>–</td><td><a href="#" data-view="edit">แก้ไข</a></td></tr>
+  <tr><td><span class="person"><span class="avatar">ปร</span><span><div class="cell-title">ปรียา บุคคล</div><div class="cell-sub">preeya.b</div></span></span></td><td class="mono">000233</td><td>สำนักงานฝ่าย</td><td>เจ้าหน้าที่บริหารงานทั่วไป</td><td class="t-meta">สุนทร ผู้อำนวยการ</td><td><span class="chip info">ผู้ดูแลบุคลากร</span></td><td><a href="#">แก้ไข</a></td></tr>
+  <tr><td><span class="person"><span class="avatar">ปก</span><span><div class="cell-title">ปกรณ์ เครือข่าย</div><div class="cell-sub">ยังไม่เคยเข้าระบบ</div></span></span></td><td class="mono">000701</td><td>งานโครงสร้างพื้นฐาน</td><td>เจ้าพนักงานเครื่องคอมพิวเตอร์</td><td>วรา ระบบดี</td><td>–</td><td><a href="#">แก้ไข</a></td></tr>
+  <tr><td><span class="person"><span class="avatar">ธน</span><span><div class="cell-title">ธนา บริการ</div><div class="cell-sub">thana.b</div></span></span></td><td class="mono">000355</td><td>งานบริการผู้ใช้</td><td>นักวิชาการคอมพิวเตอร์</td><td><span class="chip warning">ยังไม่กำหนด</span></td><td><span class="chip neutral">ดูข้อมูลบุคลากร</span></td><td><a href="#">แก้ไข</a></td></tr>
+  <tr><td><span class="person"><span class="avatar">อด</span><span><div class="cell-title" style="color:var(--text-2)">อดิศร ลาออก</div><div class="cell-sub">พ้นสภาพ 30 ก.ย. 2569</div></span></span></td><td class="mono">000120</td><td>งานพัฒนาระบบ</td><td>นักวิเคราะห์ระบบ</td><td class="t-meta">–</td><td>–</td><td><a href="#">แก้ไข</a></td></tr>
+  </tbody>
+</table>
+</div>
+<div class="priv"><span class="mdi mdi-shield-lock-outline"></span>การเปิดดูข้อมูลบุคลากรของคนอื่นถูกบันทึกไว้ เจ้าของข้อมูลเห็นได้ที่ "ข้อมูลของฉัน"</div>
+</section>
+
+<!-- ============ CSV import, dry-run ============ -->
+<section class="view" id="view-import">
+<div class="dialog" role="dialog" aria-label="นำเข้าบุคลากรจาก CSV">
+  <div class="dialog-head"><span class="t-section grow">นำเข้าบุคลากรจาก CSV</span><span class="chip outline">ตรวจก่อน ยังไม่บันทึก</span></div>
+  <div class="dialog-body">
+    <p class="t-meta" style="margin-bottom:12px">ไฟล์ <b>staff-2569-12.csv</b> · 34 แถว · คอลัมน์: employee_id, display_name, username, position, unit_code, unit_name, supervisor_employee_id, supervisor_from, employment, left_on · <a href="#">ดาวน์โหลดแม่แบบ</a></p>
+    <div class="sum"><span><b>4</b>เพิ่มใหม่</span><span><b>6</b>แก้ไข</span><span><b>22</b>ไม่เปลี่ยน</span><span><b>1</b>หน่วยงานใหม่</span><span style="color:var(--error-ink)"><b>2</b>ผิดพลาด</span></div>
+    <div class="card">
+    <table class="table">
+      <thead><tr><th>แถว</th><th>รหัสพนักงาน</th><th>ผล</th><th>รายละเอียด</th></tr></thead>
+      <tbody>
+      <tr><td class="num">3</td><td class="mono">000701</td><td><span class="chip success">เพิ่มใหม่</span></td><td class="t-meta">ยังไม่มีบัญชี Yoda จะเชื่อมเมื่อเข้าระบบด้วยรหัสพนักงานนี้</td></tr>
+      <tr><td class="num">7</td><td class="mono">000587</td><td><span class="chip info">แก้ไข</span></td><td class="t-meta">ตำแหน่ง: นักวิชาการคอมพิวเตอร์ → นักวิชาการคอมพิวเตอร์ชำนาญการ</td></tr>
+      <tr><td class="num">9</td><td class="mono">000355</td><td><span class="chip info">แก้ไข</span></td><td class="t-meta">หัวหน้า: (ไม่มี) → กมล วิชาการ ตั้งแต่ 1 ต.ค. 2569</td></tr>
+      <tr><td class="num">12</td><td class="mono">000802</td><td><span class="chip success">เพิ่มใหม่</span></td><td class="t-meta">หน่วยงานใหม่ IT-SEC "งานความมั่นคงปลอดภัย"</td></tr>
+      <tr><td class="num">18</td><td class="mono">00045</td><td><span class="chip error">ผิดพลาด</span></td><td class="t-meta">หัวหน้า 009999 ไม่มีในทะเบียนหรือในไฟล์นี้</td></tr>
+      <tr><td class="num">21</td><td class="mono">000587</td><td><span class="chip error">ผิดพลาด</span></td><td class="t-meta">รหัสพนักงานซ้ำกับแถว 7</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="alert warning" style="margin-top:12px"><span class="mdi mdi-alert-outline"></span><div>แก้แถวที่ผิดพลาดในไฟล์แล้วตรวจใหม่ การบันทึกทำได้เมื่อไม่มีแถวผิดพลาด และบันทึกทั้งไฟล์พร้อมกันในครั้งเดียว</div></div>
+  </div>
+  <div class="dialog-foot"><button class="btn btn-text">ยกเลิก</button><button class="btn btn-outline">เลือกไฟล์ใหม่</button><button class="btn btn-primary" disabled style="opacity:.5">บันทึก 10 แถว</button></div>
+</div>
+</section>
+
+<!-- ============ edit one person (HR admin) ============ -->
+<section class="view" id="view-edit">
+<div class="dialog" role="dialog" aria-label="แก้ข้อมูลบุคลากร">
+  <div class="dialog-head"><span class="t-section grow">ข้อมูลบุคลากร <em>สมใจ ทดสอบ</em></span><span class="t-caption">somjai.t · บัญชีจาก Keycloak</span></div>
+  <div class="dialog-body grid2">
+    <div class="stack">
+      <div class="t-caption">รหัสพนักงาน</div><div class="field mono" style="color:var(--text)">000587</div>
+      <div class="t-caption">ตำแหน่ง</div><div class="field" style="color:var(--text)">นักวิชาการคอมพิวเตอร์</div>
+      <div class="t-caption">หน่วยงาน</div><div class="field" style="color:var(--text)">งานพัฒนาระบบ<span class="mdi mdi-menu-down" style="margin-left:auto"></span></div>
+      <div class="t-caption">สถานะ</div><div class="field" style="color:var(--text)">ปฏิบัติงานอยู่<span class="mdi mdi-menu-down" style="margin-left:auto"></span></div>
+    </div>
+    <div class="stack">
+      <div class="t-section">หัวหน้า (สายบังคับบัญชา)</div>
+      <table class="table" style="font-size:13px"><tbody>
+        <tr><td>กมล วิชาการ</td><td class="t-meta num">1 ต.ค. 2569 – ปัจจุบัน</td><td><a href="#">สิ้นสุด</a></td></tr>
+        <tr><td class="t-meta">วรา ระบบดี</td><td class="t-meta num">1 ต.ค. 2567 – 30 ก.ย. 2569</td><td></td></tr>
+      </tbody></table>
+      <button class="btn btn-outline btn-sm"><span class="mdi mdi-account-switch-outline"></span>เปลี่ยนหัวหน้า</button>
+      <div class="t-section" style="margin-top:16px">สิทธิ์ด้านบุคลากร</div>
+      <label class="switch"><i></i>ผู้ดูแลบุคลากร</label><br>
+      <label class="switch"><i></i>ดูข้อมูลบุคลากร (อ่านอย่างเดียว)</label>
+      <div class="t-section" style="margin-top:16px">เหตุผล</div>
+      <div class="field" style="color:var(--text-3)">ระบุเหตุผลของการเปลี่ยน (บันทึกในประวัติ)</div>
+    </div>
+  </div>
+  <div class="dialog-foot"><button class="btn btn-text">ยกเลิก</button><button class="btn btn-primary">บันทึก</button></div>
+</div>
+</section>
+
+<!-- ============ ข้อมูลของฉัน ============ -->
+<section class="view" id="view-me">
+<div class="page-head">
+  <div class="titles"><h1 class="t-page">ข้อมูลของฉัน</h1><div class="page-meta"><span>ข้อมูลบุคลากรของคุณในทะเบียน แก้ไขผ่านผู้ดูแลบุคลากร</span></div></div>
+  <div class="page-actions"><button class="btn btn-outline"><span class="mdi mdi-printer-outline"></span>พิมพ์ / PDF</button><button class="btn btn-primary"><span class="mdi mdi-download"></span>ส่งออกข้อมูลของฉัน</button></div>
+</div>
+<div class="grid2">
+  <div class="card"><div class="card-head"><span class="t-section">ทะเบียนบุคลากร</span></div><div class="card-body">
+    <dl class="dl">
+      <dt>ชื่อ</dt><dd>สมใจ ทดสอบ</dd>
+      <dt>รหัสพนักงาน</dt><dd class="mono">000587</dd>
+      <dt>ตำแหน่ง</dt><dd>นักวิชาการคอมพิวเตอร์</dd>
+      <dt>หน่วยงาน</dt><dd>งานพัฒนาระบบ</dd>
+      <dt>หัวหน้า</dt><dd>กมล วิชาการ <span class="t-meta">ตั้งแต่ 1 ต.ค. 2569</span></dd>
+      <dt>สถานะ</dt><dd><span class="chip success">ปฏิบัติงานอยู่</span></dd>
+      <dt>สิทธิ์ด้านบุคลากร</dt><dd class="t-meta">ไม่มี</dd>
+    </dl>
+  </div></div>
+  <div class="card"><div class="card-head"><span class="t-section">ใครเปิดดูหรือแก้ข้อมูลของฉัน</span></div>
+    <table class="table" style="font-size:13px"><tbody>
+      <tr><td>ปรียา บุคคล</td><td>แก้ตำแหน่ง</td><td class="t-meta num">9 ธ.ค. 2569 10:12</td></tr>
+      <tr><td>ปรียา บุคคล</td><td>เปิดดูทะเบียน</td><td class="t-meta num">9 ธ.ค. 2569 10:05</td></tr>
+      <tr><td>ธนา บริการ</td><td>เปิดดูทะเบียน</td><td class="t-meta num">2 ธ.ค. 2569 14:40</td></tr>
+      <tr><td>ปรียา บุคคล</td><td>นำเข้าจาก CSV</td><td class="t-meta num">1 ธ.ค. 2569 09:00</td></tr>
+    </tbody></table>
+  </div>
+</div>
+<div class="priv"><span class="mdi mdi-shield-account-outline"></span>ระบบไม่เก็บเงินเดือน เลขบัตรประชาชน วันเกิด หรือที่อยู่ ข้อมูลนี้ใช้เพื่อการพัฒนาสมรรถนะเท่านั้น</div>
+</section>
+
+<!-- ============ ทีมของฉัน ============ -->
+<section class="view" id="view-team">
+<div class="page-head">
+  <div class="titles"><h1 class="t-page">ทีมของฉัน</h1><div class="page-meta"><span><span class="mdi mdi-account-group-outline"></span>ลูกทีมโดยตรง 3 คน ตามสายบังคับบัญชาที่มีผลวันนี้</span></div></div>
+  <div class="page-actions"><button class="btn btn-outline"><span class="mdi mdi-file-delimited-outline"></span>ส่งออก CSV</button></div>
+</div>
+<div class="card"><table class="table">
+  <thead><tr><th>บุคลากร</th><th>รหัสพนักงาน</th><th>ตำแหน่ง</th><th>หน่วยงาน</th><th>เป็นลูกทีมตั้งแต่</th></tr></thead>
+  <tbody>
+  <tr><td><span class="person"><span class="avatar">สม</span><span class="cell-title">สมใจ ทดสอบ</span></span></td><td class="mono">000587</td><td>นักวิชาการคอมพิวเตอร์</td><td>งานพัฒนาระบบ</td><td class="t-meta num">1 ต.ค. 2569</td></tr>
+  <tr><td><span class="person"><span class="avatar">นภ</span><span class="cell-title">นภา ข้อมูล</span></span></td><td class="mono">000611</td><td>นักวิเคราะห์ระบบ</td><td>งานพัฒนาระบบ</td><td class="t-meta num">1 ต.ค. 2568</td></tr>
+  <tr><td><span class="person"><span class="avatar">ธน</span><span class="cell-title">ธนา บริการ</span></span></td><td class="mono">000355</td><td>นักวิชาการคอมพิวเตอร์</td><td>งานบริการผู้ใช้</td><td class="t-meta num">1 ต.ค. 2569</td></tr>
+  </tbody></table></div>
+<div class="priv"><span class="mdi mdi-eye-outline"></span>อ่านอย่างเดียว ไม่แสดงบันทึกงานของลูกทีม การส่งออกถูกบันทึกไว้</div>
+</section>
+
+<!-- ============ not enrolled ============ -->
+<section class="view" id="view-notenrolled">
+<div class="page-head"><div class="titles"><h1 class="t-page">ข้อมูลของฉัน</h1></div></div>
+<div class="card"><div class="empty">
+  <span class="mdi mdi-card-account-details-outline"></span>
+  <h2 class="t-section" style="margin-top:8px">คุณยังไม่ได้ลงทะเบียนในทะเบียนบุคลากร</h2>
+  <p class="t-meta" style="max-width:520px;margin:8px auto 16px">ขอให้ผู้ดูแลบุคลากรลงทะเบียนให้ หรือเชื่อมบัญชีนี้กับรหัสพนักงานของคุณ ผู้ดูแลบุคลากร: <b>ปรียา บุคคล</b></p>
+  <button class="btn btn-outline"><span class="mdi mdi-download"></span>ส่งออกข้อมูลของฉัน</button>
+</div></div>
+</section>
+
+<!-- ============ Yoda admin without an HR grant ============ -->
+<section class="view" id="view-yodaadmin">
+<div class="page-head"><div class="titles"><h1 class="t-page">บุคลากร</h1><div class="page-meta"><span>คุณเป็นผู้ดูแลระบบ Yoda แต่ไม่มีสิทธิ์ด้านบุคลากร จึงไม่เห็นรหัสพนักงาน หน่วยงาน ตำแหน่ง และหัวหน้า</span></div></div></div>
+<div class="card" style="margin-bottom:16px"><div class="card-body row">
+  <div class="grow"><div class="t-section">ทะเบียนบุคลากรและสมรรถนะ</div><div class="t-meta">ปิดอยู่ เมื่อเปิด เจ้าหน้าที่จะเห็นเมนู "บุคลากร" และผู้ดูแลบุคลากรจัดการทะเบียนได้</div></div>
+  <span class="switch on"><i></i>เปิดใช้งาน</span>
+</div></div>
+<div class="card"><table class="table">
+  <thead><tr><th>ชื่อ</th><th>ประเภท</th><th>ทักษะ</th><th>สิทธิ์ด้านบุคลากร</th><th></th></tr></thead>
+  <tbody>
+  <tr><td><span class="person"><span class="avatar">ปร</span><span class="cell-title">ปรียา บุคคล</span></span></td><td><span class="chip info">เจ้าหน้าที่</span></td><td class="t-meta">–</td><td><span class="chip info">ผู้ดูแลบุคลากร</span></td><td><a href="#">แก้ไข</a></td></tr>
+  <tr><td><span class="person"><span class="avatar">กว</span><span class="cell-title">กมล วิชาการ</span></span></td><td><span class="chip info">เจ้าหน้าที่</span></td><td><span class="chip outline">Java</span> <span class="chip outline">SQL</span></td><td>–</td><td><a href="#">แก้ไข</a></td></tr>
+  </tbody></table></div>
+<div class="priv"><span class="mdi mdi-information-outline"></span>ผู้ดูแลระบบ Yoda มอบหรือถอนสิทธิ์ "ผู้ดูแลบุคลากร" ได้ (บันทึกในประวัติ) แต่ไม่เห็นข้อมูลบุคลากรเอง</div>
+</section>
+
+</main>
+</div>
+</div>
+<script>
+const titles = { directory: 'ทะเบียนบุคลากร', import: 'นำเข้า CSV', edit: 'แก้ข้อมูลบุคลากร', me: 'ข้อมูลของฉัน', team: 'ทีมของฉัน', notenrolled: 'ข้อมูลของฉัน', yodaadmin: 'บุคลากร' }
+function show(v) {
+  document.querySelectorAll('.view').forEach((s) => s.classList.toggle('on', s.id === 'view-' + v))
+  document.querySelectorAll('.view-switch [data-view]').forEach((a) => { const on = a.dataset.view === v; a.classList.toggle('btn-tonal', on); a.classList.toggle('btn-outline', !on) })
+  document.querySelectorAll('.nav-item[data-view]').forEach((a) => a.classList.toggle('active', a.dataset.view === v))
+  document.getElementById('crumb').textContent = titles[v]
+}
+document.querySelectorAll('[data-view]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); show(a.dataset.view) }))
+show('directory')
+</script>
+</body>
+</html>
