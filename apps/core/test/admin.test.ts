@@ -121,10 +121,10 @@ describe('fun mode (Task 9)', () => {
     for (const who of [boss, pm, requester]) {
       const res = await app.inject({ url: '/ui-config', headers: auth(who) })
       expect(res.statusCode).toBe(200)
-      expect(res.json()).toEqual({ funMode: true })
+      expect(res.json()).toEqual({ funMode: true, staffModule: false })
     }
     await app.inject({ method: 'PATCH', url: '/admin/ai-settings', headers: auth(boss), payload: { funMode: false } })
-    expect((await app.inject({ url: '/ui-config', headers: auth(requester) })).json()).toEqual({ funMode: false })
+    expect((await app.inject({ url: '/ui-config', headers: auth(requester) })).json()).toEqual({ funMode: false, staffModule: false })
     expect((await app.inject({ url: '/ui-config' })).statusCode).toBe(401)
     // Read-only: there is no write route next to it.
     const put = await app.inject({ method: 'PATCH', url: '/ui-config', headers: auth(requester), payload: { funMode: true } })
