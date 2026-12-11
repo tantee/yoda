@@ -21,6 +21,8 @@ const props = defineProps<{
   /** This message holds the newest question: only its answer buttons are live. */
   latestQuestion?: boolean
   busy?: boolean
+  /** A personal entry card's place among the message's personal entry cards (what confirming it names). */
+  personalIndex?: number
   /** A proposal card whose proposal could not load: its error (shown to staff, with a retry). */
   loadFailure?: unknown
 }>()
@@ -188,6 +190,9 @@ const stateLabel = computed(() => {
     </template>
     <template v-else-if="card.type === 'meeting_response'">
       <MeetingsAnswerCard :card="card" :message-id="messageId ?? ''" />
+    </template>
+    <template v-else-if="card.type === 'personal_entry'">
+      <MeetingsPersonalCard :card="card" :message-id="messageId ?? ''" :n="personalIndex ?? 0" />
     </template>
     <template v-else-if="card.type === 'link'">
       <div class="action-card__row">

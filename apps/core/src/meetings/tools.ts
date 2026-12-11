@@ -4,7 +4,7 @@ import { and, asc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpError } from '../auth/plugin.js'
 import type { Db } from '../db/client.js'
-import { agendas, discussions, meetingAttendees, people, projectMembers, projects } from '../db/schema.js'
+import { agendas, discussions, meetingAttendees, people, personalEntries, projectMembers, projects } from '../db/schema.js'
 import { isUndecided } from '../discussions/service.js'
 import { requireDiscussionVisible } from '../discussions/queries.js'
 import { ToolRefusal, type PendingAction } from '../secretary/tools.js'
@@ -173,7 +173,7 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
 
     ask_meeting_choice: tool({
       description:
-        'Ask one question about a meeting with 2 to 6 buttons (which person, which time, which meeting). Each button sends its label as the person\'s next message. Write the question in your reply text. One question per reply.',
+        'Ask one question about a meeting or a calendar entry with 2 to 6 buttons (which person, which time, which meeting or entry). Each button sends its label as the person\'s next message. Write the question in your reply text. One question per reply.',
       inputSchema: z.object({ choices: z.array(z.string().trim().min(1).max(80)).min(2).max(6) }),
       execute: async ({ choices }) => {
         if (proposed) throw new ToolRefusal('Only one question or meeting card per reply.')
@@ -186,7 +186,7 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
 
     my_calendar: tool({
       description:
-        "The person's own calendar for a range (Asia/Bangkok dates, up to 31 days): meetings they are in (with agendaId, time, their answer), deadlines of their work items, release train departures and cutoffs of their projects, their topic actions due, the days they are away (kind away, end = last day) and public holidays.",
+        "The person's own calendar for a range (Asia/Bangkok dates, up to 31 days): meetings they are in (with agendaId, time, their answer), their own personal entries (kind personal, with entryId and, when repeating, occurrence = that day's date), deadlines of their work items, release train departures and cutoffs of their projects, their topic actions due, the days they are away (kind away, end = last day) and public holidays. Use it for \"what do I have today / this week\" and to find an entry to change.",
       inputSchema: z.object({ from: isoDate.optional().describe('default today'), to: isoDate.optional().describe('default from + 6 days') }),
       execute: guard(async ({ from, to }) => {
         const start = from ?? today()
@@ -194,6 +194,9 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
         if (end < start || daysBetween(start, end) + 1 > MY_CALENDAR_MAX_DAYS) throw new ToolRefusal('Use a range of 1 to 31 days.')
         const events = await calendarEvents(db, me, { from: start, to: end, scope: 'me' })
         const withheld = await noAiAgendas(db, events.filter((e) => e.kind === 'meeting').map((e) => e.key.slice('meeting:'.length)))
+        // นัดหมายส่วนตัว (1.71.0): the person's own entries, notes included (their own data, for their own question).
+        const entryIds = [...new Set(events.flatMap((e) => (e.personal ? [e.personal.entryId] : [])))]
+        const notes = entryIds.length ? new Map((await db.select({ id: personalEntries.id, notes: personalEntries.notes }).from(personalEntries).where(and(inArray(personalEntries.id, entryIds), eq(personalEntries.personId, me.id)))).map((r) => [r.id, r.notes])) : new Map<string, string>()
         return {
           today: today(),
           events: events
@@ -210,6 +213,15 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
                 project: hidden ? null : e.projectName,
                 ...(e.kind === 'meeting' ? { myResponse: e.response, state: e.state } : {}),
                 ...(e.kind === 'away' && e.away ? { part: e.away.part, awayKind: e.away.kind } : {}),
+                ...(e.personal
+                  ? {
+                      entryId: e.personal.entryId,
+                      ...(e.personal.occurrence ? { occurrence: e.personal.occurrence, repeating: true } : {}),
+                      ...(e.personal.location ? { location: e.personal.location } : {}),
+                      ...(notes.get(e.personal.entryId) ? { notes: notes.get(e.personal.entryId)!.slice(0, 300) } : {}),
+                      busy: e.personal.busy,
+                    }
+                  : {}),
               }
             }),
         }

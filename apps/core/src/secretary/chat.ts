@@ -34,6 +34,7 @@ import { projectContextBlock } from '../ai/project-context.js'
 import { logLine, secretaryTools, type PendingAction } from './tools.js'
 import { timesheetTools } from '../timesheet/tools.js'
 import { meetingTools } from '../meetings/tools.js'
+import { personalTools } from '../meetings/personal-tools.js'
 import { aiTitle, aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
 import { sourcesBlock, stripMachineNotes } from '@yoda/shared'
 import { createWebLookup, type WebLookup } from '../web/lookup.js'
@@ -273,6 +274,8 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
       if (turn && me!.isStaff) Object.assign(tools, await timesheetTools(db, me!, pending, { thai: turn.turn.thai }))
       // การประชุม (1.68.0): the same rule; a meeting is only prepared as a card the person confirms.
       if (turn && me!.isStaff) Object.assign(tools, await meetingTools(db, me!, pending, { thai: turn.turn.thai }))
+      // นัดหมายส่วนตัว (1.71.0): the person's own calendar, in their own conversation only; changes are confirm-first cards.
+      if (turn && me!.isStaff) Object.assign(tools, personalTools(db, me!, pending, { thai: turn.turn.thai }))
       if (web && withWeb) Object.assign(tools, webTools(web))
       Object.assign(tools, planTool((items) => progress.setPlan(items)))
       attempt = { out: null as never, pending, sentImages, newTopic: historyStats.newTopic }

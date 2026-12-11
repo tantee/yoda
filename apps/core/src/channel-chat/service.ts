@@ -37,6 +37,9 @@ import {
 } from './platform.js'
 import { cardText, fixedReplies, markerText, plainText, summaryCardText, type CardLine } from './render.js'
 import { confirmMeetingCard, confirmMeetingResponse } from '../meetings/confirm.js'
+import { entryWhenText } from '../meetings/personal.js'
+import { confirmPersonalCard } from '../meetings/personal-confirm.js'
+import { bangkokParts } from '../meetings/recurrence.js'
 import { whenText } from '../meetings/service.js'
 
 /**
@@ -579,6 +582,7 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
   const decidable = me.isStaff && props.some((p) => p.state === 'pending') ? new Set((await pendingForDecider(deps.db, me)).map((p) => p.id)) : new Set<string>()
   let n = 0
   let answerN = 0
+  let personalN = 0
   for (const c of cards) {
     let line: CardLine | null = null
     if (c.type === 'intake_question') {
@@ -624,6 +628,23 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
       parts.push([`${head} · ${c.title}`, whenText(new Date(c.meetingAt), new Date(c.endsAt)), c.comment ? `หมายเหตุ: ${c.comment}` : '', `${portal}/agendas/${c.agendaId}`].filter(Boolean).join('\n'))
       if (messageId && !c.done && me.isStaff) quick.push({ label: `ยืนยัน: ${word}`.slice(0, 20), data: `yoda:r:${messageId}:${answerN}` })
       answerN++
+    } else if (c.type === 'personal_entry') {
+      // นัดหมายส่วนตัว (1.71.0): the change to the person's own calendar; ยืนยัน applies it (only they read this chat).
+      const verb = { create: 'เพิ่มนัดหมาย', update: 'เปลี่ยนนัดหมาย', delete: 'ลบนัดหมาย' }[c.action]
+      const d = c.draft
+      const scope = c.occurrence ? { this: ' (เฉพาะครั้งนี้)', following: ' (ครั้งนี้และครั้งต่อไป)', all: ' (ทุกครั้ง)' }[c.scope] : ''
+      const lines = [
+        `${c.done ? `${verb}แล้ว` : `${verb} (ยังไม่ได้บันทึก)`}${scope}: ${d.title}`,
+        c.before ? `จาก ${entryWhenText(c.before)}` : '',
+        `${c.before ? 'เป็น ' : ''}${entryWhenText(d)}`,
+        d.location ? `ที่: ${d.location}` : '',
+        c.action === 'delete' && (c.removes?.length ?? 0) > 1 ? `ลบทั้งหมด ${c.removes!.length} รายการ (ทั้งชุด รวมช่วงที่แยกออกไปและวันที่แก้แยกไว้)` : '',
+        ...(c.conflicts.length ? ['ชนกับ:', ...c.conflicts.map((x) => `• ${x}`)] : []),
+        `${portal}/calendar?date=${bangkokParts(new Date(d.startsAt)).date}`,
+      ]
+      parts.push(lines.filter(Boolean).join('\n'))
+      if (messageId && !c.done && me.isStaff) quick.push({ label: `ยืนยัน${c.action === 'delete' ? 'ลบ' : ''}${personalN ? ` ${personalN + 1}` : ''}`.slice(0, 20), data: `yoda:e:${messageId}:${personalN}` })
+      personalN++
     } else if (c.type === 'link') {
       const to = c.to.startsWith('/') && !c.to.startsWith('//') ? `${portal}${c.to}` : undefined
       parts.push([c.label, to].filter(Boolean).join('\n'))
@@ -713,6 +734,10 @@ export async function answerDecision(
   }
   if (MEETING_ANSWER_RE.test(data)) {
     await handleMeetingAnswer(deps, channel, externalId, data, replyToken ?? null)
+    return
+  }
+  if (PERSONAL_CONFIRM_RE.test(data)) {
+    await handlePersonalConfirm(deps, channel, externalId, data, replyToken ?? null)
     return
   }
   const answer = await handleDecision(deps, channel, externalId, data)
@@ -855,6 +880,28 @@ async function handleMeetingAnswer(deps: ChannelChatDeps, channel: ChatChannel, 
   } catch (err) {
     if (!(err instanceof HttpError)) throw err
     await say(deps, channel, externalId, `ส่งคำตอบไม่สำเร็จ ตอบได้ที่หน้าปฏิทิน\nThe answer could not be sent; answer on the meeting page.\n${config.portalUrl}/calendar`, replyToken)
+  }
+}
+
+/** ยืนยัน under a calendar card (นัดหมายส่วนตัว, 1.71.0): the reply and the card's place among its calendar cards. */
+const PERSONAL_CONFIRM_RE = /^yoda:e:([0-9a-f-]{36}):([0-2])$/
+
+/** The linked person applies a change to their own calendar that a reply in one of their own conversations prepared. */
+async function handlePersonalConfirm(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null): Promise<void> {
+  const { db, config } = deps
+  if (!(await chatOn(db, config, channel))) return
+  const personId = await linkedPerson(db, channel, externalId)
+  const me = personId ? await personAsMe(db, personId) : null
+  if (!me) return void (await say(deps, channel, externalId, fixedReplies(config.portalUrl).link, replyToken))
+  if (!me.isStaff || !messageLimiter.take(me.id).ok) return
+  const [, messageId, n] = PERSONAL_CONFIRM_RE.exec(data)!
+  try {
+    const { card } = await db.transaction((tx) => confirmPersonalCard(tx, me, messageId!, Number(n)))
+    const done = { create: 'เพิ่มนัดหมายแล้ว\nAdded to your calendar.', update: 'เปลี่ยนนัดหมายแล้ว\nYour calendar entry was changed.', delete: 'ลบนัดหมายแล้ว\nRemoved from your calendar.' }[card.action]
+    await say(deps, channel, externalId, `${done}\n${config.portalUrl}/calendar?date=${bangkokParts(new Date(card.draft.startsAt)).date}`, replyToken)
+  } catch (err) {
+    if (!(err instanceof HttpError)) throw err
+    await say(deps, channel, externalId, `บันทึกไม่สำเร็จ แก้ได้ที่หน้าปฏิทิน\nThis could not be saved; change it on the calendar page.\n${config.portalUrl}/calendar`, replyToken)
   }
 }
 

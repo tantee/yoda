@@ -1,4 +1,4 @@
-import { ACTIVE_TASK_STATES, CALENDAR_MAX_DAYS, nextDeparture, type AwayKind, type AwayPart, type CalendarEvent, type CalendarQuery, type Me, type MeetingResponse, type MeetingState, type TrainCadence } from '@yoda/shared'
+import { ACTIVE_TASK_STATES, CALENDAR_MAX_DAYS, nextDeparture, type AwayKind, type AwayPart, type CalendarEvent, type CalendarQuery, type Me, type MeetingResponse, type MeetingState, type PersonalVisibility, type TrainCadence } from '@yoda/shared'
 import { and, asc, eq, gt, gte, inArray, lt, lte, ne, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -6,7 +6,9 @@ import { agendas, discussions, meetingAttendees, people, projectMembers, project
 import { visibleTo } from '../discussions/queries.js'
 import { addDays, daysBetween, dayStart } from '../timesheet/service.js'
 import { canSeeProject } from '../work/queries.js'
+import { personalOccurrences } from './personal.js'
 import { awayBetween, holidaysBetween } from './planning.js'
+import { bangkokParts } from './recurrence.js'
 import { meetingVisibleTo, myMeetings } from './service.js'
 
 type Conn = Db | Tx
@@ -27,7 +29,7 @@ async function myProjectIds(db: Conn, me: Me): Promise<string[]> {
  * topic actions. `scope=project`: the project's meetings (those `me` may see), open items, trains, releases and open
  * actions on topics `me` may see. Staff only; at most `CALENDAR_MAX_DAYS` days.
  */
-export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery, opts: { maxDays?: number } = {}): Promise<CalendarEvent[]> {
+export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery, opts: { maxDays?: number; personal?: boolean } = {}): Promise<CalendarEvent[]> {
   if (!me.isStaff) throw forbidden()
   if (daysBetween(q.from, q.to) + 1 > (opts.maxDays ?? CALENDAR_MAX_DAYS)) throw new HttpError(422, { error: 'invalid_state', reason: 'range_too_long' })
   const projectScope = q.scope === 'project'
@@ -71,6 +73,27 @@ export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery, opts: {
       state: a.state as MeetingState,
       busy: false,
     })
+  }
+  // นัดหมายส่วนตัว (1.71.0): the caller's own entries, on their own calendar only (never a project's).
+  if (!projectScope && opts.personal !== false) {
+    for (const o of await personalOccurrences(db, [me.id], q.from, q.to)) {
+      const allDay = o.row.allDay
+      out.push({
+        key: `personal:${o.row.id}:${o.date}`,
+        kind: 'personal',
+        title: o.row.title,
+        start: allDay ? o.date : o.start.toISOString(),
+        end: allDay ? bangkokParts(new Date(o.end.getTime() - 1)).date : o.end.toISOString(),
+        allDay,
+        link: null,
+        projectId: null,
+        projectName: null,
+        response: null,
+        state: null,
+        busy: o.row.busy,
+        personal: { entryId: o.row.id, occurrence: o.row.repeat ? o.date : null, repeating: !!o.row.repeat, location: o.row.location, onlineUrl: o.row.onlineUrl, visibility: o.row.visibility as PersonalVisibility, busy: o.row.busy },
+      })
+    }
   }
   // Public holidays (1.69.0): shaded days on every calendar.
   for (const h of await holidaysBetween(db, q.from, q.to)) {
@@ -185,10 +208,10 @@ export async function calendarEvents(db: Conn, me: Me, q: CalendarQuery, opts: {
   return sortEvents(out)
 }
 
-type Ev = Omit<CalendarEvent, 'away' | 'titleEn'> & Partial<Pick<CalendarEvent, 'away' | 'titleEn'>>
+type Ev = Omit<CalendarEvent, 'away' | 'titleEn' | 'personal'> & Partial<Pick<CalendarEvent, 'away' | 'titleEn' | 'personal'>>
 
 function sortEvents(list: Ev[]): CalendarEvent[] {
   return list
-    .map((e) => ({ ...e, away: e.away ?? null, titleEn: e.titleEn ?? null }))
+    .map((e) => ({ ...e, away: e.away ?? null, titleEn: e.titleEn ?? null, personal: e.personal ?? null }))
     .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.title.localeCompare(b.title)))
 }

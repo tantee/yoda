@@ -185,6 +185,7 @@ function onScroll() {
                 :key="i"
                 :card="card"
                 :message-id="m.id"
+                :personal-index="card.type === 'personal_entry' ? m.actions.slice(0, i).filter(a => a.type === 'personal_entry').length : undefined"
                 :proposal="card.type === 'proposal' ? proposals[card.proposalId] : undefined"
                 :can-decide="card.type === 'proposal' && decidable.includes(card.proposalId)"
                 :load-failure="card.type === 'proposal' && !proposals[card.proposalId] ? proposalsFailure : null"

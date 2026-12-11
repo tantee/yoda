@@ -75,6 +75,7 @@ export function timeRange(e: Pick<CalendarEvent, 'start' | 'end' | 'allDay'>): s
 /** The icon of each kind of calendar entry. */
 export const EVENT_ICON: Record<CalendarEvent['kind'], string> = {
   meeting: 'mdi-account-group-outline',
+  personal: 'mdi-account-clock-outline',
   due: 'mdi-flag-outline',
   train_departure: 'mdi-train',
   train_cutoff: 'mdi-lock-clock',

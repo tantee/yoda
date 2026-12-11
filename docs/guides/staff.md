@@ -1428,6 +1428,44 @@ side panel shows the time spent on it to its owner and the PM.
   tab, even for a topic they do not manage; the outcome stays with the topic's managers, and so does starting the
   AI's follow-ups (suggested actions and the decision record), which only a manager's minutes or outcome start.
 
+## Personal entries and the assistant (1.71)
+
+Your calendar also keeps your own appointments (นัดหมายส่วนตัว): a dentist, a school pick-up, a day off-site.
+
+- **Add one.** On **Calendar**, press **Personal entry**, or click a day and choose it. Give a title, a time (or *All
+  day*, over one or more days), and optionally a place or an online link (https), notes, a repeat (daily, weekly on
+  chosen days, or monthly on the same date, every 1–12, until a date or a number of times) and up to three reminders
+  (5 minutes to 1 day before; all-day entries count from 08:00). Reminders arrive like other notifications: on the web
+  always, and by LINE or Telegram if you linked them (**Notification settings → Personal entry reminders**).
+- **Private by default.** Only you see an entry. Colleagues looking for a time with you, and the meeting conflict
+  warning, see only *Busy*. Tick *Let colleagues see the title* to show its title there. Admins get no extra access.
+  An all-day entry is not busy unless you tick *Counts as busy*; a timed one is.
+- **On the calendar.** Personal entries have their own colour (dark blue) beside meetings, work, releases and away
+  days. The legend above the calendar names each colour; click a colour to hide or show that group. Your choice is
+  remembered in this browser. Click an entry to change or delete it. For a repeating entry, choose *This day only*,
+  *This and later ones* or *Every time*. Deleting *Every time* removes the whole repeat, including parts you split
+  off and days you changed on their own. *History* lists every change to the entry, whether you made it on the web or
+  through the assistant. Only you see the history.
+- **Limits.** An entry starts within the past year and the next five years. You can keep up to 1,000 entries (a
+  repeat counts once), and a repeat up to 200 days changed or removed on their own.
+- **Booking meetings.** *Find a time* and the conflict warning in the meeting dialog count your busy personal entries,
+  so a meeting is not suggested over your dentist.
+- **The assistant.** In your own chat (not in project chats), the assistant can:
+  - **add** an entry: "พรุ่งนี้บ่ายสองนัดหมอฟัน";
+  - **answer free time**: "สัปดาห์หน้าว่างวันไหนบ้าง";
+  - **move** an entry: "เลื่อนนัดวันศุกร์ไปเป็นสี่โมง";
+  - **cancel** an entry: "ยกเลิกนัดหมอฟัน";
+  - **summarise** your day or week.
+
+  It works out Thai dates and times ("บ่ายสอง", "สองทุ่ม", "วันศุกร์หน้า", "15 ม.ค.") in Bangkok time. When something
+  is unclear, it asks one question at a time: "สองโมง" could be 08:00 or 14:00, and "นัดวันศุกร์" could match two
+  entries. Nothing changes until you press **Confirm** on the card it shows. *Edit first* opens the entry form, and a
+  card is applied only once. On LINE or Telegram, the card is a message with a confirm button.
+  Your entries reach the AI only in your own chat, never in project knowledge.
+- **Other calendar apps.** A *My calendar* link (**Notification settings → My calendar in other apps**) can include
+  your personal entries if you tick *Include my personal entries*. Older links are unchanged. *Show only "busy"* still
+  hides every title.
+
 ## Overall status
 
 **Overall status** shows the health of every project you can see: work in progress, overdue items, open

@@ -1274,7 +1274,8 @@
       "coordinator": "AI coordinator: problems and daily digest",
       "action": "Follow-up actions from topics",
       "timesheet": "Timesheet reminders",
-      "meeting": "Meetings"
+      "meeting": "Meetings",
+      "personal": "Personal entry reminders"
     },
     "channels": {
       "email": "Email",
@@ -8221,7 +8222,8 @@
       "release": "Upcoming release",
       "action": "Meeting action",
       "away": "Away",
-      "holiday": "Holiday"
+      "holiday": "Holiday",
+      "personal": "Personal"
     },
     "away": "Away",
     "awayTitle": "My away days",
@@ -8263,7 +8265,17 @@
       "created": "Created {when}",
       "used": "Last used {when}",
       "neverUsed": "Never used",
-      "revoke": "Revoke"
+      "revoke": "Revoke",
+      "includePersonal": "Include my personal entries",
+      "withPersonal": "with personal entries"
+    },
+    "legend": "Show on the calendar",
+    "group": {
+      "meetings": "Meetings",
+      "personal": "Personal",
+      "work": "Work and due dates",
+      "releases": "Releases and trains",
+      "away": "Away"
     }
   },
   "meetings": {
@@ -8434,5 +8446,115 @@
       "everyone": "Everyone free"
     },
     "onHoliday": "This day is a holiday: {name}"
+  },
+  "personal": {
+    "add": "Personal entry",
+    "new": "New personal entry",
+    "edit": "Edit personal entry",
+    "private": "Private",
+    "privacyNote": "Only you see this. Others see only \"busy\"; admins do not see the details either.",
+    "titleLabel": "Title",
+    "titleMissing": "Give the entry a title",
+    "firstDay": "First day",
+    "lastDay": "Last day",
+    "timeInvalid": "The end must be after the start",
+    "notes": "Notes",
+    "notesHint": "Only you see these; the AI assistant reads them only in your own chat",
+    "reminders": "Remind me",
+    "remindersHint": "On the web, and LINE or Telegram if linked (up to 3; all-day entries count from 08:00)",
+    "reminderDays": "{n} d",
+    "busy": "Counts as busy",
+    "busyHint": "Used when finding meeting times and warning of clashes",
+    "visible": "Let colleagues see the title",
+    "visibleHint": "Unticked: colleagues see only \"busy\"",
+    "clashes": "Clashes with your other plans",
+    "repeating": "Repeats",
+    "delete": "Delete entry",
+    "deleteTitle": "Delete personal entry",
+    "deleteText": "Delete \"{title}\"?",
+    "repeat": {
+      "label": "Repeat",
+      "none": "Does not repeat",
+      "daily": "Daily",
+      "weekly": "Weekly",
+      "monthly": "Monthly (same date)",
+      "every": {
+        "daily": "Every … days",
+        "weekly": "Every … weeks",
+        "monthly": "Every … months"
+      },
+      "endMissing": "Give a last day, or 1–366 times",
+      "text": {
+        "daily": "Every {n} day(s)",
+        "weekly": "Every {n} week(s) on {days}",
+        "monthly": "Every {n} month(s) on day {day}",
+        "until": "until {date}",
+        "count": "{n} times"
+      }
+    },
+    "scope": {
+      "label": "Change a repeating entry",
+      "this": "This day only",
+      "following": "This and later ones",
+      "all": "Every time"
+    },
+    "field": {
+      "title": "title",
+      "allDay": "all day",
+      "startsAt": "start",
+      "endsAt": "end",
+      "location": "location",
+      "onlineUrl": "online link",
+      "notes": "notes",
+      "visibility": "visibility",
+      "busy": "busy",
+      "reminderMinutes": "reminders",
+      "repeat": "repeat",
+      "skipped": "skipped days",
+      "repeatUntil": "repeat end"
+    },
+    "history": {
+      "title": "History",
+      "none": "No history yet",
+      "via": {
+        "web": "on the web",
+        "chat": "by the AI assistant"
+      },
+      "created": "Created",
+      "updated": "Changed",
+      "deleted": "Deleted"
+    },
+    "errors": {
+      "time_range": "Too long (up to 7 days, or 60 days all day)",
+      "repeat_too_long": "A repeating entry must be shorter than its repeat",
+      "repeat_until": "The repeat's last day cannot be before the first",
+      "not_an_occurrence": "The entry is not on that day any more; reload the calendar",
+      "date_range": "An entry must start within the past year and the next five years",
+      "too_many_entries": "You already keep 1,000 personal entries; delete old ones to add more",
+      "series_too_big": "This repeat already has 200 days changed or removed on their own; change it as a whole, or end it and start a new one"
+    },
+    "card": {
+      "ready": {
+        "create": "The assistant prepared a personal entry",
+        "update": "The assistant prepared a move",
+        "delete": "The assistant prepared a cancellation"
+      },
+      "done": {
+        "create": "Entry saved",
+        "update": "Entry moved",
+        "delete": "Entry cancelled"
+      },
+      "confirmAction": {
+        "create": "Confirm",
+        "update": "Confirm move",
+        "delete": "Confirm cancel"
+      },
+      "confirm": "Confirm",
+      "edit": "Edit first",
+      "open": "View in calendar",
+      "reminders": "{n} reminder(s)",
+      "removes": "Removes {n} entries (the whole repeat, with parts split off and days changed on their own)"
+    },
+    "deleteAllHint": "Deletes every time of this entry, including parts split off and days changed on their own"
   }
 }

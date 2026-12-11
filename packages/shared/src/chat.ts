@@ -3,6 +3,7 @@ import { Attachment } from './knowledge.js'
 import { IntakeQuestionCard, IntakeSummaryCard } from './intake.js'
 import { ChatTrace } from './chat-agent.js'
 import { MeetingDraft } from './meetings.js'
+import { PersonalCardAction, PersonalEntryDraft, PersonalScope } from './personal-calendar.js'
 
 const uuid = z.string().uuid()
 
@@ -120,6 +121,31 @@ export const ActionCard = z.discriminatedUnion('type', [
     endsAt: z.string(),
     response: z.enum(['accepted', 'declined', 'tentative']),
     comment: z.string().max(500),
+    done: z.boolean(),
+  }),
+  /**
+   * A change to the person's own calendar the secretary prepared (นัดหมายส่วนตัว, 1.71.0): create, move or change, or
+   * delete an entry. Nothing is saved until the person taps ยืนยัน; `done` once saved, `entryId` then names the entry
+   * (the new one for a create or a split).
+   */
+  z.object({
+    type: z.literal('personal_entry'),
+    action: PersonalCardAction,
+    entryId: uuid.nullable(),
+    /** The occurrence's date on a repeating entry. */
+    occurrence: z.string().nullable(),
+    scope: PersonalScope,
+    /** The entry as it will be (create, update) or as it is (delete). */
+    draft: PersonalEntryDraft,
+    /** The entry before a change (update only). */
+    before: PersonalEntryDraft.nullable(),
+    /** One line per clash found when the card was made. */
+    conflicts: z.array(z.string()).max(20),
+    /**
+     * A delete of a repeat "every time" (1.71.0): the entries it removes, as they were when the card was made (the
+     * repeat, its parts split off and days made their own). Confirming deletes only these.
+     */
+    removes: z.array(uuid).max(1000).optional(),
     done: z.boolean(),
   }),
 ])

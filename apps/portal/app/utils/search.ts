@@ -28,6 +28,7 @@ export const NOTIFICATION_ICONS: Record<NotificationKind, string> = {
   action: 'mdi-arrow-right-bold-box-outline',
   timesheet: 'mdi-clock-edit-outline',
   meeting: 'mdi-calendar-account-outline',
+  personal: 'mdi-account-clock-outline',
 }
 
 /** True for a ⌘K / Ctrl K press (the search shortcut). */
