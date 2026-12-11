@@ -332,7 +332,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.71.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.72.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

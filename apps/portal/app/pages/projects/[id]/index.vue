@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { KnowledgeEntry, LiveEvent, MoveWorkItemsResult, Person, ProjectDetail, ProjectStatus, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
+import type { KnowledgeEntry, LiveEvent, MoveWorkItemsResult, Person, ProjectBotView, ProjectDetail, ProjectStatus, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
 import { debounceMax } from '~/utils/status'
 import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 
@@ -24,7 +24,7 @@ const statusError = ref('')
 const knowledgeTotal = ref<number | null>(null)
 /** Bumped by the overdue KPI: the work items tab turns its overdue filter on. */
 const overdueRequest = ref(0)
-const TABS = ['status', 'items', 'calendar', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'time'] as const
+const TABS = ['status', 'items', 'calendar', 'streams', 'releases', 'overview', 'repos', 'appUrls', 'infra', 'knowledge', 'ai', 'bot', 'time'] as const
 // Only staff reach project pages (a staff path), so the status tab is the default.
 const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
 const statusTab = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
@@ -124,8 +124,19 @@ async function load() {
   }
 }
 
+/** บอทโครงการ (1.72.0): a member opens its chat from the page's header when it is on. */
+const bot = ref<ProjectBotView | null>(null)
+async function loadBot() {
+  try {
+    bot.value = await api<ProjectBotView>(`/projects/${id}/bot`)
+  } catch {
+    bot.value = null
+  }
+}
+
 onMounted(() => {
   load()
+  loadBot()
   loadItems()
   loadStatus()
   loadKnowledgeTotal()
@@ -162,6 +173,14 @@ useLiveEvents((e) => {
       <PageHeader :title="projectName(project, locale)">
         <template #actions>
           <v-btn v-if="shared && movable.length" variant="tonal" color="primary" prepend-icon="mdi-folder-move-outline" data-testid="move-items" @click="moveOpen = true">{{ t('move.action') }}</v-btn>
+          <v-btn
+            v-if="bot?.canChat"
+            variant="tonal"
+            color="primary"
+            prepend-icon="mdi-robot-happy-outline"
+            :to="{ path: '/chat', query: { bot: id } }"
+            data-testid="project-bot-chat"
+          >{{ t('bot.chatWith', { name: bot.name }) }}</v-btn>
           <v-btn v-if="canCreate" color="primary" prepend-icon="mdi-plus" data-testid="new-work-item" @click="createOpen = true">{{ t('workItems.new') }}</v-btn>
         </template>
         <template #meta>
@@ -201,6 +220,7 @@ useLiveEvents((e) => {
               {{ t('projects.tabs.knowledge') }}<span v-if="knowledgeTotal !== null" class="count-pill ml-2">{{ knowledgeTotal }}</span>
             </v-tab>
             <v-tab value="ai" data-testid="tab-ai">{{ t('projects.tabs.ai') }}</v-tab>
+            <v-tab value="bot" data-testid="tab-bot">{{ t('projects.tabs.bot') }}</v-tab>
             <v-tab v-if="canManage" value="time" data-testid="tab-time">{{ t('projects.tabs.time') }}</v-tab>
           </v-tabs>
         </template>
@@ -267,6 +287,9 @@ useLiveEvents((e) => {
         <v-window-item value="ai">
           <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin" :can-tune="canManage" @changed="load" />
           <ProjectCoordinatorSettings v-if="tab === 'ai' && project.kind !== 'shared'" :project-id="id" />
+        </v-window-item>
+        <v-window-item value="bot">
+          <ProjectBotTab v-if="tab === 'bot'" :project-id="id" @changed="v => (bot = v)" />
         </v-window-item>
         <v-window-item v-if="canManage" value="time">
           <TimesheetProjectTab v-if="tab === 'time'" :project-id="id" />

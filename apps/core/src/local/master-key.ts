@@ -2,8 +2,9 @@ import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from 'n
 import { dirname } from 'node:path'
 import { and, eq, isNotNull, ne } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
-import { codeHostConnections, localAdmins, localRecoveryCodes, localSessions, settings, setupState } from '../db/schema.js'
+import { codeHostConnections, projectBots, localAdmins, localRecoveryCodes, localSessions, settings, setupState } from '../db/schema.js'
 import { codeHostAad } from '../code-hosts/connections.js'
+import { projectBotAad } from '../project-bots/service.js'
 import { checkCanary, encodeMasterKey, makeCanary, rewrapBlob, rewrapEnvelope, SecretDecryptError, type MasterKey } from '../settings/crypto.js'
 import type { SettingsStore } from '../settings/store.js'
 import { MasterKeyUnavailable, RECOVERY_CODE_COUNT, totpAad, type AdminRow } from './break-glass.js'
@@ -121,6 +122,59 @@ async function writeHosts(tx: Tx, sets: HostSet[]): Promise<void> {
   for (const { id, ...set } of sets) await tx.update(codeHostConnections).set(set).where(eq(codeHostConnections.id, id))
 }
 
+/** A bot row's re-wrapped fields (blob and key id columns, as `BOT_FIELDS` names them). */
+type BotSet = { projectId: string; [column: string]: Buffer | string }
+
+/** The project bots' sealed fields (1.72.0): the LINE OA's secret and token, the own Telegram bot's token and webhook secret. */
+const BOT_FIELDS = [
+  ['secret', 'oaSecretBlob', 'oaSecretKeyId'],
+  ['token', 'oaTokenBlob', 'oaTokenKeyId'],
+  ['tg_token', 'tgTokenBlob', 'tgTokenKeyId'],
+  ['tg_secret', 'tgSecretBlob', 'tgSecretKeyId'],
+] as const
+
+const botBlobs = (tx: Tx) =>
+  tx
+    .select({
+      projectId: projectBots.projectId,
+      oaSecretBlob: projectBots.oaSecretBlob,
+      oaSecretKeyId: projectBots.oaSecretKeyId,
+      oaTokenBlob: projectBots.oaTokenBlob,
+      oaTokenKeyId: projectBots.oaTokenKeyId,
+      tgTokenBlob: projectBots.tgTokenBlob,
+      tgTokenKeyId: projectBots.tgTokenKeyId,
+      tgSecretBlob: projectBots.tgSecretBlob,
+      tgSecretKeyId: projectBots.tgSecretKeyId,
+    })
+    .from(projectBots)
+    .for('update')
+
+/** Re-wraps the project bots' sealed fields under `to`, as `rewrapHosts` does. */
+function rewrapBots(rows: Awaited<ReturnType<typeof botBlobs>>, all: MasterKey[], to: MasterKey, unreadable: string[], onlyNot?: string): BotSet[] {
+  const out: BotSet[] = []
+  for (const b of rows) {
+    const set: BotSet = { projectId: b.projectId }
+    for (const [field, blobCol, keyCol] of BOT_FIELDS) {
+      const blob = b[blobCol]
+      const keyId = b[keyCol]
+      if (!blob || !keyId || (onlyNot && keyId === onlyNot)) continue
+      try {
+        const r = rewrapBlob(all, to, projectBotAad(b.projectId, field), blob, keyId)
+        Object.assign(set, { [blobCol]: r.blob, [keyCol]: r.keyId })
+      } catch (err) {
+        if (!(err instanceof SecretDecryptError)) throw err
+        unreadable.push(`project_bot:${b.projectId}:${field}`)
+      }
+    }
+    if (Object.keys(set).length > 1) out.push(set)
+  }
+  return out
+}
+
+async function writeBots(tx: Tx, sets: BotSet[]): Promise<void> {
+  for (const { projectId, ...set } of sets) await tx.update(projectBots).set(set as never).where(eq(projectBots.projectId, projectId))
+}
+
 /** Re-wraps everything under `to` (see the module comment). `dryRun` does every step, then rolls back. */
 export async function rotateMasterKey(
   deps: { db: Db; settings: SettingsStore },
@@ -161,9 +215,11 @@ export async function rotateMasterKey(
         }
       }
       const hosts = rewrapHosts(await hostBlobs(tx), all, to, unreadable)
+      const bots = rewrapBots(await botBlobs(tx), all, to, unreadable)
       if (unreadable.length) throw new RotationRefused('unreadable', unreadable)
 
       await writeHosts(tx, hosts)
+      await writeBots(tx, bots)
       for (const r of rewrapped) {
         await tx.update(settings).set({ keyId: r.keyId, wrappedDek: r.wrappedDek, dekNonce: r.dekNonce }).where(eq(settings.key, r.key))
       }
@@ -241,9 +297,11 @@ export async function finishRotation(deps: { db: Db; settings: SettingsStore }, 
       }
     }
     const hosts = rewrapHosts(await hostBlobs(tx), keys.all, keys.current, unreadable, keys.current.id)
+    const bots = rewrapBots(await botBlobs(tx), keys.all, keys.current, unreadable, keys.current.id)
     if (unreadable.length) throw new RotationRefused('unreadable', unreadable)
     await writeHosts(tx, hosts)
-    moved += hosts.length
+    await writeBots(tx, bots)
+    moved += hosts.length + bots.length
     await deps.settings.audit({ action: 'master_key.rotation_finished', actor, newValue: { previousKeyId: prev.id, moved }, result: 'ok' }, tx)
     return { previousKeyId: prev.id, moved }
   })
@@ -276,6 +334,21 @@ export async function resetLostMasterKey(
       await tx.update(codeHostConnections).set(clear as never).where(eq(codeHostConnections.id, h.id))
       if ('tokenBlob' in clear) dropped.push(`code_host:${h.slug}:token`)
       if ('webhookSecretBlob' in clear) dropped.push(`code_host:${h.slug}:webhook_secret`)
+    }
+    // Project bots' LINE OA and Telegram credentials sealed with the lost key: cleared (the bot settings ask for them again).
+    for (const b of await botBlobs(tx)) {
+      const clear: Record<string, null> = {}
+      for (const [field, blobCol, keyCol] of BOT_FIELDS) {
+        const keyId = b[keyCol]
+        if (!keyId || keyId === mk.id) continue
+        Object.assign(clear, { [blobCol]: null, [keyCol]: null })
+        dropped.push(`project_bot:${b.projectId}:${field}`)
+      }
+      if (!Object.keys(clear).length) continue
+      // A Telegram bot without its token is no longer the project's: its id is freed (another project, or the main
+      // bot, may then use it; PR #152 review), with what getMe said about it.
+      if ('tgTokenBlob' in clear || 'tgSecretBlob' in clear) Object.assign(clear, { tgBotId: null, tgUsername: null, tgName: null, tgCheckedAt: null, tgCheckResult: null })
+      await tx.update(projectBots).set(clear as never).where(eq(projectBots.projectId, b.projectId))
     }
     const totp = await tx
       .update(localAdmins)

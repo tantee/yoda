@@ -11,6 +11,7 @@ managers. In Yoda, AI writes the first draft of each step and you review, correc
 - [Work items and projects](#work-items-and-projects)
 - [Chat and the AI secretary](#chat-and-the-ai-secretary)
 - [Discussions and meeting agendas](#discussions-and-meeting-agendas)
+- [Project bots (1.72)](#project-bots-172)
 - [Overall status](#overall-status)
 - [Notification settings](#notification-settings)
 - [Runners](#runners)
@@ -1465,6 +1466,68 @@ Your calendar also keeps your own appointments (นัดหมายส่ว�
 - **Other calendar apps.** A *My calendar* link (**Notification settings → My calendar in other apps**) can include
   your personal entries if you tick *Include my personal entries*. Older links are unchanged. *Show only "busy"* still
   hides every title.
+
+## Project bots (1.72)
+
+A project can have its own assistant, the **project bot**: the AI secretary working in that one project only.
+Members ask it about the project's work, meetings, timesheet, calendar and knowledge, or send it a new request,
+without naming the project. It answers on the web, in LINE and Telegram groups and, optionally, through the
+project's own LINE Official Account or Telegram bot.
+
+![The project bot tab: status, settings, LINE groups and the project's LINE OA](../images/project-bot-settings-desktop.webp)
+
+- **Setting it up** (the project's PM or an admin): project page → **Project bot** tab. Switch it on, give it a
+  display name (empty: the project's name), an avatar (PNG, JPEG or WebP up to 256 KB; empty: the name's first
+  letter) and a greeting, and choose where it answers: the web chat, LINE groups through the Yoda account, the
+  project's own LINE OA, Telegram groups through the Yoda bot, and the project's own Telegram bot. Every change is in the project's timeline and the change log.
+- **Who can talk to it**: the project's members (and admins), signed in as themselves. It acts with each
+  person's own rights, never more, and follows the project's AI rules: *do not send to AI*, the AI budget, the
+  web search policy and what is marked confidential. It does not answer for other projects; asked about one, it
+  points to that project's bot or to the main Yoda assistant. Its timesheet and meeting tools are held to the
+  project too: it reads and logs only this project's time, meetings and members.
+- **In a group** everyone in the group reads the answer, and not all of them may be project staff. So there the bot
+  answers general questions only: it has no tools, shows no project details, names or confidential items, never
+  anyone's timesheet, calendar or tasks, and proposes nothing in anyone's name; it sees only what was just asked in
+  the group, never your private chat with it (your group questions have a conversation of their own, which the web
+  chat does not list). Ask it 1:1 (on the web or its own account) for the project's work.
+- **On the web**: **Chat with …** on the project page, or the **Project bots** section at the top of the chat
+  list. Each person has one conversation with each bot; **Start over** (or `/new` in LINE) closes it and starts
+  a new one. Runners asked from here work in the project.
+
+![Chatting with a project bot](../images/project-bot-chat-desktop.webp)
+
+- **LINE groups** (through the main Yoda LINE account; the admin has switched on chatting from LINE): add the
+  Yoda account to the group, then the PM types `/bind <project name>` in the group, or presses **One-time bind
+  code** on the tab and types the code (valid 15 minutes). In the group the bot answers only messages that
+  mention it (`@Yoda`) or start with *yoda* / *โยดา*, and only from members who linked their LINE to Yoda;
+  others get a link prompt. Each person's questions go to their own conversation with the bot. `/unbind` in the
+  group, **Unbind** on the tab, or removing the account from the group ends the binding. `/project` shows which
+  project a group is bound to. A group already bound to another project is moved only by someone who manages that
+  project too; otherwise its PM types `/unbind` first.
+- **The project's own LINE OA** (optional): create a Messaging API channel for the project in LINE Developers; an
+  **administrator** pastes its channel secret and channel access token on the tab (stored encrypted, never shown
+  again; saving asks for a recent sign-in) and copies the **Webhook URL** shown there into LINE Developers. The PM
+  sees the status only. Yoda checks the token with LINE. People who add the OA chat with the bot 1:1; groups the OA
+  joins belong to the project. Everyone links once on the OA itself: they send their usual link code to the OA (a
+  link to the main Yoda account does not count there, since whoever holds the OA's channel secret could pose as any
+  LINE user to it). Only Yoda administrators should have access to the OA's channel in LINE Developers.
+- **Telegram groups** (through the main Yoda Telegram bot; the admin has switched on chatting from Telegram): add
+  the Yoda bot to the group, then the PM types `/bind <project name>` or the one-time bind code, as for LINE. In the
+  group people type `/ask <question>` or reply to the bot's message; only members who linked Telegram to Yoda get
+  answers. `/unbind`, **Unbind** on the tab, or removing the bot ends the binding.
+- **The project's own Telegram bot** (optional): create a bot with **@BotFather** (`/newbot`); an **administrator**
+  pastes its token on the tab (stored encrypted, never shown again; saving asks for a recent sign-in). The main Yoda
+  bot's token, or a bot another project already uses, is refused: each project needs a bot of its own. Yoda checks the token and sets
+  the webhook itself, with a secret only it knows; the card shows the bot's @name and whether the webhook is set
+  (**Set the webhook again** after the portal's address changes; Telegram needs an HTTPS address reachable from the
+  internet). People who start the bot chat with it 1:1, and groups it is added to belong to the project. A person
+  linked to the main Yoda bot is recognised at once; anyone else sends their usual link code to the bot. For the bot
+  to see messages that mention it in groups, turn its privacy mode off (`/setprivacy` → Disable); `/ask` always works.
+  Notifications (reminders, approvals) still come from the main Yoda Telegram bot, as before.
+
+![The project's own Telegram bot card](../images/project-bot-telegram-desktop.webp)
+
+![The project bot on a phone](../images/project-bot-chat-mobile.webp)
 
 ## Overall status
 

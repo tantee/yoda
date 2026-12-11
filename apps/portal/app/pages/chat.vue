@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { ChatProgress, ComposerInfo, Conversation, ConversationSummary, IntakeView, Message, Project } from '@yoda/shared'
+import type { ChatProgress, ComposerInfo, Conversation, ConversationSummary, IntakeView, Message, MyProjectBot, Project } from '@yoda/shared'
+import { activeBot } from '~/utils/projectBots'
 import { activeProgress, progressFor, stopOnLeave } from '~/utils/chatAgent'
 import { useDisplay } from 'vuetify'
 import { applySent, isOwnKind, isSecretaryTyping, mergeLatest, mergeMessages, orderConversations, threadIcon } from '~/utils/chat'
@@ -159,6 +160,32 @@ async function loadConversations() {
   }
 }
 const searchSoon = debounced(loadConversations, 300)
+
+// บอทโครงการ (1.72.0): the project bots of the person's projects, each opening the person's chat with it.
+const bots = ref<MyProjectBot[]>([])
+const openBotId = computed(() => activeBot(bots.value, selected.value))
+const selectedBot = computed(() => (selected.value?.bot ? bots.value.find(b => b.projectId === selected.value!.bot!.projectId) ?? null : null))
+async function loadBots() {
+  if (!me.value?.isStaff) return
+  try {
+    bots.value = await api<MyProjectBot[]>('/me/project-bots')
+  } catch {
+    // the section just stays as it was
+  }
+}
+async function openBot(projectId: string, restart = false) {
+  try {
+    const { conversationId } = await api<{ conversationId: string }>(`/projects/${projectId}/bot/conversation${restart ? '/restart' : ''}`, { method: 'POST' })
+    search.value = ''
+    showArchived.value = false
+    await Promise.all([loadConversations(), loadBots()])
+    if (restart) selectedId.value = null
+    await selectConversation(conversationId)
+  } catch (e) {
+    loadError.value = t(errorKey(e))
+  }
+}
+const restartingBot = ref(false)
 watch(search, () => searchSoon())
 watch(showArchived, () => void loadConversations())
 
@@ -189,7 +216,7 @@ async function patchConversation(c: Conversation, body: Record<string, unknown>)
 }
 const pin = (c: Conversation, pinned: boolean) => patchConversation(c, { pinned })
 const archive = (c: Conversation, archived: boolean) => patchConversation(c, { archived })
-const clearFocus = () => selected.value && patchConversation(selected.value, { focusProjectId: null })
+const clearFocus = () => selected.value && !selected.value.bot && patchConversation(selected.value, { focusProjectId: null })
 
 const renaming = ref<Conversation | null>(null)
 const renameText = ref('')
@@ -286,7 +313,10 @@ function onSent(m: Message) {
 }
 
 const latestSoon = debounced(loadLatest)
-const conversationsSoon = debounced(loadConversations)
+const conversationsSoon = debounced(() => {
+  void loadConversations()
+  void loadBots()
+})
 const proposalsSoon = debounced(refreshProposals)
 const intakeSoon = debounced(loadIntake)
 const summarySoon = debounced(loadSummary, 1500)
@@ -320,8 +350,10 @@ useLiveEvents((e) => {
 const agentOpen = ref(false)
 const agentProjects = ref<{ id: string; name: string }[]>([])
 const canAskRunner = computed(() => !!me.value?.isStaff && !!selected.value && ['personal', 'intake', 'project'].includes(selected.value.kind))
+/** The project a runner task from here works in: the thread's, or the project bot's. */
+const agentProjectId = computed(() => (selected.value?.kind === 'project' ? selected.value.projectId : (selected.value?.bot?.projectId ?? null)))
 async function openAgent() {
-  if (selected.value?.kind !== 'project' && !agentProjects.value.length) {
+  if (!agentProjectId.value && !agentProjects.value.length) {
     try {
       const list = await api<Project[]>('/projects')
       agentProjects.value = list.filter(p => p.status === 'active' && !p.noAi).map(p => ({ id: p.id, name: p.name }))
@@ -341,9 +373,12 @@ onMounted(async () => {
   }, 1000)
   try {
     const personal = await api<Conversation>('/conversations/personal')
-    await loadConversations()
+    await Promise.all([loadConversations(), loadBots()])
     const wanted = typeof route.query.c === 'string' ? route.query.c : null
-    await selectConversation(conversations.value.some(c => c.id === wanted) ? wanted! : personal.id)
+    // `?bot=<project>`: the project page's "chat with the bot" button.
+    const bot = typeof route.query.bot === 'string' ? route.query.bot : null
+    if (bot) await openBot(bot)
+    else await selectConversation(conversations.value.some(c => c.id === wanted) ? wanted! : personal.id)
   } catch (e) {
     loadError.value = t(errorKey(e))
   } finally {
@@ -369,6 +404,9 @@ onBeforeUnmount(() => {
           :conversations="conversations"
           :selected-id="selectedId"
           :busy="creating"
+          :bots="bots"
+          :active-bot="openBotId"
+          @bot="openBot"
           @select="selectConversation"
           @create="createConversation"
           @rename="rename"
@@ -391,10 +429,22 @@ onBeforeUnmount(() => {
             <v-badge v-if="otherUnread > 0" dot color="primary"><v-icon icon="mdi-forum-outline" /></v-badge>
             <v-icon v-else icon="mdi-forum-outline" />
           </v-btn>
-          <v-icon v-if="selected" :icon="threadIcon(selected.kind)" size="18" aria-hidden="true" />
+          <ProjectBotAvatar v-if="selected?.bot" :name="selected.bot.name" :url="selected.bot.avatarUrl" :size="28" />
+          <v-icon v-else-if="selected" :icon="threadIcon(selected.kind)" size="18" aria-hidden="true" />
           <h2 class="pane-head__title text-subtitle-2">{{ selectedTitle }}</h2>
           <v-chip
-            v-if="selected && own && selected.focusProject"
+            v-if="selected?.bot"
+            size="small"
+            variant="tonal"
+            color="primary"
+            prepend-icon="mdi-lock-outline"
+            class="pane-head__focus"
+            :to="`/projects/${selected.bot.projectId}?tab=bot`"
+            :title="t('chat.bot.boundHint')"
+            data-testid="bot-chip"
+          >{{ selected.focusProject?.name ?? selected.bot.name }}</v-chip>
+          <v-chip
+            v-else-if="selected && own && selected.focusProject"
             size="small"
             variant="tonal"
             color="primary"
@@ -407,6 +457,17 @@ onBeforeUnmount(() => {
             @click:close="clearFocus"
           >{{ selected.focusProject.name }}</v-chip>
           <v-spacer />
+          <v-btn
+            v-if="selected?.bot"
+            icon="mdi-restart"
+            variant="text"
+            size="small"
+            density="comfortable"
+            :aria-label="t('chat.bot.restart')"
+            :title="t('chat.bot.restart')"
+            data-testid="bot-restart"
+            @click="restartingBot = true"
+          />
           <v-btn
             v-if="selected && own"
             icon="mdi-pencil-outline"
@@ -451,7 +512,10 @@ onBeforeUnmount(() => {
             @confirm-intake="confirmIntake"
             @edit-intake="editIntake"
           >
-            <template v-if="own" #empty>
+            <template v-if="own && selected.bot" #empty>
+              <EmptyState :title="t('chat.bot.emptyTitle', { name: selected.bot.name })" :text="selectedBot?.greeting || t('chat.bot.emptyHint', { project: selected.focusProject?.name ?? selected.bot.name })" icon="mdi-robot-happy-outline" data-testid="bot-empty" />
+            </template>
+            <template v-else-if="own" #empty>
               <EmptyState wisdom="empty" :title="t('chat.emptyAssistant')" :text="t('chat.emptyAssistantHint')" icon="mdi-robot-outline" data-testid="chat-empty">
                 <div class="d-flex flex-wrap justify-center ga-2">
                   <v-chip v-for="k in suggestions" :key="k" size="small" variant="outlined" prepend-icon="mdi-lightbulb-on-outline">{{ t(k) }}</v-chip>
@@ -465,8 +529,8 @@ onBeforeUnmount(() => {
           <AgentTaskDialog
             v-if="canAskRunner"
             v-model="agentOpen"
-            :project-id="selected.kind === 'project' ? selected.projectId : null"
-            :projects="selected.kind === 'project' ? undefined : agentProjects"
+            :project-id="agentProjectId"
+            :projects="agentProjectId ? undefined : agentProjects"
             :conversation-id="selected.id"
             @created="loadLatest"
           />
@@ -499,6 +563,9 @@ onBeforeUnmount(() => {
         :conversations="conversations"
         :selected-id="selectedId"
         :busy="creating"
+        :bots="bots"
+        :active-bot="openBotId"
+        @bot="openBot"
         @select="selectConversation"
         @create="createConversation"
         @rename="rename"
@@ -506,6 +573,13 @@ onBeforeUnmount(() => {
         @archive="archive"
       />
     </v-navigation-drawer>
+    <ConfirmDialog
+      v-model="restartingBot"
+      :title="t('chat.bot.restartTitle')"
+      :text="t('chat.bot.restartText')"
+      :confirm-label="t('chat.bot.restart')"
+      @confirm="restartingBot = false; selected?.bot && openBot(selected.bot.projectId, true)"
+    />
     <v-dialog :model-value="!!renaming" max-width="420" @update:model-value="v => !v && (renaming = null)">
       <v-card :title="t('chat.list.renameTitle')">
         <v-card-text>

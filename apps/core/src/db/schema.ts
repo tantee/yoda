@@ -21,6 +21,9 @@ import {
   vector,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
+
+/** Binary columns (sealed secrets, small images). */
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
 import {
   AccountType,
   AttendeeRole,
@@ -1012,8 +1015,23 @@ export const conversations = pgTable(
     /** The newest message seq the summary covers (0: none). */
     summaryUptoSeq: bigint('summary_upto_seq', { mode: 'number' }).notNull().default(0),
     summaryAt: timestamp('summary_at', { withTimezone: true }),
+    /**
+     * A conversation with a project bot (1.72.0): personal, bound to this project for good (no focus change, no
+     * project detection). One open (not archived) per person and project.
+     */
+    botProjectId: uuid('bot_project_id').references((): AnyPgColumn => projects.id, { onDelete: 'cascade' }),
+    /**
+     * A project bot's group conversation (PR #152 review): the group's route key (`g:<group>`, `oa:<project>:g:<group>`,
+     * `tg:g:<chat>`, `tgb:<project>:g:<chat>`). A person's questions in a group never share their private conversation
+     * with the bot (history, the answered check and delivery stay apart). Null: the private one.
+     */
+    botGroup: text('bot_group'),
   },
   (t) => [
+    uniqueIndex('conversations_bot_open_unique')
+      .on(t.ownerId, t.botProjectId, sql`coalesce(${t.botGroup}, '')`)
+      .where(sql`${t.botProjectId} is not null and ${t.archivedAt} is null`),
+    check('conversations_bot_kind_check', sql`${t.botProjectId} is null or ${t.kind} = 'personal'`),
     check('conversations_kind_check', sql`${t.kind} in (${list(ConversationKind.options)})`),
     check(
       'conversations_scope_ids_check',
@@ -2568,11 +2586,25 @@ export const channelLinks = pgTable(
 export const channelChatBatches = pgTable(
   'channel_chat_batches',
   {
+    /** The flush job's id (1.72.0; before, the person id). */
+    id: uuid('id').notNull().defaultRandom().unique(),
     personId: uuid('person_id')
-      .primaryKey()
+      .notNull()
       .references(() => people.id, { onDelete: 'cascade' }),
+    /**
+     * Which chat the batch came from (1.72.0): '' for the person's own chat with the main account; `g:<group>` for a
+     * LINE group bound to a project; `oa:<project>` and `oa:<project>:g:<group>` for a project's own LINE OA.
+     */
+    route: text('route').notNull().default(''),
     channel: text('channel').notNull(),
+    /** Where replies go: the person's chat, or the LINE group. */
     externalId: text('external_id').notNull(),
+    /** The sender's LINE user id when the replies go to a group (null: `external_id`). */
+    senderExternalId: text('sender_external_id'),
+    /** The project bot the batch is for (its conversation), null for the main assistant. */
+    botProjectId: uuid('bot_project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    /** The project whose own LINE OA received the batch (its credentials answer), null for the main account. */
+    oaProjectId: uuid('oa_project_id').references(() => projects.id, { onDelete: 'cascade' }),
     conversationId: uuid('conversation_id')
       .notNull()
       .references(() => conversations.id, { onDelete: 'cascade' }),
@@ -2586,7 +2618,124 @@ export const channelChatBatches = pgTable(
     replyToken: text('reply_token'),
     replyTokenAt: timestamp('reply_token_at', { withTimezone: true }),
   },
-  (t) => [check('channel_chat_batches_channel_check', sql`${t.channel} in ('line', 'telegram')`)],
+  (t) => [primaryKey({ columns: [t.personId, t.route] }), check('channel_chat_batches_channel_check', sql`${t.channel} in ('line', 'telegram')`)],
+)
+
+/**
+ * Project bots (บอทโครงการ, 1.72.0): one row per project whose PM or an admin set one up. The OA's channel secret
+ * and access token are sealed with the settings master key (AAD `project_bot:<project>:<field>`), never returned.
+ */
+export const projectBots = pgTable('project_bots', {
+  projectId: uuid('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  enabled: boolean('enabled').notNull().default(false),
+  displayName: text('display_name'),
+  greeting: text('greeting'),
+  avatar: bytea('avatar'),
+  avatarType: text('avatar_type'),
+  avatarVersion: integer('avatar_version').notNull().default(0),
+  web: boolean('web').notNull().default(true),
+  lineGroups: boolean('line_groups').notNull().default(true),
+  lineOa: boolean('line_oa').notNull().default(false),
+  /** The secret part of the OA's webhook URL (`/webhooks/line/projects/<key>`): random, never derived from the project. */
+  oaWebhookKey: text('oa_webhook_key').unique(),
+  oaSecretBlob: bytea('oa_secret_blob'),
+  oaSecretKeyId: text('oa_secret_key_id'),
+  oaTokenBlob: bytea('oa_token_blob'),
+  oaTokenKeyId: text('oa_token_key_id'),
+  /** From LINE's bot info after a check: the OA's user id (webhook `destination`), basic id and name. */
+  oaBotUserId: text('oa_bot_user_id'),
+  oaBasicId: text('oa_basic_id'),
+  oaDisplayName: text('oa_display_name'),
+  oaCheckedAt: timestamp('oa_checked_at', { withTimezone: true }),
+  oaCheckResult: text('oa_check_result'),
+  /** Groups bound through the main Yoda Telegram bot (`/bind`, a `BIND-` code), and the project's own Telegram bot. */
+  telegramGroups: boolean('telegram_groups').notNull().default(true),
+  telegramBot: boolean('telegram_bot').notNull().default(false),
+  /** The secret part of the own bot's webhook URL (`/webhooks/telegram/projects/<key>`). */
+  tgWebhookKey: text('tg_webhook_key').unique(),
+  /** The own bot's token (BotFather) and the `secret_token` Yoda gave `setWebhook`, both sealed. */
+  tgTokenBlob: bytea('tg_token_blob'),
+  tgTokenKeyId: text('tg_token_key_id'),
+  tgSecretBlob: bytea('tg_secret_blob'),
+  tgSecretKeyId: text('tg_secret_key_id'),
+  /** From `getMe` after a check: the bot's id, @username and name. One project per bot (PR #152 review). */
+  tgBotId: text('tg_bot_id').unique(),
+  tgUsername: text('tg_username'),
+  tgName: text('tg_name'),
+  /** When the token was last checked and the webhook registered, and the result (`ok`, `auth_rejected`, `webhook_failed`, ...). */
+  tgCheckedAt: timestamp('tg_checked_at', { withTimezone: true }),
+  tgCheckResult: text('tg_check_result'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: uuid('updated_by').references(() => people.id, { onDelete: 'set null' }),
+})
+
+/**
+ * LINE groups (and multi-person chats) and Telegram groups bound to a project through the main Yoda account of
+ * that channel. LINE ids (`C…`, `R…`) and Telegram chat ids (negative numbers) never collide.
+ */
+export const projectBotGroups = pgTable(
+  'project_bot_groups',
+  {
+    groupId: text('group_id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    channel: text('channel').notNull().default('line'),
+    kind: text('kind').notNull(),
+    name: text('name'),
+    boundBy: uuid('bound_by').references(() => people.id, { onDelete: 'set null' }),
+    boundAt: timestamp('bound_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('project_bot_groups_project_idx').on(t.projectId),
+    check('project_bot_groups_kind_check', sql`${t.kind} in ('group', 'room')`),
+    check('project_bot_groups_channel_check', sql`${t.channel} in ('line', 'telegram')`),
+  ],
+)
+
+/** One-time codes (`BIND-XXXXXXXX`, 15 minutes) a PM types in a LINE group to bind it to the project. */
+export const projectBotBindCodes = pgTable(
+  'project_bot_bind_codes',
+  {
+    code: text('code').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+  },
+  (t) => [index('project_bot_bind_codes_project_idx').on(t.projectId)],
+)
+
+/**
+ * A person's account as a project's own LINE OA or Telegram bot sees it (1.72.0), linked with the person's usual
+ * `LINK-` code sent to that account. LINE user ids are per provider: an OA under the main account's provider sees
+ * the same id (the person's `channel_links` row works), one under another provider another id. Telegram user ids
+ * are the same for every bot, so a person linked to the main Yoda bot needs no row here.
+ */
+export const projectBotLinks = pgTable(
+  'project_bot_links',
+  {
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    channel: text('channel').notNull(),
+    externalId: text('external_id').notNull(),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    linkedAt: timestamp('linked_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.channel, t.externalId] }),
+    unique('project_bot_links_person_unique').on(t.projectId, t.channel, t.personId),
+    check('project_bot_links_channel_check', sql`${t.channel} in ('line', 'telegram')`),
+  ],
 )
 
 /**
@@ -2742,7 +2891,6 @@ export const notificationDeliveries = pgTable(
   ],
 )
 
-const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
 const inet = customType<{ data: string }>({ dataType: () => 'inet' })
 
 /**

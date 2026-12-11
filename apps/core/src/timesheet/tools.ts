@@ -4,7 +4,7 @@ import { and, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpError } from '../auth/plugin.js'
 import type { Db } from '../db/client.js'
-import { projects, tasks, timeEntries, workItems } from '../db/schema.js'
+import { agendas, projects, tasks, timeEntries, workItems } from '../db/schema.js'
 import { ToolRefusal, type PendingAction } from '../secretary/tools.js'
 import { addDays, createEntries, daysBetween, deleteEntry, editableFrom, loadEntries, noAiAgendas, precheckEntries, taskLabels, timesheetSettings, today, updateEntry, type NewEntry } from './service.js'
 import { suggestionsFor } from './suggestions.js'
@@ -57,12 +57,26 @@ export const roundMinutes = (m: number): number => Math.max(5, Math.round(m / 5)
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
+/** The refusal for a row, link or read outside a project bot's project. */
+export const OTHER_PROJECT = 'This conversation is about one project only: rows of other projects are not read or changed here. The person can use the timesheet page or the main Yoda chat.'
+
+/** Each of `agendaIds`'s project (null: a department meeting). */
+export async function agendaProjects(db: Db, agendaIds: (string | null)[]): Promise<Map<string, string | null>> {
+  const ids = [...new Set(agendaIds.filter((x): x is string => !!x))]
+  if (!ids.length) return new Map()
+  const rows = await db.select({ id: agendas.id, projectId: agendas.projectId }).from(agendas).where(inArray(agendas.id, ids))
+  return new Map(rows.map((r) => [r.id, r.projectId]))
+}
+
 /**
  * The secretary's timesheet tools (บันทึกงาน, §3.2, §6): staff, the person's own conversation only, own rows only,
  * never a "do not send to AI" project. Rows are saved with the reply (D3: at once, with an undo card).
+ * `projectId` (a project bot's conversation, PR #152 review): hard-scoped to that project in code, not only by the
+ * prompt: only its rows are read, every new row is filed to it, and rows or links of another project are refused.
  */
-export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], ctx: { thai: boolean }): Promise<ToolSet> {
+export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], ctx: { thai: boolean; projectId?: string | null }): Promise<ToolSet> {
   if (!me.isStaff) return {}
+  const only = ctx.projectId ?? null
   let asked = false
   // Projects marked "do not send to AI": rows on them never reach the model.
   const noAi = new Set((await db.select({ id: projects.id }).from(projects).where(eq(projects.noAi, true))).map((r) => r.id))
@@ -71,6 +85,12 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
   async function visibleToAi<T extends { projectId: string | null; agendaId: string | null }>(rows: T[]): Promise<T[]> {
     const withheld = await noAiAgendas(db, rows.map((r) => r.agendaId))
     return rows.filter((r) => !(r.projectId && hiddenProject(r.projectId)) && !(r.agendaId && withheld.has(r.agendaId)))
+  }
+  /** Rows (or suggestions) of the scoped project only: on it, or on one of its meetings. Unscoped: all. */
+  async function inScope<T extends { projectId: string | null; agendaId: string | null }>(rows: T[]): Promise<T[]> {
+    if (!only) return rows
+    const meeting = await agendaProjects(db, rows.map((r) => r.agendaId))
+    return rows.filter((r) => (r.projectId ? r.projectId === only : !!r.agendaId && meeting.get(r.agendaId) === only))
   }
 
   /** The person's own open tasks and the ones that moved in the last two weeks, in projects the AI may see. */
@@ -81,7 +101,7 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
       .from(tasks)
       .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
       .innerJoin(projects, eq(projects.id, tasks.projectId))
-      .where(and(eq(tasks.assigneeId, me.id), eq(projects.noAi, false), or(inArray(tasks.state, [...ACTIVE_TASK_STATES]), gte(tasks.updatedAt, since))))
+      .where(and(eq(tasks.assigneeId, me.id), eq(projects.noAi, false), only ? eq(projects.id, only) : undefined, or(inArray(tasks.state, [...ACTIVE_TASK_STATES]), gte(tasks.updatedAt, since))))
       .orderBy(desc(tasks.updatedAt))
       .limit(25)
     const labels = await taskLabels(db, rows.map((r) => r.taskId))
@@ -101,8 +121,8 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
           date: day,
           today: today(),
           editableFrom: editableFrom(s),
-          logged: (await visibleToAi(logged)).map((e) => ({ id: e.id, minutes: e.minutes, category: e.category, description: e.description, project: e.projectName, workItem: e.workItemTitle, task: e.taskLabel })),
-          suggestions: (await suggestionsFor(db, me, day, { ai: true })).map((x) => ({
+          logged: (await inScope(await visibleToAi(logged))).map((e) => ({ id: e.id, minutes: e.minutes, category: e.category, description: e.description, project: e.projectName, workItem: e.workItemTitle, task: e.taskLabel })),
+          suggestions: (await inScope(await suggestionsFor(db, me, day, { ai: true }))).map((x) => ({
             kind: x.kind,
             projectId: x.projectId,
             project: x.projectName,
@@ -157,7 +177,14 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
           .max(10),
       }),
       execute: guard(async ({ entries }) => {
-        const rows: NewEntry[] = entries.map((e) => ({ ...e, minutes: roundMinutes(e.minutes), source: 'chat' }))
+        if (only) {
+          // A project bot files every row to its project; a link elsewhere (or another project's meeting) is refused.
+          if (entries.some((e) => e.projectId && e.projectId !== only)) throw new ToolRefusal(OTHER_PROJECT)
+          const meeting = await agendaProjects(db, entries.map((e) => e.agendaId ?? null))
+          if (entries.some((e) => e.agendaId && meeting.get(e.agendaId) !== only)) throw new ToolRefusal(OTHER_PROJECT)
+        }
+        // The task's and work item's project must then be this one too (precheckEntries: invalid_link).
+        const rows: NewEntry[] = entries.map((e) => ({ ...e, ...(only && { projectId: only }), minutes: roundMinutes(e.minutes), source: 'chat' }))
         await precheckEntries(db, me, rows, { ai: true })
         pending.push(async (wctx) => {
           const ids = await createEntries(wctx.tx, me, rows, { ai: true })
@@ -192,7 +219,14 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
         // Own rows only, even for an administrator (corrections of others' rows happen on the web, audited).
         if (!row || row.personId !== me.id) throw new ToolRefusal("Not found among the person's own rows.")
         if (!(await visibleToAi([row])).length) throw new ToolRefusal('That row belongs to a project or meeting marked "do not send to AI"; the person can change it on the timesheet page.')
-        const fix = { ...patch, ...(patch.minutes !== undefined && { minutes: roundMinutes(patch.minutes) }) }
+        // A project bot changes its project's rows only, and never moves one out of it.
+        if (only && (!(await inScope([row])).length || (patch.projectId !== undefined && patch.projectId !== only))) throw new ToolRefusal(OTHER_PROJECT)
+        const fix = {
+          ...patch,
+          ...(patch.minutes !== undefined && { minutes: roundMinutes(patch.minutes) }),
+          // A new task or work item link must be in the scoped project (checked as invalid_link).
+          ...(only && (patch.taskId || patch.workItemId) && { projectId: only }),
+        }
         pending.push(async (wctx) => {
           if (remove) await deleteEntry(wctx.tx, me, entryId, { ai: true })
           else await updateEntry(wctx.tx, me, entryId, fix, { ai: true })
@@ -208,7 +242,7 @@ export async function timesheetTools(db: Db, me: Me, pending: PendingAction[], c
       execute: guard(async ({ from, to }) => {
         const days = daysBetween(from, to)
         if (days < 0 || days > 62) throw new ToolRefusal('Ask for 62 days or fewer.')
-        const rows = await visibleToAi(await loadEntries(db, me, and(eq(timeEntries.personId, me.id), gte(timeEntries.date, from), lte(timeEntries.date, to))!))
+        const rows = await inScope(await visibleToAi(await loadEntries(db, me, and(eq(timeEntries.personId, me.id), gte(timeEntries.date, from), lte(timeEntries.date, to))!)))
         const perDay = new Map<string, number>()
         const perProject = new Map<string, number>()
         for (const e of rows) {

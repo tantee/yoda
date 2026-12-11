@@ -79,7 +79,8 @@
       "streams": "Streams",
       "releases": "Releases",
       "time": "Time",
-      "calendar": "Calendar"
+      "calendar": "Calendar",
+      "bot": "Project bot"
     },
     "list": {
       "active": "Active",
@@ -309,7 +310,10 @@
       "repos_pending": "Not yet: these repositories have no merge request: {repos} (open one, or say why it needs no change)",
       "repo_has_mr": "This repository has a merge request: it can't be taken out of the plan",
       "code_step_passed": "This work is past its code step: send it back to the code step before adding a repository to the plan"
-    }
+    },
+    "adminOnly": "Only an administrator can do this.",
+    "botConversationOpen": "You already have an open chat with this bot: archive it first to bring this one back.",
+    "changedMeanwhile": "Someone changed this at the same time. Reload and try again."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -814,7 +818,11 @@
     "project": {
       "agent_write_changed": "Repositories runner tasks may change were updated",
       "infra_policy_changed": "Infrastructure change policy changed",
-      "coordinator_changed": "AI coordinator settings changed"
+      "coordinator_changed": "AI coordinator settings changed",
+      "bot_changed": "Project bot settings changed",
+      "bot_oa_changed": "Project bot LINE OA credentials changed",
+      "bot_group_bound": "LINE group bound to the project bot",
+      "bot_group_unbound": "LINE group unbound from the project bot"
     },
     "infra": {
       "change": {
@@ -1236,7 +1244,9 @@
       "unarchive": "Unarchive",
       "showArchived": "Show archived chats",
       "renameTitle": "Rename chat",
-      "name": "Chat name"
+      "name": "Chat name",
+      "bots": "Project bots",
+      "botOf": "Project bot"
     },
     "summary": {
       "title": "Earlier summary",
@@ -1252,7 +1262,15 @@
     "retry": "Try again",
     "newTopicHint": "This looks like a new topic, so I answered without the earlier messages. A new conversation keeps topics apart.",
     "newTopicStart": "Start a new conversation",
-    "failureLog": "Open the error log"
+    "failureLog": "Open the error log",
+    "bot": {
+      "boundHint": "This chat is about this project only. Open the project bot settings.",
+      "restart": "Start over",
+      "restartTitle": "Start over with the project bot?",
+      "restartText": "The current conversation is archived (still searchable) and a new one starts. LINE messages to this bot go to the new one.",
+      "emptyTitle": "Chat with {name}",
+      "emptyHint": "Everything here is about {project}: ask about its work, requests, meetings or knowledge. You never have to name the project."
+    }
   },
   "notifications": {
     "title": "Notifications",
@@ -2510,7 +2528,8 @@
       "httpsRequired": "Plain http works only on this machine (localhost, 127.0.0.1, ::1): nobody could sign in. Use an https address.",
       "rateLimited": "Too many attempts. Try again in {s} seconds.",
       "secretsUnavailable": "Secrets cannot be saved: the master key is not usable. See Security.",
-      "dirty": "{n} unsaved changes"
+      "dirty": "{n} unsaved changes",
+      "telegramBotInUseByProject": "A project already uses this bot as its own project bot. Use another bot here, or remove it from that project's bot tab first."
     },
     "warning": {
       "unpriced_model": "{name}: this model has no price, so its cost is not counted against budgets",
@@ -8556,5 +8575,135 @@
       "removes": "Removes {n} entries (the whole repeat, with parts split off and days changed on their own)"
     },
     "deleteAllHint": "Deletes every time of this entry, including parts split off and days changed on their own"
+  },
+  "bot": {
+    "on": "On",
+    "off": "Off",
+    "about": "An assistant that works only in {project}: its members ask it on the web, in LINE or in Telegram without naming the project.",
+    "chatWith": "Chat with {name}",
+    "openChat": "Open chat",
+    "noAi": "This project is marked \"do not send to AI\": the bot cannot answer anything until that changes.",
+    "archived": "The project is archived: the bot does not answer.",
+    "offNote": "The project's PM has not turned the bot on yet.",
+    "rights": "The bot acts as the person who writes, with their own permissions, and follows the project's AI rules (do not send to AI, budget, sensitive items). Only project members get answers.",
+    "settings": "Bot settings",
+    "enabled": "Status",
+    "enabledLabel": "Turn the project bot on",
+    "displayName": "Display name",
+    "displayNameHint": "Empty: the project name.",
+    "avatar": {
+      "label": "Avatar",
+      "pick": "Choose image",
+      "remove": "Remove",
+      "hint": "PNG, JPEG or WebP, up to 256 KB. Empty: the name's initial.",
+      "type": "Choose a PNG, JPEG or WebP image.",
+      "size": "The image must be 256 KB or smaller."
+    },
+    "greeting": "Greeting",
+    "greetingPlaceholder": "e.g. Hi, ask me anything about the lab system",
+    "greetingHint": "Shown in an empty chat, when someone starts the project's LINE OA or Telegram bot, and when a group is bound.",
+    "channels": "Where it answers",
+    "channel": {
+      "web": "Web",
+      "lineGroups": "LINE groups ({n})",
+      "lineOa": "Project LINE OA",
+      "webLabel": "Web chat",
+      "webHint": "Members open the project chat from this page or the chat list.",
+      "lineGroupsLabel": "LINE groups through the Yoda account",
+      "lineGroupsHint": "A PM binds a LINE group that has the Yoda account in it; mentions of Yoda there go to this bot.",
+      "lineOaLabel": "The project's own LINE Official Account",
+      "lineOaHint": "A separate LINE OA for this project: its 1:1 chats and groups all go to this bot.",
+      "telegramGroups": "Telegram groups ({n})",
+      "telegramBot": "Project Telegram bot",
+      "telegramGroupsLabel": "Telegram groups through the Yoda bot",
+      "telegramGroupsHint": "A PM binds a Telegram group that has the Yoda bot in it; /ask questions there go to this bot.",
+      "telegramBotLabel": "The project's own Telegram bot",
+      "telegramBotHint": "A separate Telegram bot for this project (made with BotFather): its 1:1 chats and groups all go to this bot."
+    },
+    "saved": "Saved",
+    "groups": {
+      "title": "LINE groups",
+      "unavailable": "LINE chat is not set up on the main Yoda account yet (an administrator turns it on in System settings).",
+      "step1": "Add the Yoda LINE account to the group.",
+      "step2": "The project's PM types {cmd} in the group, or a one-time code from here.",
+      "step3": "People mention {'@'}Yoda (or start with \"yoda\") to ask. Only members linked to Yoda get answers; /unbind ends it.",
+      "code": "One-time bind code",
+      "codeHint": "Type it in the group; valid until {at}.",
+      "none": "No group is bound yet.",
+      "unnamed": "Group {id}",
+      "boundBy": "Bound by {name}, {at}",
+      "unbind": "Unbind",
+      "unbindTitle": "Unbind this group?",
+      "unbindText": "The bot stops answering in the group. The group's messages stay in each person's project chat.",
+      "titleTelegram": "Telegram groups",
+      "titleBoth": "LINE and Telegram groups",
+      "line": "LINE",
+      "telegram": "Telegram",
+      "telegramUnavailable": "Telegram chat is not set up on the main Yoda bot yet (an administrator turns it on in System settings).",
+      "tgStep1": "Add the {bot} bot to the Telegram group.",
+      "tgStep2": "The project's PM types {cmd} in the group, or a one-time code from here.",
+      "tgStep3": "People type /ask and their question, or reply to the bot's message. Only members linked to Yoda get answers; /unbind ends it."
+    },
+    "oa": {
+      "title": "The project's LINE Official Account",
+      "about": "Create a Messaging API channel for this project in LINE Developers, then enter its channel secret and access token here. People still need their LINE linked to Yoda.",
+      "secretSet": "Channel secret set",
+      "secretNotSet": "Channel secret not set",
+      "tokenSet": "Access token set",
+      "tokenNotSet": "Access token not set",
+      "check": {
+        "ok": "Checked with LINE: {name} {id}",
+        "auth_rejected": "LINE refused the token",
+        "unreachable": "LINE could not be reached",
+        "other": "Check failed ({code})",
+        "none": "Not checked"
+      },
+      "unreadable": "A saved credential can no longer be opened (the master key changed): enter it again.",
+      "secret": "Channel secret",
+      "token": "Channel access token (long-lived)",
+      "keep": "Leave empty to keep the saved value",
+      "writeOnly": "Write-only: never shown again. Saving needs a recent sign-in.",
+      "save": "Save credentials",
+      "clear": "Remove credentials",
+      "clearTitle": "Remove the LINE OA credentials?",
+      "clearText": "The project's OA stops answering until new credentials are entered.",
+      "webhook": "Webhook URL (paste in LINE Developers)",
+      "step1": "In LINE Developers, open the project OA's Messaging API channel.",
+      "step2": "Copy the channel secret and issue a long-lived channel access token; enter both above.",
+      "step3": "Paste the webhook URL above, turn on \"Use webhook\", then press Verify.",
+      "step4": "In LINE Official Account Manager, turn off auto-reply messages so only the bot answers.",
+      "adminOnly": "Only an administrator can enter or change this account's credentials: whoever holds the channel secret could act for the OA's users."
+    },
+    "telegram": {
+      "title": "The project's Telegram bot",
+      "about": "Create a bot for this project with BotFather in Telegram and enter its token here; Yoda sets up the webhook itself. People need their Telegram linked to Yoda (or send their link code to this bot).",
+      "tokenSet": "Token set",
+      "tokenNotSet": "Token not set",
+      "check": {
+        "ok": "Connected: {name} {'@'}{username}",
+        "auth_rejected": "Telegram refused the token",
+        "webhook_failed": "The webhook could not be set (the portal's address must be HTTPS and reachable from the internet)",
+        "unreachable": "Telegram could not be reached",
+        "other": "Check failed ({code})",
+        "none": "Not checked yet",
+        "main_bot": "That is the main Yoda bot's token: create a separate bot with BotFather for the project",
+        "in_use": "Another project already uses this bot: create a separate bot for this project"
+      },
+      "unreadable": "The stored token no longer opens (the master key changed): enter it again.",
+      "token": "Bot token from BotFather",
+      "keep": "Empty keeps the current one",
+      "writeOnly": "Write-only: never shown again. Saving needs a recent sign-in.",
+      "save": "Save and set the webhook",
+      "recheck": "Set the webhook again",
+      "clear": "Remove the token",
+      "clearTitle": "Remove the Telegram bot's token?",
+      "clearText": "Yoda removes the webhook and the project's Telegram bot stops answering until a new token is entered.",
+      "open": "Open in Telegram",
+      "step1": "In Telegram, talk to {'@'}BotFather: /newbot, give it a name, and copy the token.",
+      "step2": "Enter the token above and save: Yoda checks it and sets the webhook itself.",
+      "step3": "For the bot to see messages that mention it in groups, send /setprivacy to BotFather and choose Disable (without it, /ask still works).",
+      "step4": "Share the bot link with members, or add the bot to the project's groups.",
+      "adminOnly": "Only an administrator can enter or change this bot's token. You can check it again here."
+    }
   }
 }

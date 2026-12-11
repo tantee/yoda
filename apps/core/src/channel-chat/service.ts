@@ -36,6 +36,7 @@ import {
   type QuickReply,
 } from './platform.js'
 import { cardText, fixedReplies, markerText, plainText, summaryCardText, type CardLine } from './render.js'
+import { activeBot, botConversation, botRow, mayTalkToBot, ownAccountConfig, oaPerson, restartBotConversation, type BotActive } from '../project-bots/service.js'
 import { confirmMeetingCard, confirmMeetingResponse } from '../meetings/confirm.js'
 import { entryWhenText } from '../meetings/personal.js'
 import { confirmPersonalCard } from '../meetings/personal-confirm.js'
@@ -54,6 +55,8 @@ export type ChannelChatDeps = Pick<AppDeps, 'db' | 'ai' | 'bus' | 'jobs' | 'conf
   /** Overrides the global fetch for LINE / Telegram calls (tests). */
   fetch?: typeof fetch
   now?: () => Date
+  /** A project's own account answers: a chat gone there never unlinks the main account. */
+  keepLinks?: boolean
 }
 
 export type ChatSettings = { enabled: boolean; audience: ChatAudience; debounceMs: number; maxWaitMs: number }
@@ -181,6 +184,80 @@ export type InboundMessage = {
   files: InboundFile[]
   /** LINE: the event's reply token. */
   replyToken?: string | null
+  /** A project bot's way in (a bound group, a project's own LINE OA or Telegram bot); absent: the person's own chat with the main account. */
+  route?: ChatRoute | null
+}
+
+/**
+ * Where a LINE or Telegram message reached a project bot (1.72.0): a group bound to the project through the main
+ * account, or the project's own LINE OA or Telegram bot (its 1:1 chats and groups). The message goes to the sender's conversation with the project's bot;
+ * the reply goes back where it came from, with that account's credentials.
+ */
+export type ChatRoute = {
+  /** The batch key: `g:<group>`, `oa:<project>` or `oa:<project>:g:<group>` (Telegram: the same with a `tg:` prefix). */
+  key: string
+  /** Where replies go: the group, or the sender's own chat with the OA. */
+  to: string
+  botProjectId: string
+  /** The project whose own account (LINE OA, Telegram bot) received it (its credentials answer); null: the main account. */
+  oaProjectId: string | null
+  /** A group or multi-person chat: replies push there, no loading animation, answer buttons as postbacks. */
+  group: boolean
+}
+
+/** The deps that answer on the route: the project's OA credentials in place of the main account's; null when they are gone. */
+async function routeDeps(deps: ChannelChatDeps, route: ChatRoute | null | undefined, channel: ChatChannel): Promise<ChannelChatDeps | null> {
+  if (!route?.oaProjectId) return deps
+  const row = await botRow(deps.db, route.oaProjectId)
+  const config = row ? ownAccountConfig(deps as Parameters<typeof ownAccountConfig>[0], row, channel) : null
+  // `keepLinks`: a person blocking a project's own bot keeps their link with the main account.
+  return config ? { ...deps, config, keepLinks: true } : null
+}
+
+/** The bot on the route, when it still answers there (on, the project active, the way in on). */
+async function routeBot(deps: ChannelChatDeps, channel: ChatChannel, route: ChatRoute): Promise<BotActive | null> {
+  const bot = await activeBot(deps.db, route.botProjectId)
+  if (!bot) return null
+  if (channel === 'telegram') {
+    if (route.oaProjectId) return bot.telegramBot && deps.config.telegramChatEnabled === true ? bot : null
+    return bot.telegramGroups && (await chatOn(deps.db, deps.config, 'telegram')) ? bot : null
+  }
+  if (route.oaProjectId) return bot.lineOa && deps.config.lineChatEnabled === true ? bot : null
+  return bot.lineGroups && (await chatOn(deps.db, deps.config, 'line')) ? bot : null
+}
+
+/** Chat is on where the message came from: the channel's chat for the main account, the bot and its way in for a route. */
+async function routeOn(deps: ChannelChatDeps, channel: ChatChannel, route: ChatRoute | null | undefined): Promise<boolean> {
+  return route ? !!(await routeBot(deps, channel, route)) : chatOn(deps.db, deps.config, channel)
+}
+
+/** The Yoda person behind the sender: the OA's own links first for a project's OA. */
+async function senderPerson(db: Db, channel: ChatChannel, externalId: string, route: ChatRoute | null | undefined): Promise<string | null> {
+  return route?.oaProjectId ? oaPerson(db, route.oaProjectId, externalId, channel) : linkedPerson(db, channel, externalId)
+}
+
+/** The conversation a message goes to: the person's conversation with the project's bot on a route, else their active one. */
+async function routeConversation(deps: ChannelChatDeps, me: Me, route: ChatRoute | null | undefined, bot: BotActive | null): Promise<string> {
+  // A group's questions get their own conversation per person and group (PR #152 review), never the private one.
+  return route && bot ? botConversation(deps.db, me, route.botProjectId, bot.name, route.group ? route.key : null) : activeConversation(deps.db, me)
+}
+
+/** The person who pressed a button or wrote, and how to answer them there; null when chat is off there. */
+async function senderOn(
+  deps: ChannelChatDeps,
+  channel: ChatChannel,
+  externalId: string,
+  route: ChatRoute | null | undefined,
+): Promise<{ d: ChannelChatDeps; to: string; me: Me | null; linked: boolean; bot: BotActive | null } | null> {
+  if (!(await routeOn(deps, channel, route))) return null
+  const d = await routeDeps(deps, route, channel)
+  if (!d) return null
+  const bot = route ? await routeBot(deps, channel, route) : null
+  const personId = await senderPerson(deps.db, channel, externalId, route)
+  const person = personId ? await personAsMe(deps.db, personId) : null
+  // A project bot answers its project's members (and admins) only.
+  const allowed = !!person && (!route || (!!bot && (await mayTalkToBot(deps.db, person, route.botProjectId))))
+  return { d, to: route?.to ?? externalId, me: allowed ? person : null, linked: !!person, bot }
 }
 
 /** A LINE content download, for `InboundFile.download`. */
@@ -196,7 +273,8 @@ const chains = new Map<string, Promise<void>>()
  * Errors are logged by code; the platform is never asked to redeliver.
  */
 export function receive(deps: ChannelChatDeps, msg: InboundMessage): void {
-  inOrder(msg.channel, msg.externalId, async () => {
+  // A project bot's way in has its own order (a group's button press waits for the same person's message there).
+  inOrder(msg.channel, msg.route ? `${msg.route.key}:${msg.externalId}` : msg.externalId, async () => {
     await handleInbound(deps, msg)
   })
 }
@@ -245,19 +323,30 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
   const { db } = deps
   const config = deps.config
   const { channel, externalId } = msg
+  const route = msg.route ?? null
   // Chat off: as before chat existed, a message that is not a link code gets no answer.
-  if (!(await chatOn(db, config, channel))) return 'chat_off'
+  if (!(await routeOn(deps, channel, route))) return 'chat_off'
+  // A project's own OA answers with its own credentials.
+  const d = await routeDeps(deps, route, channel)
+  if (!d) return 'chat_off'
+  const to = route?.to ?? externalId
   const text = fixedReplies(config.portalUrl)
-  const personId = await linkedPerson(db, channel, externalId)
+  const personId = await senderPerson(db, channel, externalId, route)
   if (!personId) {
-    if (noticeLimiter.take(`unlinked:${channel}:${externalId}`).ok) await say(deps, channel, externalId, text.link, msg.replyToken)
+    if (noticeLimiter.take(`unlinked:${channel}:${route?.key ?? ''}:${externalId}`).ok) await say(d, channel, to, text.link, msg.replyToken)
     return 'unlinked'
   }
   const me = await personAsMe(db, personId)
   if (!me) return 'unlinked'
   const settings = chatSettings(config, channel)
   if (!audienceAllows(settings.audience, me.isStaff)) {
-    if (noticeLimiter.take(`role:${me.id}`).ok) await say(deps, channel, externalId, text.notAllowed, msg.replyToken)
+    if (noticeLimiter.take(`role:${me.id}`).ok) await say(d, channel, to, text.notAllowed, msg.replyToken)
+    return 'not_allowed'
+  }
+  const bot = route ? await routeBot(deps, channel, route) : null
+  // A project bot answers its project's members (and admins) only: never more than the person's own rights.
+  if (route && (!bot || !(await mayTalkToBot(db, me, route.botProjectId)))) {
+    if (noticeLimiter.take(`bot-member:${me.id}:${route.botProjectId}`).ok) await say(d, channel, to, botReplies(bot?.name ?? '').notMember, msg.replyToken)
     return 'not_allowed'
   }
   // A redelivery (LINE) or retried update (Telegram) of a message already stored.
@@ -269,7 +358,7 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
   if (!messageLimiter.take(me.id).ok) {
     if (noticeLimiter.take(`rate:${me.id}`).ok) {
       await audit(db, me, channel, 'channel_chat.rate_limited', { channel })
-      await say(deps, channel, externalId, text.rateLimited, msg.replyToken)
+      await say(d, channel, to, text.rateLimited, msg.replyToken)
     }
     return 'rate_limited'
   }
@@ -277,10 +366,11 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
   // `/new` and `/chats` (and their Thai words) manage conversations; they are not messages to the secretary.
   const command = chatCommand(msg.text)
   if (command && !msg.files.length) {
-    await runCommand(deps, me, channel, externalId, command, msg.replyToken ?? null)
+    if (route && bot) await runBotCommand(d, me, channel, to, route, bot, command, msg.replyToken ?? null)
+    else await runCommand(deps, me, channel, externalId, command, msg.replyToken ?? null)
     return 'command'
   }
-  const conversationId = await activeConversation(db, me)
+  const conversationId = await routeConversation(deps, me, route, bot)
   const noAi = await filesNoAi(db, me.id)
   const stored: string[] = []
   let replyToken = msg.replyToken ?? null
@@ -288,7 +378,7 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
     const name = sanitizeFileName(f.name)
     const refuse = async (why: 'type' | 'size' | 'failed') => {
       // The event's reply token answers the refusal; the turn's reply then goes out as a push (LINE).
-      await say(deps, channel, externalId, text.fileRefused(name, why), replyToken)
+      await say(d, channel, to, text.fileRefused(name, why), replyToken)
       replyToken = null
     }
     if (f.type && !resolveFileType(name, f.type)) {
@@ -318,7 +408,8 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
   if (!body && !stored.length) return 'empty'
 
   const at = now(deps)
-  const { first } = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+  const key = route?.key ?? ''
+  const { first, batchId } = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     // One sender's batch row at a time (two channels of one person write the same row).
     await ctx.tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`channel-chat:${me.id}`}))`)
     const messageId = await postMessage(ctx, {
@@ -332,26 +423,31 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
       answer: false,
     })
     const [m] = await ctx.tx.select({ seq: messages.seq }).from(messages).where(eq(messages.id, messageId))
-    const [open] = await ctx.tx.select().from(channelChatBatches).where(eq(channelChatBatches.personId, me.id))
+    const [open] = await ctx.tx.select().from(channelChatBatches).where(and(eq(channelChatBatches.personId, me.id), eq(channelChatBatches.route, key)))
     if (open) {
       await ctx.tx
         .update(channelChatBatches)
         .set({
           channel,
-          externalId,
+          externalId: to,
+          senderExternalId: route?.group ? externalId : null,
           conversationId,
           lastMessageId: messageId,
           lastAt: at,
           // The newest unused reply token (the same channel's only: a LINE token means nothing on Telegram).
           ...(replyToken ? { replyToken, replyTokenAt: at } : open.channel !== channel ? { replyToken: null, replyTokenAt: null } : {}),
         })
-        .where(eq(channelChatBatches.personId, me.id))
-      return { first: false }
+        .where(and(eq(channelChatBatches.personId, me.id), eq(channelChatBatches.route, key)))
+      return { first: false, batchId: open.id }
     }
-    await ctx.tx.insert(channelChatBatches).values({
+    const [row] = await ctx.tx.insert(channelChatBatches).values({
       personId: me.id,
+      route: key,
       channel,
-      externalId,
+      externalId: to,
+      senderExternalId: route?.group ? externalId : null,
+      botProjectId: route?.botProjectId ?? null,
+      oaProjectId: route?.oaProjectId ?? null,
       conversationId,
       firstSeq: Number(m!.seq),
       lastMessageId: messageId,
@@ -359,13 +455,14 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
       lastAt: at,
       replyToken,
       replyTokenAt: replyToken ? at : null,
-    })
-    return { first: true }
+    }).returning({ id: channelChatBatches.id })
+    return { first: true, batchId: row!.id }
   })
   // The debounce: a flush after this message's quiet period, and (for a new batch) one at its longest wait.
-  await deps.jobs.send('channel-chat-flush', { id: me.id }, { startAfterSeconds: settings.debounceMs / 1000 })
-  if (first) await deps.jobs.send('channel-chat-flush', { id: me.id }, { startAfterSeconds: settings.maxWaitMs / 1000 })
-  void indicate(deps, channel, externalId, settings.debounceMs / 1000 + 10)
+  await deps.jobs.send('channel-chat-flush', { id: batchId }, { startAfterSeconds: settings.debounceMs / 1000 })
+  if (first) await deps.jobs.send('channel-chat-flush', { id: batchId }, { startAfterSeconds: settings.maxWaitMs / 1000 })
+  // LINE shows its loading animation in a person's own chat only.
+  if (!route?.group) void indicate(d, channel, externalId, settings.debounceMs / 1000 + 10)
   return 'queued'
 }
 
@@ -401,7 +498,9 @@ const LINE_LOADING_EVERY_MS = 55_000
  */
 export async function flushBatch(deps: ChannelChatDeps, run: JobRun): Promise<void> {
   const { db } = deps
-  const [b] = await db.select().from(channelChatBatches).where(eq(channelChatBatches.personId, run.id))
+  // By the batch's id; a flush queued before 1.72.0 carries the person's id (their own chat's batch).
+  let [b] = await db.select().from(channelChatBatches).where(eq(channelChatBatches.id, run.id))
+  if (!b) [b] = await db.select().from(channelChatBatches).where(and(eq(channelChatBatches.personId, run.id), eq(channelChatBatches.route, '')))
   if (!b) return
   const s = chatSettings(deps.config, b.channel as ChatChannel)
   const due = Math.min(b.lastAt.getTime() + s.debounceMs, b.firstAt.getTime() + s.maxWaitMs)
@@ -409,36 +508,50 @@ export async function flushBatch(deps: ChannelChatDeps, run: JobRun): Promise<vo
   // Taken only as seen: a message that arrived meanwhile moved `last_message_id`, and its own flush follows.
   const [batch] = await db
     .delete(channelChatBatches)
-    .where(and(eq(channelChatBatches.personId, run.id), eq(channelChatBatches.lastMessageId, b.lastMessageId)))
+    .where(and(eq(channelChatBatches.id, b.id), eq(channelChatBatches.lastMessageId, b.lastMessageId)))
     .returning()
   if (!batch) return
   const channel = batch.channel as ChatChannel
+  const d = await routeDeps(deps, batchRoute(batch), channel)
   // The account may have been unlinked (LINE unfollow, a blocked bot, unlinked in the portal), chat turned off or
   // the person's role left the audience while the batch waited: then the stored messages get no AI turn and no reply.
-  if (!(await stillMayChat(deps, batch))) {
+  if (!d || !(await stillMayChat(deps, batch))) {
     console.info(`channel-chat: ${channel} turn dropped for person ${batch.personId} (no longer linked or allowed)`)
     return
   }
-  const stop = keepTyping(deps, channel, batch.externalId)
-  const status = workStatus(deps, channel, batch.externalId)
+  const stop = batch.senderExternalId ? () => {} : keepTyping(d, channel, batch.externalId)
+  const status = workStatus(d, channel, batch.externalId)
   try {
     // Final attempt: an unexpected error posts the failure marker (and it goes to the person) instead of a retry.
-    await secretaryChat(deps, { id: batch.lastMessageId, attempt: 1, isFinalAttempt: true, signal: run.signal }, { onProgress: status.update })
+    await secretaryChat(
+      deps,
+      { id: batch.lastMessageId, attempt: 1, isFinalAttempt: true, signal: run.signal },
+      // A group's batch is in that group's own conversation, answered for the group (secretaryChat sees it).
+      { onProgress: status.update },
+    )
   } finally {
     stop()
     await status.finish()
   }
   console.info(`channel-chat: ${channel} turn answered for person ${batch.personId}`)
-  await deliverReplies(deps, batch)
+  await deliverReplies(d, batch)
+}
+
+/** The route a batch came from (null: the person's own chat with the main account). */
+function batchRoute(b: Batch): ChatRoute | null {
+  if (!b.route || !b.botProjectId) return null
+  return { key: b.route, to: b.externalId, botProjectId: b.botProjectId, oaProjectId: b.oaProjectId, group: !!b.senderExternalId }
 }
 
 /** The batch's account is still linked to its person, chat is on, and the person's role may chat there. */
 async function stillMayChat(deps: ChannelChatDeps, batch: Batch): Promise<boolean> {
   const channel = batch.channel as ChatChannel
-  if ((await linkedPerson(deps.db, channel, batch.externalId)) !== batch.personId) return false
-  if (!(await chatOn(deps.db, deps.config, channel))) return false
+  const route = batchRoute(batch)
+  if ((await senderPerson(deps.db, channel, batch.senderExternalId ?? batch.externalId, route)) !== batch.personId) return false
+  if (!(await routeOn(deps, channel, route))) return false
   const me = await personAsMe(deps.db, batch.personId)
-  return !!me && audienceAllows(chatSettings(deps.config, channel).audience, me.isStaff)
+  if (!me || !audienceAllows(chatSettings(deps.config, channel).audience, me.isStaff)) return false
+  return !route || mayTalkToBot(deps.db, me, route.botProjectId)
 }
 
 function keepTyping(deps: ChannelChatDeps, channel: ChatChannel, externalId: string): () => void {
@@ -551,6 +664,8 @@ export async function deliverReplies(deps: ChannelChatDeps, batch: Batch): Promi
   let token = batch.replyToken && batch.replyTokenAt ? { replyToken: batch.replyToken, at: batch.replyTokenAt } : null
   for (const { m } of rows) {
     const reply = await renderReply(deps, me, channel, m.text, m.authorKind, m.actions as ActionCard[], m.attachmentIds.length, m.id)
+    // In a group an answer button must come back as a postback (who pressed it), not as text anyone could have typed.
+    if (batch.senderExternalId) reply.quickReplies = reply.quickReplies?.map(({ text: _t, ...q }) => q)
     try {
       if (channel === 'line') await lineReply(deps, batch.externalId, reply, token, now(deps))
       else await telegramReply({ ...deps }, batch.externalId, reply)
@@ -675,22 +790,45 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
 
 // --- Quick-reply decisions -----------------------------------------------------------------------------------------
 
-const DECISION_RE = /^yoda:p:([0-9a-f-]{36}):([ar])$/
+/** Who pressed a button, or why there is nobody to act for: the link and role gates of the place it was pressed. */
+type Presser = { d: ChannelChatDeps; to: string; me: Me; route: ChatRoute | null; bot: BotActive | null }
+
+async function presser(
+  deps: ChannelChatDeps,
+  channel: ChatChannel,
+  externalId: string,
+  route: ChatRoute | null,
+  replyToken: string | null,
+  opts: { staffOnly?: boolean; quiet?: boolean } = {},
+): Promise<Presser | null> {
+  const on = await senderOn(deps, channel, externalId, route)
+  if (!on) return null
+  const text = fixedReplies(deps.config.portalUrl)
+  if (!on.me) {
+    if (!opts.quiet) await say(on.d, channel, on.to, on.linked ? botReplies(on.bot?.name ?? '').notMember : text.link, replyToken)
+    return null
+  }
+  if (!audienceAllows(chatSettings(deps.config, channel).audience, on.me.isStaff) || (opts.staffOnly && !on.me.isStaff)) {
+    if (!opts.quiet) await say(on.d, channel, on.to, text.notAllowed, replyToken)
+    return null
+  }
+  return { d: on.d, to: on.to, me: on.me, route, bot: on.bot }
+}
 
 /**
  * A decide button pressed in the chat (LINE postback, Telegram callback): the linked person accepts or dismisses
  * the proposal, exactly as on the web (`decideProposal` checks they may). Returns the text to answer with, or null
  * when the data is not ours or the chat is off.
  */
-export async function handleDecision(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string): Promise<string | null> {
+export async function handleDecision(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, route: ChatRoute | null = null): Promise<string | null> {
   const m = DECISION_RE.exec(data)
   if (!m) return null
-  const { db, config } = deps
-  if (!(await chatOn(db, config, channel))) return null
+  const { config } = deps
+  const on = await senderOn(deps, channel, externalId, route)
+  if (!on) return null
   const text = fixedReplies(config.portalUrl)
-  const personId = await linkedPerson(db, channel, externalId)
-  const me = personId ? await personAsMe(db, personId) : null
-  if (!me) return text.link
+  const me = on.me
+  if (!me) return on.linked ? botReplies(on.bot?.name ?? '').notMember : text.link
   if (!me.isStaff || !audienceAllows(chatSettings(config, channel).audience, me.isStaff)) return text.notAllowed
   if (!messageLimiter.take(me.id).ok) return text.rateLimited
   const accept = m[2] === 'a'
@@ -706,6 +844,8 @@ export async function handleDecision(deps: ChannelChatDeps, channel: ChatChannel
   }
 }
 
+const DECISION_RE = /^yoda:p:([0-9a-f-]{36}):([ar])$/
+
 /** Sends the answer to a decide button (LINE: with the postback's reply token); intake buttons go to `handleIntakeButton`. */
 export async function answerDecision(
   deps: ChannelChatDeps,
@@ -715,33 +855,39 @@ export async function answerDecision(
   replyToken?: string | null,
   /** The platform's id of the button press (LINE webhook event id, Telegram callback id), for redeliveries. */
   eventId?: string | null,
+  /** A project bot's way in (1.72.0): the button was pressed in a bound group or a project's own OA. */
+  route: ChatRoute | null = null,
 ): Promise<void> {
   if (INTAKE_RE.test(data) || CHOICE_RE.test(data)) {
-    await handleIntakeButton(deps, channel, externalId, data, replyToken ?? null, eventId ?? null)
+    await handleIntakeButton(deps, channel, externalId, data, replyToken ?? null, eventId ?? null, route)
     return
   }
   if (SWITCH_RE.test(data)) {
-    await handleSwitch(deps, channel, externalId, data, replyToken ?? null)
+    // A project bot's chat stays on its project: nothing to switch to there.
+    if (!route) await handleSwitch(deps, channel, externalId, data, replyToken ?? null)
     return
   }
   if (TIMESHEET_UNDO_RE.test(data)) {
-    await handleTimesheetUndo(deps, channel, externalId, data, replyToken ?? null)
+    await handleTimesheetUndo(deps, channel, externalId, data, replyToken ?? null, route)
     return
   }
   if (MEETING_CONFIRM_RE.test(data)) {
-    await handleMeetingConfirm(deps, channel, externalId, data, replyToken ?? null)
+    await handleMeetingConfirm(deps, channel, externalId, data, replyToken ?? null, route)
     return
   }
   if (MEETING_ANSWER_RE.test(data)) {
-    await handleMeetingAnswer(deps, channel, externalId, data, replyToken ?? null)
+    await handleMeetingAnswer(deps, channel, externalId, data, replyToken ?? null, route)
     return
   }
   if (PERSONAL_CONFIRM_RE.test(data)) {
     await handlePersonalConfirm(deps, channel, externalId, data, replyToken ?? null)
     return
   }
-  const answer = await handleDecision(deps, channel, externalId, data)
-  if (answer) await say(deps, channel, externalId, answer, replyToken)
+  const answer = await handleDecision(deps, channel, externalId, data, route)
+  if (answer) {
+    const d = await routeDeps(deps, route, channel)
+    if (d) await say(d, channel, route?.to ?? externalId, answer, replyToken)
+  }
 }
 
 // --- Intake buttons --------------------------------------------------------------------------------------------
@@ -757,15 +903,21 @@ const CHOICE_RE = /^yoda:c:([0-9a-f-]{36}):(\d|s)$/
  * message; an answer button goes to the secretary as the person's message with the answer's text (the same batch
  * and debounce as typed messages).
  */
-export async function handleIntakeButton(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null, eventId: string | null): Promise<void> {
-  const { db, config } = deps
-  if (!(await chatOn(db, config, channel))) return
-  const text = fixedReplies(config.portalUrl)
-  const personId = await linkedPerson(db, channel, externalId)
-  const me = personId ? await personAsMe(db, personId) : null
-  if (!me) return void (await say(deps, channel, externalId, text.link, replyToken))
-  if (!audienceAllows(chatSettings(config, channel).audience, me.isStaff)) return void (await say(deps, channel, externalId, text.notAllowed, replyToken))
-  const conversationId = await activeConversation(db, me)
+export async function handleIntakeButton(
+  deps: ChannelChatDeps,
+  channel: ChatChannel,
+  externalId: string,
+  data: string,
+  replyToken: string | null,
+  eventId: string | null,
+  route: ChatRoute | null = null,
+): Promise<void> {
+  const { db } = deps
+  const text = fixedReplies(deps.config.portalUrl)
+  const p = await presser(deps, channel, externalId, route, replyToken)
+  if (!p) return
+  const { d, to, me } = p
+  const conversationId = await routeConversation(deps, me, route, p.bot)
   // A redelivered press must not post the answer twice: its id becomes the message's external id.
   const messageId = `btn:${eventId ?? randomUUID()}`
   const choice = CHOICE_RE.exec(data)
@@ -777,25 +929,25 @@ export async function handleIntakeButton(deps: ChannelChatDeps, channel: ChatCha
     if (pick && pick.type === 'choice' && choice[2] !== 's') {
       const label = pick.choices[Number(choice[2])]
       if (!label) return
-      await handleInbound(deps, { channel, externalId, messageId, text: label, files: [], replyToken })
+      await handleInbound(deps, { channel, externalId, messageId, text: label, files: [], replyToken, route })
       return
     }
     const card = cards.find((c) => c.type === 'intake_question')
     if (!card || card.type !== 'intake_question' || !(await intakeCollecting(db, card.intakeId, me.id))) {
-      return void (await say(deps, channel, externalId, text.intakeGone, replyToken))
+      return void (await say(d, channel, to, text.intakeGone, replyToken))
     }
     const label = choice[2] === 's' ? INTAKE_SKIP.th : card.choices[Number(choice[2])]
     if (!label) return
-    await handleInbound(deps, { channel, externalId, messageId, text: label, files: [], replyToken })
+    await handleInbound(deps, { channel, externalId, messageId, text: label, files: [], replyToken, route })
     return
   }
   const m = INTAKE_RE.exec(data)!
-  if (!messageLimiter.take(me.id).ok) return void (await say(deps, channel, externalId, text.rateLimited, replyToken))
+  if (!messageLimiter.take(me.id).ok) return void (await say(d, channel, to, text.rateLimited, replyToken))
   const [intakeId, version, action] = [m[1]!, Number(m[2]), m[3]]
   try {
     if (action === 'e') {
       await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => editIntake(ctx, me, conversationId, intakeId, version, null))
-      await handleInbound(deps, { channel, externalId, messageId, text: INTAKE_EDIT.th, files: [], replyToken })
+      await handleInbound(deps, { channel, externalId, messageId, text: INTAKE_EDIT.th, files: [], replyToken, route })
       return
     }
     const outcome = await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => confirmIntake(ctx, me, conversationId, intakeId, version, channel))
@@ -803,13 +955,13 @@ export async function handleIntakeButton(deps: ChannelChatDeps, channel: ChatCha
     const marker = outcome.kind === 'work_item' ? (outcome.byAi ? '[[intake.accepted]]' : '[[intake.created]]') : '[[intake.sent]]'
     const reply = await renderReply(deps, me, channel, marker, 'system', [card], 0, '')
     try {
-      if (channel === 'line') await lineReply(deps, externalId, reply, replyToken ? { replyToken, at: now(deps) } : null, now(deps))
+      if (channel === 'line') await lineReply(d, to, reply, replyToken ? { replyToken, at: now(deps) } : null, now(deps))
       else await telegramReply({ ...deps }, externalId, reply)
     } catch (err) {
       log(channel, 'reply', err)
     }
   } catch (err) {
-    if (err instanceof HttpError) return void (await say(deps, channel, externalId, text.intakeGone, replyToken))
+    if (err instanceof HttpError) return void (await say(d, channel, to, text.intakeGone, replyToken))
     throw err
   }
 }
@@ -823,19 +975,15 @@ const TIMESHEET_UNDO_RE = /^yoda:t:([0-9a-f-]{36}):u$/
  * The linked person undoes the timesheet rows a secretary reply saved for them, as the web card's ยกเลิก does: only
  * their own chat rows, within the undo window, from a reply in one of their own conversations.
  */
-async function handleTimesheetUndo(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null): Promise<void> {
-  const { db, config } = deps
-  if (!(await chatOn(db, config, channel))) return
-  const personId = await linkedPerson(db, channel, externalId)
-  const me = personId ? await personAsMe(db, personId) : null
-  if (!me) return void (await say(deps, channel, externalId, fixedReplies(config.portalUrl).link, replyToken))
-  if (!me.isStaff || !messageLimiter.take(me.id).ok) return
+async function handleTimesheetUndo(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null, route: ChatRoute | null): Promise<void> {
+  const p = await presser(deps, channel, externalId, route, replyToken, { staffOnly: true, quiet: false })
+  if (!p || !messageLimiter.take(p.me.id).ok) return
   const messageId = TIMESHEET_UNDO_RE.exec(data)![1]!
-  const n = await db.transaction((tx) => undoChatMessage(tx, me, messageId))
+  const n = await deps.db.transaction((tx) => undoChatMessage(tx, p.me, messageId))
   await say(
-    deps,
+    p.d,
     channel,
-    externalId,
+    p.to,
     n ? `ยกเลิกแล้ว ${n} รายการ\nUndone: ${n} row(s).` : 'ยกเลิกไม่ได้ อาจยกเลิกไปแล้วหรือเกินเวลาที่ยกเลิกได้ แก้ไขได้ที่หน้าบันทึกงาน\nThis can no longer be undone; change it on the timesheet page.',
     replyToken,
   )
@@ -845,20 +993,17 @@ async function handleTimesheetUndo(deps: ChannelChatDeps, channel: ChatChannel, 
 const MEETING_CONFIRM_RE = /^yoda:m:([0-9a-f-]{36}):c$/
 
 /** The linked person books the meeting a secretary reply in one of their own conversations prepared, as the web card does. */
-async function handleMeetingConfirm(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null): Promise<void> {
-  const { db, config } = deps
-  if (!(await chatOn(db, config, channel))) return
-  const personId = await linkedPerson(db, channel, externalId)
-  const me = personId ? await personAsMe(db, personId) : null
-  if (!me) return void (await say(deps, channel, externalId, fixedReplies(config.portalUrl).link, replyToken))
-  if (!me.isStaff || !messageLimiter.take(me.id).ok) return
+async function handleMeetingConfirm(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null, route: ChatRoute | null): Promise<void> {
+  const { config } = deps
+  const p = await presser(deps, channel, externalId, route, replyToken, { staffOnly: true })
+  if (!p || !messageLimiter.take(p.me.id).ok) return
   const messageId = MEETING_CONFIRM_RE.exec(data)![1]!
   try {
-    const agendaId = await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => confirmMeetingCard(ctx, me, messageId))
-    await say(deps, channel, externalId, `นัดประชุมแล้ว ส่งคำเชิญถึงผู้เข้าร่วมแล้ว\nMeeting booked, invites sent.\n${config.portalUrl}/agendas/${agendaId}`, replyToken)
+    const agendaId = await runWork(deps, { id: p.me.id, kind: 'person' }, (ctx) => confirmMeetingCard(ctx, p.me, messageId))
+    await say(p.d, channel, p.to, `นัดประชุมแล้ว ส่งคำเชิญถึงผู้เข้าร่วมแล้ว\nMeeting booked, invites sent.\n${config.portalUrl}/agendas/${agendaId}`, replyToken)
   } catch (err) {
     if (!(err instanceof HttpError)) throw err
-    await say(deps, channel, externalId, `นัดไม่สำเร็จ ลองนัดอีกครั้งที่หน้าปฏิทิน\nThe meeting could not be booked; book it on the calendar page.\n${config.portalUrl}/calendar`, replyToken)
+    await say(p.d, channel, p.to, `นัดไม่สำเร็จ ลองนัดอีกครั้งที่หน้าปฏิทิน\nThe meeting could not be booked; book it on the calendar page.\n${config.portalUrl}/calendar`, replyToken)
   }
 }
 
@@ -866,20 +1011,17 @@ async function handleMeetingConfirm(deps: ChannelChatDeps, channel: ChatChannel,
 const MEETING_ANSWER_RE = /^yoda:r:([0-9a-f-]{36}):([0-2])$/
 
 /** The linked person saves the answer a secretary reply in one of their own conversations prepared, as the web card does. */
-async function handleMeetingAnswer(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null): Promise<void> {
-  const { db, config } = deps
-  if (!(await chatOn(db, config, channel))) return
-  const personId = await linkedPerson(db, channel, externalId)
-  const me = personId ? await personAsMe(db, personId) : null
-  if (!me) return void (await say(deps, channel, externalId, fixedReplies(config.portalUrl).link, replyToken))
-  if (!me.isStaff || !messageLimiter.take(me.id).ok) return
+async function handleMeetingAnswer(deps: ChannelChatDeps, channel: ChatChannel, externalId: string, data: string, replyToken: string | null, route: ChatRoute | null): Promise<void> {
+  const { config } = deps
+  const p = await presser(deps, channel, externalId, route, replyToken, { staffOnly: true })
+  if (!p || !messageLimiter.take(p.me.id).ok) return
   const [, messageId, n] = MEETING_ANSWER_RE.exec(data)!
   try {
-    const agendaId = await runWork(deps, { id: me.id, kind: 'person' }, (ctx) => confirmMeetingResponse(ctx, me, messageId!, { n: Number(n) }))
-    await say(deps, channel, externalId, `ส่งคำตอบแล้ว\nAnswer sent.\n${config.portalUrl}/agendas/${agendaId}`, replyToken)
+    const agendaId = await runWork(deps, { id: p.me.id, kind: 'person' }, (ctx) => confirmMeetingResponse(ctx, p.me, messageId!, { n: Number(n) }))
+    await say(p.d, channel, p.to, `ส่งคำตอบแล้ว\nAnswer sent.\n${config.portalUrl}/agendas/${agendaId}`, replyToken)
   } catch (err) {
     if (!(err instanceof HttpError)) throw err
-    await say(deps, channel, externalId, `ส่งคำตอบไม่สำเร็จ ตอบได้ที่หน้าปฏิทิน\nThe answer could not be sent; answer on the meeting page.\n${config.portalUrl}/calendar`, replyToken)
+    await say(p.d, channel, p.to, `ส่งคำตอบไม่สำเร็จ ตอบได้ที่หน้าปฏิทิน\nThe answer could not be sent; answer on the meeting page.\n${config.portalUrl}/calendar`, replyToken)
   }
 }
 
@@ -924,6 +1066,23 @@ const SWITCH_RE = /^yoda:s:([0-9a-f-]{36})$/
 
 const short = (s: string, n: number) => ([...s].length > n ? `${[...s].slice(0, n - 1).join('')}…` : s)
 
+/** Fixed replies of a project bot (Thai, then English). */
+export const botReplies = (name: string) => ({
+  notMember: `${name ? `บอท ${name} ` : 'บอทโครงการนี้'}ตอบเฉพาะสมาชิกของโครงการ ขอให้ PM เพิ่มคุณเป็นสมาชิกก่อน\nThis project bot answers the project's members only; ask the PM to add you.`,
+  restarted: `เริ่มบทสนทนาใหม่กับ ${name} แล้ว\nStarted over with ${name}.`,
+  bound: (project: string) => `แชตนี้ใช้กับโครงการ "${project}" เท่านั้น เรื่องโครงการอื่นถามที่บอทของโครงการนั้นหรือ Yoda หลัก\nThis chat is about the project "${project}" only. For anything else, use that project's bot or the main Yoda chat. /new starts over.`,
+})
+
+/** `/new` and `/chats` with a project bot: one conversation per person and project, started over with `/new`. */
+async function runBotCommand(d: ChannelChatDeps, me: Me, channel: ChatChannel, to: string, route: ChatRoute, bot: BotActive, command: ChatCommand, replyToken: string | null): Promise<void> {
+  if (command === 'new') {
+    await restartBotConversation(d.db, me, route.botProjectId, bot.name, route.group ? route.key : null)
+    await say(d, channel, to, botReplies(bot.name).restarted, replyToken)
+    return
+  }
+  await say(d, channel, to, botReplies(bot.name).bound(bot.projectName), replyToken)
+}
+
 async function runCommand(deps: ChannelChatDeps, me: Me, channel: ChatChannel, externalId: string, command: ChatCommand, replyToken: string | null): Promise<void> {
   const { db } = deps
   if (command === 'new') {
@@ -964,7 +1123,7 @@ async function handleSwitch(deps: ChannelChatDeps, channel: ChatChannel, externa
   let title: string
   try {
     const c = await requireOwnConversation(db, me, id)
-    if (c.archivedAt) throw new HttpError(404, { error: 'not_found' })
+    if (c.archivedAt || c.botProjectId) throw new HttpError(404, { error: 'not_found' })
     title = c.title
   } catch (err) {
     if (err instanceof HttpError) return void (await say(deps, channel, externalId, 'ไม่พบบทสนทนานี้แล้ว ลอง /chats อีกครั้ง\nThat conversation is no longer available; try /chats again.', replyToken))

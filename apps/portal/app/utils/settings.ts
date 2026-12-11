@@ -106,6 +106,8 @@ export function validateField(key: string, form: FormValue): string | null {
 /** The i18n key and values for a field's error: a fixed code core and the form share (D8), else the message. */
 export function fieldErrorMessage(message: string): { key: string; named?: Record<string, unknown> } {
   if (message === 'https_required') return { key: 'settings.save.httpsRequired' }
+  // The main Telegram bot's token is a bot a project already uses as its own (PR #152 review).
+  if (message === 'telegram_bot_in_use_by_project') return { key: 'settings.save.telegramBotInUseByProject' }
   // The AI provider list's refusals (a provider a job uses, an unknown provider id).
   if (message === 'provider_in_use' || message === 'unknown_provider') return { key: `settings.test.code.${message}` }
   return { key: 'settings.save.invalidField', named: { message } }

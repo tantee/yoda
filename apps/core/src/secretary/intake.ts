@@ -298,6 +298,8 @@ export type IntakeTurn = {
   /** The workflows the secretary may choose from (workflow library §7.1). */
   workflows?: IntakeWorkflowInfo[]
   projects: { id: string; name: string; autonomy: string; aiIntake: boolean | null }[]
+  /** A project bot's conversation (PR #152 review): requests go to this project only, and only its reports are read. */
+  onlyProjectId?: string | null
   /** Seq of the first person message of this turn: a new intake's files count from there. */
   turnFromSeq: number
   /** Seq of the last person message of this turn: the answer to a question asked now comes after it. */
@@ -409,6 +411,7 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
           d.type = input.type
         }
         if (input.projectId !== undefined) {
+          if (turn.onlyProjectId && input.projectId !== turn.onlyProjectId) throw new ToolRefusal('This conversation is about one project only: a request here goes to that project. The person can file it elsewhere from the main Yoda chat.')
           if (input.projectId && !turn.projects.some((p) => p.id === input.projectId)) {
             // Any active project may receive a request (project resolution): it goes to that project's PM.
             const p = await requestableProject(db, input.projectId)
@@ -570,21 +573,21 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
       description:
         "The person's own recent Yoda Tester defect reports (last 30 days): page, steps, expected and actual results, browser, screenshots. Use them to fill a bug intake without asking again; if the person means a report that is already filed, it already is a work item: talk about that one instead of a new request.",
       inputSchema: z.object({}),
-      execute: async () => recentDefects(db, me),
+      execute: async () => recentDefects(db, me, turn.onlyProjectId ?? null),
     })
   }
   return tools
 }
 
-/** The person's AI-visible Yoda Tester reports of the last 30 days (sensitive ones by id only). */
-async function recentDefects(db: Db, me: Me) {
+/** The person's AI-visible Yoda Tester reports of the last 30 days (sensitive ones by id only); `only`: one project's. */
+async function recentDefects(db: Db, me: Me, only: string | null = null) {
   const rows = await db
     .select({ d: defectReports, title: workItems.title, project: projects.name, noAi: projects.noAi })
     .from(defectReports)
     .innerJoin(workItems, eq(workItems.id, defectReports.workItemId))
     .innerJoin(projects, eq(projects.id, workItems.projectId))
     .innerJoin(projectMembers, and(eq(projectMembers.projectId, projects.id), eq(projectMembers.personId, me.id)))
-    .where(and(eq(defectReports.reportedBy, me.id), sql`${defectReports.capturedAt} > now() - interval '30 days'`))
+    .where(and(eq(defectReports.reportedBy, me.id), only ? eq(projects.id, only) : undefined, sql`${defectReports.capturedAt} > now() - interval '30 days'`))
     .orderBy(desc(defectReports.capturedAt))
     .limit(10)
   const files = rows.length

@@ -13,12 +13,14 @@ import {
   type MessageSource,
   type OwnConversationCreate,
 } from '@yoda/shared'
+import { isUniqueViolation } from '../defects/upload.js'
 import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
-import { notFound } from '../auth/plugin.js'
+import { HttpError, notFound } from '../auth/plugin.js'
 import { attachmentsByIds } from '../attachments/service.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, channelChatPrefs, conversationReads, conversations, messages, people, projectMembers, projects, workItems } from '../db/schema.js'
+import { attachments, channelChatPrefs, conversationReads, conversations, messages, people, projectBots, projectMembers, projects, workItems } from '../db/schema.js'
+import { avatarUrl, botName } from '../project-bots/service.js'
 import { OWN_KINDS, type ConversationRow } from './audience.js'
 import type { WorkCtx } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -40,6 +42,8 @@ export function secretaryAnswers(kind: string, text: string): boolean {
 
 const ownKind = (me: Me) => (me.isStaff ? 'personal' : 'intake')
 const own = (me: Me) => and(eq(conversations.ownerId, me.id), inArray(conversations.kind, [...OWN_KINDS]))
+/** The person's own conversations with the main assistant (not with a project bot, 1.72.0). */
+const ownMain = (me: Me) => and(own(me), isNull(conversations.botProjectId))
 const activity = sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`
 
 /**
@@ -53,7 +57,7 @@ export async function ensurePersonalConversation(db: Db, me: Me): Promise<string
       await c
         .select({ id: conversations.id })
         .from(conversations)
-        .where(and(own(me), isNull(conversations.archivedAt)))
+        .where(and(ownMain(me), isNull(conversations.archivedAt)))
         .orderBy(desc(activity), desc(conversations.id))
         .limit(1)
     )[0]?.id
@@ -80,7 +84,7 @@ export async function activeConversation(db: Db, me: Me): Promise<string> {
     .select({ id: conversations.id })
     .from(channelChatPrefs)
     .innerJoin(conversations, eq(conversations.id, channelChatPrefs.activeConversationId))
-    .where(and(eq(channelChatPrefs.personId, me.id), own(me), isNull(conversations.archivedAt)))
+    .where(and(eq(channelChatPrefs.personId, me.id), ownMain(me), isNull(conversations.archivedAt)))
   return row?.id ?? ensurePersonalConversation(db, me)
 }
 
@@ -129,7 +133,7 @@ export async function requireOwnConversation(db: Conn, me: Me, id: string): Prom
 
 /** Rename (the AI then leaves the title alone), pin, archive / unarchive, or set the focus project. */
 export async function patchOwnConversation(db: Conn, me: Me, id: string, patch: ConversationPatch): Promise<void> {
-  await requireOwnConversation(db, me, id)
+  const c = await requireOwnConversation(db, me, id)
   const set: Partial<typeof conversations.$inferInsert> = {}
   if (patch.title !== undefined) {
     set.title = patch.title
@@ -138,10 +142,18 @@ export async function patchOwnConversation(db: Conn, me: Me, id: string, patch: 
   if (patch.pinned !== undefined) set.pinned = patch.pinned
   if (patch.archived !== undefined) set.archivedAt = patch.archived ? new Date() : null
   if (patch.focusProjectId !== undefined) {
+    // A project bot's conversation stays on its project.
+    if (c.botProjectId) throw new HttpError(409, { error: 'invalid_state', reason: 'bot_conversation' })
     if (patch.focusProjectId && !(await focusable(db, patch.focusProjectId))) throw notFound()
     set.focusProjectId = patch.focusProjectId
   }
-  await db.update(conversations).set(set).where(eq(conversations.id, id))
+  try {
+    await db.update(conversations).set(set).where(eq(conversations.id, id))
+  } catch (err) {
+    // An older bot conversation unarchived while another with the same bot is open (one open per person and bot).
+    if (isUniqueViolation(err, 'conversations_bot_open_unique')) throw new HttpError(409, { error: 'invalid_state', reason: 'bot_conversation_open' })
+    throw err
+  }
 }
 
 /** The conversation when `me` may see it, else null. */
@@ -150,7 +162,12 @@ export async function visibleConversation(db: Conn, me: Me, conversationId: stri
   if (!c) return null
   // Only personal/intake threads belong to their owner; team threads need current access, even for their
   // creator (a staff member removed from the project loses the threads they started there).
-  if ((OWN_KINDS as readonly string[]).includes(c.kind)) return c.ownerId === me.id ? c : null
+  if ((OWN_KINDS as readonly string[]).includes(c.kind)) {
+    if (c.ownerId !== me.id) return null
+    // A project bot's conversation: only while the person is still a member (or an admin).
+    if (c.botProjectId && !(me.isStaff && (await canSeeProject(db, me, c.botProjectId)))) return null
+    return c
+  }
   if (c.kind !== 'project' && c.kind !== 'work_item') return null
   // Requesters are never project members; checked anyway so a stray membership can't open project threads.
   if (me.isStaff && c.projectId && (await canSeeProject(db, me, c.projectId))) return c
@@ -193,7 +210,14 @@ function visibleWhere(db: Conn, me: Me): SQL {
     eq(conversations.kind, 'work_item'),
     inArray(conversations.workItemId, db.select({ id: workItems.id }).from(workItems).where(eq(workItems.requesterId, me.id))),
   )
-  const own = and(eq(conversations.ownerId, me.id), inArray(conversations.kind, [...OWN_KINDS]))
+  const botOk = me.isAdmin
+    ? undefined
+    : or(
+        isNull(conversations.botProjectId),
+        me.isStaff ? inArray(conversations.botProjectId, db.select({ id: projectMembers.projectId }).from(projectMembers).where(eq(projectMembers.personId, me.id))) : sql`false`,
+      )
+  // A project bot's group conversations stay out of the web (the group is where they are read; PR #152 review).
+  const own = and(eq(conversations.ownerId, me.id), inArray(conversations.kind, [...OWN_KINDS]), botOk, isNull(conversations.botGroup))
   return or(own, staff, asRequester)!
 }
 
@@ -210,6 +234,10 @@ async function queryConversations(db: Conn, me: Me, extra?: SQL, filter: Convers
       c: conversations,
       ownerName: people.displayName,
       focusName: focus.name,
+      botDisplayName: projectBots.displayName,
+      botAvatarVersion: projectBots.avatarVersion,
+      botHasAvatar: sql<boolean>`${projectBots.avatar} is not null`,
+      botProjectName: sql<string | null>`(select p.name from ${projects} p where p.id = ${conversations.botProjectId})`,
       unread: sql<number>`(select count(*)::int from ${messages} m
         where m.conversation_id = ${conversations.id} and m.seq > ${lastRead}
         and m.author_id is distinct from ${me.id})`,
@@ -217,6 +245,7 @@ async function queryConversations(db: Conn, me: Me, extra?: SQL, filter: Convers
     .from(conversations)
     .innerJoin(people, eq(people.id, conversations.ownerId))
     .leftJoin(focus, eq(focus.id, conversations.focusProjectId))
+    .leftJoin(projectBots, eq(projectBots.projectId, conversations.botProjectId))
     .leftJoin(
       conversationReads,
       and(eq(conversationReads.conversationId, conversations.id), eq(conversationReads.personId, me.id)),
@@ -239,7 +268,7 @@ async function queryConversations(db: Conn, me: Me, extra?: SQL, filter: Convers
     .orderBy(desc(conversations.pinned), desc(activity), desc(conversations.id))
   // Requesters never see staff names: only their own name on threads they own.
   const hideOwner = (ownerId: string) => !me.isStaff && ownerId !== me.id
-  return rows.map(({ c, ownerName, focusName, unread }) => ({
+  return rows.map(({ c, ownerName, focusName, unread, botDisplayName, botAvatarVersion, botHasAvatar, botProjectName }) => ({
     id: c.id,
     kind: c.kind as Conversation['kind'],
     ownerId: c.ownerId,
@@ -253,6 +282,7 @@ async function queryConversations(db: Conn, me: Me, extra?: SQL, filter: Convers
     archived: c.archivedAt !== null,
     focusProject: c.focusProjectId && focusName ? { id: c.focusProjectId, name: focusName } : null,
     hasSummary: !!c.summary,
+    bot: c.botProjectId ? { projectId: c.botProjectId, name: botName({ displayName: botDisplayName }, botProjectName ?? ''), avatarUrl: avatarUrl({ projectId: c.botProjectId, avatar: botHasAvatar, avatarVersion: botAvatarVersion ?? 0 }) } : null,
   }))
 }
 

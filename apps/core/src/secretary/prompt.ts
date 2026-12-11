@@ -38,6 +38,28 @@ export type PromptInput = {
   summary?: string | null
   /** Staff, own conversation: the timesheet tools are on (บันทึกงาน, 1.66.0). */
   timesheet?: boolean
+  /**
+   * A project bot (1.72.0): its name, its project, and the other project bots the person can use (to point to them
+   * when asked about another project).
+   */
+  bot?: { name: string; projectName: string; others: string[]; group?: boolean } | null
+}
+
+/** A project bot works only in its project (1.72.0): no detection, no switching, a short pointer elsewhere. */
+export function botRules(bot: { name: string; projectName: string; others: string[]; group?: boolean }): string[] {
+  const elsewhere = bot.others.length ? `that project's bot (${bot.others.join('; ')}) or the main Yoda chat` : 'the main Yoda chat'
+  // A group chat (PR #152 review): everyone in the group reads the reply, members or not.
+  if (bot.group)
+    return [
+      `You are "${bot.name}", the project bot of the project "${bot.projectName}", answering in a group chat: everyone in the group reads your reply, and not all of them are project staff.`,
+      'Answer general questions only. You have no tools here: do not share project details, work items, people\'s names, anyone\'s timesheet, calendar, tasks or requests, and never anything confidential.',
+      `For anything about the project's work or the person's own work, say in one short sentence that they can ask the bot in a one-to-one chat or on the portal. Never act on another project; for one, point to ${elsewhere}.`,
+    ]
+  return [
+    `You are "${bot.name}", the project bot of the project "${bot.projectName}". Everything here is about this project: never ask which project, and do not look for, switch to, or propose another project (or a new one).`,
+    `Use the project's id for every tool call. If the person clearly asks about another project, answer in one short sentence that this bot works only on "${bot.projectName}" and that they can ask ${elsewhere}; do nothing in the other project.`,
+    'Requests, tasks, meetings, the work log and knowledge lookups work as usual, scoped to this project, with this person\'s own permissions.',
+  ]
 }
 
 /** Logging time by chat (§3.2 of the worklog proposal): one question at a time, with choices, saving what is clear. */
@@ -127,7 +149,8 @@ export function secretarySystemPrompt(input: PromptInput): string {
   }
   if (input.repos) lines.push('', ...REPO_RULES)
   if (input.projectResolution) lines.push(...PROJECT_RULES)
-  if (input.timesheet && input.person.isStaff) lines.push(...TIMESHEET_RULES, ...MEETING_RULES, ...PERSONAL_RULES)
+  if (input.bot) lines.push('', ...botRules(input.bot))
+  if (input.timesheet && input.person.isStaff) lines.push(...TIMESHEET_RULES, ...MEETING_RULES, ...(input.bot ? [] : PERSONAL_RULES))
   if (input.focusProject) {
     lines.push(
       '',

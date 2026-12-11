@@ -9,6 +9,7 @@ import { isUndecided } from '../discussions/service.js'
 import { requireDiscussionVisible } from '../discussions/queries.js'
 import { ToolRefusal, type PendingAction } from '../secretary/tools.js'
 import { addDays, daysBetween, noAiAgendas, today } from '../timesheet/service.js'
+import { agendaProjects } from '../timesheet/tools.js'
 import { canSeeProject } from '../work/queries.js'
 import { findFreeTime } from './availability.js'
 import { calendarEvents } from './calendar.js'
@@ -72,13 +73,25 @@ const guard =
     }
   }
 
+/** The refusal for a meeting, person or project outside a project bot's project. */
+const OTHER_PROJECT = "This conversation is about one project only: other projects' meetings and people outside the project are not used here. The person can use the calendar page or the main Yoda chat."
+
 /**
  * The secretary's meeting tools (§4.10, §6): staff, the person's own conversation only. `propose_meeting` only
  * prepares a card: the meeting is booked and invites go out when the person taps นัดเลย. Nothing of a project marked
  * "do not send to AI" is read or offered (its meetings show without a title).
+ * `projectId` (a project bot's conversation, PR #152 review): hard-scoped to that project in code: only its meetings,
+ * deadlines and members are read or used, a meeting is always the project's, and set_away (personal) is left out.
  */
-export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx: { thai: boolean }): Promise<ToolSet> {
+export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx: { thai: boolean; projectId?: string | null }): Promise<ToolSet> {
   if (!me.isStaff) return {}
+  const only = ctx.projectId ?? null
+  /** Scoped: refuses any id that is not a member of the project. */
+  async function requireMembers(ids: string[]): Promise<void> {
+    if (!only || !ids.length) return
+    const rows = await db.select({ id: projectMembers.personId }).from(projectMembers).where(and(eq(projectMembers.projectId, only), inArray(projectMembers.personId, [...new Set(ids)])))
+    if (rows.length !== new Set(ids).size) throw new ToolRefusal(OTHER_PROJECT)
+  }
   let proposed = false
   /** Invitations answered on this reply (one card each, at most 3). */
   const answered = new Set<string>()
@@ -92,6 +105,11 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
     if (start.getTime() < Date.now()) throw new ToolRefusal('That time has passed. Ask for a time from now on.')
     if (input.onlineUrl && !/^https:\/\/\S+$/i.test(input.onlineUrl)) throw new ToolRefusal('The online link must be an https address.')
     let projectName: string | null = null
+    if (only) {
+      if (input.projectId && input.projectId !== only) throw new ToolRefusal(OTHER_PROJECT)
+      input = { ...input, projectId: only }
+      await requireMembers([...input.attendeeIds, ...(input.optionalIds ?? [])])
+    }
     if (input.projectId) {
       if (noAi.has(input.projectId)) throw new ToolRefusal('That project is marked "do not send to AI": the person can book it on the calendar page.')
       const [p] = await db.select({ name: projects.name }).from(projects).where(eq(projects.id, input.projectId))
@@ -106,6 +124,7 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
     const topics: MeetingDraft['topics'] = []
     for (const id of input.topicIds ?? []) {
       const [d] = await db.select().from(discussions).where(eq(discussions.id, id))
+      if (only && d && d.projectId !== only) throw new ToolRefusal(OTHER_PROJECT)
       const ok = d && (!d.projectId || !noAi.has(d.projectId)) && (await requireDiscussionVisible(db, me, d).then(() => true, () => false)) && isUndecided(d.state)
       if (!ok) throw new ToolRefusal('One of the topics is not an open discussion the person can see.')
       topics.push({ id: d.id, question: d.question })
@@ -113,7 +132,10 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
     // Conflicts of everyone invited and the person (titles of meetings withheld from the AI never shown).
     const conflicts = await meetingConflicts(db, me, { personIds: [...new Set([me.id, ...ids])], meetingAt: start.toISOString(), endsAt: end.toISOString() })
     const withheld = await noAiAgendas(db, conflicts.map((c) => c.agendaId))
-    const lines = conflicts.map((c) => `${c.name}: ${c.title && c.agendaId && !withheld.has(c.agendaId) ? c.title : ctx.thai ? 'ไม่ว่าง' : 'busy'} ${whenText(new Date(c.meetingAt), new Date(c.endsAt))}`)
+    // Scoped: another project's (or a department) meeting shows as busy, without its title.
+    const meetingProject = only ? await agendaProjects(db, conflicts.map((c) => c.agendaId)) : null
+    const titled = (agendaId: string | null) => !!agendaId && !withheld.has(agendaId) && (!meetingProject || meetingProject.get(agendaId) === only)
+    const lines = conflicts.map((c) => `${c.name}: ${c.title && titled(c.agendaId) ? c.title : ctx.thai ? 'ไม่ว่าง' : 'busy'} ${whenText(new Date(c.meetingAt), new Date(c.endsAt))}`)
     const draft: MeetingDraft = {
       title: input.title,
       meetingAt: start.toISOString(),
@@ -137,7 +159,7 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
     }
   }
 
-  return {
+  const tools: ToolSet = {
     find_people: tool({
       description:
         "Find staff to invite: by name, nickname or username (query), or a project's members (projectId, optionally only its PMs). Returns ids for propose_meeting. When a name fits several people, ask which one with ask_meeting_choice.",
@@ -147,6 +169,9 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
         pmOnly: z.boolean().optional(),
       }),
       execute: guard(async ({ query, projectId, pmOnly }) => {
+        if (only && projectId && projectId !== only) throw new ToolRefusal(OTHER_PROJECT)
+        // Scoped: always among the project's members.
+        if (only) projectId = only
         if (!query && !projectId) throw new ToolRefusal('Give a name or a projectId.')
         if (projectId) {
           if (noAi.has(projectId)) throw new ToolRefusal('That project is marked "do not send to AI".')
@@ -201,6 +226,8 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
           today: today(),
           events: events
             .filter((e) => !(e.kind !== 'meeting' && e.projectId && noAi.has(e.projectId)))
+            // Scoped: the project's meetings, deadlines and trains, the person's own away days and public holidays.
+            .filter((e) => !only || e.projectId === only || e.kind === 'holiday' || e.kind === 'away')
             .map((e) => {
               const agendaId = e.kind === 'meeting' ? e.key.slice('meeting:'.length) : null
               const hidden = !!agendaId && withheld.has(agendaId)
@@ -242,6 +269,7 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
         const start = from ?? today()
         const end = to ?? addDays(start, 6)
         if (end < start || daysBetween(start, end) + 1 > FREE_TIME_MAX_DAYS) throw new ToolRefusal('Use a range of 1 to 14 days.')
+        await requireMembers([...personIds, ...(optionalIds ?? [])])
         const slots = await findFreeTime(db, me, { personIds, optionalIds: optionalIds ?? [], minutes: minutes ?? MEETING_MINUTES_DEFAULT, from: start, to: end })
         return {
           note: 'Only Yoda\'s calendar is read; say so if the person relies on another calendar.',
@@ -297,6 +325,7 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
           .where(eq(agendas.id, agendaId))
         if (!row) throw new ToolRefusal('The person is not invited to that meeting. Use an agendaId from my_calendar.')
         if (row.state === 'cancelled') throw new ToolRefusal('That meeting is cancelled.')
+        if (only && (await agendaProjects(db, [agendaId])).get(agendaId) !== only) throw new ToolRefusal(OTHER_PROJECT)
         const hidden = (await noAiAgendas(db, [agendaId])).has(agendaId)
         if (hidden) throw new ToolRefusal('That meeting is withheld from the assistant: the person can answer on the meeting page.')
         if (answered.size >= 3) throw new ToolRefusal('At most 3 answers per reply: the person answers the others on the meeting pages.')
@@ -321,4 +350,7 @@ export async function meetingTools(db: Db, me: Me, pending: PendingAction[], ctx
       }),
     }),
   }
+  // The person's own away days are personal, not the project's.
+  if (only) delete tools.set_away
+  return tools
 }
